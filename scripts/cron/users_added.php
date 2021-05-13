@@ -13,7 +13,7 @@ $users = $dbhr->preQuery("SELECT id, added FROM users;");
 $total = count($users);
 $count = 0;
 
-foreach ($users as $user) {
+function correctAdded($dbhr, $dbhm, $user) {
     $mins = $dbhr->preQuery("SELECT MIN(added) AS minadd FROM memberships WHERE userid = ?;", [
         $user['id']
     ]);
@@ -43,10 +43,14 @@ foreach ($users as $user) {
             }
         }
     }
+}
 
+foreach ($users as $user) {
+    correctAdded($dbhr, $dbhm, $user);
     $count++;
 
     if ($count % 1000 === 0) {
-        error_log("...$count / $total");
+        error_log(date("Y-m-d H:i:s", time()) . "...$count / $total");
+        gc_collect_cycles();
     }
 }
