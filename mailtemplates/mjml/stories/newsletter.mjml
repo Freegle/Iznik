@@ -57,7 +57,7 @@
           <mj-text font-size="18px">{{ story.story|nl2br }}</mj-text>
         </mj-column>
         <mj-column width="34%">
-          <mj-image fluid-on-mobile="true" alt="Story picture" align="right" border-radius="5px" src="{{ story.photo. }}"></mj-image>
+          <mj-image fluid-on-mobile="true" alt="Story picture" align="right" border-radius="5px" src="{{ story.photo }}"></mj-image>
         </mj-column>
       </mj-section>
       <mj-raw>{% else %}</mj-raw>
