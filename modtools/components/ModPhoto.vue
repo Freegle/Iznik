@@ -1,24 +1,18 @@
 <template>
   <span class="clickme">
     <PostPhoto v-bind="attachment" @remove="removePhoto" @click="zoom = true" />
-    <b-modal :id="'photoModal-' + attachment.id" ref="photoModal" v-model="zoom" :title="message.subject" size="lg" no-stacking ok-only>
-      <template #default>
-
-        <PostPhoto v-bind="attachment" :thumbnail="false" @remove="removePhoto" />
-      </template>
-      <template #footer>
-        <b-button variant="white" @click="hide">
-          Close
-        </b-button>
-      </template>
-    </b-modal>
+    <ModPhotoModal v-if="zoom" :attachment="attachment" :message="message" />
   </span>
 </template>
+
 <script>
-import { useModal } from '~/composables/useModal'
 import { useMessageStore } from '../../stores/message'
+const PostPhoto = defineAsyncComponent(() => import('../../components/PostPhoto'))
 
 export default {
+  components: {
+    PostPhoto
+  },
   props: {
     attachment: {
       type: Object,
@@ -30,9 +24,8 @@ export default {
     }
   },
   setup() {
-    const { modal, hide } = useModal()
     const messageStore = useMessageStore()
-    return { messageStore, modal, hide }
+    return { messageStore }
   },
   data: function () {
     return {
@@ -54,6 +47,7 @@ export default {
   }
 }
 </script>
+
 <style scoped>
 .square {
   object-fit: cover;
