@@ -1,11 +1,29 @@
 <template>
-  <Adsbygoogle
-    v-if="showAd"
-    ref="adsbygoogle"
-    :style="adStyle"
-    :page-url="pageUrl"
-    :ad-slot="adSenseSlot"
-  />
+  <div v-if="showAd">
+    <div v-if="adsBlocked" class="bg-white text-center">
+      Maybe you're using an ad blocker? We don't like ads much either.
+      <DaDisableCTA />
+    </div>
+    <div
+      v-else-if="showTestAd"
+      :style="{
+        'min-height': minHeight,
+        'min-width': minWidth,
+        height: '100%',
+        width: '100%',
+        'background-color': 'red',
+      }"
+    >
+      <p class="text-white text-center">Test ad</p>
+    </div>
+    <Adsbygoogle
+      v-else
+      ref="adsbygoogle"
+      :style="adStyle"
+      :page-url="pageUrl"
+      :ad-slot="adSenseSlot"
+    />
+  </div>
 </template>
 <script setup>
 import { ref, computed, onBeforeUnmount } from '#imports'
@@ -14,6 +32,10 @@ import { useAuthStore } from '~/stores/auth'
 
 const authStore = useAuthStore()
 const miscStore = useMiscStore()
+
+// Set this true to ensure that something always fills a slot.  Useful for testing ad layout.
+const AD_TEST = false
+const showTestAd = ref(false)
 
 const props = defineProps({
   adUnitPath: {
@@ -49,6 +71,9 @@ const props = defineProps({
     required: true,
   },
 })
+
+const emit = defineEmits(['rendered'])
+const adsBlocked = ref(false)
 
 const adStyle = computed(() => {
   // See https://support.google.com/adsense/answer/9183363 for background.
@@ -142,12 +167,18 @@ function checkRendered() {
   if (el) {
     if (el.dataset.adStatus) {
       const adStatus = el.dataset.adStatus
+      console.log('Ad status', adStatus, props.adUnitPath)
       if (adStatus === 'filled') {
         console.log('Filled', props.adUnitPath)
         emit('rendered', true)
       } else {
         console.log('Unfilled', props.adUnitPath)
-        emit('rendered', false)
+        if (!AD_TEST) {
+          emit('rendered', false)
+        } else {
+          showTestAd.value = true
+          emit('rendered', true)
+        }
       }
 
       if (!refreshTimer) {
@@ -173,9 +204,11 @@ watch(
   () => props.renderAd,
   (newVal) => {
     if (newVal) {
-      unPauseAdSense()
+      if (unPauseAdSense()) {
+        fillTimer = setTimeout(checkRendered, 100)
+      }
+
       showAd.value = true
-      fillTimer = setTimeout(checkRendered, 100)
     }
   },
   {
@@ -204,13 +237,17 @@ function refreshAd() {
   refreshTimer = setTimeout(refreshAd, AD_REFRESH_TIMEOUT)
 }
 
-const emit = defineEmits(['rendered'])
-
 function unPauseAdSense() {
   console.log('Unpause AdSense')
-  if (window.adsbygoogle) {
+  if (window.adsbygoogle?.loaded) {
     // We paused ads on page load - time to enable them
     window.adsbygoogle.pauseAdRequests = 0
+    return true
+  } else {
+    console.log('No AdSense loaded')
+    adsBlocked.value = true
+    emit('rendered', true)
+    return false
   }
 }
 
