@@ -147,17 +147,10 @@ export default {
       let ret = []
       if (this.listall) {
         ret = Object.values(this.groupStore.list).filter((g) => {
-          //console.log('===GroupSelect groups A',g.id)
           return g.id
         })
       } else {
         ret = this.myGroups
-        //console.log('===GroupSelect groups B',this.groupStore.list)
-        for( const g of ret){
-          if( this.groupStore.list[g.id]){
-            g.work = this.groupStore.list[g.id].work
-          }
-        }
       }
 
       ret = ret || []
@@ -289,18 +282,10 @@ export default {
     // },
   },
   async mounted() {
-    // MT CHANGED
     if (this.listall) {
-      await this.groupStore.listMT({
-        grouptype: 'Freegle'
-      })
+      await this.groupStore.fetch()
     }
 
-    for (const g of this.groups) {
-      // MT CHANGED
-      await this.groupStore.fetchMT({id:g.id, polygon: true})
-    }
-    
     if (this.remember) {
       let val = this.miscStore.get('groupselect-' + this.remember)
 
