@@ -25,7 +25,7 @@ services:
       - TUS_UPLOADER=https://tus.ilovefreegle.org/tus/
       - IMAGE_BASE_URL=https://tus.ilovefreegle.org/tus
 
-  modtools:
+  modtools-dev:
     environment:
       - IMAGE_DELIVERY=https://images.ilovefreegle.org
       - TUS_UPLOADER=https://tus.ilovefreegle.org/tus/
@@ -36,3 +36,7 @@ services:
       - IMAGE_DELIVERY=https://images.ilovefreegle.org
       - TUS_UPLOADER=https://tus.ilovefreegle.org/tus/
       - IMAGE_BASE_URL=https://tus.ilovefreegle.org/tus
+
+volumes:
+  freegle_db:
+    external: true
