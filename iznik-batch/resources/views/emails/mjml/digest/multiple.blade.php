@@ -20,7 +20,7 @@
         <mj-section background-color="#ffffff" padding="20px">
             <mj-column>
                 <mj-text>
-                    Hi {{ $user->display_name ?? 'there' }},
+                    Hi {{ $user->displayname ?? 'there' }},
                 </mj-text>
                 <mj-text>
                     Here {{ $messageCount === 1 ? 'is' : 'are' }} <strong>{{ $messageCount }}</strong> new post{{ $messageCount === 1 ? '' : 's' }} on <strong>{{ $group->nameshort }}</strong>:
@@ -31,10 +31,10 @@
         @foreach($messages as $message)
         <mj-section background-color="#ffffff" padding="10px 20px" css-class="message-card">
             <mj-column width="25%">
-                @if($message->attachments && $message->attachments->isNotEmpty())
+                @if($message['imageUrl'])
                 <mj-image
                     width="80px"
-                    src="{{ $userSite }}/img/{{ $message->attachments->first()->id }}"
+                    src="{{ $message['imageUrl'] }}"
                     alt="Photo"
                 />
                 @else
@@ -47,17 +47,17 @@
             </mj-column>
             <mj-column width="75%">
                 <mj-text css-class="message-type">
-                    {{ $message->type === 'Offer' ? 'OFFER' : 'WANTED' }}
+                    {{ $message['type'] === 'Offer' ? 'OFFER' : 'WANTED' }}
                 </mj-text>
                 <mj-text css-class="message-title">
-                    <a href="{{ $userSite }}/message/{{ $message->id }}">{{ $message->subject }}</a>
+                    <a href="{{ $message['messageUrl'] }}">{{ $message['subject'] }}</a>
                 </mj-text>
-                @if($message->textbody)
+                @if($message['textbody'])
                 <mj-text font-size="13px" color="#666666">
-                    {{ \Illuminate\Support\Str::limit($message->textbody, 150) }}
+                    {{ \Illuminate\Support\Str::limit($message['textbody'], 150) }}
                 </mj-text>
                 @endif
-                <mj-button href="{{ $userSite }}/message/{{ $message->id }}" align="left" padding="10px 0">
+                <mj-button href="{{ $message['messageUrl'] }}" align="left" padding="10px 0">
                     View Post
                 </mj-button>
             </mj-column>
@@ -85,5 +85,9 @@
         </mj-section>
 
         @include('emails.mjml.partials.footer', ['email' => $user->email_preferred, 'settingsUrl' => $settingsUrl])
+
+        @if(isset($trackingPixelMjml))
+        {!! $trackingPixelMjml !!}
+        @endif
     </mj-body>
 </mjml>
