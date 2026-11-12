@@ -5512,4 +5512,14 @@ class UnifiedDigestServiceTest extends TestCase
         $this->assertSame(0, $stats['retryable']);
         $this->assertNotSame($markBefore, DB::table('config')->where('key', $markKey)->value('value'), 'the mark moved on');
     }
+
+    public function test_reach_mail_skips_a_trashnothing_member(): void
+    {
+        // The daily path leaves out members with a tnuserid: they are a partner's members.
+        [$message, $member] = $this->setUpRippledPostWithReachableImmediateMember();
+        $member->tnuserid = 987654;
+        $member->save();
+
+        $this->assertSame(0, $this->service->mailNewlyReachedForPost($message->id));
+    }
 }
