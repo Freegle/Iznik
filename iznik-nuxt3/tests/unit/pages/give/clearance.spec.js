@@ -147,4 +147,27 @@ describe('give/clearance: closing date', () => {
       expect.objectContaining({ deadline: expect.stringContaining('2020') })
     )
   })
+
+  it('takes the past closing date notice away once the date is changed', async () => {
+    state.draft = {
+      title: 'Office clearance',
+      description: '',
+      items: [{ name: 'Desk', quantity: 1 }],
+      tray: [],
+      slots: [''],
+      accessInstructions: '',
+      deadline: '',
+    }
+
+    const wrapper = await mountPage()
+    const date = wrapper.find('[data-testid="clearance-deadline"]')
+    await date.setValue('2020-01-01')
+    await wrapper.find('.spin').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('The closing date must be today or in the future.')
+
+    await date.setValue('2099-12-01')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('The closing date must be today or in the future.')
+  })
 })
