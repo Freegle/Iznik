@@ -153,6 +153,24 @@ class ImageStoreCommandsTest extends TestCase
         Exceptions::assertReported(ObjectStoreUnavailable::class);
     }
 
+    /** A refusal is reported the first time, even if the bucket only refuses now and then. */
+    public function test_object_store_check_does_not_retry_a_refusal(): void
+    {
+        Exceptions::fake();
+        $gets = 0;
+        Http::fake(function () use (&$gets) {
+            $gets++;
+
+            return Http::response('AccessDenied', 403);
+        });
+
+        $this->artisan('images:object-store-check --report')
+            ->expectsOutputToContain('403')
+            ->assertExitCode(1);
+        $this->assertSame(1, $gets);
+        Exceptions::assertReported(ObjectStoreUnavailable::class);
+    }
+
     public function test_object_store_check_fails_when_no_public_url_is_configured(): void
     {
         config(['filesystems.disks.images.url' => null]);

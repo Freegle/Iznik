@@ -276,6 +276,43 @@ func TestCachedComponentWithin_SlowAnswerFinishesAfterTheCallerGivesUpAndIsCache
 	assert.Equal(t, int32(1), atomic.LoadInt32(&calls), "one computation served all three")
 }
 
+// A panic in a background computation has no request handler above it. It must not take the
+// server down, and the callers waiting on it must be released with no answer.
+func TestCachedComponentWithin_PanicInTheBackgroundIsRecovered(t *testing.T) {
+	resetComponentCache()
+
+	got := cachedComponentWithin("boom-bg", time.Minute, time.Second, func() interface{} { panic("compute failed") })
+	assert.Nil(t, got)
+
+	assert.Eventually(t, func() bool {
+		componentMu.Lock()
+		defer componentMu.Unlock()
+		_, inflight := componentInflight["boom-bg"]
+		return !inflight
+	}, 2*time.Second, 5*time.Millisecond, "the in-flight marker is cleared")
+
+	componentMu.Lock()
+	_, cached := componentCache["boom-bg"]
+	componentMu.Unlock()
+	assert.False(t, cached, "a panic is not cached as an answer")
+}
+
+// Only so many slow computations may run at once; one that cannot get a slot in time does not run.
+func TestAcquireSlot_LimitsHowManyRunAtOnce(t *testing.T) {
+	slots := make(chan struct{}, 2)
+
+	release1, ok1 := acquireSlot(slots, 10*time.Millisecond)
+	_, ok2 := acquireSlot(slots, 10*time.Millisecond)
+	_, ok3 := acquireSlot(slots, 10*time.Millisecond)
+	assert.True(t, ok1)
+	assert.True(t, ok2)
+	assert.False(t, ok3, "a third has to wait, and gives up at its limit")
+
+	release1()
+	_, ok4 := acquireSlot(slots, 10*time.Millisecond)
+	assert.True(t, ok4, "a released slot can be taken again")
+}
+
 // A caller whose answer arrives inside its wait gets it straight away.
 func TestCachedComponentWithin_FastAnswerIsReturned(t *testing.T) {
 	resetComponentCache()

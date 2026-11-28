@@ -20,6 +20,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,31 +51,36 @@ const (
 // feed's hot path.
 const reachAlertInterval = time.Minute
 
-// reachOutageGrace is how long reach evaluation must stay unavailable before it is reported.
-// The routing server restarts for the nightly road map refresh and for deploys, and is
-// unreachable for a few seconds each time; reported at once, those restarts were most of
-// Sentry GO-85. An outage that outlasts a restart is reported as before.
+// reachOutageGrace is how long the routing server must stay unreachable before it is
+// reported. It restarts for the nightly road map refresh and for deploys, and is unreachable
+// for a few seconds each time; reported at once, those restarts were most of Sentry GO-85.
+// Only failures shaped like a restart wait (see restartShaped): any other failure is a
+// problem with the server or the request, and is reported at once as before.
 const reachOutageGrace = 30 * time.Second
 
-// reachOutageGap: a failure this long after the previous one starts a new outage. With no
-// traffic there is no answer to end an outage, and a restart an hour after the last one is
-// not an hour-long outage.
-const reachOutageGap = 5 * time.Minute
+// reachQuietReset: a run of failures ends once the routing server has answered AND nothing has
+// failed for this long. A single answer does not end it, so failures that keep coming between
+// answers (a label store failing most calls, big requests timing out while small ones pass)
+// still add up to an outage and are reported. And with no answer at all, a run never ends, so a
+// quiet process that fails once every ten minutes reports on its second failure.
+const reachQuietReset = 2 * time.Minute
 
 var (
 	reachAlertMu   sync.Mutex
 	reachAlertLast time.Time
-	// reachOutageSince is when the current run of failures began; zero while evaluation is
-	// answering. reachLastFailure is the latest failure in it.
-	reachOutageSince time.Time
-	reachLastFailure time.Time
+	// reachOutageSince is when the current run of failures began, zero when there is none.
+	// reachLastFailure is the latest failure in it, and reachAnsweredSince whether the routing
+	// server has answered since then.
+	reachOutageSince   time.Time
+	reachLastFailure   time.Time
+	reachAnsweredSince bool
 	// reachNow is the clock, a var so tests can move it on.
 	reachNow = time.Now
 )
 
-// reportEvalUnavailable raises a Sentry alert when the routing server has been
-// unable to answer reach questions for longer than reachOutageGrace, at most once
-// a minute per process.
+// reportEvalUnavailable raises a Sentry alert when reach evaluation fails, at most once a
+// minute per process. A failure shaped like a restart is reported only once the run of
+// failures has lasted reachOutageGrace.
 //
 // This is the ONLY thing that shows an outage while it is happening. Every gate
 // in front of these verdicts now fails open, deliberately: a reply goes
@@ -95,6 +101,18 @@ func reportEvalUnavailableNow(reason string) {
 	}
 }
 
+// restartShaped reports whether a failure is what a routing server restarting looks like: the
+// connection fails, or the breaker those failures open is open. An HTTP error, an unreadable
+// answer or a request that cannot be built is not.
+func restartShaped(reason string) bool {
+	return strings.HasPrefix(reason, reachUnreachablePrefix) || reason == reachBreakerOpen
+}
+
+const (
+	reachUnreachablePrefix = "routing server unreachable: "
+	reachBreakerOpen       = "routing breaker open"
+)
+
 // reportEvalUnavailableAfter is reportEvalUnavailable with how long the failed call took and
 // how many candidate ids it carried. They go in as Sentry extras, not in the message, so the
 // reports still group together. A call that timed out at the 3s client limit with a thousand
@@ -102,14 +120,19 @@ func reportEvalUnavailableNow(reason string) {
 func reportEvalUnavailableAfter(reason string, elapsed time.Duration, msgids int) {
 	reachAlertMu.Lock()
 	now := reachNow()
-	if reachOutageSince.IsZero() || now.Sub(reachLastFailure) > reachOutageGap {
+	if reachOutageSince.IsZero() || (reachAnsweredSince && now.Sub(reachLastFailure) > reachQuietReset) {
 		reachOutageSince = now
 	}
 	reachLastFailure = now
+	reachAnsweredSince = false
 	outageFor := now.Sub(reachOutageSince)
 	reachAlertMu.Unlock()
 
 	switch {
+	case !restartShaped(reason):
+		if reachAlertDue() {
+			sendEvalUnavailable(reason, outageFor, elapsed, msgids)
+		}
 	case outageFor == 0:
 		// Logged once at the start, so a restart is still visible in the log; the calls
 		// that fail during the grace are not, as the feed makes many of them.
@@ -119,10 +142,11 @@ func reportEvalUnavailableAfter(reason string, elapsed time.Duration, msgids int
 	}
 }
 
-// noteEvalAnswered ends the current run of failures: the routing server answered.
+// noteEvalAnswered records that the routing server answered. It ends a run of failures only
+// together with reachQuietReset of no failures.
 func noteEvalAnswered() {
 	reachAlertMu.Lock()
-	reachOutageSince = time.Time{}
+	reachAnsweredSince = true
 	reachAlertMu.Unlock()
 }
 
@@ -240,7 +264,7 @@ func postLabelEval(body []byte) (parsed labelEvalResponse, retry bool, reason st
 	resp, err := labelEvalClient.Post(roadblur.RoutingURL()+"/v1/reach-eval", "application/json", bytes.NewReader(body))
 	if err != nil {
 		roadblur.MarkRoutingFailure()
-		return parsed, false, "routing server unreachable: " + err.Error()
+		return parsed, false, reachUnreachablePrefix + err.Error()
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotImplemented {
@@ -281,7 +305,7 @@ func labelEval(lat, lng float64, msgids []uint64, budget string, discover bool) 
 		// fails open. Keep reporting it (throttled to once a minute): the breaker is
 		// shared with blur and drive-time calls, whose failures open it without
 		// reporting anything, so this can be the only alert during an outage.
-		reportEvalUnavailable("routing breaker open")
+		reportEvalUnavailable(reachBreakerOpen)
 		return nil, nil, false
 	}
 	out := make(map[uint64]string, len(msgids))

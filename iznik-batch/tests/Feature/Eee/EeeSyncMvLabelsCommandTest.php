@@ -23,11 +23,14 @@ class EeeSyncMvLabelsCommandTest extends TestCase
     /** @var array<int, string> */
     private array $alarms = [];
 
+    private string|false $secretBefore = false;
+
     protected function setUp(): void
     {
         parent::setUp();
 
         Sleep::fake();
+        $this->secretBefore = getenv('EEE_SYNC_SECRET');
         Cache::forget('eee:sync-mv-labels:since');
         Cache::forget('eee:sync-mv-labels:unreachable-runs');
         putenv('EEE_SYNC_SECRET=test-secret');
@@ -48,7 +51,7 @@ class EeeSyncMvLabelsCommandTest extends TestCase
 
     protected function tearDown(): void
     {
-        putenv('EEE_SYNC_SECRET');
+        putenv($this->secretBefore === false ? 'EEE_SYNC_SECRET' : 'EEE_SYNC_SECRET='.$this->secretBefore);
         EeeAlarm::reset();
         parent::tearDown();
     }
@@ -94,6 +97,33 @@ class EeeSyncMvLabelsCommandTest extends TestCase
         $this->sync();
         $this->assertCount(1, $this->alarms);
         $this->assertStringContainsString('3 runs in a row', $this->alarms[0]);
+    }
+
+    /** fly.dev answers 502 while the browser's machine is down or starting; that is retried too. */
+    public function test_a_server_error_is_retried_and_the_sync_completes(): void
+    {
+        Http::fake([
+            self::URL.'/*' => Http::sequence()
+                ->push('Bad Gateway', 502)
+                ->push(['inserted' => 1, 'rejected' => 0]),
+        ]);
+
+        $this->assertSame(0, $this->sync());
+        Http::assertSentCount(2);
+        $this->assertSame([], $this->alarms);
+    }
+
+    public function test_the_alarm_is_raised_when_the_browser_keeps_answering_with_a_server_error(): void
+    {
+        Http::fake([self::URL.'/*' => Http::response('Bad Gateway', 502)]);
+
+        $this->sync();
+        $this->sync();
+        $this->assertSame([], $this->alarms);
+
+        $this->sync();
+        $this->assertCount(1, $this->alarms);
+        $this->assertStringContainsString('HTTP 502', $this->alarms[0]);
     }
 
     public function test_a_run_that_gets_through_starts_the_count_again(): void
