@@ -3,6 +3,7 @@
 namespace App\Console\Commands\Eee;
 
 use Illuminate\Console\Command;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -38,6 +39,18 @@ class EeeSyncMvLabelsCommand extends Command
     protected $description = 'Sync EEELabel micro-volunteering rows to the eee-browser labels DB';
 
     private const CACHE_KEY = 'eee:sync-mv-labels:since';
+
+    /** How many runs in a row have not reached the browser at all. */
+    private const UNREACHABLE_RUNS_KEY = 'eee:sync-mv-labels:unreachable-runs';
+
+    /** Tries per batch. The browser on fly.dev sometimes takes longer than the timeout to answer. */
+    private const ATTEMPTS = 3;
+
+    /**
+     * Runs in a row that cannot reach the browser before the EEE alarm is raised. Every ten minutes,
+     * so half an hour of it: longer than a slow start, short enough that labels are not left behind.
+     */
+    private const UNREACHABLE_RUNS_BEFORE_ALARM = 3;
 
     public function handle(): int
     {
@@ -129,9 +142,14 @@ class EeeSyncMvLabelsCommand extends Command
 
         $totalInserted = 0; $totalRejected = 0;
         foreach (array_chunk($labels, $batchSize) as $i => $chunk) {
-            $resp = Http::timeout(30)
-                ->withHeaders(['X-EEE-Sync-Secret' => $secret])
-                ->post($url . '/api/review/sync-mv-labels', ['labels' => $chunk]);
+            try {
+                $resp = Http::timeout(30)
+                    ->retry(self::ATTEMPTS, 5000, fn ($e) => $e instanceof ConnectionException, throw: false)
+                    ->withHeaders(['X-EEE-Sync-Secret' => $secret])
+                    ->post($url . '/api/review/sync-mv-labels', ['labels' => $chunk]);
+            } catch (ConnectionException $e) {
+                return $this->unreachable($i, $e);
+            }
 
             if (!$resp->successful()) {
                 if (in_array($resp->status(), [401, 403], true)) {
@@ -147,9 +165,31 @@ class EeeSyncMvLabelsCommand extends Command
             $this->line(sprintf('  batch %d: inserted=%d rejected=%d', $i, $body['inserted'] ?? 0, $body['rejected'] ?? 0));
         }
 
+        Cache::forget(self::UNREACHABLE_RUNS_KEY);
         $this->info("Done. Inserted {$totalInserted}, rejected {$totalRejected}.");
         Cache::put(self::CACHE_KEY, $newestSeen, now()->addYear());
         $this->line("Cursor advanced to {$newestSeen}.");
         return Command::SUCCESS;
+    }
+
+    /**
+     * Every try at a batch timed out or could not connect. The cursor is left where it was, so the next
+     * run sends the same labels; the endpoint upserts, so a batch that did arrive is not doubled. The
+     * alarm is raised only when this has happened several runs in a row.
+     */
+    private function unreachable(int $batch, ConnectionException $e): int
+    {
+        $runs = (int) Cache::get(self::UNREACHABLE_RUNS_KEY, 0) + 1;
+        Cache::put(self::UNREACHABLE_RUNS_KEY, $runs, now()->addDay());
+
+        $this->error(sprintf('Batch %d: eee-browser unreachable after %d tries (run %d in a row): %s',
+            $batch, self::ATTEMPTS, $runs, $e->getMessage()));
+
+        if ($runs >= self::UNREACHABLE_RUNS_BEFORE_ALARM) {
+            \App\Support\EeeAlarm::raise('sync-unreachable',
+                "eee:sync-mv-labels cannot reach eee-browser: {$runs} runs in a row failed - " . $e->getMessage());
+        }
+
+        return Command::FAILURE;
     }
 }

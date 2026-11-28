@@ -489,8 +489,15 @@ class ScheduledOutcomeChecksTest extends TestCase
         ]);
         $this->assertTrue($check->evaluate($now)->isOk(), 'a message behind the question is not a backlog');
 
-        // Once answered it is the processor's job again, and a day-old one is a real backlog.
-        DB::table('chat_prompts')->where('chatmsgid', $question->id)->update(['answered_at' => $now]);
+        // Answered a moment ago, it became the processor's job a moment ago, however old the
+        // reply itself is. The processor runs every minute, so it has not had its turn yet
+        // (Sentry BATCH-61: replies answered in the two minutes before a check, counted as
+        // a stuck worker).
+        DB::table('chat_prompts')->where('chatmsgid', $question->id)->update(['answered_at' => $now->copy()->subMinutes(2)]);
+        $this->assertTrue($check->evaluate($now)->isOk(), 'a reply released two minutes ago is not a backlog');
+
+        // Still waiting long after the answer, it is a real backlog.
+        DB::table('chat_prompts')->where('chatmsgid', $question->id)->update(['answered_at' => $now->copy()->subMinutes(20)]);
         $this->assertTrue($check->evaluate($now)->isBreach());
     }
 

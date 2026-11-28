@@ -9,6 +9,7 @@ use GuzzleHttp\Psr7\Response;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\Config;
 use League\Flysystem\FileAttributes;
@@ -31,6 +32,8 @@ class ImageStoreCommandsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // The object store check pauses before its second try.
+        Sleep::fake();
         Storage::fake('tusd-spool');
         Storage::fake('images');
         config(['filesystems.disks.images.url' => 'http://store.test/images/']);
@@ -111,6 +114,43 @@ class ImageStoreCommandsTest extends TestCase
             ->assertExitCode(1);
 
         $this->assertSame([], Storage::disk('images')->files());
+    }
+
+    /**
+     * One connection reset from the store is a blip, not a dark bucket: the check is tried once
+     * more before anything is reported (Sentry BATCH-AT). Two failures in a row still are.
+     */
+    public function test_object_store_check_tries_again_after_one_failure(): void
+    {
+        Exceptions::fake();
+        $gets = 0;
+        Http::fake(function ($request) use (&$gets) {
+            $gets++;
+            if ($gets === 1) {
+                throw new \Illuminate\Http\Client\ConnectionException('cURL error 56: Recv failure: Connection reset by peer');
+            }
+            $key = basename(parse_url($request->url(), PHP_URL_PATH));
+
+            return Http::response(Storage::disk('images')->get($key), 200);
+        });
+
+        $this->artisan('images:object-store-check --report')
+            ->expectsOutputToContain('OK')
+            ->assertExitCode(0);
+        Exceptions::assertNothingReported();
+        $this->assertSame(2, $gets);
+        $this->assertSame([], Storage::disk('images')->files(), 'both probes are cleaned up');
+    }
+
+    public function test_object_store_check_reports_two_failures_in_a_row(): void
+    {
+        Exceptions::fake();
+        Http::fake(fn () => throw new \Illuminate\Http\Client\ConnectionException('cURL error 56: Recv failure: Connection reset by peer'));
+
+        $this->artisan('images:object-store-check --report')
+            ->expectsOutputToContain('Connection reset')
+            ->assertExitCode(1);
+        Exceptions::assertReported(ObjectStoreUnavailable::class);
     }
 
     public function test_object_store_check_fails_when_no_public_url_is_configured(): void
