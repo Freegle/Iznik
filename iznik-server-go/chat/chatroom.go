@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
@@ -497,6 +498,9 @@ func PutChatRoom(c *fiber.Ctx) error {
 		myid, req.Userid, req.Userid, myid, utils.CHAT_TYPE_USER2USER).Limit(1).Scan(&existingID)
 
 	if existingID > 0 {
+		// Opening a chat puts the opener back on its roster if an old merge left them without a row.
+		ensureRosterRow(db, existingID, myid)
+
 		if req.UpdateRoster != nil && *req.UpdateRoster {
 			// Converted together with
 			// its identical twin below (a29c37823e28): a half-converted pair
@@ -1409,6 +1413,19 @@ func listChats(myid uint64, chattypes []string, start string, search string, onl
 	return r
 }
 
+// snippetLength is the most characters a chat list snippet holds.
+const snippetLength = 100
+
+// truncateSnippet keeps the first snippetLength characters. It counts characters, not bytes, so it never cuts
+// through a multi-byte character.
+func truncateSnippet(s string) string {
+	if utf8.RuneCountInString(s) <= snippetLength {
+		return s
+	}
+
+	return string([]rune(s)[:snippetLength])
+}
+
 func getSnippet(msgtype string, chatmsg string, refmsgtype string) string {
 	var ret string
 
@@ -1421,9 +1438,7 @@ func getSnippet(msgtype string, chatmsg string, refmsgtype string) string {
 		if len(chatmsg) > 0 {
 			ret = splitEmoji(chatmsg)
 
-			if len(ret) > 100 {
-				ret = ret[:100]
-			}
+			ret = truncateSnippet(ret)
 		} else if refmsgtype == utils.OFFER {
 			ret = "Item is no longer available"
 		} else {
@@ -1443,9 +1458,7 @@ func getSnippet(msgtype string, chatmsg string, refmsgtype string) string {
 			// wrongly.
 			ret = splitEmoji(chatmsg)
 
-			if len(ret) > 100 {
-				ret = ret[:100]
-			}
+			ret = truncateSnippet(ret)
 		}
 	}
 
@@ -1472,9 +1485,7 @@ func reportSnippet(chatmsg string) string {
 		if details != "" {
 			ret := splitEmoji(details)
 
-			if len(ret) > 100 {
-				ret = ret[:100]
-			}
+			ret = truncateSnippet(ret)
 
 			return "Reported: " + ret
 		}
@@ -1482,9 +1493,7 @@ func reportSnippet(chatmsg string) string {
 
 	ret := splitEmoji(chatmsg)
 
-	if len(ret) > 100 {
-		ret = ret[:100]
-	}
+	ret = truncateSnippet(ret)
 
 	return ret
 }
@@ -1573,6 +1582,9 @@ func handleNudge(c *fiber.Ctx, db *gorm.DB, myid uint64, chatid uint64) error {
 
 	newIdInt, _ := row["@id"].(int64)
 	newId := uint64(newIdInt)
+
+	// The sender is on the roster after a nudge, as after any chat message, or they are never emailed the reply.
+	ensureRosterRow(db, chatid, myid)
 
 	// Update latestmessage on chat room
 	// Identical SQL also appears in
@@ -1937,6 +1949,9 @@ func handleReportNoGroup(c *fiber.Ctx, db *gorm.DB, myid uint64, req ChatRoomPos
 	}
 	if room.User1 != myid && room.User2 != myid {
 		return fiber.NewError(fiber.StatusForbidden, "Not a member of this chat")
+	}
+	if room.Chattype != utils.CHAT_TYPE_USER2USER {
+		return fiber.NewError(fiber.StatusBadRequest, "Only a chat between members can be reported this way")
 	}
 
 	// Re-check that there really is no group in common; if there is, the client
