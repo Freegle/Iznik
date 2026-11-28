@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-16
+last_reviewed: 2026-11-28
 covers:
   - iznik-batch/app/Services/Ripple/**
   - iznik-batch/tests/Unit/Services/Ripple/ResumedReachTest.php
@@ -416,7 +416,11 @@ outage, so it ran overnight.
 Failing open means an outage is now invisible from the outside, so it has to be visible from
 the inside instead: `reportEvalUnavailable` (Go `rippling/labelverdicts.go`, PHP
 `ReachService`) raises a Sentry event, at most one a minute per process, carrying the reason.
-That alert is the only sign of a reach outage while it is happening. Treat it as one.
+That alert is the only sign of a reach outage while it is happening. Treat it as one. On the Go
+side it waits until evaluation has been unavailable for 30 seconds without an answer in between,
+because the routing server restarts for the nightly road map refresh and for deploys and is
+unreachable for a few seconds each time; the first failure of each run is still logged. A routing
+server with no reach engine at all (HTTP 501) is reported at once.
 
 The unread badge is the one surface that must NOT fail open, because for it "open" is a
 number. Since the grids retired, discovery is the badge's only source of posts, so an
