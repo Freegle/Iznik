@@ -922,7 +922,10 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 					}
 				}
 
-				if message.Fromuser != myid {
+				// A post whose author row has gone has Fromuser 0, which is nobody, and an anonymous
+				// viewer is also 0: only a logged-in viewer can be the owner.
+				isOwner := myid > 0 && message.Fromuser == myid
+				if !isOwner {
 					// Privacy: a non-owner viewer shouldn't see *other people's*
 					// promise rows. But they CAN see their own row if they're a
 					// promisee — that row records terms they are themselves a
@@ -1072,14 +1075,14 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 
 				// Precise location only for mods and message owner.
 				// Other viewers get blurred lat/lng (handled elsewhere).
-				if message.Fromuser == myid || isModForMessage(db, myid, message.ID) {
+				if isOwner || isModForMessage(db, myid, message.ID) {
 					message.Location = loc
 				}
 
 				// Bulk-offer catalogue: group the (now path-resolved) attachments by
 				// item and attach per-item interest. The full per-user interest list
 				// is only visible to the offerer or a moderator.
-				canSeeInterest := message.Fromuser == myid || isGroupMod
+				canSeeInterest := isOwner || isGroupMod
 				message.BulkItems = LoadBulkItems(db, message.ID, myid, canSeeInterest, message.MessageAttachments)
 				message.Bulkcount = len(message.BulkItems)
 				if message.Bulkcount > 0 {
@@ -1661,7 +1664,9 @@ func GetMessagesForUser(c *fiber.Ctx) error {
 				} else {
 					tx = tx.Joins("LEFT JOIN messages_spatial ON messages_spatial.msgid = messages.id")
 				}
-				tx = tx.Where(whereTail, id, utils.OFFER, utils.WANTED)
+				// Pending, Rejected and Spam copies are moderation state, not public posts.
+				tx = tx.Where(whereTail, id, utils.OFFER, utils.WANTED).
+					Where("messages_groups.collection = ?", utils.COLLECTION_APPROVED)
 				if active {
 					tx = tx.Having("hasoutcome = 0")
 				}
@@ -3329,6 +3334,8 @@ func handleDeleteMessage(c *fiber.Ctx, myid uint64, req PostMessageRequest) erro
 		}
 	}
 
+	removeFromBrowseIfNotLive(db, req.ID)
+
 	subject := ""
 	if req.Subject != nil {
 		subject = *req.Subject
@@ -3416,6 +3423,8 @@ func handleSpam(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 		}
 	}
 
+	removeFromBrowseIfNotLive(db, req.ID)
+
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
 
@@ -3455,12 +3464,14 @@ func handleHold(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 		}
 	}
 
-	// A hold is a pending-queue concept, so only Pending copies take one. A copy that is
+	// A hold is a pending-queue concept, so only copies waiting for a moderator (Pending, or
+	// flagged as spam) take one. A copy that is
 	// already Approved would otherwise show "Held by" on a live post. Back to pending sets
 	// its hold itself, before flipping the copy.
 	var pendingGroups []uint64
 	db.Table("messages_groups").Select("groupid").
-		Where("msgid = ? AND groupid IN ? AND collection = ?", req.ID, authorizedGroups, utils.COLLECTION_PENDING).
+		Where("msgid = ? AND groupid IN ? AND collection IN ?", req.ID, authorizedGroups,
+			[]string{utils.COLLECTION_PENDING, utils.COLLECTION_SPAM}).
 		Scan(&pendingGroups)
 	authorizedGroups = pendingGroups
 
@@ -3489,6 +3500,39 @@ func actingOnHomeGroup(db *gorm.DB, msgid uint64, acting []uint64) bool {
 	}
 
 	return false
+}
+
+// removeFromBrowseIfNotLive takes a post out of the spatial index, which browse and the map
+// read, as soon as it is no longer Approved on any community, rather than leaving it for
+// the 5-minute reconciler.
+func removeFromBrowseIfNotLive(db *gorm.DB, msgid uint64) {
+	// A count that failed says nothing: the post is left for the reconciler, not removed on a guess.
+	var live int64
+	if err := db.Clauses(dbresolver.Write).Table("messages_groups").
+		Where("msgid = ? AND collection = ? AND deleted = 0", msgid, utils.COLLECTION_APPROVED).Count(&live).Error; err != nil {
+		log.Printf("Could not count live copies of message %d, leaving it in browse: %v", msgid, err)
+		return
+	}
+	if live == 0 {
+		db.Table("messages_spatial").Where("msgid = ?", msgid).Delete(nil)
+	}
+}
+
+// queueFreebieAlertsRemoveIfNotLive takes a post off freebiealerts.app once it is no longer
+// Approved on any community.
+func queueFreebieAlertsRemoveIfNotLive(db *gorm.DB, msgid uint64) {
+	var live int64
+	if err := db.Clauses(dbresolver.Write).Table("messages_groups").
+		Where("msgid = ? AND collection = ? AND deleted = 0", msgid, utils.COLLECTION_APPROVED).Count(&live).Error; err != nil {
+		log.Printf("Could not count live copies of message %d, leaving it on freebie alerts: %v", msgid, err)
+		return
+	}
+	if live > 0 {
+		return
+	}
+	if err := queue.QueueTask(queue.TaskFreebieAlertsRemove, map[string]interface{}{"msgid": msgid}); err != nil {
+		log.Printf("Failed to queue freebie alerts remove for message %d: %v", msgid, err)
+	}
 }
 
 // handleBackToPending moves an approved message back to pending.
@@ -3572,6 +3616,9 @@ func handleBackToPending(c *fiber.Ctx, myid uint64, req PostMessageRequest) erro
 		ctx.Groupid = gid
 		logAndNotifyMods(db, flog.LOG_SUBTYPE_HOLD, ctx, myid, req.ID, 0, "Back to pending")
 	}
+
+	queueFreebieAlertsRemoveIfNotLive(db, req.ID)
+	removeFromBrowseIfNotLive(db, req.ID)
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
@@ -3985,6 +4032,9 @@ func handleRejectToDraft(c *fiber.Ctx, myid uint64, req PostMessageRequest) erro
 	if err := tx.Commit().Error; err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Transaction commit failed")
 	}
+
+	queueFreebieAlertsRemoveIfNotLive(db, req.ID)
+	removeFromBrowseIfNotLive(db, req.ID)
 
 	// Clear deadline if it's in the past or today — an old deadline is no longer
 	// relevant when reposting and would cause the message to appear expired.
@@ -5978,9 +6028,11 @@ func PutMessageAs(c *fiber.Ctx, author uint64) error {
 		logMessageReceived(db, req.Groupid, myid, newMsgID)
 	}
 
-	// Link attachments.
-	for _, attID := range req.Attachments {
-		db.Table("messages_attachments").Where("id = ?", attID).Update("msgid", newMsgID)
+	// Link attachments. Only unattached photos can be linked: another post's photo stays where it is.
+	if len(req.Attachments) > 0 {
+		for _, attID := range linkableAttachments(db, newMsgID, req.Attachments) {
+			db.Table("messages_attachments").Where("id = ?", attID).Update("msgid", newMsgID)
+		}
 	}
 
 	// Create item record.
