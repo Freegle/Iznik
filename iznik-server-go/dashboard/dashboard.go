@@ -371,13 +371,30 @@ const dashboardDeadline = 40 * time.Second
 
 // usersReplyingDeadline is longer than a request waits (componentWait), on purpose. A
 // systemwide year of UsersReplying is 2.65 million messages_groups rows naming 630,000 posts
-// whose replies have to be counted: timed in parts on production in November 2026 at 40s or
-// more, so at the 40s deadline it was
+// whose replies have to be counted: timed in parts on production in November 2026 at about
+// 65s on the read node (14s for the window scan, about 50s for 420 reply batches), and slower
+// on the busier node apiv2 reads from, so at the 40s deadline it was
 // cut off every time, never finished, was never cached, and the widget was always empty
 // (Sentry GO-88). Allowed this long it finishes in the background after the first request
 // stops waiting, and is served from the 30-minute cache from then on. Single-flight in the
 // cache means reloads join that one computation rather than starting more.
 const usersReplyingDeadline = 3 * time.Minute
+
+// usersReplyingSlots limits how many UsersReplying computations run at once, per process.
+var usersReplyingSlots = make(chan struct{}, 2)
+
+// acquireSlot takes one of slots, waiting at most wait. ok is false if none came free; the
+// caller then does not run.
+func acquireSlot(slots chan struct{}, wait time.Duration) (release func(), ok bool) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case slots <- struct{}{}:
+		return func() { <-slots }, true
+	case <-timer.C:
+		return func() {}, false
+	}
+}
 
 // arrivalWindow is one bounded sub-range of a dashboard date range, as produced by
 // arrivalWindows: scan it as [Start, End) normally, or [Start, End] when LastInclusive - the
@@ -476,6 +493,15 @@ func getUsersReplying(groupIDs []uint64, startQ, endQ string) []map[string]inter
 	if len(groupIDs) == 0 {
 		return []map[string]interface{}{}
 	}
+	// At most usersReplyingSlots of these run at once, whatever the scope: each can now run for
+	// minutes after its request has gone, so without a limit a moderator changing the date
+	// range, or several with different groups, would stack them on the database.
+	release, ok := acquireSlot(usersReplyingSlots, componentWait)
+	if !ok {
+		return []map[string]interface{}{}
+	}
+	defer release()
+
 	ctx, cancel := dashboardContext(usersReplyingDeadline, "users_replying", len(groupIDs), startQ, endQ)
 	defer cancel()
 	db := database.DBConn.WithContext(ctx)

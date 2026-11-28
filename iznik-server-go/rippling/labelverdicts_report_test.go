@@ -38,6 +38,7 @@ func resetReachAlerts() {
 	reachAlertLast = time.Time{}
 	reachOutageSince = time.Time{}
 	reachLastFailure = time.Time{}
+	reachAnsweredSince = false
 	reachAlertMu.Unlock()
 }
 
@@ -113,23 +114,41 @@ func TestReachUnavailableForLongerThanARestartIsReported(t *testing.T) {
 	}
 }
 
-// An answer in between ends the outage: two short blips are two restarts, not one long outage.
-func TestReachAnswerInBetweenStartsTheGraceAgain(t *testing.T) {
+// Two restarts with the server answering in between, and quiet for longer than
+// reachQuietReset, are two restarts, not one long outage.
+func TestReachTwoRestartsApartAreNotOneOutage(t *testing.T) {
 	rec := recordSentry(t)
 	now := time.Now()
 	clockAt(&now)
 
-	failingFor(&now, 20*time.Second)
+	failingFor(&now, 10*time.Second)
 	noteEvalAnswered()
-	failingFor(&now, 20*time.Second)
+	now = now.Add(reachQuietReset)
+	failingFor(&now, 10*time.Second)
 	reportEvalUnavailable("routing server unreachable: connection refused")
 
 	assert.Empty(t, rec.events)
 }
 
-// With no traffic there is no answer to end an outage, so a failure long after the last one is
-// the start of a new one rather than the continuation of an old one.
-func TestReachFailureLongAfterTheLastStartsANewOutage(t *testing.T) {
+// Failures that keep coming between answers add up: one answer does not end the outage. A
+// label store failing most calls, or big requests timing out while small ones pass, is reported.
+func TestReachFailuresBetweenAnswersAreReported(t *testing.T) {
+	rec := recordSentry(t)
+	now := time.Now()
+	clockAt(&now)
+
+	for i := 0; i < 4; i++ {
+		failingFor(&now, 10*time.Second)
+		noteEvalAnswered()
+	}
+	reportEvalUnavailable("routing server unreachable: context deadline exceeded")
+
+	assert.Len(t, rec.events, 1)
+}
+
+// A quiet process gets no answer to end an outage, so failures far apart with nothing answered
+// in between are still one outage, reported on the second.
+func TestReachQuietProcessStillReportsAnOutage(t *testing.T) {
 	rec := recordSentry(t)
 	now := time.Now()
 	clockAt(&now)
@@ -137,7 +156,21 @@ func TestReachFailureLongAfterTheLastStartsANewOutage(t *testing.T) {
 	failingFor(&now, time.Hour)
 	reportEvalUnavailable("routing server unreachable: connection refused")
 
-	assert.Empty(t, rec.events)
+	assert.Len(t, rec.events, 1)
+}
+
+// A failure that is not a restart - an HTTP error, an unreadable answer - is reported at once,
+// as before.
+func TestReachFailureThatIsNotARestartIsReportedAtOnce(t *testing.T) {
+	rec := recordSentry(t)
+	now := time.Now()
+	clockAt(&now)
+
+	reportEvalUnavailableAfter("routing server returned HTTP 503", 40*time.Millisecond, 12)
+
+	if assert.Len(t, rec.events, 1) {
+		assert.Equal(t, "Rippling reach evaluation unavailable: routing server returned HTTP 503", rec.events[0].Message)
+	}
 }
 
 // A routing server with no reach engine is a configuration, not a restart: reported at once.

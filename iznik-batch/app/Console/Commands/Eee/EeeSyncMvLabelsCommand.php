@@ -4,6 +4,7 @@ namespace App\Console\Commands\Eee;
 
 use Illuminate\Console\Command;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -144,11 +145,15 @@ class EeeSyncMvLabelsCommand extends Command
         foreach (array_chunk($labels, $batchSize) as $i => $chunk) {
             try {
                 $resp = Http::timeout(30)
-                    ->retry(self::ATTEMPTS, 5000, fn ($e) => $e instanceof ConnectionException, throw: false)
+                    ->retry(self::ATTEMPTS, 5000, fn ($e) => self::worthRetrying($e), throw: false)
                     ->withHeaders(['X-EEE-Sync-Secret' => $secret])
                     ->post($url . '/api/review/sync-mv-labels', ['labels' => $chunk]);
             } catch (ConnectionException $e) {
-                return $this->unreachable($i, $e);
+                return $this->unreachable($i, $e->getMessage());
+            }
+
+            if ($resp->serverError()) {
+                return $this->unreachable($i, 'HTTP '.$resp->status());
             }
 
             if (!$resp->successful()) {
@@ -173,21 +178,31 @@ class EeeSyncMvLabelsCommand extends Command
     }
 
     /**
-     * Every try at a batch timed out or could not connect. The cursor is left where it was, so the next
+     * A timeout or a refused connection, or a server error: what fly.dev gives while the browser's machine
+     * is starting or down. A 4xx is the request or the secret, and trying again would not change it.
+     */
+    private static function worthRetrying(\Throwable $e): bool
+    {
+        return $e instanceof ConnectionException
+            || ($e instanceof RequestException && $e->response->serverError());
+    }
+
+    /**
+     * Every try at a batch timed out, could not connect or got a server error. The cursor is left where it was, so the next
      * run sends the same labels; the endpoint upserts, so a batch that did arrive is not doubled. The
      * alarm is raised only when this has happened several runs in a row.
      */
-    private function unreachable(int $batch, ConnectionException $e): int
+    private function unreachable(int $batch, string $why): int
     {
         $runs = (int) Cache::get(self::UNREACHABLE_RUNS_KEY, 0) + 1;
         Cache::put(self::UNREACHABLE_RUNS_KEY, $runs, now()->addDay());
 
         $this->error(sprintf('Batch %d: eee-browser unreachable after %d tries (run %d in a row): %s',
-            $batch, self::ATTEMPTS, $runs, $e->getMessage()));
+            $batch, self::ATTEMPTS, $runs, $why));
 
         if ($runs >= self::UNREACHABLE_RUNS_BEFORE_ALARM) {
             \App\Support\EeeAlarm::raise('sync-unreachable',
-                "eee:sync-mv-labels cannot reach eee-browser: {$runs} runs in a row failed - " . $e->getMessage());
+                "eee:sync-mv-labels cannot reach eee-browser: {$runs} runs in a row failed - " . $why);
         }
 
         return Command::FAILURE;

@@ -114,7 +114,8 @@ func componentCacheKey(comp string, groupIDs []uint64, startQ, endQ string, syst
 // returns its own empty answer, never the nil a caller gets when it stops waiting; and still
 // under the load balancer's 50s. A component allowed longer (see usersReplyingDeadline) carries
 // on after the request has stopped waiting, and its answer is cached for whoever asks next.
-// The two widgets that can be allowed longer show nothing for nil, as for an empty list.
+// Only UsersReplying is allowed longer, and its widget shows nothing for nil, as for an
+// empty list.
 const componentWait = dashboardDeadline + 3*time.Second
 
 // cachedComponent serves comp's answer from cache, joins an identical in-flight
