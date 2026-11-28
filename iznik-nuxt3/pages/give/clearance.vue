@@ -265,6 +265,10 @@ function todayString() {
 }
 const today = todayString()
 const pastDeadline = ref(false)
+// The notice goes as soon as the member changes the date, not at the next Post.
+watch(deadline, () => {
+  pastDeadline.value = false
+})
 
 // Persist photos by their server identity only — drop the transient blob
 // `preview` URL (invalid after a refresh and potentially large).

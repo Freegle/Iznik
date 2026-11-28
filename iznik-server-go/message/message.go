@@ -3506,9 +3506,13 @@ func actingOnHomeGroup(db *gorm.DB, msgid uint64, acting []uint64) bool {
 // read, as soon as it is no longer Approved on any community, rather than leaving it for
 // the 5-minute reconciler.
 func removeFromBrowseIfNotLive(db *gorm.DB, msgid uint64) {
+	// A count that failed says nothing: the post is left for the reconciler, not removed on a guess.
 	var live int64
-	db.Clauses(dbresolver.Write).Table("messages_groups").
-		Where("msgid = ? AND collection = ? AND deleted = 0", msgid, utils.COLLECTION_APPROVED).Count(&live)
+	if err := db.Clauses(dbresolver.Write).Table("messages_groups").
+		Where("msgid = ? AND collection = ? AND deleted = 0", msgid, utils.COLLECTION_APPROVED).Count(&live).Error; err != nil {
+		log.Printf("Could not count live copies of message %d, leaving it in browse: %v", msgid, err)
+		return
+	}
 	if live == 0 {
 		db.Table("messages_spatial").Where("msgid = ?", msgid).Delete(nil)
 	}
@@ -3518,8 +3522,11 @@ func removeFromBrowseIfNotLive(db *gorm.DB, msgid uint64) {
 // Approved on any community.
 func queueFreebieAlertsRemoveIfNotLive(db *gorm.DB, msgid uint64) {
 	var live int64
-	db.Clauses(dbresolver.Write).Table("messages_groups").
-		Where("msgid = ? AND collection = ? AND deleted = 0", msgid, utils.COLLECTION_APPROVED).Count(&live)
+	if err := db.Clauses(dbresolver.Write).Table("messages_groups").
+		Where("msgid = ? AND collection = ? AND deleted = 0", msgid, utils.COLLECTION_APPROVED).Count(&live).Error; err != nil {
+		log.Printf("Could not count live copies of message %d, leaving it on freebie alerts: %v", msgid, err)
+		return
+	}
 	if live > 0 {
 		return
 	}
