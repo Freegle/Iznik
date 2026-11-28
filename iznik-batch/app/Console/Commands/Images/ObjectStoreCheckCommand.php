@@ -6,6 +6,7 @@ use App\Services\ImageStore\ObjectStore;
 use App\Services\ImageStore\ObjectStoreUnavailable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
@@ -33,6 +34,14 @@ class ObjectStoreCheckCommand extends Command
     public function handle(): int
     {
         $failure = $this->check();
+
+        if ($failure !== null) {
+            // One connection reset from the store is a blip, not a dark bucket (2026-11-26).
+            // A bucket that has really gone dark fails the second time too.
+            $this->warn("First try failed, trying once more: {$failure}");
+            Sleep::sleep(5);
+            $failure = $this->check();
+        }
 
         if ($failure === null) {
             return Command::SUCCESS;

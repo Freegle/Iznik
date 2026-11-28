@@ -239,6 +239,50 @@ func TestCachedComponent_PanicReleasesWaiters(t *testing.T) {
 	assert.False(t, cached, "a panic must not be cached as an answer")
 }
 
+// A computation that outlives the caller's wait is not thrown away. The caller gets nothing this
+// time, the computation runs on, and its answer is cached for the next caller. A systemwide year
+// of UsersReplying takes longer than a request may wait; before this it was cut off at the
+// deadline every time, so it never finished and was never cached (Sentry GO-88).
+func TestCachedComponentWithin_SlowAnswerFinishesAfterTheCallerGivesUpAndIsCached(t *testing.T) {
+	resetComponentCache()
+	var calls int32
+	release := make(chan struct{})
+	compute := func() interface{} {
+		atomic.AddInt32(&calls, 1)
+		<-release
+		return "v"
+	}
+
+	start := time.Now()
+	first := cachedComponentWithin("slow-bg", time.Minute, 20*time.Millisecond, compute)
+	assert.Nil(t, first, "the caller that stopped waiting gets no answer")
+	assert.Less(t, time.Since(start), time.Second, "the caller stops waiting at its limit")
+
+	// A second caller while it is still running joins it rather than starting another, and
+	// also waits only up to its limit.
+	second := cachedComponentWithin("slow-bg", time.Minute, 20*time.Millisecond, compute)
+	assert.Nil(t, second)
+
+	close(release)
+	assert.Eventually(t, func() bool {
+		componentMu.Lock()
+		defer componentMu.Unlock()
+		_, cached := componentCache["slow-bg"]
+		return cached
+	}, 2*time.Second, 5*time.Millisecond, "the finished answer is cached")
+
+	third := cachedComponentWithin("slow-bg", time.Minute, 20*time.Millisecond, compute)
+	assert.Equal(t, "v", third)
+	assert.Equal(t, int32(1), atomic.LoadInt32(&calls), "one computation served all three")
+}
+
+// A caller whose answer arrives inside its wait gets it straight away.
+func TestCachedComponentWithin_FastAnswerIsReturned(t *testing.T) {
+	resetComponentCache()
+	got := cachedComponentWithin("fast", time.Minute, time.Second, func() interface{} { return "v" })
+	assert.Equal(t, "v", got)
+}
+
 func TestSortedHappiness_OrdersByCountThenLabel(t *testing.T) {
 	got := sortedHappiness(map[string]int{"Happy": 3, "Fine": 10, "Unhappy": 3})
 
