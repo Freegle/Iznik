@@ -164,10 +164,14 @@ describe('give/clearance: closing date', () => {
     await date.setValue('2020-01-01')
     await wrapper.find('.spin').trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('The closing date must be today or in the future.')
+    expect(wrapper.text()).toContain(
+      'The closing date must be today or in the future.'
+    )
 
     await date.setValue('2099-12-01')
     await flushPromises()
-    expect(wrapper.text()).not.toContain('The closing date must be today or in the future.')
+    expect(wrapper.text()).not.toContain(
+      'The closing date must be today or in the future.'
+    )
   })
 })
