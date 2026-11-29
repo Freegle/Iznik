@@ -180,21 +180,41 @@ func recomputeBulkAvailableNow(db *gorm.DB, msgid uint64) {
 // recordBulkOutcomeIfComplete inserts a Taken outcome row for a bulk offer once
 // its availablenow reaches zero, making the completed offer visible to every
 // legacy stats pipeline (heatmap, happiness, V1 readers). Called after either
-// recompute path. Idempotent: a second call when the post already has any outcome
-// (Taken, Received, Withdrawn or Expired; a legacy Partial row does not count) is a no-op, so a
-// closed post keeps its one outcome.
+// recompute path. Idempotent: a second call when the post already has an outcome its owner
+// recorded (Taken, Received or Withdrawn; a legacy Partial row does not count) is a no-op, so a
+// closed post keeps its one outcome. An expiry marker our jobs wrote is replaced by Taken.
 func recordBulkOutcomeIfComplete(db *gorm.DB, msgid uint64) {
 	var availablenow int
 	db.Table("messages").Select("availablenow").Where("id = ?", msgid).Scan(&availablenow)
 	if availablenow > 0 {
 		return
 	}
-	database.InsertSelect(db, "messages_outcomes",
-		"(msgid, outcome) "+
-			"SELECT ?, ? WHERE NOT EXISTS "+
-			"(SELECT 1 FROM messages_outcomes WHERE msgid = ? AND outcome != ?)",
-		msgid, utils.OUTCOME_TAKEN,
-		msgid, utils.OUTCOME_PARTIAL)
+	// An outcome the owner recorded stands. An expiry marker our jobs wrote (Expired, or Withdrawn
+	// with the comment Auto-expired) does not: Taken replaces it, as handleOutcome does when a member
+	// records Taken on an expired post.
+	db.Transaction(func(tx *gorm.DB) error {
+		var recorded int64
+		if err := tx.Table("messages_outcomes").
+			Where("msgid = ? AND outcome != ? AND NOT (outcome = ? OR (outcome = ? AND COALESCE(comments, '') = 'Auto-expired'))",
+				msgid, utils.OUTCOME_PARTIAL, utils.OUTCOME_EXPIRED, utils.OUTCOME_WITHDRAWN).
+			Count(&recorded).Error; err != nil || recorded > 0 {
+			return err
+		}
+
+		if err := tx.Table("messages_outcomes").
+			Where("msgid = ? AND (outcome = ? OR (outcome = ? AND COALESCE(comments, '') = 'Auto-expired'))",
+				msgid, utils.OUTCOME_EXPIRED, utils.OUTCOME_WITHDRAWN).
+			Delete(nil).Error; err != nil {
+			return err
+		}
+
+		return database.InsertSelect(tx, "messages_outcomes",
+			"(msgid, outcome) "+
+				"SELECT ?, ? WHERE NOT EXISTS "+
+				"(SELECT 1 FROM messages_outcomes WHERE msgid = ? AND outcome != ?)",
+			msgid, utils.OUTCOME_TAKEN,
+			msgid, utils.OUTCOME_PARTIAL).Error
+	})
 }
 
 // GetBulkEditOffer returns a bulk offer's catalogue for the logged-out owner
