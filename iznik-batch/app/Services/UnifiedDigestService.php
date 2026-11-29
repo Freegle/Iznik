@@ -1330,6 +1330,8 @@ class UnifiedDigestService
             // Withdrawn joins Taken/Received: all three mean the post is gone, and a member
             // newly inside the reach of a withdrawn post has nothing to reply to.
             //
+            // A TrashNothing member (tnuserid set) is a partner's member and gets no reach mail,
+            // as they get no daily digest.
             // keep-raw: spatial predicates (ST_Contains, ST_SRID, ST_GeomFromText) and the
             // JSON_EXTRACT point resolution have no query-builder equivalent.
             $recipientRows = collect(DB::select(
@@ -1348,6 +1350,7 @@ class UnifiedDigestService
                          SELECT 1 FROM messages_outcomes mo
                          WHERE mo.msgid = mg.msgid AND mo.outcome IN ('Taken', 'Received', 'Withdrawn')
                        )
+                   AND u.tnuserid IS NULL
                    AND u.deleted IS NULL AND (u.lastaccess IS NULL OR u.lastaccess > ?)$onlySql
                    AND m.added <= DATE_ADD(mg.arrival, INTERVAL ? MINUTE)
                    AND NOT EXISTS (
