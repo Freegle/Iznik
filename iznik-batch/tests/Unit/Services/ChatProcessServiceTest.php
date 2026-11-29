@@ -123,7 +123,7 @@ class ChatProcessServiceTest extends TestCase
 
         $msg = $this->createTestChatMessage($room, $replier, [
             'processingrequired' => 1, 'processingsuccessful' => 0,
-            'platform' => 1, 'refmsgid' => $message->id,
+            'platform' => 1, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
         ]);
 
         $this->service->processIncoming();
@@ -158,7 +158,7 @@ class ChatProcessServiceTest extends TestCase
 
         $msg = $this->createTestChatMessage($room, $replier, [
             'processingrequired' => 1, 'processingsuccessful' => 0,
-            'platform' => 1, 'refmsgid' => $message->id,
+            'platform' => 1, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
         ]);
 
         $this->service->processIncoming();
