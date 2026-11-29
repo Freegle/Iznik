@@ -43,7 +43,13 @@ vi.mock('~/composables/useBuildHead', () => ({ buildHead: () => ({}) }))
 vi.mock('~/composables/useMe', async () => {
   const { ref } = await import('vue')
   return {
-    useMe: () => ({ me: ref({ id: 1, email: 'freegler@example.com' }) }),
+    useMe: () => ({
+      me: ref({
+        id: 1,
+        email: 'freegler@example.com',
+        deleted: state.deleted ? '2026-11-01T00:00:00Z' : null,
+      }),
+    }),
   }
 })
 
@@ -100,6 +106,7 @@ describe('give/whoami: the post button', () => {
     state.postcodeValid = true
     state.noGroups = false
     state.closed = false
+    state.deleted = false
   })
 
   it('is enabled for a logged in member with a postcode and an open community', async () => {
@@ -130,5 +137,32 @@ describe('give/whoami: the post button', () => {
     const wrapper = await mountPage()
 
     expect(wrapper.find('.next-btn').attributes('disabled')).toBeDefined()
+  })
+
+  it('says why it is disabled when the community is closed', async () => {
+    state.closed = true
+
+    const wrapper = await mountPage()
+
+    expect(wrapper.text()).toContain(
+      'the community near your postcode is closed'
+    )
+  })
+
+  it('says why it is disabled when there is no valid postcode', async () => {
+    state.postcodeValid = false
+
+    const wrapper = await mountPage()
+
+    expect(wrapper.text()).toContain('enter your postcode')
+  })
+
+  it('is disabled, and says why, for a member whose account is deleted', async () => {
+    state.deleted = true
+
+    const wrapper = await mountPage()
+
+    expect(wrapper.find('.next-btn').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('restore your account')
   })
 })
