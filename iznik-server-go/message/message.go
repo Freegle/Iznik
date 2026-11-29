@@ -3156,7 +3156,8 @@ func handleReject(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 // rippling reach, so the post stops showing — and stops being reply-eligible —
 // in that group's area (#6). The post's reach grid (rippling_reach.polygon_cells)
 // is trimmed by the group's DPA-or-CGA area (groups.polyindex). If the reach lies
-// wholly within the rejected group, nothing remains, so the reach row is dropped.
+// wholly within the rejected group, nothing remains: the row is kept with an empty grid while the
+// post is live, and dropped once it is not.
 //
 // Errors are ignored on purpose: until the reach engine (PR A) is live there is no
 // rippling_reach table/row to clip, in which case this is a harmless no-op.
@@ -3235,18 +3236,31 @@ func clipReachCellsOnly(db *gorm.DB, msgid, gid uint64) {
 	if !reach.Intersects(group) {
 		return
 	}
-	if reach.Within(group) {
-		// Nothing valid remains: drop the reach row, exactly as the legacy
-		// path's wholly-within DELETE did.
+	if reach.Within(group) && !postIsLive(db, msgid) {
+		// Nothing valid remains and the post is gone, so there is no reach to keep.
 		db.Table("rippling_reach").Where("msgid = ?", msgid).Delete(nil)
 		return
 	}
+	// A reach wholly inside the rejecting community, on a post that is still live, is written back
+	// as an empty grid. The row stays, with its rejected_groups, so the expander does not start a
+	// fresh reach that ripples back into the refusing community; an empty grid admits nobody.
 
 	clipped := reach.Subtract(group).Encode()
 	db.Table("rippling_reach").Where("msgid = ?", msgid).Updates(map[string]interface{}{
 		"polygon_cells": clipped,
 		"inner_bound":   gorm.Expr("NULL"),
 	})
+}
+
+// postIsLive reports whether the post is not deleted and still has an undeleted copy on a
+// community it was posted to (any collection, so a post waiting in Pending counts).
+func postIsLive(db *gorm.DB, msgid uint64) bool {
+	var n int64
+	db.Table("messages_groups mg").
+		Joins("JOIN messages m ON m.id = mg.msgid").
+		Where("mg.msgid = ? AND mg.rippled_in = 0 AND mg.deleted = 0 AND m.deleted IS NULL", msgid).
+		Count(&n)
+	return n > 0
 }
 
 // RecordRippleEvent bumps the per-day counter for a rippling-out event (design §15/§16 —
