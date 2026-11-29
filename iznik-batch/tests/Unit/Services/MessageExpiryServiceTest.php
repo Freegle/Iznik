@@ -401,7 +401,8 @@ class MessageExpiryServiceTest extends TestCase
         MessageOutcome::create([
             'msgid' => $message->id,
             'outcome' => MessageOutcome::OUTCOME_EXPIRED,
-            'timestamp' => now()->subHour(),
+            // Older than a day: the age pass leaves a fresher Expired outcome alone so Extend can work.
+            'timestamp' => now()->subDays(2),
         ]);
 
         // Spatial index entry waiting for cleanup.
@@ -471,9 +472,18 @@ class MessageExpiryServiceTest extends TestCase
         $stats = $this->service->processDeadlineExpired();
         $this->assertEquals(1, $stats['processed']);
 
-        // Phase 2 — spatial-index expiry runs next; it finds the message via
-        // the "EXPIRED outcome exists" branch of getExpiredCandidates and must
-        // replace the Expired row rather than appending Withdrawn.
+        // Phase 2 — spatial-index expiry runs next. The Expired outcome is fresh, so it leaves the post
+        // alone: the deadline email offers Extend, which works by removing that outcome.
+        $count = $this->service->processExpiredFromSpatialIndex();
+        $this->assertEquals(0, $count);
+        $this->assertDatabaseHas('messages_outcomes', [
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_EXPIRED,
+        ]);
+
+        // A day later the age pass does withdraw it, replacing the Expired row rather than appending
+        // Withdrawn.
+        MessageOutcome::where('msgid', $message->id)->update(['timestamp' => now()->subDays(2)]);
         $count = $this->service->processExpiredFromSpatialIndex();
         $this->assertEquals(1, $count);
 
@@ -980,7 +990,8 @@ class MessageExpiryServiceTest extends TestCase
             MessageOutcome::create([
                 'msgid' => $message->id,
                 'outcome' => MessageOutcome::OUTCOME_EXPIRED,
-                'timestamp' => now()->subHour(),
+                // Older than a day: the age pass leaves a fresher Expired outcome alone so Extend can work.
+                'timestamp' => now()->subDays(2),
             ]);
 
             DB::table('messages_spatial')->insert([
