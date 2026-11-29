@@ -1,6 +1,7 @@
 package test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -89,4 +90,76 @@ func TestPatchMessageAllowsModeratedMemberToExtendDeadline(t *testing.T) {
 	var deadline string
 	db.Raw("SELECT COALESCE(DATE_FORMAT(deadline, '%Y-%m-%d'), '') FROM messages WHERE id = ?", msgID).Scan(&deadline)
 	assert.Equal(t, "2037-01-01", deadline)
+}
+
+// editFormFixture is a live post by a moderated member on a community with editing off, and the
+// body the edit form sends for it: every field, each carrying the stored value.
+func editFormFixture(t *testing.T, name string) (msgID uint64, token string, form map[string]interface{}) {
+	db := database.DBConn
+	prefix := uniquePrefix(name)
+
+	groupID := CreateTestGroup(t, prefix)
+	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
+	_, token = CreateTestSession(t, ownerID)
+	db.Exec("UPDATE memberships SET ourPostingStatus = 'MODERATED' WHERE userid = ? AND groupid = ?", ownerID, groupID)
+	db.Exec("UPDATE `groups` SET settings = JSON_OBJECT('allowedits', JSON_OBJECT('moderated', 0, 'group', 1)) WHERE id = ?", groupID)
+
+	itemName := "Kettle " + prefix
+	msgID = CreateTestMessage(t, ownerID, groupID, "OFFER: "+itemName+" (Somewhere)", 55.0, -1.0)
+	CreateTestMessageItem(t, msgID, CreateTestItem(t, itemName))
+	db.Exec("UPDATE messages SET textbody = 'original text' WHERE id = ?", msgID)
+
+	var locName string
+	db.Raw("SELECT l.name FROM messages m JOIN locations l ON l.id = m.locationid WHERE m.id = ?", msgID).Scan(&locName)
+
+	form = map[string]interface{}{
+		"id":                 msgID,
+		"groupid":            groupID,
+		"msgtype":            "Offer",
+		"item":               itemName,
+		"location":           locName,
+		"textbody":           "original text",
+		"attachments":        []uint64{},
+		"availablenow":       1,
+		"availableinitially": 1,
+		"deadline":           "2037-01-01",
+	}
+	return
+}
+
+func patchForm(t *testing.T, token string, form map[string]interface{}) int {
+	body, _ := json.Marshal(form)
+	req := httptest.NewRequest("PATCH", "/api/message?jwt="+token, strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req)
+	return resp.StatusCode
+}
+
+// The Extend link opens the edit form, which sends every field. A moderated member who changes
+// only the deadline is not changing the post's content, so the edit goes through.
+func TestPatchMessageAllowsModeratedMemberToExtendDeadlineWithFullEditForm(t *testing.T) {
+	db := database.DBConn
+	msgID, token, form := editFormFixture(t, "allowedits_fullform")
+
+	assert.Equal(t, 200, patchForm(t, token, form), "the unchanged form with a new deadline is allowed")
+
+	var deadline string
+	db.Raw("SELECT COALESCE(DATE_FORMAT(deadline, '%Y-%m-%d'), '') FROM messages WHERE id = ?", msgID).Scan(&deadline)
+	assert.Equal(t, "2037-01-01", deadline)
+}
+
+// The same form with the text changed is an edit of the content, and is refused.
+func TestPatchMessageRefusesModeratedMemberChangingTextInFullEditForm(t *testing.T) {
+	db := database.DBConn
+	msgID, token, form := editFormFixture(t, "allowedits_fullform_text")
+	form["textbody"] = "edited text"
+
+	assert.Equal(t, 403, patchForm(t, token, form))
+
+	var text, deadline string
+	db.Raw("SELECT textbody FROM messages WHERE id = ?", msgID).Scan(&text)
+	db.Raw("SELECT COALESCE(DATE_FORMAT(deadline, '%Y-%m-%d'), '') FROM messages WHERE id = ?", msgID).Scan(&deadline)
+	assert.Equal(t, "original text", text, "the text is unchanged")
+	assert.Equal(t, "", deadline, "and nothing else was written")
 }
