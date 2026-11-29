@@ -104,6 +104,71 @@ class ChatProcessServiceTest extends TestCase
     }
 
     /**
+     * A ban removes the membership, so the replier shares no community with the poster any more. The reply is still
+     * refused, because the post is on one community only and the replier is banned from it.
+     */
+    public function test_reply_suppressed_when_banned_from_the_only_group_of_the_post_without_membership(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+
+        $group = $this->createTestGroup();
+        $this->createMembership($poster, $group);
+        $message = $this->createTestMessage($poster, $group);
+
+        DB::table('users_banned')->insert([
+            'userid' => $replier->id, 'groupid' => $group->id, 'byuser' => $poster->id,
+        ]);
+
+        $msg = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 1, 'refmsgid' => $message->id,
+        ]);
+
+        $this->service->processIncoming();
+
+        $updated = DB::table('chat_messages')->where('id', $msg->id)->first();
+        $this->assertEquals(0, $updated->processingsuccessful, 'banned from every community of the post, so refused');
+        $this->assertEquals(ChatMessage::PROCESSFAIL_BANNED_IN_COMMON, $updated->processingfailreason);
+    }
+
+    /**
+     * Banned from one community of the post, but the post is also on another: the replier can still see it there.
+     */
+    public function test_reply_delivered_when_banned_from_only_one_of_the_groups_of_the_post(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+
+        $bannedGroup = $this->createTestGroup();
+        $otherGroup = $this->createTestGroup();
+        $this->createMembership($poster, $bannedGroup);
+        $this->createMembership($poster, $otherGroup);
+        $this->createMembership($replier, $otherGroup);
+        $message = $this->createTestMessage($poster, $bannedGroup);
+        DB::table('messages_groups')->insert([
+            'msgid' => $message->id, 'groupid' => $otherGroup->id, 'arrival' => now(), 'collection' => 'Approved',
+        ]);
+
+        DB::table('users_banned')->insert([
+            'userid' => $replier->id, 'groupid' => $bannedGroup->id, 'byuser' => $poster->id,
+        ]);
+
+        $msg = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 1, 'refmsgid' => $message->id,
+        ]);
+
+        $this->service->processIncoming();
+
+        $updated = DB::table('chat_messages')->where('id', $msg->id)->first();
+        $this->assertNotEquals(ChatMessage::PROCESSFAIL_BANNED_IN_COMMON, $updated->processingfailreason,
+            'a replier who can see the post on another community is not refused');
+    }
+
+    /**
      * The silence was the worst part: a suppressed reply looked identical to one that was
      * never written, so it got misdiagnosed. Record why on the message itself.
      */
@@ -445,6 +510,33 @@ class ChatProcessServiceTest extends TestCase
 
         $roster = DB::table('chat_roster')->where('chatid', $room->id)->where('userid', $user2->id)->first();
         $this->assertEquals(ChatRoster::STATUS_OFFLINE, $roster->status);
+    }
+
+    public function test_nudge_does_not_reopen_a_chat_the_other_person_closed(): void
+    {
+        $user1 = $this->createTestUser();
+        $user2 = $this->createTestUser();
+        $room = $this->createTestChatRoom($user1, $user2);
+
+        DB::table('chat_roster')->insert([
+            'chatid' => $room->id,
+            'userid' => $user2->id,
+            'status' => ChatRoster::STATUS_CLOSED,
+            'lastmsgseen' => null,
+            'lastmsgemailed' => null,
+        ]);
+
+        $this->createTestChatMessage($room, $user1, [
+            'type' => ChatMessage::TYPE_NUDGE,
+            'processingrequired' => 1,
+            'processingsuccessful' => 0,
+            'platform' => 1,
+        ]);
+
+        $this->service->processIncoming();
+
+        $roster = DB::table('chat_roster')->where('chatid', $room->id)->where('userid', $user2->id)->first();
+        $this->assertEquals(ChatRoster::STATUS_CLOSED, $roster->status, 'a nudge leaves the closed chat closed');
     }
 
     public function test_blocked_chat_stays_blocked_after_processing(): void
