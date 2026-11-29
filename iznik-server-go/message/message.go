@@ -3156,7 +3156,8 @@ func handleReject(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 // rippling reach, so the post stops showing — and stops being reply-eligible —
 // in that group's area (#6). The post's reach grid (rippling_reach.polygon_cells)
 // is trimmed by the group's DPA-or-CGA area (groups.polyindex). If the reach lies
-// wholly within the rejected group, nothing remains, so the reach row is dropped.
+// wholly within the rejected group, nothing remains: the row is kept with an empty grid while the
+// post is live, and dropped once it is not.
 //
 // Errors are ignored on purpose: until the reach engine (PR A) is live there is no
 // rippling_reach table/row to clip, in which case this is a harmless no-op.
@@ -3235,18 +3236,46 @@ func clipReachCellsOnly(db *gorm.DB, msgid, gid uint64) {
 	if !reach.Intersects(group) {
 		return
 	}
-	if reach.Within(group) {
-		// Nothing valid remains: drop the reach row, exactly as the legacy
-		// path's wholly-within DELETE did.
+	if reach.Within(group) && !postIsLive(db, msgid) {
+		// Nothing valid remains and the post is gone, so there is no reach to keep.
 		db.Table("rippling_reach").Where("msgid = ?", msgid).Delete(nil)
 		return
 	}
+	// A reach wholly inside the rejecting community, on a post that is still live, is written back
+	// as an empty grid. The row stays, with its rejected_groups, so the expander does not start a
+	// fresh reach that ripples back into the refusing community; an empty grid admits nobody.
 
 	clipped := reach.Subtract(group).Encode()
 	db.Table("rippling_reach").Where("msgid = ?", msgid).Updates(map[string]interface{}{
 		"polygon_cells": clipped,
 		"inner_bound":   gorm.Expr("NULL"),
 	})
+}
+
+// moderatedMemberMayNotEdit reports whether the poster is a moderated member (NULL, empty or
+// MODERATED ourPostingStatus) of a community where the post is live and the community's
+// "Moderated members can edit?" setting is No. A missing setting means Yes.
+func moderatedMemberMayNotEdit(db *gorm.DB, posterid, msgid uint64) bool {
+	var n int64
+	db.Table("messages_groups mg").
+		Joins("JOIN `groups` g ON g.id = mg.groupid").
+		Joins("JOIN memberships m ON m.groupid = mg.groupid AND m.userid = ?", posterid).
+		Where("mg.msgid = ? AND mg.collection = ? AND mg.deleted = 0", msgid, utils.COLLECTION_APPROVED).
+		Where("(m.ourPostingStatus IS NULL OR m.ourPostingStatus = '' OR m.ourPostingStatus = ?)", utils.POSTING_STATUS_MODERATED).
+		Where("JSON_UNQUOTE(JSON_EXTRACT(g.settings, '$.allowedits.moderated')) IN ('0', 'false')").
+		Count(&n)
+	return n > 0
+}
+
+// postIsLive reports whether the post is not deleted and still has an undeleted copy on a
+// community it was posted to (any collection, so a post waiting in Pending counts).
+func postIsLive(db *gorm.DB, msgid uint64) bool {
+	var n int64
+	db.Table("messages_groups mg").
+		Joins("JOIN messages m ON m.id = mg.msgid").
+		Where("mg.msgid = ? AND mg.rippled_in = 0 AND mg.deleted = 0 AND m.deleted IS NULL", msgid).
+		Count(&n)
+	return n > 0
 }
 
 // RecordRippleEvent bumps the per-day counter for a rippling-out event (design §15/§16 —
@@ -4613,6 +4642,13 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 
 	if !isOwner && !isMod {
 		return fiber.NewError(fiber.StatusForbidden, "Not allowed to modify this message")
+	}
+
+	// A moderated member cannot edit a live post on a community that has "Moderated members can
+	// edit?" set to No (settings.allowedits.moderated). A moderator editing the post is not affected,
+	// and nor is an edit coming through the TrashNothing partner path.
+	if isOwner && !isMod && !fromPartner && moderatedMemberMayNotEdit(db, fromuser, req.ID) {
+		return fiber.NewError(fiber.StatusForbidden, "This community does not let moderated members edit their posts")
 	}
 
 	// An automatic split's items can only be taken off the list or recounted; the
@@ -7247,6 +7283,12 @@ func handleMove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 		return fiber.NewError(fiber.StatusForbidden, "Not a moderator on the target group")
 	}
 
+	// Read the communities it leaves and its poster before the DELETE removes the rows.
+	var fromGroups []uint64
+	db.Table("messages_groups").Where("msgid = ?", req.ID).Pluck("groupid", &fromGroups)
+	var posterID uint64
+	db.Table("messages").Select("fromuser").Where("id = ?", req.ID).Scan(&posterID)
+
 	// Use a transaction to ensure DELETE + INSERT are atomic.
 	// Without this, a failure after DELETE would orphan the message.
 	err := db.Transaction(func(tx *gorm.DB) error {
@@ -7280,6 +7322,28 @@ func handleMove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to move message: "+err.Error())
 	}
+
+	// Log the move against every community it left and the one it went to, so each community's
+	// moderators see who moved it. There is no Moved log subtype, so it is an Edit with the
+	// destination in the text.
+	var names []struct {
+		ID        uint64
+		Nameshort string
+	}
+	db.Table("`groups`").Select("id, nameshort").Where("id IN ?", append(append([]uint64{}, fromGroups...), *req.Groupid)).Scan(&names)
+	nameOf := map[uint64]string{}
+	for _, n := range names {
+		nameOf[n.ID] = n.Nameshort
+	}
+	for _, from := range fromGroups {
+		if from == *req.Groupid {
+			continue
+		}
+		text := fmt.Sprintf("Moved from %s to %s", nameOf[from], nameOf[*req.Groupid])
+		logModAction(db, flog.LOG_TYPE_MESSAGE, flog.LOG_SUBTYPE_EDIT, from, posterID, myid, req.ID, 0, text)
+	}
+	logModAction(db, flog.LOG_TYPE_MESSAGE, flog.LOG_SUBTYPE_EDIT, *req.Groupid, posterID, myid, req.ID, 0,
+		fmt.Sprintf("Moved to %s", nameOf[*req.Groupid]))
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }

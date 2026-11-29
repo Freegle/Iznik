@@ -2408,7 +2408,8 @@ func rejectChatMessage(c *fiber.Ctx, db *gorm.DB, myid uint64, msgID uint64) err
 	// Auto-approve any ModMail messages after this one
 	autoApproveModmails(db, myid, msg.Chatid, msgID)
 
-	// Find and reject all identical pending messages from last 24 hours (spam flood prevention).
+	// Find and reject all identical pending messages from the same sender in the last 24 hours (spam
+	// flood prevention). Another member's identical text is not a repeat and stays pending.
 	// Only a message with text has an identity to match on: an image-only message has empty text, which
 	// every other image-only message shares. A twin another moderator is holding is theirs to decide, so
 	// it is left pending and held, and so is a twin outside the queue this moderator may act on.
@@ -2421,7 +2422,7 @@ func rejectChatMessage(c *fiber.Ctx, db *gorm.DB, myid uint64, msgID uint64) err
 	if msg.Message != "" {
 		cutoff := time.Now().Add(-24 * time.Hour).Format("2006-01-02 15:04:05")
 		db.Table("chat_messages").Select("id, chatid, userid").
-			Where("date >= ? AND reviewrequired = 1 AND message = ? AND id != ?", cutoff, msg.Message, msgID).
+			Where("date >= ? AND reviewrequired = 1 AND message = ? AND userid = ? AND id != ?", cutoff, msg.Message, msg.Userid, msgID).
 			Where("id NOT IN (SELECT msgid FROM chat_messages_held WHERE userid != ?)", myid).
 			Scan(&dups)
 	}
