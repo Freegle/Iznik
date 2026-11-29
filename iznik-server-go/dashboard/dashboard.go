@@ -232,7 +232,7 @@ func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwid
 	if ttl <= 0 {
 		return compute()
 	}
-	return cachedComponent(componentCacheKey(comp, groupIDs, startQ, endQ, systemwide), ttl, compute)
+	return cachedComponentWithin(componentCacheKey(comp, groupIDs, startQ, endQ, systemwide), ttl, componentWait, compute)
 }
 
 // rangeDaysBetween is how many days the requested dashboard range spans, used only to pick
@@ -369,6 +369,33 @@ const dashboardBatch = 1500
 // caller always gets a reply, even an empty one, and stops retrying.
 const dashboardDeadline = 40 * time.Second
 
+// usersReplyingDeadline is longer than a request waits (componentWait), on purpose. A
+// systemwide year of UsersReplying is 2.65 million messages_groups rows naming 630,000 posts
+// whose replies have to be counted: timed in parts on production in November 2026 at about
+// 65s on the read node (14s for the window scan, about 50s for 420 reply batches), and slower
+// on the busier node apiv2 reads from, so at the 40s deadline it was
+// cut off every time, never finished, was never cached, and the widget was always empty
+// (Sentry GO-88). Allowed this long it finishes in the background after the first request
+// stops waiting, and is served from the 30-minute cache from then on. Single-flight in the
+// cache means reloads join that one computation rather than starting more.
+const usersReplyingDeadline = 3 * time.Minute
+
+// usersReplyingSlots limits how many UsersReplying computations run at once, per process.
+var usersReplyingSlots = make(chan struct{}, 2)
+
+// acquireSlot takes one of slots, waiting at most wait. ok is false if none came free; the
+// caller then does not run.
+func acquireSlot(slots chan struct{}, wait time.Duration) (release func(), ok bool) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case slots <- struct{}{}:
+		return func() { <-slots }, true
+	case <-timer.C:
+		return func() {}, false
+	}
+}
+
 // arrivalWindow is one bounded sub-range of a dashboard date range, as produced by
 // arrivalWindows: scan it as [Start, End) normally, or [Start, End] when LastInclusive - the
 // final window keeps the replaced single statements' "arrival <= endQ" semantics (endQ is the
@@ -466,7 +493,16 @@ func getUsersReplying(groupIDs []uint64, startQ, endQ string) []map[string]inter
 	if len(groupIDs) == 0 {
 		return []map[string]interface{}{}
 	}
-	ctx, cancel := dashboardContext(dashboardDeadline, "users_replying", len(groupIDs), startQ, endQ)
+	// At most usersReplyingSlots of these run at once, whatever the scope: each can now run for
+	// minutes after its request has gone, so without a limit a moderator changing the date
+	// range, or several with different groups, would stack them on the database.
+	release, ok := acquireSlot(usersReplyingSlots, componentWait)
+	if !ok {
+		return []map[string]interface{}{}
+	}
+	defer release()
+
+	ctx, cancel := dashboardContext(usersReplyingDeadline, "users_replying", len(groupIDs), startQ, endQ)
 	defer cancel()
 	db := database.DBConn.WithContext(ctx)
 
@@ -639,15 +675,23 @@ func getModeratorsActive(groupIDs []uint64) []map[string]interface{} {
 		Lastactive *string
 	}
 
-	// MAX(arrival) rather than ORDER BY approvedat DESC LIMIT 1: the covering
-	// index is lastapproved (approvedby, groupid, arrival), so MAX over its
-	// suffix resolves each membership's subquery as a single index seek.
-	// Sorting by approvedat - which is NOT in any index - forced a read and
-	// filesort of the mod's entire approval history PER MEMBERSHIP ROW: a
-	// support dashboard spanning ~450 groups (~1,200 rows) ran 8-12 MINUTES,
-	// and reloads stacked 19+ copies, pinning db3's CPU (recurring monit
-	// alerts, worst captured 725s). For "when was this mod last active",
-	// the arrival of the last message they approved is the same signal.
+	// Each membership's subquery reads ONE index entry: the newest one under
+	// (approvedby, groupid) in the covering index lastapproved (approvedby,
+	// groupid, arrival), read backwards. Two things are needed for that, and
+	// both were missing once:
+	//
+	//   - FORCE INDEX. The index statistics on production put the
+	//     cardinality of approvedby and groupid at 21, so the optimiser
+	//     picked the groupid index and read every message of the group per
+	//     membership.
+	//   - ORDER BY the whole index key DESC LIMIT 1, not MAX(arrival). In a
+	//     dependent subquery MAX is not turned into a seek: it read every
+	//     approval of that moderator in that group, up to 430,000 rows.
+	//
+	// Measured on production for the 496-community scope (1,408
+	// memberships): 14s with MAX and the forced index, 0.2s like this. The
+	// arrival of the last message a moderator approved is the "last active"
+	// signal; approvedat is not in any index and must not be sorted on.
 	//
 	// The 30s ceiling is the backstop: if this ever regresses, the query dies
 	// instead of stacking - a missing widget beats a downed write node.
@@ -656,7 +700,9 @@ func getModeratorsActive(groupIDs []uint64) []map[string]interface{} {
 
 	var mods []ModRow
 	db.WithContext(ctx).Table("memberships").
-		Select("userid, (SELECT MAX(messages_groups.arrival) FROM messages_groups WHERE messages_groups.approvedby = memberships.userid AND messages_groups.groupid = memberships.groupid) AS lastactive").
+		Select("userid, (SELECT messages_groups.arrival FROM messages_groups FORCE INDEX (lastapproved) "+
+			"WHERE messages_groups.approvedby = memberships.userid AND messages_groups.groupid = memberships.groupid "+
+			"ORDER BY messages_groups.approvedby DESC, messages_groups.groupid DESC, messages_groups.arrival DESC LIMIT 1) AS lastactive").
 		Where("groupid IN (?) AND role IN (?, ?)", groupIDs, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
 		Having("lastactive IS NOT NULL").
 		Scan(&mods)

@@ -1,6 +1,7 @@
 package newsfeed
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	stdlog "log"
@@ -17,6 +18,7 @@ import (
 	"github.com/freegle/iznik-server-go/log"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/queue"
+	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
 	"github.com/freegle/iznik-server-go/spatial"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
@@ -1215,7 +1217,8 @@ func Post(c *fiber.Ctx) error {
 
 			if currentSeenID == 0 || req.ID > currentSeenID {
 				_ = database.RetryOnDeadlock("newsfeed seen", func() error {
-					return db.Table("newsfeed_users").Clauses(clause.Insert{Modifier: "REPLACE"}).
+					// The member may have been deleted while this request ran (Sentry GO-9H).
+					return db.WithContext(sentrylogpackage.ExpectMemberGone(context.Background())).Table("newsfeed_users").Clauses(clause.Insert{Modifier: "REPLACE"}).
 						Create(map[string]interface{}{"userid": myid, "newsfeedid": req.ID}).Error
 				})
 			}
@@ -1239,7 +1242,8 @@ func Post(c *fiber.Ctx) error {
 
 		if highestNewsfeedID > 0 {
 			_ = database.RetryOnDeadlock("newsfeed seen all", func() error {
-				return db.Table("newsfeed_users").Clauses(clause.Insert{Modifier: "REPLACE"}).
+				// The member may have been deleted while this request ran (Sentry GO-9H).
+				return db.WithContext(sentrylogpackage.ExpectMemberGone(context.Background())).Table("newsfeed_users").Clauses(clause.Insert{Modifier: "REPLACE"}).
 					Create(map[string]interface{}{"userid": myid, "newsfeedid": highestNewsfeedID}).Error
 			})
 		}

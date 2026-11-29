@@ -23,7 +23,8 @@ use Illuminate\Support\Facades\DB;
 class BacklogCheck extends AbstractOutcomeCheck
 {
     /**
-     * @param  callable(\Illuminate\Database\Query\Builder):void  $pending
+     * @param  callable(\Illuminate\Database\Query\Builder, CarbonInterface):void  $pending  Narrows the query to
+     *                                                                                    the pending rows; also given the age cutoff.
      */
     public function __construct(
         string $slug,
@@ -49,7 +50,7 @@ class BacklogCheck extends AbstractOutcomeCheck
         $cutoff = $now->copy()->subMinutes($this->maxAgeMinutes);
 
         $query = DB::table($this->table)->where($this->ageColumn, '<', $cutoff);
-        ($this->pending)($query);
+        ($this->pending)($query, $cutoff);
 
         $count = $query->count();
 
