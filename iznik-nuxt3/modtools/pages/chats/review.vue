@@ -110,7 +110,7 @@ watch(work, (newVal, oldVal) => {
 })
 
 // Methods
-function loadMore($state) {
+async function loadMore($state) {
   if (messages.value.length === 0) {
     // Data hasn't loaded yet — don't complete or we'll never load more.
     $state.loaded()
@@ -118,6 +118,14 @@ function loadMore($state) {
   }
 
   if (show.value < messages.value.length) {
+    show.value++
+    $state.loaded()
+    return
+  }
+
+  // Everything loaded is on show: ask the server for the next page of the queue.
+  const added = await chatStore.fetchMoreReviewChatsMT(REVIEWCHAT)
+  if (added > 0) {
     show.value++
     $state.loaded()
   } else {
