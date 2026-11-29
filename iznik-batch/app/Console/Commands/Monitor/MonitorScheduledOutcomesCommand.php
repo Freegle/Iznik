@@ -18,6 +18,8 @@ use Symfony\Component\Console\Attribute\AsCommand;
  * escalates to Sentry (\Sentry\captureMessage, guarded by function_exists
  * exactly like EmailHealthCommand/TNSyncCommand) plus Log::warning, then exits
  * non-zero so the breach shows as a red badge in the cron-jobs sysadmin tab.
+ * The scheduler's own report of that exit is not sent, as it would only repeat
+ * the breach (App\Console\SelfReportedFailures).
  * WARNING-severity breaches are published to the status dot and logged, but
  * neither page Sentry nor fail the command — a host that needs a reboot for a
  * fortnight should show amber, not fire an alert every 10 minutes. SKIPPED

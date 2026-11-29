@@ -110,6 +110,10 @@ func (l logger) Trace(ctx context.Context, begin time.Time, fc func() (string, i
 			// the raw error, and with them the address that was already taken.
 			fmt.Println("DUPLICATE (expected) ", ScrubMessage(err.Error()))
 			return
+		} else if memberGoneExpected(ctx, err) {
+			// The member's account was deleted while their request was running.
+			fmt.Println("MEMBER GONE (expected) ", err.Error())
+			return
 		} else {
 			fmt.Println("TRACE ", err.Error())
 			capture(ctx, err, fc)

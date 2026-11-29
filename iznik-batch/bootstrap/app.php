@@ -15,6 +15,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         \Sentry\Laravel\Integration::handles($exceptions);
+        $exceptions->dontReportWhen(fn (\Throwable $e) => \App\Console\SelfReportedFailures::alreadyReported($e));
     })->create();
 
 // Our console kernel discovers the commands under app/Console/Commands once per

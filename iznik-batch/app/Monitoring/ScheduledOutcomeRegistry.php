@@ -358,15 +358,17 @@ class ScheduledOutcomeRegistry
             // flagged past $backlogMin = the chat processor is stuck. A reply
             // waiting for its sender to confirm it (chat_prompts.heldchatmsgid),
             // and what the sender wrote after it while the question is open, are
-            // left flagged on purpose, so they are not backlog.
+            // left flagged on purpose, so they are not backlog. Once the sender
+            // answers, the wait runs from the answer: a reply written hours ago
+            // and answered a minute ago has waited a minute.
             (new BacklogCheck(
                 'chats:process-incoming',
                 'chat_messages',
                 'date',
                 $backlogMin,
-                fn ($q) => $q->where('processingrequired', 1)
+                fn ($q, CarbonInterface $cutoff) => $q->where('processingrequired', 1)
                     // keep-raw: the shared correlated EXISTS of ChatMessage::heldByQuestionSql, which two subqueries over chat_prompts and an OR make impossible to state with the builder.
-                    ->whereRaw('NOT '.ChatMessage::heldByQuestionSql('chat_messages', true)),
+                    ->whereRaw('NOT '.ChatMessage::heldOrReleasedSinceSql('chat_messages'), [$cutoff, $cutoff]),
             ))
                 ->describedAs('Incoming chat-message processing queue not backing up')
                 ->inCategory('cursor-staleness'),

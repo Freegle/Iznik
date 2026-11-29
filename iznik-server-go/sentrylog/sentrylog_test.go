@@ -301,3 +301,46 @@ func TestTraceOtherErrorUnderTheMarkIsStillReported(t *testing.T) {
 	assert.Contains(t, out, "TRACE")
 	assert.NotContains(t, out, "DUPLICATE (expected)")
 }
+
+// The real wording of the two reports (Sentry GO-9G, GO-9H): a write for a member whose users row
+// had been deleted in the same second.
+const memberGoneFK = "Cannot add or update a child row: a foreign key constraint fails (`iznik`.`newsfeed_users`, " +
+	"CONSTRAINT `newsfeed_users_ibfk_1` FOREIGN KEY (`userid`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT)"
+
+func TestTraceMemberGoneUnderTheMarkIsLoggedNotReported(t *testing.T) {
+	l := newTestLogger(logger2.Error, 0, true)
+	fk := &mysql.MySQLError{Number: 1452, SQLState: [5]byte{'2', '3', '0', '0', '0'}, Message: memberGoneFK}
+	out := captureStdout(func() {
+		l.Trace(ExpectMemberGone(context.Background()), time.Now(), func() (string, int64) {
+			return "REPLACE INTO newsfeed_users", 0
+		}, fk)
+	})
+	assert.Contains(t, out, "MEMBER GONE (expected)")
+	assert.NotContains(t, out, "TRACE")
+}
+
+func TestTraceMemberGoneWithoutTheMarkIsStillReported(t *testing.T) {
+	l := newTestLogger(logger2.Error, 0, true)
+	fk := &mysql.MySQLError{Number: 1452, Message: memberGoneFK}
+	out := captureStdout(func() {
+		l.Trace(context.Background(), time.Now(), func() (string, int64) {
+			return "REPLACE INTO newsfeed_users", 0
+		}, fk)
+	})
+	assert.Contains(t, out, "TRACE")
+	assert.NotContains(t, out, "MEMBER GONE (expected)")
+}
+
+func TestTraceForeignKeyToAnotherTableUnderTheMarkIsStillReported(t *testing.T) {
+	// The mark covers the member's own row going. A missing newsfeed item, say, is a fault.
+	l := newTestLogger(logger2.Error, 0, true)
+	fk := &mysql.MySQLError{Number: 1452, Message: "Cannot add or update a child row: a foreign key constraint fails " +
+		"(`iznik`.`newsfeed_users`, CONSTRAINT `newsfeed_users_ibfk_2` FOREIGN KEY (`newsfeedid`) REFERENCES `newsfeed` (`id`))"}
+	out := captureStdout(func() {
+		l.Trace(ExpectMemberGone(context.Background()), time.Now(), func() (string, int64) {
+			return "REPLACE INTO newsfeed_users", 0
+		}, fk)
+	})
+	assert.Contains(t, out, "TRACE")
+	assert.NotContains(t, out, "MEMBER GONE (expected)")
+}
