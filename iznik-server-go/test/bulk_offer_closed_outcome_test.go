@@ -46,11 +46,11 @@ func TestBulkLastItemGoneReplacesAnExpiryMarkerWithTaken(t *testing.T) {
 		name, outcome string
 		comments      interface{}
 	}{
-		{"expired", utils.OUTCOME_EXPIRED, nil},
-		{"autowithdrawn", utils.OUTCOME_WITHDRAWN, "Auto-expired"},
+		{"exp", utils.OUTCOME_EXPIRED, nil},
+		{"autow", utils.OUTCOME_WITHDRAWN, "Auto-expired"},
 	} {
 		t.Run(marker.name, func(t *testing.T) {
-			prefix := uniquePrefix("bulkexp_" + marker.name)
+			prefix := uniquePrefix("bx" + marker.name)
 			groupID := CreateTestGroup(t, prefix)
 			ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
 			CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
