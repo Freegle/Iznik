@@ -533,13 +533,18 @@ class RippleReplyService
             ->where('status', 'held')
             ->get();
 
+        // A reply and its photos are one row each; the replier is told once per chat.
+        $told = [];
         foreach ($held as $row) {
             DB::table('rippling_held_replies')->where('id', $row->id)->update([
                 'status' => 'taken-gone',
                 'releasedat' => now(),
             ]);
             $this->recordEvent('taken_gone');
-            $this->notifyReplierGone($row);
+            if (! isset($told[$row->chatid])) {
+                $told[$row->chatid] = true;
+                $this->notifyReplierGone($row);
+            }
         }
 
         return $held->count();
