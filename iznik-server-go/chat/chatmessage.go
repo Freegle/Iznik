@@ -1251,7 +1251,7 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 		Select("fromuser, groupid").
 		Joins("INNER JOIN messages_groups ON messages_groups.msgid = messages.id").
 		Joins("INNER JOIN users ON users.id = messages.fromuser").
-		Where("messages.id = ? AND users.deleted IS NULL AND messages_groups.rippled_in = 0", payload.Refmsgid).
+		Where("messages.id = ? AND users.deleted IS NULL AND messages_groups.rippled_in = 0 AND messages_groups.deleted = 0", payload.Refmsgid).
 		Order("messages_groups.groupid").
 		Limit(1).
 		Scan(&m)
