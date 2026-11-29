@@ -20,6 +20,7 @@ func TestRapidLocationChangeFlagsTheMemberWithAPlainReason(t *testing.T) {
 	groupID := CreateTestGroup(t, prefix)
 	member := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
 	CreateTestMembership(t, member, groupID, utils.ROLE_MEMBER)
+	t.Cleanup(func() { db.Exec("DELETE FROM logs WHERE user = ?", member) })
 
 	for i := 0; i < user.RapidLocationChangeThreshold; i++ {
 		db.Exec("INSERT INTO logs (timestamp, type, subtype, user, byuser, text) VALUES (NOW(), ?, ?, ?, ?, ?)",
