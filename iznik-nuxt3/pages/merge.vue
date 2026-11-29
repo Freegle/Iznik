@@ -24,7 +24,16 @@
               <strong>{{ merge.user2.name }} <span v-if="merge.user2.email">({{ merge.user2.email }})</span></strong> You have signed in to this with {{ u2logins }}.
           </li>
         </ul>
-        <NoticeMessage v-if="failed" variant="danger" class="mb-2">
+        <NoticeMessage v-if="alreadyCombined" variant="info" class="mb-2">
+          These accounts are already combined, so there is nothing more to do.
+        </NoticeMessage>
+        <NoticeMessage v-else-if="refusedReason" variant="danger" class="mb-2">
+          <p>Sorry, we can't do that. {{ refusedReason }}</p>
+          <p>
+            If you need help, contact our support volunteers at <SupportLink />.
+          </p>
+        </NoticeMessage>
+        <NoticeMessage v-else-if="failed" variant="danger" class="mb-2">
           <p>
             Sorry, that didn't work, and nothing has been changed. Please try
             again, or contact our support volunteers at
@@ -128,6 +137,28 @@ const rejected = ref(false)
 const preferred = ref(null)
 const mergeComplete = ref(false)
 const failed = ref(false)
+// The server's reason when it refused (400, 403, 404), which trying again cannot change.
+const refusedReason = ref(null)
+// The offer was accepted before (409): the accounts are one already.
+const alreadyCombined = ref(false)
+
+// Sort a failed call into what the member is told.
+function noteFailure(e) {
+  const status = e?.response?.status
+  if (status === 409) {
+    alreadyCombined.value = true
+  } else if (status >= 400 && status < 500 && e.response.data?.message) {
+    refusedReason.value = e.response.data.message
+  } else {
+    failed.value = true
+  }
+}
+
+function clearFailure() {
+  failed.value = false
+  refusedReason.value = null
+  alreadyCombined.value = false
+}
 
 // Initial fetch of merge data
 try {
@@ -181,7 +212,7 @@ function mergeit() {
 }
 
 async function reject() {
-  failed.value = false
+  clearFailure()
 
   try {
     await api.merge.reject({
@@ -193,12 +224,12 @@ async function reject() {
 
     rejected.value = true
   } catch (e) {
-    failed.value = true
+    noteFailure(e)
   }
 }
 
 async function combine(callback) {
-  failed.value = false
+  clearFailure()
 
   try {
     await api.merge.accept({
@@ -213,7 +244,7 @@ async function combine(callback) {
 
     mergeComplete.value = true
   } catch (e) {
-    failed.value = true
+    noteFailure(e)
   }
 
   callback()
