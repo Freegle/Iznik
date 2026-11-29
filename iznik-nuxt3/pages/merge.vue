@@ -142,13 +142,31 @@ const refusedReason = ref(null)
 // The offer was accepted before (409): the accounts are one already.
 const alreadyCombined = ref(false)
 
+// Server replies worded for developers, not members. These fall back to the general message.
+const DEVELOPER_WORDING = [
+  'Missing parameters',
+  'Missing id or uid',
+  'Invalid parameters',
+  'Invalid action',
+  'User mismatch',
+  'Not found',
+  'Not logged in',
+  'Permission denied',
+]
+
 // Sort a failed call into what the member is told.
 function noteFailure(e) {
   const status = e?.response?.status
+  const message = e?.response?.data?.message
   if (status === 409) {
     alreadyCombined.value = true
-  } else if (status >= 400 && status < 500 && e.response.data?.message) {
-    refusedReason.value = e.response.data.message
+  } else if (
+    status >= 400 &&
+    status < 500 &&
+    message &&
+    !DEVELOPER_WORDING.includes(message)
+  ) {
+    refusedReason.value = message
   } else {
     failed.value = true
   }
