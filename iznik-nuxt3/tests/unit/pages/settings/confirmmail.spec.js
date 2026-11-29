@@ -22,9 +22,11 @@ vi.mock('~/composables/useBuildHead', () => ({
   buildHead: () => ({}),
 }))
 
+const meState = vi.hoisted(() => ({ emails: undefined }))
+
 vi.mock('~/composables/useMe', () => ({
   useMe: () => ({
-    me: ref({ id: 1, email: 'freegler@example.com' }),
+    me: ref({ id: 1, email: 'freegler@example.com', emails: meState.emails }),
   }),
 }))
 
@@ -56,6 +58,7 @@ function mountPage() {
 describe('pages/settings/confirmmail/[key].vue', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    meState.emails = undefined
     globalThis.__mockAuthStore = {
       user: { id: 1, email: 'freegler@example.com' },
       saveAndGet: vi.fn().mockResolvedValue({}),
@@ -117,7 +120,7 @@ describe('pages/settings/confirmmail/[key].vue', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(wrapper.text()).toContain('already confirmed')
+    expect(wrapper.text()).toContain('all confirmed')
     expect(wrapper.text()).not.toContain('Verification Failed')
   })
 
@@ -141,6 +144,27 @@ describe('pages/settings/confirmmail/[key].vue', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Verification Failed')
-    expect(wrapper.text()).not.toContain('already confirmed')
+    expect(wrapper.text()).not.toContain('all confirmed')
+  })
+
+  it('uses the addresses it already has rather than fetching the member again', async () => {
+    // A fetch on the failure path is a second request that could itself fail. The member is already
+    // loaded with their addresses, so those are used.
+    meState.emails = [
+      {
+        email: 'freegler@example.com',
+        preferred: true,
+        validated: '2026-11-28T10:00:00Z',
+      },
+    ]
+    globalThis.__mockAuthStore.saveAndGet = vi
+      .fn()
+      .mockRejectedValue(new Error('Validation key refused'))
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(globalThis.__mockAuthStore.fetchUser).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('all confirmed')
   })
 })
