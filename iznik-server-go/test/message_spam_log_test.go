@@ -10,9 +10,9 @@ import (
 )
 
 // Delete as Spam is a recorded moderator action: the member's log names the moderator and the
-// community, and a post with no copy left no longer holds its RFC822 id, so the same message
-// arriving again is not read as a duplicate of a dead row.
-func TestSpamLeavesLogEntryAndReleasesMessageId(t *testing.T) {
+// community. The post keeps its RFC822 id: that id is unique, so the same spam mail arriving
+// again fails as a duplicate and is dropped instead of coming back into the pending queue.
+func TestSpamLeavesLogEntryAndKeepsMessageId(t *testing.T) {
 	prefix := uniquePrefix("spam_log")
 	db := database.DBConn
 
@@ -36,5 +36,7 @@ func TestSpamLeavesLogEntryAndReleasesMessageId(t *testing.T) {
 
 	var messageid *string
 	db.Raw("SELECT messageid FROM messages WHERE id = ?", msgID).Scan(&messageid)
-	assert.Nil(t, messageid, "the last copy is gone, so the post lets go of its message id")
+	if assert.NotNil(t, messageid, "the spam post keeps its message id") {
+		assert.Equal(t, prefix+"@test.invalid", *messageid, "so the same mail arriving again is refused as a duplicate")
+	}
 }
