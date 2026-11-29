@@ -212,7 +212,9 @@ class RippleReplyService
         }
 
         $id = (int) DB::table('rippling_held_replies')->insertGetId($row);
-        $this->recordEvent('held');
+        if (! $this->isPhotoRow($chatmsgid)) {
+            $this->recordEvent('held');
+        }
 
         return $id;
     }
@@ -413,7 +415,9 @@ class RippleReplyService
             }
 
             $this->release((int) $row->id, 'delayed');
-            $released++;
+            if (! $this->isPhotoRow((int) $row->chatmsgid)) {
+                $released++;
+            }
         }
 
         if ($released > 0) {
@@ -421,6 +425,15 @@ class RippleReplyService
         }
 
         return $released;
+    }
+
+    /**
+     * A photo sent with a held reply is its own chat message with its own row, so that it is withheld, released and
+     * dropped with the reply. It is not a reply of its own: counts and events skip it, so one reply counts once.
+     */
+    private function isPhotoRow(int $chatmsgid): bool
+    {
+        return DB::table('chat_messages')->where('id', $chatmsgid)->where('type', ChatMessage::TYPE_IMAGE)->exists();
     }
 
     /**
@@ -492,7 +505,9 @@ class RippleReplyService
                 continue;
             }
             $this->release($row->id, 'covered');
-            $released++;
+            if (! $this->isPhotoRow((int) $row->chatmsgid)) {
+                $released++;
+            }
         }
 
         if ($released > 0) {
@@ -514,11 +529,15 @@ class RippleReplyService
             ->where('status', 'held')
             ->get();
 
+        $replies = 0;
         foreach ($held as $row) {
             $this->release($row->id, $reason);
+            if (! $this->isPhotoRow((int) $row->chatmsgid)) {
+                $replies++;
+            }
         }
 
-        return $held->count();
+        return $replies;
     }
 
     /**
@@ -535,19 +554,24 @@ class RippleReplyService
 
         // A reply and its photos are one row each; the replier is told once per chat.
         $told = [];
+        $gone = 0;
         foreach ($held as $row) {
             DB::table('rippling_held_replies')->where('id', $row->id)->update([
                 'status' => 'taken-gone',
                 'releasedat' => now(),
             ]);
-            $this->recordEvent('taken_gone');
+            $isPhoto = $this->isPhotoRow((int) $row->chatmsgid);
+            if (! $isPhoto) {
+                $this->recordEvent('taken_gone');
+                $gone++;
+            }
             if (! isset($told[$row->chatid])) {
                 $told[$row->chatid] = true;
                 $this->notifyReplierGone($row);
             }
         }
 
-        return $held->count();
+        return $gone;
     }
 
     /**
@@ -627,8 +651,11 @@ class RippleReplyService
             [$ripplingRowId]
         );
 
-        $this->recordEvent('released');
-        $this->recordEvent("released_{$reason}");
+        $chatmsgid = (int) DB::table('rippling_held_replies')->where('id', $ripplingRowId)->value('chatmsgid');
+        if (! $this->isPhotoRow($chatmsgid)) {
+            $this->recordEvent('released');
+            $this->recordEvent("released_{$reason}");
+        }
     }
 
     /**
@@ -639,18 +666,18 @@ class RippleReplyService
      */
     public function releaseHeldRow(int $ripplingRowId): int
     {
-        $isHeld = DB::table('rippling_held_replies')
+        $row = DB::table('rippling_held_replies')
             ->where('id', $ripplingRowId)
             ->where('status', 'held')
-            ->exists();
+            ->first(['chatmsgid']);
 
-        if (! $isHeld) {
+        if ($row === null) {
             return 0;
         }
 
         $this->release($ripplingRowId, 'backfill');
 
-        return 1;
+        return $this->isPhotoRow((int) $row->chatmsgid) ? 0 : 1;
     }
 
     private function hasReach(int $msgid): bool

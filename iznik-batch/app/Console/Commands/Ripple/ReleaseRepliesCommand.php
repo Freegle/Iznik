@@ -157,7 +157,7 @@ class ReleaseRepliesCommand extends Command
             ->where('h.status', 'held')
             ->where('cm.date', '>=', now()->subHours($sinceHours))
             ->orderBy('h.id')
-            ->get(['h.id', 'h.msgid']);
+            ->get(['h.id', 'h.msgid', 'cm.type']);
 
         $released = 0;
         $skippedGone = 0;
@@ -169,7 +169,8 @@ class ReleaseRepliesCommand extends Command
                 continue;
             }
             if ($dryRun) {
-                $released++;
+                // A photo travels with its reply and is not counted again.
+                $released += $row->type === 'Image' ? 0 : 1;
             } else {
                 $released += $svc->releaseHeldRow((int) $row->id);
             }
@@ -204,9 +205,11 @@ class ReleaseRepliesCommand extends Command
 
     private function heldCount(int $msgid): int
     {
-        return (int) DB::table('rippling_held_replies')
-            ->where('msgid', $msgid)
-            ->where('status', 'held')
+        return (int) DB::table('rippling_held_replies as h')
+            ->join('chat_messages as cm', 'cm.id', '=', 'h.chatmsgid')
+            ->where('h.msgid', $msgid)
+            ->where('h.status', 'held')
+            ->where('cm.type', '<>', 'Image')
             ->count();
     }
 }
