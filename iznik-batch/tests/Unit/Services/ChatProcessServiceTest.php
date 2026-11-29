@@ -539,6 +539,36 @@ class ChatProcessServiceTest extends TestCase
         $this->assertEquals(ChatRoster::STATUS_CLOSED, $roster->status, 'a nudge leaves the closed chat closed');
     }
 
+    public function test_nudge_reopens_the_nudgers_own_closed_chat_but_not_the_other_persons(): void
+    {
+        $nudger = $this->createTestUser();
+        $other = $this->createTestUser();
+        $room = $this->createTestChatRoom($nudger, $other);
+
+        foreach ([$nudger, $other] as $user) {
+            DB::table('chat_roster')->insert([
+                'chatid' => $room->id,
+                'userid' => $user->id,
+                'status' => ChatRoster::STATUS_CLOSED,
+                'lastmsgseen' => null,
+                'lastmsgemailed' => null,
+            ]);
+        }
+
+        $this->createTestChatMessage($room, $nudger, [
+            'type' => ChatMessage::TYPE_NUDGE,
+            'processingrequired' => 1,
+            'processingsuccessful' => 0,
+            'platform' => 1,
+        ]);
+
+        $this->service->processIncoming();
+
+        $status = fn ($user) => DB::table('chat_roster')->where('chatid', $room->id)->where('userid', $user->id)->value('status');
+        $this->assertNotEquals(ChatRoster::STATUS_CLOSED, $status($nudger), 'the nudger has just acted in the chat, so it is open for them');
+        $this->assertEquals(ChatRoster::STATUS_CLOSED, $status($other), 'the other person keeps their chat closed');
+    }
+
     public function test_blocked_chat_stays_blocked_after_processing(): void
     {
         $user1 = $this->createTestUser();
