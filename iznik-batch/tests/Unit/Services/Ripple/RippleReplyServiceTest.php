@@ -432,4 +432,40 @@ class RippleReplyServiceTest extends TestCase
         $this->service()->markGone($msgid2);           // taken-gone
         $this->assertSame(1, $count('taken_gone'), 'taken-gone counted');
     }
+
+    private function seedHeldReplyWithTwoPhotos(int $msgid, array $latLng): void
+    {
+        [$id, $cmid] = $this->seedHeldReply($msgid, $latLng);
+        $row = DB::table('rippling_held_replies')->where('id', $id)->first();
+        foreach ([1, 2] as $ignored) {
+            $photo = ChatMessage::create([
+                'chatid' => $row->chatid, 'userid' => $row->replieruserid, 'type' => ChatMessage::TYPE_IMAGE,
+                'date' => now(), 'platform' => 0, 'processingrequired' => 0, 'processingsuccessful' => 1,
+                'reviewrequired' => 0, 'reviewrejected' => 0, 'replyreceived' => 0,
+            ]);
+            $this->service()->hold($row->chatid, $photo->id, $msgid, $row->replieruserid, $latLng[0], $latLng[1]);
+        }
+    }
+
+    public function test_a_held_reply_with_two_photos_is_counted_once(): void
+    {
+        DB::table('rippling_event_metrics')->whereIn('event', ['held', 'released', 'released_maxed', 'taken_gone'])->delete();
+        $count = fn ($e) => (int) DB::table('rippling_event_metrics')
+            ->where('day', now()->toDateString())->where('event', $e)->value('count');
+
+        $msgid = $this->seedReachedPost();
+        $this->seedHeldReplyWithTwoPhotos($msgid, self::OUTSIDE);
+        $this->assertSame(3, DB::table('rippling_held_replies')->where('msgid', $msgid)->count(), 'a row for the reply and each photo');
+        $this->assertSame(1, $count('held'), 'one reply, one hold');
+
+        $this->assertSame(1, $this->service()->releaseAll($msgid), 'one reply released');
+        $this->assertSame(1, $count('released'));
+        $this->assertSame(1, $count('released_maxed'));
+        $this->assertSame(0, DB::table('rippling_held_replies')->where('msgid', $msgid)->where('status', 'held')->count(), 'the photos go with it');
+
+        $msgid2 = $this->seedReachedPost();
+        $this->seedHeldReplyWithTwoPhotos($msgid2, self::OUTSIDE);
+        $this->assertSame(1, $this->service()->markGone($msgid2), 'one reply dropped');
+        $this->assertSame(1, $count('taken_gone'));
+    }
 }
