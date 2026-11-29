@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-12
+last_reviewed: 2026-11-29
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/Mail/Deferrals/*.php
@@ -296,7 +296,10 @@ point - so the backlog policy is per type:
 The chat summary counts what arrived while we were holding this member's mail
 and is still unread. It counts only what the member can open and read: not held for review or
 unprocessed, not deleted, not from a deleted sender, not held by rippling, and not in a chat they
-blocked or closed. Those are the notifier's rules, so the figure matches what the site shows. It is
+blocked or closed. Those are the notifier's rules, so the figure matches what the site shows. The one
+unprocessed message it does count is an open question Freegle asks this member about their reply
+(`confirm_reply`): it is theirs to answer, the site counts it as unread, and if nobody tells them it
+expires and their reply is dropped. It is
 split in two halves that are read in different places: chats
 with other members (the member site) and a moderator's chats on the
 volunteers' side of their groups, plus mod-to-mod chats (ModTools - the
