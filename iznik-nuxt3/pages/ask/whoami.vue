@@ -69,6 +69,16 @@
           >.
         </NoticeMessage>
 
+        <!-- Why the post button is off: the earlier steps say so, but a member can arrive here
+             with a saved postcode or community that no longer works. -->
+        <NoticeMessage
+          v-if="blockedReason"
+          variant="warning"
+          class="mb-3 blocked-reason"
+        >
+          {{ blockedReason }}
+        </NoticeMessage>
+
         <!-- Submit button -->
         <div class="next-section">
           <div class="next-container">
@@ -92,11 +102,7 @@
               class="next-btn"
               disabled
             >
-              {{
-                !messageValid || !postcodeValid || closed || noGroups
-                  ? "Can't post yet"
-                  : 'Enter email to continue'
-              }}
+              {{ blockedReason ? "Can't post yet" : 'Enter email to continue' }}
             </b-button>
           </div>
         </div>
@@ -106,7 +112,7 @@
 </template>
 
 <script setup>
-import { ref, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter, useHead, useRuntimeConfig } from '#imports'
 import WizardProgressCompact from '~/components/WizardProgressCompact.vue'
@@ -165,7 +171,7 @@ const {
   wentWrong,
 } = await setup('Wanted')
 
-const canSubmit = makeCanSubmit({
+const canPost = makeCanSubmit({
   messageValid,
   loggedIn,
   emailValid,
@@ -174,6 +180,30 @@ const canSubmit = makeCanSubmit({
   closed,
   noGroups,
   requirePostcode: true,
+})
+
+// A member with a deleted account cannot post until they restore it.
+const deleted = computed(() => !!me.value?.deleted)
+const canSubmit = computed(() => !deleted.value && canPost.value)
+
+// What stops the member posting, in words, or null when nothing does except the email.
+const blockedReason = computed(() => {
+  if (deleted.value) {
+    return "You can't post until you've decided whether to restore your account."
+  }
+  if (!messageValid.value) {
+    return 'Please go back and add your item first.'
+  }
+  if (!postcodeValid.value) {
+    return 'Please go back and enter your postcode.'
+  }
+  if (closed.value) {
+    return "Sorry, the community near your postcode is closed, so you can't post to it. Please go back and check your postcode."
+  }
+  if (noGroups.value) {
+    return "Sorry, there's no community near your postcode. Please go back and check it."
+  }
+  return null
 })
 
 // Reset email belongs to someone else flag when email changes
