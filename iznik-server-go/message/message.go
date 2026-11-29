@@ -7299,8 +7299,9 @@ func handleMove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 	}
 
 	// Read the communities it leaves and its poster before the DELETE removes the rows.
+	// Only live copies count as communities it leaves; a deleted copy is not logged against.
 	var fromGroups []uint64
-	db.Table("messages_groups").Where("msgid = ?", req.ID).Pluck("groupid", &fromGroups)
+	db.Table("messages_groups").Where("msgid = ? AND deleted = 0", req.ID).Pluck("groupid", &fromGroups)
 	var posterID uint64
 	db.Table("messages").Select("fromuser").Where("id = ?", req.ID).Scan(&posterID)
 
