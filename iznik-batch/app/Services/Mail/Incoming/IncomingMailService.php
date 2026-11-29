@@ -2135,6 +2135,10 @@ class IncomingMailService
         // It is one reply, so an email already stored for a chat message from this sender in this chat is not made
         // into a second message or a second set of photos. The write host is read: the first delivery may have been
         // written a moment ago by a sibling process.
+        //
+        // One email sent to the reply addresses of two of the same poster's posts would also arrive twice with one
+        // Message-ID, in one chat, and only the first post would get the reply. Nobody writes one email to two reply
+        // addresses, so that case is left as it is.
         if ($email->messageId !== null) {
             $alreadyDelivered = DB::table('chat_messages_byemail as cmb')
                 ->useWritePdo()
