@@ -756,6 +756,52 @@ describe('chat store', () => {
     })
   })
 
+  describe('fetchMoreReviewChatsMT', () => {
+    // The review queue comes a page at a time. The server says where the next page starts (the last
+    // message and which part of the queue it was in), and the next load sends that back and adds the
+    // page to the list rather than replacing it.
+    it('asks for the page after the last one and adds it to the list', async () => {
+      const store = useChatStore()
+      store.config = {}
+      mockFetchReviewChatsMT
+        .mockResolvedValueOnce({
+          chatmessages: [{ id: 1, chatid: 10, chatroom: { id: 10 } }],
+          context: { id: 1, wider: true },
+        })
+        .mockResolvedValueOnce({
+          chatmessages: [{ id: 2, chatid: 11, chatroom: { id: 11 } }],
+          context: { id: 2, wider: true },
+        })
+
+      await store.fetchReviewChatsMT(null, {})
+      const added = await store.fetchMoreReviewChatsMT(null)
+
+      expect(mockFetchReviewChatsMT).toHaveBeenLastCalledWith({
+        context: 1,
+        contextwider: true,
+      })
+      expect(added).toBe(1)
+      expect(store.messagesById(null).map((m) => m.id)).toEqual([1, 2])
+      expect(store.messageById(1)).toBeDefined()
+    })
+
+    it('adds nothing, and asks for nothing, when the last page was empty', async () => {
+      const store = useChatStore()
+      store.config = {}
+      mockFetchReviewChatsMT.mockResolvedValueOnce({
+        chatmessages: [],
+        context: {},
+      })
+
+      await store.fetchReviewChatsMT(null, {})
+      mockFetchReviewChatsMT.mockClear()
+      const added = await store.fetchMoreReviewChatsMT(null)
+
+      expect(added).toBe(0)
+      expect(mockFetchReviewChatsMT).not.toHaveBeenCalled()
+    })
+  })
+
   describe('deleteMessage', () => {
     it('calls API and refetches messages', async () => {
       const store = useChatStore()
