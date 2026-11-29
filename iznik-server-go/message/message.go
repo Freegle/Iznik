@@ -3416,9 +3416,9 @@ func handleSpam(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 	if remainingGroups == 0 {
 		// Identical golden to
 		// 499057e391e9 (DeleteMessageEndpoint); converted together per gate (h).
-		// The id is released so a redelivery of the same mail is not read as a duplicate of this row.
-		db.Table("messages").Where("id = ?", req.ID).
-			Updates(map[string]interface{}{"deleted": gorm.Expr("NOW()"), "messageid": gorm.Expr("NULL")})
+		// The RFC822 id is kept, unlike a plain delete: it is unique, so the same spam mail arriving
+		// again fails as a duplicate and is dropped instead of coming back into the pending queue.
+		db.Table("messages").Where("id = ?", req.ID).Update("deleted", gorm.Expr("NOW()"))
 
 		// Remove from freebiealerts.app — post is no longer available on any group.
 		if err := queue.QueueTask(queue.TaskFreebieAlertsRemove, map[string]interface{}{
