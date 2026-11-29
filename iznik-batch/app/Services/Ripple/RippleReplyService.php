@@ -220,6 +220,37 @@ class RippleReplyService
     }
 
     /**
+     * Hold the photos that arrived in the same email as the held reply $replyRowId. Each photo is its own chat
+     * message, so it gets its own row, with the reply's hold time and due time: the delay is worked out from
+     * created_at, so a photo held a moment later would otherwise come off hold in a later pass than its reply.
+     * The photo rows are not counted as replies (see isPhotoRow).
+     *
+     * @param int[] $photoChatMsgIds
+     */
+    public function holdPhotos(int $replyRowId, array $photoChatMsgIds): void
+    {
+        $reply = DB::table('rippling_held_replies')->where('id', $replyRowId)->first();
+        if ($reply === null) {
+            return;
+        }
+
+        foreach ($photoChatMsgIds as $photoChatMsgId) {
+            DB::table('rippling_held_replies')->insert([
+                'chatid' => $reply->chatid,
+                'chatmsgid' => $photoChatMsgId,
+                'msgid' => $reply->msgid,
+                'replieruserid' => $reply->replieruserid,
+                'source' => $reply->source,
+                'lat' => $reply->lat,
+                'lng' => $reply->lng,
+                'status' => 'held',
+                'created_at' => $reply->created_at,
+                'dueat' => $reply->dueat,
+            ]);
+        }
+    }
+
+    /**
      * How long a reply from $miles OUTSIDE THE REACH BOUNDARY waits before delivery.
      *
      * The hold exists so people near the item get first go, and a bounded delay is

@@ -1851,13 +1851,11 @@ class IncomingMailService
         $band = $replier->settings['browseDensityBand'] ?? null;
 
         if ($service->shouldHold($msgid, $lat, $lng, is_string($band) ? $band : null)) {
-            $service->hold($chatId, $chatMsgId, $msgid, $replier->id, $lat, $lng, $source);
+            $replyRowId = $service->hold($chatId, $chatMsgId, $msgid, $replier->id, $lat, $lng, $source);
 
-            // Photos in the same email are separate chat messages. Each is held with its own row, so the
-            // delivery gate withholds it and every release or drop of the reply covers it too.
-            foreach ($this->lastPhotoChatMsgIds as $photoChatMsgId) {
-                $service->hold($chatId, $photoChatMsgId, $msgid, $replier->id, $lat, $lng, $source);
-            }
+            // Photos in the same email are separate chat messages. Each is held with its own row, on the reply's
+            // hold time, so the delivery gate withholds it and every release or drop of the reply covers it too.
+            $service->holdPhotos($replyRowId, $this->lastPhotoChatMsgIds);
             Log::info('ripple:held-external-reply', [
                 'msgid' => $msgid,
                 'chatid' => $chatId,
