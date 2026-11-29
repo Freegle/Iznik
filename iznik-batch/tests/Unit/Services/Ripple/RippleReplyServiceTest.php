@@ -468,4 +468,26 @@ class RippleReplyServiceTest extends TestCase
         $this->assertSame(1, $this->service()->markGone($msgid2), 'one reply dropped');
         $this->assertSame(1, $count('taken_gone'));
     }
+
+    public function test_a_held_photo_comes_off_hold_in_the_same_pass_as_its_reply(): void
+    {
+        config(['freegle.ripple.reply_delay.enabled' => true]);
+        $msgid = $this->seedReachedPost();
+        [$rowId, $cmid] = $this->seedHeldReply($msgid, self::OUTSIDE);
+
+        // The reply was held a day ago and is due. The photo is held now, in the same email, but takes the reply's
+        // hold time, so one pass releases both.
+        DB::table('rippling_held_replies')->where('id', $rowId)->update(['created_at' => now()->subDay(), 'dueat' => null]);
+        $reply = DB::table('chat_messages')->where('id', $cmid)->first();
+        $photo = ChatMessage::create([
+            'chatid' => $reply->chatid, 'userid' => $reply->userid, 'type' => ChatMessage::TYPE_IMAGE,
+            'date' => now(), 'platform' => 0, 'processingrequired' => 0, 'processingsuccessful' => 1,
+            'reviewrequired' => 0, 'reviewrejected' => 0, 'replyreceived' => 0,
+        ]);
+        $this->service()->holdPhotos($rowId, [$photo->id]);
+
+        $this->assertSame(1, $this->service()->releaseDue($msgid), 'one reply released');
+        $this->assertFalse($this->service()->isDeliveryHeld($cmid), 'the reply is released');
+        $this->assertFalse($this->service()->isDeliveryHeld($photo->id), 'the photo is released in the same pass');
+    }
 }
