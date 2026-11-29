@@ -3252,19 +3252,33 @@ func clipReachCellsOnly(db *gorm.DB, msgid, gid uint64) {
 	})
 }
 
-// moderatedMemberMayNotEdit reports whether the poster is a moderated member (NULL, empty or
-// MODERATED ourPostingStatus) of a community where the post is live and the community's
-// "Moderated members can edit?" setting is No. A missing setting means Yes.
+// moderatedMemberMayNotEdit reports whether the poster is moderated on a community where the post
+// is live and the community's "Moderated members can edit?" setting is No. A missing setting means
+// Yes. "Moderated" is postingWouldBeModerated, the same test that holds a new post in Pending.
 func moderatedMemberMayNotEdit(db *gorm.DB, posterid, msgid uint64) bool {
-	var n int64
+	var groupIDs []uint64
 	db.Table("messages_groups mg").
 		Joins("JOIN `groups` g ON g.id = mg.groupid").
-		Joins("JOIN memberships m ON m.groupid = mg.groupid AND m.userid = ?", posterid).
 		Where("mg.msgid = ? AND mg.collection = ? AND mg.deleted = 0", msgid, utils.COLLECTION_APPROVED).
-		Where("(m.ourPostingStatus IS NULL OR m.ourPostingStatus = '' OR m.ourPostingStatus = ?)", utils.POSTING_STATUS_MODERATED).
 		Where("JSON_UNQUOTE(JSON_EXTRACT(g.settings, '$.allowedits.moderated')) IN ('0', 'false')").
-		Count(&n)
-	return n > 0
+		Pluck("mg.groupid", &groupIDs)
+	for _, gid := range groupIDs {
+		if postingWouldBeModerated(posterid, gid) {
+			return true
+		}
+	}
+	return false
+}
+
+// patchChangesContent reports whether a PATCH changes what the post says: its subject, item, text,
+// type, location, photos or bulk details. Counts left (availablenow, availableinitially) and the
+// deadline are not content.
+func patchChangesContent(req patchMessageRequest) bool {
+	return req.Subject != nil || req.Textbody != nil || req.Type != nil || req.Msgtype != nil ||
+		req.Messagetype != nil || req.Item != nil || req.Lat != nil || req.Lng != nil ||
+		req.Location != nil || req.Locationid != nil || req.Attachments != nil ||
+		len(req.BadAIImages) > 0 || req.Bulkitems != nil || req.Bulkslots != nil ||
+		req.Accessinstructions != nil
 }
 
 // postIsLive reports whether the post is not deleted and still has an undeleted copy on a
@@ -4645,9 +4659,10 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 	}
 
 	// A moderated member cannot edit a live post on a community that has "Moderated members can
-	// edit?" set to No (settings.allowedits.moderated). A moderator editing the post is not affected,
-	// and nor is an edit coming through the TrashNothing partner path.
-	if isOwner && !isMod && !fromPartner && moderatedMemberMayNotEdit(db, fromuser, req.ID) {
+	// edit?" set to No (settings.allowedits.moderated). Only a change to the post's content is
+	// refused: extending the deadline or updating the number left is not. A moderator editing the
+	// post is not affected, and nor is an edit coming through the TrashNothing partner path.
+	if isOwner && !isMod && !fromPartner && patchChangesContent(req) && moderatedMemberMayNotEdit(db, fromuser, req.ID) {
 		return fiber.NewError(fiber.StatusForbidden, "This community does not let moderated members edit their posts")
 	}
 
