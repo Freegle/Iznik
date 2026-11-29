@@ -785,6 +785,57 @@ describe('chat store', () => {
       expect(store.messageById(1)).toBeDefined()
     })
 
+    it('makes one request when asked twice at once, and both callers get its answer', async () => {
+      const store = useChatStore()
+      store.config = {}
+      mockFetchReviewChatsMT.mockResolvedValueOnce({
+        chatmessages: [{ id: 1, chatid: 10, chatroom: { id: 10 } }],
+        context: { id: 1, wider: false },
+      })
+      await store.fetchReviewChatsMT(null, {})
+
+      let resolvePage
+      mockFetchReviewChatsMT.mockImplementationOnce(
+        () => new Promise((resolve) => (resolvePage = resolve))
+      )
+      const first = store.fetchMoreReviewChatsMT(null)
+      const second = store.fetchMoreReviewChatsMT(null)
+      resolvePage({
+        chatmessages: [{ id: 2, chatid: 11, chatroom: { id: 11 } }],
+        context: { id: 2, wider: false },
+      })
+
+      expect(await first).toBe(1)
+      expect(await second).toBe(1)
+      expect(mockFetchReviewChatsMT).toHaveBeenCalledTimes(2)
+      expect(store.messagesById(null).map((m) => m.id)).toEqual([1, 2])
+    })
+
+    it('answers null, not 0, when a full reload overtook it, so the page does not stop scrolling', async () => {
+      const store = useChatStore()
+      store.config = {}
+      mockFetchReviewChatsMT.mockResolvedValueOnce({
+        chatmessages: [{ id: 1, chatid: 10, chatroom: { id: 10 } }],
+        context: { id: 1, wider: false },
+      })
+      await store.fetchReviewChatsMT(null, {})
+
+      let resolvePage
+      mockFetchReviewChatsMT.mockImplementationOnce(
+        () => new Promise((resolve) => (resolvePage = resolve))
+      )
+      const more = store.fetchMoreReviewChatsMT(null)
+      mockFetchReviewChatsMT.mockResolvedValueOnce({
+        chatmessages: [{ id: 3, chatid: 12, chatroom: { id: 12 } }],
+        context: { id: 3, wider: false },
+      })
+      await store.fetchReviewChatsMT(null, {})
+      resolvePage({ chatmessages: [], context: {} })
+
+      expect(await more).toBeNull()
+      expect(store.messagesById(null).map((m) => m.id)).toEqual([3])
+    })
+
     it('adds nothing, and asks for nothing, when the last page was empty', async () => {
       const store = useChatStore()
       store.config = {}

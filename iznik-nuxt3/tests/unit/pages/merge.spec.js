@@ -248,4 +248,14 @@ describe('pages/merge.vue', () => {
     expect(wrapper.text()).toContain('already combined')
     expect(wrapper.text()).not.toContain("that didn't work")
   })
+
+  it('does not show the server wording when it is meant for developers', async () => {
+    mockAccept.mockRejectedValueOnce(refusal(400, 'Missing parameters'))
+    const wrapper = await mountMergePage()
+    await flushPromises()
+    await pressCombine(wrapper)
+
+    expect(wrapper.text()).not.toContain('Missing parameters')
+    expect(wrapper.text()).toContain("that didn't work")
+  })
 })
