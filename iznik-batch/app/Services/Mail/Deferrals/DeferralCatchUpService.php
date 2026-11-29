@@ -242,7 +242,23 @@ class DeferralCatchUpService
             ->where('chat_messages.reviewrequired', 0)
             ->where('chat_messages.reviewrejected', 0)
             ->where('chat_messages.processingrequired', 0)
-            ->where('chat_messages.processingsuccessful', 1)
+            // Delivered, or the open question Freegle asks this member about their reply (confirm_reply). That
+            // question is written unsuccessful so the poster does not see it, but it is for this member to answer,
+            // and the member site counts it as unread for them. If nobody tells them, it expires and their reply is
+            // dropped.
+            ->where(function ($w) use ($userId) {
+                $w->where('chat_messages.processingsuccessful', 1)
+                    ->orWhereExists(function ($question) use ($userId) {
+                        $question->from('chat_prompts as cpq')
+                            ->whereColumn('cpq.chatmsgid', 'chat_messages.id')
+                            ->where('cpq.kind', 'confirm_reply')
+                            ->where('cpq.userid', $userId)
+                            ->whereNull('cpq.answered_at')
+                            ->where(function ($open) {
+                                $open->whereNull('cpq.expires_at')->orWhere('cpq.expires_at', '>', now());
+                            });
+                    });
+            })
             // An external reply held back by rippling has not been delivered yet.
             ->whereNotExists(function ($held) {
                 $held->from('rippling_held_replies as rhr')
