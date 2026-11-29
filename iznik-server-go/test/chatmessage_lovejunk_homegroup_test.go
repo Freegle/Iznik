@@ -12,11 +12,12 @@ import (
 // rippled into, whichever row is read first.
 func TestCreateChatMessageLoveJunkJoinsTheHomeCommunityOfARippledPost(t *testing.T) {
 	db := database.DBConn
-	_, homeGroupID, msgID, payload := loveJunkFixture(t, "ljhome")
+	_, rippledGroupID, msgID, payload := loveJunkFixture(t, "ljhome")
 
-	// The rippled-in copy is the older row, so a read with no order finds it first.
-	rippledGroupID := CreateTestGroup(t, uniquePrefix("ljhome_rippled"))
-	db.Exec("UPDATE messages_groups SET groupid = ?, rippled_in = 1 WHERE msgid = ? AND groupid = ?", rippledGroupID, msgID, homeGroupID)
+	// The fixture's community becomes the rippled-in copy, and a newer community is the home one. The copy is the
+	// older row on the lower community id, so a read with no order, by either, finds it first.
+	homeGroupID := CreateTestGroup(t, uniquePrefix("ljhome_home"))
+	db.Exec("UPDATE messages_groups SET rippled_in = 1 WHERE msgid = ? AND groupid = ?", msgID, rippledGroupID)
 	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, autoreposts, rippled_in) "+
 		"VALUES (?, ?, DATE_SUB(NOW(), INTERVAL 15 MINUTE), 'Approved', 0, 0)", msgID, homeGroupID)
 
