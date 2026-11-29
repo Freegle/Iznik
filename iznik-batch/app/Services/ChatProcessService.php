@@ -361,7 +361,9 @@ class ChatProcessService
             // Check if sender is banned on all common groups with the other user.
             $otherId = $message->user1 == $userid ? $message->user2 : $message->user1;
 
-            $bannedInCommon = $this->isBannedInCommonGroups($userid, $otherId);
+            $bannedInCommon = $message->type === ChatMessage::TYPE_INTERESTED && $message->refmsgid
+                ? $this->isBannedFromEveryGroupOfPost($userid, (int) $message->refmsgid)
+                : $this->isBannedInCommonGroups($userid, $otherId);
 
             if ($bannedInCommon) {
                 $this->processFailed($id, ChatMessage::PROCESSFAIL_BANNED_IN_COMMON);
@@ -459,11 +461,14 @@ class ChatProcessService
         // Update the sender's roster position.
         $this->updateSenderRoster($id, $chatid, $userid, $platform);
 
-        // Reopen any CLOSED roster entries for this chat (not BLOCKED).
-        DB::table('chat_roster')
-            ->where('chatid', $chatid)
-            ->where('status', ChatRoster::STATUS_CLOSED)
-            ->update(['status' => ChatRoster::STATUS_OFFLINE]);
+        // Reopen any CLOSED roster entries for this chat (not BLOCKED). A nudge is recorded as a message but does
+        // not reopen a chat the other person closed.
+        if ($message->type !== ChatMessage::TYPE_NUDGE) {
+            DB::table('chat_roster')
+                ->where('chatid', $chatid)
+                ->where('status', ChatRoster::STATUS_CLOSED)
+                ->update(['status' => ChatRoster::STATUS_OFFLINE]);
+        }
 
         // V1 parity: ChatMessage::process() called notifyMembers() here when the
         // message wasn't held/banned (the spam/ban paths above early-return).
@@ -588,6 +593,32 @@ class ChatProcessService
             ->where('kind', self::HOLD_KIND)
             ->where('refid', $refId)
             ->update(['outcome' => $outcome, 'releasedat' => now()]);
+    }
+
+    /**
+     * A reply to a post is refused only when the post is on at least one community and the replier is
+     * banned from every one of them. A ban removes the membership, so this reads the post's communities,
+     * not the memberships the two people share. The Go API applies the same rule to an in-app reply.
+     */
+    private function isBannedFromEveryGroupOfPost(int $userId, int $msgid): bool
+    {
+        $groups = DB::table('messages_groups')
+            ->where('msgid', $msgid)
+            ->where('deleted', 0)
+            ->distinct()
+            ->pluck('groupid');
+
+        if ($groups->isEmpty()) {
+            return false;
+        }
+
+        $banned = DB::table('users_banned')
+            ->where('userid', $userId)
+            ->whereIn('groupid', $groups)
+            ->distinct()
+            ->pluck('groupid');
+
+        return $banned->count() >= $groups->count();
     }
 
     /**
