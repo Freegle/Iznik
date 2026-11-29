@@ -7283,6 +7283,12 @@ func handleMove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 		return fiber.NewError(fiber.StatusForbidden, "Not a moderator on the target group")
 	}
 
+	// Read the communities it leaves and its poster before the DELETE removes the rows.
+	var fromGroups []uint64
+	db.Table("messages_groups").Where("msgid = ?", req.ID).Pluck("groupid", &fromGroups)
+	var posterID uint64
+	db.Table("messages").Select("fromuser").Where("id = ?", req.ID).Scan(&posterID)
+
 	// Use a transaction to ensure DELETE + INSERT are atomic.
 	// Without this, a failure after DELETE would orphan the message.
 	err := db.Transaction(func(tx *gorm.DB) error {
@@ -7316,6 +7322,28 @@ func handleMove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to move message: "+err.Error())
 	}
+
+	// Log the move against every community it left and the one it went to, so each community's
+	// moderators see who moved it. There is no Moved log subtype, so it is an Edit with the
+	// destination in the text.
+	var names []struct {
+		ID        uint64
+		Nameshort string
+	}
+	db.Table("`groups`").Select("id, nameshort").Where("id IN ?", append(append([]uint64{}, fromGroups...), *req.Groupid)).Scan(&names)
+	nameOf := map[uint64]string{}
+	for _, n := range names {
+		nameOf[n.ID] = n.Nameshort
+	}
+	for _, from := range fromGroups {
+		if from == *req.Groupid {
+			continue
+		}
+		text := fmt.Sprintf("Moved from %s to %s", nameOf[from], nameOf[*req.Groupid])
+		logModAction(db, flog.LOG_TYPE_MESSAGE, flog.LOG_SUBTYPE_EDIT, from, posterID, myid, req.ID, 0, text)
+	}
+	logModAction(db, flog.LOG_TYPE_MESSAGE, flog.LOG_SUBTYPE_EDIT, *req.Groupid, posterID, myid, req.ID, 0,
+		fmt.Sprintf("Moved to %s", nameOf[*req.Groupid]))
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
