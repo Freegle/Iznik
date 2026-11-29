@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-15
+last_reviewed: 2026-11-28
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/plugins/sentry.client.ts
@@ -45,13 +45,21 @@ one grouped issue with an alert on how often it fires, not one issue per endpoin
   not any cause it wraps, so an error in our code that passes through or wraps a vendor error is
   still reported.
 
-On the Go API, `iznik-server-go/sentrylog` reports every failed database statement except two:
-a deadlock or lock wait timeout, which is routine on Galera, and a duplicate on the one unique
-key that a statement's context names with `ExpectDuplicate`. That mark is for an insert that
-tries first and treats a duplicate as its answer, such as sign-up's address insert. Both are
-printed to the API log, not reported, and the expected duplicate is printed as one line with the
-value removed. A duplicate on any other key, and any other error from a marked statement, is
-still reported.
+On the Go API, `iznik-server-go/sentrylog` reports every failed database statement except three:
+a deadlock or lock wait timeout, which is routine on Galera; a duplicate on the one unique
+key that a statement's context names with `ExpectDuplicate`; and, on a statement marked with
+`ExpectMemberGone`, a foreign key failure on a `userid` referencing `users`. `ExpectDuplicate`
+is for an insert that tries first and treats a duplicate as its answer, such as sign-up's address
+insert. `ExpectMemberGone` is for a write on behalf of the signed-in member that can run just after
+their account is deleted, such as ChitChat's seen marker and the push subscription (GO-9G, GO-9H).
+All three are printed to the API log, not reported, and the expected duplicate is printed as one
+line with the value removed. A duplicate on any other key, a foreign key to any other table, and
+any other error from a marked statement, is still reported.
+
+On batch, the scheduler's own report that a command exited non-zero ("Scheduled command [...] failed
+with exit code") is not sent for the commands in `App\Console\SelfReportedFailures`, which send
+each failure to Sentry themselves and exit non-zero only to show red in the cron tab
+(`monitor:scheduled-outcomes`, BATCH-2V).
 
 Every rule carries the Sentry issue it answers and the evidence that it is not ours. A rule
 without that evidence is how a real fault gets hidden: do not add one on a hunch.
