@@ -1704,6 +1704,9 @@ grids are already on the same lattice - no resampling, no reprojection, and no a
 for two implementations to disagree about. If anything about the cell path fails, the
 column is set NULL and the reader falls back; it is never left holding a stale grid,
 because a stale grid is *more* permissive than the polygon it disagrees with.
+A reach wholly inside the rejecting group, on a post that is still live, is kept as an empty grid
+with its `rejected_groups` rather than deleted, so the expander does not start a fresh reach that
+ripples back into the refusing community.
 
 **`outer_bound` and `inner_bound` survive the drop** - still GEOMETRY, still spatially
 indexed, still derived MySQL-side in the same statement that writes the reach. They are

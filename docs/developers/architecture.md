@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-28
+last_reviewed: 2026-11-29
 owner: Freegle dev team
 covers:
   - docs/developers/reference/architecture.md
