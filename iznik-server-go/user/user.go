@@ -2640,7 +2640,7 @@ func CheckLocationChangeVelocity(db *gorm.DB, myid uint64) {
 		return
 	}
 
-	reason := fmt.Sprintf("Changed location %d times in 24h (rippling-out reach-hopping signal)", distinct)
+	reason := fmt.Sprintf("Changed location %d times in 24h", distinct)
 
 	// Flag the user's memberships for review, but don't re-flag rows already pending (only a fresh
 	// request, or one whose previous request has already been actioned).
