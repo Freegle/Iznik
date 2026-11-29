@@ -311,14 +311,12 @@ class ChatProcessService
         $chattype = $message->chattype;
         $platform = (bool) $message->platform;
 
-        // A ban is a fact about the sender's standing with the communities they share with
-        // the person they are writing to - see isBannedInCommonGroups below, which is the
-        // check that applies. It deliberately does NOT look at which communities the post
-        // reached: rippling puts a post on communities the poster never chose, so asking
-        // "is the sender banned anywhere this post landed?" threw away replies from members
-        // in good standing wherever they and the poster actually talk (one live example was
-        // 410m away, on the poster's own community, banned only on a community the post had
-        // rippled into and that neither of them was conversing on).
+        // A reply to a post is refused when the sender is banned from every community the post is on
+        // (isBannedFromEveryGroupOfPost): a ban removes the membership, so the memberships the two people share
+        // cannot show it. Any other message to a person is refused when the sender is banned on every community
+        // they share with that person (isBannedInCommonGroups). Being banned from one community of a post that is
+        // on another does not refuse a reply, and a community the post rippled into counts as one of its
+        // communities only for the reply rule.
 
         // A message that arrived already held (IncomingMailService flags spam, content and
         // hold-chain hits on the way in) stays held with its reason. The checks below can add a
@@ -462,13 +460,12 @@ class ChatProcessService
         $this->updateSenderRoster($id, $chatid, $userid, $platform);
 
         // Reopen any CLOSED roster entries for this chat (not BLOCKED). A nudge is recorded as a message but does
-        // not reopen a chat the other person closed.
-        if ($message->type !== ChatMessage::TYPE_NUDGE) {
-            DB::table('chat_roster')
-                ->where('chatid', $chatid)
-                ->where('status', ChatRoster::STATUS_CLOSED)
-                ->update(['status' => ChatRoster::STATUS_OFFLINE]);
-        }
+        // not reopen a chat the other person closed: it reopens only the nudger's own entry.
+        DB::table('chat_roster')
+            ->where('chatid', $chatid)
+            ->where('status', ChatRoster::STATUS_CLOSED)
+            ->when($message->type === ChatMessage::TYPE_NUDGE, fn ($q) => $q->where('userid', $userid))
+            ->update(['status' => ChatRoster::STATUS_OFFLINE]);
 
         // V1 parity: ChatMessage::process() called notifyMembers() here when the
         // message wasn't held/banned (the spam/ban paths above early-return).
