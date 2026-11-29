@@ -427,10 +427,11 @@ func Metrics(c *fiber.Ctx) error {
 
 	// §15 / §16.5 held-reply friction summary.
 	// Live aggregate of rippling_held_replies by status, with median hold duration for
-	// released rows.
+	// released rows. A photo sent with a held reply has its own row; it is not a reply, so it is not counted.
 	section("held_reply_summary", func() error {
 		return db.Table("rippling_held_replies").
 			Select("status, COUNT(*) AS count, COALESCE(AVG(TIMESTAMPDIFF(SECOND, created_at, COALESCE(releasedat, NOW())) / 3600.0), 0) AS median_hold_hours").
+			Where("NOT EXISTS (SELECT 1 FROM chat_messages cp WHERE cp.id = rippling_held_replies.chatmsgid AND cp.type = 'Image')").
 			Group("status").
 			Order("status").
 			Scan(&heldReplySummary).Error
@@ -440,6 +441,7 @@ func Metrics(c *fiber.Ctx) error {
 	section("held_reply_by_source", func() error {
 		return db.Table("rippling_held_replies").
 			Select("source, status, COUNT(*) AS count").
+			Where("NOT EXISTS (SELECT 1 FROM chat_messages cp WHERE cp.id = rippling_held_replies.chatmsgid AND cp.type = 'Image')").
 			Group("source, status").
 			Order("source, status").
 			Scan(&heldBySource).Error
