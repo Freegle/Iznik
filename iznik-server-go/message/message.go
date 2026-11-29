@@ -3252,6 +3252,21 @@ func clipReachCellsOnly(db *gorm.DB, msgid, gid uint64) {
 	})
 }
 
+// moderatedMemberMayNotEdit reports whether the poster is a moderated member (NULL, empty or
+// MODERATED ourPostingStatus) of a community where the post is live and the community's
+// "Moderated members can edit?" setting is No. A missing setting means Yes.
+func moderatedMemberMayNotEdit(db *gorm.DB, posterid, msgid uint64) bool {
+	var n int64
+	db.Table("messages_groups mg").
+		Joins("JOIN `groups` g ON g.id = mg.groupid").
+		Joins("JOIN memberships m ON m.groupid = mg.groupid AND m.userid = ?", posterid).
+		Where("mg.msgid = ? AND mg.collection = ? AND mg.deleted = 0", msgid, utils.COLLECTION_APPROVED).
+		Where("(m.ourPostingStatus IS NULL OR m.ourPostingStatus = '' OR m.ourPostingStatus = ?)", utils.POSTING_STATUS_MODERATED).
+		Where("JSON_UNQUOTE(JSON_EXTRACT(g.settings, '$.allowedits.moderated')) IN ('0', 'false')").
+		Count(&n)
+	return n > 0
+}
+
 // postIsLive reports whether the post is not deleted and still has an undeleted copy on a
 // community it was posted to (any collection, so a post waiting in Pending counts).
 func postIsLive(db *gorm.DB, msgid uint64) bool {
@@ -4627,6 +4642,13 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 
 	if !isOwner && !isMod {
 		return fiber.NewError(fiber.StatusForbidden, "Not allowed to modify this message")
+	}
+
+	// A moderated member cannot edit a live post on a community that has "Moderated members can
+	// edit?" set to No (settings.allowedits.moderated). A moderator editing the post is not affected,
+	// and nor is an edit coming through the TrashNothing partner path.
+	if isOwner && !isMod && !fromPartner && moderatedMemberMayNotEdit(db, fromuser, req.ID) {
+		return fiber.NewError(fiber.StatusForbidden, "This community does not let moderated members edit their posts")
 	}
 
 	// An automatic split's items can only be taken off the list or recounted; the
