@@ -461,11 +461,14 @@ class ChatProcessService
         // Update the sender's roster position.
         $this->updateSenderRoster($id, $chatid, $userid, $platform);
 
-        // Reopen any CLOSED roster entries for this chat (not BLOCKED).
-        DB::table('chat_roster')
-            ->where('chatid', $chatid)
-            ->where('status', ChatRoster::STATUS_CLOSED)
-            ->update(['status' => ChatRoster::STATUS_OFFLINE]);
+        // Reopen any CLOSED roster entries for this chat (not BLOCKED). A nudge is recorded as a message but does
+        // not reopen a chat the other person closed.
+        if ($message->type !== ChatMessage::TYPE_NUDGE) {
+            DB::table('chat_roster')
+                ->where('chatid', $chatid)
+                ->where('status', ChatRoster::STATUS_CLOSED)
+                ->update(['status' => ChatRoster::STATUS_OFFLINE]);
+        }
 
         // V1 parity: ChatMessage::process() called notifyMembers() here when the
         // message wasn't held/banned (the spam/ban paths above early-return).
