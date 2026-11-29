@@ -608,6 +608,55 @@ class DeferralCatchUpServiceTest extends TestCase
     }
 
     /**
+     * The question Freegle asks a replier before their reply reaches the poster (a car seat, or an
+     * item that looks damaged or too big to carry) waits for them as a message only they can see. The
+     * member site counts it as unread for them while it is open, so the catch-up does too: if nobody
+     * tells them, the question expires and their reply is dropped. An answered question, or one asked
+     * of somebody else, is not counted.
+     */
+    public function test_counts_an_open_question_asked_of_the_member(): void
+    {
+        Mail::fake();
+
+        $member = $this->createTestUser();
+        $poster = $this->createTestUser();
+        $freegle = $this->createTestUser();
+        $room = $this->createTestChatRoom($member, $poster);
+        $this->roster($room, $poster, $member);
+        $post = $this->createTestMessage($poster, $this->createTestGroup());
+
+        $reply = $this->createTestChatMessage($room, $member, [
+            'type' => 'Interested', 'refmsgid' => $post->id, 'processingrequired' => 1, 'processingsuccessful' => 0,
+        ]);
+
+        $ask = function (int $askedOf, array $prompt) use ($room, $freegle, $post, $reply) {
+            $question = $this->createTestChatMessage($room, $freegle, [
+                'type' => 'Prompt', 'refmsgid' => $post->id, 'processingrequired' => 0, 'processingsuccessful' => 0,
+            ]);
+            DB::table('chat_prompts')->insert($prompt + [
+                'chatmsgid' => $question->id, 'msgid' => $post->id, 'msgids' => json_encode([$post->id]),
+                'userid' => $askedOf, 'heldchatmsgid' => $reply->id, 'kind' => 'confirm_reply',
+                'options' => json_encode([['value' => 'yes'], ['value' => 'no']]),
+                'created_at' => now(), 'expires_at' => now()->addDays(3),
+            ]);
+        };
+
+        // Open, and asked of the member: counted.
+        $ask($member->id, []);
+        // Already answered, and asked of somebody else: not counted.
+        $ask($member->id, ['answered_at' => now()]);
+        $ask($poster->id, []);
+
+        $this->owe($member->id, 'chat', 1);
+
+        $this->catchUp->run();
+
+        Mail::assertSent(UnreadChatCatchUpMail::class, function ($mail) {
+            return $mail->chatCount === 1 && $mail->messageCount === 1;
+        });
+    }
+
+    /**
      * A member who blocked or closed a chat is not told about it: the notifier skips it, so the
      * catch-up must too, and sends nothing when those chats were all there was.
      */
