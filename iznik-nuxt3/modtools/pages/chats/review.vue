@@ -124,9 +124,19 @@ async function loadMore($state) {
   }
 
   // Everything loaded is on show: ask the server for the next page of the queue.
-  const added = await chatStore.fetchMoreReviewChatsMT(REVIEWCHAT)
+  let added
+  try {
+    added = await chatStore.fetchMoreReviewChatsMT(REVIEWCHAT)
+  } catch (e) {
+    $state.error()
+    return
+  }
+
   if (added > 0) {
     show.value++
+    $state.loaded()
+  } else if (added === null || chatStore.reviewContext) {
+    // Overtaken by a reload, or a page with nothing new while the queue has more: keep going.
     $state.loaded()
   } else {
     $state.complete()

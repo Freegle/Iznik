@@ -29,6 +29,9 @@ const DUP_WINDOW_MS = 15 * 1000
 // Counts fetchReviewChatsMT calls, so a load overtaken by a newer one can tell.
 let reviewFetchSeq = 0
 
+// The load of the next review page in progress, so a second request for it joins this one.
+let reviewMoreInFlight = null
+
 function chatMessageContentKey(m) {
   return JSON.stringify([
     m.userid ?? null,
@@ -208,17 +211,26 @@ export const useChatStore = defineStore('chat', {
       this.messages[id] = deduped
     },
     // Loads the page of the review queue after the last one and adds it to the list. Returns how
-    // many messages it added: none when there is no more, or when a full reload has started since.
-    async fetchMoreReviewChatsMT(id) {
+    // many messages it added (0 when there is no more), or null when a full reload overtook it. A
+    // second call while one is loading joins it rather than asking for the same page again.
+    fetchMoreReviewChatsMT(id) {
+      if (!reviewMoreInFlight) {
+        reviewMoreInFlight = this.loadNextReviewPage(id).finally(() => {
+          reviewMoreInFlight = null
+        })
+      }
+      return reviewMoreInFlight
+    },
+    async loadNextReviewPage(id) {
       const ctx = this.reviewContext
       if (!ctx?.id) return 0
       const seq = reviewFetchSeq
       const { chatmessages, context } = await api(
         this.config
       ).chat.fetchReviewChatsMT({ context: ctx.id, contextwider: !!ctx.wider })
-      if (seq !== reviewFetchSeq) return 0
+      if (seq !== reviewFetchSeq) return null
       const fresh = await this.takeInReviewMessages(chatmessages, seq)
-      if (fresh === null) return 0
+      if (fresh === null) return null
       const existing = this.messages[id] || []
       const seen = new Set(existing.map((m) => m.id))
       const added = fresh.filter((m) => !seen.has(m.id))

@@ -15,7 +15,8 @@
               <b-row>
                 <b-col>
                   <p v-if="alreadyConfirmed">
-                    Your email address is already confirmed. Happy freegling!
+                    Your email addresses are all confirmed already. Happy
+                    freegling!
                   </p>
                   <p v-else>
                     Thanks - we've verified your email address. Happy freegling!
@@ -185,9 +186,12 @@ onMounted(async () => {
       e?.response?.status === 403 ? e.response.data?.message || null : null
 
     // The server cannot tell a spent key from an unknown one. If none of the member's addresses is
-    // still waiting to be confirmed, the link was used already, so say that rather than failure.
+    // still waiting to be confirmed, there is nothing for this link to do, so say that rather than
+    // failure. The member is normally loaded already; a fetch is a second request that could fail.
     if (!failureReason.value) {
-      const user = await authStore.fetchUser().catch(() => null)
+      const user = me.value?.emails
+        ? me.value
+        : await authStore.fetchUser().catch(() => null)
       const emails = user?.emails || []
 
       if (emails.length && emails.every((m) => m.validated)) {
