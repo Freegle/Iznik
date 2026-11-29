@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -3270,15 +3271,90 @@ func moderatedMemberMayNotEdit(db *gorm.DB, posterid, msgid uint64) bool {
 	return false
 }
 
-// patchChangesContent reports whether a PATCH changes what the post says: its subject, item, text,
-// type, location, photos or bulk details. Counts left (availablenow, availableinitially) and the
-// deadline are not content.
-func patchChangesContent(req patchMessageRequest) bool {
-	return req.Subject != nil || req.Textbody != nil || req.Type != nil || req.Msgtype != nil ||
-		req.Messagetype != nil || req.Item != nil || req.Lat != nil || req.Lng != nil ||
-		req.Location != nil || req.Locationid != nil || req.Attachments != nil ||
-		len(req.BadAIImages) > 0 || req.Bulkitems != nil || req.Bulkslots != nil ||
-		req.Accessinstructions != nil
+// patchChangesContent reports whether a PATCH changes what the post says. The edit form sends every
+// field each time, so a content field counts only when its value differs from what is stored:
+// subject, item, text, type, location, coordinates and the set of photo ids. Counts left, the
+// deadline and the group are not content. Anything that cannot be compared (bulk details, bad
+// photo flags, a postcode name that does not resolve) counts as a change when sent.
+func patchChangesContent(db *gorm.DB, req patchMessageRequest) bool {
+	if len(req.BadAIImages) > 0 || req.Bulkitems != nil || req.Bulkslots != nil || req.Accessinstructions != nil {
+		return true
+	}
+
+	var stored struct {
+		Subject    string
+		Textbody   string
+		Type       string
+		Locationid *uint64
+		Lat        *float64
+		Lng        *float64
+	}
+	db.Table("messages").
+		Select("COALESCE(subject, '') AS subject, COALESCE(textbody, '') AS textbody, COALESCE(type, '') AS type, locationid, lat, lng").
+		Where("id = ?", req.ID).Scan(&stored)
+
+	if req.Subject != nil && *req.Subject != stored.Subject {
+		return true
+	}
+	if req.Textbody != nil && *req.Textbody != stored.Textbody {
+		return true
+	}
+	for _, typ := range []*string{req.Type, req.Msgtype, req.Messagetype} {
+		if typ != nil && *typ != stored.Type {
+			return true
+		}
+	}
+
+	if req.Item != nil && *req.Item != "" {
+		var itemName string
+		db.Table("items i").Select("i.name").
+			Joins("INNER JOIN messages_items mi ON mi.itemid = i.id").
+			Where("mi.msgid = ?", req.ID).Limit(1).Scan(&itemName)
+		if *req.Item != itemName {
+			return true
+		}
+	}
+
+	if req.Locationid != nil && (stored.Locationid == nil || *req.Locationid != *stored.Locationid) {
+		return true
+	}
+	if req.Location != nil && *req.Location != "" {
+		var locID uint64
+		db.Table("locations").Select("id").Where("name = ?", *req.Location).Limit(1).Scan(&locID)
+		if locID == 0 || stored.Locationid == nil || locID != *stored.Locationid {
+			return true
+		}
+	}
+
+	if req.Lat != nil && (stored.Lat == nil || math.Abs(*req.Lat-*stored.Lat) > 1e-6) {
+		return true
+	}
+	if req.Lng != nil && (stored.Lng == nil || math.Abs(*req.Lng-*stored.Lng) > 1e-6) {
+		return true
+	}
+
+	if req.Attachments != nil {
+		var attIDs []uint64
+		db.Table("messages_attachments").Where("msgid = ?", req.ID).Pluck("id", &attIDs)
+		have := map[uint64]bool{}
+		for _, id := range attIDs {
+			have[id] = true
+		}
+		sent := map[uint64]bool{}
+		for _, id := range req.Attachments {
+			sent[id] = true
+		}
+		if len(have) != len(sent) {
+			return true
+		}
+		for id := range sent {
+			if !have[id] {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // postIsLive reports whether the post is not deleted and still has an undeleted copy on a
@@ -4662,7 +4738,7 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 	// edit?" set to No (settings.allowedits.moderated). Only a change to the post's content is
 	// refused: extending the deadline or updating the number left is not. A moderator editing the
 	// post is not affected, and nor is an edit coming through the TrashNothing partner path.
-	if isOwner && !isMod && !fromPartner && patchChangesContent(req) && moderatedMemberMayNotEdit(db, fromuser, req.ID) {
+	if isOwner && !isMod && !fromPartner && moderatedMemberMayNotEdit(db, fromuser, req.ID) && patchChangesContent(db, req) {
 		return fiber.NewError(fiber.StatusForbidden, "This community does not let moderated members edit their posts")
 	}
 
