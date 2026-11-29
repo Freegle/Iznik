@@ -623,6 +623,22 @@ func recordReplyAttribution(db *gorm.DB, myid uint64, refmsgid uint64, reach rep
 // errChatImageTaken means the image was linked to another chat message first.
 var errChatImageTaken = fiber.NewError(fiber.StatusConflict, "Image already used")
 
+// BannedFromEveryGroupOfPost is true when the post is on at least one community and userid is banned from all of
+// them. A post on no community is not refused.
+func BannedFromEveryGroupOfPost(db *gorm.DB, userid uint64, msgid uint64) bool {
+	var counts struct {
+		Total  int
+		Banned int
+	}
+
+	db.Raw("SELECT COUNT(DISTINCT mg.groupid) AS total, COUNT(DISTINCT ub.groupid) AS banned "+
+		"FROM messages_groups mg "+
+		"LEFT JOIN users_banned ub ON ub.groupid = mg.groupid AND ub.userid = ? "+
+		"WHERE mg.msgid = ? AND mg.deleted = 0", userid, msgid).Scan(&counts)
+
+	return counts.Total > 0 && counts.Banned == counts.Total
+}
+
 // checkChatImageUnused rejects an imageid that does not exist (400) or is already attached to
 // a chat message (409). One image belongs to one message: when that message is deleted its
 // chat_images row goes with it, and every other message pointing at the image is left empty.
@@ -835,6 +851,13 @@ func CreateChatMessage(c *fiber.Ctx) error {
 				Id int64 `json:"id"`
 			}{}
 			return c.JSON(ret)
+		}
+
+		// A replier may reply when the post is on at least one community they are not banned from. A ban removes the
+		// membership, so this reads the post's communities rather than the replier's, and refuses only when every one
+		// of them has banned them.
+		if roomType == utils.CHAT_TYPE_USER2USER && BannedFromEveryGroupOfPost(db, myid, *payload.Refmsgid) {
+			return fiber.NewError(fiber.StatusForbidden, "User banned from group")
 		}
 
 		if roomType == utils.CHAT_TYPE_USER2USER {
@@ -1234,16 +1257,17 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "Invalid message id "+strconv.FormatUint(*payload.Refmsgid, 10))
 	}
 
-	// Find any groups in users_banned for this user and group.  If we find one, we can't reply.
-	var banned uint64
-	db.Table("users_banned").Select("userid").Where("userid = ? AND groupid = ?", myid, m.Groupid).Scan(&banned)
-
-	if banned > 0 {
+	// The same rule as an in-app reply: refused only when the post is on no community the replier is not banned from.
+	if BannedFromEveryGroupOfPost(db, myid, *payload.Refmsgid) {
 		return fiber.NewError(fiber.StatusForbidden, "User banned from group")
 	}
 
-	// Ensure we're a member of the group.  This may fail if we're banned.
-	if !user.AddMembership(myid, m.Groupid, utils.ROLE_MEMBER, utils.COLLECTION_APPROVED, utils.FREQUENCY_NEVER, 0, 0, "LoveJunk user joining to reply", addedorigin.Replied) {
+	// Join the community the post is on, unless they are banned from it: they are replying through another community
+	// of the post, and a ban is never undone by a reply.
+	var bannedHere int64
+	db.Table("users_banned").Where("userid = ? AND groupid = ?", myid, m.Groupid).Count(&bannedHere)
+
+	if bannedHere == 0 && !user.AddMembership(myid, m.Groupid, utils.ROLE_MEMBER, utils.COLLECTION_APPROVED, utils.FREQUENCY_NEVER, 0, 0, "LoveJunk user joining to reply", addedorigin.Replied) {
 		return fiber.NewError(fiber.StatusForbidden, "Failed to join relevant group")
 	}
 
