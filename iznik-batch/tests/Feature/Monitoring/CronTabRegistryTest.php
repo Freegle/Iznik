@@ -77,6 +77,17 @@ class CronTabRegistryTest extends TestCase
         Log::shouldHaveReceived('warning')->withArgs(fn ($m) => str_contains($m, 'list does not use OnCronJobsTab'));
     }
 
+    public function test_a_quarterly_job_published_on_new_years_eve_allows_its_current_gap(): void
+    {
+        // 1 October to 1 January is 92 days; the runs after it are 90 and 91 apart.
+        $schedule = new Schedule;
+        $event = $schedule->command('mail:donations:summary')->quarterly();
+
+        [$gap] = $this->registry($schedule)->timing([$event], CarbonImmutable::parse('2026-12-31 12:00:00'));
+
+        $this->assertSame(92 * 24 * 60, $gap);
+    }
+
     public function test_a_quarterly_job_is_active_whenever_it_is_published(): void
     {
         $schedule = new Schedule;

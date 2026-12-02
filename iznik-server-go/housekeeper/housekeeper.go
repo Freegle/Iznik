@@ -297,7 +297,12 @@ func loadCronJobs(db *gorm.DB) []CronJob {
 	if err != nil {
 		log.Printf("[Housekeeper] cron_job_registry query error: %v", err)
 	}
-	if err != nil || len(jobs) == 0 {
+	if err != nil {
+		unreadable := unpublishedCronTab
+		unreadable.Description = "The list of jobs could not be read from the database (cron_job_registry): see the API log. Until it can, nothing else on this tab is checked"
+		return []CronJob{unreadable}
+	}
+	if len(jobs) == 0 {
 		return []CronJob{unpublishedCronTab}
 	}
 	return jobs
