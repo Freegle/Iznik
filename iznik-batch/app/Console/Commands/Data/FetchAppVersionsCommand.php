@@ -52,6 +52,15 @@ class FetchAppVersionsCommand extends Command
             Log::info('FetchAppVersions: Done', $result);
         }
 
+        // A store that could not be read keeps its old release date in config. Fail, so this
+        // run's own row goes red rather than the stale date reading as a stalled release in
+        // data:check-app-releases.
+        if (!empty($result['failed'])) {
+            $this->error('Could not read: '.implode(', ', $result['failed']).'. The store page or API may have changed.');
+
+            return Command::FAILURE;
+        }
+
         return Command::SUCCESS;
     }
 }

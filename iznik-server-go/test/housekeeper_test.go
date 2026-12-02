@@ -507,6 +507,41 @@ func TestFinalV1CronMigrationsRegistered(t *testing.T) {
 	}
 }
 
+// TestAppReleaseCheckIsOnTheCronTab verifies the stalled-release alert is in the registry. A
+// command missing from it runs and records its exit code, but the tab never shows it, so a
+// failing check cannot turn the tab red.
+func TestAppReleaseCheckIsOnTheCronTab(t *testing.T) {
+	prefix := uniquePrefix("apprelease")
+	userID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_ADMIN)
+	_, token := CreateTestSession(t, userID)
+
+	db := database.DBConn
+	db.Exec("DELETE FROM cron_job_status WHERE command = 'data:check-app-releases'")
+	db.Exec(`INSERT INTO cron_job_status (command, last_run_at, last_finished_at, last_exit_code, last_output, updated_at)
+		VALUES ('data:check-app-releases', NOW(), NOW(), 1, 'Freegle iOS: last public release 2026-11-04, 28 days ago', NOW())`)
+	defer db.Exec("DELETE FROM cron_job_status WHERE command = 'data:check-app-releases'")
+
+	req := httptest.NewRequest("GET", "/api/housekeeper/cronjobs?jwt="+token, nil)
+	resp, err := getApp().Test(req)
+	assert.NoError(t, err)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	respBody, _ := io.ReadAll(resp.Body)
+	var jobs []map[string]interface{}
+	assert.NoError(t, json.Unmarshal(respBody, &jobs))
+
+	var found map[string]interface{}
+	for _, job := range jobs {
+		if job["command"] == "data:check-app-releases" {
+			found = job
+		}
+	}
+	if assert.NotNil(t, found, "data:check-app-releases should be on the cron tab") {
+		assert.Equal(t, true, found["active"])
+		assert.Equal(t, float64(1), found["last_exit_code"], "the failed run should reach the tab")
+	}
+}
+
 // TestHostMaintenanceJobsShowRecordedRuns verifies the freegle-maint slots are in
 // the cron registry and pick up the row `artisan cron:record` writes for them,
 // without one slot's row standing for another whose name it starts with.

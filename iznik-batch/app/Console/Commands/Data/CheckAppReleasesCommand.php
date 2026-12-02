@@ -34,7 +34,8 @@ class CheckAppReleasesCommand extends Command
 
     public function handle(): int
     {
-        $limitDays = (int) config('freegle.app_release.max_age_days', 14);
+        // An empty setting reads as 0, which would fail every run.
+        $limitDays = (int) config('freegle.app_release.max_age_days', 14) ?: 14;
         $dates = DB::table('config')->whereIn('key', array_keys(self::STORES))->pluck('value', 'key');
 
         $problems = [];
@@ -50,6 +51,13 @@ class CheckAppReleasesCommand extends Command
                 $released = Carbon::parse($raw);
             } catch (\Throwable) {
                 $problems[] = "{$label}: cannot read the release date '{$raw}'";
+
+                continue;
+            }
+
+            if ($released->isFuture()) {
+                // A release date ahead of now is a misread, and would otherwise hide a stall.
+                $problems[] = "{$label}: release date '{$raw}' is in the future, so it was misread";
 
                 continue;
             }

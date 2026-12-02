@@ -2,6 +2,7 @@
 last_reviewed: 2026-12-02
 owner: Freegle dev team
 covers:
+  - iznik-batch/app/Console/Commands/Data/FetchAppVersionsCommand.php
   - iznik-batch/app/Console/Commands/Data/CheckAppReleasesCommand.php
   - iznik-nuxt3/capacitor.config.ts
   - iznik-nuxt3/fastlane/Fastfile
@@ -85,9 +86,14 @@ members stayed on builds from before automatic splitting. Those builds showed ev
 post as a clearance.
 
 - `data:check-app-releases` (batch, hourly) fails when the newest public release of
-  Freegle or ModTools, on either store, is more than 14 days old
-  (`APP_RELEASE_MAX_AGE_DAYS`). It reads the release dates `data:fetch-app-versions` records
-  in `config`. A failure turns the SysAdmin Cron Jobs tab red, and its log names the store.
+  Freegle or ModTools, on either store, is 15 or more days old (`APP_RELEASE_MAX_AGE_DAYS`,
+  default 14). It reads the release dates `data:fetch-app-versions` records in `config`. A
+  failure turns its row on the SysAdmin Cron Jobs tab red, and its log names the store.
+- `data:fetch-app-versions` fails when it cannot read a store, because the old date stays in
+  `config`. A red fetch row means the store page or API changed, not that a release stalled.
+- The tab shows only commands listed in `iznik-server-go/housekeeper/housekeeper.go`
+  (`cronJobs`). A scheduled command missing from that list still records its exit code, but
+  nothing displays it.
 - When Apple will not accept a version, the version page in App Store Connect often says
   nothing. The reason is in the error a review submission returns. In November 2026 it was a
   new age rating question (`socialMedia`) left unanswered.
