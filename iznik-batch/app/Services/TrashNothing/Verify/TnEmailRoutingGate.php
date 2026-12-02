@@ -118,7 +118,7 @@ class TnEmailRoutingGate
      * Phases 2 and 3 by local part. Several end in digits, like a member's address, so direct
      * mail must be told apart from them by prefix.
      */
-    private const COMMAND_PREFIXES = [
+    public const COMMAND_PREFIXES = [
         'readreceipt-', 'handover-', 'digestoff-', 'eventsoff-', 'newslettersoff-', 'relevantoff-',
         'volunteeringoff-', 'notificationmailsoff-', 'unsubscribe-', 'replyto-', 'bounce-', 'notify-',
     ];
