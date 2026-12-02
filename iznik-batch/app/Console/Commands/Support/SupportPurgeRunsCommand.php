@@ -5,6 +5,7 @@ namespace App\Console\Commands\Support;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Retention for first pass runs: after a year a run keeps its tokens, cost and outcome, and loses
@@ -13,6 +14,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'support:purge-runs')]
 class SupportPurgeRunsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Support First Pass Purge';
+
+    const CRON_TAB_CATEGORY = 'Cleanup';
+
     public const CLEAR_AFTER_YEARS = 1;
 
     private const CHUNK = 500;

@@ -7,6 +7,7 @@ use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Nightly: roll one UTC day of client telemetry (Loki) and regret signals (MySQL) into the ux_*
@@ -20,6 +21,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'ux:rollup-daily')]
 class RollupDailyCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'UX Telemetry Rollup';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
     /** Days before yesterday that a missed night is filled for, all wholly inside Loki retention. */
     private const BACKFILL_DAYS = 5;
 

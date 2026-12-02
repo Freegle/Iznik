@@ -8,10 +8,19 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'messages:generate-illustrations')]
 class GenerateIllustrationsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'AI Illustrations: Messages';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
+    const CRON_TAB_DESCRIPTION = 'Generates AI illustrations for messages with no photos (via pollinations.ai)';
+
     use PreventsOverlapping;
     use GracefulShutdown;
 

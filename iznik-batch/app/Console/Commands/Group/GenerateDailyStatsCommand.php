@@ -7,6 +7,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * BACKFILL (one-off, post-deploy):
@@ -33,6 +34,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'stats:generate-daily')]
 class GenerateDailyStatsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Daily Stats';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    const CRON_TAB_DESCRIPTION = 'Generates per-group daily stats';
+
     protected $signature = 'stats:generate-daily
                             {--date= : Specific date (YYYY-MM-DD) to generate, default = yesterday}
                             {--from= : Start of inclusive backfill range (YYYY-MM-DD)}

@@ -8,6 +8,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Wednesdays: mail the summary of the last Monday to Sunday of WhatJobs clicks, with the trend
@@ -18,6 +19,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'integrations:whatjobs-clicks-weekly')]
 class WhatJobsClicksWeeklyCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'WhatJobs Clicks Weekly';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
     protected $signature = 'integrations:whatjobs-clicks-weekly
         {--to= : Send to this address instead of freegle.whatjobs.clicks_report_to}';
 

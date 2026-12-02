@@ -1646,6 +1646,13 @@ Schedule::command('jobs:generate-illustrations')
     ->appendOutputTo(cronLog('jobs:generate-illustrations'))
     ->runInBackground();
 
+// Rebuilds the SysAdmin Cron Jobs tab's list from this schedule (also run at container start).
+// Hourly, so a ->when() condition switched on or off shows within the hour.
+Schedule::command('cron:publish-tab')
+    ->hourlyAt(7)
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('cron:publish-tab'));
+
 // Fetch app versions from iOS App Store and Google Play - runs every 6 hours.
 // V1: cron/get_app_release_versions.php
 Schedule::command('data:fetch-app-versions')

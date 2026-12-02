@@ -8,10 +8,19 @@ use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'chats:update-counts')]
 class UpdateMessageCountsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Chat Counts';
+
+    const CRON_TAB_CATEGORY = 'Groups & Chats';
+
+    const CRON_TAB_DESCRIPTION = 'Hourly chat-room message count refresh + reopens closed User2Mod chats with unseen mod replies';
+
     use GracefulShutdown, LogsBatchJob;
 
     protected $signature = 'chats:update-counts

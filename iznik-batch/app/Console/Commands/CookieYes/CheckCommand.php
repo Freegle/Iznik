@@ -9,6 +9,7 @@ use App\Services\EmailSpoolerService;
 use App\Services\HousekeeperService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Weekly CookieYes watchdog. Replaces the housekeeper Chrome extension's
@@ -18,6 +19,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'cookieyes:check')]
 class CheckCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'CookieYes Check';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
     public const TASK_KEY = 'cookieyes';
 
     protected $signature = 'cookieyes:check';

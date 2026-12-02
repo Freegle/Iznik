@@ -7,6 +7,7 @@ use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Nightly: checks that members' API requests over the last day went to one
@@ -27,6 +28,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'monitor:api-backup-traffic')]
 class ApiBackupTrafficCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'API Backup Traffic';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
     protected $signature = 'monitor:api-backup-traffic';
 
     protected $description = 'Raises a Sentry error if API requests were served by a backup apiv2 node while the active one was up';
