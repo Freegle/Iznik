@@ -18,7 +18,8 @@ class MessageSpatialService
     // How long a post stays in messages_spatial (and so on Browse) after its last live
     // arrival. 90 days, the default maxagetoshow: expiry (MessageExpiryService) withdraws a
     // post at max(repost interval x (max + 1), maxagetoshow), so with a 90-day window each
-    // community's own setting decides when a post leaves Browse. It was 31 days, V1's
+    // community's own settings decide when a post leaves Browse, up to 90 days. A few
+    // communities' settings give longer (mostly WANTEDs); Browse still stops at 90. It was 31 days, V1's
     // MessageCollection::RECENTPOSTS, which overrode every community that had asked for more.
     public const RECENT_DAYS = 90;
 
@@ -122,14 +123,25 @@ class MessageSpatialService
      *
      * Until grow_from the window stays at PREVIOUS_RECENT_DAYS. A grow_from in the future must
      * never shrink it below that, or the remove pass would take live posts out of Browse.
+     *
+     * Only null means the full window (tests). Anything that is not a YYYY-MM-DD date
+     * (optionally followed by a time) counts as today, so the window stays at
+     * PREVIOUS_RECENT_DAYS rather than jumping to the full window. strtotime() alone is not
+     * enough: it reads rubbish as 1970 and "09/31/2026x" as 1 October, and either would bring
+     * aged-out posts back at once.
      */
     private static function indexWindowCutoff(): string
     {
+        $today = strtotime('Midnight today');
         $full = strtotime('Midnight ' . self::RECENT_DAYS . ' days ago');
 
         $growFrom = config('freegle.browse_window.grow_from');
-        if (!empty($growFrom)) {
-            $start = min(strtotime('midnight', strtotime((string) $growFrom)), strtotime('Midnight today'));
+        if ($growFrom !== null) {
+            $start = $today;
+            if (preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[ T][0-9:.]+)?$/', trim((string) $growFrom), $m)
+                && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+                $start = min(strtotime("{$m[1]}-{$m[2]}-{$m[3]}"), $today);
+            }
             $floor = strtotime('-' . self::PREVIOUS_RECENT_DAYS . ' days', $start);
             $full = max($full, $floor);
         }
