@@ -6,6 +6,7 @@ use App\Services\DonationUserIdBackfillService;
 use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Reconcile users_donations.userid against live accounts. Two populations:
@@ -25,6 +26,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'donations:correct-userids')]
 class CorrectDonationUserIdsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Donation Userid Reconcile';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    const CRON_TAB_DESCRIPTION = 'Re-links unmatched/stranded donations to live accounts (safety net)';
+
     use LogsBatchJob;
 
     protected $signature = 'donations:correct-userids

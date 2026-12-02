@@ -268,7 +268,7 @@ send_alert() {  # send_alert <subject> <body>
 # Cron Jobs tab: timer runs also report to the ModTools SysAdmin Cron Jobs tab
 # (cron_job_status), through `artisan cron:record` in batch-prod, as the job
 # "freegle-maint <slot>". The tab's name, schedule and overdue interval for each
-# slot come from the Go API's cron registry. A slot that fails or is skipped
+# slot come from iznik-batch/config/cron_tab.php. A slot that fails or is skipped
 # shows as failed there, and one that stops running shows overdue.
 # Reporting never fails a run: batch-prod can be down, for one.
 # ---------------------------------------------------------------------------

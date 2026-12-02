@@ -15,6 +15,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * The experiment familiar-poster: tell a member about new posts from people they have recently
@@ -34,6 +35,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'messages:familiar-posts')]
 class FamiliarPostsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Familiar Posts Mail';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
     use GracefulShutdown, LogsBatchJob;
 
     public const EXPERIMENT = 'familiar-poster';

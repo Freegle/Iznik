@@ -1,11 +1,12 @@
 ---
-last_reviewed: 2026-11-28
+last_reviewed: 2026-12-02
 owner: Freegle ops
 covers:
   - scripts/maintenance/**
   - iznik-batch/app/Monitoring/**
   - iznik-server-go/housekeeper/housekeeper.go
   - iznik-batch/app/Console/Commands/Cron/**
+  - iznik-batch/config/cron_tab.php
 ---
 
 # Automated host maintenance
@@ -338,8 +339,9 @@ per node over the run, from Loki.
 
 Each timer run is also recorded on the **Cron Jobs** tab of the ModTools Sysadmin page,
 under Host Maintenance, through `php artisan cron:record` in batch-prod. Each job's
-name, schedule and overdue interval are in the Go API's cron registry
-([`iznik-server-go/housekeeper/housekeeper.go`](../../../iznik-server-go/housekeeper/housekeeper.go)):
+name, schedule and overdue interval are in
+[`iznik-batch/config/cron_tab.php`](../../../iznik-batch/config/cron_tab.php), which
+`cron:publish-tab` adds to the tab's registry alongside the scheduled commands:
 
 | Job | Shows |
 |---|---|

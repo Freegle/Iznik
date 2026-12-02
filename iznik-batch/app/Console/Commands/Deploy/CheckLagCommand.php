@@ -7,6 +7,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Keeps the "Code Deployed" row on the SysAdmin Cron Jobs tab honest: it goes overdue when
@@ -26,7 +27,13 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'deploy:check-lag')]
 class CheckLagCommand extends Command
 {
-    // The registry entry in iznik-server-go/housekeeper/housekeeper.go uses this name.
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Deploy Lag Check';
+
+    const CRON_TAB_CATEGORY = 'System';
+
+    // The "Code Deployed" entry in config/cron_tab.php uses this name.
     public const JOB = 'deploy:green-master';
 
     private const API = 'https://api.github.com/repos/Freegle/Iznik';
