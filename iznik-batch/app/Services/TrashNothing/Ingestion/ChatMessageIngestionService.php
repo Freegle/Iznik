@@ -15,6 +15,7 @@ use App\Services\Mail\Incoming\StripQuotedService;
 use App\Services\Ripple\RippleReplyService;
 use App\Services\TrashNothing\Sync\TnMemberMatch;
 use App\Support\TransactionPolicy;
+use Carbon\Carbon;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -62,6 +63,13 @@ class ChatMessageIngestionService
     public const REASON_NO_USER_CHAT = 'Could not create chat for direct mail';
 
     public const REASON_NO_USER2MOD_CHAT = 'Could not create User2Mod chat';
+
+    public const REASON_AUTO_REPLY_TO_CHAT = 'Auto-reply to chat notification';
+
+    public const REASON_AUTO_REPLY = 'Auto-reply (OOO, vacation, etc.)';
+
+    /** handleChatNotificationReply trusts the auto-reply patterns only in a chat this recently active. */
+    private const AUTO_REPLY_RECENT_HOURS = 5;
 
     // API-only routing_reason values. Stable strings: the parity check and dashboards group on them.
 
@@ -144,8 +152,10 @@ class ChatMessageIngestionService
     /**
      * Row 1, a reply in an existing chat: handleChatNotificationReply.
      *
-     * Not mirrored, because they are about mail: misdirected read receipts, bounces and
-     * auto-replies. Replaced: the stale-chat check on the sender's address, by the TN id rule.
+     * Not mirrored, because they are about mail: misdirected read receipts, bounces and the
+     * Auto-Submitted header. Mirrored: an automated response is dropped when the chat had a message
+     * in the last five hours (row 6). Replaced: the stale-chat check on the sender's address, by the
+     * TN id rule.
      */
     private function planChatReply(TnChatMessage $r, ?int $asOf): ChatIngestPlan
     {
@@ -161,6 +171,11 @@ class ChatMessageIngestionService
         }
         if ($chat === null) {
             return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_NO_CHAT);
+        }
+
+        // Real auto-responders fire soon after our notification; a late reply is usually human.
+        if ($this->chatActiveRecently($chat, $asOf) && $this->isAutoReply($r)) {
+            return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_AUTO_REPLY_TO_CHAT);
         }
 
         $sender = $this->sender($r);
@@ -212,6 +227,11 @@ class ChatMessageIngestionService
      */
     private function planDirect(TnChatMessage $r, ?int $asOf): ChatIngestPlan
     {
+        // route() drops an auto-reply before any handler past Phase 2 sees it.
+        if ($this->isAutoReply($r)) {
+            return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_AUTO_REPLY);
+        }
+
         $refMsgId = null;
         if ($r->fdMsgid !== null) {
             // As findRefMessage(): the post only has to exist.
@@ -268,6 +288,10 @@ class ChatMessageIngestionService
      */
     private function planVolunteers(TnChatMessage $r, ?int $asOf): ChatIngestPlan
     {
+        if ($this->isAutoReply($r)) {
+            return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_AUTO_REPLY);
+        }
+
         // In the email path's order: route() drops a known spammer before Phase 4 reaches
         // handleVolunteersMessage, which looks for the community before the sender.
         $sender = $this->sender($r);
@@ -609,9 +633,9 @@ class ChatMessageIngestionService
      * looks at it: the sender's TN username as the From name, the subject and text, a TN sender (so
      * the IP checks are skipped, as for all TN mail), and the address it went to.
      */
-    private function asParsedEmail(TnChatMessage $r, User $sender, bool $toVolunteers, ?Group $group = null): ParsedEmail
+    private function asParsedEmail(TnChatMessage $r, ?User $sender, bool $toVolunteers, ?Group $group = null): ParsedEmail
     {
-        $from = $this->tnAddress($sender);
+        $from = $sender !== null ? $this->tnAddress($sender) : '';
         $to = (string) $r->toEmail;
 
         return new ParsedEmail(
@@ -694,6 +718,32 @@ class ChatMessageIngestionService
         }
 
         return $userId !== null ? User::find($userId) : null;
+    }
+
+    /**
+     * ParsedEmail::isAutoReply() on the subject and text, which is how the email path tells an
+     * automated response, TN's own "[Note: This is an automated response ...]" included (row 6). TN
+     * gives no flag for one, and its records carry no Auto-Submitted header.
+     */
+    private function isAutoReply(TnChatMessage $r): bool
+    {
+        return $this->asParsedEmail($r, null, false)->isAutoReply();
+    }
+
+    /**
+     * Whether the chat had a message in the five hours before this one. For the parity check, as of
+     * $asOf: the chat's messages before the email copy, against when that copy was written.
+     */
+    private function chatActiveRecently(ChatRoom $chat, ?int $asOf): bool
+    {
+        $latest = $chat->latestmessage;
+        $at = now();
+        if ($asOf !== null) {
+            $latest = DB::table('chat_messages')->where('chatid', $chat->id)->where('id', '<', $asOf)->max('date');
+            $at = Carbon::parse(DB::table('chat_messages')->where('id', $asOf)->value('date') ?? now());
+        }
+
+        return $latest !== null && Carbon::parse($latest)->gt($at->copy()->subHours(self::AUTO_REPLY_RECENT_HOURS));
     }
 
     /** As the email path's "last message in this chat is held, so hold this one", as of $asOf. */
