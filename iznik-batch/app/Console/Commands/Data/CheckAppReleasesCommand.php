@@ -39,6 +39,7 @@ class CheckAppReleasesCommand extends Command
         $dates = DB::table('config')->whereIn('key', array_keys(self::STORES))->pluck('value', 'key');
 
         $problems = [];
+        $stalled = false;
         foreach (self::STORES as $key => $label) {
             $raw = $dates[$key] ?? null;
             if ($raw === null || trim($raw) === '') {
@@ -65,6 +66,7 @@ class CheckAppReleasesCommand extends Command
             $days = (int) floor($released->diffInDays(now()));
             if ($days > $limitDays) {
                 $problems[] = "{$label}: last public release {$released->toDateString()}, {$days} days ago";
+                $stalled = true;
             } else {
                 $this->info("{$label}: last public release {$released->toDateString()}, {$days} days ago.");
             }
@@ -77,11 +79,17 @@ class CheckAppReleasesCommand extends Command
         foreach ($problems as $problem) {
             $this->error($problem);
         }
-        $this->error(
-            "No public app release for more than {$limitDays} days. Check the weekly manual-promote-submit "
-            .'run in CircleCI (the emulator tests gate Android and iOS), and App Store Connect for a '
-            .'version Apple will not accept.'
-        );
+        // Point at the release pipeline only when a release really is too old. A missing,
+        // unreadable or future date is a fetch problem.
+        if ($stalled) {
+            $this->error(
+                "No public app release for more than {$limitDays} days. Check the weekly manual-promote-submit "
+                .'run in CircleCI (the emulator tests gate Android and iOS), and App Store Connect for a '
+                .'version Apple will not accept.'
+            );
+        } else {
+            $this->error('A release date is missing or unreadable: see the data:fetch-app-versions row.');
+        }
 
         return self::FAILURE;
     }

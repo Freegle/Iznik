@@ -89,8 +89,10 @@ post as a clearance.
   Freegle or ModTools, on either store, is 15 or more days old (`APP_RELEASE_MAX_AGE_DAYS`,
   default 14). It reads the release dates `data:fetch-app-versions` records in `config`. A
   failure turns its row on the SysAdmin Cron Jobs tab red, and its log names the store.
-- `data:fetch-app-versions` fails when it cannot read a store, because the old date stays in
-  `config`. A red fetch row means the store page or API changed, not that a release stalled.
+- `data:fetch-app-versions` fails when it has not been able to read a store for 24 hours
+  (`app_*_version_*_fetched` in `config` records each successful read), because the old date
+  stays in `config`. One failed request only warns. A red fetch row means the store page or
+  API changed, not that a release stalled.
 - The tab shows only commands listed in `iznik-server-go/housekeeper/housekeeper.go`
   (`cronJobs`). A scheduled command missing from that list still records its exit code, but
   nothing displays it.
