@@ -138,6 +138,7 @@ class ChatParityChecker
         $apiRow = $this->writtenRow($plan);
         $apiWrites = $plan->writes() || $apiRow !== null;
         $ids = ['log_id' => $logId, 'tn_message_id' => $record->id, 'kind' => $record->kind, 'chat_message_id' => $row['id'] ?? null];
+        $this->noteRecipientDisagreement($report, $ids, $record, $plan);
 
         if ($emailWrote !== $apiWrites) {
             if ($emailWrote && in_array($plan->reason(), self::EXPLAINED_SKIPS, true)) {
@@ -230,6 +231,28 @@ class ChatParityChecker
         }
 
         return $differences;
+    }
+
+    /**
+     * TN's to_fd_user_id against the member the address gives: the poster written to on a direct
+     * message, the other member of a User2User chat on a reply. The address wins, as on the email
+     * path (plan 3.2), so a difference is listed, never failed. Mail to the volunteers has no member.
+     */
+    private function noteRecipientDisagreement(ChatParityReport $report, array $ids, TnChatMessage $record, ChatIngestPlan $plan): void
+    {
+        if ($record->toFdUserId === null || !$plan->writes() || $plan->chatType !== ChatRoom::TYPE_USER2USER) {
+            return;
+        }
+
+        $recipient = $plan->recipientId;
+        if ($recipient === null && $plan->chatId !== null) {
+            $chat = ChatRoom::find($plan->chatId);
+            $recipient = $chat === null ? null : ((int) $chat->user1 === $plan->senderId ? (int) $chat->user2 : (int) $chat->user1);
+        }
+
+        if ($recipient !== null && $recipient !== $record->toFdUserId) {
+            $report->note('recipient_differs', $ids + ['to_fd_user_id' => $record->toFdUserId, 'address_recipient' => $recipient]);
+        }
     }
 
     /** Slack for the moments between writing a chat message and storing its mail. */
