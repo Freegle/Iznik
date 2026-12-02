@@ -10,6 +10,7 @@ use App\Services\TrashNothing\Sync\ChatMessageSyncer;
 use App\Services\TrashNothing\Verify\ChatEmailInventory;
 use App\Services\TrashNothing\Verify\ChatParityChecker;
 use App\Services\TrashNothing\Verify\ChatParityReport;
+use App\Services\TrashNothing\Verify\SubjectChatEmailMatcher;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -130,18 +131,24 @@ class TNChatParityCheckCommand extends Command
     }
 
     /**
-     * Write every record as the API path would, each as of its email copy, so the comparison is
-     * of written rows (plan 5.6). The checker then finds each as already written.
+     * Write every record as the API path would, each as of the email copy the subject match pairs it
+     * with, so the comparison is of written rows (plan 5.6). The checker then finds each as already
+     * written, and pairs them the same way.
      *
      * @param  list<TnChatMessage>  $records
      */
     private function applyAll(array $records, array $emails): void
     {
         $ingestion = new ChatMessageIngestionService;
+        $emailFor = [];
+        foreach ((new SubjectChatEmailMatcher)->pair($emails, $records)['pairs'] as $logId => $record) {
+            $emailFor[$record->id] = (string) $logId;
+        }
         $written = 0;
         $notWritten = [];
         foreach ($records as $record) {
-            $asOf = $emails[$record->logId()]['chat_message']['id'] ?? null;
+            $logId = $emailFor[$record->id] ?? null;
+            $asOf = $logId !== null ? ($emails[$logId]['chat_message']['id'] ?? null) : null;
             $plan = $ingestion->plan($record, $asOf);
             $applied = $ingestion->apply($plan);
             if ($applied->result === ChatIngestPlan::RESULT_WRITTEN) {
@@ -149,7 +156,7 @@ class TNChatParityCheckCommand extends Command
             } else {
                 // What plan() decided and what apply() made of it, so a record held back on one run
                 // and written on the next shows which step stopped it.
-                $notWritten[] = ['log_id' => $record->logId(), 'kind' => $record->kind, 'planned' => $plan->result,
+                $notWritten[] = ['log_id' => $logId, 'tn_message_id' => $record->id, 'kind' => $record->kind, 'planned' => $plan->result,
                     'result' => $applied->result, 'reason' => $applied->reason(), 'email_chat_message_id' => $asOf];
             }
         }

@@ -234,6 +234,10 @@ class ChatEmailInventory
             'log_id' => $logId,
             'message_id' => $email->messageId,
             'kind' => $kind,
+            // What the subject match pairs the email with its feed record on (SubjectChatEmailMatcher).
+            'subject' => $email->subject,
+            'tn_user_id' => $email->getTrashNothingUserId(),
+            'envelope_to' => $email->envelopeTo,
             'timestamp' => $timestamp->format('Y-m-d\TH:i:s\Z'),
             'outcome' => $outcome,
             'chat_message' => $linked[0] ?? null,
