@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-28
+last_reviewed: 2026-12-02
 covers:
   - iznik-batch/app/Services/Ripple/**
   - iznik-batch/tests/Unit/Services/Ripple/ResumedReachTest.php
