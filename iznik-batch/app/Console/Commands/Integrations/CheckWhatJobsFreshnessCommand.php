@@ -91,7 +91,13 @@ class CheckWhatJobsFreshnessCommand extends Command
             }
 
             $published = $this->feedLastModified($url);
-            if (! $published || strtotime($published) <= strtotime($loaded)) {
+            if (! $published) {
+                // Say so rather than pass quietly: without the header this check cannot work.
+                $this->warn('Could not read when WhatJobs last changed a feed (no Last-Modified), so could not check it is loaded.');
+
+                continue;
+            }
+            if (strtotime($published) <= strtotime($loaded)) {
                 continue;
             }
 

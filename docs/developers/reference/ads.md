@@ -153,9 +153,10 @@ an alert when a day or a week changes suddenly. `integrations:whatjobs-clicks-we
   clicks went. The exception is Latent: a click on a posting WhatJobs have already taken out of
   their feed. Latent at a fifth or more of our clicks is our stale jobs table, and the alert says
   so. It happened on 18, 20 and 26 November 2026, each time on an advertiser's last day in our
-  table; on the 26th the sync had refused five newer feeds, and 111 of 222 clicks were Latent. Once the sync
-  followed every feed, Latent fell to 0 to 10 a day. The advertiser is the number after
-  `cpl___` in a job's link, so `logs_jobs.link` shows whose postings the clicks went to.
+  table; on the 26th the sync had refused five newer feeds, and 111 of 222 clicks were Latent.
+  Once the sync followed every feed, Latent fell to 0 to 10 a day. The advertiser is the
+  number after `cpl___` in a job's link, so `logs_jobs.link` shows whose postings the clicks
+  went to.
 - **The chart is a PNG** drawn with GD and embedded in the message, because mail clients run
   no scripts and Gmail shows no SVG. The batch image has no font files, so the labels use GD's
   built-in font.

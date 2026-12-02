@@ -232,6 +232,20 @@ class SyncWhatJobsCommandTest extends TestCase
     }
 
     #[Test]
+    public function test_command_says_a_refusal_with_no_jobs_is_a_failed_download(): void
+    {
+        $this->mock(WhatJobsService::class)
+            ->shouldReceive('sync')
+            ->with(false)
+            ->once()
+            ->andReturn(['total' => 0, 'inserted' => 0, 'skipped_swap' => true, 'existing' => 500]);
+
+        $this->artisan('integrations:sync-whatjobs')
+            ->expectsOutputToContain('the download failed or the feed was empty')
+            ->assertFailed();
+    }
+
+    #[Test]
     public function test_command_dry_run_outputs_dry_run_prefix(): void
     {
         // No feeds configured in the test environment, so the real service parses 0 jobs.

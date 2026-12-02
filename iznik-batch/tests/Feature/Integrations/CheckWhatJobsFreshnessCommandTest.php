@@ -93,6 +93,18 @@ class CheckWhatJobsFreshnessCommandTest extends TestCase
         $this->artisan('integrations:check-whatjobs-freshness')->assertSuccessful();
     }
 
+    public function test_a_feed_without_last_modified_is_reported_not_passed_quietly(): void
+    {
+        $this->travelTo('2026-11-27 04:00:00');
+        $this->jobPosted('2026-11-26 10:00:00');
+        $this->loadedFeed('Thu, 26 Nov 2026 11:00:00 GMT');
+        Http::fake(['feeds.example/*' => Http::response('', 200)]);
+
+        $this->artisan('integrations:check-whatjobs-freshness')
+            ->expectsOutputToContain('could not check it is loaded')
+            ->assertSuccessful();
+    }
+
     public function test_no_jobs_at_all_fails(): void
     {
         $this->artisan('integrations:check-whatjobs-freshness')->assertFailed();
