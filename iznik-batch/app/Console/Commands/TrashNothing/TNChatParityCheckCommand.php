@@ -223,6 +223,7 @@ class TNChatParityCheckCommand extends Command
             'email_extra_text' => ['The email had more text than the record', false],
             'unverifiable' => ['Could not be compared', false],
             'shared_message_id' => ['Mails sharing a Message-ID, so one raw copy is linked to several chat messages', false],
+            'recipient_differs' => ['TN\'s to_fd_user_id is not the member the address gives, which wins (3.2)', false],
         ];
         foreach ($sections as $key => [$title, $isFailure]) {
             $items = $isFailure ? $report->failures($key) : $report->notes($key);

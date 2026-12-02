@@ -275,6 +275,24 @@ class TNChatParityCheckCommandTest extends TestCase
         $this->check()->expectsOutputToContain('[note] Explained: the TN id rule (3.1), or a change to the email path\'s row since it was written: 1')->assertExitCode(0);
     }
 
+    public function test_a_to_fd_user_id_that_is_not_the_member_the_address_gives_is_listed_not_failed(): void
+    {
+        $agrees = (string) Str::uuid();
+        $differs = (string) Str::uuid();
+        $this->emailPathWrote($agrees, 'See you at six.');
+        $this->emailPathWrote($differs, 'See you at seven.', ['date' => '2026-11-17 10:45:00']);
+        DB::table('messages')->where('messageid', $differs . '@m2.trashnothing.com')->update(['arrival' => '2026-11-17 10:45:00']);
+        $this->feed([
+            $this->record($agrees, ['to_fd_user_id' => $this->poster->id]),
+            $this->record($differs, ['to_fd_user_id' => $this->poster->id + 1, 'date' => '2026-11-17T10:45:00', 'content' => 'See you at seven.']),
+        ]);
+
+        $this->check()
+            ->expectsOutputToContain('[note] TN\'s to_fd_user_id is not the member the address gives, which wins (3.2): 1')
+            ->expectsOutputToContain('"tn_message_id":"' . $differs . '"')
+            ->assertExitCode(0);
+    }
+
     public function test_a_record_with_no_email_is_an_extra(): void
     {
         $logId = (string) Str::uuid();
