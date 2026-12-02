@@ -8,6 +8,7 @@ use App\Services\TrashNothing\Ingestion\ChatIngestPlan;
 use App\Services\TrashNothing\Ingestion\DeliberateSkips;
 use App\Services\TrashNothing\Sync\ChatMessageSyncer;
 use App\Services\TrashNothing\Verify\ChatEmailInventory;
+use App\Services\TrashNothing\Verify\SubjectChatEmailMatcher;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -16,13 +17,16 @@ use Symfony\Component\Console\Attribute\AsCommand;
 /**
  * After the chat cutover: every TN member's chat email the incoming archive kept, of a kind the
  * cutover moved, must have been written from TN's chat-messages feed (a chat_messages_tn row for
- * its X-Trash-Nothing-Log-Id) or decided on purpose (a note in DeliberateSkips). The email path no
+ * the record it pairs with) or decided on purpose (a note in DeliberateSkips). The email path no
  * longer routes that mail, so a miss is a message nobody received. See
  * plans/2026-11-12-tn-api-chat-ingestion.md 5.4.
  *
- * A miss is looked up at TN by its id. With --auto-ingest, one TN still has is written through the
- * same plan() and apply() as the sync, behind three rails: a cap on how many in one run (above it,
- * none are written and Sentry hears), an age limit, and an alert for one still missing after.
+ * TN's mail carries nothing that names its feed record yet (5.2), so the feed is read for the
+ * window and each email paired with its record by a ChatEmailMatcher. An email with no record is a
+ * miss TN does not have, or one the match could not settle. With --auto-ingest, a miss whose record
+ * TN has is written through the same plan() and apply() as the sync, behind three rails: a cap on
+ * how many in one run (above it, none are written and Sentry hears), an age limit, and an alert for
+ * one still missing after.
  */
 #[AsCommand(name: 'tn:verify-chat-coverage')]
 class TNVerifyChatCoverageCommand extends Command
@@ -34,6 +38,9 @@ class TNVerifyChatCoverageCommand extends Command
                             {--force : Run although the chat cutover flag is off, when "covered" proves nothing}';
 
     protected $description = 'Check that every TN chat email of a moved kind was written from TN\'s chat-messages feed.';
+
+    /** The feed is read this much wider than the emails: TN's date and our arrival differ a little. */
+    private const FEED_SLOP_MINUTES = 10;
 
     public function handle(ChatEmailInventory $inventory, LokiService $loki): int
     {
@@ -56,31 +63,11 @@ class TNVerifyChatCoverageCommand extends Command
 
         $kinds = ChatMessageSyncer::cutOverKinds();
         $counts = ['emails' => 0, 'covered' => 0, 'decided' => 0, 'not_moved' => 0, 'missing' => 0, 'backfilled' => 0];
-        $misses = [];
 
-        foreach ($emails['entries'] as $logId => $entry) {
-            $counts['emails']++;
-
-            if (!in_array($entry['kind'], $kinds, true)) {
-                // Not moved: the email path still writes it.
-                $counts['not_moved']++;
-                continue;
-            }
-
-            if (ChatMessageTn::where('tnmessageid', $logId)->exists()) {
-                $counts['covered']++;
-                continue;
-            }
-
-            $reason = DeliberateSkips::reasonFor(ChatMessageSyncer::SKIP_KEY_PREFIX . $logId);
-            if ($reason !== null) {
-                $counts['decided']++;
-                $this->line('  decided: ' . json_encode(['log_id' => $logId, 'kind' => $entry['kind'], 'reason' => $reason]));
-                continue;
-            }
-
-            $misses[$logId] = $entry;
-        }
+        // Not moved: the email path still writes these.
+        $moved = array_filter($emails['entries'], fn ($entry) => in_array($entry['kind'], $kinds, true));
+        $counts['emails'] = count($emails['entries']);
+        $counts['not_moved'] = $counts['emails'] - count($moved);
 
         $syncer = new ChatMessageSyncer(
             dryRun: false,
@@ -90,10 +77,45 @@ class TNVerifyChatCoverageCommand extends Command
             loki: $loki,
             write: true,
         );
+        $pairs = [];
+        $ambiguous = [];
+        if ($moved !== []) {
+            $records = $syncer->records(
+                $from->subMinutes(self::FEED_SLOP_MINUTES)->toIso8601ZuluString(),
+                $to->addMinutes(self::FEED_SLOP_MINUTES)->toIso8601ZuluString(),
+            );
+            if ($syncer->fetchFailed()) {
+                $this->error('TN\'s chat-messages feed could not be read in full, so coverage cannot be checked.');
+                $loki->logBatchJob('tn:verify-chat-coverage', 'failed', ['reason' => 'feed-unreadable']);
+
+                return Command::FAILURE;
+            }
+            ['pairs' => $pairs, 'ambiguous' => $ambiguous] = (new SubjectChatEmailMatcher)->pair($moved, $records);
+            $ambiguous = array_flip($ambiguous);
+        }
+
         $classified = [];
-        foreach ($misses as $logId => $entry) {
-            [$status, $record] = $syncer->fetchRecord($logId);
-            $classified[$logId] = ['entry' => $entry, 'status' => $status, 'record' => $record];
+        foreach ($moved as $logId => $entry) {
+            $record = $pairs[$logId] ?? null;
+            if ($record === null) {
+                $status = isset($ambiguous[$logId]) ? 'several-records-fit' : 'absent';
+                $classified[$logId] = ['entry' => $entry, 'status' => $status, 'record' => null];
+                continue;
+            }
+
+            if (ChatMessageTn::where('tnmessageid', $record->id)->exists()) {
+                $counts['covered']++;
+                continue;
+            }
+
+            $reason = DeliberateSkips::reasonFor(ChatMessageSyncer::SKIP_KEY_PREFIX . $record->id);
+            if ($reason !== null) {
+                $counts['decided']++;
+                $this->line('  decided: ' . json_encode(['log_id' => $logId, 'tn_message_id' => $record->id, 'kind' => $entry['kind'], 'reason' => $reason]));
+                continue;
+            }
+
+            $classified[$logId] = ['entry' => $entry, 'status' => 'found', 'record' => $record];
         }
 
         if ($this->option('auto-ingest') || (bool) ($cfg['auto_ingest'] ?? false)) {
@@ -104,6 +126,7 @@ class TNVerifyChatCoverageCommand extends Command
         foreach ($classified as $logId => $c) {
             $this->line('  missing: ' . json_encode([
                 'log_id' => $logId,
+                'tn_message_id' => $c['record']?->id,
                 'kind' => $c['entry']['kind'],
                 'timestamp' => $c['entry']['timestamp'],
                 'tn' => $c['status'],
