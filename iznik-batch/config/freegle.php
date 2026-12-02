@@ -930,9 +930,10 @@ return [
     // The Browse window (MessageSpatialService::RECENT_DAYS) went from 31 to 90 days. It
     // grows one day a day from this date, so posts that had already left Browse do not all
     // come back at once. Before this date it stays at 31 days. Set BROWSE_WINDOW_GROW_FROM to
-    // the deploy date if the deploy is later than the default. Null (tests) means the full window.
+    // the deploy date if the deploy is later than the default. Cast to a string because env()
+    // reads the text "null" as null, which (tests only) means the full window at once.
     'browse_window' => [
-        'grow_from' => EnvSetting::env('BROWSE_WINDOW_GROW_FROM', '2026-12-09'),
+        'grow_from' => (string) EnvSetting::env('BROWSE_WINDOW_GROW_FROM', '2026-12-09'),
     ],
 
     // Rippling-out reach engine parameters (ripple:expand / ReachService).

@@ -1219,6 +1219,34 @@ class MessageSpatialServiceTest extends TestCase
         $this->assertSame([$stayed], MessageSpatialService::stillQualifyForIndex([$stayed, $gone]));
     }
 
+    /**
+     * A start date that does not parse must keep the old window, never the full one: read as
+     * 1970 it would put every post that has aged out back into Browse in one run.
+     */
+    public function test_unparseable_grow_from_keeps_previous_window(): void
+    {
+        foreach (['garbage', '09/31/2026x', '2026-02-30', 'null', '0', ''] as $value) {
+            config(['freegle.browse_window.grow_from' => $value]);
+            $this->assertSame(MessageSpatialService::PREVIOUS_RECENT_DAYS, MessageSpatialService::windowDays(), "grow_from '{$value}'");
+        }
+    }
+
+    public function test_grow_from_accepts_a_date_and_time(): void
+    {
+        config(['freegle.browse_window.grow_from' => now()->subDays(10)->format('Y-m-d') . ' 15:00:00']);
+
+        $this->assertSame(MessageSpatialService::PREVIOUS_RECENT_DAYS + 10, MessageSpatialService::windowDays());
+    }
+
+    /** The shipped default is a real date, so production grows from it rather than failing safe at 31. */
+    public function test_default_grow_from_is_a_date(): void
+    {
+        $config = require base_path('config/freegle.php');
+
+        $this->assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2}$/', $config['browse_window']['grow_from']);
+        $this->assertNotFalse(strtotime($config['browse_window']['grow_from']));
+    }
+
     public function test_window_stops_growing_at_ninety_days(): void
     {
         config(['freegle.browse_window.grow_from' => now()->subDays(200)->toDateString()]);
