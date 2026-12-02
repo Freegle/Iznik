@@ -50,6 +50,7 @@ class CheckAppReleasesCommandTest extends TestCase
 
         $this->artisan('data:check-app-releases')
             ->expectsOutputToContain('Freegle iOS')
+            ->expectsOutputToContain('manual-promote-submit')
             ->assertFailed();
     }
 
@@ -68,8 +69,11 @@ class CheckAppReleasesCommandTest extends TestCase
         $this->allRecent();
         DB::table('config')->where('key', 'app_fd_version_android_date')->delete();
 
+        // Not a stalled release, so the fetch is named rather than the release pipeline.
         $this->artisan('data:check-app-releases')
             ->expectsOutputToContain('Freegle Android')
+            ->expectsOutputToContain('data:fetch-app-versions row')
+            ->doesntExpectOutputToContain('manual-promote-submit')
             ->assertFailed();
     }
 
