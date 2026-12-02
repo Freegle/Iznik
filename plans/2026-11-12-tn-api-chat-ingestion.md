@@ -23,8 +23,9 @@ the contract this plan first asked for:
   to be decided with Andrew. Until then, testing matches on the subject (5.2).
 - **TN's notices to volunteers make no chat message at TN**, so the feed never carries them (row 9).
 
-Sections 3.2, 5.2, 7 and 8 have been updated for this. The code on `tn-chat-api` still reads the
-first contract; section 6 lists what has to change.
+Sections 3.2, 5.2, 7 and 8 have been updated for this. The code on `tn-chat-api` now reads the
+feed TN built, and has been run read-only against it (7.1, "What the live feed shows"). Until TN
+adds `to_email`, every record is skipped as `tn-no-address`.
 
 ---
 
@@ -982,7 +983,8 @@ Decided while building, for review:
 - **Not built yet:** the `db` side's drop counts from Loki, compared per reason with the feed's
   extras, which needs the real feed; and photos.
 
-**To change for the endpoint TN built** (7.1, 2 December):
+**Changed for the endpoint TN built** (7.1, 2 December). Done on `tn-chat-api`, each item as its own
+commit, all tested:
 
 - `TnChatMessage::fromArray` reads TN's field names: `tn_chat_message_id`, `from_tn_user_id`,
   `from_fd_user_id`, `from_tn_username`, `to_fd_user_id`, `content`, `fd_message_id`, `to_email`.
@@ -998,8 +1000,15 @@ Decided while building, for review:
   (both sides), the gate check and `tn:verify-chat-coverage`. The header is not a correct key. Put
   the matching behind one interface. For now, implement the subject match (5.2) so it can be tested.
   Swap in the exact key once Andrew has said what TN's emails will carry.
-- `ChatMessageSyncer` reads the response's real shape, once TN sends a sample. The fixtures are
-  rebuilt from that sample.
+- `ChatMessageSyncer` reads the response's real shape, `{"messages": [...]}`. The fixtures are in
+  that shape, with made-up values: the live sample names members.
+- Also done: `TnChatAddress` reads `to_email` with `MailParserService` itself and `route()`'s
+  phase order; the recipient is found as `findUserByEmail()` finds it (uid, then whoever holds the
+  address, then canon), which replaces the "post's poster" fallback; automated responses are dropped
+  as the email path drops them; the subject match is `SubjectChatEmailMatcher` behind
+  `ChatEmailMatcher`, used by the parity check and `tn:verify-chat-coverage`, which now reads the
+  feed for its window instead of asking TN for each miss by id (that endpoint is not built, below);
+  the parity check lists a `to_fd_user_id` that differs from the address's recipient.
 - `SyntheticChatFeed` (`--feed=email`) builds records in TN's shape, with `to_email` from the
   envelope-to, so it tests the address parsing too.
 - `EmailPathMirrorDriftTest` gains the envelope-to parsing (4.3).
@@ -1117,6 +1126,31 @@ What the first request asked for that TN does not have, and how we do without:
 | `tn_notice` kind (row 9) | A notice makes no chat message at TN, so is never in the feed | Nothing: notices stay on email for good (decision 7) |
 | `id` equal to `X-Trash-Nothing-Log-Id` | TN does not set or use that header, as far as Andrew can tell, and it is not a correct key | Undecided: whatever TN adds to its chat mail. The subject until then (5.2) |
 
+#### What the live feed shows (2 December)
+
+Read with the partner key over 14:41-15:40 UTC on 30 November, and over the last quarter hour on
+2 December. Subject and content are redacted for now (`[redacted-for-privacy]`).
+
+- **Shape.** `{"messages": [...]}`, nothing else: no total and no next page. A page past the end
+  is `{"messages": []}`. 181 records in that hour came as 100 and 81.
+- **Order.** Newest first by `date`. Within a second, ids are not in order. The syncer sorts by
+  `(date, id)` anyway (3.6).
+- **Dates** are UTC, with no zone mark. `date_min` and `date_max` take the same, with or without a
+  trailing `Z`. A window of more than a day is a 400, as for the other feeds, so `ReadsTnFeedByDay`
+  applies. The feed is near real time: the newest record was 35 seconds old.
+- **Limits.** `per_page` above 100 is a 400 (`Parameter per_page must be >= 1 and <= 100.`), and
+  so is a missing key. Errors are plain text.
+- **Fields.** Every record has all ten fields of 7.1 and no `to_email` yet. `from_fd_user_id`
+  is `0` on 2 and `null` on 1 of the 181; the record reads both as none. `fd_message_id` is on
+  180 of 181, so TN names the post on chat replies too, as `X-FD-MsgId` does (Q2). `photos` was
+  `null` on all.
+- **Ids** are integers, unique in the sample (`tn_chat_message_id` around 58,500,000).
+- **`GET /fd/api/chat-messages/{id}`** answers a 303 redirect: not built.
+- **Volume.** 181 in an hour on a Monday afternoon, and 37 in a quarter hour on a Wednesday
+  evening. That is in line with Q7's busiest hour of 218.
+- **Through the code.** `ChatMessageSyncer::sync()` in a dry run over the same hour read both pages
+  in 1.2 seconds and skipped all 181 as `tn-no-address`, as it should.
+
 #### Replies to Andrew's questions
 
 - **The log id header**. `X-Trash-Nothing-Log-Id` is not a correct key, so the question is still
@@ -1138,9 +1172,12 @@ What the first request asked for that TN does not have, and how we do without:
 
 #### Still to ask
 
-- **A sample response**, covering each kind of address, a report, a message with photos and a long
-  one. It becomes the fixtures, and shows whether the list is a bare array or wrapped, and the
-  largest `per_page`.
+- **`to_email`**, the one field the code waits on. With it, the records stop being skipped and the
+  parity run can start on the subject match.
+- **Unredacted subject and content**, on yesterday or batch-prod only, for the parity run: the subject
+  match needs the subject, and layer 4 compares the text.
+- **A sample covering each kind of address**, a report, a message with photos and a long one, once
+  `to_email` is in, to check `TnChatAddress` against what TN really sends.
 - **Is `content` the text part of the email TN sends today?** Including "Possible collection times:"
   (on 90% of first replies) and any `trashnothing.com/pics/` links (Q9). If photo links are moved out
   of `content` into `photos`, the API path must put them back as links for parity; say which.
@@ -1153,7 +1190,7 @@ What the first request asked for that TN does not have, and how we do without:
   `noreply@`, the API path drops them as the email path does.
 - **What `photos` holds**: URLs and sizes, and whether they work without a login. Needed only for the
   later improvement (section 2).
-- Records in ascending `(date, id)` order, and the same record on every read of a window.
+- The same record on every read of a window. (The order is newest first, which is fine: we sort.)
 - How far back the feed goes. At least seven days, so an outage of our sync or theirs can be caught
   up; longer is better.
 - Whether TN members can edit or delete a chat message after sending, and if so what the feed shows.
