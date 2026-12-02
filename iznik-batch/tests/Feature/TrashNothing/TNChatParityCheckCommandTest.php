@@ -73,6 +73,17 @@ class TNChatParityCheckCommandTest extends TestCase
         return $msg->id;
     }
 
+    /** The mail the email path kept says the sender's TN id is this, as TN's record for it will. */
+    private function mailNamesTnId(string $logId, int $tnUserId): void
+    {
+        $row = DB::table('messages')->where('messageid', $logId . '@m2.trashnothing.com');
+        $row->update(['message' => str_replace(
+            'X-Trash-Nothing-User-Id: ' . $this->member->tnuserid,
+            'X-Trash-Nothing-User-Id: ' . $tnUserId,
+            (string) $row->value('message'),
+        )]);
+    }
+
     private function feed(array $records): void
     {
         Http::fake(['*/chat-messages*' => Http::response(['messages' => $records], 200)]);
@@ -87,6 +98,8 @@ class TNChatParityCheckCommandTest extends TestCase
             'to_email' => "notify-{$this->chat->id}-{$this->member->id}@" . config('freegle.mail.user_domain'),
             'content' => 'See you at six.',
             'from_tn_username' => 'Member',
+            // The subject match pairs the record with the mail on this (plan 5.2).
+            'subject' => 'Re: OFFER: Bookcase (Town)',
         ], $fields);
     }
 
@@ -256,6 +269,7 @@ class TNChatParityCheckCommandTest extends TestCase
         $logId = (string) Str::uuid();
         $this->emailPathWrote($logId, 'See you at six.');
         // TN names an id no account holds: the API path skips it (plan 3.1).
+        $this->mailNamesTnId($logId, $this->member->tnuserid + 1);
         $this->feed([$this->record($logId, ['from_tn_user_id' => $this->member->tnuserid + 1])]);
 
         $this->check()->expectsOutputToContain('[note] Explained: the TN id rule (3.1), or a change to the email path\'s row since it was written: 1')->assertExitCode(0);
@@ -265,9 +279,19 @@ class TNChatParityCheckCommandTest extends TestCase
     {
         $logId = (string) Str::uuid();
         $this->emailPathWrote($logId, 'See you at six.');
-        $this->feed([$this->record($logId), $this->record((string) Str::uuid())]);
+        $this->feed([$this->record($logId), $this->record((string) Str::uuid(), ['subject' => 'Re: WANTED: Desk (Town)'])]);
 
         $this->check()->expectsOutputToContain('Records with no email')->assertExitCode(0);
+    }
+
+    public function test_an_email_two_records_fit_equally_is_not_guessed_and_fails_coverage(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathWrote($logId, 'See you at six.');
+        // The mail arrived at 10:30:00; one record two seconds before, one two seconds after.
+        $this->feed([$this->record($logId), $this->record((string) Str::uuid(), ['date' => '2026-11-17T10:30:02'])]);
+
+        $this->check()->expectsOutputToContain('"why":"several-records-fit"')->assertExitCode(1);
     }
 
     public function test_a_window_with_no_chat_mail_fails_and_says_what_the_database_keeps(): void
@@ -381,11 +405,12 @@ class TNChatParityCheckCommandTest extends TestCase
         $logId = (string) Str::uuid();
         $chatMessageId = $this->emailPathWrote($logId, 'See you at six.');
         // A TN id no account holds: the API path skips it (plan 3.1).
+        $this->mailNamesTnId($logId, 1);
         $this->feed([$this->record($logId, ['from_tn_user_id' => 1])]);
 
         $this->check('db', ['--apply' => true])
             ->expectsOutputToContain('Applied: 0 written of 1 records')
-            ->expectsOutputToContain('  not written: {"log_id":"' . $logId . '","kind":"chat_reply","planned":"skipped","result":"skipped","reason":"tn-sender-unknown","email_chat_message_id":' . $chatMessageId . '}')
+            ->expectsOutputToContain('  not written: {"log_id":"' . $logId . '","tn_message_id":"' . $logId . '","kind":"chat_reply","planned":"skipped","result":"skipped","reason":"tn-sender-unknown","email_chat_message_id":' . $chatMessageId . '}')
             ->assertExitCode(0);
     }
 

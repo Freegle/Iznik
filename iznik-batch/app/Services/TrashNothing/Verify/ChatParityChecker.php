@@ -12,10 +12,10 @@ use Carbon\CarbonImmutable;
 
 /**
  * Compares what the email path made of TN's chat mail with what the API path would make of the
- * feed records for the same messages, joined on TN's log id. The layers of
+ * feed records for the same messages, joined by a ChatEmailMatcher (plan 5.2). The layers of
  * plans/2026-11-12-tn-api-chat-ingestion.md, 5.3:
  *
- *   1. coverage: every email has a record (fails);
+ *   1. coverage: every email has a record (fails), and an email the match cannot settle says so;
  *   2. extras: records with no email, by kind (reported);
  *   3. outcome: both made a message, or neither did (fails), apart from what 3.1 explains;
  *   4. content: where both made one, the same chat, sender, type, post, text and hold (fails).
@@ -42,36 +42,45 @@ class ChatParityChecker
         'Referenced known spammer', 'Greetings spam',
     ];
 
-    public function __construct(private readonly ChatMessageIngestionService $ingestion) {}
+    private readonly ChatEmailMatcher $matcher;
+
+    public function __construct(private readonly ChatMessageIngestionService $ingestion, ?ChatEmailMatcher $matcher = null)
+    {
+        $this->matcher = $matcher ?? new SubjectChatEmailMatcher;
+    }
 
     /**
-     * @param  array<string, array>  $emails  From ChatEmailInventory, keyed by log id.
+     * @param  array<string, array>  $emails  From ChatEmailInventory, keyed by the email's own id.
      * @param  list<TnChatMessage>  $records  The feed over a window a little wider than the emails'.
      * @param  array{0: string, 1: string}  $window  The emails' window, for which records count as extras.
      */
     public function check(array $emails, array $records, array $window): ChatParityReport
     {
         $report = new ChatParityReport;
-        $byLogId = [];
+        ['pairs' => $pairs, 'ambiguous' => $ambiguous] = $this->matcher->pair($emails, $records);
+        $ambiguous = array_flip($ambiguous);
+        $unpaired = [];
         foreach ($records as $record) {
-            $byLogId[$record->logId()] = $record;
+            $unpaired[$record->id] = $record;
         }
 
         foreach ($emails as $logId => $email) {
+            $logId = (string) $logId;
             $report->count('email', $email['kind']);
-            $record = $byLogId[$logId] ?? null;
+            $record = $pairs[$logId] ?? null;
 
             if ($record === null) {
-                $report->fail('coverage', ['log_id' => $logId, 'kind' => $email['kind'], 'email_outcome' => $email['outcome']]);
+                $report->fail('coverage', ['log_id' => $logId, 'kind' => $email['kind'], 'email_outcome' => $email['outcome'],
+                    'why' => isset($ambiguous[$logId]) ? 'several-records-fit' : 'no-record']);
                 continue;
             }
 
-            unset($byLogId[$logId]);
-            $this->compare($report, $email, $record);
+            unset($unpaired[$record->id]);
+            $this->compare($report, $logId, $email, $record);
         }
 
         [$from, $to] = [strtotime($window[0]), strtotime($window[1])];
-        foreach ($byLogId as $logId => $record) {
+        foreach ($unpaired as $record) {
             $date = $record->date !== null ? strtotime($record->date) : null;
             if ($date !== null && ($date < $from || $date > $to)) {
                 continue;
@@ -90,7 +99,7 @@ class ChatParityChecker
         return $report;
     }
 
-    private function compare(ChatParityReport $report, array $email, TnChatMessage $record): void
+    private function compare(ChatParityReport $report, string $logId, array $email, TnChatMessage $record): void
     {
         $row = $email['chat_message'];
         $emailWrote = $row !== null
@@ -111,7 +120,7 @@ class ChatParityChecker
                     break;
                 }
             }
-            $report->note('shared_message_id', ['log_id' => $record->logId(), 'kind' => $record->kind,
+            $report->note('shared_message_id', ['log_id' => $logId, 'tn_message_id' => $record->id, 'kind' => $record->kind,
                 'chat_message_ids' => array_column($linked, 'id'), 'compared_with' => $row['id']]);
         }
 
@@ -120,7 +129,7 @@ class ChatParityChecker
         // to this copy. This mail's own chat message is no longer linked to it (deleted since), so
         // there is nothing of this mail's to compare with.
         if ($row !== null && $this->writtenAfterArrival($row, $email)) {
-            $report->note('unverifiable', ['log_id' => $record->logId(), 'kind' => $record->kind,
+            $report->note('unverifiable', ['log_id' => $logId, 'tn_message_id' => $record->id, 'kind' => $record->kind,
                 'chat_message_id' => $row['id'], 'why' => 'linked-chat-message-is-a-later-mails',
                 'mail_arrived' => $email['timestamp'], 'chat_message_written' => $row['date']->format('Y-m-d\TH:i:s\Z')]);
 
@@ -128,7 +137,7 @@ class ChatParityChecker
         }
         $apiRow = $this->writtenRow($plan);
         $apiWrites = $plan->writes() || $apiRow !== null;
-        $ids = ['log_id' => $record->logId(), 'kind' => $record->kind, 'chat_message_id' => $row['id'] ?? null];
+        $ids = ['log_id' => $logId, 'tn_message_id' => $record->id, 'kind' => $record->kind, 'chat_message_id' => $row['id'] ?? null];
 
         if ($emailWrote !== $apiWrites) {
             if ($emailWrote && in_array($plan->reason(), self::EXPLAINED_SKIPS, true)) {
