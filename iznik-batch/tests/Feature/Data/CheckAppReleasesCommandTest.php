@@ -83,10 +83,34 @@ class CheckAppReleasesCommandTest extends TestCase
             ->assertFailed();
     }
 
-    public function test_exactly_at_the_limit_still_passes(): void
+    public function test_just_under_fifteen_days_passes_and_fifteen_fails(): void
+    {
+        $this->travelTo('2026-12-02 12:00:00');
+        $this->allRecent();
+
+        $this->released('app_fd_version_ios_date', '2026-11-17T12:01:00Z');
+        $this->artisan('data:check-app-releases')->assertSuccessful();
+
+        $this->released('app_fd_version_ios_date', '2026-11-17T12:00:00Z');
+        $this->artisan('data:check-app-releases')
+            ->expectsOutputToContain('Freegle iOS')
+            ->assertFailed();
+    }
+
+    public function test_a_release_date_in_the_future_fails(): void
     {
         $this->allRecent();
-        $this->released('app_fd_version_ios_date', now()->subDays(14)->addHour()->toIso8601ZuluString());
+        $this->released('app_fd_version_android_date', now()->addDays(3)->format('M j, Y'));
+
+        $this->artisan('data:check-app-releases')
+            ->expectsOutputToContain('Freegle Android')
+            ->assertFailed();
+    }
+
+    public function test_an_empty_limit_setting_uses_fourteen_days(): void
+    {
+        config(['freegle.app_release.max_age_days' => 0]);
+        $this->allRecent();
 
         $this->artisan('data:check-app-releases')->assertSuccessful();
     }
