@@ -36,21 +36,17 @@ class WhatJobsService
     const MAX_AGE_DAYS = 7;
     const DISTRIBUTE = 0.0005;
     const BATCH_SIZE = 500;
-    // Refuse to swap the live `jobs` table when parsed count is < this fraction
-    // of the existing row count, provided the existing table has at least
-    // SWAP_RATIO_MIN_EXISTING rows. Guards against a partial feed failure
-    // (e.g. an HTTP 429 on the WhatJobs feed while the dead clickcast feed
-    // returns 0) silently wiping the live table.
+    // Refuse to swap the live `jobs` table when a feed keeps fewer jobs than this, so a
+    // failed download (0 jobs) or a feed that parses to almost nothing does not wipe it. A
+    // truncated download does not get this far: the XML reader throws on the broken end.
     //
-    // The comparison is with the table, and the table holds whatever feed was last
-    // swapped in, which may be the largest of the day. WhatJobs publishes complete feeds
-    // of very different sizes: on 24-25 November 2026 the kept count was 470-485k for two
-    // runs and 95-126k for the rest, and at one half every smaller feed was refused, so the
-    // table went 27 hours unchanged and served postings that had left the feed. The
-    // smallest complete feed so far kept 15% of the table, so a tenth still refuses a
-    // failed download (0 jobs) or a feed that parses to almost nothing.
-    const MIN_SWAP_RATIO = 0.1;
-    const SWAP_RATIO_MIN_EXISTING = 1000;
+    // A fixed number and not a fraction of the table, because WhatJobs publishes complete
+    // feeds of very different sizes: from 24 November to 2 December 2026 the kept count ran
+    // from 45,581 to 894,795. Measured against the table, which holds whatever feed was last
+    // swapped in, every smaller feed after a large one was refused, the table kept postings
+    // that had left the feed, and WhatJobs counted the clicks on them as Latent and did not
+    // pay: 111 of 222 on 26 November. Overridable as freegle.whatjobs.min_swap_jobs.
+    const MIN_SWAP_JOBS = 10000;
 
     // Where the feed-change gate keeps what it knows about each feed (validators
     // and a content hash) between runs. One row in the existing config table, so
@@ -575,18 +571,15 @@ class WhatJobsService
         if ($tmp2) { @unlink($tmp2); }
         $this->logParseStats($inserted);
 
-        // Defensive: swapTables() RENAMEs jobs_new over jobs, so a swap with too
-        // few parsed jobs wipes the live table. Refuse if 0 parsed (feed
-        // download likely 429d/empty) or if the count dropped to less than
-        // self::MIN_SWAP_RATIO of the existing row count (when the existing
-        // table is large enough to compare). The check moves AFTER insert
-        // now — we need the count, and counting jobs_new is cheap.
+        // swapTables() RENAMEs jobs_new over jobs, so a swap with too few parsed jobs wipes
+        // the live table: see MIN_SWAP_JOBS.
         $existing = (int) DB::table('jobs')->count();
-        if ($inserted === 0 || ($existing >= self::SWAP_RATIO_MIN_EXISTING && $inserted < $existing * self::MIN_SWAP_RATIO)) {
+        $minimum = (int) config('freegle.whatjobs.min_swap_jobs', self::MIN_SWAP_JOBS);
+        if ($inserted === 0 || $inserted < $minimum) {
             Log::warning('WhatJobs: refusing to swap — parsed too few jobs', [
                 'parsed' => $inserted,
                 'existing' => $existing,
-                'min_ratio' => self::MIN_SWAP_RATIO,
+                'minimum' => $minimum,
             ]);
             Schema::dropIfExists('jobs_new');
             return ['total' => $inserted, 'inserted' => 0, 'skipped_swap' => true, 'existing' => $existing];
@@ -799,7 +792,7 @@ class WhatJobsService
 
         $results = [];
         foreach ($urls as $url) {
-            $prev = $bypass ? [] : ($state['feeds'][$this->feedStateKey($url)] ?? []);
+            $prev = $bypass ? [] : ($state['feeds'][self::feedStateKey($url)] ?? []);
             $results[$url] = $this->fetchFeed($url, $prev);
         }
 
@@ -809,12 +802,12 @@ class WhatJobsService
         $allUnchanged = $urls !== [];
 
         foreach ($results as $url => $r) {
-            $reasons[$this->feedStateKey($url)] = $r['reason'] ?? $r['status'];
+            $reasons[self::feedStateKey($url)] = $r['reason'] ?? $r['status'];
             if ($r['status'] !== 'unchanged') {
                 $allUnchanged = false;
             }
             if ($r['status'] !== 'failed') {
-                $newState['feeds'][$this->feedStateKey($url)] = [
+                $newState['feeds'][self::feedStateKey($url)] = [
                     'etag'          => $r['etag'] ?? null,
                     'last_modified' => $r['last_modified'] ?? null,
                     'hash'          => $r['hash'] ?? null,
@@ -857,12 +850,12 @@ class WhatJobsService
      * Short stable identifier for a feed URL, so the stored state does not carry
      * credentials that some feed URLs embed as query parameters.
      */
-    protected function feedStateKey(string $url): string
+    public static function feedStateKey(string $url): string
     {
         return substr(hash('sha256', $url), 0, 16);
     }
 
-    protected function readFeedGateState(): array
+    public function readFeedGateState(): array
     {
         try {
             $raw = DB::table('config')->where('key', self::GATE_CONFIG_KEY)->value('value');

@@ -1822,6 +1822,11 @@ return [
         // The newest job may be at most this old before integrations:check-whatjobs-freshness
         // fails and the SysAdmin Cron Jobs tab goes red.
         'max_feed_age_hours' => (int) EnvSetting::env('WHATJOBS_MAX_FEED_AGE_HOURS', 48),
+        // ...and when WhatJobs published a newer feed than the jobs table holds this long ago.
+        'max_unloaded_feed_hours' => (int) EnvSetting::env('WHATJOBS_MAX_UNLOADED_FEED_HOURS', 9),
+        // integrations:sync-whatjobs refuses to replace the jobs table with a feed that keeps
+        // fewer jobs than this (WhatJobsService::MIN_SWAP_JOBS explains the number).
+        'min_swap_jobs' => (int) EnvSetting::env('WHATJOBS_MIN_SWAP_JOBS', 10000),
         // The partner dashboard login, read daily by integrations:whatjobs-clicks. Unset, the
         // command does nothing.
         'partner_url' => EnvSetting::env('WHATJOBS_PARTNER_URL', 'https://partner.whatjobs.com'),
