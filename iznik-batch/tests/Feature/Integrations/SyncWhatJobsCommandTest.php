@@ -216,6 +216,22 @@ class SyncWhatJobsCommandTest extends TestCase
     }
 
     #[Test]
+    public function test_command_fails_when_the_swap_is_refused(): void
+    {
+        // A refused swap leaves the site showing the previous feed, so the Cron Jobs tab must go
+        // red at once. On 26 November 2026 five refusals in a row exited 0 and nobody saw them.
+        $this->mock(WhatJobsService::class)
+            ->shouldReceive('sync')
+            ->with(false)
+            ->once()
+            ->andReturn(['total' => 2, 'inserted' => 0, 'skipped_swap' => true, 'existing' => 500]);
+
+        $this->artisan('integrations:sync-whatjobs')
+            ->expectsOutputToContain('Refused to replace the jobs table')
+            ->assertFailed();
+    }
+
+    #[Test]
     public function test_command_dry_run_outputs_dry_run_prefix(): void
     {
         // No feeds configured in the test environment, so the real service parses 0 jobs.
@@ -346,16 +362,15 @@ class SyncWhatJobsCommandTest extends TestCase
     }
 
     #[Test]
-    public function test_sync_refuses_to_swap_when_parsed_far_below_existing(): void
+    public function test_sync_refuses_to_swap_a_feed_under_the_floor(): void
     {
-        // Seed enough rows that the existing-count threshold is met.
+        // A failed download or a feed that parses to almost nothing must not replace the table.
+        config(['freegle.whatjobs.min_swap_jobs' => 5]);
         $srid = config('freegle.srid', 3857);
         $geom = WhatJobsService::boxPoly(53.8, -1.55, 53.9, -1.45);
-        $existing = WhatJobsService::SWAP_RATIO_MIN_EXISTING + 100;
         $before = DB::table('jobs')->count();
-        $this->seedLiveJobs('guard-drop', $existing, $geom, $srid);
+        $this->seedLiveJobs('guard-drop', 10, $geom, $srid);
 
-        // Build a feed that yields only a handful of jobs, far under MIN_SWAP_RATIO of existing.
         $xml = $this->makeFeedXml([
             ['job_reference' => 'guard-new-1', 'city' => 'Leeds', 'state' => 'West Yorkshire', 'country' => 'UK'],
             ['job_reference' => 'guard-new-2', 'city' => 'Leeds', 'state' => 'West Yorkshire', 'country' => 'UK'],
@@ -375,7 +390,7 @@ class SyncWhatJobsCommandTest extends TestCase
             }
             public function swapTables(): void
             {
-                throw new \RuntimeException('swapTables must not be called when parsed << existing');
+                throw new \RuntimeException('swapTables must not be called for a feed under the floor');
             }
             public function analyseClickability(): void {}
             public function updateClickability(): void {}
@@ -387,29 +402,31 @@ class SyncWhatJobsCommandTest extends TestCase
 
         $this->assertSame(2, $result['total']);
         $this->assertTrue($result['skipped_swap'] ?? false);
-        $this->assertSame($before + $existing, DB::table('jobs')->count(), 'jobs table must not be wiped');
+        $this->assertSame($before + 10, DB::table('jobs')->count(), 'jobs table must not be wiped');
 
         DB::table('jobs')->where('job_reference', 'like', 'guard-drop-%')->delete();
     }
 
     #[Test]
-    public function test_sync_swaps_a_complete_feed_smaller_than_the_live_table(): void
+    public function test_sync_swaps_a_complete_feed_far_smaller_than_the_live_table(): void
     {
-        // WhatJobs publishes feeds of very different sizes through the day: 2026-11-24 to 25 the
-        // kept count swung between about 95k and 470k. A complete smaller feed is the current one
-        // and must replace the table; only a near-empty parse is refused.
+        // WhatJobs publishes complete feeds of very different sizes: from 24 November to
+        // 2 December 2026 the kept count ran from 45,581 to 894,795, a twentieth. A complete smaller
+        // feed is the current one and must replace the table however large the last one was, or
+        // the site keeps showing postings WhatJobs no longer pay for. Only a feed under the
+        // absolute floor is refused.
+        config(['freegle.whatjobs.min_swap_jobs' => 10]);
         Http::fake(['*/v1/jobs/rebuild' => Http::response(['status' => 'rebuilding'], 200)]);
         DB::statement('DROP TABLE IF EXISTS jobs_new');
 
         $srid = config('freegle.srid', 3857);
         $geom = WhatJobsService::boxPoly(53.8, -1.55, 53.9, -1.45);
-        $existing = WhatJobsService::SWAP_RATIO_MIN_EXISTING + 100;
-        $this->seedLiveJobs('guard-small', $existing, $geom, $srid);
+        $this->seedLiveJobs('guard-small', 1100, $geom, $srid);
         $liveRows = DB::table('jobs')->count();
 
-        // A fifth of the live table: under the old one-half guard, over MIN_SWAP_RATIO.
-        $feedSize = intdiv($liveRows, 5);
-        $this->assertGreaterThan($liveRows * WhatJobsService::MIN_SWAP_RATIO, $feedSize);
+        // Under a twentieth of the live table, as on 2 December 2026, and over the floor.
+        $feedSize = 20;
+        $this->assertLessThan($liveRows / 20, $feedSize);
         $jobs = [];
         for ($i = 0; $i < $feedSize; $i++) {
             $jobs[] = ['job_reference' => "guard-small-new-$i", 'city' => 'Leeds', 'state' => 'West Yorkshire', 'country' => 'UK'];
@@ -441,7 +458,7 @@ class SyncWhatJobsCommandTest extends TestCase
 
         $result = $svc->sync(false);
 
-        $this->assertTrue($svc->swapped, 'a complete feed a fifth the size of the live table is swapped in');
+        $this->assertTrue($svc->swapped, 'a complete feed a twentieth the size of the live table is swapped in');
         $this->assertArrayNotHasKey('skipped_swap', $result);
         $this->assertSame($feedSize, $result['inserted']);
 
@@ -483,6 +500,9 @@ class SyncWhatJobsCommandTest extends TestCase
 
         // makeFeedXml produces format-2 (clickcast) XML, so wire it as feed2.
         config(['freegle.whatjobs.feed1' => null, 'freegle.whatjobs.feed2' => 'http://fake-feed2-url']);
+
+        // One job is under the real floor (MIN_SWAP_JOBS); this test is about the insert.
+        config(['freegle.whatjobs.min_swap_jobs' => 1]);
 
         $result = $svc->sync(false);
 

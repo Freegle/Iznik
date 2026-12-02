@@ -42,6 +42,15 @@ class ClickMonitorService
 
     private const STEADY_HIGH = 1.25;
 
+    /**
+     * A drop with at least this share of our logged clicks counted Latent is our stale jobs
+     * table. WhatJobs count a click Latent when the posting has left their feed, and once the
+     * sync followed every complete feed (27 November to 1 December 2026) Latent was 0 to 10 a
+     * day. The three
+     * stale-table days in November 2026 were 24%, 31% and 50%.
+     */
+    private const LATENT_SHARE = 0.2;
+
     public const BASELINE_DAYS = 28;
 
     public const MIN_BASELINE_DAYS = 14;
@@ -395,12 +404,24 @@ class ClickMonitorService
             }
         }
 
-        return ['headline' => $headline, 'lines' => $lines, 'reading' => self::reading($f['codes'], $dir, $o, $a)];
+        $latent = ($isDay && $f['our']) ? $f['discarded']['latent'] / $f['our'] : null;
+
+        return ['headline' => $headline, 'lines' => $lines, 'reading' => self::reading($f['codes'], $dir, $o, $a, $latent)];
     }
 
-    /** What our own figures say about where a change came from. */
-    public static function reading(array $codes, string $dir, ?float $ours, ?float $active): string
+    /**
+     * What our own figures say about where a change came from.
+     *
+     * @param  ?float  $latent  WhatJobs' Latent clicks as a share of our logged clicks, for a day
+     */
+    public static function reading(array $codes, string $dir, ?float $ours, ?float $active, ?float $latent = null): string
     {
+        if ($dir === 'drop' && $latent !== null && $latent >= self::LATENT_SHARE) {
+            return sprintf('WhatJobs counted %d%% of our clicks as Latent: clicks on postings they had already taken out of their feed, which they do not pay for. '
+                .'That is our side: the jobs table was still showing postings that had left the feed. '
+                .'Check the integrations:sync-whatjobs cron log for a refused or failed rebuild.', round(100 * $latent));
+        }
+
         $steady = fn (?float $r) => $r !== null && $r >= self::STEADY_LOW && $r <= self::STEADY_HIGH;
         $same = fn (?float $r) => $r !== null && ($dir === 'drop' ? $r < self::STEADY_LOW : $r > self::STEADY_HIGH);
         $share = array_values(array_filter($codes, fn ($c) => str_starts_with($c, 'share-')));
