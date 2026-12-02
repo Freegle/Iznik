@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-26
+last_reviewed: 2026-12-02
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/components/ExternalDa.vue
@@ -83,12 +83,13 @@ Things to know before touching it:
   them, the Go API and the retired V1 code - and they must move together.
 - **Listings older than a week are dropped** (`MAX_AGE_DAYS`).
 - **The sync builds a new table and renames it into place**, and refuses to do so if the
-  new table has fewer than a tenth of the rows of the old one (`MIN_SWAP_RATIO`). This exists
-  because a partial feed failure once emptied the live table. The limit is low because
-  WhatJobs publishes complete feeds of very different sizes through the day, sometimes a
-  quarter the size of the last one. A limit of one half refused all of them and left the table
-  unchanged for over a day. If jobs go stale, look for the refusal in the logs before assuming
-  the feed is fine.
+  new table has fewer than 10,000 jobs (`MIN_SWAP_JOBS`, `freegle.whatjobs.min_swap_jobs`).
+  This exists because a partial feed failure once emptied the live table. The limit is a fixed
+  number, not a share of the table, because WhatJobs publishes complete feeds of very different
+  sizes: from 24 November to 2 December 2026 the smallest kept 45,581 jobs and the largest
+  894,795. Measured against the table, every smaller feed after a large one was refused, the
+  site kept showing postings that had left the feed, and WhatJobs did not pay for the clicks on
+  them (see Latent below). A refusal fails the command, so the Cron Jobs tab goes red.
 - **A gate skips the rebuild when the feed has not changed**, but never for more than
   ten hours (the syncs run at 04:40 and then every three hours from 09:00 to 21:00 UTC,
   so a limit near twenty leaves a day between forced rebuilds), so the freshness check that watches the `jobs` table still fires if the
@@ -148,8 +149,13 @@ an alert when a day or a week changes suddenly. `integrations:whatjobs-clicks-we
   or a one-day spike.
 - **The alert says which side moved.** Clicks in our own log down too, with the site as busy as
   usual, is our side: adverts not showing, or a stale feed. Our clicks as usual but a smaller share
-  billed is WhatJobs' side, and their Invalid, Duplicate, Foreign and Latent columns say where
-  the clicks went.
+  billed is usually WhatJobs' side, and their Invalid, Duplicate and Foreign columns say where the
+  clicks went. The exception is Latent: a click on a posting WhatJobs have already taken out of
+  their feed. Latent at a fifth or more of our clicks is our stale jobs table, and the alert says
+  so. It happened on 18, 20 and 26 November 2026, each time on an advertiser's last day in our
+  table; on the 26th the sync had refused five newer feeds, and 111 of 222 clicks were Latent. Once the sync
+  followed every feed, Latent fell to 0 to 10 a day. The advertiser is the number after
+  `cpl___` in a job's link, so `logs_jobs.link` shows whose postings the clicks went to.
 - **The chart is a PNG** drawn with GD and embedded in the message, because mail clients run
   no scripts and Gmail shows no SVG. The batch image has no font files, so the labels use GD's
   built-in font.
