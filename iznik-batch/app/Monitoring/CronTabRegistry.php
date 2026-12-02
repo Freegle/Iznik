@@ -188,9 +188,11 @@ class CronTabRegistry
     {
         $tz = $event->timezone ?: config('app.timezone');
         $cron = new CronExpression($event->expression);
+        // Sampled from one horizon before $from, so the gap the job is in now counts too: a
+        // quarterly job published on 31 December is between its 1 October and 1 January runs.
         $end = $from->addMinutes($horizon)->getTimestamp();
         $runs = [];
-        $at = $from->toDateTime();
+        $at = $from->subMinutes($horizon)->toDateTime();
         while (true) {
             $at = $cron->getNextRunDate($at, 0, false, $tz);
             if ($at->getTimestamp() > $end) {
