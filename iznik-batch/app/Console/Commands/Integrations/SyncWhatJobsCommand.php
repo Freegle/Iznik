@@ -58,7 +58,19 @@ class SyncWhatJobsCommand extends Command
 
             $result = $service->sync($dryRun);
 
-            if (!empty($result['skipped_unchanged'])) {
+            $refused = !empty($result['skipped_swap']);
+            if ($refused) {
+                // The site keeps showing the previous feed, and WhatJobs do not pay for clicks on
+                // postings that have left it, so this turns the Cron Jobs tab red at once.
+                $this->error(sprintf(
+                    $result['total'] === 0
+                        ? 'Refused to replace the jobs table: the feeds gave no jobs, so the download failed or the feed was empty (see the warnings above). The table still holds the previous feed (%3$d jobs).'
+                        : 'Refused to replace the jobs table: the feed gave %1$d jobs, under the minimum of %2$d. The table still holds the previous feed (%3$d jobs).',
+                    $result['total'],
+                    (int) config('freegle.whatjobs.min_swap_jobs', WhatJobsService::MIN_SWAP_JOBS),
+                    $result['existing'] ?? 0
+                ));
+            } elseif (!empty($result['skipped_unchanged'])) {
                 $this->info('Feeds unchanged since the last rebuild - nothing to do. Use --force to rebuild anyway.');
             } else {
                 $prefix = $dryRun ? '[DRY RUN] Would insert' : 'Inserted';
@@ -70,6 +82,6 @@ class SyncWhatJobsCommand extends Command
             $lock->release();
         }
 
-        return self::SUCCESS;
+        return $refused ? self::FAILURE : self::SUCCESS;
     }
 }
