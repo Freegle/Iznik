@@ -201,6 +201,64 @@ class ChatMessageIngestionServiceTest extends TestCase
         $this->assertTrue($earlier->id < $held->id);
     }
 
+    private const TN_AUTOMATED = "I will be away until Friday.\n\n[Note: This is an automated response from trashnothing.com on behalf of the post author]";
+
+    public function test_an_automated_response_in_a_recently_active_chat_is_dropped_and_in_an_older_one_kept(): void
+    {
+        $poster = $this->createTestUser();
+        $member = $this->tnUser();
+        $chat = $this->createTestChatRoom($poster, $member);
+        $record = $this->record([
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->notify($chat->id), 'content' => self::TN_AUTOMATED,
+        ]);
+
+        $chat->update(['latestmessage' => now()->subHours(4)]);
+        $recent = $this->service->plan($record);
+        $this->assertSame(ChatIngestPlan::RESULT_DROPPED, $recent->result);
+        $this->assertSame('Auto-reply to chat notification', $recent->reason());
+
+        // A late reply is usually a person's, so the email path keeps it.
+        $chat->update(['latestmessage' => now()->subHours(6)]);
+        $this->assertSame(ChatIngestPlan::RESULT_WRITE, $this->service->plan($record)->result);
+    }
+
+    public function test_an_automated_response_is_judged_as_of_when_the_email_copy_arrived(): void
+    {
+        $poster = $this->createTestUser();
+        $member = $this->tnUser();
+        $chat = $this->createTestChatRoom($poster, $member);
+        $this->createTestChatMessage($chat, $poster, ['date' => now()->subDays(2)->subHour()]);
+        $copy = $this->createTestChatMessage($chat, $member, ['date' => now()->subDays(2)]);
+        $chat->update(['latestmessage' => now()->subDays(2)]);
+        $record = $this->record([
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->notify($chat->id), 'content' => self::TN_AUTOMATED,
+        ]);
+
+        $this->assertSame('Auto-reply to chat notification', $this->service->plan($record, $copy->id)->reason());
+        $this->assertSame(ChatIngestPlan::RESULT_WRITE, $this->service->plan($record)->result);
+    }
+
+    public function test_an_automated_response_to_a_member_or_the_volunteers_is_dropped_as_route_drops_it(): void
+    {
+        $group = $this->createTestGroup();
+        $poster = $this->createTestUser();
+        $post = $this->createTestMessage($poster, $group);
+        $member = $this->tnUser();
+
+        $direct = $this->service->plan($this->record([
+            'from_tn_user_id' => $member->tnuserid, 'fd_message_id' => $post->id,
+            'to_email' => $this->member($poster->id), 'content' => self::TN_AUTOMATED,
+        ]));
+        $volunteers = $this->service->plan($this->record([
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->volunteers($group->id),
+            'subject' => 'Out of Office', 'content' => 'Back soon.',
+        ]));
+
+        $this->assertSame('Auto-reply (OOO, vacation, etc.)', $direct->reason());
+        $this->assertSame('Auto-reply (OOO, vacation, etc.)', $volunteers->reason());
+        $this->assertSame(RoutingResult::DROPPED, $volunteers->outcome);
+    }
+
     public function test_review_check_holds_text_mentioning_money(): void
     {
         $poster = $this->createTestUser();

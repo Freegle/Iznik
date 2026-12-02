@@ -166,6 +166,23 @@ class TnChatApiParityTest extends TestCase
         $this->assertBothPathsAgree($chat->id, ['group_id', 'group_name', 'user_id', 'chat_id', 'envelope_to']);
     }
 
+    public function test_an_automated_response_in_a_recently_active_chat_is_dropped_alike(): void
+    {
+        $poster = $this->createTestUser();
+        $chat = $this->createTestChatRoom($poster, $this->member);
+        $chat->update(['latestmessage' => now()->subHour()]);
+        $to = "notify-{$chat->id}-{$this->member->id}@" . config('freegle.mail.user_domain');
+        $text = "Away until Friday.\n\n[Note: This is an automated response from trashnothing.com on behalf of the post author]";
+
+        $this->viaEmail($to, 'Re: OFFER: Bookcase (Town)', $text);
+        $this->viaApi(['to_email' => $to, 'subject' => 'Re: OFFER: Bookcase (Town)', 'content' => $text]);
+
+        [$e, $a] = $this->routedEntries();
+        $this->assertSame('Auto-reply to chat notification', $e['message']['routing_reason']);
+        $this->assertSame($e['message']['routing_reason'], $a['message']['routing_reason']);
+        $this->assertSame(0, ChatMessage::where('chatid', $chat->id)->count());
+    }
+
     public function test_a_reply_to_a_missing_chat_is_dropped_alike(): void
     {
         $to = "notify-999999999-{$this->member->id}@" . config('freegle.mail.user_domain');
