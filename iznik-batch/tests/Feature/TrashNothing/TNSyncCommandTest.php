@@ -2461,7 +2461,7 @@ class TNSyncCommandTest extends TestCase
         Http::fake([
             '*/ratings*' => Http::response(['ratings' => []], 200),
             '*/user-changes*' => Http::response(['changes' => []], 200),
-            '*/chat-messages*' => Http::response(['chat_messages' => [[
+            '*/chat-messages*' => Http::response(['messages' => [[
                 'tn_chat_message_id' => 91500011,
                 'date' => '2026-03-20T12:30:00',
                 'from_tn_user_id' => 99150001,
@@ -2500,7 +2500,7 @@ class TNSyncCommandTest extends TestCase
         Http::fake([
             '*/ratings*' => Http::response(['ratings' => []], 200),
             '*/user-changes*' => Http::response(['changes' => [['fd_user_id' => null, 'date' => '2026-03-20T12:00:00Z']]], 200),
-            '*/chat-messages*' => is_int($records) ? Http::response(null, $records) : Http::response(['chat_messages' => $records], 200),
+            '*/chat-messages*' => is_int($records) ? Http::response(null, $records) : Http::response(['messages' => $records], 200),
         ]);
     }
 

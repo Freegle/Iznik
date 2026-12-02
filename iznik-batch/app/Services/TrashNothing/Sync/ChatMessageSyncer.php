@@ -108,8 +108,9 @@ class ChatMessageSyncer
     }
 
     /**
-     * Every record in the window, in (date, id) order. TN documents no order, and the review chain
-     * and the chat display go by chat_messages.id, so a window is written oldest first (3.6).
+     * Every record in the window, in (date, id) order. TN serves each page newest first, and the
+     * review chain and the chat display go by chat_messages.id, so a window is written oldest first
+     * (3.6).
      *
      * @return list<TnChatMessage>
      */
@@ -301,7 +302,7 @@ class ChatMessageSyncer
             }
             $payload = json_decode(file_get_contents($file), true);
 
-            return is_array($payload) ? ($payload['chat_messages'] ?? []) : [];
+            return is_array($payload) ? ($payload['messages'] ?? []) : [];
         }
 
         ($this->rateLimiter ?? app(TrashNothingRateLimiter::class))->await();
@@ -325,7 +326,8 @@ class ChatMessageSyncer
             return null;
         }
 
-        $rows = $response->json('chat_messages');
+        // TN wraps a page in {"messages": [...]}, at most 100 to a page, and ends with an empty one.
+        $rows = $response->json('messages');
 
         return is_array($rows) ? $rows : null;
     }

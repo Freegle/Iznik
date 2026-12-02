@@ -75,7 +75,7 @@ class TNChatParityCheckCommandTest extends TestCase
 
     private function feed(array $records): void
     {
-        Http::fake(['*/chat-messages*' => Http::response(['chat_messages' => $records], 200)]);
+        Http::fake(['*/chat-messages*' => Http::response(['messages' => $records], 200)]);
     }
 
     private function record(string $logId, array $fields = []): array
