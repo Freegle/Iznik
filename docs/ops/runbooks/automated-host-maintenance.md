@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-28
+last_reviewed: 2026-12-02
 owner: Freegle ops
 covers:
   - scripts/maintenance/**
@@ -90,6 +90,8 @@ udisks2 and polkit, all D-Bus activated) and so may not be running after a clean
 the list is `MAINT_SVC_IGNORE_RE` in `lib/common.sh`. A service that a socket starts and
 that is not enabled itself (ssh on Ubuntu 24.04, which starts with the first login) counts
 as back once its socket is listening, because nothing may connect to it within the wait.
+Units named `freegle-maint...` are left out too, so a run started from a one-off unit
+of its own does not wait for that unit to come back after a Docker host reboot.
 Until monit has
 completed a check cycle after boot it reports services it has not polled yet as "Does not
 exist" or "Initializing", so the check after a reboot keeps looking until every service is
