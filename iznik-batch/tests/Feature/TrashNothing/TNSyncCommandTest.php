@@ -2462,12 +2462,11 @@ class TNSyncCommandTest extends TestCase
             '*/ratings*' => Http::response(['ratings' => []], 200),
             '*/user-changes*' => Http::response(['changes' => []], 200),
             '*/chat-messages*' => Http::response(['chat_messages' => [[
-                'id' => 'tn-chat-feed-test-1',
-                'date' => '2026-03-20T12:30:00Z',
-                'tn_user_id' => 99150001,
-                'kind' => 'chat_reply',
-                'fd_chat_id' => $chat->id,
-                'text' => 'Thank you, see you then.',
+                'tn_chat_message_id' => 91500011,
+                'date' => '2026-03-20T12:30:00',
+                'from_tn_user_id' => 99150001,
+                'to_email' => "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain'),
+                'content' => 'Thank you, see you then.',
             ]]], 200),
         ]);
 
@@ -2476,7 +2475,7 @@ class TNSyncCommandTest extends TestCase
         Http::assertSent(fn (Request $request) => str_contains($request->url(), '/chat-messages')
             && $request['key'] === 'test-key');
         $this->assertSame($before, DB::table('chat_messages')->count());
-        $this->assertSame(0, DB::table('chat_messages_tn')->where('tnmessageid', 'tn-chat-feed-test-1')->count());
+        $this->assertSame(0, DB::table('chat_messages_tn')->where('tnmessageid', '91500011')->count());
         // Its date counts towards the stored date like any feed's.
         $this->assertSame('2026-03-20T12:30:00Z', trim(file_get_contents($this->dateFile)));
     }
@@ -2512,13 +2511,13 @@ class TNSyncCommandTest extends TestCase
         $member = $this->userWithTnId(99150002);
         $chat = $this->createTestChatRoom($poster, $member);
         $this->fakeChatFeed([[
-            'id' => 'tn-chat-cutover-1', 'date' => '2026-03-20T12:30:00Z', 'tn_user_id' => 99150002,
-            'kind' => 'chat_reply', 'fd_chat_id' => $chat->id, 'text' => 'On my way.',
+            'tn_chat_message_id' => 91500021, 'date' => '2026-03-20T12:30:00', 'from_tn_user_id' => 99150002,
+            'to_email' => "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain'), 'content' => 'On my way.',
         ]]);
 
         $this->artisan('tn:sync', self::ONE_DAY_WINDOW)->assertExitCode(0);
 
-        $chatMsgId = DB::table('chat_messages_tn')->where('tnmessageid', 'tn-chat-cutover-1')->value('chatmsgid');
+        $chatMsgId = DB::table('chat_messages_tn')->where('tnmessageid', '91500021')->value('chatmsgid');
         $this->assertNotNull($chatMsgId);
         $this->assertSame('On my way.', DB::table('chat_messages')->where('id', $chatMsgId)->value('message'));
         $this->assertSame('2026-03-20T12:30:00Z', trim(file_get_contents($this->dateFile)));
@@ -2535,8 +2534,8 @@ class TNSyncCommandTest extends TestCase
         $member = $this->userWithTnId(99150003);
         $chat = $this->createTestChatRoom($poster, $member);
         $this->fakeChatFeed([[
-            'id' => 'tn-chat-cutover-2', 'date' => '2026-03-20T12:30:00Z', 'tn_user_id' => 99150003,
-            'kind' => 'chat_reply', 'fd_chat_id' => $chat->id, 'text' => 'On my way.',
+            'tn_chat_message_id' => 91500031, 'date' => '2026-03-20T12:30:00', 'from_tn_user_id' => 99150003,
+            'to_email' => "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain'), 'content' => 'On my way.',
         ]]);
 
         $this->artisan('tn:sync', self::ONE_DAY_WINDOW)->assertExitCode(0);

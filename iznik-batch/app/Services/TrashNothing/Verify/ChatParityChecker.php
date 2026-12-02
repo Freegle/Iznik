@@ -77,8 +77,8 @@ class ChatParityChecker
                 continue;
             }
 
-            $report->count('extra', $record->kind);
-            $extra = ['tn_message_id' => $record->id, 'kind' => $record->kind];
+            $report->count('extra', $record->address->describe());
+            $extra = ['tn_message_id' => $record->id, 'kind' => $record->address->describe()];
             // Anything between two TN members should never be in the feed.
             if ($this->isBetweenTnMembers($record)) {
                 $report->fail('extras', $extra + ['why' => 'between-tn-members']);

@@ -7,6 +7,7 @@ use App\Models\ChatMessageTn;
 use App\Models\ChatRoom;
 use App\Models\Group;
 use App\Models\User;
+use App\Models\UserEmail;
 use App\Services\Mail\Incoming\ParsedEmail;
 use App\Services\Mail\Incoming\RoutingResult;
 use App\Services\Mail\Incoming\SpamCheckService;
@@ -29,9 +30,12 @@ use Illuminate\Support\Facades\Log;
  * rule on purpose, the rule is named where it is applied (plan section 3):
  *
  *   - the sender is the account holding the TN user id, never one found by address;
- *   - the chat and the post come from ids, and there is no fuzzy subject match;
- *   - no address is attached to the sender's account;
- *   - TN's own notices to volunteers are not carried yet.
+ *   - the post comes from TN's id for it, and there is no fuzzy subject match;
+ *   - no address is attached to the sender's account.
+ *
+ * The kind, chat, recipient and community come from the address TN mailed (TnChatAddress), read
+ * as the email path reads an envelope-to. TN's own notices to volunteers make no chat message at
+ * TN, so the feed never carries them, and they stay on email.
  *
  * plan() decides and reads only; apply() writes. tn:chat-parity-check runs plan() against what the
  * email path wrote, so plan() must not write anything, and must give the same answer twice. Like
@@ -67,13 +71,11 @@ class ChatMessageIngestionService
     /** The account holding the sender's TN user id is not in the chat TN named (plan 3.1). */
     public const REASON_SENDER_NOT_IN_CHAT = 'tn-sender-not-in-chat';
 
-    /** The record lacks a field its kind needs: the missing one is in the context. */
-    public const REASON_INCOMPLETE = 'tn-incomplete-record';
+    /** The record has no to_email, so its kind and target cannot be known (plan 3.2). */
+    public const REASON_NO_ADDRESS = 'tn-no-address';
 
-    /** TN's own notice to volunteers, which stays on email for now (decision 7). */
-    public const REASON_NOTICE_NOT_CARRIED = 'tn-notice-not-carried';
-
-    public const REASON_UNKNOWN_KIND = 'tn-unknown-kind';
+    /** The address TN mailed is not one the email path hands to a chat handler: the kind is in the context. */
+    public const REASON_ADDRESS_NOT_CARRIED = 'tn-address-not-carried';
 
     public const REASON_DUPLICATE = 'duplicate';
 
@@ -131,8 +133,11 @@ class ChatMessageIngestionService
             TnChatMessage::KIND_CHAT_REPLY => $this->planChatReply($record, $asOfChatMessageId),
             TnChatMessage::KIND_POST_REPLY, TnChatMessage::KIND_USER_MESSAGE => $this->planDirect($record, $asOfChatMessageId),
             TnChatMessage::KIND_VOLUNTEERS, TnChatMessage::KIND_REPORT => $this->planVolunteers($record, $asOfChatMessageId),
-            TnChatMessage::KIND_TN_NOTICE => ChatIngestPlan::notWritten($record, ChatIngestPlan::RESULT_SKIPPED, self::REASON_NOTICE_NOT_CARRIED),
-            default => ChatIngestPlan::notWritten($record, ChatIngestPlan::RESULT_SKIPPED, self::REASON_UNKNOWN_KIND, ['kind' => $record->kind]),
+            default => $record->address->notCarried === TnChatAddress::NOT_CARRIED_NO_ADDRESS
+                ? ChatIngestPlan::notWritten($record, ChatIngestPlan::RESULT_SKIPPED, self::REASON_NO_ADDRESS)
+                : ChatIngestPlan::notWritten($record, ChatIngestPlan::RESULT_SKIPPED, self::REASON_ADDRESS_NOT_CARRIED, [
+                    'address' => $record->address->describe(),
+                ]),
         };
     }
 
@@ -144,14 +149,12 @@ class ChatMessageIngestionService
      */
     private function planChatReply(TnChatMessage $r, ?int $asOf): ChatIngestPlan
     {
-        if ($r->fdChatId === null) {
-            return $this->incomplete($r, 'fd_chat_id');
-        }
+        $chatId = (int) $r->address->chatId;
 
         // Follow redirects from merged duplicate rooms.
-        $chat = ChatRoom::find($r->fdChatId);
+        $chat = ChatRoom::find($chatId);
         if ($chat === null) {
-            $redirect = DB::table('chat_room_redirects')->where('old_id', $r->fdChatId)->first();
+            $redirect = DB::table('chat_room_redirects')->where('old_id', $chatId)->first();
             if ($redirect) {
                 $chat = ChatRoom::find($redirect->new_id);
             }
@@ -162,7 +165,7 @@ class ChatMessageIngestionService
 
         $sender = $this->sender($r);
         if ($sender === null) {
-            return $this->senderUnknown($r, ['chat_id' => $r->fdChatId]);
+            return $this->senderUnknown($r, ['chat_id' => $chatId]);
         }
 
         // The email path checks that the user its address names is in the chat. The sender is
@@ -190,39 +193,30 @@ class ChatMessageIngestionService
             $r,
             RoutingResult::TO_USER,
             // The email path's context names the chat from the address, before any redirect.
-            ['user_id' => $sender->id, 'chat_id' => $r->fdChatId],
+            ['user_id' => $sender->id, 'chat_id' => $chatId],
             $chat->id,
             $chat->chattype,
             $sender,
             text: $this->text($r, null, false),
             spam: $this->spamCheck->checkMessage($email, forChatReply: true),
             asOf: $asOf,
-            trackChatId: $r->fdChatId,
+            trackChatId: $chatId,
             touchLastAccess: true,
         );
     }
 
     /**
      * Rows 2 and 3, a message to a Freegle member, about a post or not: handleDirectMail. The
-     * recipient comes from the id TN gives, which is the id in the address the email goes to; the
-     * post only from fd_msgid, with no subject match (plan 3.2).
+     * recipient comes from the address TN mailed, as the email path finds it; the post only from
+     * fd_message_id, with no subject match (plan 3.2).
      */
     private function planDirect(TnChatMessage $r, ?int $asOf): ChatIngestPlan
     {
         $refMsgId = null;
-        $postFrom = null;
         if ($r->fdMsgid !== null) {
             // As findRefMessage(): the post only has to exist.
-            $post = DB::table('messages')->where('id', $r->fdMsgid)->first(['id', 'fromuser']);
-            if ($post !== null) {
-                $refMsgId = (int) $post->id;
-                $postFrom = $post->fromuser !== null ? (int) $post->fromuser : null;
-            }
-        }
-
-        $recipientId = $r->fdRecipientUserId ?? $postFrom;
-        if ($recipientId === null && $r->fdMsgid === null) {
-            return $this->incomplete($r, 'fd_recipient_user_id');
+            $refMsgId = DB::table('messages')->where('id', $r->fdMsgid)->value('id');
+            $refMsgId = $refMsgId !== null ? (int) $refMsgId : null;
         }
 
         // In the email path's order: route() drops a known spammer before Phase 6 reaches
@@ -232,13 +226,7 @@ class ChatMessageIngestionService
             return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_KNOWN_SPAMMER);
         }
 
-        $recipient = $recipientId !== null ? User::find($recipientId) : null;
-        // The id names an account merged away since TN learned it. The email path follows the merge
-        // through the old address the survivor still holds; the API path has only the id, but a
-        // merge moves the account's posts, so the post's poster is the survivor.
-        if ($recipient === null && $postFrom !== null && $postFrom !== $recipientId) {
-            $recipient = User::find($postFrom);
-        }
+        $recipient = $this->recipient($r);
         if ($recipient === null) {
             return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_UNKNOWN_RECIPIENT);
         }
@@ -280,10 +268,6 @@ class ChatMessageIngestionService
      */
     private function planVolunteers(TnChatMessage $r, ?int $asOf): ChatIngestPlan
     {
-        if ($r->fdGroupId === null) {
-            return $this->incomplete($r, 'fd_group_id');
-        }
-
         // In the email path's order: route() drops a known spammer before Phase 4 reaches
         // handleVolunteersMessage, which looks for the community before the sender.
         $sender = $this->sender($r);
@@ -291,7 +275,8 @@ class ChatMessageIngestionService
             return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_KNOWN_SPAMMER);
         }
 
-        $group = Group::find($r->fdGroupId);
+        // As findGroup(): by the nameshort in the address.
+        $group = empty($r->address->groupName) ? null : Group::where('nameshort', $r->address->groupName)->first();
         if ($group === null) {
             return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_UNKNOWN_GROUP);
         }
@@ -311,7 +296,7 @@ class ChatMessageIngestionService
             ->value('id');
 
         // A TN report carries a transcript, which stripping would eat.
-        $isReport = $r->kind === TnChatMessage::KIND_REPORT || str_starts_with($r->subject ?? '', 'Reporting ');
+        $isReport = $r->kind === TnChatMessage::KIND_REPORT;
 
         return $this->writePlan(
             $r,
@@ -621,15 +606,13 @@ class ChatMessageIngestionService
 
     /**
      * The spam check reads a ParsedEmail. This is the one TN would have sent, as far as the check
-     * looks at it: the display name, subject and text, a TN sender (so the IP checks are skipped,
-     * as for all TN mail), and the address it went to for the volunteers' subject checks.
+     * looks at it: the sender's TN username as the From name, the subject and text, a TN sender (so
+     * the IP checks are skipped, as for all TN mail), and the address it went to.
      */
     private function asParsedEmail(TnChatMessage $r, User $sender, bool $toVolunteers, ?Group $group = null): ParsedEmail
     {
         $from = $this->tnAddress($sender);
-        $to = $toVolunteers && $group !== null
-            ? $group->nameshort . '-volunteers@' . config('freegle.mail.group_domain', 'groups.ilovefreegle.org')
-            : '';
+        $to = (string) $r->toEmail;
 
         return new ParsedEmail(
             rawMessage: '',
@@ -637,7 +620,7 @@ class ChatMessageIngestionService
             envelopeTo: $to,
             subject: $r->subject,
             fromAddress: $from,
-            fromName: $r->displayName,
+            fromName: $r->tnUsername,
             toAddresses: $to !== '' ? [$to] : [],
             messageId: null,
             date: null,
@@ -689,9 +672,28 @@ class ChatMessageIngestionService
         ], $extra));
     }
 
-    private function incomplete(TnChatMessage $r, string $field): ChatIngestPlan
+    /**
+     * The member the address belongs to, as IncomingMailService::findUserByEmail() finds them: the
+     * uid in it, else whoever holds the address now, which is how a merge is followed, else by canon.
+     * This is the recipient, never the sender: the address says where the message goes.
+     */
+    private function recipient(TnChatMessage $r): ?User
     {
-        return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_SKIPPED, self::REASON_INCOMPLETE, ['missing' => $field]);
+        if ($r->address->recipientId !== null) {
+            $user = User::find($r->address->recipientId);
+            if ($user !== null) {
+                return $user;
+            }
+        }
+
+        $address = (string) $r->toEmail;
+        $userId = UserEmail::where('email', $address)->value('userid');
+        if ($userId === null) {
+            $canon = User::canonMail($address);
+            $userId = $canon !== $address ? UserEmail::where('canon', $canon)->value('userid') : null;
+        }
+
+        return $userId !== null ? User::find($userId) : null;
     }
 
     /** As the email path's "last message in this chat is held, so hold this one", as of $asOf. */

@@ -210,29 +210,13 @@ class ChatMessageSyncer
         }
 
         $this->loki->logIngestedChatMessage(
-            envelopeTo: $this->envelopeTo($plan),
+            // The address the email for this message went to, as the email path logs its envelope-to.
+            envelopeTo: (string) ($record->toEmail ?? ''),
             subject: (string) ($record->subject ?? ''),
             messageId: $record->id,
             routingOutcome: $plan->outcome->value,
             context: $context,
         );
-    }
-
-    /** The address the email for this message goes to, where the record says what it is. */
-    private function envelopeTo(ChatIngestPlan $plan): string
-    {
-        $r = $plan->record;
-
-        if ($r->kind === TnChatMessage::KIND_CHAT_REPLY && $r->fdChatId !== null && $plan->senderId !== null) {
-            return "notify-{$r->fdChatId}-{$plan->senderId}@" . config('freegle.mail.user_domain', 'users.ilovefreegle.org');
-        }
-
-        $group = $plan->context['group_name'] ?? null;
-        if ($group) {
-            return $group . '-volunteers@' . config('freegle.mail.group_domain', 'groups.ilovefreegle.org');
-        }
-
-        return '';
     }
 
     /**
@@ -258,7 +242,7 @@ class ChatMessageSyncer
     private function trace(ChatIngestPlan $plan): void
     {
         $r = $plan->record;
-        $line = 'TN-SYNC-TRACE [CHAT-PLAN] tn_message_id=' . $r->id . ' kind=' . $r->kind . ' result=' . $plan->result
+        $line = 'TN-SYNC-TRACE [CHAT-PLAN] tn_message_id=' . $r->id . ' kind=' . $r->address->describe() . ' result=' . $plan->result
             . ' outcome=' . $plan->outcome->value;
 
         if ($plan->writes()) {

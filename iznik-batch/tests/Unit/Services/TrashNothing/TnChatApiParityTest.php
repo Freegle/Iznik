@@ -88,10 +88,10 @@ class TnChatApiParityTest extends TestCase
     {
         $syncer = new ChatMessageSyncer(false, false, 'k', 'https://tn.example.invalid/fd/api', $this->loki, write: true);
         $syncer->ingestOne(TnChatMessage::fromArray($record + [
-            'id' => (string) Str::uuid(),
-            'date' => '2026-11-17T10:30:00Z',
-            'tn_user_id' => $this->member->tnuserid,
-            'display_name' => 'Parity Member',
+            'tn_chat_message_id' => random_int(10_000_000, 99_999_999),
+            'date' => '2026-11-17T10:30:00',
+            'from_tn_user_id' => $this->member->tnuserid,
+            'from_tn_username' => 'Parity Member',
         ]));
     }
 
@@ -134,7 +134,7 @@ class TnChatApiParityTest extends TestCase
         $to = "notify-{$chat->id}-{$this->member->id}@" . config('freegle.mail.user_domain');
 
         $this->viaEmail($to, 'Re: OFFER: Bookcase (Town)', 'See you then.');
-        $this->viaApi(['kind' => 'chat_reply', 'fd_chat_id' => $chat->id, 'subject' => 'Re: OFFER: Bookcase (Town)', 'text' => 'See you then.']);
+        $this->viaApi(['to_email' => $to, 'subject' => 'Re: OFFER: Bookcase (Town)', 'content' => 'See you then.']);
 
         $this->assertBothPathsAgree($chat->id, ['user_id', 'chat_id', 'envelope_to']);
     }
@@ -149,10 +149,9 @@ class TnChatApiParityTest extends TestCase
 
         $this->viaEmail($to, 'Re: ' . $post->subject, $text, ['X-FD-MsgId' => (string) $post->id]);
         $chat = ChatRoom::where('chattype', ChatRoom::TYPE_USER2USER)->where(fn ($q) => $q->where('user1', $this->member->id)->orWhere('user2', $this->member->id))->firstOrFail();
-        $this->viaApi(['kind' => 'post_reply', 'fd_msgid' => $post->id, 'fd_recipient_user_id' => $poster->id, 'subject' => 'Re: ' . $post->subject, 'text' => $text]);
+        $this->viaApi(['fd_message_id' => $post->id, 'to_email' => $to, 'subject' => 'Re: ' . $post->subject, 'content' => $text]);
 
-        // envelope_to differs by design: the API path cannot know the poster's address.
-        $this->assertBothPathsAgree($chat->id, ['user_id', 'to_user_id', 'chat_id']);
+        $this->assertBothPathsAgree($chat->id, ['user_id', 'to_user_id', 'chat_id', 'envelope_to']);
     }
 
     public function test_a_message_to_the_volunteers(): void
@@ -162,7 +161,7 @@ class TnChatApiParityTest extends TestCase
 
         $this->viaEmail($to, 'A question for the volunteers', 'How do I change my community?');
         $chat = ChatRoom::where('chattype', ChatRoom::TYPE_USER2MOD)->where('user1', $this->member->id)->where('groupid', $group->id)->firstOrFail();
-        $this->viaApi(['kind' => 'volunteers', 'fd_group_id' => $group->id, 'subject' => 'A question for the volunteers', 'text' => 'How do I change my community?']);
+        $this->viaApi(['to_email' => $to, 'subject' => 'A question for the volunteers', 'content' => 'How do I change my community?']);
 
         $this->assertBothPathsAgree($chat->id, ['group_id', 'group_name', 'user_id', 'chat_id', 'envelope_to']);
     }
@@ -172,7 +171,7 @@ class TnChatApiParityTest extends TestCase
         $to = "notify-999999999-{$this->member->id}@" . config('freegle.mail.user_domain');
 
         $this->viaEmail($to, 'Re: OFFER: Bookcase (Town)', 'See you then.');
-        $this->viaApi(['kind' => 'chat_reply', 'fd_chat_id' => 999999999, 'text' => 'See you then.']);
+        $this->viaApi(['to_email' => $to, 'content' => 'See you then.']);
 
         [$e, $a] = $this->routedEntries();
         $this->assertSame('Dropped', $e['labels']['subtype']);

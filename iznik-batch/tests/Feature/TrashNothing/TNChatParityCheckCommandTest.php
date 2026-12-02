@@ -81,13 +81,12 @@ class TNChatParityCheckCommandTest extends TestCase
     private function record(string $logId, array $fields = []): array
     {
         return array_merge([
-            'id' => $logId,
-            'date' => '2026-11-17T10:29:58Z',
-            'tn_user_id' => $this->member->tnuserid,
-            'kind' => 'chat_reply',
-            'fd_chat_id' => $this->chat->id,
-            'text' => 'See you at six.',
-            'display_name' => 'Member',
+            'tn_chat_message_id' => $logId,
+            'date' => '2026-11-17T10:29:58',
+            'from_tn_user_id' => $this->member->tnuserid,
+            'to_email' => "notify-{$this->chat->id}-{$this->member->id}@" . config('freegle.mail.user_domain'),
+            'content' => 'See you at six.',
+            'from_tn_username' => 'Member',
         ], $fields);
     }
 
@@ -120,7 +119,7 @@ class TNChatParityCheckCommandTest extends TestCase
     {
         $logId = (string) Str::uuid();
         $this->emailPathWrote($logId, 'See you at six.');
-        $this->feed([$this->record($logId, ['text' => 'Something else entirely.'])]);
+        $this->feed([$this->record($logId, ['content' => 'Something else entirely.'])]);
 
         $this->check()
             ->expectsOutputToContain('"fields":["text"],"email_length":15,"api_length":24,"same_for_first":1,"same_for_last":1')
@@ -151,7 +150,7 @@ class TNChatParityCheckCommandTest extends TestCase
     {
         $logId = (string) Str::uuid();
         $this->emailPathWrote($logId, 'I can pay £20 for it.');
-        $this->feed([$this->record($logId, ['text' => 'I can pay £20 for it.'])]);
+        $this->feed([$this->record($logId, ['content' => 'I can pay £20 for it.'])]);
 
         $this->check()
             ->expectsOutputToContain('"fields":["hold"],"email_hold":null,"api_hold":"Money","previous":null')
@@ -183,7 +182,7 @@ class TNChatParityCheckCommandTest extends TestCase
         $logId = (string) Str::uuid();
         // Held on arrival, then approved: the row is unheld now, with who reviewed it.
         $this->emailPathWrote($logId, 'I can pay £20 for it.', ['reviewedby' => $this->poster->id]);
-        $this->feed([$this->record($logId, ['text' => 'I can pay £20 for it.'])]);
+        $this->feed([$this->record($logId, ['content' => 'I can pay £20 for it.'])]);
 
         $this->check()
             ->expectsOutputToContain('"reason":"reviewed-since","api_hold":"Money"')
@@ -195,7 +194,7 @@ class TNChatParityCheckCommandTest extends TestCase
         $logId = (string) Str::uuid();
         // Held on arrival, then rejected by a block keyword when processed, with no reviewer.
         $this->emailPathWrote($logId, 'I can pay £20 for it.', ['reviewrejected' => 1]);
-        $this->feed([$this->record($logId, ['text' => 'I can pay £20 for it.'])]);
+        $this->feed([$this->record($logId, ['content' => 'I can pay £20 for it.'])]);
 
         $this->check()
             ->expectsOutputToContain('"reason":"rejected-since","api_hold":"Money"')
@@ -232,7 +231,7 @@ class TNChatParityCheckCommandTest extends TestCase
     {
         $logId = (string) Str::uuid();
         $this->emailPathWrote($logId, 'See you at six.');
-        $this->feed([$this->record($logId, ['text' => "Hello.\n\nSee you at six."])]);
+        $this->feed([$this->record($logId, ['content' => "Hello.\n\nSee you at six."])]);
 
         $this->check()
             ->expectsOutputToContain('"email_length":15,"api_length":23,"same_for_first":0,"same_for_last":15')
@@ -257,7 +256,7 @@ class TNChatParityCheckCommandTest extends TestCase
         $logId = (string) Str::uuid();
         $this->emailPathWrote($logId, 'See you at six.');
         // TN names an id no account holds: the API path skips it (plan 3.1).
-        $this->feed([$this->record($logId, ['tn_user_id' => $this->member->tnuserid + 1])]);
+        $this->feed([$this->record($logId, ['from_tn_user_id' => $this->member->tnuserid + 1])]);
 
         $this->check()->expectsOutputToContain('[note] Explained: the TN id rule (3.1), or a change to the email path\'s row since it was written: 1')->assertExitCode(0);
     }
@@ -382,7 +381,7 @@ class TNChatParityCheckCommandTest extends TestCase
         $logId = (string) Str::uuid();
         $chatMessageId = $this->emailPathWrote($logId, 'See you at six.');
         // A TN id no account holds: the API path skips it (plan 3.1).
-        $this->feed([$this->record($logId, ['tn_user_id' => 1])]);
+        $this->feed([$this->record($logId, ['from_tn_user_id' => 1])]);
 
         $this->check('db', ['--apply' => true])
             ->expectsOutputToContain('Applied: 0 written of 1 records')
