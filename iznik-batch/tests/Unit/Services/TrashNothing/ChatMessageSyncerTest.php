@@ -36,7 +36,7 @@ class ChatMessageSyncerTest extends TestCase
 
     public function test_records_come_back_in_date_then_id_order(): void
     {
-        Http::fake(['*/chat-messages*' => Http::response(['chat_messages' => [
+        Http::fake(['*/chat-messages*' => Http::response(['messages' => [
             $this->row('b', '2026-11-17T10:00:02Z'),
             $this->row('c', '2026-11-17T10:00:01Z'),
             $this->row('a', '2026-11-17T10:00:02Z'),
@@ -56,10 +56,10 @@ class ChatMessageSyncerTest extends TestCase
                     $rows[] = $this->row('p1-' . $request['date_min'] . '-' . $i, '2026-11-17T10:00:00Z');
                 }
 
-                return Http::response(['chat_messages' => $rows], 200);
+                return Http::response(['messages' => $rows], 200);
             }
 
-            return Http::response(['chat_messages' => [$this->row('p2-' . $request['date_min'], '2026-11-17T10:00:00Z')]], 200);
+            return Http::response(['messages' => [$this->row('p2-' . $request['date_min'], '2026-11-17T10:00:00Z')]], 200);
         });
 
         [$count] = $this->syncer()->sync('2026-11-16T12:00:00Z', '2026-11-17T18:00:00Z');
@@ -72,7 +72,7 @@ class ChatMessageSyncerTest extends TestCase
     public function test_an_unreadable_page_sets_fetch_failed_and_keeps_what_was_read(): void
     {
         Http::fake(fn (Request $request) => $request['page'] == 1
-            ? Http::response(['chat_messages' => array_map(fn ($i) => $this->row("r$i", '2026-11-17T10:00:00Z'), range(1, 100))], 200)
+            ? Http::response(['messages' => array_map(fn ($i) => $this->row("r$i", '2026-11-17T10:00:00Z'), range(1, 100))], 200)
             : Http::response(null, 503));
 
         $syncer = $this->syncer();
@@ -83,9 +83,21 @@ class ChatMessageSyncerTest extends TestCase
         $this->assertSame('2026-11-17T10:00:00Z', $maxDate);
     }
 
+    public function test_a_response_without_a_messages_list_is_a_page_not_read(): void
+    {
+        // TN answers a bad request with a 400 and plain text; a 200 in another shape is no better.
+        Http::fake(['*/chat-messages*' => Http::response(['chat_messages' => [$this->row('a', '2026-11-17T10:00:00')]], 200)]);
+
+        $syncer = $this->syncer();
+        [$count] = $syncer->sync('2026-11-17T09:00:00Z', '2026-11-17T11:00:00Z');
+
+        $this->assertSame(0, $count);
+        $this->assertTrue($syncer->fetchFailed());
+    }
+
     public function test_a_record_with_no_id_is_skipped(): void
     {
-        Http::fake(['*/chat-messages*' => Http::response(['chat_messages' => [
+        Http::fake(['*/chat-messages*' => Http::response(['messages' => [
             ['from_tn_user_id' => 1, 'content' => 'x'],
             $this->row('ok', '2026-11-17T10:00:00Z'),
         ]], 200)]);
@@ -115,7 +127,7 @@ class ChatMessageSyncerTest extends TestCase
         $poster = $this->createTestUser();
         $member = $this->createTestUser(['tnuserid' => random_int(50_000_000, 99_999_999)]);
         $chat = $this->createTestChatRoom($poster, $member);
-        Http::fake(['*/chat-messages*' => Http::response(['chat_messages' => [
+        Http::fake(['*/chat-messages*' => Http::response(['messages' => [
             ['tn_chat_message_id' => 1001, 'date' => '2026-11-17T10:00:00', 'from_tn_user_id' => $member->tnuserid, 'to_email' => "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain'), 'content' => 'Thanks.'],
             ['tn_chat_message_id' => 1002, 'date' => '2026-11-17T10:00:01', 'from_tn_user_id' => 1, 'to_email' => "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain'), 'content' => 'Hello.'],
         ]], 200)]);
