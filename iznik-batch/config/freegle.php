@@ -1816,6 +1816,13 @@ return [
     // ~400 rows (only DB cache + UK postcode fallback could ever match).
     'geocoder' => EnvSetting::env('FREEGLE_GEOCODER_URL', 'https://geocode.ilovefreegle.org'),
 
+    // The newest public store release of each app may be at most this old before
+    // data:check-app-releases fails and the SysAdmin Cron Jobs tab goes red. Releases are
+    // weekly, so 14 days is two missed releases.
+    'app_release' => [
+        'max_age_days' => (int) EnvSetting::env('APP_RELEASE_MAX_AGE_DAYS', 14),
+    ],
+
     'whatjobs' => [
         'feed1' => EnvSetting::env('WHATJOBS_FEED1', ''),
         'feed2' => EnvSetting::env('WHATJOBS_FEED2', ''),

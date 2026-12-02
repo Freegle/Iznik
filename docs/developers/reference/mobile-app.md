@@ -1,7 +1,8 @@
 ---
-last_reviewed: 2026-10-30
+last_reviewed: 2026-12-02
 owner: Freegle dev team
 covers:
+  - iznik-batch/app/Console/Commands/Data/CheckAppReleasesCommand.php
   - iznik-nuxt3/capacitor.config.ts
   - iznik-nuxt3/fastlane/Fastfile
   - iznik-nuxt3/fastlane/apple_agreements.rb
@@ -73,6 +74,23 @@ Lanes you will meet: `beta`, `promote_beta`, `auto_promote` (waits 24 hours befo
 promoting), `auto_submit` and `auto_release` for iOS review, `expire_test_versions` (the
 99.x.x test builds), `check_release_divergence`, which alerts when the live Play and
 App Store versions have been different for over a week, and `check_apple_agreements`.
+
+### A release that stops reaching the stores
+
+Builds reach TestFlight and the Play beta track on every push, so the CI jobs that build them
+stay green when the public release stops. Getting a build to the public stores needs the
+weekly `manual-promote-submit` run to pass its emulator tests (they gate both platforms) and
+Apple to accept the submission. From 4 November 2026 neither happened for four weeks, and
+members stayed on builds from before automatic splitting. Those builds showed every split
+post as a clearance.
+
+- `data:check-app-releases` (batch, hourly) fails when the newest public release of
+  Freegle or ModTools, on either store, is more than 14 days old
+  (`APP_RELEASE_MAX_AGE_DAYS`). It reads the release dates `data:fetch-app-versions` records
+  in `config`. A failure turns the SysAdmin Cron Jobs tab red, and its log names the store.
+- When Apple will not accept a version, the version page in App Store Connect often says
+  nothing. The reason is in the error a review submission returns. In November 2026 it was a
+  new age rating question (`socialMedia`) left unanswered.
 
 ### Apple agreements
 
