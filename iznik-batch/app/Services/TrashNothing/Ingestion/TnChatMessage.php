@@ -4,8 +4,12 @@ namespace App\Services\TrashNothing\Ingestion;
 
 /**
  * One record of TrashNothing's chat-messages feed (GET /fd/api/chat-messages): a message a TN
- * member sent to Freegle, which TN also emails to us until the cutover. The fields are the
- * contract asked of TN in plans/2026-11-12-tn-api-chat-ingestion.md, section 7.1.
+ * member sent to Freegle, which TN also emails to us until the cutover. The fields are TN's, as
+ * section 7.1 of plans/2026-11-12-tn-api-chat-ingestion.md lists them.
+ *
+ * TN keeps no kinds and no Freegle chat or community ids. They come from the address TN mailed,
+ * `to_email`, read by TnChatAddress as the email path reads an envelope-to (plan 3.2). A record
+ * without one has no kind.
  *
  * A record is private conversation, so nothing here is ever logged whole.
  */
@@ -26,80 +30,90 @@ final class TnChatMessage
     /** A report of a member or a post, to a community's volunteers (row 5). */
     public const KIND_REPORT = 'report';
 
-    /** TN's own notice to a community's volunteers (row 9). Not carried yet: decision 7. */
-    public const KIND_TN_NOTICE = 'tn_notice';
-
     public const KINDS = [
         self::KIND_CHAT_REPLY,
         self::KIND_POST_REPLY,
         self::KIND_USER_MESSAGE,
         self::KIND_VOLUNTEERS,
         self::KIND_REPORT,
-        self::KIND_TN_NOTICE,
     ];
 
+    /** What the address TN mailed says: the kind, and the chat, recipient or community. */
+    public readonly TnChatAddress $address;
+
+    /** A KIND_* value, or null when the address is missing or not one the feed carries. */
+    public readonly ?string $kind;
+
+    /**
+     * @param  list<mixed>  $photos
+     */
     public function __construct(
-        // TN's id for the message: the X-Trash-Nothing-Log-Id of the email TN sends for it.
+        // TN's id for the message, tn_chat_message_id.
         public readonly string $id,
         // When TN sent it to Freegle. Stored as chat_messages_tn.tndate, never as the message's date.
         public readonly ?string $date,
         public readonly int $tnUserId,
+        // Our id for the sender, when TN has it.
         public readonly ?int $fdUserId,
-        public readonly string $kind,
-        public readonly ?int $fdChatId,
-        public readonly ?int $fdMsgid,
-        public readonly ?int $fdRecipientUserId,
-        public readonly ?int $fdGroupId,
-        public readonly ?int $reportedFdUserId,
-        public readonly ?int $reportedFdMsgid,
+        // The sender's TN username: the From name the spam check reads.
+        public readonly ?string $tnUsername,
+        // The Freegle member written to, as TN knows them: a check on what the address gives.
+        public readonly ?int $toFdUserId,
         public readonly ?string $subject,
         public readonly string $text,
-        public readonly ?string $displayName,
-        public readonly bool $automated,
-        // Only when id is not the log id of the email TN sent for the same message.
-        public readonly ?string $emailLogId,
-    ) {}
+        // Not used: the email path keeps photos as links in the text (plan, Q9).
+        public readonly array $photos,
+        // The Freegle post, as X-FD-MsgId names it today.
+        public readonly ?int $fdMsgid,
+        // The address TN mailed. Promised by TN, not yet in the feed.
+        public readonly ?string $toEmail,
+    ) {
+        $this->address = TnChatAddress::read($toEmail, $subject, $fdMsgid);
+        $this->kind = $this->address->kind;
+    }
 
     /**
      * @throws \InvalidArgumentException  for a record with no id, which cannot be made idempotent
      */
     public static function fromArray(array $r): self
     {
-        $id = trim((string) ($r['id'] ?? ''));
+        $id = trim((string) ($r['tn_chat_message_id'] ?? ''));
         if ($id === '') {
-            throw new \InvalidArgumentException('TN chat message record has no id');
+            throw new \InvalidArgumentException('TN chat message record has no tn_chat_message_id');
         }
 
         return new self(
             id: $id,
             date: self::str($r['date'] ?? null),
-            tnUserId: (int) ($r['tn_user_id'] ?? 0),
-            fdUserId: self::int($r['fd_user_id'] ?? null),
-            kind: (string) ($r['kind'] ?? ''),
-            fdChatId: self::int($r['fd_chat_id'] ?? null),
-            fdMsgid: self::int($r['fd_msgid'] ?? null),
-            fdRecipientUserId: self::int($r['fd_recipient_user_id'] ?? null),
-            fdGroupId: self::int($r['fd_group_id'] ?? null),
-            reportedFdUserId: self::int($r['reported_fd_user_id'] ?? null),
-            reportedFdMsgid: self::int($r['reported_fd_msgid'] ?? null),
+            tnUserId: (int) ($r['from_tn_user_id'] ?? 0),
+            fdUserId: self::int($r['from_fd_user_id'] ?? null),
+            tnUsername: self::str($r['from_tn_username'] ?? null),
+            toFdUserId: self::int($r['to_fd_user_id'] ?? null),
             subject: self::str($r['subject'] ?? null),
-            text: (string) ($r['text'] ?? ''),
-            displayName: self::str($r['display_name'] ?? null),
-            automated: (bool) ($r['automated'] ?? false),
-            emailLogId: self::str($r['email_log_id'] ?? null),
+            text: (string) ($r['content'] ?? ''),
+            photos: is_array($r['photos'] ?? null) ? array_values($r['photos']) : [],
+            fdMsgid: self::int($r['fd_message_id'] ?? null),
+            toEmail: self::str($r['to_email'] ?? null),
         );
     }
 
-    /** The id the email TN sent for this message carries in X-Trash-Nothing-Log-Id. */
+    /**
+     * The key the parity check and the coverage check join an email to this record on. Until TN's
+     * emails carry an id that matches (plan 5.2), it is TN's own id.
+     */
     public function logId(): string
     {
-        return $this->emailLogId ?? $this->id;
+        return $this->id;
     }
 
-    /** Sort key: TN documents no order, so a window is written in (date, id) order (3.6). */
+    /**
+     * Sort key: TN serves a window newest first, and it is written in (date, id) order (3.6). TN's
+     * ids are numbers, so they are padded to sort as numbers.
+     */
     public function sortKey(): string
     {
-        return ($this->date !== null ? gmdate('Y-m-d\TH:i:s', strtotime($this->date) ?: 0) : '') . '|' . $this->id;
+        return ($this->date !== null ? gmdate('Y-m-d\TH:i:s', strtotime($this->date) ?: 0) : '')
+            . '|' . str_pad($this->id, 20, '0', STR_PAD_LEFT);
     }
 
     private static function int(mixed $v): ?int

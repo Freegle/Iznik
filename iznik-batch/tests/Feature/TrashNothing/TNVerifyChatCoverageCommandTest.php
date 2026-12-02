@@ -58,8 +58,9 @@ class TNVerifyChatCoverageCommandTest extends TestCase
     private function tnHas(string $logId, ?string $date = null): array
     {
         return ['chat_message' => [
-            'id' => $logId, 'date' => $date ?? now()->subHour()->toIso8601ZuluString(), 'tn_user_id' => $this->member->tnuserid,
-            'kind' => 'chat_reply', 'fd_chat_id' => $this->chat->id, 'text' => 'See you then.',
+            'tn_chat_message_id' => $logId, 'date' => $date ?? now()->subHour()->toIso8601ZuluString(),
+            'from_tn_user_id' => $this->member->tnuserid, 'to_email' => "notify-{$this->chat->id}-{$this->member->id}@" . config('freegle.mail.user_domain'),
+            'content' => 'See you then.',
         ]];
     }
 

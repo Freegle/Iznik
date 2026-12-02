@@ -36,11 +36,32 @@ class ChatMessageIngestionServiceTest extends TestCase
     private function record(array $fields): TnChatMessage
     {
         return TnChatMessage::fromArray(array_merge([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
-            'date' => '2026-11-17T10:00:00Z',
-            'text' => 'Yes please, I could collect tomorrow evening.',
-            'display_name' => 'Test Member',
+            'tn_chat_message_id' => random_int(10_000_000, 99_999_999),
+            'date' => '2026-11-17T10:00:00',
+            'content' => 'Yes please, I could collect tomorrow evening.',
+            'from_tn_username' => 'testmember',
+            'photos' => null,
         ], $fields));
+    }
+
+    /** The Reply-To of our chat notification, which TN mails a reply in a chat to (row 1). */
+    private function notify(int $chatId, int $userId = 1): string
+    {
+        return "notify-{$chatId}-{$userId}@" . config('freegle.mail.user_domain');
+    }
+
+    /** A Freegle member's own address, which TN mails a direct message to (rows 2 and 3). */
+    private function member(int $userId): string
+    {
+        return "member-{$userId}@" . config('freegle.mail.user_domain');
+    }
+
+    /** A community's volunteers address (rows 4 and 5). */
+    private function volunteers(int $groupId): string
+    {
+        $nameshort = DB::table('groups')->where('id', $groupId)->value('nameshort') ?? 'NoSuchCommunity';
+
+        return "{$nameshort}-volunteers@" . config('freegle.mail.group_domain');
     }
 
     public function test_chat_reply_writes_a_default_message_from_the_account_holding_the_tn_id(): void
@@ -50,10 +71,9 @@ class ChatMessageIngestionServiceTest extends TestCase
         $chat = $this->createTestChatRoom($poster, $member);
 
         $plan = $this->service->plan($this->record([
-            'kind' => 'chat_reply',
-            'tn_user_id' => $member->tnuserid,
-            'fd_chat_id' => $chat->id,
-            'fd_msgid' => 12345,
+            'from_tn_user_id' => $member->tnuserid,
+            'to_email' => $this->notify($chat->id),
+            'fd_message_id' => 12345,
         ]));
 
         $this->assertSame(ChatIngestPlan::RESULT_WRITE, $plan->result);
@@ -79,7 +99,7 @@ class ChatMessageIngestionServiceTest extends TestCase
         DB::table('chat_room_redirects')->insert(['old_id' => $oldId, 'new_id' => $chat->id]);
 
         $plan = $this->service->plan($this->record([
-            'kind' => 'chat_reply', 'tn_user_id' => $member->tnuserid, 'fd_chat_id' => $oldId,
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->notify($oldId),
         ]));
 
         $this->assertSame($chat->id, $plan->chatId);
@@ -92,7 +112,7 @@ class ChatMessageIngestionServiceTest extends TestCase
         $member = $this->tnUser();
 
         $plan = $this->service->plan($this->record([
-            'kind' => 'chat_reply', 'tn_user_id' => $member->tnuserid, 'fd_chat_id' => 999_999_999,
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->notify(999_999_999),
         ]));
 
         $this->assertSame(ChatIngestPlan::RESULT_DROPPED, $plan->result);
@@ -108,10 +128,9 @@ class ChatMessageIngestionServiceTest extends TestCase
         $chat = $this->createTestChatRoom($poster, $shared);
 
         $plan = $this->service->plan($this->record([
-            'kind' => 'chat_reply',
-            'tn_user_id' => $shared->tnuserid + 1,
-            'fd_user_id' => $shared->id,
-            'fd_chat_id' => $chat->id,
+            'from_tn_user_id' => $shared->tnuserid + 1,
+            'from_fd_user_id' => $shared->id,
+            'to_email' => $this->notify($chat->id),
         ]));
 
         $this->assertSame(ChatIngestPlan::RESULT_SKIPPED, $plan->result);
@@ -125,7 +144,7 @@ class ChatMessageIngestionServiceTest extends TestCase
         $chat = $this->createTestChatRoom($poster, $member);
 
         $plan = $this->service->plan($this->record([
-            'kind' => 'chat_reply', 'tn_user_id' => 88_000_001, 'fd_user_id' => $member->id, 'fd_chat_id' => $chat->id,
+            'from_tn_user_id' => 88_000_001, 'from_fd_user_id' => $member->id, 'to_email' => $this->notify($chat->id),
         ]));
 
         $this->assertSame(ChatIngestPlan::RESULT_WRITE, $plan->result);
@@ -138,19 +157,29 @@ class ChatMessageIngestionServiceTest extends TestCase
         $stranger = $this->tnUser();
 
         $plan = $this->service->plan($this->record([
-            'kind' => 'chat_reply', 'tn_user_id' => $stranger->tnuserid, 'fd_chat_id' => $chat->id,
+            'from_tn_user_id' => $stranger->tnuserid, 'to_email' => $this->notify($chat->id),
         ]));
 
         $this->assertSame(ChatIngestPlan::RESULT_SKIPPED, $plan->result);
         $this->assertSame('tn-sender-not-in-chat', $plan->reason());
     }
 
-    public function test_chat_reply_with_no_chat_id_is_incomplete(): void
+    public function test_a_record_with_no_address_is_skipped_until_tn_sends_one(): void
     {
-        $plan = $this->service->plan($this->record(['kind' => 'chat_reply', 'tn_user_id' => 1]));
+        $plan = $this->service->plan($this->record(['from_tn_user_id' => 1, 'to_fd_user_id' => 2, 'fd_message_id' => 3]));
 
-        $this->assertSame('tn-incomplete-record', $plan->reason());
-        $this->assertSame('fd_chat_id', $plan->context['missing']);
+        $this->assertNull($plan->record->kind);
+        $this->assertSame(ChatIngestPlan::RESULT_SKIPPED, $plan->result);
+        $this->assertSame('tn-no-address', $plan->reason());
+    }
+
+    public function test_an_address_the_email_path_hands_to_no_chat_handler_is_skipped_with_what_it_was(): void
+    {
+        $plan = $this->service->plan($this->record(['from_tn_user_id' => 1, 'to_email' => config('freegle.mail.noreply_addr')]));
+
+        $this->assertSame(ChatIngestPlan::RESULT_SKIPPED, $plan->result);
+        $this->assertSame('tn-address-not-carried', $plan->reason());
+        $this->assertSame('not-carried:digest-reply', $plan->context['address']);
     }
 
     public function test_reply_after_a_held_message_is_held_unless_read_as_of_before_it(): void
@@ -160,7 +189,7 @@ class ChatMessageIngestionServiceTest extends TestCase
         $chat = $this->createTestChatRoom($poster, $member);
         $earlier = $this->createTestChatMessage($chat, $poster);
         $held = $this->createTestChatMessage($chat, $poster, ['reviewrequired' => 1]);
-        $record = $this->record(['kind' => 'chat_reply', 'tn_user_id' => $member->tnuserid, 'fd_chat_id' => $chat->id]);
+        $record = $this->record(['from_tn_user_id' => $member->tnuserid, 'to_email' => $this->notify($chat->id)]);
 
         $now = $this->service->plan($record);
         $this->assertTrue($now->reviewRequired);
@@ -179,8 +208,8 @@ class ChatMessageIngestionServiceTest extends TestCase
         $chat = $this->createTestChatRoom($poster, $member);
 
         $plan = $this->service->plan($this->record([
-            'kind' => 'chat_reply', 'tn_user_id' => $member->tnuserid, 'fd_chat_id' => $chat->id,
-            'text' => 'I can give you £20 for it if you like.',
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->notify($chat->id),
+            'content' => 'I can give you £20 for it if you like.',
         ]));
 
         $this->assertTrue($plan->reviewRequired);
@@ -195,9 +224,9 @@ class ChatMessageIngestionServiceTest extends TestCase
         $member = $this->tnUser();
 
         $plan = $this->service->plan($this->record([
-            'kind' => 'post_reply',
-            'tn_user_id' => $member->tnuserid,
-            'fd_msgid' => $post->id,
+            'from_tn_user_id' => $member->tnuserid,
+            'fd_message_id' => $post->id,
+            'to_email' => $this->member($poster->id),
             'subject' => 'Re: ' . $post->subject,
         ]));
 
@@ -212,17 +241,18 @@ class ChatMessageIngestionServiceTest extends TestCase
         $this->assertStringNotContainsString('Re:', $plan->text);
     }
 
-    public function test_post_reply_to_a_recipient_merged_away_goes_to_the_posts_poster(): void
+    public function test_post_reply_to_an_address_merged_away_goes_to_the_account_holding_it_now(): void
     {
         $group = $this->createTestGroup();
         $poster = $this->createTestUser();
         $post = $this->createTestMessage($poster, $group);
         $member = $this->tnUser();
+        // A merge leaves the old account's address on the survivor, as findUserByEmail() follows it.
+        $old = $this->member(999_999_998);
+        DB::table('users_emails')->insert(['userid' => $poster->id, 'email' => $old, 'canon' => $old, 'added' => now()]);
 
-        // TN still names the account the poster's was merged out of.
         $plan = $this->service->plan($this->record([
-            'kind' => 'post_reply', 'tn_user_id' => $member->tnuserid, 'fd_msgid' => $post->id,
-            'fd_recipient_user_id' => 999_999_998,
+            'from_tn_user_id' => $member->tnuserid, 'fd_message_id' => $post->id, 'to_email' => $old,
         ]));
 
         $this->assertSame(ChatIngestPlan::RESULT_WRITE, $plan->result);
@@ -238,8 +268,8 @@ class ChatMessageIngestionServiceTest extends TestCase
         $chat = $this->createTestChatRoom($member, $poster);
 
         $plan = $this->service->plan($this->record([
-            'kind' => 'post_reply', 'tn_user_id' => $member->tnuserid, 'fd_msgid' => $post->id,
-            'fd_recipient_user_id' => $poster->id,
+            'from_tn_user_id' => $member->tnuserid, 'fd_message_id' => $post->id,
+            'to_email' => $this->member($poster->id),
         ]));
 
         $this->assertSame($chat->id, $plan->chatId);
@@ -253,9 +283,9 @@ class ChatMessageIngestionServiceTest extends TestCase
         $member = $this->tnUser();
 
         $plan = $this->service->plan($this->record([
-            'kind' => 'user_message', 'tn_user_id' => $member->tnuserid,
-            'fd_recipient_user_id' => $recipient->id, 'subject' => 'About your bookcase',
-            'text' => 'Do you still have the bookcase?',
+            'from_tn_user_id' => $member->tnuserid,
+            'to_email' => $this->member($recipient->id), 'subject' => 'About your bookcase',
+            'content' => 'Do you still have the bookcase?',
         ]));
 
         $this->assertSame(ChatMessage::TYPE_DEFAULT, $plan->messageType);
@@ -268,21 +298,18 @@ class ChatMessageIngestionServiceTest extends TestCase
         $member = $this->tnUser();
 
         $self = $this->service->plan($this->record([
-            'kind' => 'user_message', 'tn_user_id' => $member->tnuserid, 'fd_recipient_user_id' => $member->id,
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->member($member->id),
         ]));
         $this->assertSame('Direct mail to self', $self->reason());
 
         $unknown = $this->service->plan($this->record([
-            'kind' => 'user_message', 'tn_user_id' => $member->tnuserid, 'fd_recipient_user_id' => 999_999_999,
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->member(999_999_999),
         ]));
         $this->assertSame('Direct mail to unknown user address', $unknown->reason());
 
-        $missing = $this->service->plan($this->record(['kind' => 'user_message', 'tn_user_id' => $member->tnuserid]));
-        $this->assertSame('tn-incomplete-record', $missing->reason());
-
         DB::table('spam_users')->insert(['userid' => $member->id, 'collection' => 'Spammer', 'reason' => 'test']);
         $spammer = $this->service->plan($this->record([
-            'kind' => 'user_message', 'tn_user_id' => $member->tnuserid, 'fd_recipient_user_id' => $this->createTestUser()->id,
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->member($this->createTestUser()->id),
         ]));
         $this->assertSame('Known spammer', $spammer->reason());
     }
@@ -293,8 +320,8 @@ class ChatMessageIngestionServiceTest extends TestCase
         $member = $this->tnUser();
 
         $new = $this->service->plan($this->record([
-            'kind' => 'volunteers', 'tn_user_id' => $member->tnuserid, 'fd_group_id' => $group->id,
-            'subject' => 'A question', 'text' => 'How do I change my community?',
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->volunteers($group->id),
+            'subject' => 'A question', 'content' => 'How do I change my community?',
         ]));
 
         $this->assertSame(RoutingResult::TO_VOLUNTEERS, $new->outcome);
@@ -307,7 +334,7 @@ class ChatMessageIngestionServiceTest extends TestCase
 
         $chat = ChatRoom::create(['chattype' => ChatRoom::TYPE_USER2MOD, 'user1' => $member->id, 'groupid' => $group->id]);
         $existing = $this->service->plan($this->record([
-            'kind' => 'volunteers', 'tn_user_id' => $member->tnuserid, 'fd_group_id' => $group->id,
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->volunteers($group->id),
         ]));
         $this->assertSame($chat->id, $existing->chatId);
     }
@@ -319,12 +346,12 @@ class ChatMessageIngestionServiceTest extends TestCase
         $text = "This member is asking for money.\n> I want £50 first\n> or no deal";
 
         $report = $this->service->plan($this->record([
-            'kind' => 'report', 'tn_user_id' => $member->tnuserid, 'fd_group_id' => $group->id,
-            'subject' => 'Reporting member "x"', 'text' => $text,
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->volunteers($group->id),
+            'subject' => 'Reporting member "x"', 'content' => $text,
         ]));
         $volunteers = $this->service->plan($this->record([
-            'kind' => 'volunteers', 'tn_user_id' => $member->tnuserid, 'fd_group_id' => $group->id,
-            'subject' => 'Help', 'text' => $text,
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->volunteers($group->id),
+            'subject' => 'Help', 'content' => $text,
         ]));
 
         $this->assertSame($text, $report->text);
@@ -337,30 +364,17 @@ class ChatMessageIngestionServiceTest extends TestCase
         $group = $this->createTestGroup();
 
         $this->assertSame('Volunteers message to unknown group', $this->service->plan($this->record([
-            'kind' => 'volunteers', 'tn_user_id' => $member->tnuserid, 'fd_group_id' => 999_999_999,
-        ]))->reason());
-
-        $this->assertSame('tn-incomplete-record', $this->service->plan($this->record([
-            'kind' => 'volunteers', 'tn_user_id' => $member->tnuserid,
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->volunteers(999_999_999),
         ]))->reason());
 
         $this->assertSame('tn-sender-unknown', $this->service->plan($this->record([
-            'kind' => 'volunteers', 'tn_user_id' => 77_000_001, 'fd_group_id' => $group->id,
+            'from_tn_user_id' => 77_000_001, 'to_email' => $this->volunteers($group->id),
         ]))->reason());
 
         $member->update(['deleted' => now()]);
         $this->assertSame('Volunteers message from deleted user', $this->service->plan($this->record([
-            'kind' => 'volunteers', 'tn_user_id' => $member->tnuserid, 'fd_group_id' => $group->id,
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->volunteers($group->id),
         ]))->reason());
-    }
-
-    public function test_tn_notices_and_unknown_kinds_are_skipped(): void
-    {
-        $this->assertSame('tn-notice-not-carried', $this->service->plan($this->record(['kind' => 'tn_notice']))->reason());
-
-        $unknown = $this->service->plan($this->record(['kind' => 'something_new']));
-        $this->assertSame(ChatIngestPlan::RESULT_SKIPPED, $unknown->result);
-        $this->assertSame('tn-unknown-kind', $unknown->reason());
     }
 
     public function test_a_record_already_written_is_a_duplicate(): void
@@ -369,7 +383,7 @@ class ChatMessageIngestionServiceTest extends TestCase
         $member = $this->tnUser();
         $chat = $this->createTestChatRoom($poster, $member);
         $msg = $this->createTestChatMessage($chat, $member);
-        $record = $this->record(['kind' => 'chat_reply', 'tn_user_id' => $member->tnuserid, 'fd_chat_id' => $chat->id]);
+        $record = $this->record(['from_tn_user_id' => $member->tnuserid, 'to_email' => $this->notify($chat->id)]);
         ChatMessageTn::create(['chatmsgid' => $msg->id, 'tnmessageid' => $record->id]);
 
         $plan = $this->service->plan($record);
@@ -386,8 +400,8 @@ class ChatMessageIngestionServiceTest extends TestCase
         $member = $this->tnUser();
         $before = [DB::table('chat_rooms')->count(), DB::table('chat_messages')->count(), DB::table('chat_roster')->count()];
 
-        $this->service->plan($this->record(['kind' => 'post_reply', 'tn_user_id' => $member->tnuserid, 'fd_msgid' => $post->id]));
-        $this->service->plan($this->record(['kind' => 'volunteers', 'tn_user_id' => $member->tnuserid, 'fd_group_id' => $group->id]));
+        $this->service->plan($this->record(['from_tn_user_id' => $member->tnuserid, 'fd_message_id' => $post->id, 'to_email' => $this->member($poster->id)]));
+        $this->service->plan($this->record(['from_tn_user_id' => $member->tnuserid, 'to_email' => $this->volunteers($group->id)]));
 
         $this->assertSame($before, [DB::table('chat_rooms')->count(), DB::table('chat_messages')->count(), DB::table('chat_roster')->count()]);
     }
@@ -395,13 +409,37 @@ class ChatMessageIngestionServiceTest extends TestCase
     public function test_record_needs_an_id(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        TnChatMessage::fromArray(['kind' => 'chat_reply']);
+        TnChatMessage::fromArray(['from_tn_user_id' => 1, 'content' => 'x']);
     }
 
-    public function test_record_log_id_falls_back_to_its_own_id(): void
+    public function test_record_reads_tns_fields(): void
     {
-        $this->assertSame('a', TnChatMessage::fromArray(['id' => 'a'])->logId());
-        $this->assertSame('b', TnChatMessage::fromArray(['id' => 'a', 'email_log_id' => 'b'])->logId());
+        $record = TnChatMessage::fromArray([
+            'tn_chat_message_id' => 58506390, 'date' => '2026-11-30T15:39:26', 'from_tn_user_id' => 9048746,
+            'from_fd_user_id' => null, 'from_tn_username' => 'someone', 'to_fd_user_id' => 41708916,
+            'subject' => 'Re: OFFER: Sofa', 'content' => 'Hello', 'photos' => null, 'fd_message_id' => 122890694,
+        ]);
+
+        $this->assertSame('58506390', $record->id);
+        $this->assertSame(9048746, $record->tnUserId);
+        $this->assertNull($record->fdUserId);
+        $this->assertSame('someone', $record->tnUsername);
+        $this->assertSame(41708916, $record->toFdUserId);
+        $this->assertSame('Hello', $record->text);
+        $this->assertSame([], $record->photos);
+        $this->assertSame(122890694, $record->fdMsgid);
+        $this->assertNull($record->toEmail);
+        $this->assertNull($record->kind);
+    }
+
+    public function test_records_sort_by_date_then_numeric_id(): void
+    {
+        $a = TnChatMessage::fromArray(['tn_chat_message_id' => 99, 'date' => '2026-11-30T15:00:00']);
+        $b = TnChatMessage::fromArray(['tn_chat_message_id' => 100, 'date' => '2026-11-30T15:00:00']);
+        $c = TnChatMessage::fromArray(['tn_chat_message_id' => 1, 'date' => '2026-11-30T15:00:01']);
+
+        $this->assertLessThan(0, strcmp($a->sortKey(), $b->sortKey()));
+        $this->assertLessThan(0, strcmp($b->sortKey(), $c->sortKey()));
     }
 
     // =========================================================================
@@ -419,8 +457,8 @@ class ChatMessageIngestionServiceTest extends TestCase
             'metadata' => json_encode(['chat_id' => $chat->id]), 'sent_at' => now()->subHour(),
         ]);
         $record = $this->record([
-            'kind' => 'chat_reply', 'tn_user_id' => $member->tnuserid, 'fd_chat_id' => $chat->id,
-            'date' => '2026-11-17T10:00:05Z',
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->notify($chat->id),
+            'date' => '2026-11-17T10:00:05',
         ]);
 
         $plan = $this->service->apply($this->service->plan($record));
@@ -451,7 +489,7 @@ class ChatMessageIngestionServiceTest extends TestCase
         $member = $this->tnUser();
 
         $plan = $this->service->apply($this->service->plan($this->record([
-            'kind' => 'post_reply', 'tn_user_id' => $member->tnuserid, 'fd_msgid' => $post->id,
+            'from_tn_user_id' => $member->tnuserid, 'fd_message_id' => $post->id, 'to_email' => $this->member($poster->id),
         ])));
 
         $chat = ChatRoom::find($plan->chatId);
@@ -475,7 +513,7 @@ class ChatMessageIngestionServiceTest extends TestCase
         $member = $this->tnUser();
 
         $plan = $this->service->apply($this->service->plan($this->record([
-            'kind' => 'volunteers', 'tn_user_id' => $member->tnuserid, 'fd_group_id' => $group->id,
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->volunteers($group->id),
         ])));
 
         $chat = ChatRoom::find($plan->chatId);
@@ -490,7 +528,7 @@ class ChatMessageIngestionServiceTest extends TestCase
         $poster = $this->createTestUser();
         $member = $this->tnUser();
         $chat = $this->createTestChatRoom($poster, $member);
-        $record = $this->record(['kind' => 'chat_reply', 'tn_user_id' => $member->tnuserid, 'fd_chat_id' => $chat->id]);
+        $record = $this->record(['from_tn_user_id' => $member->tnuserid, 'to_email' => $this->notify($chat->id)]);
 
         // Two plans made before either is written: the unique key decides.
         $first = $this->service->plan($record);
@@ -507,12 +545,12 @@ class ChatMessageIngestionServiceTest extends TestCase
         $poster = $this->createTestUser();
         $member = $this->tnUser();
         $chat = $this->createTestChatRoom($poster, $member);
-        $record = $this->record(['kind' => 'chat_reply', 'tn_user_id' => $member->tnuserid, 'fd_chat_id' => $chat->id]);
+        $record = $this->record(['from_tn_user_id' => $member->tnuserid, 'to_email' => $this->notify($chat->id)]);
 
         $dry = new ChatMessageIngestionService(dryRun: true);
         $this->assertSame(ChatIngestPlan::RESULT_WRITE, $dry->apply($dry->plan($record))->result);
 
-        $dropped = $this->service->plan($this->record(['kind' => 'tn_notice']));
+        $dropped = $this->service->plan($this->record(['from_tn_user_id' => 1]));
         $this->assertSame($dropped, $this->service->apply($dropped));
 
         $this->assertSame(0, ChatMessage::where('chatid', $chat->id)->count());

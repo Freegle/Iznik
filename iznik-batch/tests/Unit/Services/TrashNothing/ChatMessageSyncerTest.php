@@ -30,7 +30,8 @@ class ChatMessageSyncerTest extends TestCase
 
     private function row(string $id, string $date): array
     {
-        return ['id' => $id, 'date' => $date, 'tn_user_id' => 1, 'kind' => 'tn_notice', 'text' => 'x'];
+        // No to_email, so each is skipped without touching the database.
+        return ['tn_chat_message_id' => $id, 'date' => $date, 'from_tn_user_id' => 1, 'content' => 'x'];
     }
 
     public function test_records_come_back_in_date_then_id_order(): void
@@ -85,7 +86,7 @@ class ChatMessageSyncerTest extends TestCase
     public function test_a_record_with_no_id_is_skipped(): void
     {
         Http::fake(['*/chat-messages*' => Http::response(['chat_messages' => [
-            ['kind' => 'chat_reply'],
+            ['from_tn_user_id' => 1, 'content' => 'x'],
             $this->row('ok', '2026-11-17T10:00:00Z'),
         ]], 200)]);
 
@@ -105,7 +106,7 @@ class ChatMessageSyncerTest extends TestCase
         [$count, $maxDate] = $syncer->sync('2026-11-17T00:00:00Z', '2026-11-18T00:00:00Z');
 
         $this->assertSame(3, $count);
-        $this->assertSame('2026-11-17T10:02:00Z', $maxDate);
+        $this->assertSame('2026-11-17T10:02:00', $maxDate);
     }
 
     public function test_writing_logs_one_routed_entry_per_record_and_notes_skips(): void
@@ -115,8 +116,8 @@ class ChatMessageSyncerTest extends TestCase
         $member = $this->createTestUser(['tnuserid' => random_int(50_000_000, 99_999_999)]);
         $chat = $this->createTestChatRoom($poster, $member);
         Http::fake(['*/chat-messages*' => Http::response(['chat_messages' => [
-            ['id' => 'w1', 'date' => '2026-11-17T10:00:00Z', 'tn_user_id' => $member->tnuserid, 'kind' => 'chat_reply', 'fd_chat_id' => $chat->id, 'text' => 'Thanks.'],
-            ['id' => 'w2', 'date' => '2026-11-17T10:00:01Z', 'tn_user_id' => 1, 'kind' => 'chat_reply', 'fd_chat_id' => $chat->id, 'text' => 'Hello.'],
+            ['tn_chat_message_id' => 1001, 'date' => '2026-11-17T10:00:00', 'from_tn_user_id' => $member->tnuserid, 'to_email' => "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain'), 'content' => 'Thanks.'],
+            ['tn_chat_message_id' => 1002, 'date' => '2026-11-17T10:00:01', 'from_tn_user_id' => 1, 'to_email' => "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain'), 'content' => 'Hello.'],
         ]], 200)]);
 
         $syncer = new ChatMessageSyncer(false, false, 'k', 'https://tn.example.invalid/fd/api', app(LokiService::class), write: true);
@@ -126,11 +127,11 @@ class ChatMessageSyncerTest extends TestCase
         $this->assertCount(2, $entries);
         $this->assertSame('tn_api', $entries[0]['labels']['source']);
         $this->assertSame('ToUser', $entries[0]['labels']['subtype']);
-        $this->assertSame('w1', $entries[0]['message']['tn_message_id']);
+        $this->assertSame('1001', $entries[0]['message']['tn_message_id']);
         $this->assertSame("notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain'), $entries[0]['message']['envelope_to']);
         $this->assertSame('Dropped', $entries[1]['labels']['subtype']);
         $this->assertSame('tn-sender-unknown', $entries[1]['message']['routing_reason']);
-        $this->assertSame('tn-sender-unknown', \App\Services\TrashNothing\Ingestion\DeliberateSkips::reasonFor('chat:w2'));
+        $this->assertSame('tn-sender-unknown', \App\Services\TrashNothing\Ingestion\DeliberateSkips::reasonFor('chat:1002'));
 
         // A window read again writes nothing and logs nothing more.
         $syncer->sync('2026-11-17T09:00:00Z', '2026-11-17T11:00:00Z');

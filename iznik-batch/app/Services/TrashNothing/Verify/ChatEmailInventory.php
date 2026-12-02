@@ -243,7 +243,7 @@ class ChatEmailInventory
         ];
 
         if ($synthesize) {
-            $entries[$logId]['record'] = SyntheticChatFeed::fromEmail($email, $kind, $timestamp);
+            $entries[$logId]['record'] = SyntheticChatFeed::fromEmail($email, $timestamp);
         }
     }
 }
