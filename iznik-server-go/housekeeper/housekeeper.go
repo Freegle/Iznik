@@ -283,13 +283,35 @@ type cronJobStatus struct {
 // scheduled commands (host maintenance, patch freshness, Code Deployed) are in
 // iznik-batch/config/cron_tab.php. So a newly scheduled job shows here without a change to this
 // file, and the schedule and overdue interval are the real ones.
-func loadCronJobs(db *gorm.DB) ([]CronJob, error) {
+//
+// An empty or unreadable registry (Go deployed before batch has published, or before the
+// table exists) must not look like a healthy tab with nothing on it, so it is replaced by the
+// publisher itself. Its row in cron_job_status then shows never run or failed, and the badge
+// counts it.
+func loadCronJobs(db *gorm.DB) []CronJob {
 	var jobs []CronJob
 	err := db.Table("cron_job_registry").
 		Select("command, name, description, schedule, interval_minutes, category, active").
 		Order("position, command").
 		Scan(&jobs).Error
-	return jobs, err
+	if err != nil {
+		log.Printf("[Housekeeper] cron_job_registry query error: %v", err)
+	}
+	if err != nil || len(jobs) == 0 {
+		return []CronJob{unpublishedCronTab}
+	}
+	return jobs
+}
+
+// unpublishedCronTab stands in for the whole registry when batch has not published it.
+var unpublishedCronTab = CronJob{
+	Command:         "cron:publish-tab",
+	Name:            "Cron Jobs Tab",
+	Description:     "No jobs have been published to this tab. Batch publishes them when it starts and hourly: check that the batch container is running, then run php artisan cron:publish-tab in it",
+	Schedule:        "Hourly",
+	IntervalMinutes: 60,
+	Category:        "System",
+	Active:          true,
 }
 
 // cronJobGraceMinutes is how long past its next nominal run a job may be before it
@@ -351,11 +373,7 @@ func countCronJobsNeedingAttention(jobs []CronJob, statuses []cronJobStatus, now
 // CountCronJobsNeedingAttention is the SysAdmin Cron Jobs badge: registry
 // entries whose last run failed, that have never run, or that are overdue.
 func CountCronJobsNeedingAttention() int64 {
-	jobs, err := loadCronJobs(database.DBConn)
-	if err != nil {
-		log.Printf("[Housekeeper] CountCronJobsNeedingAttention cron_job_registry query error: %v", err)
-		return 0
-	}
+	jobs := loadCronJobs(database.DBConn)
 	var statuses []cronJobStatus
 	if err := database.DBConn.Table("cron_job_status").Scan(&statuses).Error; err != nil {
 		log.Printf("[Housekeeper] CountCronJobsNeedingAttention cron_job_status query error: %v", err)
@@ -381,11 +399,7 @@ func ListCronJobs(c *fiber.Ctx) error {
 
 	db := database.DBConn
 
-	jobs, err := loadCronJobs(db)
-	if err != nil {
-		log.Printf("[Housekeeper] ListCronJobs cron_job_registry query error: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "Could not read the cron job registry")
-	}
+	jobs := loadCronJobs(db)
 
 	var statuses []cronJobStatus
 	statusResult := db.Table("cron_job_status").Scan(&statuses)

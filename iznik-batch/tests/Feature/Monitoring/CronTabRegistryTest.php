@@ -2,11 +2,14 @@
 
 namespace Tests\Feature\Monitoring;
 
+use App\Console\Concerns\OnCronJobsTab;
 use App\Monitoring\CronTabRegistry;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\EventMutex;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class CronTabRegistryTest extends TestCase
@@ -24,8 +27,6 @@ class CronTabRegistryTest extends TestCase
 
     public function test_every_scheduled_command_is_on_the_tab_with_a_known_category(): void
     {
-        // build() throws when a scheduled command lacks OnCronJobsTab, so a new job cannot be
-        // scheduled without showing on the SysAdmin Cron Jobs tab.
         $entries = $this->entries();
 
         $this->assertGreaterThan(150, count($entries));
@@ -38,14 +39,55 @@ class CronTabRegistryTest extends TestCase
         }
     }
 
-    public function test_a_scheduled_command_without_the_trait_is_refused(): void
+    public function test_every_command_the_schedule_file_names_uses_the_trait(): void
     {
+        // Read from the file, not the live schedule, so commands scheduled only when a feature
+        // is switched on (mail:relay-logs:ingest, firstreply:engage) are checked here too.
+        // Commented-out schedule lines (retired jobs) are left out.
+        $lines = file(base_path('routes/console.php'), FILE_IGNORE_NEW_LINES);
+        $source = implode("\n", array_filter($lines, fn ($l) => ! preg_match('#^\s*(//|\*|/\*)#', $l)));
+        preg_match_all('/Schedule::command\(\s*[\'"]([a-z0-9][a-z0-9:_-]*)/', $source, $m);
+        $names = array_values(array_unique($m[1]));
+        $this->assertGreaterThan(150, count($names));
+
+        $commands = Artisan::all();
+        foreach ($names as $name) {
+            $this->assertArrayHasKey($name, $commands, "{$name} is scheduled but is not a command");
+            $this->assertContains(
+                OnCronJobsTab::class,
+                class_uses_recursive($commands[$name]),
+                "{$name} is scheduled but does not use OnCronJobsTab, so the Cron Jobs tab would not describe it"
+            );
+            $this->assertContains($commands[$name]->cronJobsTab()['category'], CronTabRegistry::CATEGORIES, "{$name} has an unknown category");
+        }
+    }
+
+    public function test_a_scheduled_command_without_the_trait_is_still_listed(): void
+    {
+        // One command without the trait must not blank the tab or hide itself.
+        Log::spy();
         $schedule = new Schedule;
         $schedule->command('list')->daily();
 
-        $this->expectException(\LogicException::class);
-        $this->expectExceptionMessage('list does not use OnCronJobsTab');
-        $this->registry($schedule)->build();
+        $entries = $this->registry($schedule)->build();
+        $list = array_values(array_filter($entries, fn ($e) => $e['command'] === 'list'));
+
+        $this->assertCount(1, $list);
+        $this->assertStringContainsString('OnCronJobsTab', $list[0]['description']);
+        Log::shouldHaveReceived('warning')->withArgs(fn ($m) => str_contains($m, 'list does not use OnCronJobsTab'));
+    }
+
+    public function test_a_quarterly_job_is_active_whenever_it_is_published(): void
+    {
+        $schedule = new Schedule;
+        $event = $schedule->command('mail:donations:summary')->quarterly();
+
+        // Published the day after a quarter starts: the next two runs are three and six months on.
+        [$gap, $active] = $this->registry($schedule)->timing([$event], CarbonImmutable::parse('2027-01-02 12:00:00'));
+
+        $this->assertTrue($active);
+        $this->assertGreaterThanOrEqual(89 * 24 * 60, $gap);
+        $this->assertLessThanOrEqual(92 * 24 * 60, $gap);
     }
 
     public function test_jobs_that_are_not_scheduled_commands_are_listed(): void

@@ -12,6 +12,7 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Builds what the ModTools SysAdmin Cron Jobs tab lists, from the schedule in routes/console.php
@@ -20,7 +21,7 @@ use Illuminate\Support\Facades\DB;
  * API reads.
  *
  * The interval is the longest gap between two runs that would actually happen over the coming
- * week (two months for rarer jobs), with each event's conditions (->when, ->between) checked at
+ * week (half a year for rarer jobs), with each event's conditions (->when, ->between) checked at
  * the time of each run. So a job that runs every three hours between 8am and 10pm is allowed its
  * overnight gap, and a job whose condition is off is inactive rather than overdue.
  */
@@ -54,7 +55,8 @@ class CronTabRegistry
 
     private const WEEK_MINUTES = 8 * 24 * 60;
 
-    private const RARE_MINUTES = 70 * 24 * 60;
+    // Long enough for a quarterly job to have two runs from any starting day.
+    private const RARE_MINUTES = 200 * 24 * 60;
 
     private const MAX_RUNS = 4000;
 
@@ -83,10 +85,19 @@ class CronTabRegistry
         $entries = [];
         foreach ($byCommand as $name => $events) {
             $command = $commands[$name] ?? null;
-            if ($command === null || ! in_array(OnCronJobsTab::class, class_uses_recursive($command), true)) {
-                throw new \LogicException("Scheduled command {$name} does not use OnCronJobsTab, so the Cron Jobs tab would not show it.");
+            if ($command !== null && in_array(OnCronJobsTab::class, class_uses_recursive($command), true)) {
+                $tab = $command->cronJobsTab();
+            } else {
+                // Still listed, so one command without the trait cannot hide itself or blank the
+                // tab. CronTabRegistryTest fails for it; this is for one that slipped through.
+                Log::warning("CronTabRegistry: scheduled command {$name} does not use OnCronJobsTab");
+                $tab = [
+                    'name' => $name,
+                    'category' => 'System',
+                    'description' => 'Not described: this command needs the OnCronJobsTab trait.',
+                    'min_interval' => null,
+                ];
             }
-            $tab = $command->cronJobsTab();
             [$interval, $active, $partial] = $this->timing($events, $from);
             $entries[] = [
                 'command' => $name,
