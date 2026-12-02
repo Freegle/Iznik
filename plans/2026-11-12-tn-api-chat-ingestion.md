@@ -13,6 +13,19 @@ PR #1013 and its follow-ups): the email path stays frozen, the API path is addit
 compares the two on real traffic until they agree, one flag does the cutover, and a coverage
 check uses the incoming-mail archive as an independent witness afterwards.
 
+**Status, 2 December: TN has built the endpoint** (Andrew's reply, 7.1). Its records differ from
+the contract this plan first asked for:
+
+- **TN keeps no kinds, chat ids or community ids.** Instead the feed will give the address TN
+  mailed, and we work those out from it as `route()` does (3.2).
+- **The feed's id is TN's own chat message id, and nothing on TN's emails matches it yet.** The
+  `X-Trash-Nothing-Log-Id` header is not a correct key, and what TN will add to its emails is still
+  to be decided with Andrew. Until then, testing matches on the subject (5.2).
+- **TN's notices to volunteers make no chat message at TN**, so the feed never carries them (row 9).
+
+Sections 3.2, 5.2, 7 and 8 have been updated for this. The code on `tn-chat-api` still reads the
+first contract; section 6 lists what has to change.
+
 ---
 
 ## 1. What TN sends us by email today
@@ -29,8 +42,8 @@ picks it up depends only on the address TN sends it to.
 | 5 | Reported a member or a post | Same as 4, subject `Reporting member "…"` / `Reporting …` | `handleVolunteersMessage` | As 4, but quoted text is kept because the body carries TN's conversation transcript |
 | 6 | TN sent an automated response on the poster's behalf | Arrives as 1 or 2 | As 1 or 2 | Usually dropped. TN's note `[Note: This is an automated response from trashnothing.com on behalf of the post author]` matches the `Automated response` body pattern in `ParsedEmail::isAutoReply()`, which is tested on the raw text before any stripping. As 2, `route()` drops it (:155). As 1, `handleChatNotificationReply` drops it when the chat had a message in the last 5 hours (:1954). Only an older row 1 chat keeps it, and there `StripQuotedService` removes the note. Q2 and Q9 found none in two days |
 | 7 | Replied to a digest | `replyto-{msgid}-{uid}@…` | `handleReplyToAddress` (:1624) | Only the digest sets this Reply-To, and digests skip TN members. Q1 found none, so the feed does not need it |
-| 8 | Replied to our notification's From instead of its Reply-To | `noreply@ilovefreegle.org` | `handleDigestReply` | Nothing: the member gets the "we can't tell which post" auto-reply and the message is lost. #790 tried to recover these and was closed. The API fixes this by construction, because TN will name the chat |
-| 9 | Nobody: TN itself sent a notice to a community's volunteers | `{nameshort}-volunteers@groups.ilovefreegle.org`, From `noreply@trashnothing.com`, signed with TN's secret | `handleVolunteersMessage` | A message in a User2Mod chat from TN's own account on Freegle: the account holding `noreply@trashnothing.com`, named for Trash Nothing, made from that address in December 2020 and holding a TN user id. It has 34 User2Mod chats and has sent 23,818 messages since June 2021 (Q12, Q12b) |
+| 8 | Replied to our notification's From instead of its Reply-To | `noreply@ilovefreegle.org` | `handleDigestReply` | Nothing: the member gets the "we can't tell which post" auto-reply and the message is lost. #790 tried to recover these and was closed. The feed gives only the address TN mailed (3.2), so the API path cannot name the chat either and drops these the same way. `to_fd_user_id` might find the User2User chat; that would be an improvement on both paths, not parity |
+| 9 | Nobody: TN itself sent a notice to a community's volunteers | `{nameshort}-volunteers@groups.ilovefreegle.org`, From `noreply@trashnothing.com`, signed with TN's secret | `handleVolunteersMessage` | A message in a User2Mod chat from TN's own account on Freegle: the account holding `noreply@trashnothing.com`, named for Trash Nothing, made from that address in December 2020 and holding a TN user id. It has 34 User2Mod chats and has sent 23,818 messages since June 2021 (Q12, Q12b). A notice makes no chat message at TN, so the feed never carries it (Andrew, 2 December). These stay on email for good |
 
 ### Results so far
 
@@ -154,9 +167,8 @@ What this settles:
 - **Every TN chat mail carries a Message-ID TN made.** There is no row with no Message-ID, or with
   the one the email path makes up when a mail has none. Each is the send time (`yymmddhhmm`), a
   32-character hex string, and one of three TN hosts.
-- **The Message-ID is the fallback key.** If the feed cannot use TN's log id (below), each record
-  could carry this Message-ID instead, which the email path already stores in
-  `messages.messageid` (5.2).
+- **The Message-ID is a possible key.** If TN adds no id to its emails (5.2), each record could
+  carry this Message-ID instead, which the email path already stores in `messages.messageid`.
 
 The header scan, on the same two days: every `X-` header on TN chat mail. It shows the shape of
 TN's values, never the values.
@@ -173,16 +185,17 @@ TN's values, never the values.
 
 What this settles:
 
-- **TN has its own id for every mail: `X-Trash-Nothing-Log-Id`.** It is on all 5,468, and is a
-  UUID. It looks like the key of a log TN keeps of what it sends to Freegle. Q10 confirms it is
-  unique, on two snapshots: 5,458 mails carried 5,458 distinct log ids, then 5,289 carried 5,289,
-  and none lacked one.
-- **That makes the correlation key free.** If the feed's `id` is the same log id, a record and its
-  email carry the same value, and TN adds nothing to its mail (5.2).
-- **TN may have a chat log to compare against.** The posts parity check reads `fd-post-log.csv`,
-  TN's log of the post mail it sent, which has the same `X-Trash-Nothing-Ip-Hash` column. A chat
-  counterpart keyed by this log id would list every chat mail TN sent, including any we dropped or
-  never received (7.2).
+- **`X-Trash-Nothing-Log-Id` is on every mail, but it is not a key we can use.** It is on all
+  5,468, is a UUID, and Q10 found no two mails sharing one, on two snapshots. The plan took it for
+  the key of a log TN keeps of what it sends, and asked for the feed's `id` to be it. That was
+  wrong: the header is not a correct match for TN's chat messages, and Andrew could find nothing in
+  TN that sets or uses it (2 December). The feed's id is TN's own `tn_chat_message_id`. What TN
+  will add to its emails to match them is still to be decided, and testing matches on the subject
+  meanwhile (5.2).
+- **TN has offered a chat log to compare against.** The posts parity check reads `fd-post-log.csv`,
+  TN's log of the post mail it sent, which has the same `X-Trash-Nothing-Ip-Hash` column. Andrew
+  offers a log of chat message ids instead, which with the header would list every chat message TN
+  sent, including any we dropped or never received (7.2).
 - **The counts agree with Q2.** `X-FD-MsgId` on 4,630 is 2,841 + 1,788 + 1. The TN user id on
   5,455 is 3,650 + 1,789 + 16.
 - **`X-Trash-Nothing-Meta` is a list of TN's servers, and the feed does not need it.** Q10 on the
@@ -293,9 +306,9 @@ Q12: the accounts holding a TN address that is not a member's.
 - **The other six rows are members' own addresses mistyped with a TN domain,** such as a personal
   address with `user.trashnothing.com` run onto the end. They are not TN's. The first version of
   Q12 printed them; it now prints only known system names. They are left out of this plan.
-- **They stay on email for now.** The gate matches only mail From `user.trashnothing.com` (4.3), so
-  these keep routing as today. Whether the feed carries them, and as which sender, is a question
-  for Andrew (7.1) and a decision (section 8).
+- **They stay on email.** The gate matches only mail From `user.trashnothing.com` (4.3), so these
+  keep routing as today. Andrew says a notice makes no chat message at TN, so the feed will never
+  carry them (decision 7, resolved).
 
 **A snapshot keeps about two days of chat mail.** `purge:messages` (daily at 02:30) runs
 `PurgeService::purgeStrandedMessages`. That deletes a `messages` row more than two days old that
@@ -431,14 +444,14 @@ does it by a different rule, deliberately), or **not applicable** (no email, so 
 | Email path | API path |
 |---|---|
 | Body is the text part, or the HTML part converted to text | Not applicable: TN sends text |
-| Subject put in front of the body when a direct message is not tied to a post (row 3) | Mirrored, from a `subject` field |
-| `StripQuotedService` strips quoted history and signatures, including TN's own ("Sent from the trash nothing! Mobile App", "Sent from my account on trashnothing.com", the automated-response note). Skipped for TN reports | Ask TN for the text part it sends today. Q9 found it carries no quoted history or TN signature, and the email path keeps nearly all of it. Run the same stripping anyway, so anything TN adds is treated alike, and row 6 reads the same |
-| Spam check at ingestion: `SpamCheckService::checkMessage(forChatReply: true)`. For TN mail the IP and country checks are already skipped (`isFromTrashNothing()`), so what runs is content only: our domain in the From name, mention of a known spammer, spam and review keywords on the body | Mirrored on the display name and text |
+| Subject put in front of the body when a direct message is not tied to a post (row 3) | Mirrored, from the feed's `subject` |
+| `StripQuotedService` strips quoted history and signatures, including TN's own ("Sent from the trash nothing! Mobile App", "Sent from my account on trashnothing.com", the automated-response note). Skipped for TN reports | TN's `content`, which should be the text part it sends today (to confirm, 7.1). Q9 found that carries no quoted history or TN signature, and the email path keeps nearly all of it. Run the same stripping anyway, so anything TN adds is treated alike, and row 6 reads the same |
+| Spam check at ingestion: `SpamCheckService::checkMessage(forChatReply: true)`. For TN mail the IP and country checks are already skipped (`isFromTrashNothing()`), so what runs is content only: our domain in the From name, mention of a known spammer, spam and review keywords on the body | Mirrored, with `from_tn_username` as the From name and `content` as the body |
 | `checkReview($body)`, then the "last message in this chat is held, so hold this one" rule, then `mapReportReason` | Mirrored |
 | `ChatMessage::create` with `platform = 0`, `processingrequired = 1`, `date = now()` | Mirrored. `platform = 0` matters: `ChatProcessService::updateSenderRoster` treats it as "came by email" and marks the message seen and mailed for its sender. `date` must be the time of ingestion, not TN's date (see 3.5) |
 | `spamscore` from SpamAssassin over the raw mail (row 2-3 only) | Not applicable, left null. It is stored, not acted on |
 | `storeChatEmailMessage` (:2277) keeps the raw mail in `messages` and links it in `chat_messages_byemail`, which is what ModTools chat review shows as the original email (`cme.msgid` in `chat/chatmessage.go`). Only for two days: `purge:messages` then deletes both (section 1, Results so far) | Not applicable. The message has no original email, like a message written in the app |
-| Each image attachment becomes its own `Image` message: uploaded to tusd, a `chat_images` row, the Freegle logo hashes suppressed, held for review as `SameImage` when the hash was used more than 20 times in 24 hours | Not needed for parity: TN chat mail carries no image attachments (Q2). Built only if the feed carries photos (7.1), then from their URLs, taking the largest size as `GroupPostIngestionService::bestPhotoUrl()` does |
+| Each image attachment becomes its own `Image` message: uploaded to tusd, a `chat_images` row, the Freegle logo hashes suppressed, held for review as `SameImage` when the hash was used more than 20 times in 24 hours | Not needed for parity: TN chat mail carries no image attachments (Q2), and the email path stores photos as links in the text. The feed has a `photos` array (7.1), but for parity the API path keeps the links in the text too. Fetching them as `Image` messages is a later improvement on both paths, taking the largest size as `GroupPostIngestionService::bestPhotoUrl()` does |
 | `users.lastaccess` set to now | Mirrored. `UserManagementService::forgetInactiveUsers` reads it (for accounts with no memberships and no recent logs), so leaving it stale would change who that sweep takes |
 | `trackEmailReply` marks our last chat notification to this member as replied, `replied_via = 'email'` | Mirrored with `replied_via = 'tn_api'` (a `varchar(50)`) |
 | `addEmailToUser($email->envelopeFrom)` attaches the sending address to the account | **Replaced: not done.** On row 1 the account comes from the notify address and is never looked up, so this attaches whatever address sent the mail to whichever account the address names. That is the address-decides-identity behaviour `.claude/rules/conventions.md` says the replacement must not repeat |
@@ -448,11 +461,12 @@ does it by a different rule, deliberately), or **not applicable** (no email, so 
 
 **Row 1, reply in a chat** (`handleChatNotificationReply`)
 
-- Misdirected read receipts, bounces and auto-replies are dropped. Not applicable, except that TN
-  should flag anything automated (row 6), and the API path drops it as the email path does: when
-  the chat had a message in the last 5 hours.
-- The chat is found by id, following `chat_room_redirects` for merged rooms. **Mirrored**, from
-  `fd_chat_id`.
+- Misdirected read receipts, bounces and auto-replies are dropped. Not applicable, except for an
+  automated response (row 6). The feed has no flag for one, so the API path tests `content` against
+  the email path's `Automated response` pattern, and drops a match as the email path does: when the
+  chat had a message in the last 5 hours.
+- The chat is found by id, following `chat_room_redirects` for merged rooms. **Mirrored**, from the
+  chat id in the notify address TN gives as `to_email` (3.2).
 - The message gets no `refmsgid`, although TN names the post in `X-FD-MsgId` on 78% of these
   replies (Q2). **Mirrored.**
 - A chat whose last message is more than 84 days old (`STALE_CHAT_DAYS`) drops a reply from an
@@ -467,13 +481,13 @@ does it by a different rule, deliberately), or **not applicable** (no email, so 
 **Rows 2-3, direct message** (`handleDirectMail`)
 
 - The recipient comes from the uid in the address; the sender by looking up the From address.
-  **Replaced**: the sender by TN user id (3.1), the recipient from `fd_msgid` → `messages.fromuser`
-  for a post reply and from `fd_recipient_user_id` otherwise.
+  **Replaced** for the sender, by TN user id (3.1). **Mirrored** for the recipient: the uid in
+  `to_email`, as the email path takes it, with `to_fd_user_id` as a check (3.2).
 - Mail from `noreply@` and mail to oneself are dropped. Self is mirrored; noreply is not applicable.
 - `getOrCreateUserChat` (:3902) finds the User2User room in either user order, or creates it with
   both roster rows. **Mirrored.**
-- The post comes from `X-FD-MsgId`, else from fuzzy subject matching. **Replaced**: from `fd_msgid`
-  only. Keep the subject match only if the parity run shows TN cannot always name the post.
+- The post comes from `X-FD-MsgId`, else from fuzzy subject matching. **Replaced**: from
+  `fd_message_id` only. Keep the subject match only if the parity run shows TN cannot always name the post.
 - `Interested` with `refmsgid` when the post is known, `Default` otherwise; the rippling hold when
   the post is known. **Mirrored.**
 - No join to the group. TN joins its members to a community before they can reply, and a reply
@@ -483,7 +497,9 @@ does it by a different rule, deliberately), or **not applicable** (no email, so 
 **Rows 4-5, to the volunteers** (`handleVolunteersMessage`)
 
 - Unknown community, unknown sender, deleted sender: dropped. **Mirrored**, with the community from
-  `fd_group_id` and the sender by TN user id.
+  the nameshort in `to_email`, looked up as `findGroup` does, and the sender by TN user id.
+- A report is told from other mail to the volunteers by its subject starting `Reporting `, the test
+  `handleVolunteersMessage` makes. **Mirrored**, on the feed's `subject`: TN keeps no kind for it.
 - Spam detection flags for review and never rejects, because members report spam to volunteers.
   This handler runs `checkMessage` **without** `forChatReply`, so the subject checks (subject reuse,
   bulk volunteer mail, greeting spam) apply too, plus SpamAssassin. **Mirrored** except SpamAssassin.
@@ -547,12 +563,32 @@ hold the sender's TN id. Q4 in the yesterday queries measures this now, from the
 on the mail. It shows how often each case occurs before anything is built. The header carries no
 secret on chat mail (Q2), so it is used here only to measure.
 
-### 3.2 The chat and the post come from ids
+### 3.2 The kind, chat, recipient and community come from the address TN mailed
 
-`fd_chat_id`, `fd_msgid`, `fd_recipient_user_id` and `fd_group_id` replace parsing addresses and
-headers, and fuzzy subject matching goes (row 3 keeps the subject in the body when there is no post).
-Q1 found one row 3 message in about two days against 1,788 that named a post, so dropping the
-match costs almost nothing.
+TN keeps no kinds and no Freegle chat or community ids (Andrew, 2 December). So the feed gives the
+address TN mailed, `to_email`, and the API path reads it as `route()` reads the envelope-to:
+
+| `to_email` | Kind | Row | What it gives |
+|---|---|---|---|
+| `notify-{chatid}-{userid}[-{chatmsgid}]@users.…` | `chat_reply` | 1 | The chat |
+| `{nameshort}-volunteers@groups.…`, subject starting `Reporting ` | `report` | 5 | The community |
+| `{nameshort}-volunteers@groups.…`, any other subject | `volunteers` | 4 | The community |
+| `*-{uid}@users.…` with `fd_message_id` | `post_reply` | 2 | The recipient; the post from `fd_message_id` |
+| `*-{uid}@users.…` without | `user_message` | 3 | The recipient |
+| Anything else, such as `noreply@` (row 8) | none | | Dropped with the email path's reason, and counted |
+
+The patterns must be the ones `route()` and `ParsedEmail` use, in the same order, so the drift test
+(4.3) covers them. That gives parity on the kind by construction.
+
+Reading the address does not bring back the address-decides-identity problem (3.3). The address
+says where the message goes, as on the email path, never who sent it. The sender is still decided
+by TN user id (3.1), and the address comes from TN's authenticated response, not a mail header.
+Where `to_fd_user_id` disagrees with the recipient a member address gives, the address wins, as on
+the email path, and the parity job lists the case.
+
+Fuzzy subject matching goes (row 3 keeps the subject in the body when there is no post). Q1 found
+one row 3 message in about two days against 1,788 that named a post, so dropping the match costs
+almost nothing.
 
 ### 3.3 No address is attached to the account
 
@@ -567,12 +603,13 @@ same record arrives more than once. A new table, `chat_messages_tn`:
 |---|---|
 | `id` | surrogate key (conventions: every table gets one) |
 | `chatmsgid` | FK to `chat_messages.id`, cascade delete: the message written for the record |
-| `tnmessageid` | TN's id for the message, **unique**. Ideally the `X-Trash-Nothing-Log-Id` of the email TN sends for it, so the coverage check can join on it (5.2, 5.4) |
+| `tnmessageid` | TN's `tn_chat_message_id`, **unique**. The coverage check joins it to whatever TN adds to its chat mail (5.2, 5.4) |
 | `tndate` | TN's date for the message |
 | `created` | |
 
-If TN's ids cannot be its log ids, add a nullable, indexed `tnlogid` column, filled from the
-feed's `email_log_id` while TN still emails, and join on that instead.
+If what TN adds to its emails is something other than its chat message id, add a nullable,
+indexed column for that value, filled from the feed while TN still emails, and join on that
+instead.
 
 A new table rather than a column on `chat_messages`, which is very large and would need a
 node-by-node ALTER. The message and this row are written in one transaction, and the unique key
@@ -612,7 +649,9 @@ TNSyncCommand (every 10s, PreventsOverlapping)
 Built like `UserChangesSyncer`, which reads the same partner API:
 
 - `GET {api_base_url}/chat-messages?key=…&page=…&per_page=100&date_min=…&date_max=…`, with the
-  partner key `FREEGLE_TN_API_KEY` (not the developer key the posts sync uses).
+  partner key `FREEGLE_TN_API_KEY` (not the developer key the posts sync uses). TN's response is a
+  list of records (7.1); whether it is a bare array or wrapped, and the largest `per_page`, are to
+  confirm from a sample.
 - `ReadsTnFeedByDay` for windows longer than a day; the shared `TrashNothingRateLimiter` (750ms
   between requests, about a sixth of TN's 2 a second). A fourth request adds under a second to each
   run.
@@ -679,9 +718,9 @@ email path replayed at all.
 
   TN's own notices to volunteers (row 9) come From `noreply@trashnothing.com`, not from
   `user.trashnothing.com`, so the predicate does not match them and they keep routing by email.
-  That is intended until the feed carries them (decision 7).
-- **Drift guard.** Add the chat handlers, `createChatMessageFromEmail` and `findRefMessage` to
-  `EmailPathMirrorDriftTest`, so an edit to the email side forces a decision about the API side. Add
+  That is permanent: they make no chat message at TN, so the feed never carries them (decision 7).
+- **Drift guard.** Add the chat handlers, `createChatMessageFromEmail`, `findRefMessage` and the
+  envelope-to parsing the API path copies (3.2) to `EmailPathMirrorDriftTest`, so an edit to the email side forces a decision about the API side. Add
   `addPhotosToChat` too if the API path comes to handle photos.
 
 ### 4.4 Loki
@@ -711,29 +750,41 @@ way it prints ids, outcomes and hashes of the text, never the text itself.
 
 ### 5.2 The correlation key
 
-For posts it was `tnpostid`. For chat it is TN's log id. Every TN chat mail carries
-`X-Trash-Nothing-Log-Id`, a UUID, and no two mails share one (the header scan and Q10, section 1).
-So ask TN for one thing (section 7):
+For posts it was `tnpostid`. For chat, the feed's id is `tn_chat_message_id`, and TN's mail does not
+carry it today.
 
-- **The feed's `id` is the log id of the email TN sends for the same message.** It stays the same
-  kind of id once TN stops emailing.
-
-That makes three joins exact, with no change to the frozen email path and nothing new on TN's mail:
-- **the parity job** reads the log id from each email's headers and joins it to the record's `id`.
-  The archive has the raw mail; on yesterday, so does `messages.message`.
-- **the coverage check after cutover** joins an archived email's log id to
+**Undecided: what TN's chat emails will carry to match them to API records.** The plan first
+assumed `X-Trash-Nothing-Log-Id` could be that key. It cannot: the header is not a correct match
+for TN's chat messages, and Andrew could find nothing in TN that sets or uses it. Andrew has offered
+to add something to the emails. What he adds, and so what the parity job, the coverage check and
+`tn:verify-chat-coverage` join on, is still to be agreed (section 7). The preferred option is
+`tn_chat_message_id` in a header on every chat email, which would make three joins exact, with no
+change to the frozen email path:
+- **the parity job** would join each email's header to the record's `tn_chat_message_id`;
+- **the coverage check after cutover** would join an archived email's header to
   `chat_messages_tn.tnmessageid` (5.4);
-- **a miss** is looked up at TN by that id, with `GET /fd/api/chat-messages/{id}` (7.1).
+- **a miss** would be looked up at TN by that id, with `GET /fd/api/chat-messages/{id}` (7.1).
 
-If TN's ids have to differ from its log ids, there are fallbacks, in order:
-- the record carries the log id as a separate field, `email_log_id`, stored in
-  `chat_messages_tn.tnlogid` while TN still emails (3.4);
-- the record carries the email's Message-ID instead, which the email path already stores in
+Whatever TN adds, only mail sent after it ships can be joined exactly. So the fourteen days of the
+parallel run (5.3) count from then.
+
+**For now, match on the subject.** The feed has the email's `subject`, so testing can start before
+TN adds anything, and that includes trying an implementation against the real feed. The subject is
+not unique: every reply in a chat repeats it (`Re: …`). So match an email to a record:
+- on the subject;
+- narrowed by the sender (the email's `X-Trash-Nothing-User-Id` header against
+  `from_tn_user_id`) and by the address mailed (envelope-to against `to_email`);
+- taking the nearest in time where several still match.
+
+A tie that is still left is reported as "not matched", not guessed. This is a testing aid, not
+the key for the cutover gate. Keep the matching behind one interface, so the exact key replaces it
+when TN's emails carry one.
+
+Other options, if TN cannot add an id:
+- the feed carries each email's Message-ID, which the email path already stores in
   `messages.messageid` (Q3);
-- a fuzzy join on (chat or sender/recipient pair, normalised text hash, time within ten minutes).
-  That works but makes every layer noisier.
-
-Settle this before building.
+- a join on (chat or sender/recipient pair, normalised text hash, time within ten minutes). That
+  works but makes every layer noisier.
 
 ### 5.3 `tn:chat-parity-check`
 
@@ -756,8 +807,8 @@ settled, and well inside the 48-hour archive retention.
 Layers, modelled on the posts check:
 
 1. **Coverage (fails the run).** Every TN chat email has an API record. A miss is listed with its
-   Message-ID and the email path's outcome, after asking TN about it by its log id (deleted,
-   or sent to us by email only).
+   Message-ID and the email path's outcome, after asking TN about it by its chat message id, once the
+   emails carry one (deleted, or sent to us by email only).
 2. **Extras (reported).** API records with no email. Some are expected and each kind is named:
    row 8's misrouted replies, which the email path loses. Anything between two TN members fails the
    run, because it should never be in the feed.
@@ -787,8 +838,8 @@ before cutting over.
 ### 5.4 After cutover: `tn:verify-chat-coverage`
 
 Ask TN to keep emailing chat messages for a soak period after cutover. The gate skips routing them
-but the archive keeps them, as for posts. The hourly check reads each archived TN chat email's
-`X-Trash-Nothing-Log-Id` and expects a `chat_messages_tn` row with that `tnmessageid`. A miss is
+but the archive keeps them, as for posts. The hourly check reads the key TN adds (5.2, still to be agreed)
+from each archived TN chat email and expects a `chat_messages_tn` row with that `tnmessageid`. A miss is
 looked up at TN by that id and classified. Backfilling a genuine miss goes through the same `plan()`/`apply()`, behind
 the rails the posts verifier uses (a per-run cap that alerts instead of backfilling en masse, an age
 guard, escalation when a backfilled message is still missing) and starts report-only.
@@ -814,8 +865,8 @@ batch-prod, and then daily through the parallel run. Yesterday has three advanta
 What to run there:
 
 - **Take the email side from the database, not the archive** (`--email-side=db`). TN chat mail
-  comes from `messages` and `chat_messages_byemail` for the window, joined to the feed on the
-  `X-Trash-Nothing-Log-Id` in `messages.message`. Drops come from yesterday's Loki and are compared
+  comes from `messages` and `chat_messages_byemail` for the window, matched to the feed on the subject
+  for now, and on the key TN adds to its emails once agreed (5.2). Drops come from yesterday's Loki and are compared
   as counts per reason, because a dropped mail left no row and so no log id behind. Choose windows that end before the snapshot was
   taken (`MAX(messages.arrival)`).
 - **Read TN's feed for the same window.** Reading is safe; the feed only answers GETs. It does need
@@ -871,7 +922,7 @@ What to run there:
 
 | Phase | What | Writes chat messages on production? |
 |---|---|---|
-| 0 | Run the section 1 queries and the header scan on yesterday. Agree the contract in section 7 with Andrew, cut down to what yesterday could not answer | No |
+| 0 | Run the section 1 queries and the header scan on yesterday. Agree the contract in section 7 with Andrew, cut down to what yesterday could not answer. TN built the endpoint by 2 December; the questions left are in 7.1 | No |
 | 1 | PR: `ChatMessageSyncer` (read-only), the DTO, fixtures, `ChatMessageIngestionService::plan()`, `tn:chat-parity-check` with both email sides (archive and `db`), the migration for `chat_messages_tn`, docs. Rehearse on yesterday first (5.6), then deploy and run the parity job hourly on batch-prod | No |
 | 2 | Parallel run: hourly on batch-prod, plus daily on yesterday over the previous day, with `--apply`. Fix what either finds, on the API side, and adjust the contract with TN if needed | No |
 | 3 | PR: `apply()`, the flag, the gate, `logIngestedChatMessage`, `tn:verify-chat-coverage`, the drift test, docs. Ships with the flag off. Rehearse the cutover and the rollback on yesterday, and run the gate over 30 days of real mail there. Split the shared accounts Q4c lists, on production, so the identity rule rarely skips | No (flag off) |
@@ -880,8 +931,9 @@ What to run there:
 
 ### Implementation status (19 November)
 
-The code for phases 1 and 3 is on branch `tn-chat-api`, against the contract in section 7.1 as
-proposed: TN has not built the endpoint, so it is tested on fixtures only. Both flags are off.
+The code for phases 1 and 3 is on branch `tn-chat-api`, against the contract this plan first
+proposed, and tested on fixtures only. Both flags are off. TN has since built the endpoint to a
+different shape (7.1); see "To change for the endpoint TN built", below.
 
 Built: `chat_messages_tn`; `TnChatMessage`; `ChatMessageIngestionService::plan()` and `apply()`;
 `ChatMessageSyncer` in `tn:sync`; `TnEmailRoutingGate::trashNothingChatKind()` and the skip;
@@ -929,6 +981,28 @@ Decided while building, for review:
   copy with no link and no post type as matched, chat message deleted since.
 - **Not built yet:** the `db` side's drop counts from Loki, compared per reason with the feed's
   extras, which needs the real feed; and photos.
+
+**To change for the endpoint TN built** (7.1, 2 December):
+
+- `TnChatMessage::fromArray` reads TN's field names: `tn_chat_message_id`, `from_tn_user_id`,
+  `from_fd_user_id`, `from_tn_username`, `to_fd_user_id`, `content`, `fd_message_id`, `to_email`.
+- The DTO loses `kind`, `fdChatId`, `fdGroupId`, `reportedFdUserId`, `reportedFdMsgid`, `automated`
+  and `emailLogId`, and `KIND_TN_NOTICE` goes. Kind, chat, recipient and community come from
+  `to_email` and the subject (3.2), parsed with the patterns `route()` uses. An address that fits
+  none is dropped and counted.
+- The recipient on rows 2-3 comes from the uid in `to_email`, not from the post's poster. The parity
+  job lists any record where `to_fd_user_id` disagrees.
+- An automated response is found by testing `content` against the email path's pattern, not by a
+  flag.
+- The correlation key: `logId()` and every read of `X-Trash-Nothing-Log-Id` go, in the parity job
+  (both sides), the gate check and `tn:verify-chat-coverage`. The header is not a correct key. Put
+  the matching behind one interface. For now, implement the subject match (5.2) so it can be tested.
+  Swap in the exact key once Andrew has said what TN's emails will carry.
+- `ChatMessageSyncer` reads the response's real shape, once TN sends a sample. The fixtures are
+  rebuilt from that sample.
+- `SyntheticChatFeed` (`--feed=email`) builds records in TN's shape, with `to_email` from the
+  envelope-to, so it tests the address parsing too.
+- `EmailPathMirrorDriftTest` gains the envelope-to parsing (4.3).
 
 **Q13 settles the gate's envelope test.** Every TN member's chat mail on the second snapshot has the
 member's own `@user.trashnothing.com` address as its envelope-from: 3,577 replies in a chat, 1,691
@@ -984,7 +1058,8 @@ from the feed until step 6. Everything runs on batch-prod, which also routes inb
 4. **Split the shared accounts**, any time before cutover. Repeat Q4c on a few more snapshots, then
    on production, for each account it lists, run `tn:split-shared-account {userid} {username}
    {tnuserid}` once without and once with `--commit`.
-5. **Parallel run, once TN serves the endpoint.** Check that `FREEGLE_TN_API_KEY` is on batch-prod,
+5. **Parallel run, once TN's chat mail carries the key still to be agreed (5.2) and the code reads the
+   endpoint TN built (section 6).** Check that `FREEGLE_TN_API_KEY` is on batch-prod,
    then turn on **`FREEGLE_TN_READ_CHAT_FEED`**. `tn:sync` then reads and plans each record and writes
    nothing, and `tn:chat-parity-check` runs hourly at :17. Alongside it:
    - Every day, on yesterday, run `tn:chat-parity-check --email-side=db --apply` with
@@ -1008,51 +1083,79 @@ from the feed until step 6. Everything runs on batch-prod, which also routes inb
 
 ## 7. What we need from TN (Andrew)
 
-### 7.1 The endpoint
+### 7.1 The endpoint, as TN has built it
 
-`GET /fd/api/chat-messages`, partner key as `?key=`, `date_min`, `date_max` (a day apart at most is
-fine, as the other feeds), `page`, `per_page` up to 100, response `{"chat_messages": [...]}`.
+Andrew's reply of 2 December, to the request this section first made. TN had already built
+`GET /fd/api/chat-messages`, with the partner key as `?key=`, `date_min`, `date_max`, `page` and
+`per_page`. The response is a list of records:
 
-Each record:
-
-| Field | Need | Why |
+| TN field | What it is | What we use it for |
 |---|---|---|
-| `id` | required | TN's id for the message, unique and never reused. Ideally the `X-Trash-Nothing-Log-Id` of the email TN sends for the message, so a record and its email carry the same value (5.2). Idempotency (3.4) |
-| `date` | required | When TN sent it to Freegle. **Must not change after the fact**: `/posts/all` filters on a `date` that moves when a post is edited or reposted, which pushed real posts out of every window (posts plan, section Q) |
-| `tn_user_id` | required | The sender (3.1) |
-| `fd_user_id` | if known | Our id for the sender, as on the user-changes feed |
-| `kind` | required | Which of section 1's rows: `chat_reply`, `post_reply`, `user_message`, `volunteers`, `report`, and `tn_notice` (row 9) if the feed carries TN's own notices (decision 7) |
-| `fd_chat_id` | for `chat_reply` | The chat, as in the notify address TN replied to |
-| `fd_msgid` | for `post_reply`; for `chat_reply` where TN knows it | The Freegle post, as `X-FD-MsgId` today. TN sends that on 78% of chat replies too (Q2). We store it only on a post reply, as the email path does |
-| `fd_recipient_user_id` | for `post_reply`, `user_message` | The Freegle member written to |
-| `fd_group_id` | for `volunteers`, `report` | The community, by Freegle id rather than nameshort |
-| `reported_fd_user_id`, `reported_fd_msgid` | for `report` | Who or what is reported, if TN has them |
-| `subject` | where TN has one | Kept in the body for `user_message` with no post |
-| `text` | required | The text part of the email TN sends today for the message, plain UTF-8. That includes "Possible collection times:" (on 90% of first replies) and any `trashnothing.com/pics/` photo links (Q9). For a report, the reason and the transcript |
-| `display_name` | required | The name TN shows for the sender; the spam check reads it |
-| `images` | later, optional | Not needed for parity. TN chat mail carries no attachments (Q2), and photos arrive as `trashnothing.com/pics/` links in the text, in about 1% of messages (Q9). If both paths later fetch them as attachments: each photo's sizes ordered smallest to largest, as on posts, with URLs that work without a login for at least a week |
-| `automated` | required | True for a message TN wrote on the member's behalf (row 6). None in two days (Q9); ask whether TN still sends them |
-| `email_log_id` | only if `id` is not the log id | The `X-Trash-Nothing-Log-Id` of the email TN sent for the same message, while TN still emails (5.2). If even that cannot be given, the email's Message-ID instead |
+| `tn_chat_message_id` | TN's id for the message, unique | Idempotency (`chat_messages_tn.tnmessageid`, 3.4), and the correlation key if TN's mail comes to carry it (5.2, undecided) |
+| `date` | When TN sent it | The window, and `chat_messages_tn.tndate`. Never the message's own date (3.5) |
+| `from_tn_user_id` | The sender's TN id | The sender, by `TnMemberMatch` (3.1) |
+| `from_fd_user_id` | Our id for the sender, if TN has it | As above, when no account holds the TN id |
+| `from_tn_username` | The sender's TN username | The From name the spam check reads (section 2) |
+| `to_fd_user_id` | The Freegle member written to | A check on the recipient the address gives (3.2) |
+| `subject` | | Row 3's body prefix, and what tells a report from other mail to the volunteers (3.2) |
+| `content` | The text | The message text |
+| `photos` | An array of photos | Not used for parity: the email path keeps photos as links in the text (Q9) |
+| `fd_message_id` | The Freegle post, as `X-FD-MsgId` today | `refmsgid` on a post reply (row 2). Ignored on a chat reply, as the email path does |
+| `to_email` (name to agree) | **Promised, not built yet**: the address TN mailed, such as a notify address, `{nameshort}-volunteers@groups.…` or `*-{uid}@users.…` | The kind, the chat, the recipient and the community (3.2) |
 
-Behaviour:
+What the first request asked for that TN does not have, and how we do without:
 
-- **The same set of messages TN emails us today, no more and no fewer.** Nothing between two TN
-  members (conventions: those stay on TN).
-- **One record per email.** Each record matches one email TN sends today, by its log id (5.2). Q8
-  found no member message sent to several communities' volunteers, so this matters only if TN
-  starts doing that.
-- **TN's own notices to volunteers.** TN sends about 5 a day to communities' volunteers, From
-  `noreply@trashnothing.com` (row 9, Q11). Freegle files them under TN's own account, which holds a
-  TN user id (Q12b). Ask what the notices are, whether the feed should carry them, and whether
-  that account's TN id is TN's own system id. If it is, the feed can carry the notices with that id
-  as `tn_user_id`, and they file on that account under the ordinary rule. Until then they stay on
-  email.
+| Asked for | Andrew | We use instead |
+|---|---|---|
+| `kind` | TN keeps none | The address and the subject, as `route()` does (3.2) |
+| `fd_chat_id` | TN does not use Freegle chat ids | The chat id in the notify address |
+| `fd_group_id` | TN does not track it | The nameshort in the volunteers address |
+| `fd_recipient_user_id` | | The uid in the member address, checked against `to_fd_user_id` |
+| `reported_fd_user_id`, `reported_fd_msgid` | In the subject, `Reporting member "…" (#id)`; TN could parse it out | Nothing: the email path never reads them, and the subject reaches moderators as today |
+| `display_name` | `from_tn_username` may cover it | `from_tn_username` |
+| `automated` | Not mentioned | `content` tested against the email path's `Automated response` pattern (section 2, row 1). Q9 found none in two days |
+| `tn_notice` kind (row 9) | A notice makes no chat message at TN, so is never in the feed | Nothing: notices stay on email for good (decision 7) |
+| `id` equal to `X-Trash-Nothing-Log-Id` | TN does not set or use that header, as far as Andrew can tell, and it is not a correct key | Undecided: whatever TN adds to its chat mail. The subject until then (5.2) |
+
+#### Replies to Andrew's questions
+
+- **The log id header**. `X-Trash-Nothing-Log-Id` is not a correct key, so the question is still
+  open: what TN will add to its chat emails to match each to its API record. Preferred: a header
+  carrying `tn_chat_message_id` on every chat email, from now until TN stops emailing them. Until
+  it is agreed, we match on the subject for testing (5.2).
+- **The address the message was sent to**. Yes, please. The envelope recipient exactly as
+  TN mails it today; we parse it as our email path does (3.2).
+- **Kinds**. Agreed: we work them out from the address and the subject.
+- **TN notices**. Agreed: they stay on email. Please keep emailing them after chat messages
+  stop coming by email.
+- **Reported member and post**. No need to parse them: our email path does not use them, and
+  the subject goes to moderators as it does today.
+- **`from_tn_username`**. Keep it: our spam check reads the sender's name. Confirm it is the
+  same name TN puts in the From of the email.
+- **`GET /fd/api/chat-messages/{id}`**. Yes, please.
+- **A log of chat message ids**. Yes, with the date beside each id so we can take a window. It
+  is useful once TN's mail carries the id; until then it cannot be joined to anything.
+
+#### Still to ask
+
+- **A sample response**, covering each kind of address, a report, a message with photos and a long
+  one. It becomes the fixtures, and shows whether the list is a bare array or wrapped, and the
+  largest `per_page`.
+- **Is `content` the text part of the email TN sends today?** Including "Possible collection times:"
+  (on 90% of first replies) and any `trashnothing.com/pics/` links (Q9). If photo links are moved out
+  of `content` into `photos`, the API path must put them back as links for parity; say which.
+- **`date` must not change after the fact.** `/posts/all` filters on a `date` that moves when a post
+  is edited or reposted, which pushed real posts out of every window (posts plan, section Q).
+- **The same set of messages TN emails us today, no more and no fewer**, and one record per email.
+  Nothing between two TN members (conventions: those stay on TN). Q8 found no member message sent to
+  several communities' volunteers.
+- **Replies TN sent to `noreply@`** (row 8): are they in the feed? With `to_email` naming
+  `noreply@`, the API path drops them as the email path does.
+- **What `photos` holds**: URLs and sizes, and whether they work without a login. Needed only for the
+  later improvement (section 2).
 - Records in ascending `(date, id)` order, and the same record on every read of a window.
 - How far back the feed goes. At least seven days, so an outage of our sync or theirs can be caught
   up; longer is better.
-- `GET /fd/api/chat-messages/{id}` for a single message, for the coverage checks to classify a miss,
-  as `GET /posts/{id}` is used for posts. A miss is an email with no record, so when `id` is the log
-  id, the email itself names the message to look up.
 - Whether TN members can edit or delete a chat message after sending, and if so what the feed shows.
   The email path never learns of either; the API path will do the same unless we decide otherwise.
 - The existing kick to start `tn:sync` straight away when a chat message is sent, if TN would like
@@ -1061,21 +1164,16 @@ Behaviour:
 
 ### 7.2 For testing and the switch
 
-Q2, Q3 and the header scan have answered part of this from production mail. Every TN chat mail
-carries TN's log id, and replies carry no secret.
-
-- **Not needed: a new id header on TN's mail.** `X-Trash-Nothing-Log-Id` is already on every chat
-  mail (5.2).
-- **A chat counterpart of `fd-post-log.csv`, if TN has one.** A log of the chat mail TN sent, keyed
-  by the log id, would list every message TN sent us, including any we dropped or never received.
-  Layer 1 of the parity job (5.3) would then not depend on our archive or Loki.
+- **Something on TN's chat mail that matches each email to its API record**, still to be agreed,
+  as early as possible (5.2). The parallel run can join exactly only mail sent after it ships;
+  until then, subject matching is for testing only.
+- **The chat message id log** Andrew offered, with dates (7.1). Layer 1 of the parity job (5.3) then
+  need not depend only on our archive and Loki.
 - **Not needed: the secret on chat mail.** Q2 found it on none of the 5,441 replies, and the gate
   does without it (4.3). The TN user id header is on all but two replies, which is enough for
   measuring.
 - **Keep emailing chat messages** through the parallel run and the soak after cutover, until we say
-  stop. Rollback (5.5) depends on it.
-- The OpenAPI description of the endpoint, and a sample response covering every `kind` and an
-  automated message. These become the fixtures.
+  stop. Rollback (5.5) depends on it. TN's notices to volunteers keep coming by email after that.
 - **Test accounts.** Two TN test members joined to a Freegle test community, so each row of section 1
   can be driven end to end and seen arrive both by email and in the feed: reply to a test post, reply
   in the chat, write to the volunteers, report a member, send a photo (it arrives as a link, Q9),
@@ -1115,10 +1213,18 @@ carries TN's log id, and replies carry no secret.
    outcome). Recommended: mirror direct mail now; add them to both paths together later.
 6. **Resolved: the review flags set on arrival.** `ChatProcessService` used to clear them; Edward
    fixed that on 12 November (c5f270ece5), and Q6 confirms it (end of section 2).
-7. **TN's own notices to volunteers (row 9).** Recommended: leave them on email for the first
-   cutover, which the gate already does. Bring them into the feed once Andrew has said what they
-   are and confirmed TN's account holds TN's own id. They then need their own `kind` (`tn_notice`)
-   and nothing else: they file on TN's existing account under the ordinary rule (3.1).
+7. **Resolved: TN's own notices to volunteers (row 9) stay on email.** A notice makes no chat
+   message at TN, so the feed never carries one (Andrew, 2 December). The gate already leaves them
+   to email. TN must keep sending them by email after chat messages stop (7.2).
+8. **The correlation key (5.2). Undecided.** `X-Trash-Nothing-Log-Id` is not a correct key. What
+   TN adds to its chat emails is still to be agreed with Andrew. Recommended: a header carrying
+   `tn_chat_message_id`, which he has offered. Otherwise the Message-ID in the feed, then a fuzzy
+   join. Meanwhile, an implementation that matches on the subject, narrowed by sender and address,
+   is enough to test with. The parallel run's fourteen days start once an exact key works.
+9. **Kind and target from the address TN mailed (3.2).** Recommended: parse `to_email` with the
+   email path's own patterns, rather than ask TN to keep kinds and Freegle ids it does not have. It
+   matches the email path by construction. The address never decides who the sender is, so the TN
+   user id rule (3.1) is untouched.
 
 ## 9. Found along the way, outside this work
 
