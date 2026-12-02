@@ -27,7 +27,7 @@ picks it up depends only on the address TN sends it to.
 | 3 | Wrote to a Freegle member, not about a post | Same address, no `X-FD-MsgId` | `handleDirectMail` | `findRefMessage` (:3748) tries a fuzzy subject match on the recipient's posts from the last 90 days; failing that, a `Default` message with the subject put in front of the body |
 | 4 | Wrote to a community's volunteers | `{nameshort}-volunteers@groups.ilovefreegle.org` | `handleVolunteersMessage` (:2529), Phase 4 | A message in the member's User2Mod chat with that community |
 | 5 | Reported a member or a post | Same as 4, subject `Reporting member "…"` / `Reporting …` | `handleVolunteersMessage` | As 4, but quoted text is kept because the body carries TN's conversation transcript |
-| 6 | TN sent an automated response on the poster's behalf | Arrives as 1 or 2 | As 1 or 2 | The message is kept; `StripQuotedService` removes TN's `[Note: This is an automated response from trashnothing.com on behalf of the post author]`. Q2 and Q9 found none in two days |
+| 6 | TN sent an automated response on the poster's behalf | Arrives as 1 or 2 | As 1 or 2 | Usually dropped. TN's note `[Note: This is an automated response from trashnothing.com on behalf of the post author]` matches the `Automated response` body pattern in `ParsedEmail::isAutoReply()`, which is tested on the raw text before any stripping. As 2, `route()` drops it (:155). As 1, `handleChatNotificationReply` drops it when the chat had a message in the last 5 hours (:1954). Only an older row 1 chat keeps it, and there `StripQuotedService` removes the note. Q2 and Q9 found none in two days |
 | 7 | Replied to a digest | `replyto-{msgid}-{uid}@…` | `handleReplyToAddress` (:1624) | Only the digest sets this Reply-To, and digests skip TN members. Q1 found none, so the feed does not need it |
 | 8 | Replied to our notification's From instead of its Reply-To | `noreply@ilovefreegle.org` | `handleDigestReply` | Nothing: the member gets the "we can't tell which post" auto-reply and the message is lost. #790 tried to recover these and was closed. The API fixes this by construction, because TN will name the chat |
 | 9 | Nobody: TN itself sent a notice to a community's volunteers | `{nameshort}-volunteers@groups.ilovefreegle.org`, From `noreply@trashnothing.com`, signed with TN's secret | `handleVolunteersMessage` | A message in a User2Mod chat from TN's own account on Freegle: the account holding `noreply@trashnothing.com`, named for Trash Nothing, made from that address in December 2020 and holding a TN user id. It has 34 User2Mod chats and has sent 23,818 messages since June 2021 (Q12, Q12b) |
@@ -449,7 +449,8 @@ does it by a different rule, deliberately), or **not applicable** (no email, so 
 **Row 1, reply in a chat** (`handleChatNotificationReply`)
 
 - Misdirected read receipts, bounces and auto-replies are dropped. Not applicable, except that TN
-  should flag anything automated (row 6).
+  should flag anything automated (row 6), and the API path drops it as the email path does: when
+  the chat had a message in the last 5 hours.
 - The chat is found by id, following `chat_room_redirects` for merged rooms. **Mirrored**, from
   `fd_chat_id`.
 - The message gets no `refmsgid`, although TN names the post in `X-FD-MsgId` on 78% of these
@@ -949,6 +950,60 @@ moderator-visible effect (no "original email" in chat review for TN messages), a
 [tn-api-post-ingestion.md](tn-api-post-ingestion.md) section E that "the TN API exposes no chat
 messages endpoint", which will no longer be true.
 
+### Deployment order on production
+
+The phase table plans two PRs, but phases 1 and 3 are built on one branch, so production takes one
+deploy with every flag off, and the phases then become flag changes. Nothing writes a chat message
+from the feed until step 6. Everything runs on batch-prod, which also routes inbound mail
+(`BATCH_URL`), so the gate and the syncer read the same flags.
+
+1. **Before merging, on yesterday** (one-off container, 5.7):
+   - `tn:chat-parity-check --email-side=db --feed=email` over a few snapshot days. Done for 17, 23
+     and 24 November, clean.
+   - `tn:chat-gate-check --source=db` over several snapshots: it must match exactly the TN chat
+     mail and nothing else.
+   - Run the `chat_messages_tn` migration on the clone to time it, and `EXPLAIN` the ingestion and
+     parity queries (5.6).
+2. **Migrations**, before or with the deploy. Each has a `_migration.sql` beside it for running by
+   hand:
+   - `2026_11_19_000001_create_chat_messages_tn_table`: a new, empty table, and nothing alters
+     `chat_messages`.
+   - `2026_11_19_000002_add_tn_api_to_email_tracking_replied_via`: appends `tn_api` to the enum,
+     `ALGORITHM=INSTANT`. Must be in before `FREEGLE_TN_INGEST_CHAT_VIA_API` is turned on.
+3. **Deploy with every flag at its default.** Behaviour does not change: `tn:sync` does not read the
+   chat feed, and neither new scheduled command runs.
+
+   | Flag | Default | Set on production |
+   |---|---|---|
+   | `FREEGLE_TN_READ_CHAT_FEED` | off | Step 5 |
+   | `FREEGLE_TN_INGEST_CHAT_VIA_API` | off | Step 6 |
+   | `FREEGLE_TN_INGEST_CHAT_KINDS` | all five kinds | Step 6, only to cut over some kinds first |
+   | `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST` | off | After step 6, if misses should be backfilled |
+   | `FREEGLE_TN_PARITY_ALLOW_WRITES` | off | Never: yesterday only |
+
+4. **Split the shared accounts**, any time before cutover. Repeat Q4c on a few more snapshots, then
+   on production, for each account it lists, run `tn:split-shared-account {userid} {username}
+   {tnuserid}` once without and once with `--commit`.
+5. **Parallel run, once TN serves the endpoint.** Check that `FREEGLE_TN_API_KEY` is on batch-prod,
+   then turn on **`FREEGLE_TN_READ_CHAT_FEED`**. `tn:sync` then reads and plans each record and writes
+   nothing, and `tn:chat-parity-check` runs hourly at :17. Alongside it:
+   - Every day, on yesterday, run `tn:chat-parity-check --email-side=db --apply` with
+     `FREEGLE_TN_PARITY_ALLOW_WRITES` set, after checking `TUS_UPLOADER` (5.6).
+   - Rehearse the cutover and the rollback on yesterday (5.6).
+   - Wait for the cutover gate (5.3): fourteen clean days, every extra explained, and rows 4 and 5
+     each seen clean.
+6. **Cutover.** Optionally narrow `FREEGLE_TN_INGEST_CHAT_KINDS` first (decision 3). Then turn on
+   **`FREEGLE_TN_INGEST_CHAT_VIA_API`**. That flag:
+   - lets `tn:sync` write;
+   - makes the gate skip routing TN chat mail of those kinds (it is still archived);
+   - stops `tn:chat-parity-check`;
+   - starts `tn:verify-chat-coverage` hourly at :23, which reports only;
+   - makes the `tn:sync (chat)` scheduled-outcome check live.
+7. **Soak.** TN keeps emailing. Turn on `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST` once the misses it
+   reports are understood. To roll back, turn `FREEGLE_TN_INGEST_CHAT_VIA_API` off (5.5).
+8. **After the soak**, ask TN to stop emailing chat messages. Rollback is no longer possible from
+   then on.
+
 ---
 
 ## 7. What we need from TN (Andrew)
@@ -1052,8 +1107,10 @@ carries TN's log id, and replies carry no secret.
 2. **Separate cutover flag (4.3).** Recommended: separate from the posts flag.
 3. **Per-row gating (4.3).** Recommended: gate each row of section 1 on its own, so the cutover can
    start with the rows the feed carries and the rest stay on email.
-4. **Automated responses (row 6).** Recommended: keep them, with TN's note stripped, as the email
-   path does. Q2 and Q9 found none in two days, so this may never arise.
+4. **Automated responses (row 6).** Recommended: mirror the email path, which drops most of them:
+   always on row 2, and on row 1 when the chat had a message in the last 5 hours. Only an older
+   row 1 chat keeps one, with TN's note stripped. Q2 and Q9 found none in two days, so this may
+   never arise.
 5. **Checks that direct mail lacks** (post more than 42 days old, closed community, post with an
    outcome). Recommended: mirror direct mail now; add them to both paths together later.
 6. **Resolved: the review flags set on arrival.** `ChatProcessService` used to clear them; Edward
