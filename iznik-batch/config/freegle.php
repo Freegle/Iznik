@@ -1643,6 +1643,51 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Server sizing
+    |--------------------------------------------------------------------------
+    |
+    | servers:sample records load, processor time, memory and disk for each host
+    | in FREEGLE_MONITORING_HOSTS every fifteen minutes. servers:rightsize-report
+    | mails a weekly report on whether each rented server is the right size. See
+    | docs/ops/runbooks/server-right-sizing.md.
+    |
+    */
+
+    'servers' => [
+        // Read-only access to what we rent and what is on offer. Empty: no report.
+        'katapult_token' => EnvSetting::env('KATAPULT_API_TOKEN', ''),
+        'katapult_api' => EnvSetting::env('KATAPULT_API_URL', 'https://api.katapult.io/core/v1'),
+        // Who the weekly report goes to: one address, or several separated by commas. Empty: no report.
+        'report_to' => EnvSetting::env('SERVERS_REPORT_TO', ''),
+        // More ssh targets to sample, beside FREEGLE_MONITORING_HOSTS: hosts whose size we want to
+        // know but which the patch and monit checks do not cover. Comma-separated, environment only.
+        'extra_hosts' => EnvSetting::env('SERVERS_EXTRA_HOSTS', ''),
+        // What the rules should know about particular servers, which no reading can tell them.
+        // "name=role|explanation" entries separated by semicolons. Roles: "bulk" for a server that
+        // does background work and is meant to run flat out, judged on whether jobs keep up and not
+        // on its load; "keep" for one kept on purpose, which is shown with its explanation and not
+        // judged. They name servers, so they live in the environment only.
+        'host_notes' => EnvSetting::env('SERVERS_HOST_NOTES', ''),
+        // The expected invoice: VAT is added, and so is what Katapult's API does not show, such as
+        // object storage (a monthly figure before the discount, read off an invoice).
+        'vat_rate' => (float) EnvSetting::env('SERVERS_VAT_RATE', 0.2),
+        'other_monthly_cost' => (float) EnvSetting::env('SERVERS_OTHER_MONTHLY_COST', 0),
+        // The share taken off Katapult's prices for our account, 0 to 1 (0.5 is half price).
+        'price_discount' => (float) EnvSetting::env('SERVERS_PRICE_DISCOUNT', 0),
+        // Days of readings needed before a size change is suggested, so a normal fortnight has been seen.
+        'min_history_days' => (int) EnvSetting::env('SERVERS_MIN_HISTORY_DAYS', 14),
+        // How long readings are kept. Over a year, so this month can be set against the same month last year.
+        'sample_retention_days' => (int) EnvSetting::env('SERVERS_SAMPLE_RETENTION_DAYS', 400),
+        // The review at the top of the report is written by Claude on the subscription, through the
+        // claude CLI and a setup token, as the Community News research is. Empty token: no review.
+        'oauth_token' => EnvSetting::env('COMMUNITY_NEWS_OAUTH_TOKEN', EnvSetting::env('CLAUDE_CODE_OAUTH_TOKEN', '')),
+        'model' => EnvSetting::env('SERVERS_REPORT_MODEL', 'opus'),
+        'claude_bin' => EnvSetting::env('COMMUNITY_NEWS_CLAUDE_BIN', 'claude'),
+        'claude_config_dir' => EnvSetting::env('SERVERS_CLAUDE_CONFIG_DIR', ''),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Scheduled-task Outcome Monitoring
     |--------------------------------------------------------------------------
     |
@@ -1822,6 +1867,11 @@ return [
         // The newest job may be at most this old before integrations:check-whatjobs-freshness
         // fails and the SysAdmin Cron Jobs tab goes red.
         'max_feed_age_hours' => (int) EnvSetting::env('WHATJOBS_MAX_FEED_AGE_HOURS', 48),
+        // ...and when WhatJobs published a newer feed than the jobs table holds this long ago.
+        'max_unloaded_feed_hours' => (int) EnvSetting::env('WHATJOBS_MAX_UNLOADED_FEED_HOURS', 9),
+        // integrations:sync-whatjobs refuses to replace the jobs table with a feed that keeps
+        // fewer jobs than this (WhatJobsService::MIN_SWAP_JOBS explains the number).
+        'min_swap_jobs' => (int) EnvSetting::env('WHATJOBS_MIN_SWAP_JOBS', 10000),
         // The partner dashboard login, read daily by integrations:whatjobs-clicks. Unset, the
         // command does nothing.
         'partner_url' => EnvSetting::env('WHATJOBS_PARTNER_URL', 'https://partner.whatjobs.com'),

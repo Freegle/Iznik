@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	log2 "github.com/freegle/iznik-server-go/log"
 	"github.com/freegle/iznik-server-go/maildeferral"
 	"github.com/freegle/iznik-server-go/queue"
+	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/freegle/iznik-server-go/ux"
@@ -2289,7 +2291,8 @@ func PatchSession(c *fiber.Ctx) error {
 				// first and the current user gets no push (and pushes for the old
 				// user are delivered to this device). Reassign userid/type/apptype
 				// to the currently-logged-in user.
-				db.Table("users_push_notifications").Clauses(clause.OnConflict{
+				// The member may have been deleted while this request ran (Sentry GO-9G).
+				db.WithContext(sentrylogpackage.ExpectMemberGone(context.Background())).Table("users_push_notifications").Clauses(clause.OnConflict{
 					DoUpdates: clause.Assignments(map[string]interface{}{
 						"userid": myid, "type": pushSub.Type, "apptype": apptype,
 					}),

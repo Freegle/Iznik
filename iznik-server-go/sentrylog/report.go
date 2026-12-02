@@ -81,6 +81,37 @@ func duplicateExpected(ctx context.Context, err error) bool {
 		strings.HasSuffix(me.Message, "for key '"+expected.table+"."+expected.key+"'")
 }
 
+type expectMemberGoneKey struct{}
+
+// ExpectMemberGone returns a context whose statements write a row for the signed-in member and
+// may find that member's users row already deleted: the account was removed while a request
+// it had started was still running. The foreign key from userid to users then fails (1452).
+// Nothing is wrong with the code and there is nothing left to write for, so that one error is
+// logged and not reported to Sentry. A foreign key to any other table, and any other error,
+// still is.
+func ExpectMemberGone(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, expectMemberGoneKey{}, true)
+}
+
+// memberGoneExpected reports whether err is a foreign key failure (1452) on a userid
+// referencing users, on a statement marked by ExpectMemberGone.
+func memberGoneExpected(ctx context.Context, err error) bool {
+	if ctx == nil {
+		return false
+	}
+	if marked, _ := ctx.Value(expectMemberGoneKey{}).(bool); !marked {
+		return false
+	}
+	var me *mysql.MySQLError
+	if !errors.As(err, &me) || me.Number != 1452 {
+		return false
+	}
+	return strings.Contains(me.Message, "FOREIGN KEY (`userid`) REFERENCES `users` (`id`)")
+}
+
 var (
 	quotedRe  = regexp.MustCompile(`'(?:[^'\\]|\\.)*'`)
 	dquotedRe = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
