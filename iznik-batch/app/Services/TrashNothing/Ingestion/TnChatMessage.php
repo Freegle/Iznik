@@ -98,15 +98,6 @@ final class TnChatMessage
     }
 
     /**
-     * The key the parity check and the coverage check join an email to this record on. Until TN's
-     * emails carry an id that matches (plan 5.2), it is TN's own id.
-     */
-    public function logId(): string
-    {
-        return $this->id;
-    }
-
-    /**
      * Sort key: TN serves a window newest first, and it is written in (date, id) order (3.6). TN's
      * ids are numbers, so they are padded to sort as numbers.
      */

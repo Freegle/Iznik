@@ -260,37 +260,6 @@ class ChatMessageSyncer
     }
 
     /**
-     * One record by TN's id (GET /fd/api/chat-messages/{id}), for the coverage check to ask TN
-     * about a message that arrived by email and was never written.
-     *
-     * @return array{0: string, 1: TnChatMessage|null}  'found' with the record, 'absent' when TN has
-     *                                                 none, or 'error' when TN could not be asked.
-     */
-    public function fetchRecord(string $id): array
-    {
-        ($this->rateLimiter ?? app(TrashNothingRateLimiter::class))->await();
-
-        $response = Http::get("{$this->apiBaseUrl}/chat-messages/" . rawurlencode($id), ['key' => $this->apiKey]);
-
-        if ($response->status() === 404) {
-            return ['absent', null];
-        }
-
-        $row = $response->successful() ? ($response->json('chat_message') ?? $response->json()) : null;
-        if (!is_array($row)) {
-            Log::warning('TN sync: chat-messages lookup failed', ['tn_message_id' => $id, 'status' => $response->status()]);
-
-            return ['error', null];
-        }
-
-        try {
-            return ['found', TnChatMessage::fromArray($row)];
-        } catch (\InvalidArgumentException) {
-            return ['error', null];
-        }
-    }
-
-    /**
      * @return array|null  Records, or null when the page could not be read.
      */
     private function fetchPage(int $page, string $from, string $to): ?array
