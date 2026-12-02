@@ -5,6 +5,7 @@ namespace Tests\Unit\Services\TrashNothing;
 use App\Models\ChatMessage;
 use App\Models\ChatMessageTn;
 use App\Models\ChatRoom;
+use App\Models\Membership;
 use App\Models\User;
 use App\Services\Mail\Incoming\RoutingResult;
 use App\Services\TrashNothing\Ingestion\ChatIngestPlan;
@@ -470,7 +471,7 @@ class ChatMessageIngestionServiceTest extends TestCase
     {
         $group = $this->createTestGroup();
         $moderator = $this->createTestUser();
-        $this->createMembership($moderator, $group, ['role' => 'Moderator']);
+        $this->createMembership($moderator, $group, ['role' => Membership::ROLE_MODERATOR]);
         $member = $this->tnUser();
 
         $plan = $this->service->apply($this->service->plan($this->record([
