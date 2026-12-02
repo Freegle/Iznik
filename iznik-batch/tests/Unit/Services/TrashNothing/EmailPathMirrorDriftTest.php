@@ -5,6 +5,7 @@ namespace Tests\Unit\Services\TrashNothing;
 use App\Services\Mail\Incoming\IncomingMailService;
 use App\Services\TrashNothing\Ingestion\ChatMessageIngestionService;
 use App\Services\TrashNothing\Ingestion\GroupPostIngestionService;
+use App\Services\TrashNothing\Ingestion\TnChatAddress;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionClass;
 use ReflectionMethod;
@@ -95,6 +96,11 @@ class EmailPathMirrorDriftTest extends TestCase
         'mapReportReason'             => '795492c5a676e27ee88127b1011d293dd3db48fc547315b692e49008045b6f1b',
         'isKnownSpammer'              => '03748f5a653ed3e37a1d0f2a66fc09babf4f7513a9e3d1b354a548c6f124d313',
         'isReadReceipt'               => 'ae56f409fa091f9959af06f8052106e8a93a10d833277ee100d3e32ef2868587',
+        // How the chat feed's to_email is read: route()'s phase order (TnChatAddress), the recipient
+        // a member address names, and the community a volunteers address names.
+        'route'                       => '5b0d0e5b57683a6a5bfbf4eed303afd91f0cea3f9165f90519a1f466685658b0',
+        'findUserByEmail'             => '55e40efc7cbca552f4486dcb9ed5fed2fb1b896455ed21a40afb2f3cbc8de28c',
+        'findGroup'                   => '6ec3a24af58f6435baa995d5058778bfad872dab7a0dc4bfce37526aaf192b54',
     ];
 
     public static function mirroredMethods(): array
@@ -105,9 +111,11 @@ class EmailPathMirrorDriftTest extends TestCase
     /** Where each pinned email-path method is mirrored. */
     private static function mirrorOf(string $method): string
     {
-        return in_array($method, ['handleGroupPost', 'createGroupPostMessage'], true)
-            ? GroupPostIngestionService::class
-            : ChatMessageIngestionService::class;
+        return match (true) {
+            in_array($method, ['handleGroupPost', 'createGroupPostMessage'], true) => GroupPostIngestionService::class,
+            $method === 'route' => TnChatAddress::class,
+            default => ChatMessageIngestionService::class,
+        };
     }
 
     #[DataProvider('mirroredMethods')]
