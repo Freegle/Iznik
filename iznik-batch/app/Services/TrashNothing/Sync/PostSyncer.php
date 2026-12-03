@@ -47,8 +47,8 @@ class PostSyncer
 
     private GroupPostIngestionService $ingestionService;
 
-    // Shared with RatingsSyncer and UserChangesSyncer — TN rate-limits per API
-    // key, and one tn:sync run calls all three endpoints with the same key.
+    // Shared with the other TN syncers — TN rate-limits per API key, and one
+    // tn:sync run calls up to four endpoints with the same key.
     private TrashNothingRateLimiter $rateLimiter;
 
     // Set only for the duration of ingestFetchedPost(), so a backfilled post's

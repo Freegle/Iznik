@@ -12,9 +12,10 @@ use Tests\TestCase;
 /**
  * The throttle in front of the TN API.
  *
- * TN rate-limits per API key, and one tn:sync run calls /ratings,
- * /user-changes and /posts/all with that one key, so the throttle is only
- * worth anything if all three syncers share it.
+ * TN rate-limits per API key. One tn:sync run calls /ratings, /user-changes,
+ * /posts/all and /chat-messages with that key, and the chat parity and coverage
+ * checks read /chat-messages in processes of their own, so the throttle is only
+ * worth anything if every syncer, in every process, shares it.
  */
 class TrashNothingRateLimiterTest extends TestCase
 {
@@ -29,15 +30,69 @@ class TrashNothingRateLimiterTest extends TestCase
 
     public function test_it_waits_the_configured_interval_between_requests(): void
     {
-        $limiter = new TrashNothingRateLimiter(minIntervalUs: 200_000);
+        $file = tempnam(sys_get_temp_dir(), 'tn-rate');
+
+        try {
+            $limiter = new TrashNothingRateLimiter(minIntervalUs: 200_000, stateFile: $file);
+
+            $limiter->await();
+            $start = microtime(true);
+            $limiter->await();
+            $elapsedUs = (microtime(true) - $start) * 1_000_000;
+
+            // Generous lower bound: usleep can return slightly early on some kernels.
+            $this->assertGreaterThan(150_000, $elapsedUs);
+        } finally {
+            @unlink($file);
+        }
+    }
+
+    public function test_limiters_in_different_processes_share_one_budget(): void
+    {
+        // tn:chat-parity-check and tn:verify-chat-coverage read the chat feed in their own
+        // processes while tn:sync runs. Two limiters share nothing in memory, as two processes
+        // would not, so only the shared state file can space them.
+        $file = tempnam(sys_get_temp_dir(), 'tn-rate');
+
+        try {
+            $first  = new TrashNothingRateLimiter(minIntervalUs: 200_000, stateFile: $file);
+            $second = new TrashNothingRateLimiter(minIntervalUs: 200_000, stateFile: $file);
+
+            $first->await();
+            $start = microtime(true);
+            $second->await();
+            $elapsedUs = (microtime(true) - $start) * 1_000_000;
+
+            $this->assertGreaterThan(150_000, $elapsedUs, 'A request from another process must wait out the interval too.');
+        } finally {
+            @unlink($file);
+        }
+    }
+
+    public function test_an_unwritable_state_file_still_spaces_this_process(): void
+    {
+        $limiter = new TrashNothingRateLimiter(minIntervalUs: 200_000, stateFile: '/nonexistent-dir/tn-rate');
 
         $limiter->await();
         $start = microtime(true);
         $limiter->await();
-        $elapsedUs = (microtime(true) - $start) * 1_000_000;
 
-        // Generous lower bound: usleep can return slightly early on some kernels.
-        $this->assertGreaterThan(150_000, $elapsedUs);
+        $this->assertGreaterThan(150_000, (microtime(true) - $start) * 1_000_000);
+    }
+
+    public function test_a_stored_time_in_the_future_waits_at_most_one_interval(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'tn-rate');
+        file_put_contents($file, sprintf('%.6F', microtime(true) + 3600));
+
+        try {
+            $start = microtime(true);
+            (new TrashNothingRateLimiter(minIntervalUs: 200_000, stateFile: $file))->await();
+
+            $this->assertLessThan(0.5, microtime(true) - $start);
+        } finally {
+            @unlink($file);
+        }
     }
 
     public function test_a_zero_interval_disables_the_wait(): void

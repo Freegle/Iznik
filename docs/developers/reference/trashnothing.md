@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-03
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
@@ -1059,8 +1059,12 @@ it is posted on TN. The command's own lock (`PreventsOverlapping`) keeps runs on
 that starts while another is going exits at once. The scheduler's `withoutOverlapping()` is not
 used for it, because under `FlockEventMutex` its lock is held by `schedule:run` for the whole
 minute and would skip every repeat. A run takes three to five seconds, mostly its three
-requests, which `TrashNothingRateLimiter` spaces 750ms apart; that is about a sixth of the two
-requests a second TN allows a key. TN can also call the "kick" API for an immediate run. Each
+requests (four once `FREEGLE_TN_READ_CHAT_FEED` reads the chat feed), which
+`TrashNothingRateLimiter` spaces 750ms apart; that is about a fifth of the two requests a second
+TN allows a key. The limiter keeps the time of the last request in a file under
+`storage/framework`, locked with `flock()`, so anything else using the key on the same host
+(`tn:chat-parity-check`, `tn:verify-chat-coverage`, `tn:backfill-user-ids`) waits its turn
+rather than adding to the rate. TN can also call the "kick" API for an immediate run. Each
 run synchronizes:
 
 **A request covers one day at most.** `/ratings`, `/user-changes` and `/posts/all` answer 400 to a

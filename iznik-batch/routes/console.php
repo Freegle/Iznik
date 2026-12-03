@@ -865,9 +865,11 @@ Schedule::command('chats:process-spam')
 // reaches Freegle seconds after it is posted on TN. /posts/all lists every post TN has,
 // including the ones it holds until a Freegle community approves them.
 //
-// A run takes three to five seconds, mostly the three requests TrashNothingRateLimiter spaces
-// 750ms apart, so ten seconds leaves a gap between runs and uses about a sixth of the two
-// requests a second TN allows a key. The command's own limits are in minutes, not runs
+// A run takes three to five seconds, mostly its three requests (four once
+// FREEGLE_TN_READ_CHAT_FEED reads /chat-messages) that TrashNothingRateLimiter spaces 750ms
+// apart, so ten seconds leaves a gap between runs and uses about a fifth of the two requests a
+// second TN allows a key. The limiter's state is a file, so the chat parity and coverage checks,
+// which read the feed in processes of their own, wait their turn behind tn:sync. The command's own limits are in minutes, not runs
 // (TNSyncCommand::FEED_HOLD_*_MINUTES, TnUserProvisioner::LOOKUP_*_MINUTES), so they do not
 // change with this. TN can also call the "kick" API for an immediate run, for example after
 // sending a chat message.

@@ -3,19 +3,22 @@
 namespace App\Services\TrashNothing\Sync;
 
 /**
- * One process-wide throttle in front of every Trash Nothing API request.
+ * One throttle in front of every Trash Nothing API request, shared by every process on the host.
  *
- * TN rate-limits per API KEY, not per endpoint, and a single `tn:sync` run
- * hits /ratings, /user-changes and /posts/all with the same key one after
- * another. A throttle owned by one syncer therefore protects nothing: it only
- * paces its own requests, so a large ratings or user-changes backlog can burn
- * through the budget unthrottled and leave the posts sync — the part that
- * matters most — taking 429s, or get the key suspended outright.
+ * TN rate-limits per API KEY, not per endpoint. A single `tn:sync` run reads /ratings,
+ * /user-changes, /posts/all and /chat-messages with the same key, one after another, and other
+ * processes use the key too: `tn:chat-parity-check` and `tn:verify-chat-coverage` read the chat
+ * feed hourly, and TnUserProvisioner looks members up wherever it runs. A throttle owned by one
+ * syncer, or by one process, paces only its own requests, so two of them overlapping can go past
+ * the key's budget and leave the posts sync, the part that matters most, taking 429s.
  *
- * Registered as a container singleton (see AppServiceProvider) so all three
- * syncers share the same `lastRequestTime`. It is deliberately in-process
- * only: `tn:sync` holds an overlap lock, so there is one run at a time and
- * nothing to coordinate across processes.
+ * So the time of the last request lives in a file, read and written under flock(). A caller
+ * holds the lock while it waits out the interval, which queues the others behind it. Every
+ * process that uses the key runs on batch-prod, so one host's file is enough. If the file cannot
+ * be opened, the limiter falls back to spacing this process's own requests.
+ *
+ * Also registered as a container singleton (see AppServiceProvider), which keeps the fallback
+ * shared by every syncer in a run.
  */
 class TrashNothingRateLimiter
 {
@@ -26,16 +29,19 @@ class TrashNothingRateLimiter
 
     private int $minIntervalUs;
 
-    public function __construct(?int $minIntervalUs = null)
+    private string $stateFile;
+
+    public function __construct(?int $minIntervalUs = null, ?string $stateFile = null)
     {
         $this->minIntervalUs = $minIntervalUs ?? (int) config(
             'freegle.trashnothing.min_request_interval_us',
             self::DEFAULT_MIN_REQUEST_INTERVAL_US,
         );
+        $this->stateFile = $stateFile ?? storage_path('framework/tn-api-rate-limit');
     }
 
     /**
-     * Block until enough time has passed since the previous request, then
+     * Block until enough time has passed since the previous request from any process, then
      * record this one as the new reference point.
      */
     public function await(): void
@@ -46,13 +52,40 @@ class TrashNothingRateLimiter
             return;
         }
 
-        $elapsed = microtime(true) - $this->lastRequestTime;
-        $waitUs  = $this->minIntervalUs - (int) ($elapsed * 1_000_000);
+        $fp = @fopen($this->stateFile, 'c+');
+        if ($fp === false || !flock($fp, LOCK_EX)) {
+            if ($fp !== false) {
+                fclose($fp);
+            }
+            $this->waitSince($this->lastRequestTime);
+            $this->lastRequestTime = microtime(true);
 
-        if ($waitUs > 0) {
-            usleep($waitUs);
+            return;
         }
 
-        $this->lastRequestTime = microtime(true);
+        try {
+            $stored = (float) stream_get_contents($fp);
+            $this->waitSince(max($stored, $this->lastRequestTime));
+            $this->lastRequestTime = microtime(true);
+
+            ftruncate($fp, 0);
+            rewind($fp);
+            fwrite($fp, sprintf('%.6F', $this->lastRequestTime));
+            fflush($fp);
+        } finally {
+            flock($fp, LOCK_UN);
+            fclose($fp);
+        }
+    }
+
+    private function waitSince(float $last): void
+    {
+        $waitUs = $this->minIntervalUs - (int) ((microtime(true) - $last) * 1_000_000);
+
+        // A stored time in the future (a clock stepped back) never makes a caller wait more than
+        // one interval.
+        if ($waitUs > 0) {
+            usleep(min($waitUs, $this->minIntervalUs));
+        }
     }
 }

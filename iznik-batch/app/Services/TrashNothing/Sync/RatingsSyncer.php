@@ -23,7 +23,7 @@ class RatingsSyncer
         private readonly string $apiBaseUrl,
         private readonly LokiService $loki,
         // Shared with the other TN syncers — TN rate-limits per API key and one
-        // tn:sync run calls three endpoints with the same key, so a throttle
+        // tn:sync run calls up to four endpoints with the same key, so a throttle
         // that only paces this class's own requests protects nothing.
         private readonly ?TrashNothingRateLimiter $rateLimiter = null,
     ) {}
