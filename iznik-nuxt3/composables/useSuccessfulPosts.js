@@ -2,7 +2,7 @@
 
 // Thin out taken posts: a taken post is kept only when none of the four posts kept before it is
 // taken, and a taken post at the very top of the list is dropped. This runs before the feed is
-// filtered to one community, so the filtered feed can still show taken posts closer together.
+// filtered by community or post type, so a filtered feed can still show taken posts closer together.
 export function reduceSuccessful(messages) {
   const ret = []
 
