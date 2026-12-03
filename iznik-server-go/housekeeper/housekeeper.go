@@ -334,7 +334,8 @@ var cronJobs = []CronJob{
 
 	// Data & Integrations
 	{Command: "data:update-cpi", Name: "CPI Data Update", Description: "Fetches UK CPI inflation data from ONS for reuse benefit calculations", Schedule: "Monthly", IntervalMinutes: 43200, Category: "Data", Active: true},
-	{Command: "data:fetch-app-versions", Name: "App Versions Fetch", Description: "Fetches latest iOS and Android app versions from app stores", Schedule: "Every 6 hours", IntervalMinutes: 360, Category: "Data", Active: true},
+	{Command: "data:fetch-app-versions", Name: "App Versions Fetch", Description: "Fetches latest iOS and Android app versions from app stores. Fails when a store cannot be read, so a broken fetch is not mistaken for a stalled release", Schedule: "Every 6 hours", IntervalMinutes: 360, Category: "Data", Active: true},
+	{Command: "data:check-app-releases", Name: "App Store Releases", Description: "Fails when Freegle or ModTools has had no public App Store or Google Play release for more than 14 days: the weekly promotion is stuck (emulator tests failing, or Apple refusing the version). Turns this tab red", Schedule: "Hourly", IntervalMinutes: 60, Category: "Data", Active: true},
 	{Command: "domains:update-common", Name: "Common Domains", Description: "Updates domains_common table with email domains used by > 1000 users", Schedule: "Weekly (Fri 7am)", IntervalMinutes: 10080, Category: "Data", Active: true},
 	{Command: "integrations:sync-lovejunk", Name: "LoveJunk Sync", Description: "Syncs Freegle Offer messages with the LoveJunk partner API", Schedule: "Every minute", IntervalMinutes: 1, Category: "Data", Active: true},
 	{Command: "donations:update-ads-target", Name: "Ads-off Target", Description: "Updates the ads-off donation target based on recent donations", Schedule: "Every minute", IntervalMinutes: 1, Category: "Data", Active: true},
