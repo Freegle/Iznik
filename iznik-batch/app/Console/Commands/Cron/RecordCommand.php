@@ -13,8 +13,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
  * scheduler's own jobs are recorded by CronJobStatusListener; this is for
  * scripts/maintenance/freegle-maint, whose systemd timers run on the Docker host
  * and call this through `docker exec -i`, with the run's log on stdin when
- * --log-stdin is given. The job must also be in the Go API's cron registry
- * (iznik-server-go/housekeeper/housekeeper.go) to show in the tab.
+ * --log-stdin is given. The job must also be listed in config/cron_tab.php to show in the tab.
  */
 #[AsCommand(name: 'cron:record')]
 class RecordCommand extends Command

@@ -9,10 +9,19 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'groups:alert-no-messages')]
 class AlertNoMessagesCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Stale Group Alert';
+
+    const CRON_TAB_CATEGORY = 'Groups & Chats';
+
+    const CRON_TAB_DESCRIPTION = 'Alerts mentors about active groups that haven\'t received messages in 7+ days (excludes test groups)';
+
     use LogsBatchJob;
 
     protected $signature = 'groups:alert-no-messages

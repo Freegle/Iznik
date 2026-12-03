@@ -6,6 +6,7 @@ use App\Services\Mail\DigestPositionsRollupService;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Nightly: roll the last few days of unified digest emails into email_digest_positions_daily, which the
@@ -17,6 +18,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'email:digest-positions-rollup')]
 class DigestPositionsRollupCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Digest Position Rollup';
+
+    const CRON_TAB_CATEGORY = 'Email — Digests';
+
     protected $signature = 'email:digest-positions-rollup
         {--days= : Days to recompute, ending yesterday (default from DIGEST_POSITIONS_ROLLUP_DAYS, 14)}
         {--from= : First day to roll, YYYY-MM-DD (with --to for a backfill)}

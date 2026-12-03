@@ -9,6 +9,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * ripple:proximity-notes — computes the moderator "quicker to get to" P/Q note for posts that
@@ -32,6 +33,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'ripple:proximity-notes')]
 class ProximityNotesCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Rippling Proximity Notes';
+
+    const CRON_TAB_CATEGORY = 'Rippling';
+
+    const CRON_TAB_DESCRIPTION = 'Computes "quicker to get to" mod notes for rippled-in posts (gated by ripple.proximity_notes)';
+
     protected $signature = 'ripple:proximity-notes
                             {--limit=200 : Max un-noted rippled-in rows to process this run}';
 

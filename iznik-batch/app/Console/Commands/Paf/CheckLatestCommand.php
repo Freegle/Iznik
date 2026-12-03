@@ -6,6 +6,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Asks the paf-extractor sidecar which Royal Mail address data (PAF) release is at the top of
@@ -18,6 +19,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'paf:check-latest')]
 class CheckLatestCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'PAF Latest Release';
+
+    const CRON_TAB_CATEGORY = 'Locations';
+
+    const CRON_TAB_DESCRIPTION = 'Records which Royal Mail address data release is on the AFD site, for the PAF update on SysAdmin Housekeeping to show';
+
     public const CONFIG_KEY = 'paf_latest';
 
     protected $signature = 'paf:check-latest';

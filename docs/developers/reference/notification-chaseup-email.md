@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-10
+last_reviewed: 2026-12-02
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/NotificationChaseUpService.php

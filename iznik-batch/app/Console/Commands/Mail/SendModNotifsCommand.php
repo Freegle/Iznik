@@ -9,10 +9,19 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:mod-notifs')]
 class SendModNotifsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Mod Notifications';
+
+    const CRON_TAB_CATEGORY = 'Email — Admin';
+
+    const CRON_TAB_DESCRIPTION = 'Hourly digest of pending mod work to each moderator (08:00-21:00 only); dedup against last summary or 24h gap';
+
     use PreventsOverlapping;
 
     protected $signature = 'mail:mod-notifs

@@ -649,3 +649,57 @@ func TestSessionWorkCronJobsCountsFailedNeverRunAndOverdue(t *testing.T) {
 	seed("retired:job", "NOW()", 1)
 	assert.Equal(t, float64(3), count())
 }
+
+// TestEmptyCronRegistryShowsTheUnpublishedTab verifies that before batch has published the
+// registry (cron_job_registry empty) the tab shows one red entry rather than a healthy, empty
+// list, and the SysAdmin badge counts it.
+func TestEmptyCronRegistryShowsTheUnpublishedTab(t *testing.T) {
+	prefix := uniquePrefix("cronempty")
+	db := database.DBConn
+	userID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_ADMIN)
+	groupID := CreateTestGroup(t, prefix)
+	CreateTestMembership(t, userID, groupID, utils.ROLE_MODERATOR)
+	_, token := CreateTestSession(t, userID)
+
+	db.Exec("DELETE FROM cron_job_registry")
+	db.Exec("DELETE FROM cron_job_status WHERE command = 'cron:publish-tab'")
+	defer seedCronJobRegistry()
+
+	req := httptest.NewRequest("GET", "/api/housekeeper/cronjobs?jwt="+token, nil)
+	resp, err := getApp().Test(req)
+	assert.NoError(t, err)
+	assert.Equal(t, 200, resp.StatusCode)
+	body, _ := io.ReadAll(resp.Body)
+	var jobs []map[string]interface{}
+	assert.NoError(t, json.Unmarshal(body, &jobs))
+	if assert.Len(t, jobs, 1) {
+		assert.Equal(t, "cron:publish-tab", jobs[0]["command"])
+		assert.Equal(t, true, jobs[0]["active"])
+	}
+
+	assert.GreaterOrEqual(t, getSessionWork(t, token)["cronjobs"].(float64), float64(1), "the badge counts the unpublished tab")
+}
+
+// TestUnreadableCronRegistrySaysSo verifies that when cron_job_registry cannot be read the tab
+// says so, rather than reporting that nothing has been published.
+func TestUnreadableCronRegistrySaysSo(t *testing.T) {
+	prefix := uniquePrefix("cronunread")
+	db := database.DBConn
+	userID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_ADMIN)
+	_, token := CreateTestSession(t, userID)
+
+	db.Exec("RENAME TABLE cron_job_registry TO cron_job_registry_unreadable")
+	defer db.Exec("RENAME TABLE cron_job_registry_unreadable TO cron_job_registry")
+
+	req := httptest.NewRequest("GET", "/api/housekeeper/cronjobs?jwt="+token, nil)
+	resp, err := getApp().Test(req)
+	assert.NoError(t, err)
+	assert.Equal(t, 200, resp.StatusCode)
+	body, _ := io.ReadAll(resp.Body)
+	var jobs []map[string]interface{}
+	assert.NoError(t, json.Unmarshal(body, &jobs))
+	if assert.Len(t, jobs, 1) {
+		assert.Equal(t, "cron:publish-tab", jobs[0]["command"])
+		assert.Contains(t, jobs[0]["description"], "could not be read")
+	}
+}

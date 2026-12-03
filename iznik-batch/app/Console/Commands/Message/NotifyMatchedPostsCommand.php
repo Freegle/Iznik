@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Emails members the opposite-type posts near them that match their own open
@@ -27,6 +28,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'matches:notify')]
 class NotifyMatchedPostsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Matched-Posts Email';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
+    const CRON_TAB_DESCRIPTION = '"Any of these take your fancy?" — emails members open Offers/Wanteds near them that vector-match their own posts';
+
     use GracefulShutdown, LogsBatchJob;
 
     protected $signature = 'matches:notify
@@ -172,8 +181,9 @@ class NotifyMatchedPostsCommand extends Command
             $this->notifyUserOfMatches($user, $items, $now, $push);
             $notified++;
 
-            // Email too, when we have an address.
-            if ($email) {
+            // Email too, when we have an address and the member may be emailed (mail not turned off,
+            // address not bouncing, not on holiday). The bell and push above do not depend on these.
+            if ($email && $user->sendOurMails()) {
                 $spooler->spool(new MatchedPosts($user, $email, $items));
                 $emails++;
             }

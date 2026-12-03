@@ -8,10 +8,19 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'data:fetch-app-versions')]
 class FetchAppVersionsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'App Versions Fetch';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    const CRON_TAB_DESCRIPTION = 'Fetches latest iOS and Android app versions from app stores. Fails when a store cannot be read, so a broken fetch is not mistaken for a stalled release';
+
     protected $signature = 'data:fetch-app-versions
                             {--dry-run : Show what would be fetched without making changes}';
 
