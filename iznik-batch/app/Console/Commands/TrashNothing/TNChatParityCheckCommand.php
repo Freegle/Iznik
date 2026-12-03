@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\TrashNothing;
 
+use App\Console\Concerns\OnCronJobsTab;
 use App\Services\LokiService;
 use App\Services\TrashNothing\Ingestion\ChatIngestPlan;
 use App\Services\TrashNothing\Ingestion\ChatMessageIngestionService;
@@ -28,6 +29,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'tn:chat-parity-check')]
 class TNChatParityCheckCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'TN Chat Parity';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
     /** How far behind real time the default window ends, so both paths and processing have settled. */
     private const LAG_MINUTES = 60;
 
