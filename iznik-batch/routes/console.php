@@ -1654,6 +1654,15 @@ Schedule::command('data:fetch-app-versions')
     ->appendOutputTo(cronLog('data:fetch-app-versions'))
     ->runInBackground();
 
+// Fails when an app has had no public store release for more than 14 days, which turns the
+// SysAdmin Cron Jobs tab red. Every CI job looked green while the weekly promotion stalled
+// for four weeks from 4 November 2026 (emulator tests failing, an App Store version Apple
+// would not accept), and nobody noticed until members on old builds hit a real problem.
+Schedule::command('data:check-app-releases')
+    ->hourly()
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('data:check-app-releases'));
+
 // Sync WhatJobs job listings from XML feeds into the jobs table.
 // V1: cron/whatjobs.php (hourly 08:00-22:00). With the Photon geocoder now
 // wired up, a cold-cache run hits Photon for ~60k unique (city,state,country)

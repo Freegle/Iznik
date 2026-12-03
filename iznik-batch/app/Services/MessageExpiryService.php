@@ -261,10 +261,10 @@ class MessageExpiryService
     protected function getExpiredCandidates(): \Illuminate\Support\Collection
     {
         // Candidates are the LIVE postings (messages_groups, Approved, not deleted), not the
-        // spatial index. MessageSpatialService keeps only the last RECENT_DAYS (31) of posts,
-        // while a group's expiry threshold is routinely longer (90 days by default; a WANTED
-        // with the default repost settings is 42), so a post read from the index lost its row
-        // before it ever came due and was never withdrawn: tens of thousands of live posts
+        // spatial index. MessageSpatialService keeps only the last RECENT_DAYS of posts,
+        // and a group's expiry threshold can be longer (a WANTED repeating every 30 days five
+        // times is 180), so a post read from the index can lose its row before it comes due
+        // and never be withdrawn. When the window was 31 days that was most posts: tens of thousands of live posts
         // three months to a year old on production (Discourse 9808/806).
         //
         // The scan is bounded to postings that arrived in the last AGE_EXPIRY_LOOKBACK_DAYS
