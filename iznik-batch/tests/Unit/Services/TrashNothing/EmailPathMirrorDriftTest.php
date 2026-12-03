@@ -85,7 +85,12 @@ class EmailPathMirrorDriftTest extends TestCase
         'handleChatNotificationReply' => '5ee34591ca68e1c9e4198be6e95f7a1fd925db4193a2ee975f61e9dd496381df',
         'handleDirectMail'            => '9706b32ca1635c4c6f541431a5f2aa0794ce7520dcc32fbbb048ca3b2581f508',
         'handleVolunteersMessage'     => 'b0f2d2fa61b4c49040aa4f2d415d1955bca66edc200119859d9faee7e7e819ed',
-        'createChatMessageFromEmail'  => '9766a4bdfa569235a3e74593c4cd0346fd3952cf90738bc194bbb95d4c29bf5f',
+        //
+        // Re-pinned on 3 December for master's e3fee86219: an email delivered twice with one
+        // Message-ID is made into one chat message, not two. The API path needs no change: it is
+        // idempotent on TN's chat message id (chat_messages_tn, "reason=duplicate", plan 3.4), so a
+        // record read twice is written once.
+        'createChatMessageFromEmail'  => '8ecded5315807230389e7a2d31fc150b863fc848b18729ff5915eb915ce44bad',
         'findRefMessage'              => 'e68355ad9a5e3313b6959bc01328f2c7bbe87fb3d414a81149dc021fafdc324e',
         'chatIsClosedToModerator'     => '8e633855b20b4c66171948de6398a2375bdb0a2dbd0f21d93f01be3fc1a105ab',
         'isUserInChat'                => 'a8cbc4861a373eee9a65bac460f9da100901337ca43356e539d0491980d3ea31',
