@@ -6,7 +6,10 @@ import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
 const CoverageReport = require('monocart-coverage-reports')
-const { coverageSourcePath } = require('../e2e/coverage-source-path.js')
+const {
+  coverageSourcePath,
+  coverageSourceFilter,
+} = require('../e2e/coverage-source-path.js')
 
 const MAIN_DIST = 'freegle-prod-local.localhost/_nuxt/m.js'
 const MODTOOLS_DIST = 'modtools-prod-local.localhost/_nuxt/t.js'
@@ -122,5 +125,30 @@ describe('same-named file in both apps', () => {
       'layouts/default.vue': '3/3',
       'modtools/layouts/default.vue': '6/1',
     })
+  })
+})
+
+describe('coverageSourceFilter', () => {
+  it('keeps main-site composables and stores, reported without a leading folder', () => {
+    // These were left out when the filter matched only "/composables/" and "/stores/".
+    expect(coverageSourceFilter('composables/useSuccessfulPosts.js')).toBe(true)
+    expect(coverageSourceFilter('stores/message.js')).toBe(true)
+  })
+
+  it('keeps ModTools sources and every Vue file', () => {
+    expect(coverageSourceFilter('modtools/composables/useModMe.js')).toBe(true)
+    expect(coverageSourceFilter('modtools/stores/modconfig.js')).toBe(true)
+    expect(coverageSourceFilter('components/MessageList.vue')).toBe(true)
+    expect(coverageSourceFilter('app.vue')).toBe(true)
+  })
+
+  it('leaves out other code and the files excluded on purpose', () => {
+    expect(coverageSourceFilter('node_modules/vue/dist/vue.js')).toBe(false)
+    expect(coverageSourceFilter('plugins/sentry.client.js')).toBe(false)
+    expect(coverageSourceFilter('mystores/x.js')).toBe(false)
+    expect(coverageSourceFilter('composables/useSuppressException.js')).toBe(
+      false
+    )
+    expect(coverageSourceFilter('components/ChatMobileNavbar.vue')).toBe(false)
   })
 })
