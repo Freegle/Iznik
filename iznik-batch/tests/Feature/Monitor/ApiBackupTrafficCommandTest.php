@@ -165,9 +165,9 @@ class ApiBackupTrafficCommandTest extends TestCase
         ]));
         $this->expectSentry(0);
 
+        // One expectation: an output line satisfies only one expectsOutputToContain.
         $this->artisan('monitor:api-backup-traffic')
-            ->expectsOutputToContain('all 23 judged hours of the last 24')
-            ->expectsOutputToContain('1 hour(s) left out: data-node maintenance')
+            ->expectsOutputToContain('all 23 judged hours of the last 24 (no other node over 10%). 1 hour(s) left out: data-node maintenance')
             ->assertExitCode(0);
     }
 
