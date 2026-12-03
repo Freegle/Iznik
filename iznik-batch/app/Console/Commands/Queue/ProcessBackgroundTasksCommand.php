@@ -43,6 +43,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Processes background tasks queued by the Go API server.
@@ -55,6 +56,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'queue:background-tasks')]
 class ProcessBackgroundTasksCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Background Task Queue';
+
+    const CRON_TAB_CATEGORY = 'System';
+
+    const CRON_TAB_DESCRIPTION = 'Processes tasks queued by Go API (push notifications, emails)';
+
     use GracefulShutdown;
     use PreventsOverlapping;
 

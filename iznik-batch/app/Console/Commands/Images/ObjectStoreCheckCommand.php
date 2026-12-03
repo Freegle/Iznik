@@ -9,6 +9,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Prove the object store works the way the edge relies on it: we can write,
@@ -27,6 +28,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'images:object-store-check')]
 class ObjectStoreCheckCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Image Store Probe';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
     protected $signature = 'images:object-store-check
                             {--report : Report a failure to Sentry as well as printing it (used by the schedule)}';
 

@@ -8,6 +8,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Fails when the jobs table is not showing WhatJobs' current feed, so the SysAdmin Cron Jobs tab
@@ -29,6 +30,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'integrations:check-whatjobs-freshness')]
 class CheckWhatJobsFreshnessCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'WhatJobs Feed Freshness';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    const CRON_TAB_DESCRIPTION = 'Fails when the newest job from WhatJobs is more than 48 hours old: the feed has stopped updating, or the sync has stopped. Turns this tab red, so a stale feed is noticed within two days rather than when every job looks old';
+
     protected $signature = 'integrations:check-whatjobs-freshness';
 
     protected $description = 'Fail when the jobs table is not showing the current WhatJobs feed';

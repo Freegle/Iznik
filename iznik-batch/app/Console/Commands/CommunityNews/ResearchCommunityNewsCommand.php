@@ -8,10 +8,17 @@ use App\Services\CommunityNews\CommunityNewsLimitReached;
 use App\Services\CommunityNews\CommunityNewsResearchService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'community-news:research')]
 class ResearchCommunityNewsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Community News: Research';
+
+    const CRON_TAB_CATEGORY = 'Newsfeed';
+
     protected $signature = 'community-news:research
                             {--area= : Only research this area id}
                             {--min-days= : Re-research an area only if last research is older than this many days}

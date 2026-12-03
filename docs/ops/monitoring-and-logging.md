@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-10-16
+last_reviewed: 2026-12-02
 owner: Freegle dev team
 covers:
   - docs/ops/reference/logging.md

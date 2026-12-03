@@ -7,10 +7,22 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'messages:contentcheck')]
 class ContentCheckCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Content Check';
+
+    const CRON_TAB_CATEGORY = 'Messages — Lifecycle';
+
+    // Each run is a loop that outlasts its one-minute schedule.
+    const CRON_TAB_MIN_INTERVAL = 2;
+
+    const CRON_TAB_DESCRIPTION = 'Runs content checks on pending messages, auto-approving clean ones and flagging the rest to mods';
+
     use GracefulShutdown;
 
     protected $signature = 'messages:contentcheck

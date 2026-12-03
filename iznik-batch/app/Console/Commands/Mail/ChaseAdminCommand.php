@@ -13,10 +13,19 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:admin:chase')]
 class ChaseAdminCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Admin Chase';
+
+    const CRON_TAB_CATEGORY = 'Email — Admin';
+
+    const CRON_TAB_DESCRIPTION = 'Reminds moderators about pending suggested admin emails (after 48h)';
+
     use GracefulShutdown;
     use PreventsOverlapping;
 

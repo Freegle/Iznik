@@ -14,6 +14,7 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Send the daily new-posts push notification.
@@ -38,6 +39,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'push:daily-posts')]
 class SendDailyPostsPushCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Daily Posts Push';
+
+    const CRON_TAB_CATEGORY = 'Push';
+
+    const CRON_TAB_DESCRIPTION = 'Daily app push of new nearby posts; every 30 min in a 7:30am-12pm window with a once-per-day guard';
+
     use GracefulShutdown;
     use PreventsOverlapping;
 
