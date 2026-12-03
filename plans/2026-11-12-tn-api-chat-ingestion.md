@@ -980,8 +980,9 @@ Decided while building, for review:
   message, none a post: the duplicate purge had deleted each since, one a second send of the same
   text, two a forgotten member's, whose cleared texts all repeat each other. It now counts a raw
   copy with no link and no post type as matched, chat message deleted since.
-- **Not built yet:** the `db` side's drop counts from Loki, compared per reason with the feed's
-  extras, which needs the real feed; and photos.
+- **Built 3 December:** the `db` side's drop counts from Loki (`ChatEmailDrops`), compared per
+  reason with what `plan()` drops among the records with no email. Tested on fixtures; it needs the
+  real feed, with `to_email`, to mean anything. **Not built yet:** photos.
 
 **Changed for the endpoint TN built** (7.1, 2 December). Done on `tn-chat-api`, each item as its own
 commit, all tested:

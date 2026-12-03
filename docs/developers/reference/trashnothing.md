@@ -984,7 +984,12 @@ path's row after it was written: a hold a moderator has since approved or reject
 text cleared when the sender was forgotten. A `to_fd_user_id` that is not the member the address
 gives is listed too; the address wins. On batch-prod it reads the
 incoming archive (`--email-side=archive`); on yesterday it reads the raw mail kept beside each chat
-message (`--email-side=db`), which lasts about two days, and `--apply` there writes the API rows
+message (`--email-side=db`), which lasts about two days. That keeps only mail that made a message,
+so there the email path's drops are read from its routed Loki entries (`ChatEmailDrops`: a TN
+member's own address to one `TnChatAddress` reads as chat) and compared, as counts per reason, with
+what `plan()` drops among the records with no email. A count that differs fails the run, apart from
+reasons only the API path gives (`tn-*`, `duplicate`) and auto-replies, which the gate leaves to
+email; an unreadable Loki fails it too. `--apply` there writes the API rows
 for real to compare them (refused unless `FREEGLE_TN_PARITY_ALLOW_WRITES` is set). `--feed=email`
 builds, from each email, the record TN's feed should give for it (`SyntheticChatFeed`), so our side can
 be tested on real mail before TN serves the feed. It prints ids,
