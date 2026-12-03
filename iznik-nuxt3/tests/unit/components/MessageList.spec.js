@@ -2,10 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import {
-  reduceSuccessful,
-  showSuccessful,
-} from '~/composables/useSuccessfulPosts'
 
 const mockGroupStore = {
   get: vi.fn(),
@@ -386,80 +382,9 @@ describe('MessageList', () => {
   })
 
   describe('successful messages', () => {
-    // The rules live in composables/useSuccessfulPosts.js, which MessageList uses for its feed.
-    const post = (id, successful = false, extra = {}) => ({
-      id,
-      successful,
-      ...extra,
-    })
-    const ids = (list) => list.map((m) => m.id)
-
-    it('keeps a taken post only when none of the four kept before it is taken', () => {
-      const list = [
-        post(1),
-        post(2, true), // kept: nothing taken among the four before it
-        post(3),
-        post(4, true), // dropped: post 2 is among the last four kept
-        post(5),
-        post(6),
-        post(7),
-        post(8, true), // kept: the last four kept are 3, 5, 6, 7
-      ]
-      expect(ids(reduceSuccessful(list))).toEqual([1, 2, 3, 5, 6, 7, 8])
-    })
-
-    it('drops a taken post at the very top so the feed opens on something available', () => {
-      expect(ids(reduceSuccessful([post(1, true), post(2)]))).toEqual([2])
-    })
-
-    it('passes through a list with nothing taken, and copes with no list', () => {
-      expect(ids(reduceSuccessful([post(1), post(2)]))).toEqual([1, 2])
-      expect(reduceSuccessful(undefined)).toEqual([])
-    })
-
-    const weekAgoTs = Date.parse('2026-12-01T00:00:00Z')
-    const recent = '2026-12-05T00:00:00Z'
-    const old = '2026-11-20T00:00:00Z'
-
-    it('always shows an available post', () => {
-      expect(
-        showSuccessful(post(1, false, { arrival: old }), {
-          myid: 1,
-          selectedType: 'Offer',
-          weekAgoTs,
-        })
-      ).toBe(true)
-    })
-
-    it('shows the poster their own taken post, whatever the view or age', () => {
-      const mine = post(1, true, { fromuser: 7, arrival: old })
-      expect(
-        showSuccessful(mine, { myid: 7, selectedType: 'Offer', weekAgoTs })
-      ).toBe(true)
-    })
-
-    it('shows another member a taken post only in the all-types view and only for a week', () => {
-      const theirs = (arrival) => post(1, true, { fromuser: 9, arrival })
-      expect(
-        showSuccessful(theirs(recent), {
-          myid: 7,
-          selectedType: 'All',
-          weekAgoTs,
-        })
-      ).toBe(true)
-      expect(
-        showSuccessful(theirs(old), { myid: 7, selectedType: 'All', weekAgoTs })
-      ).toBe(false)
-      expect(
-        showSuccessful(theirs(recent), {
-          myid: 7,
-          selectedType: 'Offer',
-          weekAgoTs,
-        })
-      ).toBe(false)
-    })
-
-    it('is what MessageList uses for its feed', () => {
+    // The rules are tested in tests/unit/composables/useSuccessfulPosts.spec.js; this checks the
+    // feed uses them.
+    it('uses useSuccessfulPosts for its feed', () => {
       const src = readFileSync(
         resolve(process.cwd(), 'components/MessageList.vue'),
         'utf8'
