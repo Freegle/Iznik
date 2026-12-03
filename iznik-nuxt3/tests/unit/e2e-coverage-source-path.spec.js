@@ -52,13 +52,18 @@ describe('same-named file in both apps', () => {
   const mainSrc = 'a1\na2\na3\n'
   const modSrc = 'b1\nb2\nb3\nb4\nb5\nb6\n'
 
-  const entry = (url, srcText, hitLines) => {
+  const entry = (
+    url,
+    srcText,
+    hitLines,
+    sourceFile = '../../../layouts/default.vue'
+  ) => {
     const lines = srcText.trim().split('\n')
     const code = lines.map((_, i) => `f${i}();`).join('\n')
     const map = {
       version: 3,
       file: 'x.js',
-      sources: ['../../../layouts/default.vue'],
+      sources: [sourceFile],
       sourcesContent: [srcText],
       names: [],
       mappings: lines.map((_, i) => (i ? 'AACA' : 'AAAA')).join(';'),
@@ -116,6 +121,43 @@ describe('same-named file in both apps', () => {
         ])
     )
 
+  it('counts main-site and ModTools composables through the real filter', async () => {
+    // monocart names each source (coverageSourcePath) before it filters it, so the filter must
+    // keep composables/x.js from the main site and modtools/composables/y.js from ModTools.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcr-'))
+    const mcr = new CoverageReport({
+      name: 'test',
+      outputDir: dir,
+      reports: ['lcovonly'],
+      lcov: true,
+      sourcePath: coverageSourcePath,
+      sourceFilter: coverageSourceFilter,
+    })
+    await mcr.add([
+      entry(
+        `http://${MAIN_DIST}`,
+        mainSrc,
+        [0],
+        '../../../composables/useThing.js'
+      ),
+      entry(
+        `http://${MODTOOLS_DIST}`,
+        modSrc,
+        [0],
+        '../../../composables/useModThing.js'
+      ),
+      entry(`http://${MAIN_DIST}`, mainSrc, [0], '../../../stores/mobile.js'),
+    ])
+    await mcr.generate()
+    const lcov = fs.readFileSync(path.join(dir, 'lcov.info'), 'utf8')
+    fs.rmSync(dir, { recursive: true, force: true })
+    const files = Object.keys(perFile(lcov))
+
+    expect(files).toContain('composables/useThing.js')
+    expect(files).toContain('modtools/composables/useModThing.js')
+    expect(files).not.toContain('stores/mobile.js')
+  })
+
   it('reports both files, the same whichever app finished first', async () => {
     const a = perFile(await lcovFor(false))
     const b = perFile(await lcovFor(true))
@@ -150,5 +192,20 @@ describe('coverageSourceFilter', () => {
       false
     )
     expect(coverageSourceFilter('components/ChatMobileNavbar.vue')).toBe(false)
+    expect(coverageSourceFilter('composables/useUppyRetryCoalesce.js')).toBe(
+      false
+    )
+    expect(coverageSourceFilter('composables/useHaptics.js')).toBe(false)
+    expect(coverageSourceFilter('pages/give/mobile/photos.vue')).toBe(false)
+    expect(coverageSourceFilter('components/GeneratedAvatar.vue')).toBe(false)
+    expect(coverageSourceFilter('components/' + 'a'.repeat(300) + '.vue')).toBe(
+      false
+    )
+  })
+
+  it('leaves out the app-only store and session restore', () => {
+    expect(coverageSourceFilter('stores/mobile.js')).toBe(false)
+    expect(coverageSourceFilter('composables/useSessionRestore.js')).toBe(false)
+    expect(coverageSourceFilter('stores/message.js')).toBe(true)
   })
 })

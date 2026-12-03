@@ -93,6 +93,11 @@ function coverageSourceFilter(sourcePath) {
     // 53d476e3d (22.048%). Excluded from Playwright only; the unit
     // spec pins both variants by name and covers the file 100%.
     !sourcePath.includes('GeneratedAvatar') &&
+    // stores/mobile: the app's start-up, push notifications and deep links. Its own header says
+    // it does nothing on the web, so Playwright, which runs the web build, never reaches it.
+    !sourcePath.includes('stores/mobile.js') &&
+    // useSessionRestore: Android Block Store; every call is behind an Android platform check.
+    !sourcePath.includes('useSessionRestore') &&
     sourcePath.length < 300
   )
 }
