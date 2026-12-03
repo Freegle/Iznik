@@ -20,6 +20,9 @@ use Carbon\CarbonImmutable;
  *   3. outcome: both made a message, or neither did (fails), apart from what 3.1 explains;
  *   4. content: where both made one, the same chat, sender, type, post, text and hold (fails).
  *
+ * On the database side, given the email path's drops from Loki, layer 3 also compares drops as
+ * counts per reason with the API path's for the records that have no email (fails).
+ *
  * Layer 5, the Loki entries, is not compared here yet.
  *
  * Reports ids, kinds, reasons and field names, never text.
@@ -30,6 +33,24 @@ class ChatParityChecker
     private const EXPLAINED_SKIPS = [
         ChatMessageIngestionService::REASON_SENDER_UNKNOWN,
         ChatMessageIngestionService::REASON_SENDER_NOT_IN_CHAT,
+    ];
+
+    /** Reasons only the API path gives, so the email path's count of them is always none. */
+    private const API_ONLY_REASONS = [
+        ChatMessageIngestionService::REASON_SENDER_UNKNOWN,
+        ChatMessageIngestionService::REASON_SENDER_NOT_IN_CHAT,
+        ChatMessageIngestionService::REASON_NO_ADDRESS,
+        ChatMessageIngestionService::REASON_ADDRESS_NOT_CARRIED,
+        ChatMessageIngestionService::REASON_DUPLICATE,
+    ];
+
+    /**
+     * Drops of mail the routing gate leaves to the email path whatever the cutover (plan 4.3), so
+     * TN's feed need not carry it, and a count that differs is not a difference between the paths.
+     */
+    private const LEFT_TO_EMAIL_REASONS = [
+        ChatMessageIngestionService::REASON_AUTO_REPLY_TO_CHAT,
+        ChatMessageIngestionService::REASON_AUTO_REPLY,
     ];
 
     /**
@@ -53,8 +74,12 @@ class ChatParityChecker
      * @param  array<string, array>  $emails  From ChatEmailInventory, keyed by the email's own id.
      * @param  list<TnChatMessage>  $records  The feed over a window a little wider than the emails'.
      * @param  array{0: string, 1: string}  $window  The emails' window, for which records count as extras.
+     * @param  array<string, int>|null  $emailDrops  The email path's drops in the window by reason, from
+     *                                               Loki (ChatEmailDrops), when the emails cannot show
+     *                                               them: the database side keeps only mail that made a
+     *                                               message. Null compares no drops.
      */
-    public function check(array $emails, array $records, array $window): ChatParityReport
+    public function check(array $emails, array $records, array $window, ?array $emailDrops = null): ChatParityReport
     {
         $report = new ChatParityReport;
         ['pairs' => $pairs, 'ambiguous' => $ambiguous] = $this->matcher->pair($emails, $records);
@@ -80,10 +105,18 @@ class ChatParityChecker
         }
 
         [$from, $to] = [strtotime($window[0]), strtotime($window[1])];
+        $apiDrops = [];
         foreach ($unpaired as $record) {
             $date = $record->date !== null ? strtotime($record->date) : null;
             if ($date !== null && ($date < $from || $date > $to)) {
                 continue;
+            }
+
+            if ($emailDrops !== null) {
+                $plan = $this->ingestion->plan($record);
+                if (!$plan->writes() && $plan->reason() !== null) {
+                    $apiDrops[$plan->reason()] = ($apiDrops[$plan->reason()] ?? 0) + 1;
+                }
             }
 
             $report->count('extra', $record->address->describe());
@@ -96,7 +129,40 @@ class ChatParityChecker
             }
         }
 
+        if ($emailDrops !== null) {
+            $this->compareDrops($report, $emailDrops, $apiDrops);
+        }
+
         return $report;
+    }
+
+    /**
+     * Layer 3 for mail the email path dropped, as counts per reason: a dropped mail left no row to
+     * pair a record with, so on the database side the records it would have paired with are among
+     * those with no email (plan 5.6). The API path's reasons are the email path's own strings, so
+     * the counts compare directly.
+     *
+     * @param  array<string, int>  $emailDrops
+     * @param  array<string, int>  $apiDrops  For the records in the window with no email.
+     */
+    private function compareDrops(ChatParityReport $report, array $emailDrops, array $apiDrops): void
+    {
+        $reasons = array_unique(array_merge(array_keys($emailDrops), array_keys($apiDrops)));
+        sort($reasons);
+
+        foreach ($reasons as $reason) {
+            $row = ['reason' => $reason, 'email' => $emailDrops[$reason] ?? 0, 'api' => $apiDrops[$reason] ?? 0];
+
+            if (in_array($reason, self::API_ONLY_REASONS, true)) {
+                $report->note('drops_explained', $row + ['why' => 'api-only']);
+            } elseif (in_array($reason, self::LEFT_TO_EMAIL_REASONS, true)) {
+                $report->note('drops_explained', $row + ['why' => 'left-to-email']);
+            } elseif ($row['email'] === $row['api']) {
+                $report->note('drops_agree', $row);
+            } else {
+                $report->fail('drops', $row);
+            }
+        }
     }
 
     private function compare(ChatParityReport $report, string $logId, array $email, TnChatMessage $record): void
