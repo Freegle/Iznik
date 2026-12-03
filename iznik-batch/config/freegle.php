@@ -514,6 +514,12 @@ return [
         // reaches TN, and 750ms per faked request would add minutes).
         'min_request_interval_us' => (int) EnvSetting::env('FREEGLE_TN_MIN_REQUEST_INTERVAL_US', 750000),
 
+        // After a 429, TrashNothingRateLimiter holds every TN request back, in every process, for
+        // the response's Retry-After, or back_off_seconds when it has none, and never longer than
+        // max_back_off_seconds.
+        'back_off_seconds' => (int) EnvSetting::env('FREEGLE_TN_BACK_OFF_SECONDS', 60),
+        'max_back_off_seconds' => (int) EnvSetting::env('FREEGLE_TN_MAX_BACK_OFF_SECONDS', 900),
+
         // Post-cutover coverage verification — tn:verify-email-coverage.
         // See plans/tn-api-post-ingestion.md section S.
         'verify_coverage' => [

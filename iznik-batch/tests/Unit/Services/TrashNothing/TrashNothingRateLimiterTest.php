@@ -106,6 +106,76 @@ class TrashNothingRateLimiterTest extends TestCase
         $this->assertLessThan(0.1, microtime(true) - $start);
     }
 
+    public function test_a_429_holds_back_every_process_until_its_retry_after(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'tn-rate');
+
+        try {
+            $seen  = new TrashNothingRateLimiter(minIntervalUs: 1_000, stateFile: $file);
+            $other = new TrashNothingRateLimiter(minIntervalUs: 1_000, stateFile: $file);
+
+            $this->assertTrue($other->await(), 'Nothing is held before a 429.');
+
+            $seen->noteStatus(429, '1');
+
+            $this->assertFalse($other->await(), 'A 429 seen in one process must hold back the others.');
+            $this->assertFalse($seen->await());
+            $this->assertNotNull($other->holdUntil());
+
+            usleep(1_100_000);
+
+            $this->assertTrue($other->await(), 'The hold ends at the time Retry-After gave.');
+            $this->assertNull($other->holdUntil());
+        } finally {
+            @unlink($file);
+        }
+    }
+
+    public function test_only_a_429_holds_requests_back(): void
+    {
+        $limiter = new TrashNothingRateLimiter(minIntervalUs: 0);
+
+        foreach ([200, 400, 401, 403, 404, 500, 503] as $status) {
+            $limiter->noteStatus($status, '60');
+        }
+
+        $this->assertTrue($limiter->await());
+        $this->assertNull($limiter->holdUntil());
+    }
+
+    public function test_a_zero_interval_still_holds_this_process_after_a_429(): void
+    {
+        $limiter = new TrashNothingRateLimiter(minIntervalUs: 0);
+
+        $limiter->noteStatus(429, '30');
+
+        $this->assertFalse($limiter->await());
+    }
+
+    public function test_the_hold_follows_retry_after_within_its_bounds(): void
+    {
+        config([
+            'freegle.trashnothing.back_off_seconds' => 60,
+            'freegle.trashnothing.max_back_off_seconds' => 900,
+        ]);
+
+        $cases = [
+            'seconds'      => ['120', 120],
+            'an HTTP date' => [gmdate('D, d M Y H:i:s \G\M\T', time() + 300), 300],
+            'none'         => [null, 60],
+            'unreadable'   => ['soon', 60],
+            'too long'     => ['86400', 900],
+            'in the past'  => [gmdate('D, d M Y H:i:s \G\M\T', time() - 300), 1],
+        ];
+
+        foreach ($cases as $name => [$header, $expected]) {
+            $limiter = new TrashNothingRateLimiter(minIntervalUs: 0);
+            $limiter->noteStatus(429, $header);
+
+            $this->assertEqualsWithDelta(microtime(true) + $expected, $limiter->holdUntil(), 2, "Retry-After: {$name}");
+        }
+    }
+
     public function test_ratings_and_user_changes_share_one_budget_with_the_posts_sync(): void
     {
         // Both syncers must draw on the SAME limiter, so a ratings backlog
@@ -123,10 +193,11 @@ class TrashNothingRateLimiterTest extends TestCase
                 parent::__construct(minIntervalUs: 0);
             }
 
-            public function await(): void
+            public function await(): bool
             {
                 $this->calls++;
-                parent::await();
+
+                return parent::await();
             }
         };
 
