@@ -215,6 +215,10 @@ import { useNearbyStore } from '~/stores/nearby'
 import { throttleFetches } from '~/composables/useThrottle'
 import { useMe } from '~/composables/useMe'
 import { useGroupHeaderCollapsed } from '~/composables/groupHeaderCollapse'
+import {
+  reduceSuccessful as reduceSuccessfulPosts,
+  showSuccessful,
+} from '~/composables/useSuccessfulPosts'
 import { useScrollDepth } from '~/composables/useScrollDepth'
 import { useFeedCountSync } from '~/composables/useFeedCountSync'
 import {
@@ -445,30 +449,9 @@ const group = computed(() => {
 // toggle it, and it is reset when the feed moves to another community.
 const groupHeaderCollapsed = useGroupHeaderCollapsed(group, myMemberships)
 
-const reduceSuccessful = computed(() => {
-  const ret = []
-
-  props.messagesForList.forEach((m) => {
-    if (m.successful) {
-      if (ret.length) {
-        const lastfour = ret.slice(-4)
-        let gotSuccessful = false
-
-        lastfour.forEach((m) => {
-          gotSuccessful |= m.successful
-        })
-
-        if (!gotSuccessful) {
-          ret.push(m)
-        }
-      }
-    } else {
-      ret.push(m)
-    }
-  })
-
-  return ret
-})
+const reduceSuccessful = computed(() =>
+  reduceSuccessfulPosts(props.messagesForList)
+)
 
 const filteredMessagesToShow = computed(() => {
   const ret = []
@@ -484,22 +467,15 @@ const filteredMessagesToShow = computed(() => {
   for (let i = 0; i < reduceSuccessful.value?.length; i++) {
     const m = reduceSuccessful.value[i]
 
-    if (wantMessage(m)) {
-      let addIt = true
-
-      if (m.successful) {
-        if (myid.value === m.fromuser) {
-          addIt = true
-        } else if (props.selectedType !== 'All') {
-          addIt = false
-        } else if (Date.parse(m.arrival) < weekAgoTs) {
-          addIt = false
-        }
-      }
-
-      if (addIt) {
-        ret.push(m)
-      }
+    if (
+      wantMessage(m) &&
+      showSuccessful(m, {
+        myid: myid.value,
+        selectedType: props.selectedType,
+        weekAgoTs,
+      })
+    ) {
+      ret.push(m)
     }
   }
 
