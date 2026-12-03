@@ -10,6 +10,11 @@ use App\Services\TrashNothing\Ingestion\GroupPostIngestionService;
 use App\Services\TrashNothing\Ingestion\TnUserProvisioner;
 use App\Services\TrashNothing\Sync\PostSyncer;
 use App\Services\TrashNothing\Sync\TrashNothingRateLimiter;
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Middleware;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -997,5 +1002,39 @@ class PostSyncerTest extends TestCase
 
         $this->assertSame('developer-key', $client->getConfig()->getApiKey('api_key'));
         $this->assertNull($client->getConfig()->getApiKeyPrefix('api_key'), 'sent bare, no Bearer prefix');
+    }
+
+    /**
+     * A 429 from the public API holds the posts sync back: the run stops as at any failed page,
+     * and the next run, and a post lookup, send nothing until the Retry-After has passed.
+     */
+    public function test_a_429_from_the_posts_feed_holds_back_the_next_requests(): void
+    {
+        $sent    = [];
+        $handler = HandlerStack::create(new MockHandler([
+            new Response(429, ['retry-after' => '120'], 'Too Many Requests'),
+        ]));
+        $handler->push(Middleware::history($sent));
+
+        $limiter = new TrashNothingRateLimiter(0);
+        $syncer  = new PostSyncer(
+            dryRun: true,
+            localTesting: false,
+            apiKey: 'developer-key',
+            apiBaseUrl: 'https://example.invalid',
+            loki: app(LokiService::class),
+            rateLimiter: $limiter,
+            httpClient: new Client(['handler' => $handler]),
+        );
+
+        [$count, $maxDate] = $syncer->sync('2026-11-17T09:00:00Z', '2026-11-17T10:00:00Z');
+
+        $this->assertSame([0, null], [$count, $maxDate]);
+        $this->assertEqualsWithDelta(microtime(true) + 120, $limiter->holdUntil(), 2, 'Retry-After is read whatever its case.');
+
+        $syncer->sync('2026-11-17T09:00:00Z', '2026-11-17T10:00:00Z');
+        $this->assertSame('error', $syncer->lookupPostById('123')['status']);
+
+        $this->assertCount(1, $sent, 'Nothing more is sent while held back.');
     }
 }
