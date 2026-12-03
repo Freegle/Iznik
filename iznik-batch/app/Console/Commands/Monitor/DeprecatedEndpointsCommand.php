@@ -8,6 +8,7 @@ use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Nightly: for every deprecated apiv2 endpoint whose x-sunset date has passed,
@@ -20,6 +21,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'monitor:deprecated-endpoints')]
 class DeprecatedEndpointsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Deprecated Endpoint Monitor';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
+    const CRON_TAB_DESCRIPTION = 'Reports usage of deprecated API endpoints';
+
     protected $signature = 'monitor:deprecated-endpoints';
 
     protected $description = 'Reports which sunset apiv2 endpoints are now unused (retire) or still called (chase)';

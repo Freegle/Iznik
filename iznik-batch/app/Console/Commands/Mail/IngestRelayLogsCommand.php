@@ -6,6 +6,7 @@ use App\Services\Mail\RelayLogIngestService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Read the outbound relay's maillog into logs_emails.
@@ -21,6 +22,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'mail:relay-logs:ingest')]
 class IngestRelayLogsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Mail Relay Logs';
+
+    const CRON_TAB_CATEGORY = 'Email — Bounces';
+
     protected $signature = 'mail:relay-logs:ingest
         {--dry-run : Parse and report without writing any rows}';
 

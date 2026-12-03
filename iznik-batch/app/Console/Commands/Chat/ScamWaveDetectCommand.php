@@ -6,6 +6,7 @@ use App\Services\ChatScamWaveService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Every 15 minutes: look for the same chat text arriving from many senders, and mail
@@ -15,6 +16,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'chat:scam-wave-detect')]
 class ScamWaveDetectCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Scam Wave Detection';
+
+    const CRON_TAB_CATEGORY = 'Spam / Abuse';
+
     protected $signature = 'chat:scam-wave-detect
         {--window=30 : How many minutes back to look}
         {--no-mail : Print the report without mailing it}';

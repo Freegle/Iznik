@@ -6,6 +6,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Nightly: finds chats with recent messages in which a live participant has no
@@ -26,6 +27,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'monitor:chat-roster')]
 class ChatRosterCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Chat Roster Check';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
     protected $signature = 'monitor:chat-roster';
 
     protected $description = 'Raises a Sentry error for chats where a live participant has no roster row, so is never emailed';

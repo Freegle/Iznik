@@ -8,6 +8,7 @@ use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Outcome-based monitoring for scheduled tasks: asserts that jobs actually did
@@ -34,6 +35,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'monitor:scheduled-outcomes')]
 class MonitorScheduledOutcomesCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Scheduled-Outcome Monitor';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
+    const CRON_TAB_DESCRIPTION = 'Outcome-based monitor: asserts each scheduled job\'s side effects happened within its freshness window';
+
     protected $signature = 'monitor:scheduled-outcomes {--only= : Evaluate only the check with this slug}';
 
     protected $description = 'Asserts scheduled tasks did their work; alerts Sentry on outcome breaches';

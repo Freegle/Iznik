@@ -14,6 +14,7 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Send the daily new-posts push notification.
@@ -38,6 +39,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'push:daily-posts')]
 class SendDailyPostsPushCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Daily Posts Push';
+
+    const CRON_TAB_CATEGORY = 'Push';
+
+    const CRON_TAB_DESCRIPTION = 'Daily app push of new nearby posts; every 30 min in a 7:30am-12pm window with a once-per-day guard';
+
     use GracefulShutdown;
     use PreventsOverlapping;
 
@@ -258,9 +267,16 @@ class SendDailyPostsPushCommand extends Command
         // passing the push tracker. We call with mode=daily so the frequency
         // filter accepts any positive emailfrequency (not only immediate=-1),
         // matching the scope of the daily email digest.
-        $allPosts = $digestService->getPostsForUser($user, $tracker, UnifiedDigestService::MODE_DAILY);
+        $loaded = $digestService->loadPostsForUser($user, $tracker, UnifiedDigestService::MODE_DAILY);
+        $allPosts = $loaded['posts'];
 
         if ($allPosts->isEmpty()) {
+            // Everything examined was held back by the reach gate. The gate rows count toward the
+            // load cap, so the cursor must move over them or a window of 500 of them never moves.
+            // The push keeps no held-back list: a post the gate held back is not pushed later.
+            if (! $dryRun && $loaded['examined'] !== null) {
+                $this->advanceCursor($tracker, collect([(object) $loaded['examined']]));
+            }
             return 'no_posts';
         }
 

@@ -11,6 +11,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Proves that copied archive images are served from our bucket, the way members get them.
@@ -26,6 +27,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'azure-archive:check-serving')]
 class CheckServingCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Azure Archive Serving Check';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
     public const RESULT_KEY = 'azure_archive_serving_check';
 
     protected $signature = 'azure-archive:check-serving
