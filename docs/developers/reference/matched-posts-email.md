@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-12
+last_reviewed: 2026-12-02
 owner: Freegle dev team
 covers:
   - iznik-server-go/message/postmatches.go
@@ -72,6 +72,11 @@ This is a **separate** mail from the daily digest's relevance ranking
    both channels) and bumps `lastrelevantcheck`. The subject/notification title
    mirror each other: "Someone is offering: <item>" for one match, "Freegle
    matches for you" for several.
+
+   Matches are open posts from the Browse index, so a match can be up to 90 days
+   past its last repost. `--backfill` drives on the last 31 days of arrivals
+   (`MessageSpatialService::PREVIOUS_RECENT_DAYS`), not the whole index: a post two
+   months old is not "new".
 
 ## Dedup ledger
 
