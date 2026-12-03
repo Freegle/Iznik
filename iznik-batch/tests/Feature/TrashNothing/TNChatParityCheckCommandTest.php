@@ -302,6 +302,25 @@ class TNChatParityCheckCommandTest extends TestCase
         $this->check()->expectsOutputToContain('Records with no email')->assertExitCode(0);
     }
 
+    public function test_a_record_with_no_email_from_one_tn_member_to_another_fails(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathWrote($logId, 'See you at six.');
+        $tnMember = $this->createTestUser(['tnuserid' => random_int(50_000_000, 99_999_999)]);
+        $freegler = $this->createTestUser();
+        $domain = config('freegle.mail.user_domain');
+        $this->feed([
+            $this->record($logId),
+            $this->record((string) Str::uuid(), ['subject' => 'Hello', 'to_email' => "tn-{$tnMember->id}@{$domain}"]),
+            $this->record((string) Str::uuid(), ['subject' => 'Hi there', 'to_email' => "fd-{$freegler->id}@{$domain}"]),
+        ]);
+
+        $this->check()
+            ->expectsOutputToContain('[FAIL] Layer 2, records that should never be in the feed: 1')
+            ->expectsOutputToContain('"why":"between-tn-members"')
+            ->assertExitCode(1);
+    }
+
     public function test_an_email_two_records_fit_equally_is_not_guessed_and_fails_coverage(): void
     {
         $logId = (string) Str::uuid();

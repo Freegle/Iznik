@@ -447,12 +447,14 @@ class ChatParityChecker
 
     private function isBetweenTnMembers(TnChatMessage $record): bool
     {
+        // The recipient is the uid in the address TN mailed (plan 3.2), or TN's to_fd_user_id without one.
+        $recipientId = $record->address->recipientId ?? $record->toFdUserId;
         if (!in_array($record->kind, [TnChatMessage::KIND_POST_REPLY, TnChatMessage::KIND_USER_MESSAGE], true)
-            || $record->fdRecipientUserId === null) {
+            || $recipientId === null) {
             return false;
         }
 
-        $recipient = \App\Models\User::find($record->fdRecipientUserId);
+        $recipient = \App\Models\User::find($recipientId);
 
         return $recipient !== null && $recipient->isTrashNothingAccount();
     }
