@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\TrashNothing;
 
+use App\Console\Concerns\OnCronJobsTab;
 use App\Models\ChatMessageTn;
 use App\Services\LokiService;
 use App\Services\TrashNothing\Ingestion\ChatIngestPlan;
@@ -31,6 +32,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'tn:verify-chat-coverage')]
 class TNVerifyChatCoverageCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'TN Chat Coverage';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
     protected $signature = 'tn:verify-chat-coverage
                             {--date-min= : Start of the window (ISO-8601, UTC)}
                             {--date-max= : End of the window (ISO-8601, UTC)}
