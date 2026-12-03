@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-28
+last_reviewed: 2026-12-02
 covers:
   - iznik-batch/app/Services/Ripple/**
   - iznik-batch/tests/Unit/Services/Ripple/ResumedReachTest.php
@@ -982,7 +982,7 @@ The same applies to `removeStaleAndRetract`, and to a reject at home.
 A community switching ripple-out off retracts the same way - see §4a.
 
 When a post genuinely leaves the browsable set - deleted, withdrawn, expired, rejected on its
-origin group, or aged out - `removeStaleAndRetract` drops its reach row and retracts every
+origin group, or aged out (90 days after its last live arrival, `MessageSpatialService::RECENT_DAYS`) - `removeStaleAndRetract` drops its reach row and retracts every
 rippled-in copy. Absence from `messages_spatial` alone does not trigger this: a live post can
 be absent while the index job is down or mid-run, so the expander asks the source tables
 whether each absent post still belongs in the index (`stillQualifyForIndex`, which shares its

@@ -28,10 +28,13 @@ MAINT_DB_ROUTING_INTERNAL_PORT="${MAINT_DB_ROUTING_INTERNAL_PORT:-8197}"
 MAINT_DB_ROUTING_PROBE="${MAINT_DB_ROUTING_PROBE:-/v1/group-proximity?lat=51.5&lng=-0.1&groupid=21250&mode=drive}"
 MAINT_DB_ROUTING_TIMEOUT="${MAINT_DB_ROUTING_TIMEOUT:-900}"
 MAINT_DB_MONIT_HOLD="${MAINT_DB_MONIT_HOLD:-iznik-spatial-go iznik-routing-go mysqld mysql mysql_processes}"
-# Given back after the reboot, before the API: the API is monitored last, once the spatial and
-# routing servers answer, so the load balancer never sends members to a node that cannot
-# evaluate reach.
-MAINT_DB_MONIT_RESTORE="${MAINT_DB_MONIT_RESTORE:-mysqld mysql mysql_processes iznik-spatial-go iznik-routing-go}"
+# Given back as soon as monit is running again after the reboot.
+MAINT_DB_MONIT_RESTORE="${MAINT_DB_MONIT_RESTORE:-mysqld mysql mysql_processes}"
+# Given back only once each answers on its port, and before the API. The API is monitored last,
+# so the load balancer never sends members to a node that cannot evaluate reach.
+MAINT_DB_MONIT_AFTER_HEALTH="${MAINT_DB_MONIT_AFTER_HEALTH:-iznik-spatial-go iznik-routing-go}"
+# Where monit's checks live on a data node. A service's start program is read from here.
+MAINT_DB_MONIT_CONF="${MAINT_DB_MONIT_CONF:-/etc/monit/conf.d/*.conf}"
 # How long a restarted API must keep the same process, with monit reporting it OK, before it
 # counts as back. monit's own check can restart a process the run has already seen answer.
 MAINT_DB_API_STABLE_S="${MAINT_DB_API_STABLE_S:-150}"
@@ -146,7 +149,7 @@ db_preflight() {
     c=$(http_code "$h" "http://127.0.0.1:$MAINT_DB_ROUTING_INTERNAL_PORT$MAINT_DB_ROUTING_PROBE"); [ "$c" = 200 ] || die "$h: routing internal route answers $c"
     monit_snapshot "$h" "$RUN_DIR/monit-$(short_name "$h").before"
     monit_all_ok "$h" "$RUN_DIR/monit-$(short_name "$h").before"
-    [ "$h" = "$T" ] && monit_has "$h" "$RUN_DIR/monit-$(short_name "$h").before" iznik-server-go $MAINT_DB_MONIT_HOLD $MAINT_DB_MONIT_RESTORE
+    [ "$h" = "$T" ] && monit_has "$h" "$RUN_DIR/monit-$(short_name "$h").before" iznik-server-go $MAINT_DB_MONIT_HOLD $MAINT_DB_MONIT_RESTORE $MAINT_DB_MONIT_AFTER_HEALTH
   done
   svc_snapshot "$T" "$RUN_DIR/services-$TS.before"
 
@@ -255,8 +258,15 @@ api_stable() {  # <host> <pid> <expected write address>
 # start it when the check is monitored again, so after a reboot nothing would.
 start_if_down() {  # <host> <monit service> <process name as pgrep -x sees it>
   local h=$1 svc=$2 proc=$3
+  # Started with monit's own start program, but not through monit. `monit start` also monitors
+  # the service, and each monit command wakes the daemon for another check, so a server that
+  # takes a minute to open its port failed its check, was mailed as failed and was restarted
+  # once (3 December 2026: spatial twice and the API once on one reboot). The caller monitors
+  # the service once it answers.
   if $DRY || [ -z "$(rq "$h" "pgrep -x $proc")" ]; then
-    act "$h" "start $svc (not running)" "monit start $svc" || die "$h: monit start $svc failed"
+    act "$h" "start $svc (not running), not yet monitored" \
+      "c=\$(sed -n '/^check [a-z]* $svc /,/^check /s/^ *start program *= *\"\\(.*\\)\" *\$/\\1/p' $MAINT_DB_MONIT_CONF | head -1); [ -n \"\$c\" ] || { echo 'no start program for $svc in monit' >&2; exit 1; }; eval \"\$c\" </dev/null >/dev/null 2>&1" \
+      || die "$h: could not start $svc"
   else
     info "$h: $svc already running"
   fi
@@ -335,10 +345,12 @@ db_verify_services() {
   # monit's routing grace reports a dead routing server as OK: ask it directly.
   wait_http "$T" "http://127.0.0.1:$MAINT_DB_ROUTING_PORT/health" "$MAINT_DB_ROUTING_TIMEOUT" "routing /health"
   wait_http "$T" "http://127.0.0.1:$MAINT_DB_ROUTING_INTERNAL_PORT$MAINT_DB_ROUTING_PROBE" 120 "routing internal route"
+  # shellcheck disable=SC2086
+  monit_monitor "$T" $MAINT_DB_MONIT_AFTER_HEALTH
   # Only now the API, which the load balancer marks UP as soon as it answers.
   start_if_down "$T" iznik-server-go iznik-server-go
-  monit_monitor "$T" iznik-server-go
   wait_http "$T" "http://127.0.0.1:$MAINT_DB_API_PORT/api/group" 300 "API"
+  monit_monitor "$T" iznik-server-go
   $DRY && return 0
   api_w=$(envval "$ENV_T" MYSQL_HOST)
   api_stable "$T" "$(rq "$T" "pgrep -o -x iznik-server-go")" "$api_w"
@@ -440,9 +452,11 @@ db_run() {  # <target>
   #    The API is left out here; db_verify_services starts it once reach can be answered.
   #    Its monit check is "onreboot nostart" (ops/hosts/monit/db-node/conf.d/api.conf), so monit
   #    never starts it after the reboot; the unmonitor below makes sure of that state rather
-  #    than trusting it.
+  #    than trusting it. The spatial and routing servers are held the same way until they
+  #    answer, so monit neither mails nor restarts a server that is still starting.
   act "$T" "start the monit daemon" "systemctl start monit" || die "$T: could not start monit"
-  monit_unmonitor "$T" iznik-server-go
+  # shellcheck disable=SC2086
+  monit_unmonitor "$T" iznik-server-go $MAINT_DB_MONIT_AFTER_HEALTH
   # shellcheck disable=SC2086
   monit_monitor "$T" $MAINT_DB_MONIT_RESTORE
   db_verify_services
