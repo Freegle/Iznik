@@ -39,6 +39,39 @@ class TNChatParityCheckCommandTest extends TestCase
         $this->poster = $this->createTestUser();
         $this->member = $this->createTestUser(['tnuserid' => random_int(50_000_000, 99_999_999)]);
         $this->chat = $this->createTestChatRoom($this->poster, $this->member);
+
+        // The database side reads the email path's drops from Loki: none, unless a test says.
+        config(['freegle.loki.query_url' => self::LOKI]);
+        Http::fake([self::LOKI . '/*' => fn () => Http::response(['status' => 'success', 'data' => ['result' => [[
+            'stream' => ['source' => 'incoming_mail'],
+            'values' => array_map(fn (array $l, int $i) => [(string) (1_763_375_400_000_000_000 + $i), json_encode($l)], $this->lokiDrops, array_keys($this->lokiDrops)),
+        ]]]])]);
+    }
+
+    private const LOKI = 'http://loki.example.invalid:3100';
+
+    /** The email path's routed Loki entries for the mail it dropped in the window. */
+    private array $lokiDrops = [];
+
+    /** A drop the email path logged for a TN member's mail to a chat that does not exist. */
+    private function emailPathDroppedNoChat(): void
+    {
+        $this->lokiDrops[] = [
+            'envelope_from' => 'member-g1@user.trashnothing.com',
+            'envelope_to' => "notify-999999999-{$this->member->id}@" . config('freegle.mail.user_domain'),
+            'subject' => 'Re: OFFER: Chair (Town)',
+            'routing_outcome' => 'Dropped',
+            'routing_reason' => 'Reply to non-existent chat',
+        ];
+    }
+
+    /** TN's record for that mail: no email kept it, and the API path drops it the same way. */
+    private function recordToNoChat(): array
+    {
+        return $this->record((string) Str::uuid(), [
+            'subject' => 'Re: OFFER: Chair (Town)',
+            'to_email' => "notify-999999999-{$this->member->id}@" . config('freegle.mail.user_domain'),
+        ]);
     }
 
     protected function tearDown(): void
@@ -319,6 +352,64 @@ class TNChatParityCheckCommandTest extends TestCase
             ->expectsOutputToContain('[FAIL] Layer 2, records that should never be in the feed: 1')
             ->expectsOutputToContain('"why":"between-tn-members"')
             ->assertExitCode(1);
+    }
+
+    public function test_database_side_drops_that_agree_per_reason_pass(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathWrote($logId, 'See you at six.');
+        $this->emailPathDroppedNoChat();
+        $this->feed([$this->record($logId), $this->recordToNoChat()]);
+
+        $this->check()
+            ->expectsOutputToContain('[ok]   Layer 3, drops per reason that differ')
+            ->expectsOutputToContain('{"reason":"Reply to non-existent chat","email":1,"api":1}')
+            ->assertExitCode(0);
+    }
+
+    public function test_database_side_drops_that_differ_per_reason_fail(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathWrote($logId, 'See you at six.');
+        $this->emailPathDroppedNoChat();
+        $this->emailPathDroppedNoChat();
+        $this->feed([$this->record($logId), $this->recordToNoChat()]);
+
+        $this->check()
+            ->expectsOutputToContain('[FAIL] Layer 3, drops per reason that differ')
+            ->expectsOutputToContain('{"reason":"Reply to non-existent chat","email":2,"api":1}')
+            ->assertExitCode(1);
+    }
+
+    public function test_drops_only_the_api_path_makes_are_listed_not_failed(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathWrote($logId, 'See you at six.');
+        $this->feed([$this->record($logId), $this->record((string) Str::uuid(), ['subject' => 'Hello', 'to_email' => null])]);
+
+        $this->check()
+            ->expectsOutputToContain('{"reason":"tn-no-address","email":0,"api":1,"why":"api-only"}')
+            ->assertExitCode(0);
+    }
+
+    public function test_an_unreadable_loki_fails_the_database_side(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathWrote($logId, 'See you at six.');
+        $this->feed([$this->record($logId)]);
+        config(['freegle.loki.query_url' => null]);
+
+        $this->check()->expectsOutputToContain('could not be read from Loki in full')->assertExitCode(1);
+    }
+
+    public function test_a_feed_built_from_the_email_compares_no_drops(): void
+    {
+        $this->emailPathWrote((string) Str::uuid(), 'See you at six.');
+        $this->emailPathDroppedNoChat();
+
+        $this->check('db', ['--feed' => 'email'])
+            ->doesntExpectOutputToContain('Layer 3, drops per reason')
+            ->assertExitCode(0);
     }
 
     public function test_an_email_two_records_fit_equally_is_not_guessed_and_fails_coverage(): void

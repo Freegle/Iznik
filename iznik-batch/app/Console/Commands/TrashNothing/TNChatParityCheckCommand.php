@@ -7,6 +7,7 @@ use App\Services\TrashNothing\Ingestion\ChatIngestPlan;
 use App\Services\TrashNothing\Ingestion\ChatMessageIngestionService;
 use App\Services\TrashNothing\Ingestion\TnChatMessage;
 use App\Services\TrashNothing\Sync\ChatMessageSyncer;
+use App\Services\TrashNothing\Verify\ChatEmailDrops;
 use App\Services\TrashNothing\Verify\ChatEmailInventory;
 use App\Services\TrashNothing\Verify\ChatParityChecker;
 use App\Services\TrashNothing\Verify\ChatParityReport;
@@ -48,7 +49,7 @@ class TNChatParityCheckCommand extends Command
 
     protected $description = 'Compare TN chat messages the email path wrote with what the API path would write from TN\'s feed.';
 
-    public function handle(ChatEmailInventory $inventory, LokiService $loki): int
+    public function handle(ChatEmailInventory $inventory, ChatEmailDrops $drops, LokiService $loki): int
     {
         $side = (string) $this->option('email-side');
         if (!in_array($side, ['archive', 'db'], true)) {
@@ -103,14 +104,26 @@ class TNChatParityCheckCommand extends Command
             }
         }
 
+        // The database keeps only mail that made a message, so the email path's drops come from its
+        // routed Loki entries (plan 5.6). A feed built from the email has a record only for that mail.
+        $emailDrops = null;
+        if ($side === 'db' && !$synthesize) {
+            $emailDrops = $drops->fromLoki($from, $to);
+            if ($emailDrops === null) {
+                $this->error('The email path\'s drops could not be read from Loki in full, so they cannot be compared.');
+
+                return Command::FAILURE;
+            }
+        }
+
         if ($this->option('apply')) {
             $this->applyAll($records, $emails['entries']);
         }
 
         $report = (new ChatParityChecker(new ChatMessageIngestionService(true)))
-            ->check($emails['entries'], $records, [$from->toIso8601ZuluString(), $to->toIso8601ZuluString()]);
+            ->check($emails['entries'], $records, [$from->toIso8601ZuluString(), $to->toIso8601ZuluString()], $emailDrops);
 
-        $this->print($report, $emails['stats'], count($records));
+        $this->print($report, $emails['stats'], count($records), $emailDrops !== null);
 
         // Nothing compared is not a pass: the window has no TN chat mail in it, most often because
         // it is outside the two days a snapshot keeps.
@@ -197,7 +210,7 @@ class TNChatParityCheckCommand extends Command
         return [$from, $to];
     }
 
-    private function print(ChatParityReport $report, array $stats, int $records): void
+    private function print(ChatParityReport $report, array $stats, int $records, bool $dropsCompared): void
     {
         if ($this->option('json')) {
             $this->line(json_encode($report->toArray() + ['stats' => $stats, 'records' => $records], JSON_PRETTY_PRINT));
@@ -219,12 +232,18 @@ class TNChatParityCheckCommand extends Command
             'outcome' => ['Layer 3, one path wrote and the other did not', true],
             'content' => ['Layer 4, both wrote but differ', true],
             'extras' => ['Layer 2, records that should never be in the feed', true],
+            'drops' => ['Layer 3, drops per reason that differ: the email path\'s from Loki, the API path\'s for records with no email', true],
+            'drops_agree' => ['Drops per reason that agree', false],
+            'drops_explained' => ['Drops only one path makes, not compared', false],
             'explained' => ['Explained: the TN id rule (3.1), or a change to the email path\'s row since it was written', false],
             'email_extra_text' => ['The email had more text than the record', false],
             'unverifiable' => ['Could not be compared', false],
             'shared_message_id' => ['Mails sharing a Message-ID, so one raw copy is linked to several chat messages', false],
             'recipient_differs' => ['TN\'s to_fd_user_id is not the member the address gives, which wins (3.2)', false],
         ];
+        if (!$dropsCompared) {
+            unset($sections['drops']);
+        }
         foreach ($sections as $key => [$title, $isFailure]) {
             $items = $isFailure ? $report->failures($key) : $report->notes($key);
             if ($items === [] && !$isFailure) {
