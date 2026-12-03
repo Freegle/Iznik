@@ -1064,7 +1064,11 @@ requests (four once `FREEGLE_TN_READ_CHAT_FEED` reads the chat feed), which
 TN allows a key. The limiter keeps the time of the last request in a file under
 `storage/framework`, locked with `flock()`, so anything else using the key on the same host
 (`tn:chat-parity-check`, `tn:verify-chat-coverage`, `tn:backfill-user-ids`) waits its turn
-rather than adding to the rate. TN can also call the "kick" API for an immediate run. Each
+rather than adding to the rate. A 429 from either of TN's APIs holds every TN request on the host
+back for the response's `Retry-After`, or `FREEGLE_TN_BACK_OFF_SECONDS` (60) without one, and never
+longer than `FREEGLE_TN_MAX_BACK_OFF_SECONDS` (900). While held, nothing is sent: a feed read
+counts as a page that could not be read, so the stored date does not move, and a member lookup
+counts as a failure to ask. TN can also call the "kick" API for an immediate run. Each
 run synchronizes:
 
 **A request covers one day at most.** `/ratings`, `/user-changes` and `/posts/all` answer 400 to a
