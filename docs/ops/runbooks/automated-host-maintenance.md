@@ -153,11 +153,13 @@ around a reboot. No step lets writes or reads fail while the node is down.
 9. Start monit, take the API off it at once, and monitor every other service explicitly. The
    API's monit check is `onreboot nostart`, because monit's default starts every service after
    a reboot whatever was unmonitored before it; that put an API in front of members before its
-   routing server could answer. Start the spatial and
-   routing servers if they are not running: monit checks them only through their ports,
-   so it neither starts them when monitored again nor restarts routing for 15 minutes.
+   routing server could answer. The spatial and routing servers are taken off monit in the
+   same step. Start them if they are not running, with the start program from their monit
+   check but not through monit, so that monit does not check a server that is still starting,
+   mail it as failed and restart it.
    Wait for spatial `/health`, routing `/health` and its internal route (monit's grace
-   would report a dead routing server as OK). Only then start and monitor the API, since
+   would report a dead routing server as OK), then monitor both. Only then start the API,
+   and monitor it once it answers, since
    the load balancer sends members to it as soon as it answers, and an API whose routing
    server is down fails every reach question. Verify the API, its boot line, no panics in
    its log, and monit all OK.
