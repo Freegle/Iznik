@@ -61,17 +61,18 @@ class NotifyMatchedPostsCommand extends Command
 
             if ($backfill) {
                 // Catch up the already-open backlog (the scheduled run only drives
-                // on the last fresh_window_minutes of arrivals). Walk the whole
-                // messages_spatial open-age window (RECENT_DAYS) in bounded time
-                // slices: a single buildNotifications over tens of thousands of
+                // on the last fresh_window_minutes of arrivals). Walk the last
+                // PREVIOUS_RECENT_DAYS of arrivals in bounded time slices, not the
+                // whole 90-day Browse window: "a new post matches yours" about a post
+                // two months old is not news. Slices: a single buildNotifications over tens of thousands of
                 // drivers overflows the IN(...) queries and idles the DB
                 // connection out during its long apiv2 phase ("server has gone
                 // away"). Each slice inherits the spatial open-age via freshPosts.
                 $slice = (int) config('freegle.matched.backfill_slice_minutes', 360);
-                $start = $now->copy()->subDays(MessageSpatialService::RECENT_DAYS);
+                $start = $now->copy()->subDays(MessageSpatialService::PREVIOUS_RECENT_DAYS);
                 $this->warn(sprintf(
                     'BACKFILL: %d-day open-age window in %d-minute slices.',
-                    MessageSpatialService::RECENT_DAYS,
+                    MessageSpatialService::PREVIOUS_RECENT_DAYS,
                     $slice
                 ));
 

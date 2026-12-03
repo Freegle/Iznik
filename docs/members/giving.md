@@ -120,6 +120,12 @@ interval (often a few days). If your post has rippled out to other communities, 
 have to wait for the newest one to catch up: as soon as any community it is on has reached
 its interval, you can repost.
 
+## How long your post shows
+
+Most communities repost your post for you a few times. After the last repost it stays on
+Browse for a time your community's settings decide, never more than 90 days. If it has not
+gone, use **Repost** in My Posts to put it back at the top.
+
 Freegle is first come, not an auction. It is good manners to reply to everyone, even if
 just to say it has gone.
 
