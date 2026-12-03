@@ -865,9 +865,11 @@ Schedule::command('chats:process-spam')
 // reaches Freegle seconds after it is posted on TN. /posts/all lists every post TN has,
 // including the ones it holds until a Freegle community approves them.
 //
-// A run takes three to five seconds, mostly the three requests TrashNothingRateLimiter spaces
-// 750ms apart, so ten seconds leaves a gap between runs and uses about a sixth of the two
-// requests a second TN allows a key. The command's own limits are in minutes, not runs
+// A run takes three to five seconds, mostly its three requests (four once
+// FREEGLE_TN_READ_CHAT_FEED reads /chat-messages) that TrashNothingRateLimiter spaces 750ms
+// apart, so ten seconds leaves a gap between runs and uses about a fifth of the two requests a
+// second TN allows a key. The limiter's state is a file, so the chat parity and coverage checks,
+// which read the feed in processes of their own, wait their turn behind tn:sync. The command's own limits are in minutes, not runs
 // (TNSyncCommand::FEED_HOLD_*_MINUTES, TnUserProvisioner::LOOKUP_*_MINUTES), so they do not
 // change with this. TN can also call the "kick" API for an immediate run, for example after
 // sending a chat message.
@@ -915,6 +917,29 @@ Schedule::command('tn:verify-email-coverage --recent=70 --auto-ingest --ingest-c
     ->withoutOverlapping(30)
     ->when(fn () => (bool) config('freegle.trashnothing.ingest_posts_via_api', false))
     ->appendOutputTo(cronLog('tn:verify-email-coverage-recent'))
+    ->runInBackground();
+
+// Compare TN chat messages the email path wrote with what the API path would write from TN's
+// chat-messages feed, over the hour ending an hour ago, so both paths and chats:process-incoming
+// have settled. See plans/2026-11-12-tn-api-chat-ingestion.md 5.3. Only during the parallel run:
+// once the API path writes, the email path no longer routes TN chat mail and there is nothing to
+// compare, and tn:verify-chat-coverage takes over.
+Schedule::command('tn:chat-parity-check')
+    ->hourlyAt(17)
+    ->withoutOverlapping(60)
+    ->when(fn () => (bool) config('freegle.trashnothing.read_chat_feed', false)
+        && ! (bool) config('freegle.trashnothing.ingest_chat_via_api', false))
+    ->appendOutputTo(cronLog('tn:chat-parity-check'))
+    ->runInBackground();
+
+// After the chat cutover: every archived TN chat email of a kind the cutover moved must have been
+// written from the feed or skipped on purpose. The email path no longer routes it, so a miss is a
+// message nobody received, and the run fails. See plans/2026-11-12-tn-api-chat-ingestion.md 5.4.
+Schedule::command('tn:verify-chat-coverage')
+    ->hourlyAt(23)
+    ->withoutOverlapping(60)
+    ->when(fn () => (bool) config('freegle.trashnothing.ingest_chat_via_api', false))
+    ->appendOutputTo(cronLog('tn:verify-chat-coverage'))
     ->runInBackground();
 
 // Give a recent TN API post's poster the membership ingestion failed to write. Each repair is

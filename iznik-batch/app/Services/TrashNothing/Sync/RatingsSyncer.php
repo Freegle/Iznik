@@ -23,7 +23,7 @@ class RatingsSyncer
         private readonly string $apiBaseUrl,
         private readonly LokiService $loki,
         // Shared with the other TN syncers — TN rate-limits per API key and one
-        // tn:sync run calls three endpoints with the same key, so a throttle
+        // tn:sync run calls up to four endpoints with the same key, so a throttle
         // that only paces this class's own requests protects nothing.
         private readonly ?TrashNothingRateLimiter $rateLimiter = null,
     ) {}
@@ -159,7 +159,11 @@ class RatingsSyncer
             return is_array($payload) ? ($payload['ratings'] ?? []) : [];
         }
 
-        ($this->rateLimiter ?? app(TrashNothingRateLimiter::class))->await();
+        $limiter = $this->rateLimiter ?? app(TrashNothingRateLimiter::class);
+        if (!$limiter->await()) {
+            Log::warning('TN sync: ratings not read on page ' . $page . ': TN asked us to back off');
+            return null;
+        }
 
         $response = Http::get("{$this->apiBaseUrl}/ratings", [
             'key'      => $this->apiKey,
@@ -168,6 +172,7 @@ class RatingsSyncer
             'date_min' => $from,
             'date_max' => $to,
         ]);
+        $limiter->noteStatus($response->status(), $response->header('Retry-After'));
 
         if (!$response->successful()) {
             Log::error('TN sync: ratings API failed on page ' . $page, ['status' => $response->status()]);

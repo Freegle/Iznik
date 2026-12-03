@@ -40,7 +40,7 @@ class UserChangesSyncer
         private readonly string $apiBaseUrl,
         private readonly LokiService $loki,
         // Shared with the other TN syncers — TN rate-limits per API key and one
-        // tn:sync run calls three endpoints with the same key, so a throttle
+        // tn:sync run calls up to four endpoints with the same key, so a throttle
         // that only paces this class's own requests protects nothing.
         private readonly ?TrashNothingRateLimiter $rateLimiter = null,
         // Log each response whole, to see what TN is answering. Off unless asked for: a body names
@@ -662,7 +662,11 @@ class UserChangesSyncer
             return is_array($payload) ? ($payload['changes'] ?? []) : [];
         }
 
-        ($this->rateLimiter ?? app(TrashNothingRateLimiter::class))->await();
+        $limiter = $this->rateLimiter ?? app(TrashNothingRateLimiter::class);
+        if (!$limiter->await()) {
+            Log::warning('TN sync: user-changes not read on page ' . $page . ': TN asked us to back off');
+            return null;
+        }
 
         $response = Http::get("{$this->apiBaseUrl}/user-changes", [
             'key'      => $this->apiKey,
@@ -671,6 +675,7 @@ class UserChangesSyncer
             'date_min' => $from,
             'date_max' => $to,
         ]);
+        $limiter->noteStatus($response->status(), $response->header('Retry-After'));
 
         // The response only: the request's URL holds the API key.
         if ($this->logResponses) {
