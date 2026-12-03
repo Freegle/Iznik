@@ -7,6 +7,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Hourly stats mail to geeks@ while a lockdown is active, and a final summary once after
@@ -18,6 +19,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'lockdown:report')]
 class LockdownReportCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Lockdown Report';
+
+    const CRON_TAB_CATEGORY = 'Spam / Abuse';
+
     protected $signature = 'lockdown:report {--closing : Send the final summary for the incident that just closed}';
 
     protected $description = 'Mail geeks@ a stats report for the active (or just-closed) lockdown incident';

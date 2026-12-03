@@ -93,9 +93,8 @@ post as a clearance.
   (`app_*_version_*_fetched` in `config` records each successful read), because the old date
   stays in `config`. One failed request only warns. A red fetch row means the store page or
   API changed, not that a release stalled.
-- The tab shows only commands listed in `iznik-server-go/housekeeper/housekeeper.go`
-  (`cronJobs`). A scheduled command missing from that list still records its exit code, but
-  nothing displays it.
+- Both show on the tab through the `OnCronJobsTab` trait on their commands; see
+  [cron-jobs-tab.md](cron-jobs-tab.md).
 - When Apple will not accept a version, the version page in App Store Connect often says
   nothing. The reason is in the error a review submission returns. In November 2026 it was a
   new age rating question (`socialMedia`) left unanswered.

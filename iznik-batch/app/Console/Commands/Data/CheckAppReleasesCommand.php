@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Data;
 
+use App\Console\Concerns\OnCronJobsTab;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +22,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'data:check-app-releases')]
 class CheckAppReleasesCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'App Store Releases';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    const CRON_TAB_DESCRIPTION = 'Fails when Freegle or ModTools has had no public App Store or Google Play release for more than 14 days: the weekly promotion is stuck (emulator tests failing, or Apple refusing the version). Turns this tab red';
+
     protected $signature = 'data:check-app-releases';
 
     protected $description = 'Fail when an app has had no public store release for more than 14 days';

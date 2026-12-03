@@ -8,10 +8,19 @@ use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'locations:fix-skewed')]
 class FixSkewedLocationsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Fix Skewed Locations';
+
+    const CRON_TAB_CATEGORY = 'Locations';
+
+    const CRON_TAB_DESCRIPTION = 'Fixes locations where latitude and longitude are swapped (and updates referenced messages)';
+
     use GracefulShutdown, LogsBatchJob;
 
     protected $signature = 'locations:fix-skewed

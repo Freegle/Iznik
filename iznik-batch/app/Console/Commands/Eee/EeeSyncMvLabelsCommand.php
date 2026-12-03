@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Push fresh EEELabel rows from microactions to the eee-browser labels DB.
@@ -30,6 +31,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'eee:sync-mv-labels')]
 class EeeSyncMvLabelsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'EEE MV Label Sync';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
+    const CRON_TAB_DESCRIPTION = 'Syncs microvolunteering item-type labels for the EEE classifier';
+
     protected $signature = 'eee:sync-mv-labels
                             {--url=         : Override eee-browser URL (default: https://freegle-eee-browser.fly.dev)}
                             {--since=       : Only push rows newer than this YYYY-MM-DD HH:MM:SS (default: cached cursor)}

@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Runs every minute while a lockdown exists (plan 2026-09-27-lockdown-switch.md, section
@@ -32,6 +33,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'lockdown:tick')]
 class LockdownTickCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Lockdown';
+
+    const CRON_TAB_CATEGORY = 'Spam / Abuse';
+
     protected $signature = 'lockdown:tick';
 
     protected $description = 'Announce lockdown changes, record what is held, release held ChitChat';
