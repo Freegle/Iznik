@@ -322,7 +322,8 @@ describe('analyzePhotoQuality', () => {
 // was seen to stall with neither onload nor onerror, so the analysis reads the file once
 // with fetch and hands both detectors an in-memory blob: URL instead.
 describe('analyzePhotoQuality with a file URL', () => {
-  const FILE_URL = 'https://localhost/_capacitor_file_/data/cache/1000000033.1.jpg'
+  const FILE_URL =
+    'https://localhost/_capacitor_file_/data/cache/1000000033.1.jpg'
 
   beforeEach(() => {
     global.fetch = vi.fn().mockResolvedValue({

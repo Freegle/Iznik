@@ -215,10 +215,9 @@ async function connectAppWebView() {
         shellError = e
       }
       if (Date.now() > deadline) {
+        const why = shellError ? `: ${shellError.message}` : ''
         throw new Error(
-          `${APP_PACKAGE} did not come up with a WebView (pid ${appPid || 'none'})${
-            shellError ? `: ${shellError.message}` : ''
-          }`
+          `${APP_PACKAGE} did not come up with a WebView (pid ${appPid || 'none'})${why}`
         )
       }
       await new Promise((resolve) => setTimeout(resolve, 2000))
