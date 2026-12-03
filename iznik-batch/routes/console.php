@@ -352,9 +352,10 @@ Schedule::command('eee:classify-new --limit=1000')
 // Daily, not hourly: every figure is a rolling twelve-month aggregate, so intra-day
 // freshness would cost a heavy pass over messages joined to messages_eee, messages_items
 // and messages_outcomes and change nothing a reader could see. Runs after
-// eee:classify-new has had the night to catch up.
+// eee:classify-new has had the night to catch up. 05:50, after the hold the data-node
+// maintenance puts on the scheduler (BackupDrainWindowTest).
 Schedule::command('electricals:stats')
-    ->dailyAt('05:10')
+    ->dailyAt('05:50')
     ->withoutOverlapping(240)
     ->appendOutputTo(cronLog('electricals:stats'))
     ->runInBackground();
@@ -750,10 +751,10 @@ Schedule::command('purge:logs')
 
 // Daily syntactic email validation (last 30 days only).
 // V1: cron/email_validate.php
-// 05:20, after the Tuesday data-node maintenance gives the scheduler back (see
+// 05:30, after the data-node maintenance gives the scheduler back (see
 // BackupDrainWindowTest::test_no_once_a_day_job_fires_while_data_node_maintenance_holds_the_scheduler).
 Schedule::command('emails:validate')
-    ->dailyAt('05:20')
+    ->dailyAt('05:30')
     ->withoutOverlapping(360)
     ->appendOutputTo(cronLog('emails:validate'))
     ->runInBackground();
@@ -819,11 +820,11 @@ Schedule::command('chats:update-expected')
     ->runInBackground();
 
 // The nightly backstop: re-check every waiting message, catching anything the two
-// triggers above cannot see. 05:25 is clear of the backup drain window and of the hold
-// the Tuesday data-node maintenance puts on the scheduler (BackupDrainWindowTest keeps
+// triggers above cannot see. 05:35 is clear of the backup drain window and of the hold
+// the data-node maintenance puts on the scheduler (BackupDrainWindowTest keeps
 // it out of both).
 Schedule::command('chats:update-expected --full')
-    ->dailyAt('05:25')
+    ->dailyAt('05:35')
     ->withoutOverlapping(60)
     ->appendOutputTo(cronLog('chats:update-expected-full'))
     ->runInBackground();
@@ -1581,9 +1582,10 @@ Schedule::command('discourse:not-signed-up')
     ->runInBackground();
 
 // Update cached location names in user settings when the canonical name has changed.
-// V1: cron/users_remap.php (daily at 05:00)
+// V1: cron/users_remap.php (daily at 05:00). 05:55 here, after the hold the data-node
+// maintenance puts on the scheduler (BackupDrainWindowTest).
 Schedule::command('users:remap-locations')
-    ->dailyAt('05:00')
+    ->dailyAt('05:55')
     ->withoutOverlapping(360)
     ->appendOutputTo(cronLog('users:remap-locations'))
     ->runInBackground();
@@ -1779,9 +1781,10 @@ Schedule::command('purge:messages')
     ->appendOutputTo(cronLog('purge:messages'))
     ->runInBackground();
 
-// V1: cron/locations_skewwhiff.php
+// V1: cron/locations_skewwhiff.php. 05:50, after the hold the data-node maintenance puts
+// on the scheduler (BackupDrainWindowTest).
 Schedule::command('locations:fix-skewed')
-    ->dailyAt('05:00')
+    ->dailyAt('05:50')
     ->withoutOverlapping(360)
     ->appendOutputTo(cronLog('locations:fix-skewed'))
     ->runInBackground();
