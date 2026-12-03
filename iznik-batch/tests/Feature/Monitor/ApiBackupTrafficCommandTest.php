@@ -2,8 +2,10 @@
 
 namespace Tests\Feature\Monitor;
 
+use App\Console\Commands\Monitor\ApiBackupTrafficCommand;
 use Carbon\Carbon;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -27,6 +29,19 @@ class ApiBackupTrafficCommandTest extends TestCase
         config()->set('freegle.api_backup_traffic.max_hourly_share', 0.10);
         config()->set('freegle.api_backup_traffic.min_hourly_requests', 1000);
         Carbon::setTestNow('2026-10-11T05:40:00Z');
+        DB::table('cron_job_status')->where('command', ApiBackupTrafficCommand::MAINTENANCE_JOB)->delete();
+    }
+
+    /** A data-node maintenance run as freegle-maint records it through cron:record. */
+    private function maintenanceRan(string $started, ?string $finished): void
+    {
+        DB::table('cron_job_status')->insert([
+            'command' => ApiBackupTrafficCommand::MAINTENANCE_JOB,
+            'last_run_at' => $started,
+            'last_finished_at' => $finished,
+            'last_exit_code' => $finished === null ? null : 0,
+            'updated_at' => $started,
+        ]);
     }
 
     protected function tearDown(): void
@@ -137,6 +152,62 @@ class ApiBackupTrafficCommandTest extends TestCase
         $this->expectSentry(0);
 
         $this->artisan('monitor:api-backup-traffic')->assertExitCode(0);
+    }
+
+    public function test_the_hour_of_a_maintenance_run_is_left_out(): void
+    {
+        // 3 December 2026: the run stopped db3's API from 04:49 to 05:03 and db2 took
+        // 16% of the hour to 05:00. That is the run working, not clients stuck.
+        $this->maintenanceRan('2026-10-11 04:40:02', '2026-10-11 04:55:00');
+        $this->fakeLoki($this->lokiMatrix([
+            'db-3' => fn ($ago) => 100000,
+            'db-2' => fn ($ago) => $ago === 0 ? 20000 : 0,
+        ]));
+        $this->expectSentry(0);
+
+        $this->artisan('monitor:api-backup-traffic')
+            ->expectsOutputToContain('all 23 judged hours of the last 24')
+            ->expectsOutputToContain('1 hour(s) left out: data-node maintenance')
+            ->assertExitCode(0);
+    }
+
+    public function test_clients_left_on_the_backup_after_a_maintenance_run_still_alert(): void
+    {
+        // The run's own hour is left out; the hours after it are what the check is for.
+        $this->maintenanceRan('2026-10-11 01:40:00', '2026-10-11 02:06:00');
+        $this->fakeLoki($this->lokiMatrix([
+            'db-3' => fn ($ago) => 100000,
+            'db-2' => fn ($ago) => $ago <= 3 ? 30000 : 0,
+        ]));
+        // The hours ending 02:00 and 03:00 overlap the run and its settle time, and are left
+        // out. The hours ending 04:00 and 05:00 are judged.
+        $this->expectSentry(1, 'db-2 served over 10% of member API requests in 2 of the last 24 hours');
+
+        $this->artisan('monitor:api-backup-traffic')->assertExitCode(1);
+    }
+
+    public function test_a_maintenance_run_still_going_is_left_out_until_now(): void
+    {
+        $this->maintenanceRan('2026-10-11 04:40:00', null);
+        $this->fakeLoki($this->lokiMatrix([
+            'db-3' => fn ($ago) => 100000,
+            'db-2' => fn ($ago) => $ago === 0 ? 40000 : 0,
+        ]));
+        $this->expectSentry(0);
+
+        $this->artisan('monitor:api-backup-traffic')->assertExitCode(0);
+    }
+
+    public function test_an_older_maintenance_run_excuses_nothing_today(): void
+    {
+        $this->maintenanceRan('2026-10-08 04:40:00', '2026-10-08 05:06:00');
+        $this->fakeLoki($this->lokiMatrix([
+            'db-3' => fn ($ago) => 100000,
+            'db-2' => fn ($ago) => $ago === 0 ? 20000 : 0,
+        ]));
+        $this->expectSentry(1, 'db-2 served over 10%');
+
+        $this->artisan('monitor:api-backup-traffic')->assertExitCode(1);
     }
 
     public function test_the_busiest_node_is_taken_as_active(): void
