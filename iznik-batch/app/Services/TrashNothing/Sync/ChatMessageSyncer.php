@@ -274,7 +274,12 @@ class ChatMessageSyncer
             return is_array($payload) ? ($payload['messages'] ?? []) : [];
         }
 
-        ($this->rateLimiter ?? app(TrashNothingRateLimiter::class))->await();
+        $limiter = $this->rateLimiter ?? app(TrashNothingRateLimiter::class);
+        if (!$limiter->await()) {
+            Log::warning('TN sync: chat-messages not read on page ' . $page . ': TN asked us to back off');
+
+            return null;
+        }
 
         $response = Http::get("{$this->apiBaseUrl}/chat-messages", [
             'key' => $this->apiKey,
@@ -283,6 +288,7 @@ class ChatMessageSyncer
             'date_min' => $from,
             'date_max' => $to,
         ]);
+        $limiter->noteStatus($response->status(), $response->header('Retry-After'));
 
         if (!$response->successful()) {
             // Status only: the body of a chat feed could quote a member, and the URL holds the key.

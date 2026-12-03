@@ -159,7 +159,11 @@ class RatingsSyncer
             return is_array($payload) ? ($payload['ratings'] ?? []) : [];
         }
 
-        ($this->rateLimiter ?? app(TrashNothingRateLimiter::class))->await();
+        $limiter = $this->rateLimiter ?? app(TrashNothingRateLimiter::class);
+        if (!$limiter->await()) {
+            Log::warning('TN sync: ratings not read on page ' . $page . ': TN asked us to back off');
+            return null;
+        }
 
         $response = Http::get("{$this->apiBaseUrl}/ratings", [
             'key'      => $this->apiKey,
@@ -168,6 +172,7 @@ class RatingsSyncer
             'date_min' => $from,
             'date_max' => $to,
         ]);
+        $limiter->noteStatus($response->status(), $response->header('Retry-After'));
 
         if (!$response->successful()) {
             Log::error('TN sync: ratings API failed on page ' . $page, ['status' => $response->status()]);
