@@ -37,7 +37,10 @@
 @import '_design-tokens';
 
 html {
-  scroll-behavior: smooth;
+  /* Smooth scrolling only for people who have not asked their device to reduce motion. */
+  @media (prefers-reduced-motion: no-preference) {
+    scroll-behavior: smooth;
+  }
 }
 
 .strike {

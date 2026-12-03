@@ -7,10 +7,19 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'integrations:sync-whatjobs')]
 class SyncWhatJobsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'WhatJobs Sync';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    const CRON_TAB_DESCRIPTION = 'Imports WhatJobs XML job feeds, geocodes locations, filters spam, scores clickability';
+
     protected $signature = 'integrations:sync-whatjobs
                             {--dry-run : Parse feeds and count jobs without writing to database}
                             {--force : Rebuild even if the feeds are unchanged since the last run}

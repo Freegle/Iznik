@@ -8,10 +8,19 @@ use App\Services\Servers\KatapultClient;
 use App\Services\Servers\ServerSizingReport;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'servers:rightsize-report')]
 class RightsizeReportCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Server Sizing Report';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
+    const CRON_TAB_DESCRIPTION = 'Mails the weekly report on whether each rented server is the right size and which disks are filling';
+
     protected $signature = 'servers:rightsize-report
                             {--dry-run : Print the verdicts and send nothing}
                             {--no-review : Leave out the AI review}

@@ -6,10 +6,19 @@ use App\Services\VolunteeringDigestService;
 use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:volunteering-digest')]
 class SendVolunteeringDigestCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Volunteering Digest';
+
+    const CRON_TAB_CATEGORY = 'Email — Digests';
+
+    const CRON_TAB_DESCRIPTION = 'Weekly digest of nearby volunteering opportunities';
+
     use LogsBatchJob;
 
     protected $signature = 'mail:volunteering-digest

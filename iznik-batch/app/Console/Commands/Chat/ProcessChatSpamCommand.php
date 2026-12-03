@@ -8,10 +8,19 @@ use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'chats:process-spam')]
 class ProcessChatSpamCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Chat Spam Processing';
+
+    const CRON_TAB_CATEGORY = 'Spam / Abuse';
+
+    const CRON_TAB_DESCRIPTION = 'Warns innocent users who chatted with spammers; auto-rejects pending chat messages from probable spammers (>5 rejects/31 days, no approved messages, not a mod)';
+
     use GracefulShutdown, LogsBatchJob;
 
     protected $signature = 'chats:process-spam

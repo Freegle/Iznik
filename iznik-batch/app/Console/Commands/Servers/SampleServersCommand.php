@@ -5,10 +5,19 @@ namespace App\Console\Commands\Servers;
 use App\Services\Servers\ServerSampler;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'servers:sample')]
 class SampleServersCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Server Readings';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
+    const CRON_TAB_DESCRIPTION = 'Records load, processor time, memory and disk for each monitored host, for the weekly sizing report';
+
     protected $signature = 'servers:sample';
 
     protected $description = 'Record load, processor time, memory and disk for each monitored host';

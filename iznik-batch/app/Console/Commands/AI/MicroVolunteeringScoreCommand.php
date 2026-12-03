@@ -8,10 +8,19 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'microvolunteering:score')]
 class MicroVolunteeringScoreCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Microvolunteering Score';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
+    const CRON_TAB_DESCRIPTION = 'Scores microvolunteering actions by quorum verdict and promotes accurate users from Basic to Moderate trust';
+
     use PreventsOverlapping;
     use GracefulShutdown;
 

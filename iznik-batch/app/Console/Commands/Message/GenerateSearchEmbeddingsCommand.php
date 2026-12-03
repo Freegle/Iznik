@@ -9,6 +9,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Embeds saved search terms that have no row in users_searches_embeddings, or
@@ -25,6 +26,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'embeddings:searches')]
 class GenerateSearchEmbeddingsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Saved Search Embeddings';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
     use GracefulShutdown;
     use SingleInstanceLock;
 

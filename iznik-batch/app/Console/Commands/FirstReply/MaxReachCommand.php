@@ -6,6 +6,7 @@ use App\Services\FirstReply\MaxReachService;
 use App\Traits\SingleInstanceLock;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * firstreply:maxreach - fill in rippling_reach.max_polygon.
@@ -20,6 +21,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'firstreply:maxreach')]
 class MaxReachCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'First Reply: Max Reach';
+
+    const CRON_TAB_CATEGORY = 'Rippling';
+
     protected $signature = 'firstreply:maxreach
                             {--limit=200 : Reach rows to consider this run}
                             {--routing-budget=20 : Most routing-server calls this run may make. Most rows need none, because the final tick geometry is already inline in the cached schedule; this bounds the ones that do so a bad batch cannot turn into a fan-out}';

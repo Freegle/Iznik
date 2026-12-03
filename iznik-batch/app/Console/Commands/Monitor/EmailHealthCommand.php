@@ -7,6 +7,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Monitors incoming and outgoing email health.
@@ -33,6 +34,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'monitor:email-health')]
 class EmailHealthCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Email Health';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
+    const CRON_TAB_DESCRIPTION = 'Alerts if incoming/outgoing email flow drops below thresholds';
+
     protected $signature = 'monitor:email-health';
 
     protected $description = 'Checks incoming and outgoing email flow and fails if thresholds are breached';

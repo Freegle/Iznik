@@ -5,6 +5,7 @@ namespace App\Console\Commands\Google;
 use App\Services\Google\GoogleCheckResult;
 use App\Services\Google\SearchConsoleService;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Weekly Search Console check. See docs/developers/reference/google-housekeeping.md.
@@ -12,6 +13,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'google:search-console-check')]
 class SearchConsoleCheckCommand extends AbstractGoogleCheckCommand
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Search Console Check';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
     public const TASK_KEY = 'google-search-console';
 
     protected $signature = 'google:search-console-check

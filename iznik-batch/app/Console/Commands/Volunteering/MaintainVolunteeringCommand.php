@@ -6,10 +6,19 @@ use App\Services\VolunteeringMaintenanceService;
 use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'volunteering:maintain')]
 class MaintainVolunteeringCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Volunteering Maintenance';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    const CRON_TAB_DESCRIPTION = 'Maintains volunteering opportunities (expiry/renewal upkeep)';
+
     use LogsBatchJob;
 
     protected $signature = 'volunteering:maintain
