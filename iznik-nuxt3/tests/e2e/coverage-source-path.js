@@ -40,4 +40,61 @@ function coverageSourcePath(sourcePath, info) {
     : sourcePath
 }
 
-module.exports = { coverageSourcePath, OWNED_PREFIX }
+// Our application's own folders. A folder matches at the start of the path or after a slash: the
+// main site's sources are reported relative to iznik-nuxt3 (composables/useMe.js) and ModTools'
+// under modtools/ (modtools/composables/useModMe.js). Matching only "/composables/" left out
+// every main-site composable and store, so moving code out of a component into a composable
+// looked like lost coverage.
+const APP_DIRS = /(^|\/)(pages|components|layouts|composables|stores)\//
+
+// monocart calls this for each source after coverageSourcePath has named it.
+function coverageSourceFilter(sourcePath) {
+  return (
+    // Include files that look like our source code
+    (sourcePath.includes('.vue') || APP_DIRS.test(sourcePath)) &&
+    // Exclude problematic paths
+    !sourcePath.includes('node_modules/') &&
+    !sourcePath.includes('data:') &&
+    !sourcePath.includes('blob:') &&
+    // Sentry error-filter composable: its branches fire only
+    // on specific browser/3rd-party errors (Leaflet, Freestar,
+    // NotReadableError, etc.) that e2e tests don't trigger.
+    // Counting it in Playwright's denominator means every new
+    // error class we add drops coverage — Vitest unit tests
+    // cover it properly, so exclude from Playwright only.
+    !sourcePath.includes('useSuppressException') &&
+    // Uppy retry-coalesce composable: its branches fire only
+    // on Uppy upload errors / state-corruption exceptions
+    // that Playwright e2e flows don't trigger. Unit-tested
+    // via the host components; excluded from Playwright to
+    // avoid dragging per-job coverage down.
+    !sourcePath.includes('useUppyRetryCoalesce') &&
+    // ChatMobileNavbar: 198 relevant L+B, consistently 0%
+    // covered across every Playwright run (master + PR).
+    // It only renders in the mobile chat layout path that
+    // the e2e suite does not navigate into, so it is pure
+    // denominator noise. Unit tests cover it.
+    !sourcePath.includes('components/ChatMobileNavbar') &&
+    // useHaptics: native-only Capacitor haptic feedback;
+    // all methods are no-ops on web so Playwright never
+    // exercises them. Unit-tested via useHaptics.spec.js.
+    !sourcePath.includes('useHaptics') &&
+    // give/mobile/photos: app-only give-flow page for
+    // attaching photos before posting; Playwright e2e tests
+    // run against the web build and never navigate here.
+    // Unit-tested via pages/give/mobile/photos.spec.js.
+    !sourcePath.includes('give/mobile/photos') &&
+    // GeneratedAvatar: the variant is allVariants[hash(name) % 6],
+    // so the spots and tiles branches are reached only for two of
+    // the six variants, and whether a run happens to render a
+    // member whose name lands on one of them is chance. Those two
+    // lines alone swing the whole Playwright suite by ±0.07% -
+    // master failed against itself across 6ef68f343 (21.976%) and
+    // 53d476e3d (22.048%). Excluded from Playwright only; the unit
+    // spec pins both variants by name and covers the file 100%.
+    !sourcePath.includes('GeneratedAvatar') &&
+    sourcePath.length < 300
+  )
+}
+
+module.exports = { coverageSourcePath, coverageSourceFilter, OWNED_PREFIX }
