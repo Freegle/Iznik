@@ -2409,6 +2409,17 @@ func DeleteSession(c *fiber.Ctx) error {
 			sessionId = sid
 		}
 
+		// A JWT whose session has already gone names nothing to sign out. The web client sends the
+		// Authorization2 token too, and that may name a session that is still live: sign that one out
+		// rather than leave it valid on the server.
+		if sessionId > 0 {
+			var live int64
+			db.Table("sessions").Where("id = ? AND userid = ?", sessionId, myid).Count(&live)
+			if live == 0 {
+				sessionId = 0
+			}
+		}
+
 		// Fall back to the persistent token's id (NOT its series).
 		if sessionId == 0 {
 			if persistent := c.Get("Authorization2"); persistent != "" {

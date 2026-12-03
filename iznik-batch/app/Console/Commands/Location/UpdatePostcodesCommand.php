@@ -5,6 +5,7 @@ namespace App\Console\Commands\Location;
 use App\Services\PostcodeDirectoryService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Add new UK postcodes and refresh changed lat/lng from the ONS Postcode Directory.
@@ -13,6 +14,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'locations:update-postcodes')]
 class UpdatePostcodesCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Postcode Refresh';
+
+    const CRON_TAB_CATEGORY = 'Locations';
+
+    const CRON_TAB_DESCRIPTION = 'Downloads the ONS Postcode Directory and adds new postcodes / refreshes moved lat/lng in the locations table';
+
     protected $signature = 'locations:update-postcodes
                             {--file= : Path to an already-extracted ONSPD CSV (skips download)}
                             {--url= : Download this ONSPD zip instead of the newest release}

@@ -1669,6 +1669,13 @@ Schedule::command('jobs:generate-illustrations')
     ->appendOutputTo(cronLog('jobs:generate-illustrations'))
     ->runInBackground();
 
+// Rebuilds the SysAdmin Cron Jobs tab's list from this schedule (also run at container start).
+// Hourly, so a ->when() condition switched on or off shows within the hour.
+Schedule::command('cron:publish-tab')
+    ->hourlyAt(7)
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('cron:publish-tab'));
+
 // Fetch app versions from iOS App Store and Google Play - runs every 6 hours.
 // V1: cron/get_app_release_versions.php
 Schedule::command('data:fetch-app-versions')
@@ -1676,6 +1683,15 @@ Schedule::command('data:fetch-app-versions')
     ->withoutOverlapping(240)
     ->appendOutputTo(cronLog('data:fetch-app-versions'))
     ->runInBackground();
+
+// Fails when an app has had no public store release for more than 14 days, which turns the
+// SysAdmin Cron Jobs tab red. Every CI job looked green while the weekly promotion stalled
+// for four weeks from 4 November 2026 (emulator tests failing, an App Store version Apple
+// would not accept), and nobody noticed until members on old builds hit a real problem.
+Schedule::command('data:check-app-releases')
+    ->hourly()
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('data:check-app-releases'));
 
 // Sync WhatJobs job listings from XML feeds into the jobs table.
 // V1: cron/whatjobs.php (hourly 08:00-22:00). With the Photon geocoder now

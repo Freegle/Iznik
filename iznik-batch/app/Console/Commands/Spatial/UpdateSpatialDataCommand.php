@@ -9,10 +9,19 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
 use RuntimeException;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'spatial:update-data')]
 class UpdateSpatialDataCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Spatial Data Update';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    const CRON_TAB_DESCRIPTION = 'Downloads the OSM extracts for the UK, Ireland and the Crown Dependencies, checks every region has roads, and rebuilds the deprivation quintiles';
+
     /**
      * The name and signature of the console command.
      */

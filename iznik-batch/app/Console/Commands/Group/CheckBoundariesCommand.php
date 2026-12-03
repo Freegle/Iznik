@@ -6,10 +6,19 @@ use App\Services\GroupBoundaryService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'groups:check-boundaries')]
 class CheckBoundariesCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Boundary Geometry Check';
+
+    const CRON_TAB_CATEGORY = 'Groups & Chats';
+
+    const CRON_TAB_DESCRIPTION = 'Validates each Freegle group\'s CGA/DPA polygon intersection against authority 74579; emails geeks on error';
+
     protected $signature = 'groups:check-boundaries
                             {--dry-run : Report how many groups would be checked without running checks}';
 

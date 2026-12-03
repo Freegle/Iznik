@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-17
+last_reviewed: 2026-12-03
 owner: Freegle dev team
 ---
 
@@ -83,8 +83,9 @@ TLS certificates, and it deletes `grastate.dat`, which trips the reboot gate abo
    SST". Until "ready for connections" appears, `mysql` cannot connect; that is the transfer
    in progress, not a hang.
 6. Confirm with `mysql -e "SHOW STATUS LIKE 'wsrep_local_state_comment'"` (Synced) and
-   `wsrep_cluster_size`, then `systemctl start monit`, which starts the spatial and routing
-   servers it manages.
+   `wsrep_cluster_size`, then `systemctl start monit`. Then `monit start iznik-spatial-go` and
+   `monit start iznik-routing-go`: the spatial check is `onreboot nostart`, and monit leaves a
+   routing server that is down alone for 15 minutes.
 7. Once the routing server answers `/health` and its internal route, `monit start
    iznik-server-go`. The API's check is `onreboot nostart`, so monit never starts it after a
    reboot on its own: an API that comes up before routing fails every reach question, and the
