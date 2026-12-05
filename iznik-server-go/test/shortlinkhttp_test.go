@@ -2,6 +2,7 @@ package test
 
 import (
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -111,6 +112,28 @@ func TestShortlinkRedirect_NameWithASpaceInside(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, linkURL, resp.Header.Get("Location"), "with "+tail)
 	}
+}
+
+// A name is found whatever its case, underscores included ("luton" finds "Luton").
+func TestShortlinkRedirect_AnyCaseWithUnderscore(t *testing.T) {
+	prefix := uniquePrefix("shortlnkcase")
+	db := database.DBConn
+
+	linkName := "Test_Case_" + prefix
+	linkURL := "https://example.com/test-redirect-case"
+	db.Exec("INSERT INTO shortlinks (name, type, url) VALUES (?, 'Other', ?)", linkName, linkURL)
+	var linkID uint64
+	db.Raw("SELECT id FROM shortlinks WHERE name = ?", linkName).Scan(&linkID)
+	assert.NotZero(t, linkID)
+	defer func() {
+		db.Exec("DELETE FROM shortlink_clicks WHERE shortlinkid = ?", linkID)
+		db.Exec("DELETE FROM shortlinks WHERE id = ?", linkID)
+	}()
+
+	req := httptest.NewRequest("GET", "/shortlink?name="+strings.ToLower(linkName), nil)
+	resp, err := getApp().Test(req)
+	assert.NoError(t, err)
+	assert.Equal(t, linkURL, resp.Header.Get("Location"))
 }
 
 // A % or _ typed into a link is a character, not a wildcard: it must not reach another
