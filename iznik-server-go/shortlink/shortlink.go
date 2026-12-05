@@ -166,7 +166,7 @@ func PostShortlink(c *fiber.Ctx) error {
 
 	// Check if name already exists.
 	var existing uint64
-	db.Table("shortlinks").Select("id").Where("name LIKE ?", exactLike(req.Name)).Scan(&existing)
+	db.Table("shortlinks").Select("id").Where("name = ?", req.Name).Scan(&existing)
 	if existing > 0 {
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"ret": 3, "status": "Name already in use"})
 	}

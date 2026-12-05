@@ -39,9 +39,10 @@ func RedirectShortlink(c *fiber.Ctx) error {
 
 	db := database.DBConn
 
-	// Look up the shortlink by name.
+	// Look up the shortlink by name. = rather than LIKE: a % or _ in a link is a character, not
+	// a wildcard. The column's collation ignores case, so "luton" still finds "Luton".
 	var s Shortlink
-	db.Table("shortlinks").Where("name LIKE ?", exactLike(name)).Scan(&s)
+	db.Table("shortlinks").Where("name = ?", name).Scan(&s)
 
 	if s.ID == 0 {
 		log.Printf("[Shortlink] Name '%s' not found, redirecting to %s", name, defaultURL)
@@ -79,12 +80,7 @@ func shortlinkName(raw string) string {
 	return strings.TrimSpace(strings.TrimRight(strings.TrimSpace(raw), "/"))
 }
 
-// exactLike makes a name safe to compare with LIKE, so it matches only a shortlink of that name
-// (in any case, as before). Without it a % or _ typed into a link matched other shortlinks.
-func exactLike(name string) string {
-	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(name)
-}
-
 // validNewName is what a new shortlink name may contain: anything else (a space, ?, &, #, /, %)
 // cannot be reached reliably as freegle.in/<name>, because it is cut off or changed on the way.
-var validNewName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+// A name of dots only (. or ..) is refused too: browsers drop it from the path.
+var validNewName = regexp.MustCompile(`^[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
