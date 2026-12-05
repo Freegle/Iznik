@@ -3,6 +3,7 @@ package shortlink
 import (
 	"log"
 	"os"
+	"strings"
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/gofiber/fiber/v2"
@@ -21,7 +22,7 @@ import (
 // @Success 302
 // @Router /shortlink [get]
 func RedirectShortlink(c *fiber.Ctx) error {
-	name := c.Query("name")
+	name := shortlinkName(c.Query("name"))
 
 	userSite := os.Getenv("USER_SITE")
 	if userSite == "" {
@@ -62,4 +63,17 @@ func RedirectShortlink(c *fiber.Ctx) error {
 
 	log.Printf("[Shortlink] Redirecting '%s' (id=%d) to %s", name, s.ID, redirectURL)
 	return c.Redirect(redirectURL, fiber.StatusFound)
+}
+
+// shortlinkName is the shortlink's own name from the request. freegle.in/<name> reaches here
+// through the load balancer, which rewrites the path to /shortlink?name=<name> and keeps the
+// visitor's own query after it. Facebook adds ?fbclid=... to every link tapped in its app, so
+// the name arrived as "<name>?fbclid=..." and matched nothing, sending people to the home page
+// instead of their community. Anything after a ?, & or #, a trailing slash and spaces are not
+// part of the name.
+func shortlinkName(raw string) string {
+	if i := strings.IndexAny(raw, "?&#"); i >= 0 {
+		raw = raw[:i]
+	}
+	return strings.TrimSpace(strings.TrimRight(strings.TrimSpace(raw), "/"))
 }
