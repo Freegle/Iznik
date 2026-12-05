@@ -87,3 +87,56 @@ func TestShortlinkRedirect_IgnoresWhatFollowsTheName(t *testing.T) {
 		assert.Equal(t, linkURL, resp.Header.Get("Location"), "name followed by "+tail)
 	}
 }
+
+// A stored name with a space inside (such names exist from before names were checked) still
+// works, with or without Facebook's tag.
+func TestShortlinkRedirect_NameWithASpaceInside(t *testing.T) {
+	prefix := uniquePrefix("shortlnksp")
+	db := database.DBConn
+
+	linkName := "test " + prefix
+	linkURL := "https://example.com/test-redirect-space"
+	db.Exec("INSERT INTO shortlinks (name, type, url) VALUES (?, 'Other', ?)", linkName, linkURL)
+	var linkID uint64
+	db.Raw("SELECT id FROM shortlinks WHERE name = ?", linkName).Scan(&linkID)
+	assert.NotZero(t, linkID)
+	defer func() {
+		db.Exec("DELETE FROM shortlink_clicks WHERE shortlinkid = ?", linkID)
+		db.Exec("DELETE FROM shortlinks WHERE id = ?", linkID)
+	}()
+
+	for _, tail := range []string{"", "?fbclid=IwAR0abcdef"} {
+		req := httptest.NewRequest("GET", "/shortlink?name=test%20"+prefix+tail, nil)
+		resp, err := getApp().Test(req)
+		assert.NoError(t, err)
+		assert.Equal(t, linkURL, resp.Header.Get("Location"), "with "+tail)
+	}
+}
+
+// A % or _ typed into a link is a character, not a wildcard: it must not reach another
+// shortlink (and count a click on it).
+func TestShortlinkRedirect_WildcardsMatchNothingElse(t *testing.T) {
+	prefix := uniquePrefix("shortlnkwc")
+	db := database.DBConn
+
+	linkName := "testX" + prefix
+	db.Exec("INSERT INTO shortlinks (name, type, url) VALUES (?, 'Other', ?)", linkName, "https://example.com/wildcard")
+	var linkID uint64
+	db.Raw("SELECT id FROM shortlinks WHERE name = ?", linkName).Scan(&linkID)
+	assert.NotZero(t, linkID)
+	defer func() {
+		db.Exec("DELETE FROM shortlink_clicks WHERE shortlinkid = ?", linkID)
+		db.Exec("DELETE FROM shortlinks WHERE id = ?", linkID)
+	}()
+
+	for _, name := range []string{"test_" + prefix, "%25", "testX%25"} {
+		req := httptest.NewRequest("GET", "/shortlink?name="+name, nil)
+		resp, err := getApp().Test(req)
+		assert.NoError(t, err)
+		assert.NotEqual(t, "https://example.com/wildcard", resp.Header.Get("Location"), name)
+	}
+
+	var clicks int64
+	db.Raw("SELECT clicks FROM shortlinks WHERE id = ?", linkID).Scan(&clicks)
+	assert.Equal(t, int64(0), clicks, "no click counted on a link that was not asked for")
+}

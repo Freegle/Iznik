@@ -32,6 +32,22 @@ func TestShortlinkName_KeepsOnlyTheName(t *testing.T) {
 	}
 }
 
+func TestExactLike_EscapesWildcards(t *testing.T) {
+	assert.Equal(t, `Luton`, exactLike("Luton"))
+	assert.Equal(t, `Exeter\_Freegle`, exactLike("Exeter_Freegle"))
+	assert.Equal(t, `100\%`, exactLike("100%"))
+	assert.Equal(t, `a\\b`, exactLike(`a\b`))
+}
+
+func TestValidNewName(t *testing.T) {
+	for _, ok := range []string{"Luton", "Exeter_Freegle", "St-Albans", "A4Poster", "v1.2"} {
+		assert.True(t, validNewName.MatchString(ok), ok)
+	}
+	for _, bad := range []string{"", "North Walsham", "Hove&Portslade", "a?b", "a#b", "a/b", "a%b", " Luton"} {
+		assert.False(t, validNewName.MatchString(bad), bad)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------

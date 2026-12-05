@@ -79,6 +79,28 @@ func TestPostShortlink(t *testing.T) {
 	assert.Greater(t, result["id"].(float64), float64(0))
 }
 
+// A name that cannot be reached as freegle.in/<name> (a space, ?, &, #, / or %) is refused, with
+// a message the create page shows as it is.
+func TestPostShortlinkRefusesAnUnreachableName(t *testing.T) {
+	prefix := uniquePrefix("ShortlinkBad")
+	groupID := CreateTestGroup(t, prefix)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	_, token := CreateTestSession(t, modID)
+
+	for _, name := range []string{prefix + " Town", prefix + "&Town", prefix + "?x", prefix + "/", prefix + "%"} {
+		body, _ := json2.Marshal(map[string]interface{}{"name": name, "groupid": groupID})
+		req := httptest.NewRequest("POST", "/api/shortlink?jwt="+token, strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		resp, _ := getApp().Test(req)
+		assert.Equal(t, 400, resp.StatusCode, name)
+
+		var result map[string]interface{}
+		json2.Unmarshal(rsp(resp), &result)
+		assert.Contains(t, result["status"], "letters, numbers", name)
+	}
+}
+
 func TestPostShortlinkDuplicate(t *testing.T) {
 	prefix := uniquePrefix("ShortlinkDup")
 	groupID := CreateTestGroup(t, prefix)
