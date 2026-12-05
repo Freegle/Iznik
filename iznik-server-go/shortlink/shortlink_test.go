@@ -13,6 +13,25 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// shortlinkName keeps only the name: Facebook's ?fbclid tag, a trailing slash or space, and
+// anything after # or & are dropped (see shortlinkhttp.go).
+func TestShortlinkName_KeepsOnlyTheName(t *testing.T) {
+	cases := map[string]string{
+		"Luton":                    "Luton",
+		"Luton?fbclid=IwAR0abcdef": "Luton",
+		"Luton/":                   "Luton",
+		"Luton/?fbclid=IwAR0abc":   "Luton",
+		"Luton ":                   "Luton",
+		"Luton#top":                "Luton",
+		"Luton&utm_source=x":       "Luton",
+		"":                         "",
+		"?fbclid=x":                "",
+	}
+	for in, want := range cases {
+		assert.Equal(t, want, shortlinkName(in), in)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -145,7 +164,6 @@ func TestPostShortlink_InvalidGroupidNumber_DefaultsToZero(t *testing.T) {
 	assert.Equal(t, float64(2), m["ret"])
 }
 
-
 // ---------------------------------------------------------------------------
 // RedirectShortlink — empty-name redirect paths (no DB needed)
 // ---------------------------------------------------------------------------
@@ -195,7 +213,6 @@ func TestRedirectShortlink_DefaultURL_ContainsHTTPS(t *testing.T) {
 	loc := resp.Header.Get("Location")
 	assert.True(t, strings.HasPrefix(loc, "https://"), "redirect location must use https, got %q", loc)
 }
-
 
 func TestRedirectShortlink_StatusCodeIsFound302(t *testing.T) {
 	// Verify the redirect status code is 302 (StatusFound), not 301 or 303.

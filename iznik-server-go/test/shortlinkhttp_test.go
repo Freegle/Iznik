@@ -59,3 +59,31 @@ func TestShortlinkRedirect_MissingName(t *testing.T) {
 	location := resp.Header.Get("Location")
 	assert.Contains(t, location, "ilovefreegle.org", "Should redirect to user site")
 }
+
+// A shortlink tapped on Facebook arrives with Facebook's tracking tag, and the load balancer's
+// rewrite (freegle.in/<name> to /shortlink?name=<name>) keeps the visitor's own query after it,
+// so the name reads "<name>?fbclid=...". A trailing slash or space comes through the same way.
+// Each must still reach the shortlink, not the home page.
+func TestShortlinkRedirect_IgnoresWhatFollowsTheName(t *testing.T) {
+	prefix := uniquePrefix("shortlnkfb")
+	db := database.DBConn
+
+	linkName := "test_" + prefix
+	linkURL := "https://example.com/test-redirect-fb"
+	db.Exec("INSERT INTO shortlinks (name, type, url) VALUES (?, 'Other', ?)", linkName, linkURL)
+	var linkID uint64
+	db.Raw("SELECT id FROM shortlinks WHERE name = ?", linkName).Scan(&linkID)
+	assert.NotZero(t, linkID, "Shortlink should be created")
+	defer func() {
+		db.Exec("DELETE FROM shortlink_clicks WHERE shortlinkid = ?", linkID)
+		db.Exec("DELETE FROM shortlinks WHERE id = ?", linkID)
+	}()
+
+	for _, tail := range []string{"?fbclid=IwAR0abcdef", "/", "%20", "/?fbclid=IwAR0abcdef", "%23top"} {
+		req := httptest.NewRequest("GET", "/shortlink?name="+linkName+tail, nil)
+		resp, err := getApp().Test(req)
+		assert.NoError(t, err)
+		assert.Equal(t, 302, resp.StatusCode, tail)
+		assert.Equal(t, linkURL, resp.Header.Get("Location"), "name followed by "+tail)
+	}
+}
