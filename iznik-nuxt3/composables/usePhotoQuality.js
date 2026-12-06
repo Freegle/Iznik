@@ -11,17 +11,48 @@ import {
   shouldWarnBrightness,
 } from './useBrightnessDetector'
 
+const FILE_READ_TIMEOUT_MS = 8000
+
+/**
+ * Reads a photo the WebView serves from a file (https://localhost/_capacitor_file_/...)
+ * into memory and returns a blob: URL for it. An <img> on the file URL itself was seen
+ * to stall with neither onload nor onerror, so each detector waited out its own timeout
+ * and the upload started late with no quality check. fetch reads the same file. The
+ * caller revokes the URL.
+ */
+async function readIntoBlobUrl(url) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), FILE_READ_TIMEOUT_MS)
+  try {
+    const response = await fetch(url, { signal: controller.signal })
+    if (!response.ok) {
+      throw new Error(`Could not read the photo: ${response.status}`)
+    }
+    return URL.createObjectURL(await response.blob())
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * Analyze photo quality (blur and brightness)
- * @param {string} imageUrl - Image URL (data URL or blob URL)
+ * @param {string} imageUrl - Image URL: data:, blob:, or a file URL the WebView serves
  * @returns {Promise<Object>} - Quality analysis results
  */
 export async function analyzePhotoQuality(imageUrl) {
+  let blobUrl = null
   try {
+    // A data: or blob: URL is already in memory; anything else is read once.
+    let url = imageUrl
+    if (!/^(data|blob):/.test(imageUrl)) {
+      blobUrl = await readIntoBlobUrl(imageUrl)
+      url = blobUrl
+    }
+
     // Run blur and brightness analysis in parallel
     const [blurScore, brightnessResult] = await Promise.all([
-      analyzeBlur(imageUrl),
-      analyzeBrightness(imageUrl),
+      analyzeBlur(url),
+      analyzeBrightness(url),
     ])
 
     const blurWarning = shouldWarnBlur(blurScore)
@@ -86,6 +117,8 @@ export async function analyzePhotoQuality(imageUrl) {
       warnings: [],
       error: error.message,
     }
+  } finally {
+    if (blobUrl) URL.revokeObjectURL(blobUrl)
   }
 }
 

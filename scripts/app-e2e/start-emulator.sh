@@ -96,4 +96,34 @@ for _ in $(seq 1 30); do
 done
 [ "$(adb_emu shell id -u 2>/dev/null | tr -d '\r')" = "0" ] || die "adbd did not come back as root (adb root said: ${root_out:-nothing})"
 
+# The google_apis image starts a phone's worth of Google apps on every cold boot: YouTube
+# Music, the Google app, Settings Intelligence and the rest. On the 4-core CI machine,
+# which also runs the stack, they took the CPU the app and System UI needed: "System UI
+# isn't responding" during the photo picker test, and a notification tap that never
+# reached the app. The tests use none of them. Play services, the launcher, the camera,
+# the media provider and the WebView stay. Packages the image lacks are skipped.
+quiet_pkgs=(
+	com.google.android.apps.youtube.music
+	com.google.android.youtube
+	com.google.android.googlequicksearchbox
+	com.google.android.settings.intelligence
+	com.google.android.as
+	com.google.android.apps.wellbeing
+	com.google.android.apps.maps
+	com.google.android.apps.messaging
+	com.google.android.dialer
+	com.google.android.apps.docs
+	com.google.android.apps.photos
+	com.google.android.calendar
+	com.google.android.gm
+)
+installed=$(adb_emu shell pm list packages 2>/dev/null | tr -d '\r')
+quietened=()
+for pkg in "${quiet_pkgs[@]}"; do
+	grep -qx "package:$pkg" <<<"$installed" || continue
+	adb_emu shell am force-stop "$pkg" >/dev/null 2>&1 || true
+	adb_emu shell pm disable-user --user 0 "$pkg" >/dev/null 2>&1 && quietened+=("$pkg")
+done
+log "disabled ${#quietened[@]} background apps the tests do not use: ${quietened[*]:-none}"
+
 log "$EMU_SERIAL booted in ${elapsed}s (API $(adb_emu shell getprop ro.build.version.sdk | tr -d '\r'), $(adb_emu shell getprop ro.build.type | tr -d '\r'), adbd root)"

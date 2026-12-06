@@ -142,6 +142,11 @@ func PostShortlink(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"ret": 2, "status": "Invalid parameters"})
 	}
 
+	// The create page shows this message as it is.
+	if !validNewName.MatchString(req.Name) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"ret": 2, "status": "A link name can only use letters, numbers, dots, dashes and underscores, with no spaces."})
+	}
+
 	// SECURITY: shortlinks are a per-group moderator tool; creation was previously
 	// unauthenticated. Require the caller to be a mod/owner of the target group
 	// (admin/support included via IsModOfGroup).
@@ -161,7 +166,7 @@ func PostShortlink(c *fiber.Ctx) error {
 
 	// Check if name already exists.
 	var existing uint64
-	db.Table("shortlinks").Select("id").Where("name LIKE ?", req.Name).Scan(&existing)
+	db.Table("shortlinks").Select("id").Where("name = ?", req.Name).Scan(&existing)
 	if existing > 0 {
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"ret": 3, "status": "Name already in use"})
 	}
