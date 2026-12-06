@@ -191,23 +191,33 @@ async function connectAppWebView() {
   const attachToRunningApp = async () => {
     const deadline = Date.now() + 120000
     for (;;) {
-      await device.shell(`am start -W -n ${APP_PACKAGE}/${APP_ACTIVITY}`)
-      const appPid = parseInt(
-        String(await device.shell(`pidof ${APP_PACKAGE}`)).trim(),
-        10
-      )
-      const sockets = appPid
-        ? String(await device.shell('cat /proc/net/unix'))
-        : ''
-      if (appPid && sockets.includes(`webview_devtools_remote_${appPid}`)) {
-        const webView = await device.webView({
-          socketName: `webview_devtools_remote_${appPid}`,
-        })
-        return { webView, page: await webView.page(), appPid }
+      // On a loaded machine one adb shell call can fail outright ("androidDevice.shell:
+      // FAIL", CI job 49228) and the next one work. Within the deadline that is one more
+      // try, not the end of the test; after it the last failure is reported.
+      let appPid = 0
+      let shellError = null
+      try {
+        await device.shell(`am start -W -n ${APP_PACKAGE}/${APP_ACTIVITY}`)
+        appPid = parseInt(
+          String(await device.shell(`pidof ${APP_PACKAGE}`)).trim(),
+          10
+        )
+        const sockets = appPid
+          ? String(await device.shell('cat /proc/net/unix'))
+          : ''
+        if (appPid && sockets.includes(`webview_devtools_remote_${appPid}`)) {
+          const webView = await device.webView({
+            socketName: `webview_devtools_remote_${appPid}`,
+          })
+          return { webView, page: await webView.page(), appPid }
+        }
+      } catch (e) {
+        shellError = e
       }
       if (Date.now() > deadline) {
+        const why = shellError ? `: ${shellError.message}` : ''
         throw new Error(
-          `${APP_PACKAGE} did not come up with a WebView (pid ${appPid || 'none'})`
+          `${APP_PACKAGE} did not come up with a WebView (pid ${appPid || 'none'})${why}`
         )
       }
       await new Promise((resolve) => setTimeout(resolve, 2000))
