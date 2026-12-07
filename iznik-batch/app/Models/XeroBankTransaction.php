@@ -1,0 +1,54 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+/**
+ * A donation-coded bank transaction seen in Xero, and what the import did with it.
+ *
+ * @property int $id
+ * @property string $xero_id
+ * @property string|null $contact_id
+ * @property string $payer_name
+ * @property string|null $payer_email
+ * @property string|null $reference
+ * @property numeric $amount
+ * @property \Illuminate\Support\Carbon $transaction_date
+ * @property \Illuminate\Support\Carbon|null $xero_updated_at
+ * @property string $outcome
+ * @property int|null $userid
+ * @property string|null $match_rule
+ * @property int|null $donationid
+ */
+class XeroBankTransaction extends Model
+{
+    // Written to users_donations.
+    public const RECORDED = 'recorded';
+
+    // Matched to a member; written once XERO_WRITE_DONATIONS is on.
+    public const MATCHED = 'matched';
+
+    // The same gift was already recorded by hand.
+    public const ALREADY_RECORDED = 'already_recorded';
+
+    // Nobody matched; a person links it with xero:link.
+    public const UNMATCHED = 'unmatched';
+
+    // Tagged as coming through the Charities Aid Foundation: Gift Aid is already
+    // claimed on it, so it never becomes a donation here.
+    public const CAF = 'caf';
+
+    // Deleted or voided in Xero after it was seen.
+    public const VOIDED = 'voided';
+
+    protected $table = 'xero_bank_transactions';
+
+    protected $guarded = ['id'];
+
+    protected $casts = [
+        'amount' => 'decimal:2',
+        'transaction_date' => 'date',
+        'xero_updated_at' => 'datetime',
+    ];
+}
