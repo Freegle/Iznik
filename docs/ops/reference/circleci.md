@@ -125,7 +125,10 @@ password file.
   cache is not refreshed. The build step prints why: no answer from the registry, no variable,
   or a refused login.
 - The registry host only answers the address ranges runners are provisioned from. A runner
-  outside them gets no answer, which the same line reports with the runner's address.
+  outside them gets no answer. The line then gives the address the runner sends from, and the
+  build leaves the cache out altogether so it does not wait on a dead connection.
+- The login is kept in the runner user's Docker config for later steps of the job. A job that
+  cannot log in removes any login an earlier job left on the same runner.
 - To change the password, write a new bcrypt line for `ci` to the password file on the registry
   host and set the same value in the project variable. Builds between the two steps run
   without the cache.
