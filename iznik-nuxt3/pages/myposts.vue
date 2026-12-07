@@ -87,6 +87,7 @@ import {
   computed,
   watch,
   onMounted,
+  onActivated,
   onBeforeUnmount,
   defineAsyncComponent,
   useHead,
@@ -131,6 +132,11 @@ const donated = ref(false)
 
 definePageMeta({
   layout: 'login',
+  // Kept in memory while the member is elsewhere, so that Back from a chat
+  // opened here lands on the same post with the same replies open. A page that
+  // is rebuilt has a different height until everything has loaded, so the
+  // browser's saved scroll position points at the wrong place.
+  keepalive: true,
 })
 
 useHead(
@@ -171,33 +177,48 @@ const wantedMatchQuery = computed(() => {
 
 const loading = ref(true)
 
+// quiet: refresh what is already showing without putting the spinner back.
+async function loadPosts(userid, quiet = false) {
+  if (!quiet) {
+    loading.value = true
+  }
+
+  // Fetch active posts first — server filters expired messages
+  await messageStore.fetchByUser(userid, true, true)
+
+  // Fetch full message details for active posts and wait for them —
+  // this means MyMessage components will have data in the store at mount
+  // time, so they render immediately without waiting for IntersectionObserver.
+  const activePosts = (messageStore.byUserList[userid] || [])
+    .filter((p) => !p.hasoutcome)
+    .slice(0, 10)
+  if (activePosts.length > 0) {
+    await Promise.all(activePosts.map((p) => messageStore.fetch(p.id)))
+  }
+
+  loading.value = false
+
+  // Fetch all posts (including old) in background — don't await
+  messageStore.fetchByUser(userid, false, false)
+
+  // No need to wait for searches and trysts - often below the fold.
+  searchStore.fetch(userid)
+  trystStore.fetch()
+}
+
 watch(
   myid,
-  async (newMyid) => {
+  (newMyid, oldMyid) => {
+    if (oldMyid) {
+      // A different member on the same kept-alive page (logout does not reload):
+      // nothing the last one was shown on arrival belongs to this one.
+      clearArrival()
+      resetInfiniteScroll()
+      loadedMore.value = false
+    }
+
     if (newMyid) {
-      loading.value = true
-
-      // Fetch active posts first — server filters expired messages
-      await messageStore.fetchByUser(newMyid, true, true)
-
-      // Fetch full message details for active posts and wait for them —
-      // this means MyMessage components will have data in the store at mount
-      // time, so they render immediately without waiting for IntersectionObserver.
-      const activePosts = (messageStore.byUserList[newMyid] || [])
-        .filter((p) => !p.hasoutcome)
-        .slice(0, 10)
-      if (activePosts.length > 0) {
-        await Promise.all(activePosts.map((p) => messageStore.fetch(p.id)))
-      }
-
-      loading.value = false
-
-      // Fetch all posts (including old) in background — don't await
-      messageStore.fetchByUser(newMyid, false, false)
-
-      // No need to wait for searches and trysts - often below the fold.
-      searchStore.fetch(newMyid)
-      trystStore.fetch()
+      loadPosts(newMyid)
     }
   },
   {
@@ -252,12 +273,48 @@ function forceLogin() {
   authStore.forceLogin = true
 }
 
-onMounted(() => {
-  type.value = window.history.state?.type || null
+// The page is kept alive, so it is shown again rather than rebuilt. Each arrival
+// marks its history entry with a fresh token; finding our own token again on
+// activation means the member has come Back to the entry they left (from a chat,
+// say), and the page must stay exactly as it was. Anything else is a new visit.
+let arrivalToken = null
+
+function markArrival() {
+  arrivalToken = String(Date.now()) + Math.random()
+  window.history.replaceState(
+    { ...window.history.state, myPostsArrival: arrivalToken },
+    ''
+  )
+}
+
+function isReturnToSameEntry() {
+  return (
+    arrivalToken !== null &&
+    window.history.state?.myPostsArrival === arrivalToken
+  )
+}
+
+function clearArrival() {
+  stopSplitPoll()
+  type.value = null
+  ids.value = []
+  newUserPassword.value = null
+  donated.value = false
+}
+
+// What the give and ask flows hand over when they bring the member here.
+function readArrival() {
+  const state = window.history.state || {}
+  type.value = state.type || null
 
   if (type.value) {
     window.setTimeout(() => {
-      window.history.replaceState({ ids: null, type: null }, null)
+      // Keep the router's own fields (position, back, scroll): without them it
+      // cannot find the saved scroll position for this entry.
+      window.history.replaceState(
+        { ...window.history.state, ids: null, type: null },
+        ''
+      )
     }, 5000)
 
     if (type.value === 'Offer' && myid) {
@@ -265,13 +322,42 @@ onMounted(() => {
     }
   }
 
-  if (window.history.state?.ids?.length) {
-    ids.value = window.history.state.ids
-    newUserPassword.value = window.history.state.newpassword
+  if (state.ids?.length) {
+    ids.value = state.ids
+    newUserPassword.value = state.newpassword
   }
 
   if (type.value === 'Offer' && ids.value?.length) {
     watchForSplit(ids.value)
+  }
+}
+
+onMounted(() => {
+  readArrival()
+  markArrival()
+})
+
+// This also runs straight after onMounted on the first visit; mountedOnce
+// skips that one.
+let mountedOnce = false
+onActivated(() => {
+  if (!mountedOnce) {
+    mountedOnce = true
+    return
+  }
+
+  if (isReturnToSameEntry()) {
+    // Back from a chat: leave everything where it was. Refetching here could
+    // add a reply above the post they were on and move it.
+    return
+  }
+
+  clearArrival()
+  readArrival()
+  markArrival()
+
+  if (myid.value) {
+    loadPosts(myid.value, true)
   }
 })
 
