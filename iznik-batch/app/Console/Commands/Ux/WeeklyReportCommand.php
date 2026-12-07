@@ -259,12 +259,15 @@ class WeeklyReportCommand extends Command
         $top = [];
         $fewPeople = [];
         $lookups = 0;
+        $notLookedUp = 0;
         foreach ($changes as $c) {
             if (count($top) >= self::TOP) {
                 break;
             }
             if ($c['kind'] === 'friction') {
                 if ($lookups >= self::MAX_LOOKUPS) {
+                    $notLookedUp++;
+
                     continue;
                 }
                 $lookups++;
@@ -279,7 +282,7 @@ class WeeklyReportCommand extends Command
         }
 
         $to = config('freegle.ux.report_to') ?: config('freegle.geeks_addr', 'geeks@ilovefreegle.org');
-        $body = $this->compose($cur, $prev, $unhealthy, $this->sourceShifts($cur, $prev), $traffic, $top, $notCompared, $inEvents, $fewPeople);
+        $body = $this->compose($cur, $prev, $unhealthy, $this->sourceShifts($cur, $prev), $traffic, $top, $notCompared, $inEvents, $fewPeople, $notLookedUp);
         $subject = 'UX weekly report: '.$this->dates($cur);
         Mail::raw($body, function ($message) use ($to, $subject) {
             $message->to($to)->subject($subject);
@@ -700,6 +703,9 @@ class WeeklyReportCommand extends Command
     /** "4 times the usual number of clicks", "33% more clicks than usual", "60% fewer clicks than usual". */
     private function againstUsual(float $ratio, string $what): string
     {
+        if ($ratio <= 0) {
+            return 'no '.$what.' at all';
+        }
         if ($ratio >= 2) {
             return $this->plain($ratio).' times the usual number of '.$what;
         }
@@ -742,13 +748,13 @@ class WeeklyReportCommand extends Command
         if (str_starts_with($metric, 'flow_start:')) {
             $flow = substr($metric, strlen('flow_start:'));
 
-            return 'people starting "'.(self::FLOW_TITLES[$flow] ?? $flow).'" for each visit to its first page';
+            return '"'.(self::FLOW_TITLES[$flow] ?? $flow).'" starts per visit to its first page';
         }
 
         return $metric;
     }
 
-    private function compose(array $cur, array $prev, $unhealthy, array $shifts, array $traffic, array $changes, array $notCompared = [], array $inEvents = [], array $fewPeople = []): string
+    private function compose(array $cur, array $prev, $unhealthy, array $shifts, array $traffic, array $changes, array $notCompared = [], array $inEvents = [], array $fewPeople = [], int $notLookedUp = 0): string
     {
         $body = sprintf("Where members had trouble using Freegle in the week %s, compared with the week %s.\n", $this->dates($cur), $this->dates($prev));
         $body .= "Every figure is a share (such as how many clicks did nothing), so a busier or quieter week does not change it.\n\n";
@@ -769,7 +775,9 @@ class WeeklyReportCommand extends Command
             $who = ucfirst($this->device($s['device'])[0]);
             $before[] = $s['before'] < self::SOURCE_MIN / 10
                 ? $who.' started sending clicks this week, probably after a release.'
-                : sprintf('%s sent %s clicks this week.', $who, $this->howMany($s['now'] / $s['before']));
+                : ($s['now'] < self::SOURCE_MIN / 10
+                    ? $who.' stopped sending clicks this week, probably after a release or a fault.'
+                    : sprintf('%s sent %s clicks this week.', $who, $this->howMany($s['now'] / $s['before'])));
         }
         if ($shifts) {
             $before[] = 'Each device is only compared with itself, so this does not affect the changes below.';
@@ -792,6 +800,10 @@ class WeeklyReportCommand extends Command
         }
         foreach ($changes as $i => $c) {
             $body .= "\n".$this->changeText($i + 1, $c, $cur);
+        }
+        if ($notLookedUp) {
+            $body .= sprintf("\n%d more click change%s could not be checked for one or two people, so %s not listed.\n",
+                $notLookedUp, $notLookedUp === 1 ? '' : 's', $notLookedUp === 1 ? 'it is' : 'they are');
         }
 
         if ($fewPeople) {
@@ -873,6 +885,7 @@ class WeeklyReportCommand extends Command
 
         if ($word === 'Mixed') {
             $out .= '   '.$c['measure'].":\n";
+            $out .= sprintf("     All devices together: %s.\n", $this->lastThis($c['rateBefore'], $c['rateNow']));
             foreach ($moved as $d) {
                 $out .= sprintf("     %s: %s (%s).\n", ucfirst($this->device($d['device'])[0]),
                     $this->lastThis($d['rateBefore'], $d['rateNow']), in_array($d, $better, true) ? 'better' : 'worse');
