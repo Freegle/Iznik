@@ -135,7 +135,9 @@ definePageMeta({
   // Kept in memory while the member is elsewhere, so that Back from a chat
   // opened here lands on the same post with the same replies open. A page that
   // is rebuilt has a different height until everything has loaded, so the
-  // browser's saved scroll position points at the wrong place.
+  // browser's saved scroll position points at the wrong place. Not kept when
+  // this was the first page shown after the site or app opened: Nuxt rebuilds
+  // the layout the first time anyone returns to that page (nuxt/nuxt#15214).
   keepalive: true,
 })
 
@@ -337,16 +339,11 @@ onMounted(() => {
   markArrival()
 })
 
-// This also runs straight after onMounted on the first visit; mountedOnce
-// skips that one.
-let mountedOnce = false
+// Whether this also runs on the first visit depends on when the page finishes
+// its async setup, so do not count calls: before onMounted there is no token
+// yet, and straight after it the token is still on this entry.
 onActivated(() => {
-  if (!mountedOnce) {
-    mountedOnce = true
-    return
-  }
-
-  if (isReturnToSameEntry()) {
+  if (arrivalToken === null || isReturnToSameEntry()) {
     // Back from a chat: leave everything where it was. Refetching here could
     // add a reply above the post they were on and move it.
     return
