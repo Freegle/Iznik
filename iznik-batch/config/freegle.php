@@ -1768,6 +1768,38 @@ return [
         'cpi_max_age_days' => (int) EnvSetting::env('FREEGLE_MONITORING_CPI_MAX_AGE_DAYS', 40),
     ],
 
+    // Xero donations pull (xero:connect, xero:finish-connect, xero:import-donations).
+    // Freegle's own Xero app, approved once by the treasurer through a link; the login
+    // is kept in the `config` table, not here. See docs/developers/reference/xero-donations.md.
+    'xero' => [
+        'client_id' => EnvSetting::env('XERO_CLIENT_ID', ''),
+        'client_secret' => EnvSetting::env('XERO_CLIENT_SECRET', ''),
+        // Must be registered on the app at developer.xero.com exactly as written here.
+        'redirect_uri' => EnvSetting::env('XERO_REDIRECT_URI', 'https://api.ilovefreegle.org/apiv2/xero/callback'),
+        // Apps made after 2 March 2026 may only ask for granular scopes.
+        'scopes' => EnvSetting::env('XERO_SCOPES', 'offline_access accounting.banktransactions.read accounting.contacts.read'),
+        'authorize_url' => EnvSetting::env('XERO_AUTHORIZE_URL', 'https://login.xero.com/identity/connect/authorize'),
+        'token_url' => EnvSetting::env('XERO_TOKEN_URL', 'https://identity.xero.com/connect/token'),
+        'connections_url' => EnvSetting::env('XERO_CONNECTIONS_URL', 'https://api.xero.com/connections'),
+        'api_url' => EnvSetting::env('XERO_API_URL', 'https://api.xero.com/api.xro/2.0'),
+        // Income account codes a donation is coded to in Xero, comma separated. Blank
+        // imports nothing: a received payment is only a donation once it is coded as one.
+        'donation_account_codes' => EnvSetting::env('XERO_DONATION_ACCOUNT_CODES', ''),
+        // Tracking option names the treasurer puts on a line, matched without case.
+        'caf_tag' => EnvSetting::env('XERO_CAF_TAG', 'CAF'),
+        'unidentified_tag' => EnvSetting::env('XERO_UNIDENTIFIED_TAG', 'Unidentified'),
+        // Contacts whose payments are already recorded another way (PayPal and Stripe
+        // payouts, PayPal Giving Fund), comma separated, matched without case.
+        'excluded_contacts' => EnvSetting::env('XERO_EXCLUDED_CONTACTS', 'PayPal,Stripe,PayPal Giving Fund UK'),
+        // Off records what each transaction would become without touching users_donations.
+        'write_donations' => (bool) EnvSetting::env('XERO_WRITE_DONATIONS', false),
+        // How far back the first run looks.
+        'first_run_days' => (int) EnvSetting::env('XERO_FIRST_RUN_DAYS', 30),
+        // A manually recorded bank transfer this close in date, same member and amount,
+        // is taken to be the same gift.
+        'duplicate_window_days' => (int) EnvSetting::env('XERO_DUPLICATE_WINDOW_DAYS', 7),
+    ],
+
     // CookieYes watchdog (cookieyes:check): talks to CookieYes's MCP server over
     // OAuth. The login itself is stored in the `config` table by
     // cookieyes:authorize, not here. See docs/developers/reference/cookieyes-watchdog.md.
