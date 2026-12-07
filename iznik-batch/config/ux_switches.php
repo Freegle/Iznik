@@ -36,9 +36,9 @@ return [
         'name' => 'familiar-poster',
         'opened' => '2026-10-26',
         'pr' => 'https://github.com/Freegle/Iznik/pull/1927',
-        // Not yet started on production: no ux_experiments row on 2026-11-25. Start it or remove the
-        // switch by keep_until.
-        'keep_until' => '2026-12-09',
+        // Started on production on 2026-12-07 for a 7 day run. keep_until is two weeks after the run:
+        // the week a cleanup is given, and the holiday week. Clean it up by then.
+        'keep_until' => '2026-12-28',
         'channel' => 'email',
         'type' => 'FamiliarPosts',
         'varies' => 'step',
