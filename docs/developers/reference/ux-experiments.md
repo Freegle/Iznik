@@ -1176,6 +1176,11 @@ for control. They give `""` unless **all** of these hold:
 - the config row `ux_server_arms` is `1`;
 - the name is in that runtime's switch list (below);
 - the entry in the `ux_experiments` row is well formed by the browser's own checks;
+- in Go, every arm of the entry is one `ux.ServerSwitches` names for that experiment. A row made without
+  `--arms` has `control` and `b`; the code shows its change to the arm it names, so served as it stood
+  nobody would see the change and both arms would be counted. Go serves nobody, control included,
+  writes no exposure, and reports it to the log and to Sentry every ten minutes until the row is corrected. The batch has no such rule:
+  `start` already refuses a mail or push row whose arms differ from `config/ux_switches.php`;
 - the entry is adopted (then `until` is ignored), or its `until` is ahead by no more than 15 days. The
   browser's 25 hour rule stays the browser's.
 
@@ -1305,6 +1310,12 @@ code is not deployed yet) or the entry's arms or metric source differ from the r
 own volume shows the run is too small to read. Every refusal is the kind the queue records and does not
 retry.
 
+**`start` does not check the arms of a `server` experiment.** Only the Go API can read
+`ux.ServerSwitches`, so the batch cannot compare. A server experiment created without `--arms` gets
+`control` and `b`; the Go code shows its change only to the arm it names (`button`, `ad`), so nobody
+sees the change, and both arms are still counted. Always pass `--arms` with the names in the Go list,
+and after starting check that `ux_experiment_exposures` has rows in the variant arm.
+
 ### Switch lists and corpse control
 
 An experiment that is not in a runtime's list is control there, whatever the config says. Each runtime has
@@ -1406,6 +1417,7 @@ reply. It is decided in Go, so the app build carries no switch.
     --hypothesis="Writing a first reply is a big step, so some members who want an item leave without replying. A one-tap mark and a reminder bring more of them back to reply." \
     --change="For half of signed-in members on the website, posts show an I'm interested button beside Reply. A mark is listed in My Posts and chased by email a day later while the post is still open." \
     --expected="More members reply to a post within 7 days, by 1 point or more." \
+    --arms='{"control":[0,49],"button":[50,99]}' \
     --design='{"channel":"server","source":"interested_reply","window_hours":168,"intake_hours":72,"max_hours":240,"slot":"server:interested-button","expected_points":1}' \
     --pr=<this PR>
   php artisan ux:experiment start interested-button
@@ -1473,6 +1485,7 @@ Go, so the app build carries no switch, and the ad never shows in the app.
     --hypothesis="Members who run their own WordPress site are a good fit for Krystal, which hosts Freegle and pays a commission on a new customer; asked once, some of them will look." \
     --change="For half of signed-in members on the website whose email domain is a WordPress site not on Krystal, a modal on arrival, once, with a button to Krystal's WordPress hosting page through Freegle's affiliate link." \
     --expected="A few percent of members shown the modal click through, and members shown it come back as often as members not shown it." \
+    --arms='{"control":[0,49],"ad":[50,99]}' \
     --design='{"channel":"server","source":"hosting_ad_click","window_hours":168,"intake_hours":168,"max_hours":336,"slot":"server:krystal-hosting-ad","expected_points":2}' \
     --pr=<this PR>
   php artisan ux:experiment start krystal-hosting-ad

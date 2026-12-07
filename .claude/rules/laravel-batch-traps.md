@@ -357,6 +357,24 @@ in silence. `tn:sync` was built that way and never repeated, on 5 November 2026.
 itself one at a time with its own lock instead, as `tn:sync` does with `PreventsOverlapping`. Check a
 change of cadence by running `schedule:run` for a minute and counting the starts.
 
+## A TN post's `fromaddr` is not the username TN used, since the posts API took over
+
+Posts ingested from the TN posts API (`GroupPostIngestionService`, live since 3 November 2026) get
+`fromaddr` from `User::tnAddress()`, the account's own preferred TN address. Only posts that came by
+email carry the address TN actually sent from. So "which TN username posted this" read from `messages`
+gives back the account's preferred username for every recent post, whoever TN says posted it. To tie a
+username to a TN user id, use email-path posts only, or ask TN with `getPost(tnpostid)`, which returns
+the poster's `user_id` (older posts return 404).
+
+## A server experiment started with the default arms shows its change to nobody
+
+`ux:experiment create` gives the arms `control` and `b` unless `--arms` says otherwise, and `start`
+checks the arms only for mail and push experiments, against `config/ux_switches.php`. A `server`
+experiment is listed in Go only (`ux.ServerSwitches`), where the code shows the change to the arm it
+names, such as `button` or `ad`. Started with `b`, it runs, counts members in both arms and reads as a
+real result, while no member ever sees the change. Pass `--arms` with the Go list's names, and after
+starting look for exposure rows in the variant arm.
+
 ## See also
 
 - `.claude/rules/go-api-traps.md` - the same class of silent wrong answer on the Go side.
