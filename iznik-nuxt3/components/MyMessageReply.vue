@@ -1,5 +1,14 @@
 <template>
-  <div :class="['reply-mobile', { 'reply-mobile--promised': promised }]">
+  <div
+    :class="[
+      'reply-mobile',
+      {
+        'reply-mobile--promised': promised,
+        'reply-mobile--returned': returnedFromChat,
+      },
+    ]"
+    @animationend.self="returnedFromChat = false"
+  >
     <!-- Chat bubble with avatar and name inside -->
     <div
       v-if="chat?.snippet"
@@ -125,7 +134,7 @@
 </template>
 
 <script setup>
-import { defineAsyncComponent, ref, computed, watch } from 'vue'
+import { defineAsyncComponent, ref, computed, watch, onActivated } from 'vue'
 import dayjs from 'dayjs'
 import { useUserStore } from '~/stores/user'
 import { useChatStore } from '~/stores/chat'
@@ -282,9 +291,22 @@ watch(
   { immediate: true }
 )
 
+// My Posts is kept alive, so coming Back from the chat shows this row again
+// where it was. A brief highlight says which one the member left from.
+const returnedFromChat = ref(false)
+let openedChat = false
+
 function openChat() {
+  openedChat = true
   router.push('/chats/' + chat.value?.id)
 }
+
+onActivated(() => {
+  if (openedChat) {
+    openedChat = false
+    returnedFromChat.value = true
+  }
+})
 
 function openProfile() {
   showProfileModal.value = true
@@ -317,6 +339,22 @@ function unpromise() {
 
   &--promised {
     background: rgba($color-green-background, 0.06);
+  }
+
+  /* A colour fade, not movement, so it also runs with reduced motion; the
+     class is removed when it ends. */
+  &--returned {
+    animation: reply-returned 2s ease-out;
+  }
+}
+
+@keyframes reply-returned {
+  0%,
+  40% {
+    background-color: $color-yellow-1;
+  }
+  100% {
+    background-color: white;
   }
 }
 
