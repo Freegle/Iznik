@@ -32,13 +32,20 @@ Xero's read-only (Viewer) role cannot approve apps.
    `https://api.ilovefreegle.org/apiv2/xero/callback`) and put its id and secret in
    `.env.background` as `XERO_CLIENT_ID` and `XERO_CLIENT_SECRET`.
 2. `php artisan xero:connect` prints a link. Send it to the treasurer; it works once, for
-   24 hours.
+   24 hours. A second approval through the same link is refused.
 3. They log in, choose Freegle and click Allow. Xero sends their browser to the Go API's
    `GET /xero/callback`, which checks the link's state and saves Xero's code in the
    `config` table. The page tells them it worked.
 4. `xero:finish-connect`, every minute, swaps the code for a login and keeps it,
    encrypted, in `config` (`xero.oauth`). Xero's codes last five minutes.
    `php artisan xero:connect --status` says whether it is connected.
+
+The organisation is pinned. Set `XERO_TENANT_ID` to Freegle's organisation id and an approval
+for any other is refused; left blank, the first organisation connected is kept and an approval
+for a different one is refused, leaving the working connection alone. Either way, someone who
+gets hold of a link cannot point the import at an organisation of their own. For the same
+reason the `xero.*` and `cookieyes.*` rows in `config` cannot be written through the
+Support/Admin `PATCH /config/admin` endpoint.
 
 The batch host is not reachable from the internet, which is why the Go API catches the
 approval and the batch does the rest. The app's secret never reaches the Go API, and a code
@@ -73,8 +80,8 @@ providers.
 
 In order:
 
-1. **The Xero contact.** If an earlier gift from the same contact was matched, this one goes
-   to the same member.
+1. **The Xero contact.** If earlier gifts from the same contact were all matched to one
+   member, this one goes to that member. A contact matched to two members teaches nothing.
 2. **The contact's email address**, the way the PayPal and Stripe handlers match
    (`DonationUserIdBackfillService::resolve`): the address or its canonical form on a live
    account, then an earlier donation from the same payer.
@@ -89,29 +96,39 @@ Two tracking options on a line change this:
   claimed Gift Aid on it already. It is never matched or recorded, so it can never be
   claimed twice.
 - **Unidentified** (`XERO_UNIDENTIFIED_TAG`): the treasurer could not say who it was from,
-  so its contact is a placeholder and is not used for matching.
+  so its contact is a placeholder: it is not used for matching, and is not stored, so a
+  hand link on that gift does not spread to later ones.
 
-A gift already keyed in by hand (a BankTransfer donation for the same member and amount,
-within `XERO_DUPLICATE_WINDOW_DAYS` days) is linked to that donation, not recorded again.
+A gift that is already recorded is linked to that donation, not recorded again: a
+BankTransfer donation for the same member and amount, within `XERO_DUPLICATE_WINDOW_DAYS`
+days, that no live row holds. That covers one keyed in by hand, and one recorded from a Xero
+transaction the treasurer has since voided and entered again. The check is repeated just
+before each write, so a gift keyed in while writes were off is still caught.
 
 ## Switching writes on
 
 Every gift gets a row in `xero_bank_transactions` saying what became of it: `matched`,
-`unmatched`, `already_recorded`, `caf`, `recorded` or `voided`. With `XERO_WRITE_DONATIONS`
+`unmatched`, `already_recorded`, `caf`, `recorded`, `voided` or `not_donation` (recoded away
+from the donation accounts, or moved to an excluded contact). With `XERO_WRITE_DONATIONS`
 off, the default, that table is all it writes. Turning it on records every `matched` row
 as a BankTransfer donation (`TransactionID` `Xero <id>`), including the ones matched before,
-and stops anyone needing to key bank transfers in by hand.
+and stops anyone needing to key bank transfers in by hand. A donor recorded this way is asked
+about Gift Aid, as one keyed in through ModTools is.
 
-A gift deleted or voided in Xero after it was recorded is marked `voided` and logged; its
-donation is left for a person to remove, because it may already be in a Gift Aid claim.
+A recorded gift that is then voided, recoded away or tagged CAF is marked and logged as an
+error; its donation is left for a person to remove, because it may already be in a Gift Aid
+claim. The CAF tag always wins, even over a hand link.
 
 ## Settings
 
 All in `config/freegle.php` under `xero`, read from `.env.background`:
-`XERO_CLIENT_ID`, `XERO_CLIENT_SECRET`, `XERO_REDIRECT_URI`, `XERO_SCOPES`,
+`XERO_CLIENT_ID`, `XERO_CLIENT_SECRET`, `XERO_TENANT_ID`, `XERO_REDIRECT_URI`, `XERO_SCOPES`,
 `XERO_DONATION_ACCOUNT_CODES`, `XERO_CAF_TAG`, `XERO_UNIDENTIFIED_TAG`,
 `XERO_EXCLUDED_CONTACTS`, `XERO_WRITE_DONATIONS`, `XERO_FIRST_RUN_DAYS` (how far back the
 first run reads, default 30) and `XERO_DUPLICATE_WINDOW_DAYS` (default 7).
+
+`xero:import-donations --since=YYYY-MM-DD` re-reads from a date. It only moves the saved
+position when it starts at or before it, so a later `--since` cannot skip anything.
 
 ## Trying it against Xero's demo company
 

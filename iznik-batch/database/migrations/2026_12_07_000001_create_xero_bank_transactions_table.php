@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\XeroBankTransaction;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
@@ -11,7 +12,9 @@ return new class extends Migration
 {
     public function up(): void
     {
-        if (Schema::hasTable('xero_bank_transactions')) {
+        // Asked of the write node: the table may have been made by the raw SQL just before
+        // the deploy, and Schema::hasTable asks the read node, which can be behind.
+        if (XeroBankTransaction::tableExists()) {
             return;
         }
 

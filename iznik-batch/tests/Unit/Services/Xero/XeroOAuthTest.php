@@ -301,4 +301,64 @@ class XeroOAuthTest extends TestCase
 
         $this->assertFalse($this->oauth->status()['link_waiting']);
     }
+
+    public function test_an_approval_for_another_organisation_leaves_the_working_connection_alone(): void
+    {
+        $this->config->writeEncrypted(XeroOAuth::KEY, [
+            'refresh_token' => 'freegle-refresh', 'tenant_id' => 'freegle-tenant', 'tenant_name' => 'Freegle Ltd',
+        ]);
+        $this->oauth->connectLink();
+        $this->approve();
+        $this->fakeXero(fn () => Http::response(['access_token' => 'a', 'refresh_token' => 'theirs']), [
+            ['tenantId' => 'their-tenant', 'tenantType' => 'ORGANISATION', 'tenantName' => 'Not Freegle'],
+        ]);
+
+        try {
+            $this->oauth->finishConnect();
+            $this->fail('expected a refusal');
+        } catch (XeroException $e) {
+            $this->assertStringContainsString('different Xero organisation', $e->getMessage());
+        }
+
+        $saved = $this->config->readEncrypted(XeroOAuth::KEY);
+        $this->assertSame('freegle-refresh', $saved['refresh_token']);
+        $this->assertSame('freegle-tenant', $saved['tenant_id']);
+    }
+
+    public function test_reconnecting_the_same_organisation_replaces_a_dead_login(): void
+    {
+        $this->config->writeEncrypted(XeroOAuth::KEY, ['refresh_token' => 'dead', 'tenant_id' => 'tenant-1', 'tenant_name' => 'Freegle Ltd']);
+        $this->oauth->connectLink();
+        $this->approve();
+        $this->fakeXero(fn () => Http::response(['access_token' => 'a', 'refresh_token' => 'fresh']));
+
+        $this->assertSame('Freegle Ltd', $this->oauth->finishConnect());
+        $this->assertSame('fresh', $this->config->readEncrypted(XeroOAuth::KEY)['refresh_token']);
+    }
+
+    public function test_the_configured_organisation_is_the_only_one_accepted(): void
+    {
+        config(['freegle.xero.tenant_id' => 'freegle-tenant']);
+        $this->oauth->connectLink();
+        $this->approve();
+        $this->fakeXero(fn () => Http::response(['access_token' => 'a', 'refresh_token' => 'r']), [
+            ['tenantId' => 'their-tenant', 'tenantType' => 'ORGANISATION', 'tenantName' => 'Not Freegle', 'createdDateUtc' => '2026-12-31T00:00:00'],
+            ['tenantId' => 'freegle-tenant', 'tenantType' => 'ORGANISATION', 'tenantName' => 'Freegle Ltd', 'createdDateUtc' => '2026-01-01T00:00:00'],
+        ]);
+
+        $this->assertSame('Freegle Ltd', $this->oauth->finishConnect());
+    }
+
+    public function test_the_configured_organisation_refuses_a_first_connection_to_another(): void
+    {
+        config(['freegle.xero.tenant_id' => 'freegle-tenant']);
+        $this->oauth->connectLink();
+        $this->approve();
+        $this->fakeXero(fn () => Http::response(['access_token' => 'a', 'refresh_token' => 'r']), [
+            ['tenantId' => 'their-tenant', 'tenantType' => 'ORGANISATION', 'tenantName' => 'Not Freegle'],
+        ]);
+
+        $this->expectExceptionMessage('different Xero organisation');
+        $this->oauth->finishConnect();
+    }
 }

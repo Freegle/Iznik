@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Services\Xero;
 
+use App\Models\GiftAid;
 use App\Models\UserDonation;
 use App\Models\XeroBankTransaction;
 use App\Services\ConfigTableStore;
@@ -10,7 +11,9 @@ use App\Services\Xero\XeroException;
 use App\Services\Xero\XeroOAuth;
 use Carbon\Carbon;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -500,5 +503,245 @@ class XeroDonationImportServiceTest extends TestCase
 
         $this->expectExceptionMessage('already a donation');
         $this->service()->link($t['BankTransactionID'], $user->id);
+    }
+
+    private function handEntry(int $userId, string $email, string $when, float $amount, ?string $transactionId = 'hand'): UserDonation
+    {
+        return UserDonation::create([
+            'userid' => $userId, 'Payer' => $email, 'PayerDisplayName' => 'A Donor', 'timestamp' => $when,
+            'TransactionID' => $transactionId === null ? null : $transactionId . ' ' . Str::random(8), 'GrossAmount' => $amount,
+            'type' => 'External', 'source' => UserDonation::SOURCE_BANK_TRANSFER,
+        ]);
+    }
+
+    public function test_a_caf_tag_added_after_recording_takes_the_gift_out_and_says_so(): void
+    {
+        config(['freegle.xero.write_donations' => true]);
+        $email = $this->donorEmail();
+        $this->createTestUser(['email_preferred' => $email]);
+        $t = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $this->pages = [[$t]];
+        $this->service()->import();
+        $donationId = $this->row($t)->donationid;
+
+        Log::spy();
+        $t['LineItems'][0]['Tracking'] = [['Name' => 'Source', 'Option' => 'CAF']];
+        $this->pages = [[$t]];
+        $this->service()->import();
+
+        $this->assertSame(XeroBankTransaction::CAF, $this->row($t)->outcome);
+        Log::shouldHaveReceived('error')->withArgs(fn ($m) => str_contains($m, 'CAF'))->once();
+        // Left for a person: it may already be in a Gift Aid claim.
+        $this->assertTrue(UserDonation::whereKey($donationId)->exists());
+    }
+
+    public function test_a_caf_tag_beats_a_hand_link(): void
+    {
+        $user = $this->createTestUser();
+        $t = $this->transaction();
+        $this->pages = [[$t]];
+        $this->service()->import();
+        $this->service()->link($t['BankTransactionID'], $user->id);
+
+        $t['LineItems'][0]['Tracking'] = [['Name' => 'Source', 'Option' => 'CAF']];
+        $this->pages = [[$t]];
+        $this->service()->import();
+        config(['freegle.xero.write_donations' => true]);
+        $this->pages = [];
+        $this->service()->import();
+
+        $this->assertSame(XeroBankTransaction::CAF, $this->row($t)->outcome);
+        $this->assertFalse(UserDonation::where('TransactionID', 'Xero ' . $t['BankTransactionID'])->exists());
+    }
+
+    public function test_a_gift_voided_and_entered_again_is_not_counted_twice(): void
+    {
+        config(['freegle.xero.write_donations' => true]);
+        $email = $this->donorEmail();
+        $user = $this->createTestUser(['email_preferred' => $email]);
+        $old = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $this->pages = [[$old]];
+        $this->service()->import();
+        $donationId = $this->row($old)->donationid;
+
+        $old['Status'] = 'DELETED';
+        $again = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $this->pages = [[$old, $again]];
+        $this->service()->import();
+
+        $this->assertSame(XeroBankTransaction::VOIDED, $this->row($old)->outcome);
+        $this->assertNull($this->row($old)->donationid);
+        $this->assertSame(XeroBankTransaction::ALREADY_RECORDED, $this->row($again)->outcome);
+        $this->assertSame($donationId, $this->row($again)->donationid);
+        $this->assertSame(1, UserDonation::where('userid', $user->id)->count());
+    }
+
+    public function test_a_hand_entry_made_while_writes_were_off_is_caught_before_writing(): void
+    {
+        $email = $this->donorEmail();
+        $user = $this->createTestUser(['email_preferred' => $email]);
+        $t = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $this->pages = [[$t]];
+        $this->service()->import();
+        $this->assertSame(XeroBankTransaction::MATCHED, $this->row($t)->outcome);
+
+        $hand = $this->handEntry($user->id, $email, '2026-12-02 00:00:00', 10.00);
+        config(['freegle.xero.write_donations' => true]);
+        $this->pages = [];
+        $result = $this->service()->import();
+
+        $this->assertSame(0, $result['recorded']);
+        $this->assertSame(XeroBankTransaction::ALREADY_RECORDED, $this->row($t)->outcome);
+        $this->assertSame($hand->id, $this->row($t)->donationid);
+        $this->assertSame(1, UserDonation::where('userid', $user->id)->count());
+    }
+
+    public function test_a_hand_entry_with_no_transaction_id_is_still_found(): void
+    {
+        $email = $this->donorEmail();
+        $user = $this->createTestUser(['email_preferred' => $email]);
+        $hand = $this->handEntry($user->id, $email, '2026-12-01 00:00:00', 10.00, null);
+        $t = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $this->pages = [[$t]];
+
+        $this->service()->import();
+
+        $this->assertSame($hand->id, $this->row($t)->donationid);
+    }
+
+    public function test_a_placeholder_contact_on_an_unidentified_gift_teaches_nothing(): void
+    {
+        $user = $this->createTestUser();
+        $placeholder = (string) Str::uuid();
+        $tagged = $this->transaction(['Contact' => ['ContactID' => $placeholder, 'Name' => 'Unknown donor']], ['Tracking' => [['Name' => 'Source', 'Option' => 'Unidentified']]]);
+        $this->pages = [[$tagged]];
+        $this->service()->import();
+        $this->assertNull($this->row($tagged)->contact_id);
+        $this->service()->link($tagged['BankTransactionID'], $user->id);
+
+        $later = $this->transaction(['Contact' => ['ContactID' => $placeholder, 'Name' => 'Unknown donor']]);
+        $this->pages = [[$later]];
+        $this->service()->import();
+
+        $this->assertSame(XeroBankTransaction::UNMATCHED, $this->row($later)->outcome);
+    }
+
+    public function test_a_contact_linked_to_two_members_matches_neither(): void
+    {
+        $a = $this->createTestUser();
+        $b = $this->createTestUser();
+        $shared = (string) Str::uuid();
+        $first = $this->transaction(['Contact' => ['ContactID' => $shared]]);
+        $second = $this->transaction(['Contact' => ['ContactID' => $shared], 'date' => '2026-12-05']);
+        $this->pages = [[$first, $second]];
+        $this->service()->import();
+        $this->service()->link($first['BankTransactionID'], $a->id);
+        $this->service()->link($second['BankTransactionID'], $b->id);
+
+        $third = $this->transaction(['Contact' => ['ContactID' => $shared], 'date' => '2027-01-05']);
+        $this->pages = [[$third]];
+        $this->service()->import();
+
+        $this->assertSame(XeroBankTransaction::UNMATCHED, $this->row($third)->outcome);
+    }
+
+    public function test_a_gift_recoded_away_after_recording_is_flagged_and_left_for_a_person(): void
+    {
+        config(['freegle.xero.write_donations' => true]);
+        $email = $this->donorEmail();
+        $this->createTestUser(['email_preferred' => $email]);
+        $t = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $this->pages = [[$t]];
+        $this->service()->import();
+        $donationId = $this->row($t)->donationid;
+
+        Log::spy();
+        $t['LineItems'][0]['AccountCode'] = '400';
+        $this->pages = [[$t]];
+        $this->service()->import();
+
+        $this->assertSame(XeroBankTransaction::NOT_DONATION, $this->row($t)->outcome);
+        Log::shouldHaveReceived('error')->once();
+        $this->assertTrue(UserDonation::whereKey($donationId)->exists());
+    }
+
+    public function test_a_matched_gift_moved_to_an_excluded_contact_is_never_written(): void
+    {
+        $email = $this->donorEmail();
+        $this->createTestUser(['email_preferred' => $email]);
+        $t = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $this->pages = [[$t]];
+        $this->service()->import();
+
+        $t['Contact']['Name'] = 'Stripe';
+        $this->pages = [[$t]];
+        $this->service()->import();
+        config(['freegle.xero.write_donations' => true]);
+        $this->pages = [];
+        $this->service()->import();
+
+        $this->assertSame(XeroBankTransaction::NOT_DONATION, $this->row($t)->outcome);
+        $this->assertFalse(UserDonation::where('TransactionID', 'Xero ' . $t['BankTransactionID'])->exists());
+    }
+
+    public function test_since_later_than_the_last_run_does_not_move_the_mark(): void
+    {
+        $this->config->writePlain(XeroDonationImportService::SINCE_KEY, ['at' => '2026-11-01T00:00:00+00:00']);
+        $this->pages = [[$this->transaction()]];
+
+        $this->service()->import(Carbon::parse('2026-12-01'));
+
+        $this->assertSame('2026-11-01T00:00:00+00:00', $this->config->readPlain(XeroDonationImportService::SINCE_KEY)['at']);
+    }
+
+    public function test_since_earlier_than_the_last_run_moves_the_mark(): void
+    {
+        $this->config->writePlain(XeroDonationImportService::SINCE_KEY, ['at' => '2026-11-01T00:00:00+00:00']);
+        $this->pages = [[$this->transaction()]];
+
+        $this->service()->import(Carbon::parse('2026-10-01'));
+
+        $this->assertSame('2026-12-02T09:00:00+00:00', $this->config->readPlain(XeroDonationImportService::SINCE_KEY)['at']);
+    }
+
+    public function test_a_dry_run_counts_one_hand_entry_against_one_gift(): void
+    {
+        $email = $this->donorEmail();
+        $user = $this->createTestUser(['email_preferred' => $email]);
+        $this->handEntry($user->id, $email, '2026-12-01 00:00:00', 10.00);
+        $a = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $b = $this->transaction(['Contact' => ['EmailAddress' => $email], 'date' => '2026-12-02']);
+        $this->pages = [[$a, $b]];
+
+        $result = $this->service()->import(null, true);
+
+        $this->assertSame(['already_recorded' => 1, 'matched' => 1], $result['outcomes']);
+    }
+
+    public function test_recording_a_gift_asks_the_donor_about_gift_aid(): void
+    {
+        config(['freegle.xero.write_donations' => true]);
+        $email = $this->donorEmail();
+        $user = $this->createTestUser(['email_preferred' => $email]);
+        $t = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $this->pages = [[$t]];
+
+        $this->service()->import();
+
+        $this->assertTrue(DB::table('users_notifications')->where('touser', $user->id)->where('type', 'GiftAid')->exists());
+    }
+
+    public function test_a_donor_with_a_standing_declaration_is_not_asked_again(): void
+    {
+        config(['freegle.xero.write_donations' => true]);
+        $email = $this->donorEmail();
+        $user = $this->createTestUser(['email_preferred' => $email]);
+        GiftAid::create(['userid' => $user->id, 'period' => GiftAid::PERIOD_FUTURE, 'fullname' => 'A Donor', 'homeaddress' => '1 Street']);
+        $t = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $this->pages = [[$t]];
+
+        $this->service()->import();
+
+        $this->assertFalse(DB::table('users_notifications')->where('touser', $user->id)->where('type', 'GiftAid')->exists());
     }
 }
