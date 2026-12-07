@@ -153,7 +153,7 @@ class UserChangesSyncer
                         if ($this->superseded(self::FIELD_USERNAME, $user->id, $change['date'])) {
                             $this->traceSuperseded($user->id, self::FIELD_USERNAME);
                         } else {
-                            $this->applyUsername($user, $change['username']);
+                            $this->applyUsername($user, $change['username'], $tnId);
                             $this->markApplied(self::FIELD_USERNAME, $user->id, $change['date']);
                         }
                     }
@@ -299,12 +299,14 @@ class UserChangesSyncer
      * to the new one, keeping each address's group suffix and its preferred flag. The
      * caller saves $user.
      *
-     * An account holding two TN usernames is left alone. Its preferred address may be the other
-     * member's, and every change repeats the member's username, so even a change that renames
-     * nobody would rewrite those addresses. A member whose new alias arrived before the change
-     * looks the same, and is reported for a person to tidy up.
+     * No address is renamed on an account holding two TN usernames: its preferred address may be
+     * the other member's, and every change repeats the member's username. When the change is for
+     * the account's own TN id and the account already holds addresses for the username, those are
+     * this member's, so the newest becomes the preferred one and nothing else changes. That is a
+     * member who renamed on TN and whose new aliases arrived before the change, and without it
+     * their posts and mail keep the old username. Any other rename there is reported for a person.
      */
-    private function applyUsername(User $user, string $newUsername): void
+    private function applyUsername(User $user, string $newUsername, int $tnId): void
     {
         $oldUsername = User::tnUsernameFromEmail($user->email_preferred ?? '');
 
@@ -313,6 +315,20 @@ class UserChangesSyncer
         }
 
         if ($this->holdsTwoUsernames($user)) {
+            $held = $tnId !== 0 && (int) $user->tnuserid === $tnId ? $this->newestAddressOf($user, $newUsername) : null;
+            if ($held !== null) {
+                Log::info('TN-SYNC-TRACE [NAME-CHANGE] fd_user_id=' . $user->id . ' old=' . $oldUsername . ' new=' . $newUsername . ' preferred-moved');
+                $user->fullname = User::tnDisplayName($newUsername);
+                $user->addEmail($held, primary: 1, dryRun: $this->dryRun);
+                $this->loki->logEvent('tn-sync', 'user-preferred-username', [
+                    'user_id'      => $user->id,
+                    'old_username' => $oldUsername,
+                    'new_username' => $newUsername,
+                ]);
+
+                return;
+            }
+
             $this->renameBlocked($user, $oldUsername, $newUsername, 'two-usernames',
                 "TN rename of user {$user->id} to {$newUsername} not applied: the account holds two TN usernames");
 
@@ -585,6 +601,15 @@ class UserChangesSyncer
         $this->stampTnId($user, $tnId);
 
         return 'stamped';
+    }
+
+    /** The account's newest TN address for this username, or null when it holds none. */
+    private function newestAddressOf(User $user, string $username): ?string
+    {
+        $username = strtolower($username);
+
+        return $user->emails()->orderByDesc('id')->pluck('email')
+            ->first(fn ($email) => User::tnUsernameFromEmail((string) $email) === $username);
     }
 
     /** Whether the account holds addresses for two TN usernames: see User::tnUsernames(). */
