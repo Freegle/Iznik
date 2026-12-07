@@ -546,9 +546,11 @@ func repliesByUser(db *gorm.DB, msgids []uint64) (map[uint64]int, bool) {
 	totals := make(map[uint64]int)
 	for _, batch := range chunkUint64s(msgids, dashboardBatch) {
 		var rows []userReplies
-		if err := db.Raw("SELECT userid, COUNT(*) AS count FROM chat_messages "+
-			"WHERE refmsgid IN (?) AND type = ? GROUP BY userid",
-			batch, utils.CHAT_MESSAGE_INTERESTED).Scan(&rows).Error; err != nil {
+		if err := db.Table("chat_messages").
+			Select("userid, COUNT(*) AS count").
+			Where("refmsgid IN ? AND type = ?", batch, utils.CHAT_MESSAGE_INTERESTED).
+			Group("userid").
+			Scan(&rows).Error; err != nil {
 			return nil, false
 		}
 		for _, r := range rows {
