@@ -302,9 +302,12 @@ class UserChangesSyncer
      * No address is renamed on an account holding two TN usernames: its preferred address may be
      * the other member's, and every change repeats the member's username. When the change is for
      * the account's own TN id and the account already holds addresses for the username, those are
-     * this member's, so the newest becomes the preferred one and nothing else changes. That is a
+     * this member's, so one of them becomes the preferred one and nothing else changes. That is a
      * member who renamed on TN and whose new aliases arrived before the change, and without it
-     * their posts and mail keep the old username. Any other rename there is reported for a person.
+     * their posts and mail keep the old username. Making an address preferred clears its bounce
+     * state, as choosing a preferred address does anywhere. The account still holds the other
+     * username, which may be another member sharing it, so that is reported once a month for a
+     * person to split or tidy. Any other rename there is reported daily.
      */
     private function applyUsername(User $user, string $newUsername, int $tnId): void
     {
@@ -315,9 +318,9 @@ class UserChangesSyncer
         }
 
         if ($this->holdsTwoUsernames($user)) {
-            $held = $tnId !== 0 && (int) $user->tnuserid === $tnId ? $this->newestAddressOf($user, $newUsername) : null;
+            $held = $tnId !== 0 && (int) $user->tnuserid === $tnId ? $this->preferredAddressOf($user, $newUsername) : null;
             if ($held !== null) {
-                Log::info('TN-SYNC-TRACE [NAME-CHANGE] fd_user_id=' . $user->id . ' old=' . $oldUsername . ' new=' . $newUsername . ' preferred-moved');
+                Log::info('TN-SYNC-TRACE [PREFERRED-CHANGE] fd_user_id=' . $user->id . ' old=' . $oldUsername . ' new=' . $newUsername);
                 $user->fullname = User::tnDisplayName($newUsername);
                 $user->addEmail($held, primary: 1, dryRun: $this->dryRun);
                 $this->loki->logEvent('tn-sync', 'user-preferred-username', [
@@ -325,6 +328,11 @@ class UserChangesSyncer
                     'old_username' => $oldUsername,
                     'new_username' => $newUsername,
                 ]);
+
+                if (!$this->dryRun && Cache::add('tn-sync:preferred-moved:' . $user->id, true, now()->addDays(30)) && app()->bound('sentry')) {
+                    app('sentry')->captureMessage("TN user {$tnId} on user {$user->id} now uses their username {$newUsername}; the account"
+                        . ' still holds another TN username: split it if that is another member, or remove the old addresses');
+                }
 
                 return;
             }
@@ -603,13 +611,18 @@ class UserChangesSyncer
         return 'stamped';
     }
 
-    /** The account's newest TN address for this username, or null when it holds none. */
-    private function newestAddressOf(User $user, string $username): ?string
+    /**
+     * The account's TN address for this username to make preferred: the bare address when it holds
+     * one, as it reaches the member whichever community mails it, else the newest alias. Null when
+     * it holds none.
+     */
+    private function preferredAddressOf(User $user, string $username): ?string
     {
         $username = strtolower($username);
+        $held = $user->emails()->orderByDesc('id')->pluck('email')
+            ->filter(fn ($email) => User::tnUsernameFromEmail((string) $email) === $username);
 
-        return $user->emails()->orderByDesc('id')->pluck('email')
-            ->first(fn ($email) => User::tnUsernameFromEmail((string) $email) === $username);
+        return $held->first(fn ($email) => !preg_match('/-g\d+@/i', (string) $email)) ?? $held->first();
     }
 
     /** Whether the account holds addresses for two TN usernames: see User::tnUsernames(). */
