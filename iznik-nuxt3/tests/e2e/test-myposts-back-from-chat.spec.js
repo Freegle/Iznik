@@ -50,7 +50,7 @@ async function addReplies(request, posterId, msgId, getTestEmail) {
       'PUT',
       `${API_V2}/chat/rooms`,
       signup.jwt,
-      { userid: posterId }
+      { userid: Number(posterId) }
     )
     expect(room.id, 'chat room created').toBeTruthy()
 
@@ -59,7 +59,7 @@ async function addReplies(request, posterId, msgId, getTestEmail) {
       'POST',
       `${API_V2}/chat/${room.id}/message`,
       signup.jwt,
-      { message: `Is it still available? (${i})`, refmsgid: msgId }
+      { message: `Is it still available? (${i})`, refmsgid: Number(msgId) }
     )
   }
 }
@@ -81,9 +81,15 @@ async function posterIdFromPage(page, request) {
   return session?.me?.id
 }
 
+// Reached through the bottom navigation, not by loading /myposts. The first
+// page shown after the site or app opens cannot be kept: Nuxt rebuilds the
+// layout the first time anyone returns to it (nuxt/nuxt#15214), so a session
+// that starts on My Posts gets the old behaviour on its first trip only.
 async function openMyPostsWithReplies(page, item) {
   await page.setViewportSize(MOBILE_VIEWPORT)
-  await page.gotoAndVerify('/myposts')
+  await page.gotoAndVerify('/settings')
+  await page.locator('a[href="/myposts"]:visible').first().click()
+  await page.waitForURL(/\/myposts/, { timeout: timeouts.navigation.default })
 
   const card = page.locator(`.message-card:has-text("${item}")`).first()
   await expect(card).toBeVisible({ timeout: timeouts.ui.appearance })
@@ -107,27 +113,51 @@ async function placeOf(row) {
   }))
 }
 
-async function openChatFrom(page, row) {
+async function openChatFrom(page, row, shot) {
   await row.scrollIntoViewIfNeeded()
   // Leave it part-way down the screen, as a member would.
   await page.evaluate(() => window.scrollBy(0, -200))
   const before = await placeOf(row)
   expect(before.scrollY, 'the page had to be scrolled').toBeGreaterThan(300)
 
-  await row.locator('.chat-bubble').click()
+  // Tag this element. Finding the tag again afterwards proves the page was
+  // kept rather than rebuilt, and the listener records the highlight however
+  // quickly it fades.
+  await row.evaluate((el) => {
+    el.dataset.keptMarker = 'yes'
+    el.dataset.sawReturned = ''
+    el.addEventListener(
+      'animationstart',
+      (e) => {
+        if (e.target === el && e.animationName.includes('reply-returned')) {
+          el.dataset.sawReturned = 'yes'
+        }
+      },
+      { once: true }
+    )
+  })
+  await shot('1-before-opening-chat')
+
+  await row.locator('.chat-btn').click()
   await page.waitForURL(/\/chats\/\d+/, {
     timeout: timeouts.navigation.default,
   })
   return before
 }
 
-async function expectBackWhereLeft(page, row, before) {
+async function expectBackWhereLeft(page, row, before, shot) {
   await page.waitForURL(/\/myposts/, { timeout: timeouts.navigation.default })
+  await shot('3-back-on-my-posts')
 
-  // The same replies are still open, without waiting for anything to load.
-  await expect(row).toBeVisible({ timeout: timeouts.ui.appearance })
-  await expect(row).toHaveClass(/reply-mobile--returned/)
-
+  await expect(row, 'the same element: the page was kept').toHaveAttribute(
+    'data-kept-marker',
+    'yes',
+    { timeout: timeouts.ui.appearance }
+  )
+  await expect(row, 'the row was highlighted').toHaveAttribute(
+    'data-saw-returned',
+    'yes'
+  )
   await expect
     .poll(async () => (await placeOf(row)).scrollY, {
       timeout: timeouts.ui.appearance,
@@ -141,7 +171,7 @@ test.describe('My Posts: back from a chat', () => {
     page,
     postMessage,
     getTestEmail,
-  }) => {
+  }, testInfo) => {
     const item = `BackFromChat ${Date.now()}`
     const posted = await postMessage({
       type: 'OFFER',
@@ -158,19 +188,29 @@ test.describe('My Posts: back from a chat', () => {
     const rows = await openMyPostsWithReplies(page, item)
     const row = rows.nth(OPEN_INDEX)
 
+    // Screenshots of the first trip, for the pull request.
+    let shoot = true
+    const shot = async (name) => {
+      if (shoot) {
+        await page.screenshot({ path: testInfo.outputPath(`${name}.png`) })
+      }
+    }
+
     // 1. The back arrow in the chat's header on a phone.
-    let before = await openChatFrom(page, row)
+    let before = await openChatFrom(page, row, shot)
     const arrow = page.locator('.nav-back-btn').first()
     await expect(arrow).toBeVisible({ timeout: timeouts.ui.appearance })
+    await shot('2-chat')
     await arrow.click()
-    await expectBackWhereLeft(page, row, before)
+    await expectBackWhereLeft(page, row, before, shot)
+    shoot = false
 
     // 2. The browser's back.
     await expect(row).not.toHaveClass(/reply-mobile--returned/, {
       timeout: timeouts.ui.appearance,
     })
-    before = await openChatFrom(page, row)
+    before = await openChatFrom(page, row, shot)
     await page.goBack()
-    await expectBackWhereLeft(page, row, before)
+    await expectBackWhereLeft(page, row, before, shot)
   })
 })
