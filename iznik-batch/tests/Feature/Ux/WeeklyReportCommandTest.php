@@ -11,7 +11,8 @@ use Tests\TestCase;
 
 /**
  * ux:weekly-report compares the last seven days with the seven before, using the rollup tables. It
- * reports rates and relative changes over people, and never a count.
+ * reports shares and relative changes over people, never a count, in words a person who does not know
+ * the telemetry can follow.
  */
 class WeeklyReportCommandTest extends TestCase
 {
@@ -59,11 +60,11 @@ class WeeklyReportCommandTest extends TestCase
     }
 
     /** A component's row. Without $people, everyone clicked once: people = clicks, people in trouble = trouble clicks. */
-    private function clickRow(string $date, string $component, int $clicks, int $dead = 0, int $rage = 0, int $repeat = 0, ?string $device = null, ?array $people = null): void
+    private function clickRow(string $date, string $component, int $clicks, int $dead = 0, int $rage = 0, int $repeat = 0, ?string $device = null, ?array $people = null, string $page = 'browse-term'): void
     {
         [$p, $pt] = $people ?? [$clicks, $dead + $rage + $repeat];
         DB::table('ux_component_daily')->insert([
-            'date' => $date, 'page' => 'browse-term', 'component' => $component, 'device_class' => $device ?? '',
+            'date' => $date, 'page' => $page, 'component' => $component, 'device_class' => $device ?? '',
             'clicks' => $clicks, 'dead_clicks' => $dead, 'rage_clicks' => $rage, 'repeated_intent' => $repeat,
             'people' => $this->people ? $p : null, 'people_trouble' => $this->people ? $pt : null,
         ]);
@@ -93,10 +94,19 @@ class WeeklyReportCommandTest extends TestCase
 
     private function assertNoCounts(): void
     {
-        // Every number left is a rank ("1."), a rate ("40.0%"), a relative change ("down 50%", "11 times")
+        // Every number left is a rank ("1."), a share ("40%"), a relative change ("50% more", "11 times")
         // or a number of days. A count would be a bare number, or one followed by a noun.
         $this->assertDoesNotMatchRegularExpression('/\b\d[\d,]*(?:\.\d+)? (?:clicks|visits|people|completions|events|posts)\b/', $this->prose());
         $this->assertDoesNotMatchRegularExpression('/\b\d{1,3}(?:,\d{3})+\b/', $this->prose());
+    }
+
+    /** None of the words the old mail was written in: statistics, rollups, device keys, tags. */
+    private function assertNoJargon(): void
+    {
+        foreach (['rollup', 'rolled up', 'events, not people', 'z score', 'mix of devices', 'app-ios', 'app-android',
+            'desktop', 'div ', 'with no label', 'telemetry', 'was last week'] as $word) {
+            $this->assertStringNotContainsString($word, $this->prose(), $word);
+        }
     }
 
     public function test_sends_nothing_when_there_are_no_rows(): void
@@ -137,22 +147,24 @@ class WeeklyReportCommandTest extends TestCase
         $this->assertCount(1, $mails);
         $text = $mails[0]->getOriginalMessage()->getTextBody();
         $this->assertSame('ux-test@example.org', $mails[0]->getEnvelope()->getRecipients()[0]->getAddress());
+        $this->assertSame('UX weekly report: 2 Mar to 8 Mar 2026', $mails[0]->getOriginalMessage()->getSubject());
+        $this->assertStringStartsWith('Where members had trouble using Freegle in the week 2 Mar to 8 Mar 2026, compared with the week 23 Feb to 1 Mar 2026.', $text);
         // The link opens the UX tab. A bare /sysadmin opens Housekeeping.
         $this->assertStringContainsString('https://mod.example.org/sysadmin?tab=ux', $text);
-        $this->assertStringContainsString('Offering something, step "give-photos": 40.0% of people who reached it finished it, was 80.0%.', $text);
-        $this->assertStringContainsString('People finishing: down 50%. People arriving: no change.', $text);
-        $this->assertStringContainsString('Browse, PostCard: 11.0% of people who clicked it had trouble', $text);
-        $this->assertStringContainsString('People having trouble: 11 times as many. People clicking: no change.', $text);
-        $this->assertStringContainsString('Posts withdrawn within a day: 12.0% of posts, was 2.0%.', $text);
+        $this->assertStringContainsString("1. Worse: offering something, the \"give-photos\" step.\n   People who reached it and got past it: 80% last week, 40% this week.", $text);
+        $this->assertStringContainsString("2. Worse: a post card on Browse.\n   People clicking there who had a click that did nothing or had to be repeated: 1% last week, 11% this week.", $text);
+        $this->assertStringContainsString("3. Worse: posts withdrawn within a day.\n   Share of all posts: 2% last week, 12% this week.", $text);
         $this->assertStringNotContainsString('withdrawn_24h', $text);
+        $this->assertStringNotContainsString('PostCard', $text);
         $this->assertStringNotContainsString('browse-term', $this->prose());
         $this->assertStringNotContainsString('give-tiny', $text);
-        $this->assertStringNotContainsString('Thin', $text);
+        $this->assertStringNotContainsString('thin part', $text);
         // Five and only five: the smallest drifts (give-a, give-b) are left out.
-        $this->assertSame(5, preg_match_all('/^\s*\d\. /m', $text));
+        $this->assertSame(5, preg_match_all('/^\d\. /m', $text));
         $this->assertStringNotContainsString('give-a', $text);
-        $this->assertStringNotContainsString('COUNTED IN EVENTS', $text);
+        $this->assertStringNotContainsString('BEFORE YOU READ', $text);
         $this->assertNoCounts();
+        $this->assertNoJargon();
     }
 
     public function test_a_rate_is_over_people_so_one_person_sending_many_events_does_not_move_it(): void
@@ -169,10 +181,10 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('step "give-details": 30.0% of people who reached it finished it, was 60.0%.', $text);
+        $this->assertStringContainsString("1. Worse: offering something, the \"give-details\" step.\n   People who reached it and got past it: 60% last week, 30% this week.", $text);
         // Nothing changed for the people on the photos step, so it is not listed at all.
         $this->assertStringNotContainsString('give-photos', $text);
-        $this->assertStringNotContainsString('1.6%', $text);
+        $this->assertStringNotContainsString(' 2% this week', $text);
     }
 
     public function test_arrivals_that_moved_while_the_people_finishing_did_not_are_traffic_and_are_left_out(): void
@@ -189,15 +201,14 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('PROBABLY TRAFFIC, NOT THE PAGE', $text);
-        $this->assertStringContainsString('Signing in or joining, the join form, desktop: people arriving 14 times as many; people finishing no change.', $text);
+        $this->assertStringContainsString("LEFT OUT: PROBABLY BOTS OR A MAILING, NOT THE PAGE\n- The join form on computers: 14 times as many people reached it this week, but about the same number got past it.", $text);
         // Only phones are compared.
-        $this->assertStringContainsString('1. Signing in or joining, the join form: 40.0% of people who reached it finished it, was 50.0%.', $text);
-        $this->assertStringContainsString('People finishing: down 20%. People arriving: no change.', $text);
-        $this->assertStringContainsString('     mobile: 40.0%, was 50.0%', $text);
-        $this->assertStringNotContainsString('     desktop: ', $text);
-        $this->assertLessThan(strpos($text, 'FIVE CLEAREST'), strpos($text, 'PROBABLY TRAFFIC, NOT THE PAGE'));
+        $this->assertStringContainsString("1. Worse: the join form.\n   People who reached it and got past it, on phone browsers: 50% last week, 40% this week.", $text);
+        $this->assertStringNotContainsString('Computers: ', $text);
+        // The changes come first; what was left out after them.
+        $this->assertLessThan(strpos($text, 'PROBABLY BOTS'), strpos($text, 'THE FIVE CLEAREST'));
         $this->assertNoCounts();
+        $this->assertNoJargon();
     }
 
     public function test_a_step_where_only_the_arrivals_moved_is_not_one_of_the_changes(): void
@@ -209,8 +220,8 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('Signing in or joining, the join form, desktop: people arriving 14 times as many', $text);
-        $this->assertStringContainsString('(nothing moved by more than chance)', $text);
+        $this->assertStringContainsString('- The join form on computers: 14 times as many people reached it this week', $text);
+        $this->assertStringContainsString('Nothing changed by more than chance would explain.', $text);
     }
 
     public function test_the_same_trouble_among_many_more_people_clicking_is_a_change_not_traffic(): void
@@ -222,9 +233,8 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringNotContainsString('PROBABLY TRAFFIC, NOT THE PAGE', $text);
-        $this->assertStringContainsString('Browse, Card: 6.7% of people who clicked it had trouble', $text);
-        $this->assertStringContainsString('People having trouble: no change. People clicking: 3 times as many.', $text);
+        $this->assertStringNotContainsString('PROBABLY BOTS', $text);
+        $this->assertStringContainsString("1. Better: the card part on Browse.\n   People clicking there who had a click that did nothing or had to be repeated: 20% last week, 7% this week.\n   3 times as many people clicked there this week.", $text);
     }
 
     public function test_only_the_five_biggest_moves_in_traffic_are_listed(): void
@@ -238,11 +248,11 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertSame(5, preg_match_all('/step "step\d", desktop: people arriving/', $text));
-        $this->assertStringContainsString('step "step8", desktop: people arriving 8 times as many; people finishing no change.', $text);
-        $this->assertStringNotContainsString('step "step3"', $text);
-        $this->assertStringContainsString('And others where the arrivals moved less.', $text);
-        $this->assertLessThan(strpos($text, 'step "step4"'), strpos($text, 'step "step8"'));
+        $this->assertSame(5, preg_match_all('/the "step\d" step on computers: /', $text));
+        $this->assertStringContainsString('- Offering something, the "step8" step on computers: 8 times as many people reached it this week, but about the same number got past it.', $text);
+        $this->assertStringNotContainsString('"step3"', $text);
+        $this->assertStringContainsString('- And others where the arrivals moved less.', $text);
+        $this->assertLessThan(strpos($text, '"step4"'), strpos($text, '"step8"'));
     }
 
     public function test_a_fifth_fewer_people_finishing_is_not_filed_as_traffic(): void
@@ -255,9 +265,8 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringNotContainsString('PROBABLY TRAFFIC', $text);
-        $this->assertStringContainsString('the join form: 26.7% of people who reached it finished it, was 50.0%.', $text);
-        $this->assertStringContainsString('People finishing: down 20%. People arriving: up 50%.', $text);
+        $this->assertStringNotContainsString('PROBABLY BOTS', $text);
+        $this->assertStringContainsString("People who reached it and got past it, on computers: 50% last week, 27% this week.\n   50% more people reached it this week.", $text);
     }
 
     public function test_more_members_finishing_than_addresses_arriving_is_capped_and_still_compared(): void
@@ -270,8 +279,9 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('the join form: 60.0% of people who reached it finished it, was 100.0%.', $text);
-        $this->assertStringNotContainsString('120.0%', $text);
+        $this->assertStringContainsString('the join form.', $text);
+        $this->assertStringContainsString('on phone browsers: 100% last week, 60% this week.', $text);
+        $this->assertStringNotContainsString('120%', $text);
     }
 
     public function test_fewer_people_finishing_is_a_change_however_much_the_arrivals_moved(): void
@@ -284,9 +294,8 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringNotContainsString('PROBABLY TRAFFIC, NOT THE PAGE', $text);
-        $this->assertStringContainsString('the join form: 10.0% of people who reached it finished it, was 40.0%.', $text);
-        $this->assertStringContainsString('People finishing: down 50%. People arriving: 2 times as many.', $text);
+        $this->assertStringNotContainsString('PROBABLY BOTS', $text);
+        $this->assertStringContainsString("1. Worse: the join form.\n   People who reached it and got past it, on computers: 40% last week, 10% this week.\n   2 times as many people reached it this week.", $text);
     }
 
     public function test_weeks_rolled_up_before_people_were_counted_are_compared_in_events_and_the_mail_says_so(): void
@@ -300,12 +309,12 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('93.8% of visits to it finished it (events, not people), was 80.0%.', $text);
-        $this->assertStringContainsString('Completions: up 88%. Visits: up 60%.', $text);
-        $this->assertStringContainsString('COUNTED IN EVENTS, NOT PEOPLE this week (a week was rolled up before people were counted): Finishing a step; Trouble clicking.', $text);
+        $this->assertStringContainsString("1. Better: offering something, the \"give-photos\" step.\n   Visits to it that got past it: 80% last week, 94% this week.\n   60% more visits to it this week.", $text);
+        $this->assertStringContainsString('- Getting through forms and clicks that did nothing are counted per visit or click this week, not per person, because the week before was saved before people were counted.', $text);
         // Said before the changes it qualifies, not after them.
-        $this->assertLessThan(strpos($text, 'FIVE CLEAREST'), strpos($text, 'COUNTED IN EVENTS'));
+        $this->assertLessThan(strpos($text, 'THE FIVE CLEAREST'), strpos($text, 'BEFORE YOU READ'));
         $this->assertNoCounts();
+        $this->assertNoJargon();
     }
 
     public function test_one_day_without_people_counts_puts_the_whole_table_back_in_events(): void
@@ -318,8 +327,8 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('(events, not people)', $text);
-        $this->assertStringContainsString('COUNTED IN EVENTS, NOT PEOPLE this week (a week was rolled up before people were counted): Finishing a step.', $text);
+        $this->assertStringContainsString('Visits to it that got past it', $text);
+        $this->assertStringContainsString('- Getting through forms is counted per visit or click this week, not per person,', $text);
     }
 
     public function test_unhealthy_telemetry_leads_the_mail(): void
@@ -335,10 +344,11 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('2026-03-04, "Offering something" started, against visits to its first page: 0.4 times the usual amount', $text);
-        $this->assertStringNotContainsString('form step events', $text);
-        $this->assertStringNotContainsString('page views', $text);
-        $this->assertLessThan(strpos($text, 'give-photos'), strpos($text, 'WHAT WE MEASURE CHANGED'));
+        $this->assertStringContainsString('- On 4 Mar the site recorded 60% fewer people starting "Offering something" for each visit to its first page than usual.', $text);
+        $this->assertStringContainsString('Treat changes on that day with care.', $text);
+        $this->assertStringNotContainsString('form steps', $text);
+        $this->assertStringNotContainsString('pages opened', $text);
+        $this->assertLessThan(strpos($text, 'give-photos'), strpos($text, 'BEFORE YOU READ'));
     }
 
     public function test_a_partial_week_is_not_compared_and_the_mail_says_how_many_days_each_has(): void
@@ -355,9 +365,9 @@ class WeeklyReportCommandTest extends TestCase
 
         $text = $this->text();
         $this->assertStringNotContainsString('give-photos', $text);
-        $this->assertStringContainsString('NOT COMPARED', $text);
-        $this->assertStringContainsString('Finishing a step: 7 day(s) this week, 4 the week before', $text);
-        $this->assertStringContainsString('Trouble clicking: 7 day(s) this week, 4 the week before', $text);
+        $this->assertStringContainsString('NOT COMPARED, because a week has fewer than 7 days of figures', $text);
+        $this->assertStringContainsString('- Getting through forms: 7 days this week, 4 the week before.', $text);
+        $this->assertStringContainsString('- Clicks that did nothing: 7 days this week, 4 the week before.', $text);
         // Regret has both weeks complete, so it is not listed.
         $this->assertStringNotContainsString('Second thoughts: ', $text);
     }
@@ -373,8 +383,8 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringNotContainsString('2026-03-04, form step events', $text);
-        $this->assertStringContainsString('2026-03-08, form step events: 0.1 times the usual amount', $text);
+        $this->assertStringNotContainsString('On 4 Mar', $text);
+        $this->assertStringContainsString('- On 8 Mar the site recorded 90% fewer form steps than usual.', $text);
     }
 
     public function test_only_health_rows_still_sends_so_a_broken_pipeline_is_not_silent(): void
@@ -398,9 +408,8 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertLessThan(strpos($text, 'Small'), strpos($text, 'Big'));
-        $this->assertStringContainsString('Browse, Big: 20.0% of people who clicked it had trouble', $text);
-        $this->assertStringContainsString(', was 30.0%.', $text);
+        $this->assertLessThan(strpos($text, 'the small part'), strpos($text, 'the big part'));
+        $this->assertStringContainsString("1. Better: the big part on Browse.\n   People clicking there who had a click that did nothing or had to be repeated: 30% last week, 20% this week.", $text);
         $this->assertNoCounts();
     }
 
@@ -416,11 +425,77 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('Browse, Chat: 40.0% of people who clicked it had trouble', $text);
-        $this->assertStringContainsString('People having trouble: down 33%. People clicking: no change.', $text);
-        $this->assertStringContainsString('app-ios: nothing the week before, so not compared', $text);
-        $this->assertStringNotContainsString('12.7%', $text);
+        $this->assertStringContainsString("1. Better: the chat part on Browse.\n   People clicking there who had a click that did nothing or had to be repeated, on phone browsers: 60% last week, 40% this week.", $text);
+        $this->assertStringContainsString('   Not compared in the iPhone app: nothing came from it the week before.', $text);
+        $this->assertStringNotContainsString('13%', $text);
         $this->assertNoCounts();
+        $this->assertNoJargon();
+    }
+
+    public function test_a_change_on_one_device_says_where_and_that_the_others_did_not_change(): void
+    {
+        $this->fullWeeks();
+        // The photo box on phone browsers: 84% of people had trouble, now 9%. The iPhone app stays near 10%.
+        $this->clickRow('2026-02-24', 'PhotoUploader', 500, 420, 0, 0, 'mobile', null, 'ask-mobile-photos');
+        $this->clickRow('2026-03-03', 'PhotoUploader', 500, 45, 0, 0, 'mobile', null, 'ask-mobile-photos');
+        $this->clickRow('2026-02-24', 'PhotoUploader', 500, 50, 0, 0, 'app-ios', null, 'ask-mobile-photos');
+        $this->clickRow('2026-03-03', 'PhotoUploader', 500, 47, 0, 0, 'app-ios', null, 'ask-mobile-photos');
+        $this->frictionLoki(400, [3, 2], 1000, 92, [
+            [['tag' => 'div', 'label' => 'What should it look like?'], 60],
+            [['tag' => 'button', 'label' => 'Add Photos'], 7],
+            [['tag' => 'div', 'label' => ''], 6],
+        ]);
+
+        $this->artisan('ux:weekly-report')->assertExitCode(0);
+
+        $text = $this->text();
+        $this->assertStringContainsString("1. Better on phone browsers: the photo box on the add photos page when asking for something.\n"
+            ."   People clicking there who had a click that did nothing or had to be repeated, on phone browsers: 84% last week, 9% this week.\n"
+            ."   No real change in the iPhone app.\n"
+            ."   The problem clicks were mostly on: the text \"What should it look like?\" (65%); the \"Add Photos\" button (8%); a part of the page with no text (7%).\n", $text);
+        $this->assertStringNotContainsString('PhotoUploader', $text);
+        $this->assertStringNotContainsString('ask-mobile-photos', $this->prose());
+        $this->assertNoCounts();
+        $this->assertNoJargon();
+    }
+
+    public function test_elements_and_devices_without_a_plain_name_still_read_as_words(): void
+    {
+        $this->fullWeeks();
+        $this->clickRow('2026-02-24', 'SomeWidget', 200, 20, 0, 0, 'watch', null, 'ask-mobile-details');
+        $this->clickRow('2026-03-03', 'SomeWidget', 200, 120, 0, 0, 'watch', null, 'ask-mobile-details');
+        $this->frictionLoki(150, [3, 2], 200, 120, [
+            [['tag' => 'button', 'label' => ''], 50],
+            [['tag' => 'input', 'label' => 'Postcode'], 40],
+            [['tag' => 'img', 'label' => 'A sofa'], 30],
+        ]);
+
+        $this->artisan('ux:weekly-report')->assertExitCode(0);
+
+        $text = $this->text();
+        $this->assertStringContainsString('1. Worse: the some widget part on the describe it page when asking for something.', $text);
+        $this->assertStringContainsString(', on watch: 10% last week, 60% this week.', $text);
+        $this->assertStringContainsString('mostly on: a button with no text (42%); the "Postcode" box (33%); the picture "A sofa" (25%).', $text);
+    }
+
+    public function test_some_devices_better_and_some_worse_is_mixed(): void
+    {
+        $this->fullWeeks();
+        $this->clickRow('2026-02-24', 'Card', 1000, 400, 0, 0, 'mobile');
+        $this->clickRow('2026-02-24', 'Card', 1000, 50, 0, 0, 'app-ios');
+        $this->clickRow('2026-02-24', 'Card', 1000, 100, 0, 0, 'tablet');
+        $this->clickRow('2026-03-03', 'Card', 1000, 100, 0, 0, 'mobile');
+        $this->clickRow('2026-03-03', 'Card', 1000, 200, 0, 0, 'app-ios');
+        $this->clickRow('2026-03-03', 'Card', 1000, 100, 0, 0, 'tablet');
+
+        $this->artisan('ux:weekly-report')->assertExitCode(0);
+
+        $this->assertStringContainsString("1. Mixed: the card part on Browse.\n"
+            ."   People clicking there who had a click that did nothing or had to be repeated:\n"
+            ."     Phone browsers: 40% last week, 10% this week (better).\n"
+            ."     The iPhone app: 5% last week, 20% this week (worse).\n"
+            ."   No real change on tablets.\n", $this->text());
+        $this->assertNoJargon();
     }
 
     public function test_a_device_that_starts_or_stops_sending_is_named_before_the_changes(): void
@@ -435,30 +510,34 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('WHO IS COUNTED CHANGED', $text);
-        $this->assertStringContainsString('  app-ios: new this week (a release that started sending telemetry?)', $text);
-        $this->assertStringContainsString('  tablet: 2.5 times as many', $text);
-        $this->assertStringNotContainsString("\n  mobile: ", $text);
+        $this->assertStringContainsString('- The iPhone app started sending clicks this week, probably after a release.', $text);
+        $this->assertStringContainsString('- Tablets sent 2.5 times as many clicks this week.', $text);
+        $this->assertStringContainsString('- Each device is only compared with itself, so this does not affect the changes below.', $text);
+        $this->assertStringNotContainsString('Phone browsers sent', $text);
         // Nobody had trouble in either week, so there is no change to list.
-        $this->assertStringContainsString('(nothing moved by more than chance)', $text);
-        $this->assertLessThan(strpos($text, 'FIVE CLEAREST'), strpos($text, 'WHO IS COUNTED CHANGED'));
+        $this->assertStringContainsString('Nothing changed by more than chance would explain.', $text);
+        $this->assertLessThan(strpos($text, 'THE FIVE CLEAREST'), strpos($text, 'BEFORE YOU READ'));
         $this->assertNoCounts();
+        $this->assertNoJargon();
     }
 
-    public function test_a_telemetry_alarm_is_a_multiple_of_usual_in_plain_names(): void
+    public function test_a_telemetry_alarm_is_said_against_usual_by_day_in_plain_names(): void
     {
         $this->fullWeeks();
         DB::table('ux_telemetry_health_daily')->insert(['date' => '2026-03-08', 'metric' => 'event:impressions', 'expected' => 8183, 'observed' => 10888, 'ratio' => 1.331]);
+        DB::table('ux_telemetry_health_daily')->insert(['date' => '2026-03-08', 'metric' => 'event:interaction', 'expected' => 100, 'observed' => 138, 'ratio' => 1.38]);
         DB::table('ux_telemetry_health_daily')->insert(['date' => '2026-03-07', 'metric' => 'event:flow', 'expected' => 100, 'observed' => 40, 'ratio' => 0.4]);
         DB::table('ux_telemetry_health_daily')->insert(['date' => '2026-03-06', 'metric' => 'event:new_thing', 'expected' => 100, 'observed' => 500, 'ratio' => 5]);
 
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('2026-03-08, things shown on screen: 1.33 times the usual amount', $text);
-        $this->assertStringContainsString('2026-03-07, form step events: 0.4 times the usual amount', $text);
+        // Two on one day are one sentence.
+        $this->assertStringContainsString('- On 8 Mar the site recorded 33% more things shown on screen than usual and 38% more clicks than usual.', $text);
+        $this->assertStringContainsString('- On 7 Mar the site recorded 60% fewer form steps than usual.', $text);
         // A metric with no plain name prints as its key.
-        $this->assertStringContainsString('2026-03-06, event:new_thing: 5 times the usual amount', $text);
+        $this->assertStringContainsString('- On 6 Mar the site recorded 5 times the usual number of event:new_thing.', $text);
+        $this->assertStringContainsString('Treat changes on those days with care.', $text);
         $this->assertStringNotContainsString('10,888', $text);
         $this->assertNoCounts();
     }
@@ -486,23 +565,30 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringNotContainsString('read this change as theirs', $text);
-        $this->assertStringContainsString('Trouble clicks were on: a "Volunteer Secretary" (41% of the trouble); a "'.str_repeat('x', 40).'..." (8% of the trouble); img with no label (1% of the trouble).', $text);
+        $this->assertStringContainsString('the volunteer opportunity part on Browse', $text);
+        $this->assertStringNotContainsString('ONE OR TWO PEOPLE', $text);
+        $this->assertStringContainsString('   The problem clicks were mostly on: the "Volunteer Secretary" link (41%); the "'.str_repeat('x', 40).'..." link (8%); a picture (1%).', $text);
         $this->assertTrue($this->lokiSent('page_route="browse-term"', 'component="VolunteerOpportunity"', '|= "VolunteerOpportunity"'));
-        $this->assertStringContainsString('See it: https://mod.example.org/sysadmin?tab=ux&ux_section=pages&ux_open=friction&ux_period=custom&ux_from=2026-03-02&ux_to=2026-03-08', $text);
+        $this->assertStringContainsString('More on the UX tab in ModTools SysAdmin: https://mod.example.org/sysadmin?tab=ux&ux_period=custom&ux_from=2026-03-02&ux_to=2026-03-08', $text);
         $this->assertNoCounts();
     }
 
-    public function test_a_change_made_mostly_by_two_people_says_so(): void
+    public function test_a_change_made_mostly_by_two_people_is_listed_apart_and_the_next_takes_its_place(): void
     {
         $this->fullWeeks();
         $this->clickRow('2026-02-24', 'ChatMessage', 159, 111, 0, 0, 'desktop');
         $this->clickRow('2026-03-03', 'ChatMessage', 1675, 225, 0, 0, 'desktop', [140, 60]);
         $this->frictionLoki(133, [867, 551], 1675, 225, []);
+        // A smaller change, made by everyone.
+        $this->step('2026-02-24', 'give-photos', 100, 80);
+        $this->step('2026-03-03', 'give-photos', 100, 60);
 
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
-        $this->assertStringContainsString('Just two people made 85% of the clicks, so read this change as theirs.', $this->text());
+        $text = $this->text();
+        $this->assertStringContainsString("LEFT OUT: ONE OR TWO PEOPLE MADE MOST OF THE CLICKS\n- Chat messages on Browse, on computers: better, but two people made 85% of the clicks.", $text);
+        $this->assertStringContainsString('1. Worse: offering something, the "give-photos" step.', $text);
+        $this->assertSame(1, preg_match_all('/^\d\. /m', $text));
         $this->assertNoCounts();
     }
 
@@ -515,7 +601,7 @@ class WeeklyReportCommandTest extends TestCase
 
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
-        $this->assertStringContainsString('What the trouble clicks were on: the log store did not answer, so not known.', $this->text());
+        $this->assertStringContainsString('   Where the problem clicks were is not known: the log store did not answer.', $this->text());
     }
 
     public function test_a_busy_component_over_lokis_series_cap_still_says_what_was_clicked(): void
@@ -531,9 +617,10 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('Trouble clicks were on: a "Chats" (60% of the trouble).', $text);
+        $this->assertStringContainsString('1. Better: the top menu on Browse.', $text);
+        $this->assertStringContainsString('   The problem clicks were mostly on: the "Chats" link (60%).', $text);
         $this->assertStringNotContainsString('did not answer', $text);
-        $this->assertStringNotContainsString('read this change as theirs', $text);
+        $this->assertStringNotContainsString('ONE OR TWO PEOPLE', $text);
         // The two-person check needs the per-session counts Loki refused, so it is not asked for.
         $this->assertFalse($this->lokiSent('topk(2, sum by (session_id)'));
     }
@@ -546,7 +633,18 @@ class WeeklyReportCommandTest extends TestCase
 
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
-        $this->assertStringContainsString('tab=ux&ux_section=funnels&ux_flow=give&ux_step=give-photos&ux_period=custom&ux_from=2026-03-02&ux_to=2026-03-08', $this->text());
+        $this->assertStringContainsString('   See it: https://mod.example.org/sysadmin?tab=ux&ux_section=funnels&ux_flow=give&ux_step=give-photos&ux_period=custom&ux_from=2026-03-02&ux_to=2026-03-08', $this->text());
+    }
+
+    public function test_a_step_that_is_a_page_is_named_as_the_page(): void
+    {
+        $this->fullWeeks();
+        $this->step('2026-02-24', 'give-mobile-photos', 100, 80);
+        $this->step('2026-03-03', 'give-mobile-photos', 100, 40);
+
+        $this->artisan('ux:weekly-report')->assertExitCode(0);
+
+        $this->assertStringContainsString('1. Worse: the add photos page when offering something.', $this->text());
     }
 
     public function test_it_is_scheduled_for_monday_0740(): void
