@@ -502,6 +502,18 @@ describe('MyMessageReply', () => {
       expect(wrapper.find('.reply-mobile--returned').exists()).toBe(false)
     })
 
+    it('does not highlight when the navigation to the chat was stopped', async () => {
+      const onPage = ref(true)
+      const wrapper = await createWrapper({}, onPage)
+      mockPush.mockResolvedValueOnce({ type: 4 })
+      await wrapper.find('.chat-bubble').trigger('click')
+      await flushPromises()
+
+      await leaveAndReturn(onPage)
+
+      expect(wrapper.find('.reply-mobile--returned').exists()).toBe(false)
+    })
+
     it('highlights only once per opening', async () => {
       const onPage = ref(true)
       const wrapper = await createWrapper({}, onPage)
