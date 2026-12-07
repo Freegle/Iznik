@@ -357,6 +357,15 @@ in silence. `tn:sync` was built that way and never repeated, on 5 November 2026.
 itself one at a time with its own lock instead, as `tn:sync` does with `PreventsOverlapping`. Check a
 change of cadence by running `schedule:run` for a minute and counting the starts.
 
+## A TN post's `fromaddr` is not the username TN used, since the posts API took over
+
+Posts ingested from the TN posts API (`GroupPostIngestionService`, live since 3 November 2026) get
+`fromaddr` from `User::tnAddress()`, the account's own preferred TN address. Only posts that came by
+email carry the address TN actually sent from. So "which TN username posted this" read from `messages`
+gives back the account's preferred username for every recent post, whoever TN says posted it. To tie a
+username to a TN user id, use email-path posts only, or ask TN with `getPost(tnpostid)`, which returns
+the poster's `user_id` (older posts return 404).
+
 ## See also
 
 - `.claude/rules/go-api-traps.md` - the same class of silent wrong answer on the Go side.
