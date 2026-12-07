@@ -101,8 +101,8 @@ orbs:
   # from a machine with a CircleCI token (this host has none) and move this pin
   # forward again.
   #
-  # 1.1.413 logs in to the build cache registry, which refuses requests without a login.
-  freegle: freegle/tests@1.1.413
+  # 1.1.414 logs in to the build cache registry, which refuses requests without a login.
+  freegle: freegle/tests@1.1.414
 
 jobs:
   # The CI half of the raw-SQL guard. The Claude Code PreToolUse hook only sees
