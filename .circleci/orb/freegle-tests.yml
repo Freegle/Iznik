@@ -656,6 +656,19 @@ commands:
             INLINE_CACHE_FLAG=""
             if [ "${SELF_HOSTED_RUNNER:-}" = "true" ] && [ "$IS_WSL" = "false" ]; then
               CACHE_REG="185.44.254.6:5002"
+              # The cache registry refuses every request without a login. A build with no
+              # login still passes: BuildKit skips the cache and the push below fails quietly,
+              # so say here why the cache is missing.
+              CACHE_PROBE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://${CACHE_REG}/v2/" || true)
+              if [ "$CACHE_PROBE" = "000" ]; then
+                echo "⚠️  Cache registry ${CACHE_REG} does not answer from this runner ($(hostname -I 2>/dev/null | awk '{print $1}')). Its firewall admits a fixed list of runner address ranges; builds run without the layer cache."
+              elif [ -z "${CI_CACHE_REGISTRY_PASSWORD:-}" ]; then
+                echo "⚠️  CI_CACHE_REGISTRY_PASSWORD is not set (fork builds never have it); builds run without the layer cache."
+              elif echo "$CI_CACHE_REGISTRY_PASSWORD" | docker login "$CACHE_REG" -u ci --password-stdin > /dev/null 2>&1; then
+                echo "Logged in to cache registry ${CACHE_REG}"
+              else
+                echo "⚠️  Cache registry ${CACHE_REG} refused the login; builds run without the layer cache."
+              fi
               # Don't pre-pull full images — BuildKit fetches only matching cache layers
               # on demand via cache_from. Pre-pulling large images adds more overhead than
               # it saves (7 large images × 300-500MB = 2-3GB of unnecessary downloads).
