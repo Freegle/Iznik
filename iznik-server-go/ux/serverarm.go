@@ -111,8 +111,9 @@ var ServerSwitches = map[string]ServerSwitch{
 	"krystal-hosting-ad": {
 		Name:   "krystal-hosting-ad",
 		Opened: "2026-10-30",
-		// Never started, so every member still gets the old version. Kept so it can be started.
-		KeepUntil: "2026-12-06",
+		// Not yet started on production: no ux_experiments row on 2026-12-07, so every member still
+		// gets the old version. Start it or remove the switch by KeepUntil.
+		KeepUntil: "2026-12-14",
 		Channel:   "server",
 		Type:      "hosting_ad",
 		Varies:    "step",
