@@ -1176,6 +1176,11 @@ for control. They give `""` unless **all** of these hold:
 - the config row `ux_server_arms` is `1`;
 - the name is in that runtime's switch list (below);
 - the entry in the `ux_experiments` row is well formed by the browser's own checks;
+- in Go, every arm of the entry is one `ux.ServerSwitches` names for that experiment. A row made without
+  `--arms` has `control` and `b`; the code shows its change to the arm it names, so served as it stood
+  nobody would see the change and both arms would be counted. Go serves nobody, control included,
+  writes no exposure, and reports it to the log and to Sentry every ten minutes until the row is corrected. The batch has no such rule:
+  `start` already refuses a mail or push row whose arms differ from `config/ux_switches.php`;
 - the entry is adopted (then `until` is ignored), or its `until` is ahead by no more than 15 days. The
   browser's 25 hour rule stays the browser's.
 
