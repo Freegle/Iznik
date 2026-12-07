@@ -110,8 +110,14 @@ class XeroOAuth
             throw new XeroException('Xero issued no refresh token, so the import could not run unattended. Check XERO_SCOPES includes offline_access.');
         }
 
+        // The organisation is pinned: to XERO_TENANT_ID when set, else to the one
+        // already connected. An approval for any other is refused and the working
+        // connection is left alone, so someone holding a link cannot switch the
+        // import to an organisation of their own.
+        $pinned = (string) config('freegle.xero.tenant_id') ?: ($this->config->readEncrypted(self::KEY)['tenant_id'] ?? '');
+
         $credentials = $this->withTokens([], $tokens);
-        $tenant = $this->organisation($credentials['access_token']);
+        $tenant = $this->organisation($credentials['access_token'], (string) $pinned);
 
         $credentials['tenant_id'] = $tenant['tenantId'];
         $credentials['tenant_name'] = $tenant['tenantName'] ?? '';
@@ -170,11 +176,14 @@ class XeroOAuth
 
     private function refresh(array $credentials): string
     {
+        // Xero may have rotated the token even when its answer never arrived. It keeps
+        // accepting the old one for a short grace period, so try again at once rather
+        // than leaving it until tomorrow's run, when it would be dead.
         try {
-            $response = $this->tokenClient()->post(config('freegle.xero.token_url'), [
+            $response = retry(2, fn () => $this->tokenClient()->post(config('freegle.xero.token_url'), [
                 'grant_type' => 'refresh_token',
                 'refresh_token' => $credentials['refresh_token'],
-            ]);
+            ]), 5000, fn ($e) => $e instanceof ConnectionException);
         } catch (ConnectionException $e) {
             throw new XeroException('Could not reach Xero to refresh the login: ' . $e->getMessage(), 0, $e);
         }
@@ -185,8 +194,10 @@ class XeroOAuth
             throw new XeroAuthException('The Xero connection has been lost (' . ($response->json('error') ?? $response->status()) . '). Run php artisan xero:connect and ask the treasurer to approve it again.');
         }
 
+        // The old refresh token is spent: losing the new one to a failed write would
+        // mean asking the treasurer again, so the save is retried.
         $credentials = $this->withTokens($credentials, $this->json($response, 'refreshing the login'));
-        $this->config->writeEncrypted(self::KEY, $credentials);
+        retry(3, fn () => $this->config->writeEncrypted(self::KEY, $credentials), 500);
 
         return $credentials['access_token'];
     }
@@ -196,7 +207,7 @@ class XeroOAuth
      * one, so normally there is exactly one; if they connected more than one, the
      * newest wins.
      */
-    private function organisation(string $accessToken): array
+    private function organisation(string $accessToken, string $pinned): array
     {
         try {
             $response = Http::withToken($accessToken)->acceptJson()->timeout(30)->get(config('freegle.xero.connections_url'));
@@ -208,6 +219,13 @@ class XeroOAuth
             ->filter(fn ($c) => is_array($c) && ($c['tenantType'] ?? '') === 'ORGANISATION' && ! empty($c['tenantId']))
             ->sortByDesc(fn ($c) => (string) ($c['createdDateUtc'] ?? ''))
             ->values();
+
+        if ($pinned !== '') {
+            $organisations = $organisations->where('tenantId', $pinned)->values();
+            if ($organisations->isEmpty()) {
+                throw new XeroException("The approval was for a different Xero organisation, not {$pinned}. Nothing was changed. Run php artisan xero:connect and choose Freegle on the Xero page.");
+            }
+        }
 
         if ($organisations->isEmpty()) {
             throw new XeroException('The approval did not include an organisation. Run php artisan xero:connect and choose Freegle on the Xero page.');

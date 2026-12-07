@@ -2,6 +2,7 @@
 
 namespace App\Services\Xero;
 
+use App\Models\GiftAid;
 use App\Models\User;
 use App\Models\UserDonation;
 use App\Models\XeroBankTransaction;
@@ -9,6 +10,7 @@ use App\Services\ConfigTableStore;
 use App\Services\DonationUserIdBackfillService;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -19,14 +21,16 @@ use Illuminate\Support\Str;
  * to a donation account (XERO_DONATION_ACCOUNT_CODES). Each one gets a row in
  * xero_bank_transactions saying what became of it. It is matched to a member by:
  *
- * 1. its Xero contact, when an earlier transaction from that contact was matched
- *    (by this import or by a person with xero:link); then
+ * 1. its Xero contact, when earlier gifts from that contact were all matched to
+ *    one member (by this import or by a person with xero:link); then
  * 2. the contact's email address, the same way the PayPal and Stripe handlers match.
  *
- * A gift already keyed in by hand (same member and amount, close in date) is
- * linked, not recorded again. CAF-tagged gifts are never recorded: Gift Aid on them
- * is claimed by the Charities Aid Foundation. With XERO_WRITE_DONATIONS off, which
- * is the default, the rows are written and users_donations is not touched.
+ * A gift already recorded (keyed in by hand, or recorded from a Xero transaction
+ * that was since voided and entered again) for the same member and amount, close
+ * in date, is linked rather than recorded again; that is checked again just before
+ * anything is written. CAF-tagged gifts are never recorded: Gift Aid on them is
+ * claimed by the Charities Aid Foundation. With XERO_WRITE_DONATIONS off, which is
+ * the default, the rows are written and users_donations is not touched.
  *
  * Only transactions the treasurer has reconciled are visible: Xero creates the
  * BankTransaction when a bank feed line is reconciled.
@@ -43,6 +47,12 @@ class XeroDonationImportService
 
     private const LIVE_STATUSES = ['AUTHORISED'];
 
+    // Outcomes that hold a users_donations row.
+    private const HOLDS_DONATION = [XeroBankTransaction::RECORDED, XeroBankTransaction::ALREADY_RECORDED];
+
+    /** @var array<int, true> donations claimed by rows considered in this run, saved or not */
+    private array $claimed = [];
+
     public function __construct(
         private readonly XeroClient $client,
         private readonly ConfigTableStore $config,
@@ -51,15 +61,22 @@ class XeroDonationImportService
     }
 
     /**
+     * @param  CarbonInterface|null  $since  read changes since this instead of since the last run
      * @return array{skipped:bool, seen:int, donations:int, excluded:int, outcomes:array<string,int>, recorded:int}
      */
     public function import(?CarbonInterface $since = null, bool $dryRun = false): array
     {
         $stats = ['skipped' => false, 'seen' => 0, 'donations' => 0, 'excluded' => 0, 'outcomes' => [], 'recorded' => 0];
+        $this->claimed = [];
+
+        // A run asked to start later than the last run got to must not move the mark
+        // past what it skipped.
+        $mark = $this->storedMark();
+        $mayAdvance = $since === null || $mark === null || $since->lessThanOrEqualTo($mark);
 
         // Read before checking the account codes: the read is what refreshes the
         // login, and a login left unrefreshed for 60 days dies.
-        $since ??= $this->since();
+        $since ??= $mark ?? now()->subDays((int) config('freegle.xero.first_run_days', 30));
         $transactions = iterator_to_array($this->client->receivedBankTransactions($since), false);
         $stats['seen'] = count($transactions);
 
@@ -87,13 +104,13 @@ class XeroDonationImportService
             $stats['donations']++;
             $stats['outcomes'][$row->outcome] = ($stats['outcomes'][$row->outcome] ?? 0) + 1;
             if (! $dryRun) {
-                $row->save();
+                $this->save($row);
             }
         }
 
         if (! $dryRun) {
             $stats['recorded'] = $this->recordMatched();
-            if ($newest) {
+            if ($newest && $mayAdvance) {
                 $this->config->writePlain(self::SINCE_KEY, ['at' => $newest->toIso8601String()]);
             }
         }
@@ -103,7 +120,8 @@ class XeroDonationImportService
 
     /**
      * Link a transaction to a member by hand. Later transactions from the same Xero
-     * contact then match that member without help.
+     * contact then match that member without help, while every match for that
+     * contact agrees.
      */
     public function link(string $xeroId, int $userId): XeroBankTransaction
     {
@@ -112,11 +130,11 @@ class XeroDonationImportService
             throw new XeroException("No Xero transaction {$xeroId} has been imported.");
         }
 
-        if (in_array($row->outcome, [XeroBankTransaction::RECORDED, XeroBankTransaction::ALREADY_RECORDED], true)) {
+        if (in_array($row->outcome, self::HOLDS_DONATION, true)) {
             throw new XeroException("Transaction {$xeroId} is already a donation (id {$row->donationid}); change it in ModTools instead.");
         }
 
-        if ($row->outcome === XeroBankTransaction::CAF || $row->outcome === XeroBankTransaction::VOIDED) {
+        if (in_array($row->outcome, [XeroBankTransaction::CAF, XeroBankTransaction::VOIDED, XeroBankTransaction::NOT_DONATION], true)) {
             throw new XeroException("Transaction {$xeroId} is {$row->outcome} and is never recorded as a donation.");
         }
 
@@ -124,8 +142,9 @@ class XeroDonationImportService
             throw new XeroException("There is no live member {$userId}.");
         }
 
+        $this->claimed = [];
         $this->assign($row, $userId, 'manual');
-        $row->save();
+        $this->save($row);
 
         if (config('freegle.xero.write_donations')) {
             $this->recordMatched();
@@ -147,25 +166,14 @@ class XeroDonationImportService
         }
 
         $existing = XeroBankTransaction::where('xero_id', $xeroId)->first();
-        $amount = $this->donationAmount($transaction);
 
         if (! in_array($transaction['Status'] ?? '', self::LIVE_STATUSES, true)) {
-            if ($existing && $existing->outcome !== XeroBankTransaction::VOIDED) {
-                if ($existing->donationid) {
-                    Log::warning('Xero transaction was voided after it was recorded; check donation by hand', [
-                        'xero_id' => $xeroId, 'donationid' => $existing->donationid,
-                    ]);
-                }
-                $existing->outcome = XeroBankTransaction::VOIDED;
-
-                return $existing;
-            }
-
-            return null;
+            return $existing ? $this->dropOut($existing, XeroBankTransaction::VOIDED, 'voided in Xero') : null;
         }
 
+        $amount = $this->donationAmount($transaction);
         if ($amount <= 0) {
-            return null;
+            return $existing ? $this->dropOut($existing, XeroBankTransaction::NOT_DONATION, 'no longer coded as a donation') : null;
         }
 
         $contact = $transaction['Contact'] ?? [];
@@ -173,13 +181,17 @@ class XeroDonationImportService
         if ($this->isExcluded($contactName)) {
             $stats['excluded']++;
 
-            return null;
+            return $existing ? $this->dropOut($existing, XeroBankTransaction::NOT_DONATION, 'now from an excluded contact') : null;
         }
 
-        $contactId = (string) ($contact['ContactID'] ?? '') ?: null;
-        $email = trim((string) ($contacts[$contactId]['EmailAddress'] ?? $contact['EmailAddress'] ?? '')) ?: null;
+        // The treasurer could not say who it was from, so the contact on it is a
+        // placeholder: it must neither match anyone nor teach a later match.
+        $unidentified = $this->hasTag($transaction, (string) config('freegle.xero.unidentified_tag'));
+        $contactId = $unidentified ? null : ((string) ($contact['ContactID'] ?? '') ?: null);
+        $email = $unidentified ? null : (trim((string) ($contacts[(string) ($contact['ContactID'] ?? '')]['EmailAddress'] ?? $contact['EmailAddress'] ?? '')) ?: null);
 
         $row = $existing ?? new XeroBankTransaction(['xero_id' => $xeroId]);
+        $previousOutcome = $existing?->outcome;
         $row->fill([
             'contact_id' => $contactId,
             'payer_name' => Str::limit($contactName !== '' ? $contactName : (string) ($transaction['Reference'] ?? 'Unknown'), 250, ''),
@@ -190,23 +202,14 @@ class XeroDonationImportService
             'xero_updated_at' => XeroClient::parseDate($transaction['UpdatedDateUTC'] ?? null),
         ]);
 
-        // A row a person or an earlier write has settled keeps its outcome; Xero can
-        // re-send it when the treasurer edits something unrelated.
-        if ($existing && in_array($existing->outcome, [XeroBankTransaction::RECORDED, XeroBankTransaction::ALREADY_RECORDED], true)) {
-            if ($existing->isDirty('amount')) {
-                Log::warning('Xero transaction amount changed after it was recorded; check donation by hand', [
-                    'xero_id' => $xeroId, 'donationid' => $existing->donationid,
+        // CAF first, whatever happened before: a tag added after the gift was
+        // recorded must still keep it out of a Gift Aid claim.
+        if ($this->hasTag($transaction, (string) config('freegle.xero.caf_tag'))) {
+            if (in_array($previousOutcome, self::HOLDS_DONATION, true)) {
+                Log::error('Xero gift tagged CAF after it was recorded; remove the donation by hand before Gift Aid is claimed on it', [
+                    'xero_id' => $xeroId, 'donationid' => $row->donationid,
                 ]);
             }
-
-            return $row;
-        }
-
-        if ($existing && $existing->match_rule === 'manual' && $existing->userid) {
-            return $row;
-        }
-
-        if ($this->hasTag($transaction, (string) config('freegle.xero.caf_tag'))) {
             $row->outcome = XeroBankTransaction::CAF;
             $row->userid = null;
             $row->match_rule = null;
@@ -214,11 +217,26 @@ class XeroDonationImportService
             return $row;
         }
 
-        // The treasurer could not say who it was from, so the contact on it is a
-        // placeholder and must not match anyone.
-        [$userId, $rule] = $this->hasTag($transaction, (string) config('freegle.xero.unidentified_tag'))
-            ? [null, null]
-            : $this->match($contactId, $email);
+        // A row an earlier write has settled keeps its outcome; Xero re-sends it
+        // when the treasurer edits something unrelated.
+        if (in_array($previousOutcome, self::HOLDS_DONATION, true)) {
+            if ($row->isDirty('amount')) {
+                Log::warning('Xero transaction amount changed after it was recorded; check donation by hand', [
+                    'xero_id' => $xeroId, 'donationid' => $row->donationid,
+                ]);
+            }
+            $this->claim($row);
+
+            return $row;
+        }
+
+        if ($existing && $existing->match_rule === 'manual' && $existing->userid) {
+            $this->assign($row, (int) $existing->userid, 'manual');
+
+            return $row;
+        }
+
+        [$userId, $rule] = $unidentified ? [null, null] : $this->match($contactId, $email, $existing?->id);
 
         if ($userId) {
             $this->assign($row, $userId, $rule);
@@ -226,7 +244,28 @@ class XeroDonationImportService
             $row->outcome = XeroBankTransaction::UNMATCHED;
             $row->userid = null;
             $row->match_rule = null;
+            $row->donationid = null;
         }
+
+        return $row;
+    }
+
+    /**
+     * A row Xero no longer counts as a donation. A donation already recorded from it
+     * is left for a person: it may be in a Gift Aid claim.
+     */
+    private function dropOut(XeroBankTransaction $row, string $outcome, string $why): ?XeroBankTransaction
+    {
+        if (in_array($row->outcome, [XeroBankTransaction::VOIDED, XeroBankTransaction::NOT_DONATION], true)) {
+            return null;
+        }
+
+        if ($row->outcome === XeroBankTransaction::RECORDED) {
+            Log::error("Xero gift {$why} after it was recorded; check the donation by hand", [
+                'xero_id' => $row->xero_id, 'donationid' => $row->donationid,
+            ]);
+        }
+        $row->outcome = $outcome;
 
         return $row;
     }
@@ -234,18 +273,19 @@ class XeroDonationImportService
     /**
      * @return array{0:?int, 1:?string}
      */
-    private function match(?string $contactId, ?string $email): array
+    private function match(?string $contactId, ?string $email, ?int $exceptRowId): array
     {
         if ($contactId) {
-            $userId = XeroBankTransaction::where('contact_id', $contactId)
+            // Only while every match for this contact agrees: a contact shared by
+            // two donors, or a placeholder, must not hand one member the other's gifts.
+            $members = XeroBankTransaction::where('contact_id', $contactId)
                 ->whereNotNull('userid')
+                ->where('xero_bank_transactions.id', '!=', (int) $exceptRowId)
                 ->whereIn('outcome', [XeroBankTransaction::RECORDED, XeroBankTransaction::MATCHED, XeroBankTransaction::ALREADY_RECORDED])
-                ->join('users', 'users.id', '=', 'xero_bank_transactions.userid')
-                ->whereNull('users.deleted')
-                ->orderByDesc('xero_bank_transactions.transaction_date')
-                ->value('xero_bank_transactions.userid');
-            if ($userId) {
-                return [(int) $userId, 'contact'];
+                ->distinct()
+                ->pluck('userid');
+            if ($members->count() === 1 && User::whereKey($members->first())->whereNull('deleted')->exists()) {
+                return [(int) $members->first(), 'contact'];
             }
         }
 
@@ -260,8 +300,11 @@ class XeroDonationImportService
     }
 
     /**
-     * Matched to $userId: either the same gift was keyed in by hand already, or it
-     * is waiting to be recorded.
+     * Matched to $userId: either the gift is already recorded, or it is waiting to be.
+     *
+     * Already recorded means a BankTransfer donation for the same member and amount,
+     * close in date, that no live row holds: keyed in by hand, or recorded from a
+     * Xero transaction since voided and entered again.
      */
     private function assign(XeroBankTransaction $row, int $userId, string $rule): void
     {
@@ -271,26 +314,56 @@ class XeroDonationImportService
         $date = Carbon::parse($row->transaction_date);
         $window = (int) config('freegle.xero.duplicate_window_days', 7);
 
-        $handEntered = UserDonation::where('userid', $userId)
+        $existing = UserDonation::where('userid', $userId)
             ->where('source', UserDonation::SOURCE_BANK_TRANSFER)
             ->where('GrossAmount', $row->amount)
             ->whereBetween('timestamp', [$date->copy()->subDays($window)->startOfDay(), $date->copy()->addDays($window)->endOfDay()])
-            ->where('TransactionID', 'not like', 'Xero %')
-            ->whereNotIn('id', XeroBankTransaction::whereNotNull('donationid')->where('id', '!=', (int) $row->id)->select('donationid'))
+            ->whereNotIn('id', XeroBankTransaction::whereNotNull('donationid')
+                ->where('id', '!=', (int) $row->id)
+                ->whereNotIn('outcome', [XeroBankTransaction::VOIDED, XeroBankTransaction::NOT_DONATION])
+                ->select('donationid'))
+            ->when($this->claimed !== [], fn ($q) => $q->whereNotIn('id', array_keys($this->claimed)))
             ->orderBy('timestamp')
             ->value('id');
 
-        if ($handEntered) {
+        if ($existing) {
             $row->outcome = XeroBankTransaction::ALREADY_RECORDED;
-            $row->donationid = (int) $handEntered;
+            $row->donationid = (int) $existing;
+            $this->claim($row);
         } else {
             $row->outcome = XeroBankTransaction::MATCHED;
             $row->donationid = null;
         }
     }
 
+    private function claim(XeroBankTransaction $row): void
+    {
+        if ($row->donationid) {
+            $this->claimed[(int) $row->donationid] = true;
+        }
+    }
+
     /**
-     * Write every matched row to users_donations, when writing is switched on.
+     * Save a row. A donation it now holds is taken off any voided row that held it,
+     * so the gift is not counted against both.
+     */
+    private function save(XeroBankTransaction $row): void
+    {
+        DB::transaction(function () use ($row) {
+            $row->save();
+            if ($row->donationid && in_array($row->outcome, self::HOLDS_DONATION, true)) {
+                XeroBankTransaction::where('donationid', $row->donationid)
+                    ->where('id', '!=', $row->id)
+                    ->whereIn('outcome', [XeroBankTransaction::VOIDED, XeroBankTransaction::NOT_DONATION])
+                    ->update(['donationid' => null]);
+            }
+        });
+    }
+
+    /**
+     * Write every matched row to users_donations, when writing is switched on. The
+     * duplicate check is repeated first, because a row may have sat matched for weeks
+     * while someone keyed the same gift in by hand.
      */
     private function recordMatched(): int
     {
@@ -300,8 +373,16 @@ class XeroDonationImportService
 
         $recorded = 0;
         XeroBankTransaction::where('outcome', XeroBankTransaction::MATCHED)->whereNotNull('userid')
-            ->orderBy('id')
+            ->lazyById()
             ->each(function (XeroBankTransaction $row) use (&$recorded) {
+                $this->claimed = [];
+                $this->assign($row, (int) $row->userid, (string) $row->match_rule);
+                if ($row->outcome !== XeroBankTransaction::MATCHED) {
+                    $this->save($row);
+
+                    return;
+                }
+
                 $donation = UserDonation::firstOrCreate(
                     ['TransactionID' => 'Xero ' . $row->xero_id],
                     [
@@ -315,13 +396,32 @@ class XeroDonationImportService
                     ],
                 );
 
+                if ($donation->wasRecentlyCreated) {
+                    $this->promptForGiftAid((int) $row->userid);
+                }
+
                 $row->outcome = XeroBankTransaction::RECORDED;
                 $row->donationid = $donation->id;
-                $row->save();
+                $this->save($row);
                 $recorded++;
             });
 
         return $recorded;
+    }
+
+    /**
+     * Ask the donor about Gift Aid, as a bank transfer keyed in through ModTools does
+     * (donations.triggerGiftAidNotification in the Go API): when they have no live
+     * declaration, or only one for a single payment.
+     */
+    private function promptForGiftAid(int $userId): void
+    {
+        $period = GiftAid::where('userid', $userId)->whereNull('deleted')->orderByDesc('id')->value('period');
+        if ($period === null || $period === GiftAid::PERIOD_THIS) {
+            DB::table('users_notifications')->insertOrIgnore([
+                'fromuser' => null, 'touser' => $userId, 'type' => 'GiftAid', 'timestamp' => now(), 'seen' => 0,
+            ]);
+        }
     }
 
     /**
@@ -342,14 +442,11 @@ class XeroDonationImportService
         return array_keys($ids);
     }
 
-    private function since(): Carbon
+    private function storedMark(): ?Carbon
     {
         $last = $this->config->readPlain(self::SINCE_KEY);
-        if (! empty($last['at'])) {
-            return Carbon::parse($last['at'])->subMinutes(self::OVERLAP_MINUTES);
-        }
 
-        return now()->subDays((int) config('freegle.xero.first_run_days', 30));
+        return empty($last['at']) ? null : Carbon::parse($last['at'])->subMinutes(self::OVERLAP_MINUTES);
     }
 
     private function donationAmount(array $transaction): float

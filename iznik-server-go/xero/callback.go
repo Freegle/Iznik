@@ -9,7 +9,6 @@ import (
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/gofiber/fiber/v2"
-	"gorm.io/gorm/clause"
 )
 
 // Where Xero sends the treasurer's browser after they approve Freegle's Xero app.
@@ -74,16 +73,23 @@ func Callback(c *fiber.Ctx) error {
 			"It may have been used already, or be more than a day old. Please ask for a new link.")
 	}
 
+	// The link works once. Until the batch has used the first approval, a second one
+	// (someone else holding the link, choosing their own organisation) is refused
+	// rather than replacing it.
+	var already int64
+	db.Table("config").Where("`key` = ?", CallbackKey).Count(&already)
+	if already > 0 {
+		return page(c, fiber.StatusBadRequest, "This link has expired",
+			"It has been used already. Please ask for a new link.")
+	}
+
 	if code == "" && xeroError == "" {
 		return page(c, fiber.StatusBadRequest, "Something went wrong",
 			"Xero did not say whether you approved. Please ask for a new link.")
 	}
 
 	row, _ := json.Marshal(callbackRow{State: state, Code: code, Error: xeroError, ReceivedAt: time.Now().Unix()})
-	if err := db.Table("config").Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "key"}},
-		DoUpdates: clause.AssignmentColumns([]string{"value"}),
-	}).Create(map[string]interface{}{"key": CallbackKey, "value": string(row)}).Error; err != nil {
+	if err := db.Table("config").Create(map[string]interface{}{"key": CallbackKey, "value": string(row)}).Error; err != nil {
 		return page(c, fiber.StatusInternalServerError, "Something went wrong",
 			"Your approval could not be saved. Please try the link again in a few minutes.")
 	}

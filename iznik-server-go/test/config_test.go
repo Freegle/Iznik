@@ -173,3 +173,35 @@ func TestConcernKeywords_Delete(t *testing.T) {
 	database.DBConn.Model(&config.ConcernKeyword{}).Where("id = ?", kw.ID).Count(&count)
 	assert.Equal(t, int64(0), count)
 }
+
+// A Support user must not be able to write a batch integration's login through the
+// generic admin config endpoint: with xero.oauth_state and xero.oauth_callback they
+// could connect the donation import to their own Xero organisation.
+func TestPatchAdminConfig_RefusesBatchOwnedKeys(t *testing.T) {
+	prefix := uniquePrefix("cfgbatchkeys")
+	supportUserID := CreateTestUser(t, prefix, utils.SYSTEMROLE_SUPPORT)
+	_, token := CreateTestSession(t, supportUserID)
+	db := database.DBConn
+	db.Exec("DELETE FROM config WHERE `key` IN ('xero.oauth_state', 'cfg_batch_keys_probe')")
+	defer db.Exec("DELETE FROM config WHERE `key` IN ('xero.oauth_state', 'cfg_batch_keys_probe')")
+
+	for _, key := range []string{"xero.oauth_state", "xero.oauth_callback", "xero.donations_modified_since", "cookieyes.oauth"} {
+		body, _ := json2.Marshal(map[string]interface{}{"cfg_batch_keys_probe": "1", key: `{"state":"mine"}`})
+		req := httptest.NewRequest("PATCH", "/api/config/admin?jwt="+token, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, _ := getApp().Test(req)
+		assert.Equal(t, 403, resp.StatusCode, key)
+	}
+
+	// Nothing in a refused request is written, not even its harmless keys.
+	var count int64
+	db.Table("config").Where("`key` IN ?", []string{"xero.oauth_state", "cfg_batch_keys_probe"}).Count(&count)
+	assert.Equal(t, int64(0), count)
+
+	// Other keys still work.
+	body, _ := json2.Marshal(map[string]interface{}{"cfg_batch_keys_probe": "1"})
+	req := httptest.NewRequest("PATCH", "/api/config/admin?jwt="+token, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, 200, resp.StatusCode)
+}

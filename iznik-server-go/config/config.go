@@ -85,6 +85,14 @@ func isPublicConfigKey(key string) bool {
 	return strings.HasPrefix(key, "app_fd_version_") || strings.HasPrefix(key, "app_mt_version_")
 }
 
+// isBatchOwnedConfigKey reports whether a key belongs to a batch integration's login
+// (Xero, CookieYes). Those rows hold OAuth state, codes and tokens; letting the
+// Support/Admin endpoint write them would let someone swap in their own Xero
+// organisation, or reset where the donation import reads from.
+func isBatchOwnedConfigKey(key string) bool {
+	return strings.HasPrefix(key, "xero.") || strings.HasPrefix(key, "cookieyes.")
+}
+
 func Get(c *fiber.Ctx) error {
 	key := c.Params("key")
 
@@ -121,6 +129,13 @@ func PatchAdminConfig(c *fiber.Ctx) error {
 
 	if len(body) == 0 {
 		return fiber.NewError(fiber.StatusBadRequest, "No config keys provided")
+	}
+
+	// Refuse the whole request before writing any of it.
+	for key := range body {
+		if isBatchOwnedConfigKey(key) {
+			return fiber.NewError(fiber.StatusForbidden, fmt.Sprintf("Key %s is managed by the batch, not through this endpoint", key))
+		}
 	}
 
 	db := database.DBConn

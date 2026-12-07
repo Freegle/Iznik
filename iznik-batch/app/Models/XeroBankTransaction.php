@@ -42,6 +42,10 @@ class XeroBankTransaction extends Model
     // Deleted or voided in Xero after it was seen.
     public const VOIDED = 'voided';
 
+    // Was a donation, then recoded away from the donation accounts or moved to an
+    // excluded contact.
+    public const NOT_DONATION = 'not_donation';
+
     protected $table = 'xero_bank_transactions';
 
     protected $guarded = ['id'];
@@ -51,4 +55,19 @@ class XeroBankTransaction extends Model
         'transaction_date' => 'date',
         'xero_updated_at' => 'datetime',
     ];
+
+    /**
+     * Whether the table exists, asked of the write node (Schema::hasTable asks the
+     * read node, which can be behind just after the table is made).
+     */
+    public static function tableExists(): bool
+    {
+        $model = new static();
+
+        // keep-raw: the schema check Schema::hasTable makes, answered by the write node instead of the read node.
+        return $model->getConnection()->selectFromWriteConnection(
+            "select 1 from information_schema.tables where table_schema = schema() and table_name = ? and table_type = 'BASE TABLE' limit 1",
+            [$model->getTable()]
+        ) !== [];
+    }
 }

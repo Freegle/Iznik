@@ -130,14 +130,16 @@ func TestXeroCallback_RefusesNeitherCodeNorError(t *testing.T) {
 	assert.Nil(t, savedXeroCallback(t))
 }
 
-func TestXeroCallback_LaterApprovalReplacesEarlier(t *testing.T) {
+func TestXeroCallback_LinkWorksOnce(t *testing.T) {
 	clearXeroConfig(t)
 	defer clearXeroConfig(t)
 	setXeroState(t, "state-abc", time.Now())
 
-	getXeroCallback(t, url.Values{"state": {"state-abc"}, "code": {"first"}})
-	status, _ := getXeroCallback(t, url.Values{"state": {"state-abc"}, "code": {"second"}})
+	first, _ := getXeroCallback(t, url.Values{"state": {"state-abc"}, "code": {"first"}})
+	second, body := getXeroCallback(t, url.Values{"state": {"state-abc"}, "code": {"second"}})
 
-	assert.Equal(t, 200, status)
-	assert.Equal(t, "second", savedXeroCallback(t)["code"])
+	assert.Equal(t, 200, first)
+	assert.Equal(t, 400, second)
+	assert.Contains(t, body, "used already")
+	assert.Equal(t, "first", savedXeroCallback(t)["code"])
 }

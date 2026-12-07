@@ -1777,6 +1777,10 @@ return [
         // Must be registered on the app at developer.xero.com exactly as written here.
         'redirect_uri' => EnvSetting::env('XERO_REDIRECT_URI', 'https://api.ilovefreegle.org/apiv2/xero/callback'),
         // Apps made after 2 March 2026 may only ask for granular scopes.
+        // Freegle's organisation id in Xero. Once set, an approval for any other
+        // organisation is refused. Blank: the first organisation connected is kept,
+        // and a later approval for a different one is refused.
+        'tenant_id' => EnvSetting::env('XERO_TENANT_ID', ''),
         'scopes' => EnvSetting::env('XERO_SCOPES', 'offline_access accounting.banktransactions.read accounting.contacts.read'),
         'authorize_url' => EnvSetting::env('XERO_AUTHORIZE_URL', 'https://login.xero.com/identity/connect/authorize'),
         'token_url' => EnvSetting::env('XERO_TOKEN_URL', 'https://identity.xero.com/connect/token'),
