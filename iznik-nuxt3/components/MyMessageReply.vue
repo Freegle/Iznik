@@ -1,5 +1,6 @@
 <template>
   <div
+    ref="row"
     :class="[
       'reply-mobile',
       {
@@ -141,6 +142,7 @@ import { useChatStore } from '~/stores/chat'
 import { useRouter } from '#imports'
 import { timeagoShort } from '~/composables/useTimeFormat'
 import ProfileImage from '~/components/ProfileImage'
+import { setReturnAnchor } from '~/composables/useMyPostsReturn'
 import SupporterInfo from '~/components/SupporterInfo'
 
 const UserRatings = defineAsyncComponent(
@@ -291,14 +293,21 @@ watch(
   { immediate: true }
 )
 
-// My Posts is kept alive, so coming Back from the chat shows this row again
-// where it was. A brief highlight says which one the member left from.
+// My Posts is kept alive, so coming Back from the chat shows this row again,
+// put back where it was on screen. A brief highlight says which one.
+const row = ref(null)
 const returnedFromChat = ref(false)
 let openedChat = false
 
-function openChat() {
+async function openChat() {
   openedChat = true
-  router.push('/chats/' + chat.value?.id)
+  setReturnAnchor(row.value)
+  const failure = await router.push('/chats/' + chat.value?.id)
+  if (failure) {
+    // Stopped by a guard: the member never left, so there is nothing to mark.
+    openedChat = false
+    setReturnAnchor(null)
+  }
 }
 
 onActivated(() => {

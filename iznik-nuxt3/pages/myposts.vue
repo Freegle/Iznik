@@ -107,8 +107,17 @@ import MyPostsDonationAsk from '~/components/MyPostsDonationAsk.vue'
 import NewUserInfo from '~/components/NewUserInfo.vue'
 import { useDonationAskModal } from '~/composables/useDonationAskModal'
 import { useTrystStore } from '~/stores/tryst'
+import { useMiscStore } from '~/stores/misc'
 import { useRuntimeConfig } from '#app'
 import { action } from '~/composables/useClientLog'
+import { onBeforeRouteLeave } from 'vue-router'
+import {
+  setKeptToken,
+  isMyPostsReturn,
+  noteLeftScroll,
+  restoreReturn,
+  clearReturn,
+} from '~/composables/useMyPostsReturn'
 
 console.log('My Posts page setup')
 const DonationAskModal = defineAsyncComponent(
@@ -139,13 +148,18 @@ definePageMeta({
   // this was the first page shown after the site or app opened: Nuxt rebuilds
   // the layout the first time anyone returns to that page (nuxt/nuxt#15214).
   keepalive: true,
+  // On a return to the entry this page is still showing, the page puts itself
+  // back (composables/useMyPostsReturn.js) and the router leaves the scroll.
+  scrollToTop: () => !isMyPostsReturn(),
 })
+
+const PAGE_TITLE = 'My Posts'
 
 useHead(
   buildHead(
     router.currentRoute.value,
     runtimeConfig,
-    'My Posts',
+    PAGE_TITLE,
     "See OFFERs/WANTEDs that you've posted, and replies to them.",
     null,
     {
@@ -283,6 +297,7 @@ let arrivalToken = null
 
 function markArrival() {
   arrivalToken = String(Date.now()) + Math.random()
+  setKeptToken(arrivalToken)
   window.history.replaceState(
     { ...window.history.state, myPostsArrival: arrivalToken },
     ''
@@ -296,8 +311,11 @@ function isReturnToSameEntry() {
   )
 }
 
+let arrivalClearTimer = null
+
 function clearArrival() {
   stopSplitPoll()
+  window.clearTimeout(arrivalClearTimer)
   type.value = null
   ids.value = []
   newUserPassword.value = null
@@ -310,7 +328,7 @@ function readArrival() {
   type.value = state.type || null
 
   if (type.value) {
-    window.setTimeout(() => {
+    arrivalClearTimer = window.setTimeout(() => {
       // Keep the router's own fields (position, back, scroll): without them it
       // cannot find the saved scroll position for this entry.
       window.history.replaceState(
@@ -335,19 +353,52 @@ function readArrival() {
 }
 
 onMounted(() => {
+  if (window.history.state?.myPostsArrival) {
+    // This entry was shown before, so this is a return to a page that was
+    // rebuilt rather than kept (the first page shown after opening). The
+    // router may have left the scroll to the page, and nothing is left to put
+    // back, so start at the top as a rebuilt page always has.
+    window.scrollTo(0, 0)
+  }
+
   readArrival()
   markArrival()
+})
+
+onBeforeRouteLeave(() => {
+  noteLeftScroll()
+})
+
+onBeforeUnmount(() => {
+  setKeptToken(null)
 })
 
 // Whether this also runs on the first visit depends on when the page finishes
 // its async setup, so do not count calls: before onMounted there is no token
 // yet, and straight after it the token is still on this entry.
 onActivated(() => {
-  if (arrivalToken === null || isReturnToSameEntry()) {
-    // Back from a chat: leave everything where it was. Refetching here could
-    // add a reply above the post they were on and move it.
+  if (arrivalToken === null) {
     return
   }
+
+  // The phone header shows the title buildHead stored when setup ran, which
+  // a kept page does not run again; the page shown in between replaced it.
+  useMiscStore().pageTitle = PAGE_TITLE
+
+  if (isReturnToSameEntry()) {
+    // Back from a chat: leave everything where it was. Refetching here could
+    // add a reply above the post they were on and move it. Put the page back
+    // now, and once more after the next frame in case the header changing
+    // back from the chat's moved anything.
+    restoreReturn()
+    window.requestAnimationFrame(() => {
+      restoreReturn()
+      clearReturn()
+    })
+    return
+  }
+
+  clearReturn()
 
   clearArrival()
   readArrival()

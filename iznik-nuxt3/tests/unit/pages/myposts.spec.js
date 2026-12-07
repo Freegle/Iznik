@@ -86,11 +86,13 @@ vi.mock('~/stores/tryst', () => ({
   }),
 }))
 
+const mockMiscStore = vi.hoisted(() => ({ pageTitle: null }))
 vi.mock('~/stores/misc', () => ({
-  useMiscStore: () => ({
-    get: vi.fn(),
-    set: vi.fn(),
-  }),
+  useMiscStore: () => {
+    mockMiscStore.get ??= vi.fn()
+    mockMiscStore.set ??= vi.fn()
+    return mockMiscStore
+  },
 }))
 
 // Mock useMe
@@ -421,6 +423,59 @@ describe('myposts.vue kept alive', () => {
     mockMessageStore.fetch = vi.fn().mockResolvedValue({})
     mockSearchStore.fetch = vi.fn().mockResolvedValue([])
     window.history.replaceState({}, '')
+    window.scrollTo = vi.fn()
+    window.scrollBy = vi.fn()
+  })
+
+  function pageMeta() {
+    return globalThis.definePageMeta.mock.calls.at(-1)[0]
+  }
+
+  it('lets the router scroll on a first visit', async () => {
+    mountKeptAlive()
+    await settle()
+    window.history.replaceState({}, '')
+
+    expect(pageMeta().scrollToTop()).toBe(true)
+  })
+
+  it('takes the scroll from the router on a return to its own entry', async () => {
+    const { onPage } = mountKeptAlive()
+    await settle()
+
+    await leaveAndReturn(onPage)
+
+    expect(pageMeta().scrollToTop()).toBe(false)
+    expect(window.scrollTo).toHaveBeenCalled()
+  })
+
+  it('starts at the top when an entry it showed before is shown by a rebuilt page', async () => {
+    window.history.replaceState({ myPostsArrival: 'from-before' }, '')
+
+    mountKeptAlive()
+    await settle()
+
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 0)
+  })
+
+  it('puts its title back in the phone header when shown again', async () => {
+    const { onPage } = mountKeptAlive()
+    await settle()
+
+    await leaveAndReturn(onPage, () => {
+      mockMiscStore.pageTitle = 'Someone in a chat'
+    })
+
+    expect(mockMiscStore.pageTitle).toBe('My Posts')
+  })
+
+  it('asks Nuxt to keep it alive', async () => {
+    mountKeptAlive()
+    await settle()
+
+    expect(globalThis.definePageMeta).toHaveBeenCalledWith(
+      expect.objectContaining({ keepalive: true })
+    )
   })
 
   it('marks the history entry it arrived on', async () => {

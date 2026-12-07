@@ -126,15 +126,11 @@ async function openChatFrom(page, row, shot) {
   await row.evaluate((el) => {
     el.dataset.keptMarker = 'yes'
     el.dataset.sawReturned = ''
-    el.addEventListener(
-      'animationstart',
-      (e) => {
-        if (e.target === el && e.animationName.includes('reply-returned')) {
-          el.dataset.sawReturned = 'yes'
-        }
-      },
-      { once: true }
-    )
+    el.addEventListener('animationstart', (e) => {
+      if (e.target === el && e.animationName.includes('reply-returned')) {
+        el.dataset.sawReturned = 'yes'
+      }
+    })
   })
   await shot('1-before-opening-chat')
 
@@ -147,23 +143,29 @@ async function openChatFrom(page, row, shot) {
 
 async function expectBackWhereLeft(page, row, before, shot) {
   await page.waitForURL(/\/myposts/, { timeout: timeouts.navigation.default })
-  await shot('3-back-on-my-posts')
 
   await expect(row, 'the same element: the page was kept').toHaveAttribute(
     'data-kept-marker',
     'yes',
     { timeout: timeouts.ui.appearance }
   )
+  await expect(
+    page.locator('h1.text-white:visible').first(),
+    'the phone header says My Posts again'
+  ).toHaveText('My Posts', { timeout: timeouts.ui.appearance })
   await expect(row, 'the row was highlighted').toHaveAttribute(
     'data-saw-returned',
     'yes'
   )
+  await shot('3-back-on-my-posts')
+  // The reply is back at the same place on screen. The page scroll itself can
+  // differ: the "waiting for you to reply" warning above it can appear or go
+  // while the member is in the chat, and the page makes up for that.
   await expect
-    .poll(async () => (await placeOf(row)).scrollY, {
+    .poll(async () => (await placeOf(row)).top, {
       timeout: timeouts.ui.appearance,
     })
-    .toBe(before.scrollY)
-  expect((await placeOf(row)).top).toBe(before.top)
+    .toBe(before.top)
 }
 
 test.describe('My Posts: back from a chat', () => {
