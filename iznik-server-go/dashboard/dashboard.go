@@ -290,9 +290,8 @@ func getRecentCounts(groupIDs []uint64, startQ, endQ string) map[string]int64 {
 // over a systemwide/year-plus range that one statement scanned a large fraction of the 9.4M-row
 // messages_groups table for 70-81s (caught live on db3, several stacked concurrently). It now
 // walks the range in bounded windows (scopedMessageIDs) and folds per-batch GROUP BY fromuser
-// counts in application code, exactly as getUsersReplying already did. The IN-subquery
-// deduplicated msgids, so scopedMessageIDs' DISTINCT set (no multiplicity) preserves the old
-// counts for crossposted messages.
+// counts in application code. The IN-subquery deduplicated msgids, so scopedMessageIDs'
+// DISTINCT set preserves the old counts for crossposted messages: each post counts once.
 func getUsersPosting(groupIDs []uint64, startQ, endQ string) []map[string]interface{} {
 	if len(groupIDs) == 0 {
 		return []map[string]interface{}{}
@@ -506,18 +505,19 @@ func getUsersReplying(groupIDs []uint64, startQ, endQ string) []map[string]inter
 	defer cancel()
 	db := database.DBConn.WithContext(ctx)
 
-	// Step 1: which messages got replies in scope, and how many of the selected groups each one
-	// matched (a message crossposted to k of them counts k times below, matching the old single
-	// JOIN's behaviour of producing one row per (chat_message, messages_groups) match).
-	multiplicity := repliedMessageMultiplicity(db, groupIDs, startQ, endQ)
-	if len(multiplicity) == 0 {
+	// Each reply counts once, however many of the selected communities its post reached, as
+	// UsersPosting counts each post once. Rippling puts a post on several communities, and
+	// counting a reply once per community made the figures about seven times too big across
+	// all communities (#2104).
+	ids, ok := scopedMessageIDs(db, groupIDs, startQ, endQ)
+	if !ok || len(ids) == 0 {
 		return []map[string]interface{}{}
 	}
 
-	// Step 2: batch-fetch reply counts per (message, user) for those messages, then fold them
-	// into per-user totals weighted by multiplicity.
-	rows := repliesForMessages(db, multiplicity)
-	totals := mergeReplyCounts(rows, multiplicity)
+	totals, ok := repliesByUser(db, ids)
+	if !ok {
+		return []map[string]interface{}{}
+	}
 	users := topUserCounts(totals, 5)
 
 	result := make([]map[string]interface{}, len(users))
@@ -533,69 +533,29 @@ func getUsersReplying(groupIDs []uint64, startQ, endQ string) []map[string]inter
 	return result
 }
 
-// repliedMessageMultiplicity walks [startQ, endQ] in dashboardWindowDays-day sub-windows (see
-// arrivalWindows), each running a bounded arrival-indexed scan of messages_groups, and returns
-// how many times each msgid matched the group scope. Unlike scopedMessageIDs this keeps the
-// per-window MULTIPLICITY: a message crossposted to k of the selected groups counts k times,
-// matching the old single JOIN's behaviour of producing one row per (chat_message,
-// messages_groups) match.
-func repliedMessageMultiplicity(db *gorm.DB, groupIDs []uint64, startQ, endQ string) map[uint64]int {
-	multiplicity := make(map[uint64]int)
-
-	for _, w := range arrivalWindows(startQ, endQ) {
-		var msgids []uint64
-		q := db.Table("messages_groups").Select("msgid")
-		if w.LastInclusive {
-			q = q.Where("arrival >= ? AND arrival <= ? AND groupid IN ?", w.Start, w.End, groupIDs)
-		} else {
-			q = q.Where("arrival >= ? AND arrival < ? AND groupid IN ?", w.Start, w.End, groupIDs)
-		}
-		if err := q.Scan(&msgids).Error; err != nil {
-			// Fail the whole component (empty top-5, like the replaced single
-			// statement did on error) rather than silently missing a window's
-			// worth of messages from the counts.
-			return map[uint64]int{}
-		}
-
-		for _, id := range msgids {
-			multiplicity[id]++
-		}
+// repliesByUser counts the replies (Interested chat messages) to the posts in msgids, per
+// replier, in dashboardBatch-sized IN (...) lookups on the refmsgid index, so no statement grows
+// with the scope. A reply names one post and msgids holds each post once, so no reply is counted
+// twice. ok is false if any lookup failed: all or nothing, so a widget is never short of a batch.
+func repliesByUser(db *gorm.DB, msgids []uint64) (map[uint64]int, bool) {
+	type userReplies struct {
+		Userid uint64
+		Count  int
 	}
 
-	return multiplicity
-}
-
-// refUserCount is one row of "how many replies did this user leave on this message", as batched
-// out of chat_messages by repliesForMessages.
-type refUserCount struct {
-	Refmsgid uint64
-	Userid   uint64
-	Count    int
-}
-
-// repliesForMessages batches the msgids in multiplicity into dashboardBatch-sized IN (...)
-// lookups against chat_messages (existing refmsgid index), so no single statement grows with the
-// number of messages the date range/group scope matched.
-func repliesForMessages(db *gorm.DB, multiplicity map[uint64]int) []refUserCount {
-	msgids := make([]uint64, 0, len(multiplicity))
-	for id := range multiplicity {
-		msgids = append(msgids, id)
-	}
-
-	var rows []refUserCount
+	totals := make(map[uint64]int)
 	for _, batch := range chunkUint64s(msgids, dashboardBatch) {
-		var batchRows []refUserCount
-		if err := db.Raw("SELECT refmsgid, userid, COUNT(*) AS count FROM chat_messages "+
-			"WHERE refmsgid IN (?) AND type = ? GROUP BY refmsgid, userid",
-			batch, utils.CHAT_MESSAGE_INTERESTED).Scan(&batchRows).Error; err != nil {
-			// All-or-nothing, matching the replaced single statement's
-			// fail-empty behaviour.
-			return nil
+		var rows []userReplies
+		if err := db.Raw("SELECT userid, COUNT(*) AS count FROM chat_messages "+
+			"WHERE refmsgid IN (?) AND type = ? GROUP BY userid",
+			batch, utils.CHAT_MESSAGE_INTERESTED).Scan(&rows).Error; err != nil {
+			return nil, false
 		}
-		rows = append(rows, batchRows...)
+		for _, r := range rows {
+			totals[r.Userid] += r.Count
+		}
 	}
-
-	return rows
+	return totals, true
 }
 
 // chunkUint64s splits ids into consecutive batches of at most size, preserving order. Pure and
@@ -618,23 +578,6 @@ func chunkUint64s(ids []uint64, size int) [][]uint64 {
 		batches = append(batches, ids[start:end])
 	}
 	return batches
-}
-
-// mergeReplyCounts folds per-(msgid,userid) reply counts into per-user totals, weighting each row
-// by that msgid's multiplicity. This PRESERVES the original single-statement query's behaviour: a
-// message crossposted to k of the selected groups had its INNER JOIN row - and so its replies -
-// counted k times, so this multiplies each (msgid,userid) count by k before summing rather than
-// deduplicating msgids.
-func mergeReplyCounts(rows []refUserCount, multiplicity map[uint64]int) map[uint64]int {
-	totals := make(map[uint64]int)
-	for _, r := range rows {
-		k := multiplicity[r.Refmsgid]
-		if k == 0 {
-			continue
-		}
-		totals[r.Userid] += r.Count * k
-	}
-	return totals
 }
 
 // userCount is one entry of the sorted-and-limited output of topUserCounts.
