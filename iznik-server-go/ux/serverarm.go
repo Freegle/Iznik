@@ -77,7 +77,7 @@ type ServerSwitch struct {
 	Name      string
 	Opened    string // YYYY-MM-DD
 	PR        string
-	KeepUntil string // YYYY-MM-DD, or empty for none: set it when the experiment is adopted
+	KeepUntil string // YYYY-MM-DD, or empty for none: set it when the entry has to outlive 30 days
 	Channel   string // email, push or server
 	Type      string // the email_type or the push kind
 	Varies    string // subject, body, title, timing, order or step
@@ -96,24 +96,24 @@ type ServerSwitchMetric struct {
 // entry, when an entry has no call, or when an entry is older than 30 days unless KeepUntil is
 // ahead (docs/developers/reference/ux-experiments.md, "Switch lists and corpse control").
 var ServerSwitches = map[string]ServerSwitch{
-	// Not yet started on production: no ux_experiments row on 2026-11-25. Start it or remove the
-	// switch by KeepUntil.
+	// Started on production on 2026-12-07 for a 10 day run. KeepUntil is two weeks after the run:
+	// the week a cleanup is given, and the holiday week. Clean it up by then.
 	"interested-button": {
 		Name:      "interested-button",
 		Opened:    "2026-10-23",
-		KeepUntil: "2026-12-09",
+		KeepUntil: "2026-12-31",
 		Channel:   "server",
 		Type:      "interested_button",
 		Varies:    "step",
 		Arms:      []string{"control", "button"},
 		Metric:    ServerSwitchMetric{Source: "interested_reply", WindowHours: 168},
 	},
+	// Started on production on 2026-12-07 for a 14 day run. KeepUntil is two weeks after the run:
+	// the week a cleanup is given, and the holiday week. Clean it up by then.
 	"krystal-hosting-ad": {
-		Name:   "krystal-hosting-ad",
-		Opened: "2026-10-30",
-		// Not yet started on production: no ux_experiments row on 2026-12-07, so every member still
-		// gets the old version. Start it or remove the switch by KeepUntil.
-		KeepUntil: "2026-12-14",
+		Name:      "krystal-hosting-ad",
+		Opened:    "2026-10-30",
+		KeepUntil: "2027-01-04",
 		Channel:   "server",
 		Type:      "hosting_ad",
 		Varies:    "step",
