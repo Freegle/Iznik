@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-07
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/composables/useMe.js
@@ -39,6 +39,7 @@ first line and postcode of their home address, and a declaration from them.
 | Card, monthly | `POST /stripecreatesubscription` |
 | Confirmation from Stripe | `iznik-server-go/donations/stripeipn.go` - `POST /stripeipn` |
 | PayPal | `iznik-server-go/donations/paypalipn.go`, plus a nightly reconciliation download (`PaypalDownloadService`) |
+| Bank transfer, once reconciled in Xero | `xero:import-donations`, daily; see [xero-donations.md](xero-donations.md) |
 
 The Stripe webhook handles **`charge.succeeded` only**. That is deliberate and worth
 knowing: other Stripe event types are ignored, so if a donation is missing from the
@@ -64,6 +65,7 @@ flowchart LR
     B --> C[(users_donations)]
     P[donations:paypal-download<br/>every 4h, IPN misses] --> C
     X[Bank, cheque, PPGF<br/>recorded in ModTools or bulk upload] --> C
+    XR[xero:import-donations<br/>daily, bank gifts reconciled in Xero] -.->|once XERO_WRITE_DONATIONS is on| C
     C --> D[donations:update-ads-target<br/>ads off once the day's target is met]
     C --> E[donations:thank<br/>thank-you mail, daily]
     C --> E2[donations:thank-prep<br/>one card per gift needing a personal reply]
