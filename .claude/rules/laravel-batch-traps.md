@@ -366,6 +366,15 @@ gives back the account's preferred username for every recent post, whoever TN sa
 username to a TN user id, use email-path posts only, or ask TN with `getPost(tnpostid)`, which returns
 the poster's `user_id` (older posts return 404).
 
+## A server experiment started with the default arms shows its change to nobody
+
+`ux:experiment create` gives the arms `control` and `b` unless `--arms` says otherwise, and `start`
+checks the arms only for mail and push experiments, against `config/ux_switches.php`. A `server`
+experiment is listed in Go only (`ux.ServerSwitches`), where the code shows the change to the arm it
+names, such as `button` or `ad`. Started with `b`, it runs, counts members in both arms and reads as a
+real result, while no member ever sees the change. Pass `--arms` with the Go list's names, and after
+starting look for exposure rows in the variant arm.
+
 ## See also
 
 - `.claude/rules/go-api-traps.md` - the same class of silent wrong answer on the Go side.
