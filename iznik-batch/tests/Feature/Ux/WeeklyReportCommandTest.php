@@ -344,7 +344,7 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('- On 4 Mar the site recorded 60% fewer people starting "Offering something" for each visit to its first page than usual.', $text);
+        $this->assertStringContainsString('- On 4 Mar the site recorded 60% fewer "Offering something" starts per visit to its first page than usual.', $text);
         $this->assertStringContainsString('Treat changes on that day with care.', $text);
         $this->assertStringNotContainsString('form steps', $text);
         $this->assertStringNotContainsString('pages opened', $text);
@@ -492,6 +492,7 @@ class WeeklyReportCommandTest extends TestCase
 
         $this->assertStringContainsString("1. Mixed: the card part on Browse.\n"
             ."   People clicking there who had a click that did nothing or had to be repeated:\n"
+            ."     All devices together: 18% last week, 13% this week.\n"
             ."     Phone browsers: 40% last week, 10% this week (better).\n"
             ."     The iPhone app: 5% last week, 20% this week (worse).\n"
             ."   No real change on tablets.\n", $this->text());
@@ -505,6 +506,7 @@ class WeeklyReportCommandTest extends TestCase
         $this->clickRow('2026-03-03', 'Card', 5000, 0, 0, 0, 'mobile');
         $this->clickRow('2026-03-03', 'Card', 5000, 0, 0, 0, 'app-ios');
         $this->clickRow('2026-02-24', 'Card', 2000, 0, 0, 0, 'tablet');
+        $this->clickRow('2026-02-24', 'Card', 3000, 0, 0, 0, 'app-android');
         $this->clickRow('2026-03-03', 'Card', 5000, 0, 0, 0, 'tablet');
 
         $this->artisan('ux:weekly-report')->assertExitCode(0);
@@ -513,6 +515,7 @@ class WeeklyReportCommandTest extends TestCase
         $this->assertStringContainsString('- The iPhone app started sending clicks this week, probably after a release.', $text);
         $this->assertStringContainsString('- Tablets sent 2.5 times as many clicks this week.', $text);
         $this->assertStringContainsString('- Each device is only compared with itself, so this does not affect the changes below.', $text);
+        $this->assertStringContainsString('- The Android app stopped sending clicks this week, probably after a release or a fault.', $text);
         $this->assertStringNotContainsString('Phone browsers sent', $text);
         // Nobody had trouble in either week, so there is no change to list.
         $this->assertStringContainsString('Nothing changed by more than chance would explain.', $text);
@@ -528,6 +531,7 @@ class WeeklyReportCommandTest extends TestCase
         DB::table('ux_telemetry_health_daily')->insert(['date' => '2026-03-08', 'metric' => 'event:interaction', 'expected' => 100, 'observed' => 138, 'ratio' => 1.38]);
         DB::table('ux_telemetry_health_daily')->insert(['date' => '2026-03-07', 'metric' => 'event:flow', 'expected' => 100, 'observed' => 40, 'ratio' => 0.4]);
         DB::table('ux_telemetry_health_daily')->insert(['date' => '2026-03-06', 'metric' => 'event:new_thing', 'expected' => 100, 'observed' => 500, 'ratio' => 5]);
+        DB::table('ux_telemetry_health_daily')->insert(['date' => '2026-03-05', 'metric' => 'event:session_start', 'expected' => 100, 'observed' => 0, 'ratio' => 0]);
 
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
@@ -537,6 +541,7 @@ class WeeklyReportCommandTest extends TestCase
         $this->assertStringContainsString('- On 7 Mar the site recorded 60% fewer form steps than usual.', $text);
         // A metric with no plain name prints as its key.
         $this->assertStringContainsString('- On 6 Mar the site recorded 5 times the usual number of event:new_thing.', $text);
+        $this->assertStringContainsString('- On 5 Mar the site recorded no visits at all.', $text);
         $this->assertStringContainsString('Treat changes on those days with care.', $text);
         $this->assertStringNotContainsString('10,888', $text);
         $this->assertNoCounts();
@@ -590,6 +595,22 @@ class WeeklyReportCommandTest extends TestCase
         $this->assertStringContainsString('1. Worse: offering something, the "give-photos" step.', $text);
         $this->assertSame(1, preg_match_all('/^\d\. /m', $text));
         $this->assertNoCounts();
+    }
+
+    public function test_click_changes_past_the_lookup_cap_are_counted_not_dropped_silently(): void
+    {
+        $this->fullWeeks();
+        foreach (range(1, 12) as $i) {
+            $this->clickRow('2026-02-24', 'Thing'.$i, 1000, 100);
+            $this->clickRow('2026-03-03', 'Thing'.$i, 1000, 300 + $i);
+        }
+        $this->frictionLoki(10, [600, 300], 1000, 300, []);
+
+        $this->artisan('ux:weekly-report')->assertExitCode(0);
+
+        $text = $this->text();
+        $this->assertSame(10, preg_match_all('/^- The thing\d+ part on Browse: worse, but two people made 90% of the clicks\.$/m', $text));
+        $this->assertStringContainsString('2 more click changes could not be checked for one or two people, so they are not listed.', $text);
     }
 
     public function test_when_loki_does_not_answer_the_mail_says_so(): void
