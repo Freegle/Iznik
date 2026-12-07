@@ -984,13 +984,16 @@ class UserChangesSyncerTest extends TestCase
     }
 
     /**
-     * Every change repeats the member's username. On this account that is not a rename at all
-     * when it is the other username, and acting on it would rewrite the preferred address.
+     * TN says the account's own member goes by the other username, and the account already holds
+     * addresses TN made for that username. That is the member's address now, whether the
+     * preferred one is their old username or another member's, so it becomes the preferred one.
+     * No address is renamed or removed: the old ones may be another member's. This is what a
+     * member who renamed on TN looks like when their new aliases arrived before the change.
      */
-    public function test_a_change_repeating_the_other_username_does_not_rewrite_the_preferred_addresses(): void
+    public function test_a_change_naming_the_other_username_makes_its_address_preferred_and_renames_nothing(): void
     {
-        [$user, , $other] = $this->accountWithTwoUsernames(99130017);
-        $before = $this->emailsOf($user);
+        $sentry = $this->recordSentry();
+        [$user, $preferred, $other] = $this->accountWithTwoUsernames(99130017);
 
         $this->syncChanges([[
             'fd_user_id' => $user->id,
@@ -998,6 +1001,65 @@ class UserChangesSyncerTest extends TestCase
             'username'   => $other,
             'date'       => '2026-10-01T10:00:00',
         ]]);
+
+        $this->assertSame([
+            "{$other}-g2" . self::TN_DOMAIN     => 1,
+            "{$preferred}-g1" . self::TN_DOMAIN => 0,
+        ], $this->emailsOf($user->fresh()));
+        $this->assertSame($other, User::tnUsernameFromEmail($user->fresh()->email_preferred ?? ''));
+        $this->assertSame(User::tnDisplayName($other), $user->fresh()->fullname);
+        $this->assertSame([], $this->renameEvents());
+        $this->assertCount(0, $sentry->calls, json_encode($sentry->calls));
+    }
+
+    /** The newest address is the one TN made most recently, so mail goes where TN last used. */
+    public function test_the_newest_address_of_the_other_username_becomes_preferred(): void
+    {
+        [$user, , $other] = $this->accountWithTwoUsernames(99130019);
+        UserEmail::create(['userid' => $user->id, 'email' => "{$other}-g3" . self::TN_DOMAIN, 'preferred' => 0]);
+
+        $this->syncChanges([[
+            'fd_user_id' => $user->id,
+            'tn_user_id' => 99130019,
+            'username'   => $other,
+            'date'       => '2026-10-01T10:00:00',
+        ]]);
+
+        $this->assertSame("{$other}-g3" . self::TN_DOMAIN, $user->fresh()->email_preferred);
+    }
+
+    /**
+     * Without the account's own TN id the change could be about either member, so nothing moves
+     * and a person is told, as for any rename on an account with two usernames.
+     */
+    public function test_a_change_naming_the_other_username_on_an_account_without_a_tn_id_changes_nothing(): void
+    {
+        $sentry = $this->recordSentry();
+        [$user, , $other] = $this->accountWithTwoUsernames(null);
+        $before = $this->emailsOf($user);
+
+        $this->syncChanges([[
+            'fd_user_id' => $user->id,
+            'tn_user_id' => 99130020,
+            'username'   => $other,
+            'date'       => '2026-10-01T10:00:00',
+        ]]);
+
+        $this->assertSame($before, $this->emailsOf($user->fresh()));
+        $this->assertCount(1, $sentry->calls, json_encode($sentry->calls));
+    }
+
+    public function test_a_dry_run_does_not_change_the_preferred_address(): void
+    {
+        [$user, , $other] = $this->accountWithTwoUsernames(99130021);
+        $before = $this->emailsOf($user);
+
+        $this->syncChanges([[
+            'fd_user_id' => $user->id,
+            'tn_user_id' => 99130021,
+            'username'   => $other,
+            'date'       => '2026-10-01T10:00:00',
+        ]], dryRun: true);
 
         $this->assertSame($before, $this->emailsOf($user->fresh()));
     }
