@@ -300,6 +300,12 @@ genuinely on different lines.
   request and applies the **Run CI** label (`.github/workflows/fork-pr-ci.yml`). Do not turn on
   fork builds or secrets for forks in the CircleCI settings to get round it.
 
+- **A build that is slow because nothing came from the layer cache is not an error anywhere.**
+  The cache registry needs a login (`CI_CACHE_REGISTRY_PASSWORD`, user `ci`) and only answers the
+  address ranges runners come from. Without either, BuildKit skips the cache and the push back
+  fails quietly, so every job passes, slowly, and the cached images go stale. The build step
+  prints one line saying which: `Logged in to cache registry`, or a warning naming the cause.
+  Fork builds never have the variable.
 - **Docker Hub rate limits** mean the pull-through mirror is only wired up for the self-hosted
   runner, so a job that lands elsewhere pulls directly and is throttled.
 - **A new compose service that is not in the orb's explicit build list** is never built, and

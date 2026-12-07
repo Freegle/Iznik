@@ -114,6 +114,22 @@ MAXMIND_ACCOUNT=your_maxmind_account
 MAXMIND_KEY=your_maxmind_key
 ```
 
+### Build cache login
+
+The runner keeps built image layers in a cache registry so a fresh runner does not rebuild
+everything. That registry refuses every request without a login. The orb logs in as user `ci`
+with the project variable `CI_CACHE_REGISTRY_PASSWORD`; the registry host holds the matching
+password file.
+
+- A build with no login still passes. BuildKit skips the cache, the build is slower, and the
+  cache is not refreshed. The build step prints why: no answer from the registry, no variable,
+  or a refused login.
+- The registry host only answers the address ranges runners are provisioned from. A runner
+  outside them gets no answer, which the same line reports with the runner's address.
+- To change the password, write a new bcrypt line for `ci` to the password file on the registry
+  host and set the same value in the project variable. Builds between the two steps run
+  without the cache.
+
 ---
 
 ## Android App Automation
