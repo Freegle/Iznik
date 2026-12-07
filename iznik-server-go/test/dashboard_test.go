@@ -379,16 +379,26 @@ func TestGetDashboardUsersReplyingCountsAReplyOnceAcrossCommunities(t *testing.T
 	CreateTestMembership(t, modID, groupB, utils.ROLE_MODERATOR)
 	_, token := CreateTestSession(t, modID)
 
-	// One post on both communities.
+	// One post on both communities. Checked, because with the post on one community the old
+	// count was 1 as well and the test would prove nothing.
 	msgID := CreateTestMessage(t, modID, groupA, prefix+" OFFER: test item", 52.5, -1.8)
-	db.Exec("INSERT INTO messages_groups (msgid, groupid, collection, arrival, autoreposts) "+
+	insert := db.Exec("INSERT INTO messages_groups (msgid, groupid, collection, arrival, autoreposts) "+
 		"VALUES (?, ?, 'Approved', NOW(), 0)", msgID, groupB)
+	assert.NoError(t, insert.Error)
+	var onCommunities int64
+	db.Raw("SELECT COUNT(*) FROM messages_groups WHERE msgid = ? AND groupid IN (?, ?)", msgID, groupA, groupB).Scan(&onCommunities)
+	assert.Equal(t, int64(2), onCommunities, "the post is on both communities")
 
 	// One reply to it.
 	replier := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
+	// The room is looked up by its two members rather than by LAST_INSERT_ID(), which a pooled
+	// connection can answer for another test's insert.
 	var chatID uint64
 	db.Exec("INSERT INTO chat_rooms (user1, user2, chattype) VALUES (?, ?, 'User2User')", modID, replier)
-	db.Raw("SELECT LAST_INSERT_ID()").Scan(&chatID)
+	db.Raw("SELECT id FROM chat_rooms WHERE user1 = ? AND user2 = ?", modID, replier).Scan(&chatID)
+	if !assert.NotZero(t, chatID) {
+		return
+	}
 	db.Exec("INSERT INTO chat_messages (chatid, userid, message, type, refmsgid, date) VALUES (?, ?, 'interested', 'Interested', ?, NOW())",
 		chatID, replier, msgID)
 	t.Cleanup(func() {
