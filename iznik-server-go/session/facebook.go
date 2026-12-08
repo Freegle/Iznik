@@ -9,6 +9,7 @@ import (
 	stdlog "log"
 	"math/big"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -57,6 +58,16 @@ type facebookPictureData struct {
 // handleFacebookLogin verifies a Facebook access token via the Graph API and logs the user in.
 func handleFacebookLogin(c *fiber.Ctx, accessToken string) error {
 	client := &http.Client{Timeout: 5 * time.Second}
+
+	// An access token issued to another app also answers /me. When our app id is configured,
+	// the token has to name it.
+	if appID := os.Getenv("FACEBOOK_APP_ID"); appID != "" && !facebookTokenIsForApp(client, accessToken, appID) {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"ret":    2,
+			"status": "Facebook token was not issued to this app",
+		})
+	}
+
 	resp, err := client.Get(getFacebookGraphURL() + "/me?fields=id,name,first_name,last_name,email,picture&access_token=" + accessToken)
 	if err != nil {
 		stdlog.Printf("Facebook Graph API request failed: %v", err)
@@ -105,6 +116,29 @@ func handleFacebookLogin(c *fiber.Ctx, accessToken string) error {
 	}
 
 	return completeFacebookLogin(c, fbResp.ID, fbResp.Email, fbResp.FirstName, fbResp.LastName, fbResp.Name, pictureURL)
+}
+
+// facebookTokenIsForApp asks Facebook which app an access token was issued to.
+func facebookTokenIsForApp(client *http.Client, accessToken, appID string) bool {
+	resp, err := client.Get(getFacebookGraphURL() + "/app?fields=id&access_token=" + url.QueryEscape(accessToken))
+	if err != nil {
+		stdlog.Printf("Facebook app lookup failed: %v", err)
+		return false
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != 200 {
+		return false
+	}
+
+	var app struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&app); err != nil {
+		return false
+	}
+
+	return app.ID == appID
 }
 
 // handleFacebookLimitedLogin handles Facebook Limited Login by verifying a JWT
@@ -172,6 +206,14 @@ func handleFacebookLimitedLogin(c *fiber.Ctx, jwtToken string) error {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 			"ret":    2,
 			"status": "Invalid Facebook Limited Login claims",
+		})
+	}
+
+	if !audienceAllowed(claims, "FACEBOOK_APP_ID") {
+		stdlog.Printf("Facebook Limited Login token audience mismatch")
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"ret":    2,
+			"status": "Facebook Limited Login token was not issued to this app",
 		})
 	}
 
