@@ -381,12 +381,14 @@ func handleLostPassword(c *fiber.Ctx, email string) error {
 		ID    uint64 `gorm:"column:id"`
 		Email string `gorm:"column:email"`
 	}
-	db.Table("users").
+	if err := db.Table("users").
 		Select("users.id, users_emails.email").
 		Joins("INNER JOIN users_emails ON users_emails.userid = users.id").
 		Where("users_emails.email = ?", email).
 		Limit(1).
-		Scan(&match)
+		Scan(&match).Error; err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to look up email")
+	}
 	userID := match.ID
 
 	if userID == 0 {
@@ -404,17 +406,24 @@ func handleLostPassword(c *fiber.Ctx, email string) error {
 	//
 	// Note: users with no login rows at all (email-only, never set a password) are
 	// allowed through — they can use the reset link to set their first password.
+	// A failed lookup must not fall through to mailing a link to a social-only account.
 	var nativeCount int64
-	db.Table("users_logins").Where("userid = ? AND type = ?", userID, utils.LOGIN_TYPE_NATIVE).Count(&nativeCount)
+	if err := db.Table("users_logins").Where("userid = ? AND type = ?", userID, utils.LOGIN_TYPE_NATIVE).Count(&nativeCount).Error; err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to check logins")
+	}
 	if nativeCount == 0 {
-		var socialCount int64
-		db.Table("users_logins").Where("userid = ? AND type IN (?, ?)",
-			userID, utils.LOGIN_TYPE_GOOGLE, utils.LOGIN_TYPE_FACEBOOK).Count(&socialCount)
-		if socialCount > 0 {
+		// Name the providers so the page can say which button to use.
+		providers := []string{}
+		if err := db.Table("users_logins").Distinct("type").Where("userid = ? AND type IN (?, ?)",
+			userID, utils.LOGIN_TYPE_GOOGLE, utils.LOGIN_TYPE_FACEBOOK).Order("type").Pluck("type", &providers).Error; err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, "Failed to check logins")
+		}
+		if len(providers) > 0 {
 			return c.JSON(fiber.Map{
 				"ret":          1,
-				"status":       "This account uses social sign-in. Please sign in with Google, Facebook, or Yahoo.",
+				"status":       "This account signs in with " + strings.Join(providers, " or ") + ", not a password.",
 				"socialSignin": true,
+				"providers":    providers,
 			})
 		}
 	}
