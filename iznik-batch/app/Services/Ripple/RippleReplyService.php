@@ -2,6 +2,7 @@
 
 namespace App\Services\Ripple;
 
+use App\Models\BackgroundTask;
 use App\Models\ChatMessage;
 use App\Services\FirstReply\MaxReachService;
 use App\Services\FirstReply\Metrics;
@@ -621,6 +622,18 @@ class RippleReplyService
             'WHERE cr.id = rhr.chatid',
             [$ripplingRowId]
         );
+
+        // The push queued when the reply was processed was dropped while it was held (see
+        // PushNotificationService::notifyChatMessage), so the poster is pushed now.
+        $chatmsgid = (int) DB::table('rippling_held_replies')->where('id', $ripplingRowId)->value('chatmsgid');
+        if ($chatmsgid > 0) {
+            BackgroundTask::create([
+                'task_type' => BackgroundTask::TASK_PUSH_NOTIFY_CHAT_MESSAGE,
+                'data' => ['message_id' => $chatmsgid],
+                'created_at' => now(),
+                'attempts' => 0,
+            ]);
+        }
 
         $this->recordEvent('released');
         $this->recordEvent("released_{$reason}");

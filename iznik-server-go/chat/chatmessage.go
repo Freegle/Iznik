@@ -18,6 +18,7 @@ import (
 	"github.com/freegle/iznik-server-go/microvolunteering"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/modmessaging"
+	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/rippling"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
@@ -2334,6 +2335,17 @@ func approveChatMessage(c *fiber.Ctx, db *gorm.DB, myid uint64, msgID uint64, ap
 
 	// Update message counts
 	updateMessageCounts(db, msg.Chatid)
+
+	// The batch chat processor queues the push only for a message that passes its checks, so a held message was
+	// never pushed. Push it now, as it is mailed now. A message the processor has not reached yet is pushed when it
+	// gets there.
+	var processed int64
+	db.Clauses(dbresolver.Write).Table("chat_messages").Where("id = ? AND processingrequired = 0 AND processingsuccessful = 1", msgID).Count(&processed)
+	if processed > 0 {
+		if err := queue.QueueTask(queue.TaskPushNotifyChatMessage, map[string]interface{}{"message_id": msgID}); err != nil {
+			stdlog.Printf("Failed to queue push for approved chat message %d: %v", msgID, err)
+		}
+	}
 
 	// Remove hold if it exists
 	// Converted together with its
