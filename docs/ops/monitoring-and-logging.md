@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-10-16
+last_reviewed: 2026-12-03
 owner: Freegle dev team
 covers:
   - docs/ops/reference/logging.md
@@ -81,9 +81,9 @@ see [Domains, services and runbooks](domains-services-and-runbooks.md).
 
 ## Error tracking: Sentry
 
-**Sentry** captures application errors. The **monitor-fsm** (see `monitor-fsm/README.md`)
-scans unresolved Sentry issues each iteration and can propose fixes for recurring issues as
-pull requests for a human to review.
+**Sentry** captures application errors that a person should act on. What belongs there, and the
+client-side filters that keep everything else out, are in
+[../developers/reference/sentry.md](../developers/reference/sentry.md).
 
 ### Members' API requests on a backup node
 
@@ -101,7 +101,9 @@ node, the hours and the peak share. The first place to look is the load balancer
 for the API backend, which should only ever pin a client to the active node.
 
 The whole day is checked because pinned clients drift back by themselves overnight, so a
-night-only window would miss a pin-up after a daytime deploy. If Loki cannot be queried, or
+night-only window would miss a pin-up after a daytime deploy. The hours that a data-node
+maintenance run covered, and five minutes after it, are left out: the run stops the active
+node's API on purpose. The run is read from the `freegle-maint db` row of the Cron Jobs tab. If Loki cannot be queried, or
 holds no API traffic for the day, that is reported as an error too rather than as a pass.
 
 ### Chat participants who are never emailed

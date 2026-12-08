@@ -7,10 +7,19 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'purge:chats')]
 class PurgeChatsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Purge Chats';
+
+    const CRON_TAB_CATEGORY = 'Cleanup';
+
+    const CRON_TAB_DESCRIPTION = 'Daily purge of spam chat messages, empty rooms, orphaned chat images';
+
     use GracefulShutdown;
 
     /**

@@ -8,10 +8,19 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'users:process-exports')]
 class ProcessExportsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'GDPR Exports';
+
+    const CRON_TAB_CATEGORY = 'User Management';
+
+    const CRON_TAB_DESCRIPTION = 'Processes pending GDPR data export requests; purges export data older than 7 days';
+
     use PreventsOverlapping;
     use GracefulShutdown;
 

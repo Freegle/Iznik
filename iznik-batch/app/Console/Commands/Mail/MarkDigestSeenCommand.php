@@ -5,6 +5,7 @@ namespace App\Console\Commands\Mail;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Turn "the member opened/clicked a digest" into a per-(member, post) "seen" signal.
@@ -29,6 +30,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'mail:digest:mark-seen')]
 class MarkDigestSeenCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Digest Mark-Seen';
+
+    const CRON_TAB_CATEGORY = 'Email — Digests';
+
+    const CRON_TAB_DESCRIPTION = 'Marks digested messages as seen for recipients';
+
     protected $signature = 'mail:digest:mark-seen
         {--hours=3 : Look back this many hours over digest opens/clicks (overlap the schedule for safety)}
         {--limit=20000 : Max digest emails to process in one run}';
