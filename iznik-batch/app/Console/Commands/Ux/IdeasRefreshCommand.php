@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Ux;
 
+use App\Console\Concerns\OnCronJobsTab;
 use App\Services\Ux\UxIdeasService;
 use App\Services\Ux\UxRollupService;
 use Illuminate\Console\Command;
@@ -20,6 +21,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'ux:ideas-refresh')]
 class IdeasRefreshCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'UX Ideas Refresh';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
     protected $signature = 'ux:ideas-refresh
         {--flow= : Only this funnel (default every funnel)}
         {--dry-run : Print the ideas that would be filed and write nothing}
