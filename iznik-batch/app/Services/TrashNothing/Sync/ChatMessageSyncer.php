@@ -182,7 +182,8 @@ class ChatMessageSyncer
             $plan = $this->ingestion->apply($plan);
         }
 
-        if ($plan->result === ChatIngestPlan::RESULT_DUPLICATE) {
+        // A record TN withheld the text of is nothing decided: noted, it would read as decided for good.
+        if ($plan->result === ChatIngestPlan::RESULT_DUPLICATE || $plan->reason() === ChatMessageIngestionService::REASON_REDACTED) {
             return $plan;
         }
 
