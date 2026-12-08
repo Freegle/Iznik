@@ -95,9 +95,14 @@ async function openMyPostsWithReplies(page, item) {
   await expect(card).toBeVisible({ timeout: timeouts.ui.appearance })
 
   const rows = card.locator('.reply-mobile')
-  // One post with replies may already be open; open it if not.
-  if (!(await rows.first().isVisible())) {
-    await card.locator('.replies-header').click()
+  // The header appears once the replies are known. A post is open by default
+  // when the member has few posts, and that is decided before the header shows,
+  // so look at the list itself, not at the rows: the rows can still be on
+  // their way in when the list is already open, and clicking then closes it.
+  const header = card.locator('.replies-header')
+  await expect(header).toBeVisible({ timeout: timeouts.ui.appearance })
+  if ((await card.locator('.replies-list').count()) === 0) {
+    await header.click()
   }
   await expect(rows).toHaveCount(REPLIES, {
     timeout: timeouts.ui.appearance,
