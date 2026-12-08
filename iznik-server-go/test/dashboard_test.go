@@ -365,6 +365,61 @@ func TestGetDashboardUsersReplying(t *testing.T) {
 	assert.Greater(t, len(users), 0, "Should have at least one replying user")
 }
 
+// A reply counts once, however many of the selected communities the post reached. Rippling puts
+// a post on several communities, and counting a reply once per community inflated Freeglers
+// Replying about sevenfold across all communities (#2104).
+func TestGetDashboardUsersReplyingCountsAReplyOnceAcrossCommunities(t *testing.T) {
+	prefix := uniquePrefix("DashUROnce")
+	db := database.DBConn
+
+	groupA := CreateTestGroup(t, prefix+"A")
+	groupB := CreateTestGroup(t, prefix+"B")
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, modID, groupA, utils.ROLE_MODERATOR)
+	CreateTestMembership(t, modID, groupB, utils.ROLE_MODERATOR)
+	_, token := CreateTestSession(t, modID)
+
+	// One post on both communities. Checked, because with the post on one community the old
+	// count was 1 as well and the test would prove nothing.
+	msgID := CreateTestMessage(t, modID, groupA, prefix+" OFFER: test item", 52.5, -1.8)
+	insert := db.Exec("INSERT INTO messages_groups (msgid, groupid, collection, arrival, autoreposts) "+
+		"VALUES (?, ?, 'Approved', NOW(), 0)", msgID, groupB)
+	assert.NoError(t, insert.Error)
+	var onCommunities int64
+	db.Raw("SELECT COUNT(*) FROM messages_groups WHERE msgid = ? AND groupid IN (?, ?)", msgID, groupA, groupB).Scan(&onCommunities)
+	assert.Equal(t, int64(2), onCommunities, "the post is on both communities")
+
+	// One reply to it.
+	replier := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
+	// The room is looked up by its two members rather than by LAST_INSERT_ID(), which a pooled
+	// connection can answer for another test's insert.
+	var chatID uint64
+	db.Exec("INSERT INTO chat_rooms (user1, user2, chattype) VALUES (?, ?, 'User2User')", modID, replier)
+	db.Raw("SELECT id FROM chat_rooms WHERE user1 = ? AND user2 = ?", modID, replier).Scan(&chatID)
+	if !assert.NotZero(t, chatID) {
+		return
+	}
+	db.Exec("INSERT INTO chat_messages (chatid, userid, message, type, refmsgid, date) VALUES (?, ?, 'interested', 'Interested', ?, NOW())",
+		chatID, replier, msgID)
+	t.Cleanup(func() {
+		db.Exec("DELETE FROM chat_messages WHERE chatid = ?", chatID)
+		db.Exec("DELETE FROM chat_rooms WHERE id = ?", chatID)
+	})
+
+	req := httptest.NewRequest("GET", fmt.Sprintf("/api/dashboard?components=UsersReplying&allgroups=true&jwt=%s", token), nil)
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	var result map[string]interface{}
+	json2.Unmarshal(rsp(resp), &result)
+	users, ok := result["components"].(map[string]interface{})["UsersReplying"].([]interface{})
+	if assert.True(t, ok, "UsersReplying should be an array") && assert.Len(t, users, 1) {
+		user := users[0].(map[string]interface{})
+		assert.Equal(t, float64(replier), user["id"])
+		assert.Equal(t, float64(1), user["replies"], "one reply, on a post both communities had")
+	}
+}
+
 func TestGetDashboardModeratorsActive(t *testing.T) {
 	prefix := uniquePrefix("DashMA")
 	groupID, _, token := createModDashboardFixtures(t, prefix)
