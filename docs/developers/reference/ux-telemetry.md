@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-07
+last_reviewed: 2026-12-08
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/composables/useFlowTelemetry.js

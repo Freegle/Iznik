@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-03
+last_reviewed: 2026-12-08
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Support/EnvSetting.php
