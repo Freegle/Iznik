@@ -5,10 +5,19 @@ namespace App\Console\Commands\Stories;
 use App\Services\StoriesNewsletterService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'stories:newsletter')]
 class SendStoriesNewsletterCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Stories Newsletter';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
+    const CRON_TAB_DESCRIPTION = 'Monthly member-stories newsletter';
+
     protected $signature = 'stories:newsletter
                             {--dry-run : Preview without sending or updating the database}';
 

@@ -54,7 +54,8 @@ class ChatReviewPendingService
             ->where('reviewrequired', 1)
             ->whereNull('reviewedby')
             ->update([
-                'reviewedby' => $systemUserId,
+                'reviewrequired' => 0,
+                'reviewedby'     => $systemUserId,
                 'reviewrejected' => 1,
             ]);
     }

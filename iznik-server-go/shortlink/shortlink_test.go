@@ -13,6 +13,34 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// shortlinkName keeps only the name: Facebook's ?fbclid tag, a trailing slash or space, and
+// anything after # or & are dropped (see shortlinkhttp.go).
+func TestShortlinkName_KeepsOnlyTheName(t *testing.T) {
+	cases := map[string]string{
+		"Luton":                    "Luton",
+		"Luton?fbclid=IwAR0abcdef": "Luton",
+		"Luton/":                   "Luton",
+		"Luton/?fbclid=IwAR0abc":   "Luton",
+		"Luton ":                   "Luton",
+		"Luton#top":                "Luton",
+		"Luton&utm_source=x":       "Luton",
+		"":                         "",
+		"?fbclid=x":                "",
+	}
+	for in, want := range cases {
+		assert.Equal(t, want, shortlinkName(in), in)
+	}
+}
+
+func TestValidNewName(t *testing.T) {
+	for _, ok := range []string{"Luton", "Exeter_Freegle", "St-Albans", "A4Poster", "v1.2"} {
+		assert.True(t, validNewName.MatchString(ok), ok)
+	}
+	for _, bad := range []string{"", "North Walsham", "Hove&Portslade", "a?b", "a#b", "a/b", "a%b", " Luton", ".", ".."} {
+		assert.False(t, validNewName.MatchString(bad), bad)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------

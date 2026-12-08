@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-10-18
+last_reviewed: 2026-12-02
 covers:
   - iznik-batch/app/Services/Desirability/TitleCanonicalService.php
   - iznik-batch/app/Services/Desirability/DesirabilityService.php

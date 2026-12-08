@@ -9,10 +9,19 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'users:fix-tn-names')]
 class FixTNNamesCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Fix TN Names';
+
+    const CRON_TAB_CATEGORY = 'User Management';
+
+    const CRON_TAB_DESCRIPTION = 'Extracts display names from TrashNothing email addresses (firstname-groupid@trashnothing.com) for users with no first/last name';
+
     use LogsBatchJob;
 
     protected $signature = 'users:fix-tn-names

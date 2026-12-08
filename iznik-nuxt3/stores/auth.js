@@ -274,7 +274,14 @@ export const useAuthStore = defineStore('auth', {
       // gets 401 → Sentry error.
       enterLogoutMode()
 
-      await this.$api.session.logout()
+      try {
+        await this.$api.session.logout()
+      } catch (e) {
+        // The sign-out did not happen, so the app has to keep working: leave logout mode or every
+        // later request is aborted until the page is reloaded.
+        exitLogoutMode()
+        throw e
+      }
 
       if (!mobileStore.isApp) {
         this.disableGoogleAutoselect()
@@ -386,6 +393,7 @@ export const useAuthStore = defineStore('auth', {
     async lostPassword(email) {
       let unknown = false
       let worked = false
+      let providers = []
 
       try {
         const ret = await this.$api.session.lostPassword(email)
@@ -394,6 +402,14 @@ export const useAuthStore = defineStore('auth', {
         // HTTP 200 with socialSignin:true) — no reset email is sent, so we must
         // not claim one was.
         worked = ret?.ret === 0
+        // Which provider(s) a social-login-only account signs in with, so the
+        // page can send the member to that button.
+        if (ret?.socialSignin) {
+          providers =
+            Array.isArray(ret.providers) && ret.providers.length
+              ? ret.providers
+              : ['Google', 'Facebook']
+        }
       } catch (e) {
         if (e.response?.status === 404) {
           // Unknown email (ret:2): no email sent, so worked stays false.
@@ -403,7 +419,7 @@ export const useAuthStore = defineStore('auth', {
         }
       }
 
-      return { unknown, worked }
+      return { unknown, worked, providers }
     },
     async unsubscribe(email) {
       let unknown = false
@@ -460,9 +476,13 @@ export const useAuthStore = defineStore('auth', {
       // Use V2 API (Go backend) - GET /session returns {me, groups, work, discourse, ...}
       if (this.auth.jwt || this.auth.persistent) {
         try {
+          // The installed app's own version (App.getInfo()), so support can see which app a member
+          // runs: the server records it in users_builddates. Null on the website, so not sent there.
+          const appversion = useMobileStore().appVersion
           const sessionData = await this.$api.session.fetchv2(
             {
               webversion: this.config.public.BUILD_DATE,
+              ...(appversion ? { appversion } : {}),
             },
             false
           )
@@ -502,8 +522,9 @@ export const useAuthStore = defineStore('auth', {
             }
           }
         } catch (e) {
-          // 401/404 means our JWT is genuinely invalid — BaseAPI already clears
-          // auth for 401.  Any other error (500, network timeout) is a server
+          // 401/404 means our JWT is genuinely invalid, and nothing else clears it:
+          // BaseAPI leaves auth alone on every 401, so it is wiped below when no
+          // user came back.  Any other error (500, network timeout) is a server
           // problem — the JWT may still be valid so we must not wipe it.
           // A network failure has no status at all ("Too many retries, give
           // up" when the app resumes before its connection is back), and must
@@ -534,7 +555,7 @@ export const useAuthStore = defineStore('auth', {
 
         if (import.meta.client) {
           // The server holds marketing consent. The login box can only give it, and only when the
-          // member ticked it; withdrawing is done in Settings.
+          // member saw the form and left the box ticked; withdrawing is done in Settings.
           const miscStore = useMiscStore()
 
           if (miscStore.marketingConsentTicked) {
@@ -620,8 +641,15 @@ export const useAuthStore = defineStore('auth', {
         flow.submit()
 
         try {
-          await this.$api.session.save(params)
+          const saved = await this.$api.session.save(params)
           console.log('Saved')
+
+          // A refused validation key comes back as HTTP 200 with a non-zero ret, which the API layer
+          // does not treat as an error.
+          if (params.key && saved?.ret) {
+            throw new Error(saved.status || 'Validation key refused')
+          }
+
           const user = await this.fetchUser()
           console.log('Fetched user', JSON.stringify(user))
           flow.submitResult(true, 200, null)

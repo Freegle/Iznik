@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/freegle/iznik-server-go/auth"
-	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/gofiber/fiber/v2"
@@ -85,29 +84,17 @@ type LokiQueryResponse struct {
 // RequireModeratorMiddleware checks that the user has the national Moderator, Support or Admin role.
 func RequireModeratorMiddleware() fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		userID, sessionID, _ := user.GetJWTFromRequest(c)
+		// The member is recognised as on every other route (JWT or Authorization2) and must have a
+		// live session.
+		userID, systemrole := user.SessionUserRole(c)
 		if userID == 0 {
-			return fiber.NewError(fiber.StatusUnauthorized, "Authentication required")
-		}
-
-		db := database.DBConn
-
-		// Check user exists and session is valid.
-		var userInfo struct {
-			ID         uint64 `json:"id"`
-			Systemrole string `json:"systemrole"`
-		}
-
-		db.Table("sessions").
-			Select("users.id, users.systemrole").
-			Joins("INNER JOIN users ON users.id = sessions.userid").
-			Where("sessions.id = ? AND users.id = ?", sessionID, userID).
-			Limit(1).
-			Scan(&userInfo)
-
-		if userInfo.ID == 0 {
 			return fiber.NewError(fiber.StatusUnauthorized, "Invalid session")
 		}
+
+		var userInfo struct {
+			Systemrole string
+		}
+		userInfo.Systemrole = systemrole
 
 		if !auth.IsModerator(userID) {
 			return fiber.NewError(fiber.StatusForbidden, "Moderator role required")

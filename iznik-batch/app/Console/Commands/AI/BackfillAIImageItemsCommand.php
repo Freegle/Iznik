@@ -7,6 +7,7 @@ use App\Services\ItemCleanerService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Bring the pictures we already have onto sharing by item. Each item's best-known picture (the
@@ -19,6 +20,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'ai:images:backfill-items')]
 class BackfillAIImageItemsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'AI Item Pictures';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
     protected $signature = 'ai:images:backfill-items
                             {--limit=500 : Names to clean this run}
                             {--dry-run : Count what would be retired, change nothing}';

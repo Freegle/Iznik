@@ -55,6 +55,7 @@ class DescribesMemberContentEnumerationTest extends TestCase
     ];
 
     private const EXEMPT = [
+        \App\Mail\Servers\ServerSizingReportMail::class,
         \App\Mail\Group\AlertNoMessagesMail::class,
         \App\Mail\Group\BoundaryErrorMail::class,
         \App\Mail\Group\ClosedGroupReminderMail::class,
@@ -93,6 +94,7 @@ class DescribesMemberContentEnumerationTest extends TestCase
     private const KNOWN_GAPS = [
         \App\Mail\Group\WelcomeReviewMail::class => "quotes a group's custom welcome text (groups.welcomemail), moderator-authored, no author id threaded through",
         \App\Mail\Chat\ChaseupModsMail::class => 'textSummary/chatUrl describe chat content in prose, no chatId threaded through',
+        \App\Mail\Chat\ReferToSupportMail::class => "carries a moderator's free-text reason and the AI first pass about a member, to the Support mailbox only; it quotes no chat message, so there is no content id to check",
         \App\Mail\Chat\SpamWarningMail::class => 'messageSubject is prose, no numeric message id threaded through',
         \App\Mail\CommunityNews\CommunityNewsMail::class => 'quotes a users_stories entry via CommunityNewsEmailService::pickStory(), neither story id nor author id threaded through',
     ];

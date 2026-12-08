@@ -23,6 +23,7 @@ use App\Models\UserDigest;
 use App\Services\Ripple\DigestPostScorer;
 use App\Services\Ripple\DistancePreferenceFilter;
 use App\Services\Ripple\RingIndex;
+use App\Services\Ripple\RoutingRetryableException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -105,6 +106,27 @@ class UnifiedDigestService
     public const CARRYOVER_MAX_AGE_DAYS = 3;
 
     /**
+     * How long a post the reach gate held back stays eligible for a member's daily digest
+     * (users_digests.held_back), counted from the post's arrival.
+     *
+     * The cursor moves past a post the gate excluded, so without this list a post whose reach
+     * grows over the member after that is never mailed. Reach grows on a hazard schedule of
+     * 1, 3, 6, 12, 24, 48, 72, 120 and 168 hours. On production, members enter a post's reach
+     * after the first six hours in about 7% of cases, and 99.7% of entries are within 72
+     * hours; the rest are 120 and 168 hour steps that reach few members. Three days therefore
+     * keeps almost every late entrant, and it is also the age past which a post is no longer
+     * news (the same bound as CARRYOVER_MAX_AGE_DAYS).
+     */
+    public const HELD_BACK_MAX_AGE_DAYS = 3;
+
+    /**
+     * The most held-back ids kept per member (the newest are kept). Each id costs one slot of
+     * DIGEST_LOAD_CAP through the primary-key arm in getPostsForUser(), so the list is bounded
+     * in the same way carryoverFrom() bounds the carryover.
+     */
+    public const HELD_BACK_MAX = 200;
+
+    /**
      * Send unified digests to users who want them.
      *
      * @param  string  $mode  One of MODE_IMMEDIATE, MODE_REACH or MODE_DAILY. MODE_IMMEDIATE and
@@ -166,7 +188,7 @@ class UnifiedDigestService
                 } elseif ($result['status'] === 'suppressed') {
                     $stats['suppressed']++;
                 }
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 Log::error("UnifiedDigestService: Failed to send digest to user {$user->id}", [
                     'error' => $e->getMessage(),
                     'trace' => $e->getTraceAsString(),
@@ -201,7 +223,7 @@ class UnifiedDigestService
      */
     public function sendReachDigests(?int $limit = null, bool $dryRun = false, int $shard = 0, int $shards = 1, ?callable $shouldStop = null): array
     {
-        $stats = ['posts_processed' => 0, 'members_processed' => 0, 'emails_sent' => 0, 'errors' => 0];
+        $stats = ['posts_processed' => 0, 'members_processed' => 0, 'emails_sent' => 0, 'errors' => 0, 'retryable' => 0];
 
         if (! self::isEmailTypeEnabled(self::EMAIL_TYPE)) {
             return $stats;
@@ -263,10 +285,13 @@ class UnifiedDigestService
                 break;
             }
             try {
-                $stats['emails_sent'] += $this->mailNewlyReachedForPost((int) $msgid, $dryRun);
+                $stats['emails_sent'] += $this->mailNewlyReachedForPost((int) $msgid, $dryRun, null, true);
                 $stats['posts_processed']++;
             } catch (\Throwable $e) {
                 $stats['errors']++;
+                if ($e instanceof RoutingRetryableException) {
+                    $stats['retryable']++;
+                }
                 Log::warning('reach-mail: failed for post', ['msgid' => $msgid, 'error' => $e->getMessage()]);
             }
         }
@@ -274,12 +299,34 @@ class UnifiedDigestService
         // The other direction: members whose eligibility changed since the last pass.
         $this->drainMemberQueue($stats, $dryRun, $shard, $shards, $shouldStop);
 
-        // Advance only after a complete, clean, real pass. A dry run must leave the mark where
-        // it is or the next real pass skips what it previewed; a pass stopped early or with a
-        // failed post must too, so the next pass re-examines from the old mark. Re-examining is
-        // free of side effects (the ledger dedupes); a post silently dropped is not.
-        if (! $dryRun && $stats['errors'] === 0 && empty($stats['stopped'])) {
-            $this->setReachMailMark($shard, $passStart);
+        // Advance after a complete, real pass. A dry run must leave the mark where it is or the next
+        // real pass skips what it previewed, and a pass stopped early must too. The only failure
+        // that holds the mark is routing being unreachable or returning a retryable error: asking
+        // again may work, and re-examining is free of side effects (the ledger dedupes). A post that
+        // failed for any other reason is logged and not retried, because it would fail the same way
+        // and each held pass re-reads the whole window.
+        if (! $dryRun && empty($stats['stopped'])) {
+            if ($stats['retryable'] === 0) {
+                $this->setReachMailMark($shard, $passStart);
+                $this->clearReachMailHold($shard);
+            } else {
+                // The hold is timed from the first pass that routing failed, not from the age of the
+                // mark, so a blip after a quiet spell is still given the full window.
+                $heldSince = $this->reachMailHoldSince($shard) ?? $passStart;
+                if ($heldSince->lt(now()->subMinutes(self::REACH_MARK_MAX_HOLD_MINUTES))) {
+                    // Routing has been failing for longer than the hold allows. Let the mark move on
+                    // so the re-read does not keep growing; this is the one error line for the outage.
+                    Log::error('reach-mail: routing still failing after the hold window, giving up on the posts it failed for', [
+                        'shard' => $shard,
+                        'retryable_failures' => $stats['retryable'],
+                        'held_minutes' => self::REACH_MARK_MAX_HOLD_MINUTES,
+                    ]);
+                    $this->setReachMailMark($shard, $passStart);
+                    $this->clearReachMailHold($shard);
+                } else {
+                    $this->setReachMailHoldSince($shard, $heldSince);
+                }
+            }
         }
 
         return $stats;
@@ -289,13 +336,19 @@ class UnifiedDigestService
      * Drain the member side of reach mail: members queued in rippling_reach_member_pending
      * because they joined a group, moved, returned after a long absence or switched to
      * immediate mail (see ReachMemberQueueService and iznik-server-go's reachqueue). For
-     * each, find the live posts whose reach might cover them and ask mailNewlyReachedForPost
-     * about that one member - the same containment test and the same ledger the post side
-     * uses, so there is one definition of "in reach" and nobody is mailed twice.
+     * each, find the live posts whose reach changed in the last hour and might cover them, and
+     * ask mailNewlyReachedForPost about that one member - the same containment test and the
+     * same ledger the post side uses, so there is one definition of "in reach" and nobody is
+     * mailed twice.
      *
      * Candidates are posts on a group the member belongs to with immediate mail, whose stored
      * outer bound contains the member's point (the spatial index does that), plus any post
-     * whose overflow ring admits the point per the ring index. mailNewlyReachedForPost then
+     * whose overflow ring admits the point per the ring index. Both are limited to reaches
+     * that changed no earlier than freegle.ripple.reach_member_window_minutes before the
+     * member was queued: every open post that covers a member of a dozen busy communities is
+     * over a thousand posts, and each is its own mail. The look-back is measured from the
+     * queue row, so a drain that runs late covers the same posts, and never reaches further
+     * back than twice the setting. mailNewlyReachedForPost then
      * applies the exact label test, so a candidate the bound admits but the label does not
      * is simply not mailed.
      *
@@ -307,19 +360,42 @@ class UnifiedDigestService
     private function drainMemberQueue(array &$stats, bool $dryRun, int $shard, int $shards, ?callable $shouldStop): void
     {
         $srid = (int) config('freegle.srid', 3857);
+        $windowMinutes = (int) config('freegle.ripple.reach_member_window_minutes', 60);
 
-        $pending = DB::table('rippling_reach_member_pending')->orderBy('id');
+        // Oldest-queued first. A row that fails for its own reasons is moved to the back (its
+        // `added` is set to now), so it cannot sit at the head and starve the rows behind it.
+        $pending = DB::table('rippling_reach_member_pending')->orderBy('added')->orderBy('id');
         if ($shards > 1) {
             $pending->whereRaw('MOD(userid, ?) = ?', [$shards, $shard]);
         }
 
-        foreach ($pending->limit(500)->get(['id', 'userid']) as $row) {
+        foreach ($pending->limit(500)->get(['id', 'userid', 'reason', 'added']) as $row) {
             if ($shouldStop && $shouldStop()) {
                 $stats['stopped'] = true;
                 break;
             }
 
             try {
+                // When the member became eligible, for every later pass: reach mail does not
+                // tell them about a post that arrived before then (mailNewlyReachedForPost).
+                // The latest time wins. A join is not recorded here: it is about one
+                // community, and the membership's own `added` already says when. A dry run
+                // writes nothing; the recipient query reads the queue row as well, so its
+                // preview is limited the same way.
+                // keep-raw: GREATEST over the existing value has no upsert equivalent.
+                if (! $dryRun && $row->reason !== \App\Services\Ripple\ReachMemberQueueService::REASON_JOINED && $this->reachMemberSinceReady()) {
+                    DB::statement(
+                        'INSERT INTO rippling_reach_member_since (userid, since) VALUES (?, ?)
+                         ON DUPLICATE KEY UPDATE since = GREATEST(since, VALUES(since))',
+                        [$row->userid, $row->added]
+                    );
+                }
+
+                // From the queue row, but never further back than twice the look-back: a row
+                // that waited days would otherwise bring days of posts at once.
+                $changedSince = \Illuminate\Support\Carbon::parse($row->added)->subMinutes($windowMinutes)
+                    ->max(now()->subMinutes(2 * $windowMinutes))
+                    ->toDateTimeString();
                 $user = User::find($row->userid);
                 $point = $user ? $this->resolveUserLatLng($user) : null;
 
@@ -331,6 +407,7 @@ class UnifiedDigestService
 
                     $candidates = DB::table('rippling_reach as mr')
                         ->whereIn('mr.status', ['expanding', 'done'])
+                        ->where('mr.updated_at', '>=', $changedSince)
                         ->whereRaw("ST_GeometryType(mr.outer_bound) <> 'POINT'")
                         ->whereRaw('ST_Contains(mr.outer_bound, ST_SRID(POINT(?, ?), ?))', [$lng, $lat, $srid])
                         ->pluck('mr.msgid')
@@ -340,9 +417,18 @@ class UnifiedDigestService
                     $settings = is_string($user->settings) ? (json_decode($user->settings, true) ?: []) : (array) $user->settings;
                     $band = $settings['browseDensityBand'] ?? null;
                     $ringAdmitted = RingIndex::admittedFor($lat, $lng, RingIndex::lanesFor(is_string($band) ? $band : null));
+                    if ($ringAdmitted !== []) {
+                        $ringAdmitted = DB::table('rippling_reach')
+                            ->whereIn('msgid', $ringAdmitted)
+                            ->whereIn('status', ['expanding', 'done'])
+                            ->where('updated_at', '>=', $changedSince)
+                            ->pluck('msgid')
+                            ->map(fn ($id) => (int) $id)
+                            ->all();
+                    }
 
                     foreach (array_unique(array_merge($candidates, $ringAdmitted)) as $msgid) {
-                        $stats['emails_sent'] += $this->mailNewlyReachedForPost((int) $msgid, $dryRun, (int) $row->userid);
+                        $stats['emails_sent'] += $this->mailNewlyReachedForPost((int) $msgid, $dryRun, (int) $row->userid, true);
                     }
                 }
 
@@ -353,6 +439,19 @@ class UnifiedDigestService
             } catch (\Throwable $e) {
                 $stats['errors']++;
                 Log::warning('reach-mail: failed for queued member', ['userid' => $row->userid, 'error' => $e->getMessage()]);
+
+                if ($e instanceof RoutingRetryableException) {
+                    // Routing is down for everyone: the rest would each wait out the timeout too.
+                    // The row stays at the head, which is right, as every row is waiting on the same thing.
+                    $stats['retryable']++;
+                    break;
+                }
+
+                if (! $dryRun) {
+                    // `added` is also what the look-back is measured from, so a row sent to the
+                    // back is measured from now.
+                    DB::table('rippling_reach_member_pending')->where('id', $row->id)->update(['added' => now()]);
+                }
             }
         }
     }
@@ -361,9 +460,38 @@ class UnifiedDigestService
      * Where shard N of the reach pass keeps its mark. Shards partition posts by MOD(msgid, N)
      * and run concurrently, so each has its own.
      */
+    /** The longest a routing outage may hold a shard's reach-mail mark back, in minutes, timed from the first failing pass. */
+    public const REACH_MARK_MAX_HOLD_MINUTES = 15;
+
     public static function reachMailMarkKey(int $shard): string
     {
         return "reach_mail_mark_shard{$shard}";
+    }
+
+    public static function reachMailHoldKey(int $shard): string
+    {
+        return "reach_mail_hold_since_shard{$shard}";
+    }
+
+    private function reachMailHoldSince(int $shard): ?\Illuminate\Support\Carbon
+    {
+        $raw = DB::table('config')->where('key', self::reachMailHoldKey($shard))->value('value');
+
+        return $raw ? \Illuminate\Support\Carbon::parse($raw) : null;
+    }
+
+    private function setReachMailHoldSince(int $shard, \Illuminate\Support\Carbon $at): void
+    {
+        DB::table('config')->upsert(
+            ['key' => self::reachMailHoldKey($shard), 'value' => $at->toDateTimeString()],
+            ['key'],
+            ['value']
+        );
+    }
+
+    private function clearReachMailHold(int $shard): void
+    {
+        DB::table('config')->where('key', self::reachMailHoldKey($shard))->delete();
     }
 
     private function reachMailMark(int $shard): ?\Illuminate\Support\Carbon
@@ -565,6 +693,25 @@ class UnifiedDigestService
         return $lanes;
     }
 
+    /**
+     * Whether rippling_reach_member_since is there to read and write. Production tables are
+     * created by hand before a deploy; without this, a deploy that got ahead of the table
+     * would fail every reach mail query and move the pass's mark past the posts it could not
+     * mail. Only a yes is remembered, so a long-running pass picks the table up without a
+     * restart. Remove this once the table is on production.
+     */
+    private function reachMemberSinceReady(): bool
+    {
+        // keep-raw: the check Schema::hasTable makes, answered by the write node. The read
+        // node can be behind a table that was only just created.
+        return self::$reachMemberSinceReady
+            || (self::$reachMemberSinceReady = DB::connection()->selectFromWriteConnection(
+                "select 1 from information_schema.tables where table_schema = schema() and table_name = 'rippling_reach_member_since' limit 1"
+            ) !== []);
+    }
+
+    private static bool $reachMemberSinceReady = false;
+
     private function srid(): int
     {
         return (int) config('freegle.srid', 3857);
@@ -579,8 +726,12 @@ class UnifiedDigestService
      * users the reach reaches later are picked up; the cursor digest excludes reach-row posts so
      * neither path double-mails. Member point = settings.mylocation (both coords) else lastlocation.
      * Returns the number spooled. Best-effort: any failure is logged, never aborts the expander.
+     *
+     * @param bool $propagateFailure When true a failure is rethrown after logging, so the reach pass and
+     *     the member queue can hold their mark and their row and try again. The default swallows it, for
+     *     callers (AutoApproveService) where the mail is best effort.
      */
-    public function mailNewlyReachedForPost(int $msgid, bool $dryRun = false, ?int $onlyUserid = null): int
+    public function mailNewlyReachedForPost(int $msgid, bool $dryRun = false, ?int $onlyUserid = null, bool $propagateFailure = false): int
     {
         if (! self::isEmailTypeEnabled(self::EMAIL_TYPE)) {
             return 0;
@@ -663,6 +814,27 @@ class UnifiedDigestService
             $onlySql = $onlyUserid !== null ? ' AND u.id = ?' : '';
             $onlyParams = $onlyUserid !== null ? [$onlyUserid] : [];
 
+            // A member who became eligible after the post arrived on their community is not
+            // told about it: joining, moving, returning or switching to immediate mail is not
+            // a reason to hear about every open post, at once or as each one's reach next
+            // changes. A join is per community and is read from the membership's own `added`.
+            // The other three are about the member: rippling_reach_member_since holds the
+            // time once the queue has been drained, rippling_reach_member_pending until then.
+            // A post that arrived inside the look-back before that time is still theirs, and
+            // so is one that arrives on another of their communities later, since arrival is
+            // per community.
+            $eligibleWindow = (int) config('freegle.ripple.reach_member_window_minutes', 60);
+            $sinceSql = '';
+            $sinceParams = [];
+            if ($this->reachMemberSinceReady()) {
+                $sinceSql = '
+                   AND NOT EXISTS (
+                         SELECT 1 FROM rippling_reach_member_since s
+                         WHERE s.userid = u.id AND s.since > DATE_ADD(mg.arrival, INTERVAL ? MINUTE)
+                       )';
+                $sinceParams = [$eligibleWindow];
+            }
+
             // status <> 'held': a frozen reach belongs to a post whose origin copy has been
             // pulled back for moderation. Browse, the badge and search hide it, so mailing it
             // would be the one surface still pushing a post that is under review. Nobody is lost by
@@ -688,7 +860,15 @@ class UnifiedDigestService
                          SELECT 1 FROM messages_outcomes mo
                          WHERE mo.msgid = mr.msgid AND mo.outcome IN ('Taken', 'Received', 'Withdrawn')
                        )
-                   AND u.deleted IS NULL AND (u.lastaccess IS NULL OR u.lastaccess > ?)$onlySql
+                   AND u.deleted IS NULL AND (u.lastaccess IS NULL OR u.lastaccess > ?)
+                   AND u.bouncing = 0
+                   AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(u.settings, '$.simplemail')), '') <> 'None'$onlySql
+                   AND m.added <= DATE_ADD(mg.arrival, INTERVAL ? MINUTE)
+                   AND NOT EXISTS (
+                         SELECT 1 FROM rippling_reach_member_pending p
+                         WHERE p.userid = u.id AND p.reason <> 'joined'
+                           AND p.added > DATE_ADD(mg.arrival, INTERVAL ? MINUTE)
+                       )$sinceSql
                    AND ($containSql$overflowSql)
                    AND NOT EXISTS (
                          SELECT 1 FROM rippling_reach_notified n
@@ -698,6 +878,8 @@ class UnifiedDigestService
                     $primaryParams,
                     [-1, $msgid, now()->subDays(90)],
                     $onlyParams,
+                    [$eligibleWindow, $eligibleWindow],
+                    $sinceParams,
                     [$srid],
                     $overflowParams,
                     $itemCopies
@@ -720,6 +902,17 @@ class UnifiedDigestService
                     }
                 }
                 $evals = $points !== [] ? $reachSvc->reachArrivalBatch((string) $probeLabels, $currentSecs, $points) : [];
+                // Routing could not answer (it returns null rather than throwing). Reading that as
+                // "nobody is reached" would let the pass move its mark past this post for good, so
+                // a caller that retries is told, and tries again.
+                // Only an outage that may clear is worth the pass holding its mark for; a request the
+                // service rejected will fail the same way next time.
+                if ($evals === null && $propagateFailure) {
+                    $message = 'reach-arrival could not evaluate the label for post ' . $msgid;
+                    throw $reachSvc->lastArrivalFailureRetryable()
+                        ? new RoutingRetryableException($message)
+                        : new \RuntimeException($message);
+                }
                 foreach ($points as $i => $p) {
                     $labelIn[$i] = (bool) (($evals[$i]['in'] ?? false));
                 }
@@ -769,7 +962,9 @@ class UnifiedDigestService
             return count($this->spoolPostToRecipients($msg, $recipientIds, $recipientLatLng, $dryRun));
         } catch (\Throwable $e) {
             Log::warning('ripple: mailNewlyReachedForPost failed', ['msgid' => $msgid, 'error' => $e->getMessage()]);
-
+            if ($propagateFailure) {
+                throw $e;
+            }
             return 0;
         }
     }
@@ -895,6 +1090,11 @@ class UnifiedDigestService
         $mailed = [];
         foreach ($users as $user) {
             if (! $user->email_preferred) {
+                continue;
+            }
+            // A bouncing address, or a member who turned all our mail off, is not mailed, as in the
+            // daily digest.
+            if ($user->bouncing || $user->getSimpleMail() === User::SIMPLE_MAIL_NONE) {
                 continue;
             }
             if (isset($alreadyHadItem[(int) $user->id])) {
@@ -1373,7 +1573,11 @@ class UnifiedDigestService
 
         // One query for the whole window, carrying has_outcome / has_success
         // flags; partition here rather than re-querying.
-        $allPosts = $this->getPostsForUser($user, $digestTracker, $mode);
+        $loaded = $this->loadPostsForUser($user, $digestTracker, $mode);
+        $allPosts = $loaded['posts'];
+        // What the reach gate held back and the cursor is about to pass. Stored with the
+        // cursor on every exit that moves it, so it is offered again rather than lost.
+        $heldBack = ['ids' => $loaded['held'], 'examined' => $loaded['examined']];
 
         // Pinned posts (paid bulk-offer clearances) are force-included at the TOP of every
         // DAILY digest while they are still open, independent of the cursor window and the
@@ -1383,6 +1587,12 @@ class UnifiedDigestService
         $pinnedCards = $this->deduplicatePosts($this->getPinnedOpenPostsForUser($this->resolveUserLatLng($user)));
 
         if ($allPosts->isEmpty() && $pinnedCards->isEmpty()) {
+            // Everything examined was held back by the reach gate (or there was nothing). The
+            // cursor still moves over what was examined, and the held ids go with it, so the
+            // window does not fill with posts the member cannot yet be sent.
+            if (!$dryRun && $heldBack['examined'] !== null) {
+                $this->updateDigestTracker($digestTracker, $allPosts, false, null, $heldBack);
+            }
             return ['status' => 'no_posts', 'count' => 0];
         }
 
@@ -1425,8 +1635,8 @@ class UnifiedDigestService
             // examined (incl. completed/withdrawn) so they don't re-surface,
             // and don't send a completed-only digest. Anything carried over was
             // examined too and did not make it, so it is not carried again.
-            if (! $dryRun) {
-                $this->updateDigestTracker($digestTracker, $allPosts, false, []);
+            if (!$dryRun) {
+                $this->updateDigestTracker($digestTracker, $allPosts, false, [], $heldBack);
             }
 
             return ['status' => 'no_posts', 'count' => 0];
@@ -1438,17 +1648,21 @@ class UnifiedDigestService
         // ...and drop the ones whose item went out in an earlier digest. deduplicatePosts
         // collapses the copies that land in ONE digest; this is the same decision across
         // digests, which is how one item reached members on four days running (Discourse 9808).
+        // The posts the last digest left out at the cap are exempt: nothing of them was sent,
+        // and a copy behind the cursor is not evidence that it was.
         $deduplicatedPosts = $this->dropCardsAlreadyCovered(
             $deduplicatedPosts,
             $digestTracker->lastmsgdate,
-            $this->digestGroupIdsForUser($user, $mode)
+            $this->digestGroupIdsForUser($user, $mode),
+            array_map('intval', $digestTracker->carryover ?? []),
+            array_map('intval', $digestTracker->held_back ?? [])
         );
 
         if ($deduplicatedPosts->isEmpty() && $pinnedCards->isEmpty()) {
             // Nothing to send, but still advance the tracker past these posts
             // so the next tick doesn't re-fetch and re-filter the same set.
-            if (! $dryRun) {
-                $this->updateDigestTracker($digestTracker, $allPosts, false, []);
+            if (!$dryRun) {
+                $this->updateDigestTracker($digestTracker, $allPosts, false, [], $heldBack);
             }
 
             return ['status' => 'no_posts', 'count' => 0];
@@ -1484,7 +1698,8 @@ class UnifiedDigestService
                 $digestTracker,
                 $allPosts,
                 true,
-                $this->carryoverFrom($digest->droppedPostIds(), $deduplicatedPosts)
+                $this->carryoverFrom($digest->droppedPostIds(), $deduplicatedPosts),
+                $heldBack
             );
         }
 
@@ -1588,6 +1803,26 @@ class UnifiedDigestService
      */
     public function getPostsForUser(User $user, UserDigest $tracker, string $mode): Collection
     {
+        return $this->loadPostsForUser($user, $tracker, $mode)['posts'];
+    }
+
+    /**
+     * getPostsForUser() plus what the daily digest needs to keep the posts the reach gate held
+     * back from being lost when its cursor moves on.
+     *
+     * 'posts' is exactly what getPostsForUser() returns: the posts the member may be sent now.
+     * 'held' is the ids of live posts the gate kept out (the reach does not cover the member yet,
+     * or the reach is frozen) that the cursor is about to pass; the digest stores them in
+     * users_digests.held_back, and the next run offers them again through a primary-key arm that
+     * applies the same gate. 'examined' is the (msgid, arrival) of the newest row looked at,
+     * passing or held back, which is where the cursor goes.
+     *
+     * @return array{posts: Collection, held: int[], examined: ?array{id: int, arrival: mixed}}
+     */
+    public function loadPostsForUser(User $user, UserDigest $tracker, string $mode): array
+    {
+        $none = ['posts' => collect(), 'held' => [], 'examined' => null];
+
         // Two outcome flags come back with the posts so the caller can partition in
         // PHP rather than going back to the database:
         //   has_outcome   — any outcome row exists (Taken/Received/Withdrawn/…)
@@ -1637,18 +1872,23 @@ class UnifiedDigestService
         // is a NOT EXISTS over reach rows which do NOT contain the member, so adding
         // "status <> 'held'" inside it would EXCLUDE the frozen row from the rejection set and
         // let the post through - the exact opposite of the intent.
-        $exclusions = [[
-            "NOT EXISTS (SELECT 1 FROM rippling_reach rrh
-                WHERE rrh.msgid = messages.id AND rrh.status = 'held')",
-            [],
-        ]];
+        //
+        // Neither this nor the reach gate below is a WHERE clause. They are one select column,
+        // reach_held_back, and the caller drops the flagged rows. A WHERE exclusion made the
+        // cursor blind to what it passed: a post held back this run sat behind the cursor next
+        // run, so a reach that later grew over the member never mailed it. As a column the rows
+        // come back, the cursor can be told what it is moving past, and those posts are kept in
+        // users_digests.held_back and offered again.
+        $heldSql = "EXISTS (SELECT 1 FROM rippling_reach rrh
+                WHERE rrh.msgid = messages.id AND rrh.status = 'held')";
+        $exclusions = [];
 
         // With no communities, a member's posts are the ones whose reach covers where they are.
         // A member with no location therefore has none: there is no group to fall back on, and
         // failing open would mail them the newest posts in the whole country.
         $latlng = $this->resolveUserLatLng($user);
         if ($latlng === null) {
-            return collect();
+            return $none;
         }
 
         // A post with no reach row yet (not seeded, or unroutable and retried next run) is
@@ -1697,32 +1937,32 @@ class UnifiedDigestService
             $inSql = ' AND rr.msgid NOT IN ('.implode(',', array_fill(0, count($containing), '?')).')';
             $inParams = $containing;
         }
-        // Exclude a post when a reach row exists, the member is not in
+        // Hold a post back when a reach row exists, the member is not in
         // its containment list, and no ring rescues them.
-        // keep-raw: correlated NOT EXISTS with a spliced ringRescue fragment
+        // keep-raw: correlated EXISTS with a spliced ringRescue fragment
         // (ringRescueIds returns SQL text) - the builder cannot compose
         // another service's fragment.
-        $exclusions[] = [
-            "NOT EXISTS (SELECT 1 FROM rippling_reach rr
-                WHERE rr.msgid = messages.id$inSql$ringRescue)",
-            array_merge($inParams, $ringParams),
-        ];
+        $gateSql = "($heldSql OR EXISTS (SELECT 1 FROM rippling_reach rr
+                WHERE rr.msgid = messages.id$inSql$ringRescue))";
+        $gateParams = array_merge($inParams, $ringParams);
 
-        $armFor = function () use ($baseQuery, $exclusions) {
+        $armFor = function () use ($baseQuery, $exclusions, $gateSql, $gateParams) {
             $q = $baseQuery();
             foreach ($exclusions as [$sql, $params]) {
                 $q->whereRaw($sql, $params);
             }
 
-            return $q;
+            // keep-raw: the gate is a correlated EXISTS with a spliced ring fragment, as above.
+            return $q->selectRaw("$gateSql AS reach_held_back", $gateParams);
         };
 
-        // TWO ARMS, DELIBERATELY TWO QUERIES.
+        // THREE ARMS, DELIBERATELY THREE QUERIES.
         //
         // The window is everything since the cursor: a range on messages.arrival, filtered
         // by collection and type. The carryover is the posts the member's last digest had to
-        // leave out at the post cap, which are older than the cursor by construction: a
-        // primary-key lookup of at most DIGEST_POST_CAP ids.
+        // leave out at the post cap, and the held-back arm is the posts the reach gate kept out
+        // of an earlier digest; both are older than the cursor by construction, and each is a
+        // primary-key lookup of at most DIGEST_POST_CAP and HELD_BACK_MAX ids.
         //
         // messages carries single-column indexes on collection and on arrival, not a
         // composite of the two. ORing the carryover's id predicate into the window's arrival
@@ -1761,15 +2001,63 @@ class UnifiedDigestService
                 ->concat($posts);
         }
 
+        // The posts the gate held back from an earlier digest. Each is offered again here and
+        // goes through the same gate: one the reach now covers comes back unflagged and is sent
+        // like any other post; one it does not cover comes back flagged and stays held until it
+        // is too old (HELD_BACK_MAX_AGE_DAYS). A post that has gone (outcome, deleted, no longer
+        // approved) is not returned live and drops out of the list.
+        $heldBack = array_values(array_filter(array_map('intval', $tracker->held_back ?? [])));
+        if ($heldBack !== []) {
+            $posts = $armFor()
+                ->whereIn('messages.id', $heldBack)
+                ->limit(self::DIGEST_LOAD_CAP)
+                ->get()
+                // Age is judged here, not in SQL: a range on arrival beside the id list would
+                // let the planner choose the wrong index for this arm.
+                ->filter(fn ($post) => $post->arrival !== null
+                    && \Illuminate\Support\Carbon::parse($post->arrival) >= now()->subDays(self::HELD_BACK_MAX_AGE_DAYS))
+                ->concat($posts);
+        }
+
         // De-duplicate on id. A carried post whose arrival is also inside the window
         // satisfies both arms and comes back twice; the site is national, so a message has
         // exactly one row and there is no per-copy id to distinguish.
-        return $posts
+        $rows = $posts
             ->unique('id')
             ->sortBy('arrival')
             ->take(self::DIGEST_LOAD_CAP)
+            ->values();
+
+        if ($rows->isEmpty()) {
+            return $none;
+        }
+
+        // The cursor goes to the newest row examined, held back or not. Anything held back that
+        // it passes is kept, newest first and no more than HELD_BACK_MAX, so it is offered again
+        // rather than lost. A held-back post is kept only while it is live and young.
+        $last = $rows->last();
+        $examined = ['id' => (int) $last->id, 'arrival' => $last->arrival];
+        $cutoff = now()->subDays(self::HELD_BACK_MAX_AGE_DAYS);
+        $held = $rows
+            ->filter(fn ($post) => (int) $post->reach_held_back === 1
+                && ! $post->has_outcome
+                && $post->arrival !== null
+                && \Illuminate\Support\Carbon::parse($post->arrival) >= $cutoff)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
             ->values()
-            ->load($this->digestPostEagerLoads());
+            ->take(-self::HELD_BACK_MAX)
+            ->all();
+
+        return [
+            'posts' => $rows
+                ->filter(fn ($post) => (int) $post->reach_held_back !== 1)
+                ->values()
+                ->load($this->digestPostEagerLoads()),
+            'held' => $held,
+            'examined' => $examined,
+        ];
     }
 
     /**
@@ -2304,7 +2592,11 @@ class UnifiedDigestService
      */
     private function newPostsFirst(Collection $posts, UserDigest $tracker): Collection
     {
-        $carried = array_flip(array_map('intval', $tracker->carryover ?? []));
+        // Posts held back by the reach gate and now admitted are older than the cursor too.
+        $carried = array_flip(array_map('intval', array_merge(
+            $tracker->carryover ?? [],
+            $tracker->held_back ?? []
+        )));
 
         if ($carried === []) {
             return $posts;
@@ -2588,8 +2880,10 @@ class UnifiedDigestService
     public function itemsCoveredBeforeCursor(
         array $msgids,
         \DateTimeInterface|string|null $cursorMsgdate,
-        array $groupIds
-    ): array {
+        array $groupIds,
+        array $notSentMsgids = []
+    ): array
+    {
         if ($cursorMsgdate === null || empty($msgids)) {
             // No cursor means this is the member's first run: nothing has been covered yet, so
             // suppressing anything here would silently lose them a post.
@@ -2598,11 +2892,14 @@ class UnifiedDigestService
 
         $siblings = $this->itemSiblingMsgids($msgids);
         $inBatch = array_flip(array_map('intval', $msgids));
+        // Copies the cursor passed without sending them (held back by the reach gate) are not
+        // evidence that the item went out.
+        $notSent = array_flip(array_map('intval', $notSentMsgids));
 
         $olderCopies = [];
         foreach ($siblings as $msgid => $copies) {
             foreach ($copies as $copy) {
-                if ($copy !== $msgid && ! isset($inBatch[$copy])) {
+                if ($copy !== $msgid && !isset($inBatch[$copy]) && !isset($notSent[$copy])) {
                     $olderCopies[$copy] = true;
                 }
             }
@@ -2637,13 +2934,20 @@ class UnifiedDigestService
      * run. Shared by the daily digest and the daily push so the inbox and the phone cannot
      * disagree about what counts as something they have already seen.
      *
-     * @param  Collection  $cards  Entries of ['message' => Message]
+     * @param Collection $cards Entries of ['message' => Message]
+     * @param int[] $keepMsgids Messages never dropped here: carried over because the cap left
+     *     them out, so they were not sent whatever a copy behind the cursor suggests.
+     * @param int[] $notSentMsgids Messages the cursor passed without sending (held back by the
+     *     reach gate): a copy of an item that is one of these does not count as having sent it.
      */
     public function dropCardsAlreadyCovered(
         Collection $cards,
         \DateTimeInterface|string|null $cursorMsgdate,
-        array $groupIds
-    ): Collection {
+        array $groupIds,
+        array $keepMsgids = [],
+        array $notSentMsgids = []
+    ): Collection
+    {
         if ($cards->isEmpty()) {
             return $cards;
         }
@@ -2651,14 +2955,19 @@ class UnifiedDigestService
         $covered = $this->itemsCoveredBeforeCursor(
             $cards->map(fn ($card) => (int) $card['message']->id)->all(),
             $cursorMsgdate,
-            $groupIds
+            $groupIds,
+            $notSentMsgids
         );
 
         if (empty($covered)) {
             return $cards;
         }
 
-        return $cards->reject(fn ($card) => isset($covered[(int) $card['message']->id]))->values();
+        $keep = array_flip($keepMsgids);
+
+        return $cards->reject(
+            fn ($card) => isset($covered[(int) $card['message']->id]) && !isset($keep[(int) $card['message']->id])
+        )->values();
     }
 
     /**
@@ -2742,7 +3051,7 @@ class UnifiedDigestService
         // normalized bodies, so genuine cross-posts (same tnpostid) AND same-item
         // reposts (different tnpostid, same body) both merge, while two different
         // items that merely share subject+location stay separate (bodies differ).
-        $normalizedSubject = $this->normalizeSubject($message->subject);
+        $normalizedSubject = $this->normalizeSubject($message->subject ?? '');
 
         return implode('|', [
             $message->fromuser,
@@ -2770,14 +3079,49 @@ class UnifiedDigestService
     }
 
     /**
+     * Whether users_digests.held_back exists yet. Only a yes is remembered: a long-running
+     * process that started before the schema change must see the column once it is there.
+     */
+    protected static function heldBackColumnExists(): bool
+    {
+        return self::$heldBackColumn = self::$heldBackColumn
+            || \Illuminate\Support\Facades\Schema::hasColumn('users_digests', 'held_back');
+    }
+
+    protected static bool $heldBackColumn = false;
+
+    /**
      * Update the digest tracker after sending.
      */
-    protected function updateDigestTracker(UserDigest $tracker, Collection $posts, bool $emailWasSent = false, ?array $carryover = null): void
+    protected function updateDigestTracker(UserDigest $tracker, Collection $posts, bool $emailWasSent = false, ?array $carryover = null, ?array $heldBack = null): void
     {
         // Posts the digest left out at the post cap: re-offered by getPostsForUser() next
         // run. Null means "leave whatever is stored" (callers that did not examine them).
         $carry = $carryover === null ? [] : ['carryover' => ($carryover === [] ? null : array_values($carryover))];
+
+        // Posts the reach gate held back and the cursor is moving past: stored so the next run
+        // offers them again. The list is replaced whole, so a post that was sent, has gone or
+        // is too old leaves it. Null means the caller did not examine any.
+        //
+        // The column is named only once it exists. This update runs after the mail is spooled
+        // and is what stamps lastsent, so a batch deployed ahead of the schema change would
+        // fail here for every member and send them the digest again on each run.
+        $held = [];
+        if ($heldBack !== null && self::heldBackColumnExists()) {
+            $held = ['held_back' => $heldBack['ids'] === [] ? null : array_values($heldBack['ids'])];
+        }
+
+        // The cursor goes to the newest row examined. That is the last post sent, unless the
+        // gate held back something newer, in which case it is that: the held ones are in
+        // held_back, so passing them loses nothing, and leaving the cursor behind them would
+        // fill the window with posts the member cannot be sent.
         $lastPost = $posts->last();
+        $examined = $heldBack['examined'] ?? null;
+        if ($examined !== null && ($lastPost === null || $lastPost->arrival === null
+            || ($examined['arrival'] !== null
+                && \Illuminate\Support\Carbon::parse($examined['arrival']) > \Illuminate\Support\Carbon::parse($lastPost->arrival)))) {
+            $lastPost = (object) ['id' => $examined['id'], 'arrival' => $examined['arrival']];
+        }
 
         if ($lastPost) {
             // The cursor only ever moves FORWARD. $posts is arrival-ascending, so last() is
@@ -2791,10 +3135,15 @@ class UnifiedDigestService
                 || $lastPost->arrival === null
                 || $tracker->lastmsgdate <= $lastPost->arrival;
 
+            // lastsent is the "a digest went out" stamp, so it is written only when posts were
+            // sent or considered for sending; a run that examined nothing but held-back posts
+            // moves the cursor and the held list and leaves it alone.
+            $stamp = ($posts->isNotEmpty() || $emailWasSent) ? ['lastsent' => now()] : [];
+
             $tracker->update(($advance ? [
                 'lastmsgid' => $lastPost->id,
                 'lastmsgdate' => $lastPost->arrival,
-            ] : []) + ['lastsent' => now()] + $carry);
+            ] : []) + $stamp + $carry + $held);
         } elseif ($emailWasSent) {
             // A daily email WAS sent but there are no cursor posts to advance past —
             // the digest contained only a pinned post, which is never part of the
@@ -2803,7 +3152,7 @@ class UnifiedDigestService
             // Without this, a pinned-only digest re-sends every minute (incident
             // 2026-07-05: the once-per-day guard never fired, so 67 members received the
             // daily digest up to ~198 times).
-            $tracker->update(['lastsent' => now()] + $carry);
+            $tracker->update(['lastsent' => now()] + $carry + $held);
         }
     }
 

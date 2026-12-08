@@ -7,10 +7,19 @@ use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'microvolunteering:notify')]
 class MicrovolunteeringNotifyCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Microvolunteering Notify';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
+    const CRON_TAB_DESCRIPTION = 'On-site notifications asking active members to review pending/approved messages; per-group eligibility pool + already-notified-today dedup';
+
     use LogsBatchJob;
 
     protected $signature = 'microvolunteering:notify

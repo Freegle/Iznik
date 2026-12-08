@@ -6,6 +6,7 @@ use App\Console\Concerns\PreventsOverlapping;
 use App\Services\Ripple\ReachMemberReconcileService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Daily backstop for the member side of reach mail. See ReachMemberReconcileService.
@@ -13,6 +14,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'ripple:reconcile-reach-members')]
 class ReconcileReachMembersCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Rippling: Reach Mail Catch-up';
+
+    const CRON_TAB_CATEGORY = 'Rippling';
+
     use PreventsOverlapping;
 
     protected $signature = 'ripple:reconcile-reach-members

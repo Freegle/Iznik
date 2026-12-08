@@ -77,10 +77,11 @@ func Single(c *fiber.Ctx) error {
 				PathThumb:    misc.GetImageDeliveryUrl(s.Imageuid, string(s.Imagemods)),
 			}
 		} else if s.Imagearchived {
+			path, thumb := misc.ArchivedImageUrls("simg", s.Imageid)
 			s.Image = &StoryImage{
 				ID:        s.Imageid,
-				Path:      "https://" + os.Getenv("IMAGE_ARCHIVED_DOMAIN") + "/simg_" + strconv.FormatUint(s.Imageid, 10) + ".jpg",
-				PathThumb: "https://" + os.Getenv("IMAGE_ARCHIVED_DOMAIN") + "/tsimg_" + strconv.FormatUint(s.Imageid, 10) + ".jpg",
+				Path:      path,
+				PathThumb: thumb,
 			}
 		} else {
 			s.Image = &StoryImage{
@@ -181,7 +182,7 @@ func canModStory(myid uint64, storyID uint64) bool {
 	db := database.DBConn
 
 	var authorID uint64
-	db.Table("users_stories").Select("userid").Where("id = ?", storyID).Scan(&authorID)
+	db.Table("users_stories").Select("COALESCE(userid, 0)").Where("id = ?", storyID).Scan(&authorID)
 
 	if authorID == 0 {
 		return false

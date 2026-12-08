@@ -8,6 +8,7 @@ use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Outcome-based monitoring for scheduled tasks: asserts that jobs actually did
@@ -18,6 +19,8 @@ use Symfony\Component\Console\Attribute\AsCommand;
  * escalates to Sentry (\Sentry\captureMessage, guarded by function_exists
  * exactly like EmailHealthCommand/TNSyncCommand) plus Log::warning, then exits
  * non-zero so the breach shows as a red badge in the cron-jobs sysadmin tab.
+ * The scheduler's own report of that exit is not sent, as it would only repeat
+ * the breach (App\Console\SelfReportedFailures).
  * WARNING-severity breaches are published to the status dot and logged, but
  * neither page Sentry nor fail the command — a host that needs a reboot for a
  * fortnight should show amber, not fire an alert every 10 minutes. SKIPPED
@@ -32,6 +35,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'monitor:scheduled-outcomes')]
 class MonitorScheduledOutcomesCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Scheduled-Outcome Monitor';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
+    const CRON_TAB_DESCRIPTION = 'Outcome-based monitor: asserts each scheduled job\'s side effects happened within its freshness window';
+
     protected $signature = 'monitor:scheduled-outcomes {--only= : Evaluate only the check with this slug}';
 
     protected $description = 'Asserts scheduled tasks did their work; alerts Sentry on outcome breaches';

@@ -14,11 +14,17 @@ use Illuminate\Support\Facades\Log;
 
 class MessageSpatialService
 {
-    // V1: MessageCollection::RECENTPOSTS = "Midnight 31 days ago". Public so other
-    // features (e.g. the matched-posts backfill) can bound themselves to the same
-    // open-age window that governs messages_spatial membership.
-    public const RECENT_DAYS = 31;
+    // How long a post stays in messages_spatial (and so on Browse) after its last live
+    // arrival. 90 days, the default maxagetoshow: expiry (MessageExpiryService) withdraws a
+    // post at max(repost interval x (max + 1), maxagetoshow), so with a 90-day window each
+    // community's own settings decide when a post leaves Browse, up to 90 days. A few
+    // communities' settings give longer (mostly WANTEDs); Browse still stops at 90. It was 31 days, V1's
+    // MessageCollection::RECENTPOSTS, which overrode every community that had asked for more.
+    public const RECENT_DAYS = 90;
 
+    // The window before the change. It grows from this one day a day from the date in
+    // freegle.browse_window.grow_from - see indexWindowCutoff().
+    public const PREVIOUS_RECENT_DAYS = 31;
     private const SRID = 3857;
 
     private SpatialAdminService $spatialAdmin;
@@ -76,10 +82,49 @@ class MessageSpatialService
             ->all();
     }
 
-    /** The oldest arrival that still belongs in the index: midnight, RECENT_DAYS ago. */
+    /**
+     * The oldest arrival that still belongs in the index: midnight, RECENT_DAYS ago - but
+     * never earlier than PREVIOUS_RECENT_DAYS before the day the window started growing.
+     *
+     * Widening the window in one step would put back every post that had already aged out
+     * between the two windows, about 55,000 on production. Each would come back with a new
+     * messages_spatial.id and no reach row, so rippling would spread every one of them again
+     * at full reach in one run (ExpandService::initialiseNew), and "Mark all seen"
+     * (browse_cleared.spatialid) would show them all as new. Growing a day a day means only
+     * posts that are still in the index are kept longer; nothing comes back.
+     *
+     * Until grow_from the window stays at PREVIOUS_RECENT_DAYS. A grow_from in the future must
+     * never shrink it below that, or the remove pass would take live posts out of Browse.
+     *
+     * Only null means the full window (tests). Anything that is not a YYYY-MM-DD date
+     * (optionally followed by a time) counts as today, so the window stays at
+     * PREVIOUS_RECENT_DAYS rather than jumping to the full window. strtotime() alone is not
+     * enough: it reads rubbish as 1970 and "09/31/2026x" as 1 October, and either would bring
+     * aged-out posts back at once.
+     */
     private static function indexWindowCutoff(): string
     {
-        return date('Y-m-d', strtotime('Midnight '.self::RECENT_DAYS.' days ago'));
+        $today = strtotime('Midnight today');
+        $full = strtotime('Midnight ' . self::RECENT_DAYS . ' days ago');
+
+        $growFrom = config('freegle.browse_window.grow_from');
+        if ($growFrom !== null) {
+            $start = $today;
+            if (preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[ T][0-9:.]+)?$/', trim((string) $growFrom), $m)
+                && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+                $start = min(strtotime("{$m[1]}-{$m[2]}-{$m[3]}"), $today);
+            }
+            $floor = strtotime('-' . self::PREVIOUS_RECENT_DAYS . ' days', $start);
+            $full = max($full, $floor);
+        }
+
+        return date('Y-m-d', $full);
+    }
+
+    /** How many days the index currently keeps, while the window is still growing. */
+    public static function windowDays(): int
+    {
+        return (int) round((strtotime('Midnight today') - strtotime(self::indexWindowCutoff())) / 86400);
     }
 
     /**

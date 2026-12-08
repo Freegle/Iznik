@@ -133,60 +133,6 @@ func TestFindTNCandidatesTwinAccounts(t *testing.T) {
 	assert.Equal(t, tnTwin, user.FindByTNIdOrEmail(db, 66666, email))
 }
 
-// The live failure: TN promised an item on behalf of its member, supplying
-// both tnuserid and email; the message belonged to the email twin, but
-// tnuserid-first resolution acted as the other account and the promise 403'd
-// "Not your message". The sync's job is to STOP the divergence: the partner
-// call must heal the split by merging the email twin into the tnuserid
-// account, and the promise must land.
-func TestPartnerPromiseHealsTwinAccounts(t *testing.T) {
-	prefix := uniquePrefix("partner_promise")
-	db := database.DBConn
-
-	partnerKey := prefix + "_key"
-	db.Exec("INSERT INTO partners_keys (partner, `key`, domain) VALUES (?, ?, ?)",
-		prefix+"_partner", partnerKey, "test.com")
-	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
-
-	tnTwin := CreateTestUser(t, prefix+"_tn", utils.SYSTEMROLE_USER)
-	emailTwin := CreateTestUser(t, prefix+"_em", utils.SYSTEMROLE_USER)
-	db.Exec("UPDATE users SET tnuserid = NULL WHERE tnuserid = ?", 66667)
-	db.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", 66667, tnTwin)
-	email := prefix + "-g2@test.com"
-	db.Exec("INSERT INTO users_emails (userid, email, preferred, added) VALUES (?, ?, 1, NOW())", emailTwin, email)
-
-	msgID := CreateTestMessage(t, emailTwin, prefix+" subject", 51.5, -0.1)
-	db.Exec("UPDATE messages SET tnpostid = ? WHERE id = ?", 424242, msgID)
-	defer db.Exec("UPDATE messages SET tnpostid = NULL WHERE id = ?", msgID)
-
-	body := `{"tnpostid":"424242","action":"Promise"}`
-	req := httptest.NewRequest("POST",
-		fmt.Sprintf("/api/message?partner=%s&tnuserid=66667&email=%s", partnerKey, url.QueryEscape(email)),
-		strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := getApp().Test(req, -1)
-	require.NoError(t, err)
-	assert.Equal(t, 200, resp.StatusCode, "the member's promise must succeed")
-
-	var count int64
-	db.Table("messages_promises").Where("msgid = ? AND userid = ?", msgID, tnTwin).Count(&count)
-	assert.Equal(t, int64(1), count, "the promise must be recorded against the surviving account")
-
-	// The divergence must be healed, not tolerated: the email twin is merged
-	// into the tnuserid account and deleted, its message and email move.
-	var fromuser uint64
-	db.Table("messages").Select("fromuser").Where("id = ?", msgID).Scan(&fromuser)
-	assert.Equal(t, tnTwin, fromuser, "the message must belong to the surviving account")
-
-	var emailOwner uint64
-	db.Table("users_emails").Select("userid").Where("email = ?", email).Scan(&emailOwner)
-	assert.Equal(t, tnTwin, emailOwner, "the TN alias must move to the surviving account")
-
-	var gone int64
-	db.Table("users").Where("id = ?", emailTwin).Count(&gone)
-	assert.Equal(t, int64(0), gone, "the email twin must be gone after the merge")
-}
-
 // The prevention half: when the sync presents a known tnuserid with a NEW
 // email alias (a TN username rename) before any mail has arrived from it,
 // the alias must be attached to the account so the mail ingest never mints a
@@ -200,19 +146,11 @@ func TestEnsurePartnerIdentifiersAttachesNewAlias(t *testing.T) {
 	db.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", 66668, userID)
 
 	newAlias := prefix + "-renamed-g9@test.com"
-	user.EnsurePartnerIdentifiers(db, userID, 66668, newAlias)
+	user.EnsurePartnerIdentifiers(db, userID, newAlias)
 
 	var owner uint64
 	db.Table("users_emails").Select("userid").Where("email = ?", newAlias).Scan(&owner)
 	assert.Equal(t, userID, owner, "the new alias must be attached to the resolved account")
-
-	// And the symmetric case: an email-resolved account with no stamp gets it.
-	other := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
-	db.Exec("UPDATE users SET tnuserid = NULL WHERE tnuserid = ?", 66669)
-	user.EnsurePartnerIdentifiers(db, other, 66669, "")
-	var stamped uint64
-	db.Raw("SELECT COALESCE(tnuserid, 0) FROM users WHERE id = ?", other).Scan(&stamped)
-	assert.Equal(t, uint64(66669), stamped, "an unstamped account must gain the tnuserid")
 }
 
 // A site-wide ban must fail the join outright: TrashNothing must not be told
@@ -249,40 +187,6 @@ func TestPartnerPutMemberRefusesInvalidKey(t *testing.T) {
 	assert.Equal(t, 403, resp.StatusCode)
 }
 
-// The sibling lookup is scoped to the partner's own domain and to the exact TN
-// username: a partner must not reach an account whose alias merely starts with
-// the same characters, nor one in a different domain.
-func TestFindTNSiblingsScopedToUsernameAndDomain(t *testing.T) {
-	prefix := uniquePrefix("partner_scope")
-	db := database.DBConn
-
-	mine := CreateTestUser(t, prefix+"_mine", utils.SYSTEMROLE_USER)
-	db.Exec("INSERT INTO users_emails (userid, email, preferred, added) VALUES (?, ?, 1, NOW())", mine, prefix+"-g1@test.com")
-
-	sib := CreateTestUser(t, prefix+"_sib", utils.SYSTEMROLE_USER)
-	db.Exec("INSERT INTO users_emails (userid, email, preferred, added) VALUES (?, ?, 1, NOW())", sib, prefix+"-g2@test.com")
-
-	// The shape that actually bites: a LONGER username whose own alias still
-	// matches the shorter one's "<username>-g%" narrowing, because the % runs on
-	// past the end of the name. iznik-batch merged two unrelated members this way
-	// on 2026-09-13, so the exact-username test is load-bearing, not belt and braces.
-	longer := CreateTestUser(t, prefix+"_longer", utils.SYSTEMROLE_USER)
-	db.Exec("INSERT INTO users_emails (userid, email, preferred, added) VALUES (?, ?, 1, NOW())", longer, prefix+"-gomes-g3@test.com")
-
-	// Right username, wrong domain - outside the partner's reach.
-	otherDomain := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
-	db.Exec("INSERT INTO users_emails (userid, email, preferred, added) VALUES (?, ?, 1, NOW())", otherDomain, prefix+"-g4@elsewhere.com")
-
-	got := user.FindTNSiblings(db, prefix+"-g1@test.com")
-	assert.Contains(t, got, sib, "the sibling sharing the TN username must be found")
-	assert.NotContains(t, got, longer, "a longer username that shares a prefix is a different member")
-	assert.NotContains(t, got, otherDomain, "a different domain is outside the partner's reach")
-	assert.NotContains(t, got, mine, "the account the alias itself resolves to is not its own sibling")
-
-	// A non-TN-shaped address has no siblings at all.
-	assert.Empty(t, user.FindTNSiblings(db, "plain@test.com"))
-}
-
 // Pin what the two columns HOLD, which nothing did before: the direction was
 // got wrong once and every test stayed green.
 //
@@ -317,36 +221,126 @@ func TestCreatePartnerUserStoresV1CanonAndBackwards(t *testing.T) {
 	assert.Equal(t, wantCanon, user.CanonicalizePartnerEmail(prefix+"-g1586@user.trashnothing.com"))
 }
 
-// A bare <username>@user.trashnothing.com address is the same TrashNothing member as their
-// per-group aliases: iznik-batch creates new TN posters with one. It finds their alias
-// accounts, they find it, and it canonicalises as PHP's canonMail does, so a canon lookup
-// on either side finds the other's rows.
-func TestBareTrashNothingAddressIsTheSameMember(t *testing.T) {
+// A bare <username>@user.trashnothing.com address canonicalises as PHP's canonMail does, and as an
+// alias of the same username does, so a canon lookup on either side finds the other's rows.
+func TestBareTrashNothingAddressCanonicalisesAsAnAliasDoes(t *testing.T) {
 	prefix := uniquePrefix("partner_bare")
-	db := database.DBConn
 	domain := "@user.trashnothing.com"
 
-	bare := CreateTestUser(t, prefix+"_bare", utils.SYSTEMROLE_USER)
-	db.Exec("INSERT INTO users_emails (userid, email, preferred, added) VALUES (?, ?, 1, NOW())", bare, prefix+domain)
-	alias := CreateTestUser(t, prefix+"_alias", utils.SYSTEMROLE_USER)
-	db.Exec("INSERT INTO users_emails (userid, email, preferred, added) VALUES (?, ?, 1, NOW())", alias, prefix+"-g7"+domain)
-	longer := CreateTestUser(t, prefix+"_longer", utils.SYSTEMROLE_USER)
-	db.Exec("INSERT INTO users_emails (userid, email, preferred, added) VALUES (?, ?, 1, NOW())", longer, prefix+"x"+domain)
-
-	fromBare := user.FindTNSiblings(db, prefix+domain)
-	assert.Contains(t, fromBare, alias, "the bare address finds the member's alias account")
-	assert.NotContains(t, fromBare, longer, "a different username is a different member")
-	assert.NotContains(t, fromBare, bare)
-
-	fromAlias := user.FindTNSiblings(db, prefix+"-g7"+domain)
-	assert.Contains(t, fromAlias, bare, "an alias finds the member's bare-address account")
-
-	// The same canon as an alias of the same member, and as PHP's canonMail: dots in
+	// The same canon as an alias of the same username, and as PHP's canonMail: dots in
 	// the username kept, the domain's dots dropped.
 	assert.Equal(t, prefix+"@usertrashnothingcom", user.CanonicalizePartnerEmail(prefix+domain))
+	assert.Equal(t, prefix+"@usertrashnothingcom", user.CanonicalizePartnerEmail(prefix+"-g7"+domain))
 	assert.Equal(t, "mary.jane@usertrashnothingcom", user.CanonicalizePartnerEmail("mary.jane@user.trashnothing.com"))
 
 	// A bare address on any other domain is an ordinary address.
-	assert.Empty(t, user.FindTNSiblings(db, prefix+"@test.com"))
 	assert.Equal(t, user.CanonicalizeEmail("mary.jane@test.com"), user.CanonicalizePartnerEmail("mary.jane@test.com"))
+}
+
+func recordTNAliasReports(t *testing.T) *[]string {
+	reports := []string{}
+	t.Cleanup(user.SetTNAliasReporter(func(msg string) { reports = append(reports, msg) }))
+
+	return &reports
+}
+
+func partnerJoin(t *testing.T, key string, tnuserid uint64, email string, groupID uint64) int {
+	target := fmt.Sprintf("/api/memberships?partner=%s&email=%s&groupid=%d", key, url.QueryEscape(email), groupID)
+	if tnuserid != 0 {
+		target += fmt.Sprintf("&tnuserid=%d", tnuserid)
+	}
+
+	resp, err := getApp().Test(httptest.NewRequest("PUT", target, nil), -1)
+	require.NoError(t, err)
+
+	return resp.StatusCode
+}
+
+func partnerPromise(t *testing.T, key string, tnuserid uint64, email string, tnpostid int) int {
+	return partnerAction(t, key, tnuserid, email, fmt.Sprintf(`{"tnpostid":"%d","action":"Promise"}`, tnpostid))
+}
+
+func partnerAction(t *testing.T, key string, tnuserid uint64, email string, body string) int {
+	req := httptest.NewRequest("POST",
+		fmt.Sprintf("/api/message?partner=%s&tnuserid=%d&email=%s", key, tnuserid, url.QueryEscape(email)),
+		strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req, -1)
+	require.NoError(t, err)
+
+	return resp.StatusCode
+}
+
+func addressOwner(email string) uint64 {
+	var owner uint64
+	database.DBConn.Table("users_emails").Select("userid").Where("email = ?", email).Scan(&owner)
+
+	return owner
+}
+
+// giveTNAddress makes email an account's only preferred address.
+func giveTNAddress(userid uint64, email string) {
+	db := database.DBConn
+	db.Exec("UPDATE users_emails SET preferred = 0 WHERE userid = ?", userid)
+	db.Exec("INSERT INTO users_emails (userid, email, preferred, added) VALUES (?, ?, 1, NOW())", userid, email)
+}
+
+func isMember(userid, groupID uint64) bool {
+	var n int64
+	database.DBConn.Table("memberships").Where("userid = ? AND groupid = ?", userid, groupID).Count(&n)
+
+	return n > 0
+}
+
+// Holding the address says nothing about who an account is, so a call naming a TN id no account
+// holds resolves to nobody, not to whoever holds the address.
+func TestFindTNCandidatesNeverPicksAnAccountByAddressForANamedMember(t *testing.T) {
+	prefix := uniquePrefix("partner_noaddr")
+	db := database.DBConn
+
+	holder := CreateTestUser(t, prefix+"_h", utils.SYSTEMROLE_USER)
+	alias := prefix + "-g7@test.com"
+	giveTNAddress(holder, alias)
+	db.Exec("UPDATE users SET tnuserid = NULL WHERE tnuserid = ?", 66716)
+
+	assert.Empty(t, user.FindTNCandidates(db, 66716, alias))
+	assert.Equal(t, []uint64{holder}, user.FindTNCandidates(db, 0, alias), "with no id, only an address is left")
+}
+
+// partnerCreatedAccounts counts the accounts CreatePartnerUser named from this address.
+func partnerCreatedAccounts(localpart string) int64 {
+	var n int64
+	database.DBConn.Table("users").Where("fullname = ?", strings.Title(localpart)).Count(&n) //nolint:staticcheck
+
+	return n
+}
+
+func TestPartnerActionIsRefusedWhileADeletedAccountHoldsTheTNId(t *testing.T) {
+	prefix := uniquePrefix("partner_held_act")
+	key := insertTestPartnerKey(t, prefix, "test.com")
+	reports := recordTNAliasReports(t)
+
+	deleted := CreateDeletedTestUser(t, prefix+"_d")
+	stampTN(deleted, 66725)
+	holder := CreateTestUser(t, prefix+"_h", utils.SYSTEMROLE_USER)
+	localpart := fmt.Sprintf("heldact%d", deleted)
+	alias := localpart + "-g7@test.com"
+	giveTNAddress(holder, alias)
+
+	assert.Equal(t, 403, partnerPromise(t, key, 66725, alias, 535354))
+
+	assert.Zero(t, partnerCreatedAccounts(localpart))
+	assert.Equal(t, holder, addressOwner(alias))
+	assert.Empty(t, *reports)
+}
+
+func insertTestPartnerKey(t *testing.T, prefix string, domain string) string {
+	db := database.DBConn
+	key := prefix + "_key"
+	result := db.Exec("INSERT INTO partners_keys (partner, `key`, domain) VALUES (?, ?, ?)",
+		prefix+"_partner", key, domain)
+	if result.Error != nil {
+		t.Fatalf("ERROR: Failed to insert partner key: %v", result.Error)
+	}
+	return key
 }

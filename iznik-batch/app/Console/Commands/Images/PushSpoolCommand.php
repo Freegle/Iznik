@@ -6,6 +6,7 @@ use App\Services\ImageStore\ObjectStoreUnavailable;
 use App\Services\ImageStore\SpoolPusherService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Move completed uploads from tusd's local spool to the object store.
@@ -18,6 +19,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'images:push-spool')]
 class PushSpoolCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Image Spool Push';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
     protected $signature = 'images:push-spool
                             {--limit= : Uploads to push or clean up in this pass (default from config)}
                             {--dry-run : Report what would happen without touching anything}';

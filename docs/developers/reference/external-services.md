@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-09
+last_reviewed: 2026-12-02
 owner: Freegle dev team
 covers:
   - .env.example
@@ -40,6 +40,7 @@ These are load-bearing. A failure here is visible to members within minutes.
 | **Facebook and Apple sign-in** | The other two social sign-in routes (`LoginModal.vue`) | As above, per provider |
 | **Stripe** | Card donations | Donations stop; ads stay on ([donations-and-gift-aid.md](donations-and-gift-aid.md)) |
 | **PayPal** | The other donation route | As above |
+| **Microsoft Azure Blob Storage** | Holds the photos V1 archived (rows with `archived = 1`) until they are copied into our object store, and serves the ones not yet copied through `images.ilovefreegle.org/archive` ([runbook](../../ops/runbooks/azure-archive-migration.md)) | Old photos not yet copied stop showing; nothing else is affected. The copy pauses itself, because it can no longer read Azure's figures |
 | **Google Cloud Storage** | Where the nightly database backup is streamed (`gs://freegle_backup_uk`), and where the Yesterday system reads it back from | Nothing breaks that day, but there is no backup and no Yesterday environment until it returns. Worth noticing quickly, because the Yesterday restore is also the only thing that proves a backup is restorable |
 
 ## What would degrade the site
@@ -55,11 +56,13 @@ Visible, annoying, not fatal.
 | **Firebase Cloud Messaging** | Push notifications to the apps (`GOOGLE_PUSH_KEY`) |
 | **MaxMind** | Two free GeoLite2 databases, read from files so a lookup never calls out. **GeoLite2-Country** turns an IP address into a country, used in anti-abuse and by the email job page (the Go API embeds a copy, and iznik-batch carries its own). **GeoLite2-ASN** names the network an address belongs to, and the Go API embeds it too: with the country it decides whether the email job page opens the advert at once ([ads.md](ads.md)). An embedded copy is only as new as the committed file (Country built 13 Oct 2026, ASN 15 Oct 2026), and rebuilding does not refresh it. `scripts/geoip-update.sh` refreshes a system copy (`GEOIP_EDITION=GeoLite2-ASN` for the network database), and `GEOIP_MMDB_PATH` and `GEOIP_ASN_MMDB_PATH` point the Go API at it without a rebuild. This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com. |
 | **Playwire** | Advert delivery ([ads.md](ads.md)) |
-| **WhatJobs** | The job listings that fill some advert slots ([ads.md](ads.md)) |
+| **WhatJobs** | The job listings that fill some advert slots, and the partner dashboard the clicks they bill are read from daily by `integrations:whatjobs-clicks` ([ads.md](ads.md)) |
 | **CookieYes** | The cookie consent banner, checked weekly by `cookieyes:check` ([cookieyes-watchdog.md](cookieyes-watchdog.md)) |
+| **Katapult API** | Read weekly by `servers:rightsize-report` for the servers we rent, the packages on offer and their prices (`KATAPULT_API_TOKEN`). If it fails, that week's sizing report is not sent ([runbook](../../ops/runbooks/server-right-sizing.md)) |
 | **Google Search Console and Ads** | Checked weekly by `google:search-console-check` and `google:ads-check` ([google-housekeeping.md](google-housekeeping.md)) |
 | **Google Tag Manager** | Analytics tags, only when `GTM_ID` is set |
 | **Trustpilot** | Review link |
+| **ONS Postcode Directory** | The UK postcodes and their coordinates in `locations`, refreshed nightly by `locations:update-postcodes` from the newest quarterly release on the ONS ArcGIS portal (`POSTCODES_ZIP_URL` pins one). If the download fails, existing postcodes keep working; new ones stop arriving, and PAF addresses in them wait ([paf-address-data.md](../../ops/runbooks/paf-address-data.md)) |
 
 ## AI judgement
 

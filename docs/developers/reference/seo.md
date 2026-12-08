@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-10-23
+last_reviewed: 2026-12-02
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/server/utils/sitemap.js
@@ -72,7 +72,8 @@ route sets.
 That table:
 
 - is already exactly the set the site treats as currently visible, because the
-  daily batch prunes expired posts out of it;
+  daily batch prunes expired posts out of it, and the index job drops posts 90 days
+  after their last live arrival (`MessageSpatialService::RECENT_DAYS`);
 - holds one row per message (`msgid` is `UNIQUE`), so no dedup is needed;
 - is ~51,000 rows, against 8.3m in `messages`.
 
