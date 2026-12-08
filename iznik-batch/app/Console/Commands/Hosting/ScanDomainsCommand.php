@@ -5,6 +5,7 @@ namespace App\Console\Commands\Hosting;
 use App\Services\Hosting\DomainHostingService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Looks at the web domains in active members' email addresses for a WordPress site and whether it is
@@ -14,6 +15,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'hosting:scan-domains')]
 class ScanDomainsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Hosting Ad Domain Scan';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
     protected $signature = 'hosting:scan-domains {--limit=300 : How many domains to look at in this run}';
 
     protected $description = 'Check active members\' email domains for a WordPress site and its host, for the hosting ad';

@@ -133,7 +133,7 @@ func userFullname(userid uint64) string {
 		return ""
 	}
 	var name string
-	database.DBConn.Table("users").Select("fullname").Where("id = ?", userid).Limit(1).Scan(&name)
+	database.DBConn.Table("users").Select(utils.UserNameSQL).Where("id = ?", userid).Limit(1).Scan(&name)
 	return name
 }
 

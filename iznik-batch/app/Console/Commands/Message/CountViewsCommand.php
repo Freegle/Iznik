@@ -8,6 +8,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Count how many members have viewed each recent post into messages_viewcounts, for the ModTools
@@ -29,6 +30,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'messages:count-views')]
 class CountViewsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Post View Counts';
+
+    const CRON_TAB_CATEGORY = 'Messages — Index';
+
     use GracefulShutdown, LogsBatchJob;
 
     // Posts per messages_likes statement: a bounded IN list of keyed lookups on the msgid index.

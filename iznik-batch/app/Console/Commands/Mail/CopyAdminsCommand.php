@@ -8,10 +8,19 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:admin:copy')]
 class CopyAdminsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Admin Copy';
+
+    const CRON_TAB_CATEGORY = 'Email — Admin';
+
+    const CRON_TAB_DESCRIPTION = 'Creates per-group copies of suggested admin emails for moderator approval';
+
     protected $signature = 'mail:admin:copy';
 
     protected $description = 'Copy suggested admins to per-group copies and delete old pending admins';
@@ -120,6 +129,8 @@ class CopyAdminsCommand extends Command
                     // It is its own column and is never merged into subject or text.
                     'modguidance' => $admin->modguidance,
                     'mjml' => $admin->mjml,
+                    // Whether the local volunteers are named is set once on the suggestion, so every copy keeps it.
+                    'volunteercredits' => $admin->volunteercredits,
                 ]);
 
                 $copied++;

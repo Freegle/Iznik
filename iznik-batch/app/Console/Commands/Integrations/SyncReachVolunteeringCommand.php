@@ -7,10 +7,19 @@ use Illuminate\Console\Command;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'integrations:sync-reachvolunteering')]
 class SyncReachVolunteeringCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Reach Volunteering Sync';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    const CRON_TAB_DESCRIPTION = 'Imports Reach volunteering opportunities';
+
     protected $signature = 'integrations:sync-reachvolunteering
                             {--dry-run : Log what would change without writing to the database}';
 

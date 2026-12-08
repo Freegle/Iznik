@@ -5,6 +5,7 @@ namespace App\Console\Commands\Notification;
 use App\Services\NotificationChaseUpService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Send chaseup emails for unseen, unmailed site notifications (comments, loves, etc.).
@@ -15,6 +16,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'mail:notifications:chaseup')]
 class ChaseUpNotificationsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Notification Chase-up';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
+    const CRON_TAB_DESCRIPTION = 'Sends emails for unseen, unmailed site notifications';
+
     protected $signature = 'mail:notifications:chaseup
         {--user= : Only process this user ID}
         {--before=5 : Minimum age of notification in minutes before sending}

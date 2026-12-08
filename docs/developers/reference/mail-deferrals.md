@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-10-10
+last_reviewed: 2026-12-02
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/Mail/Deferrals/*.php
@@ -278,6 +278,11 @@ suppression for `stale_after_hours`, it is released and alerted on. Quietly not
 mailing an entire provider for ever, because our own probe broke, would be
 worse than the problem this feature was written to solve.
 
+This applies to a whole provider only. A single address that has left the queue is
+released by the ordinary two clear scans and is not alerted on: its row stops being
+refreshed once its backlog drops under the suppression threshold, so by the time the relay
+gives up on its mail (five days) the row is old, and that is routine.
+
 We never store the mail we declined to render - storing it would defeat the
 point - so the backlog policy is per type:
 
@@ -289,7 +294,13 @@ point - so the backlog policy is per type:
 | Chat notifications | One "you have unread messages" summary. Never replayed individually - a stack of days-old notifications arriving at once is its own harm, and is the behaviour that gets a sender deferred in the first place. |
 
 The chat summary counts what arrived while we were holding this member's mail
-and is still unread, in two halves that are read in different places: chats
+and is still unread. It counts only what the member can open and read: not held for review or
+unprocessed, not deleted, not from a deleted sender, not held by rippling, and not in a chat they
+blocked or closed. Those are the notifier's rules, so the figure matches what the site shows. The one
+unprocessed message it does count is an open question Freegle asks this member about their reply
+(`confirm_reply`): it is theirs to answer, the site counts it as unread, and if nobody tells them it
+expires and their reply is dropped. It is
+split in two halves that are read in different places: chats
 with other members (the member site) and a moderator's chats on the
 volunteers' side of their groups, plus mod-to-mod chats (ModTools - the
 member site does not list those at all). Each half gets its own button and a

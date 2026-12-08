@@ -529,7 +529,6 @@ func AddSummaryRoadMetrics(viewerLat, viewerLng float64, res []MessageSummary) {
 
 func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 	db := database.DBConn
-	archiveDomain := os.Getenv("IMAGE_ARCHIVED_DOMAIN")
 	imageDomain := os.Getenv("IMAGE_DOMAIN")
 
 	// This can be used to fetch one or more messages.  Fetch them in parallel.  Empirically this is faster than
@@ -925,8 +924,7 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 						// Masked AI picture: leave the paths empty so the frontend shows the placeholder.
 						continue
 					} else if a.Archived > 0 {
-						message.MessageAttachments[i].Path = "https://" + archiveDomain + "/img_" + strconv.FormatUint(a.ID, 10) + ".jpg"
-						message.MessageAttachments[i].Paththumb = "https://" + archiveDomain + "/timg_" + strconv.FormatUint(a.ID, 10) + ".jpg"
+						message.MessageAttachments[i].Path, message.MessageAttachments[i].Paththumb = misc.ArchivedImageUrls("img", a.ID)
 					} else {
 						message.MessageAttachments[i].Path = "https://" + imageDomain + "/img_" + strconv.FormatUint(a.ID, 10) + ".jpg"
 						message.MessageAttachments[i].Paththumb = "https://" + imageDomain + "/timg_" + strconv.FormatUint(a.ID, 10) + ".jpg"
@@ -942,7 +940,10 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 					}
 				}
 
-				if message.Fromuser != myid {
+				// A post whose author row has gone has Fromuser 0, which is nobody, and an anonymous
+				// viewer is also 0: only a logged-in viewer can be the owner.
+				isOwner := myid > 0 && message.Fromuser == myid
+				if !isOwner {
 					// Privacy: a non-owner viewer shouldn't see *other people's*
 					// promise rows. But they CAN see their own row if they're a
 					// promisee — that row records terms they are themselves a
@@ -1092,14 +1093,14 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 
 				// Precise location only for mods and message owner.
 				// Other viewers get blurred lat/lng (handled elsewhere).
-				if message.Fromuser == myid || isModForMessage(db, myid, message.ID) {
+				if isOwner || isModForMessage(db, myid, message.ID) {
 					message.Location = loc
 				}
 
 				// Bulk-offer catalogue: group the (now path-resolved) attachments by
 				// item and attach per-item interest. The full per-user interest list
 				// is only visible to the offerer or a moderator.
-				canSeeInterest := message.Fromuser == myid || isGroupMod
+				canSeeInterest := isOwner || isGroupMod
 				message.BulkItems = LoadBulkItems(db, message.ID, myid, canSeeInterest, message.MessageAttachments)
 				message.Bulkcount = len(message.BulkItems)
 				if message.Bulkcount > 0 {
@@ -1681,7 +1682,9 @@ func GetMessagesForUser(c *fiber.Ctx) error {
 				} else {
 					tx = tx.Joins("LEFT JOIN messages_spatial ON messages_spatial.msgid = messages.id")
 				}
-				tx = tx.Where(whereTail, id, utils.OFFER, utils.WANTED)
+				// Pending, Rejected and Spam copies are moderation state, not public posts.
+				tx = tx.Where(whereTail, id, utils.OFFER, utils.WANTED).
+					Where("messages_groups.collection = ?", utils.COLLECTION_APPROVED)
 				if active {
 					tx = tx.Having("hasoutcome = 0")
 				}
@@ -1997,9 +2000,14 @@ func Search(c *fiber.Ctx) error {
 	// digits. strconv.ParseUint succeeds only for an all-digits term, so ordinary
 	// searches fall through to the word search below. Access stays restricted by
 	// groupFilter, so a mod only gets the message if it is in their groups.
+	// SearchByMsgID sees live posts only; a moderator also finds one that has been
+	// withdrawn, taken or expired, as the ModTools Approved page lists it.
 	if idStr := strings.TrimPrefix(term, "#"); idStr != "" {
 		if msgid, err := strconv.ParseUint(idStr, 10, 64); err == nil {
 			byID := SearchByMsgID(db, msgid, groupids)
+			if len(byID) == 0 {
+				byID = SearchModeratedByMsgID(db, myid, msgid, groupids)
+			}
 			if len(byID) > 0 {
 				wg.Wait()
 				return c.JSON(applyOriginOnly(byID))
@@ -2270,6 +2278,25 @@ func getPrimaryGroupForMessage(db *gorm.DB, msgid uint64) uint64 {
 	var groupid uint64
 	db.Table("messages_groups").Select("groupid").Where("msgid = ?", msgid).Limit(1).Scan(&groupid)
 	return groupid
+}
+
+// linkableAttachments returns, in the order given, those of the named photos that are unattached
+// or already on the post. A photo on another post is dropped.
+func linkableAttachments(db *gorm.DB, msgid uint64, named []uint64) []uint64 {
+	var ok []uint64
+	db.Table("messages_attachments").Select("id").
+		Where("id IN ? AND (msgid IS NULL OR msgid = ?)", named, msgid).Scan(&ok)
+	allowed := make(map[uint64]bool, len(ok))
+	for _, id := range ok {
+		allowed[id] = true
+	}
+	linkable := make([]uint64, 0, len(ok))
+	for _, id := range named {
+		if allowed[id] {
+			linkable = append(linkable, id)
+		}
+	}
+	return linkable
 }
 
 // getAllGroupsForMessage returns all groupids for a message.
@@ -2603,8 +2630,9 @@ func logAndNotifyMods(db *gorm.DB, subtype string, ctx *MessageModContext, myid 
 // messages with a location — Pending/Spam/Rejected must never be added here. The
 // query re-checks collection=Approved so this is a safe no-op if called otherwise.
 //
-// messages_spatial is keyed on (msgid, groupid): a cross-posted message gets one row
-// per group it is approved on, so it shows in browse/search on each of those groups.
+// messages_spatial is unique on msgid: a cross-posted message has one row, whose group is
+// the post's own (non-rippled) copy first, then the latest arrival, then the lowest groupid.
+// That is the order the 5-minute reconciler uses (MessageSpatialService::REPRESENTATIVE_ORDER).
 func addApprovedMessageToSpatialIndex(db *gorm.DB, msgid uint64) {
 	type spatialRow struct {
 		Lat     float64
@@ -2630,6 +2658,8 @@ func addApprovedMessageToSpatialIndex(db *gorm.DB, msgid uint64) {
 			"AND messages.lat IS NOT NULL AND messages.lng IS NOT NULL "+
 			"AND messages_outcomes.id IS NULL",
 			msgid, utils.COLLECTION_APPROVED).
+		Order("messages_groups.rippled_in ASC, messages_groups.arrival DESC, messages_groups.groupid ASC").
+		Limit(1).
 		Scan(&rows)
 
 	for _, row := range rows {
@@ -2637,9 +2667,9 @@ func addApprovedMessageToSpatialIndex(db *gorm.DB, msgid uint64) {
 			continue
 		}
 
-		// groupid is part of the unique key, so it is never updated on conflict.
 		db.Table("messages_spatial").Clauses(clause.OnConflict{
 			DoUpdates: clause.Set{
+				{Column: clause.Column{Name: "groupid"}, Value: clause.Column{Table: "excluded", Name: "groupid"}},
 				{Column: clause.Column{Name: "point"}, Value: clause.Column{Table: "excluded", Name: "point"}},
 				{Column: clause.Column{Name: "msgtype"}, Value: clause.Column{Table: "excluded", Name: "msgtype"}},
 				{Column: clause.Column{Name: "arrival"}, Value: clause.Column{Table: "excluded", Name: "arrival"}},
@@ -2686,11 +2716,12 @@ func handleApprove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 		return err
 	}
 
-	// Act only on the copies still waiting for a moderator, whether the request names one
-	// community or several. A copy approved meanwhile by somebody else, or published by the
-	// auto-approve cron while the moderator was reading the card, must not get a second approval
-	// logged and pushed to its moderators, an approval task for the poster-facing batch, or a
-	// second freebie alert: the click changed nothing, so it does nothing, and says so.
+	// Act only on the copies still waiting for a moderator, on one community or several. A
+	// copy approved meanwhile by somebody else, or published by the auto-approve cron while the
+	// moderator was reading the card, must not get a second approval logged and pushed to its
+	// moderators, an approval task for the poster-facing batch, a second email to the poster or a
+	// second freebie alert, and a copy that was rejected or that the poster withdrew must not be
+	// put live by a stale click: the click changed nothing, so it does nothing, and says so.
 	authorizedGroups = copiesAwaitingModeration(db, req.ID, authorizedGroups)
 	if len(authorizedGroups) == 0 {
 		return c.JSON(fiber.Map{"ret": 1, "status": "Message is no longer pending and was not approved"})
@@ -2824,12 +2855,13 @@ func handleApprove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 // where it is how the post first went live). A copy held by somebody else is simply not
 // touched, and, unlike the rest of the approval, its hold is not released afterwards.
 //
-// Guards against double-approve by requiring collection != Approved. heldByOther lists the
+// Guards against double-approve by requiring collection != Approved, and never touches a copy
+// the poster withdrew (deleted = 1). heldByOther lists the
 // groups still Pending under another moderator's hold; approvable is everything else asked
 // for.
 func ApprovePendingCopies(db *gorm.DB, msgid uint64, myid uint64, groups []uint64) (approvable []uint64, heldByOther []uint64) {
 	if result := db.Table("messages_groups").
-		Where("msgid = ? AND groupid IN ? AND collection != ? AND (heldby IS NULL OR heldby = ?)", msgid, groups, utils.COLLECTION_APPROVED, myid).
+		Where("msgid = ? AND groupid IN ? AND collection != ? AND deleted = 0 AND (heldby IS NULL OR heldby = ?)", msgid, groups, utils.COLLECTION_APPROVED, myid).
 		Updates(map[string]interface{}{
 			"collection": utils.COLLECTION_APPROVED, "approvedby": myid,
 			"approvedat": gorm.Expr("NOW()"), "arrival": gorm.Expr("NOW()"),
@@ -3353,6 +3385,8 @@ func handleDeleteMessage(c *fiber.Ctx, myid uint64, req PostMessageRequest) erro
 		}
 	}
 
+	removeFromBrowseIfNotLive(db, req.ID)
+
 	subject := ""
 	if req.Subject != nil {
 		subject = *req.Subject
@@ -3430,6 +3464,8 @@ func handleSpam(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 	if remainingGroups == 0 {
 		// Identical golden to
 		// 499057e391e9 (DeleteMessageEndpoint); converted together per gate (h).
+		// The RFC822 id is kept, unlike a plain delete: it is unique, so the same spam mail arriving
+		// again fails as a duplicate and is dropped instead of coming back into the pending queue.
 		db.Table("messages").Where("id = ?", req.ID).Update("deleted", gorm.Expr("NOW()"))
 
 		// Remove from freebiealerts.app — post is no longer available on any group.
@@ -3438,6 +3474,15 @@ func handleSpam(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 		}); err != nil {
 			log.Printf("Failed to queue freebie alerts remove for message %d: %v", req.ID, err)
 		}
+	}
+
+	removeFromBrowseIfNotLive(db, req.ID)
+
+	// Record who deleted it, on each community acted on.
+	var fromuser uint64
+	db.Table("messages").Select("fromuser").Where("id = ?", req.ID).Scan(&fromuser)
+	for _, gid := range authorizedGroups {
+		logModAction(db, flog.LOG_TYPE_MESSAGE, flog.LOG_SUBTYPE_DELETED, gid, fromuser, myid, req.ID, 0, "Spam")
 	}
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
@@ -3479,12 +3524,14 @@ func handleHold(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 		}
 	}
 
-	// A hold is a pending-queue concept, so only Pending copies take one. A copy that is
+	// A hold is a pending-queue concept, so only copies waiting for a moderator (Pending, or
+	// flagged as spam) take one. A copy that is
 	// already Approved would otherwise show "Held by" on a live post. Back to pending sets
 	// its hold itself, before flipping the copy.
 	var pendingGroups []uint64
 	db.Table("messages_groups").Select("groupid").
-		Where("msgid = ? AND groupid IN ? AND collection = ?", req.ID, authorizedGroups, utils.COLLECTION_PENDING).
+		Where("msgid = ? AND groupid IN ? AND collection IN ?", req.ID, authorizedGroups,
+			[]string{utils.COLLECTION_PENDING, utils.COLLECTION_SPAM}).
 		Scan(&pendingGroups)
 	authorizedGroups = pendingGroups
 
@@ -3515,6 +3562,39 @@ func actingOnHomeGroup(db *gorm.DB, msgid uint64, acting []uint64) bool {
 	return false
 }
 
+// removeFromBrowseIfNotLive takes a post out of the spatial index, which browse and the map
+// read, as soon as it is no longer Approved on any community, rather than leaving it for
+// the 5-minute reconciler.
+func removeFromBrowseIfNotLive(db *gorm.DB, msgid uint64) {
+	// A count that failed says nothing: the post is left for the reconciler, not removed on a guess.
+	var live int64
+	if err := db.Clauses(dbresolver.Write).Table("messages_groups").
+		Where("msgid = ? AND collection = ? AND deleted = 0", msgid, utils.COLLECTION_APPROVED).Count(&live).Error; err != nil {
+		log.Printf("Could not count live copies of message %d, leaving it in browse: %v", msgid, err)
+		return
+	}
+	if live == 0 {
+		db.Table("messages_spatial").Where("msgid = ?", msgid).Delete(nil)
+	}
+}
+
+// queueFreebieAlertsRemoveIfNotLive takes a post off freebiealerts.app once it is no longer
+// Approved on any community.
+func queueFreebieAlertsRemoveIfNotLive(db *gorm.DB, msgid uint64) {
+	var live int64
+	if err := db.Clauses(dbresolver.Write).Table("messages_groups").
+		Where("msgid = ? AND collection = ? AND deleted = 0", msgid, utils.COLLECTION_APPROVED).Count(&live).Error; err != nil {
+		log.Printf("Could not count live copies of message %d, leaving it on freebie alerts: %v", msgid, err)
+		return
+	}
+	if live > 0 {
+		return
+	}
+	if err := queue.QueueTask(queue.TaskFreebieAlertsRemove, map[string]interface{}{"msgid": msgid}); err != nil {
+		log.Printf("Failed to queue freebie alerts remove for message %d: %v", msgid, err)
+	}
+}
+
 // handleBackToPending moves an approved message back to pending.
 func handleBackToPending(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 	db := database.DBConn
@@ -3540,6 +3620,9 @@ func handleBackToPending(c *fiber.Ctx, myid uint64, req PostMessageRequest) erro
 		ctx.Groupid = gid
 		logAndNotifyMods(db, flog.LOG_SUBTYPE_HOLD, ctx, myid, req.ID, 0, "Back to pending")
 	}
+
+	queueFreebieAlertsRemoveIfNotLive(db, req.ID)
+	removeFromBrowseIfNotLive(db, req.ID)
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
@@ -3717,17 +3800,37 @@ func handleRevertEdits(c *fiber.Ctx, myid uint64, req PostMessageRequest) error 
 		return fiber.NewError(fiber.StatusForbidden, "Not a moderator for this message")
 	}
 
-	// Restore the original text from the most recent pending edit before marking it reverted.
-	// The PATCH edit flow immediately writes the new text into messages, so we must explicitly
-	// restore the old values here — otherwise the edited text stays visible after rejection.
+	// Restore the state before the first pending edit, then mark the edits reverted.
+	// The PATCH edit flow immediately writes the new values into messages, so we must explicitly
+	// restore the old values here - otherwise the edited text stays visible after rejection.
+	// An edit records an old value only for a field it changed, so each field takes the old
+	// value from the oldest pending edit that changed it.
 	type editOldValues struct {
 		Oldsubject *string
 		Oldtext    *string
+		Oldtype    *string
 	}
-	var old editOldValues
-	db.Table("messages_edits").Select("oldsubject, oldtext").
+	var edits []editOldValues
+	db.Table("messages_edits").Select("oldsubject, oldtext, oldtype").
 		Where("msgid = ? AND reviewrequired = 1 AND approvedat IS NULL AND revertedat IS NULL", req.ID).
-		Order("id DESC").Limit(1).Scan(&old)
+		Order("id ASC").Scan(&edits)
+	var old editOldValues
+	for _, e := range edits {
+		if old.Oldsubject == nil {
+			old.Oldsubject = e.Oldsubject
+		}
+		if old.Oldtext == nil {
+			old.Oldtext = e.Oldtext
+		}
+		if old.Oldtype == nil {
+			old.Oldtype = e.Oldtype
+		}
+	}
+	if old.Oldtype != nil {
+		db.Table("messages").Where("id = ?", req.ID).Update("type", *old.Oldtype)
+		db.Table("messages_groups").Where("msgid = ?", req.ID).Update("msgtype", *old.Oldtype)
+		db.Table("messages_spatial").Where("msgid = ?", req.ID).Update("msgtype", *old.Oldtype)
+	}
 	if old.Oldsubject != nil || old.Oldtext != nil {
 		// The guard
 		// above means at least one of Oldsubject/Oldtext is set, so this is a
@@ -3936,8 +4039,23 @@ func handleRejectToDraft(c *fiber.Ctx, myid uint64, req PostMessageRequest) erro
 	//     that group only.
 	//   - no groupid (the owner withdrawing their own message): ALL groups
 	//     the message is on — a withdrawal is global to the poster.
+	//   - a moderator who is not the poster acts on the communities they moderate only, so a
+	//     moderator of a rippled copy cannot take the post off its home community.
 	var groupids []uint64
-	if req.Groupid != nil && *req.Groupid > 0 {
+	if !isOwner {
+		// A moderator acts only on communities they moderate.
+		var onMessage []uint64
+		db.Table("messages_groups").Select("groupid").Where("msgid = ?", req.ID).Scan(&onMessage)
+		var reqGroupid uint64
+		if req.Groupid != nil {
+			reqGroupid = *req.Groupid
+		}
+		authorized, err := resolveAuthorizedGroups(myid, reqGroupid, onMessage)
+		if err != nil {
+			return err
+		}
+		groupids = authorized
+	} else if req.Groupid != nil && *req.Groupid > 0 {
 		groupids = []uint64{*req.Groupid}
 	} else {
 		db.Table("messages_groups").Select("groupid").Where("msgid = ?", req.ID).Scan(&groupids)
@@ -4036,6 +4154,9 @@ func handleRejectToDraft(c *fiber.Ctx, myid uint64, req PostMessageRequest) erro
 	if err := tx.Commit().Error; err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Transaction commit failed")
 	}
+
+	queueFreebieAlertsRemoveIfNotLive(db, req.ID)
+	removeFromBrowseIfNotLive(db, req.ID)
 
 	// Clear deadline if it's in the past or today — an old deadline is no longer
 	// relevant when reposting and would cause the message to appear expired.
@@ -4406,12 +4527,12 @@ type patchMessageRequest struct {
 // resolvePartnerAuth reads a ?partner= query param and resolves the acting user
 // ID plus every candidate identity the partner's identifiers map to (a TN
 // member can own two Freegle accounts - see user.FindTNCandidates). Returns
-// (primary id, all candidates, error).
-func resolvePartnerAuth(c *fiber.Ctx) (uint64, []uint64, error) {
+// (primary id, all candidates, the TN id the call named, error).
+func resolvePartnerAuth(c *fiber.Ctx) (uint64, []uint64, uint64, error) {
 	db := database.DBConn
 	_, _, domain, err := user.ValidatePartnerKey(db, c.Query("partner"))
 	if err != nil {
-		return 0, nil, fiber.NewError(fiber.StatusForbidden, "Invalid partner key")
+		return 0, nil, 0, fiber.NewError(fiber.StatusForbidden, "Invalid partner key")
 	}
 
 	email := c.Query("email")
@@ -4426,40 +4547,67 @@ func resolvePartnerAuth(c *fiber.Ctx) (uint64, []uint64, error) {
 	if email != "" {
 		parts := strings.SplitN(email, "@", 2)
 		if len(parts) != 2 || parts[1] != domain {
-			return 0, nil, fiber.NewError(fiber.StatusForbidden, "Email domain does not match partner domain")
+			return 0, nil, 0, fiber.NewError(fiber.StatusForbidden, "Email domain does not match partner domain")
 		}
 	}
 
-	candidates := user.FindTNCandidates(db, tnuserid, email)
-	if len(candidates) == 0 {
-		return 0, nil, fiber.NewError(fiber.StatusForbidden, "User not found for partner")
+	if user.NeedsTNId(domain, tnuserid, email) {
+		return 0, nil, 0, fiber.NewError(fiber.StatusBadRequest, "tnuserid is required")
 	}
-	// Two candidates = the member's identity has diverged across two accounts.
-	// The sync's job is to STOP divergence, not tolerate it: merge the twins
-	// (falls back to the split candidates if the merge fails).
-	candidates = user.HealTNDivergence(db, candidates)
-	// The member may hold further accounts carrying a DIFFERENT per-group alias
-	// (see user.FindTNSiblings). Added after the heal, so they widen owner
-	// arbitration without being merged.
-	return candidates[0], user.WithTNSiblings(db, candidates, email), nil
+
+	candidates, err := user.ResolvePartnerActor(db, tnuserid, email)
+	if err != nil {
+		return 0, nil, 0, fiber.NewError(fiber.StatusInternalServerError, "Failed to create user")
+	}
+	if len(candidates) == 0 {
+		return 0, nil, 0, fiber.NewError(fiber.StatusForbidden, "User not found for partner")
+	}
+
+	return candidates[0], candidates, tnuserid, nil
 }
 
-// actAsOwnerCandidate returns the message owner's id when the owner is one of
-// the partner-resolved candidate identities, else the primary id. The
-// partner's action on a message is legitimately the member's under whichever
-// of their identities owns it.
-func actAsOwnerCandidate(db *gorm.DB, primary uint64, candidates []uint64, msgID uint64) uint64 {
-	if len(candidates) < 2 {
+// actAsOwnerCandidate returns the id to act on a message as, which is the primary id
+// unless the owner is one of the partner-resolved candidates.
+//
+// TN can also act on a copy of its own post filed on an account with no TN id. The post's
+// address or username says nothing about whose it is, so that is decided by ids alone: the
+// call names a TN id, the caller's account holds exactly that id, the post's account holds
+// none, and another copy of the same TN post is on the caller's account. That last is what
+// ties the post to this member: an account with no TN id is not anyone's in particular, so
+// without it a wrong message id would hand the member somebody else's post. A post with no
+// copy on the member's account, or on an account holding a different TN id, waits for
+// tn:split-shared-account to move it.
+func actAsOwnerCandidate(db *gorm.DB, primary uint64, candidates []uint64, tnuserid uint64, msgID uint64) uint64 {
+	if len(candidates) == 0 {
 		return primary
 	}
-	var fromuser uint64
-	db.Table("messages").Select("fromuser").Where("id = ?", msgID).Scan(&fromuser)
+
+	var msg struct {
+		Fromuser uint64
+		Tnpostid *string
+	}
+	db.Table("messages").Select("fromuser, tnpostid").Where("id = ?", msgID).Scan(&msg)
 	for _, cand := range candidates {
-		if cand == fromuser {
-			return fromuser
+		if cand == msg.Fromuser {
+			return msg.Fromuser
 		}
 	}
+
+	isTNPost := msg.Tnpostid != nil && *msg.Tnpostid != ""
+	if isTNPost && tnuserid != 0 && user.TNIdOf(db, primary) == tnuserid && user.TNIdOf(db, msg.Fromuser) == 0 &&
+		tnPostHasCopyOn(db, *msg.Tnpostid, msgID, primary) {
+		return msg.Fromuser
+	}
+
 	return primary
+}
+
+// tnPostHasCopyOn says whether a copy of a TN post other than msgID is filed on the account.
+func tnPostHasCopyOn(db *gorm.DB, tnpostid string, msgID uint64, userid uint64) bool {
+	var n int64
+	db.Table("messages").Where("tnpostid = ? AND id != ? AND fromuser = ?", tnpostid, msgID, userid).Count(&n)
+
+	return n > 0
 }
 
 // effLat/effLng are the CALLER's already-resolved coordinates, i.e. after
@@ -4618,6 +4766,16 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 		return fiber.NewError(fiber.StatusForbidden, "This post can't be edited - the poster didn't choose this community")
 	}
 
+	// A change of type is between Offer and Wanted. A post that already has another type
+	// (an Admin message) may be sent back with the type it has.
+	if req.Type != nil {
+		var currentType string
+		db.Table("messages").Select("type").Where("id = ?", req.ID).Scan(&currentType)
+		if *req.Type != currentType && *req.Type != utils.OFFER && *req.Type != utils.WANTED {
+			return fiber.NewError(fiber.StatusBadRequest, "Invalid type")
+		}
+	}
+
 	// Only an OFFER is ever split. A split post changed to a WANTED, by its poster or a
 	// moderator, is first put back as it was written, so a WANTED never has an item list,
 	// Mark TAKEN on its items, or "Which would you like?" in its reply box. Any item list
@@ -4677,6 +4835,8 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 	if req.Type != nil {
 		// also update messages_groups.msgtype.
 		db.Table("messages_groups").Where("msgid = ?", req.ID).Update("msgtype", *req.Type)
+		// Browse and the map read the type from messages_spatial.
+		db.Table("messages_spatial").Where("msgid = ?", req.ID).Update("msgtype", *req.Type)
 	}
 	// Master's availablenow/deadline SET entries are not repeated here: this
 	// branch assembles the whole SET list in
@@ -4880,7 +5040,14 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 	// Update attachment ordering if provided.
 	// req.Attachments is nil when the field is absent from JSON (don't touch).
 	// req.Attachments is [] (empty, non-nil) when all attachments are removed (#338).
-	if req.Attachments != nil {
+	//
+	// Only photos that are unattached or already on this post count: another post's photo is
+	// neither linked nor treated as kept. A list naming only such photos changes nothing.
+	attachmentsNamed := len(req.Attachments)
+	if attachmentsNamed > 0 {
+		req.Attachments = linkableAttachments(db, req.ID, req.Attachments)
+	}
+	if req.Attachments != nil && (attachmentsNamed == 0 || len(req.Attachments) > 0) {
 		recordAIDeletions(db, myid, req.ID, req.Attachments, req.BadAIImages)
 
 		if len(req.Attachments) > 0 {
@@ -5235,9 +5402,10 @@ func PatchMessage(c *fiber.Ctx) error {
 	myid := user.WhoAmI(c)
 
 	var partnerCandidates []uint64
+	var partnerTNId uint64
 	if c.Query("partner") != "" {
 		var err error
-		myid, partnerCandidates, err = resolvePartnerAuth(c)
+		myid, partnerCandidates, partnerTNId, err = resolvePartnerAuth(c)
 		if err != nil {
 			return err
 		}
@@ -5263,7 +5431,7 @@ func PatchMessage(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "id is required")
 	}
 
-	myid = actAsOwnerCandidate(database.DBConn, myid, partnerCandidates, req.ID)
+	myid = actAsOwnerCandidate(database.DBConn, myid, partnerCandidates, partnerTNId, req.ID)
 
 	return applyPatchMessage(c, myid, req)
 }
@@ -5273,9 +5441,10 @@ func PatchMessageByTN(c *fiber.Ctx) error {
 	myid := user.WhoAmI(c)
 
 	var partnerCandidates []uint64
+	var partnerTNId uint64
 	if c.Query("partner") != "" {
 		var err error
-		myid, partnerCandidates, err = resolvePartnerAuth(c)
+		myid, partnerCandidates, partnerTNId, err = resolvePartnerAuth(c)
 		if err != nil {
 			return err
 		}
@@ -5335,12 +5504,25 @@ func PatchMessageByTN(c *fiber.Ctx) error {
 		}
 	}
 
+	// Nothing is changed for someone who may not edit every copy of the post, so the check runs
+	// before any copy is touched.
+	if req.Textbody != nil {
+		for _, msgID := range msgIDs {
+			actingid := actAsOwnerCandidate(db, myid, partnerCandidates, partnerTNId, msgID)
+			var fromuser uint64
+			db.Table("messages").Select("fromuser").Where("id = ?", msgID).Scan(&fromuser)
+			if fromuser != actingid && !isModForMessage(db, actingid, msgID) {
+				return fiber.NewError(fiber.StatusForbidden, "Not allowed to modify this message")
+			}
+		}
+	}
+
 	for _, msgID := range msgIDs {
 		req.ID = msgID
 		// A crossposted TN post's copies all belong to the same TN member, but
 		// that member may own two Freegle accounts - act as whichever owns
 		// this copy.
-		actingid := actAsOwnerCandidate(db, myid, partnerCandidates, msgID)
+		actingid := actAsOwnerCandidate(db, myid, partnerCandidates, partnerTNId, msgID)
 
 		// Attachments must reach their final state BEFORE the edit's change signal is
 		// written.  applyPatchMessageCore writes the messages_edits row that /api/changes
@@ -5415,19 +5597,55 @@ func DeleteMessageEndpoint(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusForbidden, "Not allowed to delete this message")
 	}
 
-	// Identical golden to 73672934d660
-	// (handleSpam); converted together per gate (h).
-	db.Table("messages").Where("id = ?", msgid).Update("deleted", gorm.Expr("NOW()"))
-
-	// Write audit-log entry when a moderator deletes a message. Log against the
-	// group the mod acted on when supplied (?groupid=), else fall back to the
-	// primary group.
+	// A moderator's delete is per community: it removes only the copies on the communities
+	// they moderate, and the shared post goes only once no undeleted copy remains. The
+	// lockdown gate and another moderator's hold apply as they do to the POST Delete action.
+	var modGroups []uint64
+	deleteShared := true
 	if isMod {
-		groupid := uint64(c.QueryInt("groupid", 0))
-		if groupid == 0 {
-			groupid = getPrimaryGroupForMessage(db, msgid)
+		if lockdown.GateMod(c, myid) {
+			return nil
 		}
+
+		reqGid := uint64(c.QueryInt("groupid", 0))
+		holdReq := PostMessageRequest{ID: msgid}
+		if reqGid > 0 {
+			holdReq.Groupid = &reqGid
+		}
+		if holder, holderName := heldByAnotherMod(myid, holdReq); holder != 0 {
+			return heldByAnotherResponse(c, holder, holderName)
+		}
+
+		var err error
+		modGroups, err = resolveAuthorizedGroups(myid, reqGid, getAllGroupsForMessage(db, msgid))
+		if err != nil {
+			return err
+		}
+
+		// Remove the copies, as the POST Delete action does.
+		db.Table("messages_groups").Where("msgid = ? AND groupid IN ?", msgid, modGroups).Delete(nil)
+
+		// Pin to the write host: this gates the shared delete on rows just modified.
+		var remaining int64
+		db.Clauses(dbresolver.Write).Table("messages_groups").Where("msgid = ? AND deleted = 0", msgid).Count(&remaining)
+		deleteShared = remaining == 0
+	}
+
+	if deleteShared {
+		db.Table("messages").Where("id = ?", msgid).Update("deleted", gorm.Expr("NOW()"))
+	}
+
+	// Write an audit-log entry against each community a moderator deleted the post from. A post on
+	// no community (an admin deleting it) is logged with no community.
+	if isMod && len(modGroups) == 0 {
+		modGroups = []uint64{0}
+	}
+	for _, groupid := range modGroups {
 		logModAction(db, flog.LOG_TYPE_MESSAGE, flog.LOG_SUBTYPE_DELETED, groupid, fromuser, myid, msgid, 0, "")
+	}
+
+	if !deleteShared {
+		return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 	}
 
 	// Remove from freebiealerts.app — post is no longer available.
@@ -5757,6 +5975,12 @@ func PutMessageAs(c *fiber.Ctx, author uint64) error {
 			}
 			return fiber.NewError(fiber.StatusInternalServerError, "Failed to create user")
 		}
+		// SECURITY: an empty JWT means the email belongs to an EXISTING account
+		// while the caller is not logged in. Knowing an email is not a login, so
+		// refuse rather than post, or attach a draft, as that member.
+		if jwtString == "" {
+			return fiber.NewError(fiber.StatusUnauthorized, "Please log in to post with this email")
+		}
 	}
 
 	if myid == 0 {
@@ -5943,9 +6167,11 @@ func PutMessageAs(c *fiber.Ctx, author uint64) error {
 		logMessageReceived(db, req.Groupid, myid, newMsgID)
 	}
 
-	// Link attachments.
-	for _, attID := range req.Attachments {
-		db.Table("messages_attachments").Where("id = ?", attID).Update("msgid", newMsgID)
+	// Link attachments. Only unattached photos can be linked: another post's photo stays where it is.
+	if len(req.Attachments) > 0 {
+		for _, attID := range linkableAttachments(db, newMsgID, req.Attachments) {
+			db.Table("messages_attachments").Where("id = ?", attID).Update("msgid", newMsgID)
+		}
 	}
 
 	// Create item record.
@@ -6134,6 +6360,7 @@ func PostMessage(c *fiber.Ctx) error {
 	partnerKey := c.Query("partner")
 	var partnerDomain string
 	var partnerCandidates []uint64
+	var partnerTNId uint64
 	partnerOwnerMode := false
 	if partnerKey != "" {
 		db := database.DBConn
@@ -6158,27 +6385,29 @@ func PostMessage(c *fiber.Ctx) error {
 			}
 		}
 
+		if user.NeedsTNId(domain, tnuserid, email) {
+			return fiber.NewError(fiber.StatusBadRequest, "tnuserid is required")
+		}
+
 		if email == "" && tnuseridStr == "" {
 			// Partner-key-only auth (e.g. Trash Nothing): the partner acts as the
-			// message's owner, provided the message fromaddr is in the partner
-			// domain. Resolved per message id below. This mirrors V1
-			// getRolesForMessages, where a partner with a valid key acquires owner
-			// rights on a message from its domain and then acts as its fromuser.
+			// message's owner, provided the message is TN's own post or its
+			// fromaddr is in the partner domain. Resolved per message id below.
+			// This mirrors V1 getRolesForMessages, where a partner with a valid
+			// key acquires owner rights on a message from its domain and then
+			// acts as its fromuser.
 			partnerDomain = domain
 			partnerOwnerMode = true
 		} else {
-			partnerCandidates = user.FindTNCandidates(db, tnuserid, email)
+			partnerCandidates, err = user.ResolvePartnerActor(db, tnuserid, email)
+			if err != nil {
+				return fiber.NewError(fiber.StatusInternalServerError, "Failed to create user")
+			}
 			if len(partnerCandidates) == 0 {
 				return fiber.NewError(fiber.StatusForbidden, "User not found for partner")
 			}
-			// Two candidates = diverged twin accounts; the sync's job is to
-			// STOP divergence - merge them (falls back to the split
-			// candidates for per-message arbitration if the merge fails).
-			partnerCandidates = user.HealTNDivergence(db, partnerCandidates)
 			myid = partnerCandidates[0]
-			// Same as resolvePartnerAuth: the member's other accounts join the
-			// candidate set for owner arbitration only, never for merging.
-			partnerCandidates = user.WithTNSiblings(db, partnerCandidates, email)
+			partnerTNId = tnuserid
 		}
 	}
 
@@ -6215,7 +6444,7 @@ func PostMessage(c *fiber.Ctx) error {
 			} else {
 				// The member may own two Freegle accounts (see
 				// user.FindTNCandidates) - act as whichever owns this copy.
-				actingid = actAsOwnerCandidate(db, myid, partnerCandidates, msgID)
+				actingid = actAsOwnerCandidate(db, myid, partnerCandidates, partnerTNId, msgID)
 			}
 			if err := dispatchPostMessageAction(c, actingid, req); err != nil {
 				if i == 0 {
@@ -6238,8 +6467,8 @@ func PostMessage(c *fiber.Ctx) error {
 		if myid == 0 {
 			return fiber.NewError(fiber.StatusForbidden, "Message not in partner domain")
 		}
-	} else if len(partnerCandidates) > 1 {
-		myid = actAsOwnerCandidate(database.DBConn, myid, partnerCandidates, req.ID)
+	} else {
+		myid = actAsOwnerCandidate(database.DBConn, myid, partnerCandidates, partnerTNId, req.ID)
 	}
 
 	return dispatchPostMessageAction(c, myid, req)
@@ -6349,7 +6578,7 @@ func holderOn(db *gorm.DB, msgid uint64, myid uint64, groups []uint64) (uint64, 
 	}
 
 	var holderName string
-	db.Table("users").Select("fullname").Where("id = ?", holder).Scan(&holderName)
+	db.Table("users").Select(utils.UserNameSQL).Where("id = ?", holder).Scan(&holderName)
 	return holder, holderName
 }
 
@@ -6729,11 +6958,14 @@ func handleOutcome(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 	// that rippled into a neighbouring group and is sitting in its veto window is not
 	// that: the post is live at home, so withdrawing it is a real outcome, and the
 	// rippled copy is retired below like Taken and Received do. Rows already soft-deleted
-	// do not count either (Discourse 10102).
+	// do not count either (Discourse 10102). A post that is Approved on another community
+	// is live, so it takes the outcome path below, which retires the Pending copies and keeps
+	// the post and its outcome.
 	if req.Outcome == utils.OUTCOME_WITHDRAWN {
-		var pendingCount int64
+		var pendingCount, liveElsewhere int64
 		db.Table("messages_groups").Where("msgid = ? AND collection = ? AND deleted = 0 AND rippled_in = 0", req.ID, utils.COLLECTION_PENDING).Count(&pendingCount)
-		if pendingCount > 0 {
+		db.Table("messages_groups").Where("msgid = ? AND collection = ? AND deleted = 0", req.ID, utils.COLLECTION_APPROVED).Count(&liveElsewhere)
+		if pendingCount > 0 && liveElsewhere == 0 {
 			// Capture the groups the post is actively pending on *before* the
 			// soft-delete, so we can write a per-group audit log below.
 			var pendingGroups []uint64
@@ -6925,6 +7157,15 @@ func canModifyMessage(db *gorm.DB, myid uint64, msgid uint64) bool {
 	return modCount > 0
 }
 
+// clearIntendedTaken drops an intended Taken outcome once the member has saved takers with
+// some items left. The chase-up email link records the intent when the page opens so that a
+// member who walks away is assumed to have finished; a member who saves a partial take has
+// finished, and the post stays up, so the batch must not close it as Taken later. Saving
+// with none left goes on to handleOutcome, which clears the row itself.
+func clearIntendedTaken(db *gorm.DB, msgid uint64) {
+	db.Table("messages_outcomes_intended").Where("msgid = ? AND outcome = ?", msgid, utils.OUTCOME_TAKEN).Delete(nil)
+}
+
 // handleAddBy records who is taking items from a message.
 // If userid is omitted or null, records as userid=0 meaning "someone else" (not a known Freegle user).
 func handleAddBy(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
@@ -6988,6 +7229,17 @@ func handleAddBy(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 			Update("availablenow", gorm.Expr("GREATEST(LEAST(availableinitially, availablenow - ?), 0)", count))
 	}
 
+	// When a counted take leaves nothing, the member goes on to mark the post Taken, and
+	// that call clears the intent. Until it succeeds the intent stays, so a failure there
+	// still leaves the chase-up batch able to close the post as the member meant.
+	var left int64 = 1
+	if counted {
+		db.Table("messages").Select("COALESCE(availablenow, 1)").Where("id = ?", req.ID).Scan(&left)
+	}
+	if left > 0 {
+		clearIntendedTaken(db, req.ID)
+	}
+
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
 
@@ -7022,6 +7274,8 @@ func handleRemoveBy(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 			Update("availablenow", gorm.Expr("LEAST(availableinitially, availablenow + ?)", entryCount))
 		db.Table("messages_by").Where("id = ?", entryID).Delete(nil)
 	}
+
+	clearIntendedTaken(db, req.ID)
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
@@ -7125,9 +7379,25 @@ func handleMove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 		return fiber.NewError(fiber.StatusBadRequest, "groupid is required")
 	}
 
-	// Must be mod of the source group (i.e. a group the message is currently on).
-	if !isModForMessage(db, myid, req.ID) {
-		return fiber.NewError(fiber.StatusForbidden, "Not a moderator for this message")
+	// Must be mod of a community the post was posted to. A copy that merely rippled into
+	// a moderator's community gives them no standing over the post itself.
+	if !auth.IsAdminOrSupport(myid) {
+		var homeMod int64
+		db.Table("messages_groups mg").
+			Joins("JOIN memberships m ON m.groupid = mg.groupid").
+			Where("mg.msgid = ? AND mg.rippled_in = 0 AND m.userid = ? AND m.role IN (?, ?)",
+				req.ID, myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
+			Count(&homeMod)
+		if homeMod == 0 {
+			return fiber.NewError(fiber.StatusForbidden, "Not a moderator for this message")
+		}
+	}
+
+	// Must be mod of the source group (i.e. a group the message is currently on). The copies on
+	// the communities the moderator runs are the ones that move; the others stay as they are.
+	sourceGroups, err := resolveAuthorizedGroups(myid, 0, getAllGroupsForMessage(db, req.ID))
+	if err != nil {
+		return err
 	}
 
 	// Must also be mod of the target group.
@@ -7137,13 +7407,13 @@ func handleMove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 
 	// Use a transaction to ensure DELETE + INSERT are atomic.
 	// Without this, a failure after DELETE would orphan the message.
-	err := db.Transaction(func(tx *gorm.DB) error {
+	err = db.Transaction(func(tx *gorm.DB) error {
 		// Runs on tx (a *gorm.DB
 		// transaction), which the retired harness's dry-run build function
 		// rendered identically to the plain connection - same reasoning as
 		// the retired orm_wave2_pilot_test.go's handleMerge note (removed in
 		// d22ba1d6c).
-		result := tx.Table("messages_groups").Where("msgid = ?", req.ID).Delete(nil)
+		result := tx.Table("messages_groups").Where("msgid = ? AND groupid IN ?", req.ID, sourceGroups).Delete(nil)
 		if result.Error != nil {
 			return result.Error
 		}

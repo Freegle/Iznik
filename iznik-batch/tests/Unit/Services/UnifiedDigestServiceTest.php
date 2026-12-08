@@ -1384,6 +1384,87 @@ class UnifiedDigestServiceTest extends TestCase
         );
     }
 
+    public function test_a_post_already_sent_is_not_offered_again_when_its_arrival_has_a_fraction_of_a_second(): void
+    {
+        // messages_groups.arrival keeps microseconds, users_digests.lastmsgdate keeps whole
+        // seconds. If the cursor is the arrival cut down to the second, the newest post
+        // sorts after its own cursor and the next day's window offers it again.
+        [$recipient, $poster, $group] = $this->dailyDigestMembers();
+
+        $message = $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: FractionZq (TestLocation)',
+        ]);
+
+        // Set the fraction in SQL: the model formats dates to whole seconds on the way in.
+        $arrival = now()->subHour()->format('Y-m-d H:i:s') . '.400000';
+        DB::table('messages_groups')->where('msgid', $message->id)->update(['arrival' => $arrival]);
+
+        Mail::fake();
+        $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+
+        $tracker = $this->digestTrackerFor($recipient);
+        $this->assertNotNull($tracker->lastmsgdate, 'the first run sent the post and set a cursor');
+
+        // The next day, with nothing new posted.
+        $offered = $this->service
+            ->getPostsForUser($recipient, $tracker, UnifiedDigestService::MODE_DAILY)
+            ->pluck('id')
+            ->all();
+
+        $this->assertNotContains(
+            $message->id,
+            $offered,
+            'a post already mailed was offered again because the stored cursor is earlier than its arrival'
+        );
+    }
+
+    public function test_a_carried_post_with_an_older_copy_on_another_group_is_still_offered(): void
+    {
+        // A carried post is older than the cursor by construction, so a copy of it that
+        // arrived before the cursor looks like "already sent" to the cross-digest check. The
+        // cap left the item out, so nothing of it was sent: it has to be offered again.
+        [$recipient, $poster, $group] = $this->dailyDigestMembers();
+        $other = $this->createTestGroup();
+        $this->createMembership($recipient, $other, [
+            'emailfrequency' => Membership::EMAIL_FREQUENCY_DAILY,
+        ]);
+        $this->createMembership($poster, $other);
+
+        $arrival = now()->subHours(3);
+        $carried = $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: CarriedCopyZq (TestLocation)',
+            'textbody' => 'A carried item.',
+            'arrival' => $arrival,
+        ]);
+        // The same item, hand cross-posted to the member's other group.
+        $this->createTestMessage($poster, $other, [
+            'subject' => 'OFFER: CarriedCopyZq (TestLocation)',
+            'textbody' => 'A carried item.',
+            'arrival' => $arrival,
+        ]);
+
+        $this->trackerWithCarryover($recipient, [$carried->id], now()->subHours(2));
+
+        // Something new, so the digest goes out whatever happens to the carried post.
+        $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: FreshOtherZq (TestLocation)',
+            'arrival' => now()->subHour(),
+        ]);
+
+        Mail::fake();
+        $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+
+        $shown = array_map(
+            fn ($p) => (int) $p['msgid'],
+            $this->lastDailyDigest()->mailDescriptor()['posts']
+        );
+        $this->assertContains(
+            (int) $carried->id,
+            $shown,
+            'a carried post was dropped as already covered because a copy of it sits behind the cursor'
+        );
+    }
+
     /**
      * A daily tracker with a carryover list and a cursor, as a run that hit the cap leaves it.
      *
@@ -1798,6 +1879,220 @@ class UnifiedDigestServiceTest extends TestCase
 
         $this->assertContains($covered->id, $ids, 'reach-covered rippling post is included for the daily member');
         $this->assertNotContains($faraway->id, $ids, 'rippling post whose reach does not cover the member is excluded');
+    }
+
+    public function test_daily_digest_still_sends_a_reach_gated_post_once_its_reach_grows_over_the_member(): void
+    {
+        // A post the reach does not yet cover is held back from the daily digest, to be
+        // included once the reach covers the member. A later post that IS sent in the same
+        // run must not move the cursor past it: the cursor advances over what was sent, not
+        // over what was newer. Daily members have no reach mailer to fall back on.
+        [$recipient, $poster, $group] = $this->dailyDigestMembers();
+        $this->setMyLocation($recipient, 51.5, -0.1);
+
+        // Post A arrives first. Its reach is far to the east, so it does not cover the member.
+        $gated = $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Gated post Zq (TestLocation)',
+            'arrival' => now()->subHours(3),
+        ]);
+        $this->seedReach($gated->id, 'POLYGON((5.0 51.4,5.2 51.4,5.2 51.6,5.0 51.6,5.0 51.4))');
+
+        // Post B arrives later and has no reach row, so the first digest sends it.
+        $ungated = $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Ungated post Zq (TestLocation)',
+            'arrival' => now()->subHours(2),
+        ]);
+
+        $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+        $first = array_map(
+            fn ($p) => (int) $p['msgid'],
+            $this->lastDailyDigest()->mailDescriptor()['posts']
+        );
+        $this->assertSame([(int) $ungated->id], $first, 'only the ungated post is sent on the first day');
+
+        // The reach grows over the member. The next day's digest must now include post A.
+        $grown = 'POLYGON((-0.2 51.4,5.2 51.4,5.2 51.6,-0.2 51.6,-0.2 51.4))';
+        DB::table('rippling_reach')->where('msgid', $gated->id)->update([
+            'polygon_cells' => $this->reachCellsFor($grown),
+        ]);
+        DB::statement('UPDATE rippling_reach SET outer_bound = ST_Envelope(ST_GeomFromText(?, 3857)) WHERE msgid = ?',
+            [$grown, $gated->id]);
+        $this->reachArrivalBox = $this->wktBounds($grown);
+        $this->digestTrackerFor($recipient)->update(['lastsent' => now()->subDay()]);
+
+        Mail::fake();
+        $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+        $second = array_map(
+            fn ($p) => (int) $p['msgid'],
+            $this->lastDailyDigest()->mailDescriptor()['posts']
+        );
+
+        $this->assertContains((int) $gated->id, $second,
+            'a post held back by the reach gate is sent once its reach covers the member');
+    }
+
+    /**
+     * Grow a seeded post's reach so it covers the member at (51.5, -0.1), the way the engine does
+     * when a later step widens the reach: the cells, the outer bound and the faked reach-arrival
+     * answer all move together.
+     */
+    private function growReachOverMember(int $msgid): void
+    {
+        $grown = 'POLYGON((-0.2 51.4,5.2 51.4,5.2 51.6,-0.2 51.6,-0.2 51.4))';
+        DB::table('rippling_reach')->where('msgid', $msgid)->update([
+            'polygon_cells' => $this->reachCellsFor($grown),
+        ]);
+        DB::statement('UPDATE rippling_reach SET outer_bound = ST_Envelope(ST_GeomFromText(?, 3857)) WHERE msgid = ?',
+            [$grown, $msgid]);
+        $this->reachArrivalBox = $this->wktBounds($grown);
+    }
+
+    /** Run the daily digest again as if a day had passed and return the msgids it carried. */
+    private function nextDailyRun(User $recipient): array
+    {
+        $this->digestTrackerFor($recipient)->update(['lastsent' => now()->subDay()]);
+        Mail::fake();
+        $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+
+        $sent = Mail::sent(\App\Mail\Digest\UnifiedDigest::class)->last();
+
+        return $sent === null ? [] : array_map(
+            fn ($p) => (int) $p['msgid'],
+            $sent->mailDescriptor()['posts']
+        );
+    }
+
+    public function test_a_reach_gated_post_is_sent_once_and_only_once_after_its_reach_grows(): void
+    {
+        [$recipient, $poster, $group] = $this->dailyDigestMembers();
+        $this->setMyLocation($recipient, 51.5, -0.1);
+
+        $gated = $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Gated once Zq (TestLocation)',
+            'arrival' => now()->subHours(3),
+        ]);
+        $this->seedReach($gated->id, 'POLYGON((5.0 51.4,5.2 51.4,5.2 51.6,5.0 51.6,5.0 51.4))');
+        $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Ungated once Zq (TestLocation)',
+            'arrival' => now()->subHours(2),
+        ]);
+
+        $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+        $this->assertSame([(int) $gated->id], $this->digestTrackerFor($recipient)->held_back,
+            'the post the gate kept out is remembered when the cursor passes it');
+
+        // The reach still does not cover the member: nothing new, nothing sent, still remembered.
+        $this->assertSame([], $this->nextDailyRun($recipient));
+        $this->assertSame([(int) $gated->id], $this->digestTrackerFor($recipient)->held_back);
+
+        $this->growReachOverMember($gated->id);
+        $this->assertSame([(int) $gated->id], $this->nextDailyRun($recipient), 'sent once the reach covers the member');
+        $this->assertNull($this->digestTrackerFor($recipient)->held_back, 'and forgotten once sent');
+
+        $this->assertSame([], $this->nextDailyRun($recipient), 'never sent a second time');
+    }
+
+    public function test_a_post_held_back_for_longer_than_the_retention_age_is_not_sent_late(): void
+    {
+        [$recipient, $poster, $group] = $this->dailyDigestMembers();
+        $this->setMyLocation($recipient, 51.5, -0.1);
+
+        $gated = $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Gated old Zq (TestLocation)',
+            'arrival' => now()->subHours(3),
+        ]);
+        $this->seedReach($gated->id, 'POLYGON((5.0 51.4,5.2 51.4,5.2 51.6,5.0 51.6,5.0 51.4))');
+        $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Ungated old Zq (TestLocation)',
+            'arrival' => now()->subHours(2),
+        ]);
+
+        $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+        $this->assertSame([(int) $gated->id], $this->digestTrackerFor($recipient)->held_back);
+
+        // The reach reaches the member only after the retention age has gone by.
+        DB::table('messages_groups')->where('msgid', $gated->id)
+            ->update(['arrival' => now()->subDays(UnifiedDigestService::HELD_BACK_MAX_AGE_DAYS + 1)]);
+        $this->growReachOverMember($gated->id);
+
+        $this->assertNotContains((int) $gated->id, $this->nextDailyRun($recipient),
+            'a post older than the retention age is no longer news');
+    }
+
+    public function test_the_cursor_moves_over_posts_the_gate_holds_back_so_the_window_does_not_grow(): void
+    {
+        [$recipient, $poster, $group] = $this->dailyDigestMembers();
+        $this->setMyLocation($recipient, 51.5, -0.1);
+
+        $gated = $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Only gated Zq (TestLocation)',
+            'arrival' => now()->subHours(3),
+        ]);
+        $this->seedReach($gated->id, 'POLYGON((5.0 51.4,5.2 51.4,5.2 51.6,5.0 51.6,5.0 51.4))');
+
+        $stats = $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+        $this->assertEquals(0, $stats['emails_sent']);
+
+        $tracker = $this->digestTrackerFor($recipient);
+        $this->assertEquals((int) $gated->id, (int) $tracker->lastmsgid,
+            'the cursor passes a post that only the gate kept out, so the scan window stays bounded');
+        $this->assertSame([(int) $gated->id], $tracker->held_back);
+
+        $this->growReachOverMember($gated->id);
+        $this->assertSame([(int) $gated->id], $this->nextDailyRun($recipient));
+    }
+
+public function test_a_held_copy_of_an_item_does_not_stop_another_copy_being_sent_when_it_is_admitted(): void
+    {
+        [$recipient, $poster, $group] = $this->dailyDigestMembers();
+        $this->setMyLocation($recipient, 51.5, -0.1);
+        $far = 'POLYGON((5.0 51.4,5.2 51.4,5.2 51.6,5.0 51.6,5.0 51.4))';
+
+        $first = $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Same item Zq (TestLocation)',
+            'arrival' => now()->subHours(4),
+        ]);
+        $this->seedReach($first->id, $far);
+        $second = $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Same item Zq (TestLocation)',
+            'arrival' => now()->subHours(3),
+        ]);
+        $this->seedReach($second->id, $far);
+        $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Something else Zq (TestLocation)',
+            'arrival' => now()->subHours(2),
+        ]);
+
+        $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+
+        // Only the first copy's reach grows over the member. The second copy is still held, and
+        // it sits behind the cursor, but nothing of it was sent, so it is no reason to drop the first.
+        $this->growReachOverMember($first->id);
+        $this->assertSame([(int) $first->id], $this->nextDailyRun($recipient));
+    }
+
+    public function test_a_post_whose_reach_was_frozen_is_sent_after_the_freeze_is_lifted(): void
+    {
+        [$recipient, $poster, $group] = $this->dailyDigestMembers();
+        $this->setMyLocation($recipient, 51.5, -0.1);
+
+        $frozen = $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Frozen Zq (TestLocation)',
+            'arrival' => now()->subHours(3),
+        ]);
+        $this->seedReach($frozen->id, 'POLYGON((-0.2 51.4,0.0 51.4,0.0 51.6,-0.2 51.6,-0.2 51.4))');
+        DB::table('rippling_reach')->where('msgid', $frozen->id)->update(['status' => 'held']);
+        $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Not frozen Zq (TestLocation)',
+            'arrival' => now()->subHours(2),
+        ]);
+
+        $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+        $this->assertSame([(int) $frozen->id], $this->digestTrackerFor($recipient)->held_back);
+
+        DB::table('rippling_reach')->where('msgid', $frozen->id)->update(['status' => 'expanding']);
+        $this->assertSame([(int) $frozen->id], $this->nextDailyRun($recipient),
+            'a post that was under review is sent once a moderator approves it');
     }
 
     /**
@@ -4799,7 +5094,8 @@ class UnifiedDigestServiceTest extends TestCase
 
     /**
      * A settled post: approved, attached, reach seeded over a box, and OUTSIDE the post-side
-     * pass (updated_at three hours ago, mark one hour ago). Only the member queue can reach it.
+     * pass (updated_at 30 minutes ago, mark 10 minutes ago) but inside the member queue's
+     * 60 minute look-back. Only the member queue can reach it.
      *
      * @return array{0: int, 1: \App\Models\Group}
      */
@@ -4817,9 +5113,9 @@ class UnifiedDigestServiceTest extends TestCase
             'primary' => 1, 'archived' => 0,
         ]);
         $this->seedReach($msg->id, 'POLYGON((-0.2 51.4,0.0 51.4,0.0 51.6,-0.2 51.6,-0.2 51.4))');
-        DB::table('rippling_reach')->where('msgid', $msg->id)->update(['updated_at' => now()->subHours(3)]);
+        DB::table('rippling_reach')->where('msgid', $msg->id)->update(['updated_at' => now()->subMinutes(30)]);
         DB::table('config')->upsert(
-            ['key' => UnifiedDigestService::reachMailMarkKey(0), 'value' => now()->subHour()->toDateTimeString()],
+            ['key' => UnifiedDigestService::reachMailMarkKey(0), 'value' => now()->subMinutes(10)->toDateTimeString()],
             ['key'], ['value']
         );
 
@@ -4834,8 +5130,7 @@ class UnifiedDigestServiceTest extends TestCase
     /**
      * The member side of reach mail. A member who joins a group after a post's reach has
      * settled is queued by the join, and the next pass mails them about the posts that cover
-     * them, then drops the queue row. Today they are mailed only if the join happens to land
-     * inside 60 minutes of the post's last reach change.
+     * them, then drops the queue row.
      */
     public function test_queued_member_inside_a_settled_reach_is_mailed_and_dequeued(): void
     {
@@ -4868,6 +5163,285 @@ class UnifiedDigestServiceTest extends TestCase
 
         $this->assertFalse($this->ledgered($msgid, $member->id));
         $this->assertSame(0, DB::table('rippling_reach_member_pending')->where('userid', $member->id)->count());
+    }
+
+    /**
+     * The drain looks back 60 minutes and no further. A member who switches to immediate mail,
+     * or joins, is told about the posts whose reach changed in the last hour, not about every
+     * open post that covers them: for a member of a dozen busy communities that is over a
+     * thousand mails in three minutes.
+     */
+    public function test_queued_member_is_not_mailed_about_a_reach_that_last_changed_over_an_hour_ago(): void
+    {
+        [$msgid, $group] = $this->seedSettledPostOutsideThePostPass();
+        DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subMinutes(90)]);
+        $member = $this->createTestUser();
+        $this->createMembership($member, $group);
+        $this->setMyLocation($member, 51.5, -0.1);
+        ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_FREQUENCY);
+
+        $stats = $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertFalse($this->ledgered($msgid, $member->id), 'a post whose reach last changed 90 minutes ago is not mailed to a newly eligible member');
+        $this->assertSame(0, $stats['emails_sent']);
+        $this->assertSame(0, DB::table('rippling_reach_member_pending')->where('userid', $member->id)->count(), 'the queue row is still consumed');
+        $this->assertSame(1, $stats['members_processed']);
+    }
+
+    /**
+     * The look-back is a setting, so it can be shortened without a release.
+     */
+    public function test_queued_member_look_back_follows_the_setting(): void
+    {
+        config(['freegle.ripple.reach_member_window_minutes' => 20]);
+        [$msgid, $group] = $this->seedSettledPostOutsideThePostPass();
+        DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subMinutes(30)]);
+        $member = $this->createTestUser();
+        $this->createMembership($member, $group);
+        $this->setMyLocation($member, 51.5, -0.1);
+        ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_JOINED);
+
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertFalse($this->ledgered($msgid, $member->id), 'a reach that changed 30 minutes ago is outside a 20 minute look-back');
+
+        config(['freegle.ripple.reach_member_window_minutes' => 40]);
+        ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_JOINED);
+
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertTrue($this->ledgered($msgid, $member->id), 'and inside a 40 minute one');
+    }
+
+    /**
+     * The look-back is measured from when the member was queued, not from when the queue is
+     * drained. A drain that runs late (a backlog, a routing outage, mail held) still covers the
+     * hour before the member's change.
+     */
+    public function test_queued_member_look_back_is_measured_from_when_they_were_queued(): void
+    {
+        [$msgid, $group] = $this->seedSettledPostOutsideThePostPass();
+        DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subMinutes(90)]);
+        $member = $this->createTestUser();
+        $this->createMembership($member, $group);
+        $this->setMyLocation($member, 51.5, -0.1);
+        ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_JOINED);
+        DB::table('rippling_reach_member_pending')->where('userid', $member->id)->update(['added' => now()->subMinutes(60)]);
+
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertTrue($this->ledgered($msgid, $member->id), 'the reach changed 30 minutes before the member was queued');
+    }
+
+    /**
+     * A queue row that has waited a long time does not widen the look-back with it: it never
+     * reaches further back than twice the setting, or a row stuck for days would bring days of
+     * posts at once.
+     */
+    public function test_queued_member_look_back_is_capped_for_a_row_that_waited_a_long_time(): void
+    {
+        [$msgid, $group] = $this->seedSettledPostOutsideThePostPass();
+        DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subMinutes(180)]);
+        $member = $this->createTestUser();
+        $this->createMembership($member, $group);
+        $this->setMyLocation($member, 51.5, -0.1);
+        ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_JOINED);
+        DB::table('rippling_reach_member_pending')->where('userid', $member->id)->update(['added' => now()->subHours(5)]);
+
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertFalse($this->ledgered($msgid, $member->id), 'a reach that changed three hours ago is beyond the two hour cap');
+        $this->assertSame(0, DB::table('rippling_reach_member_pending')->where('userid', $member->id)->count());
+    }
+
+    /**
+     * A post inside the post-side pass (its reach changed five minutes ago) that arrived on its
+     * community the given number of minutes ago.
+     *
+     * @return array{0: int, 1: \App\Models\Group}
+     */
+    private function seedPostInThePostPassThatArrived(int $minutesAgo): array
+    {
+        [$msgid, $group] = $this->seedSettledPostOutsideThePostPass();
+        DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subMinutes(5)]);
+        DB::table('messages_groups')->where('msgid', $msgid)->update(['arrival' => now()->subMinutes($minutesAgo)]);
+
+        return [$msgid, $group];
+    }
+
+    private function immediateMemberInReach(\App\Models\Group $group, ?\Illuminate\Support\Carbon $eligibleSince, ?\Illuminate\Support\Carbon $joined = null): User
+    {
+        $member = $this->createTestUser();
+        $this->createMembership($member, $group, ['added' => $joined ?? now()->subDays(30)]);
+        $this->setMyLocation($member, 51.5, -0.1);
+        if ($eligibleSince !== null) {
+            DB::table('rippling_reach_member_since')->insert(['userid' => $member->id, 'since' => $eligibleSince]);
+        }
+
+        return $member;
+    }
+
+    /**
+     * A member who became eligible for reach mail after a post arrived is not told about that
+     * post when its reach next changes. A member who was eligible all along is, and so is a
+     * member nothing has been recorded for.
+     */
+    public function test_reach_pass_does_not_mail_a_post_that_arrived_before_the_member_became_eligible(): void
+    {
+        [$msgid, $group] = $this->seedPostInThePostPassThatArrived(3 * 24 * 60);
+        $newlyEligible = $this->immediateMemberInReach($group, now()->subMinutes(20));
+        $eligibleAllAlong = $this->immediateMemberInReach($group, now()->subDays(5));
+        $neverQueued = $this->immediateMemberInReach($group, null);
+
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertFalse($this->ledgered($msgid, $newlyEligible->id), 'the post is three days older than the member being eligible');
+        $this->assertTrue($this->ledgered($msgid, $eligibleAllAlong->id), 'a member eligible before the post arrived is told as its reach grows');
+        $this->assertTrue($this->ledgered($msgid, $neverQueued->id), 'a member with nothing recorded is not limited');
+    }
+
+    /**
+     * Joining is per community: a member is not told about a post that arrived on a community
+     * before they joined it, and nothing is recorded against the member for it.
+     */
+    public function test_reach_pass_does_not_mail_a_post_that_arrived_before_the_member_joined_that_community(): void
+    {
+        [$msgid, $group] = $this->seedPostInThePostPassThatArrived(3 * 24 * 60);
+        $member = $this->immediateMemberInReach($group, null, now()->subMinutes(20));
+
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertFalse($this->ledgered($msgid, $member->id));
+    }
+
+    /**
+     * Joining one community says nothing about the others. A long-standing member who joins
+     * somewhere else is queued as joined, and is still told about an older post on the
+     * community they were already on when its reach grows over them.
+     */
+    public function test_joining_another_community_does_not_cut_a_member_off_from_the_ones_they_were_on(): void
+    {
+        [$msgid, $group] = $this->seedSettledPostOutsideThePostPass();
+        DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subHours(5)]);
+        DB::table('messages_groups')->where('msgid', $msgid)->update(['arrival' => now()->subDays(3)]);
+        $member = $this->immediateMemberInReach($group, null);
+        ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_JOINED);
+
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertSame(0, DB::table('rippling_reach_member_since')->where('userid', $member->id)->count(), 'a join records nothing against the member');
+        $this->assertFalse($this->ledgered($msgid, $member->id), 'precondition: the reach last changed five hours ago');
+
+        DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()]);
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertTrue($this->ledgered($msgid, $member->id), 'the older post on their own community still reaches them');
+    }
+
+    /**
+     * The look-back applies here too: a post that arrived within it before the member became
+     * eligible is still theirs to hear about.
+     */
+    public function test_reach_pass_mails_a_post_that_arrived_inside_the_look_back_before_the_member_became_eligible(): void
+    {
+        [$msgid, $group] = $this->seedPostInThePostPassThatArrived(60);
+        $member = $this->immediateMemberInReach($group, now()->subMinutes(20));
+
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertTrue($this->ledgered($msgid, $member->id), 'arrived 40 minutes before the member became eligible');
+    }
+
+    /**
+     * A member still waiting in the queue is limited in the same way, so the post side of a
+     * pass cannot mail them old posts in the minute before the drain records them.
+     */
+    public function test_reach_pass_does_not_mail_an_old_post_to_a_member_still_in_the_queue(): void
+    {
+        [$msgid, $group] = $this->seedPostInThePostPassThatArrived(3 * 24 * 60);
+        $member = $this->immediateMemberInReach($group, null);
+        ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_FREQUENCY);
+
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertFalse($this->ledgered($msgid, $member->id));
+    }
+
+    /**
+     * The drain records when the member became eligible, taken from the queue row, and that
+     * limits the drain itself as well as every later pass.
+     */
+    public function test_drain_records_when_the_member_became_eligible(): void
+    {
+        [$msgid, $group] = $this->seedSettledPostOutsideThePostPass();
+        DB::table('messages_groups')->where('msgid', $msgid)->update(['arrival' => now()->subDays(3)]);
+        $member = $this->immediateMemberInReach($group, null);
+        ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_FREQUENCY);
+        $queuedAt = DB::table('rippling_reach_member_pending')->where('userid', $member->id)->value('added');
+
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertSame($queuedAt, DB::table('rippling_reach_member_since')->where('userid', $member->id)->value('since'));
+        $this->assertFalse($this->ledgered($msgid, $member->id), 'the drain does not mail a post three days older than the change');
+
+        DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()]);
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertFalse($this->ledgered($msgid, $member->id), 'nor does the post side when the reach changes again');
+    }
+
+    /**
+     * A second change moves the recorded time forward, never back.
+     */
+    public function test_drain_keeps_the_latest_time_the_member_became_eligible(): void
+    {
+        [, $group] = $this->seedSettledPostOutsideThePostPass();
+        $later = now()->addHour()->startOfSecond();
+        $member = $this->immediateMemberInReach($group, $later);
+        ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_MOVED);
+
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertSame($later->toDateTimeString(), DB::table('rippling_reach_member_since')->where('userid', $member->id)->value('since'));
+    }
+
+    /**
+     * A post that reaches the member only through an overflow ring is a candidate under the
+     * same look-back as one whose reach covers them.
+     */
+    public function test_queued_ring_member_is_mailed_only_about_a_reach_inside_the_look_back(): void
+    {
+        config(['freegle.digest.immediate_allowlist' => '*', 'freegle.ripple.rural_access.enabled' => true]);
+        $msg = $this->seedRuralRingDigestPost('sparse');
+        DB::table('messages_attachments')->insert([
+            'msgid' => $msg->id, 'externaluid' => 'freegletusd-' . str_repeat('c', 32),
+            'primary' => 1, 'archived' => 0,
+        ]);
+        DB::table('config')->upsert(
+            ['key' => UnifiedDigestService::reachMailMarkKey(0), 'value' => now()->subMinutes(10)->toDateTimeString()],
+            ['key'], ['value']
+        );
+        $group = Group::find(DB::table('messages_groups')->where('msgid', $msg->id)->value('groupid'));
+        $member = $this->makeRingMember($group, 'sparse');
+        DB::table('memberships')->where('userid', $member->id)->update(['emailfrequency' => Membership::EMAIL_FREQUENCY_IMMEDIATE]);
+
+        DB::table('rippling_reach')->where('msgid', $msg->id)->update(['updated_at' => now()->subMinutes(90)]);
+        ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_FREQUENCY);
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertFalse($this->ledgered($msg->id, $member->id), 'the ring post last changed 90 minutes ago');
+
+        DB::table('rippling_reach')->where('msgid', $msg->id)->update(['updated_at' => now()->subMinutes(30), 'status' => 'stopped']);
+        ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_FREQUENCY);
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertFalse($this->ledgered($msg->id, $member->id), 'a stopped reach is not a candidate, as on the reach side');
+
+        DB::table('rippling_reach')->where('msgid', $msg->id)->update(['updated_at' => now()->subMinutes(30), 'status' => 'done']);
+        ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_FREQUENCY);
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertTrue($this->ledgered($msg->id, $member->id), 'the ring post changed 30 minutes ago');
     }
 
     /**
@@ -4936,5 +5510,367 @@ class UnifiedDigestServiceTest extends TestCase
         $this->service->sendReachDigests(null, false, $mine, 2);
         $this->assertSame(0, DB::table('rippling_reach_member_pending')->where('userid', $member->id)->count());
         $this->assertTrue($this->ledgered($msgid, $member->id));
+    }
+
+    /**
+     * Make the next reach evaluation fail the way a database or routing error does, and return
+     * a callable that puts the real service back.
+     */
+    private function breakReachEvaluation(): callable
+    {
+        $real = app(\App\Services\Ripple\ReachService::class);
+        $broken = \Mockery::mock(\App\Services\Ripple\ReachService::class);
+        $broken->shouldReceive('currentBudgetSecs')->andThrow(new \RuntimeException('simulated lock wait timeout'));
+        $this->app->instance(\App\Services\Ripple\ReachService::class, $broken);
+
+        return fn () => $this->app->instance(\App\Services\Ripple\ReachService::class, $real);
+    }
+
+    /**
+     * A post that fails for its own reasons (not routing being unreachable) would fail the same way
+     * next time, and every held pass re-reads the whole window. So it does not hold the mark.
+     */
+    public function test_reach_pass_moves_its_mark_past_a_post_that_fails_for_its_own_reasons(): void
+    {
+        [$msgid, $group] = $this->seedSettledPostOutsideThePostPass();
+        DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subMinutes(5)]);
+        $member = $this->createTestUser();
+        $this->createMembership($member, $group);
+        $this->setMyLocation($member, 51.5, -0.1);
+        $markKey = UnifiedDigestService::reachMailMarkKey(0);
+        $markBefore = DB::table('config')->where('key', $markKey)->value('value');
+
+        $restore = $this->breakReachEvaluation();
+        $stats = $this->service->sendReachDigests(null, false, 0, 1);
+        $restore();
+
+        $this->assertSame(1, $stats['errors'], 'the failure is counted');
+        $this->assertSame(0, $stats['retryable'], 'but it is not a retryable routing failure');
+        $markAfter = DB::table('config')->where('key', $markKey)->value('value');
+        $this->assertNotSame($markBefore, $markAfter, 'the mark moved on');
+        $this->assertTrue(\Illuminate\Support\Carbon::parse($markAfter)->gt(now()->subMinute()), 'to this pass');
+    }
+
+    /**
+     * A queued member is dequeued once evaluated. A member whose evaluation failed has not been
+     * evaluated, so the row stays and the next pass mails them.
+     */
+    public function test_drain_keeps_the_queue_row_when_the_member_evaluation_fails(): void
+    {
+        [$msgid, $group] = $this->seedSettledPostOutsideThePostPass();
+        $member = $this->createTestUser();
+        $this->createMembership($member, $group);
+        $this->setMyLocation($member, 51.5, -0.1);
+        ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_JOINED);
+
+        $restore = $this->breakReachEvaluation();
+        $this->service->sendReachDigests(null, false, 0, 1);
+        $restore();
+
+        $this->assertSame(1, DB::table('rippling_reach_member_pending')->where('userid', $member->id)->count(), 'the queue row survives a failed evaluation');
+
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertTrue($this->ledgered($msgid, $member->id), 'the retried member is mailed');
+        $this->assertSame(0, DB::table('rippling_reach_member_pending')->where('userid', $member->id)->count());
+    }
+
+    /**
+     * A member row that fails for its own reasons goes to the back of the queue, so it cannot sit at
+     * the head of every batch and starve the rows behind it.
+     */
+    public function test_drain_moves_a_failing_member_row_to_the_back_of_the_queue(): void
+    {
+        [, $group] = $this->seedSettledPostOutsideThePostPass();
+        $failing = $this->createTestUser();
+        $this->createMembership($failing, $group);
+        $this->setMyLocation($failing, 51.5, -0.1);
+        $waiting = $this->createTestUser();
+        ReachMemberQueueService::enqueue($failing->id, ReachMemberQueueService::REASON_JOINED);
+        ReachMemberQueueService::enqueue($waiting->id, ReachMemberQueueService::REASON_JOINED);
+        DB::table('rippling_reach_member_pending')->where('userid', $failing->id)->update(['added' => now()->subHour()]);
+        DB::table('rippling_reach_member_pending')->where('userid', $waiting->id)->update(['added' => now()->subMinutes(30)]);
+
+        $restore = $this->breakReachEvaluation();
+        $this->service->sendReachDigests(null, false, 0, 1);
+        $restore();
+
+        $rows = DB::table('rippling_reach_member_pending')->orderBy('added')->orderBy('id')->pluck('userid')->map(fn ($v) => (int) $v)->all();
+        $this->assertSame([(int) $failing->id], $rows, 'the member with nothing to evaluate is cleared and the failing one is still queued');
+        $added = \Illuminate\Support\Carbon::parse(DB::table('rippling_reach_member_pending')->where('userid', $failing->id)->value('added'));
+        $this->assertTrue($added->gt(now()->subMinute()), 'and it has moved to the back');
+    }
+
+    /**
+     * The routing server being down does not throw: reachArrivalBatch logs it and returns null.
+     * A pass that reads that as "nobody is reached" moves its mark and the post is never looked
+     * at again, which is the same lost mail as an exception.
+     */
+    private function breakRouting(): callable
+    {
+        $real = app(\App\Services\Ripple\ReachService::class);
+        $this->partialMock(\App\Services\Ripple\ReachService::class, function ($mock) {
+            $mock->shouldReceive('reachArrivalBatch')->andReturn(null);
+        });
+
+        return fn () => $this->app->instance(\App\Services\Ripple\ReachService::class, $real);
+    }
+
+    public function test_reach_pass_does_not_move_its_mark_when_routing_cannot_answer_and_mails_the_member_next_pass(): void
+    {
+        [$msgid, $group] = $this->seedSettledPostOutsideThePostPass();
+        DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subMinutes(5)]);
+        $member = $this->createTestUser();
+        $this->createMembership($member, $group);
+        $this->setMyLocation($member, 51.5, -0.1);
+        $markKey = UnifiedDigestService::reachMailMarkKey(0);
+        $markBefore = DB::table('config')->where('key', $markKey)->value('value');
+
+        $restore = $this->breakRouting();
+        $this->service->sendReachDigests(null, false, 0, 1);
+        $restore();
+
+        $this->assertSame($markBefore, DB::table('config')->where('key', $markKey)->value('value'), 'a pass routing could not answer leaves the mark where it was');
+        $this->assertFalse($this->ledgered($msgid, $member->id), 'precondition: the pass mailed nobody');
+
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertTrue($this->ledgered($msgid, $member->id), 'the next pass, with routing back, mails the member');
+    }
+
+    public function test_drain_keeps_the_queue_row_when_routing_cannot_answer(): void
+    {
+        [$msgid, $group] = $this->seedSettledPostOutsideThePostPass();
+        $member = $this->createTestUser();
+        $this->createMembership($member, $group);
+        $this->setMyLocation($member, 51.5, -0.1);
+        ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_JOINED);
+
+        $restore = $this->breakRouting();
+        $this->service->sendReachDigests(null, false, 0, 1);
+        $restore();
+
+        $this->assertSame(1, DB::table('rippling_reach_member_pending')->where('userid', $member->id)->count(), 'the queue row survives a routing outage');
+
+        $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertTrue($this->ledgered($msgid, $member->id), 'the retried member is mailed');
+    }
+
+    /**
+     * Routing being unreachable holds the mark, but only for 15 minutes: after that the mark moves on
+     * to this pass and the failure is logged at error level, once.
+     */
+    public function test_routing_outage_holds_the_mark_for_fifteen_minutes_then_moves_on_with_one_error(): void
+    {
+        [$msgid, $group] = $this->seedSettledPostOutsideThePostPass();
+        DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subMinutes(5)]);
+        $member = $this->createTestUser();
+        $this->createMembership($member, $group);
+        $this->setMyLocation($member, 51.5, -0.1);
+        $markKey = UnifiedDigestService::reachMailMarkKey(0);
+        $this->assertSame(15, UnifiedDigestService::REACH_MARK_MAX_HOLD_MINUTES);
+
+        $holdKey = UnifiedDigestService::reachMailHoldKey(0);
+
+        // The first failing pass, even with a mark that is hours old: held, and the hold starts.
+        $heldAt = now()->subHours(3)->toDateTimeString();
+        DB::table('config')->updateOrInsert(['key' => $markKey], ['value' => $heldAt]);
+        DB::table('config')->where('key', $holdKey)->delete();
+        \Illuminate\Support\Facades\Log::spy();
+        $restore = $this->breakRouting();
+        $this->service->sendReachDigests(null, false, 0, 1);
+        $restore();
+        $this->assertSame($heldAt, DB::table('config')->where('key', $markKey)->value('value'), 'held on the first failing pass');
+        $this->assertNotNull(DB::table('config')->where('key', $holdKey)->value('value'), 'and the hold is timed from now');
+        \Illuminate\Support\Facades\Log::shouldNotHaveReceived('error');
+
+        // Failing for 10 minutes: still held, no error line.
+        DB::table('config')->where('key', $holdKey)->update(['value' => now()->subMinutes(10)->toDateTimeString()]);
+        \Illuminate\Support\Facades\Log::spy();
+        $restore = $this->breakRouting();
+        $this->service->sendReachDigests(null, false, 0, 1);
+        $restore();
+        $this->assertSame($heldAt, DB::table('config')->where('key', $markKey)->value('value'), 'held inside the window');
+        \Illuminate\Support\Facades\Log::shouldNotHaveReceived('error');
+
+        // Failing for 20 minutes: the mark moves to this pass, one error is logged and the hold clears.
+        DB::table('config')->where('key', $holdKey)->update(['value' => now()->subMinutes(20)->toDateTimeString()]);
+        \Illuminate\Support\Facades\Log::spy();
+        $restore = $this->breakRouting();
+        $this->service->sendReachDigests(null, false, 0, 1);
+        $restore();
+        $mark = \Illuminate\Support\Carbon::parse(DB::table('config')->where('key', $markKey)->value('value'));
+        $this->assertTrue($mark->gt(now()->subMinute()), 'the mark has moved on to this pass');
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')->once();
+        $this->assertNull(DB::table('config')->where('key', $holdKey)->value('value'), 'the hold is cleared');
+    }
+
+    /**
+     * A 4xx the routing service uses to reject a request will be rejected again, so it is not a
+     * retryable failure and does not hold the mark.
+     */
+    public function test_routing_rejecting_the_request_does_not_hold_the_mark(): void
+    {
+        [$msgid, $group] = $this->seedSettledPostOutsideThePostPass();
+        DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subMinutes(5)]);
+        $member = $this->createTestUser();
+        $this->createMembership($member, $group);
+        $this->setMyLocation($member, 51.5, -0.1);
+        $markKey = UnifiedDigestService::reachMailMarkKey(0);
+        $markBefore = DB::table('config')->where('key', $markKey)->value('value');
+
+        \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response(['error' => 'bad label'], 400)]);
+        $stats = $this->service->sendReachDigests(null, false, 0, 1);
+
+        $this->assertSame(0, $stats['retryable']);
+        $this->assertNotSame($markBefore, DB::table('config')->where('key', $markKey)->value('value'), 'the mark moved on');
+    }
+
+    public function test_reach_mail_goes_to_an_immediate_member_inactive_for_120_days(): void
+    {
+        // The cursor immediate path and the daily path mail anyone active within 182.5 days, so the
+        // reach mail (which delivers rippled posts instead of the cursor path) must too.
+        [$message, $member] = $this->setUpRippledPostWithReachableImmediateMember();
+        $member->lastaccess = now()->subDays(120);
+        $member->save();
+
+        $this->assertSame(1, $this->service->mailNewlyReachedForPost($message->id));
+    }
+
+    public function test_reach_mail_skips_a_member_with_a_bouncing_address(): void
+    {
+        [$message, $member] = $this->setUpRippledPostWithReachableImmediateMember();
+        $member->bouncing = 1;
+        $member->save();
+
+        $this->assertSame(0, $this->service->mailNewlyReachedForPost($message->id));
+    }
+
+    public function test_reach_mail_skips_a_member_who_turned_all_our_mail_off(): void
+    {
+        [$message, $member] = $this->setUpRippledPostWithReachableImmediateMember();
+        $member->settings = array_merge($member->settings, ['simplemail' => User::SIMPLE_MAIL_NONE]);
+        $member->save();
+
+        $this->assertSame(0, $this->service->mailNewlyReachedForPost($message->id));
+    }
+
+    public function test_cursor_immediate_digest_skips_bouncing_and_mail_off_members(): void
+    {
+        config(['freegle.digest.immediate_allowlist' => '*']);
+
+        $poster = $this->createTestUser();
+        $normal = $this->createTestUser();
+        $bouncing = $this->createTestUser(['bouncing' => 1]);
+        $mailOff = $this->createTestUser(['settings' => ['simplemail' => User::SIMPLE_MAIL_NONE]]);
+
+        $group = $this->createTestGroup();
+        foreach ([$poster, $normal, $bouncing, $mailOff] as $u) {
+            $this->createMembership($u, $group);
+        }
+        $this->seedImmediateCursor($group);
+
+        $msg = $this->createTestMessage($poster, $group, ['subject' => 'OFFER: Item (TestLocation)']);
+        $this->makeImmediateReady($msg);
+
+        $stats = $this->service->sendDigests(UnifiedDigestService::MODE_IMMEDIATE);
+
+        // The poster and the ordinary member only.
+        $this->assertEquals(2, $stats['emails_sent']);
+    }
+
+    /**
+     * A daily member with one community on a daily cadence and another set to a different frequency:
+     * the pinned post on the other community must not be pulled into the daily digest.
+     *
+     */
+    private function assertPinnedPostOnOtherCommunityNotInDailyDigest(int $otherFrequency): void
+    {
+        config(['freegle.digest.daily_allowlist' => '*']);
+
+        $recipient = $this->createTestUser();
+        $recipient->settings = ['simplemail' => User::SIMPLE_MAIL_BASIC];
+        $recipient->lastaccess = now();
+        $recipient->save();
+        $recipient->refresh();
+
+        $poster = $this->createTestUser();
+        $dailyGroup = $this->createTestGroup();
+        $otherGroup = $this->createTestGroup();
+        $this->createMembership($recipient, $dailyGroup, ['emailfrequency' => Membership::EMAIL_FREQUENCY_DAILY]);
+        $this->createMembership($recipient, $otherGroup, ['emailfrequency' => $otherFrequency]);
+
+        // Nothing new on the daily community; an open pinned post on the other one only.
+        $pinned = $this->createTestMessage($poster, $otherGroup, [
+            'subject' => 'OFFER: pinned clearance (TestLocation)',
+            'arrival' => now()->subDays(10),
+        ]);
+        DB::table('messages_pinned')->insert(['msgid' => $pinned->id]);
+
+        $stats = $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+
+        $this->assertEquals(0, $stats['emails_sent'], 'a pinned post on a community that is not on a daily cadence must not make a daily digest');
+    }
+
+    public function test_daily_digest_ignores_a_pinned_post_on_a_community_set_to_no_emails(): void
+    {
+        $this->assertPinnedPostOnOtherCommunityNotInDailyDigest(Membership::EMAIL_FREQUENCY_NEVER);
+    }
+
+    public function test_daily_digest_ignores_a_pinned_post_on_an_immediate_community(): void
+    {
+        $this->assertPinnedPostOnOtherCommunityNotInDailyDigest(Membership::EMAIL_FREQUENCY_IMMEDIATE);
+    }
+
+    public function test_daily_sponsors_come_only_from_communities_on_a_daily_cadence(): void
+    {
+        $recipient = $this->createTestUser();
+        $dailyGroup = $this->createTestGroup();
+        $neverGroup = $this->createTestGroup();
+        $this->createMembership($recipient, $dailyGroup, ['emailfrequency' => Membership::EMAIL_FREQUENCY_DAILY]);
+        $this->createMembership($recipient, $neverGroup, ['emailfrequency' => Membership::EMAIL_FREQUENCY_NEVER]);
+
+        foreach ([[$dailyGroup, 'Daily Sponsor'], [$neverGroup, 'Never Sponsor']] as [$group, $name]) {
+            DB::table('groups_sponsorship')->insert([
+                'groupid' => $group->id,
+                'name' => $name,
+                'startdate' => now()->subDay(),
+                'enddate' => now()->addMonth(),
+                'contactname' => 'Contact',
+                'contactemail' => 'sponsor@example.com',
+                'amount' => 100,
+                'visible' => TRUE,
+            ]);
+        }
+
+        $names = $this->service->getSponsorsForUser($recipient)->pluck('name')->all();
+
+        $this->assertSame(['Daily Sponsor'], $names);
+    }
+
+    public function test_daily_run_carries_on_past_a_member_whose_digest_throws_an_error(): void
+    {
+        config(['freegle.digest.daily_allowlist' => '*']);
+
+        $poster = $this->createTestUser();
+        $badGroup = $this->createTestGroup();
+        $goodGroup = $this->createTestGroup();
+
+        // Created first, so it is reached first. An approved Offer with no subject on this member's
+        // community makes building their digest throw a TypeError, which is an Error and not an
+        // Exception.
+        $broken = $this->createTestUser(['settings' => ['simplemail' => User::SIMPLE_MAIL_BASIC], 'lastaccess' => now()]);
+        $this->createMembership($broken, $badGroup, ['emailfrequency' => Membership::EMAIL_FREQUENCY_DAILY]);
+        $this->createTestMessage($poster, $badGroup, ['subject' => null, 'arrival' => now()->subHours(1)]);
+
+        $fine = $this->createTestUser(['settings' => ['simplemail' => User::SIMPLE_MAIL_BASIC], 'lastaccess' => now()]);
+        $this->createMembership($fine, $goodGroup, ['emailfrequency' => Membership::EMAIL_FREQUENCY_DAILY]);
+        $this->createTestMessage($poster, $goodGroup, ['subject' => 'OFFER: Good item (TestLocation)', 'arrival' => now()->subHours(1)]);
+
+        $stats = $this->service->sendDigests(UnifiedDigestService::MODE_DAILY);
+
+        $this->assertEquals(2, $stats['users_processed'], 'one member\'s bad data must not end the run for the rest');
+        $this->assertGreaterThanOrEqual(1, $stats['emails_sent'], 'the member with good data still gets their digest');
     }
 }

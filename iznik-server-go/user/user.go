@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -27,12 +28,15 @@ import (
 	"github.com/freegle/iznik-server-go/reachqueue"
 	"github.com/freegle/iznik-server-go/rippling"
 	"github.com/freegle/iznik-server-go/roadblur"
+	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
 	"github.com/freegle/iznik-server-go/sso"
 	"github.com/freegle/iznik-server-go/utils"
+	"github.com/go-sql-driver/mysql"
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v4"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/plugin/dbresolver"
 )
 
 type Aboutme struct {
@@ -607,6 +611,11 @@ func ApplySettingsDefaultsToJSON(settings json.RawMessage, systemrole string) js
 
 	var m map[string]interface{}
 	if err := json.Unmarshal(settings, &m); err != nil {
+		return settings
+	}
+	// The JSON literal null unmarshals without error and leaves the map nil. Writing a default into a nil
+	// map panics, so settings stored as null are returned as they are, like empty settings above.
+	if m == nil {
 		return settings
 	}
 
@@ -1302,7 +1311,10 @@ func SearchUsers(c *fiber.Ctx) error {
 	// parenthesised UNION is the "table", so it renders verbatim rather than
 	// being quoted as an identifier.
 	db.Table("("+
-		"(SELECT userid FROM users_emails WHERE email LIKE ? OR canon LIKE ? OR backwards LIKE ?) "+
+		// userid is nullable: an address row with no account must not be selected, or its
+		// NULL (which sorts first) makes the whole result fail to scan and the search
+		// comes back empty.
+		"(SELECT userid FROM users_emails WHERE (email LIKE ? OR canon LIKE ? OR backwards LIKE ?) AND userid IS NOT NULL) "+
 		"UNION "+
 		// firstname/lastname and their concatenation as well as fullname: LoveJunk-origin
 		// members have fullname NULL and their name split across the two columns, and the
@@ -2024,6 +2036,11 @@ func handleAddEmail(c *fiber.Ctx, db *gorm.DB, myid uint64, req UserPostRequest)
 		if !auth.IsAdminOrSupport(myid) {
 			return fiber.NewError(fiber.StatusForbidden, "You cannot administer those users")
 		}
+		// An address is a way to reset the password and log in as the account, so it follows the
+		// impersonation rule: Admin may change anyone's, Support only an account with no system role.
+		if !auth.IsAdmin(myid) && auth.IsSystemMod(targetID) {
+			return fiber.NewError(fiber.StatusForbidden, "Only Admin can add an email to a moderator, Support or Admin account")
+		}
 	}
 
 	// Check if email already exists in the table.
@@ -2059,6 +2076,11 @@ func handleAddEmail(c *fiber.Ctx, db *gorm.DB, myid uint64, req UserPostRequest)
 			// Email is used by a different user.
 			if !auth.IsAdminOrSupport(myid) {
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"ret": 3, "status": "Email already used"})
+			}
+			// Taking an address off a moderator, Support or Admin account is the same as adding one
+			// to it: only Admin may.
+			if !auth.IsAdmin(myid) && auth.IsSystemMod(*existingUID) {
+				return fiber.NewError(fiber.StatusForbidden, "Only Admin can take an email from a moderator, Support or Admin account")
 			}
 		}
 
@@ -2220,6 +2242,20 @@ type UserDeleteRequest struct {
 	ID uint64 `json:"id"`
 }
 
+// errNoNewUserID is returned inside the signup transaction when the insert gave no id back.
+var errNoNewUserID = errors.New("no id returned for the new user")
+
+// isDuplicateEmail is true when err is MySQL's duplicate entry error (1062) on the address
+// key of users_emails. MySQL 8 names the key "users_emails.email"; MySQL 5.7, Percona and
+// MariaDB name it just "email".
+func isDuplicateEmail(err error) bool {
+	var me *mysql.MySQLError
+	if !errors.As(err, &me) || me.Number != 1062 {
+		return false
+	}
+	return strings.Contains(me.Message, "for key 'email'") || strings.Contains(me.Message, "for key 'users_emails.email'")
+}
+
 // PutUser creates a new user (signup).
 //
 // @Summary Create/signup a new user
@@ -2249,11 +2285,10 @@ func PutUser(c *fiber.Ctx) error {
 	emailhygiene.Report(email, "user.PutUser", 0)
 	db := database.DBConn
 
-	// Check if email already exists.
-	var existingUID uint64
-	db.Table("users_emails").Select("userid").Where("email = ?", email).Limit(1).Scan(&existingUID)
-
-	if existingUID > 0 {
+	// What to answer when the address already belongs to an account. Used both when the
+	// address is found up front and when another signup for the same address wins the race
+	// between that check and our insert.
+	respondExisting := func(existingUID uint64) error {
 		// Authenticated callers (e.g. moderators using Add Member in ModTools) get the existing
 		// user's ID back — idempotent, mirrors PHP v1 behaviour for mods.
 		myid := WhoAmI(c)
@@ -2281,6 +2316,14 @@ func PutUser(c *fiber.Ctx) error {
 			"ret":    2,
 			"status": "That email is already in use",
 		})
+	}
+
+	// Check if email already exists. userid is nullable, so an address with no account reads as 0.
+	var existingUID uint64
+	db.Table("users_emails").Select("COALESCE(userid, 0)").Where("email = ?", email).Limit(1).Scan(&existingUID)
+
+	if existingUID > 0 {
+		return respondExisting(existingUID)
 	}
 
 	// Build display name from parts.
@@ -2311,33 +2354,10 @@ func PutUser(c *fiber.Ctx) error {
 	// SELECT LAST_INSERT_ID() query, so no connection-pool race. See
 	// test/insertid_gorm_writeback_test.go, which proves this against the
 	// real database.
-	row := map[string]interface{}{
-		"fullname":  fullname,
-		"firstname": firstname,
-		"lastname":  lastname,
-		"added":     gorm.Expr("NOW()"),
-	}
-	if err := db.Table("users").Create(row).Error; err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, "Failed to create user")
-	}
-
-	newUserIDInt, _ := row["@id"].(int64)
-	if newUserIDInt == 0 {
-		return fiber.NewError(fiber.StatusInternalServerError, "Failed to get new user ID")
-	}
-	newUserID := uint64(newUserIDInt)
-
-	// Add email.
-	canon := CanonicalizeEmail(email)
-	db.Table("users_emails").Create(map[string]interface{}{
-		"userid":    newUserID,
-		"email":     email,
-		"preferred": gorm.Expr("1"),
-		"validated": gorm.Expr("NOW()"),
-		"canon":     canon,
-		"backwards": reverseString(canon),
-	})
-
+	//
+	// The user and its address go in together. users_emails.email is unique, so when two
+	// signups for one address race, the loser's insert fails; inside a transaction that
+	// rolls its user row back too, instead of leaving an account with no address.
 	// Generate random password if none provided (for email-only signup).
 	// The client shows this to the user in the welcome modal.
 	password := req.Password
@@ -2353,13 +2373,115 @@ func PutUser(c *fiber.Ctx) error {
 	h := sha1.New()
 	h.Write([]byte(password + salt))
 	hashed := hex.EncodeToString(h.Sum(nil))
-	db.Table("users_logins").Create(map[string]interface{}{
-		"userid":      newUserID,
-		"type":        utils.LOGIN_TYPE_NATIVE,
-		"uid":         newUserID,
-		"credentials": hashed,
-		"salt":        salt,
-	})
+
+	canon := CanonicalizeEmail(email)
+	var newUserID uint64
+
+	// The password goes in with the account and its address. A signup that loses the race reads
+	// the winner as soon as its address commits and checks the password it was given, so the
+	// password must not arrive later than the address.
+	createLogin := func(tx *gorm.DB) error {
+		return tx.Table("users_logins").Create(map[string]interface{}{
+			"userid":      newUserID,
+			"type":        utils.LOGIN_TYPE_NATIVE,
+			"uid":         newUserID,
+			"credentials": hashed,
+			"salt":        salt,
+		}).Error
+	}
+
+	createUserAndAddress := func() error {
+		// Built afresh each time: GORM writes the new id back into this map.
+		row := map[string]interface{}{
+			"fullname":  fullname,
+			"firstname": firstname,
+			"lastname":  lastname,
+			"added":     gorm.Expr("NOW()"),
+		}
+
+		return db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Table("users").Create(row).Error; err != nil {
+				return err
+			}
+
+			newUserIDInt, _ := row["@id"].(int64)
+			if newUserIDInt == 0 {
+				return errNoNewUserID
+			}
+			newUserID = uint64(newUserIDInt)
+
+			// Insert first. Looking for an orphan to claim before inserting would take a gap
+			// lock on a row that is not there, and two racing signups would deadlock on it.
+			// A duplicate here is an answer, not a fault: the address is taken, handled below.
+			insertErr := tx.WithContext(sentrylogpackage.ExpectDuplicate(tx.Statement.Context, "users_emails", "email")).Table("users_emails").Create(map[string]interface{}{
+				"userid":    newUserID,
+				"email":     email,
+				"preferred": gorm.Expr("1"),
+				"validated": gorm.Expr("NOW()"),
+				"canon":     canon,
+				"backwards": reverseString(canon),
+			}).Error
+			if insertErr == nil {
+				return createLogin(tx)
+			}
+			if !isDuplicateEmail(insertErr) {
+				return insertErr
+			}
+
+			// The address is already there. If it belongs to no account (userid NULL), take
+			// it over; a failed statement leaves this transaction usable. Otherwise someone
+			// else has it, and the caller answers as for an existing account.
+			claim := tx.Table("users_emails").Where("email = ? AND userid IS NULL", email).Updates(map[string]interface{}{
+				"userid":    newUserID,
+				"preferred": gorm.Expr("1"),
+				"validated": gorm.Expr("NOW()"),
+				"canon":     canon,
+				"backwards": reverseString(canon),
+			})
+			if claim.Error != nil {
+				return claim.Error
+			}
+			if claim.RowsAffected == 0 {
+				return insertErr
+			}
+
+			return createLogin(tx)
+		})
+	}
+
+	// A lost race shows up as a duplicate address, or, when two signups claim the same
+	// orphan row at once, as a deadlock. Either way the other signup has won: answer as if
+	// we had found them in the first place. A deadlock with no winner visible yet gets one
+	// more go.
+	var txErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		txErr = createUserAndAddress()
+		if txErr == nil {
+			break
+		}
+
+		lostRace := isDuplicateEmail(txErr)
+		deadlocked := database.IsDeadlockOrLockTimeout(txErr)
+		if !lostRace && !deadlocked {
+			break
+		}
+
+		var winner uint64
+		// From the write node: a replica may not have the winner's row yet.
+		db.Clauses(dbresolver.Write).Table("users_emails").Select("COALESCE(userid, 0)").Where("email = ?", email).Limit(1).Scan(&winner)
+		if winner > 0 {
+			return respondExisting(winner)
+		}
+		if lostRace {
+			break
+		}
+	}
+	if txErr != nil {
+		if errors.Is(txErr, errNoNewUserID) {
+			return fiber.NewError(fiber.StatusInternalServerError, "Failed to get new user ID")
+		}
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to create user")
+	}
 
 	// If groupid provided, add membership.
 	if req.GroupID > 0 {
@@ -2519,7 +2641,7 @@ func CheckLocationChangeVelocity(db *gorm.DB, myid uint64) {
 		return
 	}
 
-	reason := fmt.Sprintf("Changed location %d times in 24h (rippling-out reach-hopping signal)", distinct)
+	reason := fmt.Sprintf("Changed location %d times in 24h", distinct)
 
 	// Flag the user's memberships for review, but don't re-flag rows already pending (only a fresh
 	// request, or one whose previous request has already been actioned).
@@ -2707,8 +2829,14 @@ func PatchUser(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 	}
 
+	// newsfeedmodstatus is set by moderators about a member. A member cannot set
+	// their own, or a suppression could be undone with one request.
+	if req.Newsfeedmodstatus != nil && (req.ID == 0 || req.ID == myid) {
+		return fiber.NewError(fiber.StatusForbidden, "Not authorized to set newsfeedmodstatus")
+	}
+
 	// Handle newsfeedmodstatus for another user (mod action).
-	if req.Newsfeedmodstatus != nil && req.ID > 0 && req.ID != myid {
+	if req.Newsfeedmodstatus != nil {
 		// Verify caller is admin/support or mod of a shared group.
 		if !auth.IsAdminOrSupport(myid) {
 			// Check if they share a group where the caller is a mod.
@@ -2729,6 +2857,14 @@ func PatchUser(c *fiber.Ctx) error {
 
 		if lockdown.GateMod(c, myid) {
 			return nil
+		}
+
+		// newsfeedmodstatus is an ENUM; an unrecognised value would be coerced to
+		// '' by MySQL in non-strict mode.
+		switch *req.Newsfeedmodstatus {
+		case utils.NEWSFEEDMODSTATUS_UNMODERATED, utils.NEWSFEEDMODSTATUS_MODERATED, utils.NEWSFEEDMODSTATUS_SUPPRESSED:
+		default:
+			return fiber.NewError(fiber.StatusBadRequest, "Invalid newsfeedmodstatus")
 		}
 
 		db.Table("users").Where("id = ?", req.ID).Update("newsfeedmodstatus", *req.Newsfeedmodstatus)
@@ -2763,6 +2899,19 @@ func PatchUser(c *fiber.Ctx) error {
 	// TestPatchUserSettingsNonModCannotUpdateOther). This is a deliberate safe
 	// default, not the cause of the 9923 "settings won't stick" report (that was a
 	// frontend value-reading bug, fixed separately).
+
+	// Setting the password of another user is checked before anything is written, so a refused
+	// request leaves the account untouched. It needs admin/support. A new password is a way to
+	// log in as that account, so it follows the impersonation rule: Admin may change anyone's,
+	// Support only an account with no system role.
+	if req.Password != nil && *req.Password != "" && req.ID > 0 && req.ID != myid {
+		if !auth.IsAdminOrSupport(myid) {
+			return fiber.NewError(fiber.StatusForbidden, "Not authorized to set password for another user")
+		}
+		if !auth.IsAdmin(myid) && auth.IsSystemMod(req.ID) {
+			return fiber.NewError(fiber.StatusForbidden, "Only Admin can set the password of a moderator, Support or Admin account")
+		}
+	}
 
 	// Self-only updates always target the logged-in user.
 	if req.Displayname != nil {
@@ -2842,11 +2991,6 @@ func PatchUser(c *fiber.Ctx) error {
 		SaveAboutMe(db, myid, *req.Aboutme)
 	}
 
-	if req.Newsfeedmodstatus != nil {
-		// Self-update (no req.ID or req.ID == myid).
-		db.Table("users").Where("id = ?", myid).Update("newsfeedmodstatus", *req.Newsfeedmodstatus)
-	}
-
 	if req.Email != nil && *req.Email != "" {
 		// Queue email verification rather than adding directly.
 		// New addresses must be verified before being linked to the account.
@@ -2866,10 +3010,7 @@ func PatchUser(c *fiber.Ctx) error {
 	if req.Password != nil && *req.Password != "" {
 		targetID := myid
 		if req.ID > 0 && req.ID != myid {
-			// Setting password for another user requires admin/support.
-			if !auth.IsAdminOrSupport(myid) {
-				return fiber.NewError(fiber.StatusForbidden, "Not authorized to set password for another user")
-			}
+			// Permission was checked before any write, above.
 			targetID = req.ID
 		}
 
@@ -3151,9 +3292,59 @@ func handleUserUnsubscribe(c *fiber.Ctx, myid uint64, req UserPostRequest) error
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
 
+// systemRoleRank orders the system roles so a merge can be checked against the caller's own.
+func systemRoleRank(role string) int {
+	switch role {
+	case utils.SYSTEMROLE_ADMIN:
+		return 3
+	case utils.SYSTEMROLE_SUPPORT:
+		return 2
+	case utils.SYSTEMROLE_MODERATOR:
+		return 1
+	}
+
+	return 0
+}
+
+// MayMergeAccounts reports whether myid may merge the two accounts, or offer to. Admin may merge any
+// two accounts. Everyone else is held to their own system role: the merge keeps the higher system role,
+// so neither account may hold a higher system role than the person merging, which means a merge never
+// raises anyone above the person doing it. Support may therefore merge anything except an Admin
+// account, and a moderator cannot absorb a Support or Admin account, as source or as target. A
+// moderator must also moderate both accounts, and either may be their own. Two Moderator accounts may
+// be merged.
+func MayMergeAccounts(myid, id1, id2 uint64) bool {
+	var mine string
+	database.DBConn.Table("users").Where("id = ?", myid).Limit(1).Pluck("systemrole", &mine)
+
+	if mine == utils.SYSTEMROLE_ADMIN {
+		return true
+	}
+
+	var theirs []string
+	database.DBConn.Table("users").Where("id IN (?, ?)", id1, id2).Pluck("systemrole", &theirs)
+
+	if len(theirs) != 2 {
+		return false
+	}
+
+	for _, r := range theirs {
+		if systemRoleRank(r) > systemRoleRank(mine) {
+			return false
+		}
+	}
+
+	if mine == utils.SYSTEMROLE_SUPPORT {
+		return true
+	}
+
+	return IsModOfUser(myid, id1) && IsModOfUser(myid, id2)
+}
+
 // handleMerge merges user id1 (discard) into user id2 (keep).
 // UI text: "merge FROM the first user INTO the second user" → id1=discard, id2=keep.
-// Admin/Support can always merge. Moderators can merge if they moderate both users (V1 parity).
+// Admin/Support can always merge. A moderator can merge two accounts they moderate, including their
+// own, as long as neither holds a higher system role than the moderator does.
 func handleMerge(c *fiber.Ctx, myid uint64, req UserPostRequest) error {
 	// Early gate: must be at least a moderator of some group (or admin/support) to call this
 	// endpoint. This prevents unauthenticated/regular users from probing email existence.
@@ -3206,18 +3397,12 @@ func handleMerge(c *fiber.Ctx, myid uint64, req UserPostRequest) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Cannot merge a user with themselves")
 	}
 
-	// Full permission check: admin/support can always merge; moderators must moderate both users.
-	if !auth.IsAdminOrSupport(myid) && !(IsModOfUser(myid, uint64(req.ID1)) && IsModOfUser(myid, uint64(req.ID2))) {
+	if !MayMergeAccounts(myid, uint64(req.ID1), uint64(req.ID2)) {
 		return fiber.NewError(fiber.StatusForbidden, "You cannot administer those users")
 	}
 
-	// A TrashNothing member is a partner's member, not one of ours: their account is never merged
-	// with a Freegle account, whoever asks (.claude/rules/conventions.md). ModTools refuses this
-	// too, but only by looking at the email typed in, so a merge by id went straight through.
-	if isTrashNothingAccount(db, uint64(req.ID1)) != isTrashNothingAccount(db, uint64(req.ID2)) {
-		return fiber.NewError(fiber.StatusBadRequest, "You can't merge a TrashNothing member with a Freegle account. Add a note to each to say they are the same person.")
-	}
-
+	// MergeUsersTx refuses a TrashNothing account, with another or with a Freegle account, whoever
+	// asks. ModTools refuses it too, but only by looking at the email typed in.
 	if err := MergeUsersTx(db, uint64(req.ID1), uint64(req.ID2), myid); err != nil {
 		return err
 	}
@@ -3253,24 +3438,33 @@ func userOptedOutOfMerge(db *gorm.DB, id uint64) bool {
 // then id1's users row is hard-deleted after commit. byuser is recorded in
 // the merge log entries.
 //
-// This is the only account merge. The moderator merge (handleMerge), the
+// This is the only account merge. The moderator merge (handleMerge) and the
 // email-verify merge (session.PatchSession, when a member confirms an address
-// that belongs to another of their accounts) and the TN divergence heal
-// (HealTNDivergence) all come through here, so they move the same tables and
-// leave the same log rows. Do not add a cut-down copy for a new caller: the
-// email-verify path had one until October 2026, and it stranded chat rooms
-// and wrote no log row. docs/developers/reference/account-merge.md says what
-// a merge does in plain words.
+// that belongs to another of their accounts) both come through here, so they
+// move the same tables and leave the same log rows. Do not add a cut-down copy
+// for a new caller: the email-verify path had one until October 2026, and it
+// stranded chat rooms and wrote no log row.
+// docs/developers/reference/account-merge.md says what a merge does in plain words.
 func MergeUsersTx(db *gorm.DB, id1, id2, byuser uint64) error {
-	// Two different TrashNothing ids are two different TrashNothing members. Merging them keeps one
-	// id and drops the other, which loses that member for good (Discourse: pchide251 and
-	// brianandi170). Every merge path comes through here: the moderator merge and the TN
-	// divergence heal, whose own case - one twin stamped, the other not - is still allowed.
-	var tn1, tn2 *uint64
-	db.Table("users").Select("tnuserid").Where("id = ?", id1).Scan(&tn1)
-	db.Table("users").Select("tnuserid").Where("id = ?", id2).Scan(&tn2)
-	if tn1 != nil && tn2 != nil && *tn1 != *tn2 {
-		return fiber.NewError(fiber.StatusBadRequest, "These accounts belong to two different TrashNothing members and can't be merged.")
+	// TrashNothing accounts are never merged, with each other or with a Freegle account
+	// (.claude/rules/conventions.md). Only a TN id says who a TN member is, and a merge keeps one
+	// account and deletes the other with whatever it held. Two accounts of one TN member are left
+	// apart: the TN address goes to the one holding the id TN names (moveTNAlias), and the other
+	// keeps its posts and chats. Every merge path comes through here, the email-verify one included.
+	if IsTrashNothingAccount(db, id1) || IsTrashNothingAccount(db, id2) {
+		return fiber.NewError(fiber.StatusBadRequest, msgMergeTrashNothing)
+	}
+
+	// Neither is a TrashNothing account, but either can still hold a TN address that is not its
+	// preferred one. Two different usernames may be two members, and a merge cannot be undone.
+	usernames := map[string]bool{}
+	for _, id := range []uint64{id1, id2} {
+		for _, username := range tnUsernames(db, id, tnPartnerDomain) {
+			usernames[username] = true
+		}
+	}
+	if len(usernames) > 1 {
+		return fiber.NewError(fiber.StatusBadRequest, "These accounts hold two different TrashNothing usernames, so they may be two members, and can't be merged.")
 	}
 
 	// A member can set canmerge to false in their settings to stop their account being merged.
@@ -3464,12 +3658,11 @@ func MergeUsersTx(db *gorm.DB, id1, id2, byuser uint64) error {
 		Yahooid    *string
 		Systemrole string
 		Added      string
-		Tnuserid   *uint64
 	}
 	var u1Attrs, u2Attrs UserAttrs
-	tx.Table("users").Select("fullname, firstname, lastname, yahooid, systemrole, added, tnuserid").
+	tx.Table("users").Select("fullname, firstname, lastname, yahooid, systemrole, added").
 		Where("id = ?", id1).Scan(&u1Attrs)
-	tx.Table("users").Select("fullname, firstname, lastname, yahooid, systemrole, added, tnuserid").
+	tx.Table("users").Select("fullname, firstname, lastname, yahooid, systemrole, added").
 		Where("id = ?", id2).Scan(&u2Attrs)
 
 	// fullname: take id1's if id2 is NULL, skip FBUser/-owner placeholder names.
@@ -3515,11 +3708,7 @@ func MergeUsersTx(db *gorm.DB, id1, id2, byuser uint64) error {
 	// lastupdated.
 	tx.Table("users").Where("id = ?", id2).Update("lastupdated", gorm.Expr("NOW()"))
 
-	// tnuserid: transfer if id2 doesn't have one.
-	if u1Attrs.Tnuserid != nil && u2Attrs.Tnuserid == nil {
-		tx.Table("users").Where("id = ?", id1).Update("tnuserid", gorm.Expr("NULL"))
-		tx.Table("users").Where("id = ?", id2).Update("tnuserid", *u1Attrs.Tnuserid)
-	}
+	// tnuserid never moves: an account holding one is a TrashNothing account, refused above.
 
 	// Simple UPDATE IGNORE tables (V1 parity — ~25 reference tables).
 	//
@@ -3679,7 +3868,10 @@ func MergeUsersTx(db *gorm.DB, id1, id2, byuser uint64) error {
 	// Table()+Delete(nil) carries no
 	// model, so User.Deleted (a plain *time.Time, not gorm.DeletedAt) can never
 	// turn this into a soft-delete UPDATE.
-	db.Table("users").Where("id = ?", id1).Delete(nil)
+	// A deadlock here would leave the merged-away account behind, so run it again.
+	_ = database.RetryOnDeadlock("merge delete", func() error {
+		return db.Table("users").Where("id = ?", id1).Delete(nil).Error
+	})
 
 	// A moderator's Discourse account may be linked to the account that just went. Move it to the
 	// kept one now, in the background, rather than at their next sign-in, so their email and name
@@ -4068,24 +4260,27 @@ func MergedMembershipFlags(a, b MembershipFlags) MembershipFlags {
 }
 
 // TrashNothingSQL is a SQL condition that is true when the users row aliased as alias is a
-// TrashNothing member, by the same definition as isTrashNothingAccount.
+// TrashNothing member, by the same definition as IsTrashNothingAccount.
 func TrashNothingSQL(alias string) string {
 	return "(" + alias + ".tnuserid IS NOT NULL OR EXISTS (SELECT 1 FROM users_emails tne WHERE tne.userid = " +
 		alias + ".id AND tne.preferred = 1 AND tne.email LIKE '%@user.trashnothing.com'))"
 }
 
+// msgMergeTrashNothing is MergeUsersTx's refusal of a TrashNothing account.
+const msgMergeTrashNothing = "TrashNothing accounts can't be merged, with each other or with a Freegle account. Add a note to each to say they are the same person."
+
 // MergeableSidesSQL is a SQL condition that is true when the users rows aliased a and b
-// could be merged: handleMerge refuses a TrashNothing member with any other account, so a
-// related-members pair across that line is one a moderator can do nothing with.
+// could be merged: MergeUsersTx refuses any merge with a TrashNothing account in it, so a
+// related-members pair with one is a pair a moderator can do nothing with.
 func MergeableSidesSQL(a, b string) string {
-	return "(" + TrashNothingSQL(a) + " = " + TrashNothingSQL(b) + ")"
+	return "(NOT " + TrashNothingSQL(a) + " AND NOT " + TrashNothingSQL(b) + ")"
 }
 
-// isTrashNothingAccount reports whether the user is a TrashNothing member: stamped with a
+// IsTrashNothingAccount reports whether the user is a TrashNothing member: stamped with a
 // tnuserid, or with a TrashNothing address as their preferred email. A non-preferred
 // TrashNothing address does not count, since volunteers may also use TrashNothing. Same
 // definition as the membership package's, which this package cannot import.
-func isTrashNothingAccount(db *gorm.DB, userid uint64) bool {
+func IsTrashNothingAccount(db *gorm.DB, userid uint64) bool {
 	var stamped int64
 	db.Table("users").Where("id = ? AND tnuserid IS NOT NULL", userid).Count(&stamped)
 	if stamped > 0 {
