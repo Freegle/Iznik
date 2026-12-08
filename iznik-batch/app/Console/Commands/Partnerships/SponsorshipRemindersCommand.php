@@ -8,6 +8,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Chases council sponsorships that are coming up for renewal, and those that have run out
@@ -27,6 +28,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'partnerships:reminders')]
 class SponsorshipRemindersCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Partnership Reminders';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
     protected $signature = 'partnerships:reminders
                             {--days=92 : How many days ahead of expiry to warn (with --ended, how far back to look)}
                             {--type=3months : Reminder window name, recorded so each deal is chased once}

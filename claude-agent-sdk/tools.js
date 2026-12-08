@@ -28,6 +28,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const execFileP = util.promisify(execFile)
+const { mailboxesFromEnv, mailHistoryFor } = require('./mail-history')
 
 // ---------------------------------------------------------------------------
 // Read-only MySQL pool.
@@ -63,8 +64,9 @@ function getPool() {
 // on the host / in CI; see guard.test.js.
 const { guardSelect } = require('./guard')
 
-async function dbSelect(sql, maxRows = 500) {
-  const guarded = guardSelect(sql, maxRows)
+// opts.allowSecretNames is only for queries written here in the code; db_query never passes it.
+async function dbSelect(sql, maxRows = 500, opts = {}) {
+  const guarded = guardSelect(sql, maxRows, opts)
   // Fail CLOSED: take a dedicated connection and make it read-only + time-bounded
   // BEFORE running the query; if that can't be set, abort rather than run writable.
   const conn = await getPool().getConnection()
@@ -253,16 +255,16 @@ const API_URL = process.env.API_URL || 'http://apiv2.localhost:8192'
 // more concurrent builds onto the server.
 //
 // Key mode (the support first pass, which has no moderator session): pass `key` and the dump is
-// requested with the key in the X-Dump-Key header and the case id in X-Freegle-Case, never in the URL,
+// requested with the key in the X-Dump-Key header and the referral id in X-Freegle-Referral, never in the URL,
 // so it cannot reach an access log. `signal` stops the fetch when the caller's deadline passes. A refused
 // dump throws an error carrying `status`.
-async function fetchUserDump({ userId, jwt, since = '90d', include = 'db,loki,sentry', onProgress, key, caseId, signal }) {
+async function fetchUserDump({ userId, jwt, since = '90d', include = 'db,loki,sentry', onProgress, key, referralId, signal }) {
   const base = `${API_URL}/api/modtools/user/${userId}/dump?format=framed&include=${encodeURIComponent(include)}&since=${encodeURIComponent(since)}`
   const url = key ? base : `${base}&jwt=${encodeURIComponent(jwt || '')}`
   const headers = { 'accept-encoding': 'identity' }
   if (key) {
     headers['X-Dump-Key'] = key
-    if (caseId) headers['X-Freegle-Case'] = String(caseId)
+    if (referralId) headers['X-Freegle-Referral'] = String(referralId)
   }
 
   // Inactivity-based abort, not a fixed overall deadline: a healthy framed
@@ -456,7 +458,7 @@ async function prefetchDump({ userId, jwt, since = '90d', fetchDump } = {}) {
 // ---------------------------------------------------------------------------
 function buildTools(ctx) {
   // ctx: { jwt, userId (selected member or 0), progress }, plus for the first pass, which has no login:
-  // { dumpKey, caseId, signal, onDumpRefused } so the dump is fetched with the key, stops at its
+  // { dumpKey, referralId, signal, onDumpRefused } so the dump is fetched with the key, stops at its
   // deadline, and a refused key or a held export is reported rather than worked around.
   const state = { dumpFile: null, privateDumps: {} }
   const p = ctx.progress || (() => {})
@@ -465,16 +467,24 @@ function buildTools(ctx) {
 
   const identify_user = tool(
     'identify_user',
-    'Resolve a member from an email, user id, or name. Returns the user id, ALL their email addresses ' +
-      '(including any Apple private-relay @privaterelay.appleid.com addresses), login methods, and account status. ' +
-      'Use this first when the member is given by email/name rather than id.',
+    'Resolve a member from an email, part of an email, a phone number, user id, or name. Returns the user id, ' +
+      'ALL their email addresses (including any Apple private-relay @privaterelay.appleid.com addresses), login ' +
+      'methods, and account status. Use this first when the member is given by email/name rather than id. When ' +
+      'several members match part of an email or a phone number, it lists them instead.',
     {
       email: z.string().optional().describe('Email address (checks users_emails, not users)'),
+      email_part: z
+        .string()
+        .optional()
+        .describe('Part of an email address, at least 4 characters, when only part is known or it may be mistyped'),
+      phone: z.string().optional().describe('Phone number in any format; matched on its last 10 digits'),
       userid: z.number().optional().describe('Numeric user id'),
       name: z.string().optional().describe('Display name (fuzzy)'),
     },
     async (a) => {
       try {
+        // A LIKE pattern from the member's text: % and _ in it are literal characters.
+        const likeLiteral = (s) => String(s).replace(/[\\%_]/g, '\\$&')
         let id = a.userid
         if (!id && a.email) {
           const r = await dbSelect(
@@ -482,6 +492,29 @@ function buildTools(ctx) {
              WHERE ue.email=${getPool().escape(a.email)} AND u.deleted IS NULL LIMIT 1`
           )
           id = r[0]?.id
+        }
+        if (!id && a.email_part) {
+          const part = String(a.email_part).trim()
+          if (part.length < 4) return err('email_part needs at least 4 characters')
+          const r = await dbSelect(
+            `SELECT u.id, ue.email FROM users u JOIN users_emails ue ON ue.userid=u.id
+             WHERE ue.email LIKE ${getPool().escape('%' + likeLiteral(part) + '%')} AND u.deleted IS NULL
+             ORDER BY u.lastaccess DESC LIMIT 10`
+          )
+          if (new Set(r.map((x) => x.id)).size === 1) id = r[0].id
+          else if (r.length > 1) return text({ ambiguous: r })
+        }
+        if (!id && a.phone) {
+          // Stored as entered for SMS, e.g. +447700900123 or 07700900123: the last 10 digits are the same.
+          const digits = String(a.phone).replace(/\D/g, '')
+          if (digits.length < 9) return err('phone needs at least 9 digits')
+          const r = await dbSelect(
+            `SELECT u.id, up.number FROM users u JOIN users_phones up ON up.userid=u.id
+             WHERE up.number LIKE ${getPool().escape('%' + digits.slice(-10))} AND u.deleted IS NULL
+             ORDER BY u.lastaccess DESC LIMIT 10`
+          )
+          if (new Set(r.map((x) => x.id)).size === 1) id = r[0].id
+          else if (r.length > 1) return text({ ambiguous: r })
         }
         if (!id && a.name) {
           const r = await dbSelect(
@@ -497,7 +530,10 @@ function buildTools(ctx) {
                     deleted IS NOT NULL AS in_limbo, forgotten IS NOT NULL AS purged FROM users WHERE id=${id}`),
           dbSelect(`SELECT email, preferred, validated IS NOT NULL AS confirmed, bounced,
                     email LIKE '%@privaterelay.appleid.com' AS apple_relay FROM users_emails WHERE userid=${id}`),
-          dbSelect(`SELECT type, credentials IS NOT NULL AS has_password, lastaccess FROM users_logins WHERE userid=${id}`),
+          // Names the secret table and column but returns only whether a password exists.
+          dbSelect(`SELECT type, credentials IS NOT NULL AS has_password, lastaccess FROM users_logins WHERE userid=${id}`, 500, {
+            allowSecretNames: true,
+          }),
         ])
         return text({ userid: id, profile: profile[0], emails, logins })
       } catch (e) {
@@ -538,7 +574,7 @@ function buildTools(ctx) {
           p('tool', `Downloading full snapshot for user ${id}…`)
           let file
           try {
-            file = await fetchUserDump({ userId: id, key: ctx.dumpKey, caseId: ctx.caseId, signal: ctx.signal, since })
+            file = await fetchUserDump({ userId: id, key: ctx.dumpKey, referralId: ctx.referralId, signal: ctx.signal, since })
           } catch (e) {
             // A refused key or a held export is not something to work around: the first pass stops.
             if (e && [401, 403, 409].includes(e.status) && ctx.onDumpRefused) ctx.onDumpRefused(e.status)
@@ -845,10 +881,38 @@ function buildTools(ctx) {
     { annotations: { readOnlyHint: true } }
   )
 
+  const support_mail_history = tool(
+    'support_mail_history',
+    'Past mail between a member and the support@ and info@ mailboxes, two years back, newest first: date, ' +
+      'mailbox, direction (in = from the member, out = to them), subject and a short excerpt of the new text. ' +
+      "Matched on the member's own email addresses. Use it to see whether they have written in before, about " +
+      'what, and what they were told.',
+    { userid: z.number().optional().describe('Member id; defaults to the selected member') },
+    async (a) => {
+      try {
+        const id = a.userid || ctx.userId
+        if (!id) return err('No member selected/provided')
+        // The first pass may read only the member in its case, as with get_user_dump.
+        if (!ctx.jwt && ctx.dumpKey && id !== ctx.userId) return err('In this run support_mail_history may only look at the member in the case')
+        audit({ mod: ctx.modId, modEmail: ctx.modEmail, target: id, tool: 'support_mail_history' })
+        p('tool', `Reading past mail with support and info for user ${id}…`)
+        return text(await mailHistoryFor(id, { signal: ctx.signal }))
+      } catch (e) {
+        return err(e.message)
+      }
+    },
+    { annotations: { readOnlyHint: true } }
+  )
+
+  // The mail tool is offered only where the mailbox passwords are set, so a run never spends a step on it
+  // for nothing.
+  const withMail = mailboxesFromEnv().length > 0
+
   return {
     tools: [
       identify_user, get_user_dump, query_dump, db_query, loki_search, sentry_search,
       discourse_search, code_history_search, git_fixed_already,
+      ...(withMail ? [support_mail_history] : []),
     ],
     names: [
       'identify_user',
@@ -860,6 +924,7 @@ function buildTools(ctx) {
       'discourse_search',
       'code_history_search',
       'git_fixed_already',
+      ...(withMail ? ['support_mail_history'] : []),
     ],
     cleanup() {
       // Cached dumps are owned by dumpCache (swept on TTL) so a follow-up
