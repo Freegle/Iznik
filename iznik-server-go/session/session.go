@@ -381,12 +381,14 @@ func handleLostPassword(c *fiber.Ctx, email string) error {
 		ID    uint64 `gorm:"column:id"`
 		Email string `gorm:"column:email"`
 	}
-	db.Table("users").
+	if err := db.Table("users").
 		Select("users.id, users_emails.email").
 		Joins("INNER JOIN users_emails ON users_emails.userid = users.id").
 		Where("users_emails.email = ?", email).
 		Limit(1).
-		Scan(&match)
+		Scan(&match).Error; err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to look up email")
+	}
 	userID := match.ID
 
 	if userID == 0 {
