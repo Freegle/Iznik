@@ -291,7 +291,7 @@ func PatchSpammer(c *fiber.Ctx) error {
 		takingHold := req.Heldby != nil
 		if changingCollection || takingHold {
 			var holderName string
-			db.Table("users").Select("fullname").Where("id = ?", *current.Heldby).Scan(&holderName)
+			db.Table("users").Select(utils.UserNameSQL).Where("id = ?", *current.Heldby).Scan(&holderName)
 			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
 				"ret":        1,
 				"status":     "Held by another moderator",

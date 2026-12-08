@@ -163,7 +163,7 @@ func PostMemberships(c *fiber.Ctx) error {
 			req.Userid, req.Groupid).Scan(&holder)
 		if holder != 0 && holder != myid {
 			var holderName string
-			db.Table("users").Select("fullname").Where("id = ?", holder).Scan(&holderName)
+			db.Table("users").Select(utils.UserNameSQL).Where("id = ?", holder).Scan(&holderName)
 			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
 				"ret":        1,
 				"status":     "Held by another moderator",

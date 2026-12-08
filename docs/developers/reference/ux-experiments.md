@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-08
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/Ux/UxExperimentService.php
@@ -643,6 +643,23 @@ without touching a live switch use any other name, for example `try-it`: nothing
 that has no switch, so members see no change. A refusal is an answer, not a fault: the
 command prints the reason and exits non-zero. A running experiment prints `ends <time>`; a stopped or
 decided one prints no end, because it has none ahead of it.
+
+### Starting several in turn
+
+Five experiments can run at once and one on a funnel, so a batch of drafts cannot all start together.
+`scripts/ux-experiment-queue.sh` starts them as places come free. It runs on the batch host every hour, ten
+minutes after the tick, and tries `ux:experiment start` for each name in its list that is still a draft, in
+the order of the list. `start` keeps its own rules, so a refusal (the cap, a busy funnel, too little traffic
+for the expected effect) is written to the log once and tried again the next hour.
+
+- It starts drafts only. It never restarts an experiment that has run, and never stops or creates one.
+- An experiment refused for too little traffic stays a draft until someone raises its expected effect or
+  removes it; the log names it.
+- The second experiment of a funnel waits while the first is running or adopted. An adopted change is served
+  to nine members in ten until its cleanup is recorded, so the second would be measured against that.
+- It removes its own cron file when every name in its list has left draft, or after the date in the script.
+- The log is `/var/log/ux-experiment-queue.log` on the batch host. Deleting `/etc/cron.d/ux-experiment-queue`
+  stops it; the experiments already started run on.
 
 ## Running one by hand from the tab
 
