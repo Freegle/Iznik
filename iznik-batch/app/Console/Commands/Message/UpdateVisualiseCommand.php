@@ -6,10 +6,19 @@ use App\Services\VisualiseService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'messages:update-visualise')]
 class UpdateVisualiseCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Update Visualise';
+
+    const CRON_TAB_CATEGORY = 'Messages — Index';
+
+    const CRON_TAB_DESCRIPTION = 'Records taken-OFFER messages into the visualise table for the map view (one row per from→to within 30 km)';
+
     protected $signature = 'messages:update-visualise
                             {--ago=30 minutes ago : How far back to scan for taken messages}
                             {--dry-run : Log what would be inserted without writing to the database}';

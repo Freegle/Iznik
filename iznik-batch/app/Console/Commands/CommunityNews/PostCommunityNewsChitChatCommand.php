@@ -5,10 +5,17 @@ namespace App\Console\Commands\CommunityNews;
 use App\Services\CommunityNews\CommunityNewsChitChatService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'community-news:post-chitchat')]
 class PostCommunityNewsChitChatCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Community News: ChitChat';
+
+    const CRON_TAB_CATEGORY = 'Newsfeed';
+
     protected $signature = 'community-news:post-chitchat
                             {--area= : Only post for this area id}
                             {--count= : How many items to post per area this run (default: config)}

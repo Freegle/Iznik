@@ -34,6 +34,9 @@ return [
     // Don't send PII by default.
     'send_default_pii' => false,
 
+    // One issue per failing scheduled command, not one for all of them (App\Console\ScheduledCommandFailure).
+    'before_send' => [\App\Console\ScheduledCommandFailure::class, 'beforeSend'],
+
     // Disable all breadcrumbs - we only want exceptions and error logs.
     'breadcrumbs' => [
         'logs' => false,

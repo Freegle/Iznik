@@ -14,7 +14,7 @@ import { setActivePinia, createPinia } from 'pinia'
 // ~/stores/auth → tests/unit/mocks/auth-store.js (for component tests).
 // This test needs the real store implementation.
 import { useAuthStore } from '~/stores/auth.js'
-import { abortAllPendingRequests } from '~/api/BaseAPI'
+import { abortAllPendingRequests, exitLogoutMode } from '~/api/BaseAPI'
 import { flowCalls, resetFlowCalls } from '../helpers/flowTelemetryMock'
 import { ROLE_MEMBER, ROLE_OWNER } from '~/constants'
 
@@ -141,6 +141,7 @@ const mockMobileStore = {
   acceptedMobilePushId: false,
   isiOS: false,
   deviceuserinfo: 'test-device',
+  appVersion: null,
 }
 vi.mock('~/stores/mobile', () => ({
   useMobileStore: () => mockMobileStore,
@@ -192,6 +193,7 @@ describe('auth store', () => {
       acceptedMobilePushId: false,
       isiOS: false,
       deviceuserinfo: 'test-device',
+      appVersion: null,
     })
     Object.assign(mockMiscStore, {
       modtools: false,
@@ -542,6 +544,14 @@ describe('auth store', () => {
       expect(store.loggedInEver).toBe(true)
     })
 
+    it('leaves logout mode when the sign-out call fails, so later requests are not aborted', async () => {
+      mockLogout.mockRejectedValueOnce(new Error('network down'))
+
+      await expect(store.logout()).rejects.toThrow('network down')
+
+      expect(exitLogoutMode).toHaveBeenCalled()
+    })
+
     it('clears the transferable session, so a device restore does not sign us back in', async () => {
       mockLogin.mockResolvedValue({ jwt: 'jwt', persistent: 'p' })
       mockFetchv2.mockResolvedValue({ me: { id: 1 }, groups: [] })
@@ -659,6 +669,28 @@ describe('auth store', () => {
       expect(result.unknown).toBe(false)
     })
 
+    it('passes on which provider a social-login-only account uses', async () => {
+      mockLostPassword.mockResolvedValue({
+        ret: 1,
+        socialSignin: true,
+        providers: ['Google'],
+      })
+      const result = await store.lostPassword('social@test.com')
+      expect(result.providers).toEqual(['Google'])
+    })
+
+    it('falls back to Google or Facebook when the server does not name the provider', async () => {
+      mockLostPassword.mockResolvedValue({ ret: 1, socialSignin: true })
+      const result = await store.lostPassword('social@test.com')
+      expect(result.providers).toEqual(['Google', 'Facebook'])
+    })
+
+    it('returns no providers for an ordinary account', async () => {
+      mockLostPassword.mockResolvedValue({ ret: 0 })
+      const result = await store.lostPassword('test@test.com')
+      expect(result.providers).toEqual([])
+    })
+
     it('returns worked=false on other errors', async () => {
       mockLostPassword.mockRejectedValue(new Error('network'))
       const result = await store.lostPassword('test@test.com')
@@ -676,16 +708,15 @@ describe('auth store', () => {
   // user existed and their JWT signature was valid.
   //
   // At the store boundary this surfaces as saveAndGet rejecting, with
-  // BaseAPI having already wiped auth (simulated here by clearing the
-  // auth state as BaseAPI's 401 path does).
+  // the auth state having been cleared (simulated here by clearing it).
   describe('forgot-password PATCH /session 401 repro', () => {
     it('saveAndGet rejects and leaves auth wiped when PATCH /session returns 401', async () => {
       // User just landed via ?u=X&k=KEY link; u/k login set fresh auth.
       store.setAuth('jwt-from-u-k-login', 'persistent-from-u-k-login')
 
       // Simulate the production scenario: the server returns 401 for the
-      // PATCH. BaseAPI's real implementation would wipe auth before the
-      // error propagates up to the store — emulate that here.
+      // PATCH. Emulate the auth state being cleared before the error
+      // propagates up to the store.
       mockSave.mockImplementation(() => {
         store.setAuth(null, null)
         store.setUser(null)
@@ -713,6 +744,21 @@ describe('auth store', () => {
 
       expect(store.auth.jwt).toBe('valid-jwt')
       expect(store.user.id).toBe(42)
+    })
+  })
+
+  // The server answers a refused validation key with HTTP 200 and ret 11, so the
+  // confirm-email page only sees a failure if saveAndGet turns that into a rejection.
+  describe('saveAndGet with a validation key the server refuses', () => {
+    it('rejects when PATCH /session answers ret 11', async () => {
+      store.setAuth('valid-jwt', 'valid-persistent')
+      mockSave.mockResolvedValue({
+        ret: 11,
+        status: 'Validation key not found',
+      })
+      mockFetchv2.mockResolvedValue({ me: { id: 42 }, groups: [] })
+
+      await expect(store.saveAndGet({ key: 'made-up-key' })).rejects.toThrow()
     })
   })
 
@@ -829,6 +875,30 @@ describe('auth store', () => {
 
       expect(mockSetAppOutOfDate).not.toHaveBeenCalled()
       expect(store.user.id).toBe(5)
+    })
+  })
+
+  describe('fetchUser reports the installed app version', () => {
+    it('sends the app version on the session call, so the server records it', async () => {
+      store.setAuth('valid-jwt', 'valid-persistent')
+      mockMobileStore.appVersion = '3.2.28'
+      mockFetchv2.mockResolvedValue({ me: { id: 5 }, groups: [] })
+
+      await store.fetchUser()
+
+      expect(mockFetchv2).toHaveBeenCalledWith(
+        expect.objectContaining({ appversion: '3.2.28' }),
+        false
+      )
+    })
+
+    it('sends no app version from the website', async () => {
+      store.setAuth('valid-jwt', 'valid-persistent')
+      mockFetchv2.mockResolvedValue({ me: { id: 5 }, groups: [] })
+
+      await store.fetchUser()
+
+      expect(mockFetchv2.mock.calls[0][0]).not.toHaveProperty('appversion')
     })
   })
 
@@ -1287,10 +1357,15 @@ describe('auth store', () => {
       expect(mockMiscStore.marketingConsentTicked).toBe(false)
     })
 
-    it('leaves the profile alone when the box was not ticked', async () => {
-      for (const marketingconsent of [false, true]) {
+    it('leaves the profile alone when the box was unticked or the form was never shown', async () => {
+      for (const [marketingconsent, ticked] of [
+        [false, false],
+        [true, false],
+        [false, null],
+        [true, null],
+      ]) {
         store.setAuth('valid-jwt', 'valid-persistent')
-        mockMiscStore.marketingConsentTicked = false
+        mockMiscStore.marketingConsentTicked = ticked
         mockFetchv2.mockResolvedValue({
           me: { id: 1, marketingconsent },
           groups: [],

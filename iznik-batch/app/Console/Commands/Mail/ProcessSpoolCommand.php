@@ -6,10 +6,19 @@ use App\Services\EmailSpoolerService;
 use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:spool:process')]
 class ProcessSpoolCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Spool Cleanup';
+
+    const CRON_TAB_CATEGORY = 'Cleanup';
+
+    const CRON_TAB_DESCRIPTION = 'Cleans up sent emails older than 7 days from the spool directory. The spool itself is processed continuously by supervisor, not the schedule';
+
     use GracefulShutdown;
 
     protected $signature = 'mail:spool:process

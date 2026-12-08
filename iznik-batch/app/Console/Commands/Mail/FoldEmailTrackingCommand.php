@@ -7,6 +7,7 @@ use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Apply the email tracking journal (image loads and pixel opens appended by the Go delivery
@@ -20,6 +21,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'mail:tracking:fold')]
 class FoldEmailTrackingCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Email Tracking Fold';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
+    const CRON_TAB_DESCRIPTION = 'Applies the email tracking journal (image loads and pixel opens) to email_tracking and email_tracking_images, then marks digest posts seen for the opens it applied';
+
     protected $signature = 'mail:tracking:fold
         {--chunk=5000 : Journal rows applied per transaction}
         {--pause-ms=100 : Pause between chunks, to leave room for the other cluster nodes to apply them}

@@ -7,10 +7,19 @@ use Illuminate\Console\Command;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'integrations:sync-restartproject')]
 class SyncRestartProjectCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Restart Project Sync';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    const CRON_TAB_DESCRIPTION = 'Imports upcoming Restart Project repair café events into community events';
+
     protected $signature = 'integrations:sync-restartproject
                             {--dry-run : Log what would change without writing to the database}';
 

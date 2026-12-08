@@ -5,10 +5,19 @@ namespace App\Console\Commands\Notification;
 use App\Services\NotificationExhortService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'notifications:exhort')]
 class ExhortUsersCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Exhort Active Users';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
+    const CRON_TAB_DESCRIPTION = 'On-site notification nudge (default "Tell us your Freegle story!") to recently-active established users; 90-day per-user cooldown';
+
     protected $signature = 'notifications:exhort
                             {--url= : URL of the page to link to (default: stories page)}
                             {--title= : Notification title (default: stories prompt)}
