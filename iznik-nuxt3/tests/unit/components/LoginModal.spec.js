@@ -1474,6 +1474,17 @@ describe('LoginModal', () => {
       expect(wrapper.text()).not.toContain('above instead')
     })
 
+    it('does not send a member who joined with Google to Forgot password', async () => {
+      // Forgot password turns a Google-only account back to the Google button,
+      // so pointing there from here would go round in a circle.
+      const wrapper = await openWithGmail()
+
+      await vi.advanceTimersByTimeAsync(10000)
+
+      expect(wrapper.text()).toContain('reload the page')
+      expect(wrapper.text()).not.toContain('If you have never set a password')
+    })
+
     it('reports the failure, so it does not need a support ticket to find', async () => {
       await openWithGmail()
 

@@ -93,3 +93,29 @@ func TestLostPasswordOAuthOnlyUserReturnsNoPasswordStatus(t *testing.T) {
 			"socialSignin must be true for OAuth-only accounts")
 	}
 }
+
+// A member who joined with Google or Facebook signs in with that button, not a
+// password. The response names the provider so the page can tell them which
+// button to use, and no login link is sent.
+func TestLostPasswordSocialOnlyUserIsToldWhichProvider(t *testing.T) {
+	for _, loginType := range []string{utils.LOGIN_TYPE_GOOGLE, utils.LOGIN_TYPE_FACEBOOK} {
+		t.Run(loginType, func(t *testing.T) {
+			prefix := uniquePrefix("lostpass_provider_" + loginType)
+			userID, email := createOAuthOnlyUser(t, prefix)
+			db := database.DBConn
+			require.NoError(t, db.Exec("UPDATE users_logins SET type = ? WHERE userid = ?", loginType, userID).Error)
+
+			result := postLostPassword(t, email)
+
+			assert.Equal(t, float64(1), result["ret"])
+			assert.Equal(t, true, result["socialSignin"])
+			assert.Equal(t, []interface{}{loginType}, result["providers"],
+				"the response must say which provider the member joined with")
+			assert.NotContains(t, result["status"], "Yahoo", "there is no Yahoo sign in any more")
+
+			var taskCount int64
+			db.Raw("SELECT COUNT(*) FROM background_tasks WHERE task_type = 'email_forgot_password' AND JSON_EXTRACT(data, '$.user_id') = ?", userID).Scan(&taskCount)
+			assert.Equal(t, int64(0), taskCount, "no login link is sent to a member who signs in with "+loginType)
+		})
+	}
+}

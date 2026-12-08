@@ -42,6 +42,11 @@ function mountPage() {
           props: ['modelValue', 'variant'],
         },
         'b-row': { template: '<div><slot /></div>' },
+        'b-button': {
+          template:
+            '<button class="b-button" @click="$emit(\'click\')"><slot /></button>',
+          emits: ['click'],
+        },
         'b-col': { template: '<div><slot /></div>' },
       },
     },
@@ -96,6 +101,58 @@ describe('pages/forgot.vue', () => {
     await wrapper.vm.$nextTick()
 
     expect(wrapper.text()).toContain("We don't know that email address")
+  })
+
+  it('tells a member who joined with Google to sign in with Google', async () => {
+    // A Google-only account has no password to reset. The page must say so,
+    // not show "Something went wrong".
+    globalThis.__mockAuthStore.lostPassword = vi.fn().mockResolvedValue({
+      worked: false,
+      unknown: false,
+      providers: ['Google'],
+    })
+
+    const wrapper = mountPage()
+
+    await wrapper.find('.email-input').trigger('input')
+    await wrapper.find('.spin-button').trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.text()).toContain('You joined Freegle with Google')
+    expect(wrapper.text()).not.toContain('Something went wrong')
+  })
+
+  it('names Facebook for a member who joined with Facebook', async () => {
+    globalThis.__mockAuthStore.lostPassword = vi.fn().mockResolvedValue({
+      worked: false,
+      unknown: false,
+      providers: ['Facebook'],
+    })
+
+    const wrapper = mountPage()
+
+    await wrapper.find('.email-input').trigger('input')
+    await wrapper.find('.spin-button').trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.text()).toContain('You joined Freegle with Facebook')
+  })
+
+  it('opens the login box from the social sign-in message', async () => {
+    globalThis.__mockAuthStore.lostPassword = vi.fn().mockResolvedValue({
+      worked: false,
+      unknown: false,
+      providers: ['Google'],
+    })
+
+    const wrapper = mountPage()
+
+    await wrapper.find('.email-input').trigger('input')
+    await wrapper.find('.spin-button').trigger('click')
+    await wrapper.vm.$nextTick()
+    await wrapper.find('.b-button').trigger('click')
+
+    expect(globalThis.__mockAuthStore.forceLogin).toBe(true)
   })
 
   it('shows the generic error alert on any other failure', async () => {
