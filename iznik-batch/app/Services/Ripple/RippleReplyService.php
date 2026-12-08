@@ -625,7 +625,13 @@ class RippleReplyService
 
         // The push queued when the reply was processed was dropped while it was held (see
         // PushNotificationService::notifyChatMessage), so the poster is pushed now.
-        $chatmsgid = (int) DB::table('rippling_held_replies')->where('id', $ripplingRowId)->value('chatmsgid');
+        // A reply the chat processor has not reached yet is pushed by the processor when it gets there.
+        $chatmsgid = (int) DB::table('rippling_held_replies as rhr')
+            ->join('chat_messages as cm', 'cm.id', '=', 'rhr.chatmsgid')
+            ->where('rhr.id', $ripplingRowId)
+            ->where('cm.processingrequired', 0)
+            ->where('cm.processingsuccessful', 1)
+            ->value('rhr.chatmsgid');
         if ($chatmsgid > 0) {
             BackgroundTask::create([
                 'task_type' => BackgroundTask::TASK_PUSH_NOTIFY_CHAT_MESSAGE,
