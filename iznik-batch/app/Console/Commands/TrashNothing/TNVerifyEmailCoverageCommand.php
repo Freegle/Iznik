@@ -16,6 +16,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Verifies that every TN post which arrived by email was also ingested via the
@@ -39,6 +40,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'tn:verify-email-coverage')]
 class TNVerifyEmailCoverageCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'TN Email Coverage';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
     protected $signature = 'tn:verify-email-coverage
                             {--from= : Explicit window start (ISO-8601 UTC). Overrides --lag-hours/--window-hours}
                             {--to= : Explicit window end (ISO-8601 UTC)}

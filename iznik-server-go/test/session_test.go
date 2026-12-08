@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,8 +19,10 @@ import (
 	"github.com/freegle/iznik-server-go/group"
 	log2 "github.com/freegle/iznik-server-go/log"
 	"github.com/freegle/iznik-server-go/session"
+	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func postSession(body string) *http.Response {
@@ -542,7 +545,7 @@ func TestGetSessionLatLngPrefersMyLocation(t *testing.T) {
 	db.Raw("SELECT id FROM locations WHERE name = ? LIMIT 1", prefix+"_home").Scan(&homeLocID)
 	db.Raw("SELECT id FROM locations WHERE name = ? LIMIT 1", prefix+"_remote").Scan(&remoteLocID)
 	if homeLocID == 0 || remoteLocID == 0 {
-		t.Skip("Could not create test locations")
+		t.Fatal("could not create the test locations")
 	}
 	defer db.Exec("DELETE FROM locations WHERE id IN (?, ?)", homeLocID, remoteLocID)
 
@@ -1056,7 +1059,7 @@ func TestPatchSessionSettingsPostcodeChange(t *testing.T) {
 	var locID uint64
 	db.Raw("SELECT id FROM locations WHERE name = ? LIMIT 1", prefix+"_loc").Scan(&locID)
 	if locID == 0 {
-		t.Skip("Could not create test location")
+		t.Fatal("could not create the test location")
 	}
 	defer db.Exec("DELETE FROM locations WHERE id = ?", locID)
 
@@ -1292,6 +1295,86 @@ func TestPatchSessionConfirmEmailMergesUser(t *testing.T) {
 
 	// Cleanup.
 	db.Exec("DELETE FROM users_emails WHERE email = ?", testEmail)
+}
+
+// A TrashNothing address belongs to the account holding the TN id TrashNothing names for it, so
+// a member cannot add one in their settings. It is refused at once, with a reason, and no
+// verification mail is queued, whoever holds it and whatever case it is typed in.
+func TestPatchSessionRefusesATrashNothingAddress(t *testing.T) {
+	prefix := uniquePrefix("add_tn_email")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+	db := database.DBConn
+
+	for _, email := range []string{
+		prefix + "-g12@user.trashnothing.com",
+		prefix + "@user.trashnothing.com",
+		" " + prefix + "-g7@User.TrashNothing.com ",
+	} {
+		body, _ := json.Marshal(map[string]interface{}{"email": email})
+		req := httptest.NewRequest("PATCH", "/api/session?jwt="+token, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, _ := getApp().Test(req)
+		require.Equal(t, 200, resp.StatusCode, email)
+
+		var result map[string]interface{}
+		json.NewDecoder(resp.Body).Decode(&result)
+		assert.Equal(t, float64(12), result["ret"], email)
+		assert.Contains(t, result["status"], "TrashNothing", "the member is told why: %s", email)
+
+		var queued int64
+		db.Raw("SELECT COUNT(*) FROM background_tasks WHERE task_type = 'email_verify' "+
+			"AND JSON_UNQUOTE(JSON_EXTRACT(data, '$.email')) = ?", strings.TrimSpace(email)).Scan(&queued)
+		assert.Zero(t, queued, "no verification mail for %s", email)
+	}
+}
+
+// A key already mailed for a TrashNothing address (before adding one was refused) is the
+// backstop: confirming it merges nothing and moves nothing, because the address belongs to the
+// account holding the TN id, and the key is spent.
+func TestPatchSessionConfirmEmailLeavesATrashNothingAddressWhereItIs(t *testing.T) {
+	prefix := uniquePrefix("confirm_tn")
+	db := database.DBConn
+
+	freegler := CreateTestUser(t, prefix+"_fd", utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, freegler)
+	tn := CreateTestUser(t, prefix+"_tn", utils.SYSTEMROLE_USER)
+	stampTN(tn, 991101)
+
+	tnEmail := prefix + "-g3@user.trashnothing.com"
+	validateKey := prefix[:24] // validatekey column is varchar(32)
+	db.Exec("UPDATE users_emails SET preferred = 0 WHERE userid = ?", tn)
+	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, userid, preferred) VALUES (?, ?, ?, ?, ?, 1)",
+		tnEmail, user.CanonicalizePartnerEmail(tnEmail), reverseString(user.CanonicalizePartnerEmail(tnEmail)), validateKey, tn)
+	t.Cleanup(func() { db.Exec("DELETE FROM users_emails WHERE email = ?", tnEmail) })
+
+	var preferredBefore string
+	db.Raw("SELECT email FROM users_emails WHERE userid = ? AND preferred = 1", freegler).Scan(&preferredBefore)
+
+	body, _ := json.Marshal(map[string]interface{}{"key": validateKey})
+	req := httptest.NewRequest("PATCH", "/api/session?jwt="+token, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, 403, resp.StatusCode)
+
+	// The test app has fiber's default error handler, which writes the message as plain text;
+	// main.go's wraps it as {"error", "message"}, which the confirm page reads. Either way the
+	// reason is in the body.
+	raw, _ := io.ReadAll(resp.Body)
+	assert.Contains(t, string(raw), "TrashNothing", "the confirm page can say why")
+
+	var row struct {
+		Userid      uint64
+		Validatekey *string
+	}
+	db.Raw("SELECT userid, validatekey FROM users_emails WHERE email = ?", tnEmail).Scan(&row)
+	assert.Equal(t, tn, row.Userid, "the address stays on the TrashNothing account")
+	assert.Nil(t, row.Validatekey, "the key is spent")
+	assert.True(t, userExists(tn), "nothing is merged")
+
+	var preferredAfter string
+	db.Raw("SELECT email FROM users_emails WHERE userid = ? AND preferred = 1", freegler).Scan(&preferredAfter)
+	assert.Equal(t, preferredBefore, preferredAfter, "the member's own preferred address is untouched")
 }
 
 // TestPatchSessionConfirmEmailMergeConsolidatesChatRooms covers the account
@@ -1580,6 +1663,41 @@ func TestDeleteSessionNeverDeletesAllWhenSeriesUnresolvable(t *testing.T) {
 	// ...but the user's other login must NOT be cleared. The old delete-all
 	// fallback deleted this too — that was #9748 "logged out everywhere".
 	assert.Equal(t, int64(1), count(idOther), "other login must survive when current series is unresolvable")
+}
+
+// The web client sends its JWT and its Authorization2 token together. When the JWT names a session
+// that has already gone, signing out closes the session the Authorization2 token names, which is still
+// live, instead of deleting nothing and leaving that token valid on the server.
+func TestDeleteSessionWithStaleJWTSignsOutTheAuthorization2Session(t *testing.T) {
+	prefix := uniquePrefix("del_sess_stale")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	db := database.DBConn
+
+	mk := func(series uint64) uint64 {
+		db.Exec("INSERT INTO sessions (userid, series, token, date, lastactive) VALUES (?, ?, 1, NOW(), NOW())", userID, series)
+		var id uint64
+		db.Raw("SELECT id FROM sessions WHERE userid = ? ORDER BY id DESC LIMIT 1", userID).Scan(&id)
+		return id
+	}
+	gone := mk(userID*1000 + 5)
+	live := mk(userID*1000 + 6)
+	other := mk(userID*1000 + 7)
+	token := GetToken(userID, gone)
+	persistent := CreatePersistentToken(t, userID, live)
+	db.Exec("DELETE FROM sessions WHERE id = ?", gone)
+
+	req := httptest.NewRequest("DELETE", "/api/session?jwt="+token, nil)
+	req.Header.Set("Authorization2", persistent)
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	count := func(id uint64) int64 {
+		var n int64
+		db.Raw("SELECT COUNT(*) FROM sessions WHERE id = ?", id).Scan(&n)
+		return n
+	}
+	assert.Equal(t, int64(0), count(live), "the session the Authorization2 token names is signed out")
+	assert.Equal(t, int64(1), count(other), "another login is left alone")
 }
 
 // ---------------------------------------------------------------------------

@@ -7,10 +7,19 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'messages:process-expired')]
 class ProcessExpiredMessagesCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Process Expired';
+
+    const CRON_TAB_CATEGORY = 'Messages — Lifecycle';
+
+    const CRON_TAB_DESCRIPTION = 'Marks deadline-expired messages as expired and cleans up the spatial index entries for already-expired messages';
+
     use GracefulShutdown;
 
     /**

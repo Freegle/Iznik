@@ -9,6 +9,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Takes the nightly physical database backup, replacing the shell script that has lived on
@@ -48,6 +49,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'backup:database')]
 class DatabaseBackupCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Database Backup';
+
+    const CRON_TAB_CATEGORY = 'System';
+
     protected $signature = 'backup:database
         {--dry-run : Print the script that would run on the database node, and run nothing}';
 

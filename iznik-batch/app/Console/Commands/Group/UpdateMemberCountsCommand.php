@@ -8,10 +8,19 @@ use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'groups:update-counts')]
 class UpdateMemberCountsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Group Member Counts';
+
+    const CRON_TAB_CATEGORY = 'Groups & Chats';
+
+    const CRON_TAB_DESCRIPTION = 'Hourly group member/mod count refresh';
+
     use GracefulShutdown, LogsBatchJob;
 
     protected $signature = 'groups:update-counts

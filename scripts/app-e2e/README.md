@@ -36,7 +36,11 @@ What it exercises that the browser suite cannot:
    `cap sync` does not ship them.
 2. **Boot** (`start-emulator.sh`): a cold headless boot of the `freegle-app-e2e` AVD
    (Pixel 6, API 34, `google_apis`, not the Play Store image, because the run needs
-   `adb root`). Animations off, screen kept on, adbd restarted as root.
+   `adb root`). Animations off, screen kept on, adbd restarted as root. The Google apps the
+   tests never use (YouTube Music, the Google app, Settings Intelligence and others) are
+   disabled: on the 4-core CI machine they took enough CPU that System UI stopped
+   responding and tests failed at random. Play services, the launcher, the camera, the
+   media provider and the WebView stay.
 3. **Launch** (`launch-app.sh`): `adb reverse` from the device's traefik port to the host's,
    so the URLs baked into the bundle (`http://apiv2.localhost:<port>/api`) reach the stack
    (Chromium resolves `*.localhost` to loopback itself); a fresh install with runtime

@@ -232,7 +232,7 @@ func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwid
 	if ttl <= 0 {
 		return compute()
 	}
-	return cachedComponent(componentCacheKey(comp, groupIDs, startQ, endQ, systemwide), ttl, compute)
+	return cachedComponentWithin(componentCacheKey(comp, groupIDs, startQ, endQ, systemwide), ttl, componentWait, compute)
 }
 
 // rangeDaysBetween is how many days the requested dashboard range spans, used only to pick
@@ -290,9 +290,8 @@ func getRecentCounts(groupIDs []uint64, startQ, endQ string) map[string]int64 {
 // over a systemwide/year-plus range that one statement scanned a large fraction of the 9.4M-row
 // messages_groups table for 70-81s (caught live on db3, several stacked concurrently). It now
 // walks the range in bounded windows (scopedMessageIDs) and folds per-batch GROUP BY fromuser
-// counts in application code, exactly as getUsersReplying already did. The IN-subquery
-// deduplicated msgids, so scopedMessageIDs' DISTINCT set (no multiplicity) preserves the old
-// counts for crossposted messages.
+// counts in application code. The IN-subquery deduplicated msgids, so scopedMessageIDs'
+// DISTINCT set preserves the old counts for crossposted messages: each post counts once.
 func getUsersPosting(groupIDs []uint64, startQ, endQ string) []map[string]interface{} {
 	if len(groupIDs) == 0 {
 		return []map[string]interface{}{}
@@ -368,6 +367,33 @@ const dashboardBatch = 1500
 // answer - retried onto the same node. Finishing inside the gateway's window means the
 // caller always gets a reply, even an empty one, and stops retrying.
 const dashboardDeadline = 40 * time.Second
+
+// usersReplyingDeadline is longer than a request waits (componentWait), on purpose. A
+// systemwide year of UsersReplying is 2.65 million messages_groups rows naming 630,000 posts
+// whose replies have to be counted: timed in parts on production in November 2026 at about
+// 65s on the read node (14s for the window scan, about 50s for 420 reply batches), and slower
+// on the busier node apiv2 reads from, so at the 40s deadline it was
+// cut off every time, never finished, was never cached, and the widget was always empty
+// (Sentry GO-88). Allowed this long it finishes in the background after the first request
+// stops waiting, and is served from the 30-minute cache from then on. Single-flight in the
+// cache means reloads join that one computation rather than starting more.
+const usersReplyingDeadline = 3 * time.Minute
+
+// usersReplyingSlots limits how many UsersReplying computations run at once, per process.
+var usersReplyingSlots = make(chan struct{}, 2)
+
+// acquireSlot takes one of slots, waiting at most wait. ok is false if none came free; the
+// caller then does not run.
+func acquireSlot(slots chan struct{}, wait time.Duration) (release func(), ok bool) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case slots <- struct{}{}:
+		return func() { <-slots }, true
+	case <-timer.C:
+		return func() {}, false
+	}
+}
 
 // arrivalWindow is one bounded sub-range of a dashboard date range, as produced by
 // arrivalWindows: scan it as [Start, End) normally, or [Start, End] when LastInclusive - the
@@ -466,22 +492,32 @@ func getUsersReplying(groupIDs []uint64, startQ, endQ string) []map[string]inter
 	if len(groupIDs) == 0 {
 		return []map[string]interface{}{}
 	}
-	ctx, cancel := dashboardContext(dashboardDeadline, "users_replying", len(groupIDs), startQ, endQ)
+	// At most usersReplyingSlots of these run at once, whatever the scope: each can now run for
+	// minutes after its request has gone, so without a limit a moderator changing the date
+	// range, or several with different groups, would stack them on the database.
+	release, ok := acquireSlot(usersReplyingSlots, componentWait)
+	if !ok {
+		return []map[string]interface{}{}
+	}
+	defer release()
+
+	ctx, cancel := dashboardContext(usersReplyingDeadline, "users_replying", len(groupIDs), startQ, endQ)
 	defer cancel()
 	db := database.DBConn.WithContext(ctx)
 
-	// Step 1: which messages got replies in scope, and how many of the selected groups each one
-	// matched (a message crossposted to k of them counts k times below, matching the old single
-	// JOIN's behaviour of producing one row per (chat_message, messages_groups) match).
-	multiplicity := repliedMessageMultiplicity(db, groupIDs, startQ, endQ)
-	if len(multiplicity) == 0 {
+	// Each reply counts once, however many of the selected communities its post reached, as
+	// UsersPosting counts each post once. Rippling puts a post on several communities, and
+	// counting a reply once per community made the figures about seven times too big across
+	// all communities (#2104).
+	ids, ok := scopedMessageIDs(db, groupIDs, startQ, endQ)
+	if !ok || len(ids) == 0 {
 		return []map[string]interface{}{}
 	}
 
-	// Step 2: batch-fetch reply counts per (message, user) for those messages, then fold them
-	// into per-user totals weighted by multiplicity.
-	rows := repliesForMessages(db, multiplicity)
-	totals := mergeReplyCounts(rows, multiplicity)
+	totals, ok := repliesByUser(db, ids)
+	if !ok {
+		return []map[string]interface{}{}
+	}
 	users := topUserCounts(totals, 5)
 
 	result := make([]map[string]interface{}, len(users))
@@ -497,69 +533,31 @@ func getUsersReplying(groupIDs []uint64, startQ, endQ string) []map[string]inter
 	return result
 }
 
-// repliedMessageMultiplicity walks [startQ, endQ] in dashboardWindowDays-day sub-windows (see
-// arrivalWindows), each running a bounded arrival-indexed scan of messages_groups, and returns
-// how many times each msgid matched the group scope. Unlike scopedMessageIDs this keeps the
-// per-window MULTIPLICITY: a message crossposted to k of the selected groups counts k times,
-// matching the old single JOIN's behaviour of producing one row per (chat_message,
-// messages_groups) match.
-func repliedMessageMultiplicity(db *gorm.DB, groupIDs []uint64, startQ, endQ string) map[uint64]int {
-	multiplicity := make(map[uint64]int)
-
-	for _, w := range arrivalWindows(startQ, endQ) {
-		var msgids []uint64
-		q := db.Table("messages_groups").Select("msgid")
-		if w.LastInclusive {
-			q = q.Where("arrival >= ? AND arrival <= ? AND groupid IN ?", w.Start, w.End, groupIDs)
-		} else {
-			q = q.Where("arrival >= ? AND arrival < ? AND groupid IN ?", w.Start, w.End, groupIDs)
-		}
-		if err := q.Scan(&msgids).Error; err != nil {
-			// Fail the whole component (empty top-5, like the replaced single
-			// statement did on error) rather than silently missing a window's
-			// worth of messages from the counts.
-			return map[uint64]int{}
-		}
-
-		for _, id := range msgids {
-			multiplicity[id]++
-		}
+// repliesByUser counts the replies (Interested chat messages) to the posts in msgids, per
+// replier, in dashboardBatch-sized IN (...) lookups on the refmsgid index, so no statement grows
+// with the scope. A reply names one post and msgids holds each post once, so no reply is counted
+// twice. ok is false if any lookup failed: all or nothing, so a widget is never short of a batch.
+func repliesByUser(db *gorm.DB, msgids []uint64) (map[uint64]int, bool) {
+	type userReplies struct {
+		Userid uint64
+		Count  int
 	}
 
-	return multiplicity
-}
-
-// refUserCount is one row of "how many replies did this user leave on this message", as batched
-// out of chat_messages by repliesForMessages.
-type refUserCount struct {
-	Refmsgid uint64
-	Userid   uint64
-	Count    int
-}
-
-// repliesForMessages batches the msgids in multiplicity into dashboardBatch-sized IN (...)
-// lookups against chat_messages (existing refmsgid index), so no single statement grows with the
-// number of messages the date range/group scope matched.
-func repliesForMessages(db *gorm.DB, multiplicity map[uint64]int) []refUserCount {
-	msgids := make([]uint64, 0, len(multiplicity))
-	for id := range multiplicity {
-		msgids = append(msgids, id)
-	}
-
-	var rows []refUserCount
+	totals := make(map[uint64]int)
 	for _, batch := range chunkUint64s(msgids, dashboardBatch) {
-		var batchRows []refUserCount
-		if err := db.Raw("SELECT refmsgid, userid, COUNT(*) AS count FROM chat_messages "+
-			"WHERE refmsgid IN (?) AND type = ? GROUP BY refmsgid, userid",
-			batch, utils.CHAT_MESSAGE_INTERESTED).Scan(&batchRows).Error; err != nil {
-			// All-or-nothing, matching the replaced single statement's
-			// fail-empty behaviour.
-			return nil
+		var rows []userReplies
+		if err := db.Table("chat_messages").
+			Select("userid, COUNT(*) AS count").
+			Where("refmsgid IN ? AND type = ?", batch, utils.CHAT_MESSAGE_INTERESTED).
+			Group("userid").
+			Scan(&rows).Error; err != nil {
+			return nil, false
 		}
-		rows = append(rows, batchRows...)
+		for _, r := range rows {
+			totals[r.Userid] += r.Count
+		}
 	}
-
-	return rows
+	return totals, true
 }
 
 // chunkUint64s splits ids into consecutive batches of at most size, preserving order. Pure and
@@ -582,23 +580,6 @@ func chunkUint64s(ids []uint64, size int) [][]uint64 {
 		batches = append(batches, ids[start:end])
 	}
 	return batches
-}
-
-// mergeReplyCounts folds per-(msgid,userid) reply counts into per-user totals, weighting each row
-// by that msgid's multiplicity. This PRESERVES the original single-statement query's behaviour: a
-// message crossposted to k of the selected groups had its INNER JOIN row - and so its replies -
-// counted k times, so this multiplies each (msgid,userid) count by k before summing rather than
-// deduplicating msgids.
-func mergeReplyCounts(rows []refUserCount, multiplicity map[uint64]int) map[uint64]int {
-	totals := make(map[uint64]int)
-	for _, r := range rows {
-		k := multiplicity[r.Refmsgid]
-		if k == 0 {
-			continue
-		}
-		totals[r.Userid] += r.Count * k
-	}
-	return totals
 }
 
 // userCount is one entry of the sorted-and-limited output of topUserCounts.
@@ -639,15 +620,23 @@ func getModeratorsActive(groupIDs []uint64) []map[string]interface{} {
 		Lastactive *string
 	}
 
-	// MAX(arrival) rather than ORDER BY approvedat DESC LIMIT 1: the covering
-	// index is lastapproved (approvedby, groupid, arrival), so MAX over its
-	// suffix resolves each membership's subquery as a single index seek.
-	// Sorting by approvedat - which is NOT in any index - forced a read and
-	// filesort of the mod's entire approval history PER MEMBERSHIP ROW: a
-	// support dashboard spanning ~450 groups (~1,200 rows) ran 8-12 MINUTES,
-	// and reloads stacked 19+ copies, pinning db3's CPU (recurring monit
-	// alerts, worst captured 725s). For "when was this mod last active",
-	// the arrival of the last message they approved is the same signal.
+	// Each membership's subquery reads ONE index entry: the newest one under
+	// (approvedby, groupid) in the covering index lastapproved (approvedby,
+	// groupid, arrival), read backwards. Two things are needed for that, and
+	// both were missing once:
+	//
+	//   - FORCE INDEX. The index statistics on production put the
+	//     cardinality of approvedby and groupid at 21, so the optimiser
+	//     picked the groupid index and read every message of the group per
+	//     membership.
+	//   - ORDER BY the whole index key DESC LIMIT 1, not MAX(arrival). In a
+	//     dependent subquery MAX is not turned into a seek: it read every
+	//     approval of that moderator in that group, up to 430,000 rows.
+	//
+	// Measured on production for the 496-community scope (1,408
+	// memberships): 14s with MAX and the forced index, 0.2s like this. The
+	// arrival of the last message a moderator approved is the "last active"
+	// signal; approvedat is not in any index and must not be sorted on.
 	//
 	// The 30s ceiling is the backstop: if this ever regresses, the query dies
 	// instead of stacking - a missing widget beats a downed write node.
@@ -656,7 +645,9 @@ func getModeratorsActive(groupIDs []uint64) []map[string]interface{} {
 
 	var mods []ModRow
 	db.WithContext(ctx).Table("memberships").
-		Select("userid, (SELECT MAX(messages_groups.arrival) FROM messages_groups WHERE messages_groups.approvedby = memberships.userid AND messages_groups.groupid = memberships.groupid) AS lastactive").
+		Select("userid, (SELECT messages_groups.arrival FROM messages_groups FORCE INDEX (lastapproved) "+
+			"WHERE messages_groups.approvedby = memberships.userid AND messages_groups.groupid = memberships.groupid "+
+			"ORDER BY messages_groups.approvedby DESC, messages_groups.groupid DESC, messages_groups.arrival DESC LIMIT 1) AS lastactive").
 		Where("groupid IN (?) AND role IN (?, ?)", groupIDs, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
 		Having("lastactive IS NOT NULL").
 		Scan(&mods)

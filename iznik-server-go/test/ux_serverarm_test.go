@@ -175,6 +175,27 @@ func TestServerArmRulesRunningEntries(t *testing.T) {
 	}
 }
 
+// A row made without --arms has "control" and "b". The code shows its change to the arm it names, so
+// served as it stands nobody would see the change and both arms would be counted.
+func TestServerArmRulesARowWithAnArmTheCodeDoesNotNameServesNobody(t *testing.T) {
+	now := serverArmWorld(t)
+	t.Cleanup(ux.SetServerSwitchesForTest(map[string]ux.ServerSwitch{
+		serverArmName: {Name: serverArmName, Arms: []string{"control", "items"}},
+	}))
+	until := `"until":` + strconv.FormatInt(now+3600, 10)
+
+	serverArmConfig(t, serverArmEntry(`{"control":[0,49],"items":[50,99]}`, until), "1", true)
+	assert.Equal(t, "items", ux.ExperimentArm(database.DBConn, 1, serverArmName), "bucket 87, an arm the code names")
+	assert.Equal(t, "control", ux.ExperimentArm(database.DBConn, 12345, serverArmName), "bucket 29")
+
+	serverArmConfig(t, serverArmEntry(`{"control":[0,49],"b":[50,99]}`, until), "1", true)
+	assert.Equal(t, "", ux.ExperimentArm(database.DBConn, 1, serverArmName), "the arm the code does not name")
+	assert.Equal(t, "", ux.ExperimentArm(database.DBConn, 12345, serverArmName), "and control with it, so half a run is not counted")
+
+	serverArmConfig(t, serverArmEntry(`{"items":[0,89],"control":[90,99]}`, `"adopted":true`), "1", true)
+	assert.Equal(t, "items", ux.ExperimentArm(database.DBConn, 1, serverArmName), "an adopted row keeps the names, so it is served")
+}
+
 func TestServerArmRulesAdoptedEntries(t *testing.T) {
 	now := serverArmWorld(t)
 	const adopted = `{"items":[0,89],"control":[90,99]}`

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-12
+last_reviewed: 2026-11-29
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/ask/**
@@ -47,7 +47,7 @@ you when: either when the post is due to reach your area, or, if it is never goi
 spread quite that far, when it stops spreading and your reply goes anyway. It shows as
 "waiting to send" until it has gone.
 
-When you reply to an offer of a child car seat, Freegle asks you in the chat whether you still want it before passing your reply on, and tells you what to check first: that you know the seat's history, that it has never been in an accident, that it carries the E mark, and how long its maker says it lasts. The question is addressed to you by name, as "@your name".
+When you reply to an offer of a child car seat, Freegle asks you in the chat whether you still want it before passing your reply on, and tells you what to check first: that you know the seat's history, that it has never been in an accident, that it carries the E mark, and how long its maker says it lasts. The question is addressed to you by name, as "@your name". You are asked the same way when the photo of an offer looks damaged, or too big to carry home when no delivery is offered.
 
 Tap **Yes, send my reply** and it goes. The person offering sees the question and your answer
 with it. Tap **No, don't send it** and they see none of it. Only the two buttons answer. Anything
@@ -66,7 +66,10 @@ If nobody is offering what you need, post a WANTED and let it find you.
    details screen. If you add a photo, **Next** stays greyed out until the photo has finished
    uploading. On the details screen, with no photo of your own, the description needs at least 3
    characters, and the screen says so before you move on.
-3. Enter your postcode. As with an OFFER, Freegle works out your local community for you.
+3. Enter your postcode. As with an OFFER, Freegle works out your local community for you. If
+   the community is closed, a note says so and you cannot post until you change the postcode.
+   The last step says why too if the post button is off, for example because your saved
+   postcode no longer works or your account is deleted.
 4. Confirm your email if you are not logged in, then click **Freegle it!**
 
 A WANTED has no delivery or deadline step. People who have the item can reply to you.

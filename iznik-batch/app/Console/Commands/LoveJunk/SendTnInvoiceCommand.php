@@ -5,10 +5,19 @@ namespace App\Console\Commands\LoveJunk;
 use App\Services\LoveJunkInvoiceService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'lovejunk:send-tn-invoice')]
 class SendTnInvoiceCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'LoveJunk → TN Invoice';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
+    const CRON_TAB_DESCRIPTION = 'Calculates the previous month\'s LoveJunk/TrashNothing split and emails the invoice to TN';
+
     protected $signature = 'lovejunk:send-tn-invoice
                             {--period= : Override period (YYYY-MM format, defaults to last month)}
                             {--dry-run : Calculate and log the invoice amount without sending email}';

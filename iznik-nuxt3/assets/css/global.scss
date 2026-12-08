@@ -38,7 +38,12 @@
 @import '_design-tokens';
 
 html {
-  scroll-behavior: smooth;
+  /* Smooth scrolling only for people who have not asked their device to reduce motion. With it
+     on regardless, a scroll is still moving when an automated test clicks, so the press and the
+     release land in different places and nothing is clicked. */
+  @media (prefers-reduced-motion: no-preference) {
+    scroll-behavior: smooth;
+  }
 
   // Prevent layout thrashing from scrollbar appearing/disappearing at breakpoint boundaries.
   // Only on desktop - mobile uses overlay scrollbars that don't affect layout.

@@ -7,6 +7,7 @@ use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * "Don't ask me to donate" lasts a year (users.settings.nodonationasksuntil, set by the API
@@ -22,6 +23,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'donations:lapse-optouts')]
 class LapseDonationOptOutsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Donation Opt-out Lapse';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    const CRON_TAB_DESCRIPTION = 'Dates undated "don\'t ask me to donate" opt-outs a year ahead and switches off the ones that have lapsed';
+
     use LogsBatchJob;
 
     protected $signature = 'donations:lapse-optouts

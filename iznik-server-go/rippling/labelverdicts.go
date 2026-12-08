@@ -20,6 +20,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,13 +51,36 @@ const (
 // feed's hot path.
 const reachAlertInterval = time.Minute
 
+// reachOutageGrace is how long the routing server must stay unreachable before it is
+// reported. It restarts for the nightly road map refresh and for deploys, and is unreachable
+// for a few seconds each time; reported at once, those restarts were most of Sentry GO-85.
+// Only failures shaped like a restart wait (see restartShaped): any other failure is a
+// problem with the server or the request, and is reported at once as before.
+const reachOutageGrace = 30 * time.Second
+
+// reachQuietReset: a run of failures ends once the routing server has answered AND nothing has
+// failed for this long. A single answer does not end it, so failures that keep coming between
+// answers (a label store failing most calls, big requests timing out while small ones pass)
+// still add up to an outage and are reported. And with no answer at all, a run never ends, so a
+// quiet process that fails once every ten minutes reports on its second failure.
+const reachQuietReset = 2 * time.Minute
+
 var (
 	reachAlertMu   sync.Mutex
 	reachAlertLast time.Time
+	// reachOutageSince is when the current run of failures began, zero when there is none.
+	// reachLastFailure is the latest failure in it, and reachAnsweredSince whether the routing
+	// server has answered since then.
+	reachOutageSince   time.Time
+	reachLastFailure   time.Time
+	reachAnsweredSince bool
+	// reachNow is the clock, a var so tests can move it on.
+	reachNow = time.Now
 )
 
-// reportEvalUnavailable raises a Sentry alert when the routing server cannot
-// answer a reach question, at most once a minute per process.
+// reportEvalUnavailable raises a Sentry alert when reach evaluation fails, at most once a
+// minute per process. A failure shaped like a restart is reported only once the run of
+// failures has lasted reachOutageGrace.
 //
 // This is the ONLY thing that shows an outage while it is happening. Every gate
 // in front of these verdicts now fails open, deliberately: a reply goes
@@ -69,22 +93,84 @@ func reportEvalUnavailable(reason string) {
 	reportEvalUnavailableAfter(reason, 0, 0)
 }
 
+// reportEvalUnavailableNow reports without waiting out the grace: for a state that is not a
+// restart passing, such as a routing server with no reach engine at all.
+func reportEvalUnavailableNow(reason string) {
+	if reachAlertDue() {
+		sendEvalUnavailable(reason, 0, 0, 0)
+	}
+}
+
+// restartShaped reports whether a failure is what a routing server restarting looks like: the
+// connection fails, or the breaker those failures open is open. An HTTP error, an unreadable
+// answer or a request that cannot be built is not.
+func restartShaped(reason string) bool {
+	return strings.HasPrefix(reason, reachUnreachablePrefix) || reason == reachBreakerOpen
+}
+
+const (
+	reachUnreachablePrefix = "routing server unreachable: "
+	reachBreakerOpen       = "routing breaker open"
+)
+
 // reportEvalUnavailableAfter is reportEvalUnavailable with how long the failed call took and
 // how many candidate ids it carried. They go in as Sentry extras, not in the message, so the
 // reports still group together. A call that timed out at the 3s client limit with a thousand
 // ids is a different problem from one that timed out with five.
 func reportEvalUnavailableAfter(reason string, elapsed time.Duration, msgids int) {
 	reachAlertMu.Lock()
-	if !reachAlertLast.IsZero() && time.Since(reachAlertLast) < reachAlertInterval {
-		reachAlertMu.Unlock()
-		return
+	now := reachNow()
+	if reachOutageSince.IsZero() || (reachAnsweredSince && now.Sub(reachLastFailure) > reachQuietReset) {
+		reachOutageSince = now
 	}
-	reachAlertLast = time.Now()
+	reachLastFailure = now
+	reachAnsweredSince = false
+	outageFor := now.Sub(reachOutageSince)
 	reachAlertMu.Unlock()
 
+	switch {
+	case !restartShaped(reason):
+		if reachAlertDue() {
+			sendEvalUnavailable(reason, outageFor, elapsed, msgids)
+		}
+	case outageFor == 0:
+		// Logged once at the start, so a restart is still visible in the log; the calls
+		// that fail during the grace are not, as the feed makes many of them.
+		log.Printf("Rippling reach evaluation unavailable: %s (not reported unless it lasts %v)", reason, reachOutageGrace)
+	case outageFor >= reachOutageGrace && reachAlertDue():
+		sendEvalUnavailable(reason, outageFor, elapsed, msgids)
+	}
+}
+
+// noteEvalAnswered records that the routing server answered. It ends a run of failures only
+// together with reachQuietReset of no failures.
+func noteEvalAnswered() {
+	reachAlertMu.Lock()
+	reachAnsweredSince = true
+	reachAlertMu.Unlock()
+}
+
+// reachAlertDue reports whether the once-a-minute limit allows a Sentry report now, and if
+// so takes the slot.
+func reachAlertDue() bool {
+	reachAlertMu.Lock()
+	defer reachAlertMu.Unlock()
+	now := reachNow()
+	if !reachAlertLast.IsZero() && now.Sub(reachAlertLast) < reachAlertInterval {
+		return false
+	}
+	reachAlertLast = now
+	return true
+}
+
+// sendEvalUnavailable logs the failure and sends it to Sentry.
+func sendEvalUnavailable(reason string, outageFor, elapsed time.Duration, msgids int) {
 	msg := "Rippling reach evaluation unavailable: " + reason
 	log.Println(msg)
 	sentry.WithScope(func(scope *sentry.Scope) {
+		if outageFor > 0 {
+			scope.SetExtra("unavailable_for_s", int(outageFor.Seconds()))
+		}
 		if elapsed > 0 {
 			scope.SetExtra("elapsed_ms", elapsed.Milliseconds())
 			scope.SetExtra("msgids", msgids)
@@ -178,7 +264,7 @@ func postLabelEval(body []byte) (parsed labelEvalResponse, retry bool, reason st
 	resp, err := labelEvalClient.Post(roadblur.RoutingURL()+"/v1/reach-eval", "application/json", bytes.NewReader(body))
 	if err != nil {
 		roadblur.MarkRoutingFailure()
-		return parsed, false, "routing server unreachable: " + err.Error()
+		return parsed, false, reachUnreachablePrefix + err.Error()
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotImplemented {
@@ -188,7 +274,7 @@ func postLabelEval(body []byte) (parsed labelEvalResponse, retry bool, reason st
 		// failure to retry or refuse on: a badge in an engine-less environment
 		// must not sit at 503 forever. Reported all the same, because in
 		// production an engine-less routing server is an outage.
-		reportEvalUnavailable("routing server has no reach engine (HTTP 501)")
+		reportEvalUnavailableNow("routing server has no reach engine (HTTP 501)")
 		return parsed, false, ""
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -219,7 +305,7 @@ func labelEval(lat, lng float64, msgids []uint64, budget string, discover bool) 
 		// fails open. Keep reporting it (throttled to once a minute): the breaker is
 		// shared with blur and drive-time calls, whose failures open it without
 		// reporting anything, so this can be the only alert during an outage.
-		reportEvalUnavailable("routing breaker open")
+		reportEvalUnavailable(reachBreakerOpen)
 		return nil, nil, false
 	}
 	out := make(map[uint64]string, len(msgids))
@@ -284,5 +370,6 @@ func labelEval(lat, lng float64, msgids []uint64, budget string, discover bool) 
 		}
 		discovered = kept
 	}
+	noteEvalAnswered()
 	return out, discovered, true
 }

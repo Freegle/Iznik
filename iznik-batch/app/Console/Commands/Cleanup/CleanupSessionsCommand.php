@@ -7,10 +7,19 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'cleanup:sessions')]
 class CleanupSessionsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Session Cleanup';
+
+    const CRON_TAB_CATEGORY = 'Cleanup';
+
+    const CRON_TAB_DESCRIPTION = 'Cleans up old sessions and login links';
+
     use GracefulShutdown;
 
     /**

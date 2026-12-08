@@ -5,6 +5,7 @@ namespace App\Console\Commands\TrashNothing;
 use App\Services\TrashNothing\Ingestion\TnMembershipReconcileService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Writes the membership a recent TN API post should have behind it, when ingestion failed to.
@@ -13,6 +14,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'tn:reconcile-memberships')]
 class TNReconcileMembershipsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'TN Memberships';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
     protected $signature = 'tn:reconcile-memberships
                             {--dry-run : Report the missing memberships without writing them}';
 

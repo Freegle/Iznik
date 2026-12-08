@@ -8,6 +8,8 @@ const mockChatStore = {
   fetchReviewChatsMT: vi.fn().mockResolvedValue({}),
   messagesById: vi.fn().mockReturnValue([]),
   rejectChat: vi.fn().mockResolvedValue({}),
+  fetchMoreReviewChatsMT: vi.fn().mockResolvedValue(0),
+  reviewContext: null,
 }
 
 const mockAuthStore = {
@@ -76,6 +78,8 @@ describe('chats/review.vue page', () => {
     vi.clearAllMocks()
     mockChatStore.messagesById.mockReturnValue([])
     mockAuthStore.work = { chatreview: 5 }
+    mockChatStore.reviewContext = null
+    mockChatStore.fetchMoreReviewChatsMT.mockResolvedValue(0)
   })
 
   describe('initial state', () => {
@@ -150,6 +154,63 @@ describe('chats/review.vue page', () => {
       // early to avoid permanently completing before data arrives.
       expect(mockState.loaded).toHaveBeenCalled()
       expect(mockState.complete).not.toHaveBeenCalled()
+    })
+
+    // Once everything loaded is on show, the next scroll asks the server for the next page of the queue.
+    function allOnShow() {
+      mockChatStore.messagesById.mockReturnValue([{ id: 1, chatid: 100 }])
+      const wrapper = mountComponent()
+      wrapper.vm.show = 1
+      return wrapper
+    }
+
+    function loaderState() {
+      return { loaded: vi.fn(), complete: vi.fn(), error: vi.fn() }
+    }
+
+    it('loadMore says something went wrong, rather than spinning for ever, when the next page fails', async () => {
+      mockChatStore.fetchMoreReviewChatsMT.mockRejectedValue(
+        new Error('network')
+      )
+      const wrapper = allOnShow()
+      const state = loaderState()
+
+      await wrapper.vm.loadMore(state)
+
+      expect(state.error).toHaveBeenCalled()
+      expect(state.complete).not.toHaveBeenCalled()
+    })
+
+    it('loadMore keeps going when a page added nothing new but the queue has more', async () => {
+      mockChatStore.reviewContext = { id: 5, wider: false }
+      mockChatStore.fetchMoreReviewChatsMT.mockResolvedValue(0)
+      const wrapper = allOnShow()
+      const state = loaderState()
+
+      await wrapper.vm.loadMore(state)
+
+      expect(state.loaded).toHaveBeenCalled()
+      expect(state.complete).not.toHaveBeenCalled()
+    })
+
+    it('loadMore keeps going when the load was overtaken by a reload', async () => {
+      mockChatStore.fetchMoreReviewChatsMT.mockResolvedValue(null)
+      const wrapper = allOnShow()
+      const state = loaderState()
+
+      await wrapper.vm.loadMore(state)
+
+      expect(state.loaded).toHaveBeenCalled()
+      expect(state.complete).not.toHaveBeenCalled()
+    })
+
+    it('loadMore stops when the queue has no more', async () => {
+      const wrapper = allOnShow()
+      const state = loaderState()
+
+      await wrapper.vm.loadMore(state)
+
+      expect(state.complete).toHaveBeenCalled()
     })
 
     it('reload clears and loads', async () => {
