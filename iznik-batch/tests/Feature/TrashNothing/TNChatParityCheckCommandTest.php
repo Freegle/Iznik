@@ -81,20 +81,20 @@ class TNChatParityCheckCommandTest extends TestCase
         parent::tearDown();
     }
 
-    private function rawReply(string $logId, string $text): string
+    private function rawReply(string $logId, string $text, ?string $tnChatMessageId = null): string
     {
-        return $this->tnChatReply($this->chat->id, $this->member->id, $this->member->tnuserid, $logId, $text);
+        return $this->tnChatReply($this->chat->id, $this->member->id, $this->member->tnuserid, $logId, $text, tnChatMessageId: $tnChatMessageId);
     }
 
     /** The email path's work: the chat message, and its raw mail kept beside it. */
-    private function emailPathWrote(string $logId, string $text, array $chatMessage = []): int
+    private function emailPathWrote(string $logId, string $text, array $chatMessage = [], ?string $tnChatMessageId = null): int
     {
         $msg = $this->createTestChatMessage($this->chat, $this->member, array_merge(['message' => $text, 'platform' => 0, 'date' => self::ARRIVAL], $chatMessage));
         $msgId = DB::table('messages')->insertGetId([
             'arrival' => self::ARRIVAL,
             'date' => self::ARRIVAL,
             'source' => 'Email',
-            'message' => $this->rawReply($logId, $text),
+            'message' => $this->rawReply($logId, $text, $tnChatMessageId),
             'fromuser' => $this->member->id,
             'fromaddr' => 'member-g1@user.trashnothing.com',
             'envelopefrom' => 'member-g1@user.trashnothing.com',
@@ -436,13 +436,43 @@ class TNChatParityCheckCommandTest extends TestCase
             ->assertExitCode(1);
     }
 
-    public function test_a_feed_tn_withholds_the_text_of_fails_the_run(): void
+    public function test_the_feeds_id_in_the_mail_pairs_where_the_subject_cannot(): void
     {
-        $logId = (string) Str::uuid();
-        $this->emailPathWrote($logId, 'See you at six.');
+        $this->emailPathWrote((string) Str::uuid(), 'See you at six.', tnChatMessageId: '58600001');
+        // By subject both fit equally; the header names one.
+        $this->feed([$this->record('58600001'), $this->record('58600002', ['date' => '2026-11-17T10:30:02'])]);
+
+        $this->check()->expectsOutputToContain('[ok]   Layer 1, emails with no feed record: 0')->assertExitCode(0);
+    }
+
+    public function test_a_record_tn_withheld_the_text_of_takes_it_from_its_email_and_is_compared(): void
+    {
+        $this->emailPathWrote((string) Str::uuid(), 'See you at six.', tnChatMessageId: '58600001');
+        $this->feed([$this->record('58600001', ['subject' => TnChatMessage::REDACTED, 'content' => TnChatMessage::REDACTED])]);
+
+        $this->check()
+            ->expectsOutputToContain('TN withheld the subject and text of 1 records; 1 took them from their email')
+            ->expectsOutputToContain('[ok]   Layer 4, both wrote but differ: 0')
+            ->assertExitCode(0);
+    }
+
+    public function test_a_withheld_record_whose_email_has_no_header_cannot_be_paired(): void
+    {
+        $this->emailPathWrote($logId = (string) Str::uuid(), 'See you at six.');
         $this->feed([$this->record($logId, ['subject' => TnChatMessage::REDACTED, 'content' => TnChatMessage::REDACTED])]);
 
-        $this->check()->expectsOutputToContain('TN withholds the subject or text of 1 of 1 records')->assertExitCode(1);
+        $this->check()
+            ->expectsOutputToContain('1 records; 0 took them from their email')
+            ->expectsOutputToContain('[FAIL] Layer 1, emails with no feed record: 1')
+            ->assertExitCode(1);
+    }
+
+    public function test_an_email_whose_header_names_a_record_tn_lacks_is_not_paired_by_subject(): void
+    {
+        $this->emailPathWrote((string) Str::uuid(), 'See you at six.', tnChatMessageId: '58600001');
+        $this->feed([$this->record('58600009')]);
+
+        $this->check()->expectsOutputToContain('[FAIL] Layer 1, emails with no feed record: 1')->assertExitCode(1);
     }
 
     public function test_an_unreadable_feed_fails_the_run(): void

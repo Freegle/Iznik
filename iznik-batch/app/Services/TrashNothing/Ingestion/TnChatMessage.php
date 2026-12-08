@@ -104,14 +104,21 @@ final class TnChatMessage
     }
 
     /**
-     * How many of these records TN withheld the text or subject of. The parity and coverage checks
-     * pair a record with its email on the subject and compare the text, so they refuse a feed with any.
+     * How many of these records TN withheld the text or subject of. The parity check takes both from
+     * the record's email (SyntheticChatFeed::fillWithheld) to compare the rest.
      *
      * @param  list<self>  $records
      */
     public static function redactedCount(array $records): int
     {
         return count(array_filter($records, fn (self $r) => $r->isRedacted()));
+    }
+
+    /** The same record with this subject and text, and the address read again with the subject. */
+    public function withSubjectAndText(?string $subject, string $text): self
+    {
+        return new self($this->id, $this->date, $this->tnUserId, $this->fdUserId, $this->tnUsername, $this->toFdUserId,
+            $subject, $text, $this->photos, $this->fdMsgid, $this->toEmail);
     }
 
     /** Whether TN withheld the text or the subject: either is the marker and nothing else. */
