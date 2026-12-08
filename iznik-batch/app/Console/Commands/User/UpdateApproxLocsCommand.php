@@ -6,6 +6,7 @@ use App\Services\UserApproxLocService;
 use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * No GracefulShutdown: the refresh takes seconds (5,000 members in ~1s locally, so the ~112k
@@ -15,6 +16,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'users:update-approx-locs')]
 class UpdateApproxLocsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Approx Locations';
+
+    const CRON_TAB_CATEGORY = 'User Management';
+
+    const CRON_TAB_DESCRIPTION = 'Refreshes users_approxlocs, the ~400m-blurred point cloud of recently-active members that drives the rippling reach query; prunes members inactive for 6 months';
+
     use LogsBatchJob;
 
     protected $signature = 'users:update-approx-locs

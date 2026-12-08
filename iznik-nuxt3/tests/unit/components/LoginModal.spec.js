@@ -3,6 +3,7 @@ import { shallowMount, flushPromises } from '@vue/test-utils'
 import { ref, defineComponent } from 'vue'
 import LoginModal from '~/components/LoginModal.vue'
 import { SocialLogin } from '@capgo/capacitor-social-login'
+import { action } from '~/composables/useClientLog'
 import * as Sentry from '@sentry/browser'
 import { LoginError, SignUpError } from '~/api/APIErrors'
 
@@ -64,6 +65,7 @@ const {
   }
 })
 
+vi.mock('~/composables/useClientLog', () => ({ action: vi.fn() }))
 vi.mock('~/composables/useLoginTelemetry', () => ({
   useLoginTelemetry: (refs) => {
     mockLoginTele.used(refs)
@@ -253,6 +255,7 @@ vi.mock('@capgo/capacitor-social-login', () => ({
 vi.mock('@sentry/browser', () => ({
   captureException: vi.fn(),
   captureMessage: vi.fn(),
+  addBreadcrumb: vi.fn(),
 }))
 
 // Mock Apple sign in
@@ -319,6 +322,10 @@ describe('LoginModal', () => {
       attachTo: document.body,
       global: {
         stubs: {
+          ExternalLink: {
+            template: '<a :href="href"><slot /></a>',
+            props: ['href'],
+          },
           'b-modal': {
             template: `
               <div v-if="modelValue" class="b-modal" :id="id">
@@ -1106,6 +1113,53 @@ describe('LoginModal', () => {
       )
     })
 
+    it.each([
+      'Login cancelled',
+      'Google Sign-In cancelled by user',
+      'The user canceled the sign-in flow.',
+    ])('does not report a member backing out: %s', async (message) => {
+      mockIsiOS.value = true
+      SocialLogin.login.mockRejectedValue(new Error(message))
+
+      await clickFacebook()
+
+      expect(Sentry.captureException).not.toHaveBeenCalled()
+      expect(action).not.toHaveBeenCalled()
+    })
+
+    it('counts a phone with no Apple ID or Google account in the logs, with a breadcrumb, not as an error', async () => {
+      mockIsiOS.value = true
+      SocialLogin.login.mockRejectedValue(new Error('No credentials available'))
+
+      await clickFacebook()
+
+      expect(Sentry.captureException).not.toHaveBeenCalled()
+      expect(Sentry.addBreadcrumb).toHaveBeenCalledWith(
+        expect.objectContaining({
+          category: 'social-login',
+          data: { provider: 'facebook', platform: 'ios-app' },
+        })
+      )
+      expect(action).toHaveBeenCalledWith(
+        'social_login_device_unavailable',
+        expect.objectContaining({
+          provider: 'facebook',
+          platform: 'ios-app',
+        })
+      )
+    })
+
+    it('still reports a request that was cancelled, which is not the member backing out', async () => {
+      mockIsiOS.value = true
+      SocialLogin.login.mockRejectedValue(
+        new Error('The request was cancelled')
+      )
+
+      await clickFacebook()
+
+      expect(Sentry.captureException).toHaveBeenCalled()
+    })
+
     it('reports a login that returns no token at all', async () => {
       mockIsiOS.value = true
       SocialLogin.login.mockResolvedValue({ provider: 'facebook', result: {} })
@@ -1285,12 +1339,19 @@ describe('LoginModal', () => {
       expect(wrapper.find('input[type="checkbox"]').exists()).toBe(true)
     })
 
-    // Consent has to be given, so the box is never ticked for the member.
-    it('checkbox is unticked by default', async () => {
+    it('reflects what the store holds', async () => {
+      mockMarketingConsentTicked.value = true
       const wrapper = createWrapper()
       await flushPromises()
-      const checkbox = wrapper.find('input[type="checkbox"]')
-      expect(checkbox.element.checked).toBe(false)
+      expect(wrapper.find('input[type="checkbox"]').element.checked).toBe(true)
+    })
+
+    it('records an untick, which the next user fetch then leaves alone', async () => {
+      mockMarketingConsentTicked.value = true
+      const wrapper = createWrapper()
+      await flushPromises()
+      await wrapper.find('input[type="checkbox"]').setValue(false)
+      expect(mockSetMarketingConsentTicked).toHaveBeenCalledWith(false)
     })
 
     it('records a tick for the next user fetch to save', async () => {
@@ -1313,8 +1374,24 @@ describe('LoginModal', () => {
   })
 
   describe('component initialization', () => {
-    it('does not tick the marketing consent box on mount', async () => {
+    it('ticks the marketing consent box the first time the form is shown', async () => {
       mockMarketingConsentTicked.value = null
+      mockForceLogin.value = true
+      createWrapper()
+      await flushPromises()
+      expect(mockSetMarketingConsentTicked).toHaveBeenCalledWith(true)
+    })
+
+    it('ticks nothing while the form is not shown', async () => {
+      mockMarketingConsentTicked.value = null
+      mockForceLogin.value = false
+      createWrapper()
+      await flushPromises()
+      expect(mockSetMarketingConsentTicked).not.toHaveBeenCalled()
+    })
+
+    it('leaves a box the member has unticked alone when the form is shown again', async () => {
+      mockMarketingConsentTicked.value = false
       mockForceLogin.value = true
       createWrapper()
       await flushPromises()
@@ -1399,6 +1476,18 @@ describe('LoginModal', () => {
 
       expect(wrapper.text()).toContain("Google sign in isn't loading")
       expect(wrapper.text()).not.toContain('above instead')
+    })
+
+    it('does not send a member who joined with Google to Forgot password', async () => {
+      // Forgot password turns a Google-only account back to the Google button,
+      // so pointing there from here would go round in a circle.
+      const wrapper = await openWithGmail()
+
+      await vi.advanceTimersByTimeAsync(10000)
+
+      expect(wrapper.text()).toContain('reload the page')
+      expect(wrapper.text()).toContain('support@ilovefreegle.org')
+      expect(wrapper.text()).not.toContain('If you have never set a password')
     })
 
     it('reports the failure, so it does not need a support ticket to find', async () => {

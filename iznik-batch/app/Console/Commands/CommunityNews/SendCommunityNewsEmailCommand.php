@@ -6,10 +6,17 @@ use App\Services\CommunityNews\CommunityNewsEmailService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'community-news:email')]
 class SendCommunityNewsEmailCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Community News: Email';
+
+    const CRON_TAB_CATEGORY = 'Newsfeed';
+
     protected $signature = 'community-news:email
                             {--area= : Only send for this area id}
                             {--force : Ignore the weekly cadence (send even if sent recently)}

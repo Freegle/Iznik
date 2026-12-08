@@ -5,6 +5,7 @@ namespace App\Console\Commands\Deploy;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Record the currently-deployed Laravel git commit SHA into the config table
@@ -22,6 +23,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'deploy:record-commit')]
 class RecordCommitCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Record Deployed Commit';
+
+    const CRON_TAB_CATEGORY = 'System';
+
+    const CRON_TAB_DESCRIPTION = 'Records the live Laravel commit so /api/version reports the running build';
+
     protected $signature = 'deploy:record-commit';
 
     protected $description = 'Record the deployed Laravel git commit to config.deploy.laravel_commit (lightweight; safe to schedule).';

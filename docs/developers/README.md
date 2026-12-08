@@ -64,18 +64,22 @@ Read these directly; the pages above link into them rather than copy them:
 | Database read/write split | [../ops/reference/database-read-write-split.md](../ops/reference/database-read-write-split.md) |
 | Index hygiene and schema parity | [../ops/reference/database-index-hygiene.md](../ops/reference/database-index-hygiene.md) |
 | Logging and observability | [../ops/reference/logging.md](../ops/reference/logging.md) |
+| What belongs in Sentry, and the client filters | [./reference/sentry.md](./reference/sentry.md) |
 | Spatial services (plain English) | [./reference/spatial-servers.md](./reference/spatial-servers.md) |
 | Rippling out algorithm | [./reference/rippling-algorithm.md](./reference/rippling-algorithm.md) |
 | Third-party services we depend on | [./reference/external-services.md](./reference/external-services.md) |
 | Deployment switches (running another service on this code) | [./reference/deployment-switches.md](./reference/deployment-switches.md) |
+| SysAdmin Cron Jobs tab (how a scheduled job gets on it) | [./reference/cron-jobs-tab.md](./reference/cron-jobs-tab.md) |
 | Partner integrations (TrashNothing, LoveJunk, and others) | [./reference/partner-integrations.md](./reference/partner-integrations.md) |
 | Advertising | [./reference/ads.md](./reference/ads.md) |
 | Donations and Gift Aid | [./reference/donations-and-gift-aid.md](./reference/donations-and-gift-aid.md) |
 | Merging two accounts | [./reference/account-merge.md](./reference/account-merge.md) |
+| Waiting after failed logins | [./reference/login-backoff.md](./reference/login-backoff.md) |
 | The mobile apps | [./reference/mobile-app.md](./reference/mobile-app.md) |
 | Electricals and reuse reporting | [./reference/electricals.md](./reference/electricals.md) |
 | Impact figures on the stats pages (benefit, fly-tipping, inflation) | [./reference/impact-figures.md](./reference/impact-figures.md) |
 | Item desirability scoring | [./reference/item-desirability.md](./reference/item-desirability.md) |
+| The daily digest: which posts a member is sent | [./reference/daily-digest.md](./reference/daily-digest.md) |
 | Matched-posts email | [./reference/matched-posts-email.md](./reference/matched-posts-email.md) |
 | New posts from people you have chatted with (experiment) | [./reference/familiar-posts-email.md](./reference/familiar-posts-email.md) |
 | AI item images | [./reference/ai-item-images.md](./reference/ai-item-images.md) |
@@ -93,11 +97,12 @@ Read these directly; the pages above link into them rather than copy them:
 | TrashNothing / LoveJunk integration | [./reference/trashnothing.md](./reference/trashnothing.md) |
 | SEO: how posts get found | [./reference/seo.md](./reference/seo.md) |
 | ModTools AI Support Helper | [./reference/ai-support-helper.md](./reference/ai-support-helper.md) |
-| Support cases and the first pass on a referral | [./reference/support-cases.md](./reference/support-cases.md) |
+| Refer to Support: the mail and the first pass on a referral | [./reference/refer-to-support.md](./reference/refer-to-support.md) |
 | Contacting a community's volunteers (alerts) | [./reference/contact-group-alerts.md](./reference/contact-group-alerts.md) |
 | CookieYes watchdog (cookie banner checks) | [./reference/cookieyes-watchdog.md](./reference/cookieyes-watchdog.md) |
 | Google housekeeping (Search Console and Ads weekly checks) | [./reference/google-housekeeping.md](./reference/google-housekeeping.md) |
 | Chat prompts (Freegle's tappable questions) | [./reference/chat-prompts.md](./reference/chat-prompts.md) |
+| Chat notification emails (what is mailed, and late releases) | [./reference/chat-email-notifications.md](./reference/chat-email-notifications.md) |
 | Google Play technical quality (DEX, memory, zero-tap) | [./reference/play-technical-quality.md](./reference/play-technical-quality.md) |
 | Cloud builders for a token window (Katapult VMs, broker burn pool) | [./reference/cloud-builders.md](./reference/cloud-builders.md) |
 | Improving Freegle from what people do and what they care about (the overview of idea farming and experiments) | [./ux-idea-farming-and-experiments.md](./ux-idea-farming-and-experiments.md) |

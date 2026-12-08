@@ -7,6 +7,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Re-checks every live partnership's communities against its council boundary, so a
@@ -21,6 +22,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'partnerships:sync-groups')]
 class SyncGroupsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Partnership Communities';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
     protected $signature = 'partnerships:sync-groups
                             {--dry-run : Report what would change without changing it}';
 

@@ -6,10 +6,19 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'cleanup:archive-profile-images')]
 class ArchiveProfileImagesCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Archive Profile Images';
+
+    const CRON_TAB_CATEGORY = 'Cleanup';
+
+    const CRON_TAB_DESCRIPTION = 'Removes older duplicate profile images (keeps most recent per user) and orphan rows where userid IS NULL';
+
     protected $signature = 'cleanup:archive-profile-images
                             {--dry-run : Show what would be deleted without actually deleting}';
 

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-10
+last_reviewed: 2026-12-03
 owner: Freegle dev team
 covers:
   - docs/ops/reference/circleci.md

@@ -5,10 +5,19 @@ namespace App\Console\Commands\Birthday;
 use App\Services\BirthdayService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'birthday:send-emails')]
 class SendBirthdayEmailsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Birthday Emails';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
+    const CRON_TAB_DESCRIPTION = 'Sends birthday celebration emails to members of groups founded on today\'s date';
+
     protected $signature = 'birthday:send-emails
                             {--email= : Send test email to this address (stops after one)}
                             {--groups= : Comma-separated group IDs to process}

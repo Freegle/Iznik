@@ -553,9 +553,10 @@ return [
         'download_days' => (int) EnvSetting::env('PAYPAL_DOWNLOAD_DAYS', 30),
     ],
 
-    // Doogal UK postcode dataset (V1 cli/doogal.php + cron/doogal wrapper).
-    'doogal' => [
-        'zip_url' => EnvSetting::env('DOOGAL_ZIP_URL', 'https://www.doogal.co.uk/files/postcodes.zip'),
+    // ONS Postcode Directory, for locations:update-postcodes. Blank finds the newest
+    // quarterly release on the ONS ArcGIS portal; set it to pin one release's zip.
+    'postcodes' => [
+        'zip_url' => EnvSetting::env('POSTCODES_ZIP_URL', ''),
     ],
 
     // First-week ONBOARDING tip sequence (mail:reengage). One short tip a day
@@ -657,8 +658,10 @@ return [
     'images' => [
         // Image domain for user profile images
         'domain' => EnvSetting::env('FREEGLE_IMAGES_DOMAIN', 'https://images.ilovefreegle.org'),
-        // Domain for legacy archived images (Azure blob storage)
-        'archived_domain' => EnvSetting::env('FREEGLE_IMAGES_ARCHIVED_DOMAIN', 'https://freegle.blob.core.windows.net'),
+        // Where images V1 archived are served from: Azure's container until the cut-over, then
+        // https://images.ilovefreegle.org/archive (docs/ops/runbooks/azure-archive-migration.md).
+        // The Go API reads IMAGE_ARCHIVED_DOMAIN, without the scheme; the two must name the same place.
+        'archived_domain' => EnvSetting::env('FREEGLE_IMAGES_ARCHIVED_DOMAIN', 'https://freegle.blob.core.windows.net/images'),
 
         // Base URLs for source images
         'welcome1' => EnvSetting::env('FREEGLE_WELCOME_IMAGE1', 'https://www.ilovefreegle.org/images/welcome1.jpg'),
@@ -707,6 +710,51 @@ return [
         'push_limit' => (int) EnvSetting::env('IMAGE_STORE_PUSH_LIMIT', 500),
         // An upload that never reaches its declared length is deleted after this.
         'abandon_hours' => (int) EnvSetting::env('IMAGE_STORE_ABANDON_HOURS', 24),
+    ],
+
+    // Copy of V1's archived images off Azure into the images bucket, paced to the free egress
+    // (docs/ops/runbooks/azure-archive-migration.md). Nothing is fetched unless `enabled` is on AND
+    // the read-only Azure app below can show Azure's own egress and cost figures.
+    'azure_archive' => [
+        // Only true or 1 turns it on.
+        'enabled' => EnvSetting::flag(EnvSetting::env('AZURE_ARCHIVE_ENABLED', false)),
+        // Where the blobs are read from: the public container, no key needed.
+        'source_url' => EnvSetting::env('AZURE_ARCHIVE_SOURCE_URL', 'https://freegle.blob.core.windows.net/images'),
+        // Key prefix in the images bucket.
+        'key_prefix' => EnvSetting::env('AZURE_ARCHIVE_KEY_PREFIX', 'archive/'),
+        // The read-only app registration: Monitoring Reader on the storage account, Cost
+        // Management Reader and Billing Reader on the subscription.
+        'tenant_id' => EnvSetting::env('AZURE_ARCHIVE_TENANT_ID', ''),
+        'client_id' => EnvSetting::env('AZURE_ARCHIVE_CLIENT_ID', ''),
+        'client_secret' => EnvSetting::env('AZURE_ARCHIVE_CLIENT_SECRET', ''),
+        'subscription_id' => EnvSetting::env('AZURE_ARCHIVE_SUBSCRIPTION_ID', ''),
+        // Full resource id of the storage account. Blank: found by name in the subscription.
+        'storage_account_id' => EnvSetting::env('AZURE_ARCHIVE_STORAGE_ACCOUNT_ID', ''),
+        'storage_account_name' => EnvSetting::env('AZURE_ARCHIVE_STORAGE_ACCOUNT_NAME', 'freegle'),
+        // Azure's free internet egress is 100 GB a month. Any trailing 31 days of egress, members'
+        // views included, is kept under this, so every billing month is too, whatever day it
+        // starts on. The gap to 100 is the margin for error.
+        'ceiling_gb' => (float) EnvSetting::env('AZURE_ARCHIVE_CEILING_GB', 80),
+        // Members' own views are assumed to grow by this factor when reserving room for them.
+        'site_growth' => (float) EnvSetting::env('AZURE_ARCHIVE_SITE_GROWTH', 1.25),
+        // Most one run may fetch, so a run stays short and the figures are re-read often.
+        'run_max_mb' => (int) EnvSetting::env('AZURE_ARCHIVE_RUN_MAX_MB', 1024),
+        // Longest one run may take, well inside the copy command's hour-long lock.
+        'run_max_minutes' => (int) EnvSetting::env('AZURE_ARCHIVE_RUN_MAX_MINUTES', 40),
+        // Azure's metrics are refused as stale when their newest point is older than this.
+        'metrics_max_age_minutes' => (int) EnvSetting::env('AZURE_ARCHIVE_METRICS_MAX_AGE_MINUTES', 180),
+        // Our own fetches this recent are added on top of Azure's figure, which may not have them yet.
+        'metrics_lag_minutes' => (int) EnvSetting::env('AZURE_ARCHIVE_METRICS_LAG_MINUTES', 120),
+        // The cost check can only be skipped by setting this false on purpose: some offers do not
+        // support Cost Management. Then the bill must be read in the portal instead.
+        // Turning it off also turns off the stop on a bandwidth charge, because the charge cannot be
+        // seen. Only false or 0 turns it off.
+        'require_cost_check' => \App\Services\AzureArchive\ArchiveSwitch::onUnlessFalse(EnvSetting::env('AZURE_ARCHIVE_REQUIRE_COST_CHECK', true)),
+        // Store the lossless jpegtran optimisation when it is smaller and decodes to the same pixels.
+        'optimise' => \App\Services\AzureArchive\ArchiveSwitch::onUnlessFalse(EnvSetting::env('AZURE_ARCHIVE_OPTIMISE', true)),
+        // The public address the archived images are served from (the frontend-nginx chain), used
+        // by azure-archive:check-serving. Blank: the check is skipped.
+        'serving_url' => EnvSetting::env('AZURE_ARCHIVE_SERVING_URL', 'https://images.ilovefreegle.org/archive'),
     ],
 
     // TUS uploader for AI-generated images
@@ -879,6 +927,15 @@ return [
     // port, NOT the KNN finder and NOT the JWT-guarded external port).
     'routing_server_url' => EnvSetting::env('ROUTING_SERVER_URL', 'http://spatial:8194'),
 
+    // The Browse window (MessageSpatialService::RECENT_DAYS) went from 31 to 90 days. It
+    // grows one day a day from this date, so posts that had already left Browse do not all
+    // come back at once. Before this date it stays at 31 days. Set BROWSE_WINDOW_GROW_FROM to
+    // the deploy date if the deploy is later than the default. Cast to a string because env()
+    // reads the text "null" as null, which (tests only) means the full window at once.
+    'browse_window' => [
+        'grow_from' => (string) EnvSetting::env('BROWSE_WINDOW_GROW_FROM', '2026-12-09'),
+    ],
+
     // Rippling-out reach engine parameters (ripple:expand / ReachService).
     'ripple' => [
         // Master activation switch for the whole rippling-out feature. Ships DARK (false) so all the
@@ -886,6 +943,10 @@ return [
         // RIPPLE_ENABLED=true to turn rippling on with no code change. When false the ripple:expand
         // cron is not scheduled, so no reach is ever computed and every reach consumer stays inert.
         'enabled' => (bool) EnvSetting::env('RIPPLE_ENABLED', true),
+        // How far back reach mail looks for a member who has just become eligible (joined,
+        // moved, returned, or switched to immediate mail): they are told about posts whose
+        // reach changed in this many minutes, not about every open post that covers them.
+        'reach_member_window_minutes' => (int) EnvSetting::env('RIPPLE_REACH_MEMBER_WINDOW_MINUTES', 60),
         // Arrival cutoff (server local time). Only posts that arrived on or after this
         // instant ever START rippling; older pending posts are left alone. This is the
         // flood guard: when rippling first turns on, every historical pending post would
@@ -1365,6 +1426,11 @@ return [
     // batch-prod must set BROWSE_TOWN_NEAR_URL for its own network.
     'town_near_url' => EnvSetting::env('BROWSE_TOWN_NEAR_URL', 'http://apiv2:8192/api/town/near'),
 
+    // The Go API's merge endpoint, which merges:complete-accepted calls so that a late Accept goes
+    // through the same code as one made on the /merge page. Same reachability note as above:
+    // PROD must set APIV2_MERGE_URL for its network.
+    'apiv2_merge_url' => EnvSetting::env('APIV2_MERGE_URL', 'http://apiv2:8192/api/merge'),
+
     // monitor:deprecated-endpoints observation window (days). Bounded under Loki's
     // max_query_length (~30d) — a longer since-sunset range 400s; this many days of
     // post-sunset silence is enough to call an endpoint retirable.
@@ -1552,6 +1618,51 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Server sizing
+    |--------------------------------------------------------------------------
+    |
+    | servers:sample records load, processor time, memory and disk for each host
+    | in FREEGLE_MONITORING_HOSTS every fifteen minutes. servers:rightsize-report
+    | mails a weekly report on whether each rented server is the right size. See
+    | docs/ops/runbooks/server-right-sizing.md.
+    |
+    */
+
+    'servers' => [
+        // Read-only access to what we rent and what is on offer. Empty: no report.
+        'katapult_token' => EnvSetting::env('KATAPULT_API_TOKEN', ''),
+        'katapult_api' => EnvSetting::env('KATAPULT_API_URL', 'https://api.katapult.io/core/v1'),
+        // Who the weekly report goes to: one address, or several separated by commas. Empty: no report.
+        'report_to' => EnvSetting::env('SERVERS_REPORT_TO', ''),
+        // More ssh targets to sample, beside FREEGLE_MONITORING_HOSTS: hosts whose size we want to
+        // know but which the patch and monit checks do not cover. Comma-separated, environment only.
+        'extra_hosts' => EnvSetting::env('SERVERS_EXTRA_HOSTS', ''),
+        // What the rules should know about particular servers, which no reading can tell them.
+        // "name=role|explanation" entries separated by semicolons. Roles: "bulk" for a server that
+        // does background work and is meant to run flat out, judged on whether jobs keep up and not
+        // on its load; "keep" for one kept on purpose, which is shown with its explanation and not
+        // judged. They name servers, so they live in the environment only.
+        'host_notes' => EnvSetting::env('SERVERS_HOST_NOTES', ''),
+        // The expected invoice: VAT is added, and so is what Katapult's API does not show, such as
+        // object storage (a monthly figure before the discount, read off an invoice).
+        'vat_rate' => (float) EnvSetting::env('SERVERS_VAT_RATE', 0.2),
+        'other_monthly_cost' => (float) EnvSetting::env('SERVERS_OTHER_MONTHLY_COST', 0),
+        // The share taken off Katapult's prices for our account, 0 to 1 (0.5 is half price).
+        'price_discount' => (float) EnvSetting::env('SERVERS_PRICE_DISCOUNT', 0),
+        // Days of readings needed before a size change is suggested, so a normal fortnight has been seen.
+        'min_history_days' => (int) EnvSetting::env('SERVERS_MIN_HISTORY_DAYS', 14),
+        // How long readings are kept. Over a year, so this month can be set against the same month last year.
+        'sample_retention_days' => (int) EnvSetting::env('SERVERS_SAMPLE_RETENTION_DAYS', 400),
+        // The review at the top of the report is written by Claude on the subscription, through the
+        // claude CLI and a setup token, as the Community News research is. Empty token: no review.
+        'oauth_token' => EnvSetting::env('COMMUNITY_NEWS_OAUTH_TOKEN', EnvSetting::env('CLAUDE_CODE_OAUTH_TOKEN', '')),
+        'model' => EnvSetting::env('SERVERS_REPORT_MODEL', 'opus'),
+        'claude_bin' => EnvSetting::env('COMMUNITY_NEWS_CLAUDE_BIN', 'claude'),
+        'claude_config_dir' => EnvSetting::env('SERVERS_CLAUDE_CONFIG_DIR', ''),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Scheduled-task Outcome Monitoring
     |--------------------------------------------------------------------------
     |
@@ -1719,12 +1830,31 @@ return [
     // ~400 rows (only DB cache + UK postcode fallback could ever match).
     'geocoder' => EnvSetting::env('FREEGLE_GEOCODER_URL', 'https://geocode.ilovefreegle.org'),
 
+    // The newest public store release of each app may be at most this old before
+    // data:check-app-releases fails and the SysAdmin Cron Jobs tab goes red. Releases are
+    // weekly, so 14 days is two missed releases.
+    'app_release' => [
+        'max_age_days' => (int) EnvSetting::env('APP_RELEASE_MAX_AGE_DAYS', 14),
+    ],
+
     'whatjobs' => [
         'feed1' => EnvSetting::env('WHATJOBS_FEED1', ''),
         'feed2' => EnvSetting::env('WHATJOBS_FEED2', ''),
         // The newest job may be at most this old before integrations:check-whatjobs-freshness
         // fails and the SysAdmin Cron Jobs tab goes red.
         'max_feed_age_hours' => (int) EnvSetting::env('WHATJOBS_MAX_FEED_AGE_HOURS', 48),
+        // ...and when WhatJobs published a newer feed than the jobs table holds this long ago.
+        'max_unloaded_feed_hours' => (int) EnvSetting::env('WHATJOBS_MAX_UNLOADED_FEED_HOURS', 9),
+        // integrations:sync-whatjobs refuses to replace the jobs table with a feed that keeps
+        // fewer jobs than this (WhatJobsService::MIN_SWAP_JOBS explains the number).
+        'min_swap_jobs' => (int) EnvSetting::env('WHATJOBS_MIN_SWAP_JOBS', 10000),
+        // The partner dashboard login, read daily by integrations:whatjobs-clicks. Unset, the
+        // command does nothing.
+        'partner_url' => EnvSetting::env('WHATJOBS_PARTNER_URL', 'https://partner.whatjobs.com'),
+        'partner_username' => EnvSetting::env('WHATJOBS_PARTNER_USERNAME', ''),
+        'partner_password' => EnvSetting::env('WHATJOBS_PARTNER_PASSWORD', ''),
+        // Who gets the sudden-change alerts and the weekly summary.
+        'clicks_report_to' => EnvSetting::env('WHATJOBS_CLICKS_REPORT_TO', 'cto@ilovefreegle.org'),
     ],
 
     'reach_volunteering' => [
@@ -1892,18 +2022,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Support case first pass
+    | Referrals to Support: the AI first pass
     |--------------------------------------------------------------------------
     |
     | When a moderator refers a chat to Support, support:first-pass runs one bounded AI pass over
-    | the member's data and writes a brief, which the referral mail carries. The helper's address
+    | the member's data and writes a brief, which the one mail to Support carries. The helper's address
     | and shared secret are the UX helper's (freegle.ux.prompts). Off unless
     | SUPPORT_FIRST_PASS_ENABLED is 1 or true; while off, the referral mail goes out without a brief.
     |
     | timeout: the helper's own deadline is 480 seconds (FIRST_PASS_DEADLINE_MS); this wait is 30 longer.
     | per_referrer_per_day: model passes one moderator may use a day, so one person cannot spend the pool.
-    | max_age_minutes: a case still waiting this long gets the plain mail and is never run late.
-    | run_minutes: one support:first-pass run stops claiming new cases after this long.
+    | max_age_minutes: a referral still waiting this long is mailed without a brief and is never run late.
+    | run_minutes: one support:first-pass run stops taking new referrals after this long.
     |
     */
     'support' => [
@@ -2102,7 +2232,6 @@ return [
             'interested_reply' => \App\Services\Ux\Sources\InterestedReplySource::class,
             'familiar_reply' => \App\Services\Ux\Sources\FamiliarReplySource::class,
             'hosting_ad_click' => \App\Services\Ux\Sources\HostingAdClickSource::class,
-            'confirm_reply_post' => \App\Services\Ux\Sources\ConfirmReplyPostSource::class,
         ],
     ],
 
