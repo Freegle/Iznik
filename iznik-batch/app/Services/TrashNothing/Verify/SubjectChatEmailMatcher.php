@@ -5,11 +5,12 @@ namespace App\Services\TrashNothing\Verify;
 use App\Services\TrashNothing\Ingestion\TnChatMessage;
 
 /**
- * The join to use until TN's emails carry the feed's id (plan 5.2): an email and a record are the
- * same message when they have the same subject, the same sender by TN user id where the email names
- * one, and the same address where the record gives one, and were sent within MAX_GAP_SECONDS of
- * each other. Every reply in a chat repeats its subject, so where several fit, the nearest in time
- * wins, and an email whose nearest candidates are equally near is left unpaired rather than guessed.
+ * The join for TN's chat mail from before it carried the feed's id (plan 5.2), and the fallback
+ * HeaderChatEmailMatcher uses for it: an email and a record are the same message when they have
+ * the same subject, the same sender by TN user id where the email names one, and the same address
+ * where the record gives one, and were sent within MAX_GAP_SECONDS of each other. Every reply in a
+ * chat repeats its subject, so where several fit, the nearest in time wins, and an email whose
+ * nearest candidates are equally near is left unpaired rather than guessed.
  *
  * A testing aid, not the key for the cutover gate: two replies with the same subject from the same
  * member to the same address a few seconds apart can still be swapped.

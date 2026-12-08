@@ -14,7 +14,8 @@ use Illuminate\Support\Facades\Log;
 /**
  * The email side of tn:chat-parity-check and tn:verify-chat-coverage: every TN member's chat
  * email in a window, keyed by the X-Trash-Nothing-Log-Id TN puts on each one, with what the email
- * path made of it. See plans/2026-11-12-tn-api-chat-ingestion.md, 5.3 and 5.6.
+ * path made of it and the feed's id for the message where the mail names it. See
+ * plans/2026-11-12-tn-api-chat-ingestion.md, 5.3 and 5.6.
  *
  * Two sources, which see different mail:
  *
@@ -29,6 +30,12 @@ use Illuminate\Support\Facades\Log;
 class ChatEmailInventory
 {
     public const HEADER_LOG_ID = 'x-trash-nothing-log-id';
+
+    /**
+     * The feed's tn_chat_message_id for the message, on TN's chat mail from December 2026: the
+     * exact key between an email and its record (HeaderChatEmailMatcher).
+     */
+    public const HEADER_TN_CHAT_MESSAGE_ID = 'x-trash-nothing-message-id';
 
     public function __construct(
         private readonly IncomingArchiveReader $archive,
@@ -216,7 +223,13 @@ class ChatEmailInventory
             return;
         }
 
+        // Keyed by TN's log id, or the feed's id for mail without one. Mail with neither cannot be
+        // told apart from another copy, so it is counted and left out.
+        $tnChatMessageId = self::tnChatMessageId($email);
         $logId = trim((string) $email->getHeader(self::HEADER_LOG_ID));
+        if ($logId === '' && $tnChatMessageId !== null) {
+            $logId = 'tn-chat-' . $tnChatMessageId;
+        }
         if ($logId === '') {
             $stats['no_log_id']++;
 
@@ -233,6 +246,8 @@ class ChatEmailInventory
         $entries[$logId] = [
             'log_id' => $logId,
             'message_id' => $email->messageId,
+            // What HeaderChatEmailMatcher pairs the email with its feed record on, when the mail has it.
+            'tn_chat_message_id' => $tnChatMessageId,
             'kind' => $kind,
             // What the subject match pairs the email with its feed record on (SubjectChatEmailMatcher).
             'subject' => $email->subject,
@@ -249,5 +264,13 @@ class ChatEmailInventory
         if ($synthesize) {
             $entries[$logId]['record'] = SyntheticChatFeed::fromEmail($email, $timestamp);
         }
+    }
+
+    /** The feed's id for the message, from the header TN puts on its chat mail; null without one. */
+    public static function tnChatMessageId(ParsedEmail $email): ?string
+    {
+        $id = trim((string) $email->getHeader(self::HEADER_TN_CHAT_MESSAGE_ID));
+
+        return ctype_digit($id) ? $id : null;
     }
 }
