@@ -1,13 +1,13 @@
 {
   "version": 1,
   "ratchet": {
-    "baseline": 587
+    "baseline": 586
   },
   "counts": {
     "converted": 10,
     "excluded": 105,
-    "keep-raw": 576,
-    "raw": 587,
+    "keep-raw": 577,
+    "raw": 586,
     "retired": 110
   },
   "testFixtures": {
@@ -497,7 +497,7 @@
     {"id":"3d004a0508b4","file":"iznik-batch/app/Console/Commands/Ripple/DropCellGridsCommand.php","line":91,"class":"DropCellGridsCommand","function":"handle","receiver":"DB","method":"statement","surface":"statement","sqlSource":"literal","kind":"UPDATE","tables":["rippling_reach"],"mysqlisms":[],"complexity":"simple","wave":2,"dynamic":false,"args":1,"goldenSql":"UPDATE rippling_reach SET max_polygon_cells = NULL, polygon_cells = CASE WHEN origin_union_secs IS NOT NULL THEN NULL ELSE polygon_cells END WHERE msgid = ?","status":"keep-raw","reason":"the current grid drains only when the union threshold is present, decided per row inside the UPDATE so a re-run after the union backfill picks up exactly the newly-eligible rows.","reasonSource":"annotation"},
     {"id":"30bb600b2d75","file":"iznik-batch/app/Console/Commands/Support/SupportFirstPassCommand.php","line":99,"class":"SupportFirstPassCommand","function":"sweep","receiver":"DB","method":"raw","surface":"expression","sqlSource":"partial","kind":"EXPRESSION","tables":[],"mysqlisms":[],"complexity":"complex","wave":5,"dynamic":true,"args":0,"goldenSql":"COALESCE(firstpass_error, '{{expr}}')","presentInCode":false,"status":"retired","reason":"No longer in the code and no parity test names it: deleted, or rewritten with new text."},
     {"id":"869a0457904e","file":"iznik-batch/app/Console/Commands/Support/SupportFirstPassCommand.php","line":203,"class":"SupportFirstPassCommand","function":"runReferral","receiver":"DB","method":"raw","surface":"expression","sqlSource":"literal","kind":"EXPRESSION","tables":[],"mysqlisms":["least-greatest"],"complexity":"complex","wave":5,"dynamic":false,"args":0,"goldenSql":"GREATEST(attempts, 1) - 1","presentInCode":false,"status":"retired","reason":"No longer in the code and no parity test names it: deleted, or rewritten with new text."},
-    {"id":"c22bf9a82e4a","file":"iznik-batch/app/Console/Commands/Support/SupportFirstPassCommand.php","line":250,"class":"SupportFirstPassCommand","function":"pastMaxAge","method":"whereRaw","surface":"fragment","sqlSource":"partial","kind":"WHERE","tables":[],"mysqlisms":[],"complexity":"complex","wave":5,"dynamic":true,"args":1,"goldenSql":"created_at < {{expr}}","status":"raw"},
+    {"id":"c22bf9a82e4a","file":"iznik-batch/app/Console/Commands/Support/SupportFirstPassCommand.php","line":250,"class":"SupportFirstPassCommand","function":"pastMaxAge","method":"whereRaw","surface":"fragment","sqlSource":"partial","kind":"WHERE","tables":[],"mysqlisms":[],"complexity":"complex","wave":5,"dynamic":true,"args":1,"goldenSql":"created_at < {{expr}}","status":"keep-raw","reason":"compares with the database's clock, which also stamps rows queued by the Go API; the builder would bind a PHP time instead.","reasonSource":"annotation"},
     {"id":"d7492912d6de","file":"iznik-batch/app/Console/Commands/Support/SupportFirstPassCommand.php","line":306,"class":"SupportFirstPassCommand","function":"mail","receiver":"DB","method":"raw","surface":"expression","sqlSource":"literal","kind":"EXPRESSION","tables":[],"mysqlisms":["json-functions"],"complexity":"complex","wave":5,"dynamic":false,"args":0,"goldenSql":"JSON_REMOVE(data, '$.reason', '$.brief', '$.mailfails')","presentInCode":false,"status":"retired","reason":"No longer in the code and no parity test names it: deleted, or rewritten with new text."},
     {"id":"7547f5055b67","file":"iznik-batch/app/Console/Commands/User/DedupeAboutMeCommand.php","line":69,"class":"DedupeAboutMeCommand","function":"handle","method":"selectRaw","surface":"fragment","sqlSource":"literal","kind":"SELECT-LIST","tables":[],"mysqlisms":[],"complexity":"simple","wave":1,"dynamic":false,"args":0,"goldenSql":"id, userid, SHA2(text, 256) AS hash","presentInCode":false,"status":"retired","reason":"No longer in the code and no parity test names it: deleted, or rewritten with new text."},
     {"id":"c0b1986341c6","file":"iznik-batch/app/Console/Commands/User/DetectRelatedAccountsCommand.php","line":349,"class":"DetectRelatedAccountsCommand","function":"eligibleUsers","method":"selectRaw","surface":"fragment","sqlSource":"literal","kind":"SELECT-LIST","tables":["users_emails"],"mysqlisms":[],"complexity":"simple","wave":1,"dynamic":false,"args":0,"goldenSql":"(tnuserid IS NOT NULL OR EXISTS (SELECT 1 FROM users_emails e WHERE e.userid = users.id AND e.preferred = 1 AND e.email LIKE '%@user.trashnothing.com')) AS tn","status":"raw"},
