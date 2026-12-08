@@ -6,10 +6,19 @@ use App\Services\DonationSummaryService;
 use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:donations:summary')]
 class DonationSummaryCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Donation Summary';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
+    const CRON_TAB_DESCRIPTION = 'Sends a running summary of today\'s donations to the fundraising address';
+
     use LogsBatchJob;
 
     protected $signature = 'mail:donations:summary

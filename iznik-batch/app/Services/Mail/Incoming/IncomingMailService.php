@@ -19,6 +19,7 @@ use App\Services\ItemService;
 use App\Services\Ripple\RippleReplyService;
 use App\Services\SpatialQueryService;
 use App\Services\UnsubscribeService;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -1222,6 +1223,8 @@ class IncomingMailService
                 'canon' => $this->canonicalizeEmail($envFrom),
             ]);
 
+            $this->stampTnUserId($user, $email);
+
             Log::info('Created new user for subscribe', [
                 'user_id' => $user->id,
                 'email' => $envFrom,
@@ -2128,6 +2131,35 @@ class IncomingMailService
         ?string $prependSubject = null,
         bool $skipStripQuoted = false
     ): ?int {
+        // The same email can be delivered twice (a duplicate webhook, a Postfix retry), carrying the same Message-ID.
+        // It is one reply, so an email already stored for a chat message from this sender in this chat is not made
+        // into a second message or a second set of photos. The write host is read: the first delivery may have been
+        // written a moment ago by a sibling process.
+        //
+        // One email sent to the reply addresses of two of the same poster's posts would also arrive twice with one
+        // Message-ID, in one chat, and only the first post would get the reply. Nobody writes one email to two reply
+        // addresses, so that case is left as it is.
+        if ($email->messageId !== null) {
+            $alreadyDelivered = DB::table('chat_messages_byemail as cmb')
+                ->useWritePdo()
+                ->join('messages as em', 'em.id', '=', 'cmb.msgid')
+                ->join('chat_messages as cm', 'cm.id', '=', 'cmb.chatmsgid')
+                ->where('em.messageid', $email->messageId)
+                ->where('cm.chatid', $chat->id)
+                ->where('cm.userid', $userId)
+                ->exists();
+
+            if ($alreadyDelivered) {
+                Log::info('Chat message from email already created, ignoring the repeat', [
+                    'chat_id' => $chat->id,
+                    'user_id' => $userId,
+                    'message_id' => $email->messageId,
+                ]);
+
+                return null;
+            }
+        }
+
         // Get body text, converting HTML to plain text if no text part exists.
         // This handles email clients like Apple Mail that may send HTML-only emails.
         $body = $email->textBody;
@@ -3387,6 +3419,52 @@ class IncomingMailService
         $pruned = preg_replace('/^(OFFER|WANTED|TAKEN|RECEIVED)\s*:\s*/i', '', $pruned);
 
         return trim($pruned);
+    }
+
+    /**
+     * Give an account a Subscribe mail has just made the TN user id the mail carries. A partner
+     * call or an API post finds a member only by that id, so without it they would be split from
+     * this account at the next one. Routing is unchanged: nobody is matched by the id here.
+     *
+     * Anyone can write the header, so it needs TN's secret, and with no secret configured nothing
+     * counts. It also needs the sender to be a TN address: TN subscribes its members from their TN
+     * address, so a signed mail from anywhere else is a TN bug or a misused secret, and the id would
+     * land on an account that is not the member's TN one. The id is unique, so if another account
+     * holds it this one goes on without, as it did.
+     */
+    private function stampTnUserId(User $user, ParsedEmail $email): void
+    {
+        $tnUserId = $email->getTrashNothingUserId();
+        $expected = (string) config('freegle.mail.trashnothing_secret');
+
+        if ($tnUserId === null || $expected === '' || ! hash_equals($expected, (string) $email->getTrashNothingSecret())) {
+            return;
+        }
+
+        if (User::tnUsernameFromEmail($email->envelopeFrom) === null) {
+            // TN should never do this, so someone needs to hear about it, not just find it in a log.
+            Log::warning('Signed TN Subscribe mail is not from a TN address, TN user id not stamped', [
+                'user_id' => $user->id,
+                'tn_user_id' => $tnUserId,
+            ]);
+
+            if (app()->bound('sentry')) {
+                app('sentry')->captureMessage("A Subscribe mail signed with TN's secret for TN member {$tnUserId} came from a non-TN address, so user {$user->id} was not given the TN user id");
+            }
+
+            return;
+        }
+
+        try {
+            $user->tnuserid = $tnUserId;
+            $user->save();
+        } catch (UniqueConstraintViolationException) {
+            $user->tnuserid = null;
+            Log::warning('TN user id on a Subscribe mail is held by another account', [
+                'user_id' => $user->id,
+                'tn_user_id' => $tnUserId,
+            ]);
+        }
     }
 
     /**

@@ -7,6 +7,7 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Command to fetch and store UK CPI data from ONS.
@@ -18,6 +19,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'data:update-cpi')]
 class UpdateCPICommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'CPI Data Update';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    const CRON_TAB_DESCRIPTION = 'Fetches UK CPI inflation data from ONS for reuse benefit calculations';
+
     use GracefulShutdown;
 
     /**

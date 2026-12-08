@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-11
+last_reviewed: 2026-11-29
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/settings/**
@@ -53,8 +53,8 @@ events. It is on by default and can be turned off in Settings.
 If you are in the app, you can also turn on a **daily push notification** of new posts.
 
 **Freegle updates** in Settings is news and ways to support Freegle, including fundraising
-emails and the newsletters your community's volunteers send. It is off unless you turned it on,
-here or with the box under the login form. You can turn it off at any time. The opt-out link at
+emails and the newsletters your community's volunteers send. It is on if you left the box under the
+login form ticked, or turned it on here. You can turn it off at any time. The opt-out link at
 the foot of a community newsletter turns it off too.
 
 If you have ever donated to Freegle, Settings also has a **Donation requests** switch. Turn it
@@ -128,7 +128,9 @@ community statistics and so you always have a record of what you gave or receive
 
 - **Change your email or password**, add a second email, or update your home postcode
   under Account settings. If Freegle cannot deliver to your email (it is "bouncing") you
-  will see a warning and can fix it here.
+  will see a warning and can fix it here. A TrashNothing address (one ending
+  `@user.trashnothing.com`) can't be added here: only TrashNothing links one to an account,
+  so use your own email address.
 - **Address book**: save one or more addresses to share quickly in chat when arranging
   collection.
 - **Download your data** (`/mydata`): see everything Freegle holds about you and download
@@ -136,8 +138,9 @@ community statistics and so you always have a record of what you gave or receive
 - **Duplicate accounts**: if Freegle spots two accounts that look like the same person, it
   offers to **merge** them (`/merge`), and you choose which email to keep.
 - **Deactivate or delete**: you can permanently delete your account from **Unsubscribe**
-  (`/unsubscribe`). This is permanent. If you are logged out, enter your email and confirm
-  from the link we send you.
+  (`/unsubscribe`). This is permanent. If you are logged out, enter your email and open
+  the link we send you. The link logs you in and then asks "Permanently delete your account?".
+  Nothing is deleted until you click **Delete** there.
 - **If you stop using Freegle**: after six months without a visit your account goes
   dormant and we stop emailing you. We do not remove member data for inactivity, so your
   posting history stays intact and you can pick up where you left off just by logging back

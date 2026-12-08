@@ -7,10 +7,19 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'messages:auto-repost')]
 class AutoRepostCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Auto-Repost';
+
+    const CRON_TAB_CATEGORY = 'Messages — Lifecycle';
+
+    const CRON_TAB_DESCRIPTION = 'Reposts messages based on group repost settings';
+
     use GracefulShutdown;
 
     protected $signature = 'messages:auto-repost

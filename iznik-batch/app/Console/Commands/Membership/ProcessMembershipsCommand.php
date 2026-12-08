@@ -8,10 +8,19 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'memberships:process')]
 class ProcessMembershipsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Process Memberships';
+
+    const CRON_TAB_CATEGORY = 'Groups & Chats';
+
+    const CRON_TAB_DESCRIPTION = 'Processes pending membership history entries — sends per-group welcome emails, flags reviewed members';
+
     use PreventsOverlapping;
     use GracefulShutdown;
 

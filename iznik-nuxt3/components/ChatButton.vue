@@ -106,6 +106,8 @@ const handleButtonClick = async (event) => {
   await openChat(null, null, null, openInNewTab)
 }
 
+// Resolves false when no chat could be opened, so nothing was sent; callers that hold a reply
+// must keep it in that case.
 const openChat = async (
   event,
   firstmessage,
@@ -132,7 +134,7 @@ const openChat = async (
 
     if (!chatid && miscStore.modtools && chatuserid > 0) {
       refused.value = true
-      return
+      return false
     }
 
     if (openInNewTab && typeof window !== 'undefined' && window.open) {
@@ -204,8 +206,17 @@ const openChat = async (
           messageStore.fetch(firstmsgid, true)
         }
 
-        // Refresh the message so that our reply will show.
-        await chatStore.fetchMessages(chatid, true)
+        // Refresh the message so that our reply will show. The reply has already been delivered, so a
+        // failed refresh is logged rather than reported as a failed send, which would invite a duplicate.
+        try {
+          await chatStore.fetchMessages(chatid, true)
+        } catch (e) {
+          action('chat_reply_refresh_failed', {
+            error: e.message,
+            chat_id: chatid,
+            message_id: firstmsgid,
+          })
+        }
 
         emit('sent')
       }
@@ -242,8 +253,14 @@ const openChat = async (
         userid: props.userid,
         message_id: firstmsgid,
       })
+      return false
     }
+  } else {
+    // There is nobody to open a chat to, so nothing was sent.
+    return false
   }
+
+  return true
 }
 
 // Expose the openChat method so it can be called from parent components

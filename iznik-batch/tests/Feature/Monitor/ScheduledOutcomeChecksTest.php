@@ -179,6 +179,56 @@ class ScheduledOutcomeChecksTest extends TestCase
         $this->assertTrue($result->isOk(), $result->message);
     }
 
+    /**
+     * A breach names the oldest rows it counted, so they can be traced once the worker has caught
+     * up (Sentry BATCH-61 could not be). A table given with an alias is read through the alias.
+     */
+    public function test_backlog_breach_logs_the_oldest_pending_ids(): void
+    {
+        $this->seedBackgroundTask(Carbon::now()->subMinutes(30));
+        $this->seedBackgroundTask(Carbon::now()->subMinutes(20));
+        $this->seedBackgroundTask(Carbon::now()->subMinutes(1));
+        $oldest = DB::table('background_tasks')->where('created_at', '<', Carbon::now()->subMinutes(10))
+            ->whereNull('processed_at')->orderBy('created_at')->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        $logged = [];
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Log\Events\MessageLogged::class, function ($e) use (&$logged) {
+            if (str_contains($e->message, 'test:backlog')) {
+                $logged[] = $e->context['ids'] ?? null;
+            }
+        });
+
+        $check = new BacklogCheck(
+            'test:backlog',
+            'background_tasks as bt',
+            'bt.created_at',
+            10,
+            fn ($q) => $q->whereNull('bt.processed_at')->whereNull('bt.failed_at')->where('bt.attempts', '<', 3),
+        );
+        $result = $check->evaluate(Carbon::now());
+
+        $this->assertTrue($result->isBreach(), $result->message);
+        $this->assertCount(1, $logged);
+        $this->assertSame($oldest, array_map('intval', $logged[0]), 'the rows counted, oldest first');
+    }
+
+    /** Every backlog check in the registry names its rows by a column its table has, or a breach would crash the monitor. */
+    public function test_every_registered_backlog_check_logs_by_a_real_column(): void
+    {
+        $seen = 0;
+        foreach ((new \App\Monitoring\ScheduledOutcomeRegistry())->checks() as $check) {
+            if (! $check instanceof BacklogCheck) {
+                continue;
+            }
+            $table = (new \ReflectionProperty($check, 'table'))->getValue($check);
+            $key = (new \ReflectionProperty($check, 'key'))->getValue($check);
+            $bare = preg_split('/\s+/', trim($table))[0];
+            $this->assertTrue(\Illuminate\Support\Facades\Schema::hasColumn($bare, $key), "{$check->slug()}: {$bare} has no {$key}");
+            $seen++;
+        }
+        $this->assertGreaterThan(3, $seen);
+    }
+
     public function test_backlog_check_is_skipped_while_work_is_held_off_for_the_backup(): void
     {
         // Same stale row as the breach case below, but batch work is deliberately held off
@@ -489,8 +539,15 @@ class ScheduledOutcomeChecksTest extends TestCase
         ]);
         $this->assertTrue($check->evaluate($now)->isOk(), 'a message behind the question is not a backlog');
 
-        // Once answered it is the processor's job again, and a day-old one is a real backlog.
-        DB::table('chat_prompts')->where('chatmsgid', $question->id)->update(['answered_at' => $now]);
+        // Answered a moment ago, it became the processor's job a moment ago, however old the
+        // reply itself is. The processor runs every minute, so it has not had its turn yet
+        // (Sentry BATCH-61: replies answered in the two minutes before a check, counted as
+        // a stuck worker).
+        DB::table('chat_prompts')->where('chatmsgid', $question->id)->update(['answered_at' => $now->copy()->subMinutes(2)]);
+        $this->assertTrue($check->evaluate($now)->isOk(), 'a reply released two minutes ago is not a backlog');
+
+        // Still waiting long after the answer, it is a real backlog.
+        DB::table('chat_prompts')->where('chatmsgid', $question->id)->update(['answered_at' => $now->copy()->subMinutes(20)]);
         $this->assertTrue($check->evaluate($now)->isBreach());
     }
 

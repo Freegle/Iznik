@@ -5,10 +5,17 @@ namespace App\Console\Commands\Mail;
 use App\Services\ReengageService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:reengage-outcomes')]
 class UpdateReengageOutcomesCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Re-engagement Outcomes';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
     protected $signature = 'mail:reengage-outcomes
                             {--window= : Override the outcome window in days (default from config)}';
 

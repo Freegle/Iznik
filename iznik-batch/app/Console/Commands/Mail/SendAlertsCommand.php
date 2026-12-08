@@ -5,10 +5,19 @@ namespace App\Console\Commands\Mail;
 use App\Services\AlertService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:alerts:send')]
 class SendAlertsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Alert Sender';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
+    const CRON_TAB_DESCRIPTION = 'Sends queued admin/system alert emails to members';
+
     protected $signature = 'mail:alerts:send
                             {--dry-run : Preview without sending}';
 

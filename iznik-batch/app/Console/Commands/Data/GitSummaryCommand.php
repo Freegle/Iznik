@@ -7,6 +7,7 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Command to generate and send AI-powered git commit summaries.
@@ -17,6 +18,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'data:git-summary')]
 class GitSummaryCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Git Summary';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
+    const CRON_TAB_DESCRIPTION = 'Sends AI-powered summary of weekly code changes to Discourse';
+
     use GracefulShutdown;
 
     /**

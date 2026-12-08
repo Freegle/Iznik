@@ -382,19 +382,16 @@ describe('MessageList', () => {
   })
 
   describe('successful messages', () => {
-    it('limits successful messages in list', () => {
-      // reduceSuccessful computed limits consecutive successful
-      expect(true).toBe(true)
-    })
-
-    it('shows own successful messages', () => {
-      // myid.value === m.fromuser -> addIt = true
-      expect(true).toBe(true)
-    })
-
-    it('hides successful older than 7 days', () => {
-      // daysago > 7 -> addIt = false
-      expect(true).toBe(true)
+    // The rules are tested in tests/unit/composables/useSuccessfulPosts.spec.js; this checks the
+    // feed uses them.
+    it('uses useSuccessfulPosts for its feed', () => {
+      const src = readFileSync(
+        resolve(process.cwd(), 'components/MessageList.vue'),
+        'utf8'
+      )
+      expect(src).toMatch(/from '~\/composables\/useSuccessfulPosts'/)
+      expect(src).toMatch(/reduceSuccessfulPosts\(props\.messagesForList\)/)
+      expect(src).toMatch(/showSuccessful\(m,/)
     })
   })
 
