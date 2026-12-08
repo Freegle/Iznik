@@ -7,13 +7,17 @@ use App\Services\TrashNothing\Sync\ChatMessageSyncer;
 use App\Services\TrashNothing\Sync\RatingsSyncer;
 use App\Services\TrashNothing\Sync\TrashNothingRateLimiter;
 use App\Services\TrashNothing\Sync\UserChangesSyncer;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
  * A 429 from any /fd/api feed holds every feed back: the read that got it fails as any refused
- * page does, so the stored date does not move, and nothing is sent to TN until the hold ends.
+ * page does, so the stored date does not move, and nothing is sent to TN until the hold ends. A
+ * dropped connection is a page not read as well, and its message, which quotes the URL, is logged
+ * without the key.
  */
 class TnFeedBackOffTest extends TestCase
 {
@@ -63,6 +67,25 @@ class TnFeedBackOffTest extends TestCase
         $this->syncers($limiter)[$feed]->sync(self::FROM, self::TO);
 
         $this->assertNull($limiter->holdUntil());
+    }
+
+    #[DataProvider('feeds')]
+    public function test_a_dropped_connection_fails_the_read_without_logging_the_key(string $feed): void
+    {
+        Http::fake(fn () => throw new ConnectionException(
+            'cURL error 56: Recv failure: Connection reset by peer for ' . self::BASE . "/{$feed}?key=SECRETVALUE123&page=1"
+        ));
+        Log::spy();
+
+        $syncer = $this->syncers(new TrashNothingRateLimiter(0))[$feed];
+        $syncer->sync(self::FROM, self::TO);
+
+        $this->assertTrue($syncer->fetchFailed(), 'A page that never arrived was not read.');
+        Log::shouldHaveReceived('error')->withArgs(
+            fn ($message, $context = []) => str_contains($message, 'unreachable')
+                && str_contains($context['error'] ?? '', 'key=<redacted>')
+                && !str_contains($context['error'] ?? '', 'SECRETVALUE123')
+        )->once();
     }
 
     /**
