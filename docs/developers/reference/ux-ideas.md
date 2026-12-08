@@ -97,7 +97,7 @@ proposes anyway is skipped and counted in the skipped total, and takes one of th
 
 ## The generator
 
-`php artisan ux:ideas-refresh [--flow=] [--dry-run] [--force]` runs daily at 05:17. It asks the AI
+`php artisan ux:ideas-refresh [--flow=] [--dry-run] [--force]` runs daily at 05:47. It asks the AI
 support helper for ideas for each funnel with fewer than `UX_IDEAS_MIN_OPEN` (3) open ones, so most
 days it costs nothing. The batch cannot let Claude near the database, so `UxIdeasService::brief()`
 writes down what it knows and the helper adds what only it has, the code and its history.
@@ -173,7 +173,7 @@ claude-agent-sdk/ux-ideas-prompt-cli.js brief.json` prints the prompt a brief wo
   15 minutes (`UX_IDEAS_TIMEOUT_MS`), so a slow run ends in the helper, where it is cancelled. The
   overlap lock lasts three hours, because seven funnels run one after another.
 - *One run at a time.* The helper runs one model call at a time across every internal route. While
-  the 05:17 run is going, any other internal call is told to come back later.
+  the 05:47 run is going, any other internal call is told to come back later.
 - *The secret.* The batch sends `UX_INTERNAL_SECRET` and the helper refuses a call without it. With
   the secret unset `ux:ideas-refresh` stops with "UX_INTERNAL_SECRET is not set" and exits non-zero. It
   asks nothing and records no back-off, so the first run after the secret is set tries every funnel.

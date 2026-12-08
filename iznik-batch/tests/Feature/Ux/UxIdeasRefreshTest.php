@@ -1165,7 +1165,7 @@ class UxIdeasRefreshTest extends TestCase
         $this->assertSame('2026-10-16', $until->toDateString());
 
         // The next morning it is left alone.
-        Carbon::setTestNow('2026-10-15 05:17:00');
+        Carbon::setTestNow('2026-10-15 05:47:00');
         $this->artisan('ux:ideas-refresh', ['--flow' => 'give'])
             ->expectsOutputToContain('give: backing off after a failure until 2026-10-16; skipped.')
             ->assertExitCode(0);
