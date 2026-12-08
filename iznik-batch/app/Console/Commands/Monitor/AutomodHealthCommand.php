@@ -7,6 +7,7 @@ use App\Services\AutoApproveCleanService;
 use App\Services\Automod\AutomodEligibility;
 use App\Services\Automod\AutomodMode;
 use Carbon\Carbon;
+use App\Console\Concerns\OnCronJobsTab;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -45,6 +46,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'monitor:automod-health')]
 class AutomodHealthCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Automated Review Health';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
     protected $signature = 'monitor:automod-health';
 
     protected $description = 'Fails when automated review has been unavailable for 15 minutes or a trial post is overdue with no decision';

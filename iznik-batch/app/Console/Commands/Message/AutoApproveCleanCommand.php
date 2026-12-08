@@ -4,6 +4,7 @@ namespace App\Console\Commands\Message;
 
 use App\Services\AutoApproveCleanService;
 use App\Traits\GracefulShutdown;
+use App\Console\Concerns\OnCronJobsTab;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -12,6 +13,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'messages:auto-approve-clean')]
 class AutoApproveCleanCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Auto-approve Clean Posts';
+
+    const CRON_TAB_CATEGORY = 'Messages — Lifecycle';
+
     use GracefulShutdown;
 
     protected $signature = 'messages:auto-approve-clean
