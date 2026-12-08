@@ -394,6 +394,15 @@ class GroupPostIngestionService
             'user_id'    => $user->id,
         ];
 
+        // A member blocked from posting is refused whatever the post looks like, as the website
+        // and the email path refuse them. Checked before the unmapped and worry-word routes, which
+        // would otherwise send the post to the moderators' pending queue.
+        if ($membership !== null && strcasecmp((string) $membership->ourPostingStatus, 'PROHIBITED') === 0) {
+            Log::info('TN-SYNC-TRACE [POST-SKIP] reason=prohibited tnpostid=' . $postId . ' user_id=' . $user->id);
+
+            return 'dropped';
+        }
+
         // Determine posting status, applying the same override hierarchy as the email path.
         $postingStatus = $membership === null ? 'DEFAULT' : ($membership->ourPostingStatus ?: 'MODERATED');
 
