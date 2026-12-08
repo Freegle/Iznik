@@ -146,3 +146,17 @@ func TestDamerauLevenshtein(t *testing.T) {
 		}
 	}
 }
+
+// A display name that holds an @ sign is only exempt when the whole name is an address (the
+// import side-effect). An @ added to a brand or authority name must not switch the check off.
+func TestSanitizeDisplayName_AtSignDoesNotDisableCheck(t *testing.T) {
+	for _, name := range []string{
+		"Freegle Support @ Team",
+		"@dmin",
+		"ilovefreegle @ info",
+	} {
+		if out := SanitizeDisplayName(name, false); out != "A freegler" {
+			t.Errorf("expected %q to be rewritten, got %q", name, out)
+		}
+	}
+}
