@@ -208,6 +208,23 @@ class ChatMessage extends Model implements Auditable
         $questionEnd = Sql::expr(new DateAdd(new Coalesce('cpr.answered_at', 'cpr.expires_at', Value::of('9999-01-01 00:00:00')), 2, 'SECOND'));
         $state = $openOnly ? 'cpr.answered_at IS NULL' : "(cpr.answered_at IS NULL OR cpr.answer <> 'yes')";
 
+        return self::heldWhileSql($m, $state);
+    }
+
+    /**
+     * heldByQuestionSql with $openOnly, widened to the questions answered at or after a time: true for a message
+     * still held, or released no earlier than then. A released message waits for the processor's next pass, so how
+     * long it has been waiting runs from the answer, not from when it was written. The SQL has two ? placeholders,
+     * both for the time.
+     */
+    public static function heldOrReleasedSinceSql(string $m): string
+    {
+        return self::heldWhileSql($m, '(cpr.answered_at IS NULL OR cpr.answered_at >= ?)');
+    }
+
+    /** The two EXISTS of heldByQuestionSql, for a question in $state. $state appears twice. */
+    private static function heldWhileSql(string $m, string $state): string
+    {
         return "(EXISTS (SELECT 1 FROM chat_prompts cpr WHERE cpr.heldchatmsgid = $m.id AND cpr.kind = 'confirm_reply' AND $state)"
             ." OR EXISTS (SELECT 1 FROM chat_prompts cpr INNER JOIN chat_messages cph ON cph.id = cpr.heldchatmsgid"
             ." WHERE cpr.userid = $m.userid AND cpr.kind = 'confirm_reply' AND cph.chatid = $m.chatid AND cph.id < $m.id AND $state"

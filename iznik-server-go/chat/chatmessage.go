@@ -685,8 +685,12 @@ func CreateChatMessage(c *fiber.Ctx) error {
 
 	chattype := utils.CHAT_MESSAGE_DEFAULT
 
-	// modnote flag creates a ModMail message (visible as group volunteer message).
+	// modnote flag creates a ModMail message (visible as group volunteer message). It needs
+	// text; who may send one is checked below, once the chat is known.
 	if payload.Modnote {
+		if payload.Message == "" {
+			return fiber.NewError(fiber.StatusBadRequest, "Message must be non-empty")
+		}
 		chattype = utils.CHAT_MESSAGE_MODMAIL
 	} else if payload.Refmsgid != nil {
 		chattype = utils.CHAT_MESSAGE_INTERESTED
@@ -751,6 +755,11 @@ func CreateChatMessage(c *fiber.Ctx) error {
 	}
 	db.Table("chat_rooms").Select("COALESCE(user1, 0) AS user1, COALESCE(user2, 0) AS user2, COALESCE(groupid, 0) AS groupid, chattype").
 		Where("id = ?", id).Scan(&writeRoom)
+	// A ModMail speaks for the volunteers. A member writing in their own chat is not one, whatever
+	// else they may be elsewhere; the access check above admits anyone else only as a moderator.
+	if payload.Modnote && (writeRoom.User1 == myid || writeRoom.User2 == myid) {
+		return fiber.NewError(fiber.StatusForbidden, "Only a volunteer can send a volunteer message")
+	}
 	if writeRoom.Chattype == utils.CHAT_TYPE_USER2USER && writeRoom.User1 != myid && writeRoom.User2 != myid &&
 		(!modmessaging.MayContactThroughAnyGroup(db, myid, writeRoom.User1) ||
 			!modmessaging.MayContactThroughAnyGroup(db, myid, writeRoom.User2)) {
@@ -956,8 +965,7 @@ func CreateChatMessage(c *fiber.Ctx) error {
 	}
 
 	// A reply to an offer of a child car seat waits while the replier is asked to check the seat and whether they still
-	// want it, and so does a reply to an offer that looks damaged or too big to carry from a poster in the arm "ask" of
-	// the experiment confirm-reply-post (replyconfirm.go). That is decided here, before the reply is written, so that the reply and what holds it
+	// want it, and so does a reply to an offer that looks damaged or too big to carry (replyconfirm.go). That is decided here, before the reply is written, so that the reply and what holds it
 	// are written together: chats:process-incoming takes any committed unprocessed reply, whatever its age, and a reply
 	// committed before its hold would be delivered by a run that landed between the two. A reply held by rippling is not
 	// asked about: the question would be shown to the poster before the reply.
@@ -998,7 +1006,26 @@ func CreateChatMessage(c *fiber.Ctx) error {
 			}
 		}
 
-		if confirm != nil && confirm.asks() {
+		// A reply held by rippling is written with its hold, in this transaction: chats:process-incoming takes any
+		// committed reply, so a hold written after the commit leaves a gap in which the reply is delivered first, and a
+		// hold that fails would leave an ordinary reply. A hold that cannot be written fails the send.
+		if holdReply {
+			if err := tx.Table("rippling_held_replies").Create(map[string]interface{}{
+				"chatid":        id,
+				"chatmsgid":     payload.ID,
+				"msgid":         *payload.Refmsgid,
+				"replieruserid": myid,
+				"source":        gorm.Expr("'web'"),
+				"lat":           reach.lat,
+				"lng":           reach.lng,
+				"status":        gorm.Expr("'held'"),
+				"created_at":    gorm.Expr("NOW()"),
+			}).Error; err != nil {
+				return err
+			}
+		}
+
+		if confirm != nil {
 			// In a savepoint of its own: a hold that cannot be written leaves the reply as it would have been with
 			// no question, not a reply that failed.
 			if err := tx.Transaction(func(inner *gorm.DB) error { return confirm.hold(inner, payload.ID) }); err != nil {
@@ -1029,25 +1056,11 @@ func CreateChatMessage(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Error creating chat message")
 	}
 
-	// Rippling-out reply HOLD: the replier is outside the post's current reach, so the reply was
-	// created but must not reach the poster yet. Record a rippling_held_replies row (source='web')
-	// — the delivery gate withholds it from the poster until ripple:release-replies releases it
-	// when the post ripples to the replier. Same table and lifecycle as email/TN holds; only the
-	// source differs. Best-effort: an instrumentation failure must not fail the reply, and the
-	// sender still sees their own message. The 'held' metric mirrors RippleReplyService::recordEvent
-	// so web holds appear in the sysadmin rippling dashboard alongside email/TN holds.
+	// A reply held by rippling was written with its rippling_held_replies row above. The delivery gate withholds it
+	// from the poster until ripple:release-replies releases it when the post ripples to the replier. The counter
+	// mirrors RippleReplyService::recordEvent so web holds appear in the sysadmin rippling dashboard beside the
+	// email and TN holds; it is best-effort.
 	if holdReply {
-		db.Table("rippling_held_replies").Create(map[string]interface{}{
-			"chatid":        id,
-			"chatmsgid":     newid,
-			"msgid":         *payload.Refmsgid,
-			"replieruserid": myid,
-			"source":        gorm.Expr("'web'"),
-			"lat":           reach.lat,
-			"lng":           reach.lng,
-			"status":        gorm.Expr("'held'"),
-			"created_at":    gorm.Expr("NOW()"),
-		})
 		db.Table("rippling_event_metrics").Clauses(clause.OnConflict{
 			DoUpdates: clause.Assignments(map[string]interface{}{"count": gorm.Expr("count + 1")}),
 		}).Create(map[string]interface{}{
@@ -1057,13 +1070,8 @@ func CreateChatMessage(c *fiber.Ctx) error {
 		})
 	}
 
-	// A reply to an eligible offer that is not asked about (control, a replier asked before) still counts the poster.
-	if confirm != nil && !confirm.asks() {
-		confirm.record(db)
-	}
-
 	// The question reaches the replier by push and email, as any chat message does.
-	if confirm != nil && confirm.asks() {
+	if confirm != nil {
 		confirm.notify()
 	}
 
@@ -1209,6 +1217,18 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 
 	db := database.DBConn
 
+	// A refused reply changes nothing, so the message and the photo are checked before the membership, the chat and
+	// the roster rows are written.
+	if payload.Message == "" {
+		return fiber.NewError(fiber.StatusBadRequest, "Message must be non-empty")
+	}
+
+	if payload.Imageid != nil {
+		if err := checkChatImageUnused(db, *payload.Imageid); err != nil {
+			return err
+		}
+	}
+
 	// Find the user who sent the message we are replying to.
 	type msgInfo struct {
 		Fromuser uint64
@@ -1221,7 +1241,7 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 		Select("fromuser, groupid").
 		Joins("INNER JOIN messages_groups ON messages_groups.msgid = messages.id").
 		Joins("INNER JOIN users ON users.id = messages.fromuser").
-		Where("messages.id = ? AND users.deleted IS NULL", payload.Refmsgid).
+		Where("messages.id = ? AND messages.deleted IS NULL AND users.deleted IS NULL", payload.Refmsgid).
 		Scan(&m)
 
 	if m.Fromuser == 0 {
@@ -1298,16 +1318,6 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 		chattype = utils.CHAT_MESSAGE_DEFAULT
 	}
 
-	if payload.Message == "" {
-		return fiber.NewError(fiber.StatusBadRequest, "Message must be non-empty")
-	}
-
-	if payload.Imageid != nil {
-		if err := checkChatImageUnused(db, *payload.Imageid); err != nil {
-			return err
-		}
-	}
-
 	// Create a chat message, but flagged as needing processing.
 	var cm ChatMessage
 	cm.Userid = myid
@@ -1317,6 +1327,7 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 	cm.Date = time.Now()
 	cm.Message = payload.Message
 	cm.Refmsgid = payload.Refmsgid
+	cm.Imageid = payload.Imageid
 
 	// As in CreateChatMessage, the image claim and the insert succeed or fail together.
 	createErr := db.Transaction(func(tx *gorm.DB) error {
@@ -1339,6 +1350,12 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 
 	if createErr != nil || newid == 0 {
 		return fiber.NewError(fiber.StatusInternalServerError, "Error creating chat message")
+	}
+
+	// A poster who closed the chat sees the reply, as for any other message. Blocked chats are left as they are.
+	if result := db.Table("chat_roster").Where("chatid = ? AND status = ?", chat.ID, utils.CHAT_STATUS_CLOSED).
+		Update("status", utils.CHAT_STATUS_OFFLINE); result.Error != nil {
+		stdlog.Printf("Failed to reopen closed chat roster for chat %d: %v", chat.ID, result.Error)
 	}
 
 	var ret ChatMessageLovejunkResponse
@@ -1673,7 +1690,7 @@ func getChatMessagesForRoom(c *fiber.Ctx, myid uint64, roomid uint64) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"ret": 2, "status": "Chat not found"})
 	}
 
-	if !canSeeChatRoom(myid, room.User1, room.User2, room.Groupid) {
+	if !canSeeChatRoom(myid, room.User1, room.User2, room.Groupid) || !mod2ModAllowed(myid, room.Chattype, room.Groupid) {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"ret": 2, "status": "Permission denied"})
 	}
 
@@ -1786,10 +1803,10 @@ func getReviewQueue(c *fiber.Ctx, myid uint64) error {
 
 	ctx, _ := strconv.ParseUint(c.Query("context", "0"), 10, 64)
 
-	ctxq := ""
-	if ctx > 0 {
-		ctxq = " AND cm.id < " + strconv.FormatUint(ctx, 10)
-	}
+	// The queue is oldest first and its context is the last row returned, so the next page is what comes after it. With
+	// wider review the queue lists the moderator's own communities first and the others after, each by id, so the
+	// context says which of the two the last row was in (contextwider) as well as its id.
+	ctxWider := c.QueryBool("contextwider", false)
 
 	// Find messages pending review where either participant is in the mod's groups,
 	// or the chat is a User2Mod chat for one of the mod's groups.
@@ -1826,6 +1843,20 @@ func getReviewQueue(c *fiber.Ctx, myid uint64) error {
 	notMine := " AND COALESCE(cr.user1, 0) <> " + strconv.FormatUint(myid, 10) +
 		" AND COALESCE(cr.user2, 0) <> " + strconv.FormatUint(myid, 10)
 
+	// The conditions that move each part of the queue past the context. A cursor in the own communities leaves the
+	// others whole, and one in the others leaves nothing of the own communities.
+	baseCtx, widerCtx := "", ""
+	if ctx > 0 {
+		after := " AND cm.id > " + strconv.FormatUint(ctx, 10)
+
+		if widerReview && ctxWider {
+			baseCtx = " AND 1 = 0"
+			widerCtx = after
+		} else {
+			baseCtx = after
+		}
+	}
+
 	// Base query: messages from mod's own groups.
 	//
 	// The four "IN (?)" group-id lists below are bound to groupIDs (a
@@ -1860,7 +1891,7 @@ func getReviewQueue(c *fiber.Ctx, myid uint64) error {
 		"LEFT JOIN chat_images ci ON ci.chatmsgid = cm.id " +
 		"LEFT JOIN chat_messages_held cmh ON cmh.msgid = cm.id " +
 		"LEFT JOIN chat_messages_byemail cme ON cme.chatmsgid = cm.id " +
-		"WHERE cm.reviewrequired = 1 AND cm.reviewrejected = 0" + ctxq + notMine +
+		"WHERE cm.reviewrequired = 1 AND cm.reviewrejected = 0" + baseCtx + notMine +
 		" AND (" +
 		// User2Mod: group is one of mod's groups
 		"  (cr.chattype = ? AND cr.groupid IN (?))" +
@@ -1903,7 +1934,7 @@ func getReviewQueue(c *fiber.Ctx, myid uint64) error {
 			"WHERE JSON_EXTRACT(g.settings, '$.widerchatreview') = 1 " +
 			"AND cmh.id IS NULL " +
 			"AND (cm.reportreason IS NULL OR cm.reportreason != 'User') " +
-			"AND NOT EXISTS (SELECT 1 FROM memberships m_check WHERE m_check.userid = " + recipientExpr + " AND m_check.groupid IN (?))" + ctxq + notMine
+			"AND NOT EXISTS (SELECT 1 FROM memberships m_check WHERE m_check.userid = " + recipientExpr + " AND m_check.groupid IN (?))" + widerCtx + notMine
 
 		// Top-level UNION wrapped as a derived table with a trailing GROUP
 		// BY/ORDER BY/LIMIT that applies to the combined result, not either
@@ -2171,6 +2202,7 @@ func getReviewQueue(c *fiber.Ctx, myid uint64) error {
 	newCtx := fiber.Map{}
 	if len(msgs) > 0 {
 		newCtx["id"] = msgs[len(msgs)-1].ID
+		newCtx["wider"] = msgs[len(msgs)-1].Widerchatreview > 0
 	}
 
 	return c.JSON(fiber.Map{
@@ -2290,7 +2322,9 @@ func approveChatMessage(c *fiber.Ctx, db *gorm.DB, myid uint64, msgID uint64, ap
 	// identical twin in autoApproveModmails (7631a317a13b).
 	if result := db.Table("chat_messages").Where("id = ?", msgID).
 		Updates(map[string]interface{}{"reviewrequired": gorm.Expr("0"), "reviewedby": myid}); result.Error != nil {
+		// Nothing below may run: the approval log row is what tells the mailer the reply was approved.
 		stdlog.Printf("Failed to approve chat message %d: %v", msgID, result.Error)
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to approve message")
 	}
 
 	// A reply that waited for its sender's answer (the car seat question) and was then held for review has its question
@@ -2365,7 +2399,9 @@ func rejectChatMessage(c *fiber.Ctx, db *gorm.DB, myid uint64, msgID uint64) err
 	// refuses the split state.
 	if result := db.Table("chat_messages").Where("id = ?", msgID).
 		Updates(map[string]interface{}{"reviewrequired": gorm.Expr("0"), "reviewedby": myid, "reviewrejected": gorm.Expr("1")}); result.Error != nil {
+		// Nothing below may run: the message is still waiting for review, so it is not logged as rejected.
 		stdlog.Printf("Failed to reject chat message %d: %v", msgID, result.Error)
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to reject message")
 	}
 
 	// Log the reject action

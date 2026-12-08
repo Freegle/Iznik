@@ -8,10 +8,19 @@ use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'emails:validate')]
 class ValidateEmailsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Validate Emails';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
+    const CRON_TAB_DESCRIPTION = 'Daily syntactic email validation for newly-added addresses (last 30 days)';
+
     use GracefulShutdown, LogsBatchJob;
 
     protected $signature = 'emails:validate

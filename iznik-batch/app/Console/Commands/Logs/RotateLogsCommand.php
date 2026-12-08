@@ -5,10 +5,19 @@ namespace App\Console\Commands\Logs;
 use App\Services\LogRotationService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'logs:rotate')]
 class RotateLogsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Log Rotation';
+
+    const CRON_TAB_CATEGORY = 'System';
+
+    const CRON_TAB_DESCRIPTION = 'Rotates application log files';
+
     protected $signature = 'logs:rotate
                             {--days=7 : Days of log files to retain before deletion}
                             {--dry-run : Report what would change without modifying any files}';

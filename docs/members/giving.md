@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-13
+last_reviewed: 2026-12-02
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/give/**
@@ -43,7 +43,9 @@ reply, you pick someone, and they collect. This guide walks through the whole th
    it the main photo.
 3. **Say where it is.** Enter your postcode. Freegle works out the local community for
    you from the postcode, so there is no group to choose. If no community covers that
-   postcode, you will see a note asking you to get in touch.
+   postcode, you will see a note asking you to get in touch. If the community is closed, you
+   will see a note saying so, and the post button stays off. The same goes if your account is
+   deleted and you have not yet decided whether to restore it.
 4. **Set the options.** Choose whether you could deliver or it is collection only, and
    optionally set a deadline. If you go back to this step later, it shows what you chose.
 5. **Confirm who you are.** If you are logged in this is filled in already. If not, enter
@@ -76,7 +78,8 @@ hold is lifted.
 If you are clearing a house, office or garage, use the **bulk clearance** post
 (`/give/clearance`). You give an overall title and then list the individual items in one
 post, instead of making dozens of separate ones. You can then manage who gets what from a
-single dashboard.
+single dashboard. The closing date is optional and must be today or later; a date that has
+passed is dropped from a saved draft, and clearing the date when you edit a clearance removes it.
 
 ## Posts of several things
 
@@ -117,6 +120,12 @@ From My Posts, or from the post itself, you can:
 interval (often a few days). If your post has rippled out to other communities, you do not
 have to wait for the newest one to catch up: as soon as any community it is on has reached
 its interval, you can repost.
+
+## How long your post shows
+
+Most communities repost your post for you a few times. After the last repost it stays on
+Browse for a time your community's settings decide, never more than 90 days. If it has not
+gone, use **Repost** in My Posts to put it back at the top.
 
 Freegle is first come, not an auction. It is good manners to reply to everyone, even if
 just to say it has gone.

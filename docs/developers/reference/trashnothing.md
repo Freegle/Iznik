@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-13
+last_reviewed: 2026-12-02
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
@@ -714,9 +714,10 @@ What changes as a result:
   shows a notice saying this is a Trash Nothing user who did not choose the community and
   cannot be contacted.
 - **The post is flagged in the mod queue.** `ModMessageTnNotice.vue` explains the same
-  thing about the post, in two variants keyed on whether the copy being administered is
-  live: awaiting a decision reads "approve or delete on what you can see", live reads what
-  a report will do. Keyed on the CONTEXT copy's collection, not the message-wide `pending`
+  thing about the post, in three variants. On the Edits page it reads "accept or reject
+  their edit", matching the two buttons there. Elsewhere it is keyed on whether the copy
+  being administered is live: awaiting a decision reads "approve or delete on what you can
+  see", live reads what a report will do. Keyed on the CONTEXT copy's collection, not the message-wide `pending`
   - a post can be live on one community while still pending on another.
 
 Members are **not** restricted: an ordinary freegler can still reply to one of these
@@ -1004,9 +1005,15 @@ to do with the answer.
 
 **An account holding two TN usernames.** That is two members sharing it, or one member who renamed,
 and the account alone cannot say which. So the sync does not forget it (reason `tn-two-usernames`),
-rename it (reported as a blocked rename) or give it a TN user id. A change's other fields are still
-applied. A legitimate rename whose new alias reached the account before the change is held back
-too, because it looks the same.
+rename its addresses (reported as a blocked rename) or give it a TN user id. A change's other fields
+are still applied. One case is settled: when the change is for the account's own TN user id and the
+account already holds addresses for the username it gives, those are that member's, so one becomes
+the preferred address (the bare one if held, else the newest alias) and the display name follows; no
+address is renamed or removed. That is what a member who renamed on TN looks like when their new alias
+arrived before the change, and without it their posts and mail kept the old username (eight such
+accounts were reported in the week after 25 November 2026). The account still holds the other
+username, which may be a second member, so it is reported once a month for a person to split it or
+remove the old addresses.
 
 **A skipped removal needs a person.** The sync date moves past a skipped change and it is not
 retried, so a member who has left TN keeps their data here until someone acts. Each skipped removal

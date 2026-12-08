@@ -326,7 +326,7 @@ Schedule::command('ripple:proximity-notes')
 // Downloads UK OSM PBF file and rebuilds deprivation quintile CSV for spatial server.
 // Signals Go spatial server to reload after update.
 Schedule::command('spatial:update-data')
-    ->monthlyOn(1, '03:00')
+    ->weeklyOn(3, '03:00')
     ->withoutOverlapping(360)
     ->appendOutputTo(cronLog('spatial:update-data'))
     ->runInBackground();
@@ -352,9 +352,10 @@ Schedule::command('eee:classify-new --limit=1000')
 // Daily, not hourly: every figure is a rolling twelve-month aggregate, so intra-day
 // freshness would cost a heavy pass over messages joined to messages_eee, messages_items
 // and messages_outcomes and change nothing a reader could see. Runs after
-// eee:classify-new has had the night to catch up.
+// eee:classify-new has had the night to catch up. 05:50, after the hold the data-node
+// maintenance puts on the scheduler (BackupDrainWindowTest).
 Schedule::command('electricals:stats')
-    ->dailyAt('05:10')
+    ->dailyAt('05:50')
     ->withoutOverlapping(240)
     ->appendOutputTo(cronLog('electricals:stats'))
     ->runInBackground();
@@ -722,9 +723,9 @@ Schedule::command('purge:chats')
     ->appendOutputTo(cronLog('purge:chats'))
     ->runInBackground();
 
-// Support case first pass: runs the AI first pass for referred chats and mails Support. Every
-// minute, because the case row is the queue and a referral should reach Support promptly. A run
-// stops claiming cases after ten minutes, but the last one can wait up to 510 seconds for the helper,
+// Referrals to Support: runs the AI first pass for each referred chat and mails Support. Every
+// minute, because the queued task is all there is and a referral should reach Support promptly. A run
+// stops taking referrals after ten minutes, but the last one can wait up to 510 seconds for the helper,
 // so withoutOverlapping (25 minutes) is longer than the longest run.
 Schedule::command('support:first-pass')
     ->everyMinute()
@@ -732,12 +733,12 @@ Schedule::command('support:first-pass')
     ->appendOutputTo(cronLog('support:first-pass'))
     ->runInBackground();
 
-// Retention for support cases (2 years for handled cases, 1 year for briefs). 02:40 is clear of
-// the backup drain window.
-Schedule::command('support:purge-cases')
+// Retention for first pass runs: what a run found is cleared after a year. 02:40 is clear of the
+// backup drain window.
+Schedule::command('support:purge-runs')
     ->dailyAt('02:40')
     ->withoutOverlapping(60)
-    ->appendOutputTo(cronLog('support:purge-cases'))
+    ->appendOutputTo(cronLog('support:purge-runs'))
     ->runInBackground();
 
 // Daily log/bounce/likes purge.
@@ -750,8 +751,10 @@ Schedule::command('purge:logs')
 
 // Daily syntactic email validation (last 30 days only).
 // V1: cron/email_validate.php
+// 05:30, after the data-node maintenance gives the scheduler back (see
+// BackupDrainWindowTest::test_no_once_a_day_job_fires_while_data_node_maintenance_holds_the_scheduler).
 Schedule::command('emails:validate')
-    ->dailyAt('04:50')
+    ->dailyAt('05:30')
     ->withoutOverlapping(360)
     ->appendOutputTo(cronLog('emails:validate'))
     ->runInBackground();
@@ -817,10 +820,11 @@ Schedule::command('chats:update-expected')
     ->runInBackground();
 
 // The nightly backstop: re-check every waiting message, catching anything the two
-// triggers above cannot see. 04:50 sits in the quiet gap after the purge/stats cluster
-// and clear of the backup drain window (BackupDrainWindowTest keeps it there).
+// triggers above cannot see. 05:35 is clear of the backup drain window and of the hold
+// the data-node maintenance puts on the scheduler (BackupDrainWindowTest keeps
+// it out of both).
 Schedule::command('chats:update-expected --full')
-    ->dailyAt('04:50')
+    ->dailyAt('05:35')
     ->withoutOverlapping(60)
     ->appendOutputTo(cronLog('chats:update-expected-full'))
     ->runInBackground();
@@ -1578,9 +1582,10 @@ Schedule::command('discourse:not-signed-up')
     ->runInBackground();
 
 // Update cached location names in user settings when the canonical name has changed.
-// V1: cron/users_remap.php (daily at 05:00)
+// V1: cron/users_remap.php (daily at 05:00). 05:55 here, after the hold the data-node
+// maintenance puts on the scheduler (BackupDrainWindowTest).
 Schedule::command('users:remap-locations')
-    ->dailyAt('05:00')
+    ->dailyAt('05:55')
     ->withoutOverlapping(360)
     ->appendOutputTo(cronLog('users:remap-locations'))
     ->runInBackground();
@@ -1643,6 +1648,13 @@ Schedule::command('jobs:generate-illustrations')
     ->appendOutputTo(cronLog('jobs:generate-illustrations'))
     ->runInBackground();
 
+// Rebuilds the SysAdmin Cron Jobs tab's list from this schedule (also run at container start).
+// Hourly, so a ->when() condition switched on or off shows within the hour.
+Schedule::command('cron:publish-tab')
+    ->hourlyAt(7)
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('cron:publish-tab'));
+
 // Fetch app versions from iOS App Store and Google Play - runs every 6 hours.
 // V1: cron/get_app_release_versions.php
 Schedule::command('data:fetch-app-versions')
@@ -1650,6 +1662,15 @@ Schedule::command('data:fetch-app-versions')
     ->withoutOverlapping(240)
     ->appendOutputTo(cronLog('data:fetch-app-versions'))
     ->runInBackground();
+
+// Fails when an app has had no public store release for more than 14 days, which turns the
+// SysAdmin Cron Jobs tab red. Every CI job looked green while the weekly promotion stalled
+// for four weeks from 4 November 2026 (emulator tests failing, an App Store version Apple
+// would not accept), and nobody noticed until members on old builds hit a real problem.
+Schedule::command('data:check-app-releases')
+    ->hourly()
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('data:check-app-releases'));
 
 // Sync WhatJobs job listings from XML feeds into the jobs table.
 // V1: cron/whatjobs.php (hourly 08:00-22:00). With the Photon geocoder now
@@ -1687,6 +1708,21 @@ Schedule::command('integrations:check-whatjobs-freshness')
     ->hourly()
     ->withoutOverlapping(30)
     ->appendOutputTo(cronLog('integrations:check-whatjobs-freshness'));
+
+// WhatJobs click figures from their partner dashboard, beside our own, with an alert mail on a
+// sudden change. WhatJobs update the dashboard at 00:00 UTC; this runs well after that and
+// clear of the backup drain window (03:50-04:35 UTC).
+Schedule::command('integrations:whatjobs-clicks')
+    ->dailyAt('07:10')
+    ->withoutOverlapping(60)
+    ->appendOutputTo(cronLog('integrations:whatjobs-clicks'));
+
+// The weekly WhatJobs clicks summary with the trend chart. Wednesday, because WhatJobs publish a
+// day at midnight and take 48 hours more to finalise it, so the Sunday before is final by then.
+Schedule::command('integrations:whatjobs-clicks-weekly')
+    ->weeklyOn(3, '07:40')
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('integrations:whatjobs-clicks-weekly'));
 
 // Weekly full re-geocode of the jobs feed. Each sync seeds its geocoding from
 // the previous run's jobs table, so a tuple that was ever resolved wrongly
@@ -1745,9 +1781,10 @@ Schedule::command('purge:messages')
     ->appendOutputTo(cronLog('purge:messages'))
     ->runInBackground();
 
-// V1: cron/locations_skewwhiff.php
+// V1: cron/locations_skewwhiff.php. 05:50, after the hold the data-node maintenance puts
+// on the scheduler (BackupDrainWindowTest).
 Schedule::command('locations:fix-skewed')
-    ->dailyAt('05:00')
+    ->dailyAt('05:50')
     ->withoutOverlapping(360)
     ->appendOutputTo(cronLog('locations:fix-skewed'))
     ->runInBackground();
@@ -2212,6 +2249,36 @@ Schedule::command('lockdown:report')
     ->hourly()
     ->withoutOverlapping(15)
     ->appendOutputTo(cronLog('lockdown:report'))
+    ->runInBackground();
+
+// Chat scam-wave detector (docs/ops/runbooks/chat-scam-wave.md): looks at the last 30
+// minutes of delivered chat for the same text coming from many senders, and mails geeks@
+// the text when it finds a cluster. Read-only. Each run overlaps the one before, so a
+// wave is reported twice rather than missed at a boundary.
+Schedule::command('chat:scam-wave-detect')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(10)
+    ->appendOutputTo(cronLog('chat:scam-wave-detect'))
+    ->runInBackground();
+
+// =============================================================================
+// SERVER SIZING (docs/ops/runbooks/server-right-sizing.md)
+// =============================================================================
+
+// A reading of load, processor time, memory and disk from each monitored host. The hosts keep no
+// history of their own, so these rows are the only record the weekly report has to work from.
+Schedule::command('servers:sample')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(10)
+    ->appendOutputTo(cronLog('servers:sample'))
+    ->runInBackground();
+
+// Monday morning: whether each rented server is the right size, mailed to SERVERS_REPORT_TO.
+// 07:50 is clear of the backup drain window and of the Tuesday data-node maintenance hold.
+Schedule::command('servers:rightsize-report')
+    ->weeklyOn(1, '07:50')
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('servers:rightsize-report'))
     ->runInBackground();
 
 // =============================================================================

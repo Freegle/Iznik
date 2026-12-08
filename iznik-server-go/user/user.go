@@ -28,6 +28,7 @@ import (
 	"github.com/freegle/iznik-server-go/reachqueue"
 	"github.com/freegle/iznik-server-go/rippling"
 	"github.com/freegle/iznik-server-go/roadblur"
+	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
 	"github.com/freegle/iznik-server-go/sso"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
@@ -2423,7 +2424,8 @@ func PutUser(c *fiber.Ctx) error {
 			// Insert first. Looking for an orphan to claim before inserting would take a gap
 			// lock on a row that is not there, and two racing signups would deadlock on it.
 			insertAddress := func(tx *gorm.DB) error {
-				return tx.Table("users_emails").Create(map[string]interface{}{
+				// A duplicate here is an answer, not a fault: the address is taken, handled below.
+				return tx.WithContext(sentrylogpackage.ExpectDuplicate(tx.Statement.Context, "users_emails", "email")).Table("users_emails").Create(map[string]interface{}{
 					"userid":    newUserID,
 					"email":     email,
 					"preferred": gorm.Expr("1"),
@@ -2661,7 +2663,7 @@ func CheckLocationChangeVelocity(db *gorm.DB, myid uint64) {
 		return
 	}
 
-	reason := fmt.Sprintf("Changed location %d times in 24h (rippling-out reach-hopping signal)", distinct)
+	reason := fmt.Sprintf("Changed location %d times in 24h", distinct)
 
 	// Flag the user's memberships for review, but don't re-flag rows already pending (only a fresh
 	// request, or one whose previous request has already been actioned).

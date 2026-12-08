@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Put every member on the travel-time budget their own surroundings justify, and
@@ -90,6 +91,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'browse:backfill-max-distance')]
 class BackfillBrowseMaxDistanceCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Browse Travel Budgets';
+
+    const CRON_TAB_CATEGORY = 'Locations';
+
     /**
      * Shared "no limit" sentinel - must stay byte-identical with
      * iznik-nuxt3/constants.js BROWSE_DISTANCE_UNLIMITED,

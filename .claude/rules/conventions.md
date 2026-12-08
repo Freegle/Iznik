@@ -206,6 +206,14 @@ has the same function with the same answers (`functions.sql`) and a separate `ha
 code. `ORDER BY haversine(...) ASC` puts NULL first on MySQL and last on PostgreSQL. See
 `docs/developers/reference/database-engines.md`.
 
+## Members who joined with Google or Facebook sign in with that button
+
+An account with a Google or Facebook login and no Freegle password is not sent a login link
+from Forgot password. The server answers `socialSignin` with the `providers`, and the page
+tells the member which button to use. Do not "fix" this by sending them the link, and do not
+point them at Forgot password from anywhere else (the "Google sign in isn't loading" tip once
+did, which sent them round in a circle). Decided by Edward, 2026-12-08.
+
 ## See also
 
 - `docs/developers/reference/coding-standards.md` - the rest of the coding rules.

@@ -16,6 +16,7 @@ use App\Services\ImageStore\ObjectStoreUnavailable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Copy the next archived images from Azure into the images bucket, as far as the free egress
@@ -29,6 +30,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'azure-archive:copy')]
 class CopyCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Azure Archive Copy';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
     protected $signature = 'azure-archive:copy
                             {--dry-run : Show the figures, the decision and the next blobs, and fetch nothing}
                             {--max-mb= : Fetch at most this many MB in this run, if the budget allows that much}';

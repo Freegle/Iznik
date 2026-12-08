@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	stripe "github.com/stripe/stripe-go/v82"
 	stripecustomer "github.com/stripe/stripe-go/v82/customer"
@@ -121,6 +122,16 @@ func handleChargeSucceeded(c *fiber.Ctx, event *stripe.Event) error {
 
 	if paymentMethod == "paypal" {
 		log.Printf("[StripeIPN] PayPal payment, ignoring (handled by PayPal IPN)")
+		return c.SendStatus(fiber.StatusOK)
+	}
+
+	// Stripe delivers an event at least once and retries any non-200 answer. A charge already
+	// recorded is acknowledged, not inserted again: TransactionID is unique, so the insert would
+	// fail and the 500 would keep Stripe retrying for days.
+	var existing int64
+	gdb.Table("users_donations").Where("TransactionID = ?", charge.ID).Count(&existing)
+	if existing > 0 {
+		log.Printf("[StripeIPN] charge_id=%s already recorded, acknowledging", charge.ID)
 		return c.SendStatus(fiber.StatusOK)
 	}
 
@@ -263,7 +274,7 @@ func matchDonorUser(charge *stripe.Charge) (uint64, string, string) {
 	// Get user name and email for the matched user.
 	if userID > 0 {
 		gdb.Table("users_emails").Select("email").Where("userid = ?", userID).Order("preferred DESC").Limit(1).Scan(&userEmail)
-		gdb.Table("users").Select("COALESCE(NULLIF(fullname, ''), NULLIF(CONCAT_WS(' ', firstname, lastname), ''), '')").Where("id = ?", userID).Scan(&userName)
+		gdb.Table("users").Select(utils.UserNameSQL).Where("id = ?", userID).Scan(&userName)
 		log.Printf("[StripeIPN] User %d: name=%s email=%s", userID, userName, userEmail)
 	} else {
 		// Use billing details as fallback.

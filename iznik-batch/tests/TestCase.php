@@ -149,6 +149,10 @@ abstract class TestCase extends BaseTestCase
         // leak an "active" lockdown into whatever test runs next in the same
         // process, whether or not that test mentions Lockdown at all.
         \App\Services\Lockdown\LockdownService::flushCache();
+        // The Browse window grows from 31 to 90 days from freegle.browse_window.grow_from, a
+        // real calendar date. Tests use the full window, so their results do not change as
+        // that date passes; the growth itself is tested with its own dates.
+        config(['freegle.browse_window.grow_from' => null]);
         // Force mail driver to 'array' for testing.
         // Docker's MAIL_MAILER=smtp would otherwise override phpunit.xml's setting.
         config(['mail.default' => 'array']);

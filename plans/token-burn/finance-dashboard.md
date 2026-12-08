@@ -65,14 +65,14 @@ Left here because this was written by a subagent. The parent session asks them a
 - Should PayPal Giving Fund donations be shown gross, given their Gift Aid is claimed by PayPal? Recommended: show gross as recorded, with a flag, matching the finance plan's treatment.
 - How is "thanked" recorded: a button on the Thanks page, detection of a sent mail to the donor's address in the thanks mailbox, or both? Recommended: both, with the sent-mail detection filling the record automatically and the button for thanks given another way.
 - Which mailboxes feed the history: support@ and info@ only, or giftaid@ too? Recommended: all three, since the volunteer named all three as places she looks.
-- Should the Xero pull from the finance plan be built as task 0 of this candidate, so the tie-out shows real bank actuals from day one? Recommended: yes if the Xero API tier question is answered before the build; otherwise the tie-out starts from a CSV export.
+- Should the Xero pull from the finance plan be built as task 0 of this candidate, so the tie-out shows real bank actuals from day one? Recommended: yes if the Xero custom connection (finance plan, 1a) is bought before the build; otherwise the tie-out starts from a CSV export.
 
 ## External prerequisites
 
 - [ ] Playwire: whether revenue reports or an API are available on our account tier. Owner: whoever holds the Playwire login. Start now, answer needed before the build.
 - [ ] WhatJobs: whether per-click or daily revenue reports can be obtained, to replace the cpc estimate. Owner: Edward, via the partner contact. Start now.
 - [ ] A list of past campaign dates (appeals, mailings, placement changes) from the treasurer or the fundraising volunteers, to seed the campaign table and test the effect view.
-- [ ] Xero: confirm the subscription tier gives API access and which app type (an existing action from the May 2026 meeting). Owner: Edward. Needed before the tie-out can be more than a CSV import.
+- [ ] Xero: buy one custom connection (£5 a month ex VAT, finance plan 1a) and register it at developer.xero.com. Xero cannot email reports on a schedule, so the pull goes through the API. Owner: the treasurer, as the Xero subscriber, with Edward. Needed before the tie-out can be more than a CSV import.
 - [ ] Treasurer: the standard Xero tags for unidentified and CAF donations are in use, so the pull can separate them.
 - [ ] Read-only IMAP credentials (app passwords) for support@, info@ and giftaid@, held as secrets on the batch host like the existing role mailboxes. Owner: Edward.
 
