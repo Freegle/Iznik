@@ -2,7 +2,6 @@ package housekeeper
 
 import (
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -12,103 +11,6 @@ import (
 func TestTaskHousekeeperNotifyConstant(t *testing.T) {
 	if TaskHousekeeperNotify != "housekeeper_notify" {
 		t.Errorf("TaskHousekeeperNotify = %q, want %q", TaskHousekeeperNotify, "housekeeper_notify")
-	}
-}
-
-func TestActiveCronJobCount(t *testing.T) {
-	got := ActiveCronJobCount()
-	if got <= 0 {
-		t.Errorf("ActiveCronJobCount() = %d, want > 0", got)
-	}
-}
-
-func TestActiveCronJobCountConsistency(t *testing.T) {
-	// Manually count active jobs so the test catches any mismatch in the function.
-	want := 0
-	for _, j := range cronJobs {
-		if j.Active {
-			want++
-		}
-	}
-	got := ActiveCronJobCount()
-	if got != want {
-		t.Errorf("ActiveCronJobCount() = %d, want %d", got, want)
-	}
-}
-
-func TestActiveCronJobCountPlusInactiveEqualsTotal(t *testing.T) {
-	active := ActiveCronJobCount()
-	total := len(cronJobs)
-	inactive := 0
-	for _, j := range cronJobs {
-		if !j.Active {
-			inactive++
-		}
-	}
-	if active+inactive != total {
-		t.Errorf("active(%d) + inactive(%d) = %d, want total %d", active, inactive, active+inactive, total)
-	}
-}
-
-func TestCronJobsNonEmpty(t *testing.T) {
-	if len(cronJobs) == 0 {
-		t.Error("cronJobs slice is empty")
-	}
-}
-
-func TestCronJobDataIntegrity(t *testing.T) {
-	for i, j := range cronJobs {
-		if strings.TrimSpace(j.Command) == "" {
-			t.Errorf("cronJobs[%d]: empty Command", i)
-		}
-		if strings.TrimSpace(j.Name) == "" {
-			t.Errorf("cronJobs[%d] (%s): empty Name", i, j.Command)
-		}
-		if j.IntervalMinutes <= 0 {
-			t.Errorf("cronJobs[%d] (%s): IntervalMinutes = %d, want > 0", i, j.Command, j.IntervalMinutes)
-		}
-		if strings.TrimSpace(j.Category) == "" {
-			t.Errorf("cronJobs[%d] (%s): empty Category", i, j.Command)
-		}
-		if strings.TrimSpace(j.Schedule) == "" {
-			t.Errorf("cronJobs[%d] (%s): empty Schedule", i, j.Command)
-		}
-	}
-}
-
-func TestCronJobCommandsUnique(t *testing.T) {
-	seen := make(map[string]int, len(cronJobs))
-	for i, j := range cronJobs {
-		if prev, ok := seen[j.Command]; ok {
-			t.Errorf("cronJobs[%d] duplicates cronJobs[%d]: Command = %q", i, prev, j.Command)
-		}
-		seen[j.Command] = i
-	}
-}
-
-func TestCronJobCodeDeployedRow(t *testing.T) {
-	// deploy:watch (version.txt change detection) is gone. Its row is replaced by Code Deployed,
-	// which deploy:check-lag keeps at the time the oldest undeployed green commit passed CI, so
-	// a 7-day interval makes it overdue a week after that.
-	for _, j := range cronJobs {
-		if j.Command == "deploy:watch" {
-			t.Errorf("deploy:watch should no longer be in the registry")
-		}
-	}
-	found := false
-	for _, j := range cronJobs {
-		if j.Command == "deploy:green-master" {
-			found = true
-			if !j.Active {
-				t.Errorf("Code Deployed should be active")
-			}
-			if j.IntervalMinutes != 10080 {
-				t.Errorf("Code Deployed IntervalMinutes = %d, want 10080 (7 days)", j.IntervalMinutes)
-			}
-		}
-	}
-	if !found {
-		t.Errorf("expected a cronJobs entry for deploy:green-master")
 	}
 }
 
@@ -176,54 +78,6 @@ func TestListCronJobsUnauthorized(t *testing.T) {
 	}
 }
 
-func TestCronJobStructFields(t *testing.T) {
-	// Smoke-test that a sample job has expected values parsed correctly.
-	var queueJob *CronJob
-	for i := range cronJobs {
-		if cronJobs[i].Command == "queue:background-tasks" {
-			queueJob = &cronJobs[i]
-			break
-		}
-	}
-	if queueJob == nil {
-		t.Fatal("expected queue:background-tasks in cronJobs")
-	}
-	if !queueJob.Active {
-		t.Error("queue:background-tasks should be active")
-	}
-	if queueJob.IntervalMinutes != 1 {
-		t.Errorf("queue:background-tasks IntervalMinutes = %d, want 1", queueJob.IntervalMinutes)
-	}
-	if queueJob.Category != "System" {
-		t.Errorf("queue:background-tasks Category = %q, want System", queueJob.Category)
-	}
-}
-
-// The users_approxlocs refresh is the only writer of the point cloud that drives rippling reach,
-// so if it silently stops running nothing else notices - it must be visible on the SysAdmin cron
-// dashboard where an overdue run shows up.
-func TestCronJobsIncludesApproxLocsRefresh(t *testing.T) {
-	const command = "users:update-approx-locs"
-
-	for _, j := range cronJobs {
-		if j.Command != command {
-			continue
-		}
-		if !j.Active {
-			t.Errorf("%s: Active = false, want true", command)
-		}
-		if j.IntervalMinutes != 1440 {
-			t.Errorf("%s: IntervalMinutes = %d, want 1440 (daily)", command, j.IntervalMinutes)
-		}
-		if j.Category != "User Management" {
-			t.Errorf("%s: Category = %q, want %q", command, j.Category, "User Management")
-		}
-		return
-	}
-
-	t.Errorf("cronJobs is missing %q - it would not appear in SysAdmin > Cron Jobs", command)
-}
-
 func TestPickCronJobStatusPrefersTheLatestStart(t *testing.T) {
 	at := func(s string) *time.Time {
 		v, err := time.Parse(time.RFC3339, s)
@@ -264,5 +118,93 @@ func TestPickCronJobStatusPrefersTheLatestStart(t *testing.T) {
 	only := []cronJobStatus{{Command: "tn:sync", LastRunAt: nil}}
 	if s := pickCronJobStatus("tn:sync", only); s == nil || s.Command != "tn:sync" {
 		t.Errorf("a never-started row is still returned when it is the only match, got %v", s)
+	}
+}
+
+func TestCronJobGraceMinutes(t *testing.T) {
+	cases := map[int]int{1: 2, 2: 2, 10: 10, 60: 60, 1440: 60, 10080: 60}
+	for interval, want := range cases {
+		if got := cronJobGraceMinutes(interval); got != want {
+			t.Errorf("cronJobGraceMinutes(%d) = %d, want %d", interval, got, want)
+		}
+	}
+}
+
+func TestCronJobNeedsAttention(t *testing.T) {
+	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
+	ago := func(d time.Duration) *time.Time { ts := now.Add(-d); return &ts }
+	code := func(c int) *int { return &c }
+	weekly := CronJob{Command: "w", IntervalMinutes: 10080, Active: true}
+	minutely := CronJob{Command: "m", IntervalMinutes: 1, Active: true}
+
+	cases := []struct {
+		name string
+		job  CronJob
+		s    *cronJobStatus
+		want bool
+	}{
+		{"no status row means never run", weekly, nil, true},
+		{"row without a start means never run", weekly, &cronJobStatus{}, true},
+		{"fresh success", weekly, &cronJobStatus{LastRunAt: ago(time.Hour), LastExitCode: code(0)}, false},
+		{"fresh failure", weekly, &cronJobStatus{LastRunAt: ago(time.Hour), LastExitCode: code(1)}, true},
+		{"within the week plus grace", weekly, &cronJobStatus{LastRunAt: ago(7*24*time.Hour + 59*time.Minute), LastExitCode: code(0)}, false},
+		{"past the week plus grace", weekly, &cronJobStatus{LastRunAt: ago(7*24*time.Hour + 61*time.Minute), LastExitCode: code(0)}, true},
+		{"per-minute job within jitter", minutely, &cronJobStatus{LastRunAt: ago(3 * time.Minute), LastExitCode: code(0)}, false},
+		{"per-minute job missed a cycle", minutely, &cronJobStatus{LastRunAt: ago(4 * time.Minute), LastExitCode: code(0)}, true},
+		{"no exit code yet but on time", weekly, &cronJobStatus{LastRunAt: ago(time.Hour)}, false},
+		{"inactive job never counts", CronJob{Command: "i", IntervalMinutes: 1}, nil, false},
+	}
+	for _, c := range cases {
+		if got := CronJobNeedsAttention(c.job, c.s, now); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestCountCronJobsNeedingAttentionWalksTheRegistry(t *testing.T) {
+	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
+	zero := 0
+	fresh := now.Add(-time.Minute)
+
+	// The registry is published by batch (cron_job_registry); here a small one of our own.
+	jobs := []CronJob{
+		{Command: "a:one", IntervalMinutes: 60, Active: true},
+		{Command: "a:two", IntervalMinutes: 60, Active: true},
+		{Command: "a:three", IntervalMinutes: 60, Active: true},
+		{Command: "a:four", IntervalMinutes: 60, Active: true},
+		{Command: "a:off", IntervalMinutes: 60, Active: false},
+	}
+
+	// Nothing recorded: every active entry has never run.
+	if got := countCronJobsNeedingAttention(jobs, nil, now); got != 4 {
+		t.Errorf("empty table: got %d, want 4 (every active entry never run)", got)
+	}
+
+	// Every entry fresh and successful: nothing needs attention, even with a stray row
+	// for a command that is not in the registry.
+	var statuses []cronJobStatus
+	for _, j := range jobs {
+		statuses = append(statuses, cronJobStatus{Command: j.Command, LastRunAt: &fresh, LastExitCode: &zero})
+	}
+	statuses = append(statuses, cronJobStatus{Command: "retired:job", LastRunAt: &fresh, LastExitCode: &zero})
+	if got := countCronJobsNeedingAttention(jobs, statuses, now); got != 0 {
+		t.Errorf("all healthy: got %d, want 0", got)
+	}
+
+	// A failed row for a command outside the registry does not count.
+	one := 1
+	withStray := append(append([]cronJobStatus{}, statuses...), cronJobStatus{Command: "retired:job2", LastRunAt: &fresh, LastExitCode: &one})
+	if got := countCronJobsNeedingAttention(jobs, withStray, now); got != 0 {
+		t.Errorf("stray failed row: got %d, want 0", got)
+	}
+
+	// Failed, overdue and never run are each counted once; an inactive entry never is.
+	old := now.Add(-100 * 24 * time.Hour)
+	statuses[0].LastExitCode = &one
+	statuses[1].LastRunAt = &old
+	statuses[2].LastRunAt = nil
+	statuses[4].LastExitCode = &one
+	if got := countCronJobsNeedingAttention(jobs, statuses, now); got != 3 {
+		t.Errorf("failed+overdue+never: got %d, want 3", got)
 	}
 }

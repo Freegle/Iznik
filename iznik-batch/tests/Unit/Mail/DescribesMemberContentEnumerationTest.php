@@ -38,6 +38,8 @@ class DescribesMemberContentEnumerationTest extends TestCase
         \App\Mail\Message\AutoRepostWarning::class,
         \App\Mail\Message\ChaseUp::class,
         \App\Mail\Message\ChaseUpPromised::class,
+        \App\Mail\Message\InterestedChaseUp::class,
+        \App\Mail\Message\FamiliarPosts::class,
         \App\Mail\Message\ModStdMessageMail::class,
         \App\Mail\Newsfeed\ChitchatReportMail::class,
         \App\Mail\Chat\ChatNotification::class,
@@ -54,13 +56,13 @@ class DescribesMemberContentEnumerationTest extends TestCase
     ];
 
     private const EXEMPT = [
+        \App\Mail\Servers\ServerSizingReportMail::class,
         \App\Mail\Group\AlertNoMessagesMail::class,
         \App\Mail\Group\BoundaryErrorMail::class,
         \App\Mail\Group\ClosedGroupReminderMail::class,
         \App\Mail\Group\CustomisationReminderMail::class,
         \App\Mail\Housekeeper\HousekeeperResultsMail::class,
         \App\Mail\LoveJunk\TnInvoiceMail::class,
-        \App\Mail\Noticeboard\NoticeboardThankMail::class,
         \App\Mail\Reengage\ReengageMail::class,
         \App\Mail\Session\ForgotPasswordMail::class,
         \App\Mail\Session\LoginLinkMail::class,
@@ -96,6 +98,7 @@ class DescribesMemberContentEnumerationTest extends TestCase
         \App\Mail\Group\WelcomeReviewMail::class => "quotes a group's custom welcome text (groups.welcomemail), moderator-authored, no author id threaded through",
         \App\Mail\Welcome\GroupWelcomeMail::class => 'same gap as WelcomeReviewMail - quotes groups.welcomemail, no author id threaded through',
         \App\Mail\Chat\ChaseupModsMail::class => 'textSummary/chatUrl describe chat content in prose, no chatId threaded through',
+        \App\Mail\Chat\ReferToSupportMail::class => "carries a moderator's free-text reason and the AI first pass about a member, to the Support mailbox only; it quotes no chat message, so there is no content id to check",
         \App\Mail\Chat\ChatReviewSummaryMail::class => 'summary is prose built from chat content, no per-message ids threaded through',
         \App\Mail\Chat\SpamWarningMail::class => 'messageSubject is prose, no numeric message id threaded through',
         \App\Mail\CommunityNews\CommunityNewsMail::class => 'quotes a users_stories entry via CommunityNewsEmailService::pickStory(), neither story id nor author id threaded through',

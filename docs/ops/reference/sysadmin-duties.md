@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-10-07
+last_reviewed: 2026-11-25
 owner: Freegle ops
 covers:
   - ops/hosts/README.md
@@ -50,13 +50,17 @@ It is a record, not a deployment mechanism: nothing applies those files automati
 and the reason the directory exists is that two monit changes once existed on exactly one
 machine with nothing to restore them from.
 
-Two monit traps from that page, repeated here because they bite:
+Three monit traps from that page, repeated here because they bite:
 
 - **Validate with `monit -t` before `monit reload`.** A syntax error leaves monit
   watching *nothing*, and that looks exactly like everything being fine.
 - **Cycle length differs by role.** `set daemon` is 120s on the Docker host and 60s on
   the database nodes, so the same `for 15 cycles` means 30 minutes on one and 15 on the
   other. Check before you read any grace period.
+- **A host that starts monit at boot needs `with start delay`.** Without it monit checks
+  before systemd has started anything, and emails a "does not exist" alert for each
+  service after every reboot. Until the delay is over every `monit` command on the host
+  fails with "Cannot connect", so a script that talks to monit after a reboot must wait.
 
 ## Routine checks
 
@@ -102,8 +106,10 @@ real and fast monitoring channel.
 - Mail deferrals building up for one provider. The adaptive shaper reacts on its own,
   but nobody is notified that it did.
 - A warning-level outcome breach. Error-level ones raise a Sentry alert; warning-level
-  ones only colour the ModTools status dot amber, deliberately, so a machine that has
-  needed a reboot for a fortnight does not page somebody every ten minutes.
+  ones only colour the ModTools status dot amber, deliberately, so a monit service that
+  has been parked for a fortnight does not page somebody every ten minutes. Pending
+  patches and reboots are not on the dot at all: they are the `host-patch` rows on the
+  SysAdmin Cron Jobs tab, red only once they pass the host's limit.
 - A monit configuration that fails to load.
 - Certificates approaching expiry.
 - A single Galera node leaving the cluster.

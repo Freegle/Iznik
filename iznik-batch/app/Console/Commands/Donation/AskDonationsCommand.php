@@ -6,10 +6,19 @@ use App\Services\DonationService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:donations:ask')]
 class AskDonationsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Donation Ask';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
+    const CRON_TAB_DESCRIPTION = 'Emails eligible members asking for a donation';
+
     /**
      * The name and signature of the console command.
      */

@@ -1,5 +1,14 @@
 # Finance & Donations Automation — Edward's Plan
 
+Status (2026-10-28): still the live list. Built since the meeting: the Gift Aid claim and update
+commands, the 4-hourly PayPal fallback download, the per-donation thank-prep cards (June 2026),
+the hourly donations summary, Support search by payer email and postcode, and the donor opt-out
+from asks. Not built: the Xero API pull, the donations-plummet alert, contractor reminders, HMRC
+API submission, the sleuthing list and its automation. The income dashboard that the May meeting's
+"near real-time financial information" goal points at is written up as a token-burn candidate in
+`plans/token-burn/finance-dashboard.md`; the current end-to-end picture is
+`docs/freegle-donor-process.html`.
+
 Source: Finance / donations / support meeting (Edward, Jane, Jacky).
 
 This plan covers only the actions assigned to Edward. Jane's and Jacky's actions are noted as dependencies where relevant but are not tracked here.
@@ -96,7 +105,9 @@ Known properties of the feed:
 Edward to share this with Jane so she can stop fighting the Xero UI and route around it via Unity. Confirm sort code + account number match exactly between Unity and Xero before activating.
 
 **1a. Xero custom connection setup.**
-- Register a custom connection at developer.xero.com with Jane's authorising email — **free**, no Premium tier needed.
+- Jane buys one custom connection in Xero for the Freegle organisation, then it is registered at developer.xero.com with her authorising email. It costs **£5 a month ex VAT**, billed to Freegle's Xero subscription. Only the Xero demo company is free, for testing. (Checked 2026-11-28 on developer.xero.com/custom-development.)
+- A custom connection is chosen over a standard OAuth app. A standard app is free on Xero's Starter developer plan (up to 5 organisations, 1,000 calls a day), but a person must approve it once, and its refresh token lapses after 60 days unused.
+- Xero cannot email a report on a schedule (the feature request has been "in discovery" since May 2026). Its export to Google Sheets is a one-off copy. A sheet that refreshes on a schedule needs a paid add-on such as Coupler.io ($24 to $32 a month, daily refresh), which reads the same API. Neither replaces this pull.
 - Store `client_id` / `client_secret` in `.env.background` (matching the existing batch-prod secret pattern).
 - Custom connections issue a fresh access token (30-minute lifetime) from the credential pair on each request — no refresh-token dance.
 - Install `xeroapi/xero-php-oauth2` in `iznik-batch`. (The `webfox/laravel-xero-oauth2` wrapper is built for user-OAuth flows and adds little value for a custom connection.)

@@ -3,7 +3,9 @@
 namespace Tests\Unit\Services\Mail\Incoming;
 
 use App\Models\ChatMessage;
+use App\Models\ChatRoom;
 use App\Models\Group;
+use App\Models\Membership;
 use App\Models\User;
 use App\Models\UserEmail;
 use App\Services\Mail\Incoming\IncomingMailService;
@@ -201,6 +203,117 @@ class IncomingMailServiceTest extends TestCase
     }
 
     /**
+     * canonicalizeEmail is the canon the lookup searches for, so it must give the
+     * canon User::canonMail writes, on every TN shape.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProviderExternal(\Tests\Unit\Models\UserEmailTest::class, 'tnCanonTable')]
+    public function test_canonicalize_email_matches_the_tn_canon_table(string $email, string $canon): void
+    {
+        $method = new \ReflectionMethod(IncomingMailService::class, 'canonicalizeEmail');
+        $method->setAccessible(true);
+
+        $this->assertSame($canon, $method->invoke($this->service, strtolower($email)));
+        $this->assertSame(User::canonMail($email), $method->invoke($this->service, $email));
+    }
+
+    private function findUserByEmail(string $email): ?User
+    {
+        $method = new \ReflectionMethod(IncomingMailService::class, 'findUserByEmail');
+        $method->setAccessible(true);
+
+        return $method->invoke($this->service, $email);
+    }
+
+    private function attachTnAddress(User $user, string $email): void
+    {
+        DB::table('users_emails')->insert([
+            'userid' => $user->id,
+            'email' => $email,
+            'canon' => User::canonMail(strtolower($email)),
+            'backwards' => strrev(User::canonMail(strtolower($email))),
+            'preferred' => 0,
+            'added' => now(),
+        ]);
+    }
+
+    /**
+     * A member on a bare address and an alias of the same member are one account.
+     */
+    public function test_find_user_by_email_matches_a_bare_address_to_its_alias(): void
+    {
+        $base = 'tnbare'.str_replace('.', '', uniqid('', true));
+        $member = $this->createTestUser();
+        $this->attachTnAddress($member, "{$base}-jane@user.trashnothing.com");
+
+        $this->assertSame($member->id, $this->findUserByEmail("{$base}-jane-g12@user.trashnothing.com")?->id);
+
+        $dotted = $this->createTestUser();
+        $this->attachTnAddress($dotted, "{$base}.hayes-g298@user.trashnothing.com");
+
+        $this->assertSame($dotted->id, $this->findUserByEmail("{$base}.hayes@user.trashnothing.com")?->id);
+    }
+
+    /**
+     * The old canon stripped everything after the last hyphen, so mail from a bare
+     * "mary-jane@" resolved to whoever held "mary-gNNN@".
+     */
+    public function test_find_user_by_email_keeps_prefix_sharing_members_apart(): void
+    {
+        $base = 'tnapart'.str_replace('.', '', uniqid('', true));
+        $mary = $this->createTestUser();
+        $this->attachTnAddress($mary, "{$base}-g12@user.trashnothing.com");
+
+        $this->assertNull($this->findUserByEmail("{$base}-jane@user.trashnothing.com"));
+
+        $bibiana = $this->createTestUser();
+        $this->attachTnAddress($bibiana, "{$base}b@user.trashnothing.com");
+
+        $this->assertNull($this->findUserByEmail("{$base}b-gomes-g4840@user.trashnothing.com"));
+    }
+
+    /**
+     * TrashNothing re-sends a Subscribe mail for every group its member is on, including one
+     * TrashNothing API ingestion placed them on (an implicit membership). That mail is not
+     * the member choosing the group, so it must leave the placement as it is.
+     */
+    public function test_a_tn_resubscribe_leaves_a_trashnothing_placement_implicit(): void
+    {
+        $group = $this->createTestGroup();
+        $alias = 'tnresub'.str_replace('.', '', uniqid('', true)).'-g303@user.trashnothing.com';
+        $member = $this->createTestUser([
+            'email_preferred' => $alias,
+            'tnuserid' => random_int(900000000, 999999999),
+        ]);
+        $this->createMembership($member, $group, [
+            'implicit' => 1,
+            'added_origin' => Membership::ADDED_ORIGIN_TN_UNADDRESSED,
+            'emailfrequency' => 0,
+        ]);
+
+        $email = $this->createMinimalEmail([
+            'From' => $alias,
+            'To' => $group->nameshort.'-subscribe@groups.ilovefreegle.org',
+            'Subject' => 'Subscribe',
+        ]);
+
+        $this->assertEquals(RoutingResult::TO_SYSTEM, $this->service->route($this->parser->parse(
+            $email,
+            $alias,
+            $group->nameshort.'-subscribe@groups.ilovefreegle.org'
+        )));
+
+        $row = DB::table('memberships')->where('userid', $member->id)->where('groupid', $group->id)->first();
+        $this->assertSame(1, (int) $row->implicit, 'a re-subscribe does not make a placement ordinary');
+        $this->assertSame(Membership::ADDED_ORIGIN_TN_UNADDRESSED, $row->added_origin);
+        $this->assertSame(0, (int) $row->emailfrequency, 'nor does it start mailing them');
+        $this->assertFalse(
+            DB::table('logs')->where('user', $member->id)->where('groupid', $group->id)
+                ->where('type', 'Group')->where('subtype', 'Joined')->exists(),
+            'and writes no join',
+        );
+    }
+
+    /**
      * A users_emails row whose user is gone is a broken state, not a new member.
      * users_emails.email is UNIQUE, so taking the create branch would collide on it
      * and throw where this drops cleanly.
@@ -285,8 +398,9 @@ class IncomingMailServiceTest extends TestCase
         $result = $this->service->route($parsed);
 
         $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
-        $this->assertTrue(
-            DB::table('memberships')->where('userid', $user->id)->where('groupid', $group->id)->exists()
+        $this->assertSame(
+            Membership::ADDED_ORIGIN_SUBSCRIBED,
+            DB::table('memberships')->where('userid', $user->id)->where('groupid', $group->id)->value('added_origin')
         );
         $this->assertTrue(
             DB::table('logs')
@@ -297,6 +411,185 @@ class IncomingMailServiceTest extends TestCase
                 ->exists(),
             'Subscribing by email should leave a Group/Joined log entry'
         );
+    }
+
+
+    /**
+     * Mail from a TN member's Subscribe, carrying what TN's own mail carries.
+     *
+     * @param array<string, string> $headers
+     */
+    private function tnSubscribe(Group $group, string $alias, array $headers): RoutingResult
+    {
+        $to = $group->nameshort.'-subscribe@groups.ilovefreegle.org';
+
+        return $this->service->route($this->parser->parse(
+            $this->createMinimalEmail(['From' => $alias, 'To' => $to, 'Subject' => 'Subscribe'] + $headers),
+            $alias,
+            $to
+        ));
+    }
+
+    private function accountHolding(string $email): ?User
+    {
+        return User::find(UserEmail::where('email', $email)->value('userid'));
+    }
+
+    /**
+     * A partner call or an API post finds a member only by TN's id, so an account made here without
+     * it would be split from them at the next one. The same mail carries the id.
+     */
+    public function test_a_tn_subscribe_that_makes_an_account_gives_it_the_tn_user_id(): void
+    {
+        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
+        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
+
+        $result = $this->tnSubscribe($this->createTestGroup(), $alias, [
+            'X-Trash-Nothing-User-ID' => '99140001',
+            'X-Trash-Nothing-Secret' => 'test-secret',
+        ]);
+
+        $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
+        $this->assertSame(99140001, (int) $this->accountHolding($alias)->tnuserid);
+    }
+
+    /** Anyone can write the header, so without TN's secret it says nothing. */
+    public function test_a_tn_subscribe_with_the_wrong_secret_gives_no_tn_user_id(): void
+    {
+        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
+        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
+
+        $this->tnSubscribe($this->createTestGroup(), $alias, [
+            'X-Trash-Nothing-User-ID' => '99140002',
+            'X-Trash-Nothing-Secret' => 'not-the-secret',
+        ]);
+
+        $this->assertNull($this->accountHolding($alias)->tnuserid);
+    }
+
+    public function test_a_tn_subscribe_with_no_secret_gives_no_tn_user_id(): void
+    {
+        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
+        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
+
+        $this->tnSubscribe($this->createTestGroup(), $alias, ['X-Trash-Nothing-User-ID' => '99140003']);
+
+        $this->assertNull($this->accountHolding($alias)->tnuserid);
+    }
+
+    /** The spam check accepts any secret when none is configured. An identity must not. */
+    public function test_a_tn_subscribe_gives_no_tn_user_id_when_no_secret_is_configured(): void
+    {
+        config(['freegle.mail.trashnothing_secret' => '']);
+        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
+
+        $this->tnSubscribe($this->createTestGroup(), $alias, [
+            'X-Trash-Nothing-User-ID' => '99140004',
+            'X-Trash-Nothing-Secret' => '',
+        ]);
+
+        $this->assertNull($this->accountHolding($alias)->tnuserid);
+    }
+
+    /** TN subscribes a member from their TN address, so a signed mail from anywhere else says nothing. */
+    public function test_a_signed_subscribe_not_from_a_tn_address_gives_no_tn_user_id(): void
+    {
+        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
+        $sentry = $this->recordSentry();
+        $sender = 'tnid'.str_replace('.', '', uniqid('', true)).'@example.com';
+
+        $result = $this->tnSubscribe($this->createTestGroup(), $sender, [
+            'X-Trash-Nothing-User-ID' => '99140007',
+            'X-Trash-Nothing-Secret' => 'test-secret',
+        ]);
+
+        $account = $this->accountHolding($sender);
+        $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
+        $this->assertNull($account->tnuserid);
+        $this->assertCount(1, $sentry->calls, json_encode($sentry->calls));
+        $this->assertStringContainsString('99140007', $sentry->calls[0]);
+        $this->assertStringContainsString("user {$account->id}", $sentry->calls[0]);
+    }
+
+    /** A signed mail from a TN address is the ordinary case, and nobody needs to hear about it. */
+    public function test_a_signed_subscribe_from_a_tn_address_reports_nothing(): void
+    {
+        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
+        $sentry = $this->recordSentry();
+        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
+
+        $this->tnSubscribe($this->createTestGroup(), $alias, [
+            'X-Trash-Nothing-User-ID' => '99140008',
+            'X-Trash-Nothing-Secret' => 'test-secret',
+        ]);
+
+        $this->assertSame(99140008, (int) $this->accountHolding($alias)->tnuserid);
+        $this->assertSame([], $sentry->calls);
+    }
+
+    private function recordSentry(): object
+    {
+        $sentry = new class
+        {
+            public array $calls = [];
+
+            public function captureMessage($message, $severity = null): void
+            {
+                $this->calls[] = (string) $message;
+            }
+        };
+        $this->app->instance('sentry', $sentry);
+
+        return $sentry;
+    }
+
+    public function test_a_tn_subscribe_with_a_header_that_is_not_an_id_gives_no_tn_user_id(): void
+    {
+        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
+        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
+
+        $this->tnSubscribe($this->createTestGroup(), $alias, [
+            'X-Trash-Nothing-User-ID' => 'not-an-id',
+            'X-Trash-Nothing-Secret' => 'test-secret',
+        ]);
+
+        $this->assertNull($this->accountHolding($alias)->tnuserid);
+    }
+
+    /** It must not stop the member joining: routing is as it always was, and the id stays where it is. */
+    public function test_a_tn_subscribe_for_an_id_another_account_holds_still_joins(): void
+    {
+        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
+        $group = $this->createTestGroup();
+        $holder = $this->createTestUser(['tnuserid' => 99140005]);
+        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
+
+        $result = $this->tnSubscribe($group, $alias, [
+            'X-Trash-Nothing-User-ID' => '99140005',
+            'X-Trash-Nothing-Secret' => 'test-secret',
+        ]);
+
+        $account = $this->accountHolding($alias);
+        $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
+        $this->assertNull($account->tnuserid);
+        $this->assertSame(99140005, (int) $holder->fresh()->tnuserid);
+        $this->assertTrue(Membership::where('userid', $account->id)->where('groupid', $group->id)->exists());
+    }
+
+    /** Only an account this mail makes: an address on an existing account proves nothing about it. */
+    public function test_a_tn_subscribe_gives_an_existing_account_no_tn_user_id(): void
+    {
+        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
+        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
+        $existing = $this->createTestUser();
+        UserEmail::create(['userid' => $existing->id, 'email' => $alias, 'preferred' => 0]);
+
+        $this->tnSubscribe($this->createTestGroup(), $alias, [
+            'X-Trash-Nothing-User-ID' => '99140006',
+            'X-Trash-Nothing-Secret' => 'test-secret',
+        ]);
+
+        $this->assertNull($existing->fresh()->tnuserid);
     }
 
     public function test_subscribe_from_banned_member_is_dropped(): void
@@ -1576,6 +1869,130 @@ class IncomingMailServiceTest extends TestCase
             ->first();
 
         $this->assertStringContainsString('The test reply message content', $lastMessage->message);
+    }
+
+    // ========================================
+    // Replies into a User2Mod chat that is closed to moderators
+    // ========================================
+
+    /**
+     * A User2Mod chat on a new group, its member and one moderator on the roster.
+     *
+     * @return array{User, User, ChatRoom} [member, moderator, chat]
+     */
+    private function user2ModChat(bool $memberIsTrashNothing): array
+    {
+        $group = $this->createTestGroup();
+        $member = $this->createTestUser(array_merge(
+            ['email_preferred' => $this->uniqueEmail('member')],
+            $memberIsTrashNothing ? ['tnuserid' => random_int(900_000_000, 999_999_999)] : [],
+        ));
+        $moderator = $this->createTestUser(['email_preferred' => $this->uniqueEmail('mod')]);
+        $this->createMembership($moderator, $group, ['role' => Membership::ROLE_MODERATOR]);
+
+        return [$member, $moderator, ChatRoom::getOrCreateUser2Mod($member->id, $group->id)];
+    }
+
+    /** Parse an email reply to $chat's notification for $replier and route it. */
+    private function replyByEmail(User $replier, ChatRoom $chat): RoutingResult
+    {
+        $from = $replier->emails->first()->email;
+        $to = "notify-{$chat->id}-{$replier->id}@users.ilovefreegle.org";
+        $email = $this->createMinimalEmail([
+            'From' => $from,
+            'To' => $to,
+            'Subject' => 'Re: Your chat',
+        ], 'A reply by email');
+
+        return $this->service->route($this->parser->parse($email, $from, $to));
+    }
+
+    private function chatMessageCount(ChatRoom $chat): int
+    {
+        return DB::table('chat_messages')->where('chatid', $chat->id)->count();
+    }
+
+    public function test_a_moderators_email_reply_into_a_closed_chat_creates_no_message(): void
+    {
+        Mail::fake();
+        [$member, $moderator, $chat] = $this->user2ModChat(memberIsTrashNothing: true);
+        $this->assertFalse($member->modsMayContact($chat->groupid), 'the member has no membership of the group');
+
+        $result = $this->replyByEmail($moderator, $chat);
+
+        $this->assertSame(RoutingResult::DROPPED, $result);
+        $this->assertSame('Moderator reply to a chat closed to moderators', $this->service->getLastRoutingContext()['routing_reason']);
+        $this->assertSame(0, $this->chatMessageCount($chat));
+        Mail::assertNothingSent();
+        Mail::assertNothingQueued();
+    }
+
+    public function test_a_moderators_email_reply_is_dropped_when_the_members_only_membership_is_not_theirs_to_choose(): void
+    {
+        // Implicit and rippled memberships are placements, not a community the member chose.
+        foreach ([['implicit' => 1], ['rippled' => 1]] as $placement) {
+            [$member, $moderator, $chat] = $this->user2ModChat(memberIsTrashNothing: true);
+            $this->createMembership($member, Group::find($chat->groupid), $placement);
+
+            $this->assertSame(RoutingResult::DROPPED, $this->replyByEmail($moderator, $chat), json_encode($placement));
+            $this->assertSame(0, $this->chatMessageCount($chat));
+        }
+    }
+
+    public function test_support_can_reply_by_email_into_a_closed_chat(): void
+    {
+        [$member, , $chat] = $this->user2ModChat(memberIsTrashNothing: true);
+        $support = $this->createTestUser([
+            'email_preferred' => $this->uniqueEmail('support'),
+            'systemrole' => User::SYSTEMROLE_SUPPORT,
+        ]);
+        DB::table('chat_roster')->insertOrIgnore(['chatid' => $chat->id, 'userid' => $support->id]);
+
+        $result = $this->replyByEmail($support, $chat);
+
+        $this->assertSame(RoutingResult::TO_USER, $result);
+        $this->assertSame(1, $this->chatMessageCount($chat));
+    }
+
+    public function test_an_admin_can_reply_by_email_into_a_closed_chat(): void
+    {
+        [, , $chat] = $this->user2ModChat(memberIsTrashNothing: true);
+        $admin = $this->createTestUser([
+            'email_preferred' => $this->uniqueEmail('admin'),
+            'systemrole' => User::SYSTEMROLE_ADMIN,
+        ]);
+        DB::table('chat_roster')->insertOrIgnore(['chatid' => $chat->id, 'userid' => $admin->id]);
+
+        $this->assertSame(RoutingResult::TO_USER, $this->replyByEmail($admin, $chat));
+        $this->assertSame(1, $this->chatMessageCount($chat));
+    }
+
+    public function test_the_member_can_still_reply_by_email_into_their_closed_chat(): void
+    {
+        [$member, , $chat] = $this->user2ModChat(memberIsTrashNothing: true);
+
+        $result = $this->replyByEmail($member, $chat);
+
+        $this->assertSame(RoutingResult::TO_USER, $result);
+        $this->assertSame(1, $this->chatMessageCount($chat));
+    }
+
+    public function test_a_moderator_can_reply_by_email_to_a_trashnothing_member_who_chose_the_group(): void
+    {
+        [$member, $moderator, $chat] = $this->user2ModChat(memberIsTrashNothing: true);
+        $this->createMembership($member, Group::find($chat->groupid));
+
+        $this->assertSame(RoutingResult::TO_USER, $this->replyByEmail($moderator, $chat));
+        $this->assertSame(1, $this->chatMessageCount($chat));
+    }
+
+    public function test_a_moderators_email_reply_to_an_ordinary_members_chat_is_unaffected(): void
+    {
+        [$member, $moderator, $chat] = $this->user2ModChat(memberIsTrashNothing: false);
+        $this->assertFalse(DB::table('memberships')->where('userid', $member->id)->exists());
+
+        $this->assertSame(RoutingResult::TO_USER, $this->replyByEmail($moderator, $chat));
+        $this->assertSame(1, $this->chatMessageCount($chat));
     }
 
     // ========================================
@@ -4414,6 +4831,60 @@ class IncomingMailServiceTest extends TestCase
         $this->assertEquals(1, $count, 'should not have written a duplicate messages row');
     }
 
+    /**
+     * The same email can be delivered twice (a duplicate webhook, a Postfix retry), and it carries the same Message-ID.
+     * It is one reply, so it gives one chat message.
+     */
+    public function test_a_reply_to_a_post_delivered_twice_gives_one_chat_message(): void
+    {
+        $poster = $this->createTestUser(['email_preferred' => $this->uniqueEmail('poster')]);
+        $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
+        $group = $this->createTestGroup();
+        $this->createMembership($poster, $group);
+        $message = $this->createTestMessage($poster, $group);
+
+        $replierEmail = $replier->emails->first()->email;
+        $to = "replyto-{$message->id}-{$replier->id}@users.ilovefreegle.org";
+        $rawEmail = $this->createMinimalEmail([
+            'From' => $replierEmail,
+            'To' => $to,
+            'Subject' => 'Re: '.$message->subject,
+        ], 'Is this still available?');
+
+        $this->service->route($this->parser->parse($rawEmail, $replierEmail, $to));
+        $this->service->route($this->parser->parse($rawEmail, $replierEmail, $to));
+
+        $this->assertEquals(
+            1,
+            DB::table('chat_messages')->where('userid', $replier->id)->where('type', ChatMessage::TYPE_INTERESTED)->count(),
+            'one email is one reply, however many times it is delivered'
+        );
+    }
+
+    public function test_a_reply_to_a_notification_delivered_twice_gives_one_chat_message(): void
+    {
+        $user1 = $this->createTestUser(['email_preferred' => $this->uniqueEmail('user1')]);
+        $user2 = $this->createTestUser(['email_preferred' => $this->uniqueEmail('user2')]);
+        $chat = $this->createTestChatRoom($user1, $user2);
+
+        $user1Email = $user1->emails->first()->email;
+        $to = "notify-{$chat->id}-{$user1->id}@users.ilovefreegle.org";
+        $rawEmail = $this->createMinimalEmail([
+            'From' => $user1Email,
+            'To' => $to,
+            'Subject' => 'Re: About the item',
+        ], 'Thanks for the reply');
+
+        $this->service->route($this->parser->parse($rawEmail, $user1Email, $to));
+        $this->service->route($this->parser->parse($rawEmail, $user1Email, $to));
+
+        $this->assertEquals(
+            1,
+            DB::table('chat_messages')->where('chatid', $chat->id)->where('userid', $user1->id)->count(),
+            'one email is one message, however many times it is delivered'
+        );
+    }
+
     public function test_notify_reply_stores_raw_email_in_messages_and_chat_messages_byemail(): void
     {
         $user1 = $this->createTestUser(['email_preferred' => $this->uniqueEmail('user1')]);
@@ -4681,7 +5152,7 @@ class IncomingMailServiceTest extends TestCase
         $mod = $this->createTestUser(['email_preferred' => $this->uniqueEmail('mod')]);
         $this->createMembership($mod, $group, [
             'ourPostingStatus' => 'DEFAULT',
-            'role' => 'Moderator',
+            'role' => Membership::ROLE_MODERATOR,
         ]);
         DB::table('users')->where('id', $mod->id)->update([
             'lastlocation' => $this->createLocation(51.5, -0.1),

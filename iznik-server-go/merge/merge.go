@@ -13,6 +13,7 @@ import (
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/user"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
 )
@@ -192,6 +193,12 @@ func CreateMerge(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid parameters")
 	}
 
+	// Accepting the offer merges the two accounts, so it follows the same rules as a moderator
+	// merging them directly.
+	if !user.MayMergeAccounts(myid, req.User1, req.User2) {
+		return fiber.NewError(fiber.StatusForbidden, "You cannot administer those users")
+	}
+
 	uid := generateUID()
 
 	db := database.DBConn
@@ -244,11 +251,13 @@ func CreateMerge(c *fiber.Ctx) error {
 // @Router /api/merge [post]
 func PostMerge(c *fiber.Ctx) error {
 	type ActionRequest struct {
-		ID     uint64 `json:"id"`
-		UID    string `json:"uid"`
-		User1  uint64 `json:"user1"`
-		User2  uint64 `json:"user2"`
-		Action string `json:"action"`
+		// The page takes id from the link's query string, so it sends it as a JSON string.
+		// A plain uint64 here makes the whole body fail to parse and the request is refused.
+		ID     utils.FlexUint64 `json:"id"`
+		UID    string           `json:"uid"`
+		User1  utils.FlexUint64 `json:"user1"`
+		User2  utils.FlexUint64 `json:"user2"`
+		Action string           `json:"action"`
 	}
 
 	var req ActionRequest
@@ -256,7 +265,8 @@ func PostMerge(c *fiber.Ctx) error {
 		c.BodyParser(&req)
 	}
 	if req.ID == 0 {
-		req.ID, _ = strconv.ParseUint(c.FormValue("id", c.Query("id", "0")), 10, 64)
+		id, _ := strconv.ParseUint(c.FormValue("id", c.Query("id", "0")), 10, 64)
+		req.ID = utils.FlexUint64(id)
 	}
 	if req.UID == "" {
 		req.UID = c.FormValue("uid", c.Query("uid", ""))
@@ -273,14 +283,15 @@ func PostMerge(c *fiber.Ctx) error {
 
 	// Validate merge exists and uid matches.
 	type MergeRow struct {
-		ID    uint64 `json:"id"`
-		User1 uint64 `json:"user1"`
-		User2 uint64 `json:"user2"`
-		UID   string `json:"uid"`
+		ID       uint64     `json:"id"`
+		User1    uint64     `json:"user1"`
+		User2    uint64     `json:"user2"`
+		UID      string     `json:"uid"`
+		Accepted *time.Time `json:"accepted"`
 	}
 
 	var m MergeRow
-	db.Table("merges").Select("id, user1, user2, uid").Where("id = ? AND uid = ?", req.ID, req.UID).Scan(&m)
+	db.Table("merges").Select("id, user1, user2, uid, accepted").Where("id = ? AND uid = ?", uint64(req.ID), req.UID).Scan(&m)
 
 	if m.ID == 0 {
 		return fiber.NewError(fiber.StatusNotFound, "Not found")
@@ -288,8 +299,8 @@ func PostMerge(c *fiber.Ctx) error {
 
 	// Validate user1/user2 match the merge record (either order).
 	if req.User1 > 0 && req.User2 > 0 {
-		valid := (req.User1 == m.User1 && req.User2 == m.User2) ||
-			(req.User1 == m.User2 && req.User2 == m.User1)
+		valid := (uint64(req.User1) == m.User1 && uint64(req.User2) == m.User2) ||
+			(uint64(req.User1) == m.User2 && uint64(req.User2) == m.User1)
 		if !valid {
 			return fiber.NewError(fiber.StatusForbidden, "User mismatch")
 		}
@@ -297,9 +308,42 @@ func PostMerge(c *fiber.Ctx) error {
 
 	switch req.Action {
 	case "Accept":
-		db.Table("merges").Where("id = ?", req.ID).Update("accepted", gorm.Expr("NOW()"))
+		// The member chose which account to keep: user1 is kept and user2 is merged into it.
+		// MergeUsersTx takes the account to discard first.
+		if req.User1 == 0 || req.User2 == 0 {
+			return fiber.NewError(fiber.StatusBadRequest, "Missing parameters")
+		}
+
+		// An offer is accepted once; the link in the email must not merge again.
+		if m.Accepted != nil {
+			return fiber.NewError(fiber.StatusConflict, "This merge has already been accepted")
+		}
+
+		// Either account may already have gone, for instance merged by a moderator.
+		var present int64
+		db.Table("users").Where("id IN (?, ?)", uint64(req.User1), uint64(req.User2)).Count(&present)
+		if present != 2 {
+			return fiber.NewError(fiber.StatusNotFound, "One of those accounts no longer exists")
+		}
+
+		// A TrashNothing account is never merged (.claude/rules/conventions.md).
+		if user.IsTrashNothingAccount(db, uint64(req.User1)) || user.IsTrashNothingAccount(db, uint64(req.User2)) {
+			return fiber.NewError(fiber.StatusBadRequest, "A TrashNothing account can't be merged.")
+		}
+
+		// MergeUsersTx also refuses when either member has opted out of merging (canmerge).
+		if err := user.MergeUsersTx(db, uint64(req.User2), uint64(req.User1), uint64(req.User1)); err != nil {
+			return err
+		}
+
+		db.Table("merges").Where("id = ?", uint64(req.ID)).Update("accepted", gorm.Expr("NOW()"))
 	case "Reject":
-		db.Table("merges").Where("id = ?", req.ID).Update("rejected", gorm.Expr("NOW()"))
+		// An offer that was accepted has merged the accounts; it cannot then be rejected.
+		if m.Accepted != nil {
+			return fiber.NewError(fiber.StatusConflict, "This merge has already been accepted")
+		}
+
+		db.Table("merges").Where("id = ?", uint64(req.ID)).Update("rejected", gorm.Expr("NOW()"))
 	default:
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid action")
 	}

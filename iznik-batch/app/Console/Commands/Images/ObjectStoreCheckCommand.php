@@ -5,8 +5,11 @@ namespace App\Console\Commands\Images;
 use App\Services\ImageStore\ObjectStore;
 use App\Services\ImageStore\ObjectStoreUnavailable;
 use Illuminate\Console\Command;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Prove the object store works the way the edge relies on it: we can write,
@@ -25,6 +28,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'images:object-store-check')]
 class ObjectStoreCheckCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Image Store Probe';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
     protected $signature = 'images:object-store-check
                             {--report : Report a failure to Sentry as well as printing it (used by the schedule)}';
 
@@ -33,6 +42,15 @@ class ObjectStoreCheckCommand extends Command
     public function handle(): int
     {
         $failure = $this->check();
+
+        if ($failure !== null && $this->connectionFailed) {
+            // One connection reset from the store is a blip, not a dark bucket (2026-11-26).
+            // Only the connection itself is tried again: a refusal (401, 403), wrong bytes or
+            // missing configuration is reported the first time, even if it comes and goes.
+            $this->warn("First try failed, trying once more: {$failure}");
+            Sleep::sleep(5);
+            $failure = $this->check();
+        }
 
         if ($failure === null) {
             return Command::SUCCESS;
@@ -47,9 +65,13 @@ class ObjectStoreCheckCommand extends Command
         return Command::FAILURE;
     }
 
+    /** Whether the last check() failed because the connection did, rather than on an answer. */
+    private bool $connectionFailed = false;
+
     /** The reason the check failed, or null when it passed. */
     private function check(): ?string
     {
+        $this->connectionFailed = false;
         // Built here rather than injected: the container would hand ObjectStore
         // the DEFAULT disk, and the check would pass against local storage.
         $store = new ObjectStore();
@@ -65,6 +87,8 @@ class ObjectStoreCheckCommand extends Command
         try {
             $store->put($key, $body, 'text/plain');
         } catch (\Throwable $e) {
+            $this->connectionFailed = self::isConnectionFailure($e);
+
             return "Could not write {$key}: " . $e->getMessage();
         }
 
@@ -84,6 +108,8 @@ class ObjectStoreCheckCommand extends Command
                 return "Anonymous GET {$url} returned different bytes from what was written.";
             }
         } catch (\Throwable $e) {
+            $this->connectionFailed = self::isConnectionFailure($e);
+
             return 'Check failed: ' . $e->getMessage();
         } finally {
             try {
@@ -96,5 +122,20 @@ class ObjectStoreCheckCommand extends Command
         $this->info("OK: wrote {$key}, the store reports its length, an anonymous GET at {$url} returned it, and it is deleted.");
 
         return null;
+    }
+
+    /**
+     * A failure of the connection rather than an answer: a reset, a timeout, a refused connection. The HTTP
+     * client raises ConnectionException; the S3 client carries the same cURL error in its message.
+     */
+    private static function isConnectionFailure(\Throwable $e): bool
+    {
+        for ($t = $e; $t !== null; $t = $t->getPrevious()) {
+            if ($t instanceof ConnectionException || str_contains($t->getMessage(), 'cURL error')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

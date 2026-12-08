@@ -19,6 +19,7 @@ use App\Services\ItemService;
 use App\Services\Ripple\RippleReplyService;
 use App\Services\SpatialQueryService;
 use App\Services\UnsubscribeService;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -1126,7 +1127,7 @@ class IncomingMailService
     {
         return DB::table('memberships')
             ->where('userid', $userId)
-            ->whereIn('role', ['Moderator', 'Owner'])
+            ->whereIn('role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
             ->exists();
     }
 
@@ -1181,11 +1182,11 @@ class IncomingMailService
         // Find or create the user.
         //
         // findUserByEmail falls back to a canon lookup, which is the thing that stops a
-        // Trash Nothing member's second per-group address creating a second Freegle
-        // account: canon strips the -gNNNN suffix, so every alias of one member reduces
-        // to the same value. Matching the address alone, as this did, is how the member
-        // in Discourse's 403 report came to hold two accounts - TN sends a Subscribe
-        // mail per group, each from a different alias.
+        // Trash Nothing member's second address creating a second Freegle account: canon
+        // strips the -gNNNN suffix, so the bare username@ address and every per-group
+        // alias of one member reduce to the same value. Matching the address alone, as
+        // this did, is how the member in Discourse's 403 report came to hold two accounts
+        // - TN sends a Subscribe mail per group, each from a different alias.
         $envFrom = $email->envelopeFrom;
         $user = $this->findUserByEmail($envFrom);
 
@@ -1207,7 +1208,7 @@ class IncomingMailService
             // Create a new user
             $user = User::create([
                 'fullname' => $email->fromName,
-                'systemrole' => 'User',
+                'systemrole' => User::SYSTEMROLE_USER,
                 'added' => now(),
                 'lastaccess' => now(),
             ]);
@@ -1222,15 +1223,17 @@ class IncomingMailService
                 'canon' => $this->canonicalizeEmail($envFrom),
             ]);
 
+            $this->stampTnUserId($user, $email);
+
             Log::info('Created new user for subscribe', [
                 'user_id' => $user->id,
                 'email' => $envFrom,
                 'created_new' => true,
             ]);
         } else {
-            // It may have matched on canon rather than on the address itself - another
-            // per-group alias of the same member. Attach this one so later mail from it
-            // matches outright.
+            // It may have matched on canon rather than on the address itself - the bare
+            // address or another per-group alias of the same member. Attach this one so
+            // later mail from it matches outright.
             $this->addEmailToUser($user->id, $envFrom);
 
             // Update last access
@@ -1275,10 +1278,13 @@ class IncomingMailService
         $membership = Membership::create([
             'userid' => $user->id,
             'groupid' => $group->id,
-            'role' => 'Member',
+            'role' => Membership::ROLE_MEMBER,
             'collection' => 'Approved',
             'added' => now(),
             'emailfrequency' => 24, // Daily digest by default
+            'added_origin' => Membership::addedOriginForInsert(
+                Membership::ADDED_ORIGIN_SUBSCRIBED, 'IncomingMailService::subscribe', $user->id, $group->id,
+            ),
         ]);
 
         // Record the join the way every other join path does, so moderators can see how
@@ -1380,7 +1386,7 @@ class IncomingMailService
             return $this->dropped("User not a member of group for unsubscribe");
         }
 
-        if (in_array($membership->role, ['Moderator', 'Owner'])) {
+        if (in_array($membership->role, [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])) {
             Log::info('Ignoring unsubscribe for moderator/owner', [
                 'user_id' => $user->id,
                 'group_id' => $group->id,
@@ -1975,6 +1981,20 @@ class IncomingMailService
             return $this->dropped("User not part of chat");
         }
 
+        // The roster says the sender is in the chat, not that they may write to its member.
+        // Dropped before anything is written, and nothing is mailed to the member.
+        if ($this->chatIsClosedToModerator($chat, $userId)) {
+            Log::info('Dropping moderator reply to a chat closed to moderators', [
+                'chat_id' => $chat->id,
+                'user_id' => $userId,
+            ]);
+
+            return $this->dropped('Moderator reply to a chat closed to moderators', [
+                'user_id' => $userId,
+                'chat_id' => $chat->id,
+            ]);
+        }
+
         // Update user's last access
         DB::table('users')
             ->where('id', $userId)
@@ -1996,6 +2016,28 @@ class IncomingMailService
         ];
 
         return RoutingResult::TO_USER;
+    }
+
+    /**
+     * Whether $writerId may not write into this chat because it is a User2Mod chat closed to
+     * the community's moderators: its member is a TrashNothing member with no membership of
+     * the community that they chose (User::modsMayContact), typically because they left.
+     * The member can still write, and Support and Admin act for Freegle as a whole, so
+     * neither is held back. The Go API refuses the same write from a moderator
+     * (modmessaging.MayContact in chat/chatmessage.go).
+     */
+    private function chatIsClosedToModerator(ChatRoom $chat, int $writerId): bool
+    {
+        if ($chat->chattype !== ChatRoom::TYPE_USER2MOD || $chat->user1 === null || (int) $chat->user1 === $writerId) {
+            return false;
+        }
+
+        $member = User::find($chat->user1);
+        if ($member === null || $member->modsMayContact((int) $chat->groupid)) {
+            return false;
+        }
+
+        return !User::find($writerId)?->isSupportOrAdmin();
     }
 
     /**
@@ -2089,6 +2131,35 @@ class IncomingMailService
         ?string $prependSubject = null,
         bool $skipStripQuoted = false
     ): ?int {
+        // The same email can be delivered twice (a duplicate webhook, a Postfix retry), carrying the same Message-ID.
+        // It is one reply, so an email already stored for a chat message from this sender in this chat is not made
+        // into a second message or a second set of photos. The write host is read: the first delivery may have been
+        // written a moment ago by a sibling process.
+        //
+        // One email sent to the reply addresses of two of the same poster's posts would also arrive twice with one
+        // Message-ID, in one chat, and only the first post would get the reply. Nobody writes one email to two reply
+        // addresses, so that case is left as it is.
+        if ($email->messageId !== null) {
+            $alreadyDelivered = DB::table('chat_messages_byemail as cmb')
+                ->useWritePdo()
+                ->join('messages as em', 'em.id', '=', 'cmb.msgid')
+                ->join('chat_messages as cm', 'cm.id', '=', 'cmb.chatmsgid')
+                ->where('em.messageid', $email->messageId)
+                ->where('cm.chatid', $chat->id)
+                ->where('cm.userid', $userId)
+                ->exists();
+
+            if ($alreadyDelivered) {
+                Log::info('Chat message from email already created, ignoring the repeat', [
+                    'chat_id' => $chat->id,
+                    'user_id' => $userId,
+                    'message_id' => $email->messageId,
+                ]);
+
+                return null;
+            }
+        }
+
         // Get body text, converting HTML to plain text if no text part exists.
         // This handles email clients like Apple Mail that may send HTML-only emails.
         $body = $email->textBody;
@@ -3351,6 +3422,52 @@ class IncomingMailService
     }
 
     /**
+     * Give an account a Subscribe mail has just made the TN user id the mail carries. A partner
+     * call or an API post finds a member only by that id, so without it they would be split from
+     * this account at the next one. Routing is unchanged: nobody is matched by the id here.
+     *
+     * Anyone can write the header, so it needs TN's secret, and with no secret configured nothing
+     * counts. It also needs the sender to be a TN address: TN subscribes its members from their TN
+     * address, so a signed mail from anywhere else is a TN bug or a misused secret, and the id would
+     * land on an account that is not the member's TN one. The id is unique, so if another account
+     * holds it this one goes on without, as it did.
+     */
+    private function stampTnUserId(User $user, ParsedEmail $email): void
+    {
+        $tnUserId = $email->getTrashNothingUserId();
+        $expected = (string) config('freegle.mail.trashnothing_secret');
+
+        if ($tnUserId === null || $expected === '' || ! hash_equals($expected, (string) $email->getTrashNothingSecret())) {
+            return;
+        }
+
+        if (User::tnUsernameFromEmail($email->envelopeFrom) === null) {
+            // TN should never do this, so someone needs to hear about it, not just find it in a log.
+            Log::warning('Signed TN Subscribe mail is not from a TN address, TN user id not stamped', [
+                'user_id' => $user->id,
+                'tn_user_id' => $tnUserId,
+            ]);
+
+            if (app()->bound('sentry')) {
+                app('sentry')->captureMessage("A Subscribe mail signed with TN's secret for TN member {$tnUserId} came from a non-TN address, so user {$user->id} was not given the TN user id");
+            }
+
+            return;
+        }
+
+        try {
+            $user->tnuserid = $tnUserId;
+            $user->save();
+        } catch (UniqueConstraintViolationException) {
+            $user->tnuserid = null;
+            Log::warning('TN user id on a Subscribe mail is held by another account', [
+                'user_id' => $user->id,
+                'tn_user_id' => $tnUserId,
+            ]);
+        }
+    }
+
+    /**
      * Check if spam check should be skipped (e.g., for TN with valid secret).
      */
     private function shouldSkipSpamCheck(ParsedEmail $email): bool
@@ -3800,42 +3917,12 @@ class IncomingMailService
      * Canonicalize an email address for matching.
      *
      * Handles: TN group suffixes, googlemail->gmail, plus addressing, gmail dots.
+     * Delegates to User::canonMail, which is also what writes users_emails.canon, so the
+     * canon looked up cannot drift from the canon stored.
      */
     private function canonicalizeEmail(string $email): string
     {
-        // Googlemail → Gmail
-        $email = str_replace('@googlemail.', '@gmail.', $email);
-        $email = str_replace('@googlemail.co.uk', '@gmail.co.uk', $email);
-
-        // Strip TN group suffix: user-gNNNN@user.trashnothing.com → user@user.trashnothing.com
-        if (preg_match('/(.*)\-(.*)(@user\.trashnothing\.com)/', $email, $matches)) {
-            $email = $matches[1].$matches[3];
-        }
-
-        // Remove plus addressing (except Facebook proxy and leading +)
-        if (
-            str_starts_with($email, '+') === false &&
-            preg_match('/(.*)\+(.*)(@.*)/', $email, $matches) &&
-            strpos($email, '@proxymail.facebook.com') === false
-        ) {
-            $email = $matches[1].$matches[3];
-        }
-
-        // Remove dots in Gmail LHS
-        $p = strpos($email, '@');
-        if ($p !== false) {
-            $lhs = substr($email, 0, $p);
-            $rhs = substr($email, $p);
-
-            if (stripos($rhs, '@gmail') !== false || stripos($rhs, '@googlemail') !== false) {
-                $lhs = str_replace('.', '', $lhs);
-            }
-
-            // Remove dots from RHS for canonical comparison
-            $email = $lhs.str_replace('.', '', $rhs);
-        }
-
-        return $email;
+        return User::canonMail($email);
     }
 
     /**
@@ -4240,16 +4327,7 @@ class IncomingMailService
      */
     public function stripTnPicLinks(?string $textBody): ?string
     {
-        if (! $textBody) {
-            return $textBody;
-        }
-
-        // Remove "Check out the pictures..." block with TN URLs
-        return preg_replace(
-            '/Check out the pictures[\s\S]*?https:\/\/trashnothing[\s\S]*?pics\/[a-zA-Z0-9]*/',
-            '',
-            $textBody
-        );
+        return \App\Support\TrashNothingPicLinks::strip($textBody);
     }
 
     /**

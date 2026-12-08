@@ -191,23 +191,33 @@ async function connectAppWebView() {
   const attachToRunningApp = async () => {
     const deadline = Date.now() + 120000
     for (;;) {
-      await device.shell(`am start -W -n ${APP_PACKAGE}/${APP_ACTIVITY}`)
-      const appPid = parseInt(
-        String(await device.shell(`pidof ${APP_PACKAGE}`)).trim(),
-        10
-      )
-      const sockets = appPid
-        ? String(await device.shell('cat /proc/net/unix'))
-        : ''
-      if (appPid && sockets.includes(`webview_devtools_remote_${appPid}`)) {
-        const webView = await device.webView({
-          socketName: `webview_devtools_remote_${appPid}`,
-        })
-        return { webView, page: await webView.page(), appPid }
+      // On a loaded machine one adb shell call can fail outright ("androidDevice.shell:
+      // FAIL", CI job 49228) and the next one work. Within the deadline that is one more
+      // try, not the end of the test; after it the last failure is reported.
+      let appPid = 0
+      let shellError = null
+      try {
+        await device.shell(`am start -W -n ${APP_PACKAGE}/${APP_ACTIVITY}`)
+        appPid = parseInt(
+          String(await device.shell(`pidof ${APP_PACKAGE}`)).trim(),
+          10
+        )
+        const sockets = appPid
+          ? String(await device.shell('cat /proc/net/unix'))
+          : ''
+        if (appPid && sockets.includes(`webview_devtools_remote_${appPid}`)) {
+          const webView = await device.webView({
+            socketName: `webview_devtools_remote_${appPid}`,
+          })
+          return { webView, page: await webView.page(), appPid }
+        }
+      } catch (e) {
+        shellError = e
       }
       if (Date.now() > deadline) {
+        const why = shellError ? `: ${shellError.message}` : ''
         throw new Error(
-          `${APP_PACKAGE} did not come up with a WebView (pid ${appPid || 'none'})`
+          `${APP_PACKAGE} did not come up with a WebView (pid ${appPid || 'none'})${why}`
         )
       }
       await new Promise((resolve) => setTimeout(resolve, 2000))
@@ -571,6 +581,35 @@ const fixtures = {
       page[method] = async (...args) => {
         await flushCoverage(method)
         return original(...args)
+      }
+    }
+
+    // Google's sign-in script throws inside its own callbacks when Google's service answers it
+    // with an error (seen as "Error: pa" after a 400 from accounts.google.com). That is no fault
+    // of ours, and it failed whichever spec was collecting page errors at that moment. A spec's
+    // pageerror listener never sees an error whose top stack frame is in that script; one thrown
+    // by our code, even when Google's script called it, still reaches it.
+    const isGoogleSignInError = (error) => {
+      const topFrame = (error?.stack || '')
+        .split('\n')
+        .find((line) => /^\s*at /.test(line))
+      return /accounts\.google\.com\/gsi\//.test(topFrame || '')
+    }
+    for (const method of ['on', 'once', 'addListener']) {
+      const original = page[method].bind(page)
+      page[method] = (event, listener) => {
+        if (event !== 'pageerror') {
+          return original(event, listener)
+        }
+        return original(event, (error) => {
+          if (isGoogleSignInError(error)) {
+            console.log(
+              `[page error from Google sign-in, ignored] ${error.message}`
+            )
+            return
+          }
+          return listener(error)
+        })
       }
     }
 

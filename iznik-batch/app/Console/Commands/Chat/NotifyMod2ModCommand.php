@@ -10,10 +10,19 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:chat:mod2mod')]
 class NotifyMod2ModCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Chat: Mod to Mod';
+
+    const CRON_TAB_CATEGORY = 'Email — Chat';
+
+    const CRON_TAB_DESCRIPTION = 'Sends email notifications for moderator-to-moderator chat messages';
+
     use GracefulShutdown;
     use PreventsOverlapping;
 

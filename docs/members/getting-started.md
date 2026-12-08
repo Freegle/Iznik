@@ -1,9 +1,10 @@
 ---
-last_reviewed: 2026-10-17
+last_reviewed: 2026-12-08
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/index.vue
   - iznik-nuxt3/components/LoginModal.vue
+  - iznik-nuxt3/pages/forgot.vue
   - iznik-nuxt3/pages/explore/**
   - iznik-nuxt3/pages/browse/**
   # cross-stack behaviour tests (change when the behaviour changes)
@@ -33,14 +34,22 @@ To sign up:
 4. If you signed up with email, check your inbox and confirm your address so we can email
    you replies.
 
+The join form has the Continue with buttons at the top, then your name, email and password,
+then the **Join Freegle!** button. Joining signs you in at once.
+
+Under the form is a box to say you would like news and ways to support Freegle by email. It
+starts ticked. Untick it if you would rather not; unticking it changes nothing else. You can change your mind later with
+**Freegle updates** in Settings.
+
 Already have an account? Choose **Log in** in the same box. Forgotten your password? Use
-the "forgotten password" link and we will email you a link to get back in.
+the "forgotten password" link and we will email you a link to get back in. If you joined
+with Google or Facebook, you do not have a Freegle password: sign in with that button. The
+"forgotten password" page will tell you this if you try it.
 
 The Facebook, Google and Apple buttons are drawn by those companies, so now and again one
 of them does not appear. The login box will tell you when Google sign in has not loaded.
-Reloading the page usually brings it back. If it does not, and you have only ever signed in
-with Google, use the "forgotten password" link: that sets a password on the same account,
-and you can still use Google later.
+Reloading the page usually brings it back. If it does not, try again a little later, or
+contact support@ilovefreegle.org.
 
 Google sign in needs Functional cookies, and Facebook sign in needs Advertisement cookies. If
 your cookie choices turn them off, their buttons show greyed out with a padlock, and the login

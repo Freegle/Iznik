@@ -68,6 +68,7 @@
  *   Any State ──► ERROR ──► (user clicks retry) ──► COMPOSING
  *
  *   Any Processing State ──► (30s timeout) ──► COMPOSING (fallback)
+ *     (except AUTHENTICATING while the login modal is up: that waits for the member)
  *
  *   Any State ──► (auth error from server) ──► AUTHENTICATING (force re-login)
  *
@@ -116,6 +117,7 @@ import { useReplyStore } from '~/stores/reply'
 import { useMe } from '~/composables/useMe'
 import { useReplyToPost } from '~/composables/useReplyToPost'
 import { action } from '~/composables/useClientLog'
+import { useAskName } from '~/composables/useAskName'
 import { FlowName, useFlowTelemetry } from '~/composables/useFlowTelemetry'
 import { milesAway } from '~/composables/useDistance'
 
@@ -290,6 +292,7 @@ export function useReplyStateMachine(messageId, options = {}) {
   const replyStore = useReplyStore()
   const { me, myid, myGroups, fetchMe } = useMe()
   const { forceLogin, loggedInEver } = storeToRefs(authStore)
+  const { maybeAskName } = useAskName()
 
   // Core state
   const state = ref(ReplyState.IDLE)
@@ -311,6 +314,8 @@ export function useReplyStateMachine(messageId, options = {}) {
   const collectText = ref('')
   const email = ref('')
   const emailValid = ref(false)
+  // Optional photo ({ id, paththumb }), sent as a second chat message after the text.
+  const replyImage = ref(null)
 
   // Registration data
   const isNewUser = ref(false)
@@ -376,12 +381,18 @@ export function useReplyStateMachine(messageId, options = {}) {
     // completion, where the fields no longer represent an unsent draft.
     if (!canSend.value) return
 
-    if (replyText.value || collectText.value || email.value) {
+    if (
+      replyText.value ||
+      collectText.value ||
+      email.value ||
+      replyImage.value
+    ) {
       replyStore.saveDraft({
         msgId: messageId,
         message: replyText.value,
         collect: collectText.value,
         email: email.value,
+        image: replyImage.value,
       })
       log('Draft persisted', { messageLength: replyText.value.length })
     } else if (replyStore.draftMsgId === messageId) {
@@ -391,7 +402,7 @@ export function useReplyStateMachine(messageId, options = {}) {
     }
   }
 
-  watch([replyText, collectText, email], () => {
+  watch([replyText, collectText, email, replyImage], () => {
     if (draftTimer) clearTimeout(draftTimer)
     draftTimer = setTimeout(persistDraftNow, DRAFT_PERSIST_DEBOUNCE)
   })
@@ -410,6 +421,7 @@ export function useReplyStateMachine(messageId, options = {}) {
     replyText.value = replyStore.draftMessage || ''
     collectText.value = replyStore.draftCollect || ''
     email.value = replyStore.draftEmail || ''
+    replyImage.value = replyStore.draftImage || null
     log('Draft restored from store', {
       replyLength: replyText.value.length,
       collectLength: collectText.value.length,
@@ -447,6 +459,25 @@ export function useReplyStateMachine(messageId, options = {}) {
     }
   }
 
+  // Show the login modal and wait for the member. A person logging in takes
+  // as long as they take (finding a password, waiting for a sign-in email), so
+  // this is not a stuck step and the processing timeout does not apply: the
+  // state stays AUTHENTICATING and the reply is sent when the login completes.
+  function waitForLogin() {
+    forceLogin.value = true
+    clearProcessingTimeout()
+  }
+
+  // The login modal has gone. After a login the reply is sent as soon as the
+  // member's details arrive; if they left the modal another way (forgotten
+  // password, logout) nothing is coming, so the step is timed again and falls
+  // back to the reply form rather than showing a spinner for ever.
+  watch(forceLogin, (showing) => {
+    if (!showing && state.value === ReplyState.AUTHENTICATING) {
+      startProcessingTimeout()
+    }
+  })
+
   // Fallback to COMPOSING state - used when something unexpected happens
   // This ensures the user is never left stuck - they can always retry
   function fallbackToComposing(reason) {
@@ -464,14 +495,14 @@ export function useReplyStateMachine(messageId, options = {}) {
   function handleAuthError() {
     log('Auth error from server - user session may have expired')
 
-    // Force re-login
-    forceLogin.value = true
-
     // Go back to authenticating state
     transitionTo(ReplyState.AUTHENTICATING, {
       event: ReplyEvent.AUTH_ERROR,
       reason: 'server_session_expired',
     })
+
+    // Force re-login
+    waitForLogin()
   }
 
   // A 403 "not_in_reach" is the rippling-out reach gate, NOT an auth failure: the post has
@@ -536,6 +567,7 @@ export function useReplyStateMachine(messageId, options = {}) {
       } else {
         replyText.value = savedMessage
       }
+      replyImage.value = replyStore.replyImage || null
       log('Reply text restored from store', {
         replyLength: replyText.value.length,
         collectLength: collectText.value.length,
@@ -664,7 +696,8 @@ export function useReplyStateMachine(messageId, options = {}) {
       replyStore.draftMsgId === messageId &&
       (replyStore.draftMessage ||
         replyStore.draftCollect ||
-        replyStore.draftEmail)
+        replyStore.draftEmail ||
+        replyStore.draftImage)
     ) {
       // No pending send, but the user typed a draft here earlier and closed
       // the pane - restore it so their work isn't lost.
@@ -809,6 +842,26 @@ export function useReplyStateMachine(messageId, options = {}) {
     if (newState === ReplyState.COMPLETED) {
       clearPersistedState()
     }
+
+    // A reply the member saw fail is not to be sent later without them
+    // pressing Send.
+    if (newState === ReplyState.ERROR) {
+      disarmFailedReply()
+    }
+  }
+
+  // Move a failed reply from the pending-send fields (which useReplyToPost
+  // sends on the next page load) into the composing draft, so the text is
+  // kept for a retry but is never sent unprompted.
+  function disarmFailedReply() {
+    if (draftTimer) clearTimeout(draftTimer)
+    persistDraftNow()
+    replyStore.replyMsgId = null
+    replyStore.replyMessage = null
+    replyStore.replyingAt = null
+    replyStore.replySource = null
+    replyStore.replyImage = null
+    replyStore.machineState = null
   }
 
   // Main entry point: user clicks Send
@@ -935,6 +988,8 @@ export function useReplyStateMachine(messageId, options = {}) {
       if (!emailValid.value) {
         log('Email not valid, focusing email field')
         emailValidatorRef.value?.focus?.()
+        // Nothing is being sent, so the reply must not stay committed for the next page load.
+        disarmFailedReply()
         transitionTo(ReplyState.COMPOSING, {
           event: ReplyEvent.VALIDATION_FAILED,
           field: 'email',
@@ -1001,7 +1056,7 @@ export function useReplyStateMachine(messageId, options = {}) {
       } else {
         // User exists, need to log in
         log('User exists, forcing login')
-        forceLogin.value = true
+        waitForLogin()
 
         // The login modal will handle the rest
         // State is persisted - if social sign-in happens, we'll resume on return
@@ -1024,7 +1079,7 @@ export function useReplyStateMachine(messageId, options = {}) {
       }
 
       // Assume existing user and force login
-      forceLogin.value = true
+      waitForLogin()
       callback?.()
     }
   }
@@ -1126,7 +1181,7 @@ export function useReplyStateMachine(messageId, options = {}) {
 
       if (!isMember && groupToJoin) {
         log('Joining group:', groupToJoin)
-        await authStore.joinGroup(myid.value, groupToJoin, false)
+        await authStore.joinGroup(myid.value, groupToJoin, 'replied')
         log('Group joined successfully')
       }
 
@@ -1226,6 +1281,7 @@ export function useReplyStateMachine(messageId, options = {}) {
           })
           transitionTo(ReplyState.COMPLETED, { event: ReplyEvent.MESSAGE_SENT })
           callback?.()
+          maybeAskName('reply')
         }
       } else {
         log('replyToPost returned falsy - may be stale reply')
@@ -1275,6 +1331,7 @@ export function useReplyStateMachine(messageId, options = {}) {
         '\r\n\r\nPossible collection times: ' + collectText.value
     }
 
+    replyStore.replyImage = replyImage.value
     replyStore.replyingAt = Date.now()
     // Persist the committing surface too, so provenance survives the
     // login/registration redirect and reaches the server with the send.
@@ -1329,6 +1386,7 @@ export function useReplyStateMachine(messageId, options = {}) {
       isNewUser: isNewUser.value,
       hasReply: !!replyText.value,
       hasCollect: !!collectText.value,
+      hasImage: !!replyImage.value,
       hasEmail: !!email.value,
       emailValid: emailValid.value,
       isLoggedIn: !!me.value,
@@ -1350,6 +1408,7 @@ export function useReplyStateMachine(messageId, options = {}) {
     collectText,
     email,
     emailValid,
+    replyImage,
 
     // Registration data
     isNewUser,

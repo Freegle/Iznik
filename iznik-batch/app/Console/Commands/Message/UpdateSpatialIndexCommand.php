@@ -8,10 +8,19 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'messages:update-spatial-index')]
 class UpdateSpatialIndexCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Spatial Index';
+
+    const CRON_TAB_CATEGORY = 'Messages — Index';
+
+    const CRON_TAB_DESCRIPTION = 'Updates messages_spatial: upserts recent messages, applies outcomes, removes deleted/old/non-approved entries';
+
     use PreventsOverlapping;
     use GracefulShutdown;
 

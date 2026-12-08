@@ -334,6 +334,26 @@ class StoriesNewsletterCommandTest extends TestCase
      * had not logged in for over six months - the median recipient had been
      * gone for ten years. Mailing decade-old addresses finds spam traps.
      */
+    public function test_skips_trash_nothing_members(): void
+    {
+        $this->minStories();
+        $group = $this->createTestGroup(['publish' => 1]);
+
+        $stamped = $this->createTestUser(['newslettersallowed' => 1, 'bouncing' => 0]);
+        DB::table('users')->where('id', $stamped->id)->update(['tnuserid' => random_int(900000000, 999999999)]);
+        $this->createMembership($stamped, $group);
+
+        $tnEmail = $this->createTestUser([
+            'email_preferred' => 'tn' . uniqid() . '-g1' . User::TN_EMAIL_SUFFIX,
+            'newslettersallowed' => 1, 'bouncing' => 0,
+        ]);
+        $this->createMembership($tnEmail, $group);
+
+        $result = (new StoriesNewsletterService())->generateAndSend();
+        $this->assertSame(0, $result['sent']);
+        Mail::assertNothingSent();
+    }
+
     public function test_skips_members_not_seen_for_six_months(): void
     {
         $this->minStories();
@@ -551,5 +571,39 @@ class StoriesNewsletterCommandTest extends TestCase
     public function test_command_dry_run_flag_accepted(): void
     {
         $this->artisan('stories:newsletter', ['--dry-run' => true])->assertExitCode(0);
+    }
+
+    public function test_one_story_with_three_images_does_not_pass_the_minimum(): void
+    {
+        $storyId = $this->createStory();
+        for ($i = 0; $i < 3; $i++) {
+            DB::table('users_stories_images')->insert(['storyid' => $storyId, 'contenttype' => 'image/jpeg']);
+        }
+        $this->createEligibleUser();
+
+        $result = (new StoriesNewsletterService())->generateAndSend();
+
+        $this->assertSame(0, $result['stories']);
+        $this->assertSame(0, $result['sent']);
+        Mail::assertNothingSent();
+    }
+
+    public function test_a_story_with_several_images_appears_once(): void
+    {
+        $storyId = $this->createStory(['headline' => 'Story with pictures']);
+        for ($i = 0; $i < 2; $i++) {
+            DB::table('users_stories_images')->insert(['storyid' => $storyId, 'contenttype' => 'image/jpeg']);
+        }
+        $this->createStory(['headline' => 'Story B']);
+        $this->createStory(['headline' => 'Story C']);
+        $this->createEligibleUser();
+
+        $result = (new StoriesNewsletterService())->generateAndSend();
+
+        $this->assertSame(3, $result['stories']);
+        Mail::assertSent(StoriesNewsletterMail::class, function (StoriesNewsletterMail $mail) {
+            $ids = array_column($mail->stories, 'id');
+            return count($ids) === 3 && count(array_unique($ids)) === 3;
+        });
     }
 }

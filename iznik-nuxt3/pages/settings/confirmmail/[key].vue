@@ -14,7 +14,11 @@
             <template #default>
               <b-row>
                 <b-col>
-                  <p>
+                  <p v-if="alreadyConfirmed">
+                    Your email addresses are all confirmed already. Happy
+                    freegling!
+                  </p>
+                  <p v-else>
                     Thanks - we've verified your email address. Happy freegling!
                   </p>
                   <p>
@@ -39,15 +43,21 @@
               <b-row>
                 <b-col>
                   <p>Sorry - we failed to verify your email address.</p>
-                  <p>
-                    <strong>Please try again.</strong> Resend verification mail
-                    to:
-                  </p>
-                  <b-form-input
-                    v-model="email"
-                    placeholder="Enter your email"
-                    class="mb-2"
-                  />
+                  <p v-if="failureReason">{{ failureReason }}</p>
+                  <template v-else>
+                    <p>
+                      <strong>Please try again.</strong> Resend verification
+                      mail to:
+                    </p>
+                    <b-form-input
+                      v-model="email"
+                      placeholder="Enter your email"
+                      class="mb-2"
+                    />
+                    <p v-if="resendRefused" class="text-danger">
+                      {{ resendRefused }}
+                    </p>
+                  </template>
                   <p>
                     <!-- eslint-disable-next-line -->
                   If you keep having trouble, please mail <ExternalLink href="mailto:support@ilovefreegle.org">support@ilovefreegle.org</ExternalLink>.
@@ -57,7 +67,12 @@
             </template>
             <template #footer>
               <b-button variant="white" @click="closed"> Cancel </b-button>
-              <b-button variant="primary" :disabled="!email" @click="resend">
+              <b-button
+                v-if="!failureReason"
+                variant="primary"
+                :disabled="!email"
+                @click="resend"
+              >
                 Resend verification mail
               </b-button>
             </template>
@@ -101,6 +116,7 @@
 import { ref, onMounted } from 'vue'
 import { useAuthStore } from '~/stores/auth'
 import { buildHead } from '~/composables/useBuildHead'
+import { useMe } from '~/composables/useMe'
 import { useRoute, useRouter } from '#imports'
 
 const ExternalLink = defineAsyncComponent(
@@ -126,12 +142,20 @@ useHead(
 )
 
 const authStore = useAuthStore()
+const { me } = useMe()
 
 // State
 const succeeded = ref(false)
 const failed = ref(false)
 const resent = ref(false)
 const email = ref(null)
+// Why the key was refused, when the server says (a TrashNothing address, a 403). Resending
+// would be refused the same way, so it is not offered.
+const failureReason = ref(null)
+// The link was used before: confirming spends the key, so a second click is refused.
+const alreadyConfirmed = ref(false)
+// Why a resend was refused, e.g. to a TrashNothing address (ret 12).
+const resendRefused = ref(null)
 
 // Methods
 const closed = () => {
@@ -141,13 +165,15 @@ const closed = () => {
 const resend = async () => {
   const data = await authStore.saveEmail(email.value)
 
+  resendRefused.value = data?.ret === 12 ? data.status : null
+
   if (data && (data.ret === 0 || data.ret === 10)) {
     resent.value = true
   }
 }
 
 onMounted(async () => {
-  email.value = authStore.me?.email
+  email.value = me.value?.email
 
   try {
     await authStore.saveAndGet({
@@ -156,6 +182,25 @@ onMounted(async () => {
 
     succeeded.value = true
   } catch (e) {
+    failureReason.value =
+      e?.response?.status === 403 ? e.response.data?.message || null : null
+
+    // The server cannot tell a spent key from an unknown one. If none of the member's addresses is
+    // still waiting to be confirmed, there is nothing for this link to do, so say that rather than
+    // failure. The member is normally loaded already; a fetch is a second request that could fail.
+    if (!failureReason.value) {
+      const user = me.value?.emails
+        ? me.value
+        : await authStore.fetchUser().catch(() => null)
+      const emails = user?.emails || []
+
+      if (emails.length && emails.every((m) => m.validated)) {
+        alreadyConfirmed.value = true
+        succeeded.value = true
+        return
+      }
+    }
+
     failed.value = true
   }
 })

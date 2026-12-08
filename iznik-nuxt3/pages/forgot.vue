@@ -16,6 +16,16 @@
           We've sent you a link to log in. If you don't see it, please check
           your spam folder!
         </b-alert>
+        <b-alert variant="info" :model-value="providers.length > 0">
+          <p>
+            You joined Freegle with {{ providersText }}, so you don't have a
+            Freegle password. Please sign in with the {{ providersText }} button
+            instead.
+          </p>
+          <b-button variant="primary" @click="signIn">
+            Sign in with {{ providersText }}
+          </b-button>
+        </b-alert>
         <b-alert variant="danger" :model-value="error">
           Something went wrong. If this happens again, please contact
           <ExternalLink href="mailto:support@ilovefreegle.org"
@@ -41,7 +51,7 @@
           link and set a new password for your account.
         </p>
         <SpinButton
-          v-if="emailValid && !worked"
+          v-if="emailValid && !worked && !providers.length"
           icon-name="envelope"
           variant="primary"
           size="lg"
@@ -51,7 +61,10 @@
         />
         <p>
           <!-- eslint-disable-next-line -->
-          If you have trouble, you can also contact <ExternalLink href="mailto:support@ilovefreegle.org">support@ilovefreegle.org</ExternalLink>.
+          If you have trouble, you can also contact
+          <ExternalLink href="mailto:support@ilovefreegle.org"
+            >support@ilovefreegle.org</ExternalLink
+          >.
         </p>
       </b-col>
       <b-col cols="0" md="3" />
@@ -61,6 +74,8 @@
 <script setup>
 import {
   ref,
+  computed,
+  watch,
   onMounted,
   defineAsyncComponent,
   useRuntimeConfig,
@@ -96,21 +111,54 @@ useHead(
 const error = ref(null)
 const worked = ref(false)
 const unknown = ref(false)
+const providers = ref([])
 const email = ref(null)
 const emailValid = ref(false)
+
+const providersText = computed(() => providers.value.join(' or '))
 
 async function mail(callback) {
   error.value = null
   worked.value = false
   unknown.value = false
+  providers.value = []
 
-  const ret = await authStore.lostPassword(email.value)
+  const asked = email.value
+  const ret = await authStore.lostPassword(asked)
 
-  error.value = !ret.worked && !ret.unknown
+  if (email.value !== asked) {
+    // The member has typed a different address since; this reply is not for it.
+    callback(false)
+    return
+  }
+
+  providers.value = ret.providers || []
+  error.value = !ret.worked && !ret.unknown && !providers.value.length
   unknown.value = ret.unknown
   worked.value = ret.worked
-  callback()
+  callback(Boolean(ret.worked))
 }
+
+function signIn() {
+  // The account exists, so open the login box on sign in rather than Join. That
+  // is where the Google and Facebook buttons are.
+  authStore.loggedInEver = true
+  authStore.forceLogin = true
+}
+
+// The messages are about the address that was sent, not a new one.
+watch(email, () => {
+  providers.value = []
+  unknown.value = false
+  error.value = null
+})
+
+// Leave this page once the member has signed in from the login box.
+watch(me, (newMe) => {
+  if (newMe) {
+    router.push('/')
+  }
+})
 
 onMounted(() => {
   if (me.value) {
