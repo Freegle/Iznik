@@ -542,11 +542,11 @@ func reachExactDebugRun(jsonPath string, engine *ReachEngine) {
 			fmt.Printf("MISMATCH junction base=%d oi=%d (%.5f,%.5f) leaf=%d leafSize=%d got=%.2f want=%.2f label=%v entriesReached=%d minEntryArr=%.2f originArr=%v\n",
 				id, oi, nd.Lat, nd.Lng, leaf, leafSizeOf(part, leaf), got, want, rl != nil, nEnt, minEnt, hasOrigin)
 		} else {
-			a, b := ov.ChainA(id), ov.ChainEndB[id]
+			a, b := ov.ChainA(id), ov.ChainB(id)
 			fmt.Printf("MISMATCH chain base=%d (%.5f,%.5f) got=%.2f want=%.2f ends=%d(leaf %d, arr %.2f, offA %.1f)/%d(leaf %d, arr %.2f, offB %.1f)\n",
 				id, nd.Lat, nd.Lng, got, want,
-				a, leafOfBase(engine, a), engine.junctionArrival(lbl, a), offOf(ov.OffFromA[id]),
-				b, leafOfBase(engine, b), engine.junctionArrival(lbl, b), offOf(ov.OffFromB[id]))
+				a, leafOfBase(engine, a), engine.junctionArrival(lbl, a), offOf(ov.OffRawA(id)),
+				b, leafOfBase(engine, b), engine.junctionArrival(lbl, b), offOf(ov.OffRawB(id)))
 		}
 	}
 	fmt.Printf("total mismatches shown %d (cap 12)\n", shown)
