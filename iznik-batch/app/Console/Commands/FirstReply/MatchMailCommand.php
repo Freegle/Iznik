@@ -6,6 +6,7 @@ use App\Services\FirstReply\MatchMailService;
 use App\Services\FirstReply\Rollout;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * firstreply:matchmail - tell the people who have actually asked for an item
@@ -18,6 +19,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'firstreply:matchmail')]
 class MatchMailCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'First Reply: Match Mail';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
     protected $signature = 'firstreply:matchmail
                             {--dry-run : Pick and report matches without mailing anyone}';
 

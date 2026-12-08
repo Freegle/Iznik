@@ -12,6 +12,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Find out whether a provider has stopped accepting our mail, and stop
@@ -31,6 +32,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'mail:deferrals:scan')]
 class ScanDeferralsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Mail Deferrals';
+
+    const CRON_TAB_CATEGORY = 'Email — Bounces';
+
     protected $signature = 'mail:deferrals:scan
         {--dry-run : Report what would change without writing anything}
         {--purge : Delete the queued backlog for suppressed relays (dry-run unless --force)}
@@ -90,10 +97,14 @@ class ScanDeferralsCommand extends Command
                     $r['scope'],
                     $r['value']
                 ));
-                $this->alertSentry(
-                    sprintf('Mail suppression released as stale while the relay was unreachable: %s %s', $r['scope'], $r['value']),
-                    ['scope' => $r['scope'], 'value' => $r['value']]
-                );
+                // Only a whole provider is worth a Sentry event. Single addresses are released
+                // here in dozens when the probe is down, and the unreadable relay was reported above.
+                if ($r['scope'] === MailSuppressionService::SCOPE_MXGROUP) {
+                    $this->alertSentry(
+                        sprintf('Mail suppression released as stale while the relay was unreachable: %s %s', $r['scope'], $r['value']),
+                        ['scope' => $r['scope'], 'value' => $r['value']]
+                    );
+                }
             }
 
             return self::FAILURE;
@@ -170,7 +181,9 @@ class ScanDeferralsCommand extends Command
                 $r['stale'] ? ' (stale - probe had not confirmed it, failing open)' : ''
             ));
 
-            if ($r['stale']) {
+            // A provider released without confirmation is a person's business. A single address
+            // leaving the queue is routine, and is not reported.
+            if ($r['stale'] && $r['scope'] === MailSuppressionService::SCOPE_MXGROUP) {
                 $this->alertSentry(
                     sprintf('Mail suppression released as stale: %s %s', $r['scope'], $r['value']),
                     ['scope' => $r['scope'], 'value' => $r['value']]

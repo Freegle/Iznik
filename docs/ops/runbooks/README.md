@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-10-19
+last_reviewed: 2026-11-11
 owner: Freegle dev team
 ---
 
@@ -42,6 +42,13 @@ being brought into the same Compose stack as batch processing, one step at a tim
 Uploaded photos go to a local spool and on to an S3-compatible object store within a
 minute or two. [The runbook](images-to-object-storage.md) covers how reads are answered,
 the bucket check, and what happens if the bucket is unreachable.
+
+## Archived images off Azure
+
+The photos V1 archived to Azure are copied into our bucket a little at a time, never faster
+than Azure's free monthly transfer allows, measured from Azure's own figures. Any charge stops
+the copy until a person looks. [The runbook](azure-archive-migration.md) covers setting it up,
+watching it, and closing the account at the end.
 
 ## Deployment spend optimisation
 
@@ -137,6 +144,21 @@ batch host with `lockdown:on`. Nothing lifts on its own; lifting is a sequence o
 - Full steps: **[lockdown.md](lockdown.md)**.
 - Check the "Taking effect" list after pressing: every batch job should tick within
   seconds, and "Sent since the press" should stay at 0.
+
+## A "possible chat scam wave" mail arrives
+
+`chat:scam-wave-detect` runs every 15 minutes and mails geeks@ when the same chat text
+comes from many senders. The mail quotes the text, so read that first: it is often members
+saying the same ordinary thing.
+
+- How to read it and what to do: **[chat-scam-wave.md](chat-scam-wave.md)**.
+
+## The weekly "Server sizing" mail
+
+`servers:rightsize-report` mails it every Monday. It says whether each rented server is the
+right size and which disks are filling. It only reads; a resize is yours to do.
+
+- How to read it and what to check before acting: **[server-right-sizing.md](server-right-sizing.md)**.
 
 ## Claude broker on the docker host
 

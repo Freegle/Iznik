@@ -7,10 +7,19 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'messages:chase-up')]
 class ChaseUpCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Chase Up';
+
+    const CRON_TAB_CATEGORY = 'Messages — Lifecycle';
+
+    const CRON_TAB_DESCRIPTION = 'Chases up messages with replies but no outcome';
+
     use GracefulShutdown;
 
     protected $signature = 'messages:chase-up
