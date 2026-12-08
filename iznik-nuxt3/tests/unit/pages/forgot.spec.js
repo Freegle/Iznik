@@ -212,6 +212,47 @@ describe('pages/forgot.vue', () => {
     expect(wrapper.find('.spin-button').exists()).toBe(true)
   })
 
+  it('clears the unknown-address message when the address changes', async () => {
+    globalThis.__mockAuthStore.lostPassword = vi
+      .fn()
+      .mockResolvedValue({ worked: false, unknown: true })
+
+    const wrapper = mountPage()
+
+    await wrapper.find('.email-input').trigger('input')
+    await wrapper.find('.spin-button').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain("We don't know that email address")
+
+    wrapper
+      .findComponent(EmailValidatorStub)
+      .vm.$emit('update:email', 'other@example.com')
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.text()).not.toContain("We don't know that email address")
+  })
+
+  it('ignores a reply for an address the member has since changed', async () => {
+    let resolve
+    globalThis.__mockAuthStore.lostPassword = vi.fn(
+      () => new Promise((r) => (resolve = r))
+    )
+
+    const wrapper = mountPage()
+
+    await wrapper.find('.email-input').trigger('input')
+    await wrapper.find('.spin-button').trigger('click')
+    wrapper
+      .findComponent(EmailValidatorStub)
+      .vm.$emit('update:email', 'other@example.com')
+    await wrapper.vm.$nextTick()
+    resolve({ worked: false, unknown: false, providers: ['Google'] })
+    await new Promise((r) => setTimeout(r, 0))
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.text()).not.toContain('You joined Freegle with Google')
+  })
+
   it('shows the generic error alert on any other failure', async () => {
     globalThis.__mockAuthStore.lostPassword = vi
       .fn()

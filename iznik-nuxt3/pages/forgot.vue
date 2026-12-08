@@ -123,7 +123,14 @@ async function mail(callback) {
   unknown.value = false
   providers.value = []
 
-  const ret = await authStore.lostPassword(email.value)
+  const asked = email.value
+  const ret = await authStore.lostPassword(asked)
+
+  if (email.value !== asked) {
+    // The member has typed a different address since; this reply is not for it.
+    callback(false)
+    return
+  }
 
   providers.value = ret.providers || []
   error.value = !ret.worked && !ret.unknown && !providers.value.length
@@ -139,9 +146,11 @@ function signIn() {
   authStore.forceLogin = true
 }
 
-// A different address may not be a social sign-in one.
+// The messages are about the address that was sent, not a new one.
 watch(email, () => {
   providers.value = []
+  unknown.value = false
+  error.value = null
 })
 
 // Leave this page once the member has signed in from the login box.
