@@ -2,6 +2,7 @@ package message
 
 import (
 	"errors"
+	"log"
 	"sort"
 	"strings"
 
@@ -131,6 +132,7 @@ func MarkSeen(c *fiber.Ctx) error {
 		// posts around it, with a success answer. The per-row insert then fails for that id alone.
 		if err := insertViewBatch(db, chunk, myid, source); err != nil &&
 			(database.IsDeadlockOrLockTimeout(err) || isMissingParentError(err)) {
+			log.Printf("markseen: batch of %d failed, marking one at a time: %v", len(chunk), err)
 			for _, msgID := range chunk {
 				// No id is
 				// read back here, so this is a plain ODKU upsert - no

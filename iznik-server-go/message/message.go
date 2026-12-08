@@ -3638,6 +3638,9 @@ func handleBackToPending(c *fiber.Ctx, myid uint64, req PostMessageRequest) erro
 
 	queueFreebieAlertsRemoveIfNotLive(db, req.ID)
 	removeFromBrowseIfNotLive(db, req.ID)
+	// Where a copy on another community is still Approved, the browse row follows that copy rather
+	// than the community the post just left. A no-op when nothing is Approved.
+	addApprovedMessageToSpatialIndex(db, req.ID)
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
@@ -7378,6 +7381,9 @@ func handleMove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 	// must leave Browse, the map and freebiealerts.app now, as BackToPending and RejectToDraft do.
 	queueFreebieAlertsRemoveIfNotLive(db, req.ID)
 	removeFromBrowseIfNotLive(db, req.ID)
+	// Where a copy on another community is still Approved, the browse row follows that copy
+	// rather than the community the post just left. A no-op when nothing is Approved.
+	addApprovedMessageToSpatialIndex(db, req.ID)
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
