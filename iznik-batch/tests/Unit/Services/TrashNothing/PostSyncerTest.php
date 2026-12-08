@@ -13,6 +13,7 @@ use App\Services\TrashNothing\Sync\TrashNothingRateLimiter;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use OpenAPI\Client\Configuration;
 use OpenAPI\Client\Model\GetAllPosts200Response;
 use OpenAPI\Client\ObjectSerializer;
 use Tests\TestCase;
@@ -749,6 +750,46 @@ class PostSyncerTest extends TestCase
             $this->routedEntries(),
             fn (array $entry) => ($entry['message']['tn_post_id'] ?? null) === $postId,
         ));
+    }
+
+    /**
+     * /posts/all is read newest first, so a page that cannot be read leaves older posts
+     * unseen, and what was read says nothing about them. The run says so, as the ratings and
+     * user changes syncers do, so tn:sync does not store a date past them.
+     */
+    public function test_a_posts_api_failure_is_reported_as_a_failed_fetch(): void
+    {
+        $config = Configuration::getDefaultConfiguration();
+        $host   = $config->getHost();
+        // Nothing listens here, so the connection is refused at once.
+        $config->setHost('http://127.0.0.1:9');
+
+        try {
+            $syncer = new PostSyncer(
+                dryRun: true,
+                localTesting: false,
+                apiKey: 'test-key',
+                apiBaseUrl: 'https://example.invalid',
+                loki: app(LokiService::class),
+                rateLimiter: new TrashNothingRateLimiter(0),
+            );
+            [$count, $maxDate] = $syncer->sync('2026-07-07T00:00:00Z', '2026-07-07T12:00:00Z');
+        } finally {
+            $config->setHost($host);
+        }
+
+        $this->assertSame(0, $count);
+        $this->assertNull($maxDate);
+        $this->assertTrue($syncer->fetchFailed());
+    }
+
+    public function test_a_run_that_reads_every_page_did_not_fail(): void
+    {
+        [$syncer] = $this->syncerOverThreePosts(['ok', 'ok', 'ok']);
+
+        $syncer->sync('2026-07-07T00:00:00Z', '2026-07-07T23:00:00Z');
+
+        $this->assertFalse($syncer->fetchFailed());
     }
 
     public function test_a_404_poster_ahead_of_a_failing_poster_does_not_hide_the_failure(): void
