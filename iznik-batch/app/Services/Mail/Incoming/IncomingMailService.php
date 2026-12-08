@@ -1356,7 +1356,7 @@ class IncomingMailService
         // Find the user by envelope from. Subscribe finds a member through the canon fallback,
         // so a Trash Nothing alias for another community must find them here too.
         $envFrom = $email->envelopeFrom;
-        $user = $this->findUserByEmail($envFrom);
+        $user = $this->findUserByEmail($envFrom, allowUidAddress: false);
 
         if ($user === null) {
             Log::warning('Unsubscribe from unknown user', [
@@ -3197,6 +3197,7 @@ class IncomingMailService
 
             if (! $message || ! $message->id) {
                 Log::error('Failed to create message record');
+                $this->postSaveFailed = true;
 
                 return null;
             }
@@ -3931,7 +3932,7 @@ class IncomingMailService
      * extracting the UID directly. Also uses canonical email matching for
      * TN variant addresses and canonical email matching.
      */
-    private function findUserByEmail(?string $email): ?User
+    private function findUserByEmail(?string $email, bool $allowUidAddress = true): ?User
     {
         if (empty($email)) {
             return null;
@@ -3940,8 +3941,10 @@ class IncomingMailService
         // Check for Freegle-formatted address with embedded UID.
         // Fall through to email lookup if the UID no longer exists (merged users
         // retain their old proxy email in users_emails pointing to the new user).
+        // A caller that acts on the sender alone, such as unsubscribe, passes false: the id in
+        // such an address is guessable.
         $userDomain = config('freegle.mail.user_domain', 'users.ilovefreegle.org');
-        if (preg_match('/.*\-(\d+)@'.preg_quote($userDomain, '/').'$/', $email, $matches)) {
+        if ($allowUidAddress && preg_match('/.*\-(\d+)@'.preg_quote($userDomain, '/').'$/', $email, $matches)) {
             $user = User::find((int) $matches[1]);
             if ($user !== null) {
                 return $user;

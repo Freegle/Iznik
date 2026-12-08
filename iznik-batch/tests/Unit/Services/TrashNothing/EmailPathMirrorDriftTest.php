@@ -89,7 +89,7 @@ class EmailPathMirrorDriftTest extends TestCase
         // Re-pinned for the deep review of incoming mail: the method now records that saving
         // failed, so handleGroupPost can tell a failure from a repeat delivery. The API path
         // reports a failed save through its own return value, so nothing is mirrored.
-        'createGroupPostMessage'  => 'd221e15352ff965582b2f1b24d85f362d292cc295b58cda29b44952ff9ba2286',
+        'createGroupPostMessage'  => '94a84e14a8b405b4fa4d8033510cca9f0f5a764d97305e84d570ed844d35815d',
     ];
 
     public static function mirroredMethods(): array
