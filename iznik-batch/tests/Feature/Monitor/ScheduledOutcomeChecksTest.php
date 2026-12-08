@@ -179,6 +179,56 @@ class ScheduledOutcomeChecksTest extends TestCase
         $this->assertTrue($result->isOk(), $result->message);
     }
 
+    /**
+     * A breach names the oldest rows it counted, so they can be traced once the worker has caught
+     * up (Sentry BATCH-61 could not be). A table given with an alias is read through the alias.
+     */
+    public function test_backlog_breach_logs_the_oldest_pending_ids(): void
+    {
+        $this->seedBackgroundTask(Carbon::now()->subMinutes(30));
+        $this->seedBackgroundTask(Carbon::now()->subMinutes(20));
+        $this->seedBackgroundTask(Carbon::now()->subMinutes(1));
+        $oldest = DB::table('background_tasks')->where('created_at', '<', Carbon::now()->subMinutes(10))
+            ->whereNull('processed_at')->orderBy('created_at')->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        $logged = [];
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Log\Events\MessageLogged::class, function ($e) use (&$logged) {
+            if (str_contains($e->message, 'test:backlog')) {
+                $logged[] = $e->context['ids'] ?? null;
+            }
+        });
+
+        $check = new BacklogCheck(
+            'test:backlog',
+            'background_tasks as bt',
+            'bt.created_at',
+            10,
+            fn ($q) => $q->whereNull('bt.processed_at')->whereNull('bt.failed_at')->where('bt.attempts', '<', 3),
+        );
+        $result = $check->evaluate(Carbon::now());
+
+        $this->assertTrue($result->isBreach(), $result->message);
+        $this->assertCount(1, $logged);
+        $this->assertSame($oldest, array_map('intval', $logged[0]), 'the rows counted, oldest first');
+    }
+
+    /** Every backlog check in the registry names its rows by a column its table has, or a breach would crash the monitor. */
+    public function test_every_registered_backlog_check_logs_by_a_real_column(): void
+    {
+        $seen = 0;
+        foreach ((new \App\Monitoring\ScheduledOutcomeRegistry())->checks() as $check) {
+            if (! $check instanceof BacklogCheck) {
+                continue;
+            }
+            $table = (new \ReflectionProperty($check, 'table'))->getValue($check);
+            $key = (new \ReflectionProperty($check, 'key'))->getValue($check);
+            $bare = preg_split('/\s+/', trim($table))[0];
+            $this->assertTrue(\Illuminate\Support\Facades\Schema::hasColumn($bare, $key), "{$check->slug()}: {$bare} has no {$key}");
+            $seen++;
+        }
+        $this->assertGreaterThan(3, $seen);
+    }
+
     public function test_backlog_check_is_skipped_while_work_is_held_off_for_the_backup(): void
     {
         // Same stale row as the breach case below, but batch work is deliberately held off
