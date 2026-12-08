@@ -10,26 +10,25 @@ import (
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/emailhygiene"
-	"github.com/getsentry/sentry-go"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 var (
 	tnAliasReportMu sync.RWMutex
-	tnAliasReporter = reportTNAliasToSentry
+	tnAliasReporter = logTNAliasMove
 )
 
 // ErrTNIdHeld says a deleted account still holds the tnuserid. users.tnuserid is unique, so no new
 // account can have it until that one is forgotten. TnUserProvisioner skips a post for the same reason.
 var ErrTNIdHeld = errors.New("a deleted account holds this tnuserid")
 
-func reportTNAliasToSentry(msg string) {
+// logTNAliasMove records a moved TN address in the log. It is not sent to Sentry: the move is the
+// rule working (only a TN id says who someone is), and nobody has anything to do about it. Each
+// address moves once, and a member TN gives a new id often holds dozens, one per community, so a
+// Sentry report each was a burst of warnings about one member (GO-9B, GO-9C, GO-9D).
+func logTNAliasMove(msg string) {
 	log.Println(msg)
-	sentry.WithScope(func(scope *sentry.Scope) {
-		scope.SetLevel(sentry.LevelWarning)
-		sentry.CaptureMessage(msg)
-	})
 }
 
 // SetTNAliasReporter replaces where a moved TN alias is reported, for tests, and returns a function

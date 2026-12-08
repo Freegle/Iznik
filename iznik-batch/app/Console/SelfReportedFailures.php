@@ -22,18 +22,6 @@ final class SelfReportedFailures
     /** Whether $e is the scheduler's report of a non-zero exit from one of COMMANDS. */
     public static function alreadyReported(\Throwable $e): bool
     {
-        // Laravel's ScheduleRunCommand throws a plain \Exception with this wording.
-        if (get_class($e) !== \Exception::class
-            || ! preg_match('/^Scheduled command \[(.*)\] failed with exit code \[-?\d+\]\.$/s', $e->getMessage(), $m)) {
-            return false;
-        }
-
-        foreach (self::COMMANDS as $command) {
-            if (preg_match('/(^|[\s\'])'.preg_quote($command, '/').'($|[\s\'])/', $m[1])) {
-                return true;
-            }
-        }
-
-        return false;
+        return in_array(ScheduledCommandFailure::commandOf($e), self::COMMANDS, true);
     }
 }
