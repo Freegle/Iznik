@@ -231,6 +231,22 @@ class RippleReplyServiceTest extends TestCase
         $this->assertCount(1, $queued);
     }
 
+    public function test_a_released_reply_the_chat_processor_has_not_reached_is_left_to_the_processor(): void
+    {
+        $msgid = $this->seedReachedPost();
+        [$rowId, $cmid] = $this->seedHeldReply($msgid, self::INSIDE);
+        DB::table('chat_messages')->where('id', $cmid)->update(['processingrequired' => 1]);
+
+        $this->service()->releaseCovered($msgid);
+
+        // The processor queues the push itself when it gets to the message, so a second one here would push twice.
+        $queued = DB::table('background_tasks')
+            ->where('task_type', 'push_notify_chat_message')
+            ->get()
+            ->filter(fn ($task) => (int) (json_decode($task->data, true)['message_id'] ?? 0) === $cmid);
+        $this->assertCount(0, $queued);
+    }
+
     public function test_a_reply_still_held_is_not_pushed(): void
     {
         $msgid = $this->seedReachedPost();
