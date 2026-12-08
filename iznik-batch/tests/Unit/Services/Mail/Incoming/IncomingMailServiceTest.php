@@ -2996,6 +2996,9 @@ class IncomingMailServiceTest extends TestCase
                 'arrival' => now()->subDays(45),
                 'date' => now()->subDays(45),
             ]);
+        DB::table('messages_groups')
+            ->where('msgid', $message->id)
+            ->update(['arrival' => now()->subDays(45)]);
 
         $replierEmail = $replier->emails->first()->email;
 
@@ -6155,5 +6158,236 @@ class IncomingMailServiceTest extends TestCase
             $chatMsg->message,
             'Digest reply label should be appended to the chat message body'
         );
+    }
+
+    // ========================================
+    // Deep review round 2: incoming mail
+    // ========================================
+
+    /**
+     * The settings column holds a JSON object. The old mailto link turns notification mails
+     * off by writing settings back, and must leave the column an object that still carries
+     * the member's other settings, not a JSON string that holds JSON.
+     */
+    public function test_notificationmailsoff_keeps_settings_a_json_object_with_the_other_keys(): void
+    {
+        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('member')]);
+        $userEmail = $user->emails->first()->email;
+
+        DB::table('users')->where('id', $user->id)->update([
+            'settings' => json_encode([
+                'mylocation' => ['lat' => 51.5, 'lng' => -0.1],
+                'notificationmails' => true,
+            ]),
+        ]);
+
+        $to = "notificationmailsoff-{$user->id}@users.ilovefreegle.org";
+        $email = $this->createMinimalEmail([
+            'From' => $userEmail,
+            'To' => $to,
+            'Subject' => 'Turn off notification mails',
+        ]);
+
+        $result = $this->service->route($this->parser->parse($email, $userEmail, $to));
+
+        $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
+
+        $settings = json_decode((string) DB::table('users')->where('id', $user->id)->value('settings'), true);
+
+        $this->assertIsArray($settings, 'settings must stay a JSON object, not a JSON string holding JSON');
+        $this->assertFalse($settings['notificationmails']);
+        $this->assertEquals(['lat' => 51.5, 'lng' => -0.1], $settings['mylocation'], 'other settings must survive');
+    }
+
+    /**
+     * Leaving by mail is a leave like any other: the modlog shows it, and the Trash Nothing
+     * membership repair reads the same row to see that a member left and must not be put back.
+     */
+    public function test_unsubscribe_by_mail_writes_a_left_log(): void
+    {
+        $group = $this->createTestGroup();
+        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('leaver')]);
+        $this->createMembership($user, $group);
+        $memberEmail = $user->emails->first()->email;
+        $to = $group->nameshort.'-unsubscribe@groups.ilovefreegle.org';
+
+        $email = $this->createMinimalEmail([
+            'From' => $memberEmail,
+            'To' => $to,
+            'Subject' => 'Unsubscribe',
+        ]);
+
+        $result = $this->service->route($this->parser->parse($email, $memberEmail, $to));
+
+        $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
+        $this->assertFalse(
+            DB::table('memberships')->where('userid', $user->id)->where('groupid', $group->id)->exists()
+        );
+        $this->assertTrue(
+            DB::table('logs')
+                ->where('type', 'Group')
+                ->where('subtype', 'Left')
+                ->where('user', $user->id)
+                ->where('groupid', $group->id)
+                ->exists(),
+            'a member who leaves by mail must leave a Group/Left log row'
+        );
+    }
+
+    /**
+     * Subscribe finds a Trash Nothing member through the canon fallback, so unsubscribe must
+     * too: the alias for one community is not the alias the account holds for another.
+     */
+    public function test_unsubscribe_from_another_tn_alias_removes_the_existing_member(): void
+    {
+        $group = $this->createTestGroup();
+        $base = 'tnunsub'.str_replace('.', '', uniqid('', true));
+        $member = $this->createTestUser();
+        $this->attachTnAddress($member, "{$base}-g101@user.trashnothing.com");
+        $this->createMembership($member, $group);
+
+        $alias = "{$base}-g202@user.trashnothing.com";
+        $to = $group->nameshort.'-unsubscribe@groups.ilovefreegle.org';
+        $email = $this->createMinimalEmail([
+            'From' => $alias,
+            'To' => $to,
+            'Subject' => 'Unsubscribe',
+        ]);
+
+        $result = $this->service->route($this->parser->parse($email, $alias, $to));
+
+        $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
+        $this->assertFalse(
+            DB::table('memberships')->where('userid', $member->id)->where('groupid', $group->id)->exists(),
+            'an alias of a known member must unsubscribe that member'
+        );
+    }
+
+    /**
+     * A member blocked from posting is refused by the website whatever the post looks like.
+     * Email must refuse too, including a member with no location, who would otherwise reach
+     * the moderators' pending queue.
+     */
+    public function test_prohibited_member_without_a_location_is_dropped_not_sent_to_pending(): void
+    {
+        $group = $this->createTestGroup();
+        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('blocked')]);
+        $this->createMembership($user, $group, ['ourPostingStatus' => 'PROHIBITED']);
+        DB::table('users')->where('id', $user->id)->update(['lastlocation' => null]);
+        $userEmail = $user->emails->first()->email;
+        $to = $group->nameshort.'@groups.ilovefreegle.org';
+
+        $email = $this->createMinimalEmail([
+            'From' => $userEmail,
+            'To' => $to,
+            'Subject' => 'OFFER: Something (London)',
+        ], 'Normal message body.');
+
+        $result = $this->service->route($this->parser->parse($email, $userEmail, $to));
+
+        $this->assertEquals(RoutingResult::DROPPED, $result);
+        $this->assertFalse(DB::table('messages')->where('fromuser', $user->id)->exists());
+    }
+
+    public function test_prohibited_member_whose_post_has_a_worry_word_is_dropped_not_sent_to_pending(): void
+    {
+        [$user, $group, $userEmail] = $this->createPostableUser();
+        DB::table('memberships')
+            ->where('userid', $user->id)
+            ->where('groupid', $group->id)
+            ->update(['ourPostingStatus' => 'PROHIBITED']);
+        $to = $group->nameshort.'@groups.ilovefreegle.org';
+
+        $email = $this->createMinimalEmail([
+            'From' => $userEmail,
+            'To' => $to,
+            'Subject' => 'OFFER: Something (London)',
+        ], 'Collection only, £5 towards fuel.');
+
+        $result = $this->service->route($this->parser->parse($email, $userEmail, $to));
+
+        $this->assertEquals(RoutingResult::DROPPED, $result);
+        $this->assertFalse(DB::table('messages')->where('fromuser', $user->id)->exists());
+    }
+
+    /**
+     * A post that could not be saved must not be reported as saved: the archive and the
+     * moderators' incoming dashboard read this outcome, and Pending says the post exists.
+     */
+    public function test_group_post_that_fails_to_save_is_not_reported_as_pending(): void
+    {
+        $items = $this->createMock(\App\Services\ItemService::class);
+        $items->method('recordFromSubject')->willThrowException(new \RuntimeException('forced failure'));
+        $service = new IncomingMailService(itemService: $items);
+
+        [$user, $group, $userEmail] = $this->createPostableUser();
+        $to = $group->nameshort.'@groups.ilovefreegle.org';
+
+        $email = $this->createMinimalEmail([
+            'From' => $userEmail,
+            'To' => $to,
+            'Subject' => 'OFFER: Something (London)',
+        ], 'Normal message body.');
+
+        $result = $service->route($this->parser->parse($email, $userEmail, $to));
+
+        $this->assertFalse($result->isSaved(), "a failed save was reported as {$result->value}");
+        $this->assertEquals(RoutingResult::ERROR, $result);
+    }
+
+    /**
+     * The same mail delivered twice makes one post. The second delivery saved nothing, so it
+     * is a drop, not a second Pending.
+     */
+    public function test_second_delivery_of_the_same_group_post_is_dropped(): void
+    {
+        [$user, $group, $userEmail] = $this->createPostableUser();
+        $to = $group->nameshort.'@groups.ilovefreegle.org';
+
+        $email = $this->createMinimalEmail([
+            'From' => $userEmail,
+            'To' => $to,
+            'Subject' => 'OFFER: Something (London)',
+        ], 'Normal message body.');
+
+        $first = $this->service->route($this->parser->parse($email, $userEmail, $to));
+        $second = $this->service->route($this->parser->parse($email, $userEmail, $to));
+
+        $this->assertEquals(RoutingResult::PENDING, $first);
+        $this->assertEquals(RoutingResult::DROPPED, $second);
+        $this->assertSame(1, DB::table('messages')->where('fromuser', $user->id)->count());
+    }
+
+    /**
+     * Reposting resets the post's arrival on messages_groups and leaves messages.arrival as
+     * it was. A reply to a post that is live again must not be dropped as expired.
+     */
+    public function test_reply_to_a_reposted_message_is_not_dropped_as_expired(): void
+    {
+        $poster = $this->createTestUser(['email_preferred' => $this->uniqueEmail('poster')]);
+        $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
+        $group = $this->createTestGroup();
+        $this->createMembership($poster, $group);
+        $message = $this->createTestMessage($poster, $group);
+
+        DB::table('messages')
+            ->where('id', $message->id)
+            ->update(['arrival' => now()->subDays(60), 'date' => now()->subDays(60)]);
+        DB::table('messages_groups')
+            ->where('msgid', $message->id)
+            ->update(['arrival' => now()->subDays(2)]);
+
+        $replierEmail = $replier->emails->first()->email;
+        $to = "replyto-{$message->id}-{$replier->id}@users.ilovefreegle.org";
+
+        $email = $this->createMinimalEmail([
+            'From' => $replierEmail,
+            'To' => $to,
+            'Subject' => 'Re: '.$message->subject,
+        ], 'Is this still available?');
+
+        $result = $this->service->route($this->parser->parse($email, $replierEmail, $to));
+
+        $this->assertEquals(RoutingResult::TO_USER, $result);
     }
 }
