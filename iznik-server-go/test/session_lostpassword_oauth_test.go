@@ -119,3 +119,17 @@ func TestLostPasswordSocialOnlyUserIsToldWhichProvider(t *testing.T) {
 		})
 	}
 }
+
+func TestLostPasswordSocialOnlyUserWithBothProvidersIsToldBoth(t *testing.T) {
+	prefix := uniquePrefix("lostpass_both")
+	userID, email := createOAuthOnlyUser(t, prefix)
+	db := database.DBConn
+	require.NoError(t, db.Exec("INSERT INTO users_logins (userid, type, uid, credentials) VALUES (?, ?, ?, ?)",
+		userID, utils.LOGIN_TYPE_FACEBOOK, prefix+"-fb", "fb-token-test").Error)
+
+	result := postLostPassword(t, email)
+
+	assert.Equal(t, float64(1), result["ret"])
+	assert.Equal(t, []interface{}{utils.LOGIN_TYPE_FACEBOOK, utils.LOGIN_TYPE_GOOGLE}, result["providers"],
+		"each provider is named once, in a stable order")
+}

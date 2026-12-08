@@ -48,7 +48,8 @@ with Google or Facebook, you do not have a Freegle password: sign in with that b
 
 The Facebook, Google and Apple buttons are drawn by those companies, so now and again one
 of them does not appear. The login box will tell you when Google sign in has not loaded.
-Reloading the page usually brings it back. If it does not, try again a little later.
+Reloading the page usually brings it back. If it does not, try again a little later, or
+contact support@ilovefreegle.org.
 
 Google sign in needs Functional cookies, and Facebook sign in needs Advertisement cookies. If
 your cookie choices turn them off, their buttons show greyed out with a padlock, and the login

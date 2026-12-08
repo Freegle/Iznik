@@ -679,6 +679,12 @@ describe('auth store', () => {
       expect(result.providers).toEqual(['Google'])
     })
 
+    it('falls back to Google or Facebook when the server does not name the provider', async () => {
+      mockLostPassword.mockResolvedValue({ ret: 1, socialSignin: true })
+      const result = await store.lostPassword('social@test.com')
+      expect(result.providers).toEqual(['Google', 'Facebook'])
+    })
+
     it('returns no providers for an ordinary account', async () => {
       mockLostPassword.mockResolvedValue({ ret: 0 })
       const result = await store.lostPassword('test@test.com')

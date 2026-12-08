@@ -322,6 +322,10 @@ describe('LoginModal', () => {
       attachTo: document.body,
       global: {
         stubs: {
+          ExternalLink: {
+            template: '<a :href="href"><slot /></a>',
+            props: ['href'],
+          },
           'b-modal': {
             template: `
               <div v-if="modelValue" class="b-modal" :id="id">
@@ -1482,6 +1486,7 @@ describe('LoginModal', () => {
       await vi.advanceTimersByTimeAsync(10000)
 
       expect(wrapper.text()).toContain('reload the page')
+      expect(wrapper.text()).toContain('support@ilovefreegle.org')
       expect(wrapper.text()).not.toContain('If you have never set a password')
     })
 

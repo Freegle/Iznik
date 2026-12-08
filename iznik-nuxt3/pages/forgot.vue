@@ -51,7 +51,7 @@
           link and set a new password for your account.
         </p>
         <SpinButton
-          v-if="emailValid && !worked"
+          v-if="emailValid && !worked && !providers.length"
           icon-name="envelope"
           variant="primary"
           size="lg"
@@ -75,6 +75,7 @@
 import {
   ref,
   computed,
+  watch,
   onMounted,
   defineAsyncComponent,
   useRuntimeConfig,
@@ -132,9 +133,23 @@ async function mail(callback) {
 }
 
 function signIn() {
-  // Opens the login box, where the Google and Facebook buttons are.
+  // The account exists, so open the login box on sign in rather than Join. That
+  // is where the Google and Facebook buttons are.
+  authStore.loggedInEver = true
   authStore.forceLogin = true
 }
+
+// A different address may not be a social sign-in one.
+watch(email, () => {
+  providers.value = []
+})
+
+// Leave this page once the member has signed in from the login box.
+watch(me, (newMe) => {
+  if (newMe) {
+    router.push('/')
+  }
+})
 
 onMounted(() => {
   if (me.value) {

@@ -404,13 +404,18 @@ func handleLostPassword(c *fiber.Ctx, email string) error {
 	//
 	// Note: users with no login rows at all (email-only, never set a password) are
 	// allowed through — they can use the reset link to set their first password.
+	// A failed lookup must not fall through to mailing a link to a social-only account.
 	var nativeCount int64
-	db.Table("users_logins").Where("userid = ? AND type = ?", userID, utils.LOGIN_TYPE_NATIVE).Count(&nativeCount)
+	if err := db.Table("users_logins").Where("userid = ? AND type = ?", userID, utils.LOGIN_TYPE_NATIVE).Count(&nativeCount).Error; err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to check logins")
+	}
 	if nativeCount == 0 {
 		// Name the providers so the page can say which button to use.
 		providers := []string{}
-		db.Table("users_logins").Distinct("type").Where("userid = ? AND type IN (?, ?)",
-			userID, utils.LOGIN_TYPE_GOOGLE, utils.LOGIN_TYPE_FACEBOOK).Order("type").Pluck("type", &providers)
+		if err := db.Table("users_logins").Distinct("type").Where("userid = ? AND type IN (?, ?)",
+			userID, utils.LOGIN_TYPE_GOOGLE, utils.LOGIN_TYPE_FACEBOOK).Order("type").Pluck("type", &providers).Error; err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, "Failed to check logins")
+		}
 		if len(providers) > 0 {
 			return c.JSON(fiber.Map{
 				"ret":          1,
