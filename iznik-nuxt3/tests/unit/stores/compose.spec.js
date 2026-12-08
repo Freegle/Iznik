@@ -43,6 +43,16 @@ vi.mock('~/composables/useFlowTelemetry', () => ({
   },
 }))
 
+// Whether an OFFER had a photo, reported once per posted OFFER.
+const mockReportGivePosted = vi.hoisted(() => vi.fn())
+vi.mock('~/composables/useGivePhotoTelemetry', async () => {
+  const real = await vi.importActual('~/composables/useGivePhotoTelemetry')
+  return {
+    givePhotoCount: real.givePhotoCount,
+    reportGivePosted: mockReportGivePosted,
+  }
+})
+
 const mockSetAuth = vi.fn()
 let mockAuthUser = null
 vi.mock('~/stores/auth', () => ({
@@ -132,6 +142,23 @@ describe('compose store', () => {
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
       store.setPostcode({ id: 1, name: 'SW1A' })
       expect(store.postcode).toBeNull()
+      logSpy.mockRestore()
+    })
+
+    it('empties the stored postcode when it is cleared', () => {
+      const store = useComposeStore()
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+      store.setPostcode({
+        id: 1,
+        name: 'AB1 2CD',
+        groupsnear: [{ id: 5, nameshort: 'Test', namedisplay: 'Test Freegle' }],
+      })
+      expect(store.postcodeValid).toBeTruthy()
+
+      store.setPostcode(null)
+
+      expect(store.postcode).toBeNull()
+      expect(store.postcodeValid).toBeFalsy()
       logSpy.mockRestore()
     })
   })
@@ -354,6 +381,55 @@ describe('compose store', () => {
   // disk with nothing left running to clear it. On the mobile give flow that
   // permanently disabled Next, hid the delete control and hid Skip, locking
   // the member out of posting on that device until they cleared site data.
+  describe('restoreMessagesAsArray', () => {
+    it('turns an empty object restored from local storage into no drafts', () => {
+      const store = useComposeStore()
+      store.messages = {}
+
+      store.restoreMessagesAsArray()
+
+      expect(Array.isArray(store.messages)).toBe(true)
+      expect(store.messages).toEqual([])
+      // The restore that used to throw "not iterable" on it now runs.
+      expect(() => store.sanitiseRestoredAttachments()).not.toThrow()
+    })
+
+    it('keeps drafts stored under numeric keys at their index', () => {
+      const store = useComposeStore()
+      store.messages = {
+        0: { id: 0, type: 'Offer', item: 'chair' },
+        2: { id: 2, type: 'Wanted', item: 'lamp' },
+        junk: { id: 9 },
+      }
+
+      store.restoreMessagesAsArray()
+
+      expect(Array.isArray(store.messages)).toBe(true)
+      expect(store.messages[0].item).toBe('chair')
+      expect(store.messages[2].item).toBe('lamp')
+      expect(store.messages.filter(Boolean)).toHaveLength(2)
+    })
+
+    it('treats anything else that is not an array as no drafts', () => {
+      const store = useComposeStore()
+      store.messages = 'oops'
+
+      store.restoreMessagesAsArray()
+
+      expect(store.messages).toEqual([])
+    })
+
+    it('leaves an array alone', () => {
+      const store = useComposeStore()
+      const drafts = [{ id: 0, type: 'Offer' }]
+      store.messages = drafts
+
+      store.restoreMessagesAsArray()
+
+      expect(store.messages).toEqual(drafts)
+    })
+  })
+
   describe('sanitiseRestoredAttachments', () => {
     let store
 
@@ -578,6 +654,29 @@ describe('compose store', () => {
       store.prune()
       expect(store.messages).toHaveLength(1)
     })
+
+    it('removes the expired draft and keeps the fresh one when stored ids do not match positions', () => {
+      const store = useComposeStore()
+      const oldTime = Date.now() - 8 * 24 * 60 * 60 * 1000
+      store.messages = [
+        { id: 3, type: 'Offer', savedAt: oldTime },
+        { id: 0, type: 'Wanted', savedAt: Date.now() },
+      ]
+      store.prune()
+      expect(store.messages.map((m) => m.type)).toEqual(['Wanted'])
+    })
+
+    it('removes every expired draft, not every other one', () => {
+      const store = useComposeStore()
+      const oldTime = Date.now() - 8 * 24 * 60 * 60 * 1000
+      store.messages = [
+        { id: 0, savedAt: oldTime },
+        { id: 1, savedAt: oldTime },
+        { id: 2, savedAt: oldTime },
+      ]
+      store.prune()
+      expect(store.messages).toHaveLength(0)
+    })
   })
 
   describe('markSubmitted', () => {
@@ -643,6 +742,35 @@ describe('compose store', () => {
         }),
         expect.any(Function)
       )
+    })
+
+    // A draft restored from the browser can hold a decimal quantity, which the
+    // API rejects with a 400 (SR-UZFMH), so the single call sends a whole number.
+    it.each([
+      [2.5, 3],
+      [3.2, 3],
+      [0, 1],
+      [-4, 1],
+      [NaN, 1],
+      ['4', 4],
+    ])('submitSingle sends availablenow %s as %s', async (given, expected) => {
+      const store = useComposeStore()
+      store.init({ public: {} })
+      store.postcode = { id: 123 }
+      store.group = 10
+      mockMessageSubmit.mockResolvedValue({ id: 1, groupid: 10 })
+
+      await store.submitSingle(
+        {
+          type: 'Offer',
+          item: 'Sofa',
+          availablenow: given,
+          attachments: [],
+        },
+        'test@example.com'
+      )
+
+      expect(mockMessageSubmit.mock.calls[0][0].availablenow).toBe(expected)
     })
 
     it('suppresses the AI illustration when a real photo is present', async () => {
@@ -909,6 +1037,76 @@ describe('compose store', () => {
       logSpy.mockRestore()
     })
 
+    it('resume clears the draft it posted when a prune has moved it to another position', async () => {
+      const store = useComposeStore()
+      store.init({ public: {} })
+      store.postcode = { id: 123 }
+      store.group = 10
+      // The deferral was captured when the Sofa was at position 1. An older draft ahead of it has
+      // since been pruned, so the Sofa is now at 0 and another draft sits at 1.
+      store.messages = [
+        {
+          id: 0,
+          type: 'Offer',
+          item: 'Sofa',
+          submitted: false,
+          savedAt: 1000,
+          attachments: [],
+        },
+        {
+          id: 1,
+          type: 'Offer',
+          item: 'Chair',
+          submitted: false,
+          savedAt: 2000,
+          attachments: [],
+        },
+      ]
+      mockMessageSubmit.mockResolvedValue({ id: 99, groupid: 10 })
+      store.setPendingSubmit({ ...store.messages[0], id: 1 }, 'a@b.com')
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+
+      await store.resumePendingSubmit()
+
+      const remaining = store.messages.filter(Boolean)
+      expect(remaining).toHaveLength(1)
+      expect(remaining[0].item).toBe('Chair')
+      logSpy.mockRestore()
+    })
+
+    it('resume clears only the draft it posted, not another unsubmitted draft of the same type', async () => {
+      const store = useComposeStore()
+      store.init({ public: {} })
+      store.postcode = { id: 123 }
+      store.group = 10
+      store.messages = [
+        {
+          id: 0,
+          type: 'Offer',
+          item: 'Sofa',
+          submitted: false,
+          attachments: [],
+        },
+        {
+          id: 1,
+          type: 'Offer',
+          item: 'Chair',
+          submitted: false,
+          attachments: [],
+        },
+      ]
+      mockMessageSubmit.mockResolvedValue({ id: 99, groupid: 10 })
+      store.setPendingSubmit(store.messages[0], 'a@b.com')
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+
+      await store.resumePendingSubmit()
+
+      const remaining = store.messages.filter(Boolean)
+      expect(remaining).toHaveLength(1)
+      expect(remaining[0].item).toBe('Chair')
+      logSpy.mockRestore()
+    })
+
     it('submit() is a no-op while another submit is in flight (no duplicate post)', async () => {
       const store = useComposeStore()
       store.init({ public: {} })
@@ -983,9 +1181,28 @@ describe('compose store', () => {
       expect(store.pendingSubmit.email).toBe('a@b.com')
       expect(store.pendingSubmit.message.item).toBe('Sofa')
       expect(store.pendingSubmit.options).toEqual({
-        deadline: new Date('2026-07-01').toISOString(),
+        // messages.deadline is a DATE column, so the date goes as YYYY-MM-DD.
+        deadline: '2026-07-01',
         deliverypossible: true,
       })
+    })
+
+    it('resume sends a deadline stored as a full datetime as a plain date', async () => {
+      const store = useComposeStore()
+      store.init({ public: {} })
+      store.postcode = { id: 123 }
+      store.group = 10
+      mockMessageSubmit.mockResolvedValue({ id: 42, groupid: 10 })
+      store.setPendingSubmit({ type: 'Offer', item: 'Sofa' }, 'a@b.com', {
+        deadline: '2026-12-01T00:00:00.000Z',
+      })
+
+      await store.resumePendingSubmit()
+
+      expect(mockMessageSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({ deadline: '2026-12-01' }),
+        expect.any(Function)
+      )
     })
 
     it('deferSubmit does nothing when there is no matching post', () => {
@@ -1933,6 +2150,54 @@ describe('compose store', () => {
         200,
         null
       )
+    })
+
+    it('reports a posted Offer once, with the photos it had before the submit emptied them', async () => {
+      const store = ready()
+      store.messages = [{ ...offer, attachments: [{ id: 7 }] }]
+      mockMessageSubmit.mockResolvedValue({ id: 99, groupid: 10 })
+
+      await store.submit({ type: 'Offer' })
+
+      expect(mockReportGivePosted).toHaveBeenCalledTimes(1)
+      expect(mockReportGivePosted).toHaveBeenCalledWith(1)
+    })
+
+    it('reports zero photos for an Offer posted without one', async () => {
+      const store = ready()
+      store.messages = [{ ...offer }]
+      mockMessageSubmit.mockResolvedValue({ id: 99, groupid: 10 })
+
+      await store.submit({ type: 'Offer' })
+
+      expect(mockReportGivePosted).toHaveBeenCalledWith(0)
+    })
+
+    it('does not report a failed Offer or a Wanted', async () => {
+      const store = ready()
+      store.messages = [{ ...offer }]
+      mockMessageSubmit.mockRejectedValue(new Error('boom'))
+      await expect(store.submit({ type: 'Offer' })).rejects.toThrow()
+
+      store.messages = [{ ...offer, type: 'Wanted' }]
+      mockMessageSubmit.mockResolvedValue({ id: 99, groupid: 10 })
+      await store.submit({ type: 'Wanted' })
+
+      expect(mockReportGivePosted).not.toHaveBeenCalled()
+    })
+
+    it('reports the deferred Offer posted after login', async () => {
+      const store = ready()
+      mockMessageSubmit.mockResolvedValue({ id: 42, groupid: 10 })
+      store.setPendingSubmit(
+        { type: 'Offer', item: 'Drill', attachments: [{ id: 3 }, { id: 4 }] },
+        'a@b.com'
+      )
+
+      await store.resumePendingSubmit()
+
+      expect(mockReportGivePosted).toHaveBeenCalledTimes(1)
+      expect(mockReportGivePosted).toHaveBeenCalledWith(2)
     })
 
     it('uses the ask flow for a Wanted', async () => {

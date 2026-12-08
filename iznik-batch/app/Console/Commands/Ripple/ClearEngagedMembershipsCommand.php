@@ -7,6 +7,7 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * ripple:clear-engaged - makes a ripple-created membership ordinary once the member has
@@ -21,6 +22,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'ripple:clear-engaged')]
 class ClearEngagedMembershipsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Rippling: Clear Engaged Memberships';
+
+    const CRON_TAB_CATEGORY = 'Rippling';
+
     use GracefulShutdown;
 
     protected $signature = 'ripple:clear-engaged

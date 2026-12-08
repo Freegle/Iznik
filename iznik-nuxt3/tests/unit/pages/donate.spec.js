@@ -64,8 +64,10 @@ const globalStubs = {
   'v-icon': { template: '<i />', props: ['icon'] },
   'b-input-group': { template: '<div><slot /></div>', props: ['prepend'] },
   'b-input': {
-    template: '<input />',
+    template:
+      '<input @input="$emit(\'update:modelValue\', $event.target.value)" />',
     props: ['modelValue', 'type', 'min', 'step'],
+    emits: ['update:modelValue'],
   },
   'b-img': { template: '<img />', props: ['src', 'alt', 'fluid'] },
   NuxtLink: { template: '<a><slot /></a>', props: ['to'] },
@@ -131,12 +133,69 @@ describe('donate page', () => {
     expect(wrapper.text()).toContain('Please donate £250')
   })
 
+  it('says so when monthly is not available, and lets the member switch back', async () => {
+    const wrapper = await mountPage({ amount: '3', monthly: '1' })
+
+    // Monthly set-up needs a session, so signed out it fails and the page falls back to PayPal.
+    await wrapper.findComponent({ name: 'StripeDonate' }).vm.$emit('error')
+    await flushPromises()
+
+    expect(wrapper.find('.donation-button-stub').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Please sign in to give monthly')
+
+    // The toggle is still there, and choosing One-off tries Stripe again.
+    const oneOff = wrapper
+      .findAll('.freq-btn')
+      .find((b) => b.text() === 'One-off')
+    expect(oneOff).toBeTruthy()
+    await oneOff.trigger('click')
+    await flushPromises()
+
+    const stripe = wrapper.findComponent({ name: 'StripeDonate' })
+    expect(stripe.exists()).toBe(true)
+    expect(stripe.props('monthly')).toBe(false)
+  })
+
+  it('does not ask a signed-in member to sign in when monthly fails', async () => {
+    mockAuthStore.user = { id: 1 }
+    const wrapper = await mountPage({ amount: '3', monthly: '1' })
+
+    await wrapper.findComponent({ name: 'StripeDonate' }).vm.$emit('error')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain("Monthly giving isn't available just now")
+    expect(wrapper.text()).not.toContain('Please sign in')
+  })
+
   it('honours a monthly link', async () => {
     const wrapper = await mountPage({ amount: '3', monthly: '1' })
 
     const stripe = wrapper.findComponent({ name: 'StripeDonate' })
     expect(stripe.exists()).toBe(true)
     expect(stripe.props('monthly')).toBe(true)
+  })
+
+  it('waits until the amount stops changing before the payment section follows it', async () => {
+    const wrapper = await mountPage({ amount: '2' })
+    const stripe = () => wrapper.findComponent({ name: 'StripeDonate' })
+
+    // Typing 25: the section must not be rebuilt for the amount as it was a moment ago.
+    await wrapper.find('input').setValue('25')
+
+    // In between, the buttons are hidden but keep their space, so nothing can be paid for an amount
+    // that is not the one on show and the page below does not jump.
+    expect(wrapper.find('.payment-section').classes()).toContain(
+      'payment-section--pending'
+    )
+    expect(stripe().props('price')).toBe(2)
+    expect(wrapper.text()).toContain('£25')
+
+    vi.advanceTimersByTime(800)
+    await flushPromises()
+    expect(wrapper.find('.payment-section').classes()).not.toContain(
+      'payment-section--pending'
+    )
+    expect(stripe().props('price')).toBe(25)
   })
 
   it('shows the payment buttons straight away for a normal visit', async () => {

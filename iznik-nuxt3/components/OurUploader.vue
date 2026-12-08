@@ -67,7 +67,6 @@ import * as tus from 'tus-js-client'
 
 import ResizeObserver from 'resize-observer-polyfill'
 import hasOwn from 'object.hasown'
-import * as Sentry from '@sentry/browser'
 import { uid } from '~/composables/useId'
 import {
   createRetryCoalescer,
@@ -271,9 +270,25 @@ const loading = ref('')
 // permission prompt was declined) - see useCameraErrorMessage for what does
 // and doesn't count as an error worth telling the user about.
 const photoError = ref(null)
-const emit = defineEmits(['update:modelValue', 'closed', 'photoProcessed'])
+const emit = defineEmits([
+  'update:modelValue',
+  'closed',
+  'photoProcessed',
+  'uploading',
+  'uploadFailed',
+])
 const uploadedPhotos = ref([])
 const busy = ref(false)
+
+// Tell the parent whether a photo is still on its way, or has failed, so a form
+// can refuse to submit rather than saving without the photo.
+const uploadInProgress = ref(false)
+const uploadFailed = ref(false)
+watch(
+  () => busy.value || uploadInProgress.value,
+  (val) => emit('uploading', val)
+)
+watch(uploadFailed, (val) => emit('uploadFailed', val))
 
 const isApp = ref(mobileStore.isApp) // APP
 
@@ -580,21 +595,26 @@ onMounted(() => {
   uppy.on('upload', (uploadID, files) => {
     console.log('Upload started', uploadID, files)
     action('upload_started', { uploader: 'our', file_count: files?.length })
+    uploadInProgress.value = true
+    uploadFailed.value = false
   })
   uppy.on('complete', (result) => {
+    uploadFailed.value = Boolean(result?.failed?.length)
     if (uppyTimer) {
       clearTimeout(uppyTimer)
       uppyTimer = null
     }
     uploadSuccess(result)
+    // uploadSuccess has already set busy, so the parent never sees a gap.
+    uploadInProgress.value = false
   })
   uppy.on('dashboard:modal-open', () => {
     console.log('Uploader modal is open')
     if (!uppyTimer) {
       uppyTimer = setTimeout(() => {
         console.log('Uppy timed out')
-        Sentry.captureMessage('Uppy timed out')
-        // NB this only means the modal has been open >30s, NOT that an upload failed.
+        // This only means the modal has been open for 30s, not that an upload failed, so it
+        // is a Loki action to count and not a Sentry event to read.
         action('upload_modal_open_30s', { uploader: 'our' })
       }, 30000)
     }
@@ -614,6 +634,7 @@ onMounted(() => {
   // Per-FILE upload failure carries the file + server response, so this is where
   // we log the diagnosable detail (HTTP status, network-vs-server, cause, size).
   uppy.on('upload-error', (file, error, response) => {
+    uploadFailed.value = true
     console.error('Upload error', file?.id, error, response)
     action('upload_failed', {
       uploader: 'our',
@@ -685,6 +706,14 @@ async function uploadSuccess(result) {
   console.log('Upload success', result)
   busy.value = true
 
+  try {
+    await processSuccessful(result)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function processSuccessful(result) {
   if (result.successful) {
     // Iterate result.successful array
     const promises = []
@@ -750,7 +779,6 @@ async function uploadSuccess(result) {
     // Only the finished photos: one still being retried stays, and the modal
     // with it. See removeFinishedFiles.
     if (removeFinishedFiles(uppy, result)) closeModal()
-    busy.value = false
   }
 }
 </script>

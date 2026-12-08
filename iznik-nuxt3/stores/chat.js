@@ -29,6 +29,9 @@ const DUP_WINDOW_MS = 15 * 1000
 // Counts fetchReviewChatsMT calls, so a load overtaken by a newer one can tell.
 let reviewFetchSeq = 0
 
+// The load of the next review page in progress, so a second request for it joins this one.
+let reviewMoreInFlight = null
+
 function chatMessageContentKey(m) {
   return JSON.stringify([
     m.userid ?? null,
@@ -81,6 +84,9 @@ export const useChatStore = defineStore('chat', {
     currentChatMT: null,
     lastSearchMT: null,
     currentCountMT: 0,
+    // Where the next page of the chat review queue starts: { id, wider } from the last page, or null
+    // when there is no more.
+    reviewContext: null,
   }),
   actions: {
     clear() {
@@ -92,6 +98,7 @@ export const useChatStore = defineStore('chat', {
       this.showContactDetailsAskModal = false
       this.currentChatMT = null
       this.lastSearchMT = null
+      this.reviewContext = null
     },
     init(config) {
       this.config = config
@@ -194,11 +201,47 @@ export const useChatStore = defineStore('chat', {
       // undefined message. A load that has been superseded stops at each await.
       const seq = ++reviewFetchSeq
       this.clear()
-      const { chatmessages } = await api(this.config).chat.fetchReviewChatsMT(
-        params
-      )
+      const { chatmessages, context } = await api(
+        this.config
+      ).chat.fetchReviewChatsMT(params)
       if (seq !== reviewFetchSeq) return
-      const messages = chatmessages
+      const deduped = await this.takeInReviewMessages(chatmessages, seq)
+      if (deduped === null) return
+      this.reviewContext = context?.id ? context : null
+      this.messages[id] = deduped
+    },
+    // Loads the page of the review queue after the last one and adds it to the list. Returns how
+    // many messages it added (0 when there is no more), or null when a full reload overtook it. A
+    // second call while one is loading joins it rather than asking for the same page again.
+    fetchMoreReviewChatsMT(id) {
+      if (!reviewMoreInFlight) {
+        reviewMoreInFlight = this.loadNextReviewPage(id).finally(() => {
+          reviewMoreInFlight = null
+        })
+      }
+      return reviewMoreInFlight
+    },
+    async loadNextReviewPage(id) {
+      const ctx = this.reviewContext
+      if (!ctx?.id) return 0
+      const seq = reviewFetchSeq
+      const { chatmessages, context } = await api(
+        this.config
+      ).chat.fetchReviewChatsMT({ context: ctx.id, contextwider: !!ctx.wider })
+      if (seq !== reviewFetchSeq) return null
+      const fresh = await this.takeInReviewMessages(chatmessages, seq)
+      if (fresh === null) return null
+      const existing = this.messages[id] || []
+      const seen = new Set(existing.map((m) => m.id))
+      const added = fresh.filter((m) => !seen.has(m.id))
+      this.messages[id] = [...existing, ...added]
+      this.reviewContext = context?.id ? context : null
+      return added.length
+    },
+    // Stores a page of review messages and attaches their users and groups. Returns the messages,
+    // or null when a newer full load has started meanwhile.
+    async takeInReviewMessages(messages, seq) {
+      messages = messages || []
       const deduped = [] // Chat review seems to have duplicate message id so only save last
 
       const messageStore = useMessageStore()
@@ -238,7 +281,7 @@ export const useChatStore = defineStore('chat', {
         ...[...userIds].map((uid) => userStore.fetch(uid)),
         ...[...groupIds].map((gid) => groupStore.fetch(gid)),
       ])
-      if (seq !== reviewFetchSeq) return
+      if (seq !== reviewFetchSeq) return null
 
       for (const m of deduped) {
         if (m.fromuserid) {
@@ -255,7 +298,7 @@ export const useChatStore = defineStore('chat', {
         }
       }
 
-      this.messages[id] = deduped
+      return deduped
     },
     removeMessageMT(chatid, id) {
       const foundix = this.messages[chatid].findIndex((m) => m.id === id)
@@ -556,6 +599,16 @@ export const useChatStore = defineStore('chat', {
           function (data) {
             if (data && data.ret === 4) {
               // Don't log errors for banned users.
+              logIt = false
+            } else if (
+              data &&
+              data.error === 403 &&
+              params?.chattype === 'User2Mod' &&
+              params?.userid
+            ) {
+              // Moderators may not start a chat with this member (a TrashNothing member
+              // who didn't choose the community). Expected, so not an error; the caller
+              // gets no id and says so.
               logIt = false
             } else {
               logIt = true

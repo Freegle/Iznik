@@ -563,6 +563,31 @@ describe('chat store', () => {
         expect.any(Function)
       )
     })
+
+    it('treats a refused moderator chat as expected, not an error', async () => {
+      const store = useChatStore()
+      store.config = {}
+      mockOpenChat.mockImplementation((params, logError) => {
+        const log = logError({ error: 403, message: 'refused' })
+        return Promise.reject(Object.assign(new Error('403'), { log }))
+      })
+
+      const id = await store.openChatToMods(10, 20)
+
+      expect(id).toBeNull()
+      expect(mockFetchChat).not.toHaveBeenCalled()
+    })
+
+    it('still throws for any other failure', async () => {
+      const store = useChatStore()
+      store.config = {}
+      mockOpenChat.mockImplementation((params, logError) => {
+        logError({ error: 500, message: 'boom' })
+        return Promise.reject(new Error('500'))
+      })
+
+      await expect(store.openChatToMods(10, 20)).rejects.toThrow('500')
+    })
   })
 
   describe('getters', () => {
@@ -728,6 +753,103 @@ describe('chat store', () => {
       expect(store.messagesById(null).map((m) => m.id)).toEqual([2])
       expect(store.messageById(2).fromuserid).toBe(8)
       expect(store.messageById(1)).toBeUndefined()
+    })
+  })
+
+  describe('fetchMoreReviewChatsMT', () => {
+    // The review queue comes a page at a time. The server says where the next page starts (the last
+    // message and which part of the queue it was in), and the next load sends that back and adds the
+    // page to the list rather than replacing it.
+    it('asks for the page after the last one and adds it to the list', async () => {
+      const store = useChatStore()
+      store.config = {}
+      mockFetchReviewChatsMT
+        .mockResolvedValueOnce({
+          chatmessages: [{ id: 1, chatid: 10, chatroom: { id: 10 } }],
+          context: { id: 1, wider: true },
+        })
+        .mockResolvedValueOnce({
+          chatmessages: [{ id: 2, chatid: 11, chatroom: { id: 11 } }],
+          context: { id: 2, wider: true },
+        })
+
+      await store.fetchReviewChatsMT(null, {})
+      const added = await store.fetchMoreReviewChatsMT(null)
+
+      expect(mockFetchReviewChatsMT).toHaveBeenLastCalledWith({
+        context: 1,
+        contextwider: true,
+      })
+      expect(added).toBe(1)
+      expect(store.messagesById(null).map((m) => m.id)).toEqual([1, 2])
+      expect(store.messageById(1)).toBeDefined()
+    })
+
+    it('makes one request when asked twice at once, and both callers get its answer', async () => {
+      const store = useChatStore()
+      store.config = {}
+      mockFetchReviewChatsMT.mockResolvedValueOnce({
+        chatmessages: [{ id: 1, chatid: 10, chatroom: { id: 10 } }],
+        context: { id: 1, wider: false },
+      })
+      await store.fetchReviewChatsMT(null, {})
+
+      let resolvePage
+      mockFetchReviewChatsMT.mockImplementationOnce(
+        () => new Promise((resolve) => (resolvePage = resolve))
+      )
+      const first = store.fetchMoreReviewChatsMT(null)
+      const second = store.fetchMoreReviewChatsMT(null)
+      resolvePage({
+        chatmessages: [{ id: 2, chatid: 11, chatroom: { id: 11 } }],
+        context: { id: 2, wider: false },
+      })
+
+      expect(await first).toBe(1)
+      expect(await second).toBe(1)
+      expect(mockFetchReviewChatsMT).toHaveBeenCalledTimes(2)
+      expect(store.messagesById(null).map((m) => m.id)).toEqual([1, 2])
+    })
+
+    it('answers null, not 0, when a full reload overtook it, so the page does not stop scrolling', async () => {
+      const store = useChatStore()
+      store.config = {}
+      mockFetchReviewChatsMT.mockResolvedValueOnce({
+        chatmessages: [{ id: 1, chatid: 10, chatroom: { id: 10 } }],
+        context: { id: 1, wider: false },
+      })
+      await store.fetchReviewChatsMT(null, {})
+
+      let resolvePage
+      mockFetchReviewChatsMT.mockImplementationOnce(
+        () => new Promise((resolve) => (resolvePage = resolve))
+      )
+      const more = store.fetchMoreReviewChatsMT(null)
+      mockFetchReviewChatsMT.mockResolvedValueOnce({
+        chatmessages: [{ id: 3, chatid: 12, chatroom: { id: 12 } }],
+        context: { id: 3, wider: false },
+      })
+      await store.fetchReviewChatsMT(null, {})
+      resolvePage({ chatmessages: [], context: {} })
+
+      expect(await more).toBeNull()
+      expect(store.messagesById(null).map((m) => m.id)).toEqual([3])
+    })
+
+    it('adds nothing, and asks for nothing, when the last page was empty', async () => {
+      const store = useChatStore()
+      store.config = {}
+      mockFetchReviewChatsMT.mockResolvedValueOnce({
+        chatmessages: [],
+        context: {},
+      })
+
+      await store.fetchReviewChatsMT(null, {})
+      mockFetchReviewChatsMT.mockClear()
+      const added = await store.fetchMoreReviewChatsMT(null)
+
+      expect(added).toBe(0)
+      expect(mockFetchReviewChatsMT).not.toHaveBeenCalled()
     })
   })
 

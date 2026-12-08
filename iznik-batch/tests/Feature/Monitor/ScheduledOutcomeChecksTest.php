@@ -9,6 +9,7 @@ use App\Monitoring\Checks\ProducedSinceCheck;
 use App\Monitoring\OutcomeResult;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use App\Models\Membership;
 use Tests\TestCase;
 
 /**
@@ -176,6 +177,56 @@ class ScheduledOutcomeChecksTest extends TestCase
         $result = $check->evaluate(Carbon::now());
 
         $this->assertTrue($result->isOk(), $result->message);
+    }
+
+    /**
+     * A breach names the oldest rows it counted, so they can be traced once the worker has caught
+     * up (Sentry BATCH-61 could not be). A table given with an alias is read through the alias.
+     */
+    public function test_backlog_breach_logs_the_oldest_pending_ids(): void
+    {
+        $this->seedBackgroundTask(Carbon::now()->subMinutes(30));
+        $this->seedBackgroundTask(Carbon::now()->subMinutes(20));
+        $this->seedBackgroundTask(Carbon::now()->subMinutes(1));
+        $oldest = DB::table('background_tasks')->where('created_at', '<', Carbon::now()->subMinutes(10))
+            ->whereNull('processed_at')->orderBy('created_at')->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        $logged = [];
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Log\Events\MessageLogged::class, function ($e) use (&$logged) {
+            if (str_contains($e->message, 'test:backlog')) {
+                $logged[] = $e->context['ids'] ?? null;
+            }
+        });
+
+        $check = new BacklogCheck(
+            'test:backlog',
+            'background_tasks as bt',
+            'bt.created_at',
+            10,
+            fn ($q) => $q->whereNull('bt.processed_at')->whereNull('bt.failed_at')->where('bt.attempts', '<', 3),
+        );
+        $result = $check->evaluate(Carbon::now());
+
+        $this->assertTrue($result->isBreach(), $result->message);
+        $this->assertCount(1, $logged);
+        $this->assertSame($oldest, array_map('intval', $logged[0]), 'the rows counted, oldest first');
+    }
+
+    /** Every backlog check in the registry names its rows by a column its table has, or a breach would crash the monitor. */
+    public function test_every_registered_backlog_check_logs_by_a_real_column(): void
+    {
+        $seen = 0;
+        foreach ((new \App\Monitoring\ScheduledOutcomeRegistry())->checks() as $check) {
+            if (! $check instanceof BacklogCheck) {
+                continue;
+            }
+            $table = (new \ReflectionProperty($check, 'table'))->getValue($check);
+            $key = (new \ReflectionProperty($check, 'key'))->getValue($check);
+            $bare = preg_split('/\s+/', trim($table))[0];
+            $this->assertTrue(\Illuminate\Support\Facades\Schema::hasColumn($bare, $key), "{$check->slug()}: {$bare} has no {$key}");
+            $seen++;
+        }
+        $this->assertGreaterThan(3, $seen);
     }
 
     public function test_backlog_check_is_skipped_while_work_is_held_off_for_the_backup(): void
@@ -454,6 +505,78 @@ class ScheduledOutcomeChecksTest extends TestCase
         $result = $this->registeredCheck('push:daily-posts window')->evaluate(Carbon::now());
         $this->assertTrue($result->isBreach(), $result->message);
         $this->assertStringContainsString('overran', $result->message);
+    }
+
+    /**
+     * A reply waiting for its sender to say they still want a damaged or bulky item is left
+     * unprocessed on purpose, sometimes for days. That is not the chat processor stuck.
+     */
+    public function test_chat_backlog_ignores_a_reply_waiting_for_its_sender_to_confirm(): void
+    {
+        $now = Carbon::now();
+        DB::table('chat_messages')->where('processingrequired', 1)->update(['processingrequired' => 0]);
+
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+        $reply = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'date' => $now->copy()->subDay(),
+        ]);
+        $question = $this->createTestChatMessage($room, $poster, [
+            'type' => 'Prompt', 'processingrequired' => 0, 'processingsuccessful' => 0,
+        ]);
+        DB::table('chat_prompts')->insert([
+            'chatmsgid' => $question->id, 'userid' => $replier->id, 'heldchatmsgid' => $reply->id,
+            'kind' => 'confirm_reply', 'created_at' => $now,
+        ]);
+
+        $check = $this->registeredCheck('chats:process-incoming');
+        $this->assertTrue($check->evaluate($now)->isOk(), 'waiting for an answer is not a backlog');
+
+        // What the replier wrote after it, while the question is open, waits behind it and is not backlog either.
+        $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'date' => $now->copy()->subHours(5),
+        ]);
+        $this->assertTrue($check->evaluate($now)->isOk(), 'a message behind the question is not a backlog');
+
+        // Answered a moment ago, it became the processor's job a moment ago, however old the
+        // reply itself is. The processor runs every minute, so it has not had its turn yet
+        // (Sentry BATCH-61: replies answered in the two minutes before a check, counted as
+        // a stuck worker).
+        DB::table('chat_prompts')->where('chatmsgid', $question->id)->update(['answered_at' => $now->copy()->subMinutes(2)]);
+        $this->assertTrue($check->evaluate($now)->isOk(), 'a reply released two minutes ago is not a backlog');
+
+        // Still waiting long after the answer, it is a real backlog.
+        DB::table('chat_prompts')->where('chatmsgid', $question->id)->update(['answered_at' => $now->copy()->subMinutes(20)]);
+        $this->assertTrue($check->evaluate($now)->isBreach());
+    }
+
+    /**
+     * A backfill writes history rows dated from the join they record, months ago, for
+     * memberships:process to pick up within the minute. Their join date is not how long they
+     * have waited, so they are not a backlog; a row that joined within the last day and is still
+     * waiting is.
+     */
+    public function test_membership_backlog_ignores_backfilled_rows_dated_from_an_old_join(): void
+    {
+        $now = Carbon::now();
+        DB::table('memberships_history')->where('processingrequired', 1)->update(['processingrequired' => 0]);
+        $user = $this->createTestUser();
+        $group = $this->createTestGroup();
+
+        DB::table('memberships_history')->insert([
+            'userid' => $user->id, 'groupid' => $group->id, 'collection' => Membership::COLLECTION_APPROVED,
+            'processingrequired' => 1, 'added' => $now->copy()->subMonths(3),
+        ]);
+
+        $check = $this->registeredCheck('memberships:process');
+        $this->assertTrue($check->evaluate($now)->isOk(), 'a backfilled row is not a backlog');
+
+        DB::table('memberships_history')->insert([
+            'userid' => $user->id, 'groupid' => $group->id, 'collection' => Membership::COLLECTION_APPROVED,
+            'processingrequired' => 1, 'added' => $now->copy()->subHours(2),
+        ]);
+        $this->assertTrue($check->evaluate($now)->isBreach(), 'a recent join still waiting is');
     }
 
     private function seedDailySend(string $sentAtUtc): void

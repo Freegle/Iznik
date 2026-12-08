@@ -6,10 +6,19 @@ use App\Services\CharitySignupNotifyService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'charity:notify-signups')]
 class NotifySignupsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Charity Signup Notify';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
+    const CRON_TAB_DESCRIPTION = 'Notifies about new charity signups';
+
     protected $signature = 'charity:notify-signups
                             {--dry-run : Show what would be sent without emailing}';
 

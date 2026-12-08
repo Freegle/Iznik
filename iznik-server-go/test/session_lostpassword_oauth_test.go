@@ -49,8 +49,8 @@ func createOAuthOnlyUser(t *testing.T, prefix string) (uint64, string) {
 	email := fmt.Sprintf("%s@test.com", prefix)
 	fullname := fmt.Sprintf("OAuth User %s", prefix)
 
-	result := db.Exec("INSERT INTO users (firstname, lastname, fullname, systemrole) VALUES ('OAuth', ?, ?, 'User')",
-		prefix, fullname)
+	result := db.Exec("INSERT INTO users (firstname, lastname, fullname, systemrole) VALUES ('OAuth', ?, ?, ?)",
+		prefix, fullname, utils.SYSTEMROLE_USER)
 	require.NoError(t, result.Error)
 
 	var userID uint64
@@ -92,4 +92,44 @@ func TestLostPasswordOAuthOnlyUserReturnsNoPasswordStatus(t *testing.T) {
 		assert.Equal(t, true, socialSignin,
 			"socialSignin must be true for OAuth-only accounts")
 	}
+}
+
+// A member who joined with Google or Facebook signs in with that button, not a
+// password. The response names the provider so the page can tell them which
+// button to use, and no login link is sent.
+func TestLostPasswordSocialOnlyUserIsToldWhichProvider(t *testing.T) {
+	for _, loginType := range []string{utils.LOGIN_TYPE_GOOGLE, utils.LOGIN_TYPE_FACEBOOK} {
+		t.Run(loginType, func(t *testing.T) {
+			prefix := uniquePrefix("lostpass_provider_" + loginType)
+			userID, email := createOAuthOnlyUser(t, prefix)
+			db := database.DBConn
+			require.NoError(t, db.Exec("UPDATE users_logins SET type = ? WHERE userid = ?", loginType, userID).Error)
+
+			result := postLostPassword(t, email)
+
+			assert.Equal(t, float64(1), result["ret"])
+			assert.Equal(t, true, result["socialSignin"])
+			assert.Equal(t, []interface{}{loginType}, result["providers"],
+				"the response must say which provider the member joined with")
+			assert.NotContains(t, result["status"], "Yahoo", "there is no Yahoo sign in any more")
+
+			var taskCount int64
+			db.Raw("SELECT COUNT(*) FROM background_tasks WHERE task_type = 'email_forgot_password' AND JSON_EXTRACT(data, '$.user_id') = ?", userID).Scan(&taskCount)
+			assert.Equal(t, int64(0), taskCount, "no login link is sent to a member who signs in with "+loginType)
+		})
+	}
+}
+
+func TestLostPasswordSocialOnlyUserWithBothProvidersIsToldBoth(t *testing.T) {
+	prefix := uniquePrefix("lostpass_both")
+	userID, email := createOAuthOnlyUser(t, prefix)
+	db := database.DBConn
+	require.NoError(t, db.Exec("INSERT INTO users_logins (userid, type, uid, credentials) VALUES (?, ?, ?, ?)",
+		userID, utils.LOGIN_TYPE_FACEBOOK, prefix+"-fb", "fb-token-test").Error)
+
+	result := postLostPassword(t, email)
+
+	assert.Equal(t, float64(1), result["ret"])
+	assert.Equal(t, []interface{}{utils.LOGIN_TYPE_FACEBOOK, utils.LOGIN_TYPE_GOOGLE}, result["providers"],
+		"each provider is named once, in a stable order")
 }

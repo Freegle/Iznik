@@ -3,6 +3,7 @@ import { shallowMount, flushPromises } from '@vue/test-utils'
 import { ref, defineComponent } from 'vue'
 import LoginModal from '~/components/LoginModal.vue'
 import { SocialLogin } from '@capgo/capacitor-social-login'
+import { action } from '~/composables/useClientLog'
 import * as Sentry from '@sentry/browser'
 import { LoginError, SignUpError } from '~/api/APIErrors'
 
@@ -27,8 +28,8 @@ const {
   mockLoggedInEver,
   mockLoginType,
   mockForceLogin,
-  mockMarketingConsent,
-  mockSetMarketingConsent,
+  mockMarketingConsentTicked,
+  mockSetMarketingConsentTicked,
   mockModtools,
   mockAppOutOfDate,
   mockIsApp,
@@ -39,6 +40,7 @@ const {
   mockRouterPush,
   mockBandit,
   mockLoginTele,
+  mockRoute,
 } = vi.hoisted(() => {
   return {
     mockLogin: vi.fn().mockResolvedValue(),
@@ -47,8 +49,8 @@ const {
     mockLoggedInEver: { value: false },
     mockLoginType: { value: null },
     mockForceLogin: { value: false },
-    mockMarketingConsent: { value: true },
-    mockSetMarketingConsent: vi.fn(),
+    mockMarketingConsentTicked: { value: false },
+    mockSetMarketingConsentTicked: vi.fn(),
     mockModtools: { value: false },
     mockAppOutOfDate: { value: false },
     mockIsApp: { value: false },
@@ -59,14 +61,35 @@ const {
     mockRouterPush: vi.fn(),
     mockBandit: { chosen: vi.fn(), shown: vi.fn() },
     mockLoginTele: { submit: vi.fn(), forgot: vi.fn(), used: vi.fn() },
+    mockRoute: { path: '/', params: {} },
   }
 })
 
+vi.mock('~/composables/useClientLog', () => ({ action: vi.fn() }))
 vi.mock('~/composables/useLoginTelemetry', () => ({
   useLoginTelemetry: (refs) => {
     mockLoginTele.used(refs)
     return mockLoginTele
   },
+}))
+
+// The experiment arm. The modal asks for it with flowArm(FlowName.LOGIN, 'join-name-optional').
+const { mockFlowArm } = vi.hoisted(() => ({
+  mockFlowArm: vi.fn(() => null),
+}))
+
+vi.mock('~/composables/useFlowTelemetry', () => ({
+  FlowName: { LOGIN: 'login' },
+  flowArm: (...args) => mockFlowArm(...args),
+}))
+
+// A member who joins in arm b is asked for a name when they next post or reply.
+const { mockMarkAskNameLater } = vi.hoisted(() => ({
+  mockMarkAskNameLater: vi.fn(() => Promise.resolve()),
+}))
+
+vi.mock('~/composables/useAskName', () => ({
+  useAskName: () => ({ markAskNameLater: mockMarkAskNameLater }),
 }))
 
 // Mock stores with getter syntax for reactive values
@@ -98,10 +121,10 @@ vi.mock('~/stores/auth', () => ({
 
 vi.mock('~/stores/misc', () => ({
   useMiscStore: () => ({
-    get marketingConsent() {
-      return mockMarketingConsent.value
+    get marketingConsentTicked() {
+      return mockMarketingConsentTicked.value
     },
-    setMarketingConsent: mockSetMarketingConsent,
+    setMarketingConsentTicked: mockSetMarketingConsentTicked,
     get modtools() {
       return mockModtools.value
     },
@@ -161,11 +184,11 @@ vi.mock('#imports', async () => {
   return {
     ...actual,
     useRoute: () => ({
-      params: {},
+      params: mockRoute.params,
       query: {},
-      path: '/',
+      path: mockRoute.path,
       name: 'index',
-      fullPath: '/',
+      fullPath: mockRoute.path,
       matched: [],
       redirectedFrom: undefined,
       meta: {},
@@ -201,11 +224,11 @@ vi.mock('#app', async () => {
 })
 
 globalThis.__testUseRoute = () => ({
-  params: {},
+  params: mockRoute.params,
   query: {},
-  path: '/',
+  path: mockRoute.path,
   name: 'index',
-  fullPath: '/',
+  fullPath: mockRoute.path,
   matched: [],
   redirectedFrom: undefined,
   meta: {},
@@ -232,6 +255,7 @@ vi.mock('@capgo/capacitor-social-login', () => ({
 vi.mock('@sentry/browser', () => ({
   captureException: vi.fn(),
   captureMessage: vi.fn(),
+  addBreadcrumb: vi.fn(),
 }))
 
 // Mock Apple sign in
@@ -245,6 +269,7 @@ describe('LoginModal', () => {
   let wrapper = null
 
   beforeEach(() => {
+    mockMarkAskNameLater.mockClear()
     vi.clearAllMocks()
 
     // Reset mock data
@@ -254,13 +279,17 @@ describe('LoginModal', () => {
     mockLoggedInEver.value = false
     mockLoginType.value = null
     mockForceLogin.value = false
-    mockMarketingConsent.value = true
+    mockMarketingConsentTicked.value = false
     mockAppOutOfDate.value = false
     mockIsApp.value = false
     mockIsiOS.value = false
     mockMe.value = null
     mockLoggedIn.value = false
     mockRouterPush.mockReset()
+    mockFlowArm.mockReset()
+    mockFlowArm.mockReturnValue(null)
+    mockRoute.path = '/'
+    mockRoute.params = {}
 
     // Mock window objects for social login
     global.window.FB = {
@@ -293,6 +322,10 @@ describe('LoginModal', () => {
       attachTo: document.body,
       global: {
         stubs: {
+          ExternalLink: {
+            template: '<a :href="href"><slot /></a>',
+            props: ['href'],
+          },
           'b-modal': {
             template: `
               <div v-if="modelValue" class="b-modal" :id="id">
@@ -771,6 +804,36 @@ describe('LoginModal', () => {
         email: 'test@example.com',
         password: 'password123',
       })
+      // They gave a name, so nobody asks for one later.
+      expect(mockMarkAskNameLater).not.toHaveBeenCalled()
+    })
+
+    it('signs up on the community when on its join page', async () => {
+      // Every logged-out Join lands on /explore/join/<id>, so the account is created on that
+      // community with added_origin signup (PutUser's groupid and origin).
+      mockRoute.path = '/explore/join/123'
+      mockRoute.params = { id: '123' }
+      const wrapper = createWrapper()
+      await flushPromises()
+
+      await wrapper.find('input[name="fullname"]').setValue('Test User')
+      await wrapper.find('.email-validator').setValue('test@example.com')
+      await wrapper.find('.password-entry').setValue('password123')
+      await flushPromises()
+
+      await wrapper.find('form').trigger('submit', {
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+      })
+      await flushPromises()
+
+      expect(mockSignUp).toHaveBeenCalledWith({
+        displayname: 'Test User',
+        email: 'test@example.com',
+        password: 'password123',
+        groupid: 123,
+        origin: 'signup',
+      })
     })
 
     it('shows error when sign up fails', async () => {
@@ -818,6 +881,86 @@ describe('LoginModal', () => {
 
       // When name is missing but email/password present, it tries login instead (confused user case)
       expect(mockLogin).toHaveBeenCalled()
+    })
+  })
+
+  describe('experiment join-name-optional', () => {
+    beforeEach(() => {
+      mockLoggedInEver.value = false
+      mockForceLogin.value = true
+    })
+
+    async function submitJoin(w) {
+      await w.find('.email-validator').setValue('test@example.com')
+      await w.find('.password-entry').setValue('password123')
+      await flushPromises()
+      await w.find('form').trigger('submit', {
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+      })
+      await flushPromises()
+    }
+
+    it('control keeps the name box and asks for the arm', async () => {
+      const w = createWrapper()
+      await flushPromises()
+
+      expect(mockFlowArm).toHaveBeenCalledWith('login', 'join-name-optional')
+      expect(w.find('input[name="fullname"]').exists()).toBe(true)
+    })
+
+    it('control without a name still treats the form as a sign-in', async () => {
+      mockFlowArm.mockReturnValue('a')
+      const w = createWrapper()
+      await flushPromises()
+
+      await submitJoin(w)
+
+      expect(mockLogin).toHaveBeenCalled()
+      expect(mockSignUp).not.toHaveBeenCalled()
+    })
+
+    it('arm b hides the name box', async () => {
+      mockFlowArm.mockReturnValue('b')
+      const w = createWrapper()
+      await flushPromises()
+
+      expect(w.find('input[name="fullname"]').exists()).toBe(false)
+      expect(w.find('.email-validator').exists()).toBe(true)
+      expect(w.find('.password-entry').exists()).toBe(true)
+    })
+
+    it('arm b signs up with no displayname and does not try a login', async () => {
+      mockFlowArm.mockReturnValue('b')
+      const w = createWrapper()
+      await flushPromises()
+
+      await submitJoin(w)
+
+      expect(mockLogin).not.toHaveBeenCalled()
+      expect(mockSignUp).toHaveBeenCalledWith({
+        email: 'test@example.com',
+        password: 'password123',
+      })
+      // No name was given, so they are asked for one when they next post or reply.
+      expect(mockMarkAskNameLater).toHaveBeenCalledTimes(1)
+    })
+
+    it('arm b still asks for an email and a password', async () => {
+      mockFlowArm.mockReturnValue('b')
+      const w = createWrapper()
+      await flushPromises()
+
+      await w.find('.email-validator').setValue('test@example.com')
+      await flushPromises()
+      await w.find('form').trigger('submit', {
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+      })
+      await flushPromises()
+
+      expect(mockSignUp).not.toHaveBeenCalled()
+      expect(w.text()).toContain('Please fill out the form.')
     })
   })
 
@@ -968,6 +1111,53 @@ describe('LoginModal', () => {
           }),
         })
       )
+    })
+
+    it.each([
+      'Login cancelled',
+      'Google Sign-In cancelled by user',
+      'The user canceled the sign-in flow.',
+    ])('does not report a member backing out: %s', async (message) => {
+      mockIsiOS.value = true
+      SocialLogin.login.mockRejectedValue(new Error(message))
+
+      await clickFacebook()
+
+      expect(Sentry.captureException).not.toHaveBeenCalled()
+      expect(action).not.toHaveBeenCalled()
+    })
+
+    it('counts a phone with no Apple ID or Google account in the logs, with a breadcrumb, not as an error', async () => {
+      mockIsiOS.value = true
+      SocialLogin.login.mockRejectedValue(new Error('No credentials available'))
+
+      await clickFacebook()
+
+      expect(Sentry.captureException).not.toHaveBeenCalled()
+      expect(Sentry.addBreadcrumb).toHaveBeenCalledWith(
+        expect.objectContaining({
+          category: 'social-login',
+          data: { provider: 'facebook', platform: 'ios-app' },
+        })
+      )
+      expect(action).toHaveBeenCalledWith(
+        'social_login_device_unavailable',
+        expect.objectContaining({
+          provider: 'facebook',
+          platform: 'ios-app',
+        })
+      )
+    })
+
+    it('still reports a request that was cancelled, which is not the member backing out', async () => {
+      mockIsiOS.value = true
+      SocialLogin.login.mockRejectedValue(
+        new Error('The request was cancelled')
+      )
+
+      await clickFacebook()
+
+      expect(Sentry.captureException).toHaveBeenCalled()
     })
 
     it('reports a login that returns no token at all', async () => {
@@ -1149,12 +1339,26 @@ describe('LoginModal', () => {
       expect(wrapper.find('input[type="checkbox"]').exists()).toBe(true)
     })
 
-    it('checkbox is checked by default', async () => {
-      mockMarketingConsent.value = true
+    it('reflects what the store holds', async () => {
+      mockMarketingConsentTicked.value = true
       const wrapper = createWrapper()
       await flushPromises()
-      const checkbox = wrapper.find('input[type="checkbox"]')
-      expect(checkbox.element.checked).toBe(true)
+      expect(wrapper.find('input[type="checkbox"]').element.checked).toBe(true)
+    })
+
+    it('records an untick, which the next user fetch then leaves alone', async () => {
+      mockMarketingConsentTicked.value = true
+      const wrapper = createWrapper()
+      await flushPromises()
+      await wrapper.find('input[type="checkbox"]').setValue(false)
+      expect(mockSetMarketingConsentTicked).toHaveBeenCalledWith(false)
+    })
+
+    it('records a tick for the next user fetch to save', async () => {
+      const wrapper = createWrapper()
+      await flushPromises()
+      await wrapper.find('input[type="checkbox"]').setValue(true)
+      expect(mockSetMarketingConsentTicked).toHaveBeenCalledWith(true)
     })
   })
 
@@ -1170,20 +1374,28 @@ describe('LoginModal', () => {
   })
 
   describe('component initialization', () => {
-    it('sets marketing consent to true on mount if not set', async () => {
-      mockMarketingConsent.value = null
+    it('ticks the marketing consent box the first time the form is shown', async () => {
+      mockMarketingConsentTicked.value = null
       mockForceLogin.value = true
       createWrapper()
       await flushPromises()
-      expect(mockSetMarketingConsent).toHaveBeenCalledWith(true)
+      expect(mockSetMarketingConsentTicked).toHaveBeenCalledWith(true)
     })
 
-    it('does not override existing marketing consent', async () => {
-      mockMarketingConsent.value = false
+    it('ticks nothing while the form is not shown', async () => {
+      mockMarketingConsentTicked.value = null
+      mockForceLogin.value = false
+      createWrapper()
+      await flushPromises()
+      expect(mockSetMarketingConsentTicked).not.toHaveBeenCalled()
+    })
+
+    it('leaves a box the member has unticked alone when the form is shown again', async () => {
+      mockMarketingConsentTicked.value = false
       mockForceLogin.value = true
       createWrapper()
       await flushPromises()
-      expect(mockSetMarketingConsent).not.toHaveBeenCalled()
+      expect(mockSetMarketingConsentTicked).not.toHaveBeenCalled()
     })
   })
 
@@ -1264,6 +1476,18 @@ describe('LoginModal', () => {
 
       expect(wrapper.text()).toContain("Google sign in isn't loading")
       expect(wrapper.text()).not.toContain('above instead')
+    })
+
+    it('does not send a member who joined with Google to Forgot password', async () => {
+      // Forgot password turns a Google-only account back to the Google button,
+      // so pointing there from here would go round in a circle.
+      const wrapper = await openWithGmail()
+
+      await vi.advanceTimersByTimeAsync(10000)
+
+      expect(wrapper.text()).toContain('reload the page')
+      expect(wrapper.text()).toContain('support@ilovefreegle.org')
+      expect(wrapper.text()).not.toContain('If you have never set a password')
     })
 
     it('reports the failure, so it does not need a support ticket to find', async () => {

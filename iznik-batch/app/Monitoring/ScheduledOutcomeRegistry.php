@@ -2,6 +2,7 @@
 
 namespace App\Monitoring;
 
+use App\Models\ChatMessage;
 use App\Models\MessageGroup;
 use App\Monitoring\Checks\BacklogCheck;
 use App\Monitoring\Checks\CallbackCheck;
@@ -118,7 +119,7 @@ class ScheduledOutcomeRegistry
                 ->enabledWhen(fn () => trim((string) config('freegle.digest.daily_allowlist', '')) !== '')
                 ->activeBetween(13, 24, $tz),
 
-            // tn:sync (every minute) ingests TrashNothing posts into `messages`,
+            // tn:sync (every ten seconds) ingests TrashNothing posts into `messages`,
             // stamping messages.tnpostid. TN is a high-volume feed, so a window
             // with NO post at all means either TN is down/returning nothing or
             // our ingestion is failing every cycle — the two cases this alert
@@ -211,20 +212,38 @@ class ScheduledOutcomeRegistry
             // handful of posts can never be embedded (about 0.8% of live posts at the last
             // count), and once they age past it they stop counting, so they cannot hold the
             // check red forever.
+            //
+            // An edit drops the post's embedding so that it is made again from the new text, and
+            // the post waits from the edit, not from when it arrived. On 7 Dec 2026 a moderator
+            // edited ten posts that had arrived five hours earlier, and they counted as ten posts
+            // passed over for five hours until the next run embedded them (Sentry BATCH-9Z). A
+            // moderator approving or reverting a member's edit drops it too, and stamps only
+            // messages_edits. An edited post counts within the lookback from its edit as well.
             (new BacklogCheck(
                 'embeddings:generate',
                 'messages_spatial as ms',
                 'ms.arrival',
                 (int) config('freegle.monitoring.embeddings_lag_max_age_minutes', 30),
-                fn ($q) => $q
+                fn ($q, CarbonInterface $cutoff) => $q
                     ->leftJoin('messages_embeddings as me', 'me.msgid', '=', 'ms.msgid')
+                    ->join('messages as m', 'm.id', '=', 'ms.msgid')
+                    ->where(fn ($w) => $w->whereNull('m.editedat')->orWhere('m.editedat', '<', $cutoff))
+                    ->whereNotExists(fn ($e) => $e->from('messages_edits as med')
+                        ->whereColumn('med.msgid', 'ms.msgid')
+                        ->where(fn ($w) => $w->where('med.approvedat', '>=', $cutoff)->orWhere('med.revertedat', '>=', $cutoff)))
                     ->whereNull('me.msgid')
                     ->where('ms.successful', 0)
                     ->where('ms.promised', 0)
-                    ->where('ms.arrival', '>=', Carbon::now()->subHours(
-                        (int) config('freegle.monitoring.embeddings_lag_lookback_hours', 6)
-                    )),
+                    ->where(function ($w) {
+                        $horizon = Carbon::now()->subHours((int) config('freegle.monitoring.embeddings_lag_lookback_hours', 6));
+                        $w->where('ms.arrival', '>=', $horizon)
+                            ->orWhere('m.editedat', '>=', $horizon)
+                            ->orWhereExists(fn ($e) => $e->from('messages_edits as meh')
+                                ->whereColumn('meh.msgid', 'ms.msgid')
+                                ->where(fn ($a) => $a->where('meh.approvedat', '>=', $horizon)->orWhere('meh.revertedat', '>=', $horizon)));
+                    }),
                 (int) config('freegle.monitoring.embeddings_lag_threshold', 5),
+                key: 'msgid',
             ))
                 ->describedAs('New live posts getting embedded for vector search')
                 ->inCategory('cursor-staleness'),
@@ -279,10 +298,27 @@ class ScheduledOutcomeRegistry
                 'background_tasks',
                 'created_at',
                 (int) config('freegle.monitoring.background_tasks_max_age_minutes', 10),
-                fn ($q) => $q->whereNull('processed_at')->whereNull('failed_at')->where('attempts', '<', 3),
+                // A referral to Support waits for support:first-pass, which has its own check below.
+                fn ($q) => $q->whereNull('processed_at')->whereNull('failed_at')->where('attempts', '<', 3)
+                    ->where('task_type', '!=', \App\Models\BackgroundTask::TASK_REFER_TO_SUPPORT),
                 (int) config('freegle.monitoring.background_tasks_backlog_threshold', 0),
             ))
                 ->describedAs('Go-API background task queue not backing up')
+                ->inCategory('cursor-staleness'),
+
+            // support:first-pass runs the AI first pass for each chat referred to Support and sends
+            // Support its one mail. The command mails a referral that has waited 60 minutes whatever
+            // the helper is doing, so one still unprocessed after 70 means the command is stuck and
+            // Support has not been told.
+            (new BacklogCheck(
+                'support:first-pass',
+                'background_tasks',
+                'created_at',
+                70,
+                fn ($q) => $q->where('task_type', \App\Models\BackgroundTask::TASK_REFER_TO_SUPPORT)
+                    ->whereNull('processed_at')->whereNull('failed_at'),
+            ))
+                ->describedAs('Referrals to Support being mailed')
                 ->inCategory('cursor-staleness'),
 
             // ripple:expand (every minute) advances rippling_reach rows whose
@@ -303,6 +339,7 @@ class ScheduledOutcomeRegistry
                 (int) config('freegle.monitoring.ripple_backlog_max_age_minutes', 1440),
                 fn ($q) => $q->where('status', 'expanding'),
                 (int) config('freegle.monitoring.ripple_backlog_threshold', 50),
+                key: 'msgid',
             ))
                 ->describedAs('Ripple expansion backlog not silently rotting')
                 ->inCategory('cursor-staleness')
@@ -331,32 +368,44 @@ class ScheduledOutcomeRegistry
                     ->whereNull('m.deleted')
                     ->whereNotNull('m.fromuser')
                     ->whereNull('u.deleted'),
+                key: 'msgid',
             ))
                 ->describedAs('Content-check moderation queue not backing up')
                 ->inCategory('cursor-staleness'),
 
             // chats:process-incoming (every minute) clears processingrequired
             // on every visited chat message (success or fail). A row still
-            // flagged past $backlogMin = the chat processor is stuck.
+            // flagged past $backlogMin = the chat processor is stuck. A reply
+            // waiting for its sender to confirm it (chat_prompts.heldchatmsgid),
+            // and what the sender wrote after it while the question is open, are
+            // left flagged on purpose, so they are not backlog. Once the sender
+            // answers, the wait runs from the answer: a reply written hours ago
+            // and answered a minute ago has waited a minute.
             (new BacklogCheck(
                 'chats:process-incoming',
                 'chat_messages',
                 'date',
                 $backlogMin,
-                fn ($q) => $q->where('processingrequired', 1),
+                fn ($q, CarbonInterface $cutoff) => $q->where('processingrequired', 1)
+                    // keep-raw: the shared correlated EXISTS of ChatMessage::heldByQuestionSql, which two subqueries over chat_prompts and an OR make impossible to state with the builder.
+                    ->whereRaw('NOT '.ChatMessage::heldOrReleasedSinceSql('chat_messages'), [$cutoff, $cutoff]),
             ))
                 ->describedAs('Incoming chat-message processing queue not backing up')
                 ->inCategory('cursor-staleness'),
 
             // memberships:process (every minute) clears processingrequired on
             // every history row it visits. A row still flagged past $backlogMin
-            // = welcome-mail / review processing is stuck.
+            // = welcome-mail / review processing is stuck. added is the join
+            // date, and a backfill writes rows dated from joins months ago, so
+            // only rows that joined within the last day count: a stuck worker
+            // still leaves those behind.
             (new BacklogCheck(
                 'memberships:process',
                 'memberships_history',
                 'added',
                 $backlogMin,
-                fn ($q) => $q->where('processingrequired', 1),
+                fn ($q) => $q->where('processingrequired', 1)
+                    ->where('added', '>=', now()->subDay()),
             ))
                 ->describedAs('Membership-history processing queue not backing up')
                 ->inCategory('cursor-staleness'),

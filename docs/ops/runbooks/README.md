@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-10-07
+last_reviewed: 2026-11-11
 owner: Freegle dev team
 ---
 
@@ -43,6 +43,13 @@ Uploaded photos go to a local spool and on to an S3-compatible object store with
 minute or two. [The runbook](images-to-object-storage.md) covers how reads are answered,
 the bucket check, and what happens if the bucket is unreachable.
 
+## Archived images off Azure
+
+The photos V1 archived to Azure are copied into our bucket a little at a time, never faster
+than Azure's free monthly transfer allows, measured from Azure's own figures. Any charge stops
+the copy until a person looks. [The runbook](azure-archive-migration.md) covers setting it up,
+watching it, and closing the account at the end.
+
 ## Deployment spend optimisation
 
 A recurring, mostly disk-focused sweep to keep hosting spend down: reclaim wasted space,
@@ -53,6 +60,15 @@ host after any change).
 
 - Full steps: **[deployment-spend-optimisation.md](deployment-spend-optimisation.md)**.
 - Run roughly monthly, or when a host crosses ~75% disk use.
+
+## Quarterly Royal Mail address data (PAF)
+
+Every three months AFD email the board an unlock key for the new Royal Mail address release.
+An Admin opens the PAF Database Update row on SysAdmin, Housekeeping, and pastes it in. The
+server downloads, unlocks and applies the release in the background; the pop-up shows its
+progress.
+
+- Full steps: **[paf-address-data.md](paf-address-data.md)**.
 
 ## Annual AGM category on Discourse
 
@@ -128,6 +144,28 @@ batch host with `lockdown:on`. Nothing lifts on its own; lifting is a sequence o
 - Full steps: **[lockdown.md](lockdown.md)**.
 - Check the "Taking effect" list after pressing: every batch job should tick within
   seconds, and "Sent since the press" should stay at 0.
+
+## A "possible chat scam wave" mail arrives
+
+`chat:scam-wave-detect` runs every 15 minutes and mails geeks@ when the same chat text
+comes from many senders. The mail quotes the text, so read that first: it is often members
+saying the same ordinary thing.
+
+- How to read it and what to do: **[chat-scam-wave.md](chat-scam-wave.md)**.
+
+## The weekly "Server sizing" mail
+
+`servers:rightsize-report` mails it every Monday. It says whether each rented server is the
+right size and which disks are filling. It only reads; a resize is yours to do.
+
+- How to read it and what to check before acting: **[server-right-sizing.md](server-right-sizing.md)**.
+
+## Claude broker on the docker host
+
+The AI support helper and Community News reach Freegle's Claude accounts through a broker
+container, `claude-broker`, rather than holding a token themselves.
+
+- Full steps: **[claude-broker.md](claude-broker.md)**.
 
 ## Adding a runbook
 

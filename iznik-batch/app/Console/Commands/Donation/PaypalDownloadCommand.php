@@ -5,6 +5,7 @@ namespace App\Console\Commands\Donation;
 use App\Services\PaypalDownloadService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Fallback PayPal donation downloader (V1 cron/paypal_download.php). The IPN
@@ -13,6 +14,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'donations:paypal-download')]
 class PaypalDownloadCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'PayPal Download (fallback)';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    const CRON_TAB_DESCRIPTION = 'Fallback: scans the last 30 days of PayPal NVP TransactionSearch results and upserts donations the IPN missed';
+
     protected $signature = 'donations:paypal-download';
 
     protected $description = 'Fallback: download recent PayPal donations the IPN missed into users_donations (V1 paypal_download.php)';

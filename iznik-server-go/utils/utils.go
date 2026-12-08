@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"io"
 	"math"
 	"regexp"
 	"strconv"
@@ -107,6 +108,7 @@ const POSTING_STATUS_DEFAULT = "DEFAULT"
 const SPAM_COLLECTION_SPAMMER = "Spammer"
 const SPAM_COLLECTION_PENDING_ADD = "PendingAdd"
 const SPAM_COLLECTION_PENDING_REMOVE = "PendingRemove"
+const SPAM_COLLECTION_WHITELISTED = "Whitelisted"
 
 // `\\b` is the regex engine's word-boundary. A single `\b` in a normal Go
 // string literal is the backspace character (0x08), which would never match
@@ -168,6 +170,27 @@ const PROMPT_KIND_DEADLINE = "deadline"
 const PROMPT_KIND_VIEWS = "views"
 const PROMPT_KIND_PHOTO = "photo"
 
+// PROMPT_KIND_CONFIRM_REPLY asks a replier, and only them, whether they still want an offer
+// that looks damaged or too big to carry. Their reply waits for the answer - see
+// chat/replyconfirm.go.
+const PROMPT_KIND_CONFIRM_REPLY = "confirm_reply"
+
+// ReplyHeldByQuestionSQL is a SQL condition that is true for a chat message, aliased m, that a reply confirmation
+// (PROMPT_KIND_CONFIRM_REPLY) is holding or has refused: the reply the question names, and what its sender wrote in that chat
+// while the question was open. Such a message is not a reply the poster has, so every count of replies puts NOT in front
+// of it. A yes releases them, so only a question still open, or answered other than yes, holds them. The dates bound the
+// further messages to the time the question was open, with 2 seconds of slack because MySQL rounds the Go clock up to the
+// next second: what the sender writes after a no, or after the three days, is an
+// ordinary message. It has no placeholders. The batch has a twin, ChatMessage::heldByQuestionSql; keep the two the same.
+func ReplyHeldByQuestionSQL(m string) string {
+	state := "(cpr.answered_at IS NULL OR cpr.answer <> 'yes')"
+
+	return "(EXISTS (SELECT 1 FROM chat_prompts cpr WHERE cpr.heldchatmsgid = " + m + ".id AND cpr.kind = '" + PROMPT_KIND_CONFIRM_REPLY + "' AND " + state + ")" +
+		" OR EXISTS (SELECT 1 FROM chat_prompts cpr INNER JOIN chat_messages cph ON cph.id = cpr.heldchatmsgid" +
+		" WHERE cpr.userid = " + m + ".userid AND cpr.kind = '" + PROMPT_KIND_CONFIRM_REPLY + "' AND cph.chatid = " + m + ".chatid AND cph.id < " + m + ".id AND " + state +
+		" AND " + m + ".date <= COALESCE(cpr.answered_at, cpr.expires_at, '9999-01-01 00:00:00') + INTERVAL 2 SECOND))"
+}
+
 const NEWSFEED_TYPE_ALERT = "Alert"
 const NEWSFEED_TYPE_COMMUNITY_EVENT = "CommunityEvent"
 const NEWSFEED_TYPE_VOLUNTEER_OPPORTUNITY = "VolunteerOpportunity"
@@ -200,6 +223,12 @@ const NEWSFEED_MODSTATUS_SUPPRESSED = "Suppressed"
 const CHATMODSTATUS_MODERATED = "Moderated"
 const CHATMODSTATUS_UNMODERATED = "Unmoderated"
 const CHATMODSTATUS_FULLY = "Fully"
+
+// users.newsfeedmodstatus - how a member's chitchat posts are handled.
+// 'Suppressed' hides them from everyone else; 'Moderated' holds them for review.
+const NEWSFEEDMODSTATUS_UNMODERATED = "Unmoderated"
+const NEWSFEEDMODSTATUS_MODERATED = "Moderated"
+const NEWSFEEDMODSTATUS_SUPPRESSED = "Suppressed"
 
 const NEARBY = 50
 
@@ -258,8 +287,14 @@ func RandomHex(n int) string {
 // unsigned) where passing a hex string caused MySQL to silently coerce
 // to 0 or MAX uint64.
 func RandomUint64() uint64 {
+	return randomUint64From(rand.Reader)
+}
+
+// randomUint64From is RandomUint64 with the source of bytes passed in, so that a test can supply the
+// bytes that mask to zero.
+func randomUint64From(source io.Reader) uint64 {
 	var b [8]byte
-	rand.Read(b[:])
+	io.ReadFull(source, b[:])
 	// Mask to 53 bits: values in [0, 2^53-1] survive a JSON round-trip
 	// through a JavaScript Number without rounding.
 	v := binary.BigEndian.Uint64(b[:]) & ((uint64(1) << 53) - 1)
@@ -447,4 +482,16 @@ func TidyName(name string) string {
 	}
 
 	return name
+}
+
+// IsClearanceSQL is a SQL condition, true when the post whose id is m (a column or a
+// placeholder-free expression) is a clearance. A clearance is an Offer with
+// messages_bulk_items rows, but so is a post the auto-splitter turned into an item list,
+// and that one is an ordinary member's Offer: it stays in freebie alerts and partner feeds
+// and gets none of the clearance extras. So "has bulk items" no longer means "is a
+// clearance"; this does. Its batch twin is App\Support\ClearanceSql.
+// docs/developers/reference/auto-split.md.
+func IsClearanceSQL(m string) string {
+	return "(EXISTS (SELECT 1 FROM messages_bulk_items cbi WHERE cbi.msgid = " + m + ")" +
+		" AND NOT EXISTS (SELECT 1 FROM messages_autosplit cas WHERE cas.msgid = " + m + " AND cas.state = 'Split'))"
 }

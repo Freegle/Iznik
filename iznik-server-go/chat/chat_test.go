@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/utils"
@@ -338,4 +339,45 @@ func TestGetSnippetReportWithEmptyCommentFallsThrough(t *testing.T) {
 	assert.NotContains(t, snippet, "Reported:")
 	assert.Equal(t, 100, len(snippet))
 	assert.Equal(t, chatmsg[:100], snippet)
+}
+
+func TestGetSnippetCompletedWordingFollowsPostType(t *testing.T) {
+	// A WANTED that is completed is not "taken": the poster no longer needs it.
+	assert.Equal(t, "Item is no longer available", getSnippet(utils.CHAT_MESSAGE_COMPLETED, "", utils.OFFER))
+	assert.Equal(t, "No longer looking for this", getSnippet(utils.CHAT_MESSAGE_COMPLETED, "", utils.WANTED))
+	assert.Equal(t, "Thanks", getSnippet(utils.CHAT_MESSAGE_COMPLETED, "Thanks", utils.WANTED))
+}
+
+// A member whose name is split across firstname and lastname (fullname NULL) still
+// gets a chat name, and reading the NULL does not raise a scan error.
+func TestGetChatNameFallsBackToFirstAndLastName(t *testing.T) {
+	db := database.DBConn
+
+	row := map[string]interface{}{"firstname": "Pat", "lastname": "Example", "added": gorm.Expr("NOW()")}
+	require.NoError(t, db.Table("users").Create(row).Error)
+	otherID, _ := row["@id"].(int64)
+	require.NotZero(t, otherID)
+	t.Cleanup(func() { db.Exec("DELETE FROM users WHERE id = ?", otherID) })
+
+	name := getChatName(db, utils.CHAT_TYPE_USER2USER, 0, uint64(otherID), 1, 1)
+	assert.Equal(t, "Pat Example", name)
+
+	// An empty fullname is as good as NULL: it also falls back to the split name.
+	db.Exec("UPDATE users SET fullname = '' WHERE id = ?", otherID)
+	assert.Equal(t, "Pat Example", getChatName(db, utils.CHAT_TYPE_USER2USER, 0, uint64(otherID), 1, 1))
+}
+
+// A moderator sees a member-to-mods chat under the member's name. A member with no fullname is
+// named from their first and last name, and reading the NULL does not raise a scan error, which
+// was Sentry GO-9K from the ModTools chat review queue.
+func TestGetChatNameForModsFallsBackToFirstAndLastName(t *testing.T) {
+	db := database.DBConn
+
+	row := map[string]interface{}{"firstname": "Pat", "lastname": "Example", "added": gorm.Expr("NOW()")}
+	require.NoError(t, db.Table("users").Create(row).Error)
+	memberID, _ := row["@id"].(int64)
+	require.NotZero(t, memberID)
+	t.Cleanup(func() { db.Exec("DELETE FROM users WHERE id = ?", memberID) })
+
+	assert.Equal(t, "Pat Example", getChatName(db, utils.CHAT_TYPE_USER2MOD, 0, uint64(memberID), 0, 1))
 }

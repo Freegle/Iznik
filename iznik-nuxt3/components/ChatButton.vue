@@ -24,9 +24,13 @@
         </span>
       </b-button>
     </slot>
+    <span v-if="refused" class="small text-muted ms-1" data-test="chat-refused">
+      You can't contact this Trash Nothing member from this community.
+    </span>
   </div>
 </template>
 <script setup>
+import { ref } from 'vue'
 import { useChatStore } from '~/stores/chat'
 import { useMessageStore } from '~/stores/message'
 import { useMiscStore } from '~/stores/misc'
@@ -83,6 +87,9 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['click', 'sent'])
+
+// Set when ModTools may not start a chat with this member.
+const refused = ref(false)
 const chatStore = useChatStore()
 const messageStore = useMessageStore()
 const miscStore = useMiscStore()
@@ -99,13 +106,16 @@ const handleButtonClick = async (event) => {
   await openChat(null, null, null, openInNewTab)
 }
 
+// Resolves false when no chat could be opened, so nothing was sent; callers that hold a reply
+// must keep it in that case.
 const openChat = async (
   event,
   firstmessage,
   firstmsgid,
   openInNewTab,
   noNavigate = false,
-  replySource = null
+  replySource = null,
+  firstimageid = null
 ) => {
   emit('click')
   console.log(
@@ -121,6 +131,11 @@ const openChat = async (
     // mods; if we're in MT we pass the groupid and userid and it opens from us mods to the user.
     const chatuserid = miscStore.modtools ? props.userid : 0
     const chatid = await chatStore.openChatToMods(props.groupid, chatuserid)
+
+    if (!chatid && miscStore.modtools && chatuserid > 0) {
+      refused.value = true
+      return false
+    }
 
     if (openInNewTab && typeof window !== 'undefined' && window.open) {
       window.open(`/chats/${chatid}`, '_blank')
@@ -171,13 +186,37 @@ const openChat = async (
           throw e
         }
 
+        if (firstimageid) {
+          // The photo goes as its own message after the text, as it would if it
+          // were added from the chat. The reply has already reached them, so a
+          // failure here is logged rather than failing the reply.
+          try {
+            await chatStore.send(chatid, null, null, firstimageid)
+          } catch (e) {
+            action('chat_reply_photo_failed', {
+              error: e.message,
+              chat_id: chatid,
+              message_id: firstmsgid,
+            })
+          }
+        }
+
         if (firstmsgid) {
           // Update the message so that the reply count is updated. No need to wait.
           messageStore.fetch(firstmsgid, true)
         }
 
-        // Refresh the message so that our reply will show.
-        await chatStore.fetchMessages(chatid, true)
+        // Refresh the message so that our reply will show. The reply has already been delivered, so a
+        // failed refresh is logged rather than reported as a failed send, which would invite a duplicate.
+        try {
+          await chatStore.fetchMessages(chatid, true)
+        } catch (e) {
+          action('chat_reply_refresh_failed', {
+            error: e.message,
+            chat_id: chatid,
+            message_id: firstmsgid,
+          })
+        }
 
         emit('sent')
       }
@@ -214,8 +253,14 @@ const openChat = async (
         userid: props.userid,
         message_id: firstmsgid,
       })
+      return false
     }
+  } else {
+    // There is nobody to open a chat to, so nothing was sent.
+    return false
   }
+
+  return true
 }
 
 // Expose the openChat method so it can be called from parent components
