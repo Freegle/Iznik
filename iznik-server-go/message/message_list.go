@@ -154,6 +154,16 @@ func ListMessagesMT(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid collection")
 	}
 
+	// Searching by member matches names and email addresses, and the answer is the member's
+	// posts, so anybody who may run it can learn whose address contains a given fragment. It is
+	// for moderators of the community. The Approved list itself is public, so the check cannot
+	// sit with the other collections; without a community the search is confined to the
+	// communities the caller moderates, below.
+	if c.Query("subaction", "") == "searchmemb" && c.Query("search", "") != "" && groupid != 0 &&
+		!user.IsModOfGroup(myid, groupid) {
+		return fiber.NewError(fiber.StatusForbidden, "Not a moderator for this group")
+	}
+
 	var groupIDs []uint64
 	if groupid == 0 {
 		groupIDs = user.GetActiveModGroupIDs(myid)
