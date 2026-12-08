@@ -3,13 +3,66 @@ package session
 import (
 	"fmt"
 	stdlog "log"
+	"os"
+	"strings"
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/emailhygiene"
 	"github.com/freegle/iznik-server-go/user"
+	"github.com/golang-jwt/jwt/v4"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// emailUnverified reports whether a provider said, in so many words, that it has not verified
+// the address. Providers send a string ("false") or a boolean. Absent is not unverified: older
+// tokens and some providers leave the claim out.
+func emailUnverified(v interface{}) bool {
+	switch x := v.(type) {
+	case string:
+		return strings.EqualFold(x, "false")
+	case bool:
+		return !x
+	}
+	return false
+}
+
+// audienceAllowed checks the aud claim of a verified token against the comma-separated list
+// named by the environment variable. The signature only shows the provider issued the token; aud
+// shows it was issued to us. With the variable unset nothing is checked, so a deployment that
+// has not configured it behaves as before.
+func audienceAllowed(claims jwt.MapClaims, envName string) bool {
+	var allowed []string
+	for _, id := range strings.Split(os.Getenv(envName), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			allowed = append(allowed, id)
+		}
+	}
+	if len(allowed) == 0 {
+		return true
+	}
+
+	var got []string
+	switch aud := claims["aud"].(type) {
+	case string:
+		got = []string{aud}
+	case []interface{}:
+		for _, a := range aud {
+			if str, ok := a.(string); ok {
+				got = append(got, str)
+			}
+		}
+	}
+
+	for _, g := range got {
+		for _, a := range allowed {
+			if g == a {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // saveProfileImage inserts a profile picture URL for a user.
 // GetProfileRecord uses ORDER BY id DESC LIMIT 1, so the latest INSERT is always shown.
