@@ -375,6 +375,15 @@ names, such as `button` or `ad`. Started with `b`, it runs, counts members in bo
 real result, while no member ever sees the change. Pass `--arms` with the Go list's names, and after
 starting look for exposure rows in the variant arm.
 
+## A backlog check ages a row from when it was written, not from when it started waiting
+
+`BacklogCheck` counts rows older than its maximum age by one column, usually the row's creation
+time. A row can start waiting long after that: a reply held for its sender's answer waits from the
+answer (BATCH-61), and a post whose embedding an edit dropped waits from the edit (BATCH-9Z, ten
+posts edited at once read as ten posts passed over for five hours). Both raised "worker stuck?"
+while the worker was fine. When a row can re-enter the queue, the pending callback takes the
+cutoff and leaves out the rows that re-entered after it.
+
 ## See also
 
 - `.claude/rules/go-api-traps.md` - the same class of silent wrong answer on the Go side.
