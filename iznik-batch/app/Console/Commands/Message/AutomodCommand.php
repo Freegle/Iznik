@@ -4,6 +4,7 @@ namespace App\Console\Commands\Message;
 
 use App\Services\Automod\AutomodService;
 use App\Traits\GracefulShutdown;
+use App\Console\Concerns\OnCronJobsTab;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -12,6 +13,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'messages:automod')]
 class AutomodCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Automated Review';
+
+    const CRON_TAB_CATEGORY = 'Messages — Lifecycle';
+
     use GracefulShutdown;
 
     protected $signature = 'messages:automod';
