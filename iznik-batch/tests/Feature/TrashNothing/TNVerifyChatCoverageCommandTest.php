@@ -7,6 +7,7 @@ use App\Models\ChatMessageTn;
 use App\Models\ChatRoom;
 use App\Models\User;
 use App\Services\TrashNothing\Ingestion\DeliberateSkips;
+use App\Services\TrashNothing\Ingestion\TnChatMessage;
 use App\Services\TrashNothing\Sync\ChatMessageSyncer;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -122,6 +123,16 @@ class TNVerifyChatCoverageCommandTest extends TestCase
 
         $this->artisan('tn:verify-chat-coverage', self::WINDOW)
             ->expectsOutputToContain('could not be read in full')
+            ->assertExitCode(1);
+    }
+
+    public function test_a_feed_tn_withholds_the_text_of_fails_the_run(): void
+    {
+        $this->emailed((string) Str::uuid());
+        $this->feedHas([['subject' => TnChatMessage::REDACTED, 'content' => TnChatMessage::REDACTED] + $this->record(1001)]);
+
+        $this->artisan('tn:verify-chat-coverage', self::WINDOW)
+            ->expectsOutputToContain('TN withholds the subject or text of 1 of 1 records')
             ->assertExitCode(1);
     }
 

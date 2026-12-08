@@ -109,6 +109,11 @@ class TNChatParityCheckCommand extends Command
 
                 return Command::FAILURE;
             }
+            if (($redacted = TnChatMessage::redactedCount($records)) > 0) {
+                $this->error("TN withholds the subject or text of {$redacted} of " . count($records) . ' records, so they cannot be paired with their emails or compared.');
+
+                return Command::FAILURE;
+            }
         }
 
         // The database keeps only mail that made a message, so the email path's drops come from its
