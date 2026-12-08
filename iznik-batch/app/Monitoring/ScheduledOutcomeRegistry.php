@@ -216,7 +216,9 @@ class ScheduledOutcomeRegistry
             // An edit drops the post's embedding so that it is made again from the new text, and
             // the post waits from the edit, not from when it arrived. On 7 Dec 2026 a moderator
             // edited ten posts that had arrived five hours earlier, and they counted as ten posts
-            // passed over for five hours until the next run embedded them (Sentry BATCH-9Z).
+            // passed over for five hours until the next run embedded them (Sentry BATCH-9Z). A
+            // moderator approving or reverting a member's edit drops it too, and stamps only
+            // messages_edits. An edited post counts within the lookback from its edit as well.
             (new BacklogCheck(
                 'embeddings:generate',
                 'messages_spatial as ms',
@@ -226,13 +228,18 @@ class ScheduledOutcomeRegistry
                     ->leftJoin('messages_embeddings as me', 'me.msgid', '=', 'ms.msgid')
                     ->join('messages as m', 'm.id', '=', 'ms.msgid')
                     ->where(fn ($w) => $w->whereNull('m.editedat')->orWhere('m.editedat', '<', $cutoff))
+                    ->whereNotExists(fn ($e) => $e->from('messages_edits as med')
+                        ->whereColumn('med.msgid', 'ms.msgid')
+                        ->where(fn ($w) => $w->where('med.approvedat', '>=', $cutoff)->orWhere('med.revertedat', '>=', $cutoff)))
                     ->whereNull('me.msgid')
                     ->where('ms.successful', 0)
                     ->where('ms.promised', 0)
-                    ->where('ms.arrival', '>=', Carbon::now()->subHours(
-                        (int) config('freegle.monitoring.embeddings_lag_lookback_hours', 6)
-                    )),
+                    ->where(function ($w) {
+                        $horizon = Carbon::now()->subHours((int) config('freegle.monitoring.embeddings_lag_lookback_hours', 6));
+                        $w->where('ms.arrival', '>=', $horizon)->orWhere('m.editedat', '>=', $horizon);
+                    }),
                 (int) config('freegle.monitoring.embeddings_lag_threshold', 5),
+                key: 'msgid',
             ))
                 ->describedAs('New live posts getting embedded for vector search')
                 ->inCategory('cursor-staleness'),

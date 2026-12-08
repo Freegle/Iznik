@@ -177,4 +177,56 @@ class EmbeddingCoverageMonitoringTest extends TestCase
         $result = $this->check('embeddings:generate')->evaluate(Carbon::now());
         $this->assertTrue($result->isBreach(), $result->message);
     }
+
+    /** A moderator approving or reverting a member's edit drops the embedding too, and stamps only messages_edits. */
+    public function test_lag_counts_an_approved_or_reverted_edit_from_the_moderators_action(): void
+    {
+        config(['freegle.monitoring.embeddings_lag_threshold' => 0]);
+        $approved = $this->seedPost(Carbon::now()->subHours(5), false);
+        $reverted = $this->seedPost(Carbon::now()->subHours(5), false);
+        DB::table('messages_edits')->insert([
+            ['msgid' => $approved, 'byuser' => $this->user->id, 'approvedat' => Carbon::now()->subMinutes(2), 'revertedat' => null],
+            ['msgid' => $reverted, 'byuser' => $this->user->id, 'approvedat' => null, 'revertedat' => Carbon::now()->subMinutes(2)],
+        ]);
+
+        $result = $this->check('embeddings:generate')->evaluate(Carbon::now());
+        $this->assertTrue($result->isOk(), $result->message);
+
+        DB::table('messages_edits')->whereIn('msgid', [$approved, $reverted])->update([
+            'approvedat' => Carbon::now()->subHour(),
+        ]);
+
+        $result = $this->check('embeddings:generate')->evaluate(Carbon::now());
+        $this->assertTrue($result->isBreach(), $result->message);
+    }
+
+    /** A post edited near the end of the lookback still counts, from its edit. */
+    public function test_lag_looks_back_from_the_edit_too(): void
+    {
+        config(['freegle.monitoring.embeddings_lag_threshold' => 0]);
+        $old = $this->seedPost(Carbon::now()->subHours(10), false);
+        DB::table('messages')->where('id', $old)->update(['editedat' => Carbon::now()->subHour()]);
+
+        $result = $this->check('embeddings:generate')->evaluate(Carbon::now());
+        $this->assertTrue($result->isBreach(), $result->message);
+    }
+
+    /** A breach names the posts, not the messages_spatial rows, so they can be looked up. */
+    public function test_lag_names_the_posts_it_counted(): void
+    {
+        config(['freegle.monitoring.embeddings_lag_threshold' => 0]);
+        $msgid = $this->seedPost(Carbon::now()->subHour(), false);
+        // In a fresh database the two ids can coincide, which would hide the wrong one being named.
+        DB::table('messages_spatial')->where('msgid', $msgid)->update(['id' => DB::raw('id + 100000')]);
+        $logged = [];
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Log\Events\MessageLogged::class, function ($e) use (&$logged) {
+            if (str_contains($e->message, 'embeddings:generate')) {
+                $logged[] = $e->context['ids'] ?? null;
+            }
+        });
+
+        $this->check('embeddings:generate')->evaluate(Carbon::now());
+
+        $this->assertSame([[$msgid]], array_map(fn ($ids) => array_map('intval', $ids), $logged));
+    }
 }
