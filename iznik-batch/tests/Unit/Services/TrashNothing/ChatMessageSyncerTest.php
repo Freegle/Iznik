@@ -4,6 +4,7 @@ namespace Tests\Unit\Services\TrashNothing;
 
 use App\Services\LokiService;
 use App\Services\TrashNothing\Ingestion\ChatIngestPlan;
+use App\Services\TrashNothing\Ingestion\TnChatMessage;
 use App\Services\TrashNothing\Sync\ChatMessageSyncer;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -151,6 +152,42 @@ class ChatMessageSyncerTest extends TestCase
         $this->assertSame(1, \App\Models\ChatMessage::where('chatid', $chat->id)->count());
 
         $this->tearDownLokiCapture();
+    }
+
+    public function test_writing_stops_at_a_record_tn_withheld_the_text_of(): void
+    {
+        $poster = $this->createTestUser();
+        $member = $this->createTestUser(['tnuserid' => random_int(50_000_000, 99_999_999)]);
+        $chat = $this->createTestChatRoom($poster, $member);
+        $to = "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain');
+        Http::fake(['*/chat-messages*' => Http::response(['messages' => [
+            ['tn_chat_message_id' => 2001, 'date' => '2026-11-17T10:00:00', 'from_tn_user_id' => $member->tnuserid, 'to_email' => $to, 'content' => 'Thanks.'],
+            ['tn_chat_message_id' => 2002, 'date' => '2026-11-17T10:00:01', 'from_tn_user_id' => $member->tnuserid, 'to_email' => $to, 'subject' => TnChatMessage::REDACTED, 'content' => TnChatMessage::REDACTED],
+            ['tn_chat_message_id' => 2003, 'date' => '2026-11-17T10:00:02', 'from_tn_user_id' => $member->tnuserid, 'to_email' => $to, 'content' => 'See you.'],
+        ]], 200)]);
+
+        $syncer = new ChatMessageSyncer(false, false, 'k', 'https://tn.example.invalid/fd/api', app(LokiService::class), write: true);
+        [$count, $maxDate] = $syncer->sync('2026-11-17T09:00:00Z', '2026-11-17T11:00:00Z');
+
+        $this->assertTrue($syncer->fetchFailed(), 'The stored date must not pass a message nobody would get.');
+        $this->assertSame([1, '2026-11-17T10:00:00'], [$count, $maxDate]);
+        $this->assertSame(['Thanks.'], \App\Models\ChatMessage::where('chatid', $chat->id)->pluck('message')->all());
+        $this->assertSame(1, $syncer->results()['redacted']);
+    }
+
+    public function test_reading_only_counts_a_withheld_record_as_skipped(): void
+    {
+        Http::fake(['*/chat-messages*' => Http::response(['messages' => [
+            ['tn_chat_message_id' => 3001, 'date' => '2026-11-17T10:00:00', 'from_tn_user_id' => 1, 'to_email' => 'notify-1-2@' . config('freegle.mail.user_domain'), 'subject' => TnChatMessage::REDACTED, 'content' => TnChatMessage::REDACTED],
+        ]], 200)]);
+
+        $syncer = new ChatMessageSyncer(true, false, 'k', 'https://tn.example.invalid/fd/api', app(LokiService::class));
+        $syncer->sync('2026-11-17T09:00:00Z', '2026-11-17T11:00:00Z');
+
+        $this->assertFalse($syncer->fetchFailed());
+        $this->assertSame(['skipped' => 1], $syncer->results());
+        $plan = (new \App\Services\TrashNothing\Ingestion\ChatMessageIngestionService(true))->plan($syncer->records('2026-11-17T09:00:00Z', '2026-11-17T11:00:00Z')[0]);
+        $this->assertSame('tn-redacted', $plan->reason());
     }
 
     public function test_cut_over_kinds_come_from_config_and_ignore_unknown_names(): void

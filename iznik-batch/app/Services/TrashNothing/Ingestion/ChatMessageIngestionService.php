@@ -85,6 +85,9 @@ class ChatMessageIngestionService
     /** The address TN mailed is not one the email path hands to a chat handler: the kind is in the context. */
     public const REASON_ADDRESS_NOT_CARRIED = 'tn-address-not-carried';
 
+    /** TN withheld the subject or the text (TnChatMessage::REDACTED), so there is nothing to write. */
+    public const REASON_REDACTED = 'tn-redacted';
+
     public const REASON_DUPLICATE = 'duplicate';
 
     /** The value trackEmailReply() records on the email path is 'email'. */
@@ -135,6 +138,10 @@ class ChatMessageIngestionService
     {
         if (ChatMessageTn::where('tnmessageid', $record->id)->exists()) {
             return ChatIngestPlan::notWritten($record, ChatIngestPlan::RESULT_DUPLICATE, self::REASON_DUPLICATE);
+        }
+
+        if ($record->isRedacted()) {
+            return ChatIngestPlan::notWritten($record, ChatIngestPlan::RESULT_SKIPPED, self::REASON_REDACTED);
         }
 
         return match ($record->kind) {

@@ -38,6 +38,12 @@ final class TnChatMessage
         self::KIND_REPORT,
     ];
 
+    /**
+     * What TN puts in place of the subject and the text when it withholds them from our key (seen on
+     * the live feed, December 2026). A record carrying it has nothing to write.
+     */
+    public const REDACTED = '[redacted-for-privacy]';
+
     /** What the address TN mailed says: the kind, and the chat, recipient or community. */
     public readonly TnChatAddress $address;
 
@@ -95,6 +101,23 @@ final class TnChatMessage
             fdMsgid: self::int($r['fd_message_id'] ?? null),
             toEmail: self::str($r['to_email'] ?? null),
         );
+    }
+
+    /**
+     * How many of these records TN withheld the text or subject of. The parity and coverage checks
+     * pair a record with its email on the subject and compare the text, so they refuse a feed with any.
+     *
+     * @param  list<self>  $records
+     */
+    public static function redactedCount(array $records): int
+    {
+        return count(array_filter($records, fn (self $r) => $r->isRedacted()));
+    }
+
+    /** Whether TN withheld the text or the subject: either is the marker and nothing else. */
+    public function isRedacted(): bool
+    {
+        return trim($this->text) === self::REDACTED || trim((string) $this->subject) === self::REDACTED;
     }
 
     /**

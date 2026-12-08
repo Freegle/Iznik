@@ -82,6 +82,16 @@ class ChatMessageSyncer
         $maxDate = null;
 
         foreach ($this->records($from, $to) as $record) {
+            // Once the API path writes, the email path no longer routes this mail, so a record TN
+            // withheld the text of would be a message nobody gets. Stop as at a page that could not
+            // be read: the stored date stays before it and the next run reads it again.
+            if ($this->write && $record->isRedacted()) {
+                $this->fetchFailed = true;
+                $this->results['redacted'] = ($this->results['redacted'] ?? 0) + 1;
+                $this->reportRedacted($record);
+                break;
+            }
+
             $count++;
 
             if ($record->date !== null && (!$maxDate || strtotime($record->date) > strtotime($maxDate))) {
@@ -236,6 +246,17 @@ class ChatMessageSyncer
             . ' is not in chat ' . ($plan->context['chat_id'] ?? '?') . ', look for a shared account to split';
         Log::warning($message, ['tn_message_id' => $plan->record->id]);
         if (function_exists('\Sentry\captureMessage')) {
+            \Sentry\captureMessage($message);
+        }
+    }
+
+    /** Logged every time, and Sentry hears once an hour: the chat sync is stopped until TN sends the text. */
+    private function reportRedacted(TnChatMessage $record): void
+    {
+        $message = 'TN chat sync stopped: TN withheld the text of a chat message, so it cannot be written';
+        Log::error($message, ['tn_message_id' => $record->id]);
+        if (Cache::add('tn-chat:reported:redacted:' . now()->format('Y-m-d-H'), true, now()->addHour())
+            && function_exists('\Sentry\captureMessage')) {
             \Sentry\captureMessage($message);
         }
     }
