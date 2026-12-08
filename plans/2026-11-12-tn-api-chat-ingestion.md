@@ -32,6 +32,15 @@ our key, on the list and on `GET /chat-messages/{id}`. That blocks the parallel 
 match pairs nothing and the text cannot be compared. The API path now refuses to write a record
 TN withheld the text of (`tn-redacted`), and the parity and coverage checks refuse a redacted feed.
 
+**8 December, later: Andrew's answers settle the API** (7.1, "Andrew's answers"). TN's chat mail
+now carries `X-trash-nothing-Message-ID`, equal to the record's `tn_chat_message_id`, so the parity
+and coverage checks join exactly (`HeaderChatEmailMatcher`, 5.2; decision 8 resolved), with the
+subject match kept for older mail. The redaction is deliberate, for privacy: only TN's test accounts
+and our test account come through whole. So the parity check no longer refuses a redacted feed: a
+withheld record takes its subject and text from its own email and everything else is compared. **The
+one open question is the cutover itself:** a withheld record has nothing to write, so the API path
+can only replace email if TN serves our production sync the text (7.1, "Still to ask").
+
 ---
 
 ## 1. What TN sends us by email today
@@ -759,7 +768,12 @@ way it prints ids, outcomes and hashes of the text, never the text itself.
 For posts it was `tnpostid`. For chat, the feed's id is `tn_chat_message_id`, and TN's mail does not
 carry it today.
 
-**Undecided: what TN's chat emails will carry to match them to API records.** The plan first
+**Decided, 8 December: `X-trash-nothing-Message-ID`.** Andrew added the header to TN's chat mail,
+equal to the record's `tn_chat_message_id`. `ChatEmailInventory` reads it, and `HeaderChatEmailMatcher`
+joins on it, falling back to the subject match below for mail sent before it. The paragraphs below
+are the history of the choice.
+
+**Was undecided: what TN's chat emails will carry to match them to API records.** The plan first
 assumed `X-Trash-Nothing-Log-Id` could be that key. It cannot: the header is not a correct match
 for TN's chat messages, and Andrew could find nothing in TN that sets or uses it. Andrew has offered
 to add something to the emails. What he adds, and so what the parity job, the coverage check and
@@ -1005,7 +1019,8 @@ commit, all tested:
 - The correlation key: `logId()` and every read of `X-Trash-Nothing-Log-Id` go, in the parity job
   (both sides), the gate check and `tn:verify-chat-coverage`. The header is not a correct key. Put
   the matching behind one interface. For now, implement the subject match (5.2) so it can be tested.
-  Swap in the exact key once Andrew has said what TN's emails will carry.
+  Swap in the exact key once Andrew has said what TN's emails will carry. Done 8 December:
+  `HeaderChatEmailMatcher` on `X-trash-nothing-Message-ID`, the subject match its fallback.
 - `ChatMessageSyncer` reads the response's real shape, `{"messages": [...]}`. The fixtures are in
   that shape, with made-up values: the live sample names members.
 - Also done: `TnChatAddress` reads `to_email` with `MailParserService` itself and `route()`'s
@@ -1106,7 +1121,7 @@ Andrew's reply of 2 December, to the request this section first made. TN had alr
 
 | TN field | What it is | What we use it for |
 |---|---|---|
-| `tn_chat_message_id` | TN's id for the message, unique | Idempotency (`chat_messages_tn.tnmessageid`, 3.4), and the correlation key if TN's mail comes to carry it (5.2, undecided) |
+| `tn_chat_message_id` | TN's id for the message, unique | Idempotency (`chat_messages_tn.tnmessageid`, 3.4), and the correlation key: TN's chat mail carries it as `X-trash-nothing-Message-ID` (5.2) |
 | `date` | When TN sent it | The window, and `chat_messages_tn.tndate`. Never the message's own date (3.5) |
 | `from_tn_user_id` | The sender's TN id | The sender, by `TnMemberMatch` (3.1) |
 | `from_fd_user_id` | Our id for the sender, if TN has it | As above, when no account holds the TN id |
@@ -1116,7 +1131,7 @@ Andrew's reply of 2 December, to the request this section first made. TN had alr
 | `content` | The text | The message text |
 | `photos` | An array of photos | Not used for parity: the email path keeps photos as links in the text (Q9) |
 | `fd_message_id` | The Freegle post, as `X-FD-MsgId` today | `refmsgid` on a post reply (row 2). Ignored on a chat reply, as the email path does |
-| `to_email` (name to agree) | **Promised, not built yet**: the address TN mailed, such as a notify address, `{nameshort}-volunteers@groups.…` or `*-{uid}@users.…` | The kind, the chat, the recipient and the community (3.2) |
+| `to_email` | The address TN mailed (live by 8 December), such as a notify address, `{nameshort}-volunteers@groups.…` or `*-{uid}@users.…` | The kind, the chat, the recipient and the community (3.2) |
 
 What the first request asked for that TN does not have, and how we do without:
 
@@ -1130,7 +1145,7 @@ What the first request asked for that TN does not have, and how we do without:
 | `display_name` | `from_tn_username` may cover it | `from_tn_username` |
 | `automated` | Not mentioned | `content` tested against the email path's `Automated response` pattern (section 2, row 1). Q9 found none in two days |
 | `tn_notice` kind (row 9) | A notice makes no chat message at TN, so is never in the feed | Nothing: notices stay on email for good (decision 7) |
-| `id` equal to `X-Trash-Nothing-Log-Id` | TN does not set or use that header, as far as Andrew can tell, and it is not a correct key | Undecided: whatever TN adds to its chat mail. The subject until then (5.2) |
+| `id` equal to `X-Trash-Nothing-Log-Id` | TN does not set or use that header, as far as Andrew can tell, and it is not a correct key | `X-trash-nothing-Message-ID`, added 8 December (5.2) |
 
 #### What the live feed shows (2 December)
 
@@ -1180,6 +1195,33 @@ Read with the partner key from the dev environment, over the day to 18:45 UTC, a
   seconds with no error. On the dev database every one drops (no such chat, or no such member), as
   it should with none of production's data.
 
+#### Andrew's answers (8 December)
+
+- **The correlation key**: `X-trash-nothing-Message-ID` on chat emails to Freegle, matching
+  `tn_chat_message_id`. Built into the checks (5.2).
+- **Redaction is deliberate**, for privacy: Andrew has concerns about making members' messages
+  available for testing. The API returns unredacted data for TN's test accounts and for our test
+  account's `@users.ilovefreegle.org` address. He offers test subjects if we cannot build cases with
+  those accounts.
+- **`to_email`** and **`GET /fd/api/chat-messages/{id}`** are live.
+- **The id log** is at `https://trashnothing.com/cimg/fd-chat-message-log.csv?timestamp=…`.
+- **The reported member** can be parsed from the subject on our side; we do not need it (row 7).
+- **`from_tn_username`** stays.
+
+What we found with them, the same evening:
+
+- **The id log has ids only**, one a line, no header and no dates, not in order: 12,331 ids on
+  8 December, about four days. Every one in the range the feed was read over is in the feed. 76 feed
+  records in its range are **not** in the log, all post replies to Freegle members, spread across
+  4 to 8 December (0.6%). Either the log leaves some sends out or TN never emailed them; if the
+  second, the API would deliver messages the email path never did. Asked below.
+- **No unredacted record in a week of feed** (19,882 records, 1 to 8 December): neither test
+  account sent any chat in that time. The format of `content` (collection times, photo links) and
+  `photos` is still unseen.
+- **TN resets about one connection in seventy** on the chat feed (3 in about 200 requests). The
+  /fd/api syncers now count that as a page not read instead of failing the whole `tn:sync`, and
+  the error is logged without the key.
+
 #### Replies to Andrew's questions
 
 - **The log id header**. `X-Trash-Nothing-Log-Id` is not a correct key, so the question is still
@@ -1202,10 +1244,19 @@ Read with the partner key from the dev environment, over the day to 18:45 UTC, a
 #### Still to ask
 
 - ~~**`to_email`**~~: added by 8 December.
-- **Unredacted subject and content**, for our key, at least on batch-prod and yesterday. Still
-  redacted on 8 December from the dev environment. The parallel run cannot start without them: the
-  subject match needs the subject, layer 4 compares the text, and the cutover would have nothing to
-  write.
+- **The text for the production sync.** Andrew withholds subject and content for privacy (above).
+  Testing no longer needs them: pairing is by header, and the parity check takes a withheld record's
+  text from its email. **The cutover does**: a record without its text has nothing to write, and the
+  API path would replace the email TN sends today, which carries that text. Ask whether TN will serve
+  it to `tn:sync` on batch-prod, the same text it already emails us. Without that, the cutover cannot
+  happen and chat stays on email.
+- **The 76 feed records not in the id log** ("Andrew's answers", above): did TN email them? Ids on
+  request; all post replies, 4 to 8 December.
+- **Dates in the id log**, or say which window each file covers. Without them it can be checked
+  only against a feed read over a wider window.
+- **Test traffic.** Our test account has had no chat in a week. Send, from a TN test account to our
+  test account, a reply to a post, a reply in the chat, one with a photo, a long one and one to the
+  volunteers, to see `content` and `photos` unredacted.
 - **A sample covering each kind of address**, a report, a message with photos and a long one, once
   `to_email` is in, to check `TnChatAddress` against what TN really sends.
 - **Is `content` the text part of the email TN sends today?** Including "Possible collection times:"
@@ -1231,11 +1282,10 @@ Read with the partner key from the dev environment, over the day to 18:45 UTC, a
 
 ### 7.2 For testing and the switch
 
-- **Something on TN's chat mail that matches each email to its API record**, still to be agreed,
-  as early as possible (5.2). The parallel run can join exactly only mail sent after it ships;
-  until then, subject matching is for testing only.
-- **The chat message id log** Andrew offered, with dates (7.1). Layer 1 of the parity job (5.3) then
-  need not depend only on our archive and Loki.
+- ~~**Something on TN's chat mail that matches each email to its API record**~~: added 8 December,
+  `X-trash-nothing-Message-ID` (5.2). The parallel run's fourteen days count from mail carrying it.
+- **The chat message id log** (7.1): delivered 8 December, ids without dates. Layer 1 of the parity
+  job (5.3) can use it as a witness once it has dates or a known window.
 - **Not needed: the secret on chat mail.** Q2 found it on none of the 5,441 replies, and the gate
   does without it (4.3). The TN user id header is on all but two replies, which is enough for
   measuring.
@@ -1283,11 +1333,9 @@ Read with the partner key from the dev environment, over the day to 18:45 UTC, a
 7. **Resolved: TN's own notices to volunteers (row 9) stay on email.** A notice makes no chat
    message at TN, so the feed never carries one (Andrew, 2 December). The gate already leaves them
    to email. TN must keep sending them by email after chat messages stop (7.2).
-8. **The correlation key (5.2). Undecided.** `X-Trash-Nothing-Log-Id` is not a correct key. What
-   TN adds to its chat emails is still to be agreed with Andrew. Recommended: a header carrying
-   `tn_chat_message_id`, which he has offered. Otherwise the Message-ID in the feed, then a fuzzy
-   join. Meanwhile, an implementation that matches on the subject, narrowed by sender and address,
-   is enough to test with. The parallel run's fourteen days start once an exact key works.
+8. **Resolved: the correlation key (5.2).** TN's chat mail carries `X-trash-nothing-Message-ID`,
+   equal to `tn_chat_message_id`, from 8 December. The checks join on it, with the subject match for
+   older mail. The parallel run's fourteen days start from mail that carries it.
 9. **Kind and target from the address TN mailed (3.2).** Recommended: parse `to_email` with the
    email path's own patterns, rather than ask TN to keep kinds and Freegle ids it does not have. It
    matches the email path by construction. The address never decides who the sender is, so the TN
