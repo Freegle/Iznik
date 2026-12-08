@@ -101,11 +101,11 @@ orbs:
   # from a machine with a CircleCI token (this host has none) and move this pin
   # forward again.
   #
-  # 1.1.415 adds start-pg-suite-tests to 1.1.414 (which logs in to the build cache registry, as
+  # 1.1.416 adds start-pg-suite-tests to 1.1.414 (which logs in to the build cache registry, as
   # that registry refuses requests without a login): the Go and Laravel suites and the tooling
   # tests run on PostgreSQL after the MySQL run of the same suite, and collect-background-checks
   # waits for them.
-  freegle: freegle/tests@1.1.415
+  freegle: freegle/tests@1.1.416
 
 jobs:
   # The CI half of the raw-SQL guard. The Claude Code PreToolUse hook only sees
