@@ -784,6 +784,13 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 				isGroupMod = isModForMessage(db, myid, idNum)
 			}
 
+			// A post that every community has rejected, or flagged as spam, is moderation state
+			// rather than a public post (My Posts and Browse already leave it out). Its poster, the
+			// moderators of its communities and a partner still read it.
+			if found && !isGroupMod && !isPartner && (myid == 0 || message.Fromuser != myid) && onlyRejectedOrSpam(messageGroups) {
+				found = false
+			}
+
 			// Postings (history of which groups this message was on) are public information,
 			// returned to all callers — matching V1 behaviour.
 			var messagePostings []MessagePosting
@@ -6068,6 +6075,14 @@ func PutMessageAs(c *fiber.Ctx, author uint64) error {
 			collection = utils.COLLECTION_APPROVED
 		}
 
+		// A community that moderates every post, or is closed, holds the post whatever the
+		// member's own status says; PUT /message/submit and the content check apply the same rule.
+		var groupSettings *string
+		db.Table("groups").Select("settings").Where("id = ?", req.Groupid).Scan(&groupSettings)
+		if groupSettingTruthy(groupSettings, "moderated") || groupSettingTruthy(groupSettings, "closed") {
+			collection = utils.COLLECTION_PENDING
+		}
+
 		// Section 11.3 of the lockdown plan: while "posts" is held, the direct-approve
 		// path above for an unmoderated (trusted) member is forced back to Pending, same
 		// as a moderated member. No Go hold row - the batch writes post holds.
@@ -7358,6 +7373,11 @@ func handleMove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to move message: "+err.Error())
 	}
+
+	// The post is Pending on its new community. Where no community has it Approved any more it
+	// must leave Browse, the map and freebiealerts.app now, as BackToPending and RejectToDraft do.
+	queueFreebieAlertsRemoveIfNotLive(db, req.ID)
+	removeFromBrowseIfNotLive(db, req.ID)
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }

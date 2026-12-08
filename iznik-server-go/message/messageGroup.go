@@ -3,6 +3,8 @@ package message
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/freegle/iznik-server-go/utils"
 )
 
 type Tabler interface {
@@ -91,6 +93,24 @@ func effectiveHomeLocks(groups []MessageGroup) {
 func modMessagingAllowed(groups []MessageGroup) bool {
 	for _, g := range groups {
 		if g.RippledIn == 0 && !g.ModMessagingAllowed {
+			return false
+		}
+	}
+
+	return true
+}
+
+// onlyRejectedOrSpam is true when a post has group rows and every one of them is Rejected or
+// Spam. Such a post is moderation state, not a public post: only its poster and the moderators
+// of its communities may read it. A post waiting for approval is different, and stays readable
+// by link so that a shared link works before a moderator has seen it.
+func onlyRejectedOrSpam(groups []MessageGroup) bool {
+	if len(groups) == 0 {
+		return false
+	}
+
+	for _, g := range groups {
+		if g.Collection != utils.COLLECTION_REJECTED && g.Collection != utils.COLLECTION_SPAM {
 			return false
 		}
 	}
