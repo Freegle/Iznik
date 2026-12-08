@@ -277,9 +277,12 @@ func (e *ReachEngine) ViewLabels(b []byte) (*ReachLabels, error) {
 	}
 	nRegions := int(binary.LittleEndian.Uint32(b[p:]))
 	p += 4
+	if nRegions > (len(b)-p)/7 {
+		return nil, fmt.Errorf("truncated region header")
+	}
 	// Region start offsets, for a binary search by leaf. The encoder writes
-	// regions in ascending leaf order; a blob that is not, or is too long for
-	// 16-bit offsets, is read by scanning instead.
+	// regions in ascending leaf order, and so does every accepted blob. A blob
+	// too long for 16-bit offsets is read by scanning instead.
 	indexed := len(b) <= math.MaxUint16
 	var offs []uint16
 	if indexed {
@@ -300,17 +303,23 @@ func (e *ReachEngine) ViewLabels(b []byte) (*ReachLabels, error) {
 			return nil, fmt.Errorf("label leaf %d out of range (artifact mismatch?)", leaf)
 		}
 		if leaf <= lastLeaf {
-			indexed = false
+			return nil, fmt.Errorf("label regions out of order or repeated at leaf %d", leaf)
 		}
 		lastLeaf = leaf
 		nEnt := len(e.RM.LeafEntries(leaf))
 		if p+n*6 > len(b) {
 			return nil, fmt.Errorf("truncated entries")
 		}
+		prevEi := -1
 		for i := 0; i < n; i++ {
-			if int(binary.LittleEndian.Uint16(b[p+i*6:])) >= nEnt {
+			ei := int(binary.LittleEndian.Uint16(b[p+i*6:]))
+			if ei >= nEnt {
 				return nil, fmt.Errorf("entry index out of range for leaf %d", leaf)
 			}
+			if ei <= prevEi {
+				return nil, fmt.Errorf("entries out of order or repeated for leaf %d", leaf)
+			}
+			prevEi = ei
 		}
 		p += n * 6
 	}
