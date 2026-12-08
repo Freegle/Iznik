@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-08
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
@@ -523,11 +523,17 @@ backfill whose poster lookup failed is neither remembered as backfilled (it woul
 repeat miss and fail the run) nor counted as a failure, and is tried again next run.
 
 The date is held at the start of the window, not at the stalled post's own date, to save
-re-reading the posts before it, because the order of the feed is not known. `/posts/all` takes
-no sort parameter and TN documents no order for it (its sibling `/posts` sorts newest first), and
-the posts the run has not reached may be older than the one it stopped on. A date at the stalled
-post would pass them for good. The cost is a `duplicate` routed entry for each post already
-ingested, on each retry, and the retries are bounded by the give-up count below.
+re-reading the posts before it. `/posts/all` takes no sort parameter and TN documents it as
+sorted by date, newest first, so the posts the run has not reached are older than the one it
+stopped on. A date at the stalled post would pass them for good. The cost is a `duplicate`
+routed entry for each post already ingested, on each retry, and the retries are bounded by the
+give-up count below.
+
+**A page of `/posts/all` that cannot be read holds the stored date too.** The posts after it
+are older than some already read, so what was read says nothing about them. `PostSyncer`
+reports it (`fetchFailed()`) and `tn:sync` treats it like a ratings or user changes feed that
+cannot be read: the stored date stays, and the hold is given up after an hour, with a report to
+Sentry.
 
 Only a failure to ask is retried: a network error or timeout, 408, 429, 5xx, a Cloudflare
 challenge, and a 200 that is not JSON. Any other 4xx is TN's answer about that poster, so it is
@@ -1023,8 +1029,8 @@ skipped: it is reported as having gone ahead on the account holding the id, with
 named left alone, and under its own daily key so that it cannot hide a real skip.
 
 **A feed that cannot be read holds the stored date, for an hour.** `tn:sync` stores one date for
-ratings, user changes and posts: the latest any of them saw. When a page of the ratings or the
-user changes feed fails (any answer that is not a 2xx), the syncer stops there and says so
+ratings, user changes and posts: the latest any of them saw. When a page of the ratings, the
+user changes or the posts feed fails (any answer that is not a 2xx), the syncer stops there and says so
 (`fetchFailed()`), and the command leaves the stored date where it was, whatever the other feeds
 saw. The changes behind the failed page were not read, and the order of the feed is TN's, so
 nothing says how far it got. The next run reads the window again, and what the run did apply is
@@ -1042,8 +1048,8 @@ when they saw nothing, Sentry hears again, and what the failed feed held back in
 lost. A post sync that has stalled still holds the date, as before.
 
 Reading a window again must not undo a newer change with an older one. The date of the latest
-username and the latest location applied to each member is kept in the cache for a day
-(`UserChangesSyncer`), and a change older than that is skipped, so two renames or two moves in
+username, location, about-me and reply time applied to each member is kept in the cache for a day
+(`UserChangesSyncer`), and a change older than that is skipped, so two renames, moves or about-me edits in
 one window are applied once each and not again on every read, which would have flipped the
 member between the two, deleting and creating an address, or writing a `PostcodeChange` log row,
 each time. The same change coming round again is applied as before and finds nothing to change. A
