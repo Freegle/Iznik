@@ -814,15 +814,11 @@ class UnifiedDigestService
             $onlySql = $onlyUserid !== null ? ' AND u.id = ?' : '';
             $onlyParams = $onlyUserid !== null ? [$onlyUserid] : [];
 
-            // A member who became eligible after the post arrived on their community is not
-            // told about it: joining, moving, returning or switching to immediate mail is not
-            // a reason to hear about every open post, at once or as each one's reach next
-            // changes. A join is per community and is read from the membership's own `added`.
-            // The other three are about the member: rippling_reach_member_since holds the
-            // time once the queue has been drained, rippling_reach_member_pending until then.
-            // A post that arrived inside the look-back before that time is still theirs, and
-            // so is one that arrives on another of their communities later, since arrival is
-            // per community.
+            // A member who became eligible after the post arrived is not told about it: moving,
+            // returning or switching to immediate mail is not a reason to hear about every open
+            // post, at once or as each one's reach next changes. rippling_reach_member_since holds
+            // the time once the queue has been drained, rippling_reach_member_pending until then.
+            // A post that arrived inside the look-back before that time is still theirs.
             $eligibleWindow = (int) config('freegle.ripple.reach_member_window_minutes', 60);
             $sinceSql = '';
             $sinceParams = [];
@@ -830,7 +826,7 @@ class UnifiedDigestService
                 $sinceSql = '
                    AND NOT EXISTS (
                          SELECT 1 FROM rippling_reach_member_since s
-                         WHERE s.userid = u.id AND s.since > DATE_ADD(mg.arrival, INTERVAL ? MINUTE)
+                         WHERE s.userid = u.id AND s.since > DATE_ADD(ms.arrival, INTERVAL ? MINUTE)
                        )';
                 $sinceParams = [$eligibleWindow];
             }
@@ -852,6 +848,7 @@ class UnifiedDigestService
                        $latExpr AS resolved_lat,
                        $lngExpr AS resolved_lng$primaryFlag
                  FROM rippling_reach mr
+                 JOIN messages ms ON ms.id = mr.msgid
                  JOIN users u ON u.emailfrequency = ?
                  LEFT JOIN locations l ON l.id = u.lastlocation
                  WHERE mr.msgid = ?
@@ -863,11 +860,10 @@ class UnifiedDigestService
                    AND u.deleted IS NULL AND (u.lastaccess IS NULL OR u.lastaccess > ?)
                    AND u.bouncing = 0
                    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(u.settings, '$.simplemail')), '') <> 'None'$onlySql
-                   AND m.added <= DATE_ADD(mg.arrival, INTERVAL ? MINUTE)
                    AND NOT EXISTS (
                          SELECT 1 FROM rippling_reach_member_pending p
                          WHERE p.userid = u.id AND p.reason <> 'joined'
-                           AND p.added > DATE_ADD(mg.arrival, INTERVAL ? MINUTE)
+                           AND p.added > DATE_ADD(ms.arrival, INTERVAL ? MINUTE)
                        )$sinceSql
                    AND ($containSql$overflowSql)
                    AND NOT EXISTS (
@@ -878,7 +874,7 @@ class UnifiedDigestService
                     $primaryParams,
                     [-1, $msgid, now()->subDays(90)],
                     $onlyParams,
-                    [$eligibleWindow, $eligibleWindow],
+                    [$eligibleWindow],
                     $sinceParams,
                     [$srid],
                     $overflowParams,

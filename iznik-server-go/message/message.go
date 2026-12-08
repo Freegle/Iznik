@@ -1156,7 +1156,7 @@ func GetMessagesForUser(c *fiber.Ctx) error {
 				}
 				// Pending, Rejected and Spam copies are moderation state, not public posts.
 				tx = tx.Where(whereTail, id, utils.OFFER, utils.WANTED).
-					Where("messages_groups.collection = ?", utils.COLLECTION_APPROVED)
+					Where("messages.collection = ?", utils.COLLECTION_APPROVED)
 				if active {
 					tx = tx.Having("hasoutcome = 0")
 				}
@@ -1758,7 +1758,6 @@ func addApprovedMessageToSpatialIndex(db *gorm.DB, msgid uint64) {
 			"AND messages.lat IS NOT NULL AND messages.lng IS NOT NULL "+
 			"AND messages_outcomes.id IS NULL",
 			msgid, utils.COLLECTION_APPROVED).
-		Order("messages_groups.rippled_in ASC, messages_groups.arrival DESC, messages_groups.groupid ASC").
 		Limit(1).
 		Scan(&rows)
 
@@ -1769,7 +1768,6 @@ func addApprovedMessageToSpatialIndex(db *gorm.DB, msgid uint64) {
 
 		db.Table("messages_spatial").Clauses(clause.OnConflict{
 			DoUpdates: clause.Set{
-				{Column: clause.Column{Name: "groupid"}, Value: clause.Column{Table: "excluded", Name: "groupid"}},
 				{Column: clause.Column{Name: "point"}, Value: clause.Column{Table: "excluded", Name: "point"}},
 				{Column: clause.Column{Name: "msgtype"}, Value: clause.Column{Table: "excluded", Name: "msgtype"}},
 				{Column: clause.Column{Name: "arrival"}, Value: clause.Column{Table: "excluded", Name: "arrival"}},
