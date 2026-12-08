@@ -6,10 +6,19 @@ use App\Services\UserModMailsService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'users:update-modmails')]
 class UpdateModMailsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Mod Mails Sync';
+
+    const CRON_TAB_CATEGORY = 'User Management';
+
+    const CRON_TAB_DESCRIPTION = 'Syncs recent mod actions into users_modmails (rejected/deleted/replied) and prunes old entries';
+
     protected $signature = 'users:update-modmails
                             {--dry-run : Show counts without making changes}';
 

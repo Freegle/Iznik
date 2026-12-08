@@ -5,9 +5,12 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/getsentry/sentry-go"
 )
 
 // The MT dashboard's trend widgets are the most expensive read path apiv2 serves, and the
@@ -106,9 +109,28 @@ func componentCacheKey(comp string, groupIDs []uint64, startQ, endQ string, syst
 	return fmt.Sprintf("%s|%s|%s|%t|%s", comp, startQ, endQ, systemwide, hex.EncodeToString(h.Sum(nil)[:16]))
 }
 
+// componentWait is how long a request waits for a component's answer. It is a little over
+// dashboardDeadline, so a component that keeps to that deadline is always waited for and
+// returns its own empty answer, never the nil a caller gets when it stops waiting; and still
+// under the load balancer's 50s. A component allowed longer (see usersReplyingDeadline) carries
+// on after the request has stopped waiting, and its answer is cached for whoever asks next.
+// Only UsersReplying is allowed longer, and its widget shows nothing for nil, as for an
+// empty list.
+const componentWait = dashboardDeadline + 3*time.Second
+
 // cachedComponent serves comp's answer from cache, joins an identical in-flight
 // computation, or runs compute itself - in that order. ttl <= 0 runs compute directly.
 func cachedComponent(key string, ttl time.Duration, compute func() interface{}) interface{} {
+	return cachedComponentWithin(key, ttl, 0, compute)
+}
+
+// cachedComponentWithin is cachedComponent with a limit on how long this caller waits. With
+// wait > 0 the computation runs on its own goroutine: a caller that stops waiting gets nil,
+// and the computation carries on, caches its answer, and releases anyone else waiting on it.
+// That is how an answer that takes longer than a request may wait still gets made once and
+// then served from cache, instead of being cut off at the deadline on every request and never
+// made at all. wait <= 0 waits for as long as the computation takes.
+func cachedComponentWithin(key string, ttl, wait time.Duration, compute func() interface{}) interface{} {
 	if ttl <= 0 {
 		return compute()
 	}
@@ -120,13 +142,49 @@ func cachedComponent(key string, ttl time.Duration, compute func() interface{}) 
 	}
 	if call, ok := componentInflight[key]; ok {
 		componentMu.Unlock()
-		<-call.done
-		return call.val
+		return awaitComponent(call, wait)
 	}
 	call := &inflightComponent{done: make(chan struct{})}
 	componentInflight[key] = call
 	componentMu.Unlock()
 
+	if wait <= 0 {
+		runComponent(key, ttl, call, compute)
+		return call.val
+	}
+
+	go func() {
+		// A panic here has no request handler above it to recover it, so it would take the
+		// whole server down. runComponent has already released the waiters with no answer.
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("dashboard component %s panicked: %v", key, r)
+				sentry.CurrentHub().Recover(r)
+			}
+		}()
+		runComponent(key, ttl, call, compute)
+	}()
+	return awaitComponent(call, wait)
+}
+
+// awaitComponent waits for call to finish, for at most wait (wait <= 0: until it finishes).
+func awaitComponent(call *inflightComponent, wait time.Duration) interface{} {
+	if wait <= 0 {
+		<-call.done
+		return call.val
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-call.done:
+		return call.val
+	case <-timer.C:
+		return nil
+	}
+}
+
+// runComponent computes call's answer, caches it under key and releases its waiters.
+func runComponent(key string, ttl time.Duration, call *inflightComponent, compute func() interface{}) {
 	// The cleanup is deferred so that a panic inside compute still releases every waiter
 	// (with a nil answer) instead of parking them on a channel that never closes.
 	completed := false
@@ -156,7 +214,6 @@ func cachedComponent(key string, ttl time.Duration, compute func() interface{}) 
 	// Run outside the lock: two different components must not serialise against each other.
 	call.val = compute()
 	completed = true
-	return call.val
 }
 
 // dropExpiredComponents removes entries whose TTL has run out. Callers must hold

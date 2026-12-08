@@ -8,10 +8,19 @@ use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'jobs:generate-illustrations')]
 class GenerateIllustrationsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'AI Illustrations: Jobs';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
+    const CRON_TAB_DESCRIPTION = 'Generates AI illustrations for canonical job categories (pre-caching)';
+
     use PreventsOverlapping;
     use GracefulShutdown;
 

@@ -6,7 +6,10 @@ import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
 const CoverageReport = require('monocart-coverage-reports')
-const { coverageSourcePath } = require('../e2e/coverage-source-path.js')
+const {
+  coverageSourcePath,
+  coverageSourceFilter,
+} = require('../e2e/coverage-source-path.js')
 
 const MAIN_DIST = 'freegle-prod-local.localhost/_nuxt/m.js'
 const MODTOOLS_DIST = 'modtools-prod-local.localhost/_nuxt/t.js'
@@ -49,13 +52,18 @@ describe('same-named file in both apps', () => {
   const mainSrc = 'a1\na2\na3\n'
   const modSrc = 'b1\nb2\nb3\nb4\nb5\nb6\n'
 
-  const entry = (url, srcText, hitLines) => {
+  const entry = (
+    url,
+    srcText,
+    hitLines,
+    sourceFile = '../../../layouts/default.vue'
+  ) => {
     const lines = srcText.trim().split('\n')
     const code = lines.map((_, i) => `f${i}();`).join('\n')
     const map = {
       version: 3,
       file: 'x.js',
-      sources: ['../../../layouts/default.vue'],
+      sources: [sourceFile],
       sourcesContent: [srcText],
       names: [],
       mappings: lines.map((_, i) => (i ? 'AACA' : 'AAAA')).join(';'),
@@ -113,6 +121,43 @@ describe('same-named file in both apps', () => {
         ])
     )
 
+  it('counts main-site and ModTools composables through the real filter', async () => {
+    // monocart names each source (coverageSourcePath) before it filters it, so the filter must
+    // keep composables/x.js from the main site and modtools/composables/y.js from ModTools.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcr-'))
+    const mcr = new CoverageReport({
+      name: 'test',
+      outputDir: dir,
+      reports: ['lcovonly'],
+      lcov: true,
+      sourcePath: coverageSourcePath,
+      sourceFilter: coverageSourceFilter,
+    })
+    await mcr.add([
+      entry(
+        `http://${MAIN_DIST}`,
+        mainSrc,
+        [0],
+        '../../../composables/useThing.js'
+      ),
+      entry(
+        `http://${MODTOOLS_DIST}`,
+        modSrc,
+        [0],
+        '../../../composables/useModThing.js'
+      ),
+      entry(`http://${MAIN_DIST}`, mainSrc, [0], '../../../stores/mobile.js'),
+    ])
+    await mcr.generate()
+    const lcov = fs.readFileSync(path.join(dir, 'lcov.info'), 'utf8')
+    fs.rmSync(dir, { recursive: true, force: true })
+    const files = Object.keys(perFile(lcov))
+
+    expect(files).toContain('composables/useThing.js')
+    expect(files).toContain('modtools/composables/useModThing.js')
+    expect(files).not.toContain('stores/mobile.js')
+  })
+
   it('reports both files, the same whichever app finished first', async () => {
     const a = perFile(await lcovFor(false))
     const b = perFile(await lcovFor(true))
@@ -122,5 +167,45 @@ describe('same-named file in both apps', () => {
       'layouts/default.vue': '3/3',
       'modtools/layouts/default.vue': '6/1',
     })
+  })
+})
+
+describe('coverageSourceFilter', () => {
+  it('keeps main-site composables and stores, reported without a leading folder', () => {
+    // These were left out when the filter matched only "/composables/" and "/stores/".
+    expect(coverageSourceFilter('composables/useSuccessfulPosts.js')).toBe(true)
+    expect(coverageSourceFilter('stores/message.js')).toBe(true)
+  })
+
+  it('keeps ModTools sources and every Vue file', () => {
+    expect(coverageSourceFilter('modtools/composables/useModMe.js')).toBe(true)
+    expect(coverageSourceFilter('modtools/stores/modconfig.js')).toBe(true)
+    expect(coverageSourceFilter('components/MessageList.vue')).toBe(true)
+    expect(coverageSourceFilter('app.vue')).toBe(true)
+  })
+
+  it('leaves out other code and the files excluded on purpose', () => {
+    expect(coverageSourceFilter('node_modules/vue/dist/vue.js')).toBe(false)
+    expect(coverageSourceFilter('plugins/sentry.client.js')).toBe(false)
+    expect(coverageSourceFilter('mystores/x.js')).toBe(false)
+    expect(coverageSourceFilter('composables/useSuppressException.js')).toBe(
+      false
+    )
+    expect(coverageSourceFilter('components/ChatMobileNavbar.vue')).toBe(false)
+    expect(coverageSourceFilter('composables/useUppyRetryCoalesce.js')).toBe(
+      false
+    )
+    expect(coverageSourceFilter('composables/useHaptics.js')).toBe(false)
+    expect(coverageSourceFilter('pages/give/mobile/photos.vue')).toBe(false)
+    expect(coverageSourceFilter('components/GeneratedAvatar.vue')).toBe(false)
+    expect(coverageSourceFilter('components/' + 'a'.repeat(300) + '.vue')).toBe(
+      false
+    )
+  })
+
+  it('leaves out the app-only store and session restore', () => {
+    expect(coverageSourceFilter('stores/mobile.js')).toBe(false)
+    expect(coverageSourceFilter('composables/useSessionRestore.js')).toBe(false)
+    expect(coverageSourceFilter('stores/message.js')).toBe(true)
   })
 })

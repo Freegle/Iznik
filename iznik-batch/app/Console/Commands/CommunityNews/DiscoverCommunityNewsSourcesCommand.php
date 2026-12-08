@@ -5,10 +5,17 @@ namespace App\Console\Commands\CommunityNews;
 use App\Services\CommunityNews\CommunityNewsSourceService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'community-news:discover-sources')]
 class DiscoverCommunityNewsSourcesCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Community News: Sources';
+
+    const CRON_TAB_CATEGORY = 'Newsfeed';
+
     protected $signature = 'community-news:discover-sources
                             {--force : Health-check + discover even if not due (ignore the ~quarterly gate and recheck throttle)}';
 

@@ -8,10 +8,19 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use App\Traits\GracefulShutdown;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'integrations:sync-lovejunk')]
 class SyncLoveJunkCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'LoveJunk Sync';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    const CRON_TAB_DESCRIPTION = 'Syncs Freegle Offer messages with the LoveJunk partner API';
+
     use PreventsOverlapping;
     use GracefulShutdown;
 

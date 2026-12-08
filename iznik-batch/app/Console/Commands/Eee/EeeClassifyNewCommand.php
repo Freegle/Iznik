@@ -11,6 +11,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Incremental EEE classification — processes messages approved since the last run.
@@ -24,6 +25,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'eee:classify-new')]
 class EeeClassifyNewCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Electricals Classification';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
     protected $signature = 'eee:classify-new
                             {--limit=1000  : Max new messages to process per run}
                             {--since=      : Override the since datetime (YYYY-MM-DD HH:MM:SS)}
