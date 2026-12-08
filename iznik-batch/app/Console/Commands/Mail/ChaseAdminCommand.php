@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Mail;
 
+use App\Models\Membership;
 use App\Console\Concerns\PreventsOverlapping;
 use App\Mail\Admin\ChaseAdminMail;
 use App\Models\Group;
@@ -12,10 +13,19 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:admin:chase')]
 class ChaseAdminCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Admin Chase';
+
+    const CRON_TAB_CATEGORY = 'Email — Admin';
+
+    const CRON_TAB_DESCRIPTION = 'Reminds moderators about pending suggested admin emails (after 48h)';
+
     use GracefulShutdown;
     use PreventsOverlapping;
 
@@ -280,7 +290,7 @@ class ChaseAdminCommand extends Command
             ->join('memberships', 'memberships.userid', '=', 'users.id')
             ->where('memberships.groupid', $groupId)
             ->where('memberships.collection', 'Approved')
-            ->whereIn('memberships.role', ['Moderator', 'Owner'])
+            ->whereIn('memberships.role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
             ->whereNull('users.deleted')
             ->get();
     }

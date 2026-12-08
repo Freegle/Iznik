@@ -1,5 +1,5 @@
 <template>
-  <div v-if="adsEnabled" class="da-disable-cta">
+  <div v-if="adsEnabled && askForDonations" class="da-disable-cta">
     <span class="cta-text">
       <strong>Hate ads?</strong> Us too. Donate and we'll turn them off.
     </span>
@@ -8,8 +8,10 @@
 </template>
 <script setup>
 import { useConfigStore } from '~/stores/config'
+import { useMe } from '~/composables/useMe'
 
 const configStore = useConfigStore()
+const { askForDonations } = useMe()
 const p2 = await configStore.fetch('ads_enabled')
 const adsEnabled = p2?.length && parseInt(p2[0].value)
 </script>
@@ -26,6 +28,8 @@ const adsEnabled = p2?.length && parseInt(p2[0].value)
   gap: 0.5rem;
   padding: 0.25rem 1rem;
   height: 23px;
+  /* Never squeezed by the ad row above it in the sticky band. */
+  flex: 0 0 auto;
   background: linear-gradient(to bottom, $color-gray--lighter, white);
   border-top: 1px solid $color-gray--light;
   font-size: 0.65rem;

@@ -1,14 +1,20 @@
 ---
-last_reviewed: 2026-10-11
+last_reviewed: 2026-12-02
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/members/**
+  - iznik-batch/app/Services/MembershipsProcessingService.php
   - iznik-nuxt3/modtools/pages/chats/**
   - iznik-nuxt3/modtools/layouts/default.vue
   - iznik-nuxt3/modtools/pages/spammers.vue
   - iznik-nuxt3/modtools/components/ModMember*.vue
+  - iznik-nuxt3/modtools/components/ModBulk*.vue
+  - iznik-nuxt3/modtools/composables/useBulkSelect.js
+  - iznik-nuxt3/modtools/stores/spammer.js
   - iznik-nuxt3/modtools/components/ModRelatedMember.vue
   - iznik-nuxt3/modtools/components/ModSupportUser.vue
+  - iznik-nuxt3/modtools/components/ModChatFooter.vue
+  - iznik-nuxt3/modtools/components/ModChatFooter.vue
   - iznik-batch/app/Services/ChatProcessService.php
   - iznik-batch/app/Console/Commands/User/DetectRelatedAccountsCommand.php
   # cross-stack behaviour tests (change when the behaviour changes)
@@ -32,10 +38,15 @@ From here you can:
 
 - **Filter** by type (with notes, moderators, bouncing email, banned, mod-mails) and
   **search** by name, email or id.
-- **Add** a member by email (this sends the standard welcome).
+- **Order** the list **Newest first** (the default) or **Oldest first**, by when each person
+  joined. The order works with any filter and with a search. A member who left and joined
+  again keeps their place from when they first joined.
+- **Add** a member by email (this sends the standard welcome). A TrashNothing member cannot be
+  added this way: you are told so, and nothing happens. They join communities through TrashNothing.
 - **Ban** a member by id, with a reason.
 - **Merge** two accounts that are the same person (irreversible; you choose which email
-  survives).
+  survives). A TrashNothing account can't be merged, with another TrashNothing account or with a
+  Freegle one, so the Related Members list never suggests it. Add a note to each account instead.
 - Change a member's **role** (Member, Moderator, Owner).
 
 ### How far a search reaches
@@ -55,6 +66,11 @@ that more common: a post can reach your community from a freegler who is not on 
 Someone with **Support** access can look up any freegler on the system, on any community,
 so ask them when you need to see an account that is outside your own communities. See
 [Support Tools](https://wiki.ilovefreegle.org/Support_Tools) on the wiki.
+
+If a freegler who has donated asks us to stop asking them for money, Support can turn off
+**Donation requests** on their account in Support Tools. That stops every donation ask, on the
+site and by email, for a year; Support Tools shows the date it ends. The freegler can also do it
+themselves in Settings.
 
 You can type the member's number with or without a `#` in front of it. Both work.
 
@@ -91,6 +107,11 @@ The count beside **Member Review** in the menu is red for members nobody has dea
 and blue for members who are held by a moderator or flagged in a community where you are not
 an active moderator. Once you have reviewed or held everything, the red count goes and only
 blue is left.
+
+When you mark a member as OK, that is your community's decision. A member flagged for being
+on many communities does not come back to your queue each time they join another one: they
+come back only if they join another more than 31 days after you looked at them. Other kinds
+of flag, such as a note flagged to other communities, still show straight away.
 
 Treat these as prompts to look, not verdicts. There is no rule against joining several
 communities or posting enthusiastically. Ban only with clear evidence of harm, and prefer
@@ -131,16 +152,59 @@ flagged, or request a removal.
 
 Reporting a genuine spammer helps every community, not just yours.
 
+### Dealing with many at once
+
+A spammer often creates dozens of accounts with the same name and different email
+addresses. Both the spammer list and the members list have a bar above the rows for
+dealing with up to fifty of them in one go:
+
+- Tick the members you want, or **Select all shown**. Each tick box sits in the top
+  corner of its card. The count shows how many you have, and the button that acts on them
+  appears once at least one is ticked.
+- On **Pending Add**, with Spam admin, **Confirm add to spammer list** confirms every
+  ticked report. A report somebody else is holding cannot be ticked there; release it
+  first. If one cannot be confirmed, the notice afterwards says which and why, and the
+  rest still go through.
+- On the members list, **Report N as spammers** asks for one reason and reports every
+  ticked person to the Spam team, Spam admins included: they then confirm the reports in
+  one go on Pending Add. Anyone already reported, already on the list or safelisted is left
+  as they are, and the notice afterwards says how many. Ticking a person who is on several
+  of your communities ticks them once, and the cards show the report straight away.
+- On the spammer list, **Copy list** puts the ticked members on the clipboard as plain
+  text, one per line with the fields separated by tabs: id, name, email, reason, date added
+  and who reported them, always in that order. With nothing ticked it copies everything
+  shown. It pastes into a spreadsheet as columns and into a document as readable lines,
+  with none of the page's other text. A name that starts with a sign a spreadsheet would
+  treat as a formula is prefixed so it stays text. There is no Copy on the members list:
+  moderators do not take member lists away.
+
 ## Chat review
 
 **Chats > Review** (`/chats/review`) shows member-to-member chat messages automatically
 flagged for **worry words** (money, phone numbers, email addresses, bad language) or by a
 community's "quicker chat review" setting. You can approve a message, or add a moderator
-note that both people in the chat can see. "Delete All" clears the queue.
+note that both people in the chat can see. "Delete All" clears the queue. A long queue loads
+more as you scroll down.
+
+You can act on messages in chats with your community's moderators, and in chats where the
+person receiving the message is a member of a community you moderate. If the person receiving
+the message is not in any community, the message is yours to review when the person sending it
+is in one of your communities. This includes a backup moderator of the community. A message that appears only because of wider review can be approved
+but not held, deleted or changed, and you cannot act on a chat you are in yourself. Messages in a chat you are in do not appear in
+your own queue or in your review count, though other moderators of the community still see them. A moderator
+with no connection to the community cannot act on its messages.
 
 Some chats are held because a post has not yet rippled out to the member who replied.
 Those release automatically; you do not need to do anything. See
 [./rippling-out.md](./rippling-out.md).
+
+When someone replies to an OFFER of a child car seat, Freegle asks them what to check and
+whether they still want it before their reply is passed on. The same happens for an offer whose
+photo looks damaged, or too big to carry home when no delivery is offered. Only they see the question until
+they answer. After a Yes the person offering sees the question and the answer with the reply.
+A reply they said no to, or never answered within three days, is not delivered, and the message
+shows why when you look at it. If their reply is held for your review, the question is held
+with it, and the person offering sees it when you approve the reply.
 
 A message that matches a Freegle-wide **block** keyword does not come to this queue at
 all. It is dropped: the other person never receives it, and it is marked rejected with
@@ -209,8 +273,59 @@ members carry a warning on their member row saying so, and the **Chat**, **Mail*
 standard-message buttons are not offered, because there is no relationship to use and no
 way for them to reply to you. You can still remove or ban them.
 
-If the same person also posts to a community they've chosen, the warning disappears on its own and
-they become an ordinary member you can contact as usual.
+Their membership log shows **TrashNothing unaddressed** ("TN post with no Freegle groups chosen by
+user, group chosen by system"). A TrashNothing member who joined a community
+through TrashNothing shows **via partner** instead and is an ordinary member. Members of either
+kind are left out of the Stories newsletter, Freegle's engagement emails and Community News.
+
+The warning is about your community only: choosing a different community doesn't change
+anything on yours.
+
+### Contacting Trash Nothing members
+
+- **A chat they opened stays open to you.** If a Trash Nothing member writes to your volunteers,
+  by email or with the Contact button, that chat is open to every moderator on your community,
+  and you can reply in it even after they leave. A new chat is different: once a Trash Nothing
+  member leaves, you can't start one with them. A **Chat** button for a Trash Nothing member you
+  can't contact says so instead of opening a chat.
+- **The same goes for notes in chat review.** You can add a note to a chat between two members
+  only if any Trash Nothing member in it has chosen a community you moderate.
+- **Removing them still sends your message.** If you remove a Trash Nothing member of your
+  community with a standard message, it goes, because they were a member when you sent it. A
+  Trash Nothing request to join that is still waiting for approval isn't a membership yet, so
+  rejecting it sends nothing.
+- **Support and Admin aren't bound by this.** They act for Freegle as a whole, so they can
+  contact any Trash Nothing member.
+- **Your messages are signed.** Trash Nothing shows them your message as if it came from a
+  Freegle member, so a chat message, a standard message or a reply about a post from your team
+  ends with "From the volunteers who run" and your community's name.
+- **Someone who replies is already a member.** Trash Nothing joins its members to a community
+  before they can reply to its posts, so a Trash Nothing member who replies to a post on your
+  community is in your member list, and you can ban them or hold their chat as for anyone.
+  Replying doesn't change a placement, though: only choosing your community on Trash Nothing
+  does.
+
+## Refer a chat to Support
+
+If a chat needs more help than you can give, refer it to Support.
+
+1. Open the member's chat and press **Refer to Support**.
+2. If you like, say what you need help with in the box. It is optional, but it helps.
+3. Confirm. You will see a note that it has gone.
+
+Support get an email from your community's volunteers address. They look at the chat and reply by
+email. Their reply arrives in ModTools **Chats**, like any other email to your volunteers address, so
+every moderator of the community can see it and answer.
+
+Nothing is sent to the member. If they need to be told something, Support will tell you and you can
+tell them.
+
+If you refer the same chat again, Support get another email. Say what has changed in the box.
+
+For Support volunteers: each referral is one email in the Support mailbox. It says who referred
+which chat and why, links to the chat and the member, and holds what the AI helper found when it
+looked into the question, with a suggested reply. Check it before relying on it. Reply to the email
+to answer the volunteers. Your reply goes to the moderators, not the member.
 
 ## Banning and removing
 
@@ -226,10 +341,16 @@ or ask another owner to.
 
 Removing or banning is a last resort. A friendly word usually solves the problem.
 
-A ban stops someone posting on your community and replying to posts there. It does **not**
+A ban stops someone posting on your community and replying to posts there. It also withdraws
+their open OFFERs and WANTEDs that were posted on your community, and takes them out of any
+neighbouring community they had rippled to but which hadn't approved them yet; one still
+waiting for your approval is deleted. A post that rippled in from a neighbour is left to that
+neighbour. It does **not**
 stop them writing to your volunteers, by email or with the Contact button on your community
 page, and that is deliberate: it is how someone appeals a ban. Their message arrives in
-their chat with your volunteers, which every moderator on the community can see.
+their chat with your volunteers, which every moderator on the community can see. A Trash
+Nothing member you have banned is no longer a member, but a chat they opened stays open to
+you, so you can read it and reply in it.
 
 The **spammer list** is the stronger measure. Someone on it is banned everywhere, and
 nothing they send reaches us at all: their email is dropped, the volunteers address
@@ -239,14 +360,12 @@ still waiting on a second moderator, can write to volunteers as normal, so they 
 their case before the decision is made.
 
 Some members are on your list only because a post of theirs **rippled in**: rippling
-joins the poster so the post can live on your community. That is not a relationship with
-you, so such a member has no **Chat** or **Mail** button and no standard messages that
-only write to them, and the removal standard message shows a plain confirmation instead of a compose
-box. You can still remove or ban them, and it is logged as usual - quietly, since they
-never joined you. The membership becomes an ordinary one once they have something to do
-with your community: they join it, move into your area, post on it, reply to one of its
-posts, or write back to one of your members about their rippled post. See
-[rippling out](rippling-out.md).
+joins the poster so the post can live on your community. You can contact them from the
+member list like anyone else, with **Chat**, **Mail** and the member standard messages.
+Replies about the rippled post itself stay with the community they posted it on. The
+membership becomes an ordinary one once they have something to do with your community:
+they join it, move into your area, post on it, reply to one of its posts, or write back to
+one of your members about their rippled post. See [rippling out](rippling-out.md).
 
 ## Feedback and micro-volunteering
 

@@ -10,7 +10,7 @@ const WAIT_FOR_ONLINE_TIMEOUT_MS = 30000
 export const useMiscStore = defineStore('misc', {
   persist: {
     storage: piniaPluginPersistedstate.localStorage(),
-    pick: ['vals', 'source', 'marketingConsent'],
+    pick: ['vals', 'source'],
   },
   state: () => ({
     time: null,
@@ -40,7 +40,11 @@ export const useMiscStore = defineStore('misc', {
     worktimer: false,
     deferGetMessages: false,
     source: null,
-    marketingConsent: true,
+    // The marketing consent box on the login form. null until the form is shown, when the box
+    // starts ticked; then whatever the member leaves it as. The next user fetch saves a tick to
+    // the server, which holds the consent. Not persisted: a tick must not outlive the page, and a
+    // member who never saw the form is never opted in.
+    marketingConsentTicked: null,
   }),
   actions: {
     init(config) {
@@ -224,8 +228,8 @@ export const useMiscStore = defineStore('misc', {
         poll()
       })
     },
-    setMarketingConsent(value) {
-      this.marketingConsent = value
+    setMarketingConsentTicked(value) {
+      this.marketingConsentTicked = value
     },
     async fetchLatestMessage() {
       try {

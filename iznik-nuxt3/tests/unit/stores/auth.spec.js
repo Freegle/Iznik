@@ -14,8 +14,9 @@ import { setActivePinia, createPinia } from 'pinia'
 // ~/stores/auth → tests/unit/mocks/auth-store.js (for component tests).
 // This test needs the real store implementation.
 import { useAuthStore } from '~/stores/auth.js'
-import { abortAllPendingRequests } from '~/api/BaseAPI'
+import { abortAllPendingRequests, exitLogoutMode } from '~/api/BaseAPI'
 import { flowCalls, resetFlowCalls } from '../helpers/flowTelemetryMock'
+import { ROLE_MEMBER, ROLE_OWNER } from '~/constants'
 
 const mockLogin = vi.fn()
 const mockLogout = vi.fn()
@@ -140,6 +141,7 @@ const mockMobileStore = {
   acceptedMobilePushId: false,
   isiOS: false,
   deviceuserinfo: 'test-device',
+  appVersion: null,
 }
 vi.mock('~/stores/mobile', () => ({
   useMobileStore: () => mockMobileStore,
@@ -149,7 +151,10 @@ const mockMiscStore = {
   modtools: false,
   source: null,
   setAppOutOfDate: mockSetAppOutOfDate,
-  marketingConsent: undefined,
+  marketingConsentTicked: false,
+  setMarketingConsentTicked(value) {
+    this.marketingConsentTicked = value
+  },
 }
 vi.mock('~/stores/misc', () => ({
   useMiscStore: () => mockMiscStore,
@@ -188,11 +193,12 @@ describe('auth store', () => {
       acceptedMobilePushId: false,
       isiOS: false,
       deviceuserinfo: 'test-device',
+      appVersion: null,
     })
     Object.assign(mockMiscStore, {
       modtools: false,
       source: null,
-      marketingConsent: undefined,
+      marketingConsentTicked: false,
     })
     mockCompose.pendingSubmit = null
     store = useAuthStore()
@@ -538,6 +544,14 @@ describe('auth store', () => {
       expect(store.loggedInEver).toBe(true)
     })
 
+    it('leaves logout mode when the sign-out call fails, so later requests are not aborted', async () => {
+      mockLogout.mockRejectedValueOnce(new Error('network down'))
+
+      await expect(store.logout()).rejects.toThrow('network down')
+
+      expect(exitLogoutMode).toHaveBeenCalled()
+    })
+
     it('clears the transferable session, so a device restore does not sign us back in', async () => {
       mockLogin.mockResolvedValue({ jwt: 'jwt', persistent: 'p' })
       mockFetchv2.mockResolvedValue({ me: { id: 1 }, groups: [] })
@@ -655,6 +669,28 @@ describe('auth store', () => {
       expect(result.unknown).toBe(false)
     })
 
+    it('passes on which provider a social-login-only account uses', async () => {
+      mockLostPassword.mockResolvedValue({
+        ret: 1,
+        socialSignin: true,
+        providers: ['Google'],
+      })
+      const result = await store.lostPassword('social@test.com')
+      expect(result.providers).toEqual(['Google'])
+    })
+
+    it('falls back to Google or Facebook when the server does not name the provider', async () => {
+      mockLostPassword.mockResolvedValue({ ret: 1, socialSignin: true })
+      const result = await store.lostPassword('social@test.com')
+      expect(result.providers).toEqual(['Google', 'Facebook'])
+    })
+
+    it('returns no providers for an ordinary account', async () => {
+      mockLostPassword.mockResolvedValue({ ret: 0 })
+      const result = await store.lostPassword('test@test.com')
+      expect(result.providers).toEqual([])
+    })
+
     it('returns worked=false on other errors', async () => {
       mockLostPassword.mockRejectedValue(new Error('network'))
       const result = await store.lostPassword('test@test.com')
@@ -672,16 +708,15 @@ describe('auth store', () => {
   // user existed and their JWT signature was valid.
   //
   // At the store boundary this surfaces as saveAndGet rejecting, with
-  // BaseAPI having already wiped auth (simulated here by clearing the
-  // auth state as BaseAPI's 401 path does).
+  // the auth state having been cleared (simulated here by clearing it).
   describe('forgot-password PATCH /session 401 repro', () => {
     it('saveAndGet rejects and leaves auth wiped when PATCH /session returns 401', async () => {
       // User just landed via ?u=X&k=KEY link; u/k login set fresh auth.
       store.setAuth('jwt-from-u-k-login', 'persistent-from-u-k-login')
 
       // Simulate the production scenario: the server returns 401 for the
-      // PATCH. BaseAPI's real implementation would wipe auth before the
-      // error propagates up to the store — emulate that here.
+      // PATCH. Emulate the auth state being cleared before the error
+      // propagates up to the store.
       mockSave.mockImplementation(() => {
         store.setAuth(null, null)
         store.setUser(null)
@@ -709,6 +744,21 @@ describe('auth store', () => {
 
       expect(store.auth.jwt).toBe('valid-jwt')
       expect(store.user.id).toBe(42)
+    })
+  })
+
+  // The server answers a refused validation key with HTTP 200 and ret 11, so the
+  // confirm-email page only sees a failure if saveAndGet turns that into a rejection.
+  describe('saveAndGet with a validation key the server refuses', () => {
+    it('rejects when PATCH /session answers ret 11', async () => {
+      store.setAuth('valid-jwt', 'valid-persistent')
+      mockSave.mockResolvedValue({
+        ret: 11,
+        status: 'Validation key not found',
+      })
+      mockFetchv2.mockResolvedValue({ me: { id: 42 }, groups: [] })
+
+      await expect(store.saveAndGet({ key: 'made-up-key' })).rejects.toThrow()
     })
   })
 
@@ -825,6 +875,30 @@ describe('auth store', () => {
 
       expect(mockSetAppOutOfDate).not.toHaveBeenCalled()
       expect(store.user.id).toBe(5)
+    })
+  })
+
+  describe('fetchUser reports the installed app version', () => {
+    it('sends the app version on the session call, so the server records it', async () => {
+      store.setAuth('valid-jwt', 'valid-persistent')
+      mockMobileStore.appVersion = '3.2.28'
+      mockFetchv2.mockResolvedValue({ me: { id: 5 }, groups: [] })
+
+      await store.fetchUser()
+
+      expect(mockFetchv2).toHaveBeenCalledWith(
+        expect.objectContaining({ appversion: '3.2.28' }),
+        false
+      )
+    })
+
+    it('sends no app version from the website', async () => {
+      store.setAuth('valid-jwt', 'valid-persistent')
+      mockFetchv2.mockResolvedValue({ me: { id: 5 }, groups: [] })
+
+      await store.fetchUser()
+
+      expect(mockFetchv2.mock.calls[0][0]).not.toHaveProperty('appversion')
     })
   })
 
@@ -1051,17 +1125,17 @@ describe('auth store', () => {
       store.setAuth('valid-jwt', 'valid-persistent')
       mockFetchv2.mockResolvedValue({ me: { id: 1 }, groups: [] })
 
-      await store.setGroup({ groupid: 5, role: 'Member' })
+      await store.setGroup({ groupid: 5, role: ROLE_MEMBER })
 
       expect(mockUpdateMembership).toHaveBeenCalledWith({
         groupid: 5,
-        role: 'Member',
+        role: ROLE_MEMBER,
       })
       expect(mockFetchv2).toHaveBeenCalled()
     })
 
     it('setGroup skips the refetch when nofetch is set', async () => {
-      await store.setGroup({ groupid: 5, role: 'Member' }, true)
+      await store.setGroup({ groupid: 5, role: ROLE_MEMBER }, true)
 
       expect(mockUpdateMembership).toHaveBeenCalled()
       expect(mockFetchv2).not.toHaveBeenCalled()
@@ -1082,15 +1156,39 @@ describe('auth store', () => {
       mockJoinGroup.mockResolvedValue({})
       mockFetchv2.mockResolvedValue({ me: { id: 9 }, groups: [] })
 
-      const user = await store.joinGroup(9, 20, true)
+      const user = await store.joinGroup(9, 20, 'manual')
 
       expect(mockJoinGroup).toHaveBeenCalledWith({
         userid: 9,
         groupid: 20,
+        origin: 'manual',
         manual: true,
       })
       expect(user.id).toBe(9)
     })
+
+    it('joinGroup still sends manual=false for a reply join, for an API from before origin', async () => {
+      store.setAuth('valid-jwt', 'valid-persistent')
+      mockJoinGroup.mockResolvedValue({})
+      mockFetchv2.mockResolvedValue({ me: { id: 9 }, groups: [] })
+
+      await store.joinGroup(9, 20, 'replied')
+
+      expect(mockJoinGroup).toHaveBeenCalledWith({
+        userid: 9,
+        groupid: 20,
+        origin: 'replied',
+        manual: false,
+      })
+    })
+
+    it.each([undefined, '', 'moderator', 'tn_unaddressed', true, false])(
+      'joinGroup refuses an origin a member cannot give (%s) without calling the API',
+      async (origin) => {
+        await expect(store.joinGroup(9, 20, origin)).rejects.toThrow(/origin/)
+        expect(mockJoinGroup).not.toHaveBeenCalled()
+      }
+    )
 
     it('joinGroup swallows a banned-member 403 and returns the current user silently', async () => {
       store.user = { id: 9 }
@@ -1098,7 +1196,7 @@ describe('auth store', () => {
       err.response = { status: 403, data: 'Failed - banned' }
       mockJoinGroup.mockRejectedValue(err)
 
-      const user = await store.joinGroup(9, 20, false)
+      const user = await store.joinGroup(9, 20, 'replied')
 
       expect(user.id).toBe(9)
       expect(mockFetchv2).not.toHaveBeenCalled()
@@ -1109,7 +1207,7 @@ describe('auth store', () => {
       err.response = { status: 500, data: 'boom' }
       mockJoinGroup.mockRejectedValue(err)
 
-      await expect(store.joinGroup(9, 20, false)).rejects.toThrow(
+      await expect(store.joinGroup(9, 20, 'replied')).rejects.toThrow(
         'Server error'
       )
     })
@@ -1241,10 +1339,11 @@ describe('auth store', () => {
     })
   })
 
-  describe('fetchUser marketing consent sync', () => {
-    it('syncs local marketing consent to the profile when it differs', async () => {
+  // The server holds marketing consent. The login box only ever gives it, and only when ticked.
+  describe('fetchUser marketing consent from the login box', () => {
+    it('saves consent when the member ticked the box, then clears the tick', async () => {
       store.setAuth('valid-jwt', 'valid-persistent')
-      mockMiscStore.marketingConsent = true
+      mockMiscStore.marketingConsentTicked = true
       mockFetchv2.mockResolvedValue({
         me: { id: 1, marketingconsent: false },
         groups: [],
@@ -1255,11 +1354,33 @@ describe('auth store', () => {
 
       expect(mockSave).toHaveBeenCalledWith({ marketingconsent: true })
       expect(store.user.marketingconsent).toBe(true)
+      expect(mockMiscStore.marketingConsentTicked).toBe(false)
     })
 
-    it('does not resync when local consent already matches the profile', async () => {
+    it('leaves the profile alone when the box was unticked or the form was never shown', async () => {
+      for (const [marketingconsent, ticked] of [
+        [false, false],
+        [true, false],
+        [false, null],
+        [true, null],
+      ]) {
+        store.setAuth('valid-jwt', 'valid-persistent')
+        mockMiscStore.marketingConsentTicked = ticked
+        mockFetchv2.mockResolvedValue({
+          me: { id: 1, marketingconsent },
+          groups: [],
+        })
+
+        await store.fetchUser()
+
+        expect(mockSave).not.toHaveBeenCalled()
+        expect(store.user.marketingconsent).toBe(marketingconsent)
+      }
+    })
+
+    it('does not save when the member has already agreed, and clears the tick', async () => {
       store.setAuth('valid-jwt', 'valid-persistent')
-      mockMiscStore.marketingConsent = true
+      mockMiscStore.marketingConsentTicked = true
       mockFetchv2.mockResolvedValue({
         me: { id: 1, marketingconsent: true },
         groups: [],
@@ -1268,11 +1389,12 @@ describe('auth store', () => {
       await store.fetchUser()
 
       expect(mockSave).not.toHaveBeenCalled()
+      expect(mockMiscStore.marketingConsentTicked).toBe(false)
     })
 
-    it('survives the consent-sync save failing', async () => {
+    it('keeps the tick when the save fails, so the next fetch tries again', async () => {
       store.setAuth('valid-jwt', 'valid-persistent')
-      mockMiscStore.marketingConsent = true
+      mockMiscStore.marketingConsentTicked = true
       mockFetchv2.mockResolvedValue({
         me: { id: 1, marketingconsent: false },
         groups: [],
@@ -1281,6 +1403,7 @@ describe('auth store', () => {
 
       await expect(store.fetchUser()).resolves.toBeDefined()
       expect(store.user.id).toBe(1)
+      expect(mockMiscStore.marketingConsentTicked).toBe(true)
     })
   })
 
@@ -1368,15 +1491,15 @@ describe('auth store', () => {
   describe('member getter', () => {
     it('returns the role for a group the user belongs to', () => {
       store.user = { id: 1 }
-      store.groups = [{ groupid: 10, role: 'Owner' }]
+      store.groups = [{ groupid: 10, role: ROLE_OWNER }]
 
-      expect(store.member(10)).toBe('Owner')
-      expect(store.member('10')).toBe('Owner')
+      expect(store.member(10)).toBe(ROLE_OWNER)
+      expect(store.member('10')).toBe(ROLE_OWNER)
     })
 
     it('returns false when the user does not belong to the group', () => {
       store.user = { id: 1 }
-      store.groups = [{ groupid: 10, role: 'Owner' }]
+      store.groups = [{ groupid: 10, role: ROLE_OWNER }]
 
       expect(store.member(20)).toBe(false)
     })

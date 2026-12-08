@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -19,8 +20,10 @@ import (
 	log2 "github.com/freegle/iznik-server-go/log"
 	"github.com/freegle/iznik-server-go/maildeferral"
 	"github.com/freegle/iznik-server-go/queue"
+	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
+	"github.com/freegle/iznik-server-go/ux"
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v4"
 	"gorm.io/gorm"
@@ -378,12 +381,14 @@ func handleLostPassword(c *fiber.Ctx, email string) error {
 		ID    uint64 `gorm:"column:id"`
 		Email string `gorm:"column:email"`
 	}
-	db.Table("users").
+	if err := db.Table("users").
 		Select("users.id, users_emails.email").
 		Joins("INNER JOIN users_emails ON users_emails.userid = users.id").
 		Where("users_emails.email = ?", email).
 		Limit(1).
-		Scan(&match)
+		Scan(&match).Error; err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to look up email")
+	}
 	userID := match.ID
 
 	if userID == 0 {
@@ -401,17 +406,24 @@ func handleLostPassword(c *fiber.Ctx, email string) error {
 	//
 	// Note: users with no login rows at all (email-only, never set a password) are
 	// allowed through — they can use the reset link to set their first password.
+	// A failed lookup must not fall through to mailing a link to a social-only account.
 	var nativeCount int64
-	db.Table("users_logins").Where("userid = ? AND type = ?", userID, utils.LOGIN_TYPE_NATIVE).Count(&nativeCount)
+	if err := db.Table("users_logins").Where("userid = ? AND type = ?", userID, utils.LOGIN_TYPE_NATIVE).Count(&nativeCount).Error; err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to check logins")
+	}
 	if nativeCount == 0 {
-		var socialCount int64
-		db.Table("users_logins").Where("userid = ? AND type IN (?, ?)",
-			userID, utils.LOGIN_TYPE_GOOGLE, utils.LOGIN_TYPE_FACEBOOK).Count(&socialCount)
-		if socialCount > 0 {
+		// Name the providers so the page can say which button to use.
+		providers := []string{}
+		if err := db.Table("users_logins").Distinct("type").Where("userid = ? AND type IN (?, ?)",
+			userID, utils.LOGIN_TYPE_GOOGLE, utils.LOGIN_TYPE_FACEBOOK).Order("type").Pluck("type", &providers).Error; err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, "Failed to check logins")
+		}
+		if len(providers) > 0 {
 			return c.JSON(fiber.Map{
 				"ret":          1,
-				"status":       "This account uses social sign-in. Please sign in with Google, Facebook, or Yahoo.",
+				"status":       "This account signs in with " + strings.Join(providers, " or ") + ", not a password.",
 				"socialSignin": true,
+				"providers":    providers,
 			})
 		}
 	}
@@ -567,6 +579,11 @@ func getOrCreateLoginKey(userID uint64) (string, error) {
 func handleEmailPasswordLogin(c *fiber.Ctx, email string, password string) error {
 	db := database.DBConn
 
+	// The address is checked before anything is looked up, the account once we know whose it is.
+	if held, err := loginHeldBack(c, ""); held {
+		return err
+	}
+
 	// Find user by email. Deleted users can still log in so they see the
 	// "restore your account" banner.
 	var userID uint64
@@ -578,13 +595,24 @@ func handleEmailPasswordLogin(c *fiber.Ctx, email string, password string) error
 		Scan(&userID)
 
 	if userID == 0 {
+		loginFailed(c, "")
+
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"ret":    2,
 			"status": "We don't know that email address.",
 		})
 	}
 
+	// Counted against the member, not the address typed, so each of a member's addresses and their
+	// login link share one count, and two spellings the database treats as one address do too.
+	accountKey := loginUserKey(userID)
+	if held, err := loginHeldBack(c, accountKey); held {
+		return err
+	}
+
 	if !auth.VerifyPassword(userID, password) {
+		loginFailed(c, accountKey)
+
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
 			"ret":    3,
 			"status": "The password is wrong.",
@@ -595,6 +623,8 @@ func handleEmailPasswordLogin(c *fiber.Ctx, email string, password string) error
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to create session")
 	}
+
+	loginSucceeded(accountKey)
 
 	return c.JSON(fiber.Map{
 		"ret":        0,
@@ -607,6 +637,11 @@ func handleEmailPasswordLogin(c *fiber.Ctx, email string, password string) error
 // handleLinkLogin authenticates via userid + link key.
 func handleLinkLogin(c *fiber.Ctx, uid uint64, key string) error {
 	db := database.DBConn
+
+	accountKey := loginUserKey(uid)
+	if held, err := loginHeldBack(c, accountKey); held {
+		return err
+	}
 
 	// Verify the user exists. Deleted users can still log in so they see the
 	// "restore your account" banner.
@@ -623,6 +658,8 @@ func handleLinkLogin(c *fiber.Ctx, uid uint64, key string) error {
 	}
 
 	if target.ID == 0 {
+		loginFailed(c, accountKey)
+
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"ret":    2,
 			"status": "Unknown user.",
@@ -635,6 +672,8 @@ func handleLinkLogin(c *fiber.Ctx, uid uint64, key string) error {
 		Limit(1).Scan(&storedKey)
 
 	if storedKey == "" || subtle.ConstantTimeCompare([]byte(storedKey), []byte(key)) != 1 {
+		loginFailed(c, accountKey)
+
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
 			"ret":    3,
 			"status": "Invalid key.",
@@ -658,6 +697,8 @@ func handleLinkLogin(c *fiber.Ctx, uid uint64, key string) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to create session")
 	}
+
+	loginSucceeded(accountKey)
 
 	return c.JSON(fiber.Map{
 		"ret":        0,
@@ -1152,6 +1193,7 @@ func GetSession(c *fiber.Ctx) error {
 		var pendingvolunteering, pendingvolunteeringother, spammerpendingadd, spammerpendingremove, stories int64
 		var chatreview, chatreviewother, newsletterstories, giftaid, happiness, relatedmembers int64
 		var housekeeping, cronjobs int64
+		var uxExperimentsConfirm, uxExperimentsRemove int64
 		var emailin, emailout int64
 		var maildeferrals int64
 		var helperEscalated int64
@@ -1347,6 +1389,9 @@ func GetSession(c *fiber.Ctx) error {
 		}()
 
 		// --- Stories (active groups only — must match the listing query in story.go) ---
+		// A membership that rippling made (rippled = 1) or that TrashNothing made on a group the member did
+		// not choose (implicit = 1) is not membership for stories: the list leaves those stories out, so the
+		// count must too, or Stories shows a red number with nothing to review.
 		wg2.Add(1)
 		go func() {
 			defer wg2.Done()
@@ -1356,7 +1401,7 @@ func GetSession(c *fiber.Ctx) error {
 					Select("COUNT(DISTINCT us.id)").
 					Joins("INNER JOIN memberships m ON m.userid = us.userid").
 					Joins("INNER JOIN users ON users.id = us.userid").
-					Where("m.groupid IN ? AND m.collection = ? AND us.date > ? AND us.reviewed = 0 AND users.deleted IS NULL",
+					Where("m.groupid IN ? AND m.collection = ? AND m.rippled = 0 AND m.implicit = 0 AND us.date > ? AND us.reviewed = 0 AND users.deleted IS NULL",
 						activeGroupIDs, utils.COLLECTION_APPROVED, storyCutoff).
 					Scan(&stories)
 			}
@@ -1564,7 +1609,7 @@ func GetSession(c *fiber.Ctx) error {
 				// contains a space, so a parenthesized UNION subquery can be given as the
 				// "table name" with its own bind args in Table()'s variadic args.
 				// Counted on the same terms as the Related Members list, which leaves out a
-				// pair across the TrashNothing line because the merge would be refused.
+				// pair with a TrashNothing account because the merge would be refused.
 				mergeable := user.MergeableSidesSQL("u1", "u2")
 				db.Table("(SELECT ur.user1 FROM users_related ur "+
 					"INNER JOIN memberships m ON m.userid = ur.user1 "+
@@ -1587,6 +1632,18 @@ func GetSession(c *fiber.Ctx) error {
 			}
 		}()
 
+		// --- UX experiments with a verdict that nobody has closed (Admin only) ---
+		// What is waiting is developer work: adopted ones to confirm and take the switch out of,
+		// ended ones whose variant code is still in. Like every SysAdmin count, it is Admin only,
+		// because ModTools shows the SysAdmin page to Admin only.
+		if userRow.Systemrole == utils.SYSTEMROLE_ADMIN {
+			wg2.Add(1)
+			go func() {
+				defer wg2.Done()
+				uxExperimentsConfirm, uxExperimentsRemove = ux.VerdictCounts()
+			}()
+		}
+
 		// --- Housekeeping tasks: overdue or failed (Admin only) ---
 		// Housekeeping is a SysAdmin function — Admin systemrole only. Support
 		// users don't see the SysAdmin housekeeping list, so counting it for
@@ -1600,26 +1657,14 @@ func GetSession(c *fiber.Ctx) error {
 					Count(&housekeeping)
 			}()
 
-			// --- Cron jobs: failures + never-run jobs (admin-only) ---
+			// --- Cron jobs: failed, never-run or overdue registry entries (admin-only) ---
 			wg2.Add(1)
 			go func() {
 				defer wg2.Done()
-				var failures int64
-				db.Table("cron_job_status").Where("last_exit_code IS NOT NULL AND last_exit_code != 0").Count(&failures)
-
-				var runCount int64
-				db.Table("cron_job_status").Count(&runCount)
-
-				activeCount := int64(housekeeper.ActiveCronJobCount())
-				neverRun := activeCount - runCount
-				if neverRun < 0 {
-					neverRun = 0
-				}
-
-				cronjobs = failures + neverRun
+				cronjobs = housekeeper.CountCronJobsNeedingAttention()
 			}()
 
-			// --- Email health: incoming and outgoing alerts (admin/support) ---
+			// --- Email health: incoming and outgoing alerts (Admin only) ---
 			wg2.Add(1)
 			go func() {
 				defer wg2.Done()
@@ -1630,10 +1675,8 @@ func GetSession(c *fiber.Ctx) error {
 			// ADMIN only, like every other badge on that page - the whole
 			// block is SYSTEMROLE_ADMIN, so a support user gets no
 			// maildeferrals key and therefore no badge, exactly as they get
-			// none for housekeeping or cronjobs. Deliberate, not an oversight:
-			// support can open the Delayed tab (the endpoint is
-			// IsAdminOrSupport) but is not badged towards it. The neighbouring
-			// comments saying "admin/support" are wrong about the gate.
+			// none for housekeeping or cronjobs. ModTools shows the SysAdmin
+			// page, and so the Delayed tab, to Admin only.
 			// Counted by DOMAIN, and per-mailbox reasons excluded, so the badge
 			// matches what the Delayed table shows. A full inbox is not an
 			// outage and must not light this up.
@@ -1655,7 +1698,7 @@ func GetSession(c *fiber.Ctx) error {
 			pendingadmins + editreview + pendingvolunteering + stories +
 			spammerpendingadd + spammerpendingremove +
 			chatreview + newsletterstories + relatedmembers + housekeeping + cronjobs +
-			emailin + emailout + helperEscalated + maildeferrals
+			emailin + emailout + helperEscalated + maildeferrals + uxExperimentsConfirm + uxExperimentsRemove
 
 		work = fiber.Map{
 			"pending":                  pending,
@@ -1684,6 +1727,9 @@ func GetSession(c *fiber.Ctx) error {
 			"emailin":                  emailin,
 			"emailout":                 emailout,
 			"maildeferrals":            maildeferrals,
+			"uxexperiments":            uxExperimentsConfirm + uxExperimentsRemove,
+			"uxexperimentsconfirm":     uxExperimentsConfirm,
+			"uxexperimentsremove":      uxExperimentsRemove,
 			"total":                    total,
 		}
 	}
@@ -2066,6 +2112,18 @@ func PatchSession(c *fiber.Ctx) error {
 			})
 		}
 
+		// A TrashNothing address belongs to the account holding the TN id TrashNothing names for
+		// it, so confirming one moves nothing and merges nothing, wherever it is. Adding one is
+		// refused below; this catches a key mailed before that was. The key is spent.
+		for _, mail := range emails {
+			if user.IsTNAddress(mail.Email) {
+				db.Table("users_emails").Where("id = ?", mail.ID).Update("validatekey", gorm.Expr("NULL"))
+				stdlog.Printf("User %d tried to confirm TrashNothing address row %d, held by user %d: refused", myid, mail.ID, mail.UserID)
+
+				return fiber.NewError(fiber.StatusForbidden, user.MsgTNAddressRefused)
+			}
+		}
+
 		for _, mail := range emails {
 			if mail.UserID != 0 && mail.UserID != myid {
 				// The address belongs to another account, so the member has
@@ -2217,15 +2275,7 @@ func PatchSession(c *fiber.Ctx) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			// Golden column order not
-			// alphabetical, but normaliseColumnOrder handled the map-Create
-			// reorder; see the retired ormharness's normalise_test.go
-			// TestNormaliseColumnOrder_Insert (removed in d22ba1d6c).
-			db.Table("users_aboutme").Create(map[string]interface{}{
-				"userid":    myid,
-				"text":      *req.Aboutme,
-				"timestamp": gorm.Expr("NOW()"),
-			})
+			user.SaveAboutMe(db, myid, *req.Aboutme)
 		}()
 	}
 
@@ -2250,7 +2300,8 @@ func PatchSession(c *fiber.Ctx) error {
 				// first and the current user gets no push (and pushes for the old
 				// user are delivered to this device). Reassign userid/type/apptype
 				// to the currently-logged-in user.
-				db.Table("users_push_notifications").Clauses(clause.OnConflict{
+				// The member may have been deleted while this request ran (Sentry GO-9G).
+				db.WithContext(sentrylogpackage.ExpectMemberGone(context.Background())).Table("users_push_notifications").Clauses(clause.OnConflict{
 					DoUpdates: clause.Assignments(map[string]interface{}{
 						"userid": myid, "type": pushSub.Type, "apptype": apptype,
 					}),
@@ -2265,6 +2316,15 @@ func PatchSession(c *fiber.Ctx) error {
 		// Queue verification email. Return ret=10 so the frontend shows the
 		// "check your mailbox" modal.
 		wg.Wait()
+
+		// A TrashNothing address belongs to the account holding the TN id TrashNothing names for
+		// it, so nobody adds one here. Refused before any mail is sent, with a reason to show.
+		if user.IsTNAddress(*req.Email) {
+			return c.JSON(fiber.Map{
+				"ret":    12,
+				"status": user.MsgTNAddressRefused,
+			})
+		}
 
 		if err := queue.QueueTask(queue.TaskEmailVerify, map[string]interface{}{
 			"user_id": myid,
@@ -2356,6 +2416,17 @@ func DeleteSession(c *fiber.Ctx) error {
 		// Prefer the JWT (server-verified). It carries the session row id.
 		if _, sid, _ := user.GetJWTFromRequest(c); sid > 0 {
 			sessionId = sid
+		}
+
+		// A JWT whose session has already gone names nothing to sign out. The web client sends the
+		// Authorization2 token too, and that may name a session that is still live: sign that one out
+		// rather than leave it valid on the server.
+		if sessionId > 0 {
+			var live int64
+			db.Table("sessions").Where("id = ? AND userid = ?", sessionId, myid).Count(&live)
+			if live == 0 {
+				sessionId = 0
+			}
 		}
 
 		// Fall back to the persistent token's id (NOT its series).

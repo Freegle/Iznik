@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Renders the authority statistics spreadsheets that the ModTools Partnerships page asks for.
@@ -25,6 +26,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'partnerships:stats:run')]
 class StatsJobRunnerCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Partnership Statistics';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
     protected $signature = 'partnerships:stats:run
                             {--limit=1 : How many queued jobs to run in one pass}';
 

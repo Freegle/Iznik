@@ -10,6 +10,7 @@ use App\Models\Message;
 use App\Models\MessageGroup;
 use App\Services\PushNotificationService;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -1055,6 +1056,52 @@ class PushNotificationServiceTest extends TestCase
             'Sender must never push to themselves (V1 $excludeuser)');
     }
 
+    /** A reply question from Freegle in a chat between a replier and a poster, who both belong to a group. */
+    private function replyQuestion(int $processingsuccessful, array $prompt = []): array
+    {
+        $replier = $this->createTestUser();
+        $poster = $this->createTestUser();
+        $freegle = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($replier, $group);
+        $this->createMembership($poster, $group);
+
+        $post = $this->createTestMessage($poster, $group);
+        $room = $this->createTestChatRoom($replier, $poster);
+        $reply = $this->createTestChatMessage($room, $replier, [
+            'type' => 'Interested', 'refmsgid' => $post->id, 'processingrequired' => 1, 'processingsuccessful' => 0,
+        ]);
+        $question = $this->createTestChatMessage($room, $freegle, [
+            'type' => 'Prompt', 'refmsgid' => $post->id, 'processingrequired' => 0, 'processingsuccessful' => $processingsuccessful,
+        ]);
+        DB::table('chat_prompts')->insert($prompt + [
+            'chatmsgid' => $question->id, 'msgid' => $post->id, 'msgids' => json_encode([$post->id]), 'userid' => $replier->id,
+            'heldchatmsgid' => $reply->id, 'kind' => 'confirm_reply', 'options' => '[]',
+            'created_at' => now(), 'expires_at' => now()->addDays(3),
+        ]);
+
+        return [$question, $replier, $poster];
+    }
+
+    public function test_a_reply_question_the_poster_has_not_been_shown_is_pushed_to_the_replier_only(): void
+    {
+        [$question, $replier] = $this->replyQuestion(0);
+
+        $result = $this->service->getChatMessageRecipients($question->id);
+
+        $this->assertEquals([$replier->id], $result['fd'], 'the replier it was asked of, and not the poster');
+        $this->assertEquals([], $result['mt']);
+    }
+
+    public function test_a_reply_question_delivered_with_its_reply_is_pushed_to_the_poster_too(): void
+    {
+        [$question, $replier, $poster] = $this->replyQuestion(1);
+
+        $result = $this->service->getChatMessageRecipients($question->id);
+
+        $this->assertEqualsCanonicalizing([$replier->id, $poster->id], $result['fd'], 'a question both can see is for both, as any chat message is');
+    }
+
     public function test_u2m_returns_user1_in_fd_and_active_mods_in_mt(): void
     {
         $member = $this->createTestUser();
@@ -1762,5 +1809,66 @@ class PushNotificationServiceTest extends TestCase
         ] as $error) {
             $this->assertFalse(PushNotificationService::isDeadTokenError($error), "'$error' must NOT delete the subscription");
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // consumerUnreadCounts() chat visibility
+    //
+    // The app-icon badge and the "You have N new messages" push must count what the chat list counts
+    // (iznik-server-go/chat/chatroom.go, the unseen column): a message the member cannot open can never be
+    // marked seen, so counting it leaves the badge stuck.
+    // -----------------------------------------------------------------------
+
+    /**
+     * @return array<string, array{0: array<string, mixed>}>
+     */
+    public static function chatMessagesTheMemberCannotSee(): array
+    {
+        return [
+            'held for review' => [['reviewrequired' => 1]],
+            'rejected' => [['reviewrejected' => 1]],
+            'not processed' => [['processingsuccessful' => 0]],
+            'older than the chat list window' => [['date' => '-40 days']],
+        ];
+    }
+
+    /**
+     * Gives a member a roster row that has seen nothing, and the other member a message in the chat.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    private function unseenChatFor(\App\Models\User $member, array $attributes): void
+    {
+        $other = $this->createTestUser();
+        $room = $this->createTestChatRoom($member, $other, ['latestmessage' => now()]);
+
+        DB::table('chat_roster')->insert(['chatid' => $room->id, 'userid' => $member->id, 'lastmsgseen' => 0]);
+
+        if (isset($attributes['date'])) {
+            $attributes['date'] = now()->modify($attributes['date']);
+        }
+
+        $this->createTestChatMessage($room, $other, $attributes);
+    }
+
+    public function test_consumerUnreadCounts_counts_a_visible_unseen_chat_message(): void
+    {
+        $member = $this->createTestUser();
+        $this->unseenChatFor($member, []);
+
+        [$chatcount] = $this->service->consumerUnreadCounts($member->id);
+
+        $this->assertEquals(1, $chatcount, 'a message the member can open counts, so the cases below are not vacuous');
+    }
+
+    #[DataProvider('chatMessagesTheMemberCannotSee')]
+    public function test_consumerUnreadCounts_does_not_count_a_chat_message_the_member_cannot_see(array $attributes): void
+    {
+        $member = $this->createTestUser();
+        $this->unseenChatFor($member, $attributes);
+
+        [$chatcount] = $this->service->consumerUnreadCounts($member->id);
+
+        $this->assertEquals(0, $chatcount, 'a message the member cannot open must not raise the badge');
     }
 }

@@ -2,9 +2,9 @@
   <b-modal
     v-if="!loggedIn"
     id="loginModal"
-    :data-instance="instanceId"
     ref="loginModal"
     v-model="showModal"
+    :data-instance="instanceId"
     no-fade
     size="lg"
     no-trap
@@ -157,7 +157,7 @@
           @submit="loginNative"
         >
           <b-form-group
-            v-if="signUp"
+            v-if="signUp && !nameHidden"
             label="Your name"
             label-for="fullname"
             class="mb-2"
@@ -190,8 +190,11 @@
               instead, and still use Google later.
             </span>
             <span v-else>
-              Google sign in isn't loading. If you have never set a password,
-              use <em>Forgot password?</em> below and we'll email you a link.
+              Google sign in isn't loading. Please reload the page, or try again
+              in a few minutes. If it still doesn't work, contact
+              <ExternalLink href="mailto:support@ilovefreegle.org"
+                >support@ilovefreegle.org</ExternalLink
+              >.
             </span>
           </NoticeMessage>
           <PasswordEntry
@@ -249,6 +252,7 @@
   </b-modal>
 </template>
 <script setup>
+import { useAskName } from '~/composables/useAskName'
 import {
   ref,
   computed,
@@ -272,7 +276,17 @@ import { useMe } from '~/composables/useMe'
 import Api from '~/api'
 import { useMobileStore } from '@/stores/mobile' // APP
 import { useLoginTelemetry } from '~/composables/useLoginTelemetry'
+import { socialLoginOutcome } from '~/composables/useSocialLoginOutcome'
+import {
+  googleButtonFailureKind,
+  inAppBrowser,
+} from '~/composables/useGoogleButtonReport'
+import { action } from '~/composables/useClientLog'
+import { flowArm, FlowName } from '~/composables/useFlowTelemetry'
 
+const ExternalLink = defineAsyncComponent(
+  () => import('~/components/ExternalLink')
+)
 const NoticeMessage = defineAsyncComponent(
   () => import('~/components/NoticeMessage')
 )
@@ -302,8 +316,8 @@ const email = ref(null)
 const emailValid = ref(false)
 const password = ref(null)
 const marketingConsent = computed({
-  get: () => miscStore.marketingConsent,
-  set: (value) => miscStore.setMarketingConsent(value),
+  get: () => !!miscStore.marketingConsentTicked,
+  set: (value) => miscStore.setMarketingConsentTicked(value),
 })
 const isModTools = computed(() => miscStore.modtools)
 // GET /session said this build is too old (ret:123). We have no user, but
@@ -311,6 +325,7 @@ const isModTools = computed(() => miscStore.modtools)
 // telling them to update. So the modal never opens while that is true.
 const appOutOfDate = computed(() => miscStore.appOutOfDate)
 const showModal = ref(false)
+const mounted = ref(false)
 const pleaseShowModal = ref(false)
 const showSignUp = ref(false)
 const forceSignIn = ref(false)
@@ -417,8 +432,29 @@ const googleUnavailableForGmail = computed(() => {
   )
 })
 
+// Experiment join-name-optional: arm 'b' leaves the "Your name" box off the join pane. Anything but
+// arm 'b' is control. The arm lives in the browser and the page is server rendered, so the arm is read
+// after mount, and only once the join pane is on screen, because reading it counts the member as
+// having seen the variant. It is read at most once per page view.
+const experimentArm = ref(null)
+let armRead = false
+
+function readExperimentArm() {
+  if (armRead || !mounted.value || !showModal.value || !signUp.value) return
+  armRead = true
+  experimentArm.value = flowArm(FlowName.LOGIN, 'join-name-optional')
+}
+
+const { markAskNameLater } = useAskName()
+const nameHidden = computed(() => experimentArm.value === 'b' && signUp.value)
+
 const fullNameError = computed(() => {
-  return nativeBump.value && buttonClicked.value && !fullname.value
+  return (
+    !nameHidden.value &&
+    nativeBump.value &&
+    buttonClicked.value &&
+    !fullname.value
+  )
 })
 
 const formFields = computed(() => {
@@ -436,16 +472,28 @@ const passwordError = computed(() => {
 })
 
 // Lifecycle hooks
-onMounted(() => {
-  document.addEventListener('cookieyes_consent_update', onCookieConsentChanged)
+watch([mounted, showModal, signUp], readExperimentArm)
 
-  // Set marketing consent to true if it doesn't have a value yet
-  if (
-    miscStore.marketingConsent === null ||
-    miscStore.marketingConsent === undefined
-  ) {
-    miscStore.setMarketingConsent(true)
-  }
+// The marketing consent box starts ticked the first time the form is shown. A member who then
+// unticks it keeps it unticked. Only a shown form does this: a member who is already signed in
+// never sees the box, so nothing is ticked for them.
+watch(
+  showModal,
+  (shown) => {
+    if (
+      shown &&
+      (miscStore.marketingConsentTicked === null ||
+        miscStore.marketingConsentTicked === undefined)
+    ) {
+      miscStore.setMarketingConsentTicked(true)
+    }
+  },
+  { immediate: true }
+)
+
+onMounted(() => {
+  mounted.value = true
+  document.addEventListener('cookieyes_consent_update', onCookieConsentChanged)
 })
 
 // Methods
@@ -457,7 +505,11 @@ onMounted(() => {
 function socialLoginFailed(provider, message, error, cancelled) {
   socialLoginError.value = message
 
-  if (cancelled) {
+  const outcome = cancelled
+    ? 'cancelled'
+    : socialLoginOutcome(error?.message ?? message)
+
+  if (outcome === 'cancelled') {
     // The member changed their mind. Not a fault.
     return
   }
@@ -466,6 +518,23 @@ function socialLoginFailed(provider, message, error, cancelled) {
 
   if (isApp.value) {
     platform = isiOS.value ? 'ios-app' : 'android-app'
+  }
+
+  if (outcome === 'device') {
+    // This phone cannot sign in with that provider, or this build is misconfigured. Count it in the
+    // logs (a spike is the signal), and leave a breadcrumb so any event that follows has the context.
+    Sentry.addBreadcrumb({
+      category: 'social-login',
+      level: 'warning',
+      message: error?.message ?? message,
+      data: { provider, platform },
+    })
+    action('social_login_device_unavailable', {
+      provider,
+      platform,
+      reason: error?.message ?? message,
+    })
+    return
   }
 
   Sentry.captureException(error instanceof Error ? error : new Error(message), {
@@ -546,18 +615,41 @@ function loginNative(e) {
 
   // Probably this is someone who is already a user and is trying to log in, but has cleared their cache
   // (so we've forgotten that they've previously signed in) and hasn't noticed that they need to switch.
-  const confused = !fullname.value && email.value && password.value
+  // With the name box hidden (experiment join-name-optional) an empty name is expected, so it is not
+  // a sign-in typed on the join pane.
+  const confused =
+    !nameHidden.value && !fullname.value && email.value && password.value
 
   if (!confused && signUp.value) {
-    if (!fullname.value || emailError.value || !password.value) {
+    if (
+      (!nameHidden.value && !fullname.value) ||
+      emailError.value ||
+      !password.value
+    ) {
       nativeLoginError.value = 'Please fill out the form.'
     } else {
+      const details = {
+        email: email.value,
+        password: password.value,
+      }
+
+      if (!nameHidden.value) {
+        details.displayname = fullname.value
+      }
+
+      // Signing up on a community's join page, where every logged-out Join lands: the account
+      // is created on that community, so the membership records it as a signup.
+      const joinGroupid = route.path.startsWith('/explore/join/')
+        ? parseInt(route.params.id)
+        : null
+
+      if (joinGroupid) {
+        details.groupid = joinGroupid
+        details.origin = 'signup'
+      }
+
       authStore
-        .signUp({
-          displayname: fullname.value,
-          email: email.value,
-          password: password.value,
-        })
+        .signUp(details)
         .then(async () => {
           loginType.value = 'email/password'
 
@@ -583,6 +675,11 @@ function loginNative(e) {
 
           // Pick up the new user
           await authStore.fetchUser()
+
+          // Experiment join-name-optional: they gave no name, so ask for one when they next post or reply.
+          if (nameHidden.value) {
+            await markAskNameLater()
+          }
 
           if (route.path === '/' || !route.path) {
             // We've signed up from the home page.  Send them to the explore page to find a group.
@@ -1009,18 +1106,35 @@ function reportGoogleButtonMissing(attempts) {
   // be reproduced afterwards on any browser, connection speed or cache state
   // we could think of, and a report saying only "it happened again" would
   // leave the next one just as unanswerable.
+  const facts = {
+    scriptLoaded: Boolean(window?.google?.accounts?.id),
+    containerPresent: Boolean(document.getElementById('googleLoginButton')),
+    attempts,
+    waitedMs: Date.now() - googleDrawStarted,
+    signUp: signUp.value,
+    // Where the container went: the modal itself, and whether there is more than one button.
+    modalInPage: Boolean(document.getElementById('loginModal')),
+    containerCount: document.querySelectorAll('#googleLoginButton').length,
+    loggedIn: loggedIn.value,
+    forceLogin: forceLogin.value,
+    showModal: showModal.value,
+    instanceId,
+    inAppBrowser: inAppBrowser(window?.navigator?.userAgent),
+  }
+  const kind = googleButtonFailureKind(facts)
+
+  if (kind === 'script_not_loaded') {
+    action('google_button_script_not_loaded', facts)
+    return
+  }
+
   Sentry.captureException(new Error('Google sign-in button did not draw'), {
     tags: {
       social_login_provider: 'google',
       social_login_platform: 'web',
+      google_button_failure: kind,
     },
-    extra: {
-      scriptLoaded: Boolean(window?.google?.accounts?.id),
-      containerPresent: Boolean(document.getElementById('googleLoginButton')),
-      attempts,
-      waitedMs: Date.now() - googleDrawStarted,
-      signUp: signUp.value,
-    },
+    extra: facts,
   })
 }
 

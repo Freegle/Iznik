@@ -80,6 +80,10 @@ describe('support/refer/[[id]].vue page', () => {
             template: '<div class="notice-message"><slot /></div>',
             props: ['variant'],
           },
+          'nuxt-link': {
+            template: '<a class="case-link" :href="to"><slot /></a>',
+            props: ['to'],
+          },
           'b-img': {
             template: '<img />',
             props: ['src', 'alt', 'lazy'],
@@ -94,6 +98,24 @@ describe('support/refer/[[id]].vue page', () => {
     setActivePinia(createPinia())
     mockRouteParams.value = { id: undefined }
     mockChatStore.byChatId.mockReturnValue(null)
+  })
+
+  describe('no case link', () => {
+    it('shows the chat and nothing about a case', async () => {
+      mockChatStore.byChatId.mockReturnValue({ id: 123, user1: { id: 456 } })
+      mockRouteParams.value = { id: '123' }
+      const wrapper = mountComponent()
+      await flushPromises()
+      expect(wrapper.find('[data-test="refer-case-link"]').exists()).toBe(false)
+      expect(wrapper.find('.mod-chat-modal').exists()).toBe(true)
+    })
+
+    it('fetches the chat', async () => {
+      mockRouteParams.value = { id: '123' }
+      mountComponent()
+      await flushPromises()
+      expect(mockChatStore.fetchChat).toHaveBeenCalledWith(123)
+    })
   })
 
   describe('rendering', () => {

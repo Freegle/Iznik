@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Services\Ripple;
 
+use App\Models\Membership;
 use App\Mail\Digest\UnifiedDigest;
 use App\Mail\Ripple\RippleIntroMail;
 use App\Models\Message;
@@ -167,7 +168,8 @@ class ResumedReachTest extends TestCase
         $user = $this->createTestUser();
         $user->settings = ['mylocation' => ['lat' => $at[0], 'lng' => $at[1]]];
         $user->save();
-        $this->createMembership($user, $group);
+        // A long-standing member: reach mail leaves out a post from before the member joined.
+        $this->createMembership($user, $group, ['added' => now()->subDays(30)]);
 
         return $user->fresh();
     }
@@ -188,7 +190,7 @@ class ResumedReachTest extends TestCase
     private function rippleJoin(int $posterId, int $groupId): void
     {
         DB::table('memberships')->insert([
-            'userid' => $posterId, 'groupid' => $groupId, 'role' => 'Member', 'collection' => 'Approved',
+            'userid' => $posterId, 'groupid' => $groupId, 'role' => Membership::ROLE_MEMBER, 'collection' => 'Approved',
             'emailfrequency' => 24, 'eventsallowed' => 1, 'volunteeringallowed' => 1, 'rippled' => 1, 'added' => now(),
         ]);
         $this->recordRippleJoinLog($posterId, $groupId);

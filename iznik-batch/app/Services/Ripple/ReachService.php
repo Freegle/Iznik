@@ -43,7 +43,7 @@ class ReachService
      */
     public const PARTITION_FP_CONFIG_KEY = 'reach_partition_fp';
 
-    /** @var array{at:float, fp:?int}|null process-local memo of the pairing record */
+    /** @var array{at:float, fp:?string}|null process-local memo of the pairing record */
     private static ?array $partitionFpMemo = null;
 
     /**
@@ -55,15 +55,35 @@ class ReachService
      */
     public static function livePartitionFp(): ?int
     {
+        $fp = self::livePartitionFingerprint();
+
+        return $fp === null ? null : (int) $fp;
+    }
+
+    /**
+     * The same fingerprint as its digits. It is a 64-bit hash, and half of all values are above what a
+     * PHP integer holds: read as an integer, such a value becomes the largest integer and matches no
+     * stamp. The label choice below therefore compares the digits.
+     */
+    public static function livePartitionFingerprint(): ?string
+    {
         $now = microtime(true);
         if (self::$partitionFpMemo !== null && $now - self::$partitionFpMemo['at'] < 60) {
             return self::$partitionFpMemo['fp'];
         }
         $raw = DB::table('config')->where('key', self::PARTITION_FP_CONFIG_KEY)->value('value');
-        $fp = ($raw !== null && preg_match('/^\d{1,20}$/', (string) $raw)) ? (int) $raw : null;
+        $fp = ($raw !== null && preg_match('/^\d{1,20}\z/', trim((string) $raw))) ? self::fingerprintDigits(trim((string) $raw)) : null;
         self::$partitionFpMemo = ['at' => $now, 'fp' => $fp];
 
         return $fp;
+    }
+
+    /** A fingerprint's digits with no leading zeros, so two spellings of one number compare equal. */
+    private static function fingerprintDigits(string $digits): string
+    {
+        $digits = ltrim($digits, '0');
+
+        return $digits === '' ? '0' : $digits;
     }
 
     /** Tests only. */
@@ -86,7 +106,7 @@ class ReachService
      */
     public static function liveLabelsSql(string $prefix = ''): string
     {
-        $fp = self::livePartitionFp();
+        $fp = self::livePartitionFingerprint();
         if ($fp === null) {
             return "{$prefix}reach_labels";
         }
@@ -103,10 +123,10 @@ class ReachService
         if ($row === null) {
             return null;
         }
-        $fp = self::livePartitionFp();
+        $fp = self::livePartitionFingerprint();
         if ($fp !== null
             && isset($row->reach_labels_next_fp, $row->reach_labels_next)
-            && (int) $row->reach_labels_next_fp === $fp) {
+            && self::fingerprintDigits((string) $row->reach_labels_next_fp) === $fp) {
             return (string) $row->reach_labels_next;
         }
 
@@ -972,9 +992,11 @@ class ReachService
         }
         if (microtime(true) < self::$labelEvalDownUntil) {
             // Nothing is asked while the breaker holds, and everything on a
-            // member's path fails open on the silence. Keep reporting it: an
-            // outage lasts hours and this is the only alert during all of them.
-            self::reportEvalUnavailable('breaker open after an earlier failure');
+            // member's path fails open on the silence. Not reported: the failure that
+            // opened it was, and the first call after the breaker expires reports
+            // again if the server is still down, so an outage that lasts hours still
+            // alerts every five minutes. Reporting this too only echoed the failure.
+            Log::info('ripple: reach evaluation skipped, breaker open');
 
             return $none;
         }
@@ -1041,18 +1063,32 @@ class ReachService
         return ['verdicts' => $out, 'discovered' => $discovered];
     }
 
+    /** Whether the last reachArrivalBatch() failure is one that asking again may fix. */
+    private bool $arrivalFailureRetryable = true;
+
+    public function lastArrivalFailureRetryable(): bool
+    {
+        return $this->arrivalFailureRetryable;
+    }
+
     /**
      * Evaluate a stored label blob at many member points in one routing call
      * (POST /v1/reach-arrival): returns per-point ['arrival' => ?float,
      * 'in' => bool] at budget $tSecs (0 < t <= the label's own budget).
-     * Null on any failure - callers fall back to their cell tests.
+     * Null on any failure - callers fall back to their cell tests. After a null,
+     * lastArrivalFailureRetryable() says whether asking again may help.
      *
      * @param  array<int, array{0: float, 1: float}>  $points  [lat, lng]
      * @return ?array<int, array{arrival: ?float, in: bool}>
      */
     public function reachArrivalBatch(string $labelBytes, float $tSecs, array $points): ?array
     {
+        // A null that none of the branches below classify is treated as worth asking again.
+        $this->arrivalFailureRetryable = true;
+
         if ($labelBytes === '' || $points === []) {
+            $this->arrivalFailureRetryable = false;
+
             return null;
         }
         $out = [];
@@ -1068,6 +1104,7 @@ class ReachService
                 ]);
             } catch (\Throwable $e) {
                 Log::warning("ripple: reach-arrival fetch failed: {$e->getMessage()}");
+                $this->arrivalFailureRetryable = true;
 
                 return null;
             }
@@ -1075,11 +1112,17 @@ class ReachService
                 if (!in_array($response->status(), [503, 404], true)) {
                     Log::warning("ripple: reach-arrival HTTP {$response->status()}");
                 }
+                // A server error, "not ready" or "slow down" may clear; a 4xx that rejects the request will not.
+                $this->arrivalFailureRetryable = $response->status() >= 500
+                    || in_array($response->status(), [404, 408, 429], true);
 
                 return null;
             }
             $results = $response->json('results');
             if (!is_array($results) || count($results) !== count($chunk)) {
+                // A malformed answer will be malformed again.
+                $this->arrivalFailureRetryable = false;
+
                 return null;
             }
             $keys = array_keys($chunk);

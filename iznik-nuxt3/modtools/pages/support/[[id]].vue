@@ -87,20 +87,12 @@
           <!-- AI Support Helper Tab -->
           <b-tab @click="onAITab">
             <template #title>
-              <h2 class="ms-2 me-2">
-                AI Support Helper
-                <b-badge
-                  variant="danger"
-                  class="ms-1"
-                  style="font-size: 0.4em; vertical-align: super"
-                  >WIP</b-badge
-                >
-              </h2>
+              <h2 class="ms-2 me-2">AI Support Helper</h2>
             </template>
             <NoticeMessage variant="warning" class="mb-2">
-              <b>Work in Progress:</b> This is the AI Support Helper. It can
-              help diagnose problems using screen size, browser, and a detailed
-              trace. Please report bugs or usability issues to
+              This is the AI Support Helper. It can help diagnose problems using
+              screen size, browser, and a detailed trace. Please report bugs or
+              usability issues to
               <ExternalLink href="mailto:geeks@ilovefreegle.org">
                 geeks@ilovefreegle.org</ExternalLink
               >.
@@ -119,7 +111,7 @@
             <ModSupportConcernKeywords />
           </b-tab>
 
-          <!-- Lockdown Tab: last, in red - see plans/active/2026-09-27-lockdown-switch.md
+          <!-- Lockdown Tab: in red - see plans/active/2026-09-27-lockdown-switch.md
                section 11.11. Support opens on it only while a lockdown is on. -->
           <b-tab>
             <template #title>
@@ -182,13 +174,15 @@ const topTabMap = {
   lockdown: 5,
 }
 
-// Support Tools opens on Lockdown only while a lockdown is on, or when the link asks
-// for it (?tab=lockdown); otherwise on User, as before the tab existed.
-const activeTab = ref(
-  route.query.tab === 'lockdown' || lockdownStore.active
-    ? topTabMap.lockdown
-    : topTabMap.user
-)
+// Support Tools opens on Lockdown while a lockdown is on, or when the link asks for it
+// (?tab=lockdown). Otherwise on User.
+function initialTab() {
+  if (route.query.tab === 'lockdown' || lockdownStore.active) {
+    return topTabMap.lockdown
+  }
+  return topTabMap.user
+}
+const activeTab = ref(initialTab())
 
 const communitySubTabMap = {
   find: 0,

@@ -1,6 +1,7 @@
 package newsfeed
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	stdlog "log"
@@ -17,6 +18,7 @@ import (
 	"github.com/freegle/iznik-server-go/log"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/queue"
+	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
 	"github.com/freegle/iznik-server-go/spatial"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
@@ -848,10 +850,11 @@ func fetchSingle(id uint64, myid uint64, lovelist bool) (Newsfeed, bool) {
 					PathThumb:    misc.GetImageDeliveryUrl(newsfeed.Imageuid, string(newsfeed.Imagemods)),
 				}
 			} else if newsfeed.Imagearchived {
+				path, thumb := misc.ArchivedImageUrls("fimg", newsfeed.Imageid)
 				newsfeed.Image = &NewsImage{
 					ID:        newsfeed.Imageid,
-					Path:      "https://" + os.Getenv("IMAGE_ARCHIVED_DOMAIN") + "/fimg_" + strconv.FormatUint(newsfeed.Imageid, 10) + ".jpg",
-					PathThumb: "https://" + os.Getenv("IMAGE_ARCHIVED_DOMAIN") + "/tfimg_" + strconv.FormatUint(newsfeed.Imageid, 10) + ".jpg",
+					Path:      path,
+					PathThumb: thumb,
 				}
 			} else {
 				newsfeed.Image = &NewsImage{
@@ -1213,8 +1216,11 @@ func Post(c *fiber.Ctx) error {
 			db.Table("newsfeed_users").Select("newsfeedid").Where("userid = ?", myid).Scan(&currentSeenID)
 
 			if currentSeenID == 0 || req.ID > currentSeenID {
-				db.Table("newsfeed_users").Clauses(clause.Insert{Modifier: "REPLACE"}).
-					Create(map[string]interface{}{"userid": myid, "newsfeedid": req.ID})
+				_ = database.RetryOnDeadlock("newsfeed seen", func() error {
+					// The member may have been deleted while this request ran (Sentry GO-9H).
+					return db.WithContext(sentrylogpackage.ExpectMemberGone(context.Background())).Table("newsfeed_users").Clauses(clause.Insert{Modifier: "REPLACE"}).
+						Create(map[string]interface{}{"userid": myid, "newsfeedid": req.ID}).Error
+				})
 			}
 			db.Table("users_notifications").Where("touser = ? AND newsfeedid = ?", myid, req.ID).
 				Update("seen", gorm.Expr("1"))
@@ -1235,8 +1241,11 @@ func Post(c *fiber.Ctx) error {
 		db.Table("newsfeed").Select("COALESCE(MAX(id), 0)").Row().Scan(&highestNewsfeedID)
 
 		if highestNewsfeedID > 0 {
-			db.Table("newsfeed_users").Clauses(clause.Insert{Modifier: "REPLACE"}).
-				Create(map[string]interface{}{"userid": myid, "newsfeedid": highestNewsfeedID})
+			_ = database.RetryOnDeadlock("newsfeed seen all", func() error {
+				// The member may have been deleted while this request ran (Sentry GO-9H).
+				return db.WithContext(sentrylogpackage.ExpectMemberGone(context.Background())).Table("newsfeed_users").Clauses(clause.Insert{Modifier: "REPLACE"}).
+					Create(map[string]interface{}{"userid": myid, "newsfeedid": highestNewsfeedID}).Error
+			})
 		}
 	case "Follow":
 		if req.ID > 0 {
@@ -1509,7 +1518,9 @@ func createPost(c *fiber.Ctx, db *gorm.DB, myid uint64, req PostRequest) error {
 		return c.JSON(fiber.Map{"id": 0})
 	}
 
-	// Duplicate prevention: check last post by user
+	// Duplicate prevention: check last post by user. Deletes are soft (the deleted
+	// column is set), so a deleted post must not count or a member who removes a
+	// post and then re-posts the same wording gets the old id back and no new row.
 	type LastPost struct {
 		ID      uint64  `json:"id"`
 		Replyto *uint64 `json:"replyto"`
@@ -1517,7 +1528,7 @@ func createPost(c *fiber.Ctx, db *gorm.DB, myid uint64, req PostRequest) error {
 		Message string  `json:"message"`
 	}
 	var last LastPost
-	db.Table("newsfeed").Select("id, replyto, type, message").Where("userid = ?", myid).Order("id DESC").Limit(1).Scan(&last)
+	db.Table("newsfeed").Select("id, replyto, type, message").Where("userid = ? AND deleted IS NULL", myid).Order("id DESC").Limit(1).Scan(&last)
 
 	var lastReplyto uint64
 	if last.Replyto != nil {

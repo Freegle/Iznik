@@ -56,6 +56,7 @@ type StdMsg struct {
 	Newdelstatus string  `json:"newdelstatus"`
 	Edittext     string  `json:"edittext"`
 	Insert       *string `json:"insert"`
+	Replybody    *string `json:"replybody"`
 }
 
 func (StdMsg) TableName() string {
@@ -67,6 +68,10 @@ func canModify(myid uint64, cfg *ModConfig) bool {
 	if auth.IsAdminOrSupport(myid) {
 		return true
 	}
+	// Only moderators can modify configs, however visible the config is.
+	if !auth.IsSystemMod(myid) && !auth.IsModOfAnyGroup(myid) {
+		return false
+	}
 	// Moderator can modify if they created it or it's not protected.
 	if cfg.Createdby != nil && *cfg.Createdby == myid {
 		return true
@@ -76,6 +81,18 @@ func canModify(myid uint64, cfg *ModConfig) bool {
 		return canSee(myid, cfg)
 	}
 	return false
+}
+
+// CanModifyConfigID reports whether the config exists and whether the user may modify it,
+// with the same rule as PATCH and DELETE /modconfig. The standard messages of a config are
+// modified under that rule too.
+func CanModifyConfigID(myid uint64, configid uint64) (exists bool, allowed bool) {
+	var cfg ModConfig
+	database.DBConn.Table("mod_configs").Select(configColumns).Where("id = ?", configid).Scan(&cfg)
+	if cfg.ID == 0 {
+		return false, false
+	}
+	return true, canModify(myid, &cfg)
 }
 
 // canSee checks if a moderator can see this config.
@@ -107,7 +124,7 @@ func canSee(myid uint64, cfg *ModConfig) bool {
 const configColumns = "id, name, createdby, fromname, ccrejectto, ccrejectaddr, ccfollowupto, ccfollowupaddr, ccrejmembto, ccrejmembaddr, ccfollmembto, ccfollmembaddr, protected, messageorder, network, coloursubj, subjreg, subjlen, `default`, chatread"
 
 // stdMsgColumns is the explicit column list for mod_stdmsgs queries.
-const stdMsgColumns = "id, configid, title, action, subjpref, subjsuff, body, rarelyused, autosend, newmodstatus, newdelstatus, edittext, `insert`"
+const stdMsgColumns = "id, configid, title, action, subjpref, subjsuff, body, rarelyused, autosend, newmodstatus, newdelstatus, edittext, `insert`, replybody"
 
 // GetModConfig handles GET /modconfig.
 // With id param: returns single config with stdmsgs.
@@ -404,6 +421,7 @@ func PostModConfig(c *fiber.Ctx) error {
 				"newdelstatus": m.Newdelstatus,
 				"edittext":     m.Edittext,
 				"insert":       m.Insert,
+				"replybody":    m.Replybody,
 			})
 		}
 

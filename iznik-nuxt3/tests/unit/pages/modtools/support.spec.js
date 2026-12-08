@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ref } from 'vue'
@@ -182,16 +182,22 @@ describe('support/[[id]].vue page', () => {
     })
 
     // plans/active/2026-09-27-lockdown-switch.md section 11.11: the Lockdown
-    // tab is last and red.
+    // tab is red and sits just before the Cases tab.
     it('renders the Lockdown tab component', () => {
       const wrapper = mountComponent()
       expect(wrapper.find('.mod-support-lockdown').exists()).toBe(true)
     })
 
-    it('renders the Lockdown tab title in red, after every other tab', () => {
+    it('ends with the Lockdown tab: there is no Cases tab', () => {
       const wrapper = mountComponent()
       const titles = wrapper.findAll('.b-tab').map((t) => t.text())
       expect(titles[titles.length - 1]).toContain('Lockdown')
+      expect(titles.some((t) => t.includes('Cases'))).toBe(false)
+    })
+
+    it('renders the Lockdown tab title in red', () => {
+      const wrapper = mountComponent()
+      const titles = wrapper.findAll('.b-tab').map((t) => t.text())
       expect(titles[0]).not.toContain('Lockdown')
       const lockdownTitle = wrapper.find('[data-testid="lockdown-tab-title"]')
       expect(lockdownTitle.exists()).toBe(true)
@@ -288,6 +294,31 @@ describe('support/[[id]].vue page', () => {
       await wrapper.vm.$nextTick()
       await flushPromises()
       expect(wrapper.vm.activeTab).toBe(5)
+    })
+  })
+
+  // Support cases are gone: there is no Cases tab, and no count moves the page off User.
+  describe('no cases tab', () => {
+    afterEach(() => {
+      delete globalThis.__mockAuthStore
+    })
+
+    it('has no Cases tab, and ?tab=cases opens on User', async () => {
+      mockRouteQuery.value = { tab: 'cases' }
+      const wrapper = mountComponent()
+      await flushPromises()
+      expect(wrapper.find('[data-testid="cases-tab-title"]').exists()).toBe(
+        false
+      )
+      expect(wrapper.vm.activeTab).toBe(0)
+    })
+
+    it('stays on User whatever work counts the session carries', () => {
+      globalThis.__mockAuthStore = { work: { supportcases: 2 } }
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const wrapper = mountComponent(pinia)
+      expect(wrapper.vm.activeTab).toBe(0)
     })
   })
 

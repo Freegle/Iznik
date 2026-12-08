@@ -60,6 +60,7 @@
         <div v-if="itemError" class="invalid-feedback d-block">
           {{ itemError }}
         </div>
+        <PostItemWarning :item="item" type="Wanted" />
       </div>
 
       <!-- Description -->
@@ -102,7 +103,9 @@ import { useComposeStore } from '~/stores/compose'
 import { useAuthStore } from '~/stores/auth'
 import { useMiscStore } from '~/stores/misc'
 import OurUploadedImage from '~/components/OurUploadedImage'
+import PostItemWarning from '~/components/PostItemWarning'
 import api from '~/api'
+import { flowArm, FlowName } from '~/composables/useFlowTelemetry'
 import {
   isUnpostableItem,
   isNumericOnlyBody,
@@ -167,26 +170,37 @@ const itemState = computed(() => {
 // catch-all ("anything") is never a valid item, so we flag it as it's typed.
 const itemError = computed(() => unpostableItemMessage(item.value))
 
+// With no real photo the description has to say something: composeStore.messageValid needs at
+// least this many characters, so the same rule is applied here before the member moves on.
+const MIN_DESCRIPTION_LENGTH = 3
+
+const descriptionTooShort = computed(
+  () => (description.value || '').trim().length < MIN_DESCRIPTION_LENGTH
+)
+
 // Description validation state
 const descriptionState = computed(() => {
   if (isNumericOnlyBody(description.value)) {
     return false
   }
-  if (
-    showDescriptionError.value &&
-    (!description.value || !description.value.trim())
-  ) {
+  if (showDescriptionError.value && descriptionTooShort.value) {
     return false
   }
   return null
 })
 
 // Message shown under the description field when it's invalid.
-const descriptionError = computed(() =>
-  isNumericOnlyBody(description.value)
-    ? INVALID_BODY_MESSAGE_WANTED
-    : "Please add a description to help people understand what you'd like."
-)
+const descriptionError = computed(() => {
+  if (isNumericOnlyBody(description.value)) {
+    return INVALID_BODY_MESSAGE_WANTED
+  }
+
+  if ((description.value || '').trim()) {
+    return "Please add a little more, at least 3 characters, to help people understand what you'd like."
+  }
+
+  return "Please add a description to help people understand what you'd like."
+})
 
 // Get attachments
 const attachments = computed(() => {
@@ -327,6 +341,35 @@ function onItemBlur() {
   }
 }
 
+// Experiment ask-description-optional: with no description and no real photo, arm 'b' lets the item
+// name stand as the description instead of stopping. Anything but arm 'b' is control. The arm is read
+// once the page is mounted (the server render has no arm) and only while no real photo is attached,
+// which is when the description is required, so reading it counts only members the rule can touch.
+const experimentArm = ref(null)
+let armRead = false
+let mounted = false
+
+const realPhotoCount = computed(
+  () =>
+    (attachments.value || []).filter(
+      (a) => !a.externalmods || a.externalmods.ai !== true
+    ).length
+)
+
+function readExperimentArm() {
+  if (!mounted || armRead || realPhotoCount.value > 0) return
+  armRead = true
+  experimentArm.value = flowArm(FlowName.ASK, 'ask-description-optional')
+}
+
+onMounted(() => {
+  mounted = true
+  readExperimentArm()
+})
+
+// A member who arrived with a photo and removes it is now under the rule.
+watch(realPhotoCount, readExperimentArm)
+
 function validateAndNext() {
   if (!item.value || !item.value.trim() || isUnpostableItem(item.value)) {
     showItemError.value = true
@@ -340,12 +383,10 @@ function validateAndNext() {
   }
 
   // Check that we have either a real description or real (non-AI) photos.
-  // A purely-numeric description doesn't count. AI-only photos require a
-  // description.
+  // A purely-numeric description doesn't count, and nor does one shorter than
+  // composeStore.messageValid accepts. AI-only photos require a description.
   const hasDescription =
-    description.value &&
-    description.value.trim() &&
-    !isNumericOnlyBody(description.value)
+    !descriptionTooShort.value && !isNumericOnlyBody(description.value)
   const realPhotos = attachments.value
     ? attachments.value.filter(
         (a) => !a.externalmods || a.externalmods.ai !== true
@@ -353,7 +394,13 @@ function validateAndNext() {
     : []
   const hasRealPhotos = realPhotos.length > 0
 
-  if (!hasDescription && !hasRealPhotos) {
+  // Experiment ask-description-optional: in arm b the item name stands as the description. The compose
+  // store wants at least 3 characters when it checks the post, so a shorter item still gets the prompt.
+  const titleStands =
+    experimentArm.value === 'b' && item.value.trim().length >= 3
+  if (!hasDescription && !hasRealPhotos && titleStands) {
+    description.value = item.value.trim()
+  } else if (!hasDescription && !hasRealPhotos) {
     showDescriptionError.value = true
     nextTick(() => {
       const textarea = document.getElementById('description')

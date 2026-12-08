@@ -9,7 +9,9 @@ import (
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/user"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stripe/stripe-go/v82/webhook"
 )
 
 func makeChargeEvent(chargeID string, amountPence int64, metadata map[string]string, billingEmail string, description string) []byte {
@@ -39,7 +41,7 @@ func TestStripeIPN_ChargeSucceeded(t *testing.T) {
 	db := database.DBConn
 
 	// Create a test user with an email.
-	userID := CreateTestUser(t, prefix+"_donor", "User")
+	userID := CreateTestUser(t, prefix+"_donor", utils.SYSTEMROLE_USER)
 	email := prefix + "_donor@test.com"
 
 	// Send a charge.succeeded event with the user's ID in metadata.
@@ -76,7 +78,7 @@ func TestStripeIPN_MatchByBillingEmail(t *testing.T) {
 	prefix := uniquePrefix("stripemail")
 	db := database.DBConn
 
-	userID := CreateTestUser(t, prefix+"_donor", "User")
+	userID := CreateTestUser(t, prefix+"_donor", utils.SYSTEMROLE_USER)
 	email := prefix + "_donor@test.com"
 
 	// Send event without metadata UID — should match by billing email.
@@ -192,7 +194,7 @@ func TestStripeIPN_RecurringFirstDonation(t *testing.T) {
 	prefix := uniquePrefix("striperecur")
 	db := database.DBConn
 
-	userID := CreateTestUser(t, prefix+"_donor", "User")
+	userID := CreateTestUser(t, prefix+"_donor", utils.SYSTEMROLE_USER)
 	email := prefix + "_donor@test.com"
 
 	// First recurring donation — should trigger thank-you.
@@ -224,7 +226,7 @@ func TestStripeIPN_GiftAidNotification(t *testing.T) {
 	prefix := uniquePrefix("stripegift")
 	db := database.DBConn
 
-	userID := CreateTestUser(t, prefix+"_donor", "User")
+	userID := CreateTestUser(t, prefix+"_donor", utils.SYSTEMROLE_USER)
 	email := prefix + "_donor@test.com"
 
 	chargeID := "ch_test_" + prefix
@@ -251,7 +253,7 @@ func TestStripeIPN_MatchByPriorDonation(t *testing.T) {
 	prefix := uniquePrefix("stripeprior")
 	db := database.DBConn
 
-	userID := CreateTestUser(t, prefix+"_donor", "User")
+	userID := CreateTestUser(t, prefix+"_donor", utils.SYSTEMROLE_USER)
 	billingEmail := prefix + "_card@external.com" // not in users_emails
 	priorTxn := "ch_prior_" + prefix
 	chargeID := "ch_test_" + prefix
@@ -283,10 +285,12 @@ func TestStripeIPN_MatchByCanon(t *testing.T) {
 	prefix := uniquePrefix("stripecanon")
 	db := database.DBConn
 
-	userID := CreateTestUser(t, prefix+"_donor", "User")
-	billingEmail := prefix + ".donor@test.com"
-	canon := user.CanonicalizeEmail(billingEmail)
-	storedEmail := canon
+	userID := CreateTestUser(t, prefix+"_donor", utils.SYSTEMROLE_USER)
+	// Gmail ignores dots in the username, so canon matches the two; other domains keep them.
+	billingEmail := prefix + ".donor@gmail.com"
+	storedEmail := prefix + "donor@gmail.com"
+	canon := user.CanonicalizeEmail(storedEmail)
+	assert.Equal(t, canon, user.CanonicalizeEmail(billingEmail))
 	db.Exec("INSERT INTO users_emails (userid, email, canon) VALUES (?, ?, ?)", userID, storedEmail, canon)
 
 	chargeID := "ch_test_" + prefix
@@ -321,7 +325,7 @@ func TestStripeIPN_GiftAid_SoftDeletedDeclarationGetsNotification(t *testing.T) 
 	prefix := uniquePrefix("stripegadel")
 	db := database.DBConn
 
-	userID := CreateTestUser(t, prefix+"_donor", "User")
+	userID := CreateTestUser(t, prefix+"_donor", utils.SYSTEMROLE_USER)
 	email := prefix + "_donor@test.com"
 
 	// Insert a soft-deleted 'All' declaration: the donor previously opted in for
@@ -357,7 +361,7 @@ func TestStripeIPN_GiftAid_LiveDeclarationSuppressesNotification(t *testing.T) {
 	prefix := uniquePrefix("stripegalive")
 	db := database.DBConn
 
-	userID := CreateTestUser(t, prefix+"_donor", "User")
+	userID := CreateTestUser(t, prefix+"_donor", utils.SYSTEMROLE_USER)
 	email := prefix + "_donor@test.com"
 
 	// Live 'All' declaration — donor has an ongoing gift aid agreement.
@@ -390,7 +394,7 @@ func TestStripeIPN_GiftAid_DuplicateInsertNoError(t *testing.T) {
 	prefix := uniquePrefix("stripegadup")
 	db := database.DBConn
 
-	userID := CreateTestUser(t, prefix+"_donor", "User")
+	userID := CreateTestUser(t, prefix+"_donor", utils.SYSTEMROLE_USER)
 	email := prefix + "_donor@test.com"
 
 	// First charge — creates a GiftAid notification.
@@ -415,5 +419,95 @@ func TestStripeIPN_GiftAid_DuplicateInsertNoError(t *testing.T) {
 		"second charge.succeeded for the same user must not error on duplicate notification")
 
 	db.Exec("DELETE FROM users_donations WHERE TransactionID IN (?, ?)", chargeID1, chargeID2)
+	db.Exec("DELETE FROM users_notifications WHERE touser = ? AND type = 'GiftAid'", userID)
+}
+
+// postStripeEvent posts a body to the webhook with the given Stripe-Signature header (none when empty).
+func postStripeEvent(t *testing.T, body []byte, signature string) int {
+	req := httptest.NewRequest("POST", "/api/stripeipn", bytes.NewBuffer(body))
+	req.Header.Set("Content-Type", "application/json")
+	if signature != "" {
+		req.Header.Set("Stripe-Signature", signature)
+	}
+	resp, err := getApp().Test(req)
+	assert.NoError(t, err)
+	return resp.StatusCode
+}
+
+// A webhook that records money must only act on events Stripe sent. When a signing secret is
+// configured, an event with no Stripe-Signature header is refused and records nothing, even when it is
+// well formed and names a real member's address. With no secret configured the webhook accepts events
+// as before, so production keeps working until the secret is set.
+func TestStripeIPN_UnsignedEventIsRefused(t *testing.T) {
+	t.Setenv("STRIPE_WEBHOOK_SECRET", "whsec_test_secret_not_real")
+	prefix := uniquePrefix("stripeunsigned")
+	db := database.DBConn
+
+	CreateTestUser(t, prefix+"_donor", utils.SYSTEMROLE_USER)
+	email := prefix + "_donor@test.com"
+
+	chargeID := "ch_test_" + prefix
+	body := makeChargeEvent(chargeID, 50000, map[string]string{}, email, "One-time donation")
+
+	assert.Contains(t, []int{400, 401, 403}, postStripeEvent(t, body, ""), "an unsigned event must be refused")
+	assert.Contains(t, []int{400, 401, 403}, postStripeEvent(t, body, "t=1,v1=deadbeef"), "a wrongly signed event must be refused")
+
+	var donationCount int64
+	db.Raw("SELECT COUNT(*) FROM users_donations WHERE TransactionID = ?", chargeID).Scan(&donationCount)
+	assert.Equal(t, int64(0), donationCount, "a refused event must not record a donation")
+
+	db.Exec("DELETE FROM users_donations WHERE TransactionID = ?", chargeID)
+}
+
+func TestStripeIPN_SignedEventIsAcceptedWhenSecretIsSet(t *testing.T) {
+	secret := "whsec_test_secret_not_real"
+	t.Setenv("STRIPE_WEBHOOK_SECRET", secret)
+	prefix := uniquePrefix("stripesigned")
+	db := database.DBConn
+
+	CreateTestUser(t, prefix+"_donor", utils.SYSTEMROLE_USER)
+	email := prefix + "_donor@test.com"
+
+	chargeID := "ch_test_" + prefix
+	body := makeChargeEvent(chargeID, 1000, map[string]string{}, email, "One-time donation")
+	signed := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: body, Secret: secret})
+
+	assert.Equal(t, 200, postStripeEvent(t, body, signed.Header))
+
+	var donationCount int64
+	db.Raw("SELECT COUNT(*) FROM users_donations WHERE TransactionID = ?", chargeID).Scan(&donationCount)
+	assert.Equal(t, int64(1), donationCount, "a signed event is recorded")
+
+	// A signature made with a different secret is refused.
+	other := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: body, Secret: "whsec_other"})
+	assert.Contains(t, []int{400, 401, 403}, postStripeEvent(t, body, other.Header))
+
+	db.Exec("DELETE FROM users_donations WHERE TransactionID = ?", chargeID)
+}
+
+// Stripe delivers an event at least once and retries any non-200 answer. A charge already recorded
+// is acknowledged with a 200, not inserted again, so the second delivery does not fail on the
+// unique TransactionID and keep Stripe retrying.
+func TestStripeIPN_RedeliveredChargeIsAcknowledgedOnce(t *testing.T) {
+	prefix := uniquePrefix("stripedup")
+	db := database.DBConn
+
+	userID := CreateTestUser(t, prefix+"_donor", utils.SYSTEMROLE_USER)
+	chargeID := "ch_redeliver_" + prefix
+	body := makeChargeEvent(chargeID, 1000, map[string]string{"uid": fmt.Sprint(userID)}, prefix+"_donor@test.com", "")
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		req := httptest.NewRequest("POST", "/api/stripeipn", bytes.NewBuffer(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := getApp().Test(req)
+		assert.NoError(t, err)
+		assert.Equal(t, 200, resp.StatusCode, "delivery %d of the same event is acknowledged", attempt)
+	}
+
+	var donationCount int64
+	db.Raw("SELECT COUNT(*) FROM users_donations WHERE TransactionID = ?", chargeID).Scan(&donationCount)
+	assert.Equal(t, int64(1), donationCount, "the charge is recorded once")
+
+	db.Exec("DELETE FROM users_donations WHERE TransactionID = ?", chargeID)
 	db.Exec("DELETE FROM users_notifications WHERE touser = ? AND type = 'GiftAid'", userID)
 }

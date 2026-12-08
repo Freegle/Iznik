@@ -2,8 +2,11 @@
 
 namespace App\Models;
 
+use App\Services\Ripple\RippleEngagementService;
+use App\Services\TrashNothing\Sync\TnUserIdMergeConflict;
 use App\Support\EloquentUtils;
 use App\Support\NameSanitiser;
+use App\Support\TransactionPolicy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -122,11 +125,11 @@ class User extends Model implements Auditable
     protected $guarded = ['id'];
     public $timestamps = FALSE;
 
+    // The domain of a TrashNothing member's address.
+    public const TN_EMAIL_SUFFIX = '@user.trashnothing.com';
+
     // Group membership roles.
     public const ROLE_NONMEMBER = 'Non-member';
-    public const ROLE_MEMBER = 'Member';
-    public const ROLE_MODERATOR = 'Moderator';
-    public const ROLE_OWNER = 'Owner';
 
     // System-wide roles.
     public const SYSTEMROLE_USER = 'User';
@@ -146,6 +149,9 @@ class User extends Model implements Auditable
      */
     public const USER_INACTIVE_DAYS = 182;
     public const USER_INACTIVE = self::USER_INACTIVE_DAYS * 86400;
+
+    // How long "don't ask me to donate" lasts. Twin of DonationAskOptOutDays in the Go API.
+    public const DONATION_ASK_OPTOUT_DAYS = 365;
 
     // Gift aid period weights for merge comparison (lower = more favourable).
     public const GIFTAID_PERIOD_PAST_4_YEARS_AND_FUTURE = 'Past4YearsAndFuture';
@@ -340,7 +346,7 @@ class User extends Model implements Auditable
      */
     public function isNameExempt(): bool
     {
-        if (in_array($this->systemrole, ['Moderator', 'Support', 'Admin'], TRUE)) {
+        if (in_array($this->systemrole, [User::SYSTEMROLE_MODERATOR, User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN], TRUE)) {
             return TRUE;
         }
         return $this->isModerator() || $this->isOfficialFreegleUser();
@@ -389,12 +395,157 @@ class User extends Model implements Auditable
     }
 
     /**
+     * Display name for a TN username: dots and underscores become spaces, then
+     * title case ("tricia.hayes" -> "Tricia Hayes").
+     *
+     * Capitalises after any non-alphanumeric, not just whitespace ("mary-jane" ->
+     * "Mary-Jane"), as Go's strings.Title does in CreatePartnerUser, so ucwords()
+     * would give a different name for the same username.
+     */
+    public static function tnDisplayName(string $username): string
+    {
+        $name = str_replace(['.', '_'], ' ', $username);
+
+        return preg_replace_callback(
+            '/(?<![\p{L}\p{N}_])\p{Ll}/u',
+            fn ($m) => mb_strtoupper($m[0]),
+            $name
+        );
+    }
+
+    /**
+     * The bare TN address for a username. TN confirm it is deliverable.
+     */
+    public static function tnEmailForUsername(string $username): string
+    {
+        return $username . self::TN_EMAIL_SUFFIX;
+    }
+
+    /**
+     * The TN username behind a TN address, bare or per-group alias:
+     * "tricia.hayes-g298@user.trashnothing.com" and
+     * "tricia.hayes@user.trashnothing.com" both give "tricia.hayes".
+     *
+     * Only a -g<digits> immediately before the domain is stripped, because
+     * usernames can contain hyphens ("bibiana-gomes-g4840" is "bibiana-gomes").
+     * Lowercased, as usernames are compared without regard to case. Returns NULL
+     * for anything that is not a TN address.
+     */
+    public static function tnUsernameFromEmail(string $email): ?string
+    {
+        if (!preg_match('/^(.+?)(?:-g\d+)?@user\.trashnothing\.com$/i', trim($email), $m)) {
+            return NULL;
+        }
+
+        return strtolower($m[1]);
+    }
+
+    /**
+     * The distinct TN usernames among this user's addresses. More than one is two members sharing
+     * the account or one member who renamed, and the account alone cannot say which.
+     *
+     * @return list<string>
+     */
+    public function tnUsernames(): array
+    {
+        return $this->emails()->pluck('email')
+            ->map(fn ($email) => self::tnUsernameFromEmail((string) $email))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Take a TN address from the account holding it, because TN's id says it is this member's.
+     * users_emails.email is unique, so it cannot be on both. Posts and chats already filed stay
+     * where they are. moveTNAlias in iznik-server-go/user/partner.go does the same.
+     *
+     * The address may have moved or gone since the caller looked. It is taken from whoever holds it
+     * now, or added when nobody does, so this member is never left without it.
+     *
+     * The account it is taken from may hold another TN id. TN's word on whose address it is still
+     * stands, so it moves, but the log line says so: either TN has given the username to someone
+     * else, or one of the ids is wrong, and the other member has lost an address TN gave them
+     * before. It is that account's id that is read, not the one the caller checked. The move is
+     * logged, not sent to Sentry: it is the rule working, and nobody has anything to do about it.
+     */
+    public function takeTnAddress(string $email, int $fromUserId): void
+    {
+        $row = UserEmail::where('email', $email)->first();
+        if ($row === NULL) {
+            Logger::info("TN address {$email} was no longer on user {$fromUserId}, so it was added to user {$this->id}");
+            $this->addEmail($email);
+
+            return;
+        }
+
+        if ((int) $row->userid === (int) $this->id) {
+            return;
+        }
+
+        $fromUserId = (int) $row->userid;
+        $fromTnId = (int) DB::table('users')->where('id', $fromUserId)->value('tnuserid');
+
+        Logger::info("TN-SYNC-TRACE [WRITE] table=users_emails op=update where=userid={$fromUserId} set=userid={$this->id}");
+
+        TransactionPolicy::atomic(function () use ($row, $fromUserId) {
+            $wasPreferred = (bool) $row->preferred;
+
+            $row->userid = $this->id;
+            $row->preferred = UserEmail::where('userid', $this->id)->where('preferred', 1)->exists() ? 0 : 1;
+            $row->save();
+
+            // isTN() reads the preferred address, so the account it left must keep one.
+            if ($wasPreferred) {
+                $next = UserEmail::where('userid', $fromUserId)->orderBy('id')->first();
+                if ($next !== NULL) {
+                    $next->preferred = 1;
+                    $next->save();
+                }
+            }
+        }, 'TN address move: the address and the preferred flag of the account it left go together');
+
+        Logger::info(self::tnAddressMoveReport($fromUserId, $fromTnId, (int) $this->id, (int) $this->tnuserid));
+    }
+
+    /**
+     * The report of a moved TN address, flagging a move off an account that holds another TN id.
+     * It names ids, never the address. tnAliasMoveReport in iznik-server-go/user/partner.go words
+     * it the same.
+     */
+    private static function tnAddressMoveReport(int $from, int $fromTnId, int $to, int $toTnId): string
+    {
+        if ($fromTnId !== 0 && $fromTnId !== $toTnId) {
+            return "TN address moved from user {$from}, which holds another TN user id ({$fromTnId}), to user {$to}"
+                . " (TN user id {$toTnId}), the member Trash Nothing named: TN has given the username to someone"
+                . ' else, or one of the ids is wrong';
+        }
+
+        return "TN address moved from user {$from} to user {$to}, the member Trash Nothing named";
+    }
+
+    /**
+     * The member's TrashNothing address: the preferred email when it is one, otherwise the
+     * newest. Most members hold several, one per group TN has mailed for them
+     * ("tricia.hayes-g298@user.trashnothing.com"). NULL when they hold none.
+     */
+    public function tnAddress(): ?string
+    {
+        return $this->emails()
+            ->where('email', 'LIKE', '%' . self::TN_EMAIL_SUFFIX)
+            ->orderByDesc('preferred')
+            ->orderByDesc('id')
+            ->value('email');
+    }
+
+    /**
      * Check if user is a moderator of any group.
      */
     public function isModerator(): bool
     {
         return $this->memberships()
-            ->whereIn('role', ['Moderator', 'Owner'])
+            ->whereIn('role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
             ->exists();
     }
 
@@ -405,7 +556,7 @@ class User extends Model implements Auditable
     {
         return $this->memberships()
             ->where('groupid', $groupId)
-            ->whereIn('role', ['Moderator', 'Owner'])
+            ->whereIn('role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
             ->exists();
     }
 
@@ -432,7 +583,7 @@ class User extends Model implements Auditable
     public function isTN(): bool
     {
         $email = $this->email_preferred;
-        return $email && str_ends_with($email, '@user.trashnothing.com');
+        return $email && str_ends_with($email, self::TN_EMAIL_SUFFIX);
     }
 
     /**
@@ -469,9 +620,12 @@ class User extends Model implements Auditable
         $email = str_replace('@googlemail.', '@gmail.', $email);
         $email = str_replace('@googlemail.co.uk', '@gmail.co.uk', $email);
 
-        # Canonicalise TN addresses.
-        if (preg_match('/(.*)\-(.*)(@user.trashnothing.com)/', $email, $matches)) {
-            $email = $matches[1] . $matches[3];
+        # Canonicalise TN addresses: strip a per-group -g<digits> suffix, and only that.
+        # Usernames can contain hyphens and a bare username@ address has no suffix, so
+        # stripping after the last hyphen would give "mary-jane@" the canon of another
+        # member's "mary-g12@". Go's CanonicalizePartnerEmail strips the same suffix.
+        if (preg_match('/^(.+)-g\d+(@user\.trashnothing\.com)$/i', $email, $matches)) {
+            $email = $matches[1] . $matches[2];
         }
 
         # Remove plus addressing, which is sometimes used by spammers as a trick, except for Facebook where it
@@ -666,6 +820,44 @@ class User extends Model implements Auditable
     }
 
     /**
+     * Whether we may ask this user to donate, on the site or by email.
+     *
+     * A donor can turn donation requests off in Settings (users.settings.nodonationasks),
+     * and support can set it for them. Absent means we may ask. The opt-out lapses on
+     * users.settings.nodonationasksuntil, which the API sets a year ahead when it is turned on.
+     */
+    public function wantsDonationAsks(): bool
+    {
+        return self::settingsAllowDonationAsks($this->settings);
+    }
+
+    /**
+     * The same check for a raw users.settings value, for queries that do not load a model.
+     */
+    public static function settingsAllowDonationAsks(array|string|null $settings): bool
+    {
+        if (is_string($settings)) {
+            $settings = json_decode($settings, TRUE);
+        }
+
+        if (empty($settings['nodonationasks'] ?? FALSE)) {
+            return TRUE;
+        }
+
+        // An opt-out with no date predates the lapse; donations:lapse-optouts dates it.
+        $until = $settings['nodonationasksuntil'] ?? NULL;
+        if (!is_string($until) || $until === '') {
+            return FALSE;
+        }
+
+        try {
+            return \Carbon\Carbon::parse($until)->isPast();
+        } catch (\Throwable) {
+            return FALSE;
+        }
+    }
+
+    /**
      * Check if a notification type is enabled for this user.
      *
      * @param string $type The notification type (email, emailmine, push)
@@ -781,6 +973,92 @@ class User extends Model implements Auditable
         }
 
         return $query;
+    }
+
+    /**
+     * Merge two memberships of one group when their accounts merge, into a state the writers
+     * themselves make:
+     *   - an ordinary membership on either side means the member chose the group: ordinary,
+     *     with the older row's origin;
+     *   - both implicit, and either a TrashNothing placement: a placement (implicit, not
+     *     rippled). A placement is never removed automatically, so it must not become a ripple
+     *     join that is;
+     *   - two ripple joins: the older row's origin and rippled flag, together.
+     *
+     * Go's user.MergedMembershipFlags is the same rule.
+     *
+     * @return array{implicit: int, rippled: int, added_origin: string}
+     */
+    public static function mergedMembershipFlags(object $a, object $b): array
+    {
+        $older = strtotime($b->added) < strtotime($a->added) ? $b : $a;
+
+        if (!(int) $a->implicit || !(int) $b->implicit) {
+            return ['implicit' => 0, 'rippled' => 0, 'added_origin' => $older->added_origin];
+        }
+
+        if (in_array(Membership::ADDED_ORIGIN_TN_UNADDRESSED, [$a->added_origin, $b->added_origin], TRUE)) {
+            return ['implicit' => 1, 'rippled' => 0, 'added_origin' => Membership::ADDED_ORIGIN_TN_UNADDRESSED];
+        }
+
+        return ['implicit' => 1, 'rippled' => (int) $older->rippled, 'added_origin' => $older->added_origin];
+    }
+
+    /**
+     * Leave out TrashNothing members: stamped with a tnuserid, or with a TrashNothing address
+     * as their preferred email. Same definition as isTrashNothingAccount() and Go's
+     * user.TrashNothingSQL. Freegle's own mailings (the Stories newsletter, the engage mails,
+     * Community News) are not for them, whatever memberships they hold. Requires `users` in
+     * the query under that name.
+     */
+    public function scopeNotTrashNothing(Builder $query): Builder
+    {
+        return $query
+            ->whereNull('users.tnuserid')
+            ->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))
+                    ->from('users_emails as tne')
+                    ->whereColumn('tne.userid', 'users.id')
+                    ->where('tne.preferred', 1)
+                    ->where('tne.email', 'LIKE', '%' . self::TN_EMAIL_SUFFIX);
+            });
+    }
+
+    /**
+     * A TrashNothing member, by the same definition as scopeNotTrashNothing(). Unlike isTN(),
+     * a tnuserid stamp counts even when the preferred email is not a TrashNothing address.
+     */
+    public function isTrashNothingAccount(): bool
+    {
+        return $this->tnuserid !== NULL || $this->isTN();
+    }
+
+    /** Support and Admin, who act for Freegle as a whole rather than for one community. */
+    public function isSupportOrAdmin(): bool
+    {
+        return in_array($this->systemrole, [self::SYSTEMROLE_SUPPORT, self::SYSTEMROLE_ADMIN], TRUE);
+    }
+
+    /**
+     * Whether the moderators of $groupId may write to this user: a chat, mail or a standard
+     * message. Anyone who is not a TrashNothing member can be written to. A TrashNothing
+     * member only through a membership of the group they chose: Approved, not implicit and
+     * not rippled. So a TrashNothing placement can't be, and nor can a member who has left.
+     * Mirrors modmessaging.ModsMayContact in iznik-server-go.
+     */
+    public function modsMayContact(int $groupId): bool
+    {
+        if (!$this->isTrashNothingAccount()) {
+            return TRUE;
+        }
+
+        return DB::table('memberships')
+            ->where('userid', $this->id)
+            ->where('groupid', $groupId)
+            ->where('collection', Membership::COLLECTION_APPROVED)
+            ->where('implicit', 0)
+            ->where('rippled', 0)
+            ->exists();
     }
 
     /**
@@ -1121,16 +1399,16 @@ class User extends Model implements Auditable
     {
         $role = self::ROLE_NONMEMBER;
 
-        if ($role1 === self::ROLE_MEMBER || $role2 === self::ROLE_MEMBER) {
-            $role = self::ROLE_MEMBER;
+        if ($role1 === Membership::ROLE_MEMBER || $role2 === Membership::ROLE_MEMBER) {
+            $role = Membership::ROLE_MEMBER;
         }
 
-        if ($role1 === self::ROLE_MODERATOR || $role2 === self::ROLE_MODERATOR) {
-            $role = self::ROLE_MODERATOR;
+        if ($role1 === Membership::ROLE_MODERATOR || $role2 === Membership::ROLE_MODERATOR) {
+            $role = Membership::ROLE_MODERATOR;
         }
 
-        if ($role1 === self::ROLE_OWNER || $role2 === self::ROLE_OWNER) {
-            $role = self::ROLE_OWNER;
+        if ($role1 === Membership::ROLE_OWNER || $role2 === Membership::ROLE_OWNER) {
+            $role = Membership::ROLE_OWNER;
         }
 
         return $role;
@@ -1159,6 +1437,12 @@ class User extends Model implements Auditable
         return $role;
     }
 
+    /** How a merge refusal names an account's TN id. */
+    private static function tnIdDetail(self $user): string
+    {
+        return $user->tnuserid ? "tnuserid {$user->tnuserid}" : 'no tnuserid';
+    }
+
     /**
      * Merge two user accounts, consolidating $id2 into $id1.
      *
@@ -1171,7 +1455,8 @@ class User extends Model implements Auditable
      * @param int $id1 The user ID to keep (merge target)
      * @param int $id2 The user ID to absorb and delete
      * @param string $reason Human-readable reason for the merge
-     * @param bool $forceMerge If TRUE, bypass canMerge() checks
+     * @param bool $forceMerge If TRUE, bypass canMerge() checks. A TrashNothing account, or two
+     *                         TN usernames, are refused whatever this says
      * @param int|null $byUserId The user performing the merge (for logging)
      * @return bool TRUE on success, FALSE on failure or if merge is blocked
      */
@@ -1191,6 +1476,27 @@ class User extends Model implements Auditable
         }
 
         if (!$forceMerge && (!$u1->canMerge() || !$u2->canMerge())) {
+            return FALSE;
+        }
+
+        // TrashNothing accounts are never merged, with each other or with a Freegle account
+        // (.claude/rules/conventions.md), and forcing does not change that. Only a TN id says who a
+        // TN member is, and the merge below keeps id1 and deletes id2 with whatever it held.
+        // MergeUsersTx in iznik-server-go refuses the same. Reported, because a caller asking for
+        // this at all means something upstream decided a TN account is somebody else's too.
+        if ($u1->isTrashNothingAccount() || $u2->isTrashNothingAccount()) {
+            report(new TnUserIdMergeConflict('Refused merge of a Trash Nothing account: '
+                . "user {$id2} (" . self::tnIdDetail($u2) . ") into user {$id1} (" . self::tnIdDetail($u1) . "), reason: {$reason}"));
+
+            return FALSE;
+        }
+
+        // Neither is a TrashNothing account, but either can still hold a TN address that is not its
+        // preferred one. Two different usernames may be two members, and nothing here can prove they
+        // are one who renamed. MergeUsersTx in iznik-server-go refuses the same.
+        if (count(array_unique([...$u1->tnUsernames(), ...$u2->tnUsernames()])) > 1) {
+            report(new TnUserIdMergeConflict("Refused merge of two TN usernames: user {$id2} into user {$id1}, reason: {$reason}"));
+
             return FALSE;
         }
 
@@ -1243,6 +1549,20 @@ class User extends Model implements Auditable
                         Logger::info("TN-SYNC-TRACE [WRITE] table=memberships op=update where=userid={$id1},groupid={$id2Memb->groupid} set=role={$role}");
                     }
 
+                    // Whether one account was placed on the group (by rippling or TrashNothing)
+                    // and the other chose it, and how the placed one was made, before either row
+                    // changes below.
+                    $placed1 = (int) $id1Memb->implicit || (int) $id1Memb->rippled;
+                    $becameOrdinary = $placed1 !== ((int) $id2Memb->implicit || (int) $id2Memb->rippled);
+                    $placedOrigin = $placed1 ? $id1Memb->added_origin : $id2Memb->added_origin;
+
+                    foreach (self::mergedMembershipFlags($id1Memb, $id2Memb) as $key => $value) {
+                        if ($value !== ($key === 'added_origin' ? $id1Memb->$key : (int) $id1Memb->$key)) {
+                            $id1Memb->$key = $value;
+                            Logger::info("TN-SYNC-TRACE [WRITE] table=memberships op=update where=userid={$id1},groupid={$id2Memb->groupid} set={$key}={$value}");
+                        }
+                    }
+
                     // Keep the older added date.
                     $date = min(strtotime($id1Memb->added), strtotime($id2Memb->added));
                     $id1Memb->added = date('Y-m-d H:i:s', $date);
@@ -1258,6 +1578,24 @@ class User extends Model implements Auditable
 
                     if (!$dryRun) {
                         $id1Memb->save();
+                    }
+
+                    // The merged membership has become ordinary: log it as every other clear
+                    // does, or the kept added_origin reads as a placement with its flag lost.
+                    if ($becameOrdinary) {
+                        $text = RippleEngagementService::logPrefix($placedOrigin).RippleEngagementService::REASON_MERGED;
+                        $log = new Log();
+                        $log->timestamp = now();
+                        $log->type = 'Group';
+                        $log->subtype = 'Joined';
+                        $log->groupid = $id2Memb->groupid;
+                        $log->user = $id1;
+                        $log->byuser = $byUserId;
+                        $log->text = $text;
+                        Logger::info("TN-SYNC-TRACE [WRITE] table=logs op=insert set=type=Group,subtype=Joined,user={$id1},groupid={$id2Memb->groupid},text={$text}");
+                        if (!$dryRun) {
+                            $log->save();
+                        }
                     }
 
                     // id2's row for this group is now redundant — delete it after commit.
@@ -1378,6 +1716,12 @@ class User extends Model implements Auditable
             EloquentUtils::reparentRowIgnore(Tryst::class, 'user2', $id2, $id1, $dryRun);
             EloquentUtils::reparentRowIgnore(IsochroneUser::class, 'userid', $id2, $id1, $dryRun);
             EloquentUtils::reparentRowIgnore(Microaction::class, 'userid', $id2, $id1, $dryRun);
+            // The record of which experiment arm a send used. A merge must not depend on an analytics
+            // table, so a table that has not been created yet is skipped. A row that clashes with one the
+            // surviving account already has stays where it is.
+            if (UxExperimentExposure::tableExists()) {
+                EloquentUtils::reparentRowIgnore(UxExperimentExposure::class, 'userid', $id2, $id1, $dryRun);
+            }
 
             // --- Handle bans ---
             EloquentUtils::reparentRowIgnore(UserBanned::class, 'userid', $id2, $id1, $dryRun);
@@ -1522,22 +1866,7 @@ class User extends Model implements Auditable
                 $u1->save();
             }
 
-            // --- Merge TN user ID ---
-            $tnId1 = $u1->tnuserid;
-            $tnId2 = $u2->tnuserid;
-
-            if (!$tnId1 && $tnId2) {
-                $u2->tnuserid = NULL;
-                Logger::info("TN-SYNC-TRACE [WRITE] table=users op=update where=id={$id2} set=tnuserid=NULL");
-                if (!$dryRun) {
-                    $u2->save();
-                }
-                $u1->tnuserid = $tnId2;
-                Logger::info("TN-SYNC-TRACE [WRITE] table=users op=update where=id={$id1} set=tnuserid={$tnId2}");
-                if (!$dryRun) {
-                    $u1->save();
-                }
-            }
+            // tnuserid never moves: an account holding one is a TrashNothing account, refused above.
 
             // --- Merge gift aid (keep most favourable declaration) ---
             $giftAids = GiftAid::whereIn('userid', [$id1, $id2])
@@ -1812,6 +2141,18 @@ class User extends Model implements Auditable
             MessagePromise::where('userid', $this->id)->get()->each->delete();
         }
 
+        // --- Delete the posts they marked "I'm interested" in ---
+        Logger::info("TN-SYNC-TRACE [WRITE] table=messages_interested op=delete where=userid={$this->id}");
+        if (!$dryRun) {
+            MessageInterested::where('userid', $this->id)->delete();
+        }
+
+        // --- Delete experiment exposures (skipped while the table does not exist) ---
+        Logger::info("TN-SYNC-TRACE [WRITE] table=ux_experiment_exposures op=delete where=userid={$this->id}");
+        if (!$dryRun && UxExperimentExposure::tableExists()) {
+            UxExperimentExposure::where('userid', $this->id)->delete();
+        }
+
         // --- Mark user as forgotten ---
         $this->forgotten = now();
         $this->tnuserid = NULL;
@@ -1965,7 +2306,7 @@ class User extends Model implements Auditable
         $ret = [];
 
         foreach ($this->memberships()->get() as $membership) {
-            if ($membership->role === self::ROLE_OWNER || $membership->role === self::ROLE_MODERATOR) {
+            if ($membership->role === Membership::ROLE_OWNER || $membership->role === Membership::ROLE_MODERATOR) {
                 if (!$activeOnly || $this->activeModForGroup($membership->groupid)) {
                     $ret[] = $membership->groupid;
                 }
@@ -2050,7 +2391,7 @@ class User extends Model implements Auditable
 
         $settings = $membership->settings ?? [];
 
-        if (!empty($settings) && !$configId && in_array($membership->role, [self::ROLE_OWNER, self::ROLE_MODERATOR])) {
+        if (!empty($settings) && !$configId && in_array($membership->role, [Membership::ROLE_OWNER, Membership::ROLE_MODERATOR])) {
             $settings['configid'] = $membership->configid ?? ModConfig::getForGroup($this->id, $groupId);
         }
 
@@ -2096,7 +2437,7 @@ class User extends Model implements Auditable
             ->where('memberships.userid', $this->id);
 
         if ($modOnly) {
-            $query->whereIn('memberships.role', [self::ROLE_MODERATOR, self::ROLE_OWNER]);
+            $query->whereIn('memberships.role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER]);
         }
 
         if ($groupType) {
@@ -2150,7 +2491,7 @@ class User extends Model implements Auditable
 
             $one['role'] = $row->role;
             $one['collection'] = $row->collection;
-            $amod = ($one['role'] === self::ROLE_MODERATOR || $one['role'] === self::ROLE_OWNER);
+            $amod = ($one['role'] === Membership::ROLE_MODERATOR || $one['role'] === Membership::ROLE_OWNER);
             $one['configid'] = $row->configid;
 
             if ($amod && !$one['configid']) {

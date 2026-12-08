@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/freegle/iznik-server-go/addedorigin"
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/firstreply"
@@ -226,7 +227,11 @@ func FetchChatMessages(chatID, userID uint64, limit int, excludeID uint64, desce
 		// The PHP notification paths honour this gate; the in-app chat fetch must too, or the
 		// poster reads the held reply here once chats:process-incoming flips processingsuccessful.
 		// The sender still sees their own message (userid = ? branch); only the poster is gated.
-		reviewFilter = "(userid = ? OR (reviewrequired = 0 AND reviewrejected = 0 AND processingsuccessful = 1 " +
+		//
+		// A prompt asked of one member (chat_prompts.userid) is written unsuccessful so that
+		// nothing delivers it to the other; the member it was asked of sees it here.
+		reviewFilter = "(userid = ? OR EXISTS (SELECT 1 FROM chat_prompts cpr WHERE cpr.chatmsgid = chat_messages.id AND cpr.userid = ?) " +
+			"OR (reviewrequired = 0 AND reviewrejected = 0 AND processingsuccessful = 1 " +
 			"AND NOT EXISTS (SELECT 1 FROM rippling_held_replies rhr WHERE rhr.chatmsgid = chat_messages.id AND rhr.status <> 'released')))"
 	}
 
@@ -247,6 +252,7 @@ func FetchChatMessages(chatID, userID uint64, limit int, excludeID uint64, desce
 	whereArgs := []interface{}{chatID, userID}
 
 	if !modAccess {
+		whereArgs = append(whereArgs, userID)
 		whereSQL += " AND (users.deleted IS NULL OR users.id = ?)"
 		whereArgs = append(whereArgs, userID)
 	}
@@ -475,7 +481,8 @@ func recordReplyAttribution(db *gorm.DB, myid uint64, refmsgid uint64, reach rep
 	// Established member of an ORIGIN (non-rippled-in) group of the post, whose membership
 	// predates this reply by more than the join grace (300s)? A join made to reply
 	// (added ~ now) is excluded, and so is a membership rippling itself created - see
-	// wasRippleJoin below.
+	// wasRippleJoin below - or one TrashNothing placed them on (implicit = 1). rippled goes
+	// when Phase 5 moves this to implicit.
 	// BuildClauses
 	// override: see amp.go's ValidateToken for the mechanism and
 	// the retired ormharness's bareexists_test.go (removed in d22ba1d6c) for
@@ -484,7 +491,7 @@ func recordReplyAttribution(db *gorm.DB, myid uint64, refmsgid uint64, reach rep
 	tx848af7d73bfe := db.Table("messages_groups").Select(
 		"EXISTS(SELECT 1 FROM messages_groups mg "+
 			"INNER JOIN memberships mem ON mem.groupid = mg.groupid AND mem.userid = ? "+
-			"AND mem.collection = ? AND mem.added < NOW() - INTERVAL 300 SECOND AND mem.rippled = 0 "+
+			"AND mem.collection = ? AND mem.added < NOW() - INTERVAL 300 SECOND AND mem.rippled = 0 AND mem.implicit = 0 "+
 			"WHERE mg.msgid = ? AND mg.rippled_in = 0 AND mg.deleted = 0)",
 		myid, utils.COLLECTION_APPROVED, refmsgid)
 	tx848af7d73bfe.Statement.BuildClauses = []string{"SELECT"}
@@ -678,8 +685,12 @@ func CreateChatMessage(c *fiber.Ctx) error {
 
 	chattype := utils.CHAT_MESSAGE_DEFAULT
 
-	// modnote flag creates a ModMail message (visible as group volunteer message).
+	// modnote flag creates a ModMail message (visible as group volunteer message). It needs
+	// text; who may send one is checked below, once the chat is known.
 	if payload.Modnote {
+		if payload.Message == "" {
+			return fiber.NewError(fiber.StatusBadRequest, "Message must be non-empty")
+		}
 		chattype = utils.CHAT_MESSAGE_MODMAIL
 	} else if payload.Refmsgid != nil {
 		chattype = utils.CHAT_MESSAGE_INTERESTED
@@ -732,6 +743,29 @@ func CreateChatMessage(c *fiber.Ctx) error {
 		}
 	}
 
+	// A moderator writing into a chat between two members (a note from chat review) speaks
+	// for no one community, so each TrashNothing member in it must have chosen one the
+	// moderator moderates. A User2Mod chat is never closed to its moderators here: a chat
+	// that was opened to them can always be answered.
+	var writeRoom struct {
+		User1    uint64
+		User2    uint64
+		Groupid  uint64
+		Chattype string
+	}
+	db.Table("chat_rooms").Select("COALESCE(user1, 0) AS user1, COALESCE(user2, 0) AS user2, COALESCE(groupid, 0) AS groupid, chattype").
+		Where("id = ?", id).Scan(&writeRoom)
+	// A ModMail speaks for the volunteers. A member writing in their own chat is not one, whatever
+	// else they may be elsewhere; the access check above admits anyone else only as a moderator.
+	if payload.Modnote && (writeRoom.User1 == myid || writeRoom.User2 == myid) {
+		return fiber.NewError(fiber.StatusForbidden, "Only a volunteer can send a volunteer message")
+	}
+	if writeRoom.Chattype == utils.CHAT_TYPE_USER2USER && writeRoom.User1 != myid && writeRoom.User2 != myid &&
+		(!modmessaging.MayContactThroughAnyGroup(db, myid, writeRoom.User1) ||
+			!modmessaging.MayContactThroughAnyGroup(db, myid, writeRoom.User2)) {
+		return fiber.NewError(fiber.StatusForbidden, "A TrashNothing member in this chat didn't choose a community you moderate, so you can't add a note")
+	}
+
 	// Guard a reply whose referenced post no longer exists. chat_messages.refmsgid has a FK to
 	// messages.id, and prod purges deleted/rejected/expired posts quickly. If the client replies
 	// to a post that has since been purged, the INSERT below would violate the FK and fail with a
@@ -749,6 +783,17 @@ func CreateChatMessage(c *fiber.Ctx) error {
 		txa74101bfbfa2.Scan(&refExists)
 		if refExists == 0 {
 			return fiber.NewError(fiber.StatusNotFound, "refmsg_gone")
+		}
+	}
+
+	// An Address message is what GET /address/{id} accepts as proof that the address was shared, so
+	// it may only name an address the sender owns.
+	if payload.Addressid != nil {
+		var owned int64
+		db.Table("users_addresses").Where("id = ? AND userid = ?", *payload.Addressid, myid).Count(&owned)
+
+		if owned == 0 {
+			return fiber.NewError(fiber.StatusForbidden, "Not your address")
 		}
 	}
 
@@ -919,12 +964,33 @@ func CreateChatMessage(c *fiber.Ctx) error {
 		}
 	}
 
+	// A reply to an offer of a child car seat waits while the replier is asked to check the seat and whether they still
+	// want it, and so does a reply to an offer that looks damaged or too big to carry (replyconfirm.go). That is decided here, before the reply is written, so that the reply and what holds it
+	// are written together: chats:process-incoming takes any committed unprocessed reply, whatever its age, and a reply
+	// committed before its hold would be delivered by a run that landed between the two. A reply held by rippling is not
+	// asked about: the question would be shown to the poster before the reply.
+	var confirm *replyConfirmPlan
+	if chattype == utils.CHAT_MESSAGE_INTERESTED && payload.Refmsgid != nil && roomType == utils.CHAT_TYPE_USER2USER && !holdReply {
+		confirm = planReplyConfirm(db, id, *payload.Refmsgid, myid)
+	}
+
 	// We can see this chat room.  Create a chat message, but flagged as needing processing.  That means it
 	// will only show up to the user who sent it until it is fully processed.
+	//
+	// The request body is bound straight into the row, so every flag the server owns is cleared here: a
+	// sender must not be able to skip processing, the spam review or the confirm-reply hold, suppress the
+	// notification email, or choose the row id.
+	payload.ID = 0
 	payload.Userid = myid
 	payload.Chatid = id
 	payload.Type = chattype
 	payload.Processingrequired = true
+	payload.Processingsuccessful = false
+	payload.Reviewrequired = false
+	payload.Reviewrejected = false
+	payload.Mailedtoall = false
+	payload.Seenbyall = false
+	payload.Replyreceived = false
 	payload.Date = time.Now()
 	// The image claim shares a transaction with the insert, so a send that loses the race for
 	// the image leaves no message behind.
@@ -935,7 +1001,36 @@ func CreateChatMessage(c *fiber.Ctx) error {
 
 		if payload.Imageid != nil {
 			// This also stops the image being purged in purge_chats.
-			return linkChatImage(tx, *payload.Imageid, payload.ID)
+			if err := linkChatImage(tx, *payload.Imageid, payload.ID); err != nil {
+				return err
+			}
+		}
+
+		// A reply held by rippling is written with its hold, in this transaction: chats:process-incoming takes any
+		// committed reply, so a hold written after the commit leaves a gap in which the reply is delivered first, and a
+		// hold that fails would leave an ordinary reply. A hold that cannot be written fails the send.
+		if holdReply {
+			if err := tx.Table("rippling_held_replies").Create(map[string]interface{}{
+				"chatid":        id,
+				"chatmsgid":     payload.ID,
+				"msgid":         *payload.Refmsgid,
+				"replieruserid": myid,
+				"source":        gorm.Expr("'web'"),
+				"lat":           reach.lat,
+				"lng":           reach.lng,
+				"status":        gorm.Expr("'held'"),
+				"created_at":    gorm.Expr("NOW()"),
+			}).Error; err != nil {
+				return err
+			}
+		}
+
+		if confirm != nil {
+			// In a savepoint of its own: a hold that cannot be written leaves the reply as it would have been with
+			// no question, not a reply that failed.
+			if err := tx.Transaction(func(inner *gorm.DB) error { return confirm.hold(inner, payload.ID) }); err != nil {
+				stdlog.Printf("Could not ask replier %d to confirm reply %d in chat %d: %v", myid, payload.ID, id, err)
+			}
 		}
 
 		return nil
@@ -961,25 +1056,11 @@ func CreateChatMessage(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Error creating chat message")
 	}
 
-	// Rippling-out reply HOLD: the replier is outside the post's current reach, so the reply was
-	// created but must not reach the poster yet. Record a rippling_held_replies row (source='web')
-	// — the delivery gate withholds it from the poster until ripple:release-replies releases it
-	// when the post ripples to the replier. Same table and lifecycle as email/TN holds; only the
-	// source differs. Best-effort: an instrumentation failure must not fail the reply, and the
-	// sender still sees their own message. The 'held' metric mirrors RippleReplyService::recordEvent
-	// so web holds appear in the sysadmin rippling dashboard alongside email/TN holds.
+	// A reply held by rippling was written with its rippling_held_replies row above. The delivery gate withholds it
+	// from the poster until ripple:release-replies releases it when the post ripples to the replier. The counter
+	// mirrors RippleReplyService::recordEvent so web holds appear in the sysadmin rippling dashboard beside the
+	// email and TN holds; it is best-effort.
 	if holdReply {
-		db.Table("rippling_held_replies").Create(map[string]interface{}{
-			"chatid":        id,
-			"chatmsgid":     newid,
-			"msgid":         *payload.Refmsgid,
-			"replieruserid": myid,
-			"source":        gorm.Expr("'web'"),
-			"lat":           reach.lat,
-			"lng":           reach.lng,
-			"status":        gorm.Expr("'held'"),
-			"created_at":    gorm.Expr("NOW()"),
-		})
 		db.Table("rippling_event_metrics").Clauses(clause.OnConflict{
 			DoUpdates: clause.Assignments(map[string]interface{}{"count": gorm.Expr("count + 1")}),
 		}).Create(map[string]interface{}{
@@ -987,6 +1068,11 @@ func CreateChatMessage(c *fiber.Ctx) error {
 			"event": gorm.Expr("'held'"),
 			"count": gorm.Expr("1"),
 		})
+	}
+
+	// The question reaches the replier by push and email, as any chat message does.
+	if confirm != nil {
+		confirm.notify()
 	}
 
 	// Rippling reply attribution (sysadmin KPI): for a genuine Interested reply, snapshot the
@@ -1008,6 +1094,11 @@ func CreateChatMessage(c *fiber.Ctx) error {
 	// welcome email + spam check. Params mirror a normal web join's DB defaults (emailfrequency
 	// 24=daily, events + volunteering allowed), NOT the LoveJunk FREQUENCY_NEVER. Best-effort: a join
 	// hiccup must never fail the reply.
+	//
+	// A TrashNothing member is joined like anyone else, so the community's moderators can ban
+	// them or hold their chat. TrashNothing joins its members to a community before they can
+	// reply there, so this is for a TN account replying on Freegle itself. Any existing
+	// membership, a TrashNothing placement included, is left as it is by the check below.
 	if chattype == utils.CHAT_MESSAGE_INTERESTED && payload.Refmsgid != nil && roomType == utils.CHAT_TYPE_USER2USER && !holdReply {
 		// Already in one of the post's groups? Then nothing needs joining: they can
 		// see it and reply to it where they are. Without this check the join below
@@ -1057,7 +1148,7 @@ func CreateChatMessage(c *fiber.Ctx) error {
 			}
 
 			if refGroup > 0 {
-				user.AddMembership(myid, refGroup, utils.ROLE_MEMBER, utils.COLLECTION_APPROVED, utils.FREQUENCY_DAILY, 1, 1, "Joined to reply to a post")
+				user.AddMembership(myid, refGroup, utils.ROLE_MEMBER, utils.COLLECTION_APPROVED, utils.FREQUENCY_DAILY, 1, 1, "Joined to reply to a post", addedorigin.Replied)
 			}
 		}
 	}
@@ -1074,11 +1165,24 @@ func CreateChatMessage(c *fiber.Ctx) error {
 		microvolunteering.RecordReportVerdict(db, myid, *payload.Refmsgid, roomGroupid, payload.Message)
 	}
 
+	// The sender is a participant, so must be on the roster to be emailed the
+	// reply. A moderator writing into a members' chat is not a participant.
+	var participants struct {
+		Chattype string
+		User1    uint64
+		User2    uint64
+	}
+	db.Table("chat_rooms").Select("chattype, COALESCE(user1, 0) AS user1, COALESCE(user2, 0) AS user2").Where("id = ?", id).Scan(&participants)
+	if myid == participants.User1 ||
+		(participants.Chattype == utils.CHAT_TYPE_USER2USER && myid == participants.User2) {
+		ensureRosterRow(db, id, myid)
+	}
+
 	// If anyone has closed this chat, reopen it so it reappears in their list.
-	// Blocked chats are left as-is.  Only applies to User2User and User2Mod chats.
+	// Blocked chats are left as-is.  Applies to User2User, User2Mod and Mod2Mod chats.
 	result := db.Table("chat_roster").
-		Where("chatid = ? AND status = ? AND EXISTS (SELECT 1 FROM chat_rooms WHERE id = ? AND chattype IN (?, ?))",
-			id, utils.CHAT_STATUS_CLOSED, id, utils.CHAT_TYPE_USER2USER, utils.CHAT_TYPE_USER2MOD).
+		Where("chatid = ? AND status = ? AND EXISTS (SELECT 1 FROM chat_rooms WHERE id = ? AND chattype IN (?, ?, ?))",
+			id, utils.CHAT_STATUS_CLOSED, id, utils.CHAT_TYPE_USER2USER, utils.CHAT_TYPE_USER2MOD, utils.CHAT_TYPE_MOD2MOD).
 		Update("status", utils.CHAT_STATUS_OFFLINE)
 
 	if result.Error != nil {
@@ -1113,6 +1217,18 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 
 	db := database.DBConn
 
+	// A refused reply changes nothing, so the message and the photo are checked before the membership, the chat and
+	// the roster rows are written.
+	if payload.Message == "" {
+		return fiber.NewError(fiber.StatusBadRequest, "Message must be non-empty")
+	}
+
+	if payload.Imageid != nil {
+		if err := checkChatImageUnused(db, *payload.Imageid); err != nil {
+			return err
+		}
+	}
+
 	// Find the user who sent the message we are replying to.
 	type msgInfo struct {
 		Fromuser uint64
@@ -1125,7 +1241,7 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 		Select("fromuser, groupid").
 		Joins("INNER JOIN messages_groups ON messages_groups.msgid = messages.id").
 		Joins("INNER JOIN users ON users.id = messages.fromuser").
-		Where("messages.id = ? AND users.deleted IS NULL", payload.Refmsgid).
+		Where("messages.id = ? AND messages.deleted IS NULL AND users.deleted IS NULL", payload.Refmsgid).
 		Scan(&m)
 
 	if m.Fromuser == 0 {
@@ -1141,7 +1257,7 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 	}
 
 	// Ensure we're a member of the group.  This may fail if we're banned.
-	if !user.AddMembership(myid, m.Groupid, utils.ROLE_MEMBER, utils.COLLECTION_APPROVED, utils.FREQUENCY_NEVER, 0, 0, "LoveJunk user joining to reply") {
+	if !user.AddMembership(myid, m.Groupid, utils.ROLE_MEMBER, utils.COLLECTION_APPROVED, utils.FREQUENCY_NEVER, 0, 0, "LoveJunk user joining to reply", addedorigin.Replied) {
 		return fiber.NewError(fiber.StatusForbidden, "Failed to join relevant group")
 	}
 
@@ -1202,16 +1318,6 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 		chattype = utils.CHAT_MESSAGE_DEFAULT
 	}
 
-	if payload.Message == "" {
-		return fiber.NewError(fiber.StatusBadRequest, "Message must be non-empty")
-	}
-
-	if payload.Imageid != nil {
-		if err := checkChatImageUnused(db, *payload.Imageid); err != nil {
-			return err
-		}
-	}
-
 	// Create a chat message, but flagged as needing processing.
 	var cm ChatMessage
 	cm.Userid = myid
@@ -1221,6 +1327,7 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 	cm.Date = time.Now()
 	cm.Message = payload.Message
 	cm.Refmsgid = payload.Refmsgid
+	cm.Imageid = payload.Imageid
 
 	// As in CreateChatMessage, the image claim and the insert succeed or fail together.
 	createErr := db.Transaction(func(tx *gorm.DB) error {
@@ -1243,6 +1350,12 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 
 	if createErr != nil || newid == 0 {
 		return fiber.NewError(fiber.StatusInternalServerError, "Error creating chat message")
+	}
+
+	// A poster who closed the chat sees the reply, as for any other message. Blocked chats are left as they are.
+	if result := db.Table("chat_roster").Where("chatid = ? AND status = ?", chat.ID, utils.CHAT_STATUS_CLOSED).
+		Update("status", utils.CHAT_STATUS_OFFLINE); result.Error != nil {
+		stdlog.Printf("Failed to reopen closed chat roster for chat %d: %v", chat.ID, result.Error)
 	}
 
 	var ret ChatMessageLovejunkResponse
@@ -1366,6 +1479,11 @@ func PostChatMessageModeration(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusForbidden, "Not a moderator")
 	}
 
+	// A moderator acts only on messages in their own review queue.
+	if status := moderationAccess(db, myid, req.ID, req.Action); status != 0 {
+		return fiber.NewError(status, "Not allowed to moderate this chat message")
+	}
+
 	// Section 11.3 of the lockdown plan: chatmessages moderation Approve stays
 	// allowed (there is no subject/body field to carry a composed message, so it is
 	// inherently the basic button); ApproveAllFuture changes the member's moderation
@@ -1408,6 +1526,91 @@ func PostChatMessageModeration(c *fiber.Ctx) error {
 // Review queue helpers
 // =============================================================================
 
+// moderationAccess decides whether a moderator may act on a chat message: a User2Mod chat of one of their groups, or a User2User chat whose recipient is on one of
+// their groups (or has no groups and the sender is on one of theirs). A moderator who does wider chat review may
+// also Approve, the only action that review offers, for a recipient on a widerchatreview group. A moderator who is
+// one of the two people in the chat never acts on it. It returns 0 when allowed, otherwise the HTTP status to
+// refuse with: 404 when the message does not exist, 403 when it is outside the moderator's queue.
+func moderationAccess(db *gorm.DB, myid uint64, msgID uint64, action string) int {
+	var room struct {
+		ID       uint64
+		Userid   uint64
+		User1    uint64
+		User2    uint64
+		Groupid  uint64
+		Chattype string
+	}
+	db.Table("chat_messages cm").
+		Select("cr.id, cm.userid, cr.user1, cr.user2, COALESCE(cr.groupid, 0) AS groupid, cr.chattype").
+		Joins("INNER JOIN chat_rooms cr ON cr.id = cm.chatid").
+		Where("cm.id = ?", msgID).
+		Scan(&room)
+
+	if room.ID == 0 {
+		return fiber.StatusNotFound
+	}
+
+	if myid == room.User1 || myid == room.User2 {
+		return fiber.StatusForbidden
+	}
+
+	// A backup moderator (membership settings active:0) is still a moderator of the community, so
+	// their groups count as well as an active moderator's. Someone with no moderator role on any
+	// community has none, and is refused.
+	var modGroups []uint64
+	db.Table("memberships").Select("groupid").
+		Where("userid = ? AND role IN (?, ?)", myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
+		Scan(&modGroups)
+
+	if len(modGroups) == 0 {
+		return fiber.StatusForbidden
+	}
+
+	switch room.Chattype {
+	case utils.CHAT_TYPE_USER2MOD:
+		for _, g := range modGroups {
+			if g == room.Groupid {
+				return 0
+			}
+		}
+
+	case utils.CHAT_TYPE_USER2USER:
+		recipient := room.User1
+		if room.Userid == room.User1 {
+			recipient = room.User2
+		}
+
+		var onModsGroups int64
+		db.Table("memberships").Where("userid = ? AND groupid IN ?", recipient, modGroups).Count(&onModsGroups)
+		if onModsGroups > 0 {
+			return 0
+		}
+
+		var recipientGroups int64
+		db.Table("memberships").Where("userid = ?", recipient).Count(&recipientGroups)
+		if recipientGroups == 0 {
+			var senderOnModsGroups int64
+			db.Table("memberships").Where("userid = ? AND groupid IN ?", room.Userid, modGroups).Count(&senderOnModsGroups)
+			if senderOnModsGroups > 0 {
+				return 0
+			}
+		}
+
+		if action == "Approve" && user.HasWiderReview(myid) {
+			var wider int64
+			db.Table("memberships m").
+				Joins("INNER JOIN `groups` g ON g.id = m.groupid AND g.type = ?", utils.GROUP_TYPE_FREEGLE).
+				Where("m.userid = ? AND JSON_EXTRACT(g.settings, '$.widerchatreview') = 1", recipient).
+				Count(&wider)
+			if wider > 0 {
+				return 0
+			}
+		}
+	}
+
+	return fiber.StatusForbidden
+}
+
 // mod2ModAllowed applies the extra Mod2Mod rule on top of canSeeChatRoom: the room is for the
 // group's active moderators, so a backup moderator (membership settings active:0) is left out,
 // as listChats leaves them out. Admin and Support keep access. Other chat types pass.
@@ -1427,7 +1630,7 @@ func mod2ModAllowed(myid uint64, chattype string, groupid uint64) bool {
 
 // canSeeChatRoom checks if a user can view a chat room.
 // Allows: direct participants, moderators of the chat's group, and moderators of any group
-// where either participant is a member (for User2User chats during review).
+// where either participant is a member (for review).
 func canSeeChatRoom(myid uint64, user1, user2, groupid uint64) bool {
 	if user1 == myid || user2 == myid {
 		return true
@@ -1486,7 +1689,7 @@ func getChatMessagesForRoom(c *fiber.Ctx, myid uint64, roomid uint64) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"ret": 2, "status": "Chat not found"})
 	}
 
-	if !canSeeChatRoom(myid, room.User1, room.User2, room.Groupid) {
+	if !canSeeChatRoom(myid, room.User1, room.User2, room.Groupid) || !mod2ModAllowed(myid, room.Chattype, room.Groupid) {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"ret": 2, "status": "Permission denied"})
 	}
 
@@ -1599,10 +1802,10 @@ func getReviewQueue(c *fiber.Ctx, myid uint64) error {
 
 	ctx, _ := strconv.ParseUint(c.Query("context", "0"), 10, 64)
 
-	ctxq := ""
-	if ctx > 0 {
-		ctxq = " AND cm.id < " + strconv.FormatUint(ctx, 10)
-	}
+	// The queue is oldest first and its context is the last row returned, so the next page is what comes after it. With
+	// wider review the queue lists the moderator's own communities first and the others after, each by id, so the
+	// context says which of the two the last row was in (contextwider) as well as its id.
+	ctxWider := c.QueryBool("contextwider", false)
 
 	// Find messages pending review where either participant is in the mod's groups,
 	// or the chat is a User2Mod chat for one of the mod's groups.
@@ -1633,6 +1836,25 @@ func getReviewQueue(c *fiber.Ctx, myid uint64) error {
 
 	// Check if this user participates in wider chat review.
 	widerReview := user.HasWiderReview(myid)
+
+	// A moderator never acts on a chat they are one of the two people in (moderationAccess refuses
+	// it), so those chats are left out of their own queue. user2 is NULL in a User2Mod chat.
+	notMine := " AND COALESCE(cr.user1, 0) <> " + strconv.FormatUint(myid, 10) +
+		" AND COALESCE(cr.user2, 0) <> " + strconv.FormatUint(myid, 10)
+
+	// The conditions that move each part of the queue past the context. A cursor in the own communities leaves the
+	// others whole, and one in the others leaves nothing of the own communities.
+	baseCtx, widerCtx := "", ""
+	if ctx > 0 {
+		after := " AND cm.id > " + strconv.FormatUint(ctx, 10)
+
+		if widerReview && ctxWider {
+			baseCtx = " AND 1 = 0"
+			widerCtx = after
+		} else {
+			baseCtx = after
+		}
+	}
 
 	// Base query: messages from mod's own groups.
 	//
@@ -1668,7 +1890,7 @@ func getReviewQueue(c *fiber.Ctx, myid uint64) error {
 		"LEFT JOIN chat_images ci ON ci.chatmsgid = cm.id " +
 		"LEFT JOIN chat_messages_held cmh ON cmh.msgid = cm.id " +
 		"LEFT JOIN chat_messages_byemail cme ON cme.chatmsgid = cm.id " +
-		"WHERE cm.reviewrequired = 1 AND cm.reviewrejected = 0" + ctxq +
+		"WHERE cm.reviewrequired = 1 AND cm.reviewrejected = 0" + baseCtx + notMine +
 		" AND (" +
 		// User2Mod: group is one of mod's groups
 		"  (cr.chattype = ? AND cr.groupid IN (?))" +
@@ -1711,7 +1933,7 @@ func getReviewQueue(c *fiber.Ctx, myid uint64) error {
 			"WHERE JSON_EXTRACT(g.settings, '$.widerchatreview') = 1 " +
 			"AND cmh.id IS NULL " +
 			"AND (cm.reportreason IS NULL OR cm.reportreason != 'User') " +
-			"AND NOT EXISTS (SELECT 1 FROM memberships m_check WHERE m_check.userid = " + recipientExpr + " AND m_check.groupid IN (?))" + ctxq
+			"AND NOT EXISTS (SELECT 1 FROM memberships m_check WHERE m_check.userid = " + recipientExpr + " AND m_check.groupid IN (?))" + widerCtx + notMine
 
 		// Top-level UNION wrapped as a derived table with a trailing GROUP
 		// BY/ORDER BY/LIMIT that applies to the combined result, not either
@@ -1962,6 +2184,7 @@ func getReviewQueue(c *fiber.Ctx, myid uint64) error {
 	newCtx := fiber.Map{}
 	if len(msgs) > 0 {
 		newCtx["id"] = msgs[len(msgs)-1].ID
+		newCtx["wider"] = msgs[len(msgs)-1].Widerchatreview > 0
 	}
 
 	return c.JSON(fiber.Map{
@@ -2081,14 +2304,22 @@ func approveChatMessage(c *fiber.Ctx, db *gorm.DB, myid uint64, msgID uint64, ap
 	// identical twin in autoApproveModmails (7631a317a13b).
 	if result := db.Table("chat_messages").Where("id = ?", msgID).
 		Updates(map[string]interface{}{"reviewrequired": gorm.Expr("0"), "reviewedby": myid}); result.Error != nil {
+		// Nothing below may run: the approval log row is what tells the mailer the reply was approved.
 		stdlog.Printf("Failed to approve chat message %d: %v", msgID, result.Error)
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to approve message")
 	}
+
+	// A reply that waited for its sender's answer (the car seat question) and was then held for review has its question
+	// hidden from the poster. It is shown with the reply.
+	revealQuestionOfApprovedReply(db, msgID)
 
 	// Log the approve action
 	// Converted together with its
 	// identical twin in rejectChatMessage (b8fc832d50a0): a half-converted
 	// pair renumbers the survivor's site ID, so gate (h) refuses the split
 	// state.
+	// The batch chat mailer reads this row, by this exact text, to mail a reply approved after its look-back window
+	// (ChatNotificationService::getUnmailedMessages). Change the text there too.
 	db.Table("logs").Create(map[string]interface{}{
 		"timestamp": gorm.Expr("NOW()"),
 		"type":      log.LOG_TYPE_CHAT,
@@ -2150,7 +2381,9 @@ func rejectChatMessage(c *fiber.Ctx, db *gorm.DB, myid uint64, msgID uint64) err
 	// refuses the split state.
 	if result := db.Table("chat_messages").Where("id = ?", msgID).
 		Updates(map[string]interface{}{"reviewrequired": gorm.Expr("0"), "reviewedby": myid, "reviewrejected": gorm.Expr("1")}); result.Error != nil {
+		// Nothing below may run: the message is still waiting for review, so it is not logged as rejected.
 		stdlog.Printf("Failed to reject chat message %d: %v", msgID, result.Error)
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to reject message")
 	}
 
 	// Log the reject action
@@ -2168,25 +2401,45 @@ func rejectChatMessage(c *fiber.Ctx, db *gorm.DB, myid uint64, msgID uint64) err
 	// Auto-approve any ModMail messages after this one
 	autoApproveModmails(db, myid, msg.Chatid, msgID)
 
-	// Find and reject all identical pending messages from last 24 hours (spam flood prevention)
-	cutoff := time.Now().Add(-24 * time.Hour).Format("2006-01-02 15:04:05")
-
+	// Find and reject all identical pending messages from last 24 hours (spam flood prevention).
+	// Only a message with text has an identity to match on: an image-only message has empty text, which
+	// every other image-only message shares. A twin another moderator is holding is theirs to decide, so
+	// it is left pending and held, and so is a twin outside the queue this moderator may act on.
 	type dupMsg struct {
 		ID     uint64
 		Chatid uint64
+		Userid uint64
 	}
 	var dups []dupMsg
-	db.Table("chat_messages").Select("id, chatid").Where("date >= ? AND reviewrequired = 1 AND message = ? AND id != ?",
-		cutoff, msg.Message, msgID).Scan(&dups)
+	if msg.Message != "" {
+		cutoff := time.Now().Add(-24 * time.Hour).Format("2006-01-02 15:04:05")
+		db.Table("chat_messages").Select("id, chatid, userid").
+			Where("date >= ? AND reviewrequired = 1 AND message = ? AND id != ?", cutoff, msg.Message, msgID).
+			Where("id NOT IN (SELECT msgid FROM chat_messages_held WHERE userid != ?)", myid).
+			Scan(&dups)
+	}
 
 	// Track affected chat IDs for count updates
 	affectedChats := map[uint64]bool{msg.Chatid: true}
 
 	for _, dup := range dups {
+		if moderationAccess(db, myid, dup.ID, "Reject") != 0 {
+			continue
+		}
+
 		// Converted together with its
 		// identical twin above (09878cd3c660).
 		db.Table("chat_messages").Where("id = ?", dup.ID).
 			Updates(map[string]interface{}{"reviewrequired": gorm.Expr("0"), "reviewedby": myid, "reviewrejected": gorm.Expr("1")})
+		db.Table("chat_messages_held").Where("msgid = ?", dup.ID).Delete(nil)
+		db.Table("logs").Create(map[string]interface{}{
+			"timestamp": gorm.Expr("NOW()"),
+			"type":      log.LOG_TYPE_CHAT,
+			"subtype":   log.LOG_SUBTYPE_REJECTED,
+			"user":      dup.Userid,
+			"byuser":    myid,
+			"text":      fmt.Sprintf("Chat message %d rejected as a duplicate of %d", dup.ID, msgID),
+		})
 		affectedChats[dup.Chatid] = true
 	}
 

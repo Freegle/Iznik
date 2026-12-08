@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\Membership;
+use App\Models\ChatMessage;
 use App\Models\ChatRoom;
 use App\Models\User;
 use App\Services\Lockdown\LockdownService;
@@ -179,7 +181,7 @@ class PushNotificationService
             ->distinct()
             ->select('userid')
             ->where('groupid', $groupId)
-            ->whereIn('role', ['Owner', 'Moderator'])
+            ->whereIn('role', [Membership::ROLE_OWNER, Membership::ROLE_MODERATOR])
             ->get()
             ->all();
 
@@ -417,6 +419,27 @@ class PushNotificationService
                         $sub->from('chat_messages as cm')
                             ->whereColumn('cm.chatid', 'cr.chatid')
                             ->where('cm.userid', '<>', $userId)
+                            // Only what the member can open counts, as in the chat list's unseen column
+                            // (iznik-server-go/chat/chatroom.go): not held for review, not rejected, processed
+                            // (or a question Freegle has asked this member about their own reply), and within
+                            // the list's 31 day window. A message they cannot open can never be marked seen.
+                            ->where('cm.reviewrequired', 0)
+                            ->where('cm.reviewrejected', 0)
+                            ->where('cm.date', '>=', now()->subDays(31)->toDateString())
+                            ->where(function ($visible) use ($userId) {
+                                $visible->where('cm.processingsuccessful', 1)
+                                    ->orWhereExists(function ($asked) use ($userId) {
+                                        $asked->select(DB::raw(1))
+                                            ->from('chat_prompts as cpq')
+                                            ->whereColumn('cpq.chatmsgid', 'cm.id')
+                                            ->where('cpq.kind', 'confirm_reply')
+                                            ->where('cpq.userid', $userId)
+                                            ->whereNull('cpq.answered_at')
+                                            ->where(function ($live) {
+                                                $live->whereNull('cpq.expires_at')->orWhere('cpq.expires_at', '>', now());
+                                            });
+                                    });
+                            })
                             ->whereNotExists(function ($q2) {
                                 $q2->from('rippling_held_replies as cmr')
                                     ->whereColumn('cmr.chatmsgid', 'cm.id')
@@ -577,7 +600,7 @@ class PushNotificationService
         $memberships = DB::table('memberships')
             ->select('groupid', 'settings')
             ->where('userid', $userId)
-            ->whereIn('role', ['Owner', 'Moderator'])
+            ->whereIn('role', [Membership::ROLE_OWNER, Membership::ROLE_MODERATOR])
             ->where('collection', 'Approved')
             ->get()
             ->all();
@@ -608,7 +631,7 @@ class PushNotificationService
             ->join('memberships as mem', function ($join) use ($userId) {
                 $join->on('mem.groupid', '=', 'mg.groupid')->where('mem.userid', '=', $userId);
             })
-            ->whereIn('mem.role', ['Owner', 'Moderator'])
+            ->whereIn('mem.role', [Membership::ROLE_OWNER, Membership::ROLE_MODERATOR])
             ->where('mem.collection', 'Approved')
             ->where('mg.collection', 'Pending')
             ->whereIn('mg.groupid', $activeGroupIds)
@@ -628,7 +651,7 @@ class PushNotificationService
             ->join('memberships as mem', function ($join) use ($userId) {
                 $join->on('mem.groupid', '=', 'mg.groupid')->where('mem.userid', '=', $userId);
             })
-            ->whereIn('mem.role', ['Owner', 'Moderator'])
+            ->whereIn('mem.role', [Membership::ROLE_OWNER, Membership::ROLE_MODERATOR])
             ->where('mem.collection', 'Approved')
             ->where('mg.collection', 'Spam')
             ->whereIn('mg.groupid', $activeGroupIds)
@@ -1182,7 +1205,7 @@ class PushNotificationService
         $msg = DB::table('chat_messages as cm')
             ->join('chat_rooms as cr', 'cm.chatid', '=', 'cr.id')
             ->where('cm.id', $messageId)
-            ->select('cm.userid as sender', 'cm.reviewrequired', 'cm.reviewrejected',
+            ->select('cm.userid as sender', 'cm.type', 'cm.reviewrequired', 'cm.reviewrejected',
                 'cr.chattype', 'cr.user1', 'cr.user2', 'cr.groupid')
             ->first();
 
@@ -1197,6 +1220,13 @@ class PushNotificationService
         switch ($msg->chattype) {
             case ChatRoom::TYPE_USER2USER:
                 $fd = [(int) $msg->user1, (int) $msg->user2];
+
+                // The question Freegle asks a replier about a reply is not shown to the poster until the reply is
+                // delivered, so the push is for the replier alone.
+                $askedOnly = $msg->type === ChatMessage::TYPE_PROMPT ? ChatMessage::questionAskedOnlyOf($messageId) : null;
+                if ($askedOnly !== null) {
+                    $fd = [$askedOnly];
+                }
                 break;
 
             case ChatRoom::TYPE_USER2MOD:
@@ -1264,7 +1294,7 @@ class PushNotificationService
             ->distinct()
             ->select('userid', 'settings')
             ->where('groupid', $groupId)
-            ->whereIn('role', ['Owner', 'Moderator'])
+            ->whereIn('role', [Membership::ROLE_OWNER, Membership::ROLE_MODERATOR])
             ->get()
             ->all();
 
@@ -1448,12 +1478,13 @@ class PushNotificationService
             ->get()
             ->all();
 
-        $count = 0;
-        foreach ($notifs as $notif) {
-            if (! in_array($notif->type, [self::PUSH_FCM_ANDROID, self::PUSH_FCM_IOS])) {
-                continue;
-            }
+        $devices = array_values(array_filter($notifs, fn ($notif) => in_array($notif->type, [self::PUSH_FCM_ANDROID, self::PUSH_FCM_IOS])));
+        if (empty($devices)) {
+            return 0;
+        }
 
+        $count = 0;
+        foreach ($devices as $notif) {
             try {
                 // forceVisible=FALSE — Android must stay DATA-ONLY so the app's
                 // own notification builder (InboxStyle / BigPictureStyle) runs.
