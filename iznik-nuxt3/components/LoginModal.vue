@@ -190,8 +190,8 @@
               instead, and still use Google later.
             </span>
             <span v-else>
-              Google sign in isn't loading. If you have never set a password,
-              use <em>Forgot password?</em> below and we'll email you a link.
+              Google sign in isn't loading. Please reload the page, or try again
+              in a few minutes.
             </span>
           </NoticeMessage>
           <PasswordEntry

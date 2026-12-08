@@ -16,6 +16,16 @@
           We've sent you a link to log in. If you don't see it, please check
           your spam folder!
         </b-alert>
+        <b-alert variant="info" :model-value="providers.length > 0">
+          <p>
+            You joined Freegle with {{ providersText }}, so you don't have a
+            Freegle password. Please sign in with the {{ providersText }} button
+            instead.
+          </p>
+          <b-button variant="primary" @click="signIn">
+            Sign in with {{ providersText }}
+          </b-button>
+        </b-alert>
         <b-alert variant="danger" :model-value="error">
           Something went wrong. If this happens again, please contact
           <ExternalLink href="mailto:support@ilovefreegle.org"
@@ -64,6 +74,7 @@
 <script setup>
 import {
   ref,
+  computed,
   onMounted,
   defineAsyncComponent,
   useRuntimeConfig,
@@ -99,20 +110,30 @@ useHead(
 const error = ref(null)
 const worked = ref(false)
 const unknown = ref(false)
+const providers = ref([])
 const email = ref(null)
 const emailValid = ref(false)
+
+const providersText = computed(() => providers.value.join(' or '))
 
 async function mail(callback) {
   error.value = null
   worked.value = false
   unknown.value = false
+  providers.value = []
 
   const ret = await authStore.lostPassword(email.value)
 
-  error.value = !ret.worked && !ret.unknown
+  providers.value = ret.providers || []
+  error.value = !ret.worked && !ret.unknown && !providers.value.length
   unknown.value = ret.unknown
   worked.value = ret.worked
   callback(Boolean(ret.worked))
+}
+
+function signIn() {
+  // Opens the login box, where the Google and Facebook buttons are.
+  authStore.forceLogin = true
 }
 
 onMounted(() => {
