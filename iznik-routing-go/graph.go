@@ -829,7 +829,8 @@ func computeDriveSnappable(g *Graph) *Bitset {
 				continue
 			}
 			if uf[ra] > uf[rb] {
-				// ra is the smaller component (less negative): hang it under rb.
+				// uf[ra] is less negative, so ra is the smaller component: swap so
+				// the smaller root always hangs under the larger one.
 				ra, rb = rb, ra
 			}
 			uf[ra] += uf[rb]

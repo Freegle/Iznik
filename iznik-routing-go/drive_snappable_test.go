@@ -124,3 +124,22 @@ func TestDriveSnappableMatchesReferenceOnBristol(t *testing.T) {
 	}
 	requireSameSnappable(t, g)
 }
+
+// Random short ways over a few thousand nodes make large components merge in
+// both orders, which exercises the union by size and the path compression.
+func TestDriveSnappableMatchesReferenceOnRandomMerges(t *testing.T) {
+	rng := rand.New(rand.NewSource(11))
+	const n = 6000
+	nodes := make([]RawNodeSpec, n)
+	for i := range nodes {
+		nodes[i] = RawNodeSpec{OSMID: int64(i + 1), Lat: 51 + float64(i%80)*0.00005, Lng: -2 + float64(i/80)*0.00005}
+	}
+	var ways []RawWaySpec
+	for i := 0; i < 4200; i++ {
+		a, b := int64(1+rng.Intn(n)), int64(1+rng.Intn(n))
+		if a != b {
+			ways = append(ways, RawWaySpec{NodeIDs: []int64{a, b}, Highway: "residential"})
+		}
+	}
+	requireSameSnappable(t, BuildGraphFromRaw(nodes, ways, nil))
+}
