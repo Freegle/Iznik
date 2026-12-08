@@ -236,7 +236,11 @@ class ScheduledOutcomeRegistry
                     ->where('ms.promised', 0)
                     ->where(function ($w) {
                         $horizon = Carbon::now()->subHours((int) config('freegle.monitoring.embeddings_lag_lookback_hours', 6));
-                        $w->where('ms.arrival', '>=', $horizon)->orWhere('m.editedat', '>=', $horizon);
+                        $w->where('ms.arrival', '>=', $horizon)
+                            ->orWhere('m.editedat', '>=', $horizon)
+                            ->orWhereExists(fn ($e) => $e->from('messages_edits as meh')
+                                ->whereColumn('meh.msgid', 'ms.msgid')
+                                ->where(fn ($a) => $a->where('meh.approvedat', '>=', $horizon)->orWhere('meh.revertedat', '>=', $horizon)));
                     }),
                 (int) config('freegle.monitoring.embeddings_lag_threshold', 5),
                 key: 'msgid',

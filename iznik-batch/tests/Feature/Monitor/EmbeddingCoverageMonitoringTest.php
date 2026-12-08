@@ -192,9 +192,22 @@ class EmbeddingCoverageMonitoringTest extends TestCase
         $result = $this->check('embeddings:generate')->evaluate(Carbon::now());
         $this->assertTrue($result->isOk(), $result->message);
 
-        DB::table('messages_edits')->whereIn('msgid', [$approved, $reverted])->update([
-            'approvedat' => Carbon::now()->subHour(),
-        ]);
+        // An hour after the moderator acted, both still lack an embedding: both count.
+        DB::table('messages_edits')->where('msgid', $approved)->update(['approvedat' => Carbon::now()->subHour()]);
+        DB::table('messages_edits')->where('msgid', $reverted)->update(['revertedat' => Carbon::now()->subHour()]);
+
+        $result = $this->check('embeddings:generate')->evaluate(Carbon::now());
+        $this->assertTrue($result->isBreach(), $result->message);
+        $this->assertStringContainsString('2 pending', $result->message);
+    }
+
+    /** A post whose edit a moderator approved within the lookback counts, however old the post and the edit. */
+    public function test_lag_looks_back_from_a_moderators_action_too(): void
+    {
+        config(['freegle.monitoring.embeddings_lag_threshold' => 0]);
+        $old = $this->seedPost(Carbon::now()->subHours(10), false);
+        DB::table('messages')->where('id', $old)->update(['editedat' => Carbon::now()->subHours(9)]);
+        DB::table('messages_edits')->insert(['msgid' => $old, 'byuser' => $this->user->id, 'approvedat' => Carbon::now()->subHour()]);
 
         $result = $this->check('embeddings:generate')->evaluate(Carbon::now());
         $this->assertTrue($result->isBreach(), $result->message);
