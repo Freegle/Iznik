@@ -658,13 +658,13 @@ class PostSyncer
     }
 
     /**
-     * Strips the api_key value from anything about to be logged. Guzzle quotes
-     * the full request URL in its exception message, so without this a failed
-     * call writes the developer key into the batch log and Loki.
+     * Strips the key from anything about to be logged: api_key= on the posts API,
+     * key= on the /fd/api feeds. Guzzle quotes the full request URL in its exception
+     * message, so without this a failed call writes the key into the batch log and Loki.
      */
     public static function redactApiKey(string $text): string
     {
-        return preg_replace('/(api_key=)[^&\s`\'"]+/', '$1<redacted>', $text) ?? $text;
+        return preg_replace('/(\b(?:api_)?key=)[^&\s`\'"]+/', '$1<redacted>', $text) ?? $text;
     }
 
     private function buildApiClient(): PostsApi
