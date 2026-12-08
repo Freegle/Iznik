@@ -60,6 +60,12 @@ class ScheduledCommandFailureTest extends TestCase
     public function test_sentry_is_configured_to_use_it(): void
     {
         $this->assertSame([ScheduledCommandFailure::class, 'beforeSend'], config('sentry.before_send'));
-        $this->assertIsCallable(config('sentry.before_send'));
+
+        // The client the SDK built from that config runs it.
+        $beforeSend = app('sentry')->getClient()->getOptions()->getBeforeSendCallback();
+        $event = $beforeSend(Event::createEvent(), EventHint::fromArray([
+            'exception' => $this->schedulerFailure("'/usr/local/bin/php' 'artisan' data:check-app-releases"),
+        ]));
+        $this->assertSame(['scheduled-command-failed', 'data:check-app-releases'], $event->getFingerprint());
     }
 }

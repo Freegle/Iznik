@@ -4,12 +4,17 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
 
+// bareFullname matches a single-column read of a member's name, aliased or not.
+var bareFullname = regexp.MustCompile(`(Select|Pluck)\("(\w+\.)?fullname"`)
+
 // A bare fullname scanned into a string fails for a member who has none (Sentry GO-9K). Every
-// read of a member's name goes through UserNameSQL instead.
+// single-column read of a member's name goes through UserNameSQL instead. A multi-column scan into
+// a struct with a *string field copes with NULL and is not matched.
 func TestNoBareFullnameSelect(t *testing.T) {
 	var found []string
 	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
@@ -26,10 +31,8 @@ func TestNoBareFullnameSelect(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for _, bare := range []string{`Select("fullname")`, `Select("users.fullname")`} {
-			if strings.Contains(string(src), bare) {
-				found = append(found, path+": "+bare)
-			}
+		for _, bare := range bareFullname.FindAllString(string(src), -1) {
+			found = append(found, path+": "+bare)
 		}
 		return nil
 	})

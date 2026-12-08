@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"log"
-	"os"
 	"testing"
 	"time"
 
@@ -32,8 +31,9 @@ func TestMovedTNAliasIsLoggedNotSentToSentry(t *testing.T) {
 	t.Cleanup(func() { hub.BindClient(old) })
 
 	var buf bytes.Buffer
+	prev := log.Writer()
 	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	t.Cleanup(func() { log.SetOutput(prev) })
 
 	tnAliasReportMu.RLock()
 	report := tnAliasReporter
