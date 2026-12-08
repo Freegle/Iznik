@@ -6,6 +6,7 @@ use App\Mail\Event\EventsDigestMail;
 use App\Services\EmailSpoolerService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class EventsDigestCommandTest extends TestCase

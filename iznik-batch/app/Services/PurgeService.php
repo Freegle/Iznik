@@ -279,6 +279,7 @@ class PurgeService
         return $total;
     }
 
+
     /**
      * Purge old pending messages.
      */

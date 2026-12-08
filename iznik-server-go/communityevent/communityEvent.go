@@ -105,7 +105,6 @@ func Single(c *fiber.Ctx) error {
 	var image CommunityEventImage
 	var found bool
 	var dates []CommunityEventDate
-	archiveDomain := os.Getenv("IMAGE_ARCHIVED_DOMAIN")
 	imageDomain := os.Getenv("IMAGE_DOMAIN")
 
 	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
@@ -139,8 +138,7 @@ func Single(c *fiber.Ctx) error {
 					image.Paththumb = misc.GetImageDeliveryUrl(image.Externaluid, string(image.Externalmods))
 					image.Externaluid = ""
 				} else if image.Archived > 0 {
-					image.Path = "https://" + archiveDomain + "/cimg_" + strconv.FormatUint(image.ID, 10) + ".jpg"
-					image.Paththumb = "https://" + archiveDomain + "/tcimg_" + strconv.FormatUint(image.ID, 10) + ".jpg"
+					image.Path, image.Paththumb = misc.ArchivedImageUrls("cimg", image.ID)
 				} else {
 					image.Path = "https://" + imageDomain + "/cimg_" + strconv.FormatUint(image.ID, 10) + ".jpg"
 					image.Paththumb = "https://" + imageDomain + "/tcimg_" + strconv.FormatUint(image.ID, 10) + ".jpg"
@@ -311,7 +309,7 @@ func eventHeldByAnother(db *gorm.DB, id uint64, myid uint64) (uint64, string) {
 		return 0, ""
 	}
 	var name string
-	db.Table("users").Select("fullname").Where("id = ?", holder).Scan(&name)
+	db.Table("users").Select(utils.UserNameSQL).Where("id = ?", holder).Scan(&name)
 	return holder, name
 }
 

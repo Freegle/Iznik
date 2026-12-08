@@ -8,10 +8,19 @@ use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'users:update-lastaccess')]
 class UpdateLastAccessCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Last Access';
+
+    const CRON_TAB_CATEGORY = 'User Management';
+
+    const CRON_TAB_DESCRIPTION = 'Hourly fallback users.lastaccess update from chat / membership activity';
+
     use GracefulShutdown, LogsBatchJob;
 
     protected $signature = 'users:update-lastaccess

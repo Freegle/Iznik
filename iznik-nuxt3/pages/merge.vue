@@ -24,6 +24,22 @@
               <strong>{{ merge.user2.name }} <span v-if="merge.user2.email">({{ merge.user2.email }})</span></strong> You have signed in to this with {{ u2logins }}.
           </li>
         </ul>
+        <NoticeMessage v-if="alreadyCombined" variant="info" class="mb-2">
+          These accounts are already combined, so there is nothing more to do.
+        </NoticeMessage>
+        <NoticeMessage v-else-if="refusedReason" variant="danger" class="mb-2">
+          <p>Sorry, we can't do that. {{ refusedReason }}</p>
+          <p>
+            If you need help, contact our support volunteers at <SupportLink />.
+          </p>
+        </NoticeMessage>
+        <NoticeMessage v-else-if="failed" variant="danger" class="mb-2">
+          <p>
+            Sorry, that didn't work, and nothing has been changed. Please try
+            again, or contact our support volunteers at
+            <SupportLink />.
+          </p>
+        </NoticeMessage>
         <div v-if="rejected">
           <NoticeMessage variant="info" class="mb-2">
             Ok, we'll keep them separate. Thanks for letting us know.
@@ -58,7 +74,7 @@
             </option>
           </b-form-select>
           <SpinButton
-            v-if="preferred"
+            v-if="preferred && !mergeComplete"
             class="mt-2"
             variant="primary"
             size="lg"
@@ -120,6 +136,47 @@ const merging = ref(false)
 const rejected = ref(false)
 const preferred = ref(null)
 const mergeComplete = ref(false)
+const failed = ref(false)
+// The server's reason when it refused (400, 403, 404), which trying again cannot change.
+const refusedReason = ref(null)
+// The offer was accepted before (409): the accounts are one already.
+const alreadyCombined = ref(false)
+
+// Server replies worded for developers, not members. These fall back to the general message.
+const DEVELOPER_WORDING = [
+  'Missing parameters',
+  'Missing id or uid',
+  'Invalid parameters',
+  'Invalid action',
+  'User mismatch',
+  'Not found',
+  'Not logged in',
+  'Permission denied',
+]
+
+// Sort a failed call into what the member is told.
+function noteFailure(e) {
+  const status = e?.response?.status
+  const message = e?.response?.data?.message
+  if (status === 409) {
+    alreadyCombined.value = true
+  } else if (
+    status >= 400 &&
+    status < 500 &&
+    message &&
+    !DEVELOPER_WORDING.includes(message)
+  ) {
+    refusedReason.value = message
+  } else {
+    failed.value = true
+  }
+}
+
+function clearFailure() {
+  failed.value = false
+  refusedReason.value = null
+  alreadyCombined.value = false
+}
 
 // Initial fetch of merge data
 try {
@@ -172,29 +229,42 @@ function mergeit() {
   merging.value = true
 }
 
-function reject() {
-  rejected.value = true
+async function reject() {
+  clearFailure()
 
-  api.merge.reject({
-    id,
-    uid,
-    user1: merge.value.user1.id,
-    user2: merge.value.user2.id,
-  })
+  try {
+    await api.merge.reject({
+      id,
+      uid,
+      user1: merge.value.user1.id,
+      user2: merge.value.user2.id,
+    })
+
+    rejected.value = true
+  } catch (e) {
+    noteFailure(e)
+  }
 }
 
 async function combine(callback) {
-  await api.merge.accept({
-    id,
-    uid,
-    user1: preferred.value,
-    user2:
-      preferred.value === merge.value.user1.id
-        ? merge.value.user2.id
-        : merge.value.user1.id,
-  })
+  clearFailure()
 
-  mergeComplete.value = true
+  try {
+    await api.merge.accept({
+      id,
+      uid,
+      user1: preferred.value,
+      user2:
+        preferred.value === merge.value.user1.id
+          ? merge.value.user2.id
+          : merge.value.user1.id,
+    })
+
+    mergeComplete.value = true
+  } catch (e) {
+    noteFailure(e)
+  }
+
   callback()
 }
 </script>

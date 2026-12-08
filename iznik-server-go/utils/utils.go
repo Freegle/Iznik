@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"io"
 	"math"
 	"regexp"
 	"strconv"
@@ -107,6 +108,7 @@ const POSTING_STATUS_DEFAULT = "DEFAULT"
 const SPAM_COLLECTION_SPAMMER = "Spammer"
 const SPAM_COLLECTION_PENDING_ADD = "PendingAdd"
 const SPAM_COLLECTION_PENDING_REMOVE = "PendingRemove"
+const SPAM_COLLECTION_WHITELISTED = "Whitelisted"
 
 // `\\b` is the regex engine's word-boundary. A single `\b` in a normal Go
 // string literal is the backspace character (0x08), which would never match
@@ -222,6 +224,12 @@ const CHATMODSTATUS_MODERATED = "Moderated"
 const CHATMODSTATUS_UNMODERATED = "Unmoderated"
 const CHATMODSTATUS_FULLY = "Fully"
 
+// users.newsfeedmodstatus - how a member's chitchat posts are handled.
+// 'Suppressed' hides them from everyone else; 'Moderated' holds them for review.
+const NEWSFEEDMODSTATUS_UNMODERATED = "Unmoderated"
+const NEWSFEEDMODSTATUS_MODERATED = "Moderated"
+const NEWSFEEDMODSTATUS_SUPPRESSED = "Suppressed"
+
 const NEARBY = 50
 
 const OUTCOME_TAKEN = "Taken"
@@ -286,8 +294,14 @@ func RandomHex(n int) string {
 // unsigned) where passing a hex string caused MySQL to silently coerce
 // to 0 or MAX uint64.
 func RandomUint64() uint64 {
+	return randomUint64From(rand.Reader)
+}
+
+// randomUint64From is RandomUint64 with the source of bytes passed in, so that a test can supply the
+// bytes that mask to zero.
+func randomUint64From(source io.Reader) uint64 {
 	var b [8]byte
-	rand.Read(b[:])
+	io.ReadFull(source, b[:])
 	// Mask to 53 bits: values in [0, 2^53-1] survive a JSON round-trip
 	// through a JavaScript Number without rounding.
 	v := binary.BigEndian.Uint64(b[:]) & ((uint64(1) << 53) - 1)

@@ -234,6 +234,8 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         return [
             'userid' => $this->user->id,
             'mode' => $this->mode,
+            // Match mail keeps its reason, so a retry has the same subject and opening line.
+            'matchReason' => $this->matchReason,
             'posts' => $this->posts->map(fn ($post) => ['msgid' => $post['message']->id])->all(),
             // "Came and went" (Taken/Received) message ids for the daily greyed
             // section. Ids only, so the retry re-fetches current data; empty for
@@ -319,7 +321,8 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
             $posts,
             $mode,
             $sponsors,
-            $completed
+            $completed,
+            $descriptor['matchReason'] ?? null
         );
     }
 
@@ -723,12 +726,13 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
             $decodedSubject = html_entity_decode($message->subject ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8');
             $itemName = $this->extractItemName($decodedSubject);
 
-            // Truncate individual item names to 25 chars.
-            if (strlen($itemName) > 25) {
-                $itemName = substr($itemName, 0, 22).'...';
+            // Truncate individual item names to 25 characters. Counted and cut by character, not
+            // byte, so an accented letter or emoji is never split.
+            if (mb_strlen($itemName, 'UTF-8') > 25) {
+                $itemName = mb_substr($itemName, 0, 22, 'UTF-8') . '...';
             }
 
-            $newLength = $totalLength + strlen($itemName) + ($totalLength > 0 ? 2 : 0);
+            $newLength = $totalLength + mb_strlen($itemName, 'UTF-8') + ($totalLength > 0 ? 2 : 0);
 
             if ($newLength > $maxLength) {
                 break;

@@ -718,6 +718,71 @@ func TestPostUserAddEmailSupportForOtherUser(t *testing.T) {
 	assert.Equal(t, int64(1), count)
 }
 
+// addEmailAs calls POST /api/user AddEmail to put email on targetID and returns the status code.
+func addEmailAs(t *testing.T, token string, targetID uint64, email string) int {
+	payload := map[string]interface{}{"action": "AddEmail", "id": targetID, "email": email}
+	s, _ := json.Marshal(payload)
+	request := httptest.NewRequest("POST", "/api/user?jwt="+token, bytes.NewBuffer(s))
+	request.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(request)
+	assert.NoError(t, err)
+	return resp.StatusCode
+}
+
+func TestPostUserAddEmailSupportCannotTouchSystemRoleAccount(t *testing.T) {
+	// An address on an account is a way to reset its password and log in as it, so Support may
+	// not add one to an Admin, Support or Moderator account, nor take one away from such an
+	// account by reassigning it. Admin may do both.
+	db := database.DBConn
+
+	for _, role := range []string{utils.SYSTEMROLE_ADMIN, utils.SYSTEMROLE_SUPPORT, utils.SYSTEMROLE_MODERATOR} {
+		t.Run("support adds to "+role, func(t *testing.T) {
+			prefix := uniquePrefix("emailsysadd" + role)
+			supportID := CreateTestUser(t, prefix+"_support", utils.SYSTEMROLE_SUPPORT)
+			_, supportToken := CreateTestSession(t, supportID)
+			targetID := CreateTestUser(t, prefix+"_target", role)
+
+			newEmail := prefix + "_new@test.com"
+			assert.Equal(t, fiber.StatusForbidden, addEmailAs(t, supportToken, targetID, newEmail))
+
+			var count int64
+			db.Raw("SELECT COUNT(*) FROM users_emails WHERE email = ?", newEmail).Scan(&count)
+			assert.Equal(t, int64(0), count, "Support must not have added an address to the %s account", role)
+		})
+
+		t.Run("support takes from "+role, func(t *testing.T) {
+			prefix := uniquePrefix("emailsystake" + role)
+			supportID := CreateTestUser(t, prefix+"_support", utils.SYSTEMROLE_SUPPORT)
+			_, supportToken := CreateTestSession(t, supportID)
+			ownerID := CreateTestUser(t, prefix+"_owner", role)
+			memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
+
+			ownedEmail := prefix + "_owned@test.com"
+			db.Exec("INSERT INTO users_emails (userid, email) VALUES (?, ?)", ownerID, ownedEmail)
+
+			assert.Equal(t, fiber.StatusForbidden, addEmailAs(t, supportToken, memberID, ownedEmail))
+
+			var owner uint64
+			db.Raw("SELECT userid FROM users_emails WHERE email = ?", ownedEmail).Scan(&owner)
+			assert.Equal(t, ownerID, owner, "Support must not have moved the address off the %s account", role)
+		})
+	}
+
+	t.Run("admin adds to Moderator", func(t *testing.T) {
+		prefix := uniquePrefix("emailadminadd")
+		adminID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_ADMIN)
+		_, adminToken := CreateTestSession(t, adminID)
+		targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_MODERATOR)
+
+		newEmail := prefix + "_new@test.com"
+		assert.Equal(t, fiber.StatusOK, addEmailAs(t, adminToken, targetID, newEmail))
+
+		var count int64
+		db.Raw("SELECT COUNT(*) FROM users_emails WHERE userid = ? AND email = ?", targetID, newEmail).Scan(&count)
+		assert.Equal(t, int64(1), count)
+	})
+}
+
 func TestPostUserAddEmailOrphanedRow(t *testing.T) {
 	// If an orphaned email row exists (userid IS NULL), adding should succeed by updating it.
 	db := database.DBConn
@@ -1178,7 +1243,7 @@ func TestPatchUserSettingsPostcodeChange(t *testing.T) {
 	var locID uint64
 	db.Raw("SELECT id FROM locations WHERE name = ? LIMIT 1", prefix+"_loc").Scan(&locID)
 	if locID == 0 {
-		t.Skip("Could not create test location")
+		t.Fatal("could not create the test location")
 	}
 	defer db.Exec("DELETE FROM locations WHERE id = ?", locID)
 
@@ -1343,6 +1408,33 @@ func TestPatchUserMuteChitchat(t *testing.T) {
 	var modstatus string
 	db.Raw("SELECT COALESCE(newsfeedmodstatus, '') FROM users WHERE id = ?", targetID).Scan(&modstatus)
 	assert.Equal(t, "Suppressed", modstatus)
+}
+
+// newsfeedmodstatus is set by moderators. A member whose posts are suppressed
+// must not be able to lift that by patching their own row.
+func TestPatchUserNewsfeedmodstatusMemberCannotSetOwn(t *testing.T) {
+	prefix := uniquePrefix("patchnfself")
+	db := database.DBConn
+
+	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, memberID)
+	db.Exec("UPDATE users SET newsfeedmodstatus = 'Suppressed' WHERE id = ?", memberID)
+
+	// Once with no id, once with their own id: both reach the self-update path.
+	for _, payload := range []map[string]interface{}{
+		{"newsfeedmodstatus": "Unmoderated"},
+		{"id": memberID, "newsfeedmodstatus": "Unmoderated"},
+	} {
+		s, _ := json.Marshal(payload)
+		request := httptest.NewRequest("PATCH", "/api/user?jwt="+token, bytes.NewBuffer(s))
+		request.Header.Set("Content-Type", "application/json")
+		_, err := getApp().Test(request)
+		assert.NoError(t, err)
+
+		var modstatus string
+		db.Raw("SELECT COALESCE(newsfeedmodstatus, '') FROM users WHERE id = ?", memberID).Scan(&modstatus)
+		assert.Equal(t, "Suppressed", modstatus, "a member must not be able to change their own newsfeedmodstatus")
+	}
 }
 
 // TestPatchUserChatmodstatusFully is the regression test for the field being
@@ -1519,6 +1611,52 @@ func TestPatchUserPasswordByNonAdmin(t *testing.T) {
 	resp, err := getApp().Test(request)
 	assert.NoError(t, err)
 	assert.Equal(t, 403, resp.StatusCode)
+}
+
+// patchPasswordAs calls PATCH /api/user to set targetID's password and returns the status code.
+func patchPasswordAs(t *testing.T, token string, targetID uint64, password string) int {
+	payload := map[string]interface{}{"id": targetID, "password": password}
+	s, _ := json.Marshal(payload)
+	request := httptest.NewRequest("PATCH", "/api/user?jwt="+token, bytes.NewBuffer(s))
+	request.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(request)
+	assert.NoError(t, err)
+	return resp.StatusCode
+}
+
+func TestPatchUserPasswordSupportCannotChangeSystemRoleAccount(t *testing.T) {
+	// Support may set an ordinary member's password but not an Admin, Support or Moderator's:
+	// a new password is a way to log in as that account, and Support may only impersonate
+	// non-mods. Admin may change anyone's.
+	db := database.DBConn
+
+	for _, role := range []string{utils.SYSTEMROLE_ADMIN, utils.SYSTEMROLE_SUPPORT, utils.SYSTEMROLE_MODERATOR} {
+		t.Run("support on "+role, func(t *testing.T) {
+			prefix := uniquePrefix("patchpwsys" + role)
+			supportID := CreateTestUser(t, prefix+"_support", utils.SYSTEMROLE_SUPPORT)
+			_, supportToken := CreateTestSession(t, supportID)
+			targetID := CreateTestUser(t, prefix+"_target", role)
+
+			assert.Equal(t, fiber.StatusForbidden, patchPasswordAs(t, supportToken, targetID, "takeover123"))
+
+			var logins int64
+			db.Raw("SELECT COUNT(*) FROM users_logins WHERE userid = ? AND type = ?", targetID, utils.LOGIN_TYPE_NATIVE).Scan(&logins)
+			assert.Equal(t, int64(0), logins, "Support must not have set a password on the %s account", role)
+		})
+	}
+
+	t.Run("admin on Moderator", func(t *testing.T) {
+		prefix := uniquePrefix("patchpwadmin")
+		adminID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_ADMIN)
+		_, adminToken := CreateTestSession(t, adminID)
+		targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_MODERATOR)
+
+		assert.Equal(t, fiber.StatusOK, patchPasswordAs(t, adminToken, targetID, "adminset123"))
+
+		var logins int64
+		db.Raw("SELECT COUNT(*) FROM users_logins WHERE userid = ? AND type = ?", targetID, utils.LOGIN_TYPE_NATIVE).Scan(&logins)
+		assert.Equal(t, int64(1), logins)
+	})
 }
 
 // TestPatchUserSettingsModOnMember verifies that when a mod sends PATCH /user
@@ -4093,4 +4231,76 @@ func TestSearchUsers_PostcodeStillSupportOnly(t *testing.T) {
 	json.NewDecoder(resp.Body).Decode(&body)
 	assert.Nil(t, body["users"])
 	assert.Nil(t, body["matches"])
+}
+
+// An address row that belongs to no account must not break the search for everyone else.
+func TestSearchUsers_AddressWithNoAccountDoesNotHideOtherMatches(t *testing.T) {
+	prefix := uniquePrefix("searchorphan")
+	db := database.DBConn
+
+	adminID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_ADMIN)
+	_, adminToken := CreateTestSession(t, adminID)
+
+	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
+	db.Exec("UPDATE users SET fullname = ? WHERE id = ?", prefix+" findme", targetID)
+
+	orphan := prefix + "_orphan@test.com"
+	db.Exec("INSERT INTO users_emails (userid, email, canon) VALUES (NULL, ?, ?)", orphan, orphan)
+	t.Cleanup(func() { db.Exec("DELETE FROM users_emails WHERE email = ?", orphan) })
+
+	url := fmt.Sprintf("/api/user/search?q=%s&jwt=%s", prefix, adminToken)
+	resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
+	assert.NoError(t, err)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	var result map[string]interface{}
+	assert.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
+
+	found := false
+	for _, u := range result["users"].([]interface{}) {
+		if uint64(u.(float64)) == targetID {
+			found = true
+		}
+	}
+	assert.True(t, found, "the member should still be found when a matching address has no account")
+}
+
+// An address row with no account (userid NULL) must not block a signup for that address for
+// ever: the signup takes the row over.
+func TestPutUserTakesOverAnAddressWithNoAccount(t *testing.T) {
+	prefix := uniquePrefix("putorphan")
+	email := fmt.Sprintf("%s@test.com", prefix)
+	db := database.DBConn
+
+	db.Exec("INSERT INTO users_emails (userid, email, canon) VALUES (NULL, ?, ?)", email, email)
+	t.Cleanup(func() {
+		db.Exec("DELETE ul FROM users_logins ul JOIN users u ON u.id = ul.userid WHERE u.lastname = ?", prefix)
+		db.Exec("DELETE FROM users_emails WHERE email = ?", email)
+		db.Exec("DELETE FROM users WHERE lastname = ?", prefix)
+	})
+
+	payload, _ := json.Marshal(map[string]interface{}{
+		"email":     email,
+		"password":  "testpass123",
+		"firstname": "Orphan",
+		"lastname":  prefix,
+	})
+	req := httptest.NewRequest("PUT", "/api/user", bytes.NewBuffer(payload))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req, 10000)
+	assert.NoError(t, err)
+	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+
+	var result map[string]interface{}
+	json.NewDecoder(resp.Body).Decode(&result)
+	id, _ := result["id"].(float64)
+	assert.NotZero(t, id)
+
+	var rows int64
+	db.Table("users_emails").Where("email = ?", email).Count(&rows)
+	assert.Equal(t, int64(1), rows, "the existing row is taken over, not duplicated")
+
+	var owner uint64
+	db.Raw("SELECT COALESCE(userid, 0) FROM users_emails WHERE email = ?", email).Scan(&owner)
+	assert.Equal(t, uint64(id), owner)
 }

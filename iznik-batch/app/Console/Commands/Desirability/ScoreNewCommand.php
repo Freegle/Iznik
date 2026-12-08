@@ -7,6 +7,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Incremental desirability scoring - scores OFFERs approved since the last run.
@@ -21,6 +22,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'desirability:score-new')]
 class ScoreNewCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Desirability Scoring';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
     protected $signature = 'desirability:score-new
                             {--limit=2000  : Max new messages to score per run}
                             {--since=      : Override the since datetime (YYYY-MM-DD HH:MM:SS)}

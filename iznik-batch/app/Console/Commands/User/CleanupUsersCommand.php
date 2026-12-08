@@ -8,10 +8,19 @@ use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'users:cleanup')]
 class CleanupUsersCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'User Cleanup';
+
+    const CRON_TAB_CATEGORY = 'User Management';
+
+    const CRON_TAB_DESCRIPTION = 'Cleans up Yahoo Groups users, inactive users, GDPR forgets, and fully forgotten users';
+
     use GracefulShutdown, LogsBatchJob;
 
     protected $signature = 'users:cleanup

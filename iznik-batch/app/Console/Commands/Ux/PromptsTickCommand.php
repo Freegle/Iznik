@@ -6,6 +6,7 @@ use App\Services\Ux\UxPromptService;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Hourly upkeep of the member surveys: close the prompts that have collected their answers, turn
@@ -16,6 +17,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'ux:prompts-tick')]
 class PromptsTickCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'UX Prompts';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
     protected $signature = 'ux:prompts-tick';
 
     protected $description = 'Close full survey prompts, weigh the follow-up picks and blank old member words';

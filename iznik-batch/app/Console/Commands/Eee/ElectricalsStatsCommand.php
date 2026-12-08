@@ -6,6 +6,7 @@ use App\Services\ElectricalsStatsService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Generate the payload for the public /electricals page.
@@ -20,6 +21,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'electricals:stats')]
 class ElectricalsStatsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Electricals Stats';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
     protected $signature = 'electricals:stats
                             {--dry-run : Print the payload without storing it}
                             {--pretty  : Pretty-print when printing}

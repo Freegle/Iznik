@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 	"github.com/golang-jwt/jwt/v4"
-	"os"
 	"github.com/freegle/iznik-server-go/utils"
 )
 
@@ -270,21 +269,23 @@ func TestHasPermission(t *testing.T) {
 	assert.False(t, auth.HasPermission(userMulti, auth.PERM_TEAMS))
 }
 
-func TestExpiredJWT(t *testing.T) {
-	// Create a user for this test
-	prefix := uniquePrefix("expired")
-	userID, _ := CreateFullTestUser(t, prefix)
-	id := strconv.FormatUint(userID, 10)
+// With no JWT secret configured the API refuses every JWT. A token signed with an empty key for a
+// real user and session must not log anyone in.
+func TestJWTSignedWithAnEmptySecretIsRefusedWhenNoSecretIsSet(t *testing.T) {
+	prefix := uniquePrefix("jwt_nosecret")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	sessionID, _ := CreateTestSession(t, userID)
+
+	t.Setenv("JWT_SECRET", "")
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"id":  id,
-		"exp": time.Date(2015, 10, 10, 12, 0, 0, 0, time.UTC).Unix(),
+		"id":        strconv.FormatUint(userID, 10),
+		"sessionid": strconv.FormatUint(sessionID, 10),
+		"exp":       time.Now().Unix() + 30*60,
 	})
+	forged, err := token.SignedString([]byte(""))
+	assert.NoError(t, err)
 
-	// Sign and get the complete encoded token as a string using the secret
-	tokenString, _ := token.SignedString([]byte(os.Getenv("JWT_SECRET")))
-
-	// Expired token is ignored
-	resp, _ := getApp().Test(httptest.NewRequest("GET", "/api/user/"+id+"/publiclocation?jwt="+tokenString, nil))
-	assert.Equal(t, 200, resp.StatusCode)
+	resp, _ := getApp().Test(httptest.NewRequest("GET", "/api/notification/count?jwt="+forged, nil))
+	assert.Equal(t, 401, resp.StatusCode, "a token signed with an empty key must not authenticate")
 }

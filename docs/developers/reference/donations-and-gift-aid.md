@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-11
+last_reviewed: 2026-12-02
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/composables/useMe.js
@@ -43,6 +43,10 @@ first line and postcode of their home address, and a declaration from them.
 The Stripe webhook handles **`charge.succeeded` only**. That is deliberate and worth
 knowing: other Stripe event types are ignored, so if a donation is missing from the
 database, check which event Stripe actually sent before looking for a bug in our code.
+
+When `STRIPE_WEBHOOK_SECRET` (live) or `STRIPE_WEBHOOK_SECRET_TEST` (test) is set, the webhook
+checks the `Stripe-Signature` header and refuses an event with a missing or wrong signature.
+With neither set it accepts every event, as it did before the setting existed.
 
 PayPal resends an IPN until it gets a 200. The handler acknowledges a `txn_id` that is
 already in `users_donations` without touching it, so a resend never records a donation twice.
@@ -175,9 +179,11 @@ Links to `/donate` in footers and menus stay; they are not asks.
 Fundraising and newsletter email needs the member's yes, held in `users.marketingconsent`
 (default 0). The server owns it.
 
-- **Giving it at sign-up or login.** The box under the form (`LoginModal.vue`) starts unticked.
-  A tick sets `marketingConsentTicked` in the misc store, which is not persisted, and the next
-  `fetchUser` in `stores/auth.js` saves it. The box can only give consent; it never withdraws it.
+- **Giving it at sign-up or login.** The box under the form (`LoginModal.vue`) starts ticked
+  the first time the form is shown, and the member can untick it. `marketingConsentTicked` in the
+  misc store holds it (null until the form is shown, and not persisted), and the next `fetchUser`
+  in `stores/auth.js` saves a tick. A member who never sees the form is not opted in. The box can
+  only give consent; it never withdraws it.
 - **Changing it.** **Freegle updates** in Settings (`OtherSettingsSection.vue`) shows and saves the
   server value. The opt-out link in a Newsletter ADMIN (`pages/marketing-optout.vue`) sets it
   to 0, and `relevantallowed` to 0 as well.

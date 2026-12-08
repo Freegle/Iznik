@@ -12,8 +12,8 @@ import (
 )
 
 // TestChatRosterUpdateRequiresParticipantOrMod covers the fix for the mod-chat roster IDOR (H2):
-// a logged-in user who is neither a participant of a User2Mod/Mod2Mod chat nor a system moderator
-// must not be able to read or forge its roster via POST /chatrooms. The room's own participant is
+// a logged-in user who is neither a participant of a User2Mod/Mod2Mod chat nor a moderator of its
+// community must not be able to read or forge its roster via POST /chatrooms. The room's own participant is
 // still allowed.
 func TestChatRosterUpdateRequiresParticipantOrMod(t *testing.T) {
 	prefix := uniquePrefix("RosterGate")
@@ -38,4 +38,12 @@ func TestChatRosterUpdateRequiresParticipantOrMod(t *testing.T) {
 	req2.Header.Set("Content-Type", "application/json")
 	resp2, _ := getApp().Test(req2)
 	assert.Equal(t, fiber.StatusOK, resp2.StatusCode)
+}
+
+func postRosterUpdate(t *testing.T, userID, chatID uint64) int {
+	_, token := CreateTestSession(t, userID)
+	req := httptest.NewRequest("POST", "/api/chatrooms?jwt="+token, strings.NewReader(fmt.Sprintf(`{"id":%d}`, chatID)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req)
+	return resp.StatusCode
 }

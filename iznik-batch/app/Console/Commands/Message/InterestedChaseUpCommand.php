@@ -14,6 +14,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Reminds members of posts they marked "I'm interested" in and have not replied to: one email per member naming
@@ -31,6 +32,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'messages:interested-chaseup')]
 class InterestedChaseUpCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Interested Chase-up';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
     use GracefulShutdown, LogsBatchJob;
 
     protected $signature = 'messages:interested-chaseup

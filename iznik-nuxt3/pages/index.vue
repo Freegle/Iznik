@@ -239,7 +239,7 @@ async function clicked(button) {
 function recordLandingShown() {
   api.bandit.shown({ uid: 'landing', variant: type.value })
 
-  for (const button of ['give', 'ask', 'place']) {
+  for (const button of ['give', 'ask']) {
     api.bandit.shown({
       uid: 'landing-button',
       variant: type.value + '-' + button,

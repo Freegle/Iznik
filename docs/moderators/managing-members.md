@@ -1,8 +1,9 @@
 ---
-last_reviewed: 2026-11-10
+last_reviewed: 2026-12-02
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/members/**
+  - iznik-batch/app/Services/MembershipsProcessingService.php
   - iznik-nuxt3/modtools/pages/chats/**
   - iznik-nuxt3/modtools/layouts/default.vue
   - iznik-nuxt3/modtools/components/ModMember*.vue
@@ -12,7 +13,7 @@ covers:
   - iznik-nuxt3/modtools/components/ModRelatedMember.vue
   - iznik-nuxt3/modtools/components/ModSupportUser.vue
   - iznik-nuxt3/modtools/components/ModChatFooter.vue
-  - iznik-nuxt3/modtools/pages/support/cases/[[id]].vue
+  - iznik-nuxt3/modtools/components/ModChatFooter.vue
   - iznik-batch/app/Services/ChatProcessService.php
   - iznik-batch/app/Console/Commands/User/DetectRelatedAccountsCommand.php
 ---
@@ -34,7 +35,8 @@ already ran its checks on each one when they joined. From here you can:
   **search** by name, email or id.
 - **Add** a member by email (this sends the standard welcome).
 - **Merge** two accounts that are the same person (irreversible; you choose which email
-  survives).
+  survives). A TrashNothing account can't be merged, with another TrashNothing account or with a
+  Freegle one, so the Related Members list never suggests it. Add a note to each account instead.
 
 ### How far a search reaches
 

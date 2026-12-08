@@ -80,7 +80,10 @@ export const useComposeStore = defineStore('compose', {
     storage: piniaPluginPersistedstate.localStorage(),
     // Transient upload state must not survive a reload - see
     // sanitiseRestoredAttachments() for what goes wrong when it does.
-    afterHydrate: (ctx) => ctx.store.sanitiseRestoredAttachments(),
+    afterHydrate: (ctx) => {
+      ctx.store.restoreMessagesAsArray()
+      ctx.store.sanitiseRestoredAttachments()
+    },
   },
   // We allow composing of multiple posts for the same location/email, so messages and attachments are indexed by
   // id.  The id is a client-only index; it becomes a real id once the items are posted.
@@ -310,12 +313,13 @@ export const useComposeStore = defineStore('compose', {
         item: message.item,
         textbody: message.description || '',
         locationid: this.postcode.id,
-        availablenow: message.availablenow,
+        availablenow: wholeCount(message.availablenow),
         email,
         attachments,
       }
       if (options.deadline) {
-        data.deadline = options.deadline
+        // A deferral stored before login may hold a full datetime; the column is a DATE.
+        data.deadline = String(options.deadline).substring(0, 10)
       }
       if (options.deliverypossible !== undefined) {
         data.deliverypossible = options.deliverypossible
@@ -404,7 +408,8 @@ export const useComposeStore = defineStore('compose', {
       }
       const options = {}
       if (message.deadline) {
-        options.deadline = new Date(message.deadline).toISOString()
+        // messages.deadline is a DATE column, so send YYYY-MM-DD as the normal submit does.
+        options.deadline = String(message.deadline).substring(0, 10)
       }
       if (message.deliveryPossible !== undefined) {
         options.deliverypossible = message.deliveryPossible
@@ -448,7 +453,29 @@ export const useComposeStore = defineStore('compose', {
         // do NOT clear the draft on failure, so the user can retry rather than lose it).
         // Clear just the submitted type so a parallel draft of the other type survives,
         // then land on My Posts.
-        this.clearMessagesOfType(pending.message?.type)
+        if (pending.message?.id !== undefined) {
+          // deferSubmit captured one draft, so only that one is posted and only that one goes.
+          // A draft's id is its position, which moves when prune() drops an older draft during
+          // the login reload, so the draft is recognised by when it was saved where both say.
+          // Drafts from an old store are all stamped in one pass and can share that time, so
+          // the type and item must match as well.
+          const posted = pending.message
+          this.messages = this.messages.filter((m) => {
+            if (!m || m.submitted) {
+              return false
+            }
+            if (posted.savedAt && m.savedAt) {
+              return (
+                m.savedAt !== posted.savedAt ||
+                m.type !== posted.type ||
+                m.item !== posted.item
+              )
+            }
+            return m.id !== posted.id
+          })
+        } else {
+          this.clearMessagesOfType(pending.message?.type)
+        }
         if (ret?.id) {
           navigateTo({ name: 'myposts' })
         }
@@ -635,6 +662,27 @@ export const useComposeStore = defineStore('compose', {
     // only a preview blob: URL, which died with the page that made it, so
     // there is nothing left to show and it goes.  One that did reach the
     // server is simply no longer uploading.
+    // Local storage has held `messages` as a plain object - always {} in the cases
+    // reported (Sentry NUXT3 "compose store messages is not an array", web and app,
+    // November 2026) - where an array is meant. Every reader then failed: the
+    // restore below threw "not iterable" on each page load and the drafts read as
+    // none. Put it back as an array, keeping any draft stored under a numeric key
+    // at that index, since a draft's id is its index.
+    restoreMessagesAsArray() {
+      const messages = this.messages
+      if (Array.isArray(messages)) {
+        return
+      }
+      const restored = []
+      if (messages && typeof messages === 'object') {
+        for (const [key, value] of Object.entries(messages)) {
+          if (/^\d+$/.test(key) && value && typeof value === 'object') {
+            restored[Number(key)] = value
+          }
+        }
+      }
+      this.messages = restored
+    },
     sanitiseRestoredAttachments() {
       let changed = false
       let dropped = 0
@@ -911,23 +959,19 @@ export const useComposeStore = defineStore('compose', {
         // at the new one.  I'm looking at you, Craig.
         //
         // Also remove messages for other users.
-        for (let id = 0; id < this.messages.length; id++) {
-          const m = this.messages[id]
+        const myid = useAuthStore().user?.id
 
+        this.messages = this.messages.filter((m) => {
           if (!m.savedAt) {
             // This can happen for legacy stores.
-            this.messages[id].savedAt = Date.now()
+            m.savedAt = Date.now()
           } else if (Date.now() - m.savedAt > 7 * 24 * 60 * 60 * 1000) {
-            this.deleteMessage(id)
+            return false
           }
 
-          const myid = useAuthStore().user?.id
-
-          if (m.savedBy && (!myid || m.savedBy !== myid)) {
-            // This is probably not ours.
-            this.deleteMessage(id)
-          }
-        }
+          // A message saved by someone else is probably not ours.
+          return !(m.savedBy && (!myid || m.savedBy !== myid))
+        })
       }
     },
     clearMessages() {

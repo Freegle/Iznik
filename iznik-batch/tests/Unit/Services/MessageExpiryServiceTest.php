@@ -625,4 +625,70 @@ class MessageExpiryServiceTest extends TestCase
         $this->assertEquals(100, $count);
     }
 
+    public function test_age_expiry_keeps_a_taken_outcome_that_sits_beside_an_expired_one(): void
+    {
+        $user = $this->createTestUser();
+
+        $message = $this->createTestMessage($user);
+
+        // Expired by deadline, then completed by the member afterwards.
+        MessageOutcome::create([
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_EXPIRED,
+            'timestamp' => now()->subHours(2),
+        ]);
+        MessageOutcome::create([
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_TAKEN,
+            'timestamp' => now()->subHour(),
+        ]);
+
+        $this->service->processExpiredFromSpatialIndex();
+
+        $this->assertDatabaseHas('messages_outcomes', [
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_TAKEN,
+        ]);
+        $this->assertDatabaseMissing('messages_outcomes', [
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_WITHDRAWN,
+        ]);
+    }
+
+    public function test_age_expiry_does_not_overwrite_a_post_completed_or_promised_since_the_list_was_built(): void
+    {
+        $user = $this->createTestUser();
+        $other = $this->createTestUser();
+
+        $taken = $this->createTestMessage($user);
+        MessageOutcome::create([
+            'msgid' => $taken->id,
+            'outcome' => MessageOutcome::OUTCOME_TAKEN,
+            'timestamp' => now(),
+        ]);
+
+        $promised = $this->createTestMessage($user);
+        DB::table('messages_promises')->insert([
+            'msgid' => $promised->id,
+            'userid' => $other->id,
+            'promisedat' => now(),
+        ]);
+
+        // processExpiredFromSpatialIndex builds its id list once and then calls this per id, so a
+        // post can become Taken or Promised in between.
+        $method = new \ReflectionMethod($this->service, 'processMessageExpiry');
+        $method->setAccessible(true);
+        $method->invoke($this->service, $taken->id);
+        $method->invoke($this->service, $promised->id);
+
+        $this->assertDatabaseHas('messages_outcomes', [
+            'msgid' => $taken->id,
+            'outcome' => MessageOutcome::OUTCOME_TAKEN,
+        ]);
+        $this->assertDatabaseMissing('messages_outcomes', [
+            'msgid' => $taken->id,
+            'outcome' => MessageOutcome::OUTCOME_WITHDRAWN,
+        ]);
+        $this->assertDatabaseMissing('messages_outcomes', ['msgid' => $promised->id]);
+    }
 }

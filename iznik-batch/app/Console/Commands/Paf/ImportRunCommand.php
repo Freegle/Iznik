@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Works through a request from the PAF update on SysAdmin Housekeeping to download and apply a Royal
@@ -26,6 +27,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'paf:import-run')]
 class ImportRunCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'PAF Address Import';
+
+    const CRON_TAB_CATEGORY = 'Locations';
+
+    const CRON_TAB_DESCRIPTION = 'Downloads and applies a Royal Mail address data release requested from the PAF update on SysAdmin Housekeeping; does nothing until one is requested';
+
     use PreventsOverlapping;
 
     protected $signature = 'paf:import-run

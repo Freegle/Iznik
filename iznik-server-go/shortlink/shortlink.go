@@ -119,6 +119,11 @@ func PostShortlink(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"ret": 2, "status": "Invalid parameters"})
 	}
 
+	// The create page shows this message as it is.
+	if !validNewName.MatchString(req.Name) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"ret": 2, "status": "A link name can only use letters, numbers, dots, dashes and underscores, with no spaces."})
+	}
+
 	myid := user.WhoAmI(c)
 	if myid == 0 {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"ret": 1, "status": "Not logged in"})
@@ -135,7 +140,7 @@ func PostShortlink(c *fiber.Ctx) error {
 
 	// Check if name already exists.
 	var existing uint64
-	db.Table("shortlinks").Select("id").Where("name LIKE ?", req.Name).Scan(&existing)
+	db.Table("shortlinks").Select("id").Where("name = ?", req.Name).Scan(&existing)
 	if existing > 0 {
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"ret": 3, "status": "Name already in use"})
 	}

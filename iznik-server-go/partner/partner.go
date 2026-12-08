@@ -47,7 +47,7 @@ func PutMember(c *fiber.Ctx) error {
 	}
 
 	candidates := user.FindTNCandidates(db, tnuserid, email)
-	candidates = user.HealTNDivergence(db, candidates)
+	candidates = user.HealTNDivergence(db, candidates, email)
 
 	var userid uint64
 	if len(candidates) > 0 {
@@ -60,7 +60,7 @@ func PutMember(c *fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusInternalServerError, "Failed to create user")
 		}
 	} else {
-		user.EnsurePartnerIdentifiers(db, userid, tnuserid, email)
+		user.EnsurePartnerIdentifiers(db, userid, email)
 	}
 
 	// The ban is site-wide now; there is no per-area membership to check

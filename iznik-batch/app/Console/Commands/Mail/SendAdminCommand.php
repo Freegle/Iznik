@@ -15,10 +15,19 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:admin:send')]
 class SendAdminCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Admin Send';
+
+    const CRON_TAB_CATEGORY = 'Email — Admin';
+
+    const CRON_TAB_DESCRIPTION = 'Sends approved admin emails to group members';
+
     use AvatarResolver;
     use FeatureFlags;
     use GracefulShutdown;

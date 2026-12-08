@@ -12,6 +12,7 @@ import (
 	"github.com/freegle/iznik-server-go/lockdown"
 	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/user"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
 )
@@ -502,7 +503,7 @@ func adminHeldByAnother(db *gorm.DB, id uint64, myid uint64) (uint64, string) {
 		return 0, ""
 	}
 	var name string
-	db.Table("users").Select("fullname").Where("id = ?", holder).Scan(&name)
+	db.Table("users").Select(utils.UserNameSQL).Where("id = ?", holder).Scan(&name)
 	return holder, name
 }
 

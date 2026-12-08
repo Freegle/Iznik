@@ -150,7 +150,7 @@ func CreateSubscription(c *fiber.Ctx) error {
 	}()
 	go func() {
 		defer wg.Done()
-		db.Table("users").Select("fullname").Where("id = ?", myid).Scan(&fullname)
+		db.Table("users").Select(utils.UserNameSQL).Where("id = ?", myid).Scan(&fullname)
 	}()
 	wg.Wait()
 

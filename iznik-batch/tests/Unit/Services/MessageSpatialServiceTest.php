@@ -122,8 +122,8 @@ class MessageSpatialServiceTest extends TestCase
             'subject' => 'OFFER: table (London)',
             'textbody' => 'A table.',
             'source' => 'Platform',
-            'date' => now()->subDays(32),
-            'arrival' => now()->subDays(32),
+            'date' => now()->subDays(MessageSpatialService::RECENT_DAYS + 1),
+            'arrival' => now()->subDays(MessageSpatialService::RECENT_DAYS + 1),
             'lat' => 51.5,
             'lng' => -0.1,
             'collection' => Message::COLLECTION_APPROVED,
@@ -131,7 +131,7 @@ class MessageSpatialServiceTest extends TestCase
 
         DB::statement(
             "INSERT INTO messages_spatial (msgid, point, msgtype, arrival) VALUES (?, ST_GeomFromText('POINT(-0.1 51.5)', 3857), ?, ?)",
-            [$message->id, Message::TYPE_OFFER, now()->subDays(32)]
+            [$message->id, Message::TYPE_OFFER, now()->subDays(MessageSpatialService::RECENT_DAYS + 1)]
         );
 
         $this->service->updateSpatialIndex();
@@ -546,7 +546,7 @@ class MessageSpatialServiceTest extends TestCase
     public function test_add_approved_message_ignores_out_of_window_message(): void
     {
         $msgid = $this->eligiblePost();
-        DB::table('messages')->where('id', $msgid)->update(['arrival' => now()->subDays(40)]);
+        DB::table('messages')->where('id', $msgid)->update(['arrival' => now()->subDays(MessageSpatialService::RECENT_DAYS + 9)]);
 
         $this->service->addApprovedMessage($msgid);
 
@@ -603,6 +603,109 @@ class MessageSpatialServiceTest extends TestCase
         $fromuser = DB::table('messages')->where('id', $msgid)->value('fromuser');
         DB::table('users')->where('id', $fromuser)->update(['deleted' => now()]);
         $this->assertSame([], MessageSpatialService::stillQualifyForIndex([$msgid]));
+    }
+
+    private function postAged(int $days): int
+    {
+        $msgid = $this->eligiblePost();
+        DB::table('messages')->where('id', $msgid)->update(['arrival' => now()->subDays($days)]);
+
+        return $msgid;
+    }
+
+    public function test_window_is_ninety_days(): void
+    {
+        $kept = $this->postAged(MessageSpatialService::RECENT_DAYS - 2);
+        $this->indexPost($kept);
+        $added = $this->postAged(60);
+        $old = $this->postAged(MessageSpatialService::RECENT_DAYS + 1);
+
+        $this->service->updateSpatialIndex();
+
+        $this->assertSame(90, MessageSpatialService::RECENT_DAYS);
+        $this->assertSame(90, MessageSpatialService::windowDays());
+        $this->assertEquals(1, DB::table('messages_spatial')->where('msgid', $kept)->count());
+        $this->assertEquals(1, DB::table('messages_spatial')->where('msgid', $added)->count());
+        $this->assertEquals(0, DB::table('messages_spatial')->where('msgid', $old)->count());
+    }
+
+    /**
+     * Before grow_from the window is the old 31 days. A grow_from in the future must not
+     * shrink it below that, or the remove pass would take live posts off Browse.
+     */
+    public function test_window_stays_at_previous_until_grow_from(): void
+    {
+        config(['freegle.browse_window.grow_from' => now()->addDays(20)->toDateString()]);
+
+        $young = $this->postAged(MessageSpatialService::PREVIOUS_RECENT_DAYS - 2);
+        $this->indexPost($young);
+        $old = $this->postAged(MessageSpatialService::PREVIOUS_RECENT_DAYS + 5);
+        $this->indexPost($old);
+
+        $this->service->updateSpatialIndex();
+
+        $this->assertSame(MessageSpatialService::PREVIOUS_RECENT_DAYS, MessageSpatialService::windowDays());
+        $this->assertEquals(1, DB::table('messages_spatial')->where('msgid', $young)->count());
+        $this->assertEquals(0, DB::table('messages_spatial')->where('msgid', $old)->count());
+    }
+
+    /**
+     * Ten days after grow_from the window is 41 days: a post that was still in the index
+     * when the window started growing stays, one that had already aged out does not come
+     * back.
+     */
+    public function test_window_grows_a_day_a_day_and_does_not_bring_posts_back(): void
+    {
+        config(['freegle.browse_window.grow_from' => now()->subDays(10)->toDateString()]);
+        $window = MessageSpatialService::PREVIOUS_RECENT_DAYS + 10;
+
+        // Was 29 days old on grow_from, so still in the index then; it has stayed in.
+        $stayed = $this->postAged($window - 2);
+        $this->indexPost($stayed);
+        // Was 35 days old on grow_from: it had already left. It must not be re-added.
+        $gone = $this->postAged($window + 4);
+
+        $this->service->updateSpatialIndex();
+
+        $this->assertSame($window, MessageSpatialService::windowDays());
+        $this->assertEquals(1, DB::table('messages_spatial')->where('msgid', $stayed)->count());
+        $this->assertEquals(0, DB::table('messages_spatial')->where('msgid', $gone)->count());
+        $this->assertSame([$stayed], MessageSpatialService::stillQualifyForIndex([$stayed, $gone]));
+    }
+
+    /**
+     * A start date that does not parse must keep the old window, never the full one: read as
+     * 1970 it would put every post that has aged out back into Browse in one run.
+     */
+    public function test_unparseable_grow_from_keeps_previous_window(): void
+    {
+        foreach (['garbage', '09/31/2026x', '2026-02-30', 'null', '0', ''] as $value) {
+            config(['freegle.browse_window.grow_from' => $value]);
+            $this->assertSame(MessageSpatialService::PREVIOUS_RECENT_DAYS, MessageSpatialService::windowDays(), "grow_from '{$value}'");
+        }
+    }
+
+    public function test_grow_from_accepts_a_date_and_time(): void
+    {
+        config(['freegle.browse_window.grow_from' => now()->subDays(10)->format('Y-m-d') . ' 15:00:00']);
+
+        $this->assertSame(MessageSpatialService::PREVIOUS_RECENT_DAYS + 10, MessageSpatialService::windowDays());
+    }
+
+    /** The shipped default is a real date, so production grows from it rather than failing safe at 31. */
+    public function test_default_grow_from_is_a_date(): void
+    {
+        $config = require base_path('config/freegle.php');
+
+        $this->assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2}$/', $config['browse_window']['grow_from']);
+        $this->assertNotFalse(strtotime($config['browse_window']['grow_from']));
+    }
+
+    public function test_window_stops_growing_at_ninety_days(): void
+    {
+        config(['freegle.browse_window.grow_from' => now()->subDays(200)->toDateString()]);
+
+        $this->assertSame(MessageSpatialService::RECENT_DAYS, MessageSpatialService::windowDays());
     }
 
     public function test_still_qualify_excludes_aged_out_post(): void

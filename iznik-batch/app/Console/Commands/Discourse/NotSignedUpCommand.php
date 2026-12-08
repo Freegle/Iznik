@@ -5,6 +5,7 @@ namespace App\Console\Commands\Discourse;
 use App\Services\DiscourseNotSignedUpService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Daily check for Freegle groups not represented by an active mod on Discourse,
@@ -14,6 +15,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'discourse:not-signed-up')]
 class NotSignedUpCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Discourse Coverage Check';
+
+    const CRON_TAB_CATEGORY = 'Discourse';
+
+    const CRON_TAB_DESCRIPTION = 'Reports Freegle groups with no active mod on Discourse, active mods not signed up, and TrashNothing accounts holding a mod role';
+
     protected $signature = 'discourse:not-signed-up';
 
     protected $description = 'Report mods not signed up to Discourse + TrashNothing accounts with mod roles';

@@ -131,11 +131,12 @@ func TestApplySettingsDefaultsToJSON_ExtraFieldsPreserved(t *testing.T) {
 }
 
 func TestApplySettingsDefaultsToJSON_NullJSON(t *testing.T) {
-	// A stored JSON null unmarshals to a nil map. It used to panic on the first default written;
-	// it is now treated as no settings, so the defaults apply.
-	m := unmarshalSettings(t, ApplySettingsDefaultsToJSON(json.RawMessage(`null`), utils.SYSTEMROLE_USER))
-	assert.Equal(t, true, m["notificationmails"])
-	assert.Equal(t, true, m["engagement"])
+	// The JSON literal null unmarshals into a nil map. Writing a default into it used to panic. Settings
+	// stored as null come back as they are, for every role.
+	for _, role := range []string{"", utils.SYSTEMROLE_USER, utils.SYSTEMROLE_MODERATOR} {
+		result := ApplySettingsDefaultsToJSON(json.RawMessage(`null`), role)
+		assert.Equal(t, `null`, string(result), "role %q", role)
+	}
 }
 
 // ---------------------------------------------------------------------------
