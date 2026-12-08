@@ -18,6 +18,7 @@ import (
 	"github.com/freegle/iznik-server-go/microvolunteering"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/modmessaging"
+	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/rippling"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
@@ -2248,6 +2249,23 @@ func autoApproveModmails(db *gorm.DB, myid uint64, chatID uint64, afterMsgID uin
 		// state.
 		db.Table("chat_messages").Where("id = ?", id).
 			Updates(map[string]interface{}{"reviewrequired": gorm.Expr("0"), "reviewedby": myid})
+		queueApprovedPush(db, id)
+	}
+}
+
+// queueApprovedPush queues the push for a chat message a moderator has just approved. The batch chat processor
+// queues the push only for a message that passes its checks, so a held message was never pushed; it is pushed now,
+// as it is mailed now. A message the processor has not reached yet is pushed when it gets there.
+func queueApprovedPush(db *gorm.DB, msgID uint64) {
+	var processed int64
+	db.Clauses(dbresolver.Write).Table("chat_messages").
+		Where("id = ? AND processingrequired = 0 AND processingsuccessful = 1", msgID).Count(&processed)
+	if processed == 0 {
+		return
+	}
+
+	if err := queue.QueueTask(queue.TaskPushNotifyChatMessage, map[string]interface{}{"message_id": msgID}); err != nil {
+		stdlog.Printf("Failed to queue push for approved chat message %d: %v", msgID, err)
 	}
 }
 
@@ -2341,6 +2359,8 @@ func approveChatMessage(c *fiber.Ctx, db *gorm.DB, myid uint64, msgID uint64, ap
 	// releaseChatMessage (91271beda4fa): a half-converted group renumbers the
 	// survivors' site IDs, so gate (h) refuses the split state.
 	db.Table("chat_messages_held").Where("msgid = ?", msgID).Delete(nil)
+
+	queueApprovedPush(db, msgID)
 
 	// Whitelist the message text so similar messages aren't flagged again
 	//.

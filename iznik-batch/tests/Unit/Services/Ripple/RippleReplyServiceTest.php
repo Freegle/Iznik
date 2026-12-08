@@ -216,6 +216,50 @@ class RippleReplyServiceTest extends TestCase
         $this->assertFalse($this->service()->isDeliveryHeld($cmid));
     }
 
+    public function test_a_released_reply_is_pushed_to_the_poster(): void
+    {
+        $msgid = $this->seedReachedPost();
+        [$rowId, $cmid] = $this->seedHeldReply($msgid, self::INSIDE);
+
+        // The push queued when the reply was processed was dropped while it was held, so release must queue it again.
+        $this->service()->releaseCovered($msgid);
+
+        $queued = DB::table('background_tasks')
+            ->where('task_type', 'push_notify_chat_message')
+            ->get()
+            ->filter(fn ($task) => (int) (json_decode($task->data, true)['message_id'] ?? 0) === $cmid);
+        $this->assertCount(1, $queued);
+    }
+
+    public function test_a_released_reply_the_chat_processor_has_not_reached_is_left_to_the_processor(): void
+    {
+        $msgid = $this->seedReachedPost();
+        [$rowId, $cmid] = $this->seedHeldReply($msgid, self::INSIDE);
+        DB::table('chat_messages')->where('id', $cmid)->update(['processingrequired' => 1]);
+
+        $this->service()->releaseCovered($msgid);
+
+        // The processor queues the push itself when it gets to the message, so a second one here would push twice.
+        $queued = DB::table('background_tasks')
+            ->where('task_type', 'push_notify_chat_message')
+            ->get()
+            ->filter(fn ($task) => (int) (json_decode($task->data, true)['message_id'] ?? 0) === $cmid);
+        $this->assertCount(0, $queued);
+    }
+
+    public function test_a_reply_still_held_is_not_pushed(): void
+    {
+        $msgid = $this->seedReachedPost();
+        [$rowId, $cmid] = $this->seedHeldReply($msgid, self::OUTSIDE);
+
+        $this->service()->releaseCovered($msgid);
+
+        $this->assertSame(0, DB::table('background_tasks')
+            ->where('task_type', 'push_notify_chat_message')
+            ->where('data', 'like', '%"message_id":' . $cmid . '%')
+            ->count());
+    }
+
     public function test_release_covered_keeps_replies_still_outside_held(): void
     {
         $msgid = $this->seedReachedPost();
