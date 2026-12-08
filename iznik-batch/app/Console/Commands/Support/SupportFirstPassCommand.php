@@ -246,7 +246,7 @@ class SupportFirstPassCommand extends Command
     private function pastMaxAge(int $taskId): bool
     {
         return DB::table('background_tasks')->where('id', $taskId)
-            // The database's clock, which also stamps rows queued by the Go API; the builder would bind a PHP time instead.
+            // keep-raw: compares with the database's clock, which also stamps rows queued by the Go API; the builder would bind a PHP time instead.
             ->whereRaw('created_at < '.Sql::nowMinus('?', 'MINUTE'), [(int) $this->cfg('max_age_minutes', 60)])
             ->exists();
     }
