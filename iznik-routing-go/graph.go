@@ -804,32 +804,42 @@ func computeDriveSnappable(g *Graph) *Bitset {
 	if n <= 0 {
 		return nil
 	}
-	parent := make([]NodeID, n+1)
-	for i := range parent {
-		parent[i] = NodeID(i)
+	// One array does both jobs: a value of zero or more is the node's parent,
+	// a negative value marks a root and holds minus the size of its component.
+	uf := make([]int32, n+1)
+	for i := range uf {
+		uf[i] = -1
 	}
-	find := func(x NodeID) NodeID {
-		for parent[x] != x {
-			parent[x] = parent[parent[x]]
-			x = parent[x]
+	find := func(x int32) int32 {
+		r := x
+		for uf[r] >= 0 {
+			r = uf[r]
 		}
-		return x
+		for uf[x] >= 0 {
+			next := uf[x]
+			uf[x] = r
+			x = next
+		}
+		return r
 	}
 	for from := NodeID(1); from <= NodeID(n); from++ {
 		for _, e := range g.EdgesFrom(from) {
-			ra, rb := find(from), find(e.To)
-			if ra != rb {
-				parent[ra] = rb
+			ra, rb := find(int32(from)), find(int32(e.To))
+			if ra == rb {
+				continue
 			}
+			if uf[ra] > uf[rb] {
+				// ra is the smaller component (less negative): hang it under rb.
+				ra, rb = rb, ra
+			}
+			uf[ra] += uf[rb]
+			uf[rb] = ra
 		}
 	}
-	size := make([]int32, n+1)
 	largest := int32(0)
-	for id := NodeID(1); id <= NodeID(n); id++ {
-		r := find(id)
-		size[r]++
-		if size[r] > largest {
-			largest = size[r]
+	for id := int32(1); id <= int32(n); id++ {
+		if uf[id] < 0 && -uf[id] > largest {
+			largest = -uf[id]
 		}
 	}
 	threshold := int32(minDriveComponentNodes)
@@ -839,7 +849,7 @@ func computeDriveSnappable(g *Graph) *Bitset {
 	ok := NewBitset(n + 1)
 	nFrag := 0
 	for id := NodeID(1); id <= NodeID(n); id++ {
-		if size[find(id)] >= threshold {
+		if -uf[find(int32(id))] >= threshold {
 			ok.Set(int(id))
 		} else if hasDriveEdge(g, id) {
 			// Only count real drive nodes in the log: walk-only nodes are
