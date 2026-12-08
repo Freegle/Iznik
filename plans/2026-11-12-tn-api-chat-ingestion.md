@@ -24,8 +24,13 @@ the contract this plan first asked for:
 - **TN's notices to volunteers make no chat message at TN**, so the feed never carries them (row 9).
 
 Sections 3.2, 5.2, 7 and 8 have been updated for this. The code on `tn-chat-api` now reads the
-feed TN built, and has been run read-only against it (7.1, "What the live feed shows"). Until TN
-adds `to_email`, every record is skipped as `tn-no-address`.
+feed TN built, and has been run read-only against it (7.1, "What the live feed shows").
+
+**8 December: TN has added `to_email`** (7.1, "8 December"). Every record but about one a day
+carries it, and `TnChatAddress` reads each one. **The subject and the text are still redacted** for
+our key, on the list and on `GET /chat-messages/{id}`. That blocks the parallel run: the subject
+match pairs nothing and the text cannot be compared. The API path now refuses to write a record
+TN withheld the text of (`tn-redacted`), and the parity and coverage checks refuse a redacted feed.
 
 ---
 
@@ -1152,6 +1157,29 @@ Read with the partner key over 14:41-15:40 UTC on 30 November, and over the last
 - **Through the code.** `ChatMessageSyncer::sync()` in a dry run over the same hour read both pages
   in 1.2 seconds and skipped all 181 as `tn-no-address`, as it should.
 
+#### What the live feed shows (8 December)
+
+Read with the partner key from the dev environment, over the day to 18:45 UTC, and through
+`ChatMessageSyncer` in a dry run.
+
+- **`to_email`** is on 2,930 of 2,931 records in the day. `TnChatAddress` reads every one: 1,996
+  chat replies, 930 post replies, 3 to volunteers, 1 member message, and the one with no address.
+  No report and no `noreply@` reply that day.
+- **`to_fd_user_id` agrees with the uid in the address** on all 45 direct mails in an hour.
+- **Subject and content are `[redacted-for-privacy]`** on every record, on the list and on the
+  single record. The response carries no header about it.
+- **`photos` is null** on all of them. With the content redacted, whether photo links stay in the
+  text cannot be seen.
+- **`GET /chat-messages/{id}`** now answers 200 with the same fields as the list.
+- **Volume.** 2,931 in the day, against the 2,729 a day the email path handled in Q1. Busiest hours
+  about 200, at 17:00 to 20:00 UTC.
+- **Stable.** No id twice in the day, and the same hour read twice five seconds apart gave the same
+  175 ids with the same dates.
+- **Retention.** An hour 60 days back still has 169 records.
+- **Through the code.** `ChatMessageSyncer::sync()` read and planned 197 records in an hour in 2.9
+  seconds with no error. On the dev database every one drops (no such chat, or no such member), as
+  it should with none of production's data.
+
 #### Replies to Andrew's questions
 
 - **The log id header**. `X-Trash-Nothing-Log-Id` is not a correct key, so the question is still
@@ -1173,10 +1201,11 @@ Read with the partner key over 14:41-15:40 UTC on 30 November, and over the last
 
 #### Still to ask
 
-- **`to_email`**, the one field the code waits on. With it, the records stop being skipped and the
-  parity run can start on the subject match.
-- **Unredacted subject and content**, on yesterday or batch-prod only, for the parity run: the subject
-  match needs the subject, and layer 4 compares the text.
+- ~~**`to_email`**~~: added by 8 December.
+- **Unredacted subject and content**, for our key, at least on batch-prod and yesterday. Still
+  redacted on 8 December from the dev environment. The parallel run cannot start without them: the
+  subject match needs the subject, layer 4 compares the text, and the cutover would have nothing to
+  write.
 - **A sample covering each kind of address**, a report, a message with photos and a long one, once
   `to_email` is in, to check `TnChatAddress` against what TN really sends.
 - **Is `content` the text part of the email TN sends today?** Including "Possible collection times:"
@@ -1191,9 +1220,9 @@ Read with the partner key over 14:41-15:40 UTC on 30 November, and over the last
   `noreply@`, the API path drops them as the email path does.
 - **What `photos` holds**: URLs and sizes, and whether they work without a login. Needed only for the
   later improvement (section 2).
-- The same record on every read of a window. (The order is newest first, which is fine: we sort.)
-- How far back the feed goes. At least seven days, so an outage of our sync or theirs can be caught
-  up; longer is better.
+- The same record on every read of a window. Seen on 8 December for one hour read twice; TN to
+  confirm it holds.
+- ~~How far back the feed goes~~: at least 60 days, seen on 8 December.
 - Whether TN members can edit or delete a chat message after sending, and if so what the feed shows.
   The email path never learns of either; the API path will do the same unless we decide otherwise.
 - The existing kick to start `tn:sync` straight away when a chat message is sent, if TN would like
