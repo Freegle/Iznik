@@ -868,7 +868,7 @@ func handleLeaf() fiber.Handler {
 			add(v)
 		} else {
 			add(e.Ov.ChainA(v))
-			add(e.Ov.ChainEndB[v])
+			add(e.Ov.ChainB(v))
 		}
 		if leaves == nil {
 			leaves = []int32{}

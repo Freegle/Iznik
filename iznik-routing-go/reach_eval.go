@@ -706,7 +706,7 @@ func leafCandidates(v, vPrev NodeID, e *ReachEngine) ([]uint64, error) {
 			addOn(eng, node)
 		} else {
 			addOn(eng, eng.Ov.ChainA(node))
-			addOn(eng, eng.Ov.ChainEndB[node])
+			addOn(eng, eng.Ov.ChainB(node))
 		}
 	}
 	forEngine(e, v)
