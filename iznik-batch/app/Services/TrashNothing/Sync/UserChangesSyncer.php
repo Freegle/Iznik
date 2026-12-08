@@ -19,11 +19,13 @@ class UserChangesSyncer
 
     private const PAGE_SIZE = 100;
 
-    // The fields of a change that are applied by comparing with what the member has now, so
-    // that applying an older change after a newer one would undo it. The date of the latest
-    // change applied for each is kept per member, and a change older than that is skipped.
+    // The fields of a change that are written over what the member has, so that applying an older
+    // change after a newer one would undo it. The date of the latest change applied for each is
+    // kept per member, and a change older than that is skipped.
     private const FIELD_USERNAME = 'username';
     private const FIELD_LOCATION = 'location';
+    private const FIELD_ABOUT_ME = 'about_me';
+    private const FIELD_REPLY_TIME = 'reply_time';
 
     // tn:sync reads a window more than once: it overlaps the one before, and it holds its stored
     // date while a feed cannot be read. The kept dates have to last as long as that.
@@ -113,38 +115,48 @@ class UserChangesSyncer
 
                     // isset() not !empty(): a reply time of 0 is legitimate.
                     if (isset($change['reply_time'])) {
-                        $replyTime = UserReplyTime::firstOrNew(['userid' => $user->id]);
-                        $isNew = !$replyTime->exists;
-                        $replyTime->replytime = $change['reply_time'];
-                        $replyTime->timestamp = $change['date'];
-                        Log::info('TN-SYNC-TRACE [WRITE] table=users_replytime op=replace where=userid=' . $user->id . ' set=replytime=' . $change['reply_time'] . ',timestamp=' . $change['date']);
-                        if (!$this->dryRun) {
-                            $replyTime->save();
+                        if ($this->superseded(self::FIELD_REPLY_TIME, $user->id, $change['date'])) {
+                            $this->traceSuperseded($user->id, self::FIELD_REPLY_TIME);
+                        } else {
+                            $replyTime = UserReplyTime::firstOrNew(['userid' => $user->id]);
+                            $isNew = !$replyTime->exists;
+                            $replyTime->replytime = $change['reply_time'];
+                            $replyTime->timestamp = $change['date'];
+                            Log::info('TN-SYNC-TRACE [WRITE] table=users_replytime op=replace where=userid=' . $user->id . ' set=replytime=' . $change['reply_time'] . ',timestamp=' . $change['date']);
+                            if (!$this->dryRun) {
+                                $replyTime->save();
+                            }
+                            $this->markApplied(self::FIELD_REPLY_TIME, $user->id, $change['date']);
+                            $this->loki->logEvent('tn-sync', 'user-reply-time-upsert', [
+                                'action'  => $isNew ? 'insert' : 'update',
+                                'user_id' => $user->id,
+                            ]);
                         }
-                        $this->loki->logEvent('tn-sync', 'user-reply-time-upsert', [
-                            'action'  => $isNew ? 'insert' : 'update',
-                            'user_id' => $user->id,
-                        ]);
                     }
 
                     // isset() not !empty(): an empty string means the member cleared their bio.
                     if (isset($change['about_me'])) {
-                        try {
-                            $aboutMe = UserAboutMe::firstOrNew(['userid' => $user->id]);
-                            $isNew = !$aboutMe->exists;
-                            $aboutMe->timestamp = $change['date'];
-                            $aboutMe->text      = $change['about_me'];
-                            Log::info('TN-SYNC-TRACE [WRITE] table=users_aboutme op=replace where=userid=' . $user->id . ' set=timestamp=' . $change['date'] . ',text=len=' . strlen($change['about_me']));
-                            if (!$this->dryRun) {
-                                $aboutMe->save();
-                            }
-                            $this->loki->logEvent('tn-sync', 'user-about-me-upsert', [
-                                'action'  => $isNew ? 'insert' : 'update',
-                                'user_id' => $user->id,
-                            ]);
-                        } catch (\Exception $e) {
-                            if (function_exists('\Sentry\captureException')) {
-                                \Sentry\captureException($e);
+                        if ($this->superseded(self::FIELD_ABOUT_ME, $user->id, $change['date'])) {
+                            $this->traceSuperseded($user->id, self::FIELD_ABOUT_ME);
+                        } else {
+                            try {
+                                $aboutMe = UserAboutMe::firstOrNew(['userid' => $user->id]);
+                                $isNew = !$aboutMe->exists;
+                                $aboutMe->timestamp = $change['date'];
+                                $aboutMe->text      = $change['about_me'];
+                                Log::info('TN-SYNC-TRACE [WRITE] table=users_aboutme op=replace where=userid=' . $user->id . ' set=timestamp=' . $change['date'] . ',text=len=' . strlen($change['about_me']));
+                                if (!$this->dryRun) {
+                                    $aboutMe->save();
+                                }
+                                $this->markApplied(self::FIELD_ABOUT_ME, $user->id, $change['date']);
+                                $this->loki->logEvent('tn-sync', 'user-about-me-upsert', [
+                                    'action'  => $isNew ? 'insert' : 'update',
+                                    'user_id' => $user->id,
+                                ]);
+                            } catch (\Exception $e) {
+                                if (function_exists('\Sentry\captureException')) {
+                                    \Sentry\captureException($e);
+                                }
                             }
                         }
                     }

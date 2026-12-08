@@ -67,6 +67,9 @@ class PostSyncer
     // day window the post was in. Null when the run got through every post.
     private ?string $stalledAt = null;
 
+    // Whether the last sync() stopped because a page of /posts/all could not be read.
+    private bool $fetchFailed = false;
+
     public function __construct(
         private bool $dryRun,
         private bool $localTesting,
@@ -106,6 +109,7 @@ class PostSyncer
 
         $this->missingConsentFieldReported = false;
         $this->stalledAt = null;
+        $this->fetchFailed = false;
 
         // /posts/all requires date_max within 1 day of date_min, so walk day-by-day.
         $cursor = new \DateTime($from, new \DateTimeZone('UTC'));
@@ -119,6 +123,9 @@ class PostSyncer
             do {
                 [$posts, $hasMore] = $this->fetchPage($api, $page, $cursor, $windowEnd);
                 if ($posts === null) {
+                    // The feed is newest first, so the posts on the pages not read may be older
+                    // than any read: the caller must not store a date this run.
+                    $this->fetchFailed = true;
                     break 2; // API error — abort entire sync
                 }
 
@@ -168,6 +175,16 @@ class PostSyncer
         ]);
 
         return [$count, $maxDate];
+    }
+
+    /**
+     * Whether the last sync() stopped at a page it could not fetch. /posts/all lists the newest
+     * posts first, so the posts after that page were never seen and are older than some that
+     * were: the caller must not store a sync date this run, or the next run starts after them.
+     */
+    public function fetchFailed(): bool
+    {
+        return $this->fetchFailed;
     }
 
     /**
