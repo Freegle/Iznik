@@ -747,6 +747,9 @@ func handleForget(c *fiber.Ctx, partner string, targetID uint64) error {
 		// identical twin in the self-service flow below (da41536965a2).
 		db.Table("users").Where("id = ?", targetID).Update("deleted", gorm.Expr("NOW()"))
 
+		// The member is logged out, as in the self-service flow below.
+		db.Table("sessions").Where("userid = ?", targetID).Delete(nil)
+
 		// V1 parity (User::delete with $log=TRUE): audit trail for the deletion.
 		// byuser is NULL because there is no acting Freegle user in the partner flow.
 		// Golden column order (timestamp,
@@ -2268,6 +2271,13 @@ func PatchSession(c *fiber.Ctx) error {
 			}).Create(map[string]interface{}{
 				"userid": myid, "type": utils.LOGIN_TYPE_NATIVE, "uid": uid, "credentials": hashed, "salt": salt,
 			})
+
+			// An older password row under another uid, or none (left by an account merge), is
+			// still accepted at login, so the old password would keep working. Removed after the
+			// new one is stored, so a failed write never leaves the member with no password.
+			db.Table("users_logins").
+				Where("userid = ? AND type = ? AND (uid IS NULL OR uid <> ?)", myid, utils.LOGIN_TYPE_NATIVE, uid).
+				Delete(nil)
 		}()
 	}
 
