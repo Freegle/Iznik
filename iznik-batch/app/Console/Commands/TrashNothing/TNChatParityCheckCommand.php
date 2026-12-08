@@ -12,7 +12,8 @@ use App\Services\TrashNothing\Verify\ChatEmailDrops;
 use App\Services\TrashNothing\Verify\ChatEmailInventory;
 use App\Services\TrashNothing\Verify\ChatParityChecker;
 use App\Services\TrashNothing\Verify\ChatParityReport;
-use App\Services\TrashNothing\Verify\SubjectChatEmailMatcher;
+use App\Services\TrashNothing\Verify\HeaderChatEmailMatcher;
+use App\Services\TrashNothing\Verify\SyntheticChatFeed;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -79,10 +80,13 @@ class TNChatParityCheckCommand extends Command
         }
 
         [$from, $to] = $this->window($side);
+        $withheld = 0;
+        $textFromEmail = 0;
         $this->info("TN chat parity, {$side} side, {$from->toIso8601ZuluString()} to {$to->toIso8601ZuluString()}");
 
+        // Each email's own record is built for TN's feed too, for the text TN withholds.
         $synthesize = $feed === 'email';
-        $emails = $side === 'db' ? $inventory->fromDatabase($from, $to, $synthesize) : $inventory->fromArchive($from, $to, $synthesize);
+        $emails = $side === 'db' ? $inventory->fromDatabase($from, $to, true) : $inventory->fromArchive($from, $to, true);
         if ($side === 'archive' && !$emails['stats']['archive_present']) {
             $this->error('The incoming archive is missing, so there is nothing to compare against.');
 
@@ -109,10 +113,13 @@ class TNChatParityCheckCommand extends Command
 
                 return Command::FAILURE;
             }
-            if (($redacted = TnChatMessage::redactedCount($records)) > 0) {
-                $this->error("TN withholds the subject or text of {$redacted} of " . count($records) . ' records, so they cannot be paired with their emails or compared.');
-
-                return Command::FAILURE;
+            // TN withholds members' text from our key. Each such record takes it from its email, so
+            // the rest is compared; one with no email in the window keeps the marker, and the API
+            // path skips it as tn-redacted.
+            $withheld = TnChatMessage::redactedCount($records);
+            [$records, $textFromEmail] = SyntheticChatFeed::fillWithheld($records, $emails['entries']);
+            if ($withheld > 0) {
+                $this->line("TN withheld the subject and text of {$withheld} records; {$textFromEmail} took them from their email, so their text is not TN's.");
             }
         }
 
@@ -148,6 +155,8 @@ class TNChatParityCheckCommand extends Command
         $loki->logBatchJob('tn:chat-parity-check', $report->failed() ? 'failed' : 'completed', $report->summary() + [
             'email_side' => $side,
             'feed' => $feed,
+            'text_withheld' => $withheld,
+            'text_from_email' => $textFromEmail,
             'date_min' => $from->toIso8601ZuluString(),
             'date_max' => $to->toIso8601ZuluString(),
         ]);
@@ -156,7 +165,7 @@ class TNChatParityCheckCommand extends Command
     }
 
     /**
-     * Write every record as the API path would, each as of the email copy the subject match pairs it
+     * Write every record as the API path would, each as of the email copy it is paired
      * with, so the comparison is of written rows (plan 5.6). The checker then finds each as already
      * written, and pairs them the same way.
      *
@@ -166,7 +175,7 @@ class TNChatParityCheckCommand extends Command
     {
         $ingestion = new ChatMessageIngestionService;
         $emailFor = [];
-        foreach ((new SubjectChatEmailMatcher)->pair($emails, $records)['pairs'] as $logId => $record) {
+        foreach ((new HeaderChatEmailMatcher)->pair($emails, $records)['pairs'] as $logId => $record) {
             $emailFor[$record->id] = (string) $logId;
         }
         $written = 0;

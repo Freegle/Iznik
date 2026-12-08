@@ -46,10 +46,10 @@ class TNVerifyChatCoverageCommandTest extends TestCase
         parent::tearDown();
     }
 
-    private function emailed(string $logId, string $at = '2026-11-17 10:30:00'): void
+    private function emailed(string $logId, string $at = '2026-11-17 10:30:00', ?string $tnChatMessageId = null): void
     {
         $this->archiveChatMail(
-            $this->tnChatReply($this->chat->id, $this->member->id, $this->member->tnuserid, $logId, 'See you then.'),
+            $this->tnChatReply($this->chat->id, $this->member->id, $this->member->tnuserid, $logId, 'See you then.', tnChatMessageId: $tnChatMessageId),
             $this->notifyAddress($this->chat->id, $this->member->id),
             'SkippedTnApi',
             $at,
@@ -126,14 +126,32 @@ class TNVerifyChatCoverageCommandTest extends TestCase
             ->assertExitCode(1);
     }
 
-    public function test_a_feed_tn_withholds_the_text_of_fails_the_run(): void
+    public function test_the_feeds_id_in_the_mail_pairs_it_whatever_tn_withholds(): void
     {
-        $this->emailed((string) Str::uuid());
-        $this->feedHas([['subject' => TnChatMessage::REDACTED, 'content' => TnChatMessage::REDACTED] + $this->record(1001)]);
+        $this->emailed((string) Str::uuid(), '2026-11-17 10:30:00', '1002');
+        // Withheld, and the nearer of the two by time: the header still names 1002.
+        $this->feedHas([
+            ['subject' => TnChatMessage::REDACTED, 'content' => TnChatMessage::REDACTED] + $this->record(1001),
+            ['subject' => TnChatMessage::REDACTED, 'content' => TnChatMessage::REDACTED] + $this->record(1002, '2026-11-17T10:31:00'),
+        ]);
+        ChatMessageTn::create(['chatmsgid' => $this->createTestChatMessage($this->chat, $this->member)->id, 'tnmessageid' => '1002']);
 
         $this->artisan('tn:verify-chat-coverage', self::WINDOW)
-            ->expectsOutputToContain('TN withholds the subject or text of 1 of 1 records')
+            ->expectsOutputToContain('"covered":1')
+            ->assertExitCode(0);
+    }
+
+    public function test_a_miss_tn_withheld_the_text_of_is_not_backfilled(): void
+    {
+        $at = now()->subHour()->startOfSecond();
+        $this->emailed((string) Str::uuid(), $at->utc()->format('Y-m-d H:i:s'), '1001');
+        $this->feedHas([['subject' => TnChatMessage::REDACTED, 'content' => TnChatMessage::REDACTED] + $this->record(1001, $at->utc()->format('Y-m-d\TH:i:s'))]);
+
+        $this->artisan('tn:verify-chat-coverage', $this->around($at) + ['--auto-ingest' => true])
+            ->expectsOutputToContain('"tn":"text-withheld"')
             ->assertExitCode(1);
+        $this->assertFalse(ChatMessageTn::where('tnmessageid', '1001')->exists());
+        $this->assertNull(DeliberateSkips::reasonFor(ChatMessageSyncer::SKIP_KEY_PREFIX . '1001'), 'Withheld is not a decision.');
     }
 
     public function test_a_miss_tn_has_is_reported_and_left_unless_auto_ingest_is_asked_for(): void

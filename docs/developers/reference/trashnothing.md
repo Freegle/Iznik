@@ -938,11 +938,12 @@ it. It reads and never writes. On purpose it differs in three ways:
 TN's own notices to volunteers, from `noreply@trashnothing.com`, make no chat message at TN, so
 the feed never carries them, and they stay on email.
 
-TN can withhold a record's subject and text from our key, sending `[redacted-for-privacy]` in
-their place (`TnChatMessage::REDACTED`); in December 2026 it still did. Such a record is never
-written: reading only, it is skipped as `tn-redacted`; writing, `tn:sync` stops at it as at a page
-it cannot read, so the stored date stays before it, and Sentry hears once an hour. The parity and
-coverage checks refuse a feed with any, since they pair on the subject and compare the text.
+TN withholds a record's subject and text from our key, sending `[redacted-for-privacy]` in their
+place (`TnChatMessage::REDACTED`), for privacy: in December 2026 only TN's test accounts and our
+test account came through whole. Such a record is never written: reading only, it is skipped as
+`tn-redacted`; writing, `tn:sync` stops at it as at a page it cannot read, so the stored date stays
+before it, and Sentry hears once an hour. It is never noted in `DeliberateSkips`, because nothing
+was decided about it.
 
 **Writing.** `ChatMessageIngestionService::apply()` writes the chat if there is none yet, then the
 chat message and its `chat_messages_tn` row in one transaction. That row records which message
@@ -978,11 +979,15 @@ mail, so the gate goes by the sender's domain: a Freegle member's mail never com
 address, so it can never be skipped by mistake.
 
 **Comparing.** `tn:chat-parity-check` compares what the email path wrote with what `plan()` would
-write. Nothing on TN's mail names its feed record yet (`X-Trash-Nothing-Log-Id` is not that key),
-so each email is paired with its record by `SubjectChatEmailMatcher`: the same subject, sender TN id
-and address, within ten minutes, the nearest winning, and an email two records fit equally left
-unpaired (`several-records-fit`) rather than guessed. It is behind `ChatEmailMatcher` so an exact
-key can replace it. Then: every email has a record, both paths write or neither does, and where
+write. Each email is paired with its record by `HeaderChatEmailMatcher`: TN's chat mail carries the
+feed's `tn_chat_message_id` in `X-Trash-Nothing-Message-ID` (`X-Trash-Nothing-Log-Id` is not that
+key), and an email naming an id the feed lacks has no record. Mail from before TN added the header
+falls back to `SubjectChatEmailMatcher`: the same subject, sender TN id and address, within ten
+minutes, the nearest winning, and an email two records fit equally left unpaired
+(`several-records-fit`) rather than guessed. A record whose text TN withheld takes its subject and
+text from the email paired by header (`SyntheticChatFeed::fillWithheld`), so everything else is
+still compared; the run says how many, and their text is the email's, not TN's. Then: every email
+has a record, both paths write or neither does, and where
 both write, the same chat, sender, type, post, text and hold. A hold only the email row has is
 allowed when its reason is one `chats:process-incoming` writes, since processing can add a hold but
 never clear one. Differences the TN id rule explains are listed apart, and so are changes to the email
@@ -1009,9 +1014,10 @@ chat the gate leaves to email, with why.
 **After the cutover.** `tn:verify-chat-coverage` checks that every archived TN chat email of a moved
 kind has a `chat_messages_tn` row for the record it pairs with, or was skipped on purpose (noted in
 `DeliberateSkips` under `chat:` with TN's id and the reason). It reads the feed for the window and
-pairs each email by the subject match. A miss fails the run, because the email path no longer
-delivers it: `absent` when no record fits, `several-records-fit` when the match cannot settle it,
-and `found` when TN has the record and it was never written. `--auto-ingest` (or `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST`) writes a miss
+pairs each email by header, or by subject for older mail. A miss fails the run, because the email
+path no longer delivers it: `absent` when no record fits, `several-records-fit` when the subject
+match cannot settle it, `found` when TN has the record and it was never written, and
+`text-withheld` when `--auto-ingest` could not write it because TN withheld its text. `--auto-ingest` (or `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST`) writes a miss
 TN still has, through the same path as the sync, but none at all above
 `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST_MAX` in one run, and none TN dates more than
 `FREEGLE_TN_VERIFY_CHAT_MAX_AGE_HOURS` back.

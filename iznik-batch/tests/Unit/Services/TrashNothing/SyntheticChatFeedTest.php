@@ -3,6 +3,7 @@
 namespace Tests\Unit\Services\TrashNothing;
 
 use App\Services\Mail\Incoming\MailParserService;
+use App\Services\TrashNothing\Ingestion\TnChatMessage;
 use App\Services\TrashNothing\Verify\SyntheticChatFeed;
 use Carbon\CarbonImmutable;
 use Tests\TestCase;
@@ -13,7 +14,7 @@ use Tests\TestCase;
  */
 class SyntheticChatFeedTest extends TestCase
 {
-    private function record(string $envelopeTo, array $headers = [], string $subject = 'Re: OFFER: Bookcase (Town)'): ?\App\Services\TrashNothing\Ingestion\TnChatMessage
+    private function record(string $envelopeTo, array $headers = [], string $subject = 'Re: OFFER: Bookcase (Town)'): ?TnChatMessage
     {
         $lines = [
             'From: Member Name <member-g1@user.trashnothing.com>',
@@ -64,5 +65,35 @@ class SyntheticChatFeedTest extends TestCase
     public function test_mail_without_a_log_id_gives_no_record(): void
     {
         $this->assertNull($this->record('notify-1-2@' . config('freegle.mail.user_domain')));
+    }
+
+    public function test_the_feeds_id_in_the_header_is_the_records_id(): void
+    {
+        $r = $this->record('notify-1-2@' . config('freegle.mail.user_domain'), ['X-Trash-Nothing-Log-Id' => 'log-1', 'X-trash-nothing-Message-ID' => '58600001']);
+
+        $this->assertSame('58600001', $r->id);
+    }
+
+    public function test_a_withheld_record_takes_the_subject_and_text_of_its_own_email_only(): void
+    {
+        $to = 'notify-1-2@' . config('freegle.mail.user_domain');
+        $fromEmail = $this->record($to, ['X-trash-nothing-Message-ID' => '58600001']);
+        $withheld = fn (string $id) => TnChatMessage::fromArray([
+            'tn_chat_message_id' => $id, 'from_tn_user_id' => 1, 'to_email' => $to,
+            'subject' => TnChatMessage::REDACTED, 'content' => TnChatMessage::REDACTED,
+        ]);
+        $given = TnChatMessage::fromArray(['tn_chat_message_id' => '58600003', 'subject' => 'Re: x', 'content' => 'Sent as is.', 'to_email' => $to]);
+
+        [$records, $filled] = SyntheticChatFeed::fillWithheld(
+            [$withheld('58600001'), $withheld('58600002'), $given],
+            ['log-1' => ['tn_chat_message_id' => '58600001', 'record' => $fromEmail]],
+        );
+
+        $this->assertSame(1, $filled);
+        $this->assertSame('Re: OFFER: Bookcase (Town)', $records[0]->subject);
+        $this->assertSame('Hello there.', trim($records[0]->text));
+        $this->assertSame('chat_reply', $records[0]->kind);
+        $this->assertTrue($records[1]->isRedacted(), 'No email in the window names it, so it keeps the marker.');
+        $this->assertSame($given, $records[2]);
     }
 }

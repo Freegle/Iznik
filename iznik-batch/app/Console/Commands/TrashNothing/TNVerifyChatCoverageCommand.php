@@ -6,11 +6,12 @@ use App\Console\Concerns\OnCronJobsTab;
 use App\Models\ChatMessageTn;
 use App\Services\LokiService;
 use App\Services\TrashNothing\Ingestion\ChatIngestPlan;
+use App\Services\TrashNothing\Ingestion\ChatMessageIngestionService;
 use App\Services\TrashNothing\Ingestion\DeliberateSkips;
 use App\Services\TrashNothing\Ingestion\TnChatMessage;
 use App\Services\TrashNothing\Sync\ChatMessageSyncer;
 use App\Services\TrashNothing\Verify\ChatEmailInventory;
-use App\Services\TrashNothing\Verify\SubjectChatEmailMatcher;
+use App\Services\TrashNothing\Verify\HeaderChatEmailMatcher;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -23,12 +24,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
  * longer routes that mail, so a miss is a message nobody received. See
  * plans/2026-11-12-tn-api-chat-ingestion.md 5.4.
  *
- * TN's mail carries nothing that names its feed record yet (5.2), so the feed is read for the
- * window and each email paired with its record by a ChatEmailMatcher. An email with no record is a
- * miss TN does not have, or one the match could not settle. With --auto-ingest, a miss whose record
- * TN has is written through the same plan() and apply() as the sync, behind three rails: a cap on
- * how many in one run (above it, none are written and Sentry hears), an age limit, and an alert for
- * one still missing after.
+ * The feed is read for the window and each email paired with its record by the feed's id in the
+ * mail's X-Trash-Nothing-Message-ID header, or for older mail by subject (HeaderChatEmailMatcher,
+ * 5.2). An email with no record is a miss TN does not have, or one the subject match could not
+ * settle. With --auto-ingest, a miss whose record TN has is written through the same plan() and
+ * apply() as the sync, behind three rails: a cap on how many in one run (above it, none are written
+ * and Sentry hears), an age limit, and an alert for one still missing after.
  */
 #[AsCommand(name: 'tn:verify-chat-coverage')]
 class TNVerifyChatCoverageCommand extends Command
@@ -98,13 +99,7 @@ class TNVerifyChatCoverageCommand extends Command
 
                 return Command::FAILURE;
             }
-            if (($redacted = TnChatMessage::redactedCount($records)) > 0) {
-                $this->error("TN withholds the subject or text of {$redacted} of " . count($records) . ' records, so they cannot be paired with their emails.');
-                $loki->logBatchJob('tn:verify-chat-coverage', 'failed', ['reason' => 'feed-redacted', 'redacted' => $redacted]);
-
-                return Command::FAILURE;
-            }
-            ['pairs' => $pairs, 'ambiguous' => $ambiguous] = (new SubjectChatEmailMatcher)->pair($moved, $records);
+            ['pairs' => $pairs, 'ambiguous' => $ambiguous] = (new HeaderChatEmailMatcher)->pair($moved, $records);
             $ambiguous = array_flip($ambiguous);
         }
 
@@ -166,7 +161,7 @@ class TNVerifyChatCoverageCommand extends Command
      * Write the misses TN still has, behind the rails: none when there are more than the cap, none
      * older than the age limit, and Sentry hears of one still not written after.
      *
-     * @param  array<string, array{entry: array, status: string, record: ?\App\Services\TrashNothing\Ingestion\TnChatMessage}>  $classified
+     * @param  array<string, array{entry: array, status: string, record: ?TnChatMessage}>  $classified
      */
     private function backfill(array &$classified, array &$counts, array $cfg, ChatMessageSyncer $syncer): void
     {
@@ -192,6 +187,9 @@ class TNVerifyChatCoverageCommand extends Command
             if ($plan->result === ChatIngestPlan::RESULT_WRITTEN || $plan->result === ChatIngestPlan::RESULT_DUPLICATE) {
                 $counts['backfilled']++;
                 unset($classified[$logId]);
+            } elseif ($plan->reason() === ChatMessageIngestionService::REASON_REDACTED) {
+                // TN withheld the text, so there is nothing to write: still missing, not decided.
+                $classified[$logId]['status'] = 'text-withheld';
             } elseif (in_array($plan->result, [ChatIngestPlan::RESULT_SKIPPED, ChatIngestPlan::RESULT_DROPPED], true)) {
                 // Decided now, as the sync would have: noted, and listed as decided next run.
                 $counts['decided']++;
