@@ -6,10 +6,19 @@ use App\Services\NewsfeedLinkPreviewService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'newsfeed:generate-link-previews')]
 class GenerateLinkPreviewsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Newsfeed Link Previews';
+
+    const CRON_TAB_CATEGORY = 'Newsfeed';
+
+    const CRON_TAB_DESCRIPTION = 'Fetches and caches link previews for URLs in newsfeed posts from the last 2 days';
+
     protected $signature = 'newsfeed:generate-link-previews
                             {--dry-run : Show what would be fetched without making changes}';
 

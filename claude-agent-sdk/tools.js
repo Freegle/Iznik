@@ -28,6 +28,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const execFileP = util.promisify(execFile)
+const { mailboxesFromEnv, mailHistoryFor } = require('./mail-history')
 
 // ---------------------------------------------------------------------------
 // Read-only MySQL pool.
@@ -63,8 +64,9 @@ function getPool() {
 // on the host / in CI; see guard.test.js.
 const { guardSelect } = require('./guard')
 
-async function dbSelect(sql, maxRows = 500) {
-  const guarded = guardSelect(sql, maxRows)
+// opts.allowSecretNames is only for queries written here in the code; db_query never passes it.
+async function dbSelect(sql, maxRows = 500, opts = {}) {
+  const guarded = guardSelect(sql, maxRows, opts)
   // Fail CLOSED: take a dedicated connection and make it read-only + time-bounded
   // BEFORE running the query; if that can't be set, abort rather than run writable.
   const conn = await getPool().getConnection()
@@ -251,10 +253,19 @@ const API_URL = process.env.API_URL || 'http://apiv2.localhost:8192'
 // raw format goes silent for the whole build, which is exactly how big dumps
 // died: HAProxy cut them at 50s, the model retried, and the retries piled
 // more concurrent builds onto the server.
-async function fetchUserDump({ userId, jwt, since = '90d', include = 'db,loki,sentry', onProgress }) {
-  const url = `${API_URL}/api/modtools/user/${userId}/dump?format=framed&include=${encodeURIComponent(
-    include
-  )}&since=${encodeURIComponent(since)}&jwt=${encodeURIComponent(jwt || '')}`
+//
+// Key mode (the support first pass, which has no moderator session): pass `key` and the dump is
+// requested with the key in the X-Dump-Key header and the referral id in X-Freegle-Referral, never in the URL,
+// so it cannot reach an access log. `signal` stops the fetch when the caller's deadline passes. A refused
+// dump throws an error carrying `status`.
+async function fetchUserDump({ userId, jwt, since = '90d', include = 'db,loki,sentry', onProgress, key, referralId, signal }) {
+  const base = `${API_URL}/api/modtools/user/${userId}/dump?format=framed&include=${encodeURIComponent(include)}&since=${encodeURIComponent(since)}`
+  const url = key ? base : `${base}&jwt=${encodeURIComponent(jwt || '')}`
+  const headers = { 'accept-encoding': 'identity' }
+  if (key) {
+    headers['X-Dump-Key'] = key
+    if (referralId) headers['X-Freegle-Referral'] = String(referralId)
+  }
 
   // Inactivity-based abort, not a fixed overall deadline: a healthy framed
   // dump is never silent for long, while total build time legitimately varies
@@ -266,6 +277,11 @@ async function fetchUserDump({ userId, jwt, since = '90d', include = 'db,loki,se
     idleTimer = setTimeout(() => ctrl.abort(new Error('dump stalled: no frame for 90s')), 90000)
   }
   armIdle()
+  const onCallerAbort = () => ctrl.abort(signal.reason || new Error('dump aborted'))
+  if (signal) {
+    if (signal.aborted) onCallerAbort()
+    else signal.addEventListener('abort', onCallerAbort, { once: true })
+  }
 
   try {
     // identity: undici advertises gzip by default, and any compression layer
@@ -273,8 +289,12 @@ async function fetchUserDump({ userId, jwt, since = '90d', include = 'db,loki,se
     // until the build completes - exactly the LB-timeout failure the framed
     // protocol exists to prevent. The SQLite payload is worth compressing one
     // day, but only via a layer proven to flush per frame.
-    const res = await fetch(url, { signal: ctrl.signal, headers: { 'accept-encoding': 'identity' } })
-    if (!res.ok) throw new Error(`dump ${res.status}: ${(await res.text()).slice(0, 200)}`)
+    const res = await fetch(url, { signal: ctrl.signal, headers })
+    if (!res.ok) {
+      const refused = new Error(`dump ${res.status}: ${(await res.text()).slice(0, 200)}`)
+      refused.status = res.status
+      throw refused
+    }
 
     const crypto = require('crypto')
     const hash = crypto.createHash('sha256')
@@ -321,11 +341,14 @@ async function fetchUserDump({ userId, jwt, since = '90d', include = 'db,loki,se
       throw new Error('dump checksum mismatch')
     }
 
-    const file = path.join(os.tmpdir(), `dump-${userId}-${process.pid}-${data.length}.sqlite`)
+    // Key-mode files get their own name so a first pass never overwrites, or unlinks, the file an
+    // interactive session has cached for the same member.
+    const file = path.join(os.tmpdir(), `${key ? `fp-${crypto.randomBytes(4).toString('hex')}-` : ''}dump-${userId}-${process.pid}-${data.length}.sqlite`)
     fs.writeFileSync(file, data, { mode: 0o600 }) // member PII snapshot — owner-only
     return file
   } finally {
     clearTimeout(idleTimer)
+    if (signal) signal.removeEventListener('abort', onCallerAbort)
   }
 }
 
@@ -350,29 +373,118 @@ function sweepDumpCache(now = Date.now()) {
 const _dumpSweep = setInterval(sweepDumpCache, 60 * 1000)
 if (_dumpSweep.unref) _dumpSweep.unref()
 
+// Downloads under way, one per member and window, so a dump started when the member was picked
+// (prefetchDump) is joined rather than fetched a second time. key -> { promise, listeners }
+const dumpDownloads = new Map()
+
+function dumpDownloading(userId, since = '90d') {
+  return dumpDownloads.has(`${userId}:${since}`)
+}
+
+// The cached dump for this member and window while it is still fresh, else null.
+function freshDump(userId, since = '90d') {
+  const cached = dumpCache.get(`${userId}:${since}`)
+  return cached && fs.existsSync(cached.file) && Date.now() - cached.at < DUMP_TTL_MS ? cached : null
+}
+
+/**
+ * The member's dump for a volunteer: the cached one while it is fresh, else the download already under way
+ * for that member, else a new one. onProgress gets the framed progress of whichever download is used.
+ *
+ * @returns {Promise<{file: string, at: number, reused: boolean}>} reused is true for a cached dump.
+ */
+async function sharedDump({ userId, jwt, since = '90d', onProgress, fetchDump = fetchUserDump }) {
+  const key = `${userId}:${since}`
+  const cached = freshDump(userId, since)
+  if (cached) return { file: cached.file, at: cached.at, reused: true }
+  let download = dumpDownloads.get(key)
+  if (!download) {
+    const listeners = new Set()
+    const tellAll = (pr) => {
+      for (const listener of listeners) {
+        try {
+          listener(pr)
+        } catch (_) {
+          // One caller's progress display must not stop the download for the others.
+        }
+      }
+    }
+    const promise = fetchDump({ userId, jwt, since, onProgress: tellAll })
+      .then((file) => {
+        const old = dumpCache.get(key)
+        if (old && old.file !== file) {
+          try {
+            fs.unlinkSync(old.file)
+          } catch {}
+        }
+        const at = Date.now()
+        dumpCache.set(key, { file, at })
+        return { file, at }
+      })
+      .finally(() => dumpDownloads.delete(key))
+    download = { promise, listeners }
+    dumpDownloads.set(key, download)
+  }
+  if (onProgress) download.listeners.add(onProgress)
+  try {
+    const { file, at } = await download.promise
+    return { file, at, reused: false }
+  } finally {
+    if (onProgress) download.listeners.delete(onProgress)
+  }
+}
+
+/**
+ * Start downloading the member's dump as soon as a volunteer picks them, so it is ready, or nearly, when the
+ * question arrives: the first thing nearly every investigation does is fetch it, and a big member's takes
+ * minutes. Best effort: a failure is logged and the investigation fetches it as before. Never throws.
+ *
+ * @returns {Promise<boolean>} whether the dump is now cached.
+ */
+async function prefetchDump({ userId, jwt, since = '90d', fetchDump } = {}) {
+  if (!userId) return false
+  try {
+    await sharedDump({ userId, jwt, since, fetchDump })
+    return true
+  } catch (e) {
+    console.error(`[Prefetch] dump for user ${userId} failed: ${e.message}`)
+    return false
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Tool factory. Each request builds tools bound to that caller's JWT + the
 // member they picked. The user dump is cached across requests (see dumpCache).
 // ---------------------------------------------------------------------------
 function buildTools(ctx) {
-  // ctx: { jwt, userId (selected member or 0), progress }
-  const state = { dumpFile: null }
+  // ctx: { jwt, userId (selected member or 0), progress }, plus for the first pass, which has no login:
+  // { dumpKey, referralId, signal, onDumpRefused } so the dump is fetched with the key, stops at its
+  // deadline, and a refused key or a held export is reported rather than worked around.
+  const state = { dumpFile: null, privateDumps: {} }
   const p = ctx.progress || (() => {})
   const text = (obj) => ({ content: [{ type: 'text', text: typeof obj === 'string' ? obj : JSON.stringify(obj) }] })
   const err = (msg) => ({ content: [{ type: 'text', text: `ERROR: ${msg}` }], isError: true })
 
   const identify_user = tool(
     'identify_user',
-    'Resolve a member from an email, user id, or name. Returns the user id, ALL their email addresses ' +
-      '(including any Apple private-relay @privaterelay.appleid.com addresses), login methods, and account status. ' +
-      'Use this first when the member is given by email/name rather than id.',
+    'Resolve a member from an email, part of an email, a phone number, user id, or name. Returns the user id, ' +
+      'ALL their email addresses (including any Apple private-relay @privaterelay.appleid.com addresses), login ' +
+      'methods, and account status. Use this first when the member is given by email/name rather than id. When ' +
+      'several members match part of an email or a phone number, it lists them instead.',
     {
       email: z.string().optional().describe('Email address (checks users_emails, not users)'),
+      email_part: z
+        .string()
+        .optional()
+        .describe('Part of an email address, at least 4 characters, when only part is known or it may be mistyped'),
+      phone: z.string().optional().describe('Phone number in any format; matched on its last 10 digits'),
       userid: z.number().optional().describe('Numeric user id'),
       name: z.string().optional().describe('Display name (fuzzy)'),
     },
     async (a) => {
       try {
+        // A LIKE pattern from the member's text: % and _ in it are literal characters.
+        const likeLiteral = (s) => String(s).replace(/[\\%_]/g, '\\$&')
         let id = a.userid
         if (!id && a.email) {
           const r = await dbSelect(
@@ -380,6 +492,29 @@ function buildTools(ctx) {
              WHERE ue.email=${getPool().escape(a.email)} AND u.deleted IS NULL LIMIT 1`
           )
           id = r[0]?.id
+        }
+        if (!id && a.email_part) {
+          const part = String(a.email_part).trim()
+          if (part.length < 4) return err('email_part needs at least 4 characters')
+          const r = await dbSelect(
+            `SELECT u.id, ue.email FROM users u JOIN users_emails ue ON ue.userid=u.id
+             WHERE ue.email LIKE ${getPool().escape('%' + likeLiteral(part) + '%')} AND u.deleted IS NULL
+             ORDER BY u.lastaccess DESC LIMIT 10`
+          )
+          if (new Set(r.map((x) => x.id)).size === 1) id = r[0].id
+          else if (r.length > 1) return text({ ambiguous: r })
+        }
+        if (!id && a.phone) {
+          // Stored as entered for SMS, e.g. +447700900123 or 07700900123: the last 10 digits are the same.
+          const digits = String(a.phone).replace(/\D/g, '')
+          if (digits.length < 9) return err('phone needs at least 9 digits')
+          const r = await dbSelect(
+            `SELECT u.id, up.number FROM users u JOIN users_phones up ON up.userid=u.id
+             WHERE up.number LIKE ${getPool().escape('%' + digits.slice(-10))} AND u.deleted IS NULL
+             ORDER BY u.lastaccess DESC LIMIT 10`
+          )
+          if (new Set(r.map((x) => x.id)).size === 1) id = r[0].id
+          else if (r.length > 1) return text({ ambiguous: r })
         }
         if (!id && a.name) {
           const r = await dbSelect(
@@ -395,7 +530,10 @@ function buildTools(ctx) {
                     deleted IS NOT NULL AS in_limbo, forgotten IS NOT NULL AS purged FROM users WHERE id=${id}`),
           dbSelect(`SELECT email, preferred, validated IS NOT NULL AS confirmed, bounced,
                     email LIKE '%@privaterelay.appleid.com' AS apple_relay FROM users_emails WHERE userid=${id}`),
-          dbSelect(`SELECT type, credentials IS NOT NULL AS has_password, lastaccess FROM users_logins WHERE userid=${id}`),
+          // Names the secret table and column but returns only whether a password exists.
+          dbSelect(`SELECT type, credentials IS NOT NULL AS has_password, lastaccess FROM users_logins WHERE userid=${id}`, 500, {
+            allowSecretNames: true,
+          }),
         ])
         return text({ userid: id, profile: profile[0], emails, logins })
       } catch (e) {
@@ -419,18 +557,38 @@ function buildTools(ctx) {
       try {
         const id = a.userid || ctx.userId
         if (!id) return err('No member selected/provided')
+        // The first pass (key, no login) may read only the member in its case: the key would otherwise
+        // open any member's dump.
+        if (!ctx.jwt && ctx.dumpKey && id !== ctx.userId) return err('In this run get_user_dump may only look at the member in the case')
         const since = a.since || '90d'
         // Audit every access, even a cache hit — the trail must stay complete.
         audit({ mod: ctx.modId, modEmail: ctx.modEmail, target: id, tool: 'get_user_dump', since })
-        const key = `${id}:${since}`
-        const cached = dumpCache.get(key)
-        if (cached && fs.existsSync(cached.file) && Date.now() - cached.at < DUMP_TTL_MS) {
-          state.dumpFile = cached.file
-          state.dumpCached = true
-          const ageS = Math.round((Date.now() - cached.at) / 1000)
-          p('tool', `Reusing snapshot for user ${id} (built ${ageS}s ago)…`)
-        } else {
+        // The first pass fetches with its key, not a person's login. Its dump is private to the run:
+        // never put in or taken from the shared cache (a volunteer's own lookup must go through their
+        // login), reused if asked for twice, and deleted by cleanup() when the run ends.
+        const keyMode = !ctx.jwt && !!ctx.dumpKey
+        if (keyMode && state.privateDumps[`${id}:${since}`]) {
+          state.dumpFile = state.privateDumps[`${id}:${since}`]
+          state.dumpCached = false
+        } else if (keyMode) {
           p('tool', `Downloading full snapshot for user ${id}…`)
+          let file
+          try {
+            file = await fetchUserDump({ userId: id, key: ctx.dumpKey, referralId: ctx.referralId, signal: ctx.signal, since })
+          } catch (e) {
+            // A refused key or a held export is not something to work around: the first pass stops.
+            if (e && [401, 403, 409].includes(e.status) && ctx.onDumpRefused) ctx.onDumpRefused(e.status)
+            throw e
+          }
+          state.privateDumps[`${id}:${since}`] = file
+          state.dumpFile = file
+          state.dumpCached = false
+        }
+        if (!keyMode) {
+          const cached = freshDump(id, since)
+          if (cached) p('tool', `Reusing snapshot for user ${id} (built ${Math.round((Date.now() - cached.at) / 1000)}s ago)…`)
+          else if (dumpDownloading(id, since)) p('tool', `Snapshot for user ${id} is already downloading…`)
+          else p('tool', `Downloading full snapshot for user ${id}…`)
           // Structured progress for the UI's progress bar: forward the framed
           // per-section updates (throttled to ~1/s), and let heartbeats
           // refresh elapsed time so a slow section still visibly ticks. A big
@@ -452,15 +610,9 @@ function buildTools(ctx) {
               etaMs: pr.eta_ms > 1000 ? pr.eta_ms : null,
             })
           }
-          const file = await fetchUserDump({ userId: id, jwt: ctx.jwt, since, onProgress })
-          p('progress', { tool: 'get_user_dump', percent: 100, section: 'complete', done: true })
-          if (cached && cached.file !== file) {
-            try {
-              fs.unlinkSync(cached.file)
-            } catch {}
-          }
-          dumpCache.set(key, { file, at: Date.now() })
-          state.dumpFile = file
+          const got = await sharedDump({ userId: id, jwt: ctx.jwt, since, onProgress })
+          if (!got.reused) p('progress', { tool: 'get_user_dump', percent: 100, section: 'complete', done: true })
+          state.dumpFile = got.file
           state.dumpCached = true
         }
         const db = new Database(state.dumpFile, { readonly: true })
@@ -729,10 +881,38 @@ function buildTools(ctx) {
     { annotations: { readOnlyHint: true } }
   )
 
+  const support_mail_history = tool(
+    'support_mail_history',
+    'Past mail between a member and the support@ and info@ mailboxes, two years back, newest first: date, ' +
+      'mailbox, direction (in = from the member, out = to them), subject and a short excerpt of the new text. ' +
+      "Matched on the member's own email addresses. Use it to see whether they have written in before, about " +
+      'what, and what they were told.',
+    { userid: z.number().optional().describe('Member id; defaults to the selected member') },
+    async (a) => {
+      try {
+        const id = a.userid || ctx.userId
+        if (!id) return err('No member selected/provided')
+        // The first pass may read only the member in its case, as with get_user_dump.
+        if (!ctx.jwt && ctx.dumpKey && id !== ctx.userId) return err('In this run support_mail_history may only look at the member in the case')
+        audit({ mod: ctx.modId, modEmail: ctx.modEmail, target: id, tool: 'support_mail_history' })
+        p('tool', `Reading past mail with support and info for user ${id}…`)
+        return text(await mailHistoryFor(id, { signal: ctx.signal }))
+      } catch (e) {
+        return err(e.message)
+      }
+    },
+    { annotations: { readOnlyHint: true } }
+  )
+
+  // The mail tool is offered only where the mailbox passwords are set, so a run never spends a step on it
+  // for nothing.
+  const withMail = mailboxesFromEnv().length > 0
+
   return {
     tools: [
       identify_user, get_user_dump, query_dump, db_query, loki_search, sentry_search,
       discourse_search, code_history_search, git_fixed_already,
+      ...(withMail ? [support_mail_history] : []),
     ],
     names: [
       'identify_user',
@@ -744,17 +924,21 @@ function buildTools(ctx) {
       'discourse_search',
       'code_history_search',
       'git_fixed_already',
+      ...(withMail ? ['support_mail_history'] : []),
     ],
     cleanup() {
       // Cached dumps are owned by dumpCache (swept on TTL) so a follow-up
-      // question can reuse them — only delete a one-off, uncached file.
-      if (state.dumpFile && !state.dumpCached) {
+      // question can reuse them; only delete a one-off, uncached file, and
+      // every private dump the first pass fetched.
+      const files = new Set(Object.values(state.privateDumps))
+      if (state.dumpFile && !state.dumpCached) files.add(state.dumpFile)
+      for (const file of files) {
         try {
-          fs.unlinkSync(state.dumpFile)
+          fs.unlinkSync(file)
         } catch {}
       }
     },
   }
 }
 
-module.exports = { buildTools, getPool, lokiQuery, dbSelect, guardSelect, audit, fetchUserDump }
+module.exports = { buildTools, getPool, lokiQuery, dbSelect, guardSelect, audit, fetchUserDump, sharedDump, prefetchDump, dumpDownloading }

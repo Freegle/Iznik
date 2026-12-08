@@ -67,7 +67,7 @@ func partnershipsUser(t *testing.T, prefix string) (uint64, string) {
 	db.Raw("SELECT id FROM teams WHERE name = 'Partnerships'").Scan(&teamID)
 	require.NotZero(t, teamID)
 
-	userID := CreateTestUser(t, prefix+"_partner", "Moderator")
+	userID := CreateTestUser(t, prefix+"_partner", utils.SYSTEMROLE_MODERATOR)
 	db.Exec("INSERT IGNORE INTO teams_members (userid, teamid) VALUES (?, ?)", userID, teamID)
 
 	_, token := CreateTestSession(t, userID)
@@ -117,7 +117,7 @@ func TestPartnershipRequiresLogin(t *testing.T) {
 
 func TestPartnershipRequiresTeamMembership(t *testing.T) {
 	prefix := uniquePrefix("PartnershipNoPerm")
-	userID := CreateTestUser(t, prefix, "User")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	_, token := CreateTestSession(t, userID)
 
 	req := httptest.NewRequest("GET", fmt.Sprintf("/api/partnership?jwt=%s", token), nil)
@@ -181,7 +181,7 @@ func TestPartnershipTeamMemberIsAllowed(t *testing.T) {
 
 func TestPartnershipAdminIsAllowedWithoutTeam(t *testing.T) {
 	prefix := uniquePrefix("PartnershipAdmin")
-	adminID := CreateTestUser(t, prefix+"_admin", "Admin")
+	adminID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_ADMIN)
 	_, token := CreateTestSession(t, adminID)
 
 	req := httptest.NewRequest("GET", fmt.Sprintf("/api/partnership?jwt=%s", token), nil)
@@ -1348,7 +1348,7 @@ func TestSessionReportsTeamMembership(t *testing.T) {
 
 func TestSessionReportsNoTeamsForSomeoneOnNone(t *testing.T) {
 	prefix := uniquePrefix("PartnershipSessionUser")
-	userID := CreateTestUser(t, prefix, "User")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	_, token := CreateTestSession(t, userID)
 
 	req := httptest.NewRequest("GET", fmt.Sprintf("/api/session?jwt=%s", token), nil)
@@ -1375,7 +1375,7 @@ func TestSessionReportsTeamsForAPlainMemberOnATeam(t *testing.T) {
 	db.Raw("SELECT id FROM teams WHERE name = 'Partnerships'").Scan(&teamID)
 	require.NotZero(t, teamID)
 
-	userID := CreateTestUser(t, prefix, "User")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	db.Exec("INSERT IGNORE INTO teams_members (userid, teamid) VALUES (?, ?)", userID, teamID)
 
 	_, token := CreateTestSession(t, userID)
@@ -1401,7 +1401,7 @@ func TestPartnershipPlainMemberOnTheTeamMayUseThePage(t *testing.T) {
 	var teamID uint64
 	db.Raw("SELECT id FROM teams WHERE name = 'Partnerships'").Scan(&teamID)
 
-	userID := CreateTestUser(t, prefix, "User")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	db.Exec("INSERT IGNORE INTO teams_members (userid, teamid) VALUES (?, ?)", userID, teamID)
 
 	_, token := CreateTestSession(t, userID)
@@ -1409,4 +1409,45 @@ func TestPartnershipPlainMemberOnTheTeamMayUseThePage(t *testing.T) {
 	req := httptest.NewRequest("GET", fmt.Sprintf("/api/partnership?jwt=%s", token), nil)
 	resp, _ := getApp().Test(req)
 	assert.Equal(t, 200, resp.StatusCode)
+}
+
+// The job list is what the Partnerships page polls. A job queued a moment ago must be in it,
+// with a files list (empty until the scheduler has rendered something).
+func TestPartnershipStatsJobsListShowsQueuedJob(t *testing.T) {
+	prefix := uniquePrefix("PartnershipStatsList")
+	_, token := partnershipsUser(t, prefix)
+	authorityID := createPartnershipAuthority(t, prefix)
+
+	body := fmt.Sprintf(`{"authorityids":[%d],"quarter":"2026-04-01"}`, authorityID)
+	req := httptest.NewRequest("POST", fmt.Sprintf("/api/partnership/statsjob?jwt=%s", token), strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req)
+	require.Equal(t, 200, resp.StatusCode)
+
+	var created map[string]interface{}
+	json2.Unmarshal(rsp(resp), &created)
+	jobID := uint64(created["id"].(float64))
+	require.NotZero(t, jobID)
+	t.Cleanup(func() {
+		database.DBConn.Exec("DELETE FROM partnerships_statsjobs WHERE id = ?", jobID)
+	})
+
+	resp, _ = getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/partnership/statsjob?jwt=%s", token), nil))
+	require.Equal(t, 200, resp.StatusCode)
+
+	var listed map[string]interface{}
+	json2.Unmarshal(rsp(resp), &listed)
+	jobs, _ := listed["jobs"].([]interface{})
+
+	var found map[string]interface{}
+	for _, j := range jobs {
+		m := j.(map[string]interface{})
+		if uint64(m["id"].(float64)) == jobID {
+			found = m
+		}
+	}
+	require.NotNil(t, found, "the queued job should be listed")
+	files, ok := found["files"].([]interface{})
+	assert.True(t, ok, "files should be a list, not null")
+	assert.Empty(t, files)
 }

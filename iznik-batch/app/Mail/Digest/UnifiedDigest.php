@@ -270,6 +270,8 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         return [
             'userid' => $this->user->id,
             'mode' => $this->mode,
+            // Match mail keeps its reason, so a retry has the same subject and opening line.
+            'matchReason' => $this->matchReason,
             'posts' => $this->posts->map(fn ($post) => [
                 'msgid' => $post['message']->id,
                 'groups' => array_values($post['postedToGroups'] ?? []),
@@ -366,7 +368,8 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
             $posts,
             $mode,
             $sponsors,
-            $completed
+            $completed,
+            $descriptor['matchReason'] ?? null
         );
     }
 
@@ -540,11 +543,12 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         $jobsUrl = $this->trackedUrl($this->userSite . '/jobs', 'jobs_view_more', 'jobs_view_more');
         // Our own Stripe donate page (Apple Pay / Google Pay / PayPal / card)
         // rather than the PayPal-only shortlink. See DonateLinkService.
-        $donateUrl = $this->trackedUrl(
+        // Null for a donor who asked not to be asked, which drops every donate element.
+        $donateUrl = $this->user->wantsDonationAsks() ? $this->trackedUrl(
             app(DonateLinkService::class)->url($this->user, app(DonateLinkService::class)->defaultAmount(), 'digest'),
             'donate',
             'donate'
-        );
+        ) : NULL;
         $donateMarksUrl = config('freegle.images.paymethods');
 
         // Per-group footer heading: "you're a member of {group}, set to
@@ -882,12 +886,13 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
             $decodedSubject = html_entity_decode($message->subject ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8');
             $itemName = $this->extractItemName($decodedSubject);
 
-            // Truncate individual item names to 25 chars.
-            if (strlen($itemName) > 25) {
-                $itemName = substr($itemName, 0, 22) . '...';
+            // Truncate individual item names to 25 characters. Counted and cut by character, not
+            // byte, so an accented letter or emoji is never split.
+            if (mb_strlen($itemName, 'UTF-8') > 25) {
+                $itemName = mb_substr($itemName, 0, 22, 'UTF-8') . '...';
             }
 
-            $newLength = $totalLength + strlen($itemName) + ($totalLength > 0 ? 2 : 0);
+            $newLength = $totalLength + mb_strlen($itemName, 'UTF-8') + ($totalLength > 0 ? 2 : 0);
 
             if ($newLength > $maxLength) {
                 break;

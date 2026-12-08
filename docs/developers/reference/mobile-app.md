@@ -1,14 +1,16 @@
 ---
-last_reviewed: 2026-10-12
+last_reviewed: 2026-12-03
 owner: Freegle dev team
 covers:
+  - iznik-batch/app/Console/Commands/Data/FetchAppVersionsCommand.php
+  - iznik-batch/app/Console/Commands/Data/CheckAppReleasesCommand.php
   - iznik-nuxt3/capacitor.config.ts
   - iznik-nuxt3/fastlane/Fastfile
+  - iznik-nuxt3/fastlane/apple_agreements.rb
   - iznik-nuxt3/README-APP.md
   - iznik-nuxt3/android/app/build.gradle
   - iznik-nuxt3/tests/e2e/app
   - scripts/app-e2e
-  - freegle-app
 ---
 
 # Mobile apps
@@ -17,13 +19,8 @@ New to this and taking it on? Start with
 [../../getting-started/mobile-track.md](../../getting-started/mobile-track.md), which is
 the day 1, week 1, month 1 version of this page.
 
-There are **two** strands of mobile work in this repository, and only one of them ships.
-Getting this wrong wastes days, so it is the first thing on the page.
-
-| | Ships to members | Where |
-|---|---|---|
-| **Capacitor build of the Nuxt site** | **Yes** - this is the Freegle app | `iznik-nuxt3/` (`capacitor.config.ts`, `android/`, `ios/`, `fastlane/`) |
-| Kotlin Multiplatform native app | No - an experiment | `freegle-app/` |
+The Freegle app is the **Capacitor build of the Nuxt site**: `iznik-nuxt3/`
+(`capacitor.config.ts`, `android/`, `ios/`, `fastlane/`). There is no separate native app.
 
 There is also a `freegle-mobile/` directory on some machines. It is **not in git** and is
 local scratch. Ignore it.
@@ -76,8 +73,46 @@ flowchart LR
 
 Lanes you will meet: `beta`, `promote_beta`, `auto_promote` (waits 24 hours before
 promoting), `auto_submit` and `auto_release` for iOS review, `expire_test_versions` (the
-99.x.x test builds), and `check_release_divergence`, which alerts when the live Play and
-App Store versions have been different for over a week.
+99.x.x test builds), `check_release_divergence`, which alerts when the live Play and
+App Store versions have been different for over a week, and `check_apple_agreements`.
+
+### A release that stops reaching the stores
+
+Builds reach TestFlight and the Play beta track on every push, so the CI jobs that build them
+stay green when the public release stops. Getting a build to the public stores needs the
+weekly `manual-promote-submit` run to pass its emulator tests (they gate both platforms) and
+Apple to accept the submission. From 4 November 2026 neither happened for four weeks, and
+members stayed on builds from before automatic splitting. Those builds showed every split
+post as a clearance.
+
+- `data:check-app-releases` (batch, hourly) fails when the newest public release of
+  Freegle or ModTools, on either store, is 15 or more days old (`APP_RELEASE_MAX_AGE_DAYS`,
+  default 14). It reads the release dates `data:fetch-app-versions` records in `config`. A
+  failure turns its row on the SysAdmin Cron Jobs tab red, and its log names the store.
+- `data:fetch-app-versions` fails when it has not been able to read a store for 24 hours
+  (`app_*_version_*_fetched` in `config` records each successful read), because the old date
+  stays in `config`. One failed request only warns. A red fetch row means the store page or
+  API changed, not that a release stalled.
+- Both show on the tab through the `OnCronJobsTab` trait on their commands; see
+  [cron-jobs-tab.md](cron-jobs-tab.md).
+- When Apple will not accept a version, the version page in App Store Connect often says
+  nothing. The reason is in the error a review submission returns. In November 2026 it was a
+  new age rating question (`socialMedia`) left unanswered.
+
+### Apple agreements
+
+Apple refuses every App Store request while an agreement, such as an updated Program
+License Agreement, waits for the Account Holder. Only the Account Holder can accept it,
+signed in at <https://developer.apple.com/account>; there is no API. On 29 and 30 October
+2026 this stopped every production deploy at the iOS build until it was accepted.
+
+- `check_apple_agreements` makes the two kinds of request the deploys make, and fails if
+  either is refused. The CircleCI schedule `daily-apple-agreement-check` runs it each day
+  on `master` (pipeline parameter `run_apple_agreement_check`), so the failure notice
+  arrives before a deploy is blocked.
+- Any iOS lane that is refused for an agreement says what to do at the end of its log. The
+  wordings Apple uses are in `fastlane/apple_agreements.rb`, with tests beside it in
+  `fastlane/test/`.
 
 Two traps that have bitten before:
 
@@ -99,7 +134,8 @@ to a live store track, `freegle/app-emulator-tests` builds the Android app from 
 reporting to no Sentry project), boots a headless emulator on CircleCI's Android machine
 image (the Hetzner runners have no `/dev/kvm`) and runs the Playwright `app` project through
 the app's WebView against the local stack brought up on the same machine, split across four
-such machines. ModTools' submission does not wait for it. It checks the native plugin set, push notification
+such machines. The machines have four cores, the most the CircleCI plan allows, so the
+emulator disables the Google apps the tests do not use to leave the CPU to the app. ModTools' submission does not wait for it. It checks the native plugin set, push notification
 delivery and routing (an FCM data message injected on the device, no Firebase servers
 involved), deep links, photos from the system camera and the photo picker, images shared into
 the app from another app (with the app in the background and not running), and the post and
@@ -109,43 +145,6 @@ not on every push. The scripts, the run's anatomy and its traps are in
 [`scripts/app-e2e/README.md`](../../../scripts/app-e2e/README.md); the specs are in
 `iznik-nuxt3/tests/e2e/app/`. There is no iOS equivalent: the simulator needs a macOS
 host, where the Docker stack cannot run.
-
-## The Kotlin Multiplatform experiment
-
-`freegle-app/` is a native app built with Kotlin Multiplatform (shared Kotlin logic,
-Jetpack Compose UI on Android; the iOS side was never implemented). It was written to test
-a different, more app-like experience: a "Daily 5" of curated items, a swipeable discovery
-deck, streaks, and automatic device-based accounts with no sign-in step.
-
-It is **not released and not on a path to release**. Treat it as a prototype and confirm
-the current direction with the team before spending time on it. The design work, including
-the competitor research behind it, is in `plans/active/freegle-mobile-app.md`.
-
-To build and run it:
-
-```bash
-cd freegle-app
-export ANDROID_HOME=/path/to/android-sdk   # needs Java 17+, platform 35
-./gradlew assembleDebug
-# APK at androidApp/build/outputs/apk/debug/androidApp-debug.apk
-```
-
-It talks to the same v2 Go API as everything else, configured in
-`androidApp/build.gradle.kts`. Running it on a headless emulator:
-
-```bash
-ANDROID_HOME=~/android-sdk
-$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "emulator" "system-images;android-35;google_apis;x86_64"
-sudo gpasswd -a $USER kvm            # hardware acceleration
-echo "no" | $ANDROID_HOME/cmdline-tools/latest/bin/avdmanager create avd \
-  -n freegle_test -k "system-images;android-35;google_apis;x86_64" -d pixel_6 --force
-sg kvm -c "$ANDROID_HOME/emulator/emulator -avd freegle_test -no-window -no-audio -gpu swiftshader_indirect"
-$ANDROID_HOME/platform-tools/adb install androidApp/build/outputs/apk/debug/androidApp-debug.apk
-$ANDROID_HOME/platform-tools/adb shell am start -n org.freegle.app/.android.MainActivity
-$ANDROID_HOME/platform-tools/adb exec-out screencap -p > screenshot.png
-```
-
-The seeded local database already has test data (FreeglePlayground, around Edinburgh).
 
 ## Tracked email links opened in the app
 

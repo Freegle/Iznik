@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Emails members the opposite-type posts near them that match their own open
@@ -27,6 +28,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'matches:notify')]
 class NotifyMatchedPostsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Matched-Posts Email';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
+    const CRON_TAB_DESCRIPTION = '"Any of these take your fancy?" — emails members open Offers/Wanteds near them that vector-match their own posts';
+
     use GracefulShutdown, LogsBatchJob;
 
     protected $signature = 'matches:notify
@@ -52,17 +61,18 @@ class NotifyMatchedPostsCommand extends Command
 
             if ($backfill) {
                 // Catch up the already-open backlog (the scheduled run only drives
-                // on the last fresh_window_minutes of arrivals). Walk the whole
-                // messages_spatial open-age window (RECENT_DAYS) in bounded time
-                // slices: a single buildNotifications over tens of thousands of
+                // on the last fresh_window_minutes of arrivals). Walk the last
+                // PREVIOUS_RECENT_DAYS of arrivals in bounded time slices, not the
+                // whole 90-day Browse window: "a new post matches yours" about a post
+                // two months old is not news. Slices: a single buildNotifications over tens of thousands of
                 // drivers overflows the IN(...) queries and idles the DB
                 // connection out during its long apiv2 phase ("server has gone
                 // away"). Each slice inherits the spatial open-age via freshPosts.
                 $slice = (int) config('freegle.matched.backfill_slice_minutes', 360);
-                $start = $now->copy()->subDays(MessageSpatialService::RECENT_DAYS);
+                $start = $now->copy()->subDays(MessageSpatialService::PREVIOUS_RECENT_DAYS);
                 $this->warn(sprintf(
                     'BACKFILL: %d-day open-age window in %d-minute slices.',
-                    MessageSpatialService::RECENT_DAYS,
+                    MessageSpatialService::PREVIOUS_RECENT_DAYS,
                     $slice
                 ));
 
@@ -171,8 +181,9 @@ class NotifyMatchedPostsCommand extends Command
             $this->notifyUserOfMatches($user, $items, $now, $push);
             $notified++;
 
-            // Email too, when we have an address.
-            if ($email) {
+            // Email too, when we have an address and the member may be emailed (mail not turned off,
+            // address not bouncing, not on holiday). The bell and push above do not depend on these.
+            if ($email && $user->sendOurMails()) {
                 $spooler->spool(new MatchedPosts($user, $email, $items));
                 $emails++;
             }

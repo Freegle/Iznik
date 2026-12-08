@@ -109,6 +109,91 @@ class ChatNotificationServiceTest extends TestCase
         $this->assertCount(1, $toRecipient);
     }
 
+    public function test_notify_by_email_does_not_mail_the_duplicate_row_on_a_later_pass(): void
+    {
+        // The notifier runs again about a second after each pass. The duplicate row that
+        // was collapsed away in the first pass must not be picked up by the second and
+        // mailed as a new message: one send is one email, however many passes it takes.
+        $sender = $this->createTestUser();
+        $recipient = $this->createTestUser();
+
+        $room = $this->createTestChatRoom($sender, $recipient, [
+            'latestmessage' => now(),
+        ]);
+
+        ChatRoster::create([
+            'chatid' => $room->id,
+            'userid' => $sender->id,
+            'lastmsgemailed' => null,
+        ]);
+        ChatRoster::create([
+            'chatid' => $room->id,
+            'userid' => $recipient->id,
+            'lastmsgemailed' => null,
+        ]);
+
+        $this->createTestChatMessage($room, $sender, [
+            'message' => 'Are these still available?',
+            'date' => now()->subMinutes(5),
+        ]);
+        $duplicate = $this->createTestChatMessage($room, $sender, [
+            'message' => 'Are these still available?',
+            'date' => now()->subMinutes(5)->addSecond(),
+        ]);
+
+        // Processing has moved the sender's own roster row past both rows, as it does for every
+        // message they send, so the kept row is marked mailed to all once the recipient has it.
+        ChatRoster::where('chatid', $room->id)->where('userid', $sender->id)
+            ->update(['lastmsgemailed' => $duplicate->id]);
+
+        $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id);
+        $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id);
+
+        $toRecipient = Mail::sent(ChatNotification::class)->filter(
+            fn (ChatNotification $mail) => $mail->hasTo($recipient->email_preferred)
+        );
+        $this->assertCount(1, $toRecipient);
+    }
+
+    public function test_notify_by_email_mails_a_genuine_repeat_sent_minutes_later(): void
+    {
+        // Only rows seconds apart are one send. A member who sends the same short reply
+        // ("Yes") twice, minutes apart, has sent two messages and the recipient is told of both.
+        $sender = $this->createTestUser();
+        $recipient = $this->createTestUser();
+
+        $room = $this->createTestChatRoom($sender, $recipient, [
+            'latestmessage' => now(),
+        ]);
+
+        ChatRoster::create([
+            'chatid' => $room->id,
+            'userid' => $sender->id,
+            'lastmsgemailed' => null,
+        ]);
+        ChatRoster::create([
+            'chatid' => $room->id,
+            'userid' => $recipient->id,
+            'lastmsgemailed' => null,
+        ]);
+
+        $this->createTestChatMessage($room, $sender, [
+            'message' => 'Yes',
+            'date' => now()->subMinutes(20),
+        ]);
+        $this->createTestChatMessage($room, $sender, [
+            'message' => 'Yes',
+            'date' => now()->subMinutes(10),
+        ]);
+
+        $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id);
+
+        $toRecipient = Mail::sent(ChatNotification::class)->filter(
+            fn (ChatNotification $mail) => $mail->hasTo($recipient->email_preferred)
+        );
+        $this->assertCount(2, $toRecipient);
+    }
+
     public function test_notify_by_email_with_specific_chat(): void
     {
         $sender = $this->createTestUser();
@@ -415,6 +500,170 @@ class ChatNotificationServiceTest extends TestCase
         $this->assertFalse($present(), 'a release older than the window is not re-selected');
     }
 
+    /**
+     * Whether the reply is among the messages the poster would be emailed about, and the question that holds it:
+     * the reply was written three days ago, and the question (a Prompt message and a confirm_reply row) names it.
+     *
+     * @param  array<string, mixed>  $prompt  columns of chat_prompts that say how the question was answered
+     * @return array{0: \Closure, 1: ChatMessage}
+     */
+    private function replyHeldForAnAnswer(array $prompt): array
+    {
+        $sender = $this->createTestUser();
+        $recipient = $this->createTestUser();
+        $post = $this->createTestMessage($sender, $this->createTestGroup());
+        $room = $this->createTestChatRoom($sender, $recipient, ['latestmessage' => now()]);
+
+        // The reply is three days old: well outside the 24 hour look-back window.
+        $reply = $this->createTestChatMessage($room, $sender, ['type' => 'Interested', 'refmsgid' => $post->id, 'date' => now()->subDays(3)]);
+        $question = $this->createTestChatMessage($room, $this->createTestUser(), [
+            'type' => 'Prompt', 'refmsgid' => $post->id, 'date' => now()->subDays(3), 'processingrequired' => 0, 'processingsuccessful' => 0,
+        ]);
+        DB::table('chat_prompts')->insert($prompt + [
+            'chatmsgid' => $question->id, 'msgid' => $post->id, 'msgids' => json_encode([$post->id]), 'userid' => $sender->id,
+            'heldchatmsgid' => $reply->id, 'kind' => 'confirm_reply', 'options' => json_encode([['value' => 'yes'], ['value' => 'no']]),
+            'created_at' => now()->subDays(3), 'expires_at' => now()->subDay(),
+        ]);
+
+        $present = function () use ($room, $reply): bool {
+            $method = new \ReflectionMethod($this->service, 'getUnmailedMessages');
+            $method->setAccessible(true);
+            $rows = $method->invoke($this->service, ChatRoom::TYPE_USER2USER, $room->id, 0, 24, false);
+
+            return $rows->contains(fn ($r) => (int) $r->id === (int) $reply->id);
+        };
+
+        return [$present, $reply];
+    }
+
+    public function test_a_reply_confirmed_after_the_window_is_delivered_by_the_time_of_the_answer(): void
+    {
+        // A reply held for its sender's answer (the confirm-reply question) is delivered when the answer comes, up to
+        // three days after it was written, so it is admitted by the time of the answer, as a released hold is by its
+        // release. Keyed on the date alone, the poster was never emailed.
+        [$present, $reply] = $this->replyHeldForAnAnswer(['answer' => 'yes', 'answered_via' => 'button', 'answered_at' => now()->subMinutes(5)]);
+        $this->assertTrue($present(), 'a reply confirmed within the window is delivered despite an old date');
+
+        DB::table('chat_prompts')->where('heldchatmsgid', $reply->id)->update(['answered_at' => now()->subDays(3)]);
+        $this->assertFalse($present(), 'an answer older than the window is not re-selected on every run');
+    }
+
+    public function test_a_reply_whose_question_was_answered_no_is_not_selected(): void
+    {
+        [$present] = $this->replyHeldForAnAnswer(['answer' => 'no', 'answered_via' => 'button', 'answered_at' => now()]);
+
+        $this->assertFalse($present(), 'only a yes delivers a reply');
+    }
+
+    public function test_a_question_is_not_emailed_to_the_poster_while_its_reply_is_held_for_review(): void
+    {
+        // The replier's messages are all held for review. They answered yes, so the batch processes the reply and holds
+        // it for a moderator. The question stays with the replier: the poster is emailed it only with a reply they get.
+        $replier = $this->createTestUser(['chatmodstatus' => 'Fully']);
+        $poster = $this->createTestUser();
+        $post = $this->createTestMessage($poster, $this->createTestGroup());
+        $room = $this->createTestChatRoom($replier, $poster, ['latestmessage' => now()]);
+        $reply = $this->createTestChatMessage($room, $replier, [
+            'type' => 'Interested', 'refmsgid' => $post->id, 'processingrequired' => 1, 'processingsuccessful' => 0, 'platform' => 1,
+        ]);
+        $question = $this->createTestChatMessage($room, $this->createTestUser(), [
+            'type' => 'Prompt', 'refmsgid' => $post->id, 'processingrequired' => 0, 'processingsuccessful' => 0,
+        ]);
+        DB::table('chat_prompts')->insert([
+            'chatmsgid' => $question->id, 'msgid' => $post->id, 'msgids' => json_encode([$post->id]), 'userid' => $replier->id,
+            'heldchatmsgid' => $reply->id, 'kind' => 'confirm_reply', 'options' => json_encode([['value' => 'yes'], ['value' => 'no']]),
+            'created_at' => now(), 'expires_at' => now()->addDays(3), 'answer' => 'yes', 'answered_via' => 'button', 'answered_at' => now(),
+        ]);
+
+        (new \App\Services\ChatProcessService())->processIncoming();
+
+        $method = new \ReflectionMethod($this->service, 'getUnmailedMessages');
+        $method->setAccessible(true);
+        $selected = $method->invoke($this->service, ChatRoom::TYPE_USER2USER, $room->id, 0, 24, false)
+            ->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        $this->assertEquals(1, DB::table('chat_messages')->where('id', $reply->id)->value('reviewrequired'), 'the reply is held for a moderator');
+        $this->assertNotContains((int) $reply->id, $selected, 'the poster is not emailed the held reply');
+        $this->assertNotContains((int) $question->id, $selected, 'nor the question about it');
+    }
+
+    /**
+     * An open reply question in a chat between a replier and a poster, both with a roster entry, and the questions as the
+     * Go API writes it: processed and unsuccessful, so nothing delivers it to the poster.
+     *
+     * @param  array<string, mixed>  $prompt  columns of chat_prompts
+     * @return array{0: ChatRoom, 1: ChatMessage, 2: User, 3: User}
+     */
+    private function openReplyQuestion(array $prompt = []): array
+    {
+        $replier = $this->createTestUser();
+        $poster = $this->createTestUser();
+        $freegle = $this->createTestUser();
+        $post = $this->createTestMessage($poster, $this->createTestGroup());
+        $room = $this->createTestChatRoom($replier, $poster, ['latestmessage' => now()]);
+        foreach ([$replier, $poster] as $member) {
+            ChatRoster::create(['chatid' => $room->id, 'userid' => $member->id, 'lastmsgemailed' => null]);
+        }
+
+        $reply = $this->createTestChatMessage($room, $replier, [
+            'type' => 'Interested', 'refmsgid' => $post->id, 'date' => now()->subMinutes(5),
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+        ]);
+        $question = $this->createTestChatMessage($room, $freegle, [
+            'type' => 'Prompt', 'refmsgid' => $post->id, 'date' => now()->subMinutes(5), 'message' => '@Sam, before we pass your reply on: do you still want it?',
+            'processingrequired' => 0, 'processingsuccessful' => 0,
+        ]);
+        DB::table('chat_prompts')->insert($prompt + [
+            'chatmsgid' => $question->id, 'msgid' => $post->id, 'msgids' => json_encode([$post->id]), 'userid' => $replier->id,
+            'heldchatmsgid' => $reply->id, 'kind' => 'confirm_reply', 'options' => json_encode([['value' => 'yes'], ['value' => 'no']]),
+            'created_at' => now()->subMinutes(5), 'expires_at' => now()->addDays(3),
+        ]);
+
+        return [$room, $question, $replier, $poster];
+    }
+
+    private function mailsTo(User $user): int
+    {
+        return Mail::sent(ChatNotification::class)->filter(fn (ChatNotification $mail) => $mail->hasTo($user->email_preferred))->count();
+    }
+
+    public function test_an_open_reply_question_is_mailed_to_the_replier_and_never_to_the_poster(): void
+    {
+        [$room, $question, $replier, $poster] = $this->openReplyQuestion();
+
+        $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id);
+
+        $this->assertEquals(1, $this->mailsTo($replier), 'the replier is told of the question, so a reply cannot be dropped unseen');
+        $this->assertEquals(0, $this->mailsTo($poster), 'the poster is told nothing of a question about a reply they have not got');
+        $this->assertNull(ChatRoster::where('chatid', $room->id)->where('userid', $poster->id)->value('lastmsgemailed'));
+    }
+
+    public function test_a_question_that_is_over_is_not_mailed(): void
+    {
+        foreach ([['expires_at' => now()->subMinute()], ['answer' => 'no', 'answered_via' => 'button', 'answered_at' => now()]] as $prompt) {
+            [$room, , $replier, $poster] = $this->openReplyQuestion($prompt);
+
+            $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id);
+
+            $this->assertEquals(0, $this->mailsTo($replier), 'expired or answered: nothing left to ask');
+            $this->assertEquals(0, $this->mailsTo($poster));
+        }
+    }
+
+    public function test_the_question_is_mailed_to_the_poster_too_once_it_is_delivered_with_the_reply(): void
+    {
+        [$room, $question, $replier, $poster] = $this->openReplyQuestion();
+        $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id);
+        $this->assertEquals(1, $this->mailsTo($replier));
+
+        DB::table('chat_prompts')->where('chatmsgid', $question->id)->update(['answer' => 'yes', 'answered_via' => 'button', 'answered_at' => now()]);
+        DB::table('chat_messages')->where('id', $question->id)->update(['processingsuccessful' => 1]);
+        $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id);
+
+        $this->assertEquals(1, $this->mailsTo($replier), 'the replier is not mailed the same question twice');
+        $this->assertEquals(1, $this->mailsTo($poster), 'the poster gets it with the reply, as before');
+    }
+
     public function test_lockdown_released_hold_older_than_window_is_delivered_by_releasedat(): void
     {
         // Same problem, same fix as the rippling case above (plan 2026-09-27-lockdown-switch.md,
@@ -453,6 +702,478 @@ class ChatNotificationServiceTest extends TestCase
 
         DB::table('lockdown_holds')->where('id', $holdId)->update(['releasedat' => now()->subDays(3)]);
         $this->assertFalse($present(), 'a release older than the window is not re-selected');
+    }
+
+    public function test_reply_approved_after_window_is_delivered_by_approval_time(): void
+    {
+        // A reply held for chat review and approved by a moderator hours later keeps its old date, so the look-back
+        // window keyed on chat_messages.date never saw it once approved and the poster was never mailed. It is admitted
+        // by the time of the approval's log row, which approveChatMessage (Go) writes.
+        $sender = $this->createTestUser();
+        $recipient = $this->createTestUser();
+        $room = $this->createTestChatRoom($sender, $recipient, ['latestmessage' => now()]);
+        $msg = $this->createTestChatMessage($room, $sender, ['date' => now()->subDays(3), 'reviewrequired' => 1]);
+
+        $present = function () use ($room, $msg): bool {
+            $method = new \ReflectionMethod($this->service, 'getUnmailedMessages');
+            $method->setAccessible(true);
+            $rows = $method->invoke($this->service, ChatRoom::TYPE_USER2USER, $room->id, 0, 24, false);
+
+            return $rows->contains(fn ($r) => (int) $r->id === (int) $msg->id);
+        };
+
+        $this->assertFalse($present(), 'a reply still held for review is not selectable');
+
+        DB::table('chat_messages')->where('id', $msg->id)->update(['reviewrequired' => 0, 'reviewedby' => $recipient->id]);
+        $this->assertFalse($present(), 'approved with no recent approval row: outside the window, as before');
+
+        $logId = (int) DB::table('logs')->insertGetId([
+            'timestamp' => now()->subMinutes(5),
+            'type' => 'Chat',
+            'subtype' => 'Approved',
+            'user' => $sender->id,
+            'byuser' => $recipient->id,
+            'text' => "Chat message {$msg->id} approved",
+        ]);
+        $this->assertTrue($present(), 'approved within the window is delivered despite an old date');
+
+        DB::table('logs')->where('id', $logId)->update(['timestamp' => now()->subDays(2)]);
+        $this->assertFalse($present(), 'an approval older than the window is not re-selected');
+
+        DB::table('logs')->where('id', $logId)->update(['timestamp' => now()->subMinutes(5), 'text' => "Chat message {$msg->id}1 approved"]);
+        $this->assertFalse($present(), 'another message\'s approval does not admit this one');
+    }
+
+    public function test_reply_approved_after_a_later_reply_was_mailed_is_still_mailed(): void
+    {
+        // The same sender writes a reply that is held for review and then a second reply that is not. The second is
+        // mailed, which moves the recipient's lastmsgemailed past the held reply. When a moderator approves the held
+        // reply it is admitted to the selection by its approval row, and the recipient must still be mailed it: the
+        // approval log says it is now deliverable and it has not been mailed.
+        $sender = $this->createTestUser();
+        $recipient = $this->createTestUser();
+        $room = $this->createTestChatRoom($sender, $recipient, ['latestmessage' => now()]);
+
+        ChatRoster::create(['chatid' => $room->id, 'userid' => $sender->id, 'lastmsgemailed' => null]);
+        ChatRoster::create(['chatid' => $room->id, 'userid' => $recipient->id, 'lastmsgemailed' => null]);
+
+        $held = $this->createTestChatMessage($room, $sender, ['date' => now()->subDays(3), 'reviewrequired' => 1, 'message' => 'Held reply']);
+        $later = $this->createTestChatMessage($room, $sender, ['date' => now()->subMinutes(5), 'message' => 'Second reply']);
+        $this->assertGreaterThan($held->id, $later->id);
+
+        // The second reply is mailed while the first is still held.
+        $this->assertEquals(1, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals(
+            $later->id,
+            (int) ChatRoster::where('chatid', $room->id)->where('userid', $recipient->id)->value('lastmsgemailed')
+        );
+
+        // A moderator approves the held reply, as approveChatMessage in the Go API records it.
+        DB::table('chat_messages')->where('id', $held->id)->update(['reviewrequired' => 0, 'reviewedby' => $recipient->id]);
+        DB::table('logs')->insert([
+            'timestamp' => now()->subMinutes(1),
+            'type' => 'Chat',
+            'subtype' => 'Approved',
+            'user' => $sender->id,
+            'byuser' => $recipient->id,
+            'text' => "Chat message {$held->id} approved",
+        ]);
+
+        $this->assertEquals(
+            1,
+            $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id),
+            'The approved reply is mailed to the recipient even though a later reply was mailed first'
+        );
+
+        $mailedIds = Mail::sent(ChatNotification::class)
+            ->filter(fn ($mail) => $mail->recipient->id === $recipient->id)
+            ->map(fn ($mail) => (int) $mail->message->id)
+            ->all();
+        $this->assertContains((int) $held->id, $mailedIds);
+    }
+
+    /**
+     * The ids of the messages a ChatNotification was built for, for one recipient, in the order they were mailed.
+     *
+     * @return array<int, int>
+     */
+    private function mailedIdsTo(User $recipient): array
+    {
+        return Mail::sent(ChatNotification::class)
+            ->filter(fn ($mail) => (int) $mail->recipient->id === (int) $recipient->id)
+            ->map(fn ($mail) => (int) $mail->message->id)
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Record a moderator's approval of a chat message as approveChatMessage in the Go API does.
+     */
+    private function approveChatMessage(ChatMessage $message, User $sender, User $approver, int $minutesAgo = 1): void
+    {
+        DB::table('chat_messages')->where('id', $message->id)->update(['reviewrequired' => 0, 'reviewedby' => $approver->id]);
+        DB::table('logs')->insert([
+            'timestamp' => now()->subMinutes($minutesAgo),
+            'type' => 'Chat',
+            'subtype' => 'Approved',
+            'user' => $sender->id,
+            'byuser' => $approver->id,
+            'text' => "Chat message {$message->id} approved",
+        ]);
+    }
+
+    /**
+     * A chat where a reply is held for review and a later reply from the same sender is mailed first. The sender's own
+     * roster row is left with no mark, so the message's mailedtoall flag stays 0 the whole time: the exactly-once
+     * guarantee has to come from the late claim and the record of the mail, not from that flag.
+     *
+     * @return array{0: User, 1: User, 2: ChatRoom, 3: ChatMessage, 4: ChatMessage}
+     */
+    private function heldReplyThenMailedReply(array $senderAttributes = []): array
+    {
+        $sender = $this->createTestUser($senderAttributes);
+        $recipient = $this->createTestUser();
+        $room = $this->createTestChatRoom($sender, $recipient, ['latestmessage' => now()]);
+
+        ChatRoster::create(['chatid' => $room->id, 'userid' => $sender->id, 'lastmsgemailed' => null]);
+        ChatRoster::create(['chatid' => $room->id, 'userid' => $recipient->id, 'lastmsgemailed' => null]);
+
+        $held = $this->createTestChatMessage($room, $sender, ['date' => now()->subDays(3), 'reviewrequired' => 1, 'message' => 'Held reply']);
+        $later = $this->createTestChatMessage($room, $sender, ['date' => now()->subMinutes(5), 'message' => 'Second reply']);
+
+        $this->assertEquals(1, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals([(int) $later->id], $this->mailedIdsTo($recipient));
+
+        return [$sender, $recipient, $room, $held, $later];
+    }
+
+    public function test_a_late_approved_reply_is_mailed_once_across_runs_and_the_mark_stays_put(): void
+    {
+        [$sender, $recipient, $room, $held, $later] = $this->heldReplyThenMailedReply();
+
+        $this->approveChatMessage($held, $sender, $recipient);
+
+        $this->assertEquals(1, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals([(int) $later->id, (int) $held->id], $this->mailedIdsTo($recipient));
+
+        // The mark is not moved back to the late message, or the next message would replay everything after it.
+        $this->assertEquals(
+            $later->id,
+            (int) ChatRoster::where('chatid', $room->id)->where('userid', $recipient->id)->value('lastmsgemailed')
+        );
+        $this->assertEquals(1, DB::table('chat_late_mails')->where('chatmsgid', $held->id)->where('userid', $recipient->id)->count());
+
+        // Two more runs while the approval is still inside the look-back mail nothing again.
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+
+        // A new service, as a second process or the next run of the loop has, finds the same.
+        $this->assertEquals(0, (new ChatNotificationService())->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals([(int) $later->id, (int) $held->id], $this->mailedIdsTo($recipient));
+
+        // A message after the late one is mailed once, and the late one is not repeated with it.
+        $third = $this->createTestChatMessage($room, $sender, ['date' => now()->subMinutes(2), 'message' => 'Third reply']);
+        $this->assertEquals(1, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals([(int) $later->id, (int) $held->id, (int) $third->id], $this->mailedIdsTo($recipient));
+    }
+
+    public function test_a_second_process_cannot_claim_a_late_mail_that_is_already_claimed(): void
+    {
+        [$sender, $recipient, $room, $held] = $this->heldReplyThenMailedReply();
+
+        $this->approveChatMessage($held, $sender, $recipient);
+
+        // Another run has claimed the late mail but has not built it yet, so there is no mail record for it.
+        DB::table('chat_late_mails')->insert(['chatmsgid' => $held->id, 'userid' => $recipient->id]);
+
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertNotContains((int) $held->id, $this->mailedIdsTo($recipient));
+    }
+
+    public function test_a_reply_mailed_after_its_approval_is_not_mailed_again_when_a_later_reply_follows(): void
+    {
+        // The ordinary case after an approval: the reply is mailed once, and the recipient's mark then moves on past
+        // it. The approval is still inside the look-back and the message's mailedtoall is still 0 (the sender's own
+        // roster row has no mark here), so only the record of the mail stops the late path sending it a second time.
+        $sender = $this->createTestUser();
+        $recipient = $this->createTestUser();
+        $room = $this->createTestChatRoom($sender, $recipient, ['latestmessage' => now()]);
+
+        ChatRoster::create(['chatid' => $room->id, 'userid' => $sender->id, 'lastmsgemailed' => null]);
+        ChatRoster::create(['chatid' => $room->id, 'userid' => $recipient->id, 'lastmsgemailed' => null]);
+
+        $held = $this->createTestChatMessage($room, $sender, ['date' => now()->subDays(3), 'reviewrequired' => 1, 'message' => 'Held reply']);
+        $this->approveChatMessage($held, $sender, $recipient);
+
+        $this->assertEquals(1, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id), 'mailed once, in the ordinary way');
+        $this->assertEquals(
+            $held->id,
+            (int) ChatRoster::where('chatid', $room->id)->where('userid', $recipient->id)->value('lastmsgemailed')
+        );
+
+        // The mark is equal to the message, which is what the ordinary claim leaves: nothing is late.
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+
+        $next = $this->createTestChatMessage($room, $sender, ['date' => now()->subMinutes(3), 'message' => 'Next reply']);
+        $this->assertEquals(1, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id), 'the held reply is not mailed again');
+
+        $this->assertEquals([(int) $held->id, (int) $next->id], $this->mailedIdsTo($recipient));
+        $this->assertEquals(0, DB::table('chat_late_mails')->where('chatmsgid', $held->id)->count());
+    }
+
+    public function test_a_late_reply_is_not_mailed_to_its_own_author(): void
+    {
+        // The author's roster row is advanced past their own messages when they are sent, and an author who has
+        // asked for a copy of their own messages is mailed one only in the ordinary way, never late.
+        $sender = $this->createTestUser(['settings' => ['notifications' => ['email' => true, 'emailmine' => true, 'push' => false]]]);
+        $recipient = $this->createTestUser();
+        $room = $this->createTestChatRoom($sender, $recipient, ['latestmessage' => now()]);
+
+        ChatRoster::create(['chatid' => $room->id, 'userid' => $sender->id, 'lastmsgemailed' => null]);
+        ChatRoster::create(['chatid' => $room->id, 'userid' => $recipient->id, 'lastmsgemailed' => null]);
+
+        $held = $this->createTestChatMessage($room, $sender, ['date' => now()->subDays(3), 'reviewrequired' => 1, 'message' => 'Held reply']);
+        $later = $this->createTestChatMessage($room, $sender, ['date' => now()->subMinutes(5), 'message' => 'Second reply']);
+        ChatRoster::where('chatid', $room->id)->where('userid', $sender->id)->update(['lastmsgemailed' => $later->id, 'lastmsgseen' => $later->id]);
+
+        $this->assertEquals(1, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+
+        $this->approveChatMessage($held, $sender, $recipient);
+
+        $this->assertEquals(1, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals([], $this->mailedIdsTo($sender), 'the author is not mailed their own late reply');
+        $this->assertEquals([(int) $later->id, (int) $held->id], $this->mailedIdsTo($recipient));
+    }
+
+    public function test_a_message_the_mark_skipped_on_purpose_is_not_replayed(): void
+    {
+        // A recipient's mark can be moved past messages with nothing mailed for them: they replied by email, or a
+        // moderator mailed them directly. With no release event for the message nothing is late, whatever its flags.
+        $sender = $this->createTestUser();
+        $recipient = $this->createTestUser();
+        $room = $this->createTestChatRoom($sender, $recipient, ['latestmessage' => now()]);
+
+        ChatRoster::create(['chatid' => $room->id, 'userid' => $sender->id, 'lastmsgemailed' => null]);
+        ChatRoster::create(['chatid' => $room->id, 'userid' => $recipient->id, 'lastmsgemailed' => null]);
+
+        $skipped = $this->createTestChatMessage($room, $sender, ['date' => now()->subMinutes(10), 'message' => 'First reply']);
+        $last = $this->createTestChatMessage($room, $sender, ['date' => now()->subMinutes(9), 'message' => 'Second reply']);
+        ChatRoster::where('chatid', $room->id)->where('userid', $recipient->id)->update(['lastmsgemailed' => $last->id]);
+
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals([], $this->mailedIdsTo($recipient));
+        $this->assertEquals(0, DB::table('chat_late_mails')->where('chatmsgid', $skipped->id)->count());
+    }
+
+    public function test_a_late_reply_is_not_mailed_to_a_recipient_whose_provider_is_refusing_mail_and_is_when_it_stops(): void
+    {
+        [$sender, $recipient, $room, $held, $later] = $this->heldReplyThenMailedReply();
+
+        DB::table('mail_suppressions')->insert([
+            'scope' => 'address',
+            'value' => strtolower($recipient->email_preferred),
+            'reason' => '421 4.7.0 temporarily deferred',
+            'provider' => 'TestProvider',
+            'deferred_since' => now(),
+            'first_seen' => now(),
+            'last_seen' => now(),
+            'message_count' => 1,
+        ]);
+        app(\App\Services\Mail\MailSuppressionService::class)->flushCache();
+
+        $this->approveChatMessage($held, $sender, $recipient);
+
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals(0, DB::table('chat_late_mails')->where('chatmsgid', $held->id)->count(), 'a held recipient is not claimed');
+        $this->assertEquals([(int) $later->id], $this->mailedIdsTo($recipient));
+
+        // The suppression ends inside the look-back: the late reply is still owed, once.
+        DB::table('mail_suppressions')->update(['released_at' => now()]);
+        app(\App\Services\Mail\MailSuppressionService::class)->flushCache();
+
+        $this->assertEquals(1, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals([(int) $later->id, (int) $held->id], $this->mailedIdsTo($recipient));
+    }
+
+    public function test_a_rewound_mark_still_replays_in_the_ordinary_way_after_a_late_mail(): void
+    {
+        // RewindChatEmailedCommand moves a recipient's mark back below mail that could not be delivered, so that it
+        // is mailed again. That is the ordinary path and the late claim neither blocks nor repeats it.
+        [$sender, $recipient, $room, $held, $later] = $this->heldReplyThenMailedReply();
+        $this->approveChatMessage($held, $sender, $recipient);
+        $this->assertEquals(1, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+
+        ChatRoster::where('chatid', $room->id)->where('userid', $recipient->id)->update(['lastmsgemailed' => $held->id - 1]);
+
+        $this->assertEquals(2, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals(
+            [(int) $later->id, (int) $held->id, (int) $held->id, (int) $later->id],
+            $this->mailedIdsTo($recipient)
+        );
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+    }
+
+    public function test_an_approval_older_than_the_look_back_is_not_mailed_late(): void
+    {
+        [$sender, $recipient, $room, $held, $later] = $this->heldReplyThenMailedReply();
+
+        $this->approveChatMessage($held, $sender, $recipient, 60 * 48);
+
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals([(int) $later->id], $this->mailedIdsTo($recipient));
+        $this->assertEquals(0, DB::table('chat_late_mails')->count());
+    }
+
+    public function test_no_late_mail_is_sent_when_mail_tracking_is_off(): void
+    {
+        // The record of a mail is its tracking row. Without tracking there is no way to tell a message that was
+        // mailed from one that was not, so nothing is sent late rather than guessed at.
+        config(['freegle.mail.tracking_enabled' => false]);
+
+        [$sender, $recipient, $room, $held, $later] = $this->heldReplyThenMailedReply();
+        $this->approveChatMessage($held, $sender, $recipient);
+
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals([(int) $later->id], $this->mailedIdsTo($recipient));
+        $this->assertEquals(0, DB::table('chat_late_mails')->count());
+    }
+
+    public function test_a_reply_released_from_a_rippling_hold_after_a_later_reply_was_mailed_to_several_moderators(): void
+    {
+        // A member-to-volunteers chat: the member's reply is held, a second is mailed to both moderators, and the held
+        // one is released. Each moderator is mailed it once. A moderator who joined after the first run has no mark
+        // and gets it in the ordinary way. Nobody is mailed twice.
+        $member = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $post = $this->createTestMessage($member, $group);
+        $modA = $this->createTestUser();
+        $modB = $this->createTestUser();
+        $modC = $this->createTestUser();
+
+        foreach ([$modA, $modB] as $mod) {
+            Membership::create(['userid' => $mod->id, 'groupid' => $group->id, 'role' => Membership::ROLE_MODERATOR, 'added' => now()]);
+        }
+
+        $room = ChatRoom::create([
+            'chattype' => ChatRoom::TYPE_USER2MOD,
+            'user1' => $member->id,
+            'groupid' => $group->id,
+            'created' => now(),
+            'latestmessage' => now(),
+        ]);
+        ChatRoster::create(['chatid' => $room->id, 'userid' => $member->id, 'lastmsgemailed' => null]);
+
+        $held = $this->createTestChatMessage($room, $member, ['date' => now()->subHours(3), 'message' => 'Held reply']);
+        $hold = (int) DB::table('rippling_held_replies')->insertGetId([
+            'chatid' => $room->id,
+            'chatmsgid' => $held->id,
+            'msgid' => $post->id,
+            'replieruserid' => $member->id,
+            'lat' => 51.5,
+            'lng' => -0.1,
+            'status' => 'held',
+            'created_at' => now()->subHours(3),
+        ]);
+        $later = $this->createTestChatMessage($room, $member, ['date' => now()->subMinutes(5), 'message' => 'Second reply']);
+
+        $this->assertEquals(2, $this->service->notifyByEmail(ChatRoom::TYPE_USER2MOD, $room->id));
+        $this->assertEquals([(int) $later->id], $this->mailedIdsTo($modA));
+        $this->assertEquals([(int) $later->id], $this->mailedIdsTo($modB));
+
+        Membership::create(['userid' => $modC->id, 'groupid' => $group->id, 'role' => Membership::ROLE_MODERATOR, 'added' => now()]);
+        DB::table('rippling_held_replies')->where('id', $hold)->update(['status' => 'released', 'releasedat' => now()->subMinute()]);
+
+        // Mod A and Mod B late for the held reply; Mod C ordinary for the held reply and then for the second one.
+        $this->assertEquals(4, $this->service->notifyByEmail(ChatRoom::TYPE_USER2MOD, $room->id));
+        $this->assertEquals([(int) $later->id, (int) $held->id], $this->mailedIdsTo($modA));
+        $this->assertEquals([(int) $later->id, (int) $held->id], $this->mailedIdsTo($modB));
+        $this->assertEquals([(int) $held->id, (int) $later->id], $this->mailedIdsTo($modC));
+        $this->assertEquals([], $this->mailedIdsTo($member));
+
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2MOD, $room->id));
+        $this->assertEquals(2, DB::table('chat_late_mails')->where('chatmsgid', $held->id)->count());
+    }
+
+    public function test_a_reply_released_from_a_rippling_hold_is_mailed_late_in_a_volunteer_chat(): void
+    {
+        // A chat among volunteers: the other two moderators were mailed a later message while the first was held.
+        $group = $this->createTestGroup();
+        $post = $this->createTestMessage($this->createTestUser(), $group);
+        $author = $this->createTestUser();
+        $modA = $this->createTestUser();
+        $modB = $this->createTestUser();
+
+        foreach ([$author, $modA, $modB] as $mod) {
+            Membership::create(['userid' => $mod->id, 'groupid' => $group->id, 'role' => Membership::ROLE_MODERATOR, 'added' => now()]);
+        }
+
+        $room = ChatRoom::create([
+            'chattype' => ChatRoom::TYPE_MOD2MOD,
+            'groupid' => $group->id,
+            'created' => now(),
+            'latestmessage' => now(),
+        ]);
+
+        foreach ([$author, $modA, $modB] as $mod) {
+            ChatRoster::create(['chatid' => $room->id, 'userid' => $mod->id, 'lastmsgemailed' => null]);
+        }
+
+        $held = $this->createTestChatMessage($room, $author, ['date' => now()->subHours(3), 'message' => 'Held note']);
+        $hold = (int) DB::table('rippling_held_replies')->insertGetId([
+            'chatid' => $room->id,
+            'chatmsgid' => $held->id,
+            'msgid' => $post->id,
+            'replieruserid' => $author->id,
+            'lat' => 51.5,
+            'lng' => -0.1,
+            'status' => 'held',
+            'created_at' => now()->subHours(3),
+        ]);
+        $later = $this->createTestChatMessage($room, $author, ['date' => now()->subMinutes(5), 'message' => 'Second note']);
+
+        $this->assertEquals(2, $this->service->notifyByEmail(ChatRoom::TYPE_MOD2MOD, $room->id));
+
+        DB::table('rippling_held_replies')->where('id', $hold)->update(['status' => 'released', 'releasedat' => now()->subMinute()]);
+
+        $this->assertEquals(2, $this->service->notifyByEmail(ChatRoom::TYPE_MOD2MOD, $room->id));
+        $this->assertEquals([(int) $later->id, (int) $held->id], $this->mailedIdsTo($modA));
+        $this->assertEquals([(int) $later->id, (int) $held->id], $this->mailedIdsTo($modB));
+        $this->assertEquals([], $this->mailedIdsTo($author));
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_MOD2MOD, $room->id));
+    }
+
+    public function test_a_late_reply_stays_selectable_while_a_recipient_owed_it_is_held_back(): void
+    {
+        // With the sender's own mark advanced, as processing does, every roster mark is above the late message, so
+        // the mailedtoall count is 0. The flag must still stay 0 while the late mail is owed, or a recipient held
+        // back by a suppression loses it for good.
+        [$sender, $recipient, $room, $held, $later] = $this->heldReplyThenMailedReply();
+        ChatRoster::where('chatid', $room->id)->where('userid', $sender->id)->update(['lastmsgemailed' => $later->id]);
+
+        DB::table('mail_suppressions')->insert([
+            'scope' => 'address',
+            'value' => strtolower($recipient->email_preferred),
+            'reason' => '421 4.7.0 temporarily deferred',
+            'provider' => 'TestProvider',
+            'deferred_since' => now(),
+            'first_seen' => now(),
+            'last_seen' => now(),
+            'message_count' => 1,
+        ]);
+        app(\App\Services\Mail\MailSuppressionService::class)->flushCache();
+        $this->approveChatMessage($held, $sender, $recipient);
+
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals(0, (int) DB::table('chat_messages')->where('id', $held->id)->value('mailedtoall'));
+
+        DB::table('mail_suppressions')->update(['released_at' => now()]);
+        app(\App\Services\Mail\MailSuppressionService::class)->flushCache();
+
+        $this->assertEquals(1, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
+        $this->assertEquals(1, (int) DB::table('chat_messages')->where('id', $held->id)->value('mailedtoall'));
+        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2USER, $room->id));
     }
 
     public function test_notify_by_email_skips_deleted_messages(): void
@@ -831,14 +1552,14 @@ class ChatNotificationServiceTest extends TestCase
         Membership::create([
             'userid' => $moderator1->id,
             'groupid' => $group->id,
-            'role' => 'Moderator',
+            'role' => Membership::ROLE_MODERATOR,
             'added' => now(),
         ]);
 
         Membership::create([
             'userid' => $moderator2->id,
             'groupid' => $group->id,
-            'role' => 'Owner',
+            'role' => Membership::ROLE_OWNER,
             'added' => now(),
         ]);
 
@@ -890,7 +1611,7 @@ class ChatNotificationServiceTest extends TestCase
         Membership::create([
             'userid' => $moderator->id,
             'groupid' => $group->id,
-            'role' => 'Moderator',
+            'role' => Membership::ROLE_MODERATOR,
             'added' => now(),
         ]);
 
@@ -935,7 +1656,7 @@ class ChatNotificationServiceTest extends TestCase
         Membership::create([
             'userid' => $moderator->id,
             'groupid' => $group->id,
-            'role' => 'Moderator',
+            'role' => Membership::ROLE_MODERATOR,
             'added' => now(),
         ]);
 
@@ -992,7 +1713,7 @@ class ChatNotificationServiceTest extends TestCase
         Membership::create([
             'userid' => $activeMod->id,
             'groupid' => $group->id,
-            'role' => 'Moderator',
+            'role' => Membership::ROLE_MODERATOR,
             'added' => now(),
             'settings' => null,
         ]);
@@ -1001,7 +1722,7 @@ class ChatNotificationServiceTest extends TestCase
         Membership::create([
             'userid' => $backupMod->id,
             'groupid' => $group->id,
-            'role' => 'Moderator',
+            'role' => Membership::ROLE_MODERATOR,
             'added' => now(),
             'settings' => ['active' => false],
         ]);
@@ -1058,7 +1779,7 @@ class ChatNotificationServiceTest extends TestCase
         Membership::create([
             'userid' => $activeMod->id,
             'groupid' => $group->id,
-            'role' => 'Moderator',
+            'role' => Membership::ROLE_MODERATOR,
             'added' => now(),
             'settings' => ['active' => true],
         ]);
@@ -1107,7 +1828,7 @@ class ChatNotificationServiceTest extends TestCase
             Membership::create([
                 'userid' => $mod->id,
                 'groupid' => $group->id,
-                'role' => 'Moderator',
+                'role' => Membership::ROLE_MODERATOR,
                 'added' => now(),
                 'settings' => null, // Active by default.
             ]);
@@ -1171,6 +1892,62 @@ class ChatNotificationServiceTest extends TestCase
         }
     }
 
+    public function test_notify_by_email_user2mod_mod_message_to_other_mod_is_from_the_author_not_the_member(): void
+    {
+        $member = $this->createTestUser(['fullname' => 'Alice Member']);
+        $group = $this->createTestGroup();
+
+        $modA = $this->createTestUser(['fullname' => 'Mod A (author)']);
+        $modB = $this->createTestUser(['fullname' => 'Mod B (recipient)']);
+
+        foreach ([$modA, $modB] as $mod) {
+            Membership::create([
+                'userid' => $mod->id,
+                'groupid' => $group->id,
+                'role' => Membership::ROLE_MODERATOR,
+                'added' => now(),
+                'settings' => null,
+            ]);
+        }
+
+        $room = ChatRoom::create([
+            'chattype' => ChatRoom::TYPE_USER2MOD,
+            'user1' => $member->id,
+            'groupid' => $group->id,
+            'created' => now(),
+            'latestmessage' => now(),
+        ]);
+
+        ChatRoster::create([
+            'chatid' => $room->id,
+            'userid' => $member->id,
+            'lastmsgemailed' => null,
+        ]);
+
+        $this->createTestChatMessage($room, $modA, [
+            'date' => now()->subMinutes(5),
+            'message' => 'Hello from Mod A',
+        ]);
+
+        $this->service->notifyByEmail(ChatRoom::TYPE_USER2MOD, $room->id);
+
+        // Mod B reads Mod A's words, so the mail is from the author and from the volunteers, not from the member.
+        Mail::assertSent(ChatNotification::class, function ($mail) use ($modA, $modB, $member) {
+            if ($mail->recipient->id !== $modB->id) {
+                return false;
+            }
+
+            $this->assertSame($modA->id, $mail->sender->id, 'Sender is the message author, not the member');
+            $this->assertNotSame($member->id, $mail->sender->id);
+
+            $fromName = $mail->envelope()->from->name;
+            $this->assertStringNotContainsString('via', $fromName);
+            $this->assertStringContainsString('Volunteers', $fromName);
+
+            return true;
+        });
+    }
+
     public function test_notify_by_email_user2mod_active_mod_reply_notifies_other_active_not_backup(): void
     {
         $member = $this->createTestUser(['fullname' => 'Alice Member']);
@@ -1185,7 +1962,7 @@ class ChatNotificationServiceTest extends TestCase
         Membership::create([
             'userid' => $activeMod1->id,
             'groupid' => $group->id,
-            'role' => 'Moderator',
+            'role' => Membership::ROLE_MODERATOR,
             'added' => now(),
             'settings' => null,
         ]);
@@ -1194,7 +1971,7 @@ class ChatNotificationServiceTest extends TestCase
         Membership::create([
             'userid' => $activeMod2->id,
             'groupid' => $group->id,
-            'role' => 'Moderator',
+            'role' => Membership::ROLE_MODERATOR,
             'added' => now(),
             'settings' => ['active' => true],
         ]);
@@ -1203,7 +1980,7 @@ class ChatNotificationServiceTest extends TestCase
         Membership::create([
             'userid' => $backupMod->id,
             'groupid' => $group->id,
-            'role' => 'Moderator',
+            'role' => Membership::ROLE_MODERATOR,
             'added' => now(),
             'settings' => ['active' => false],
         ]);
@@ -1274,14 +2051,14 @@ class ChatNotificationServiceTest extends TestCase
         Membership::create([
             'userid' => $mod1->id,
             'groupid' => $group->id,
-            'role' => 'Moderator',
+            'role' => Membership::ROLE_MODERATOR,
             'added' => now(),
         ]);
 
         Membership::create([
             'userid' => $mod2->id,
             'groupid' => $group->id,
-            'role' => 'Moderator',
+            'role' => Membership::ROLE_MODERATOR,
             'added' => now(),
         ]);
 
@@ -1333,7 +2110,7 @@ class ChatNotificationServiceTest extends TestCase
             Membership::create([
                 'userid' => $mod->id,
                 'groupid' => $group->id,
-                'role' => 'Moderator',
+                'role' => Membership::ROLE_MODERATOR,
                 'added' => now(),
             ]);
         }
@@ -1397,7 +2174,7 @@ class ChatNotificationServiceTest extends TestCase
             Membership::create([
                 'userid' => $mod->id,
                 'groupid' => $group->id,
-                'role' => 'Moderator',
+                'role' => Membership::ROLE_MODERATOR,
                 'added' => now(),
             ]);
         }
@@ -1449,7 +2226,7 @@ class ChatNotificationServiceTest extends TestCase
             Membership::create([
                 'userid' => $mod->id,
                 'groupid' => $group->id,
-                'role' => 'Moderator',
+                'role' => Membership::ROLE_MODERATOR,
                 'added' => now(),
             ]);
         }
@@ -1495,7 +2272,7 @@ class ChatNotificationServiceTest extends TestCase
             Membership::create([
                 'userid' => $mod->id,
                 'groupid' => $group->id,
-                'role' => 'Moderator',
+                'role' => Membership::ROLE_MODERATOR,
                 'added' => now(),
             ]);
         }
@@ -1539,7 +2316,7 @@ class ChatNotificationServiceTest extends TestCase
             Membership::create([
                 'userid' => $mod->id,
                 'groupid' => $group->id,
-                'role' => 'Moderator',
+                'role' => Membership::ROLE_MODERATOR,
                 'added' => now(),
             ]);
         }
@@ -1862,7 +2639,7 @@ class ChatNotificationServiceTest extends TestCase
         Membership::create([
             'userid' => $moderator->id,
             'groupid' => $group->id,
-            'role' => 'Moderator',
+            'role' => Membership::ROLE_MODERATOR,
             'added' => now(),
         ]);
 

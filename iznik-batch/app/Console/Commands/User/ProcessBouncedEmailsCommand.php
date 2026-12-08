@@ -8,10 +8,19 @@ use App\Services\UserManagementService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:bounced')]
 class ProcessBouncedEmailsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Bounce Processing';
+
+    const CRON_TAB_CATEGORY = 'Email — Bounces';
+
+    const CRON_TAB_DESCRIPTION = 'Processes bounced emails and marks addresses as invalid';
+
     use PreventsOverlapping;
 
     protected $signature = 'mail:bounced {--dry-run : Show what would be processed without making changes}';

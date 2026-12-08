@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/rippling"
 	"github.com/freegle/iznik-server-go/user"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -26,7 +28,7 @@ func mergeUsers(t *testing.T, adminToken string, id1, id2 uint64) int {
 // mergeAdminSetup creates an Admin user and returns (adminID, adminToken).
 func mergeAdminSetup(t *testing.T, prefix string) (uint64, string) {
 	t.Helper()
-	adminID := CreateTestUser(t, prefix+"_admin", "Admin")
+	adminID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_ADMIN)
 	_, token := CreateTestSession(t, adminID)
 	return adminID, token
 }
@@ -38,8 +40,8 @@ func TestMergeEmailsTransferred(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 
 	var count int64
 	db.Raw("SELECT COUNT(*) FROM users_emails WHERE userid = ?", id1).Scan(&count)
@@ -60,8 +62,8 @@ func TestMergeEmailPreferredWinsForId2(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 
 	db.Exec("UPDATE users_emails SET preferred = 1 WHERE userid = ?", id1)
 	db.Exec("UPDATE users_emails SET preferred = 1 WHERE userid = ?", id2)
@@ -83,17 +85,17 @@ func TestMergeMembershipTransferred(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, id1, groupID, "Member")
+	CreateTestMembership(t, id1, groupID, utils.ROLE_MEMBER)
 
 	status := mergeUsers(t, adminToken, id1, id2)
 	assert.Equal(t, 200, status, "merge request should succeed")
 
 	var role string
 	db.Raw("SELECT role FROM memberships WHERE userid = ? AND groupid = ?", id2, groupID).Scan(&role)
-	assert.Equal(t, "Member", role, "id2 should inherit id1's membership")
+	assert.Equal(t, utils.ROLE_MEMBER, role, "id2 should inherit id1's membership")
 
 	var count int64
 	db.Raw("SELECT COUNT(*) FROM memberships WHERE userid = ?", id1).Scan(&count)
@@ -105,18 +107,18 @@ func TestMergeMembershipRoleTakesMax(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, id1, groupID, "Moderator")
-	CreateTestMembership(t, id2, groupID, "Member")
+	CreateTestMembership(t, id1, groupID, utils.ROLE_MODERATOR)
+	CreateTestMembership(t, id2, groupID, utils.ROLE_MEMBER)
 
 	status := mergeUsers(t, adminToken, id1, id2)
 	assert.Equal(t, 200, status, "merge request should succeed")
 
 	var role string
 	db.Raw("SELECT role FROM memberships WHERE userid = ? AND groupid = ?", id2, groupID).Scan(&role)
-	assert.Equal(t, "Moderator", role, "merged user should have the higher role")
+	assert.Equal(t, utils.ROLE_MODERATOR, role, "merged user should have the higher role")
 }
 
 func TestMergeMembershipConflictTakesOlderDate(t *testing.T) {
@@ -124,12 +126,12 @@ func TestMergeMembershipConflictTakesOlderDate(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	groupID := CreateTestGroup(t, prefix)
 
-	db.Exec(fmt.Sprintf("INSERT INTO memberships (userid, groupid, role, added) VALUES (%d, %d, 'Member', '2013-01-01 00:00:00')", id1, groupID))
-	db.Exec(fmt.Sprintf("INSERT INTO memberships (userid, groupid, role, added) VALUES (%d, %d, 'Member', NOW())", id2, groupID))
+	db.Exec("INSERT INTO memberships (userid, groupid, role, added) VALUES (?, ?, ?, '2013-01-01 00:00:00')", id1, groupID, utils.ROLE_MEMBER)
+	db.Exec("INSERT INTO memberships (userid, groupid, role, added) VALUES (?, ?, ?, NOW())", id2, groupID, utils.ROLE_MEMBER)
 
 	status := mergeUsers(t, adminToken, id1, id2)
 	assert.Equal(t, 200, status, "merge request should succeed")
@@ -139,6 +141,131 @@ func TestMergeMembershipConflictTakesOlderDate(t *testing.T) {
 	assert.Equal(t, "2013-01-01", added, "merged user should have the older joined date")
 }
 
+// added_origin says how the row was created, so it follows the row whose added date is kept.
+// The merged membership is implicit only if both were: either account having chosen the group
+// is enough.
+func TestMergeMembershipConflictTakesTheOlderOriginAndTheLowerImplicit(t *testing.T) {
+	prefix := uniquePrefix("merge_origin")
+	db := database.DBConn
+	_, adminToken := mergeAdminSetup(t, prefix)
+
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
+	groupID := CreateTestGroup(t, prefix)
+
+	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
+		"VALUES (?, ?, ?, '2013-01-01 00:00:00', 'manual', 0, 0)", id1, groupID, utils.ROLE_MEMBER)
+	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
+		"VALUES (?, ?, ?, NOW(), 'rippled', 1, 1)", id2, groupID, utils.ROLE_MEMBER)
+
+	assert.Equal(t, 200, mergeUsers(t, adminToken, id1, id2))
+
+	var origin string
+	var implicit, rippled int
+	db.Raw("SELECT added_origin, implicit, rippled FROM memberships WHERE userid = ? AND groupid = ?", id2, groupID).
+		Row().Scan(&origin, &implicit, &rippled)
+	assert.Equal(t, "manual", origin, "the older row's origin goes with its added date")
+	assert.Equal(t, 0, implicit)
+	assert.Equal(t, 0, rippled)
+	assert.Equal(t, int64(1), becameOrdinaryLogs(t, id2, groupID, "rippled"), "the ripple join became ordinary")
+}
+
+// A TrashNothing placement merged with a newer membership the member chose keeps its origin, as
+// the older row, and becomes ordinary. The log says so, as every other clear does, and says it
+// was a TrashNothing placement.
+func TestMergeMembershipConflictLogsAPlacementMadeOrdinary(t *testing.T) {
+	prefix := uniquePrefix("merge_origin_log")
+	db := database.DBConn
+	_, adminToken := mergeAdminSetup(t, prefix)
+
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
+	groupID := CreateTestGroup(t, prefix)
+
+	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
+		"VALUES (?, ?, ?, '2013-01-01 00:00:00', 'tn_unaddressed', 1, 0)", id1, groupID, utils.ROLE_MEMBER)
+	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
+		"VALUES (?, ?, ?, NOW(), 'manual', 0, 0)", id2, groupID, utils.ROLE_MEMBER)
+
+	assert.Equal(t, 200, mergeUsers(t, adminToken, id1, id2))
+
+	var origin string
+	var implicit int
+	db.Raw("SELECT added_origin, implicit FROM memberships WHERE userid = ? AND groupid = ?", id2, groupID).
+		Row().Scan(&origin, &implicit)
+	assert.Equal(t, "tn_unaddressed", origin)
+	assert.Equal(t, 0, implicit)
+	assert.Equal(t, int64(1), becameOrdinaryLogs(t, id2, groupID, "tn_unaddressed"),
+		"the log says it was a TrashNothing placement")
+}
+
+// becameOrdinaryLogs counts the merge's "became ordinary" rows for a placement made with origin.
+func becameOrdinaryLogs(t *testing.T, userid, groupid uint64, origin string) int64 {
+	t.Helper()
+	var n int64
+	database.DBConn.Table("logs").
+		Where("user = ? AND groupid = ? AND type = 'Group' AND subtype = 'Joined' AND text = ?",
+			userid, groupid, rippling.BecameOrdinaryText(origin, rippling.ReasonMerged)).
+		Count(&n)
+	return n
+}
+
+// An older ripple join and a newer TN placement merge to a TN placement: a state ingestion
+// writes. The older row's origin with the lower rippled would be a ripple-origin row with
+// rippled = 0, which no writer makes and which ripple clean-up would delete.
+func TestMergeMembershipConflictOfARippleJoinAndATNPlacementIsATNPlacement(t *testing.T) {
+	prefix := uniquePrefix("merge_origin_keep")
+	db := database.DBConn
+	_, adminToken := mergeAdminSetup(t, prefix)
+
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
+	groupID := CreateTestGroup(t, prefix)
+
+	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
+		"VALUES (?, ?, ?, NOW(), 'tn_unaddressed', 1, 0)", id1, groupID, utils.ROLE_MEMBER)
+	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
+		"VALUES (?, ?, ?, '2013-01-01 00:00:00', 'rippled', 1, 1)", id2, groupID, utils.ROLE_MEMBER)
+
+	assert.Equal(t, 200, mergeUsers(t, adminToken, id1, id2))
+
+	var origin string
+	var implicit, rippled int
+	db.Raw("SELECT added_origin, implicit, rippled FROM memberships WHERE userid = ? AND groupid = ?", id2, groupID).
+		Row().Scan(&origin, &implicit, &rippled)
+	assert.Equal(t, "tn_unaddressed", origin)
+	assert.Equal(t, 1, implicit, "both were implicit, so the merged row still is")
+	assert.Equal(t, 0, rippled)
+}
+
+// Two ripple joins stay a ripple join.
+func TestMergeMembershipConflictOfTwoRippleJoinsIsARippleJoin(t *testing.T) {
+	prefix := uniquePrefix("merge_origin_ripples")
+	db := database.DBConn
+	_, adminToken := mergeAdminSetup(t, prefix)
+
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
+	groupID := CreateTestGroup(t, prefix)
+
+	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
+		"VALUES (?, ?, ?, NOW(), 'rippled', 1, 1)", id1, groupID, utils.ROLE_MEMBER)
+	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
+		"VALUES (?, ?, ?, '2013-01-01 00:00:00', 'rippled', 1, 1)", id2, groupID, utils.ROLE_MEMBER)
+
+	assert.Equal(t, 200, mergeUsers(t, adminToken, id1, id2))
+
+	var origin string
+	var implicit, rippled int
+	db.Raw("SELECT added_origin, implicit, rippled FROM memberships WHERE userid = ? AND groupid = ?", id2, groupID).
+		Row().Scan(&origin, &implicit, &rippled)
+	assert.Equal(t, "rippled", origin)
+	assert.Equal(t, 1, implicit)
+	assert.Equal(t, 1, rippled)
+	assert.Equal(t, int64(0), becameOrdinaryLogs(t, id2, groupID, "rippled"), "nothing became ordinary")
+	assert.Equal(t, int64(0), becameOrdinaryLogs(t, id2, groupID, "tn_unaddressed"))
+}
+
 // ── Section B: messages, history, chat rooms, sessions, logins ───────────────
 
 func TestMergeMessagesTransferred(t *testing.T) {
@@ -146,8 +273,8 @@ func TestMergeMessagesTransferred(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	groupID := CreateTestGroup(t, prefix)
 	msgID := CreateTestMessage(t, id1, groupID, "Test offer", 55.9533, -3.1883)
 
@@ -163,8 +290,8 @@ func TestMergeMessagesHistoryTransferred(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 
 	db.Exec("INSERT INTO messages_history (fromuser, msgid, arrival) VALUES (?, NULL, NOW())", id1)
 
@@ -183,8 +310,8 @@ func TestMergeLogsTransferred(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 
 	db.Exec("INSERT INTO logs (user, byuser, type, subtype, timestamp) VALUES (?, ?, 'User', 'Created', NOW())", id1, id1)
 
@@ -204,9 +331,9 @@ func TestMergeChatRoomSimpleTransfer(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
-	user3 := CreateTestUser(t, prefix+"_u3", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
+	user3 := CreateTestUser(t, prefix+"_u3", utils.SYSTEMROLE_USER)
 
 	roomID := CreateTestChatRoom(t, id1, &user3, nil, "User2User")
 
@@ -223,9 +350,9 @@ func TestMergeChatRoomDeduplicated(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
-	user3 := CreateTestUser(t, prefix+"_u3", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
+	user3 := CreateTestUser(t, prefix+"_u3", utils.SYSTEMROLE_USER)
 
 	room1 := CreateTestChatRoom(t, id1, &user3, nil, "User2User")
 	CreateTestChatMessage(t, room1, id1, "Hello from id1 a")
@@ -251,9 +378,9 @@ func TestMergeChatRosterTransferred(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
-	user3 := CreateTestUser(t, prefix+"_u3", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
+	user3 := CreateTestUser(t, prefix+"_u3", utils.SYSTEMROLE_USER)
 	room := CreateTestChatRoom(t, id1, &user3, nil, "User2User")
 	db.Exec("INSERT INTO chat_roster (chatid, userid, lastmsgseen) VALUES (?, ?, 0)", room, id1)
 
@@ -269,8 +396,8 @@ func TestMergeSessionsTransferred(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	id1SessionID, _ := CreateTestSession(t, id1)
 
 	mergeUsers(t, adminToken, id1, id2)
@@ -285,8 +412,8 @@ func TestMergeLoginsTransferred(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	db.Exec("INSERT INTO users_logins (userid, type, uid) VALUES (?, 'Facebook', ?)", id1, prefix+"_fb")
 
 	mergeUsers(t, adminToken, id1, id2)
@@ -304,8 +431,8 @@ func TestMergeUserAttributeNameFromId1(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	db.Exec("UPDATE users SET fullname = 'Alice Smith', firstname = 'Alice', lastname = 'Smith' WHERE id = ?", id1)
 	db.Exec("UPDATE users SET fullname = NULL, firstname = NULL, lastname = NULL WHERE id = ?", id2)
 
@@ -326,8 +453,8 @@ func TestMergeUserAttributeId2NamePreserved(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	db.Exec("UPDATE users SET fullname = 'Old Name' WHERE id = ?", id1)
 	db.Exec("UPDATE users SET fullname = 'Alice Smith' WHERE id = ?", id2)
 
@@ -343,14 +470,14 @@ func TestMergeSystemroleTakesMax(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "Support")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_SUPPORT)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 
 	mergeUsers(t, adminToken, id1, id2)
 
 	var role string
 	db.Raw("SELECT systemrole FROM users WHERE id = ?", id2).Scan(&role)
-	assert.Equal(t, "Support", role, "id2 should have the higher systemrole after merge")
+	assert.Equal(t, utils.SYSTEMROLE_SUPPORT, role, "id2 should have the higher systemrole after merge")
 }
 
 func TestMergeAddedDateTakesOldest(t *testing.T) {
@@ -358,8 +485,8 @@ func TestMergeAddedDateTakesOldest(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	db.Exec("UPDATE users SET added = '2010-01-01 00:00:00' WHERE id = ?", id1)
 	db.Exec("UPDATE users SET added = '2020-01-01 00:00:00' WHERE id = ?", id2)
 
@@ -375,8 +502,8 @@ func TestMergeDonationsTransferred(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	db.Exec("INSERT INTO users_donations (userid, type, Payer, PayerDisplayName, GrossAmount, source) VALUES (?, 'Stripe', 'Test', 'Test', 10.00, 'Stripe')", id1)
 
 	mergeUsers(t, adminToken, id1, id2)
@@ -394,13 +521,13 @@ func TestMergeBansHandled(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	groupID := CreateTestGroup(t, prefix)
-	bannerID := CreateTestUser(t, prefix+"_banner", "Admin")
+	bannerID := CreateTestUser(t, prefix+"_banner", utils.SYSTEMROLE_ADMIN)
 
 	db.Exec("INSERT INTO users_banned (userid, groupid, byuser) VALUES (?, ?, ?)", id1, groupID, bannerID)
-	CreateTestMembership(t, id2, groupID, "Member")
+	CreateTestMembership(t, id2, groupID, utils.ROLE_MEMBER)
 
 	mergeUsers(t, adminToken, id1, id2)
 
@@ -420,12 +547,12 @@ func TestMergeKeepsBanDates(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
-	other := CreateTestUser(t, prefix+"_other", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
+	other := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
 	groupID := CreateTestGroup(t, prefix)
 	group2ID := CreateTestGroup(t, prefix+"_g2")
-	bannerID := CreateTestUser(t, prefix+"_banner", "Admin")
+	bannerID := CreateTestUser(t, prefix+"_banner", utils.SYSTEMROLE_ADMIN)
 
 	db.Exec("INSERT INTO users_banned (userid, groupid, byuser, date) VALUES (?, ?, ?, '2020-03-04 05:06:07')", id1, groupID, bannerID)
 	db.Exec("INSERT INTO users_banned (userid, groupid, byuser, date) VALUES (?, ?, ?, '2021-08-09 10:11:12')", other, group2ID, id1)
@@ -446,8 +573,8 @@ func TestMergeGiftaidBestPeriodKept(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 
 	db.Exec("INSERT INTO giftaid (userid, period, fullname, homeaddress) VALUES (?, 'Past4YearsAndFuture', 'Alice', '1 Main St')", id1)
 	db.Exec("INSERT INTO giftaid (userid, period, fullname, homeaddress) VALUES (?, 'Declined', 'Alice', '1 Main St')", id2)
@@ -468,8 +595,8 @@ func TestMergeMergeLogEntries(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 
 	mergeUsers(t, adminToken, id1, id2)
 
@@ -502,8 +629,8 @@ func TestMergeRefusesFreegleWithTrashNothingByID(t *testing.T) {
 	prefix := uniquePrefix("merge_fd_tn")
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	fd := CreateTestUser(t, prefix+"_fd", "User")
-	tn := CreateTestUser(t, prefix+"_tn", "User")
+	fd := CreateTestUser(t, prefix+"_fd", utils.SYSTEMROLE_USER)
+	tn := CreateTestUser(t, prefix+"_tn", utils.SYSTEMROLE_USER)
 	stampTN(tn, 991001)
 
 	assert.Equal(t, 400, mergeUsers(t, adminToken, fd, tn))
@@ -519,8 +646,8 @@ func TestMergeRefusesFreegleWithTrashNothingPreferredEmail(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	fd := CreateTestUser(t, prefix+"_fd", "User")
-	tn := CreateTestUser(t, prefix+"_tn", "User")
+	fd := CreateTestUser(t, prefix+"_fd", utils.SYSTEMROLE_USER)
+	tn := CreateTestUser(t, prefix+"_tn", utils.SYSTEMROLE_USER)
 	db.Exec("UPDATE users_emails SET preferred = 0 WHERE userid = ?", tn)
 	db.Exec("INSERT INTO users_emails (userid, email, preferred) VALUES (?, ?, 1)", tn, prefix+"-g1@user.trashnothing.com")
 
@@ -533,8 +660,8 @@ func TestMergeRefusesTwoDifferentTrashNothingMembers(t *testing.T) {
 	prefix := uniquePrefix("merge_tn_tn")
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	a := CreateTestUser(t, prefix+"_a", "User")
-	b := CreateTestUser(t, prefix+"_b", "User")
+	a := CreateTestUser(t, prefix+"_a", utils.SYSTEMROLE_USER)
+	b := CreateTestUser(t, prefix+"_b", utils.SYSTEMROLE_USER)
 	stampTN(a, 991002)
 	stampTN(b, 991003)
 
@@ -542,7 +669,7 @@ func TestMergeRefusesTwoDifferentTrashNothingMembers(t *testing.T) {
 	assert.True(t, userExists(a))
 	assert.True(t, userExists(b))
 
-	// The shared merge refuses it too, so the TN divergence heal cannot do it either.
+	// The shared merge refuses it too, so no caller can do it.
 	assert.Error(t, user.MergeUsersTx(database.DBConn, a, b, b))
 	assert.True(t, userExists(a))
 
@@ -551,24 +678,90 @@ func TestMergeRefusesTwoDifferentTrashNothingMembers(t *testing.T) {
 	assert.Equal(t, uint64(991002), tnA, "both ids kept")
 }
 
-// Twin repair stays possible: one account stamped, its twin not, both TrashNothing.
-func TestMergeAllowsTrashNothingTwinWithoutStamp(t *testing.T) {
+// TrashNothing accounts are never merged with each other either, even a stamped account and a twin
+// holding the same username: only a TN id says who a TN member is, and the twin has none. The twin
+// loses the address to the member TN names, and keeps its posts and chats.
+func TestMergeRefusesTrashNothingTwinWithoutStamp(t *testing.T) {
 	prefix := uniquePrefix("merge_tn_twin")
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	stamped := CreateTestUser(t, prefix+"_s", "User")
-	twin := CreateTestUser(t, prefix+"_t", "User")
+	stamped := CreateTestUser(t, prefix+"_s", utils.SYSTEMROLE_USER)
+	twin := CreateTestUser(t, prefix+"_t", utils.SYSTEMROLE_USER)
 	stampTN(stamped, 991004)
-	db.Exec("UPDATE users_emails SET preferred = 0 WHERE userid = ?", twin)
+	db.Exec("UPDATE users_emails SET preferred = 0 WHERE userid IN (?, ?)", stamped, twin)
+	db.Exec("INSERT INTO users_emails (userid, email, preferred) VALUES (?, ?, 1)", stamped, prefix+"-g1@user.trashnothing.com")
 	db.Exec("INSERT INTO users_emails (userid, email, preferred) VALUES (?, ?, 1)", twin, prefix+"-g2@user.trashnothing.com")
 
-	assert.Equal(t, 200, mergeUsers(t, adminToken, twin, stamped))
-	assert.False(t, userExists(twin))
+	assert.Equal(t, 400, mergeUsers(t, adminToken, twin, stamped))
+	assert.True(t, userExists(twin))
+	assert.True(t, userExists(stamped))
+
+	assert.Error(t, user.MergeUsersTx(db, twin, stamped, stamped), "no caller can do it")
+	assert.True(t, userExists(twin))
+}
+
+// The email-verify merge calls MergeUsersTx directly, without the moderator handler's checks, so
+// the refusal has to be in MergeUsersTx or confirming an address merges a TrashNothing account.
+func TestMergeUsersTxRefusesATrashNothingAccountWithAFreegleAccount(t *testing.T) {
+	prefix := uniquePrefix("merge_tx_tn")
+	db := database.DBConn
+
+	fd := CreateTestUser(t, prefix+"_fd", utils.SYSTEMROLE_USER)
+	stamped := CreateTestUser(t, prefix+"_s", utils.SYSTEMROLE_USER)
+	unstamped := CreateTestUser(t, prefix+"_u", utils.SYSTEMROLE_USER)
+	stampTN(stamped, 991008)
+	db.Exec("UPDATE users_emails SET preferred = 0 WHERE userid = ?", unstamped)
+	db.Exec("INSERT INTO users_emails (userid, email, preferred) VALUES (?, ?, 1)", unstamped, prefix+"-g3@user.trashnothing.com")
+
+	assert.Error(t, user.MergeUsersTx(db, stamped, fd, fd), "a stamped TN account into a Freegle account")
+	assert.Error(t, user.MergeUsersTx(db, fd, stamped, stamped), "a Freegle account into a stamped TN account")
+	assert.Error(t, user.MergeUsersTx(db, unstamped, fd, fd), "a TN account known by its preferred address")
+	assert.True(t, userExists(fd))
+	assert.True(t, userExists(stamped))
+	assert.True(t, userExists(unstamped))
 
 	var tn uint64
 	db.Raw("SELECT COALESCE(tnuserid, 0) FROM users WHERE id = ?", stamped).Scan(&tn)
-	assert.Equal(t, uint64(991004), tn)
+	assert.Equal(t, uint64(991008), tn, "the TN id stays where it was")
+}
+
+// TN does not promise usernames are unique, but two different ones with nothing to prove they are
+// one member may be two people, and a merge cannot be undone. Neither account is a TrashNothing
+// account here (no TN id, no preferred TN address), so it is the username check that refuses.
+func TestMergeRefusesTwoTrashNothingUsernames(t *testing.T) {
+	prefix := uniquePrefix("merge_tn_two")
+	db := database.DBConn
+	_, adminToken := mergeAdminSetup(t, prefix)
+
+	a := CreateTestUser(t, prefix+"_a", utils.SYSTEMROLE_USER)
+	b := CreateTestUser(t, prefix+"_b", utils.SYSTEMROLE_USER)
+	db.Exec("INSERT INTO users_emails (userid, email, preferred) VALUES (?, ?, 0)", a, "one"+prefix+"-g1@user.trashnothing.com")
+	db.Exec("INSERT INTO users_emails (userid, email, preferred) VALUES (?, ?, 0)", b, "two"+prefix+"-g2@user.trashnothing.com")
+
+	assert.Equal(t, 400, mergeUsers(t, adminToken, b, a))
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b))
+
+	// The shared merge refuses it too, so the email-verify merge cannot do it either.
+	assert.Error(t, user.MergeUsersTx(db, b, a, a))
+	assert.True(t, userExists(b))
+}
+
+// Two Freegle accounts that each hold an address of the same TN username, not as their preferred
+// address, are not TrashNothing accounts and hold no different usernames, so nothing refuses them.
+func TestMergeAllowsOneTrashNothingUsernameOnTwoFreegleAccounts(t *testing.T) {
+	prefix := uniquePrefix("merge_tn_one")
+	db := database.DBConn
+	_, adminToken := mergeAdminSetup(t, prefix)
+
+	a := CreateTestUser(t, prefix+"_a", utils.SYSTEMROLE_USER)
+	b := CreateTestUser(t, prefix+"_b", utils.SYSTEMROLE_USER)
+	db.Exec("INSERT INTO users_emails (userid, email, preferred) VALUES (?, ?, 0)", a, prefix+"-g1@user.trashnothing.com")
+	db.Exec("INSERT INTO users_emails (userid, email, preferred) VALUES (?, ?, 0)", b, prefix+"-g2@user.trashnothing.com")
+
+	assert.Equal(t, 200, mergeUsers(t, adminToken, b, a))
+	assert.False(t, userExists(b))
 }
 
 // A member's answers to the UX questions move with them on a merge. Where both accounts answered
@@ -577,8 +770,8 @@ func TestMergeUxPromptResponsesTransferred(t *testing.T) {
 	prefix := uniquePrefix("merge_uxresp")
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 
 	cleanup := func() {
 		db.Exec("DELETE r FROM ux_prompt_responses r INNER JOIN ux_prompts p ON p.id = r.prompt_id WHERE p.question LIKE ?", prefix+"%")
@@ -619,8 +812,8 @@ func TestMergeChatRoomUser2ModDeduplicated(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	groupID := CreateTestGroup(t, prefix)
 
 	room1 := CreateTestChatRoom(t, id1, nil, &groupID, "User2Mod")
@@ -651,8 +844,8 @@ func TestMergeChatRoomBetweenThePairIsDeleted(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 
 	direct := CreateTestChatRoom(t, id1, &id2, nil, "User2User")
 	CreateTestChatMessage(t, direct, id1, "talking to my other account")
@@ -676,9 +869,9 @@ func TestMergeChatRoomDuplicateCarriesRosterAndReferences(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
-	user3 := CreateTestUser(t, prefix+"_u3", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
+	user3 := CreateTestUser(t, prefix+"_u3", utils.SYSTEMROLE_USER)
 	groupID := CreateTestGroup(t, prefix)
 
 	room1 := CreateTestChatRoom(t, id1, &user3, nil, "User2User")
@@ -712,8 +905,8 @@ func TestMergeRefusedWhenEitherAccountOptsOut(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	db.Exec("UPDATE users SET settings = JSON_SET(COALESCE(settings, '{}'), '$.canmerge', false) WHERE id = ?", id2)
 
 	assert.Equal(t, 400, mergeUsers(t, adminToken, id1, id2))
@@ -721,7 +914,7 @@ func TestMergeRefusedWhenEitherAccountOptsOut(t *testing.T) {
 	assert.True(t, userExists(id2))
 
 	// The other way round too.
-	id3 := CreateTestUser(t, prefix+"_u3", "User")
+	id3 := CreateTestUser(t, prefix+"_u3", utils.SYSTEMROLE_USER)
 	assert.Equal(t, 400, mergeUsers(t, adminToken, id2, id3))
 	assert.True(t, userExists(id2))
 }
@@ -733,8 +926,8 @@ func TestMergeYahooidFillsBlankOnKeptAccount(t *testing.T) {
 	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
 
-	id1 := CreateTestUser(t, prefix+"_u1", "User")
-	id2 := CreateTestUser(t, prefix+"_u2", "User")
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	yahooid := fmt.Sprintf("y%d", id1)
 	db.Exec("UPDATE users SET yahooid = ? WHERE id = ?", yahooid, id1)
 	db.Exec("UPDATE users SET yahooid = NULL WHERE id = ?", id2)
@@ -744,4 +937,37 @@ func TestMergeYahooidFillsBlankOnKeptAccount(t *testing.T) {
 	var got string
 	db.Raw("SELECT COALESCE(yahooid, '') FROM users WHERE id = ?", id2).Scan(&got)
 	assert.Equal(t, yahooid, got, "the kept account should take the discarded account's yahooid")
+}
+
+// Support may merge any accounts that do not hold a higher system role than Support. A merge keeps the
+// higher system role, so merging an Admin account into a Support one would make Support an Admin.
+func TestMergeSupportCannotInvolveAnAdminAccount(t *testing.T) {
+	prefix := uniquePrefix("merge_supcap")
+	db := database.DBConn
+
+	supportID := CreateTestUser(t, prefix+"_support", utils.SYSTEMROLE_SUPPORT)
+	_, supportToken := CreateTestSession(t, supportID)
+	adminAccount := CreateTestUser(t, prefix+"_adminacct", utils.SYSTEMROLE_ADMIN)
+	member := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
+	otherSupport := CreateTestUser(t, prefix+"_support2", utils.SYSTEMROLE_SUPPORT)
+
+	assert.Equal(t, 403, mergeUsers(t, supportToken, adminAccount, supportID), "an Admin account into Support's own")
+	assert.Equal(t, 403, mergeUsers(t, supportToken, supportID, adminAccount), "Support's own into an Admin account")
+	assert.Equal(t, 403, mergeUsers(t, supportToken, adminAccount, member), "an Admin account into a member")
+
+	var stillAdmin int64
+	db.Raw("SELECT COUNT(*) FROM users WHERE id = ? AND systemrole = ?", adminAccount, utils.SYSTEMROLE_ADMIN).Scan(&stillAdmin)
+	assert.EqualValues(t, 1, stillAdmin, "the refused merge leaves the Admin account alone")
+	var supportRole string
+	db.Raw("SELECT systemrole FROM users WHERE id = ?", supportID).Scan(&supportRole)
+	assert.Equal(t, utils.SYSTEMROLE_SUPPORT, supportRole, "Support is not raised to Admin")
+
+	assert.Equal(t, 200, mergeUsers(t, supportToken, member, supportID), "an ordinary member into Support")
+	member2 := CreateTestUser(t, prefix+"_member2", utils.SYSTEMROLE_USER)
+	assert.Equal(t, 200, mergeUsers(t, supportToken, otherSupport, member2), "a Support account")
+
+	_, adminToken := mergeAdminSetup(t, prefix)
+	a2 := CreateTestUser(t, prefix+"_a2", utils.SYSTEMROLE_ADMIN)
+	m3 := CreateTestUser(t, prefix+"_m3", utils.SYSTEMROLE_USER)
+	assert.Equal(t, 200, mergeUsers(t, adminToken, a2, m3), "Admin may merge an Admin account")
 }

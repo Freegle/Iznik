@@ -6,10 +6,19 @@ use App\Services\NewsfeedModNotifService;
 use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:newsfeed-mod-notif')]
 class NewsfeedModNotifCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Newsfeed Mod Notify';
+
+    const CRON_TAB_CATEGORY = 'Newsfeed';
+
+    const CRON_TAB_DESCRIPTION = 'Notifies group mods about new chitchat (newsfeed) posts from their members since they last looked';
+
     use LogsBatchJob;
 
     protected $signature = 'mail:newsfeed-mod-notif

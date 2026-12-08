@@ -112,6 +112,9 @@ echo "Clearing application caches..."
 php artisan cache:clear || true
 php artisan config:clear || true
 
+# Publish this container's schedule to the SysAdmin Cron Jobs tab, so a deploy shows its own jobs.
+php artisan cron:publish-tab || true
+
 echo "=== Laravel batch container ready ==="
 
 # Create ready marker file to signal healthcheck that startup is complete

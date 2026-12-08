@@ -24,7 +24,13 @@
                with a solid band of the post's own colour. -->
           <div class="title-bar d-lg-none">
             <div class="title-row">
-              <div class="title-content">
+              <component
+                :is="canToggleText ? 'button' : 'div'"
+                class="title-content"
+                :class="{ 'title-toggle': canToggleText }"
+                v-bind="toggleBindings"
+                @click="canToggleText && toggleText()"
+              >
                 <MessageTag
                   :id="message.id"
                   :inline="true"
@@ -35,14 +41,19 @@
                      already know where it is; it goes in the meta line
                      instead of eating the title. -->
                 <span class="title-subject">{{ subjectItemName }}</span>
-                <b-badge
-                  v-if="message.availablenow > 1"
-                  variant="info"
-                  class="title-count"
-                >
-                  {{ message.availablenow }} available
-                </b-badge>
-              </div>
+                <MessageAvailability
+                  :availablenow="message.availablenow"
+                  :partgone="message.partgone"
+                  :availableinitially="message.availableinitially"
+                  :bulkcount="message.bulkcount"
+                  badge-class="title-count"
+                />
+                <v-icon
+                  v-if="canToggleText"
+                  :icon="textOpen ? 'chevron-up' : 'chevron-down'"
+                  class="title-toggle-icon"
+                />
+              </component>
               <div class="photo-actions">
                 <button class="photo-action-btn" @click.stop="share">
                   <v-icon icon="share-alt" />
@@ -176,6 +187,7 @@
                         >{{ strippedSubject }}
                         <MessageAvailability
                           :availablenow="message.availablenow"
+                          :partgone="message.partgone"
                           :availableinitially="message.availableinitially"
                           :bulkcount="message.bulkcount"
                           badge-class="ms-1"
@@ -237,7 +249,13 @@
               <!-- Title row with edit button inline -->
               <div class="desktop-header-row">
                 <div class="desktop-title-area">
-                  <div class="desktop-title-row">
+                  <component
+                    :is="canToggleText ? 'button' : 'div'"
+                    class="desktop-title-row"
+                    :class="{ 'title-toggle': canToggleText }"
+                    v-bind="toggleBindings"
+                    @click="canToggleText && toggleText()"
+                  >
                     <MessageTag
                       :id="message.id"
                       :inline="true"
@@ -247,12 +265,18 @@
                       >{{ strippedSubject }}
                       <MessageAvailability
                         :availablenow="message.availablenow"
+                        :partgone="message.partgone"
                         :availableinitially="message.availableinitially"
                         :bulkcount="message.bulkcount"
                         badge-class="ms-1"
                         badge-style="font-size: 0.7em; vertical-align: middle"
                     /></span>
-                  </div>
+                    <v-icon
+                      v-if="canToggleText"
+                      :icon="textOpen ? 'chevron-up' : 'chevron-down'"
+                      class="title-toggle-icon"
+                    />
+                  </component>
                   <div class="desktop-info">
                     <template v-if="message.area">
                       <v-icon icon="map-marker-alt" class="me-1" />
@@ -319,6 +343,15 @@
                   Unpromise
                 </button>
               </div>
+
+              <!-- Auto-repost hint (desktop). It sits here, not under the
+                   card, so the card stays the height of the photo. -->
+              <p
+                v-if="!replies?.length && willAutoRepost"
+                class="desktop-no-replies"
+              >
+                No replies yet. Will auto-repost {{ canrepostatago }}.
+              </p>
 
               <!-- Action buttons at bottom -->
               <div v-if="!rejected" class="desktop-actions">
@@ -394,6 +427,12 @@
                 </button>
               </div>
             </div>
+          </div>
+
+          <!-- The post's own text. The post page always shows it; on My Posts the
+               title opens and closes it. -->
+          <div v-if="showText" :id="textId" class="my-message-text">
+            <MessageTextBody :id="message.id" />
           </div>
 
           <!-- Promised line - mobile only. The desktop panel above has its own banner;
@@ -496,6 +535,10 @@
             </button>
           </div>
 
+          <!-- An OFFER the server split into items: undo, edit, and each item
+               marked TAKEN on its own. -->
+          <MyMessageItems :id="id" @all-taken="outcome('Taken')" />
+
           <!-- Replies section -->
           <div v-if="replies?.length > 0" class="replies-section">
             <div class="replies-header" @click="toggleExpanded">
@@ -547,7 +590,7 @@
               </div>
             </Transition>
           </div>
-          <div v-else-if="willAutoRepost" class="no-replies">
+          <div v-else-if="willAutoRepost" class="no-replies d-lg-none">
             <p class="text-muted small">
               No replies yet. Will auto-repost {{ canrepostatago }}.
             </p>
@@ -613,7 +656,11 @@ import { homeGroupFirst, isHomeGroup } from '~/composables/rippleStatus'
 import ProfileImage from '~/components/ProfileImage'
 import MessageTag from '~/components/MessageTag'
 import OurUploadedImage from '~/components/OurUploadedImage'
+import MessageTextBody from '~/components/MessageTextBody'
 
+const MyMessageItems = defineAsyncComponent(
+  () => import('./MyMessageItems.vue')
+)
 const MyMessageReply = defineAsyncComponent(
   () => import('./MyMessageReply.vue')
 )
@@ -642,6 +689,13 @@ const props = defineProps({
     required: true,
   },
   expand: {
+    type: Boolean,
+    required: false,
+    default: false,
+  },
+  // The post's own page, which always shows the post's text. My Posts sets expand (replies open when there
+  // are few posts), so expand cannot mean this.
+  postPage: {
     type: Boolean,
     required: false,
     default: false,
@@ -685,6 +739,28 @@ const postLocation = computed(
 // Start visible immediately if data is already in the store (prefetched before mount)
 const visible = ref(!!messageStore.byId(props.id))
 const expanded = ref(false)
+
+// The post's own text. A poster could not read it on a phone: the card had none and the title did nothing
+// when tapped. The post page always shows it; on My Posts the title opens and closes it.
+const textOpen = ref(false)
+const hasText = computed(() => !!message.value?.textbody?.trim())
+const canToggleText = computed(() => hasText.value && !props.postPage)
+const showText = computed(
+  () => hasText.value && (props.postPage || textOpen.value)
+)
+const textId = computed(() => `my-message-text-${props.id}`)
+const toggleBindings = computed(() =>
+  canToggleText.value
+    ? {
+        type: 'button',
+        'aria-expanded': String(textOpen.value),
+        'aria-controls': textId.value,
+      }
+    : {}
+)
+function toggleText() {
+  textOpen.value = !textOpen.value
+}
 const showOutcomeModal = ref(false)
 const outcomeType = ref(null)
 const showEditModal = ref(false)
@@ -1125,6 +1201,15 @@ onMounted(async () => {
     showOutcomeModal.value = true
   } else if (props.action === 'repost') {
     repost()
+  } else if (props.action === 'promise') {
+    // The Promised button in the chase-up and auto-repost mails lands here. Only an Offer with no
+    // outcome can be promised; for anything else we just show the post.
+    const msg = message.value || (await messageStore.fetch(props.id, true))
+
+    if (msg?.type === 'Offer' && !msg?.outcomes?.length) {
+      await chatStore.fetchChats()
+      showPromiseModal.value = true
+    }
   }
 })
 </script>
@@ -1175,10 +1260,14 @@ onMounted(async () => {
   overflow: hidden;
 }
 
+/* At lg+ the photo is as tall as the details beside it, and never less than a
+   square. A fixed height left a blank strip under the photo whenever the
+   details wrapped onto more lines. */
 .photo-section {
   @include media-breakpoint-up(lg) {
+    display: flex;
     width: 200px;
-    height: 200px;
+    min-height: 200px;
     flex-shrink: 0;
   }
 }
@@ -1200,7 +1289,8 @@ onMounted(async () => {
 
   @include media-breakpoint-up(lg) {
     width: 200px;
-    height: 200px;
+    height: auto;
+    min-height: 200px;
     padding-bottom: 0;
   }
 }
@@ -1215,7 +1305,7 @@ onMounted(async () => {
 
   @include media-breakpoint-up(lg) {
     width: 200px;
-    height: 200px;
+    height: 100%;
   }
 }
 
@@ -1237,7 +1327,7 @@ onMounted(async () => {
     top: 0;
     left: 0;
     width: 200px;
-    height: 200px;
+    height: 100%;
   }
 }
 
@@ -1380,6 +1470,12 @@ onMounted(async () => {
   border-radius: var(--radius-sm, 0.375rem);
   font-size: 0.85rem;
   color: $color-blue--1;
+}
+
+.desktop-no-replies {
+  margin: 0;
+  font-size: 0.85rem;
+  color: $color-gray--normal;
 }
 
 .desktop-actions {
@@ -1941,5 +2037,29 @@ onMounted(async () => {
   opacity: 1;
   max-height: 2000px;
   transform: translateY(0);
+}
+
+/* The title opens the post's text. As a button it keeps the look it had as a heading. */
+.title-toggle {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.title-toggle-icon {
+  flex-shrink: 0;
+  margin-left: 0.25rem;
+  opacity: 0.8;
+}
+
+.my-message-text {
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid $color-gray--light;
+  overflow-wrap: anywhere;
 }
 </style>

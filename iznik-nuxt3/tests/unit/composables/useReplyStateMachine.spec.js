@@ -46,6 +46,8 @@ let mockDraftMessage = null
 let mockDraftCollect = null
 let mockDraftEmail = null
 let mockDraftAt = null
+let mockReplyImage = null
+let mockDraftImage = null
 
 vi.mock('~/stores/reply', () => ({
   useReplyStore: () => ({
@@ -93,6 +95,15 @@ vi.mock('~/stores/reply', () => ({
     },
     get draftAt() {
       return mockDraftAt
+    },
+    get draftImage() {
+      return mockDraftImage
+    },
+    get replyImage() {
+      return mockReplyImage
+    },
+    set replyImage(v) {
+      mockReplyImage = v
     },
     clearReply: mockClearReply,
     saveDraft: mockSaveDraft,
@@ -285,13 +296,18 @@ beforeEach(() => {
   mockDraftCollect = null
   mockDraftEmail = null
   mockDraftAt = null
-  mockSaveDraft.mockImplementation(({ msgId, message, collect, email }) => {
-    mockDraftMsgId = msgId
-    mockDraftMessage = message
-    mockDraftCollect = collect
-    mockDraftEmail = email
-    mockDraftAt = Date.now()
-  })
+  mockReplyImage = null
+  mockDraftImage = null
+  mockSaveDraft.mockImplementation(
+    ({ msgId, message, collect, email, image }) => {
+      mockDraftMsgId = msgId
+      mockDraftMessage = message
+      mockDraftCollect = collect
+      mockDraftEmail = email
+      mockDraftImage = image || null
+      mockDraftAt = Date.now()
+    }
+  )
   mockClearDraft.mockImplementation(() => {
     mockDraftMsgId = null
     mockDraftMessage = null
@@ -776,7 +792,35 @@ describe('draft persistence (typing survives close/reopen)', () => {
       message: 'Yes please',
       collect: 'Weekday evenings',
       email: 'someone@example.com',
+      image: null,
     })
+  })
+
+  it('persists a photo even before anything is typed', async () => {
+    const { result } = mountComposable()
+    result.initialize()
+
+    const image = { id: 321, paththumb: 'https://example.com/t.jpg' }
+    result.replyImage.value = image
+    await flushPromises()
+    vi.advanceTimersByTime(400)
+
+    expect(mockSaveDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ msgId: MSG_ID, image })
+    )
+  })
+
+  it('restores a photo-only draft on reopen', () => {
+    const image = { id: 321, paththumb: 'https://example.com/t.jpg' }
+    mockDraftMsgId = MSG_ID
+    mockDraftImage = image
+    mockDraftAt = Date.now() - 60 * 1000
+
+    const { result } = mountComposable()
+    result.initialize()
+
+    expect(result.state.value).toBe(ReplyState.COMPOSING)
+    expect(result.replyImage.value).toEqual(image)
   })
 
   it('clears the draft when the user empties every field', async () => {
@@ -1210,7 +1254,7 @@ describe('handleJoinGroup (via submit with logged-in user)', () => {
     result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
     await doLoggedInSubmit(result)
 
-    expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(10, 200, false)
+    expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(10, 200, 'replied')
     expect(result.state.value).toBe(ReplyState.COMPLETED)
   })
 
@@ -1255,6 +1299,31 @@ describe('handleJoinGroup (via submit with logged-in user)', () => {
     await doLoggedInSubmit(result)
 
     expect(result.state.value).toBe(ReplyState.ERROR)
+  })
+
+  it('does not leave a reply that ended in ERROR armed to send on the next page load', async () => {
+    mockMeValue = { id: 10 }
+    mockMyidValue = 10
+    mockMyGroupsValue = {}
+    mockMessageFetch.mockResolvedValue({
+      id: MSG_ID,
+      groups: [{ groupid: 200 }],
+    })
+    mockAuthStore.joinGroup.mockRejectedValue(new Error('banned'))
+
+    const { result } = mountComposable()
+    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
+    await doLoggedInSubmit(result)
+
+    expect(result.state.value).toBe(ReplyState.ERROR)
+    // useReplyToPost sends whatever sits in these three fields for a
+    // logged-in member, so after an error they must be empty.
+    expect(mockReplyMsgId).toBeNull()
+    expect(mockReplyMessage).toBeNull()
+    expect(mockReplyingAt).toBeNull()
+    // The text is kept as a draft so the member can retry.
+    expect(mockDraftMsgId).toBe(MSG_ID)
+    expect(mockDraftMessage).toBe('My reply')
   })
 
   it('triggers auth error flow when message fetch returns 401', async () => {
@@ -1370,7 +1439,7 @@ describe('handleJoinGroup: closest-group selection for multi-group posts', () =>
     expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(
       10,
       GROUP_CLOSEST.id,
-      false
+      'replied'
     )
     expect(result.state.value).toBe(ReplyState.COMPLETED)
   })
@@ -1396,7 +1465,7 @@ describe('handleJoinGroup: closest-group selection for multi-group posts', () =>
     expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(
       10,
       GROUP_MEDIUM.id,
-      false
+      'replied'
     )
     expect(result.state.value).toBe(ReplyState.COMPLETED)
     // No location known, so there's nothing to look distances up against.
@@ -1420,7 +1489,7 @@ describe('handleJoinGroup: closest-group selection for multi-group posts', () =>
     expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(
       10,
       GROUP_CLOSEST.id,
-      false
+      'replied'
     )
     expect(result.state.value).toBe(ReplyState.COMPLETED)
     // A single-group post has a forced answer - no need to look up distance.
@@ -1524,6 +1593,134 @@ describe('processing timeout', () => {
     // Advance past 30s timeout
     await vi.advanceTimersByTimeAsync(31000)
 
+    expect(result.state.value).toBe(ReplyState.COMPOSING)
+  })
+
+  // Logging in takes a person longer than 30 seconds (find the password, or
+  // wait for a sign-in email). The wait is not a stuck step, so it must not
+  // time out: the reply is sent as soon as the login completes.
+  it('does not time out while the member is logging in, and sends once they have', async () => {
+    mockMeValue = null
+    const mockUserAdd = vi.fn().mockResolvedValue({ password: null })
+    const chatButton = makeChatButtonRef()
+
+    const { result } = mountComposable(MSG_ID, mockUserAdd)
+    result.startTyping()
+    result.replyText.value = 'Is this still available?'
+    result.email.value = 'existing@example.com'
+    result.emailValid.value = true
+    result.setRefs({ form: makeFormRef(true), chatButton })
+
+    await result.submit()
+    await flushPromises()
+    expect(mockForceLogin.value).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+    expect(result.state.value).toBe(ReplyState.AUTHENTICATING)
+
+    mockMeValue = { id: 10 }
+    mockMyidValue = 10
+    mockMyGroupsValue = { 0: { id: 100 } }
+    await result.onLoginSuccess()
+    await flushPromises()
+
+    expect(mockReplyToPostFn).toHaveBeenCalled()
+    expect(result.state.value).toBe(ReplyState.COMPLETED)
+  })
+
+  it('does not time out while the member logs in again after a session expiry', async () => {
+    mockMeValue = null
+    const authError = Object.assign(new Error('not logged in'), { status: 401 })
+    const mockUserAdd = vi.fn().mockRejectedValue(authError)
+
+    const { result } = mountComposable(MSG_ID, mockUserAdd)
+    result.startTyping()
+    result.replyText.value = 'Test'
+    result.email.value = 'test@example.com'
+    result.emailValid.value = true
+    result.setRefs({ form: makeFormRef(true) })
+
+    await result.submit()
+    await flushPromises()
+    expect(mockForceLogin.value).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+    expect(result.state.value).toBe(ReplyState.AUTHENTICATING)
+  })
+
+  it('returns to the reply form if the login modal goes away without a login', async () => {
+    mockMeValue = null
+    const mockUserAdd = vi.fn().mockResolvedValue({ password: null })
+
+    const { result } = mountComposable(MSG_ID, mockUserAdd)
+    result.startTyping()
+    result.replyText.value = 'Is this still available?'
+    result.email.value = 'existing@example.com'
+    result.emailValid.value = true
+    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
+
+    await result.submit()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+    expect(result.state.value).toBe(ReplyState.AUTHENTICATING)
+
+    // e.g. "forgotten password", which closes the modal with nobody logged in
+    mockForceLogin.value = false
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(31000)
+
+    expect(result.state.value).toBe(ReplyState.COMPOSING)
+    expect(result.replyText.value).toBe('Is this still available?')
+    expect(mockReplyToPostFn).not.toHaveBeenCalled()
+  })
+
+  it('sends when the member details arrive shortly after the login modal closes', async () => {
+    mockMeValue = null
+    const mockUserAdd = vi.fn().mockResolvedValue({ password: null })
+
+    const { result } = mountComposable(MSG_ID, mockUserAdd)
+    result.startTyping()
+    result.replyText.value = 'Is this still available?'
+    result.email.value = 'existing@example.com'
+    result.emailValid.value = true
+    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
+
+    await result.submit()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+
+    // Sign-up closes the modal first and fetches the member afterwards.
+    mockForceLogin.value = false
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(result.state.value).toBe(ReplyState.AUTHENTICATING)
+
+    mockMeValue = { id: 10 }
+    mockMyidValue = 10
+    mockMyGroupsValue = { 0: { id: 100 } }
+    await result.onLoginSuccess()
+    await flushPromises()
+
+    expect(mockReplyToPostFn).toHaveBeenCalled()
+    expect(result.state.value).toBe(ReplyState.COMPLETED)
+  })
+
+  it('still times out if the registration call itself hangs', async () => {
+    mockMeValue = null
+    const mockUserAdd = vi.fn().mockImplementation(() => new Promise(() => {}))
+
+    const { result } = mountComposable(MSG_ID, mockUserAdd)
+    result.startTyping()
+    result.replyText.value = 'Test'
+    result.email.value = 'test@example.com'
+    result.emailValid.value = true
+    result.setRefs({ form: makeFormRef(true) })
+
+    result.submit() // intentionally not awaited — it's stuck
+    await flushPromises()
+    expect(result.state.value).toBe(ReplyState.AUTHENTICATING)
+
+    await vi.advanceTimersByTimeAsync(31000)
     expect(result.state.value).toBe(ReplyState.COMPOSING)
   })
 })
@@ -1931,7 +2128,11 @@ describe('closestGroupToReplier edge cases', () => {
     ],
   ])('%s', async (_n, me, groups, fetchImpl, expectedId, expectLookup) => {
     await joinWith({ me, groups, fetchImpl })
-    expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(10, expectedId, false)
+    expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(
+      10,
+      expectedId,
+      'replied'
+    )
     expect(mockGroupFetch).toHaveBeenCalledTimes(
       expectLookup ? groups.length : 0
     )
@@ -1947,7 +2148,7 @@ describe('closestGroupToReplier edge cases', () => {
     result.replyText.value = 'Hello'
     await result.submit()
     await flushPromises()
-    expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(10, 100, false)
+    expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(10, 100, 'replied')
   })
 })
 
@@ -2334,15 +2535,32 @@ describe('helpers and lifecycle', () => {
     result.startTyping()
     result.replyText.value = 'Hello'
     result.collectText.value = 'Weekends'
-    // Make the send fail so the saved reply is not cleared on COMPLETED.
-    mockReplyToPostFn.mockResolvedValue(false)
-    await result.submit()
+    // Leave the send pending so the saved reply is neither cleared on
+    // COMPLETED nor moved to the draft on ERROR.
+    mockReplyToPostFn.mockReturnValue(new Promise(() => {}))
+    result.submit()
     await flushPromises()
     expect(mockReplyMsgId).toBe(MSG_ID)
     expect(mockReplyMessage).toBe(
       'Hello\r\n\r\nPossible collection times: Weekends'
     )
     expect(mockReplyingAt).toBeTruthy()
+  })
+
+  it('saveReplyToStore (via submit) keeps the photo for the send', async () => {
+    mockMeValue = { id: 10 }
+    mockMyidValue = 10
+    mockMyGroupsValue = { 0: { id: 100 } }
+    const { result } = mountComposable()
+    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
+    result.startTyping()
+    result.replyText.value = 'Hello'
+    const image = { id: 321, paththumb: 'https://example.com/t.jpg' }
+    result.replyImage.value = image
+    mockReplyToPostFn.mockReturnValue(new Promise(() => {}))
+    result.submit()
+    await flushPromises()
+    expect(mockReplyImage).toEqual(image)
   })
 
   it('submit with a form whose validate() throws falls back to COMPOSING', async () => {
@@ -2551,5 +2769,24 @@ describe('flow telemetry', () => {
       'reply_state_transition',
       expect.objectContaining({ event: 'START_TYPING' })
     )
+  })
+})
+
+describe('a reply that failed validation is not left committed for the next page load', () => {
+  it('keeps nothing committed when the email is invalid', async () => {
+    mockMeValue = null
+    const { result } = mountComposable()
+    result.startTyping()
+    result.replyText.value = 'Hello'
+    result.email.value = 'bad-email'
+    result.emailValid.value = false
+    result.setRefs({ form: makeFormRef(true) })
+
+    await result.submit()
+    await flushPromises()
+
+    expect(result.state.value).toBe(ReplyState.COMPOSING)
+    expect(mockReplyMsgId).toBeNull()
+    expect(mockReplyMessage).toBeNull()
   })
 })

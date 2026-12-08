@@ -10,11 +10,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/freegle/iznik-server-go/amp"
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"github.com/stretchr/testify/assert"
 )
@@ -28,7 +30,7 @@ func computeTestHMAC(message, secret string) string {
 
 // generateAMPToken generates an HMAC-based AMP token for testing.
 func generateAMPToken(userID uint64, chatID uint64, exp int64, secret string) string {
-	message := "amp" + strconv.FormatUint(userID, 10) + strconv.FormatUint(chatID, 10) + strconv.FormatInt(exp, 10)
+	message := amp.TokenMessage(strconv.FormatUint(userID, 10), strconv.FormatUint(chatID, 10), strconv.FormatInt(exp, 10))
 	return computeTestHMAC(message, secret)
 }
 
@@ -151,10 +153,10 @@ func TestAMPGetChatMessagesValidToken(t *testing.T) {
 	// Create test data
 	prefix := uniquePrefix("ampget")
 	groupID := CreateTestGroup(t, prefix)
-	user1ID := CreateTestUser(t, prefix+"_1", "User")
-	user2ID := CreateTestUser(t, prefix+"_2", "User")
-	CreateTestMembership(t, user1ID, groupID, "Member")
-	CreateTestMembership(t, user2ID, groupID, "Member")
+	user1ID := CreateTestUser(t, prefix+"_1", utils.SYSTEMROLE_USER)
+	user2ID := CreateTestUser(t, prefix+"_2", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, user1ID, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, user2ID, groupID, utils.ROLE_MEMBER)
 
 	// Create user-to-user chat
 	chatID := CreateTestChatRoom(t, user1ID, &user2ID, nil, "User2User")
@@ -199,12 +201,12 @@ func TestAMPGetChatMessagesNotInChat(t *testing.T) {
 	// Create test data
 	prefix := uniquePrefix("ampnotinchat")
 	groupID := CreateTestGroup(t, prefix)
-	user1ID := CreateTestUser(t, prefix+"_1", "User")
-	user2ID := CreateTestUser(t, prefix+"_2", "User")
-	user3ID := CreateTestUser(t, prefix+"_3", "User") // Not in chat
-	CreateTestMembership(t, user1ID, groupID, "Member")
-	CreateTestMembership(t, user2ID, groupID, "Member")
-	CreateTestMembership(t, user3ID, groupID, "Member")
+	user1ID := CreateTestUser(t, prefix+"_1", utils.SYSTEMROLE_USER)
+	user2ID := CreateTestUser(t, prefix+"_2", utils.SYSTEMROLE_USER)
+	user3ID := CreateTestUser(t, prefix+"_3", utils.SYSTEMROLE_USER) // Not in chat
+	CreateTestMembership(t, user1ID, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, user2ID, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, user3ID, groupID, utils.ROLE_MEMBER)
 
 	// Create chat between user1 and user2
 	chatID := CreateTestChatRoom(t, user1ID, &user2ID, nil, "User2User")
@@ -264,10 +266,10 @@ func TestAMPPostChatReplyExpiredToken(t *testing.T) {
 	// Create test data
 	prefix := uniquePrefix("ampexpired")
 	groupID := CreateTestGroup(t, prefix)
-	user1ID := CreateTestUser(t, prefix+"_1", "User")
-	user2ID := CreateTestUser(t, prefix+"_2", "User")
-	CreateTestMembership(t, user1ID, groupID, "Member")
-	CreateTestMembership(t, user2ID, groupID, "Member")
+	user1ID := CreateTestUser(t, prefix+"_1", utils.SYSTEMROLE_USER)
+	user2ID := CreateTestUser(t, prefix+"_2", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, user1ID, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, user2ID, groupID, utils.ROLE_MEMBER)
 
 	chatID := CreateTestChatRoom(t, user1ID, &user2ID, nil, "User2User")
 	CreateTestChatRoster(t, chatID, user1ID)
@@ -292,6 +294,72 @@ func TestAMPPostChatReplyExpiredToken(t *testing.T) {
 	assert.Equal(t, "Invalid token", response.Message)
 }
 
+// A token that is valid in every respect, for a real member, but for post id 0. The guard on the id is the
+// only thing that stops the reply, and it must.
+func TestAMPDigestReplyWithAValidTokenForPostZeroIsRefused(t *testing.T) {
+	ampSecret := os.Getenv("AMP_SECRET")
+	if ampSecret == "" {
+		ampSecret = os.Getenv("FREEGLE_AMP_SECRET")
+	}
+	if ampSecret == "" {
+		t.Fatal("AMP_SECRET not set")
+	}
+
+	userID := CreateTestUser(t, uniquePrefix("ampdigestzero"), utils.SYSTEMROLE_USER)
+	exp := time.Now().Unix() + 3600
+	token := generateAMPToken(userID, 0, exp, ampSecret)
+
+	bodyBytes, _ := json2.Marshal(map[string]string{"message": "Is this still available?"})
+	request := httptest.NewRequest("POST", fmt.Sprintf("/amp/digest/0/reply?rt=%s&uid=%d&exp=%d", token, userID, exp), bytes.NewBuffer(bodyBytes))
+	request.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(request)
+	assert.Equal(t, 400, resp.StatusCode)
+
+	var response amp.ReplyResponse
+	json2.Unmarshal(rsp(resp), &response)
+	assert.False(t, response.Success)
+	assert.Equal(t, "Invalid token", response.Message)
+
+	// The same token for a real id passes the check, so it was the zero that was refused, not the token.
+	token = generateAMPToken(userID, 12345, exp, ampSecret)
+	request = httptest.NewRequest("POST", fmt.Sprintf("/amp/digest/12345/reply?rt=%s&uid=%d&exp=%d", token, userID, exp), bytes.NewBuffer([]byte(`{"message": ""}`)))
+	request.Header.Set("Content-Type", "application/json")
+	resp, _ = getApp().Test(request)
+	json2.Unmarshal(rsp(resp), &response)
+	assert.Equal(t, "Please enter a message.", response.Message)
+}
+
+// The shared digest form carries the token in the form body. A good token for a real member gets past the
+// token check, and the same good token for a member who does not exist does not.
+func TestAMPDigestSharedFormChecksTheMemberBehindAValidToken(t *testing.T) {
+	ampSecret := os.Getenv("AMP_SECRET")
+	if ampSecret == "" {
+		ampSecret = os.Getenv("FREEGLE_AMP_SECRET")
+	}
+	if ampSecret == "" {
+		t.Fatal("AMP_SECRET not set")
+	}
+
+	post := func(userID uint64) amp.ReplyResponse {
+		exp := time.Now().Unix() + 3600
+		form := fmt.Sprintf("mid=12345&rt=%s&uid=%d&exp=%d&message=", generateAMPToken(userID, 12345, exp, ampSecret), userID, exp)
+		request := httptest.NewRequest("POST", "/amp/digest/reply", strings.NewReader(form))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, _ := getApp().Test(request)
+		assert.Equal(t, 400, resp.StatusCode)
+		var response amp.ReplyResponse
+		json2.Unmarshal(rsp(resp), &response)
+		return response
+	}
+
+	userID := CreateTestUser(t, uniquePrefix("ampdigestshared"), utils.SYSTEMROLE_USER)
+	assert.Equal(t, "Please enter a message.", post(userID).Message, "a real member is let through to the message check")
+
+	var maxID uint64
+	database.DBConn.Raw("SELECT COALESCE(MAX(id), 0) FROM users").Scan(&maxID)
+	assert.Equal(t, "Invalid token", post(maxID+1000000).Message, "a member who does not exist is refused")
+}
+
 func TestAMPPostChatReplyValidToken(t *testing.T) {
 	// Set up test environment secret
 	ampSecret := os.Getenv("AMP_SECRET")
@@ -305,10 +373,10 @@ func TestAMPPostChatReplyValidToken(t *testing.T) {
 	// Create test data
 	prefix := uniquePrefix("ampreplyvalid")
 	groupID := CreateTestGroup(t, prefix)
-	user1ID := CreateTestUser(t, prefix+"_1", "User")
-	user2ID := CreateTestUser(t, prefix+"_2", "User")
-	CreateTestMembership(t, user1ID, groupID, "Member")
-	CreateTestMembership(t, user2ID, groupID, "Member")
+	user1ID := CreateTestUser(t, prefix+"_1", utils.SYSTEMROLE_USER)
+	user2ID := CreateTestUser(t, prefix+"_2", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, user1ID, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, user2ID, groupID, utils.ROLE_MEMBER)
 
 	chatID := CreateTestChatRoom(t, user1ID, &user2ID, nil, "User2User")
 	CreateTestChatRoster(t, chatID, user1ID)
@@ -353,10 +421,10 @@ func TestAMPPostChatReplyTokenCanBeReused(t *testing.T) {
 	// Create test data
 	prefix := uniquePrefix("ampreplyreuse")
 	groupID := CreateTestGroup(t, prefix)
-	user1ID := CreateTestUser(t, prefix+"_1", "User")
-	user2ID := CreateTestUser(t, prefix+"_2", "User")
-	CreateTestMembership(t, user1ID, groupID, "Member")
-	CreateTestMembership(t, user2ID, groupID, "Member")
+	user1ID := CreateTestUser(t, prefix+"_1", utils.SYSTEMROLE_USER)
+	user2ID := CreateTestUser(t, prefix+"_2", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, user1ID, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, user2ID, groupID, utils.ROLE_MEMBER)
 
 	chatID := CreateTestChatRoom(t, user1ID, &user2ID, nil, "User2User")
 	CreateTestChatRoster(t, chatID, user1ID)
@@ -403,10 +471,10 @@ func TestAMPPostChatReplyEmptyMessage(t *testing.T) {
 	// Create test data
 	prefix := uniquePrefix("ampreplyempty")
 	groupID := CreateTestGroup(t, prefix)
-	user1ID := CreateTestUser(t, prefix+"_1", "User")
-	user2ID := CreateTestUser(t, prefix+"_2", "User")
-	CreateTestMembership(t, user1ID, groupID, "Member")
-	CreateTestMembership(t, user2ID, groupID, "Member")
+	user1ID := CreateTestUser(t, prefix+"_1", utils.SYSTEMROLE_USER)
+	user2ID := CreateTestUser(t, prefix+"_2", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, user1ID, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, user2ID, groupID, utils.ROLE_MEMBER)
 
 	chatID := CreateTestChatRoom(t, user1ID, &user2ID, nil, "User2User")
 	CreateTestChatRoster(t, chatID, user1ID)
@@ -444,12 +512,12 @@ func TestAMPPostChatReplyTokenMismatchChatID(t *testing.T) {
 	// Create test data
 	prefix := uniquePrefix("ampmismatch")
 	groupID := CreateTestGroup(t, prefix)
-	user1ID := CreateTestUser(t, prefix+"_1", "User")
-	user2ID := CreateTestUser(t, prefix+"_2", "User")
-	user3ID := CreateTestUser(t, prefix+"_3", "User")
-	CreateTestMembership(t, user1ID, groupID, "Member")
-	CreateTestMembership(t, user2ID, groupID, "Member")
-	CreateTestMembership(t, user3ID, groupID, "Member")
+	user1ID := CreateTestUser(t, prefix+"_1", utils.SYSTEMROLE_USER)
+	user2ID := CreateTestUser(t, prefix+"_2", utils.SYSTEMROLE_USER)
+	user3ID := CreateTestUser(t, prefix+"_3", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, user1ID, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, user2ID, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, user3ID, groupID, utils.ROLE_MEMBER)
 
 	// Create two different chats
 	chatID1 := CreateTestChatRoom(t, user1ID, &user2ID, nil, "User2User")
@@ -491,10 +559,10 @@ func TestAMPPostChatReplyWithTracking(t *testing.T) {
 	// Create test data
 	prefix := uniquePrefix("ampreplytrack")
 	groupID := CreateTestGroup(t, prefix)
-	user1ID := CreateTestUser(t, prefix+"_1", "User")
-	user2ID := CreateTestUser(t, prefix+"_2", "User")
-	CreateTestMembership(t, user1ID, groupID, "Member")
-	CreateTestMembership(t, user2ID, groupID, "Member")
+	user1ID := CreateTestUser(t, prefix+"_1", utils.SYSTEMROLE_USER)
+	user2ID := CreateTestUser(t, prefix+"_2", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, user1ID, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, user2ID, groupID, utils.ROLE_MEMBER)
 
 	chatID := CreateTestChatRoom(t, user1ID, &user2ID, nil, "User2User")
 	CreateTestChatRoster(t, chatID, user1ID)
@@ -532,10 +600,10 @@ func TestAMPChatRosterMembershipScan(t *testing.T) {
 	// Create test data
 	prefix := uniquePrefix("amproster")
 	groupID := CreateTestGroup(t, prefix)
-	user1ID := CreateTestUser(t, prefix+"_1", "User")
-	user2ID := CreateTestUser(t, prefix+"_2", "User")
-	CreateTestMembership(t, user1ID, groupID, "Member")
-	CreateTestMembership(t, user2ID, groupID, "Member")
+	user1ID := CreateTestUser(t, prefix+"_1", utils.SYSTEMROLE_USER)
+	user2ID := CreateTestUser(t, prefix+"_2", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, user1ID, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, user2ID, groupID, utils.ROLE_MEMBER)
 
 	chatID := CreateTestChatRoom(t, user1ID, &user2ID, nil, "User2User")
 	CreateTestChatRoster(t, chatID, user1ID)
@@ -554,7 +622,7 @@ func TestAMPChatRosterMembershipScan(t *testing.T) {
 
 	// Test with user not in roster
 	var notMemberUserID uint64
-	user3ID := CreateTestUser(t, prefix+"_3", "User")
+	user3ID := CreateTestUser(t, prefix+"_3", utils.SYSTEMROLE_USER)
 	result = db.Raw(`
 		SELECT userid FROM chat_roster
 		WHERE chatid = ? AND userid = ?
@@ -609,10 +677,10 @@ func TestAMPPostChatReplyIsHeldForProcessing(t *testing.T) {
 
 	prefix := uniquePrefix("ampreplyheld")
 	groupID := CreateTestGroup(t, prefix)
-	user1ID := CreateTestUser(t, prefix+"_1", "User")
-	user2ID := CreateTestUser(t, prefix+"_2", "User")
-	CreateTestMembership(t, user1ID, groupID, "Member")
-	CreateTestMembership(t, user2ID, groupID, "Member")
+	user1ID := CreateTestUser(t, prefix+"_1", utils.SYSTEMROLE_USER)
+	user2ID := CreateTestUser(t, prefix+"_2", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, user1ID, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, user2ID, groupID, utils.ROLE_MEMBER)
 
 	chatID := CreateTestChatRoom(t, user1ID, &user2ID, nil, "User2User")
 	CreateTestChatRoster(t, chatID, user1ID)

@@ -1,11 +1,20 @@
 ---
-last_reviewed: 2026-10-11
+last_reviewed: 2026-12-02
 covers:
   - iznik-batch/app/Services/Ripple/**
   - iznik-batch/tests/Unit/Services/Ripple/ResumedReachTest.php
   - iznik-batch/app/Console/Commands/Ripple/**
   - iznik-batch/app/Console/Commands/Browse/**
+  - iznik-batch/app/Services/MembershipOriginBackfillService.php
+  - iznik-batch/app/Console/Commands/Membership/BackfillOriginCommand.php
   - iznik-server-go/rippling/**
+  - iznik-server-go/addedorigin/**
+  - iznik-server-go/membership/membership.go
+  - iznik-server-go/story/story.go
+  - iznik-batch/app/Models/Membership.php
+  - iznik-batch/app/Services/MembershipsProcessingService.php
+  - iznik-batch/app/Services/BirthdayService.php
+  - iznik-batch/app/Services/ReengageContentService.php
   - iznik-nuxt3/composables/rippleStatus.js
   - iznik-server-go/density/**
   - iznik-spatial-go/cellset/**
@@ -407,7 +416,14 @@ outage, so it ran overnight.
 Failing open means an outage is now invisible from the outside, so it has to be visible from
 the inside instead: `reportEvalUnavailable` (Go `rippling/labelverdicts.go`, PHP
 `ReachService`) raises a Sentry event, at most one a minute per process, carrying the reason.
-That alert is the only sign of a reach outage while it is happening. Treat it as one.
+That alert is the only sign of a reach outage while it is happening. Treat it as one. On the Go
+side a failed connection or the open breaker is reported only once the run of failures has lasted
+30 seconds, because the routing server restarts for the nightly road map refresh and for deploys
+and is unreachable for a few seconds each time; the first failure of each run is still logged. A
+run ends only when the server has answered and nothing has failed for two minutes, so failures
+that keep coming between answers are still reported, and so is a quiet process that fails rarely.
+Every other failure (an HTTP error, an unreadable answer, no reach engine at all) is reported at
+once.
 
 The unread badge is the one surface that must NOT fail open, because for it "open" is a
 number. Since the grids retired, discovery is the badge's only source of posts, so an
@@ -764,6 +780,14 @@ other live message to match, and the post ripples like any other. So the exclusi
 self-limiting rather than permanent, but it is only as short-lived as the merge backlog - and
 the merge is run by hand on the batch host, not scheduled.
 
+### 4c. A TrashNothing poster who never chose the community is not joined
+
+A TN post placed on a community its poster never addressed (the origin row's
+`messages_groups.mod_messaging_allowed = 0`, see `MessageGroup::postIsUnaddressed`) ripples
+like any other post, but `addPosterMembershipToRippledGroups` does not join the poster to the
+communities it reaches and sends no intro email. The poster has not opted in to hearing from
+Freegle communities, and a membership is what Freegle's mail goes by.
+
 Because a post sitting out is otherwise invisible, each one is counted as
 `tn_duplicate_sat_out` in the run stats, which `ripple:expand complete` logs. A cutover window
 where posts are being held back at volume shows up there; the remedy is to run
@@ -958,7 +982,7 @@ The same applies to `removeStaleAndRetract`, and to a reject at home.
 A community switching ripple-out off retracts the same way - see §4a.
 
 When a post genuinely leaves the browsable set - deleted, withdrawn, expired, rejected on its
-origin group, or aged out - `removeStaleAndRetract` drops its reach row and retracts every
+origin group, or aged out (90 days after its last live arrival, `MessageSpatialService::RECENT_DAYS`) - `removeStaleAndRetract` drops its reach row and retracts every
 rippled-in copy. Absence from `messages_spatial` alone does not trigger this: a live post can
 be absent while the index job is down or mid-run, so the expander asks the source tables
 whether each absent post still belongs in the index (`stillQualifyForIndex`, which shares its
@@ -1195,11 +1219,15 @@ rows, its latest row states its outcome.
   migration (small tables).
 - **Unified digest distance scoring:** the reach polygon feeds each post's closeness score.
 - **Reach mail:** the join notification when a post ripples to within reach. Two change feeds
-  drive it, one per direction, and neither uses a time window:
+  drive it, one per direction. The post side resumes from a mark; the member side looks back
+  60 minutes:
   - *The post's reach moved.* `UnifiedDigestService::sendReachDigests` resumes from a per-shard
     mark on `rippling_reach.updated_at` (`config` key `reach_mail_mark_shard{N}`), stored as the
-    time the pass started so a row written in the same second is caught next tick. A dry run,
-    a pass stopped early, or a pass with a failed post leaves the mark alone. A cold start reads
+    time the pass started so a row written in the same second is caught next tick. A dry run
+    or a pass stopped early leaves the mark alone. So does a pass in which the routing service
+    was unreachable or returned a retryable error (`RoutingRetryableException`), but only for
+    15 minutes (`REACH_MARK_MAX_HOLD_MINUTES`): after that the mark moves to the pass and one
+    error is logged. A post that fails for any other reason is logged and does not hold the mark. A cold start reads
     the last hour. A repost of a Taken or Received post bumps `updated_at` (`JoinAndPostAs` in
     iznik-server-go), since its reach row survives with its old stamp.
   - *The member changed.* Joining a group, changing postcode, returning after 90 days away, or
@@ -1207,11 +1235,27 @@ rows, its latest row states its outcome.
     through iznik-server-go's `reachqueue` package by `authMiddleware`, `ProcessSettingsUpdate`, `addMemberToGroup`,
     `putMembershipsPartner`, `PutUser`, `PatchMemberships`; and by `ExpandService`'s ripple
     auto-join and `user:add-membership` in PHP - see `ReachMemberQueueService`). The same pass
-    drains the queue, partitioned by `MOD(userid, shards)`, asking `mailNewlyReachedForPost`
-    about each candidate post scoped to that one member. `ripple:reconcile-reach-members` runs
+    drains the queue oldest first, partitioned by `MOD(userid, shards)`. A row that fails for its own
+    reasons goes to the back of the queue; a routing outage stops the drain and keeps the rows.
+    It asks `mailNewlyReachedForPost`
+    about each candidate post scoped to that one member. A candidate is a post whose reach last
+    changed no earlier than `freegle.ripple.reach_member_window_minutes` (60, `RIPPLE_REACH_MEMBER_WINDOW_MINUTES`)
+    before the member was queued, so a member who joins or switches to immediate mail is told
+    about the last hour's posts and not about every open post that covers them. A drain that
+    runs late covers the same posts, up to twice the setting back from the drain. `ripple:reconcile-reach-members` runs
     daily at 04:36 UTC (after the backup drain, so the pass it sets off finishes before the digest) and re-queues anyone whose join or postcode change since yesterday has no ledger row
-    after it, so a missed hook costs a day, not the mail.
+    after it. A re-queued join is measured from the re-queue, so a missed hook costs the posts
+    of that day and they hear about the hour before the re-queue.
   The `rippling_reach_notified` ledger dedupes both feeds, so their overlap is harmless.
+  Neither feed tells a member about a post that arrived on their community before they became
+  eligible, measured against the copy's `messages_groups.arrival` plus the look-back, in
+  `mailNewlyReachedForPost`. A join is per community and is read from `memberships.added`. A move,
+  a return and a switch to immediate mail are about the member: the drain records the time from
+  the queue row in `rippling_reach_member_since` (the latest wins), and a waiting queue row counts
+  the same way until then. A queue row keeps a move, a return or a switch when a join follows it,
+  and its time only moves forward. A member with no row is not limited. Arrival is per community, so a
+  post that ripples into another of their communities later is new to them. The daily re-queue
+  of a missed move carries the time of the move.
 - **Held replies:** a reply from outside the post's current reach is parked in
   `rippling_held_replies` rather than delivered, so local people keep first chance. Every hold
   is a **delay with a due time** rather than an open-ended wait - see §7a. One exception: a
@@ -1452,17 +1496,69 @@ one community in either direction (§4a), set only via `php artisan ripple:opt-o
 - `memberships.rippled = 1` - marks a membership rippling created, when the member's own post
   rippled into that group and we auto-joined them (§5). Every statistic that asks "were they
   already a member?" must exclude these - see §10a. The flag is cleared, and a Group/Joined
-  log row written with the text `Ripple-created membership became ordinary: <reason>`, once
-  the member has something to do with the community: they join it or move into its area
+  log row written with the text `Ripple-created membership became ordinary: <reason>`
+  (`TrashNothing-placed membership became ordinary: <reason>` when the row's `added_origin` is
+  `tn_unaddressed`), once the member has something to do with the community: they join it or
+  move into its area
   (`rippling.ClearRippledMembership` in iznik-server-go), or they post on it, reply to a post
   posted on it, or write back to one of its ordinary members about their rippled post
-  (`ripple:clear-engaged`, `RippleEngagementService`, every five minutes). Its first run looks back
+  (`ripple:clear-engaged`, `RippleEngagementService`, every five minutes). A reply or write-back
+  from a TrashNothing member clears nothing: they join communities through TrashNothing, and a
+  `replied` join through `PUT /memberships` or the reply join in `CreateChatMessage` skips them
+  too. Its first run looks back
   30 days; `ripple:clear-engaged --since=2026-06-23`, run once, checks every membership rippling
   has made without moving the scheduled run's saved positions. The clear counts
   towards the "Seen on many groups" spam check like any join. `memberships_history` keeps
-  its flag, and `ripple:backfill-memberships` leaves a cleared membership alone.
+  its flag. An account merge that keeps a membership one account was placed on and the other
+  chose writes the same log, with the reason `merged with an account that chose this
+  community`. `ripple:backfill-memberships` flags a membership only when the `Rippled` log is the
+  latest Group/Joined row for it, so it leaves alone a cleared membership and one the member
+  left and joined again themselves.
+- `memberships.implicit` is taking over the changing half of `rippled`: 1 while the member has
+  not knowingly joined, copied from `rippled` when the column was added. Every write of
+  `rippled` writes `implicit` with it: a ripple join sets both, and both clears (`ClearRippledMembership`
+  and `RippleEngagementService::clear`) set both to 0. The clears also take a row with
+  `implicit = 1` alone, which is a TrashNothing poster placed on a group they never chose (see
+  the TrashNothing reference). A TrashNothing implicit membership starts with mail off, not
+  with the ripple-join settings below: that poster is never told. The readers that ask "is this
+  an ordinary member?" now read `rippled = 0 AND implicit = 0`, so a TrashNothing placement is
+  not one: the established-member test (`rippling/attribution.go`, `metrics.go`, `analytics.go`,
+  `ReplyAttributionBackfillService`), `PosterMessagingGroups`, the chat reach check in
+  `chat/chatmessage.go`, the story feeds, the birthday appeal, the re-engagement sign-off and the
+  "seen on many groups" check. `rippled` itself is still written alongside `implicit` until it is retired.
+- `memberships.added_origin` (also on `memberships_history`) takes over the fixed half: how the
+  row was created (`rippled` for a ripple join, `tn_unaddressed` for a TrashNothing placement,
+  `partner` for a TrashNothing add, and so on; the list is in `iznik-server-go/addedorigin` and
+  `Membership::ADDED_ORIGINS`), set once at insert. Mostly nothing decides on it, the readers use
+  `implicit`. The exceptions are the per-group welcome and the "seen on many groups" check in
+  `MembershipsProcessingService`, which skip a `tn_unaddressed` join, and the spread check in
+  `iznik-server-go/user/user.go`, which ignores history rows with that origin. The member-list API
+  reports it, and the join log text follows it.
+- Rows older than the column read `unknown` until `memberships:backfill-origin` fills them from
+  the join logs (`MembershipOriginBackfillService`; dry run unless `--send`, and it only reads
+  and writes rows still `unknown`, so it can be stopped and run again). A membership takes its
+  latest Group/Joined log, ignoring the "became ordinary" rows, and `rippled = 1` is `rippled`
+  whatever the logs say. A history row takes the join log for its user and group nearest its
+  `added`, within a minute. A join by someone other than the member is `moderator`; one by the
+  system with no reason, or by the legacy placeholder user 0, stays `unknown`; the member's own
+  join with no reason (and `Auto`) is `posted` when a post of theirs reached the group from 5
+  minutes before to 30 after, otherwise `Auto` is `replied` and no reason stays `unknown`. It
+  prints counts by origin and by reason for `unknown`, and reports, without acting on them,
+  memberships whose flag, latest join and history disagree about rippling, and those whose latest
+  join was logged over a day after the row was added (usually carried over by a merge).
+- Every insert into either table sets `added_origin` through one helper per codebase,
+  `addedorigin.ForInsert` in Go and `Membership::addedOriginForInsert` in the batch. A new row
+  that would be `unknown` is still created, and reported to Sentry as an error naming the
+  insert, so a new join path that forgot its origin shows up. `PUT /memberships` and `PUT /user`
+  take an `origin` (`manual`, `posted`, `replied` or `signup`; anything else is a 400 on a
+  member's own join). A moderator adding someone else is always `moderator`, whatever origin the
+  request carries, and a client that sends only the old `manual` flag gets `manual` for true and
+  `replied` for false. An email sign-up on a community's join page (`/explore/join/<id>`, where
+  every logged-out Join lands) sends that `groupid` with `signup`, so the account is created on
+  the community.
 - A community a post rippled into may write to the poster about it once the poster is an
-  ordinary member there (`PosterMessagingGroups`). Whether an action turns the post away,
+  ordinary member there (`PosterMessagingGroups`: an Approved membership with `rippled = 0`
+  and `implicit = 0`, so neither a ripple join nor a TrashNothing placement counts). Whether an action turns the post away,
   which stops it rippling back, still goes by `HomeGroups`.
 
 ### 9a. Shared geometry (`rippling_reach_geom`) - RETIRED
@@ -1473,7 +1569,7 @@ This section stays as the design record for the interim it served.
 
 `polygon` was byte-for-byte a function of (origin, tick), so posts from the same origin stored
 identical multi-hundred-KB blobs - measured 42% redundant across the table, which is the
-estate's binding disk constraint (design: `plans/2026-08-23-rippling-reach-polygon-dedup.md`).
+estate's binding disk constraint (design: `plans/2026-08-23-rippling-reach-polygon-dedup.md`, shipped in PR #1402 and removed from `plans/` on 2026-10-28; git history at `3e65b6af25`).
 Each distinct geometry is therefore stored once in `rippling_reach_geom`, keyed by the MD5 of
 its WKB, and reach rows point at it via nullable `polygon_hash` / `max_polygon_hash` columns
 (FK RESTRICT, so deleting a still-referenced geometry physically fails).
@@ -1509,7 +1605,7 @@ rather than a GEOMETRY.
 
 Sharing identical polygons (§9a) is one order of magnitude; the next is to stop storing a
 *vector tracing* of the reach at all and store the *membership grid* directly instead
-(plans/2026-08-24-rippling-reach-raster-storage.md). `polygon`/`max_polygon` are ~11k-vertex
+(the raster storage plan, shipped in PR #1406 and removed from `plans/` on 2026-10-28; git history at `3e65b6af25`). `polygon`/`max_polygon` are ~11k-vertex
 boundary tracings of an area the routing server itself computes as a grid fill and discards
 immediately after tracing (`iznik-routing-go`'s `buildIsochroneGrid`/`traceBoundary`); this
 stores that grid, RLE-compressed, on a fixed 0.0003-degree lattice (the same one the
@@ -1988,7 +2084,7 @@ The test has three qualifiers, all load-bearing, and it lives in one place -
   into* is not being local to it,
 - **joined before the post arrived** - the reply flow joins people to groups in order to reply, so
   a join made seconds ago is not evidence of anything,
-- **not a ripple-created join** (`memberships.rippled = 0`) - rippling auto-joins a poster to every
+- **not a ripple-created join or a TrashNothing placement** (`memberships.rippled = 0 AND implicit = 0`) - rippling auto-joins a poster to every
   group their post rippled into (§5), so a frequent poster accumulates memberships of distant
   groups purely as a side-effect of rippling. When one of those groups later hosts a post of its
   own, that member is only there to see it *because* of an earlier ripple.

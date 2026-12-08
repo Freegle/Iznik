@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Membership;
 use App\Mail\Chat\SpamWarningMail;
 use App\Models\ChatMessage;
 use App\Models\Group;
@@ -132,11 +133,11 @@ class ChatSpamService
              WHERE chat_messages.date >= ?
                AND reviewrejected = 1
                AND (spam_users.collection IS NULL OR spam_users.collection != 'Whitelisted')
-               AND users.systemrole = 'User'
+               AND users.systemrole = ?
              GROUP BY chat_messages.userid
              HAVING count > ?
              ORDER BY count DESC",
-            [$start, self::AUTO_MARK_THRESHOLD]
+            [$start, User::SYSTEMROLE_USER, self::AUTO_MARK_THRESHOLD]
         );
 
         $count = 0;
@@ -146,17 +147,18 @@ class ChatSpamService
 
             $isModerator = DB::table('memberships')
                 ->where('userid', $user->userid)
-                ->whereIn('role', ['Moderator', 'Owner'])
+                ->whereIn('role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
                 ->exists();
 
             if ($isModerator) {
                 continue;
             }
 
-            // Skip if any of their messages were ever approved (could be spoofed)
+            // Skip if a moderator ever approved one of their messages (could be spoofed).
+            // Approving clears reviewrequired and records the reviewer.
             $hasApproved = DB::table('chat_messages')
                 ->where('userid', $user->userid)
-                ->where('reviewrequired', 1)
+                ->where('reviewrequired', 0)
                 ->whereNotNull('reviewedby')
                 ->where('reviewrejected', 0)
                 ->exists();

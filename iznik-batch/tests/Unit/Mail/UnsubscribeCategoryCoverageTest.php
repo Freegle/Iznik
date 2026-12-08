@@ -40,6 +40,7 @@ class UnsubscribeCategoryCoverageTest extends TestCase
         \App\Mail\Chat\ChaseupModsMail::class => null,
         \App\Mail\Chat\ChatNotification::class => UnsubscribeService::TYPE_CHAT,
         \App\Mail\Chat\ChatReviewPendingMail::class => null,
+        \App\Mail\Chat\ReferToSupportMail::class => null,
         \App\Mail\Chat\ChatReviewSummaryMail::class => null,
         \App\Mail\Chat\SpamWarningMail::class => null,
         // Sent once after a provider stops accepting our mail, in place of the
@@ -69,6 +70,9 @@ class UnsubscribeCategoryCoverageTest extends TestCase
         \App\Mail\Message\AutoRepostWarning::class => null,
         \App\Mail\Message\ChaseUp::class => null,
         \App\Mail\Message\ChaseUpPromised::class => null,
+        \App\Mail\Message\InterestedChaseUp::class => null,
+        // Posts the member might want, like MatchedPosts, so it shares that opt-out.
+        \App\Mail\Message\FamiliarPosts::class => UnsubscribeService::TYPE_RELEVANT,
         \App\Mail\Message\DeadlineReached::class => null,
         \App\Mail\Message\ModStdMessageMail::class => null,
         \App\Mail\Newsfeed\ChitchatReportMail::class => null,
@@ -86,6 +90,7 @@ class UnsubscribeCategoryCoverageTest extends TestCase
         \App\Mail\Session\VerifyEmailMail::class => null,
         \App\Mail\Stories\AskMail::class => UnsubscribeService::TYPE_ENGAGEMENT,
         \App\Mail\Stories\StoriesNewsletterMail::class => UnsubscribeService::TYPE_NEWSLETTER,
+        \App\Mail\Servers\ServerSizingReportMail::class => null,
         \App\Mail\Stories\StoriesToCentralMail::class => null,
         \App\Mail\Tryst\TrystCalendarInviteMail::class => null,
         \App\Mail\Volunteering\VolunteeringDigestMail::class => UnsubscribeService::TYPE_VOLUNTEERING,

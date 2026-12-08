@@ -97,6 +97,34 @@ Schedule::command('images:object-store-check --report')
     ->appendOutputTo(cronLog('images:object-store-check'))
     ->runInBackground();
 
+// =============================================================================
+// AZURE ARCHIVE COPY (docs/ops/runbooks/azure-archive-migration.md)
+// =============================================================================
+// Copies V1's archived images off Azure inside the free egress. The copy is
+// inert until AZURE_ARCHIVE_ENABLED, and even then fetches nothing unless the
+// read-only Azure app shows room under the ceiling. The status check watches
+// the Azure bill from the moment that app is set up, copy or no copy.
+Schedule::command('azure-archive:copy')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(60)
+    ->when(fn () => (bool) config('freegle.azure_archive.enabled', false))
+    ->appendOutputTo(cronLog('azure-archive:copy'))
+    ->runInBackground();
+
+Schedule::command('azure-archive:status --report')
+    ->hourlyAt(23)
+    ->withoutOverlapping(30)
+    ->when(fn () => \App\Services\AzureArchive\AzureClient::fromConfig()->configured())
+    ->appendOutputTo(cronLog('azure-archive:status'))
+    ->runInBackground();
+
+Schedule::command('azure-archive:check-serving --report')
+    ->dailyAt('06:40')
+    ->withoutOverlapping(30)
+    ->when(fn () => (bool) config('freegle.azure_archive.enabled', false))
+    ->appendOutputTo(cronLog('azure-archive:check-serving'))
+    ->runInBackground();
+
 // Record the deployed Laravel commit so /api/version reports the live build
 // (the monitor-fsm "verified-live" reply gate compares it against merged PRs).
 // Lightweight (just a config upsert) — safe to run frequently; deploy:watch is
@@ -298,7 +326,7 @@ Schedule::command('ripple:proximity-notes')
 // Downloads UK OSM PBF file and rebuilds deprivation quintile CSV for spatial server.
 // Signals Go spatial server to reload after update.
 Schedule::command('spatial:update-data')
-    ->monthlyOn(1, '03:00')
+    ->weeklyOn(3, '03:00')
     ->withoutOverlapping(360)
     ->appendOutputTo(cronLog('spatial:update-data'))
     ->runInBackground();
@@ -324,9 +352,10 @@ Schedule::command('eee:classify-new --limit=1000')
 // Daily, not hourly: every figure is a rolling twelve-month aggregate, so intra-day
 // freshness would cost a heavy pass over messages joined to messages_eee, messages_items
 // and messages_outcomes and change nothing a reader could see. Runs after
-// eee:classify-new has had the night to catch up.
+// eee:classify-new has had the night to catch up. 05:50, after the hold the data-node
+// maintenance puts on the scheduler (BackupDrainWindowTest).
 Schedule::command('electricals:stats')
-    ->dailyAt('05:10')
+    ->dailyAt('05:50')
     ->withoutOverlapping(240)
     ->appendOutputTo(cronLog('electricals:stats'))
     ->runInBackground();
@@ -357,6 +386,14 @@ Schedule::command('items:backfill-popularity')
     ->weeklyOn(0, '03:40')
     ->withoutOverlapping(240)
     ->appendOutputTo(cronLog('items:backfill-popularity'))
+    ->runInBackground();
+
+// Look at the web domains in active members' email addresses for the Krystal hosting ad. A few
+// hundred a night, one page fetch each, outside the backup drain window.
+Schedule::command('hosting:scan-domains --limit=300')
+    ->dailyAt('02:20')
+    ->withoutOverlapping(180)
+    ->appendOutputTo(cronLog('hosting:scan-domains'))
     ->runInBackground();
 
 // Link accounts that gave the same mobile number or street address in chat, so they show up
@@ -502,6 +539,23 @@ Schedule::command('cookieyes:check')
     ->appendOutputTo(cronLog('cookieyes:check'))
     ->runInBackground();
 
+// Google housekeeping: Search Console sitemap/indexing problems and Google Ads (Ad Grants)
+// policy and compliance problems. Results in housekeeper_tasks, failures emailed to geeks.
+// Until the credentials are set up every run fails and says exactly what is missing.
+Schedule::command('google:search-console-check')
+    ->weeklyOn(1, '10:40')
+    ->when(fn () => config('freegle.google.search_console_enabled', true))
+    ->withoutOverlapping(60)
+    ->appendOutputTo(cronLog('google:search-console-check'))
+    ->runInBackground();
+
+Schedule::command('google:ads-check')
+    ->weeklyOn(1, '10:50')
+    ->when(fn () => config('freegle.google.ads_enabled', true))
+    ->withoutOverlapping(60)
+    ->appendOutputTo(cronLog('google:ads-check'))
+    ->runInBackground();
+
 // Moderator work notifications — tells mods about pending messages, events, etc.
 // Only runs 08:00–21:00; deduplicates against last sent summary.
 // V1: cron/mod_notifs.php (hourly)
@@ -576,6 +630,32 @@ Schedule::command('ux:rollup-daily')
     ->appendOutputTo(cronLog('ux:rollup-daily'))
     ->runInBackground();
 
+// Views per post for the ModTools dashboard's Popular Posts (messages_viewcounts). Early in the
+// UTC day because the dashboard counts live from the start of the day this last ran: the earlier
+// it runs, the less it counts live. Reads the replica, about a minute of index reads.
+Schedule::command('messages:count-views')
+    ->dailyAt('01:10')
+    ->withoutOverlapping(120)
+    ->appendOutputTo(cronLog('messages:count-views'))
+    ->runInBackground();
+
+// Digest click-through by post position: roll the last 14 days (clicks keep arriving after a digest
+// goes out) into email_digest_positions_daily, which the ModTools SysAdmin chart sums. 05:35 UTC is
+// after the backup drain window (03:50 for 45 minutes) and after the morning digests have gone.
+Schedule::command('email:digest-positions-rollup')
+    ->dailyAt('05:35')
+    ->withoutOverlapping(120)
+    ->appendOutputTo(cronLog('email:digest-positions-rollup'))
+    ->runInBackground();
+
+// Hourly: read every running UX experiment from Loki by arm, move traffic towards the arm that
+// is winning, and decide within 24 hours. Off the hour so it never queues behind the rollup.
+Schedule::command('ux:experiments-tick')
+    ->hourlyAt(17)
+    ->withoutOverlapping(50)
+    ->appendOutputTo(cronLog('ux:experiments-tick'))
+    ->runInBackground();
+
 // Monday morning: the five biggest week-on-week changes in step conversion, friction and regret,
 // led by any telemetry that looks broken, mailed to geeks@ with a link to the ModTools UX tab.
 Schedule::command('ux:weekly-report')
@@ -643,6 +723,24 @@ Schedule::command('purge:chats')
     ->appendOutputTo(cronLog('purge:chats'))
     ->runInBackground();
 
+// Referrals to Support: runs the AI first pass for each referred chat and mails Support. Every
+// minute, because the queued task is all there is and a referral should reach Support promptly. A run
+// stops taking referrals after ten minutes, but the last one can wait up to 510 seconds for the helper,
+// so withoutOverlapping (25 minutes) is longer than the longest run.
+Schedule::command('support:first-pass')
+    ->everyMinute()
+    ->withoutOverlapping(25)
+    ->appendOutputTo(cronLog('support:first-pass'))
+    ->runInBackground();
+
+// Retention for first pass runs: what a run found is cleared after a year. 02:40 is clear of the
+// backup drain window.
+Schedule::command('support:purge-runs')
+    ->dailyAt('02:40')
+    ->withoutOverlapping(60)
+    ->appendOutputTo(cronLog('support:purge-runs'))
+    ->runInBackground();
+
 // Daily log/bounce/likes purge.
 // V1: cron/purge_logs.php
 Schedule::command('purge:logs')
@@ -653,8 +751,10 @@ Schedule::command('purge:logs')
 
 // Daily syntactic email validation (last 30 days only).
 // V1: cron/email_validate.php
+// 05:30, after the data-node maintenance gives the scheduler back (see
+// BackupDrainWindowTest::test_no_once_a_day_job_fires_while_data_node_maintenance_holds_the_scheduler).
 Schedule::command('emails:validate')
-    ->dailyAt('04:50')
+    ->dailyAt('05:30')
     ->withoutOverlapping(360)
     ->appendOutputTo(cronLog('emails:validate'))
     ->runInBackground();
@@ -720,10 +820,11 @@ Schedule::command('chats:update-expected')
     ->runInBackground();
 
 // The nightly backstop: re-check every waiting message, catching anything the two
-// triggers above cannot see. 04:50 sits in the quiet gap after the purge/stats cluster
-// and clear of the backup drain window (BackupDrainWindowTest keeps it there).
+// triggers above cannot see. 05:35 is clear of the backup drain window and of the hold
+// the data-node maintenance puts on the scheduler (BackupDrainWindowTest keeps
+// it out of both).
 Schedule::command('chats:update-expected --full')
-    ->dailyAt('04:50')
+    ->dailyAt('05:35')
     ->withoutOverlapping(60)
     ->appendOutputTo(cronLog('chats:update-expected-full'))
     ->runInBackground();
@@ -744,6 +845,15 @@ Schedule::command('chats:chaseup-mods')
     ->appendOutputTo(cronLog('chats:chaseup-mods'))
     ->runInBackground();
 
+// Email users who are expected to reply in a User2User chat but have not (WAITING FOR REPLY).
+// V1: cron/chat_chaseup_expected.php (daily 06:00)
+// Capped at 500 a run, oldest first, so a backlog drains over days rather than going out at once.
+Schedule::command('chats:chaseup-expected', ['--limit=500'])
+    ->dailyAt('06:00')
+    ->withoutOverlapping(360)
+    ->appendOutputTo(cronLog('chats:chaseup-expected'))
+    ->runInBackground();
+
 // Warn innocent users who chatted with spammers; auto-mark spam chat messages.
 // V1: cron/chat_spam.php (every 5 minutes)
 Schedule::command('chats:process-spam')
@@ -752,12 +862,25 @@ Schedule::command('chats:process-spam')
     ->appendOutputTo(cronLog('chats:process-spam'))
     ->runInBackground();
 
-// Sync data from TrashNothing.
-// This command can be called more frequently if the "kick" API is called by TN,
-// e.g. to reduce latency by requesting an immediate sync after sending a chat message.
+// Sync data from TrashNothing (ratings, user changes and posts) every ten seconds, so a post
+// reaches Freegle seconds after it is posted on TN. /posts/all lists every post TN has,
+// including the ones it holds until a Freegle community approves them.
+//
+// A run takes three to five seconds, mostly the three requests TrashNothingRateLimiter spaces
+// 750ms apart, so ten seconds leaves a gap between runs and uses about a sixth of the two
+// requests a second TN allows a key. The command's own limits are in minutes, not runs
+// (TNSyncCommand::FEED_HOLD_*_MINUTES, TnUserProvisioner::LOOKUP_*_MINUTES), so they do not
+// change with this. TN can also call the "kick" API for an immediate run, for example after
+// sending a chat message.
+//
+// No withoutOverlapping() here. Under FlockEventMutex the scheduler's overlap lock is held by
+// the schedule:run process, which lives for the whole minute when a task repeats, and
+// schedule:finish runs in another process and cannot release it: the repeats would all be
+// skipped and tn:sync would run once a minute. The command's own lock (PreventsOverlapping, a
+// flock held by the tn:sync process) keeps runs one at a time instead: a run that starts while
+// another is going exits at once.
 Schedule::command('tn:sync')
-    ->everyMinute()
-    ->withoutOverlapping(15)
+    ->everyTenSeconds()
     ->runInBackground();
 
 // Check that TN posts which arrived by email were also ingested via the API,
@@ -778,6 +901,31 @@ Schedule::command('tn:verify-email-coverage')
     ->withoutOverlapping(120)
     ->when(fn () => (bool) config('freegle.trashnothing.ingest_posts_via_api', false))
     ->appendOutputTo(cronLog('tn:verify-email-coverage'))
+    ->runInBackground();
+
+// The same check every ten minutes over the last 70, ingesting what it finds missing. It is
+// the second chance for a post the sync skipped as "try later" (TN could not be asked about
+// its poster, or rejected the key) and for anything else the feed missed. The posts TN holds
+// until a Freegle community approves them are listed by /posts/all, so the sync takes those
+// in and a normal run here finds nothing. TN's email still arrives, so this fetches each
+// missing post by id and ingests it, closed ones with their outcome. The last five minutes
+// are left to the sync. The cap is raised for this run: it allows for the backlog after the
+// nightly backup window, which holds this job too.
+Schedule::command('tn:verify-email-coverage --recent=70 --auto-ingest --ingest-closed --max=100')
+    ->cron('3-53/10 * * * *')
+    ->withoutOverlapping(30)
+    ->when(fn () => (bool) config('freegle.trashnothing.ingest_posts_via_api', false))
+    ->appendOutputTo(cronLog('tn:verify-email-coverage-recent'))
+    ->runInBackground();
+
+// Give a recent TN API post's poster the membership ingestion failed to write. Each repair is
+// reported to Sentry, since it means a write failed. Only TN API posts are read, so it is gated
+// on the same switch as the API path.
+Schedule::command('tn:reconcile-memberships')
+    ->hourly()
+    ->withoutOverlapping(60)
+    ->when(fn () => (bool) config('freegle.trashnothing.ingest_posts_via_api', false))
+    ->appendOutputTo(cronLog('tn:reconcile-memberships'))
     ->runInBackground();
 
 // =============================================================================
@@ -864,7 +1012,9 @@ foreach (range(0, $dailyShardCount - 1) as $dailyShard) {
 //
 // So the seven-day window is gone, and dormancy is excluded by asking whether the member has
 // used the site rather than by how long ago we last managed to mail them. Never-sent recipients
-// still have no row here, so they are still out of scope.
+// still have no row here, so they are still out of scope. Neither are TrashNothing accounts,
+// bouncing addresses or members with no community on a daily digest any more: the digest never
+// mails them, so counting them made a backlog nothing could clear (DailyDigestLagService).
 //
 // The same slot also asks whether the mail we sent actually arrived, per receiving domain. That
 // is not the same question and the lag figures cannot answer it. On 2026-08-16 every Yahoo-run
@@ -875,24 +1025,10 @@ foreach (range(0, $dailyShardCount - 1) as $dailyShard) {
 // production on 18 August the check below flags those six domains and nothing else. See
 // DeliveryHealthService.
 Schedule::call(function () {
-    $londonDayStartUtc = \Carbon\Carbon::now('Europe/London')->startOfDay()->setTimezone('UTC')->toDateTimeString();
-    $activeSinceUtc = \Carbon\Carbon::now('Europe/London')->startOfDay()->subDays(30)->setTimezone('UTC')->toDateTimeString();
-
-    $laggingQuery = \Illuminate\Support\Facades\DB::table('users_digests')
-        ->join('users', 'users.id', '=', 'users_digests.userid')
-        ->where('users_digests.mode', 'daily')
-        ->where('users_digests.lastsent', '<', $londonDayStartUtc)
-        ->whereNull('users.deleted')
-        ->where('users.lastaccess', '>=', $activeSinceUtc);
-
-    $lagging = (clone $laggingQuery)->count();
-
-    // How much of that is more than a week old. The old measure could not see any of this, so
-    // report it separately: a rising figure here means the backlog is not rotating but settling
-    // on the same people.
-    $overAWeek = (clone $laggingQuery)
-        ->where('users_digests.lastsent', '<', \Carbon\Carbon::parse($londonDayStartUtc)->subDays(7)->toDateTimeString())
-        ->count();
+    // Only members the digest would mail are counted; see DailyDigestLagService. over_a_week is
+    // the part more than a week old: if it rises, the backlog is settling on the same people
+    // rather than rotating.
+    ['lagging' => $lagging, 'over_a_week' => $overAWeek] = app(\App\Services\Mail\DailyDigestLagService::class)->measure();
 
     $threshold = (int) env('FREEGLE_DIGEST_DAILY_LAG_ALERT_THRESHOLD', 5000);
     if ($lagging > $threshold) {
@@ -1104,6 +1240,13 @@ Schedule::command('donations:correct-userids')
     ->appendOutputTo(cronLog('donations:correct-userids'))
     ->runInBackground();
 
+// "Don't ask me to donate" lasts a year: date old opt-outs, switch off lapsed ones.
+Schedule::command('donations:lapse-optouts')
+    ->dailyAt('03:15')
+    ->withoutOverlapping(60)
+    ->appendOutputTo(cronLog('donations:lapse-optouts'))
+    ->runInBackground();
+
 // User management: Yahoo Groups removal, inactive-user forget, GDPR grace-period
 // forget, and hard delete of fully forgotten users with no messages left.
 // V1: cron/users_retention.php (User::userRetention + User::processForgets).
@@ -1129,6 +1272,23 @@ Schedule::command('matches:notify')
     ->appendOutputTo(cronLog('matches:notify'))
     ->runInBackground();
 
+// Remind members of open posts they marked "I'm interested" in a day ago and have not replied to: one email
+// per member, each mark named once. Hourly is plenty (the reminder is a day late by design); it is not a
+// fixed-time job, so BackupDrain only delays it.
+Schedule::command('messages:interested-chaseup')
+    ->hourlyAt(37)
+    ->withoutOverlapping(60)
+    ->appendOutputTo(cronLog('messages:interested-chaseup'))
+    ->runInBackground();
+
+// The experiment familiar-poster: new posts from people a member has chatted with. Does nothing unless the
+// experiment is serving arms. Hourly so a post is still fresh; each member is reached at most once a day.
+Schedule::command('messages:familiar-posts')
+    ->hourlyAt(43)
+    ->withoutOverlapping(60)
+    ->appendOutputTo(cronLog('messages:familiar-posts'))
+    ->runInBackground();
+
 // Email spool processing - runs continuously in daemon mode via supervisor.
 // See docker/supervisor.conf for the mail-spooler program.
 
@@ -1137,6 +1297,21 @@ Schedule::command('matches:notify')
 Schedule::command('queue:background-tasks --max-iterations=60 --spool')
     ->everyMinute()
     ->appendOutputTo(cronLog('queue:background-tasks'))
+    ->runInBackground();
+
+// Royal Mail address data (PAF) requested from the PAF update on SysAdmin Housekeeping. Usually finds
+// nothing to do. When there is a request it runs for hours, holding its own lock, and a run
+// stopped part way carries on the next minute. docs/ops/runbooks/paf-address-data.md.
+Schedule::command('paf:import-run')
+    ->everyMinute()
+    ->appendOutputTo(cronLog('paf:import-run'))
+    ->runInBackground();
+
+// Which PAF release is at the top of AFD's site, for the PAF update on SysAdmin Housekeeping to show. One SFTP
+// directory listing an hour. docs/ops/runbooks/paf-address-data.md.
+Schedule::command('paf:check-latest')
+    ->hourlyAt(23)
+    ->appendOutputTo(cronLog('paf:check-latest'))
     ->runInBackground();
 
 // Deferral-aware mail suppression.
@@ -1382,8 +1557,8 @@ Schedule::command('notifications:exhort')
     ->appendOutputTo(cronLog('notifications:exhort'))
     ->runInBackground();
 
-// Refresh UK postcodes (add new, update moved lat/lng) from the Doogal dataset.
-// Downloads + unzips the CSV itself. V1: cron/doogal wrapper (daily at 03:00).
+// Refresh UK postcodes (add new, update moved lat/lng) from the ONS Postcode Directory.
+// Finds and downloads the newest quarterly release itself. V1: cron/doogal (daily at 03:00).
 Schedule::command('locations:update-postcodes')
     ->dailyAt('03:00')
     ->withoutOverlapping(360)
@@ -1407,9 +1582,10 @@ Schedule::command('discourse:not-signed-up')
     ->runInBackground();
 
 // Update cached location names in user settings when the canonical name has changed.
-// V1: cron/users_remap.php (daily at 05:00)
+// V1: cron/users_remap.php (daily at 05:00). 05:55 here, after the hold the data-node
+// maintenance puts on the scheduler (BackupDrainWindowTest).
 Schedule::command('users:remap-locations')
-    ->dailyAt('05:00')
+    ->dailyAt('05:55')
     ->withoutOverlapping(360)
     ->appendOutputTo(cronLog('users:remap-locations'))
     ->runInBackground();
@@ -1472,6 +1648,13 @@ Schedule::command('jobs:generate-illustrations')
     ->appendOutputTo(cronLog('jobs:generate-illustrations'))
     ->runInBackground();
 
+// Rebuilds the SysAdmin Cron Jobs tab's list from this schedule (also run at container start).
+// Hourly, so a ->when() condition switched on or off shows within the hour.
+Schedule::command('cron:publish-tab')
+    ->hourlyAt(7)
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('cron:publish-tab'));
+
 // Fetch app versions from iOS App Store and Google Play - runs every 6 hours.
 // V1: cron/get_app_release_versions.php
 Schedule::command('data:fetch-app-versions')
@@ -1479,6 +1662,15 @@ Schedule::command('data:fetch-app-versions')
     ->withoutOverlapping(240)
     ->appendOutputTo(cronLog('data:fetch-app-versions'))
     ->runInBackground();
+
+// Fails when an app has had no public store release for more than 14 days, which turns the
+// SysAdmin Cron Jobs tab red. Every CI job looked green while the weekly promotion stalled
+// for four weeks from 4 November 2026 (emulator tests failing, an App Store version Apple
+// would not accept), and nobody noticed until members on old builds hit a real problem.
+Schedule::command('data:check-app-releases')
+    ->hourly()
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('data:check-app-releases'));
 
 // Sync WhatJobs job listings from XML feeds into the jobs table.
 // V1: cron/whatjobs.php (hourly 08:00-22:00). With the Photon geocoder now
@@ -1508,6 +1700,29 @@ Schedule::command('integrations:sync-whatjobs')
     ->withoutOverlapping(240)
     ->appendOutputTo(cronLog('integrations:sync-whatjobs'))
     ->runInBackground();
+
+// Fails when the newest WhatJobs job is more than 48 hours old, which turns the SysAdmin Cron
+// Jobs tab red. The sync's own check only proves the sync ran, and it ran happily on a feed
+// WhatJobs had stopped updating (20 October 2026, noticed days later when every job looked old).
+Schedule::command('integrations:check-whatjobs-freshness')
+    ->hourly()
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('integrations:check-whatjobs-freshness'));
+
+// WhatJobs click figures from their partner dashboard, beside our own, with an alert mail on a
+// sudden change. WhatJobs update the dashboard at 00:00 UTC; this runs well after that and
+// clear of the backup drain window (03:50-04:35 UTC).
+Schedule::command('integrations:whatjobs-clicks')
+    ->dailyAt('07:10')
+    ->withoutOverlapping(60)
+    ->appendOutputTo(cronLog('integrations:whatjobs-clicks'));
+
+// The weekly WhatJobs clicks summary with the trend chart. Wednesday, because WhatJobs publish a
+// day at midnight and take 48 hours more to finalise it, so the Sunday before is final by then.
+Schedule::command('integrations:whatjobs-clicks-weekly')
+    ->weeklyOn(3, '07:40')
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('integrations:whatjobs-clicks-weekly'));
 
 // Weekly full re-geocode of the jobs feed. Each sync seeds its geocoding from
 // the previous run's jobs table, so a tuple that was ever resolved wrongly
@@ -1566,15 +1781,16 @@ Schedule::command('purge:messages')
     ->appendOutputTo(cronLog('purge:messages'))
     ->runInBackground();
 
-// V1: cron/locations_skewwhiff.php
+// V1: cron/locations_skewwhiff.php. 05:50, after the hold the data-node maintenance puts
+// on the scheduler (BackupDrainWindowTest).
 Schedule::command('locations:fix-skewed')
-    ->dailyAt('05:00')
+    ->dailyAt('05:50')
     ->withoutOverlapping(360)
     ->appendOutputTo(cronLog('locations:fix-skewed'))
     ->runInBackground();
 
 // Nightly full postcode -> nearest-area remap, via the spatial server (MySQL
-// locations_spatial + iznik-spatial-go KNN). No PostgreSQL. DoogalService-imported
+// locations_spatial + iznik-spatial-go KNN). No PostgreSQL. PostcodeDirectoryService-imported
 // postcodes rely on this pass to be mapped onto group areas.
 Schedule::command('locations:remap-postcodes')
     ->dailyAt('01:00')
@@ -1674,6 +1890,31 @@ Schedule::command('ai:usage-counts:update --full')
     ->dailyAt('02:45')
     ->withoutOverlapping(120)
     ->appendOutputTo(cronLog('ai:usage-counts:update-full'))
+    ->runInBackground();
+
+// Gives existing AI item pictures their item key, 500 names a run, most-used first. About 30k
+// names, so it is through in a day; after that each run is one count.
+Schedule::command('ai:images:backfill-items')
+    ->everyThirtyMinutes()
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('ai:images:backfill-items'))
+    ->runInBackground();
+
+// The single item each new or live post is about, for pictures, matched posts and search. New
+// posts get theirs within the minute, ahead of the illustrations job's next pass; live posts from
+// before this get theirs 1,000 a run.
+Schedule::command('messages:clean-items')
+    ->everyMinute()
+    ->withoutOverlapping(10)
+    ->appendOutputTo(cronLog('messages:clean-items'))
+    ->runInBackground();
+
+// Turn new posts of several items into item lists, with each photo on its item. Off unless
+// AUTOSPLIT_MODE is shadow or on. docs/developers/reference/auto-split.md.
+Schedule::command('messages:auto-split')
+    ->everyMinute()
+    ->withoutOverlapping(10)
+    ->appendOutputTo(cronLog('messages:auto-split'))
     ->runInBackground();
 
 
@@ -2008,6 +2249,36 @@ Schedule::command('lockdown:report')
     ->hourly()
     ->withoutOverlapping(15)
     ->appendOutputTo(cronLog('lockdown:report'))
+    ->runInBackground();
+
+// Chat scam-wave detector (docs/ops/runbooks/chat-scam-wave.md): looks at the last 30
+// minutes of delivered chat for the same text coming from many senders, and mails geeks@
+// the text when it finds a cluster. Read-only. Each run overlaps the one before, so a
+// wave is reported twice rather than missed at a boundary.
+Schedule::command('chat:scam-wave-detect')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(10)
+    ->appendOutputTo(cronLog('chat:scam-wave-detect'))
+    ->runInBackground();
+
+// =============================================================================
+// SERVER SIZING (docs/ops/runbooks/server-right-sizing.md)
+// =============================================================================
+
+// A reading of load, processor time, memory and disk from each monitored host. The hosts keep no
+// history of their own, so these rows are the only record the weekly report has to work from.
+Schedule::command('servers:sample')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(10)
+    ->appendOutputTo(cronLog('servers:sample'))
+    ->runInBackground();
+
+// Monday morning: whether each rented server is the right size, mailed to SERVERS_REPORT_TO.
+// 07:50 is clear of the backup drain window and of the Tuesday data-node maintenance hold.
+Schedule::command('servers:rightsize-report')
+    ->weeklyOn(1, '07:50')
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('servers:rightsize-report'))
     ->runInBackground();
 
 // =============================================================================

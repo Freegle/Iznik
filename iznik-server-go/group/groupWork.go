@@ -400,25 +400,25 @@ func GetGroupWork(c *fiber.Ctx) error {
 		// Table() passes its name argument through verbatim (no quoting) once it
 		// contains a space, so a parenthesized UNION subquery can be given as the
 		// "table name" with its own bind args in Table()'s variadic args.
-		// Counted on the same terms as the list: a pair across the TrashNothing line
+		// Counted on the same terms as the list: a pair with a TrashNothing account
 		// cannot be merged, so it is not shown or counted.
 		mergeable := user.MergeableSidesSQL("u1", "u2")
 		db.Table("(SELECT ur.user1, m.groupid FROM users_related ur "+
 			"INNER JOIN memberships m ON m.userid = ur.user1 "+
-			"INNER JOIN users u1 ON ur.user1 = u1.id AND u1.deleted IS NULL AND u1.systemrole = 'User' "+
-			"INNER JOIN users u2 ON ur.user2 = u2.id AND u2.deleted IS NULL AND u2.systemrole = 'User' "+
+			"INNER JOIN users u1 ON ur.user1 = u1.id AND u1.deleted IS NULL AND u1.systemrole = ? "+
+			"INNER JOIN users u2 ON ur.user2 = u2.id AND u2.deleted IS NULL AND u2.systemrole = ? "+
 			"WHERE ur.user1 < ur.user2 AND ur.notified = 0 AND m.groupid IN ? AND "+mergeable+" "+
 			"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user1) > 0 "+
 			"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user2) > 0 "+
 			"UNION "+
 			"SELECT ur.user1, m.groupid FROM users_related ur "+
 			"INNER JOIN memberships m ON m.userid = ur.user2 "+
-			"INNER JOIN users u1 ON ur.user1 = u1.id AND u1.deleted IS NULL AND u1.systemrole = 'User' "+
-			"INNER JOIN users u2 ON ur.user2 = u2.id AND u2.deleted IS NULL AND u2.systemrole = 'User' "+
+			"INNER JOIN users u1 ON ur.user1 = u1.id AND u1.deleted IS NULL AND u1.systemrole = ? "+
+			"INNER JOIN users u2 ON ur.user2 = u2.id AND u2.deleted IS NULL AND u2.systemrole = ? "+
 			"WHERE ur.user1 < ur.user2 AND ur.notified = 0 AND m.groupid IN ? AND "+mergeable+" "+
 			"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user1) > 0 "+
 			"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user2) > 0) t",
-			activeGroupIDs, activeGroupIDs).
+			utils.SYSTEMROLE_USER, utils.SYSTEMROLE_USER, activeGroupIDs, utils.SYSTEMROLE_USER, utils.SYSTEMROLE_USER, activeGroupIDs).
 			Select("groupid, COUNT(*) as count").
 			Group("groupid").
 			Scan(&rows)
@@ -467,6 +467,7 @@ func GetGroupWork(c *fiber.Ctx) error {
 				"INNER JOIN chat_rooms cr ON cr.id = cm.chatid "+
 				"LEFT JOIN chat_messages_held cmh ON cmh.msgid = cm.id "+
 				"WHERE cm.reviewrequired = 1 AND cm.reviewrejected = 0 AND cm.date >= ? "+
+				"AND COALESCE(cr.user1, 0) <> ? AND COALESCE(cr.user2, 0) <> ? "+
 				"AND ("+
 				"  EXISTS (SELECT 1 FROM memberships m3 INNER JOIN `groups` g3 ON m3.groupid = g3.id AND g3.type = 'Freegle' "+
 				"   WHERE m3.userid = (CASE WHEN cm.userid = cr.user1 THEN cr.user2 ELSE cr.user1 END) AND m3.groupid IN ?) "+
@@ -475,7 +476,7 @@ func GetGroupWork(c *fiber.Ctx) error {
 				"   AND EXISTS (SELECT 1 FROM memberships m5 INNER JOIN `groups` g5 ON m5.groupid = g5.id AND g5.type = 'Freegle' "+
 				"   WHERE m5.userid = cm.userid AND m5.groupid IN ?))"+
 				")) sub",
-				groupIDs, groupIDs, chatCutoff, groupIDs, groupIDs).
+				groupIDs, groupIDs, chatCutoff, myid, myid, groupIDs, groupIDs).
 				Select("groupid, COUNT(*) as count, held").
 				Where("groupid IS NOT NULL").
 				Group("groupid, held").
@@ -520,8 +521,8 @@ func GetGroupWork(c *fiber.Ctx) error {
 				Joins("LEFT JOIN chat_messages_held cmh ON cmh.msgid = cm.id").
 				Joins("INNER JOIN memberships m1 ON m1.userid = (CASE WHEN cm.userid = cr.user1 THEN cr.user2 ELSE cr.user1 END)").
 				Joins("INNER JOIN `groups` g ON m1.groupid = g.id AND g.type = 'Freegle'").
-				Where("cm.reviewrequired = 1 AND cm.reviewrejected = 0 AND cm.date >= ? AND JSON_EXTRACT(g.settings, '$.widerchatreview') = 1 AND cmh.id IS NULL AND (cm.reportreason IS NULL OR cm.reportreason != 'User')",
-					chatCutoff).
+				Where("cm.reviewrequired = 1 AND cm.reviewrejected = 0 AND cm.date >= ? AND JSON_EXTRACT(g.settings, '$.widerchatreview') = 1 AND cmh.id IS NULL AND (cm.reportreason IS NULL OR cm.reportreason != 'User') AND COALESCE(cr.user1, 0) <> ? AND COALESCE(cr.user2, 0) <> ?",
+					chatCutoff, myid, myid).
 				Group("m1.groupid").
 				Scan(&widerRows)
 
