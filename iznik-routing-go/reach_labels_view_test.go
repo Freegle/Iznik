@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"math"
 	"testing"
 )
@@ -75,4 +76,58 @@ func TestViewLabelsMatchDecodedLabels(t *testing.T) {
 			t.Fatalf("cut at %d: decode err %v, view err %v", cut, derr, verr)
 		}
 	}
+}
+
+// Blobs the encoder never writes must be refused by the view: a huge region
+// count, a repeated or unordered leaf, a repeated entry. (The dense decoder
+// accepts the last three by letting the last record win; the view reads
+// records in place, so it refuses them rather than answer differently.)
+func TestViewLabelsRefuseMalformedBlobs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short mode")
+	}
+	_, eng := buildBristolEngine(t)
+	blob := eng.EncodeLabels(eng.QueryLabels(51.4545, -2.5879, 1200))
+	nSeeds := int(binary.LittleEndian.Uint16(blob[24:]))
+	cntAt := 26 + nSeeds*8
+	nRegions := int(binary.LittleEndian.Uint32(blob[cntAt:]))
+	if nRegions < 3 {
+		t.Fatalf("need at least 3 regions, have %d", nRegions)
+	}
+
+	huge := append([]byte(nil), blob...)
+	binary.LittleEndian.PutUint32(huge[cntAt:], 0xfffffff0)
+	if _, err := eng.ViewLabels(huge); err == nil {
+		t.Fatal("a region count larger than the blob was accepted")
+	}
+
+	// Region starts, to rewrite leaf ids.
+	var starts []int
+	p := cntAt + 4
+	for r := 0; r < nRegions; r++ {
+		starts = append(starts, p)
+		p += 7 + int(binary.LittleEndian.Uint16(blob[p+5:]))*6
+	}
+	dupLeaf := append([]byte(nil), blob...)
+	copy(dupLeaf[starts[1]:starts[1]+4], dupLeaf[starts[0]:starts[0]+4])
+	if _, err := eng.ViewLabels(dupLeaf); err == nil {
+		t.Fatal("a repeated leaf was accepted")
+	}
+	swapped := append([]byte(nil), blob...)
+	copy(swapped[starts[0]:starts[0]+4], blob[starts[1]:starts[1]+4])
+	copy(swapped[starts[1]:starts[1]+4], blob[starts[0]:starts[0]+4])
+	if _, err := eng.ViewLabels(swapped); err == nil {
+		t.Fatal("unordered leaves were accepted")
+	}
+	for r, s := range starts {
+		if n := int(binary.LittleEndian.Uint16(blob[s+5:])); n >= 2 {
+			dupEntry := append([]byte(nil), blob...)
+			copy(dupEntry[s+7+6:s+7+8], dupEntry[s+7:s+7+2])
+			if _, err := eng.ViewLabels(dupEntry); err == nil {
+				t.Fatalf("a repeated entry in region %d was accepted", r)
+			}
+			return
+		}
+	}
+	t.Fatal("no region with two entries to corrupt")
 }
