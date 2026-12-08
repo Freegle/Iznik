@@ -938,6 +938,12 @@ it. It reads and never writes. On purpose it differs in three ways:
 TN's own notices to volunteers, from `noreply@trashnothing.com`, make no chat message at TN, so
 the feed never carries them, and they stay on email.
 
+TN can withhold a record's subject and text from our key, sending `[redacted-for-privacy]` in
+their place (`TnChatMessage::REDACTED`); in December 2026 it still did. Such a record is never
+written: reading only, it is skipped as `tn-redacted`; writing, `tn:sync` stops at it as at a page
+it cannot read, so the stored date stays before it, and Sentry hears once an hour. The parity and
+coverage checks refuse a feed with any, since they pair on the subject and compare the text.
+
 **Writing.** `ChatMessageIngestionService::apply()` writes the chat if there is none yet, then the
 chat message and its `chat_messages_tn` row in one transaction. That row records which message
 each feed record became, by `tn_chat_message_id`; its unique key makes re-reading a window
