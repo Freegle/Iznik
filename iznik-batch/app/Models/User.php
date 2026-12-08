@@ -465,9 +465,10 @@ class User extends Model implements Auditable
      * now, or added when nobody does, so this member is never left without it.
      *
      * The account it is taken from may hold another TN id. TN's word on whose address it is still
-     * stands, so it moves, but the report says so: either TN has given the username to someone
+     * stands, so it moves, but the log line says so: either TN has given the username to someone
      * else, or one of the ids is wrong, and the other member has lost an address TN gave them
-     * before. It is that account's id that is read, not the one the caller checked.
+     * before. It is that account's id that is read, not the one the caller checked. The move is
+     * logged, not sent to Sentry: it is the rule working, and nobody has anything to do about it.
      */
     public function takeTnAddress(string $email, int $fromUserId): void
     {
@@ -505,9 +506,7 @@ class User extends Model implements Auditable
             }
         }, 'TN address move: the address and the preferred flag of the account it left go together');
 
-        if (app()->bound('sentry')) {
-            app('sentry')->captureMessage(self::tnAddressMoveReport($fromUserId, $fromTnId, (int) $this->id, (int) $this->tnuserid));
-        }
+        Logger::info(self::tnAddressMoveReport($fromUserId, $fromTnId, (int) $this->id, (int) $this->tnuserid));
     }
 
     /**

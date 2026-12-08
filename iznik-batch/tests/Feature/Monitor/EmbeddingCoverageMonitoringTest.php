@@ -157,4 +157,24 @@ class EmbeddingCoverageMonitoringTest extends TestCase
 
         $this->assertTrue($result->isOk(), $result->message);
     }
+
+    /**
+     * An edit drops the embedding so the post is embedded again from the new text. The post has
+     * waited since the edit, not since it arrived (Sentry BATCH-9Z, ten posts edited at once).
+     */
+    public function test_lag_counts_an_edited_post_from_the_edit(): void
+    {
+        config(['freegle.monitoring.embeddings_lag_threshold' => 0]);
+        $justEdited = $this->seedPost(Carbon::now()->subHours(5), false);
+        DB::table('messages')->where('id', $justEdited)->update(['editedat' => Carbon::now()->subMinutes(2)]);
+
+        $result = $this->check('embeddings:generate')->evaluate(Carbon::now());
+        $this->assertTrue($result->isOk(), $result->message);
+
+        // Edited long enough ago and still not embedded: that is a stuck embedder.
+        DB::table('messages')->where('id', $justEdited)->update(['editedat' => Carbon::now()->subHour()]);
+
+        $result = $this->check('embeddings:generate')->evaluate(Carbon::now());
+        $this->assertTrue($result->isBreach(), $result->message);
+    }
 }
