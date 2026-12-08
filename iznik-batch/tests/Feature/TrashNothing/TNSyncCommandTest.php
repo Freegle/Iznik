@@ -1672,6 +1672,47 @@ class TNSyncCommandTest extends TestCase
         );
     }
 
+    /**
+     * The posts feed is read newest first, so a run that could not read all of its pages has
+     * not seen the older posts, and the dates other feeds saw say nothing about where they are.
+     * Like a ratings or user changes feed it holds the stored date.
+     */
+    public function test_the_stored_date_stays_when_the_posts_feed_could_not_be_read(): void
+    {
+        config(['freegle.trashnothing.ingest_posts_via_api' => true]);
+        file_put_contents($this->dateFile, '2026-03-20T10:00:00Z');
+        $user = $this->createTestUser();
+
+        Http::fake([
+            '*/ratings*' => Http::response([
+                'ratings' => [[
+                    'rating_id' => 'tn_r_postsfail_' . uniqid(),
+                    'ratee_fd_user_id' => $user->id,
+                    'rating' => 'Up',
+                    'date' => '2026-03-20T15:00:00Z',
+                ]],
+            ], 200),
+            '*/user-changes*' => Http::response(['changes' => []], 200),
+        ]);
+        $this->app->bind(PostSyncer::class, fn () => new class extends PostSyncer {
+            public function __construct() {}
+
+            public function sync(string $from, string $to): array
+            {
+                return [0, null];
+            }
+
+            public function fetchFailed(): bool
+            {
+                return true;
+            }
+        });
+
+        $this->artisan('tn:sync')->assertExitCode(0);
+
+        $this->assertSame('2026-03-20T10:00:00Z', trim(file_get_contents($this->dateFile)));
+    }
+
     public function test_the_stored_date_stays_when_the_ratings_feed_could_not_be_read(): void
     {
         file_put_contents($this->dateFile, '2026-03-20T10:00:00Z');
