@@ -1079,7 +1079,9 @@ rather than adding to the rate. A 429 from either of TN's APIs holds every TN re
 back for the response's `Retry-After`, or `FREEGLE_TN_BACK_OFF_SECONDS` (60) without one, and never
 longer than `FREEGLE_TN_MAX_BACK_OFF_SECONDS` (900). While held, nothing is sent: a feed read
 counts as a page that could not be read, so the stored date does not move, and a member lookup
-counts as a failure to ask. TN can also call the "kick" API for an immediate run. Each
+counts as a failure to ask. A connection TN drops (about one request in seventy on the chat feed,
+December 2026) is a page not read too, and the error is logged with the key taken out of the URL
+Guzzle quotes. TN can also call the "kick" API for an immediate run. Each
 run synchronizes:
 
 **A request covers one day at most.** `/ratings`, `/user-changes` and `/posts/all` answer 400 to a

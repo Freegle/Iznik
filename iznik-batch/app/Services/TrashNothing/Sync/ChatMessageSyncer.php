@@ -8,6 +8,7 @@ use App\Services\TrashNothing\Ingestion\ChatMessageIngestionService;
 use App\Services\TrashNothing\Ingestion\DeliberateSkips;
 use App\Services\TrashNothing\Ingestion\TnChatMessage;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -302,13 +303,21 @@ class ChatMessageSyncer
             return null;
         }
 
-        $response = Http::get("{$this->apiBaseUrl}/chat-messages", [
-            'key' => $this->apiKey,
-            'page' => $page,
-            'per_page' => self::PAGE_SIZE,
-            'date_min' => $from,
-            'date_max' => $to,
-        ]);
+        // A dropped connection is a page not read. Guzzle quotes the URL, key and all, in the message.
+        try {
+            $response = Http::get("{$this->apiBaseUrl}/chat-messages", [
+                'key' => $this->apiKey,
+                'page' => $page,
+                'per_page' => self::PAGE_SIZE,
+                'date_min' => $from,
+                'date_max' => $to,
+            ]);
+        } catch (ConnectionException $e) {
+            Log::error('TN sync: chat-messages API unreachable on page ' . $page, ['error' => PostSyncer::redactApiKey($e->getMessage())]);
+
+            return null;
+        }
+
         $limiter->noteStatus($response->status(), $response->header('Retry-After'));
 
         if (!$response->successful()) {
