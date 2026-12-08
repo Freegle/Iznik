@@ -6,9 +6,9 @@ use App\Services\TrashNothing\Ingestion\TnChatMessage;
 
 /**
  * Joins TN's chat emails to the records of TN's chat-messages feed for the same messages, for the
- * parity check and the coverage check. Section 5.2 of plans/2026-11-12-tn-api-chat-ingestion.md:
- * nothing on TN's mail carries the feed's id yet, and what TN will add is still to be agreed. Each
- * way of joining is one of these, so the exact key can replace the subject match when it comes.
+ * parity check and the coverage check. Section 5.2 of plans/2026-11-12-tn-api-chat-ingestion.md.
+ * HeaderChatEmailMatcher joins on the feed's id, which TN's mail carries from December 2026, and
+ * SubjectChatEmailMatcher on subject, sender and time, for mail from before.
  */
 interface ChatEmailMatcher
 {

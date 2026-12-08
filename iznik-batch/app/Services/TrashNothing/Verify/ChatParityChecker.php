@@ -68,7 +68,7 @@ class ChatParityChecker
 
     public function __construct(private readonly ChatMessageIngestionService $ingestion, ?ChatEmailMatcher $matcher = null)
     {
-        $this->matcher = $matcher ?? new SubjectChatEmailMatcher;
+        $this->matcher = $matcher ?? new HeaderChatEmailMatcher;
     }
 
     /**
