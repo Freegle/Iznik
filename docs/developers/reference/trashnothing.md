@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-08
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
@@ -918,7 +918,10 @@ Two things gate and record that join:
   and counts toward the "seen on many groups" check in `MembershipsProcessingService`.
 
 Removal is the mirror image: `<groupname>-unsubscribe@` drops the membership, except for
-moderators and owners.
+moderators and owners. The sender is found the same way as for a subscribe, through the canon
+fallback, so any alias of the member works. The leave is logged as `Group`/`Left`: the modlog
+shows it, and `tn:reconcile-memberships` reads that row to see that the member left and must not
+be put back.
 
 `membership:remove-banned` clears up any membership held by a member banned from that
 group, for the rows written before the gate existed.

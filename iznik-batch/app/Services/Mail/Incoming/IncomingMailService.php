@@ -61,6 +61,11 @@ class IncomingMailService
      */
     private array $lastRoutingContext = [];
 
+    /**
+     * True when the last group post failed with an error rather than being a repeat delivery.
+     */
+    private bool $postSaveFailed = false;
+
     public function __construct(
         ?SpamCheckService $spamCheck = null,
         ?StripQuotedService $stripQuoted = null,
@@ -977,7 +982,8 @@ class IncomingMailService
         // Only update if not already off
         if (($settings['notificationmails'] ?? true) === true) {
             $settings['notificationmails'] = false;
-            $user->settings = json_encode($settings);
+            // The settings => array cast encodes the value itself.
+            $user->settings = $settings;
             $user->save();
 
             Log::info('Turned off notification mails for user', [
@@ -1347,25 +1353,17 @@ class IncomingMailService
             return $this->dropped("Unsubscribe from unknown group");
         }
 
-        // Find the user by envelope from
+        // Find the user by envelope from. Subscribe finds a member through the canon fallback,
+        // so a Trash Nothing alias for another community must find them here too.
         $envFrom = $email->envelopeFrom;
-        $userEmail = UserEmail::where('email', $envFrom)->first();
+        $user = $this->findUserByEmail($envFrom, allowUidAddress: false);
 
-        if ($userEmail === null) {
+        if ($user === null) {
             Log::warning('Unsubscribe from unknown user', [
                 'email' => $envFrom,
             ]);
 
             return $this->dropped("Unsubscribe from unknown user");
-        }
-
-        $user = User::find($userEmail->userid);
-        if ($user === null) {
-            Log::warning('User email exists but user not found', [
-                'email' => $envFrom,
-            ]);
-
-            return $this->dropped("User email exists but user not found for unsubscribe");
         }
 
         // Update last access
@@ -1411,6 +1409,18 @@ class IncomingMailService
 
         // Remove membership
         $membership->delete();
+
+        // The modlog shows the leave, and the Trash Nothing membership repair reads this row to
+        // see that the member left and must not be put back.
+        DB::table('logs')->insert([
+            'timestamp' => now(),
+            'type' => 'Group',
+            'subtype' => 'Left',
+            'user' => $user->id,
+            'byuser' => $user->id,
+            'groupid' => $group->id,
+            'text' => 'Unsubscribed',
+        ]);
 
         Log::info('Removed user from group', [
             'user_id' => $user->id,
@@ -1675,7 +1685,13 @@ class IncomingMailService
         }
 
         // Check if message is expired (>42 days old)
+        // A repost resets the arrival on messages_groups and leaves messages.arrival alone, so a
+        // post that is live again is as new as its newest group arrival.
         $arrival = $message->arrival ?? $message->date;
+        $groupArrival = DB::table('messages_groups')->where('msgid', $messageId)->max('arrival');
+        if ($groupArrival !== null && ($arrival === null || \Illuminate\Support\Carbon::parse($groupArrival)->gt($arrival))) {
+            $arrival = \Illuminate\Support\Carbon::parse($groupArrival);
+        }
         if ($arrival && $arrival->diffInDays(now()) > self::EXPIRED_MESSAGE_DAYS) {
             Log::info('Dropping reply to expired message', [
                 'message_id' => $messageId,
@@ -2768,6 +2784,16 @@ class IncomingMailService
             'user_id' => $user->id,
         ];
 
+        // The website refuses a member blocked from posting whatever the post looks like, so
+        // email does too. This comes before the spam, location and worry-word checks, which
+        // would otherwise send the post to the moderators' pending queue.
+        if (strcasecmp((string) $membership->ourPostingStatus, 'PROHIBITED') === 0) {
+            Log::info('TN-SYNC-TRACE [POST-SKIP] reason=prohibited tnpostid=' . $postId . ' user_id=' . $user->id);
+            Log::info('TN-SYNC-TRACE [POST-RESULT] post_id=' . $postId . ' result=dropped');
+
+            return RoutingResult::DROPPED;
+        }
+
         // Check for spam if not TN
         if (! $skipSpamCheck) {
             [$isSpam, $spamType, $spamReason] = $this->checkForSpam($email);
@@ -2809,6 +2835,10 @@ class IncomingMailService
                         'spam_type' => $spamType,
                         'spam_reason' => $spamReason,
                     ]);
+                }
+
+                if ($messageId === null) {
+                    return $this->postNotSaved();
                 }
 
                 Log::info('TN-SYNC-TRACE [POST-RESULT] post_id=' . $postId . ' result=spam');
@@ -2902,6 +2932,10 @@ class IncomingMailService
         // Create the message record for APPROVED and PENDING posts
         $messageId = $this->createGroupPostMessage($email, $user, $group);
 
+        if ($messageId === null) {
+            return $this->postNotSaved();
+        }
+
         if ($messageId !== null) {
             $this->lastRoutingContext['message_id'] = $messageId;
 
@@ -2986,6 +3020,22 @@ class IncomingMailService
     }
 
     /**
+     * The outcome when a group post left no message behind: an error if saving failed, a drop if
+     * the same mail had already been saved. Reporting either as Pending tells the archive and the
+     * incoming dashboard that the post exists.
+     */
+    private function postNotSaved(): RoutingResult
+    {
+        if ($this->postSaveFailed) {
+            $this->lastRoutingContext['routing_reason'] = 'Post could not be saved';
+
+            return RoutingResult::ERROR;
+        }
+
+        return $this->dropped('Post already received', $this->lastRoutingContext);
+    }
+
+    /**
      * Create a message record for a group post.
      *
      * This stores the message in the database with appropriate collection status.
@@ -3008,6 +3058,7 @@ class IncomingMailService
         ?string $spamType = null,
         ?string $spamReason = null
     ): ?int {
+        $this->postSaveFailed = false;
         $message = null;
         try {
             // Determine message type from subject using keyword matching
@@ -3146,6 +3197,7 @@ class IncomingMailService
 
             if (! $message || ! $message->id) {
                 Log::error('Failed to create message record');
+                $this->postSaveFailed = true;
 
                 return null;
             }
@@ -3266,6 +3318,7 @@ class IncomingMailService
                 'error' => $e->getMessage(),
                 'trace' => $e->getTraceAsString(),
             ]);
+            $this->postSaveFailed = true;
 
             // If the message row was created before the failure, record the failure
             // so retrycount/retrylastfailure are updated (V1 parity: Message::recordFailure).
@@ -3399,6 +3452,7 @@ class IncomingMailService
                 'groupid' => $group->id,
                 'error' => $e->getMessage(),
             ]);
+            $this->postSaveFailed = true;
 
             return null;
         }
@@ -3878,7 +3932,7 @@ class IncomingMailService
      * extracting the UID directly. Also uses canonical email matching for
      * TN variant addresses and canonical email matching.
      */
-    private function findUserByEmail(?string $email): ?User
+    private function findUserByEmail(?string $email, bool $allowUidAddress = true): ?User
     {
         if (empty($email)) {
             return null;
@@ -3887,8 +3941,10 @@ class IncomingMailService
         // Check for Freegle-formatted address with embedded UID.
         // Fall through to email lookup if the UID no longer exists (merged users
         // retain their old proxy email in users_emails pointing to the new user).
+        // A caller that acts on the sender alone, such as unsubscribe, passes false: the id in
+        // such an address is guessable.
         $userDomain = config('freegle.mail.user_domain', 'users.ilovefreegle.org');
-        if (preg_match('/.*\-(\d+)@'.preg_quote($userDomain, '/').'$/', $email, $matches)) {
+        if ($allowUidAddress && preg_match('/.*\-(\d+)@'.preg_quote($userDomain, '/').'$/', $email, $matches)) {
             $user = User::find((int) $matches[1]);
             if ($user !== null) {
                 return $user;

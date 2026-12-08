@@ -1530,6 +1530,21 @@ class GroupPostIngestionServiceTest extends TestCase
         $this->assertArrayNotHasKey('message_id', $context);
     }
 
+    public function test_prohibited_member_without_a_location_is_dropped_not_sent_to_pending(): void
+    {
+        // The unmapped-user route used to be tried before the posting status, so a member
+        // blocked from posting reached the moderators' pending queue.
+        $user = $this->createTnUser(['lastlocation' => null]);
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group, ['ourPostingStatus' => 'PROHIBITED']);
+
+        $post = $this->makePost(['post_id' => 'tn-prohibited-unmapped-'.uniqid(), 'user_id' => $user->tnuserid]);
+        $service = $this->makeService(dryRun: false);
+
+        $this->assertSame('dropped', $service->ingest($post, $group));
+        $this->assertFalse(DB::table('messages')->where('fromuser', $user->id)->exists());
+    }
+
     public function test_crosspost_sets_a_crosspost_reason_explaining_the_divergence(): void
     {
         // A TN per-group COPY is discarded (Freegle ripples instead), whereas

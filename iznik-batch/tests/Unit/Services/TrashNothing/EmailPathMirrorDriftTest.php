@@ -65,7 +65,16 @@ class EmailPathMirrorDriftTest extends TestCase
         // Re-pinned on 25 September: the approval update now skips a copy marked
         // messages_groups.needs_moderator, which only a moderator's Approve clears.
         // The API mirror's approval update carries the same guard.
-        'handleGroupPost'         => 'ed0b06f9e8de0f7c0ab41532b2b521bbed8e2bb63bebcc24b966df9674db9e31',
+        //
+        // Re-pinned for the deep review of incoming mail. Two edits, step 1 done for each:
+        //
+        //  - A member blocked from posting (PROHIBITED) is dropped before the spam, unmapped and
+        //    worry-word routes. The API path has the same fix, in the same place.
+        //  - A post that left no message behind is no longer reported as Pending or IncomingSpam:
+        //    an error when saving failed, a drop when the mail had already been saved. The API
+        //    path keeps its own outcome for this (see the messageId null branch in ingest()), which
+        //    tn:parity-check compares; it is left alone until that comparison is reviewed.
+        'handleGroupPost'         => '4e4324952c05901a35bb7e0b1746dc7ff0f6ef4ce807d8c6d070c09b7c2dd68f',
         // Re-pinned on 21 September: createGroupPostMessage now checks that the
         // location id the spatial index hands back still exists in `locations`
         // before writing it to users.lastlocation, and ingests without a location
@@ -76,7 +85,11 @@ class EmailPathMirrorDriftTest extends TestCase
         // Re-pinned on 1 October: a TN member's lastlocation is only filled in by a
         // post when it is empty, because TN is the master for it. The API mirror makes
         // the same check.
-        'createGroupPostMessage'  => '2e541f310c4733ee124793d71b07d99cebc20be4adfde5dcf04fb6da3d6073bf',
+        //
+        // Re-pinned for the deep review of incoming mail: the method now records that saving
+        // failed, so handleGroupPost can tell a failure from a repeat delivery. The API path
+        // reports a failed save through its own return value, so nothing is mirrored.
+        'createGroupPostMessage'  => '94a84e14a8b405b4fa4d8033510cca9f0f5a764d97305e84d570ed844d35815d',
     ];
 
     public static function mirroredMethods(): array
