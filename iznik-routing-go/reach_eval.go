@@ -443,7 +443,7 @@ func evalLoad(e *ReachEngine, ids []uint64) error {
 		var lbl *ReachLabels
 		var lblEng *ReachEngine
 		if len(r.blob) > 0 {
-			if decoded, eng, err := decodeLabelsAnyBuild(r.blob); err == nil {
+			if decoded, eng, err := viewLabelsAnyBuild(r.blob); err == nil {
 				lbl, lblEng = decoded, eng
 			}
 		}
