@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"os"
+	"runtime/debug"
 )
 
 func getenv(key, def string) string {
@@ -44,6 +45,7 @@ func main() {
 			g.Deprivation = dep
 		}
 		log.Printf("spatial-server: loaded %d nodes, %d edges from reach-engine artifacts", g.NodeCount(), len(g.Edges))
+		releaseBootMemory()
 		startServer(g)
 		return
 	}
@@ -55,5 +57,13 @@ func main() {
 	}
 	log.Printf("spatial-server: loaded %d nodes, %d edges", g.NodeCount(), len(g.Edges))
 
+	releaseBootMemory()
 	startServer(g)
+}
+
+// releaseBootMemory collects the garbage boot leaves behind and hands the freed
+// pages back to the operating system, so resident memory drops straight away
+// instead of waiting for the background scavenger.
+func releaseBootMemory() {
+	debug.FreeOSMemory()
 }
