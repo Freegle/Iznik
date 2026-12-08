@@ -82,7 +82,6 @@
     "sessions.token": "a random token; case carries meaning",
     "spam_whitelist_ips.ip": "an address written in one form",
     "stats_outcomes.date": "a date string written by the app in one format",
-    "support_cases.open_key": "a generated key",
     "users.yahooUserId": "Yahoo identifier; the Yahoo integration is retired",
     "users_chatlists.key": "a generated key",
     "users_donations.TransactionID": "a payment provider reference, matched exactly",

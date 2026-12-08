@@ -67,8 +67,8 @@ func ExpectDuplicate(ctx context.Context, table, key string) context.Context {
 	return context.WithValue(ctx, expectDuplicateKey{}, expectedDuplicate{table: table, key: key})
 }
 
-// duplicateExpected reports whether err is a MySQL duplicate key (1062) on the key a statement
-// said it expected one on. MySQL 8 names the key "table.key"; MySQL 5.7, Percona and MariaDB
+// duplicateExpected reports whether err is a duplicate key (MySQL 1062, PostgreSQL 23505) on the key a
+// statement said it expected one on. MySQL 8 names the key "table.key"; MySQL 5.7, Percona and MariaDB
 // name it just "key".
 func duplicateExpected(ctx context.Context, err error) bool {
 	if ctx == nil {
@@ -77,6 +77,11 @@ func duplicateExpected(ctx context.Context, err error) bool {
 	expected, ok := ctx.Value(expectDuplicateKey{}).(expectedDuplicate)
 	if !ok || expected.key == "" {
 		return false
+	}
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) {
+		// PostgreSQL names the unique index <table>_<key>.
+		return pe.Code == "23505" && pe.ConstraintName == expected.table+"_"+expected.key
 	}
 	var me *mysql.MySQLError
 	if !errors.As(err, &me) || me.Number != 1062 {
@@ -109,6 +114,11 @@ func memberGoneExpected(ctx context.Context, err error) bool {
 	}
 	if marked, _ := ctx.Value(expectMemberGoneKey{}).(bool); !marked {
 		return false
+	}
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) {
+		// PostgreSQL's detail reads: Key (userid)=(5) is not present in table "users".
+		return pe.Code == "23503" && strings.Contains(pe.Detail, "Key (userid)=") && strings.Contains(pe.Detail, `is not present in table "users"`)
 	}
 	var me *mysql.MySQLError
 	if !errors.As(err, &me) || me.Number != 1452 {
