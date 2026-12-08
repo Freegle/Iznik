@@ -41,6 +41,7 @@ class ChatParityChecker
         ChatMessageIngestionService::REASON_SENDER_NOT_IN_CHAT,
         ChatMessageIngestionService::REASON_NO_ADDRESS,
         ChatMessageIngestionService::REASON_ADDRESS_NOT_CARRIED,
+        ChatMessageIngestionService::REASON_REDACTED,
         ChatMessageIngestionService::REASON_DUPLICATE,
     ];
 
