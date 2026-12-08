@@ -38,6 +38,11 @@ export const useChatDraftStore = defineStore('chatdraft', {
       delete next[chatid]
       this.drafts = next
     },
+    // Drop every draft. Called on sign out: the drafts sit in localStorage keyed by chat id only, so
+    // the next person to sign in on this device would otherwise find them in the same chats.
+    clearAll() {
+      this.drafts = {}
+    },
     // Return the draft text for a chat, discarding it first if it has gone stale.
     getDraft(chatid) {
       const d = this.drafts[chatid]
