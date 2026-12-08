@@ -147,6 +147,43 @@ class BackupDrainWindowTest extends TestCase
         );
     }
 
+    public function test_no_once_a_day_job_fires_while_data_node_maintenance_holds_the_scheduler(): void
+    {
+        // freegle-maint's data-node slot starts at 04:40 UTC. After about eight minutes of
+        // preflight it moves the batch and holds the scheduler, and gives it back when the
+        // node has rejoined and its routing server answers. A once-a-day job due in that hold
+        // is skipped, not delayed. The hold was 04:49 to 04:55 on 17 November 2026, which
+        // skipped emails:validate and the full chats:update-expected pass at 04:50. It was
+        // 04:49 to 05:03 on 3 December 2026, when mysql needed its one retry, which skipped
+        // locations:fix-skewed and users:remap-locations at 05:00. The hold is taken to run
+        // to 05:30, so a retry and a slow routing graph build still fit.
+        $holdFrom = 4 * 60 + 47;
+        $holdTo = 5 * 60 + 30;
+
+        $inside = [];
+        foreach ($this->loadSchedule()->events() as $event) {
+            $time = $this->fixedTimeOfDay($event);
+            if ($time === null) {
+                continue;
+            }
+            [$hour, $minute] = $time;
+            foreach ($this->firings($event, $hour, $minute, self::DATES) as $fires) {
+                $utc = $fires->copy()->utc();
+                $at = (int) $utc->format('G') * 60 + (int) $utc->format('i');
+                if ($at >= $holdFrom && $at < $holdTo) {
+                    $inside[] = sprintf('%s at %s UTC on %s', $this->describe($event), $utc->format('H:i'), $fires->format('Y-m-d'));
+                    break;
+                }
+            }
+        }
+
+        $this->assertSame(
+            [],
+            $inside,
+            "These fire once a day while data-node maintenance holds the scheduler (04:47 to 05:30 UTC) and would be skipped that day. Move them:\n  ".implode("\n  ", $inside)
+        );
+    }
+
     public function test_the_backup_itself_sits_inside_the_window(): void
     {
         // The window exists for the backup. If someone moves one without the other the

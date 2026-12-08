@@ -559,4 +559,132 @@ class DeferralCatchUpServiceTest extends TestCase
             return $mail->delayedSince === '15 August' && $mail->provider === null;
         });
     }
+
+    /**
+     * The count in "you had N messages" is what the member can open and read, which is what the
+     * notifier emails and the member site counts: not held for review, processed, not deleted, not
+     * from a deleted sender, and not held by rippling.
+     */
+    public function test_does_not_count_messages_the_member_cannot_see(): void
+    {
+        Mail::fake();
+
+        $member = $this->createTestUser();
+        $other = $this->createTestUser();
+        $deletedSender = $this->createTestUser(['deleted' => now()]);
+        $room = $this->createTestChatRoom($other, $member);
+        $this->roster($room, $other, $member);
+        $group = $this->createTestGroup();
+        $post = $this->createTestMessage($other, $group);
+
+        // The one message they can read.
+        $this->createTestChatMessage($room, $other);
+
+        // Held for review, still to be processed, failed processing, deleted, from a deleted sender.
+        $this->createTestChatMessage($room, $other, ['reviewrequired' => 1]);
+        $this->createTestChatMessage($room, $other, ['processingrequired' => 1, 'processingsuccessful' => 0]);
+        $this->createTestChatMessage($room, $other, ['processingsuccessful' => 0]);
+        $this->createTestChatMessage($room, $other, ['deleted' => 1]);
+        $this->createTestChatMessage($room, $deletedSender);
+
+        // Held back by rippling until the post has reached the replier.
+        $heldByRippling = $this->createTestChatMessage($room, $other);
+        DB::table('rippling_held_replies')->insert([
+            'chatid' => $room->id,
+            'chatmsgid' => $heldByRippling->id,
+            'msgid' => $post->id,
+            'replieruserid' => $other->id,
+            'status' => 'held',
+            'created_at' => now(),
+        ]);
+
+        $this->owe($member->id, 'chat', 7);
+
+        $this->catchUp->run();
+
+        Mail::assertSent(UnreadChatCatchUpMail::class, function ($mail) {
+            return $mail->chatCount === 1 && $mail->messageCount === 1;
+        });
+    }
+
+    /**
+     * The question Freegle asks a replier before their reply reaches the poster (a car seat, or an
+     * item that looks damaged or too big to carry) waits for them as a message only they can see. The
+     * member site counts it as unread for them while it is open, so the catch-up does too: if nobody
+     * tells them, the question expires and their reply is dropped. An answered question, or one asked
+     * of somebody else, is not counted.
+     */
+    public function test_counts_an_open_question_asked_of_the_member(): void
+    {
+        Mail::fake();
+
+        $member = $this->createTestUser();
+        $poster = $this->createTestUser();
+        $freegle = $this->createTestUser();
+        $room = $this->createTestChatRoom($member, $poster);
+        $this->roster($room, $poster, $member);
+        $post = $this->createTestMessage($poster, $this->createTestGroup());
+
+        $reply = $this->createTestChatMessage($room, $member, [
+            'type' => 'Interested', 'refmsgid' => $post->id, 'processingrequired' => 1, 'processingsuccessful' => 0,
+        ]);
+
+        $ask = function (int $askedOf, array $prompt) use ($room, $freegle, $post, $reply) {
+            $question = $this->createTestChatMessage($room, $freegle, [
+                'type' => 'Prompt', 'refmsgid' => $post->id, 'processingrequired' => 0, 'processingsuccessful' => 0,
+            ]);
+            DB::table('chat_prompts')->insert($prompt + [
+                'chatmsgid' => $question->id, 'msgid' => $post->id, 'msgids' => json_encode([$post->id]),
+                'userid' => $askedOf, 'heldchatmsgid' => $reply->id, 'kind' => 'confirm_reply',
+                'options' => json_encode([['value' => 'yes'], ['value' => 'no']]),
+                'created_at' => now(), 'expires_at' => now()->addDays(3),
+            ]);
+        };
+
+        // Open, and asked of the member: counted.
+        $ask($member->id, []);
+        // Already answered, and asked of somebody else: not counted.
+        $ask($member->id, ['answered_at' => now()]);
+        $ask($poster->id, []);
+
+        $this->owe($member->id, 'chat', 1);
+
+        $this->catchUp->run();
+
+        Mail::assertSent(UnreadChatCatchUpMail::class, function ($mail) {
+            return $mail->chatCount === 1 && $mail->messageCount === 1;
+        });
+    }
+
+    /**
+     * A member who blocked or closed a chat is not told about it: the notifier skips it, so the
+     * catch-up must too, and sends nothing when those chats were all there was.
+     */
+    public function test_does_not_count_chats_the_member_blocked_or_closed(): void
+    {
+        Mail::fake();
+
+        $member = $this->createTestUser();
+        $blockedBy = $this->createTestUser();
+        $closedBy = $this->createTestUser();
+
+        $blocked = $this->createTestChatRoom($blockedBy, $member);
+        $this->roster($blocked, $blockedBy, $member);
+        $this->createTestChatMessage($blocked, $blockedBy);
+        DB::table('chat_roster')->where('chatid', $blocked->id)->where('userid', $member->id)
+            ->update(['status' => 'Blocked']);
+
+        $closed = $this->createTestChatRoom($closedBy, $member);
+        $this->roster($closed, $closedBy, $member);
+        $this->createTestChatMessage($closed, $closedBy);
+        DB::table('chat_roster')->where('chatid', $closed->id)->where('userid', $member->id)
+            ->update(['status' => 'Closed']);
+
+        $this->owe($member->id, 'chat', 2);
+
+        $result = $this->catchUp->run();
+
+        $this->assertSame(0, $result['sent']);
+        Mail::assertNotSent(UnreadChatCatchUpMail::class);
+    }
 }

@@ -317,6 +317,91 @@ describe('analyzePhotoQuality', () => {
   })
 })
 
+// A photo from the camera, the gallery or another app reaches the uploader as a file URL
+// the app's WebView serves (https://localhost/_capacitor_file_/...). An <img> on that URL
+// was seen to stall with neither onload nor onerror, so the analysis reads the file once
+// with fetch and hands both detectors an in-memory blob: URL instead.
+describe('analyzePhotoQuality with a file URL', () => {
+  const FILE_URL =
+    'https://localhost/_capacitor_file_/data/cache/1000000033.1.jpg'
+
+  beforeEach(() => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      blob: () => Promise.resolve(new Blob(['x'], { type: 'image/jpeg' })),
+    })
+    URL.createObjectURL = vi.fn().mockReturnValue('blob:photo-1')
+    URL.revokeObjectURL = vi.fn()
+  })
+
+  it('reads the file once and gives both detectors the same blob URL', async () => {
+    await analyzePhotoQuality(FILE_URL)
+
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(global.fetch.mock.calls[0][0]).toBe(FILE_URL)
+    expect(mockAnalyzeBlur).toHaveBeenCalledWith('blob:photo-1')
+    expect(mockAnalyzeBrightness).toHaveBeenCalledWith('blob:photo-1')
+  })
+
+  it('frees the blob URL once the detectors are done', async () => {
+    await analyzePhotoQuality(FILE_URL)
+
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:photo-1')
+  })
+
+  it('frees the blob URL when a detector fails too', async () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockAnalyzeBlur.mockRejectedValue(new Error('Canvas not available'))
+
+    await analyzePhotoQuality(FILE_URL)
+
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:photo-1')
+    consoleSpy.mockRestore()
+  })
+
+  it('does not fetch a data: or blob: URL, which is already in memory', async () => {
+    await analyzePhotoQuality('data:image/png;base64,abc')
+    await analyzePhotoQuality('blob:already-here')
+
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+
+  it('reports a file that cannot be read and lets the upload go on', async () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    global.fetch.mockResolvedValue({ ok: false, status: 404 })
+
+    const result = await analyzePhotoQuality(FILE_URL)
+
+    expect(result.hasIssues).toBe(false)
+    expect(result.error).toContain('404')
+    expect(mockAnalyzeBlur).not.toHaveBeenCalled()
+    consoleSpy.mockRestore()
+  })
+
+  it('gives up on a read that never answers, rather than holding the upload', async () => {
+    vi.useFakeTimers()
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    global.fetch.mockImplementation(
+      (url, { signal }) =>
+        new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () =>
+            reject(new DOMException('Aborted', 'AbortError'))
+          )
+        })
+    )
+
+    const pending = analyzePhotoQuality(FILE_URL)
+    await vi.advanceTimersByTimeAsync(8000)
+    const result = await pending
+
+    expect(result.hasIssues).toBe(false)
+    expect(result.error).toBeTruthy()
+    consoleSpy.mockRestore()
+    vi.useRealTimers()
+  })
+})
+
 // ---------------------------------------------------------------------------
 // usePhotoQuality composable
 // ---------------------------------------------------------------------------

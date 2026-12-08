@@ -5,10 +5,17 @@ namespace App\Console\Commands\Mail;
 use App\Services\ReengageService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:reengage')]
 class SendReengageEmailsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Re-engagement Tips';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
     protected $signature = 'mail:reengage
                             {--dry-run : Report counts without sending emails or recording sends}
                             {--preview= : Send the whole tip sequence with sample data to this address (for mailpit review); bypasses the dark-ship gates}';

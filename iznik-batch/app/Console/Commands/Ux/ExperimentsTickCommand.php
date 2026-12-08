@@ -6,6 +6,7 @@ use App\Services\Ux\UxExperimentService;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Hourly: read every running UX experiment from Loki by arm, record the read in plain English,
@@ -16,6 +17,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'ux:experiments-tick')]
 class ExperimentsTickCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'UX Experiments';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
     protected $signature = 'ux:experiments-tick';
 
     protected $description = 'Read, re-weight and decide the running UX experiments';

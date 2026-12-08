@@ -6,10 +6,17 @@ use App\Services\ChatChaseupExpectedService;
 use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'chats:chaseup-expected')]
 class ChaseupExpectedCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Expected Reply Chase-up';
+
+    const CRON_TAB_CATEGORY = 'Email — Chat';
+
     use LogsBatchJob;
 
     protected $signature = 'chats:chaseup-expected

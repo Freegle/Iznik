@@ -540,7 +540,7 @@ func adminHeldByAnother(db *gorm.DB, id uint64, myid uint64) (uint64, string) {
 		return 0, ""
 	}
 	var name string
-	db.Table("users").Select("fullname").Where("id = ?", holder).Scan(&name)
+	db.Table("users").Select(utils.UserNameSQL).Where("id = ?", holder).Scan(&name)
 	return holder, name
 }
 

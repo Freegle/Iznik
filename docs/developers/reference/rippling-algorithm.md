@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-12
+last_reviewed: 2026-12-02
 covers:
   - iznik-batch/app/Services/Ripple/**
   - iznik-batch/tests/Unit/Services/Ripple/ResumedReachTest.php
@@ -416,7 +416,14 @@ outage, so it ran overnight.
 Failing open means an outage is now invisible from the outside, so it has to be visible from
 the inside instead: `reportEvalUnavailable` (Go `rippling/labelverdicts.go`, PHP
 `ReachService`) raises a Sentry event, at most one a minute per process, carrying the reason.
-That alert is the only sign of a reach outage while it is happening. Treat it as one.
+That alert is the only sign of a reach outage while it is happening. Treat it as one. On the Go
+side a failed connection or the open breaker is reported only once the run of failures has lasted
+30 seconds, because the routing server restarts for the nightly road map refresh and for deploys
+and is unreachable for a few seconds each time; the first failure of each run is still logged. A
+run ends only when the server has answered and nothing has failed for two minutes, so failures
+that keep coming between answers are still reported, and so is a quiet process that fails rarely.
+Every other failure (an HTTP error, an unreadable answer, no reach engine at all) is reported at
+once.
 
 The unread badge is the one surface that must NOT fail open, because for it "open" is a
 number. Since the grids retired, discovery is the badge's only source of posts, so an
@@ -975,7 +982,7 @@ The same applies to `removeStaleAndRetract`, and to a reject at home.
 A community switching ripple-out off retracts the same way - see §4a.
 
 When a post genuinely leaves the browsable set - deleted, withdrawn, expired, rejected on its
-origin group, or aged out - `removeStaleAndRetract` drops its reach row and retracts every
+origin group, or aged out (90 days after its last live arrival, `MessageSpatialService::RECENT_DAYS`) - `removeStaleAndRetract` drops its reach row and retracts every
 rippled-in copy. Absence from `messages_spatial` alone does not trigger this: a live post can
 be absent while the index job is down or mid-run, so the expander asks the source tables
 whether each absent post still belongs in the index (`stillQualifyForIndex`, which shares its
@@ -1212,7 +1219,8 @@ rows, its latest row states its outcome.
   migration (small tables).
 - **Unified digest distance scoring:** the reach polygon feeds each post's closeness score.
 - **Reach mail:** the join notification when a post ripples to within reach. Two change feeds
-  drive it, one per direction, and neither uses a time window:
+  drive it, one per direction. The post side resumes from a mark; the member side looks back
+  60 minutes:
   - *The post's reach moved.* `UnifiedDigestService::sendReachDigests` resumes from a per-shard
     mark on `rippling_reach.updated_at` (`config` key `reach_mail_mark_shard{N}`), stored as the
     time the pass started so a row written in the same second is caught next tick. A dry run
@@ -1230,10 +1238,24 @@ rows, its latest row states its outcome.
     drains the queue oldest first, partitioned by `MOD(userid, shards)`. A row that fails for its own
     reasons goes to the back of the queue; a routing outage stops the drain and keeps the rows.
     It asks `mailNewlyReachedForPost`
-    about each candidate post scoped to that one member. `ripple:reconcile-reach-members` runs
+    about each candidate post scoped to that one member. A candidate is a post whose reach last
+    changed no earlier than `freegle.ripple.reach_member_window_minutes` (60, `RIPPLE_REACH_MEMBER_WINDOW_MINUTES`)
+    before the member was queued, so a member who joins or switches to immediate mail is told
+    about the last hour's posts and not about every open post that covers them. A drain that
+    runs late covers the same posts, up to twice the setting back from the drain. `ripple:reconcile-reach-members` runs
     daily at 04:36 UTC (after the backup drain, so the pass it sets off finishes before the digest) and re-queues anyone whose join or postcode change since yesterday has no ledger row
-    after it, so a missed hook costs a day, not the mail.
+    after it. A re-queued join is measured from the re-queue, so a missed hook costs the posts
+    of that day and they hear about the hour before the re-queue.
   The `rippling_reach_notified` ledger dedupes both feeds, so their overlap is harmless.
+  Neither feed tells a member about a post that arrived on their community before they became
+  eligible, measured against the copy's `messages_groups.arrival` plus the look-back, in
+  `mailNewlyReachedForPost`. A join is per community and is read from `memberships.added`. A move,
+  a return and a switch to immediate mail are about the member: the drain records the time from
+  the queue row in `rippling_reach_member_since` (the latest wins), and a waiting queue row counts
+  the same way until then. A queue row keeps a move, a return or a switch when a join follows it,
+  and its time only moves forward. A member with no row is not limited. Arrival is per community, so a
+  post that ripples into another of their communities later is new to them. The daily re-queue
+  of a missed move carries the time of the move.
 - **Held replies:** a reply from outside the post's current reach is parked in
   `rippling_held_replies` rather than delivered, so local people keep first chance. Every hold
   is a **delay with a due time** rather than an open-ended wait - see §7a. One exception: a

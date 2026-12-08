@@ -261,10 +261,10 @@ class MessageExpiryService
     protected function getExpiredCandidates(): \Illuminate\Support\Collection
     {
         // Candidates are the LIVE postings (messages_groups, Approved, not deleted), not the
-        // spatial index. MessageSpatialService keeps only the last RECENT_DAYS (31) of posts,
-        // while a group's expiry threshold is routinely longer (90 days by default; a WANTED
-        // with the default repost settings is 42), so a post read from the index lost its row
-        // before it ever came due and was never withdrawn: tens of thousands of live posts
+        // spatial index. MessageSpatialService keeps only the last RECENT_DAYS of posts,
+        // and a group's expiry threshold can be longer (a WANTED repeating every 30 days five
+        // times is 180), so a post read from the index can lose its row before it comes due
+        // and never be withdrawn. When the window was 31 days that was most posts: tens of thousands of live posts
         // three months to a year old on production (Discourse 9808/806).
         //
         // The scan is bounded to postings that arrived in the last AGE_EXPIRY_LOOKBACK_DAYS
@@ -282,9 +282,15 @@ WHERE live.collection = 'Approved'
   AND m.type IN ('Offer', 'Wanted')
   AND mp.id IS NULL
   AND (
-    EXISTS (
-      SELECT 1 FROM messages_outcomes mo
-      WHERE mo.msgid = m.id AND mo.outcome = ?
+    (
+      EXISTS (
+        SELECT 1 FROM messages_outcomes mo
+        WHERE mo.msgid = m.id AND mo.outcome = ?
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM messages_outcomes mo3
+        WHERE mo3.msgid = m.id AND mo3.outcome != ?
+      )
     )
     OR (
       live.arrival < DATE_SUB(NOW(), INTERVAL 1 DAY)
@@ -324,6 +330,7 @@ SQL;
         return collect(DB::select($sql, [
             self::AGE_EXPIRY_LOOKBACK_DAYS,
             MessageOutcome::OUTCOME_EXPIRED,
+            MessageOutcome::OUTCOME_EXPIRED,
             self::AGE_EXPIRY_BATCH,
         ]))->pluck('msgid');
     }
@@ -339,6 +346,18 @@ SQL;
      */
     protected function processMessageExpiry(int $msgid): void
     {
+        // The candidate list is built once and walked afterwards, so the post may have been
+        // completed (any outcome other than Expired) or promised since. Leave it alone then.
+        $completed = DB::table('messages_outcomes')
+            ->where('msgid', $msgid)
+            ->where('outcome', '!=', MessageOutcome::OUTCOME_EXPIRED)
+            ->exists();
+        $promised = DB::table('messages_promises')->where('msgid', $msgid)->exists();
+
+        if ($completed || $promised) {
+            return;
+        }
+
         DB::table('messages_outcomes_intended')->where('msgid', $msgid)->delete();
         DB::table('messages_outcomes')->where('msgid', $msgid)->delete();
 

@@ -8,10 +8,19 @@ use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'purge:logs')]
 class PurgeLogsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Purge Logs';
+
+    const CRON_TAB_CATEGORY = 'Cleanup';
+
+    const CRON_TAB_DESCRIPTION = 'Daily log/bounce/likes purge across 16 log tables';
+
     use GracefulShutdown, LogsBatchJob;
 
     protected $signature = 'purge:logs

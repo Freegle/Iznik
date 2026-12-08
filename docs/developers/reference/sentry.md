@@ -1,9 +1,13 @@
 ---
-last_reviewed: 2026-11-11
+last_reviewed: 2026-12-08
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/plugins/sentry.client.ts
+  - iznik-server-go/sentrylog/sentrylog.go
+  - iznik-server-go/sentrylog/report.go
   - iznik-nuxt3/composables/useSuppressException.js
+  - iznik-batch/app/Console/ScheduledCommandFailure.php
+  - iznik-batch/config/sentry.php
 ---
 
 # Sentry: what belongs there
@@ -26,6 +30,7 @@ crawlers, and API answers that were working as designed.
 | A measurement or a rate (layout shift, slow uploads, images a member's network cannot reach) | Loki, through `useClientLog` on the client, so it can be counted and charted |
 | Something the member chose (cancelled a sign-in, refused the camera) | Loki at most |
 | An answer the API meant to give (401, 403, 404, 409, 429) | Loki at most; the caller handles it |
+| The rule working as designed, with nothing for anyone to do (a TN address moving to the member TN names) | The log only |
 | Not ours (a vendor script, a browser extension, a crawler, a link scanner, a local or CI stack) | Dropped on the client, with the proof in a comment beside the rule |
 
 A failure that is only meaningful as a rate, such as members being unable to reach the API, is
@@ -42,6 +47,24 @@ one grouped issue with an alert on how often it fires, not one issue per endpoin
   extensions, in-app browser bridges). It tests only the frame the error itself was thrown from,
   not any cause it wraps, so an error in our code that passes through or wraps a vendor error is
   still reported.
+
+On the Go API, `iznik-server-go/sentrylog` reports every failed database statement except three:
+a deadlock or lock wait timeout, which is routine on Galera; a duplicate on the one unique
+key that a statement's context names with `ExpectDuplicate`; and, on a statement marked with
+`ExpectMemberGone`, a foreign key failure on a `userid` referencing `users`. `ExpectDuplicate`
+is for an insert that tries first and treats a duplicate as its answer, such as sign-up's address
+insert. `ExpectMemberGone` is for a write on behalf of the signed-in member that can run just after
+their account is deleted, such as ChitChat's seen marker and the push subscription (GO-9G, GO-9H).
+All three are printed to the API log, not reported, and the expected duplicate is printed as one
+line with the value removed. A duplicate on any other key, a foreign key to any other table, and
+any other error from a marked statement, is still reported.
+
+On batch, the scheduler's own report that a command exited non-zero ("Scheduled command [...] failed
+with exit code") is not sent for the commands in `App\Console\SelfReportedFailures`, which send
+each failure to Sentry themselves and exit non-zero only to show red in the cron tab
+(`monitor:scheduled-outcomes`, BATCH-2V). The scheduler raises the same exception from the same place
+for every command, so Sentry used to put them all in one issue; `App\Console\ScheduledCommandFailure`,
+which `config/sentry.php` runs as `before_send`, gives each failing command an issue of its own.
 
 Every rule carries the Sentry issue it answers and the evidence that it is not ours. A rule
 without that evidence is how a real fault gets hidden: do not add one on a hunch.
