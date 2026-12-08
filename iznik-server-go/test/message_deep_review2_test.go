@@ -212,3 +212,33 @@ func TestMarkSeenOneUnknownIdDoesNotLoseTheRest(t *testing.T) {
 	db.Raw("SELECT COUNT(*) FROM messages_likes WHERE msgid = ? AND userid = ? AND type = 'View'", msgID, viewerID).Scan(&seen)
 	assert.Equal(t, int64(1), seen, "the post that exists is marked seen")
 }
+
+// Where the post is still Approved on a community the moderator does not run, Move leaves it
+// live there, and Browse has to show it under that community, not the one it was moved off.
+func TestMoveKeepsTheBrowseRowOnTheCommunityThatStillHasThePost(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("dr2_move_group")
+
+	groupA := CreateTestGroup(t, prefix+"_a")
+	groupB := CreateTestGroup(t, prefix+"_b")
+	groupC := CreateTestGroup(t, prefix+"_c")
+	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, poster, groupA, utils.ROLE_MEMBER)
+	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+	CreateTestMembership(t, mod, groupA, utils.ROLE_MODERATOR)
+	CreateTestMembership(t, mod, groupB, utils.ROLE_MODERATOR)
+	_, token := CreateTestSession(t, mod)
+
+	msgID := CreateTestMessage(t, poster, groupA, prefix+" item", 52.5, -1.8)
+	defer cleanUpMessage(msgID)
+	// The spatial row is rebuilt from the post's own coordinates, which the fixture leaves unset.
+	db.Exec("UPDATE messages SET lat = 52.5, lng = -1.8 WHERE id = ?", msgID)
+	db.Exec("INSERT INTO messages_groups (msgid, groupid, collection, arrival) VALUES (?, ?, 'Approved', NOW())", msgID, groupC)
+
+	status := postMessageAction(t, token, map[string]interface{}{"id": msgID, "action": "Move", "groupid": groupB})
+	require.Equal(t, 200, status)
+
+	var spatialGroup uint64
+	db.Raw("SELECT groupid FROM messages_spatial WHERE msgid = ?", msgID).Scan(&spatialGroup)
+	assert.Equal(t, groupC, spatialGroup, "Browse shows the post under the community that still has it Approved")
+}
