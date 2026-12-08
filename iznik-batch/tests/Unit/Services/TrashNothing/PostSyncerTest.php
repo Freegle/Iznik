@@ -944,6 +944,16 @@ class PostSyncerTest extends TestCase
         $this->assertStringContainsString('per_page=50&page=1&', $out, 'other parameters are kept');
     }
 
+    public function test_redact_api_key_strips_the_key_of_an_fd_api_feed(): void
+    {
+        $message = 'cURL error 56: Recv failure for https://trashnothing.com/fd/api/chat-messages?key=SECRETVALUE123&page=29&per_page=100';
+
+        $out = PostSyncer::redactApiKey($message);
+
+        $this->assertStringNotContainsString('SECRETVALUE123', $out);
+        $this->assertStringContainsString('chat-messages?key=<redacted>&page=29', $out);
+    }
+
     public function test_redact_api_key_leaves_text_without_a_key_alone(): void
     {
         $message = '[500] Server error: `GET https://trashnothing.com/api/v1.4/posts/all?page=1` resulted in a `500` response';

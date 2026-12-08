@@ -276,9 +276,10 @@ class TNSyncCommand extends Command
 
             return $exitCode;
         } catch (\Exception $e) {
-            $errorMessage = $e->getMessage();
-            $this->error('TN sync failed: ' . $e->getMessage());
-            Log::error('TN sync failed', ['error' => $e->getMessage()]);
+            // Redacted: an HTTP failure quotes the request URL, key and all.
+            $errorMessage = PostSyncer::redactApiKey($e->getMessage());
+            $this->error('TN sync failed: ' . $errorMessage);
+            Log::error('TN sync failed', ['error' => $errorMessage]);
             $exitCode = Command::FAILURE;
             return Command::FAILURE;
         } finally {
