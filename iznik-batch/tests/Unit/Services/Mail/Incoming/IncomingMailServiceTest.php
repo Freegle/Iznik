@@ -6264,6 +6264,33 @@ class IncomingMailServiceTest extends TestCase
     }
 
     /**
+     * Unsubscribe acts on the sender alone, so an address of the form name-<id>@users... must
+     * not stand in for member <id>: the id is guessable.
+     */
+    public function test_unsubscribe_from_a_users_domain_address_with_a_member_id_does_nothing(): void
+    {
+        $group = $this->createTestGroup();
+        $member = $this->createTestUser(['email_preferred' => $this->uniqueEmail('member')]);
+        $this->createMembership($member, $group);
+
+        $forged = "anything-{$member->id}@users.ilovefreegle.org";
+        $to = $group->nameshort.'-unsubscribe@groups.ilovefreegle.org';
+        $email = $this->createMinimalEmail([
+            'From' => $forged,
+            'To' => $to,
+            'Subject' => 'Unsubscribe',
+        ]);
+
+        $result = $this->service->route($this->parser->parse($email, $forged, $to));
+
+        $this->assertEquals(RoutingResult::DROPPED, $result);
+        $this->assertTrue(
+            DB::table('memberships')->where('userid', $member->id)->where('groupid', $group->id)->exists(),
+            'the membership must stay'
+        );
+    }
+
+    /**
      * A member blocked from posting is refused by the website whatever the post looks like.
      * Email must refuse too, including a member with no location, who would otherwise reach
      * the moderators' pending queue.
