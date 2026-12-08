@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { reactive, nextTick } from 'vue'
 
 import ForgotPage from '~/pages/forgot.vue'
 
@@ -66,6 +67,21 @@ describe('pages/forgot.vue', () => {
     globalThis.__mockAuthStore.user = { id: 1 }
 
     mountPage()
+
+    expect(mockPush).toHaveBeenCalledWith('/')
+  })
+
+  it('goes home once the member signs in from the login box', async () => {
+    globalThis.__mockAuthStore = reactive({
+      user: null,
+      lostPassword: vi.fn(),
+    })
+
+    mountPage()
+    expect(mockPush).not.toHaveBeenCalled()
+
+    globalThis.__mockAuthStore.user = { id: 1 }
+    await nextTick()
 
     expect(mockPush).toHaveBeenCalledWith('/')
   })
@@ -153,6 +169,47 @@ describe('pages/forgot.vue', () => {
     await wrapper.find('.b-button').trigger('click')
 
     expect(globalThis.__mockAuthStore.forceLogin).toBe(true)
+    // The account exists, so the login box opens on sign in, not Join.
+    expect(globalThis.__mockAuthStore.loggedInEver).toBe(true)
+  })
+
+  it('hides the mail button while the social sign-in message shows', async () => {
+    globalThis.__mockAuthStore.lostPassword = vi.fn().mockResolvedValue({
+      worked: false,
+      unknown: false,
+      providers: ['Google'],
+    })
+
+    const wrapper = mountPage()
+
+    await wrapper.find('.email-input').trigger('input')
+    await wrapper.find('.spin-button').trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('.spin-button').exists()).toBe(false)
+  })
+
+  it('clears the social sign-in message when the address changes', async () => {
+    globalThis.__mockAuthStore.lostPassword = vi.fn().mockResolvedValue({
+      worked: false,
+      unknown: false,
+      providers: ['Google'],
+    })
+
+    const wrapper = mountPage()
+
+    await wrapper.find('.email-input').trigger('input')
+    await wrapper.find('.spin-button').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('You joined Freegle with Google')
+
+    wrapper
+      .findComponent(EmailValidatorStub)
+      .vm.$emit('update:email', 'other@example.com')
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.text()).not.toContain('You joined Freegle with Google')
+    expect(wrapper.find('.spin-button').exists()).toBe(true)
   })
 
   it('shows the generic error alert on any other failure', async () => {

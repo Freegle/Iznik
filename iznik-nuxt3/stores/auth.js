@@ -412,8 +412,11 @@ export const useAuthStore = defineStore('auth', {
         worked = ret?.ret === 0
         // Which provider(s) a social-login-only account signs in with, so the
         // page can send the member to that button.
-        if (ret?.socialSignin && Array.isArray(ret.providers)) {
-          providers = ret.providers
+        if (ret?.socialSignin) {
+          providers =
+            Array.isArray(ret.providers) && ret.providers.length
+              ? ret.providers
+              : ['Google', 'Facebook']
         }
       } catch (e) {
         if (e.response?.status === 404) {

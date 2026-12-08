@@ -191,7 +191,10 @@
             </span>
             <span v-else>
               Google sign in isn't loading. Please reload the page, or try again
-              in a few minutes.
+              in a few minutes. If it still doesn't work, contact
+              <ExternalLink href="mailto:support@ilovefreegle.org"
+                >support@ilovefreegle.org</ExternalLink
+              >.
             </span>
           </NoticeMessage>
           <PasswordEntry
@@ -281,6 +284,9 @@ import {
 import { action } from '~/composables/useClientLog'
 import { flowArm, FlowName } from '~/composables/useFlowTelemetry'
 
+const ExternalLink = defineAsyncComponent(
+  () => import('~/components/ExternalLink')
+)
 const NoticeMessage = defineAsyncComponent(
   () => import('~/components/NoticeMessage')
 )
