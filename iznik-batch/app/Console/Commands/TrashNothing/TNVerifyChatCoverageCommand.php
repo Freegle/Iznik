@@ -7,6 +7,7 @@ use App\Models\ChatMessageTn;
 use App\Services\LokiService;
 use App\Services\TrashNothing\Ingestion\ChatIngestPlan;
 use App\Services\TrashNothing\Ingestion\DeliberateSkips;
+use App\Services\TrashNothing\Ingestion\TnChatMessage;
 use App\Services\TrashNothing\Sync\ChatMessageSyncer;
 use App\Services\TrashNothing\Verify\ChatEmailInventory;
 use App\Services\TrashNothing\Verify\SubjectChatEmailMatcher;
@@ -94,6 +95,12 @@ class TNVerifyChatCoverageCommand extends Command
             if ($syncer->fetchFailed()) {
                 $this->error('TN\'s chat-messages feed could not be read in full, so coverage cannot be checked.');
                 $loki->logBatchJob('tn:verify-chat-coverage', 'failed', ['reason' => 'feed-unreadable']);
+
+                return Command::FAILURE;
+            }
+            if (($redacted = TnChatMessage::redactedCount($records)) > 0) {
+                $this->error("TN withholds the subject or text of {$redacted} of " . count($records) . ' records, so they cannot be paired with their emails.');
+                $loki->logBatchJob('tn:verify-chat-coverage', 'failed', ['reason' => 'feed-redacted', 'redacted' => $redacted]);
 
                 return Command::FAILURE;
             }

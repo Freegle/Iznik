@@ -4,6 +4,7 @@ namespace Tests\Feature\TrashNothing;
 
 use App\Models\ChatRoom;
 use App\Models\User;
+use App\Services\TrashNothing\Ingestion\TnChatMessage;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -433,6 +434,15 @@ class TNChatParityCheckCommandTest extends TestCase
         $this->artisan('tn:chat-parity-check', ['--email-side' => 'db', '--date-min' => '2026-11-01T00:00:00Z', '--date-max' => '2026-11-02T00:00:00Z'])
             ->expectsOutputToContain('No TN chat mail in this window, so nothing was compared. The database keeps chat mail from ' . self::ARRIVAL)
             ->assertExitCode(1);
+    }
+
+    public function test_a_feed_tn_withholds_the_text_of_fails_the_run(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathWrote($logId, 'See you at six.');
+        $this->feed([$this->record($logId, ['subject' => TnChatMessage::REDACTED, 'content' => TnChatMessage::REDACTED])]);
+
+        $this->check()->expectsOutputToContain('TN withholds the subject or text of 1 of 1 records')->assertExitCode(1);
     }
 
     public function test_an_unreadable_feed_fails_the_run(): void
