@@ -4,6 +4,7 @@ namespace App\Console\Commands\Message;
 
 use App\Services\ReportResolutionService;
 use App\Traits\GracefulShutdown;
+use App\Console\Concerns\OnCronJobsTab;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -11,6 +12,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'reports:resolve')]
 class ReportResolutionCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Report Resolution';
+
+    const CRON_TAB_CATEGORY = 'Messages — Lifecycle';
+
     use GracefulShutdown;
 
     protected $signature = 'reports:resolve';
