@@ -9,6 +9,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Links accounts that gave the same contact details in chat, so moderators see them in
@@ -50,6 +51,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'users:detect-related')]
 class DetectRelatedAccountsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Related Members Detection';
+
+    const CRON_TAB_CATEGORY = 'User Management';
+
     protected $signature = 'users:detect-related
         {--days=7 : How many days of chat to scan}
         {--max-accounts=4 : Details used by more accounts than this are treated as circulated, not personal}

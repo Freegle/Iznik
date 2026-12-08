@@ -125,6 +125,7 @@ describe('pages/merge.vue', () => {
     const buttons = wrapper.findAll('button')
     const rejectButton = buttons.find((b) => b.text() === 'No thanks')
     await rejectButton.trigger('click')
+    await flushPromises()
 
     expect(mockReject).toHaveBeenCalledWith({
       id: '99',
@@ -155,5 +156,106 @@ describe('pages/merge.vue', () => {
       user2: 2,
     })
     expect(wrapper.text()).toContain("We've merged your accounts")
+  })
+
+  it('says so, and does not claim success, when the answer is refused', async () => {
+    mockReject.mockRejectedValueOnce(new Error('refused'))
+    const wrapper = await mountMergePage()
+    await flushPromises()
+
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'No thanks')
+      .trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain("that didn't work")
+    expect(wrapper.text()).not.toContain("we'll keep them separate")
+  })
+
+  it('says so, and does not claim the merge happened, when combining is refused', async () => {
+    mockAccept.mockRejectedValueOnce(new Error('refused'))
+    const wrapper = await mountMergePage()
+    await flushPromises()
+
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Yes please')
+      .trigger('click')
+    await wrapper.find('select').setValue('1')
+    await wrapper.find('.spin-button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain("that didn't work")
+    expect(wrapper.text()).not.toContain("We've merged your accounts")
+  })
+
+  function refusal(status, message) {
+    const e = new Error('API Error')
+    e.response = { status, data: { message } }
+    return e
+  }
+
+  async function pressCombine(wrapper) {
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Yes please')
+      .trigger('click')
+    await wrapper.find('select').setValue('1')
+    await wrapper.find('.spin-button').trigger('click')
+    await flushPromises()
+  }
+
+  it('says why when combining is refused, instead of asking them to try again', async () => {
+    mockAccept.mockRejectedValueOnce(
+      refusal(400, 'One of these accounts has asked not to be merged.')
+    )
+    const wrapper = await mountMergePage()
+    await flushPromises()
+    await pressCombine(wrapper)
+
+    expect(wrapper.text()).toContain(
+      'One of these accounts has asked not to be merged.'
+    )
+    expect(wrapper.text()).not.toContain('Please try again')
+  })
+
+  it('says the accounts are already combined when the offer was accepted before', async () => {
+    mockAccept.mockRejectedValueOnce(
+      refusal(409, 'This merge has already been accepted')
+    )
+    const wrapper = await mountMergePage()
+    await flushPromises()
+    await pressCombine(wrapper)
+
+    expect(wrapper.text()).toContain('already combined')
+    expect(wrapper.text()).not.toContain("that didn't work")
+  })
+
+  it('says the accounts are already combined when No thanks comes after they were', async () => {
+    mockReject.mockRejectedValueOnce(
+      refusal(409, 'This merge has already been accepted')
+    )
+    const wrapper = await mountMergePage()
+    await flushPromises()
+
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'No thanks')
+      .trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('already combined')
+    expect(wrapper.text()).not.toContain("that didn't work")
+  })
+
+  it('does not show the server wording when it is meant for developers', async () => {
+    mockAccept.mockRejectedValueOnce(refusal(400, 'Missing parameters'))
+    const wrapper = await mountMergePage()
+    await flushPromises()
+    await pressCombine(wrapper)
+
+    expect(wrapper.text()).not.toContain('Missing parameters')
+    expect(wrapper.text()).toContain("that didn't work")
   })
 })

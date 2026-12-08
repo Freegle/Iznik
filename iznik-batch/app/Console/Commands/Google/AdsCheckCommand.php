@@ -5,6 +5,7 @@ namespace App\Console\Commands\Google;
 use App\Services\Google\GoogleAdsService;
 use App\Services\Google\GoogleCheckResult;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Weekly Google Ads / Ad Grants check. See docs/developers/reference/google-housekeeping.md.
@@ -12,6 +13,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'google:ads-check')]
 class AdsCheckCommand extends AbstractGoogleCheckCommand
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Google Ads Check';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
     public const TASK_KEY = 'google-ads';
 
     protected $signature = 'google:ads-check';

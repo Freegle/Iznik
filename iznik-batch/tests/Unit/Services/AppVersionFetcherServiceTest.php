@@ -17,6 +17,8 @@ class AppVersionFetcherServiceTest extends TestCase
             'app_mt_version_ios_latest', 'app_mt_version_ios_date',
             'app_fd_version_android_latest', 'app_fd_version_android_date',
             'app_mt_version_android_latest', 'app_mt_version_android_date',
+            'app_fd_version_ios_fetched', 'app_mt_version_ios_fetched',
+            'app_fd_version_android_fetched', 'app_mt_version_android_fetched',
         ])->delete();
     }
 
@@ -78,6 +80,11 @@ class AppVersionFetcherServiceTest extends TestCase
         $this->assertEquals('Apr 10, 2024', DB::table('config')->where('key', 'app_fd_version_android_date')->value('value'));
         $this->assertEquals('4.1.3', DB::table('config')->where('key', 'app_mt_version_android_latest')->value('value'));
         $this->assertEquals('Apr 5, 2024', DB::table('config')->where('key', 'app_mt_version_android_date')->value('value'));
+
+        // A successful read records when, so data:fetch-app-versions can tell a one-off failure
+        // from a store it has not been able to read for a day.
+        $this->assertNotNull(DB::table('config')->where('key', 'app_fd_version_android_fetched')->value('value'));
+        $this->assertNull(DB::table('config')->where('key', 'app_fd_version_ios_fetched')->value('value'));
     }
 
     public function test_partial_failure_stores_successful_and_reports_failed(): void

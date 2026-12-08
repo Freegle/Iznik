@@ -1,6 +1,9 @@
 package chat
 
 import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	stdlog "log"
@@ -10,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
@@ -17,7 +21,7 @@ import (
 	"github.com/freegle/iznik-server-go/lockdown"
 	"github.com/freegle/iznik-server-go/message"
 	"github.com/freegle/iznik-server-go/modmessaging"
-	"github.com/freegle/iznik-server-go/supportcase/casestore"
+	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
@@ -57,7 +61,7 @@ type ChatRoomListEntry struct {
 	// The client uses it to show a different header: most of what Freegle says is
 	// not a conversation, so rating, blocking or reporting it is nonsense, and
 	// "this is automated" belongs there once instead of on every message.
-	Systemchat bool `json:"systemchat,omitempty" gorm:"-"`
+	Systemchat     bool            `json:"systemchat,omitempty" gorm:"-"`
 	Snippet        string          `json:"snippet"`
 	Unseen         uint64          `json:"unseen"`
 	Chatmsg        string          `json:"-"`
@@ -154,25 +158,15 @@ func ListForUser(c *fiber.Ctx) error {
 
 	since := c.Query("since")
 
-	var start string
-
-	// Default lookback based on chat types.
-	hasMod := false
-	for _, ct := range chattypes {
-		if ct == utils.CHAT_TYPE_USER2MOD || ct == utils.CHAT_TYPE_MOD2MOD {
-			hasMod = true
-			break
-		}
-	}
-	if hasMod {
-		start = time.Now().AddDate(0, 0, -chatActiveLimitMT).Format("2006-01-02")
-	} else {
-		start = time.Now().AddDate(0, 0, -utils.CHAT_ACTIVE_LIMIT).Format("2006-01-02")
-	}
+	// Default lookback: the chats with the volunteers have the longer window, and a chat between members has
+	// CHAT_ACTIVE_LIMIT days whichever types are asked for, as the website asks for both together.
+	start := time.Now().AddDate(0, 0, -chatActiveLimitMT).Format("2006-01-02")
+	u2uStart := time.Now().AddDate(0, 0, -utils.CHAT_ACTIVE_LIMIT).Format("2006-01-02")
 	if since != "" {
 		t, err := time.Parse(time.RFC3339, since)
 		if err == nil {
 			start = t.Format("2006-01-02")
+			u2uStart = start
 		}
 		// Invalid since: leave start at default (avoids empty-string TIMESTAMP bug)
 	}
@@ -186,7 +180,7 @@ func ListForUser(c *fiber.Ctx) error {
 		keepChat, _ = strconv.ParseUint(keepChatStr, 10, 64)
 	}
 
-	r := listChats(myid, chattypes, start, search, 0, keepChat, includeClosed, true)
+	r := listChats(myid, chattypes, start, u2uStart, search, 0, keepChat, includeClosed, true)
 
 	if len(r) == 0 {
 		// Force [] rather than null to be returned.
@@ -222,7 +216,7 @@ func ListForUserMT(c *fiber.Ctx) error {
 
 	search := c.Query("search")
 
-	r := listChats(myid, chattypes, start, search, 0, 0, false, false)
+	r := listChats(myid, chattypes, start, start, search, 0, 0, false, false)
 	if r == nil {
 		r = []ChatRoomListEntry{}
 	}
@@ -256,7 +250,7 @@ func GetChat(c *fiber.Ctx) error {
 func GetChatRoom(id uint64, myid uint64) (ChatRoomListEntry, bool) {
 	// Include empty (and maybe closed) chats if we're getting a specific chat.
 	// Pass all chat types so any type of chat can be fetched.
-	chats := listChats(myid, []string{utils.CHAT_TYPE_USER2USER, utils.CHAT_TYPE_USER2MOD, utils.CHAT_TYPE_MOD2MOD}, "2009-09-11", "", id, id, true, false)
+	chats := listChats(myid, []string{utils.CHAT_TYPE_USER2USER, utils.CHAT_TYPE_USER2MOD, utils.CHAT_TYPE_MOD2MOD}, "2009-09-11", "2009-09-11", "", id, id, true, false)
 
 	if len(chats) > 0 {
 		return chats[0], false
@@ -295,7 +289,7 @@ func GetChatRoom(id uint64, myid uint64) (ChatRoomListEntry, bool) {
 	if participant == 0 {
 		participant = room.User2
 	}
-	chats = listChats(participant, []string{room.Chattype}, "2009-09-11", "", id, id, true, false)
+	chats = listChats(participant, []string{room.Chattype}, "2009-09-11", "2009-09-11", "", id, id, true, false)
 	if len(chats) > 0 {
 		return chats[0], false
 	}
@@ -494,6 +488,9 @@ func PutChatRoom(c *fiber.Ctx) error {
 		myid, req.Userid, req.Userid, myid, utils.CHAT_TYPE_USER2USER).Limit(1).Scan(&existingID)
 
 	if existingID > 0 {
+		// Opening a chat puts the opener back on its roster if an old merge left them without a row.
+		ensureRosterRow(db, existingID, myid)
+
 		if req.UpdateRoster != nil && *req.UpdateRoster {
 			// Converted together with
 			// its identical twin below (a29c37823e28): a half-converted pair
@@ -819,7 +816,9 @@ func PostChatRoom(c *fiber.Ctx) error {
 // Internal helpers
 // =============================================================================
 
-func listChats(myid uint64, chattypes []string, start string, search string, onlyChat uint64, keepChat uint64, includeClosed bool, memberOnly bool) []ChatRoomListEntry {
+// listChats lists the chats of one user. start is the cutoff on a chat's latest message for the chats with the
+// volunteers, and u2uStart the cutoff for a chat between two members.
+func listChats(myid uint64, chattypes []string, start string, u2uStart string, search string, onlyChat uint64, keepChat uint64, includeClosed bool, memberOnly bool) []ChatRoomListEntry {
 	var r []ChatRoomListEntry
 
 	// V1 parity: unseen messages older than CHAT_ACTIVE_LIMIT days are excluded
@@ -910,7 +909,7 @@ func listChats(myid uint64, chattypes []string, start string, search string, onl
 					"LEFT JOIN chat_roster c2 ON c2.userid = user2 AND chat_rooms.id = c2.chatid "+
 					"INNER JOIN users ON users.id = user2 "+
 					"WHERE user1 = ? AND user1 != user2 AND chattype = ? AND latestmessage >= ? "+onlyChatq+statusq)
-			params = append(params, myid, myid, utils.CHAT_TYPE_USER2USER, start)
+			params = append(params, myid, myid, utils.CHAT_TYPE_USER2USER, u2uStart)
 
 			// User2User: user is user2
 			unions = append(unions,
@@ -920,7 +919,7 @@ func listChats(myid uint64, chattypes []string, start string, search string, onl
 					"LEFT JOIN chat_roster c1 ON c1.userid = ? AND chat_rooms.id = c1.chatid "+
 					"LEFT JOIN chat_roster c2 ON c2.userid = user1 AND chat_rooms.id = c2.chatid "+
 					"WHERE user2 = ? AND user1 != user2 AND chattype = ? AND latestmessage >= ? "+onlyChatq+statusq)
-			params = append(params, myid, myid, utils.CHAT_TYPE_USER2USER, start)
+			params = append(params, myid, myid, utils.CHAT_TYPE_USER2USER, u2uStart)
 
 		case utils.CHAT_TYPE_MOD2MOD:
 			// Mod2Mod: user is a moderator of the group.
@@ -1263,7 +1262,7 @@ func listChats(myid uint64, chattypes []string, start string, search string, onl
 			// check; it sits between the lastmsgseen and lastmsg-join placeholders, all of
 			// which are myid, so appending one more keeps every placeholder correctly bound.
 			// keep-raw: the chat list is one hand-built query with correlated subqueries for the unseen count, the snippet and the visible-message test.
-			res := db.Raw(sql, myid, myid, unseenSince, myid, myid, start, utils.CHAT_TYPE_USER2USER, myid, myid, myid, myid, myid)
+			res := db.Raw(sql, myid, myid, unseenSince, myid, myid, u2uStart, utils.CHAT_TYPE_USER2USER, myid, myid, myid, myid, myid)
 			res.Scan(&chats2)
 		}()
 
@@ -1420,6 +1419,19 @@ func listChats(myid uint64, chattypes []string, start string, search string, onl
 	return r
 }
 
+// snippetLength is the most characters a chat list snippet holds.
+const snippetLength = 100
+
+// truncateSnippet keeps the first snippetLength characters. It counts characters, not bytes, so it never cuts
+// through a multi-byte character.
+func truncateSnippet(s string) string {
+	if utf8.RuneCountInString(s) <= snippetLength {
+		return s
+	}
+
+	return string([]rune(s)[:snippetLength])
+}
+
 func getSnippet(msgtype string, chatmsg string, refmsgtype string) string {
 	var ret string
 
@@ -1432,9 +1444,7 @@ func getSnippet(msgtype string, chatmsg string, refmsgtype string) string {
 		if len(chatmsg) > 0 {
 			ret = splitEmoji(chatmsg)
 
-			if len(ret) > 100 {
-				ret = ret[:100]
-			}
+			ret = truncateSnippet(ret)
 		} else if refmsgtype == utils.OFFER {
 			ret = "Item is no longer available"
 		} else {
@@ -1454,9 +1464,7 @@ func getSnippet(msgtype string, chatmsg string, refmsgtype string) string {
 			// wrongly.
 			ret = splitEmoji(chatmsg)
 
-			if len(ret) > 100 {
-				ret = ret[:100]
-			}
+			ret = truncateSnippet(ret)
 		}
 	}
 
@@ -1483,9 +1491,7 @@ func reportSnippet(chatmsg string) string {
 		if details != "" {
 			ret := splitEmoji(details)
 
-			if len(ret) > 100 {
-				ret = ret[:100]
-			}
+			ret = truncateSnippet(ret)
 
 			return "Reported: " + ret
 		}
@@ -1493,9 +1499,7 @@ func reportSnippet(chatmsg string) string {
 
 	ret := splitEmoji(chatmsg)
 
-	if len(ret) > 100 {
-		ret = ret[:100]
-	}
+	ret = truncateSnippet(ret)
 
 	return ret
 }
@@ -1584,6 +1588,9 @@ func handleNudge(c *fiber.Ctx, db *gorm.DB, myid uint64, chatid uint64) error {
 
 	newIdInt, _ := row["@id"].(int64)
 	newId := uint64(newIdInt)
+
+	// The sender is on the roster after a nudge, as after any chat message, or they are never emailed the reply.
+	ensureRosterRow(db, chatid, myid)
 
 	// Update latestmessage on chat room
 	// Identical SQL also appears in
@@ -1797,30 +1804,66 @@ func handleRosterUpdate(c *fiber.Ctx, db *gorm.DB, myid uint64, req ChatRoomPost
 // so a long paste still refers the chat.
 const maxReferReasonRunes = 2000
 
-// repeatReferWindowSeconds is how long after a case opens an identical second referral counts as a
-// double-click rather than a deliberate nudge.
+// repeatReferWindowSeconds is how long an identical second referral of a chat by the same moderator
+// counts as a double-click, and queues nothing.
 const repeatReferWindowSeconds = 120
 
 // referMember chooses the member a referral is about. A chat with a member-to-mods side has one
 // (user1); a member-to-member chat has the participant who is not the referrer; a chat between
 // moderators, or one the referrer is not part of, has none.
-func referMember(chattype string, user1, user2, referrer uint64) *uint64 {
+func referMember(chattype string, user1, user2, referrer uint64) uint64 {
 	switch chattype {
 	case utils.CHAT_TYPE_USER2MOD:
-		if user1 > 0 {
-			return &user1
-		}
+		return user1
 	case utils.CHAT_TYPE_USER2USER:
-		if user1 == referrer && user2 > 0 {
-			return &user2
+		if user1 == referrer {
+			return user2
 		}
-		if user2 == referrer && user1 > 0 {
-			return &user1
+		if user2 == referrer {
+			return user1
 		}
 	}
-	return nil
+	return 0
 }
 
+// referGroup chooses the community a referral is sent on behalf of: the mail to Support comes from
+// its volunteers address, so Support's reply reaches moderators who can act on it.
+//
+// A chat with a community of its own (member-to-mods) uses that. A member-to-member chat has none, so
+// it is a community the referrer moderates that a participant other than the referrer belongs to, which
+// is also what lets the referrer see a chat they are not in. With several, the community of the latest post the chat is about comes first,
+// then one both participants belong to, then the one a participant joined most recently. 0 means no
+// community fits (Support or Admin referring a chat outside their own communities).
+func referGroup(db *gorm.DB, chatid, chatGroup, user1, user2, referrer uint64) (uint64, error) {
+	if chatGroup > 0 {
+		return chatGroup, nil
+	}
+
+	var groupid uint64
+	// The ordering goes in as clause.OrderBy: a bare gorm.Expr passed to Order is silently dropped.
+	err := db.Table("memberships m1").
+		Select("m1.groupid").
+		Joins("INNER JOIN memberships m2 ON m2.groupid = m1.groupid AND m2.userid IN (?, ?) AND m2.userid != ? AND m2.collection = 'Approved'",
+			user1, user2, referrer).
+		Where("m1.userid = ? AND m1.role IN (?, ?) AND m1.collection = 'Approved'", referrer, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
+		Group("m1.groupid").
+		Order(clause.OrderBy{Expression: gorm.Expr(`m1.groupid IN (
+				SELECT mg.groupid FROM messages_groups mg WHERE mg.deleted = 0 AND mg.msgid = (
+					SELECT cm.refmsgid FROM chat_messages cm
+					WHERE cm.chatid = ? AND cm.refmsgid IS NOT NULL ORDER BY cm.id DESC LIMIT 1
+				)
+			) DESC, COUNT(DISTINCT m2.userid) DESC, MAX(m2.added) DESC, m1.groupid`, chatid)}).
+		Limit(1).
+		Row().Scan(&groupid)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	return groupid, err
+}
+
+// handleReferToSupport queues a referral of a chat to Support. Nothing is stored but the queued task:
+// the batch (support:first-pass) runs the AI first pass and sends Support one mail, from the volunteers
+// address of the community the referral is for.
 func handleReferToSupport(c *fiber.Ctx, db *gorm.DB, myid uint64, chatid uint64, reason string) error {
 	if chatid == 0 {
 		return fiber.NewError(fiber.StatusBadRequest, "Chat ID required")
@@ -1845,7 +1888,7 @@ func handleReferToSupport(c *fiber.Ctx, db *gorm.DB, myid uint64, chatid uint64,
 	// reviewing a chat between their members, or a participant who is a moderator. The button
 	// lives in ModTools on a member-to-mods chat, where the moderator is never a participant -
 	// a participants-only check refused every moderator with a 403 (Discourse 10199). Each
-	// referral spends a model pass, so a plain member may not open one.
+	// referral spends a model pass and mails Support, so a plain member may not make one.
 	if !canSeeChatRoom(myid, room.User1, room.User2, room.Groupid) {
 		return fiber.NewError(fiber.StatusForbidden, "You can't see this chat")
 	}
@@ -1860,94 +1903,46 @@ func handleReferToSupport(c *fiber.Ctx, db *gorm.DB, myid uint64, chatid uint64,
 	if r := []rune(reason); len(r) > maxReferReasonRunes {
 		reason = string(r[:maxReferReasonRunes])
 	}
-	var reasonPtr *string
-	if reason != "" {
-		reasonPtr = &reason
+
+	groupid, err := referGroup(db, chatid, room.Groupid, room.User1, room.User2, myid)
+	if err != nil {
+		// The referral still goes: the batch falls back to the referrer's own address for replies.
+		stdlog.Printf("[ReferToSupport] group lookup failed for chat %d by %d: %v", chatid, myid, err)
+		groupid = 0
 	}
 
-	member := referMember(room.Chattype, room.User1, room.User2, myid)
-	openKey := casestore.OpenKey(chatid, myid)
-
-	// The case row is the work queue for the first pass, so no background task is queued for a
-	// new referral. A second referral of the same chat by the same moderator while the case is
-	// open finds the existing case through the unique open_key.
-	var caseid uint64
-	var lastErr error
-	for attempt := 0; attempt < 2 && caseid == 0; attempt++ {
-		lastErr = db.Transaction(func(tx *gorm.DB) error {
-			var err error
-			caseid, err = casestore.CreateCase(tx, &casestore.Case{
-				Chatid:          chatid,
-				Userid:          member,
-				Referrerid:      myid,
-				Source:          "Referral",
-				Reason:          reasonPtr,
-				Status:          "Open",
-				FirstpassStatus: "Pending",
-				OpenKey:         openKey,
-			})
-			return err
-		})
-		if lastErr == nil {
-			break
-		}
-		caseid = 0
-		if !casestore.IsDuplicateKey(lastErr) {
-			break
-		}
-
-		var existing uint64
-		var existingReason *string
-		var ageSeconds int64
-		if err := db.Clauses(dbresolver.Write).Table("support_cases").Select("id, reason, TIMESTAMPDIFF(SECOND, created_at, NOW())").
-			Where("open_key = ?", openKey).Row().Scan(&existing, &existingReason, &ageSeconds); err != nil || existing == 0 {
-			// Handled between our insert and our look: go round and create a fresh case.
-			continue
-		}
-
-		// A double-click lands here within moments with the same reason: it is the same referral, so
-		// it adds no message and mails Support nothing.
-		if ageSeconds < repeatReferWindowSeconds && (reason == "" || (existingReason != nil && *existingReason == reason)) {
-			caseid = existing
-			lastErr = nil
-			break
-		}
-
-		body := "Referred again"
-		if reason != "" {
-			body += ": " + reason
-		}
-		if err := db.Transaction(func(tx *gorm.DB) error {
-			_, err := casestore.AddMessage(tx, existing, myid, "Referrer", body, "No")
-			if err != nil {
-				return err
-			}
-			// While the first pass has not run it reads support_cases.reason, so a new reason
-			// replaces the old one there. After it has run the brief stands and the message carries it.
-			if reason != "" {
-				return tx.Table("support_cases").Where("id = ? AND firstpass_status = ?", existing, "Pending").Update("reason", reason).Error
-			}
-			return nil
-		}); err != nil {
-			stdlog.Printf("[ReferToSupport] repeat referral write failed for chat %d by %d: %v", chatid, myid, err)
-			return fiber.NewError(fiber.StatusInternalServerError, "Couldn't refer this chat, please try again")
-		}
-		caseid = existing
-		lastErr = nil
+	// A double-click lands here within moments with the same reason: it is the same referral, so it
+	// queues nothing and Support gets one mail. Read from the primary, where the first click wrote.
+	// The comparison is on a hash of the reason, because the batch takes the reason itself out of the
+	// task once it has mailed it. Two requests in the same instant can both get through; Support then
+	// gets two mails, which is the worst of it.
+	sum := sha256.Sum256([]byte(reason))
+	reasonHash := hex.EncodeToString(sum[:])
+	var recent int64
+	// keep-raw: JSON_EXTRACT, JSON_UNQUOTE and INTERVAL ? SECOND are read by the PostgreSQL translator and
+	// by the json_extract and json_unquote functions the PostgreSQL schema defines (pgtranslate_test "task dedupe").
+	db.Clauses(dbresolver.Write).Table("background_tasks").
+		Where("task_type = ? AND created_at >= NOW() - INTERVAL ? SECOND", queue.TaskReferToSupport, repeatReferWindowSeconds).
+		Where("JSON_EXTRACT(data, '$.chatid') = ? AND JSON_EXTRACT(data, '$.userid') = ?", chatid, myid).
+		Where("JSON_UNQUOTE(JSON_EXTRACT(data, '$.reasonhash')) = ?", reasonHash).
+		Count(&recent)
+	if recent > 0 {
+		return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 	}
 
-	if lastErr != nil || caseid == 0 {
-		stdlog.Printf("[ReferToSupport] case write failed for chat %d by %d: %v", chatid, myid, lastErr)
+	if err := queue.QueueTask(queue.TaskReferToSupport, map[string]interface{}{
+		"chatid":     chatid,
+		"userid":     myid,
+		"memberid":   referMember(room.Chattype, room.User1, room.User2, myid),
+		"groupid":    groupid,
+		"reason":     reason,
+		"reasonhash": reasonHash,
+	}); err != nil {
+		stdlog.Printf("[ReferToSupport] queue failed for chat %d by %d: %v", chatid, myid, err)
 		return fiber.NewError(fiber.StatusInternalServerError, "Couldn't refer this chat, please try again")
 	}
 
-	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "caseid": caseid})
-}
-
-// CanSeeChatRoom is canSeeChatRoom for other packages (a support case may be read only by someone who
-// can still see its chat).
-func CanSeeChatRoom(myid uint64, user1, user2, groupid uint64) bool {
-	return canSeeChatRoom(myid, user1, user2, groupid)
+	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
 
 // handleReportNoGroup queues a report to the central spam team for a User2User
@@ -1969,6 +1964,9 @@ func handleReportNoGroup(c *fiber.Ctx, db *gorm.DB, myid uint64, req ChatRoomPos
 	}
 	if room.User1 != myid && room.User2 != myid {
 		return fiber.NewError(fiber.StatusForbidden, "Not a member of this chat")
+	}
+	if room.Chattype != utils.CHAT_TYPE_USER2USER {
+		return fiber.NewError(fiber.StatusBadRequest, "Only a chat between members can be reported this way")
 	}
 
 	// Re-check that there really is no group in common; if there is, the client
@@ -2232,7 +2230,7 @@ func getChatName(db *gorm.DB, chattype string, groupid uint64, user1 uint64, use
 			}
 		} else if user1 > 0 {
 			var fullname string
-			db.Table("users").Select("fullname").Where("id = ?", user1).Scan(&fullname)
+			db.Table("users").Select(utils.UserNameSQL).Where("id = ?", user1).Scan(&fullname)
 			if fullname != "" {
 				if groupid > 0 {
 					var groupname string
@@ -2259,7 +2257,7 @@ func getChatName(db *gorm.DB, chattype string, groupid uint64, user1 uint64, use
 		}
 		if otheruid > 0 {
 			var fullname string
-			db.Table("users").Select("COALESCE(NULLIF(fullname, ''), NULLIF(CONCAT_WS(' ', firstname, lastname), ''), '')").Where("id = ?", otheruid).Scan(&fullname)
+			db.Table("users").Select(utils.UserNameSQL).Where("id = ?", otheruid).Scan(&fullname)
 			if fullname != "" {
 				return fullname
 			}

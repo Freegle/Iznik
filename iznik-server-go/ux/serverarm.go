@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/getsentry/sentry-go"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/plugin/dbresolver"
@@ -77,7 +78,7 @@ type ServerSwitch struct {
 	Name      string
 	Opened    string // YYYY-MM-DD
 	PR        string
-	KeepUntil string // YYYY-MM-DD, or empty for none: set it when the experiment is adopted
+	KeepUntil string // YYYY-MM-DD, or empty for none: set it when the entry has to outlive 30 days
 	Channel   string // email, push or server
 	Type      string // the email_type or the push kind
 	Varies    string // subject, body, title, timing, order or step
@@ -96,33 +97,29 @@ type ServerSwitchMetric struct {
 // entry, when an entry has no call, or when an entry is older than 30 days unless KeepUntil is
 // ahead (docs/developers/reference/ux-experiments.md, "Switch lists and corpse control").
 var ServerSwitches = map[string]ServerSwitch{
-	"confirm-reply-post": {
-		Name:    "confirm-reply-post",
-		Opened:  "2026-11-09",
-		PR:      "https://github.com/Freegle/Iznik/pull/2015",
-		Channel: "server",
-		Type:    "confirm_reply_post",
-		Varies:  "step",
-		Arms:    []string{"control", "ask"},
-		Metric:  ServerSwitchMetric{Source: "confirm_reply_post", WindowHours: 168},
-	},
+	// Started on production on 2026-12-07 for a 10 day run. KeepUntil is two weeks after the run:
+	// the week a cleanup is given, and the holiday week. Clean it up by then.
 	"interested-button": {
-		Name:    "interested-button",
-		Opened:  "2026-10-23",
-		Channel: "server",
-		Type:    "interested_button",
-		Varies:  "step",
-		Arms:    []string{"control", "button"},
-		Metric:  ServerSwitchMetric{Source: "interested_reply", WindowHours: 168},
+		Name:      "interested-button",
+		Opened:    "2026-10-23",
+		KeepUntil: "2026-12-31",
+		Channel:   "server",
+		Type:      "interested_button",
+		Varies:    "step",
+		Arms:      []string{"control", "button"},
+		Metric:    ServerSwitchMetric{Source: "interested_reply", WindowHours: 168},
 	},
+	// Started on production on 2026-12-07 for a 14 day run. KeepUntil is two weeks after the run:
+	// the week a cleanup is given, and the holiday week. Clean it up by then.
 	"krystal-hosting-ad": {
-		Name:    "krystal-hosting-ad",
-		Opened:  "2026-10-30",
-		Channel: "server",
-		Type:    "hosting_ad",
-		Varies:  "step",
-		Arms:    []string{"control", "ad"},
-		Metric:  ServerSwitchMetric{Source: "hosting_ad_click", WindowHours: 168},
+		Name:      "krystal-hosting-ad",
+		Opened:    "2026-10-30",
+		KeepUntil: "2027-01-04",
+		Channel:   "server",
+		Type:      "hosting_ad",
+		Varies:    "step",
+		Arms:      []string{"control", "ad"},
+		Metric:    ServerSwitchMetric{Source: "hosting_ad_click", WindowHours: 168},
 	},
 }
 
@@ -149,6 +146,66 @@ func serverSwitchListed(name string) bool {
 	_, ok := ServerSwitches[name]
 
 	return ok
+}
+
+// serverSwitchNamesArms says whether every arm of a config entry is one this code has a branch for.
+// ux:experiment create gives a row "control" and "b" unless it is told the names, and the batch cannot
+// read this list to refuse it. Served as it stands, such a row would show its change to nobody while
+// both arms were counted. An entry here that lists no arms names none, so any are taken.
+func serverSwitchNamesArms(name string, arms []armRange) bool {
+	serverSwitchMu.RLock()
+	defer serverSwitchMu.RUnlock()
+
+	s, ok := ServerSwitches[name]
+	if !ok {
+		return false
+	}
+
+	if len(s.Arms) == 0 {
+		return true
+	}
+
+	for _, a := range arms {
+		named := false
+		for _, known := range s.Arms {
+			if a.arm == known {
+				named = true
+
+				break
+			}
+		}
+
+		if !named {
+			return false
+		}
+	}
+
+	return true
+}
+
+// serverArmUnnamedLogged holds when each experiment was last reported for an arm the code does not
+// name, so a busy route reports it every ten minutes and not on every request.
+var serverArmUnnamedLogged sync.Map
+
+const serverArmUnnamedEvery = 10 * time.Minute
+
+func logServerArmUnnamed(name string) {
+	now := serverArmNow()
+	if last, ok := serverArmUnnamedLogged.Load(name); ok && now.Sub(last.(time.Time)) < serverArmUnnamedEvery && !now.Before(last.(time.Time)) {
+		return
+	}
+
+	serverArmUnnamedLogged.Store(name, now)
+	log.Printf("ux: experiment %s has an arm in ux_experiments that ux.ServerSwitches does not name; serving nobody until the row is corrected", name)
+
+	// A log line alone would leave a whole run showing its change to nobody. One Sentry issue per
+	// experiment, whatever the arm names are.
+	sentry.WithScope(func(scope *sentry.Scope) {
+		scope.SetLevel(sentry.LevelError)
+		scope.SetTag("ux_experiment", name)
+		scope.SetFingerprint([]string{"ux-server-arm-not-named", name})
+		sentry.CaptureMessage("Experiment " + name + " has an arm the Go switch list does not name, so it is served to nobody")
+	})
 }
 
 type armRange struct {
@@ -205,6 +262,7 @@ func SetServerArmClockForTest(now func() time.Time) func() {
 //     control within a minute;
 //   - the name is in ServerSwitches, the list of experiments this code contains;
 //   - the entry in the ux_experiments row is well formed by the browser's own checks;
+//   - every arm of the entry is one ServerSwitches names for it, when it names any;
 //   - the entry is adopted (then `until` is ignored), or its `until` is ahead and no more than 15
 //     days ahead.
 //
@@ -230,6 +288,12 @@ func ExperimentArm(db *gorm.DB, userid uint64, name string) string {
 		if entry.until == nil || *entry.until <= now || *entry.until > now+serverArmMaxAhead {
 			return ""
 		}
+	}
+
+	if !serverSwitchNamesArms(name, entry.arms) {
+		logServerArmUnnamed(name)
+
+		return ""
 	}
 
 	b := ExperimentBucket(userid, name, entry.salt)

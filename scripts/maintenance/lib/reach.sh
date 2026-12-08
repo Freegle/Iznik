@@ -3,7 +3,7 @@
 # Profile "reach": carry a refreshed road map into the routing servers that serve
 # members (db2, db3) and the one batch calls (the spatial container on this host).
 #
-# spatial:update-data (batch, monthly) downloads the map and rebuilds the
+# spatial:update-data (batch, weekly) downloads the map and rebuilds the
 # deprivation file on this host. Routing does not read the map directly: it loads
 # a saved road network and region layout (the reach artifacts), and every post's
 # stored notes are tied to one layout by its fingerprint. So a new map means, in
@@ -47,7 +47,8 @@ MAINT_REACH_INTERNAL_PORT="${MAINT_REACH_INTERNAL_PORT:-8197}"
 MAINT_REACH_BOOT_TIMEOUT="${MAINT_REACH_BOOT_TIMEOUT:-300}"
 MAINT_REACH_SLEEP_MS="${MAINT_REACH_SLEEP_MS:-20}"
 MAINT_REACH_EXPORT_WORKERS="${MAINT_REACH_EXPORT_WORKERS:-4}"
-MAINT_REACH_HOUSEKEEP_MIN_DAYS="${MAINT_REACH_HOUSEKEEP_MIN_DAYS:-7}"
+# Six, not seven: a weekly refresh comes back a few minutes short of seven whole days.
+MAINT_REACH_HOUSEKEEP_MIN_DAYS="${MAINT_REACH_HOUSEKEEP_MIN_DAYS:-6}"
 MAINT_REACH_MIN_FREE_GB_LOCAL="${MAINT_REACH_MIN_FREE_GB_LOCAL:-20}"
 MAINT_REACH_MIN_FREE_GB_NODE="${MAINT_REACH_MIN_FREE_GB_NODE:-10}"
 MAINT_REACH_BACKFILL="${MAINT_REACH_BACKFILL:-php artisan ripple:backfill-reach-labels --sleep-ms=100}"
@@ -187,16 +188,28 @@ reach_preflight() {
 # ---------------------------------------------------------------------------
 # Housekeep: make the last switch permanent
 # ---------------------------------------------------------------------------
+# Days since the live layout was switched in, or empty when no switch is recorded.
+days_since_switch() {
+  local switched; switched=$(state_get switched-at)
+  [ -n "$switched" ] || return 0
+  echo $(( ($(date -u +%s) - $(date -u -d "$switched" +%s)) / 86400 ))
+}
+
+# Whether housekeeping may run now: the live layout is already housekept, or it went live
+# long enough ago that its rollback window has closed.
+housekeep_due() {
+  local days
+  [ "$(state_get housekept)" = "$LIVE" ] && return 0
+  days=$(days_since_switch)
+  [ -z "$days" ] || [ "$days" -ge "$MAINT_REACH_HOUSEKEEP_MIN_DAYS" ]
+}
+
 reach_housekeep() {
   phase housekeep
-  local prev switched days
+  local prev
   [ "$(state_get housekept)" = "$LIVE" ] && { info "layout $LIVE is already housekept"; return 0; }
-  switched=$(state_get switched-at)
-  if [ -n "$switched" ]; then
-    days=$(( ($(date -u +%s) - $(date -u -d "$switched" +%s)) / 86400 ))
-    [ "$days" -ge "$MAINT_REACH_HOUSEKEEP_MIN_DAYS" ] \
-      || die "layout $LIVE went live $days days ago; housekeeping waits $MAINT_REACH_HOUSEKEEP_MIN_DAYS so it can still be rolled back"
-  fi
+  housekeep_due \
+    || die "layout $LIVE went live $(days_since_switch) days ago; housekeeping waits $MAINT_REACH_HOUSEKEEP_MIN_DAYS so it can still be rolled back"
   prev=$(state_get prev-fp)
 
   sqlq "SELECT msgid FROM rippling_reach WHERE reach_labels_next_fp = $LIVE" \
@@ -355,7 +368,9 @@ reach_local_swap() {  # <in: next|prev> <fp>
     swap="rm -rf $d/reach.failed && mv $d/reach $d/reach.failed && mv $d/reach.prev $d/reach"
   fi
   act local "put the $1 artifacts in place" "$swap" || die "could not swap this host's artifacts"
-  act local "recreate the spatial container" "cd '$MAINT_REPO' && docker compose up -d --no-deps '$MAINT_REACH_SPATIAL_SERVICE'"
+  # --force-recreate: the artifacts change under the same image and settings, so a plain
+  # "up -d" sees nothing to do and leaves the old layout loaded (16 November 2026).
+  act local "recreate the spatial container" "cd '$MAINT_REPO' && docker compose up -d --force-recreate --no-deps '$MAINT_REACH_SPATIAL_SERVICE'"
   reach_wait_local "$2"
 }
 
@@ -455,6 +470,13 @@ reach_run() {
     point_of_no_return
     reach_housekeep
     reach_finish "layout $LIVE housekept"
+    return
+  fi
+  # A layout still inside its rollback window is left alone: no housekeeping, so no new
+  # layout can be staged either. That is the schedule working, so it is a success.
+  if ! housekeep_due; then
+    point_of_no_return
+    reach_finish "layout $LIVE went live $(days_since_switch) days ago and can still be rolled back; the next refresh waits until it is $MAINT_REACH_HOUSEKEEP_MIN_DAYS days old"
     return
   fi
   if ! map_is_new; then

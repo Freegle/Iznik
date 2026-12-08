@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * ripple:expand — maintains the rippling-out reach (rippling_reach) for every
@@ -23,6 +24,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'ripple:expand')]
 class ExpandCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Rippling Expand';
+
+    const CRON_TAB_CATEGORY = 'Rippling';
+
+    const CRON_TAB_DESCRIPTION = 'Maintains rippling-out reach for active posts (gated by ripple.enabled / within_groups)';
+
     use GracefulShutdown;
 
     protected $signature = 'ripple:expand

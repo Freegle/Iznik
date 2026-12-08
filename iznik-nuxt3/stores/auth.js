@@ -281,7 +281,14 @@ export const useAuthStore = defineStore('auth', {
       // gets 401 → Sentry error.
       enterLogoutMode()
 
-      await this.$api.session.logout()
+      try {
+        await this.$api.session.logout()
+      } catch (e) {
+        // The sign-out did not happen, so the app has to keep working: leave logout mode or every
+        // later request is aborted until the page is reloaded.
+        exitLogoutMode()
+        throw e
+      }
 
       if (!mobileStore.isApp) {
         this.disableGoogleAutoselect()
@@ -394,6 +401,7 @@ export const useAuthStore = defineStore('auth', {
     async lostPassword(email) {
       let unknown = false
       let worked = false
+      let providers = []
 
       try {
         const ret = await this.$api.session.lostPassword(email)
@@ -402,6 +410,14 @@ export const useAuthStore = defineStore('auth', {
         // HTTP 200 with socialSignin:true) — no reset email is sent, so we must
         // not claim one was.
         worked = ret?.ret === 0
+        // Which provider(s) a social-login-only account signs in with, so the
+        // page can send the member to that button.
+        if (ret?.socialSignin) {
+          providers =
+            Array.isArray(ret.providers) && ret.providers.length
+              ? ret.providers
+              : ['Google', 'Facebook']
+        }
       } catch (e) {
         if (e.response?.status === 404) {
           // Unknown email (ret:2): no email sent, so worked stays false.
@@ -411,7 +427,7 @@ export const useAuthStore = defineStore('auth', {
         }
       }
 
-      return { unknown, worked }
+      return { unknown, worked, providers }
     },
     async unsubscribe(email) {
       let unknown = false
@@ -645,8 +661,15 @@ export const useAuthStore = defineStore('auth', {
         flow.submit()
 
         try {
-          await this.$api.session.save(params)
+          const saved = await this.$api.session.save(params)
           console.log('Saved')
+
+          // A refused validation key comes back as HTTP 200 with a non-zero ret, which the API layer
+          // does not treat as an error.
+          if (params.key && saved?.ret) {
+            throw new Error(saved.status || 'Validation key refused')
+          }
+
           const user = await this.fetchUser()
           console.log('Fetched user', JSON.stringify(user))
           flow.submitResult(true, 200, null)

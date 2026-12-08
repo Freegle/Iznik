@@ -58,6 +58,7 @@
     "browse_scroll_depth.session": "a generated session key",
     "communityevents.externalid": "an outside system's identifier, matched exactly",
     "config.key": "settings keys written by the app in one fixed case",
+    "cron_job_registry.command": "command names written by the scheduler",
     "cron_job_status.command": "command names written by the scheduler",
     "email_digest_positions_daily.email_type": "type labels written by the app in one fixed case",
     "email_tracking.tracking_id": "a generated key",

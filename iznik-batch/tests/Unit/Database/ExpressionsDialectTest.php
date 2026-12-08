@@ -6,6 +6,7 @@ use App\Database\Expressions\CastAs;
 use App\Database\Expressions\CurrentSchema;
 use App\Database\Expressions\FromUnixTime;
 use App\Database\Expressions\JsonExtract;
+use App\Database\Expressions\JsonRemove;
 use App\Database\Expressions\JsonSet;
 use App\Database\Expressions\JsonUnquote;
 use App\Database\Expressions\Regexp;
@@ -91,6 +92,19 @@ class ExpressionsDialectTest extends TestCase
         $asText = DB::connection()->getDriverName() === 'pgsql' ? '::text' : '';
         $this->assertSame('null', $this->evaluate((new JsonExtract($doc, Value::of('$.b')))->getValue($this->live).$asText));
         $this->assertNull($this->evaluate((new JsonExtract($doc, Value::of('$.absent')))->getValue($this->live)));
+    }
+
+    public function test_json_remove_takes_out_members_and_ignores_absent_ones(): void
+    {
+        $e = new JsonRemove('data', ['$.reason', '$.brief']);
+
+        $this->assertSame("JSON_REMOVE(`data`, '\$.reason', '\$.brief')", $e->getValue($this->mysql));
+        $this->assertSame('((CAST("data" AS jsonb) #- \'{reason}\'::text[]) #- \'{brief}\'::text[])', $e->getValue($this->pg));
+
+        $doc = new JsonRemove(Value::of('{"reason": "x", "keep": 1}'), ['$.reason', '$.absent']);
+        $member = fn (string $path) => $this->evaluate((new JsonUnquote(new JsonExtract($doc, Value::of($path))))->getValue($this->live));
+        $this->assertNull($member('$.reason'));
+        $this->assertSame('1', $member('$.keep'));
     }
 
     public function test_straight_join_is_a_mysql_hint_only(): void

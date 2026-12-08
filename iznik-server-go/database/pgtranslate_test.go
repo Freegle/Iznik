@@ -39,15 +39,17 @@ func (f fakeCatalog) unique(table string, cols []string) []string {
 
 var testCatalog = fakeCatalog{
 	cols: map[string][]string{
-		"messages_by":    {"id", "msgid", "userid", "count"},
-		"users_emails":   {"id", "userid", "email"},
-		"items":          {"id", "name"},
-		"rippling_reach": {"id", "max_polygon_cells"},
+		"messages_by":                   {"id", "msgid", "userid", "count"},
+		"users_emails":                  {"id", "userid", "email"},
+		"items":                         {"id", "name"},
+		"rippling_reach":                {"id", "max_polygon_cells"},
+		"rippling_reach_member_pending": {"id", "userid", "reason", "added"},
 	},
 	uniq: map[string][]string{
-		"messages_by":  {"msgid", "userid"},
-		"users_emails": {"email"},
-		"items":        {"name"},
+		"messages_by":                   {"msgid", "userid"},
+		"users_emails":                  {"email"},
+		"items":                         {"name"},
+		"rippling_reach_member_pending": {"userid"},
 	},
 }
 
@@ -153,6 +155,9 @@ func TestTranslatePostgres(t *testing.T) {
 			"WHERE label = DATE_FORMAT(NOW(), '%Y-%m-%d') OR label <> DATE_FORMAT(NOW(), '%Y-%m-%d')"},
 		{"date_format of part of a date is left alone", "WHERE yr >= DATE_FORMAT(NOW(), '%Y')", "WHERE yr >= DATE_FORMAT(NOW(), '%Y')"},
 		{"date_format against a parameter is left alone", "WHERE $1 >= DATE_FORMAT(d, '%Y-%m-%d')", "WHERE $1 >= DATE_FORMAT(d, '%Y-%m-%d')"},
+		{"upsert keeping one reason", "INSERT INTO rippling_reach_member_pending (userid, reason, added) VALUES ($1, $2, NOW()) ON DUPLICATE KEY UPDATE reason = IF(VALUES(reason) = 'joined', reason, VALUES(reason)), added = GREATEST(added, VALUES(added))", `INSERT INTO rippling_reach_member_pending (userid, reason, added) VALUES ($1, $2, NOW()) ON CONFLICT ("userid") DO UPDATE SET reason = (CASE WHEN EXCLUDED.reason = 'joined' THEN "rippling_reach_member_pending"."reason" ELSE EXCLUDED.reason END), added = GREATEST("rippling_reach_member_pending"."added", EXCLUDED.added)`},
+		{"task dedupe", "SELECT COUNT(*) FROM background_tasks WHERE task_type = $1 AND created_at >= NOW() - INTERVAL $2 SECOND AND JSON_EXTRACT(data, '$.chatid') = $3 AND JSON_EXTRACT(data, '$.userid') = $4 AND JSON_UNQUOTE(JSON_EXTRACT(data, '$.reasonhash')) = $5", "SELECT COUNT(*) FROM background_tasks WHERE task_type = $1 AND created_at >= NOW() - (($2) * INTERVAL '1 second') AND JSON_EXTRACT(data, '$.chatid') = $3 AND JSON_EXTRACT(data, '$.userid') = $4 AND JSON_UNQUOTE(JSON_EXTRACT(data, '$.reasonhash')) = $5"},
+		{"last active seek", "SELECT userid, (SELECT messages_groups.arrival FROM messages_groups FORCE INDEX (lastapproved) WHERE messages_groups.approvedby = memberships.userid AND messages_groups.groupid = memberships.groupid ORDER BY messages_groups.approvedby DESC, messages_groups.groupid DESC, messages_groups.arrival DESC LIMIT 1) AS lastactive FROM memberships WHERE groupid IN ($1) AND role IN ($2, $3) HAVING lastactive IS NOT NULL", `SELECT userid, (SELECT messages_groups.arrival FROM messages_groups WHERE messages_groups.approvedby = memberships.userid AND messages_groups.groupid = memberships.groupid ORDER BY messages_groups.approvedby DESC, messages_groups.groupid DESC, messages_groups.arrival DESC LIMIT 1) AS lastactive FROM memberships WHERE (groupid IN ($1) AND role IN ($2, $3)) AND (((SELECT messages_groups.arrival FROM messages_groups WHERE messages_groups.approvedby = memberships.userid AND messages_groups.groupid = memberships.groupid ORDER BY messages_groups.approvedby DESC, messages_groups.groupid DESC, messages_groups.arrival DESC LIMIT 1)) IS NOT NULL)`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

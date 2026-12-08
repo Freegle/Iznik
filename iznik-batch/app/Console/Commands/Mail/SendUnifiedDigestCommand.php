@@ -8,10 +8,22 @@ use App\Services\UnifiedDigestService;
 use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'mail:digest:unified')]
 class SendUnifiedDigestCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Unified Digest';
+
+    const CRON_TAB_CATEGORY = 'Email — Digests';
+
+    // Twenty-four shards, several of them hour-long loops, so a new run does not start every minute.
+    const CRON_TAB_MIN_INTERVAL = 15;
+
+    const CRON_TAB_DESCRIPTION = 'The digest engine (daily/immediate/reach modes, sharded); immediate+reach shards run every minute';
+
     use FeatureFlags;
     use GracefulShutdown;
     use PreventsOverlapping;

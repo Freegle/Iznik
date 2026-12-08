@@ -270,7 +270,7 @@ func proxyToRealSpatial(w http.ResponseWriter, r *http.Request, base string) {
 // If missing, it means migrations haven't been run before tests.
 func verifyRequiredTables() {
 	db := database.DBConn
-	for _, table := range []string{"background_tasks", "cron_job_status"} {
+	for _, table := range []string{"background_tasks", "cron_job_status", "cron_job_registry"} {
 		var count int64
 		if database.Engine() == database.EnginePostgres {
 			db.Raw("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ?", table).Scan(&count)
@@ -283,12 +283,49 @@ func verifyRequiredTables() {
 	}
 }
 
+// cronRegistryFixture is the SysAdmin Cron Jobs tab registry the tests read. In production
+// batch publishes it (cron:publish-tab) from its schedule; here it is a fixed set covering the
+// jobs the housekeeper tests name.
+var cronRegistryFixture = []struct {
+	Command, Name, Schedule, Category string
+	Interval                          int
+	Active                            bool
+}{
+	{"deploy:green-master", "Code Deployed", "Checked hourly", "System", 10080, true},
+	{"queue:background-tasks", "Background Task Queue", "Every minute", "System", 1, true},
+	{"mail:chat:user2user", "Chat: User to User", "Every minute", "Email — Chat", 1, true},
+	{"notifications:exhort", "Notification Exhort", "Daily at 10:00", "Email — Engagement", 1440, true},
+	{"locations:update-postcodes", "Postcode Update", "Monthly (day 1, 03:00)", "Locations", 44640, true},
+	{"donations:paypal-download", "PayPal Download", "Daily at 04:00", "Data", 1440, true},
+	{"discourse:not-signed-up", "Discourse Not Signed Up", "Weekly (Mon 09:00)", "Discourse", 10080, true},
+	{"data:check-app-releases", "App Store Releases", "Hourly at :00", "Data", 60, true},
+	{"ripple:expand", "Rippling Expand", "Every minute (switched off)", "Rippling", 1, false},
+	{"freegle-maint lb", "OS Patching: Load Balancer", "Weekly (Mon 4am UK time)", "Host Maintenance", 10080, true},
+	{"freegle-maint db", "OS Patching: Data Nodes", "Weekly (Tue 4:40am UTC)", "Host Maintenance", 10080, true},
+	{"freegle-maint mail", "OS Patching: Mail Relay", "Weekly (Wed 2:15am UTC)", "Host Maintenance", 10080, true},
+	{"freegle-maint docker", "OS Patching: Docker Host", "Weekly (Wed 11:35pm UTC)", "Host Maintenance", 10080, true},
+	{"freegle-maint arbitrator", "OS Patching: Arbitrator", "Weekly (Fri 4:40am UTC)", "Host Maintenance", 10080, true},
+	{"freegle-maint reach", "Road Map Refresh", "Weekly (Thu 1am UTC)", "Host Maintenance", 10080, true},
+	{"freegle-maint rollout", "OS Patching: Turn On Every Host", "When the live hosts change", "Host Maintenance", 20160, true},
+}
+
+// seedCronJobRegistry replaces cron_job_registry with cronRegistryFixture.
+func seedCronJobRegistry() {
+	db := database.DBConn
+	db.Exec("DELETE FROM cron_job_registry")
+	for i, j := range cronRegistryFixture {
+		db.Exec("INSERT INTO cron_job_registry (command, name, description, schedule, interval_minutes, category, active, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			j.Command, j.Name, j.Name+" (test fixture)", j.Schedule, j.Interval, j.Category, j.Active, i)
+	}
+}
+
 func TestMain(m *testing.M) {
 	// The delivery tests assert on the tracking row straight after a request, so run the handlers
 	// in direct-write mode. emailtracking_journal_test.go turns the journal on for its own cases.
 	emailtracking.SetJournalEnabled(false)
 	dropLegacyReachGeometry()
 	purgeStaleLockdownState()
+	seedCronJobRegistry()
 
 	code := m.Run()
 

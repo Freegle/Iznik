@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Keep ai_images.usage_count in step with how many posts actually use each AI image.
@@ -34,6 +35,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'ai:usage-counts:update')]
 class UpdateAIImageUsageCountsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'AI Usage Counts';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
+    const CRON_TAB_DESCRIPTION = 'Updates usage counts for AI-generated images across posts';
+
     protected $signature = 'ai:usage-counts:update
                             {--full : Recompute every count from a full scan instead of applying the incremental delta}';
 

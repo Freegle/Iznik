@@ -12,6 +12,7 @@ use App\Services\AzureArchive\EgressBudget;
 use App\Services\AzureArchive\FigureGatherer;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Where the Azure archive copy is, and whether Azure is charging anything.
@@ -27,6 +28,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'azure-archive:status')]
 class StatusCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Azure Archive Status';
+
+    const CRON_TAB_CATEGORY = 'Monitoring';
+
     protected $signature = 'azure-archive:status
                             {--report : Raise an alert in Sentry when anything needs a person}
                             {--clear-stop : Clear a latched stop, after a person has looked at why}
