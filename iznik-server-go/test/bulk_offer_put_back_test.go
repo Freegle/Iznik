@@ -1,7 +1,10 @@
 package test
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -95,4 +98,79 @@ func TestBulkPutBackKeepsATakenTheMemberRecorded(t *testing.T) {
 			assert.Equal(t, int64(1), taken, "the member's Taken stays")
 		})
 	}
+}
+
+// completeClearanceByItems builds a clearance with one Desk, takes the Desk through the update
+// page so the offer completes, and returns the owner's token, the post and the Desk.
+func completeClearanceByItems(t *testing.T, prefix string) (token string, msgID, deskID uint64) {
+	db := database.DBConn
+	groupID := CreateTestGroup(t, prefix)
+	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
+	grantClearance(t, ownerID)
+	token = getToken(t, ownerID)
+
+	msgID = CreateTestMessage(t, ownerID, groupID, prefix+" Clearance", 55.95, -3.18)
+	deskID = addBulkItem(t, msgID, "Desk", 1, "Good")
+	db.Exec("UPDATE messages SET availablenow = 1 WHERE id = ?", msgID)
+
+	edit := fmt.Sprintf("edittok_%s_0123456789abcdef", prefix)
+	setEditToken(t, msgID, edit)
+	res := postUpdate(t, edit, map[string]interface{}{"itemid": deskID, "available": false})
+	require.Equal(t, 200, res.StatusCode)
+
+	var outcomes []string
+	db.Raw("SELECT outcome FROM messages_outcomes WHERE msgid = ?", msgID).Scan(&outcomes)
+	require.Equal(t, []string{utils.OUTCOME_TAKEN}, outcomes, "completing the offer adds Taken")
+	return token, msgID, deskID
+}
+
+func patchBulkItems(t *testing.T, token string, body map[string]interface{}) {
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest("PATCH", "/api/message?jwt="+token, bytes.NewBuffer(b))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req, 10000)
+	require.NoError(t, err)
+	require.Equal(t, 200, resp.StatusCode)
+}
+
+// Saving a finished clearance with a new item puts something on offer, so the Taken that
+// completion added is taken back.
+func TestBulkEditAddingAnItemTakesBackTheCompletionTaken(t *testing.T) {
+	db := database.DBConn
+	token, msgID, deskID := completeClearanceByItems(t, uniquePrefix("bea"))
+
+	patchBulkItems(t, token, map[string]interface{}{
+		"id": msgID,
+		"bulkitems": []map[string]interface{}{
+			{"id": deskID, "name": "Desk", "quantity": 1, "condition": "Good"},
+			{"name": "Chair", "quantity": 2, "condition": "Used"},
+		},
+	})
+
+	var outcomes []string
+	db.Raw("SELECT outcome FROM messages_outcomes WHERE msgid = ?", msgID).Scan(&outcomes)
+	assert.Empty(t, outcomes, "a new item is on offer, so the Taken goes")
+}
+
+// Saving a finished clearance with only a changed description puts nothing back: the Taken stays
+// and the item stays gone.
+func TestBulkEditThatPutsNothingBackKeepsTheCompletionTaken(t *testing.T) {
+	db := database.DBConn
+	token, msgID, deskID := completeClearanceByItems(t, uniquePrefix("ben"))
+
+	patchBulkItems(t, token, map[string]interface{}{
+		"id": msgID,
+		"bulkitems": []map[string]interface{}{
+			{"id": deskID, "name": "Desk", "quantity": 1, "condition": "Good", "description": "Oak, with drawers"},
+		},
+	})
+
+	var outcomes []string
+	db.Raw("SELECT outcome FROM messages_outcomes WHERE msgid = ?", msgID).Scan(&outcomes)
+	assert.Equal(t, []string{utils.OUTCOME_TAKEN}, outcomes, "nothing was put back, so the Taken stays")
+
+	var available int
+	db.Raw("SELECT available FROM messages_bulk_items WHERE id = ?", deskID).Scan(&available)
+	assert.Equal(t, 0, available, "the Desk is still gone")
 }
