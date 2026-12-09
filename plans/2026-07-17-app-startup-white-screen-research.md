@@ -1,8 +1,14 @@
 # App startup white screen - research and options
 
-Date: 2026-07-17. Research only - nothing implemented. Prompted by slow app startup
-(white screen on launch) and Discourse 9928 (member: app fine in the morning, worse
-after 5pm).
+Status (2026-12-09): partly shipped on 2026-07-17 in commit 53d04927d1: B1 (the landing data
+cascade no longer blocks first paint in app builds), the session fetch dedup in both layouts, and
+the group batch no longer awaited inside `fetchUser()`. These are marked DONE below. Everything
+else is open: A1, A2, A3, B2 (the rest of it), B3, B4, C1 to C4 and E1. There is still no startup
+telemetry, so the effect of the shipped change on real devices is unknown.
+
+Date: 2026-07-17. Research written before any change; the shipped parts are marked DONE below.
+Prompted by slow app startup (white screen on launch) and Discourse 9928 (member: app fine in
+the morning, worse after 5pm).
 
 ## TL;DR
 
@@ -157,7 +163,9 @@ changing between builds (build-hash guard, fall back to generic skeleton).
 
 ### B. Stop blocking first paint on the network (the big structural win)
 
-**B1. Don't run the landing-page data cascade in the app.** `pages/index.vue`
+**B1. Don't run the landing-page data cascade in the app.** DONE 2026-07-17 (53d04927d1): app
+builds now fetch it after mount, and only when logged out; web builds are unchanged. Text below
+is the original analysis. `pages/index.vue`
 unconditionally awaits group list → UK-wide `message/inbounds` (p50 ~1.4s) →
 message batch before ANYTHING paints, even for logged-in users who are
 immediately redirected to `/browse`. Options, cheapest first:
@@ -248,10 +256,11 @@ not the second `!loginStateKnown` one default.vue gained in Dec 2025 - accidenta
 drift worth tidying whichever way we go. And there has NEVER been a route
 middleware in this repo; gating has always lived in layout/app-root script setup.
 
-At minimum (these two are safe regardless of the optimistic-boot question):
-- Use the existing `fetchMe()` dedup (`composables/useMe.js`) in both layouts so
-  the session isn't fetched twice on every logged-in cold start.
-- Move the chained `groupStore.fetchBatch()` out of `fetchUser()`'s critical path
+At minimum (these two are safe regardless of the optimistic-boot question). Both DONE
+2026-07-17 (53d04927d1); the rest of B2 is open:
+- DONE: share one session fetch between both layouts so the session isn't fetched twice on
+  every logged-in cold start (shipped as `composables/useBootSession.js`, not `fetchMe()`).
+- DONE: move the chained `groupStore.fetchBatch()` out of `fetchUser()`'s critical path
   (nothing painted at boot needs full group details).
 
 **B3. Optimistic render from a persisted snapshot.** Persist a minimal user
@@ -352,7 +361,8 @@ of relying on anecdote.
 1. **A1 + A2 (splash held until app-ready + branded SPA loading shell).** Kills
    the white screen outright for a few days' work, no structural risk. Include
    the foreground-guard on `hide()` and a fallback timer.
-2. **B1 first, then B2 carefully.** B1 (stop `pages/index.vue`'s 3-round-trip
+2. **B1 first, then B2 carefully.** B1 is DONE (2026-07-17), as are the session dedup and the
+   group batch change; the rest of B2 is open. B1 (stop `pages/index.vue`'s 3-round-trip
    cascade blocking paint, skip it entirely for logged-in/app users) is safe and
    uncontroversial - it doesn't touch the login-state machinery at all and
    removes the biggest cost (the ~1.4-3s inbounds chain). B2 (non-blocking
