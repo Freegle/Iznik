@@ -5679,13 +5679,24 @@ func PatchMessageByTN(c *fiber.Ctx) error {
 			if fromuser != actingid && !isModForMessage(db, actingid, msgID) {
 				return fiber.NewError(fiber.StatusForbidden, "Not allowed to modify this message")
 			}
-			// A signed-in owner with no partner parameter is an ordinary member, so the moderated
-			// members rule applies before any photo is deleted or fetched.
-			if c.Query("partner") == "" && fromuser == actingid && !isModForMessage(db, actingid, msgID) && moderatedMemberMayNotEdit(db, fromuser, msgID) {
-				req.ID = msgID
-				if patchChangesContent(db, req) {
-					return fiber.NewError(fiber.StatusForbidden, "This community does not let moderated members edit their posts")
-				}
+		}
+	}
+
+	// A signed-in owner with no partner parameter is an ordinary member, so the moderated members
+	// rule applies to every copy before any copy is touched. On this route a textbody also sets
+	// the photos (they are deleted and fetched again below), so sending one is a change of content
+	// whatever its text.
+	if c.Query("partner") == "" {
+		for _, msgID := range msgIDs {
+			var fromuser uint64
+			db.Table("messages").Select("fromuser").Where("id = ?", msgID).Scan(&fromuser)
+			if fromuser != myid || isModForMessage(db, myid, msgID) || !moderatedMemberMayNotEdit(db, fromuser, msgID) {
+				continue
+			}
+			check := req
+			check.ID = msgID
+			if req.Textbody != nil || patchChangesContent(db, check) {
+				return fiber.NewError(fiber.StatusForbidden, "This community does not let moderated members edit their posts")
 			}
 		}
 	}
