@@ -9,6 +9,7 @@ import (
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/location"
+	"github.com/freegle/iznik-server-go/message"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -305,4 +306,49 @@ func TestPatchMessageMadeUpPartnerParameterStillRefusedForModeratedMember(t *tes
 	var subject string
 	db.Raw("SELECT subject FROM messages WHERE id = ?", msgID).Scan(&subject)
 	assert.NotEqual(t, "Changed by caller", subject, "the post is unchanged")
+}
+
+// A community whose settings hold moderated as the JSON value true moderates everything, the way
+// one holding 1 does.
+func TestPatchMessageRefusedForMemberOnCommunityModeratedAsJSONTrue(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("allowedits_grpmod_true")
+
+	groupID := CreateTestGroup(t, prefix)
+	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
+	_, ownerToken := CreateTestSession(t, ownerID)
+	db.Exec("UPDATE memberships SET ourPostingStatus = 'DEFAULT' WHERE userid = ? AND groupid = ?", ownerID, groupID)
+	db.Exec("UPDATE `groups` SET settings = JSON_OBJECT('moderated', true, 'allowedits', JSON_OBJECT('moderated', 0, 'group', 1)) WHERE id = ?", groupID)
+
+	msgID := CreateTestMessage(t, ownerID, groupID, "OFFER: Bench "+prefix, 55.0, -1.0)
+	db.Exec("UPDATE messages SET textbody = 'original text' WHERE id = ?", msgID)
+
+	body := fmt.Sprintf(`{"id":%d,"textbody":"edited text"}`, msgID)
+	req := httptest.NewRequest("PATCH", "/api/message?jwt="+ownerToken, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, 403, resp.StatusCode, "moderated true holds every member")
+}
+
+// Where a post for a member is worked out as going to Pending, a community holding moderated as
+// the JSON value true holds the member, as one holding 1 does.
+func TestOnBehalfPostingModeratedWhenCommunitySettingIsJSONTrue(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("allowedits_obo_true")
+	groupID := CreateTestGroup(t, prefix)
+	uid := createUserWithStaleMylocation(t, prefix+"_fd", false)
+	CreateTestMembership(t, uid, groupID, utils.ROLE_MEMBER)
+	db.Exec("UPDATE memberships SET ourPostingStatus = 'DEFAULT' WHERE userid = ? AND groupid = ?", uid, groupID)
+
+	db.Exec("UPDATE `groups` SET settings = JSON_OBJECT('moderated', 0) WHERE id = ?", groupID)
+	posting, err := message.ResolveOnBehalfPosting(uid)
+	require.NoError(t, err)
+	require.Equal(t, groupID, posting.Groupid)
+	assert.False(t, posting.Moderated, "not moderated with the setting off")
+
+	db.Exec("UPDATE `groups` SET settings = JSON_OBJECT('moderated', true) WHERE id = ?", groupID)
+	posting, err = message.ResolveOnBehalfPosting(uid)
+	require.NoError(t, err)
+	assert.True(t, posting.Moderated, "moderated with the setting true")
 }
