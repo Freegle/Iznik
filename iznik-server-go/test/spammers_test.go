@@ -84,7 +84,7 @@ func TestPostSpammerAdminOnly(t *testing.T) {
 
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
 
-	// Regular user cannot add as Spammer (only PendingAdd).
+	// A regular user cannot add as Spammer.
 	body := fmt.Sprintf(`{"userid":%d,"collection":"Spammer","reason":"Spam"}`, targetID)
 	req := httptest.NewRequest("POST", fmt.Sprintf("/api/modtools/spammers?jwt=%s", token), strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
