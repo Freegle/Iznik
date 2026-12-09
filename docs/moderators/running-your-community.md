@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-09
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/settings/**
@@ -18,6 +18,8 @@ covers:
   - iznik-batch/app/Services/AdminMjmlSanitiser.php
   - iznik-nuxt3/modtools/composables/useAdminContent.js
   - iznik-nuxt3/modtools/pages/logs.vue
+  - iznik-nuxt3/modtools/components/ModSupportForumReplies.vue
+  - iznik-nuxt3/modtools/components/ModSupportForumReply.vue
   # cross-stack behaviour tests (change when the behaviour changes)
   - iznik-nuxt3/tests/e2e/test-modtools-settings-modconfig.spec.js
 ---
@@ -194,10 +196,39 @@ service. It is useful for understanding why a post turned up where it did.
 
 These pages are only available to volunteers with the Support or Admin system role:
 
-- **Support** (`/support`) - look up a user, community or message, the AI Support Helper
-  and spam keyword configuration.
+- **Support** (`/support`) - look up a user, community or message, the AI Support Helper,
+  suggested forum replies and spam keyword configuration.
 - **Images** (`/images`) - review and regenerate AI-generated item images that volunteers
   have flagged.
+
+### Forum replies
+
+The **Forum replies** tab on the Support page shows replies that the forum helper has suggested
+for posts on the volunteer forum. The helper reads new posts and drafts a short, friendly reply
+when one might help. It is only a suggestion. **Nothing is posted to the forum until you press
+Send.** Suggestions are kept for a month and then removed.
+
+Each card shows the topic, who wrote the post, an extract of it, and the suggested reply in a box
+you can edit. Under it, "Why" says what the helper was trying to do, and links show where it
+looked. A label says whether the reply answers, asks a question or suggests the support mailbox.
+If the writer is on the support team or the Geeks, the card says so. The helper will not point
+them at the mailbox, but may still reply, because they may be asking about their own community or
+may have something wrong.
+
+- **Send** posts your text to the forum, as the helper's account. It checks the text again first,
+  and checks that nobody has posted in the topic since the suggestion was written. If they have,
+  you are told how many new posts there are, and you can look at the topic and use **Send
+  anyway**.
+- **Discard** throws the suggestion away. Do this for anything that is wrong or not needed.
+- **Copy** copies the text so you can post it yourself, for instance if you want to answer under
+  your own name.
+
+A yellow warning on a card means the helper is not sure about something: a link it did not
+check, a reply that is hard to read, something that sounds like a promise, or a stock phrase. Read
+those carefully. A note that an earlier attempt to send was not confirmed means the forum did not
+say whether the reply went out. Open the topic and look before you try again, so it is not posted
+twice. If the tab says the forum helper has not run for a while, no new suggestions are arriving.
+Tell the developers.
 
 This one is for the Admin system role only, and is not in the menu for anyone else:
 
