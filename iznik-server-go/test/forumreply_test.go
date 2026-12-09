@@ -2,6 +2,7 @@ package test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -39,6 +40,8 @@ type fakePost struct {
 	ID       uint64 `json:"id"`
 	Username string `json:"username"`
 	Number   int    `json:"post_number"`
+	// CreatedAt is when the post was made, as the forum writes it. Empty leaves it out.
+	CreatedAt string `json:"created_at,omitempty"`
 }
 
 type fakeTopic struct {
@@ -58,17 +61,19 @@ type fakeForumHelper struct {
 	mu          sync.Mutex
 	topics      map[uint64]*fakeTopic
 	posted      []recordedPost
-	postMode    string // ok, refuse, drop, fivexx, noid
+	postMode    string // ok, refuse, drop, fivexx, redirect, noid
 	topicFail   bool
 	nextPost    uint64
 	lookups     []http.Header
 	adminStatus int
 	adminBody   string
 	topicKeys   []string
+	// onTopic, when set, runs as a topic check is answered, before the answer is sent.
+	onTopic func()
 }
 
 func newFakeForumHelper(t *testing.T) (*fakeForumHelper, *httptest.Server) {
-	f := &fakeForumHelper{topics: map[uint64]*fakeTopic{}, postMode: "ok", nextPost: 4100000000, adminStatus: 404}
+	f := &fakeForumHelper{topics: map[uint64]*fakeTopic{}, postMode: "ok", nextPost: 4100000000 + uint64(atomic.AddInt64(&frCounter, 1))*1000, adminStatus: 404}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -87,6 +92,9 @@ func newFakeForumHelper(t *testing.T) (*fakeForumHelper, *httptest.Server) {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
+			if f.onTopic != nil {
+				f.onTopic()
+			}
 			json.NewEncoder(w).Encode(map[string]interface{}{
 				"closed": tp.closed, "archived": tp.archived, "highest_post_number": tp.highest,
 				"post_stream": map[string]interface{}{"posts": tp.posts},
@@ -104,13 +112,17 @@ func newFakeForumHelper(t *testing.T) (*fakeForumHelper, *httptest.Server) {
 				w.Write([]byte(`{"errors":["Body seems unclear","Try again"]}`))
 			case "fivexx":
 				w.WriteHeader(http.StatusBadGateway)
+			case "redirect":
+				w.Header().Set("Location", "/somewhere-else/posts.json")
+				w.WriteHeader(http.StatusFound)
 			case "noid":
 				w.Write([]byte(`{}`))
 			default:
 				f.nextPost++
 				if tp, ok := f.topics[uint64(body["topic_id"].(float64))]; ok {
 					tp.highest++
-					tp.posts = append(tp.posts, fakePost{ID: f.nextPost, Username: frHelper, Number: tp.highest})
+					tp.posts = append(tp.posts, fakePost{ID: f.nextPost, Username: frHelper, Number: tp.highest,
+						CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)})
 				}
 				if f.postMode == "drop" {
 					conn, _, err := w.(http.Hijacker).Hijack()
@@ -1107,4 +1119,311 @@ func TestForumReplyAccountCannotBeChosenByTheRequest(t *testing.T) {
 	assert.Equal(t, frHelperKey, p.apiKey)
 	assert.EqualValues(t, s.topic, p.body["topic_id"])
 	assert.NotContains(t, p.body["raw"], "other")
+}
+
+// ---- Fixes after review ----
+
+func TestForumReplyPosterAnswersNullWhenTheLookupFails(t *testing.T) {
+	f, _ := newFakeForumHelper(t)
+	member := CreateTestUser(t, uniquePrefix("frposterdb")+"_member", utils.SYSTEMROLE_USER)
+	f.mu.Lock()
+	f.adminStatus = 200
+	f.adminBody = fmt.Sprintf(`{"admin":false,"single_sign_on_record":{"external_id":"%d"}}`, member)
+	f.mu.Unlock()
+
+	ask := func() interface{} {
+		code, out, raw := frCall(t, "GET", "/api/forumreply/poster?userid=77&username=Some_Poster", "", frKey, nil)
+		require.Equal(t, 200, code, raw)
+		_, has := out["insider"]
+		require.True(t, has, raw)
+		return out["insider"]
+	}
+	assert.Equal(t, false, ask(), "the lookup works")
+
+	// With the database unreachable the answer is not known, which is not the same as "not on the team".
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	saved := database.DBConn
+	database.DBConn = saved.WithContext(cancelled)
+	defer func() { database.DBConn = saved }()
+	assert.Nil(t, ask(), "a failed lookup answers null")
+}
+
+func TestForumReplyDiscardClearsTheStatusReason(t *testing.T) {
+	newFakeForumHelper(t)
+	_, token := frSupport(t, uniquePrefix("frdiscardreason"))
+	topic, post := frIDs()
+	frCleanupTopic(t, topic)
+
+	id := frInsert(t, topic, post, "Sending", map[string]interface{}{
+		"decided_at": time.Now().Add(-3 * time.Minute), "statusreason": "unconfirmed", "reply": "What was attempted."})
+	code, _, raw := frPatch(t, token, map[string]interface{}{"id": id, "action": "Discard"})
+	require.Equal(t, 200, code, raw)
+	r := frRow(t, id)
+	assert.Equal(t, "Discarded", r["status"])
+	assert.Nil(t, r["statusreason"], "a discarded row is not still labelled unconfirmed")
+}
+
+func TestForumReplySendTreatsARedirectAsARefusal(t *testing.T) {
+	s := newSendFixture(t, nil, 3)
+	s.f.postMode = "redirect"
+
+	_, body, raw := s.send(t, nil)
+	assert.Equal(t, false, body["sent"], raw)
+	assert.Equal(t, "forum-refused", body["reason"])
+	assert.Equal(t, "The forum redirected the request; check DISCOURSE_API", body["message"])
+	r := frRow(t, s.id)
+	assert.Equal(t, "Pending", r["status"])
+	assert.Nil(t, r["statusreason"])
+	assert.Equal(t, 1, s.f.postedCount())
+
+	// It is not stuck: once the forum is right, the same row sends.
+	s.f.postMode = "ok"
+	_, body, raw = s.send(t, nil)
+	assert.Equal(t, true, body["sent"], raw)
+}
+
+// frUnconfirmed leaves a row in Sending, from an attempt made a few minutes ago whose answer was lost.
+func frUnconfirmed(t *testing.T, s *sendFixture, over map[string]interface{}) {
+	cols := map[string]interface{}{"status": "Sending", "decided_at": time.Now().Add(-5 * time.Minute),
+		"statusreason": "unconfirmed", "reply": "What was attempted."}
+	for k, v := range over {
+		cols[k] = v
+	}
+	for k, v := range cols {
+		require.NoError(t, database.DBConn.Exec("UPDATE forum_reply_suggestions SET "+k+" = ? WHERE id = ?", v, s.id).Error)
+	}
+}
+
+func TestForumReplyRecoveryIgnoresAHelperPostFromBeforeTheAttempt(t *testing.T) {
+	s := newSendFixture(t, nil, 3)
+	frUnconfirmed(t, s, nil)
+	// The helper posted on this topic an hour ago, after the suggestion's last post number but long before
+	// this attempt. It is not this attempt's post.
+	s.f.topics[s.topic].posts = []fakePost{{ID: 77, Username: frHelper, Number: 4,
+		CreatedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)}}
+
+	_, body, raw := s.send(t, nil)
+	assert.Equal(t, true, body["sent"], raw)
+	assert.Nil(t, body["recovered"], "the old post must not be taken for this attempt")
+	assert.Equal(t, 1, s.f.postedCount(), "so the reply is posted")
+	assert.NotEqualValues(t, 77, *frRow(t, s.id)["forumpostid"].(*uint64))
+}
+
+func TestForumReplyRecoveryIgnoresAPostAnotherRowAlreadyRecorded(t *testing.T) {
+	s := newSendFixture(t, nil, 3)
+	frUnconfirmed(t, s, nil)
+	_, otherPost := frIDs()
+	frInsert(t, s.topic, otherPost, "Sent", map[string]interface{}{"forumpostid": 88, "postnumber": 4, "lastpostnumber": 4})
+	s.f.topics[s.topic].posts = []fakePost{{ID: 88, Username: frHelper, Number: 4,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}}
+
+	_, body, raw := s.send(t, nil)
+	assert.Equal(t, true, body["sent"], raw)
+	assert.Nil(t, body["recovered"], "post 88 belongs to another suggestion")
+	assert.Equal(t, 1, s.f.postedCount())
+	assert.NotEqualValues(t, 88, *frRow(t, s.id)["forumpostid"].(*uint64))
+}
+
+func TestForumReplyRecoveryAcceptsAPostMadeDuringTheAttempt(t *testing.T) {
+	s := newSendFixture(t, nil, 3)
+	frUnconfirmed(t, s, nil)
+	s.f.topics[s.topic].posts = []fakePost{{ID: 99, Username: frHelper, Number: 4,
+		CreatedAt: time.Now().Add(-5 * time.Minute).UTC().Format(time.RFC3339Nano)}}
+
+	_, body, raw := s.send(t, nil)
+	assert.Equal(t, true, body["recovered"], raw)
+	assert.Zero(t, s.f.postedCount())
+	assert.EqualValues(t, 99, *frRow(t, s.id)["forumpostid"].(*uint64))
+}
+
+func TestForumReplyRecoveryAnswers409WhenTheRowChangedUnderIt(t *testing.T) {
+	s := newSendFixture(t, nil, 3)
+	frUnconfirmed(t, s, nil)
+	s.f.topics[s.topic].posts = []fakePost{{ID: 99, Username: frHelper, Number: 4,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}}
+	// Someone discards the row while the topic is being checked.
+	s.f.onTopic = func() {
+		database.DBConn.Exec("UPDATE forum_reply_suggestions SET status = 'Discarded' WHERE id = ?", s.id)
+	}
+
+	code, _, raw := s.send(t, nil)
+	assert.Equal(t, 409, code, raw)
+	assert.NotContains(t, raw, "sent\":true")
+	r := frRow(t, s.id)
+	assert.Equal(t, "Discarded", r["status"])
+	assert.Nil(t, r["forumpostid"])
+}
+
+func TestForumReplySendOnlyOnePressWinsWithForce(t *testing.T) {
+	s := newSendFixture(t, nil, 3)
+	// Someone replied since, so only force gets past the topic check.
+	s.f.topics[s.topic].highest = 5
+
+	var wg sync.WaitGroup
+	var sentCount int64
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			code, body, _ := s.send(t, map[string]interface{}{"force": true})
+			if code == 200 && body["sent"] == true {
+				atomic.AddInt64(&sentCount, 1)
+			}
+		}()
+	}
+	wg.Wait()
+
+	assert.EqualValues(t, 1, sentCount, "exactly one press sends")
+	assert.Equal(t, 1, s.f.postedCount())
+}
+
+func TestForumReplySendOnUnconfirmedRowPostsExactlyOnce(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		s := newSendFixture(t, nil, 3)
+		frUnconfirmed(t, s, nil)
+
+		var wg sync.WaitGroup
+		for i := 0; i < 6; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s.send(t, map[string]interface{}{"force": force})
+			}()
+		}
+		wg.Wait()
+
+		assert.Equal(t, 1, s.f.postedCount(), "one post however many presses, force=%v", force)
+		assert.Equal(t, "Sent", frRow(t, s.id)["status"])
+	}
+}
+
+func TestForumReplySendStoresAndPostsTheNormalisedText(t *testing.T) {
+	s := newSendFixture(t, nil, 3)
+
+	code, body, raw := s.send(t, map[string]interface{}{"text": "Open Settings, then​ Email.\r\nThanks."})
+	require.Equal(t, 200, code, raw)
+	assert.Equal(t, true, body["sent"])
+	assert.True(t, strings.HasSuffix(s.f.posted[0].body["raw"].(string), "\n\nOpen Settings, then Email.\nThanks."))
+	assert.Equal(t, "Open Settings, then Email.\nThanks.", *frRow(t, s.id)["reply"].(*string))
+
+	// A phone number cannot be hidden with odd spaces.
+	s2 := newSendFixture(t, nil, 3)
+	_, body, _ = s2.send(t, map[string]interface{}{"text": "Ring 07700 900123 now"})
+	assert.Equal(t, "text-refused", body["reason"])
+}
+
+func TestForumReplyDepositNormalisesAndChecksTheNormalisedText(t *testing.T) {
+	newFakeForumHelper(t)
+	topic, post := frIDs()
+	frCleanupTopic(t, topic)
+
+	code, body, raw := frCall(t, "POST", "/api/forumreply", "", frKey,
+		frDeposit(topic, post, map[string]interface{}{"suggestion": "  Try this.\r\nThen that.​  "}))
+	require.Equal(t, 200, code, raw)
+	var text string
+	database.DBConn.Raw("SELECT suggestion FROM forum_reply_suggestions WHERE id = ?", uint64(body["id"].(float64))).Scan(&text)
+	assert.Equal(t, "Try this.\nThen that.", text)
+
+	_, post2 := frIDs()
+	for _, bad := range []string{"Over to @​Edward", "Ring 07700 900123", "See evil.com/free", "See //evil.example/x"} {
+		code, _, raw = frCall(t, "POST", "/api/forumreply", "", frKey, frDeposit(topic, post2, map[string]interface{}{"suggestion": bad}))
+		assert.Equal(t, 400, code, bad+": "+raw)
+	}
+}
+
+func TestForumReplyDepositSourcesAreShortAndHaveALink(t *testing.T) {
+	newFakeForumHelper(t)
+	topic, post := frIDs()
+	frCleanupTopic(t, topic)
+
+	long := "https://github.com/Freegle/" + strings.Repeat("a", 600)
+	atLimit := "https://wiki.ilovefreegle.org/" + strings.Repeat("b", 500-len("https://wiki.ilovefreegle.org/"))
+	code, _, raw := frCall(t, "POST", "/api/forumreply", "", frKey, frDeposit(topic, post, map[string]interface{}{
+		"sources": []map[string]string{
+			{"title": "Too long", "url": long},
+			{"title": "No link", "url": ""},
+			{"title": "At the limit", "url": atLimit},
+			{"title": "Fine", "url": "https://wiki.ilovefreegle.org/Digests"},
+		},
+	}))
+	require.Equal(t, 200, code, raw)
+
+	var stored string
+	database.DBConn.Raw("SELECT sources FROM forum_reply_suggestions WHERE topicid = ?", topic).Scan(&stored)
+	var got []map[string]string
+	require.NoError(t, json.Unmarshal([]byte(stored), &got))
+	require.Len(t, got, 2)
+	assert.Equal(t, atLimit, got[0]["url"])
+	assert.Equal(t, "https://wiki.ilovefreegle.org/Digests", got[1]["url"])
+}
+
+func TestForumReplyDepositCapOnlyBlocksNewRows(t *testing.T) {
+	newFakeForumHelper(t)
+	topic, post := frIDs()
+	frCleanupTopic(t, topic)
+
+	code, body, raw := frCall(t, "POST", "/api/forumreply", "", frKey, frDeposit(topic, post, nil))
+	require.Equal(t, 200, code, raw)
+	id := uint64(body["id"].(float64))
+
+	var pending int64
+	database.DBConn.Raw("SELECT COUNT(*) FROM forum_reply_suggestions WHERE status = 'Pending'").Scan(&pending)
+	need := 305 - int(pending)
+	if need > 0 {
+		base, _ := frIDs()
+		var parts []string
+		for i := 0; i < need; i++ {
+			parts = append(parts, fmt.Sprintf("(%d, %d, 1, 1, 't', 'A_C', 0, 'e', 'q', 'Answer', 's', 'Pending')", base+uint64(i)*7+300000, base+uint64(i)*7+400000))
+		}
+		res := database.DBConn.Exec("INSERT INTO forum_reply_suggestions (topicid, postid, postnumber, lastpostnumber, topictitle, author, authorteam, excerpt, quote, kind, suggestion, status) VALUES " + strings.Join(parts, ","))
+		require.NoError(t, res.Error)
+		t.Cleanup(func() { database.DBConn.Exec("DELETE FROM forum_reply_suggestions WHERE author = 'A_C'") })
+	}
+
+	// The table is over the cap. Refreshing the row that is already waiting adds nothing, so it goes through.
+	code, body, raw = frCall(t, "POST", "/api/forumreply", "", frKey,
+		frDeposit(topic, post, map[string]interface{}{"suggestion": "A better version of the same reply."}))
+	require.Equal(t, 200, code, raw)
+	assert.EqualValues(t, id, body["id"])
+	var text string
+	database.DBConn.Raw("SELECT suggestion FROM forum_reply_suggestions WHERE id = ?", id).Scan(&text)
+	assert.Equal(t, "A better version of the same reply.", text)
+
+	// A new row would add to the pile, so it is refused, and what it was going to supersede is left alone.
+	_, newPost := frIDs()
+	code, _, raw = frCall(t, "POST", "/api/forumreply", "", frKey, frDeposit(topic, newPost, nil))
+	assert.Equal(t, 429, code, raw)
+	assert.Equal(t, "Pending", frRow(t, id)["status"])
+}
+
+func TestForumReplyDepositTwiceAtOnceBothSucceed(t *testing.T) {
+	newFakeForumHelper(t)
+	topic, post := frIDs()
+	frCleanupTopic(t, topic)
+
+	var wg sync.WaitGroup
+	ids := make([]float64, 4)
+	codes := make([]int, 4)
+	for i := range ids {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			code, body, _ := frCall(t, "POST", "/api/forumreply", "", frKey, frDeposit(topic, post, nil))
+			codes[i] = code
+			if v, ok := body["id"].(float64); ok {
+				ids[i] = v
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	for i := range ids {
+		assert.Equal(t, 200, codes[i], "deposit %d", i)
+		assert.NotZero(t, ids[i])
+		assert.Equal(t, ids[0], ids[i], "all deposits of one post give one id")
+	}
+	var n int64
+	database.DBConn.Raw("SELECT COUNT(*) FROM forum_reply_suggestions WHERE postid = ?", post).Scan(&n)
+	assert.EqualValues(t, 1, n)
 }

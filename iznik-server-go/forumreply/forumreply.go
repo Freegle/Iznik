@@ -16,6 +16,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -30,6 +31,7 @@ import (
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/utils"
+	"github.com/go-sql-driver/mysql"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -44,6 +46,9 @@ const (
 	maxPending = 300
 
 	maxHeartbeatBytes = 2000
+
+	// maxSourceURLBytes is the longest source link kept. The service sends nothing longer.
+	maxSourceURLBytes = 500
 
 	heartbeatKey = "forum_helper_status"
 
@@ -488,7 +493,7 @@ func discard(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 
 	res := database.DBConn.Model(&Suggestion{}).
 		Where("id = ? AND (status = 'Pending' OR (status = 'Sending' AND decided_at < ?))", req.ID, now.Add(-unconfirmedAfter)).
-		Updates(map[string]interface{}{"status": "Discarded", "decidedby": myid, "decided_at": now})
+		Updates(map[string]interface{}{"status": "Discarded", "decidedby": myid, "decided_at": now, "statusreason": nil})
 	if res.Error != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to discard suggestion")
 	}
@@ -510,11 +515,38 @@ type forumPost struct {
 	ID         uint64 `json:"id"`
 	Username   string `json:"username"`
 	PostNumber uint64 `json:"post_number"`
+	CreatedAt  string `json:"created_at"`
 }
 
-// checkTopic asks the forum about the topic. It returns false when the answer cannot be trusted.
-func checkTopic(topicid uint64, lastpostnumber uint64) (topicState, bool) {
+// attemptSkew is how far before the recorded time of an attempt a post may be dated and still count as
+// that attempt's post, to allow for the two clocks and for the database rounding the time.
+const attemptSkew = time.Minute
+
+// postedByAttempt says whether a helper post could be the one made by the attempt recorded in row: it
+// was made no earlier than the attempt (less the skew), and no other row has already recorded it. A
+// post with no readable time is not ruled out by time. The bool is false when the database could not
+// say.
+func postedByAttempt(row *Suggestion, p forumPost) (bool, bool) {
+	if row.DecidedAt != nil && p.CreatedAt != "" {
+		if made, err := time.Parse(time.RFC3339Nano, p.CreatedAt); err == nil && made.Before(row.DecidedAt.Add(-attemptSkew)) {
+			return false, true
+		}
+	}
+
+	var others int64
+	if err := writeDB().Table("forum_reply_suggestions").
+		Where("forumpostid = ? AND id <> ?", p.ID, row.ID).Count(&others).Error; err != nil {
+		return false, false
+	}
+	return others == 0, true
+}
+
+// checkTopic asks the forum about the row's topic. It returns false when the answer cannot be trusted.
+// helperPostID is set only for a row that has been claimed (it has a decided_at), and only to a helper
+// post that could be that attempt's own.
+func checkTopic(row *Suggestion) (topicState, bool) {
 	var st topicState
+	topicid, lastpostnumber := row.Topicid, row.Lastpostnumber
 
 	ctx, cancel := context.WithTimeout(context.Background(), topicCheckTimeout)
 	defer cancel()
@@ -551,7 +583,14 @@ func checkTopic(topicid uint64, lastpostnumber uint64) (topicState, bool) {
 	st.closed, st.archived, st.highest = body.Closed, body.Archived, body.HighestPostNumber
 	helper := os.Getenv("DISCOURSE_HELPER_USERNAME")
 	for _, p := range body.PostStream.Posts {
-		if strings.EqualFold(p.Username, helper) && p.PostNumber > lastpostnumber && p.ID > st.helperPostID {
+		if row.DecidedAt == nil || !strings.EqualFold(p.Username, helper) || p.PostNumber <= lastpostnumber || p.ID <= st.helperPostID {
+			continue
+		}
+		mine, answered := postedByAttempt(row, p)
+		if !answered {
+			return st, false
+		}
+		if mine {
 			st.helperPostID = p.ID
 		}
 	}
@@ -573,9 +612,9 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 		return fiber.NewError(fiber.StatusConflict, conflictMessage(row))
 	}
 
-	text := strings.TrimSpace(req.Text)
+	text := NormaliseReplyText(req.Text)
 	if text == "" {
-		text = strings.TrimSpace(row.Suggestion)
+		text = NormaliseReplyText(row.Suggestion)
 	}
 	if good, why := CheckReplyText(text, row.Authorteam, forumHost(), supportAddr()); !good {
 		return c.JSON(ok(fiber.Map{"sent": false, "reason": "text-refused", "message": why}))
@@ -585,7 +624,7 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 		return c.JSON(ok(fiber.Map{"sent": false, "reason": "not-set-up"}))
 	}
 
-	st, checked := checkTopic(row.Topicid, row.Lastpostnumber)
+	st, checked := checkTopic(row)
 	if !checked {
 		if unconfirmed {
 			return c.JSON(ok(fiber.Map{"sent": false, "reason": "unconfirmed"}))
@@ -601,6 +640,9 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 				Updates(map[string]interface{}{"status": "Sent", "forumpostid": st.helperPostID, "statusreason": nil})
 			if res.Error != nil {
 				log.Printf("[ForumReply] could not record recovered post %d for suggestion %d: %v", st.helperPostID, row.ID, res.Error)
+			} else if res.RowsAffected == 0 {
+				// Someone discarded or reclaimed the row while the topic was being checked.
+				return fiber.NewError(fiber.StatusConflict, "This suggestion has just been dealt with")
 			}
 			return c.JSON(ok(fiber.Map{"sent": true, "recovered": true, "forumpostid": st.helperPostID,
 				"replyurl": replyURL(st.helperPostID)}))
@@ -697,6 +739,10 @@ func postReply(row *Suggestion, text string) (postID uint64, definitelyRefused b
 		}
 		return 0, true, clipRunes(msg, 300)
 	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		// A redirect comes from something in front of the forum, before the post was looked at.
+		return 0, true, "The forum redirected the request; check DISCOURSE_API"
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return 0, false, ""
 	}
@@ -757,17 +803,9 @@ func Deposit(c *fiber.Ctx) error {
 		return badField("quote", "is empty")
 	}
 
-	suggestion := strings.TrimSpace(req.Suggestion)
+	suggestion := NormaliseReplyText(req.Suggestion)
 	if good, why := CheckReplyText(suggestion, req.Authorteam, forumHost(), supportAddr()); !good {
 		return badField("suggestion", why)
-	}
-
-	var pending int64
-	if err := writeDB().Model(&Suggestion{}).Where("status = 'Pending'").Count(&pending).Error; err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, "Failed to count suggestions")
-	}
-	if pending > maxPending {
-		return fiber.NewError(fiber.StatusTooManyRequests, "Too many suggestions are waiting")
 	}
 
 	sources := []Source{}
@@ -775,7 +813,7 @@ func Deposit(c *fiber.Ctx) error {
 		if len(sources) >= 8 {
 			break
 		}
-		if AllowedURL(s.URL, forumHost()) {
+		if len(s.URL) <= maxSourceURLBytes && AllowedURL(s.URL, forumHost()) {
 			sources = append(sources, Source{Title: clipRunes(s.Title, 200), URL: s.URL})
 		}
 	}
@@ -807,7 +845,43 @@ func Deposit(c *fiber.Ctx) error {
 
 	var id uint64
 	var state string
-	err := database.DBConn.Transaction(func(tx *gorm.DB) error {
+	var err error
+	// Two deposits of the same new post can collide on the insert, as a duplicate key or a deadlock.
+	// The loser tries once more and finds the winner's row.
+	for attempt := 0; attempt < 2; attempt++ {
+		fields.ID = 0
+		id, state, err = storeSuggestion(&fields)
+		if err == nil || !isRetryable(err) {
+			break
+		}
+	}
+	if errors.Is(err, errTooManyPending) {
+		return fiber.NewError(fiber.StatusTooManyRequests, "Too many suggestions are waiting")
+	}
+	if err != nil {
+		log.Printf("[ForumReply] deposit failed: %v", err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to store suggestion")
+	}
+
+	return c.JSON(ok(fiber.Map{"id": id, "state": state}))
+}
+
+var errTooManyPending = errors.New("too many pending suggestions")
+
+// isRetryable is true for a duplicate key (1062) or a deadlock (1213).
+func isRetryable(err error) bool {
+	var me *mysql.MySQLError
+	if errors.As(err, &me) {
+		return me.Number == 1062 || me.Number == 1213
+	}
+	return errors.Is(err, gorm.ErrDuplicatedKey)
+}
+
+// storeSuggestion supersedes the topic's other pending suggestions and then inserts the post's row, or
+// refreshes it when it is still pending, in one transaction. The cap on pending rows applies only when
+// a new row would be added.
+func storeSuggestion(fields *Suggestion) (id uint64, state string, err error) {
+	err = database.DBConn.Transaction(func(tx *gorm.DB) error {
 		reason := supersededReason
 		if err := tx.Model(&Suggestion{}).
 			Where("topicid = ? AND postid <> ? AND status = 'Pending'", fields.Topicid, fields.Postid).
@@ -822,8 +896,15 @@ func Deposit(c *fiber.Ctx) error {
 
 		switch {
 		case len(existing) == 0:
+			var pending int64
+			if err := tx.Model(&Suggestion{}).Where("status = 'Pending'").Count(&pending).Error; err != nil {
+				return err
+			}
+			if pending > maxPending {
+				return errTooManyPending
+			}
 			fields.Status = "Pending"
-			if err := tx.Create(&fields).Error; err != nil {
+			if err := tx.Create(fields).Error; err != nil {
 				return err
 			}
 			id, state = fields.ID, "Pending"
@@ -841,12 +922,7 @@ func Deposit(c *fiber.Ctx) error {
 		}
 		return nil
 	})
-	if err != nil {
-		log.Printf("[ForumReply] deposit failed: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "Failed to store suggestion")
-	}
-
-	return c.JSON(ok(fiber.Map{"id": id, "state": state}))
+	return id, state, err
 }
 
 // ---- POST /forumreply/withdraw ----
@@ -964,27 +1040,37 @@ func Poster(c *fiber.Ctx) error {
 		return c.JSON(ok(fiber.Map{"insider": false}))
 	}
 
-	return c.JSON(ok(fiber.Map{"insider": isInsider(freegleID)}))
+	insider, err := isInsider(freegleID)
+	if err != nil {
+		log.Printf("[ForumReply] could not look up user %d: %v", freegleID, err)
+		return c.JSON(ok(fiber.Map{"insider": nil}))
+	}
+	return c.JSON(ok(fiber.Map{"insider": insider}))
 }
 
-// isInsider is true for Support and Admin accounts and for members of the configured teams.
-func isInsider(userid uint64) bool {
+// isInsider is true for Support and Admin accounts and for members of the configured teams. An error
+// means the answer is not known.
+func isInsider(userid uint64) (bool, error) {
 	var role string
-	database.DBConn.Table("users").Select("systemrole").Where("id = ?", userid).Scan(&role)
+	if err := database.DBConn.Table("users").Select("systemrole").Where("id = ?", userid).Scan(&role).Error; err != nil {
+		return false, err
+	}
 	if role == utils.SYSTEMROLE_SUPPORT || role == utils.SYSTEMROLE_ADMIN {
-		return true
+		return true, nil
 	}
 
 	teams := helperTeams()
 	if len(teams) == 0 {
-		return false
+		return false, nil
 	}
 	var n int64
-	database.DBConn.Table("teams_members tm").
+	if err := database.DBConn.Table("teams_members tm").
 		Joins("INNER JOIN teams t ON t.id = tm.teamid").
 		Where("tm.userid = ? AND t.name IN ?", userid, teams).
-		Count(&n)
-	return n > 0
+		Count(&n).Error; err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // ---- POST /forumreply/heartbeat ----
