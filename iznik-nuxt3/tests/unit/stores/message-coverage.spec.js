@@ -1028,4 +1028,3 @@ describe('message store - a post deleted since it was cached', () => {
     expect(store.list[10].subject).toBe('Still here')
   })
 })
-
