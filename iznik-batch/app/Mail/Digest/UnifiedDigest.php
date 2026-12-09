@@ -137,8 +137,11 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         // A retry rebuilds a digest whose first send failed. It is still the one digest the member
         // was sent, so it reuses that digest's tracking row rather than adding a second, and the row
         // is brought up to date from the rebuilt digest: the posts may have changed since the first
-        // build, and the time is that of the attempt that is sent.
-        $this->tracking = $existingTrackingId !== null ? EmailTracking::find($existingTrackingId) : null;
+        // build, and the time is that of the attempt that is sent. With tracking switched off the digest
+        // carries none.
+        $this->tracking = $existingTrackingId !== null && config('freegle.mail.tracking_enabled', true)
+            ? EmailTracking::find($existingTrackingId)
+            : null;
 
         if ($this->tracking !== null) {
             $this->tracking->update([
