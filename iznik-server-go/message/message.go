@@ -3259,11 +3259,13 @@ func clipReachCellsOnly(db *gorm.DB, msgid, gid uint64) {
 // moderatedMemberMayNotEdit reports whether the poster is moderated on a community where the post
 // is live and the community's "Moderated members can edit?" setting is No. A missing setting means
 // Yes. "Moderated" is postingWouldBeModerated, the same test that holds a new post in Pending.
+// Only communities the post was posted to are asked (rippled_in = 0): a copy that rippled in to a
+// neighbour has no posting status for the poster there, and the neighbour's setting is not theirs.
 func moderatedMemberMayNotEdit(db *gorm.DB, posterid, msgid uint64) bool {
 	var groupIDs []uint64
 	db.Table("messages_groups mg").
 		Joins("JOIN `groups` g ON g.id = mg.groupid").
-		Where("mg.msgid = ? AND mg.collection = ? AND mg.deleted = 0", msgid, utils.COLLECTION_APPROVED).
+		Where("mg.msgid = ? AND mg.collection = ? AND mg.deleted = 0 AND mg.rippled_in = 0", msgid, utils.COLLECTION_APPROVED).
 		Where("JSON_UNQUOTE(JSON_EXTRACT(g.settings, '$.allowedits.moderated')) IN ('0', 'false')").
 		Pluck("mg.groupid", &groupIDs)
 	for _, gid := range groupIDs {
