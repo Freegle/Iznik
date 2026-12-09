@@ -7558,9 +7558,10 @@ func handleMove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to move message: "+err.Error())
 	}
 
-	// Log the move against every community it left and the one it went to, so each community's
-	// moderators see who moved it. There is no Moved log subtype, so it is an Edit with the
-	// destination in the text.
+	// Log the move against every community it left and the one it went to. There is no Moved log
+	// subtype, so it is an Edit with the destination in the text. Each community's moderators read
+	// it in ModTools Logs, Messages (the default list includes Edit), and it also shows in the
+	// poster's member log.
 	var names []struct {
 		ID        uint64
 		Nameshort string
