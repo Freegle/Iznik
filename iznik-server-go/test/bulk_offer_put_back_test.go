@@ -239,3 +239,53 @@ func TestBulkOutcomeReadsAvailableNowInsideTheTransactionWithALock(t *testing.T)
 	assert.Contains(t, line, "tx.", "the read is made on the transaction")
 	assert.Contains(t, line, "clause.Locking", "the read locks the post's row")
 }
+
+// An owner who pressed completed in a chase-up email has an intended Taken. Finishing by items and
+// putting one back reopens the offer, so the intent goes too: the hourly job must not close the
+// offer again with a Taken nobody can take back.
+func TestBulkPutBackClearsTheIntendedTaken(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("bpi")
+	groupID := CreateTestGroup(t, prefix)
+	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
+	msgID := CreateTestMessage(t, ownerID, groupID, prefix+" Clearance", 55.95, -3.18)
+	deskID := addBulkItem(t, msgID, "Desk", 1, "Good")
+	db.Exec("UPDATE messages SET availablenow = 1 WHERE id = ?", msgID)
+	db.Exec("INSERT INTO messages_outcomes_intended (msgid, outcome) VALUES (?, 'Taken') ON DUPLICATE KEY UPDATE outcome = VALUES(outcome)", msgID)
+
+	token := fmt.Sprintf("edittok_%s_0123456789abcdef", prefix)
+	setEditToken(t, msgID, token)
+	res := postUpdate(t, token, map[string]interface{}{"itemid": deskID, "available": false})
+	require.Equal(t, 200, res.StatusCode)
+	res = postUpdate(t, token, map[string]interface{}{"itemid": deskID, "available": true})
+	require.Equal(t, 200, res.StatusCode)
+
+	var intended int64
+	db.Raw("SELECT COUNT(*) FROM messages_outcomes_intended WHERE msgid = ?", msgID).Scan(&intended)
+	assert.Zero(t, intended, "the intended Taken goes with the Taken that was taken back")
+}
+
+// A Taken the owner recorded is not taken back, so an intended Taken beside it is left alone.
+func TestBulkPutBackKeepsTheIntendedTakenWhenTheOwnersTakenStays(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("bpj")
+	groupID := CreateTestGroup(t, prefix)
+	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
+	msgID := CreateTestMessage(t, ownerID, groupID, prefix+" Clearance", 55.95, -3.18)
+	deskID := addBulkItem(t, msgID, "Desk", 1, "Good")
+	db.Exec("UPDATE messages_bulk_items SET available = 0 WHERE id = ?", deskID)
+	db.Exec("UPDATE messages SET availablenow = 0 WHERE id = ?", msgID)
+	db.Exec("INSERT INTO messages_outcomes (msgid, outcome) VALUES (?, ?)", msgID, utils.OUTCOME_TAKEN)
+	db.Exec("INSERT INTO messages_outcomes_intended (msgid, outcome) VALUES (?, 'Taken') ON DUPLICATE KEY UPDATE outcome = VALUES(outcome)", msgID)
+
+	token := fmt.Sprintf("edittok_%s_0123456789abcdef", prefix)
+	setEditToken(t, msgID, token)
+	res := postUpdate(t, token, map[string]interface{}{"itemid": deskID, "available": true})
+	require.Equal(t, 200, res.StatusCode)
+
+	var intended int64
+	db.Raw("SELECT COUNT(*) FROM messages_outcomes_intended WHERE msgid = ?", msgID).Scan(&intended)
+	assert.Equal(t, int64(1), intended, "nothing was taken back, so the intent stays")
+}
