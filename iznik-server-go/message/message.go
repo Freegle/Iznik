@@ -307,6 +307,10 @@ type Message struct {
 	// i.e. has no rippling_reach row, or eligibility wasn't computed). false = the post
 	// has rippled out but not yet to the viewer's location, so the UI shows it view-only.
 	ReplyEligible *bool `json:"replyeligible,omitempty" gorm:"-"`
+	// Canedit is false, and only then present, on the poster's own copy of a post whose content a
+	// change would be refused: they are moderated on a community that has "Moderated members can
+	// edit?" set to No and they do not moderate the post. Absent for every other viewer and case.
+	Canedit *bool `json:"canedit,omitempty" gorm:"-"`
 	// ReachesYouAt: when this post's rippling reach is expected to arrive at the
 	// viewer, for a post they can see but which has not rippled to them yet. Set only
 	// alongside ReplyEligible=false and only for the reach reason - a viewer blocked
@@ -1116,6 +1120,16 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 	}
 
 	wgOuter.Wait()
+
+	// canedit is worked out only for posts the viewer owns, so other reads cost nothing extra.
+	if myid > 0 {
+		cannotEdit := false
+		for ix := range messages {
+			if messages[ix].Fromuser == myid && moderatedMemberMayNotEdit(db, myid, messages[ix].ID) && !isModForMessage(db, myid, messages[ix].ID) {
+				messages[ix].Canedit = &cannotEdit
+			}
+		}
+	}
 
 	// Check worry words for moderators.
 	// Any group-level mod sees worry words, not just system mods.
