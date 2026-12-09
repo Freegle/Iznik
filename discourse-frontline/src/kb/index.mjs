@@ -1,14 +1,12 @@
 // What the service knows, and how it looks things up.
 //
-// Three sources, all of them already public: the volunteer wiki, docs/ in this
-// repository, and the titles of changes merged lately. Nothing here comes from the
-// production database, the logs or anybody's mail.
+// Two sources, both already public: the volunteer wiki and docs/ in this repository.
+// Nothing here comes from the production database, the logs or anybody's mail.
 //
 // Looking something up costs no model tokens. It is a BM25 search over an SQLite
 // full-text table, and only the best few sections are ever shown to the model.
 
-import { execFileSync } from 'node:child_process'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { contentTerms, ftsQuery, tx } from '../db.mjs'
 import { chunkMarkdown, chunkWikitext } from './chunk.mjs'
@@ -30,6 +28,7 @@ function replaceSource(db, source, rows) {
 }
 
 function walk(dir) {
+  if (!existsSync(dir)) return []
   return readdirSync(dir).flatMap((name) => {
     const p = join(dir, name)
     return statSync(p).isDirectory() ? walk(p) : p.endsWith('.md') ? [p] : []
@@ -47,6 +46,8 @@ export function ingestDocs(db, cfg, root = process.cwd()) {
       for (const c of chunks) rows.push({ title: title || relative(docsRoot, file), heading: c.heading, url, body: c.body })
     }
   }
+  // Before the first code sync there is nothing to read: keep what the index had.
+  if (rows.length === 0) throw new Error('docs: no pages found, index left as it was')
   return replaceSource(db, 'docs', rows)
 }
 
@@ -74,25 +75,6 @@ export async function ingestWiki(db, cfg, { fetchFn = fetch, sleep = (ms) => new
   // A wiki that answers with nothing is a fault, not an empty wiki. Keep what we had.
   if (rows.length === 0) throw new Error('wiki: no pages returned, index left as it was')
   return replaceSource(db, 'wiki', rows)
-}
-
-/** Titles of pull requests merged lately, read from the local git history. */
-export function ingestChanges(db, cfg, { days = 45, cwd = process.cwd() } = {}) {
-  let log
-  try {
-    log = execFileSync('git', ['log', '--merges', `--since=${days}.days`, '--format=%H%x1f%cs%x1f%s%x1f%b%x1e', 'origin/master'], { cwd, encoding: 'utf8', maxBuffer: 1 << 24 })
-  } catch {
-    return 0
-  }
-  const rows = []
-  for (const rec of log.split('\x1e')) {
-    const [, date, subject, body] = rec.trim().split('\x1f')
-    const pr = /Merge pull request #(\d+)/.exec(subject ?? '')
-    const title = (body ?? '').trim().split('\n')[0]
-    if (!pr || !title) continue
-    rows.push({ title, heading: date, url: `https://github.com/Freegle/Iznik/pull/${pr[1]}`, body: title })
-  }
-  return replaceSource(db, 'changes', rows)
 }
 
 /**

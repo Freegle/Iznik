@@ -2,8 +2,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { openDb, ftsQuery } from '../src/db.mjs'
 import { chunkMarkdown, chunkWikitext, wikitextToPlain } from '../src/kb/chunk.mjs'
-import { ingestWiki, searchKb } from '../src/kb/index.mjs'
-import { testConfig } from './helpers.mjs'
+import { ingestDocs, ingestWiki, searchKb } from '../src/kb/index.mjs'
+import * as kbIndex from '../src/kb/index.mjs'
+import { loadConfig } from '../src/config.mjs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const testConfig = () => loadConfig({})
 
 test('markdown is cut at headings and loses its front matter', () => {
   const { title, chunks } = chunkMarkdown('---\ncovers: [x]\n---\n# Managing members\n\nIntro text that is long enough to keep as a section.\n\n## Moderating a member\n\nSet **Moderated** on the member in [ModTools](https://x.test) and their posts come to you first.\n')
@@ -54,4 +60,20 @@ test('a wiki that returns nothing leaves the old index alone', async () => {
   const db = await wikiDb()
   await assert.rejects(ingestWiki(db, testConfig(), { fetchFn: async () => ({ ok: true, json: async () => ({ query: { pages: [] } }) }), sleep: async () => {} }), /left as it was/)
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM kb WHERE source = 'wiki'").get().n, 2)
+})
+
+test('there is no source of recent changes', () => {
+  assert.equal(kbIndex.ingestChanges, undefined)
+})
+
+test('docs are read from the folders named, and a missing folder keeps the old index', () => {
+  const root = mkdtempSync(join(tmpdir(), 'frontline-docs-'))
+  mkdirSync(join(root, 'docs/members'), { recursive: true })
+  writeFileSync(join(root, 'docs/members/guide.md'), '# Reposting\n\nYou can repost an item from My Posts once the wait has passed, and it goes back to the top.\n')
+  const db = openDb(':memory:')
+  const cfg = { ...testConfig(), docsDirs: [join(root, 'docs/members'), join(root, 'docs/missing')] }
+  assert.equal(ingestDocs(db, cfg), 1)
+  assert.equal(searchKb(db, 'repost an item from My Posts', { sources: ['docs'], minShared: 2 })[0].url, 'https://github.com/Freegle/Iznik/blob/master/docs/members/guide.md')
+  assert.throws(() => ingestDocs(db, { ...cfg, docsDirs: [join(root, 'docs/missing')] }), /left as it was/)
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM kb WHERE source = 'docs'").get().n, 1)
 })

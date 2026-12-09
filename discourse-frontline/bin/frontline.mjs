@@ -1,58 +1,105 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
-// Command line for the first-line support service. See ../README.md.
+// Command line for the forum helper. See ../README.md.
 
+import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadConfig } from '../src/config.mjs'
 import { getKv, openDb, setKv } from '../src/db.mjs'
-import { createInterface } from 'node:readline/promises'
 import { createDiscourse } from '../src/discourse.mjs'
-import { confirmSend, discardDraft, pendingDrafts } from '../src/outbound.mjs'
-import { ingestChanges, ingestDocs, ingestWiki, searchKb } from '../src/kb/index.mjs'
-import { createPipeline } from '../src/pipeline.mjs'
+import { createSink } from '../src/sink.mjs'
+import { ingestDocs, ingestWiki, searchKb } from '../src/kb/index.mjs'
+import { syncCode } from '../src/kb/code.mjs'
+import { createModel } from '../src/llm/agent.mjs'
+import { createPipeline, refreshCategories } from '../src/pipeline.mjs'
 import { runEval } from '../eval/run.mjs'
 import { replay } from '../eval/replay.mjs'
 
 const [cmd, ...args] = process.argv.slice(2)
 const cfg = loadConfig()
-const db = () => openDb(join(cfg.stateDir, 'frontline.db'))
+const db = () => openDb(cfg.dbPath)
 const out = (o) => console.log(typeof o === 'string' ? o : JSON.stringify(o, null, 2))
+const log = (l) => console.error(JSON.stringify({ at: new Date().toISOString(), ...l }))
 
-function show(r) {
-  const age = Math.round((Date.now() - new Date(r.created_at).getTime()) / 3600000)
-  const since = [r.later_posts ? `${r.later_posts} later post(s) in the topic` : 'nothing posted since', r.later_by_reporter ? 'THE REPORTER HAS POSTED AGAIN' : null, r.human_replied ? 'A PERSON HAS REPLIED' : null].filter(Boolean).join(', ')
-  return `\n=== draft ${r.id}: ${r.kind}, written ${age}h ago (${since})
-held because: ${r.reason}; category ${r.category_id ?? 'unknown'}
-${r.topic_title ?? ''}  ${cfg.discourseBase}/t/${r.topic_id}/${r.post_number}
-${r.body}\n`
-}
+const SYNC_SOURCES = ['code', 'docs', 'wiki', 'categories']
+const SIX_HOURS = 6 * 3600 * 1000
 
-async function model() {
-  if (cfg.llm === 'cli') return (await import('../src/llm/claude-cli.mjs')).createClaudeCli(cfg)
-  return (await import('../src/llm/anthropic.mjs')).createAnthropic(cfg)
+/** Bring the named sources up to date. A source that fails is reported and does not stop the others. */
+async function syncSources(d, config, which) {
+  const done = {}
+  const record = (source, value) => {
+    done[source] = value
+    if (value && value.ok !== false && !value.error) setKv(d, `synced:${source}`, { at: new Date().toISOString() })
+  }
+  for (const source of SYNC_SOURCES.filter((s) => which.includes(s))) {
+    try {
+      if (source === 'code') record(source, await syncCode(config))
+      if (source === 'docs') record(source, { sections: ingestDocs(d, config) })
+      if (source === 'wiki') record(source, { sections: await ingestWiki(d, config) })
+      if (source === 'categories') record(source, { allowed: (await refreshCategories({ db: d, cfg: config, discourse: createDiscourse(config), force: true, log })).allowed.length })
+    } catch (e) {
+      done[source] = { error: e.message }
+    }
+  }
+  return done
 }
 
 const commands = {
-  /** Read what is new and deal with it. Run this from cron or a timer. */
+  /** Read what is new, look at the threads that have settled, and deposit what was suggested. */
   async lap() {
     const d = db()
-    const result = await createPipeline({ db: d, cfg, discourse: createDiscourse(cfg), ask: await model(), log: (l) => console.error(JSON.stringify(l)) }).lap()
+    const pipeline = createPipeline({ db: d, cfg, discourse: createDiscourse(cfg), sink: createSink(cfg), model: createModel(cfg), log })
+    const result = await pipeline.lap()
     out({ mode: cfg.mode, ...result })
     // A lap that stopped early is a fault somebody should see, so cron mails it.
-    if (result.stopped && !result.stopped.startsWith('first run')) process.exitCode = 2
+    if (result.stopped) process.exitCode = 2
   },
 
-  /** Rebuild the search index: sync [docs|wiki|changes], or all three. */
-  async sync() {
+  /** Sync now and every six hours, and lap every lapSeconds until told to stop. */
+  async run() {
     const d = db()
-    const which = args.length ? args : ['docs', 'wiki', 'changes']
-    const done = {}
-    if (which.includes('docs')) done.docs = ingestDocs(d, cfg)
-    if (which.includes('changes')) done.changes = ingestChanges(d, cfg)
-    if (which.includes('wiki')) done.wiki = await ingestWiki(d, cfg)
-    out(done)
+    const pipeline = createPipeline({ db: d, cfg, discourse: createDiscourse(cfg), sink: createSink(cfg), model: createModel(cfg), log })
+    let stopping = false
+    let wake = () => {}
+    process.on('SIGTERM', () => {
+      stopping = true
+      wake()
+    })
+    let lastSync = 0
+    log({ event: 'started', mode: cfg.mode, model: cfg.model })
+    while (!stopping) {
+      if (Date.now() - lastSync >= SIX_HOURS) {
+        lastSync = Date.now()
+        log({ event: 'synced', ...(await syncSources(d, cfg, SYNC_SOURCES)) })
+      }
+      try {
+        const { drafts, ...result } = await pipeline.lap()
+        log({ event: 'lap', ...result })
+      } catch (e) {
+        log({ event: 'lap-failed', error: e.message })
+      }
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, cfg.lapSeconds * 1000)
+        wake = () => {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+    }
+    log({ event: 'stopped' })
   },
 
-  /** Start the cursor N posts back, to try the service on recent posts. */
+  /** Bring the code tree, the docs index, the wiki index and the category list up to date: sync [code|docs|wiki|categories]. */
+  async sync() {
+    const which = args.length ? args : SYNC_SOURCES
+    const bad = which.filter((w) => !SYNC_SOURCES.includes(w))
+    if (bad.length) throw new Error(`sync takes ${SYNC_SOURCES.join(', ')}; not ${bad.join(', ')}`)
+    const done = await syncSources(db(), cfg, which)
+    out(done)
+    if (Object.values(done).some((v) => v.error || v.ok === false)) process.exitCode = 1
+  },
+
+  /** Start the cursor N posts back, to try the helper on recent posts. */
   async backfill() {
     const d = db()
     const latest = await createDiscourse(cfg).latestPostId()
@@ -63,91 +110,75 @@ const commands = {
 
   status() {
     const d = db()
-    const day = new Date().toISOString().slice(0, 10)
+    const day = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`
+    const synced = {}
+    for (const { k, v } of d.prepare("SELECT k, v FROM kv WHERE k LIKE 'synced:%'").all()) synced[k.slice(7)] = JSON.parse(v).at
     out({
       mode: cfg.mode,
       model: cfg.model,
       cursor: getKv(d, 'cursor'),
       lastLap: getKv(d, 'last_lap'),
-      cases: d.prepare('SELECT kind, state, COUNT(*) AS n FROM "case" GROUP BY kind, state').all(),
-      posts: d.prepare(`SELECT CASE WHEN disposition LIKE 'skipped:%' OR disposition LIKE 'signal:%' THEN 'settled by rule or skipped' ELSE 'read by the model' END AS how, COUNT(*) AS n FROM post GROUP BY how`).all(),
-      replies: d.prepare('SELECT kind, status, COUNT(*) AS n FROM outbound GROUP BY kind, status').all(),
-      tokensToday: d.prepare(`SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens),0) AS input, COALESCE(SUM(cache_read),0) AS cacheRead, COALESCE(SUM(cache_write),0) AS cacheWrite, COALESCE(SUM(output_tokens),0) AS output FROM usage WHERE substr(at,1,10) = ?`).get(day),
+      synced,
+      posts: d.prepare('SELECT disposition, COUNT(*) AS n FROM post GROUP BY disposition').all(),
+      suggestions: d.prepare('SELECT state, COUNT(*) AS n FROM suggestion GROUP BY state').all(),
+      tokensToday: d.prepare('SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(cache_read), 0) AS cacheRead, COALESCE(SUM(cache_write), 0) AS cacheWrite, COALESCE(SUM(output_tokens), 0) AS output FROM usage WHERE at >= ?').get(day),
       index: d.prepare('SELECT source, COUNT(*) AS sections FROM kb GROUP BY source').all(),
     })
   },
 
-  /** What is waiting for a person. */
-  queue() {
-    const d = db()
-    out({
-      casesForAPerson: d.prepare(`SELECT id, kind, summary, topic_id, post_number FROM "case" WHERE state = 'needs-human' AND human_replied = 0`).all(),
-      repliesThatMayNotHaveLanded: d.prepare(`SELECT id, topic_id, post_number, kind, reason FROM outbound WHERE status = 'unknown'`).all(),
-      repliesRefused: d.prepare(`SELECT id, topic_id, post_number, kind, reason FROM outbound WHERE status = 'refused'`).all(),
-      postsTheModelCouldNotRead: d.prepare(`SELECT post_id, topic_id, post_number FROM post WHERE disposition = 'error'`).all(),
-      unsureSkips: d.prepare(`SELECT post_id, topic_id, post_number FROM post WHERE disposition = 'skipped:other-unsure' ORDER BY post_id DESC LIMIT 20`).all(),
-    })
-  },
-
-  /** Replies waiting to be confirmed. */
+  /** The suggestions kept here, newest first, and what became of each. */
   drafts() {
-    for (const r of pendingDrafts(db())) out(show(r))
-  },
-
-  /** Go through the waiting replies one at a time and send, discard or leave each. */
-  async review() {
-    // One keypress, one draft: only safe with a person at a terminal.
-    if (!process.stdin.isTTY) throw new Error('review needs a terminal; use drafts, send <id> and discard <id> from a script')
-    const d = db()
-    const rl = createInterface({ input: process.stdin, output: process.stdout })
-    const forum = createDiscourse(cfg)
-    for (const { id } of pendingDrafts(d)) {
-      // Read again just before it is shown, so what is on screen is how things stand now.
-      const r = pendingDrafts(d).find((x) => x.id === id)
-      if (!r) continue
-      out(show(r))
-      const a = (await rl.question('[s]end  [d]iscard  [enter] leave  [q]uit > ')).trim().toLowerCase()
-      if (a === 'q') break
-      if (a === 'd') discardDraft(d, r.id)
-      if (a === 's') {
-        try {
-          out(`sent as post ${await confirmSend(d, forum, cfg, r.id, { force: Boolean(r.human_replied || (r.kind === 'ask' && r.later_by_reporter)) && (await rl.question('The thread has moved on since this was written. Send anyway? [y/N] > ')).trim().toLowerCase() === 'y' })}`)
-        } catch (e) {
-          out(`not sent: ${e.message}`)
-        }
-      }
+    for (const r of db().prepare('SELECT * FROM suggestion ORDER BY id DESC LIMIT 50').all()) {
+      out(`\n=== ${r.kind}, ${r.state}${r.remote_state ? ` (${r.remote_state} at Freegle)` : ''}, ${r.created_at}\n${cfg.discourseBase}/t/${r.topic_id}/${r.post_number}\n${r.body}\nnotes: ${r.notes}${r.warnings !== '[]' ? `\nwarnings: ${r.warnings}` : ''}`)
     }
-    rl.close()
-  },
-
-  /** Send one draft: send <id> [--force]. */
-  async send() {
-    out(`sent as post ${await confirmSend(db(), createDiscourse(cfg), cfg, Number(args[0]), { force: args.includes('--force') })}`)
-  },
-
-  /** Throw one draft away: discard <id>. */
-  discard() {
-    discardDraft(db(), Number(args[0]))
-    out('discarded')
   },
 
   /** Try a search of the index: search <words>. Costs nothing. */
   search() {
-    out(searchKb(db(), args.join(' '), { sources: ['wiki', 'docs', 'changes'], minShared: 1, limit: 5 }).map((r) => ({ score: Number(r.score.toFixed(1)), source: r.source, title: r.title, heading: r.heading, url: r.url })))
+    out(searchKb(db(), args.join(' '), { sources: ['wiki', 'docs'], minShared: 1, limit: 5 }).map((r) => ({ score: Number(r.score.toFixed(1)), source: r.source, title: r.title, heading: r.heading, url: r.url })))
   },
 
   /**
-   * Run an archive of past posts through the service as if they were arriving now,
-   * posting nothing: replay <posts.jsonl> [out.json]. Uses the state directory, so
-   * point FRONTLINE_STATE_DIR somewhere of its own.
+   * Run an archive of past posts through the helper as if they were arriving now, depositing
+   * nothing: replay <posts.jsonl> <out.jsonl>. Uses the state directory, so point
+   * FRONTLINE_STATE_DIR somewhere of its own.
    */
   async replay() {
-    out(await replay({ db: db(), cfg, ask: await model(), file: args[0], outFile: args[1], log: (l) => console.error(JSON.stringify(l)) }))
+    if (!args[0] || !args[1]) throw new Error('usage: replay <posts.jsonl> <out.jsonl>')
+    const r = await replay({ db: db(), cfg, model: createModel(cfg), file: args[0], outFile: args[1], log })
+    const { results, ...summary } = r
+    out(summary)
   },
 
-  /** Run the made-up test posts through the real model and score the result. */
+  /**
+   * Run the made-up threads through the real model and score them: eval [results.json].
+   * It works in a state directory of its own. The code tree comes from FRONTLINE_CODE_DIR when
+   * that names one that exists, and is otherwise fetched there.
+   */
   async eval() {
-    out(await runEval({ cfg, ask: await model() }))
+    const dir = mkdtempSync(join(tmpdir(), 'frontline-eval-'))
+    const env = { ...process.env, FRONTLINE_STATE_DIR: dir, FRONTLINE_MODE: 'suggest' }
+    const evalCfg = loadConfig(env)
+    let haveCode = false
+    try {
+      haveCode = readdirSync(evalCfg.codeDir).length > 0
+    } catch {
+      // Not there yet.
+    }
+    if (!haveCode) {
+      log({ event: 'fetching the code tree', into: evalCfg.codeDir })
+      const r = await syncCode(evalCfg)
+      if (!r.ok) throw new Error(`the code tree could not be fetched: ${r.error}`)
+    }
+    const report = await runEval({
+      cfg: evalCfg,
+      model: createModel(evalCfg),
+      onResult: (r) => log({ event: r.pass ? 'pass' : 'FAIL', scenario: r.name, outcome: r.outcome, tokens: r.tokens, seconds: r.seconds, wrong: r.wrong }),
+    })
+    if (args[0]) writeFileSync(args[0], JSON.stringify(report, null, 2))
+    const { results, ...summary } = report
+    out(summary)
+    if (summary.passed < summary.of) process.exitCode = 1
   },
 }
 

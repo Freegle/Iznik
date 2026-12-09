@@ -1,8 +1,8 @@
-// Posts that need no model to read them.
+// Posts that need no model to read them, and posts that are not ours to read at all.
 //
-// Most of a forum is not a report: the service's own replies, a developer answering,
-// a "thanks", a "same here". Each of those is settled here by rule, for nothing. Only
-// what is left costs a model call.
+// Some posts are never kept: a private message, a restricted category. Some are kept
+// as context for later but cost no model call: the helper's own post, a bare thank-you,
+// a one-word reply. Everything else is looked at, whoever wrote it.
 
 import { wordCount } from './text.mjs'
 
@@ -10,10 +10,6 @@ const THANKS = /\b(thanks?|thank you|thx|ta|cheers|great|brilliant|perfect|lovel
 // A short post with any of these in it is saying something, however politely.
 const NOT_JUST_THANKS = /\?|n't\b|\b(but|still|not|cannot|again|however|although|though|except|only|problem|issue|broken|wrong|missing|slow|error|fail|how|why|when|where|could|can you|please)\b/i
 
-const ME_TOO = /\b(me too|same here|same (?:problem|issue|thing)(?: here| for me)?|(?:also|too) (?:seeing|getting|having|happening)|(?:seeing|getting|having) (?:this|the same|that) (?:too|as well|here)|happening (?:to|for) me (?:too|as well))\b|^\s*\+1\b/i
-// "Not working" alone is how a first report reads, so it is not in here: only words
-// that say it was looked at before.
-const STILL_BROKEN = /\b(still (?:not|broken|happening|the same|doing|getting|seeing|can't|cannot|won't|no)|not (?:fixed|resolved)|hasn't (?:worked|fixed|changed)|didn't (?:work|fix)|(?:is|it's|its) back|happening again|same as before|no (?:change|different|better))\b/i
 // Words a report of something broken tends to use. A post with one of these is never
 // settled as a thank-you or as too short to read.
 const PROBLEM = /\b(?:error|bug|broken|glitch|crash\w*|fail(?:s|ed|ing)?|stuck|spinn\w+|fr[eo]zen?|freez\w+|(?:blank|white) (?:page|screen)|(?:not|isn't|doesn't|won't|stopped|can't|cannot|couldn't|unable to) (?:\w+ )?(?:work\w*|load\w*|open\w*|send\w*|sent|arriv\w*|receiv\w*|show\w*|log(?:ging)? ?in|sav\w*|post\w*|approv\w*|upload\w*|display\w*)|keeps? (?:crashing|logging|asking|failing))\b/i
@@ -23,36 +19,35 @@ export const soundsBroken = (text) => PROBLEM.test(text)
 const RESOLVED = /\b((?:now |all )?(?:working|works|fixed|sorted|resolved)(?: now| again)?|that(?:'s| has| is) (?:fixed|sorted|done|worked)|all good|problem solved)\b/i
 
 /**
- * @returns {{ pass: true, listenOnly: boolean } | { pass: false, why: string, signal?: 'metoo'|'still-broken'|'resolved'|'staff'|'thanks' }}
+ * @param {object} post a normalised post (see discourse.mjs)
+ * @param {object} cfg
+ * @param {{allowed: Set<number>, helperInTopic?: boolean}} ctx `allowed` is the ids of the
+ *   categories anybody may read; `helperInTopic` is whether the helper has posted in this topic.
+ * @returns {{store: false, why: string} | {store: true, look: false, why: string} | {store: true, look: true}}
  */
-export function prefilter(post, cfg) {
+export function prefilter(post, cfg, { allowed, helperInTopic = false } = {}) {
+  // A private message has no category. Those are never kept, whoever they are to.
+  if (post.archetype === 'private_message' || post.categoryId === null || post.categoryId === undefined) return { store: false, why: 'private-message' }
+  if (cfg.skipCategories.includes(post.categoryId)) return { store: false, why: 'category-never-read' }
+  if (!allowed?.has(post.categoryId)) return { store: false, why: 'category-not-allowed' }
+
   const author = (post.author ?? '').toLowerCase()
-  if (post.postType !== 1) return { pass: false, why: 'not-a-regular-post' }
-  if (author === cfg.botUsername || author === 'system' || author === 'discobot') return { pass: false, why: 'own-or-system' }
-  // A post already read once (an edit being re-read) passed these two then.
-  if (!post.edited) {
-    // A private message has no category. Those are never read, whoever they are to.
-    if (post.archetype === 'private_message' || post.categoryId === null) return { pass: false, why: 'private-message' }
-  }
-  // Elsewhere on the forum people mostly talk to each other, but they report problems
-  // there too: in ten weeks of history a quarter of the real reports were outside the
-  // support categories. So every category is read. Outside them the service does not
-  // speak for itself: a reply there always waits for a person.
-  if (cfg.skipCategories.includes(post.categoryId)) return { pass: false, why: 'category-never-read' }
-  const listenOnly = cfg.categories.length > 0 && !cfg.categories.includes(post.categoryId)
-  if (cfg.staff.includes(author)) return { pass: false, why: 'staff', signal: 'staff' }
+  if (post.postType !== 1) return { store: true, look: false, why: 'not-a-regular-post' }
+  if (cfg.botUsername && author === cfg.botUsername) return { store: true, look: false, why: 'own' }
+  if (author === 'system' || author === 'discobot') return { store: true, look: false, why: 'system' }
 
-  const text = post.text
+  const text = post.text ?? ''
   const words = wordCount(text)
-  if (words === 0 && !post.hasImage) return { pass: false, why: 'empty' }
+  if (words === 0 && !post.hasImage) return { store: true, look: false, why: 'empty' }
 
-  // The order matters: "thanks, but it's still not working" is not a thank-you.
-  if (words <= 12 && STILL_BROKEN.test(text) && !/\?/.test(text)) return { pass: false, why: 'still-broken', signal: 'still-broken' }
-  if (words <= 18 && ME_TOO.test(text) && !/\?/.test(text)) return { pass: false, why: 'me-too', signal: 'metoo' }
-  if (words <= 14 && !NOT_JUST_THANKS.test(text) && !PROBLEM.test(text)) {
-    if (RESOLVED.test(text)) return { pass: false, why: 'resolved', signal: 'resolved' }
-    if (THANKS.test(text)) return { pass: false, why: 'thanks', signal: 'thanks' }
+  // Once the helper has spoken in a topic, even a short reply may answer its question.
+  if (!helperInTopic) {
+    // The order matters: "thanks, but it's still not working" is not a thank-you.
+    if (words <= 14 && !NOT_JUST_THANKS.test(text) && !PROBLEM.test(text)) {
+      if (RESOLVED.test(text)) return { store: true, look: false, why: 'resolved' }
+      if (THANKS.test(text)) return { store: true, look: false, why: 'thanks' }
+    }
+    if (words <= 3 && !post.hasImage && !PROBLEM.test(text)) return { store: true, look: false, why: 'too-short' }
   }
-  if (words <= 3 && !post.hasImage && !PROBLEM.test(text)) return { pass: false, why: 'too-short' }
-  return { pass: true, listenOnly }
+  return { store: true, look: true }
 }

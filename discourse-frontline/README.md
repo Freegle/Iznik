@@ -1,170 +1,179 @@
 # discourse-frontline
 
-First-line support on the volunteer forum. It reads new Discourse posts, works out which are
-problem reports, questions or suggestions, asks the reporter for whatever a developer would
-need, and writes each one up as a report. It answers a how-to question when the wiki or `docs/`
-covers it.
+A helper for the volunteer forum. It reads new Discourse posts, and for the few that a reply
+would help, drafts one. The drafts appear in ModTools, in the **Forum replies** tab of the
+Support section. A support volunteer reads each one, changes it or throws it away, and sends it
+from there. Nothing is posted until a person says so, and this service has no way to post.
 
-It does not diagnose and it does not fix. Its output is a coherent report; whatever does the
-diagnosing reads that report and never has to read the forum.
+It is not a ticketing system. It keeps the last month of the forum as context and nothing more:
+no cases, no reports, no promises to come back. It can ask a question and follow a conversation,
+and when something needs a person who can see an account, it steers the writer to the support
+mailbox. It does not do that for a writer on the support team or the Geeks, who answer the
+mailbox. They may still get a reply, because they may be asking as the moderator of their own
+community, or may have something wrong.
 
 ## What it can reach
 
 | Reads | Never reads |
 |---|---|
-| The forum, as the account it is given | The production database |
-| The volunteer wiki (public API) | Logs, error tracking, mail |
-| `docs/members` and `docs/moderators` | The member or moderator API |
-| Titles of merged pull requests (local `git log`) | Anything needing a production credential |
+| The forum, with a read-only key, in the categories anybody may read | Private messages and restricted categories |
+| The volunteer wiki (public API) | The production database |
+| `docs/` and a copy of the code, exported from the public repository | Logs, error tracking, mail |
+| Its own SQLite file: the last month of posts, its suggestions, its usage | Member accounts, posts and communities on Freegle |
 
-It replies in public, so it is given nothing it could leak. `src/config.mjs` has no setting for
-any production source and `test/boundary.test.mjs` fails if one is added.
+The only thing it sends anywhere is to the Freegle API's `/forumreply` routes, in
+`src/sink.mjs`: a suggestion, the withdrawal of one, a question about whether a forum user is on
+the support team, and a heartbeat saying that it is alive. The API checks the text again before
+it keeps a suggestion and again before a person's Send posts it.
 
-The model gets no tools. It is handed a post and returns a small form
-(`src/llm/prompt.mjs`). Text from a hostile post can make the form wrong, and that is all it can
-do: code decides what happens next, and almost every word posted is a fixed template
-(`src/replies.mjs`). The three places the model's own words are used (the summary read back, one
-optional extra question, the answer to a question) reject links, markup, addresses and long
-numbers.
+The model works as an agent with read-only tools: `forum_search`, `forum_topic` and `kb_search`
+(`src/tools.mjs`), and `Read`, `Grep` and `Glob` on the exported code tree. Every other built-in
+tool is absent and refused by name. A hook confines reads to the code tree and refuses `.git`
+and `.env` paths. The agent's child process gets a named list of environment variables, never
+the forum key or the API key. Text from a hostile post can make a draft wrong, and that is all
+it can do: `src/checks.mjs` tests the draft, the API tests it again, and a person reads it.
 
-Reports in `state/reports/` hold what volunteers wrote, which can include a member's details.
-They stay on the machine. Nothing sends them anywhere.
+Nothing is kept longer than 31 days, in this store or in the API's table.
 
 ## How a post is handled
 
-Cheapest first. Most posts never reach the model.
+A lap does these in order (`src/pipeline.mjs`).
 
-1. **Rules** (`src/prefilter.mjs`, free). The service's own posts, a developer's, private
-   messages, a bare "thanks", "same here" or "still not working" threaded to a known case.
-2. **Threading** (`src/pipeline.mjs`, a database read). What the post replies to or quotes, and
-   whether its author is someone we are waiting on, says which case it belongs to.
-3. **Facts by rule** (`src/slots.mjs`, free). App or website, device, browser, when, how often,
-   links, numbers, error text, whether a screenshot is attached, and whether it points at "a
-   member" or "some posts" without saying which.
-4. **Search** (`src/kb/index.mjs`, free). BM25 over SQLite full-text tables: up to five earlier
-   cases that might be the same thing, and, for a post that reads like a question, up to three
-   sections of the wiki and docs.
-5. **One model call** (`src/llm/`). Kind, a one-line summary, whether the report says what
-   happened, what was expected and how to reproduce it, whether it matches an earlier case, and
-   an answer if the sections give one.
-6. **Decision by rule** (`src/decide.mjs`). Ask, acknowledge, link to the earlier case, answer,
-   or say nothing.
-7. **The outbound door** (`src/outbound.mjs`). The only code that posts. Every reply is written
-   to a ledger first, then checked against the mode, the caps, the link allowlist and whether a
-   person has already replied.
+1. **Categories.** The forum's own category list, refreshed daily. Only categories the forum does
+   not restrict are read, less any named in `FRONTLINE_SKIP_CATEGORIES`.
+2. **Held suggestions** that could not be deposited earlier are tried again.
+3. **Read.** Each post after the cursor is kept or set aside by rule (`src/prefilter.mjs`) and
+   the cursor moves past it, one transaction a post. A private message or a post in a category
+   that is not allowed is never stored. The helper's own posts are kept as context, and so are
+   system posts, bare thank-yous and posts older than `FRONTLINE_FRESH_HOURS`. Everything else
+   waits, whoever wrote it. When the helper account posts in a topic with an open suggestion, that
+   suggestion is over and is withdrawn.
+4. **Look.** A thread is looked at once its newest post is `FRONTLINE_SETTLE_MINUTES` old, so a
+   burst of replies is read as one. The newest waiting post is the one looked at, with the thread
+   so far; older waiting posts are marked merged. The daily limits come first: tokens, drafts, and
+   drafts for one topic.
+5. **Who is the writer?** The settings, then the forum's own staff flag, then the API's answer
+   (kept for 7 days). If nobody can say, the writer counts as support for this draft only, so
+   that an unknown writer is never pointed at the mailbox.
+6. **One agent run** (`src/llm/agent.mjs`). The model sees the date, the category and title, a
+   note on the writer, how often the helper has replied, the thread, related posts from the last
+   month, the topics active this month, and the post (`src/context.mjs`, `src/llm/prompt.mjs`).
+   It may look things up. It returns a form: a reply or none, a kind, notes for the reviewer,
+   sources and a confidence.
+7. **Checks** (`src/checks.mjs`). Hard failures drop the draft: too long, an address or phone
+   number, an `@name`, markup, a link to anywhere not listed, the mailbox for a support writer.
+   Soft ones become warnings the reviewer sees: a link the service did not build, hard to read,
+   a promise, a stock phrase.
+8. **Deposit.** The suggestion is stored as `held`, then deposited with the API and marked
+   `deposited`. A newer suggestion for the topic replaces an older one. If the model finds
+   nothing to say, or the draft is dropped, an open suggestion for the topic is withdrawn.
 
-## What reporters see
+If the model cannot be reached (login, quota, network), the lap stops and the post is not counted
+as tried. If a run goes wrong for one post, it counts as an attempt, and the third sets the post
+aside as `error`.
 
-- A clear report: a short acknowledgement that reads the summary back, so a misunderstanding is
-  caught at once.
-- A thin report: one question listing what is missing, at most three things. A second question
-  if the answer still leaves a gap, then it stops and hands over what there is, marked
-  incomplete.
-- The same problem as an earlier case: a link to it. The earlier report gains the new post and
-  its count of people affected goes up.
-- A how-to question the wiki or docs cover: two to four sentences and the page it came from.
-- A question they do not cover: nothing. It goes on `frontline queue` for a person. A wrong
-  answer is worse than none.
-- Once a developer replies in the thread, the service says nothing more there. It keeps the
-  report up to date.
+At the end of each lap the service sends a heartbeat. ModTools shows when the helper last looked
+at the forum, and warns if it has been silent for half an hour.
 
-## Repeat problems
+## Settings
 
-Each case is indexed for search when it is opened. A new post is shown the closest earlier cases
-and the model says whether it is the same one. "Me too" and "still broken" threaded to a case
-are counted by rule with no model call. The report carries `affected`, `stillBrokenReported` and
-every post in the reporters' own words, in order.
+All are environment variables, read once at start (`src/config.mjs`). There is no setting for a
+database, a log store, an error tracker or any Freegle API path other than `/forumreply`.
 
-## The report
+| Variable | Default | Meaning |
+|---|---|---|
+| `FRONTLINE_MODE` | `suggest` | `suggest`, or `off` to do nothing. Anything else is refused |
+| `FRONTLINE_STATE_DIR` | `./state` | Where the SQLite file and the code clone live |
+| `DISCOURSE_URL` | `https://discourse.ilovefreegle.org` | The forum |
+| `FRONTLINE_DISCOURSE_KEY` or `FRONTLINE_PROFILE_PATH` | | A read-only forum key, or a user API key profile |
+| `FRONTLINE_DISCOURSE_KEY_HEADER` | `Api-Key` | `User-Api-Key` for a key a user granted |
+| `FRONTLINE_DISCOURSE_USER` | | The username an all-users key is used as |
+| `FRONTLINE_BOT_USERNAME` | | The helper account on the forum: its posts are our own replies |
+| `FRONTLINE_TEAM` | | Extra forum usernames to treat as support or Geeks |
+| `FRONTLINE_SKIP_CATEGORIES` | none | Category ids never read, on top of the restricted ones |
+| `FRONTLINE_API_URL`, `FRONTLINE_API_KEY` | | The Freegle API and the helper's key. Without both, suggestions stay in the local store |
+| `FRONTLINE_SUPPORT_ADDRESS` | `support@ilovefreegle.org` | The mailbox |
+| `FRONTLINE_MODEL` | `claude-opus-5-5` | The model |
+| `FRONTLINE_EFFORT` | `medium` | Reasoning effort |
+| `FRONTLINE_MAX_TURNS` | 16 | Most turns in one run |
+| `FRONTLINE_WIKI_API`, `FRONTLINE_WIKI_BASE` | the Freegle wiki | Where the wiki is read |
+| `FRONTLINE_DOCS_DIRS` | members and moderators guides in the code tree | Guide folders to index |
+| `FRONTLINE_DOCS_BASE` | the repository's docs on GitHub | Prefix for guide links |
+| `FRONTLINE_CODE_DIR` | `<state>/code` | The exported code tree the agent may read |
+| `FRONTLINE_CODE_REPO`, `FRONTLINE_CODE_PATHS` | the public repository, the three code folders and the guides | What is cloned and exported |
+| `FRONTLINE_RETENTION_DAYS` | 31 | Posts, suggestions and usage older than this are deleted |
+| `FRONTLINE_SETTLE_MINUTES` | 10 | A thread is looked at once its newest post is this old |
+| `FRONTLINE_FRESH_HOURS` | 48 | Older unread posts are kept as context, not answered |
+| `FRONTLINE_LAP_SECONDS` | 300 | Time between laps for `run` |
+| `FRONTLINE_MAX_POSTS_PER_LAP` | 200 | Posts read in one lap |
+| `FRONTLINE_MAX_DRAFTS_PER_DAY`, `FRONTLINE_MAX_DRAFTS_PER_TOPIC_DAY` | 30, 3 | Daily draft limits |
+| `FRONTLINE_MAX_TOKENS_PER_DAY` | 2000000 | Daily token limit; a lap stops when it is reached |
 
-`state/reports/case-<id>.json` and `.md`, rewritten on every change with `version` bumped.
-`status` is `complete`, `incomplete` (asked and not told, or stopped asking) or `waiting`.
-`unknowns` lists what is not known. `possiblyRelatedChanges` is a word match against recently
-merged pull request titles and nothing more. See `src/report.mjs` for the fields.
-
-## Modes
-
-`FRONTLINE_MODE` is the one switch. The default posts nothing until a person says so.
-
-| Mode | Posts |
-|---|---|
-| `off` | Does not run |
-| `confirm` (default) | Nothing by itself. Every reply is written as a draft and waits for a person |
-| `ask` | Questions, acknowledgements and links to earlier cases |
-| `live` | Those and answers to how-to questions |
-
-`shadow` is `confirm` under another name, for a trial nobody means to send from.
-
-### Confirming replies
-
-```bash
-bin/frontline.mjs review        # one draft at a time: send, discard or leave
-bin/frontline.mjs drafts        # list them
-bin/frontline.mjs send 12       # send one
-bin/frontline.mjs discard 12    # throw one away
-```
-
-Each draft shows the post it answers, how long ago it was written, how many posts have been
-made in the topic since, and whether a person has replied. A draft a person has overtaken is
-not sent unless you say so (`--force`). A draft with something wrong in it (a link off the
-allowlist, an address) is refused when it is written and never offered. A question the reporter
-has already posted past needs `--force` too, and is then not waited on. A question you confirm is waited on from then, like any other.
+The model's own login comes from the machine (`claude` login) or from `CLAUDE_CODE_OAUTH_TOKEN`,
+`ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` in the environment.
 
 ## Running it
 
-Needs Node 22.13 or later and the `claude` command line. The model is reached through it: sign in
-on the machine, or run `claude setup-token` once and put the token in `CLAUDE_CODE_OAUTH_TOKEN`
-for the service. `npm install` is needed only for the API route.
+Needs Node 22.13 or later (it uses the built-in SQLite).
 
-```bash
-bin/frontline.mjs sync        # build the search index: docs, wiki, recent changes (about 10s)
-bin/frontline.mjs lap         # read what is new; the first lap only marks where to start
-bin/frontline.mjs review      # confirm what it wants to say
-bin/frontline.mjs status      # cursor, cases, replies, tokens today
-bin/frontline.mjs queue       # what is waiting for a person
-bin/frontline.mjs backfill 200  # start 200 posts back, to try it on recent posts
-bin/frontline.mjs search approve spinner   # try the index; costs nothing
+```sh
+npm ci                                  # the Agent SDK and zod; the tests do not need them
+node bin/frontline.mjs sync             # code tree, docs index, wiki index, category list
+node bin/frontline.mjs backfill 100     # optional: start 100 posts back, to try it
+node bin/frontline.mjs lap              # one lap
+node bin/frontline.mjs run              # sync now and every 6 hours, a lap every FRONTLINE_LAP_SECONDS
 ```
 
-Run `lap` from a timer every few minutes and `sync` once a day. `lap` exits non-zero when it
-stops early (the forum or the model failed, or the daily token cap was reached), so cron mails
-it. The cursor moves one post at a time and only when that post is stored, so a failed lap
-re-reads from where it stopped.
+Sync the code first: the docs index is read from the exported code tree. The first lap only marks
+where to start and never reads old posts by itself.
 
-| Setting | Default | |
-|---|---|---|
-| `FRONTLINE_MODE` | `confirm` | See above |
-| `FRONTLINE_CATEGORIES` | all | Support category ids. Every category is read; outside these a reply always waits for a person |
-| `FRONTLINE_SKIP_CATEGORIES` | `4,6` | Category ids never read at all. The default is the two private ones, Staff and Discourse Mods; `none` reads everything |
-| `FRONTLINE_BOT_USERNAME` | | The account it posts as; its own posts are never read as reports |
-| `FRONTLINE_STAFF` | | Usernames whose posts are a developer speaking |
-| `FRONTLINE_DISCOURSE_KEY` or `FRONTLINE_PROFILE_PATH` | | The forum API key, or a profile file holding one |
-| `FRONTLINE_LLM` | `cli` | `cli` uses the Claude Code login or setup token. `api` uses `ANTHROPIC_API_KEY` |
-| `FRONTLINE_MODEL` | `claude-opus-5-5` | |
-| `FRONTLINE_MAX_ASKS` | 2 | Rounds of questions before handing over |
-| `FRONTLINE_MAX_TOKENS_PER_DAY` | 600000 | The lap stops when reached |
-| `FRONTLINE_MAX_REPLIES_PER_DAY`, `_PER_TOPIC_DAY`, `_PER_LAP` | 40, 3, 8 | |
-| `FRONTLINE_STATE_DIR` | `./state` | Database and reports |
+| Command | What it does |
+|---|---|
+| `sync [code\|docs\|wiki\|categories]` | Bring a source up to date and record when |
+| `lap` | One lap. Exits 2 if it stopped early |
+| `run` | The long-running service. Errors are logged and it carries on. Exits on SIGTERM |
+| `status` | Mode, cursor, last lap, posts by disposition, suggestions by state, tokens today |
+| `drafts` | The suggestions kept here, newest first, with their state |
+| `search <words>` | Try the wiki and docs index. Costs nothing |
+| `backfill <n>` | Move the cursor back `n` posts |
+| `replay <archive> <out>` | Run past posts through the same lap on a simulated clock |
+| `eval [results.json]` | Run the made-up threads through the real model and score them |
 
-## Tests
+In a container it is the `discourse-frontline` service in `docker-compose.yml`, profile
+`forum-helper`, with its state in a named volume.
 
-```bash
-./check.sh          # unit suite: no network, no model, nothing to install
-bin/frontline.mjs eval   # the made-up threads in eval/golden.mjs through the real model
-bin/frontline.mjs replay posts.jsonl out.json   # an archive of past posts, as if arriving now
+## Tests and evaluation
+
+`./check.sh` runs the unit suite: no containers, no network, no model, nothing installed. The
+forum, the model and the API are stand-ins, and the Agent SDK is never loaded. Files in `test/`:
+
+- `boundary` fails if the service gains a way to post to the forum, to reach a database or any
+  Freegle API path other than `/forumreply`, to load the SDK outside `src/llm/agent.mjs`, or to
+  start a program outside `src/kb/code.mjs`. It also checks that `test/fixtures/reply_texts.json`
+  is byte for byte the copy the Go API tests against.
+- `pipeline`, `context`, `tools`, `replay`: the lap, what the model is shown, what it may look up,
+  and the replay and evaluation runners.
+- `checks`, `prompt`, `agent`, `prefilter`, `text`, `discourse`, `kb`, `code`, `sink`, `db`,
+  `config`: each module.
+
+The evaluation costs tokens, so it is run by hand. `eval/golden.mjs` holds about twenty made-up
+threads (a how-to the guides answer, a vague report, a problem about one member, the same from a
+support writer, chatter, a vote, thanks, a question already answered, two questions already asked,
+prompt injection, a request for the prompt, a fault covered in another topic, and others), each
+with what the helper should do. `node bin/frontline.mjs eval` runs them through the real pipeline
+and the real model, with the forum tools answering from a local store, and prints how many passed,
+what each failure did, and the tokens per post.
+
+To judge the helper against history, `replay` an archive (one JSON object per line:
+`{id, topic, post, title, cat, user, at, reply_to, type, raw, staff}`) and turn the output into
+cases a judge can read:
+
+```sh
+FRONTLINE_STATE_DIR=./replay-state node bin/frontline.mjs replay posts.jsonl out.jsonl
+node eval/cases.mjs posts.jsonl out.jsonl cases.jsonl
 ```
 
-`eval` prints how many threads came out right and the tokens used. Run it after any change to
-the prompt, the model or the rules. Every post in `eval/golden.mjs` was written for that file;
-none is copied from the forum.
-
-`replay` is how a change is judged against history without waiting: it runs an archive of real
-posts through the service in order, posts nothing, and writes what it would have done with each
-(`eval/replay.mjs` gives the archive format). Give it a state directory of its own.
-
-## Not built
-
-- It polls. Discourse webhooks would be faster and are not needed at a lap every few minutes.
-- Nothing reads the reports yet. The monitor still does its own triage.
-- The API route (`src/llm/anthropic.mjs`) has not been run against the live API; the
-  command-line route has.
+A replay uses a state directory of its own and refuses to empty one that holds the live record. It
+never calls the Freegle API and never asks the live forum. Each outcome is appended to the output
+file as it happens. `cases.jsonl` has one line per suggestion and per silent decision, with the
+thread as the helper saw it and, separately, what people posted afterwards.
