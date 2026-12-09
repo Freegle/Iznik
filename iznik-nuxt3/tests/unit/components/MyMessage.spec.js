@@ -690,6 +690,31 @@ describe('MyMessage', () => {
       expect(editBtn.length).toBe(0)
     })
 
+    it('does not offer Edit when the server says the post cannot be edited', async () => {
+      mockData.message.outcomes = []
+      mockData.message.canedit = false
+      const wrapper = await createWrapper()
+      expect(wrapper.find('.desktop-edit-btn').exists()).toBe(false)
+      const editBtn = wrapper
+        .findAll('.action-btn')
+        .filter((btn) => btn.text().includes('Edit'))
+      expect(editBtn.length).toBe(0)
+    })
+
+    it('offers Edit when canedit is absent', async () => {
+      mockData.message.outcomes = []
+      delete mockData.message.canedit
+      const wrapper = await createWrapper()
+      expect(wrapper.find('.desktop-edit-btn').exists()).toBe(true)
+    })
+
+    it('still opens the form for the Extend action when canedit is false', async () => {
+      mockData.message.outcomes = []
+      mockData.message.canedit = false
+      const wrapper = await createWrapper({ action: 'extend' })
+      expect(wrapper.find('.message-edit-modal').exists()).toBe(true)
+    })
+
     it('does not show TAKEN button when already taken', async () => {
       mockData.message.type = 'Offer'
       mockData.message.outcomes = [{ outcome: 'Taken' }]
