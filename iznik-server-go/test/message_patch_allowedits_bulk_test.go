@@ -109,3 +109,52 @@ func TestPatchMessageFullFormWithANameSharedByTwoLocationsIsNotAChange(t *testin
 
 	assert.Equal(t, 200, patchForm(t, token, form), "the unchanged location is not refused")
 }
+
+// Each field the edit form can change that is content is refused for a moderated member when it differs from what is
+// stored, and the stored post is left as it was.
+func TestPatchMessageRefusesModeratedMemberChangingEachContentField(t *testing.T) {
+	db := database.DBConn
+	otherName := uniquePrefix("allowedits_otherloc")
+	require.NoError(t, db.Exec("INSERT INTO locations (name, type, lat, lng) VALUES (?, 'Postcode', 51.0, -2.0)", otherName).Error)
+	t.Cleanup(func() { db.Exec("DELETE FROM locations WHERE name = ?", otherName) })
+
+	cases := map[string]map[string]interface{}{
+		"item":        {"item": "A different item"},
+		"type":        {"msgtype": "Wanted"},
+		"subject":     {"subject": "OFFER: Something else (Elsewhere)"},
+		"location":    {"location": otherName},
+		"lat":         {"lat": 56.5},
+		"lng":         {"lng": -3.5},
+		"bulkitems":   {"bulkitems": []map[string]interface{}{{"name": "Desk", "quantity": 1}}},
+		"badAIImages": {"badAIImages": []uint64{1}},
+	}
+	type stored struct {
+		Subject, Textbody, Type string
+		Locationid              *uint64
+		Lat, Lng                *float64
+	}
+	for name, change := range cases {
+		msgID, token, form := editFormFixture(t, "allowedits_each_"+name)
+		var ownerID uint64
+		db.Raw("SELECT fromuser FROM messages WHERE id = ?", msgID).Scan(&ownerID)
+		// With the permission for a catalogue, only the moderated-members rule can refuse the list.
+		grantClearance(t, ownerID)
+
+		var before stored
+		db.Table("messages").Select("subject, textbody, type, locationid, lat, lng").Where("id = ?", msgID).Scan(&before)
+
+		for k, v := range change {
+			form[k] = v
+		}
+		assert.Equal(t, 403, patchForm(t, token, form), name)
+
+		var after stored
+		db.Table("messages").Select("subject, textbody, type, locationid, lat, lng").Where("id = ?", msgID).Scan(&after)
+		assert.Equal(t, before, after, name+": the post is unchanged")
+		if name == "bulkitems" {
+			var items int64
+			db.Table("messages_bulk_items").Where("msgid = ?", msgID).Count(&items)
+			assert.Zero(t, items, name+": no item was written")
+		}
+	}
+}
