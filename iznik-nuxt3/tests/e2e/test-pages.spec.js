@@ -24,6 +24,7 @@ const publicPages = [
   { path: '/NationalReuseDay', title: 'National Reuse Day' },
   { path: '/unsubscribe/unsubscribed', title: 'Freegle' },
   { path: '/security', title: 'Security Policy' },
+  { path: '/child-safety', title: 'Freegle child safety standards' },
   { path: '/partnerships', title: 'Partnerships' },
   { path: '/donated', title: 'Donate to Freegle' },
 ]

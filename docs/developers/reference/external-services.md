@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-09
 owner: Freegle dev team
 covers:
   - .env.example
@@ -102,7 +102,7 @@ something or that a route works.
 | **CircleCI** | Runs the test suites; auto-merges master to `production` on success |
 | **Coveralls** | Test coverage reporting (`COVERALLS_REPO_TOKEN`) |
 | **Sentry** | Error tracking, and the input to monitor-fsm |
-| **Google Play, Apple App Store** | Four app listings; see [mobile-app.md](mobile-app.md) |
+| **Google Play, Apple App Store** | Four app listings; see [mobile-app.md](mobile-app.md). Google Play fetches `/child-safety` on the member site when it reviews the apps |
 | **1Password** | Where the credentials for all of the above live |
 
 ## Partner organisations

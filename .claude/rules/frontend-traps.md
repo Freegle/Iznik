@@ -281,6 +281,34 @@ silent ways to fail, and a unit test with one mounted copy catches neither:
   instead, and keep the request somewhere outside the component (a module-level ref) until the copy
   that opens it is the one on the new page.
 
+## A page a crawler has to read must not be inside `<client-only>`
+
+`/terms`, `/privacy`, `/disclaimer`, `/help`, `/about` and `/security` wrap their whole body
+in `<client-only>`, because Bootstrap components are not safe to render on the server. They look
+complete in a browser, and the server sends a title and no words. Nothing fails: a unit test stubs
+`client-only` and sees the text, and a browser test waits for the page to draw.
+
+`/child-safety` is the page Google Play fetches when it reviews the apps, and an app update was
+rejected in December 2026 because there was no such page. It is plain HTML with an `isr` route
+rule, like `/compare/**`. `tests/e2e/test-child-safety.spec.js` asks the server for it and reads
+the reply, and `tests/unit/pages/child-safety.spec.js` refuses a `client-only` or Bootstrap tag
+in its source. Do the same for any other page a reviewer or a crawler must be able to read.
+
+## An `isr` rule on a page's exact path fails the Netlify build, and only there
+
+Write the rule as `'/child-safety/**': { isr: true }`, never `'/child-safety': { isr: true }`.
+A page with an `isr` rule links to its data file, `<path>/_payload.js`. The Netlify build renders
+every page that a rendered page links to, follows that link, and asks for the file. The `/**` form
+covers it. The exact form does not: the request is treated as a page that does not exist, answers
+404, and the build stops with "Exiting due to prerender errors". The live site then stays on its
+last good build, and every later deploy fails the same way.
+
+The dev server, the containers and CircleCI run with that step off
+(`NUXT_NITRO_PRERENDER_ROUTES=false`), so everything passes until the Netlify preview on the pull
+request goes red. Read that check before merging a change to `routeRules`.
+`tests/unit/config/routeRules.spec.js` fails an exact-path `isr` rule for a page. Server routes
+such as `/sitemap.xml` have no data file and are not affected.
+
 ## See also
 
 - `docs/developers/` for how the feeds and stores are meant to work.
