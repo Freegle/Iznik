@@ -228,6 +228,12 @@ more to do, and the waiting count drops by one.
   `FRONTLINE_MODE=off` it syncs nothing, reads nothing and drafts nothing. It is given two minutes
   to stop so that a lap in progress finishes. The environment names are in
   [deployment-switches.md](deployment-switches.md).
+- The settings live in two places on live, because the Go API runs on the database nodes and the
+  service runs on the Docker host. The API's (`FORUM_HELPER_KEY`, the `DISCOURSE_*` settings and
+  `FORUM_HELPER_TEAMS`) go in each node's API `.env`. The service's (`FRONTLINE_*`,
+  `FORUM_HELPER_KEY` and `DISCOURSE_HELPER_USERNAME`) go in the Docker host's `.env`. The key
+  must be the same in both. The service reaches the API at `FREEGLE_API_URL`, the address the AI
+  Support Helper already uses, unless `FRONTLINE_API_URL` says otherwise.
 
 ## Rules that are easy to break
 

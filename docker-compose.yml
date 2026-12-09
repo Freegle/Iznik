@@ -754,8 +754,9 @@ services:
       - FRONTLINE_TEAM=${FRONTLINE_TEAM:-}
       - FRONTLINE_SKIP_CATEGORIES=${FRONTLINE_SKIP_CATEGORIES:-}
       # Where suggestions go: the Go API's /forumreply routes, with the key the API holds as
-      # FORUM_HELPER_KEY. The service's only Freegle address.
-      - FRONTLINE_API_URL=${FRONTLINE_API_URL:-http://apiv2-live:8192/api}
+      # FORUM_HELPER_KEY. The service's only Freegle address. Blank, it is the address the AI
+      # Support Helper uses for the Go API (FREEGLE_API_URL) with /api added.
+      - FRONTLINE_API_URL=${FRONTLINE_API_URL:-${FREEGLE_API_URL:-http://apiv2-live:8192}/api}
       - FRONTLINE_API_KEY=${FORUM_HELPER_KEY:-}
       - FRONTLINE_SUPPORT_ADDRESS=${FREEGLE_SUPPORT_ADDR:-support@ilovefreegle.org}
       - FRONTLINE_MODEL=${FRONTLINE_MODEL:-claude-opus-5-5}
