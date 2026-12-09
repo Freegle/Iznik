@@ -1341,7 +1341,8 @@ What we found with them, the same evening:
 
 ## 8. Decisions needed
 
-1. **A sender the TN id puts on another account, or on none (3.1).** Recommended: skip and report.
+1. **Decided 9 December: a sender the TN id puts on another account, or on none, is skipped and
+   reported (3.1).** Both reasons go to Sentry once a day (`ChatMessageSyncer::reportOncePerDay`).
    The alternative for an unknown sender, provisioning a new user as the posts path does, would
    split a member known only by address from their chats. Q4 and Q4b show how little is at stake:
    - 5,436 of 5,458 messages in two days need no decision;
@@ -1353,15 +1354,20 @@ What we found with them, the same evening:
    those before cutover (`tn:split-shared-account`, from Q4c's list). After cutover each skip is
    reported, so a person can split any new one the same way. First replies the email path filed on
    the wrong account need nothing: the API path files them on the right one.
-2. **Separate cutover flag (4.3).** Recommended: separate from the posts flag.
+2. **Done: a separate cutover flag (4.3).** `FREEGLE_TN_INGEST_CHAT_VIA_API`, apart from
+   `FREEGLE_TN_INGEST_POSTS_VIA_API`.
 3. **Per-row gating (4.3).** Recommended: gate each row of section 1 on its own, so the cutover can
    start with the rows the feed carries and the rest stay on email.
-4. **Automated responses (row 6).** Recommended: mirror the email path, which drops most of them:
+4. **Decided 9 December: automated responses do exactly what the email path does (row 6).** It
+   drops most of them:
    always on row 2, and on row 1 when the chat had a message in the last 5 hours. Only an older
    row 1 chat keeps one, with TN's note stripped. Q2 and Q9 found none in two days, so this may
-   never arise.
-5. **Checks that direct mail lacks** (post more than 42 days old, closed community, post with an
-   outcome). Recommended: mirror direct mail now; add them to both paths together later.
+   never arise. The API path does the same, by the same text patterns, with one gap it cannot close:
+   the email path also drops any reply in a chat carrying an `Auto-Submitted` header, and the feed
+   carries no headers. Whether TN ever sets that header on chat mail is to be measured on yesterday.
+5. **Decided 9 December: no check the email path lacks** (post more than 42 days old, closed
+   community, post with an outcome). The API path does what direct mail does, exactly, and adds
+   nothing.
 6. **Resolved: the review flags set on arrival.** `ChatProcessService` used to clear them; Edward
    fixed that on 12 November (c5f270ece5), and Q6 confirms it (end of section 2).
 7. **Resolved: TN's own notices to volunteers (row 9) stay on email.** A notice makes no chat
@@ -1370,7 +1376,9 @@ What we found with them, the same evening:
 8. **Resolved: the correlation key (5.2).** TN's chat mail carries `X-trash-nothing-Message-ID`,
    equal to `tn_chat_message_id`, from 8 December. The checks join on it, with the subject match for
    older mail. The parallel run's fourteen days start from mail that carries it.
-9. **Kind and target from the address TN mailed (3.2).** Recommended: parse `to_email` with the
+9. **Decided 9 December: kind and target from the address TN mailed (3.2).** TN will not add a
+   kind. It sends our ids for the sender, the recipient and the post, but has no chat or community
+   id, so those come from the address. Parse `to_email` with the
    email path's own patterns, rather than ask TN to keep kinds and Freegle ids it does not have. It
    matches the email path by construction. The address never decides who the sender is, so the TN
    user id rule (3.1) is untouched.
