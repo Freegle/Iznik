@@ -169,6 +169,153 @@ class ChatProcessServiceTest extends TestCase
     }
 
     /**
+     * Twin of the first test above with the message typed as a reply to the post: a member in good standing on a
+     * community shared with the poster is delivered although the post rippled onto a community that banned them.
+     */
+    public function test_interested_reply_delivered_when_banned_only_on_a_community_the_post_rippled_into(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+
+        $shared = $this->createTestGroup();
+        $elsewhere = $this->createTestGroup();
+        $this->createMembership($poster, $shared);
+        $this->createMembership($replier, $shared);
+
+        $message = $this->createTestMessage($poster, $shared);
+        DB::table('messages_groups')->insert([
+            'msgid' => $message->id, 'groupid' => $elsewhere->id,
+            'collection' => 'Approved', 'arrival' => now(), 'deleted' => 0, 'rippled_in' => 1,
+        ]);
+        DB::table('users_banned')->insert([
+            'userid' => $replier->id, 'groupid' => $elsewhere->id, 'byuser' => $poster->id,
+        ]);
+
+        $msg = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 1, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+
+        $this->service->processIncoming();
+
+        $updated = DB::table('chat_messages')->where('id', $msg->id)->first();
+        $this->assertEquals(1, $updated->processingsuccessful,
+            'a member in good standing on a community the post is on is delivered');
+    }
+
+    /**
+     * Twin of the second test above with the message typed as a reply to the post: banned from the only community
+     * the post is on, so refused.
+     */
+    public function test_interested_reply_suppressed_when_banned_on_the_community_they_share(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+
+        $shared = $this->createTestGroup();
+        $this->createMembership($poster, $shared);
+        $this->createMembership($replier, $shared);
+        $message = $this->createTestMessage($poster, $shared);
+        DB::table('users_banned')->insert([
+            'userid' => $replier->id, 'groupid' => $shared->id, 'byuser' => $poster->id,
+        ]);
+
+        $msg = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 1, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+
+        $this->service->processIncoming();
+
+        $updated = DB::table('chat_messages')->where('id', $msg->id)->first();
+        $this->assertEquals(0, $updated->processingsuccessful);
+    }
+
+    /**
+     * Send a reply to a post and return whether it was delivered.
+     *
+     * @param  array<int, array{ban?: bool, member?: bool, deleted?: int}>  $groups  one entry per community of the
+     *                                                                              post: the first is the home community
+     */
+    private function replyIsDelivered(array $groups): bool
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+
+        $message = null;
+        foreach ($groups as $i => $spec) {
+            $group = $this->createTestGroup();
+            if ($i === 0) {
+                $message = $this->createTestMessage($poster, $group);
+                $this->createMembership($poster, $group);
+                if (!empty($spec['deleted'])) {
+                    DB::table('messages_groups')->where('msgid', $message->id)->update(['deleted' => 1]);
+                }
+            } else {
+                DB::table('messages_groups')->insert([
+                    'msgid' => $message->id, 'groupid' => $group->id, 'collection' => 'Approved',
+                    'arrival' => now(), 'deleted' => $spec['deleted'] ?? 0, 'rippled_in' => 1,
+                ]);
+            }
+            if (!empty($spec['member'])) {
+                $this->createMembership($replier, $group);
+            }
+            if (!empty($spec['ban'])) {
+                DB::table('users_banned')->insert([
+                    'userid' => $replier->id, 'groupid' => $group->id, 'byuser' => $poster->id,
+                ]);
+            }
+        }
+
+        $msg = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 1, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+
+        $this->service->processIncoming();
+
+        return (int) DB::table('chat_messages')->where('id', $msg->id)->value('processingsuccessful') === 1;
+    }
+
+    public function test_reply_rule_case_1_a_newcomer_banned_nowhere_and_a_member_of_nothing_is_allowed(): void
+    {
+        $this->assertTrue($this->replyIsDelivered([[]]));
+    }
+
+    public function test_reply_rule_case_3_banned_from_every_community_of_the_post_is_refused(): void
+    {
+        $this->assertFalse($this->replyIsDelivered([['ban' => true], ['ban' => true]]));
+    }
+
+    public function test_reply_rule_case_4_banned_at_home_and_not_a_member_of_the_rippled_copy_is_refused(): void
+    {
+        $this->assertFalse($this->replyIsDelivered([['ban' => true], []]));
+    }
+
+    public function test_reply_rule_case_5_banned_at_home_and_a_member_of_the_rippled_copy_is_allowed(): void
+    {
+        $this->assertTrue($this->replyIsDelivered([['ban' => true], ['member' => true]]));
+    }
+
+    public function test_reply_rule_case_6_a_withdrawn_copy_does_not_count_as_somewhere_they_may_reply(): void
+    {
+        $this->assertFalse($this->replyIsDelivered([['ban' => true], ['member' => true, 'deleted' => 1]]));
+    }
+
+    public function test_reply_rule_case_7_a_post_with_no_live_copy_is_not_refused_by_the_rule(): void
+    {
+        $this->assertTrue($this->replyIsDelivered([['deleted' => 1]]));
+    }
+
+    public function test_reply_rule_membership_in_a_community_that_banned_them_does_not_count(): void
+    {
+        $this->assertFalse($this->replyIsDelivered([['ban' => true, 'member' => true], []]));
+    }
+
+    /**
      * The silence was the worst part: a suppressed reply looked identical to one that was
      * never written, so it got misdiagnosed. Record why on the message itself.
      */
