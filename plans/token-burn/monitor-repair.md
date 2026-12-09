@@ -128,7 +128,7 @@ Counts were taken on master as of 2026-12-09. The last commit under `monitor-fsm
   - [ ] A host for the loop and a way to stop and restart it there.
   - [ ] A read-only copy of the live `monitor.db`, a stored forum pull and a Sentry pull, kept
     outside the repository. Needed for the dated baseline export only. The copy the review used
-    ends 2026-10-31; the audit's own data may have been wiped (unknown).
+    ends 2026-10-31; the forum data behind its outcome figures may have been wiped (unknown).
 
 ## Tasks
 
