@@ -10,6 +10,7 @@ export {
   watch,
   onMounted,
   onBeforeUnmount,
+  onActivated,
   defineAsyncComponent,
   toRef,
   nextTick,
