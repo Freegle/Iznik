@@ -1275,6 +1275,10 @@ What we found with them, the same evening:
   members have Freegle accounts ("Andrew's answers", above). Are they cleared later, when a TN
   account is deleted, or did TN never link the accounts? Either way the API path cannot place
   these messages, and the email path does.
+  58592041, the one record neither in the id log nor received by email, is the same shape: no
+  `from_fd_user_id` and no `from_tn_username` (TN user 11207952). If TN clears both when it deletes
+  or blocks an account, a record it held back and one it emailed before the account went look the
+  same in the feed, and the API path cannot tell them apart. Ask whether 58592041 was ever emailed.
 - **Dates in the id log**, or say which window each file covers. Without them it can be checked
   only against a feed read over a wider window.
 - **Test traffic.** Our test account has had no chat in a week. Send, from a TN test account to our
