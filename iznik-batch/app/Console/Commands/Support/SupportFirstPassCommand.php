@@ -142,7 +142,6 @@ class SupportFirstPassCommand extends Command
             'chatid' => $chat ? $chatId : null,
             'userid' => (int) ($data['memberid'] ?? 0) ?: null,
             'referrerid' => $referrerId,
-            'groupid' => (int) ($data['groupid'] ?? 0) ?: null,
             'reason' => is_string($data['reason'] ?? null) ? $data['reason'] : null,
             'created_at' => $task->created_at,
         ];

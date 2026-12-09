@@ -76,6 +76,7 @@ class ReachMemberReconcileServiceTest extends TestCase
     public function test_a_requeued_move_keeps_the_time_of_the_move(): void
     {
         $user = $this->createTestUser();
+        DB::table('users')->where('id', $user->id)->update(['added' => now()->subDays(10)]);
         $movedAt = now()->subHours(6)->startOfSecond();
         DB::table('logs')->insert([
             'timestamp' => $movedAt->copy()->subHours(2), 'type' => 'User', 'subtype' => 'PostcodeChange',

@@ -19,7 +19,6 @@ final class ArchiveSources
         'noticeboards_images' => 'bimg',
         'newsfeed_images' => 'fimg',
         'communityevents_images' => 'cimg',
-        'groups_images' => 'gimg',
         'newsletters_images' => 'nimg',
         'volunteering_images' => 'oimg',
         'users_stories_images' => 'simg',

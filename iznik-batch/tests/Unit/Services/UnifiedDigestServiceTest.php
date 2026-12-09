@@ -2949,6 +2949,7 @@ class UnifiedDigestServiceTest extends TestCase
         DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subMinutes(30)]);
         $member = $this->createTestUser();
         $this->setMyLocation($member, 51.5, -0.1);
+        DB::table('users')->where('id', $member->id)->update(['emailfrequency' => -1]);
         ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_JOINED);
 
         $this->service->sendReachDigests(null, false, 0, 1);
@@ -2974,6 +2975,7 @@ class UnifiedDigestServiceTest extends TestCase
         DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subMinutes(90)]);
         $member = $this->createTestUser();
         $this->setMyLocation($member, 51.5, -0.1);
+        DB::table('users')->where('id', $member->id)->update(['emailfrequency' => -1]);
         ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_JOINED);
         DB::table('rippling_reach_member_pending')->where('userid', $member->id)->update(['added' => now()->subMinutes(60)]);
 
@@ -3095,6 +3097,7 @@ class UnifiedDigestServiceTest extends TestCase
         DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subMinutes(5)]);
         $member = $this->createTestUser();
         $this->setMyLocation($member, 51.5, -0.1);
+        DB::table('users')->where('id', $member->id)->update(['emailfrequency' => -1]);
         $markKey = UnifiedDigestService::reachMailMarkKey(0);
         $markBefore = DB::table('config')->where('key', $markKey)->value('value');
 
@@ -3118,6 +3121,7 @@ class UnifiedDigestServiceTest extends TestCase
         $msgid = $this->seedSettledPostOutsideThePostPass();
         $member = $this->createTestUser();
         $this->setMyLocation($member, 51.5, -0.1);
+        DB::table('users')->where('id', $member->id)->update(['emailfrequency' => -1]);
         ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_JOINED);
 
         $restore = $this->breakReachEvaluation();
@@ -3141,6 +3145,7 @@ class UnifiedDigestServiceTest extends TestCase
         $this->seedSettledPostOutsideThePostPass();
         $failing = $this->createTestUser();
         $this->setMyLocation($failing, 51.5, -0.1);
+        DB::table('users')->where('id', $failing->id)->update(['emailfrequency' => -1]);
         $waiting = $this->createTestUser();
         ReachMemberQueueService::enqueue($failing->id, ReachMemberQueueService::REASON_JOINED);
         ReachMemberQueueService::enqueue($waiting->id, ReachMemberQueueService::REASON_JOINED);
@@ -3178,6 +3183,7 @@ class UnifiedDigestServiceTest extends TestCase
         DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subMinutes(5)]);
         $member = $this->createTestUser();
         $this->setMyLocation($member, 51.5, -0.1);
+        DB::table('users')->where('id', $member->id)->update(['emailfrequency' => -1]);
         $markKey = UnifiedDigestService::reachMailMarkKey(0);
         $markBefore = DB::table('config')->where('key', $markKey)->value('value');
 
@@ -3198,6 +3204,7 @@ class UnifiedDigestServiceTest extends TestCase
         $msgid = $this->seedSettledPostOutsideThePostPass();
         $member = $this->createTestUser();
         $this->setMyLocation($member, 51.5, -0.1);
+        DB::table('users')->where('id', $member->id)->update(['emailfrequency' => -1]);
         ReachMemberQueueService::enqueue($member->id, ReachMemberQueueService::REASON_JOINED);
 
         $restore = $this->breakRouting();
@@ -3221,6 +3228,7 @@ class UnifiedDigestServiceTest extends TestCase
         DB::table('rippling_reach')->where('msgid', $msgid)->update(['updated_at' => now()->subMinutes(5)]);
         $member = $this->createTestUser();
         $this->setMyLocation($member, 51.5, -0.1);
+        DB::table('users')->where('id', $member->id)->update(['emailfrequency' => -1]);
         $markKey = UnifiedDigestService::reachMailMarkKey(0);
         $this->assertSame(15, UnifiedDigestService::REACH_MARK_MAX_HOLD_MINUTES);
 
@@ -3343,14 +3351,19 @@ class UnifiedDigestServiceTest extends TestCase
 
         $poster = $this->createTestUser();
 
-        // Created first, so it is reached first. An approved Offer with no subject on this member's
-        // community makes building their digest throw a TypeError, which is an Error and not an
-        // Exception.
+        // Created first, so it is reached first. An approved Offer with no subject near this member
+        // makes building their digest throw a TypeError, which is an Error and not an Exception.
         $broken = $this->createTestUser(['settings' => ['simplemail' => User::SIMPLE_MAIL_BASIC], 'lastaccess' => now()]);
-        $this->createTestMessage($poster, $badGroup, ['subject' => null, 'arrival' => now()->subHours(1)]);
+        $this->createTestMessage($poster, ['subject' => null, 'lat' => 51.51, 'lng' => -0.12, 'arrival' => now()->subHours(1)]);
 
-        $fine = $this->createTestUser(['settings' => ['simplemail' => User::SIMPLE_MAIL_BASIC], 'lastaccess' => now()]);
-        $this->createTestMessage($poster, $goodGroup, ['subject' => 'OFFER: Good item (TestLocation)', 'arrival' => now()->subHours(1)]);
+        // Far from the broken member, so only this member gets the good post.
+        $fine = $this->createTestUser([
+            'settings' => ['simplemail' => User::SIMPLE_MAIL_BASIC, 'mylocation' => ['lat' => 55.9533, 'lng' => -3.1883]],
+            'lastaccess' => now(),
+        ]);
+        $this->createTestMessage($poster, ['subject' => 'OFFER: Good item (Edinburgh)', 'lat' => 55.9533, 'lng' => -3.1883, 'arrival' => now()->subHours(1)]);
+        DB::table('users')->whereIn('id', [$broken->id, $fine->id])->update(['emailfrequency' => 24]);
+        DB::table('users')->where('id', $poster->id)->update(['emailfrequency' => -1]);
 
         $stats = $this->service->sendDigests(UnifiedDigestService::MODE_DAILY);
 
