@@ -525,11 +525,19 @@ export function useReplyStateMachine(messageId, options = {}) {
     return `${error.message || ''} ${bodyText}`.includes('not_in_reach')
   }
 
-  // Any other 403 on a send is the server refusing this member's reply (a ban, for a page
-  // loaded before it).
+  // A 403 "User banned from group" on a send is the server refusing this member's reply
+  // because of a ban (the page was loaded before the ban, or it would not offer the reply).
+  // Only that message counts, so the other reply 403s keep their own handling.
   function isReplyRefusedError(error) {
-    if (!error || isNotInReachError(error)) return false
-    return (error.status || error.response?.status) === 403
+    if (!error) return false
+    const status = error.status || error.response?.status
+    if (status !== 403) return false
+    const body = error.response?.data ?? error.data ?? ''
+    const bodyText =
+      typeof body === 'string' ? body : JSON.stringify(body || '')
+    return `${error.message || ''} ${bodyText}`.includes(
+      'User banned from group'
+    )
   }
 
   function handleReplyRefused(callback) {
