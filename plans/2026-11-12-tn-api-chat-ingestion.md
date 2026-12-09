@@ -1092,7 +1092,7 @@ from the feed until step 6. Everything runs on batch-prod, which also routes inb
    |---|---|---|
    | `FREEGLE_TN_READ_CHAT_FEED` | off | Step 5 |
    | `FREEGLE_TN_INGEST_CHAT_VIA_API` | off | Step 6 |
-   | `FREEGLE_TN_INGEST_CHAT_KINDS` | all five kinds | Step 6, only to cut over some kinds first |
+   | `FREEGLE_TN_INGEST_CHAT_KINDS` | all five kinds | Never: every kind at once (decision 3) |
    | `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST` | off | After step 6, if misses should be backfilled |
    | `FREEGLE_TN_PARITY_ALLOW_WRITES` | off | Never: yesterday only |
 
