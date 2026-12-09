@@ -358,12 +358,13 @@ class ChatProcessService
             // Check if sender is banned on all common groups with the other user.
             $otherId = $message->user1 == $userid ? $message->user2 : $message->user1;
 
-            $bannedInCommon = $message->type === ChatMessage::TYPE_INTERESTED && $message->refmsgid
+            $isReply = $message->type === ChatMessage::TYPE_INTERESTED && $message->refmsgid;
+            $bannedInCommon = $isReply
                 ? $this->isReplyRefusedByBan($userid, (int) $message->refmsgid)
                 : $this->isBannedInCommonGroups($userid, $otherId);
 
             if ($bannedInCommon) {
-                $this->processFailed($id, ChatMessage::PROCESSFAIL_BANNED_IN_COMMON);
+                $this->processFailed($id, $isReply ? ChatMessage::PROCESSFAIL_BANNED_FROM_POST : ChatMessage::PROCESSFAIL_BANNED_IN_COMMON);
                 return true;
             }
 
