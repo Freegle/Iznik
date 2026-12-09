@@ -304,3 +304,35 @@ func TestReplyRuleBulkInterestRecordedByTheGiverForARefusedMemberIsAllowed(t *te
 	db.Raw("SELECT COUNT(*) FROM messages_bulk_items_interest WHERE msgid = ? AND userid = ?", f.msgID, f.replierID).Scan(&rows)
 	assert.Equal(t, int64(1), rows)
 }
+
+// Only an Approved membership counts: a member waiting in Pending on the rippled-in community is still refused.
+func TestReplyRuleBannedAtHomePendingMemberOfTheRippledCommunityIsRefused(t *testing.T) {
+	f := newReplyRuleFixture(t, "rrpend")
+	f.ban(t, f.homeID)
+	CreateTestMembership(t, f.replierID, f.otherID, utils.ROLE_MEMBER)
+	database.DBConn.Exec("UPDATE memberships SET collection = 'Pending' WHERE userid = ? AND groupid = ?", f.replierID, f.otherID)
+	assert.Equal(t, fiber.StatusForbidden, postInterestedReply(t, f.replierID, f.posterID, f.msgID, ""))
+}
+
+// A community that has banned the member does not count as one they belong to, even while they are still listed on
+// it: banned from the only community and still its member, the reply is refused.
+func TestReplyRuleBannedFromAndStillListedOnTheSameCommunityIsRefused(t *testing.T) {
+	f := newReplyRuleFixture(t, "rrlisted")
+	database.DBConn.Exec("UPDATE messages_groups SET deleted = 1 WHERE msgid = ? AND groupid = ?", f.msgID, f.otherID)
+	CreateTestMembership(t, f.replierID, f.homeID, utils.ROLE_MEMBER)
+	f.ban(t, f.homeID)
+	assert.True(t, message.ReplyRefused(database.DBConn, f.replierID, f.msgID))
+}
+
+// The list form answers per post: of two posts, only the one on the community that banned the member is refused.
+func TestReplyRuleRefusedAmongNamesOnlyTheRefusedPost(t *testing.T) {
+	db := database.DBConn
+	f := newReplyRuleFixture(t, "rramong")
+	f.ban(t, f.homeID)
+	cleanID := CreateTestGroup(t, uniquePrefix("rramong_clean"))
+	CreateTestMembership(t, f.replierID, cleanID, utils.ROLE_MEMBER)
+	cleanMsg := CreateTestMessage(t, f.posterID, cleanID, "OFFER: reply rule clean", 51.5, -0.1)
+
+	refused := message.ReplyRefusedAmong(db, f.replierID, []uint64{f.msgID, cleanMsg})
+	assert.Equal(t, map[uint64]bool{f.msgID: true}, refused)
+}
