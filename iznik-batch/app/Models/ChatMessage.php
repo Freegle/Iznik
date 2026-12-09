@@ -205,7 +205,6 @@ class ChatMessage extends Model implements Auditable
      */
     public static function heldByQuestionSql(string $m, bool $openOnly = false): string
     {
-        $questionEnd = Sql::expr(new DateAdd(new Coalesce('cpr.answered_at', 'cpr.expires_at', Value::of('9999-01-01 00:00:00')), 2, 'SECOND'));
         $state = $openOnly ? 'cpr.answered_at IS NULL' : "(cpr.answered_at IS NULL OR cpr.answer <> 'yes')";
 
         return self::heldWhileSql($m, $state);
@@ -225,6 +224,8 @@ class ChatMessage extends Model implements Auditable
     /** The two EXISTS of heldByQuestionSql, for a question in $state. $state appears twice. */
     private static function heldWhileSql(string $m, string $state): string
     {
+        $questionEnd = Sql::expr(new DateAdd(new Coalesce('cpr.answered_at', 'cpr.expires_at', Value::of('9999-01-01 00:00:00')), 2, 'SECOND'));
+
         return "(EXISTS (SELECT 1 FROM chat_prompts cpr WHERE cpr.heldchatmsgid = $m.id AND cpr.kind = 'confirm_reply' AND $state)"
             ." OR EXISTS (SELECT 1 FROM chat_prompts cpr INNER JOIN chat_messages cph ON cph.id = cpr.heldchatmsgid"
             ." WHERE cpr.userid = $m.userid AND cpr.kind = 'confirm_reply' AND cph.chatid = $m.chatid AND cph.id < $m.id AND $state"
