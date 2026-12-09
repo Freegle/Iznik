@@ -62,6 +62,7 @@ func TestPatchMessageByTNWithoutAPartnerKeyIsRefusedForAModeratedMember(t *testi
 	msgID, token, _, _, _ := partnerEditFixture(t, "allowedits_tnjwt")
 	tnPostID := fmt.Sprintf("tn-allowedits-%d", msgID)
 	db.Exec("UPDATE messages SET tnpostid = ?, textbody = 'original text' WHERE id = ?", tnPostID, msgID)
+	db.Exec("INSERT INTO messages_attachments (msgid, externaluid, externalmods) VALUES (?, ?, ?)", msgID, "freegletusd-tn-keep-"+tnPostID, "{}")
 
 	body := strings.NewReader(`{"textbody":"edited text"}`)
 	req := httptest.NewRequest("PATCH", "/api/message/tn/"+tnPostID+"?jwt="+token, body)
@@ -73,6 +74,10 @@ func TestPatchMessageByTNWithoutAPartnerKeyIsRefusedForAModeratedMember(t *testi
 	var text string
 	db.Raw("SELECT textbody FROM messages WHERE id = ?", msgID).Scan(&text)
 	assert.Equal(t, "original text", text, "the post is unchanged")
+
+	var photos int64
+	db.Raw("SELECT COUNT(*) FROM messages_attachments WHERE msgid = ?", msgID).Scan(&photos)
+	assert.Equal(t, int64(1), photos, "the photo is still there")
 }
 
 // The real partner call on the same route is not refused.
