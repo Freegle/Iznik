@@ -24,7 +24,10 @@
             </p>
           </template>
 
-          <template v-if="hasClearance">
+          <NoticeMessage v-if="hasClearance && editLocked" variant="warning">
+            Your community doesn't let you change the items of this clearance.
+          </NoticeMessage>
+          <template v-else-if="hasClearance">
             <!-- Where (postcode) first: it picks the community. Not shown when
                editing — the group is already set on the existing post. -->
             <template v-if="!isEditing">
@@ -244,6 +247,8 @@ const slots = ref([''])
 const accessInstructions = ref('')
 const deadline = ref('')
 const wentWrong = ref(false)
+// Set when the post being edited cannot be changed: the editor is not offered.
+const editLocked = ref(false)
 
 // Bumped after restoring a saved draft to force BulkItemEditor to re-seed from
 // the restored items (it reads its model once, on setup).
@@ -354,6 +359,7 @@ function stripSubjectPrefix(s) {
 async function loadForEdit(id) {
   const m = (await messageStore.fetch(id, true)) || messageStore.byId(id)
   if (!m) return
+  editLocked.value = m.canedit === false
   title.value = m.item?.name || stripSubjectPrefix(m.subject)
   description.value = m.textbody || ''
   items.value = (m.bulkitems || []).map((bi) => ({
