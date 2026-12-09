@@ -31,31 +31,12 @@
         </button>
       </div>
 
-      <div v-if="!closed && postcodeValid" class="form-section">
-        <div class="form-label">Your local community:</div>
-        <ComposeGroup />
-        <PostPersonalInfoWarning :group="group" :text="postText" />
-      </div>
-
-      <div v-if="postcodeValid && closed" class="no-groups-notice">
-        <NoticeMessage variant="warning">
-          Sorry, the community near there is closed, so you can't post to it.
-          Please check your postcode.
-        </NoticeMessage>
-      </div>
-
-      <div v-if="postcodeValid && noGroups" class="no-groups-notice">
-        <NoticeMessage variant="info">
-          We're really sorry, but there are no communities near there. If you'd
-          like to start one, please
-          <ExternalLink href="mailto:newgroups@ilovefreegle.org">
-            get in touch!
-          </ExternalLink>
-        </NoticeMessage>
+      <div v-if="postcodeValid" class="form-section">
+        <PostPersonalInfoWarning :text="postText" />
       </div>
 
       <!-- Email section for logged out users -->
-      <div v-if="!loggedIn && postcodeValid && !noGroups" class="form-section">
+      <div v-if="!loggedIn && postcodeValid" class="form-section">
         <h2 class="section-title">Your email address</h2>
         <p class="section-subtitle">
           We need your email address to let you know when you have replies. We
@@ -128,7 +109,6 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from '#imports'
 import PostCode from '~/components/PostCode.vue'
-import ComposeGroup from '~/components/ComposeGroup.vue'
 import NoticeMessage from '~/components/NoticeMessage.vue'
 import ExternalLink from '~/components/ExternalLink.vue'
 import EmailValidator from '~/components/EmailValidator.vue'
@@ -179,15 +159,12 @@ const {
   initialPostcode,
   messageValid,
   postcodeValid,
-  noGroups,
-  closed,
   submitting,
   loggedIn,
   emailIsntOurs,
   notAllowed,
   unvalidatedEmail,
   wentWrong,
-  group,
 } = await setup('Offer')
 
 const postText = computed(() => {
@@ -206,8 +183,6 @@ const canPost = makeCanSubmit({
   emailValid,
   emailBelongsToSomeoneElse,
   postcodeValid,
-  closed,
-  noGroups,
   requirePostcode: true,
 })
 
@@ -219,8 +194,6 @@ const blockedLabel = computed(() => {
   if (deleted.value) return "Can't post yet"
   if (!messageValid.value) return 'Add your item first'
   if (!postcodeValid.value) return 'Enter postcode to continue'
-  if (closed.value) return 'Community is closed'
-  if (noGroups.value) return 'No community nearby'
   return 'Enter email to continue'
 })
 

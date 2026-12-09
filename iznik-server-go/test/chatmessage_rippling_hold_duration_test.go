@@ -41,17 +41,14 @@ func ripplingHoldFixture(t *testing.T, tag string, status string, heldAgoHours i
 		INDEX (status)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
 
-	groupID := CreateTestGroup(t, prefix)
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
 	replierID := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 
-	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, replierID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	PromoteTestUserToModerator(t, modID)
 
-	msgID := CreateTestMessage(t, posterID, groupID, "OFFER: "+tag, 51.5, -0.1)
-	chatID := CreateTestChatRoom(t, replierID, &posterID, nil, "User2User")
+	msgID := CreateTestMessage(t, posterID, "OFFER: "+tag, 51.5, -0.1)
+	chatID := CreateTestChatRoom(t, replierID, &posterID, "User2User")
 
 	res := db.Exec(
 		"INSERT INTO chat_messages (chatid, userid, message, date, reviewrequired, processingrequired, processingsuccessful) "+

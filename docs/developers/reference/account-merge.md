@@ -99,22 +99,13 @@ Everything runs in one transaction. In order:
 
 1. **Emails.** The kept account's preferred address stays preferred. The discarded account's
    addresses move across with their preferred flag cleared.
-2. **Memberships.** Where only one account is a member, the membership moves. Where both are,
-   the kept account takes the higher role and the older join date, with that older row's
-   `added_origin`. The flags follow `MergedMembershipFlags` (`iznik-server-go/user/user.go`; the
-   PHP merge uses `User::mergedMembershipFlags`): an ordinary row on either side makes the result
-   ordinary, since either account having chosen the community is enough. If both rows are
-   implicit and either is a TrashNothing placement, the result is a placement (`implicit = 1`,
-   `rippled = 0`, `tn_unaddressed`), never a ripple join, because a ripple join is later cleared
-   and a placement is not. Two ripple joins keep the older row's flags together. When one row
-   was placed (by rippling or TrashNothing) and the other chosen, the merge writes the "became
-   ordinary" Group/Joined log for the kept account, worded from the placed row's `added_origin`,
-   with the reason `merged with an account that chose this community`.
-3. **Posts, post history and membership history** move.
+2. **Memberships.** There are none: communities are gone, so the surviving account keeps its own
+   site-wide settings.
+3. **Posts and post history** move.
 4. **Existing log rows** about or by the discarded account are re-pointed at the kept one.
 5. **Chat rooms.** `mergeChatRooms` in `iznik-server-go/user/merge.go`. A room between the two
    accounts is deleted, because it would be a chat with oneself. Where both accounts have a room
-   with the same other person, or the same community's moderators, the two rooms are folded into
+   with the same other person, or the moderators, the two rooms are folded into
    one: messages, references to the room, roster rows and the latest-message time move, then the
    spare room is deleted. The rest are handed to the kept account. Roster rows follow.
 6. **Sessions and logins** move, so the member stays signed in.
@@ -126,10 +117,8 @@ Everything runs in one transaction. In order:
    V1 comment there says how it was found. One of them, `ux_experiment_exposures` (which experiment
    arm a send used), is analytics, so it is moved only if the table exists: a merge must not depend
    on it, and a row that clashes with one the kept account already has stays where it is.
-9. **Bans** move, and the kept account is removed from any community it is now banned from.
-   Both the bans on the discarded account and the bans it made as a moderator keep their
-   original dates; `users_banned.date` updates itself on any change, so the merge sets it
-   explicitly.
+9. **Bans** move. A ban is one site-wide column on the user: if only the discarded account was
+   banned, the kept account inherits the ban.
 10. **Gift Aid.** The most generous declaration is kept. Every row in `giftaid_asks` (each time
     the donor was asked and did not answer) moves to the kept account.
 11. **Two log rows** are written, type `User`, subtype `Merged`, text `Merged <discarded> into
@@ -185,9 +174,6 @@ column by column:
   address instead. The Go behaviour is deliberate: the kept account is the one the member, or
   the moderator, chose, and its address should not be displaced by a flag inherited from the
   other account.
-- **Membership settings** when both accounts are in the same community. PHP overwrites the kept
-  membership's `configid`, `settings` and `heldby` with the discarded one's. Go keeps the kept
-  membership's values and only fills blanks, for the same reason.
 - **Chat rooms.** PHP has the logic Go had before October 2026: a room between the two accounts
   is left as a chat with oneself, messages that refer to a folded room are not updated, and the
   other person's roster row is lost when rooms are folded.

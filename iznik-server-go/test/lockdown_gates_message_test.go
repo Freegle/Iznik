@@ -2,9 +2,8 @@ package test
 
 // Gate tests for message.go (section 11.3 of the lockdown plan,
 // plans/active/2026-09-27-lockdown-switch.md):
-//   - "mods": dispatchPostMessageAction allows Approve only when it carries no
-//     subject/body/stdmsgid (a composed moderator message), and refuses the rest of
-//     10.5's moderator actions outright.
+//   - "mods": a moderator editing someone else's post is refused. (The moderator
+//     actions on POST /message - Approve, Reject, Hold and the rest - no longer exist.)
 //   - "posts": PUT /message direct-approve path for an unmoderated (trusted) member is
 //     forced back to Pending; a member's PATCH edit of a live post is forced through the
 //     same pending-edits review a moderated member's edit would need. A moderator editing
@@ -34,131 +33,26 @@ func postsHeld() func() {
 	})
 }
 
-// postMessageAction is defined in message_test.go (same package) - reused here.
-
-// --- "mods": Approve with composed text is refused, counted as a moderator action ---
-
-func TestLockdownRefusesApproveWithSubject(t *testing.T) {
-	prefix := uniquePrefix("ld_msg_appr_subj")
-	groupID := CreateTestGroup(t, prefix)
-	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-	msgID := createPendingMessage(t, posterID, groupID, prefix)
-
-	restore := modsHeld()
-	defer restore()
-
-	status := postMessageAction(t, modToken, map[string]interface{}{
-		"id": msgID, "action": "Approve", "subject": "Welcome!",
-	})
-	assert.Equal(t, 409, status)
-
-	var collection string
-	database.DBConn.Raw("SELECT collection FROM messages_groups WHERE msgid = ? AND groupid = ?", msgID, groupID).Scan(&collection)
-	assert.Equal(t, "Pending", collection, "an Approve carrying text must not go through while mods is held")
-}
-
-func TestLockdownRefusesApproveWithStdmsg(t *testing.T) {
-	prefix := uniquePrefix("ld_msg_appr_std")
-	groupID := CreateTestGroup(t, prefix)
-	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-	msgID := createPendingMessage(t, posterID, groupID, prefix)
-
-	restore := modsHeld()
-	defer restore()
-
-	status := postMessageAction(t, modToken, map[string]interface{}{
-		"id": msgID, "action": "Approve", "stdmsgid": 42,
-	})
-	assert.Equal(t, 409, status)
-}
-
-// The basic Approve button (no subject/body/stdmsgid) stays allowed - it is the escape
-// hatch every other gated moderator action deliberately lacks.
-func TestLockdownDoesNotRefuseApproveBasic(t *testing.T) {
-	prefix := uniquePrefix("ld_msg_appr_ok")
-	groupID := CreateTestGroup(t, prefix)
-	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-	msgID := createPendingMessage(t, posterID, groupID, prefix)
-
-	restore := modsHeld()
-	defer restore()
-
-	status := postMessageAction(t, modToken, map[string]interface{}{
-		"id": msgID, "action": "Approve",
-	})
-	assert.Equal(t, 200, status)
-
-	var collection string
-	database.DBConn.Raw("SELECT collection FROM messages_groups WHERE msgid = ? AND groupid = ?", msgID, groupID).Scan(&collection)
-	assert.Equal(t, "Approved", collection)
-}
-
-// --- "mods": the rest of section 10.5's moderator actions are refused outright ---
-
-func TestLockdownRefusesPostMessageModeratorActions(t *testing.T) {
-	for _, action := range []string{
-		"Reject", "Delete", "Spam", "Hold", "Release",
-		"ApproveEdits", "RevertEdits", "Move", "BackToPending", "RejectToDraft", "BackToDraft",
-	} {
-		t.Run(action, func(t *testing.T) {
-			prefix := uniquePrefix("ld_msg_" + action)
-			groupID := CreateTestGroup(t, prefix)
-			posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-			modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-			CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
-			CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-			_, modToken := CreateTestSession(t, modID)
-			msgID := createPendingMessage(t, posterID, groupID, prefix)
-
-			restore := modsHeld()
-			defer restore()
-
-			status := postMessageAction(t, modToken, map[string]interface{}{
-				"id": msgID, "action": action, "groupid": groupID,
-			})
-			assert.Equal(t, 409, status, action+" must be refused while mods is held")
-		})
-	}
-}
-
 // --- "posts": PUT /message direct-approve forced to Pending for an unmoderated member ---
 
 func TestLockdownForcesPutMessagePendingWhenPostsHeld(t *testing.T) {
 	prefix := uniquePrefix("ld_msg_putpending")
 	db := database.DBConn
 
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix+"_user", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
 	_, token := CreateTestSession(t, userID)
 
-	// Unmoderated (DEFAULT) member on a group that does not moderate all posts -
-	// without a hold this would go straight to Approved (see
-	// TestPatchMessageEditNoReviewUnmoderatedMember's same setup).
-	db.Exec("UPDATE memberships SET ourPostingStatus = 'DEFAULT' WHERE userid = ? AND groupid = ?", userID, groupID)
-	db.Exec("UPDATE `groups` SET settings = JSON_SET(COALESCE(settings, '{}'), '$.moderated', 0, '$.closed', 0) WHERE id = ?", groupID)
+	// Unmoderated (DEFAULT) member - without a hold this would go straight to Approved.
+	db.Exec("UPDATE users SET postingstatus = 'DEFAULT' WHERE id = ?", userID)
 
 	restore := postsHeld()
 	defer restore()
 
 	body := map[string]interface{}{
-		"groupid": groupID,
 		"type":    "Offer",
 		"subject": prefix + " Test Offer",
 		// A blank/omitted collection defaults to "Draft" (message.go:5243), which
-		// stores the message in messages_drafts instead of messages_groups, so
+		// stores the message in messages_drafts instead of as a live post, so
 		// this must be non-Draft to exercise the direct-submit path being
 		// tested here - the server ignores the client's value and computes the
 		// real one from posting status (and, with posts held, the lockdown
@@ -180,7 +74,7 @@ func TestLockdownForcesPutMessagePendingWhenPostsHeld(t *testing.T) {
 	newID := uint64(result["id"].(float64))
 
 	var collection string
-	db.Raw("SELECT collection FROM messages_groups WHERE msgid = ? AND groupid = ?", newID, groupID).Scan(&collection)
+	db.Raw("SELECT collection FROM messages WHERE id = ?", newID).Scan(&collection)
 	assert.Equal(t, "Pending", collection, "an unmoderated member's post must still be forced to Pending while posts is held")
 }
 
@@ -188,13 +82,10 @@ func TestLockdownForcesPutMessagePendingWhenPostsHeld(t *testing.T) {
 
 func TestLockdownRefusesModeratorEditOfOthersPost(t *testing.T) {
 	prefix := uniquePrefix("ld_msg_modedit")
-	groupID := CreateTestGroup(t, prefix)
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	_, modToken := CreateTestSession(t, modID)
-	msgID := createPendingMessage(t, posterID, groupID, prefix)
+	msgID := CreateTestMessage(t, posterID, prefix+" offer", 52.5, -1.8)
 
 	restore := modsHeld()
 	defer restore()
@@ -215,19 +106,14 @@ func TestLockdownForcesReviewOnOwnEditWhenPostsHeld(t *testing.T) {
 	prefix := uniquePrefix("ld_msg_ownedit_review")
 	db := database.DBConn
 
-	groupID := CreateTestGroup(t, prefix)
 	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
 	_, ownerToken := CreateTestSession(t, ownerID)
 
-	// Unmoderated (DEFAULT) member, non-moderated group - same setup as
-	// TestPatchMessageEditNoReviewUnmoderatedMember, which shows reviewrequired=0
-	// without a hold. Here "posts" is held instead, so it must flip to 1.
-	db.Exec("UPDATE memberships SET ourPostingStatus = 'DEFAULT' WHERE userid = ? AND groupid = ?", ownerID, groupID)
-	db.Exec("UPDATE `groups` SET settings = JSON_SET(COALESCE(settings, '{}'), '$.moderated', 0, '$.closed', 0) WHERE id = ?", groupID)
+	// Unmoderated (DEFAULT) member with a live post: without a hold the edit needs no
+	// review (reviewrequired=0). Here "posts" is held instead, so it must flip to 1.
+	db.Exec("UPDATE users SET postingstatus = 'DEFAULT' WHERE id = ?", ownerID)
 
-	msgID := createPendingMessage(t, ownerID, groupID, prefix)
-	db.Exec("UPDATE messages_groups SET collection = 'Approved' WHERE msgid = ? AND groupid = ?", msgID, groupID)
+	msgID := CreateTestMessage(t, ownerID, prefix+" offer", 52.5, -1.8)
 	db.Exec("DELETE FROM messages_edits WHERE msgid = ?", msgID)
 
 	restore := postsHeld()

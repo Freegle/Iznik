@@ -100,9 +100,7 @@ func newFakeDiscourse(t *testing.T) (*fakeDiscourse, *httptest.Server) {
 // A moderator whose old account was merged into this one, with a preferred email.
 func mergedModerator(t *testing.T, prefix string, oldID uint64) uint64 {
 	db := database.DBConn
-	groupID := CreateTestGroup(t, prefix)
 	newID := CreateTestUser(t, prefix, utils.SYSTEMROLE_MODERATOR)
-	CreateTestMembership(t, newID, groupID, utils.ROLE_MODERATOR)
 	db.Exec("UPDATE users_emails SET preferred = 1 WHERE userid = ?", newID)
 	db.Exec("INSERT INTO logs (user, byuser, type, subtype, text, timestamp) VALUES (?, ?, 'User', 'Merged', ?, NOW())",
 		newID, newID, fmt.Sprintf("Merged %d into %d", oldID, newID))
@@ -161,10 +159,8 @@ func TestMergeRelinksAModeratorsDiscourseAccount(t *testing.T) {
 	f, _ := newFakeDiscourse(t)
 	db := database.DBConn
 	prefix := uniquePrefix("relink_merge")
-	groupID := CreateTestGroup(t, prefix)
 	oldID := CreateTestUser(t, prefix+"_old", utils.SYSTEMROLE_USER)
 	newID := CreateTestUser(t, prefix+"_new", utils.SYSTEMROLE_MODERATOR)
-	CreateTestMembership(t, newID, groupID, utils.ROLE_MODERATOR)
 	f.mu.Lock()
 	f.external[fmt.Sprint(oldID)] = "Merged_Mod"
 	f.email["Merged_Mod"] = prefix + "_old@test.com"

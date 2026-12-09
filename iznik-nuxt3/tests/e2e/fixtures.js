@@ -879,6 +879,23 @@ const fixtures = {
       }
     })
 
+    // Micro-volunteering is national, so every member older than a week is invited to
+    // it, in a modal over the first page they open. The seeded test members are that
+    // old, and the invite would cover whatever a test is about to click. Record a
+    // recent ask so the invite waits; the reply gate does not depend on this.
+    await page.addInitScript(() => {
+      try {
+        const misc = JSON.parse(localStorage.getItem('misc') || '{}')
+        misc.vals = misc.vals || {}
+        if (!misc.vals.microvolunteeringlastask) {
+          misc.vals.microvolunteeringlastask = new Date().toISOString()
+          localStorage.setItem('misc', JSON.stringify(misc))
+        }
+      } catch {
+        // No storage (e.g. an opaque origin): nothing to do.
+      }
+    })
+
     // Detect Nuxt SSR error pages on every load — catches cases where direct
     // page.goto() bypasses gotoAndVerify. Logs a [CRITICAL-SSR-ERROR] marker
     // that the CI "Evaluate overall test results" step scans for and surfaces
@@ -2346,14 +2363,14 @@ const testWithFixtures = test.extend({
       if (!jwt) {
         throw new Error('No JWT after ModTools login, cannot approve the post')
       }
-      // Go router: POST /message with an action is the mod operation (not PATCH).
-      // Authorization is the raw JWT, no "Bearer " prefix. The id must be a JSON
-      // number: postMessage returns it as a string, and a quoted id fails the
-      // Go body parse with "Invalid request body".
-      const response = await page.request.post(
+      // There is no approve queue: PATCH /message with Restore is the moderator action
+      // that sets a post Approved. Authorization is the raw JWT, no "Bearer " prefix.
+      // The id must be a JSON number: postMessage returns it as a string, and a quoted
+      // id fails the Go body parse with "Invalid request body".
+      const response = await page.request.patch(
         `${environment.apiV2BaseUrl}/message`,
         {
-          data: { id: Number(msgId), action: 'Approve' },
+          data: { id: Number(msgId), action: 'Restore' },
           headers: { Authorization: jwt },
         }
       )

@@ -28,7 +28,6 @@ import ElectricalsAPI from './ElectricalsAPI.js'
 import EmailTrackingAPI from './EmailTrackingAPI.js'
 import ExportAPI from './ExportAPI.js'
 import GiftAidAPI from './GiftAidAPI.js'
-import GroupAPI from './GroupAPI.js'
 import HousekeeperAPI from './HousekeeperAPI.js'
 import PafAPI from './PafAPI.js'
 import ImageAPI from './ImageAPI.js'
@@ -37,15 +36,13 @@ import JobAPI from './JobAPI.js'
 import LocationAPI from './LocationAPI.js'
 import LockdownAPI from './LockdownAPI.js'
 import LogsAPI from './LogsAPI.js'
-import MembershipsAPI from './MembershipsAPI.js'
 import MergeAPI from './MergeAPI.js'
 import MessageAPI from './MessageAPI.js'
 import MicroVolunteeringAPI from './MicroVolunteeringAPI.js'
 import ModConfigsAPI from './ModConfigsAPI.js'
+import ModMembersAPI from './ModMembersAPI.js'
 import NewsAPI from './NewsAPI.js'
 import NotificationAPI from './NotificationAPI.js'
-import PartnershipsAPI from './PartnershipsAPI.js'
-import RipplingAPI from './RipplingAPI.js'
 import SessionAPI from './SessionAPI.js'
 import ShortlinksAPI from './ShortlinksAPI.js'
 import SpammersAPI from './SpammersAPI.js'
@@ -87,7 +84,6 @@ export default (config) => {
     emailtracking: new EmailTrackingAPI(options),
     export: new ExportAPI(options),
     giftaid: new GiftAidAPI(options),
-    group: new GroupAPI(options),
     housekeeper: new HousekeeperAPI(options),
     paf: new PafAPI(options),
     image: new ImageAPI(options),
@@ -96,15 +92,13 @@ export default (config) => {
     location: new LocationAPI(options),
     lockdown: new LockdownAPI(options),
     logs: new LogsAPI(options),
-    memberships: new MembershipsAPI(options),
     merge: new MergeAPI(options),
     message: new MessageAPI(options),
     microvolunteering: new MicroVolunteeringAPI(options),
     modconfigs: new ModConfigsAPI(options),
+    modmembers: new ModMembersAPI(options),
     news: new NewsAPI(options),
     notification: new NotificationAPI(options),
-    partnerships: new PartnershipsAPI(options),
-    rippling: new RipplingAPI(options),
     session: new SessionAPI(options),
     shortlinks: new ShortlinksAPI(options),
     spammers: new SpammersAPI(options),

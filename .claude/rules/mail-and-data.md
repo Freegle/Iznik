@@ -265,7 +265,7 @@ a bare address and every alias of one username share a canon and hyphenated user
 - Rows written under the old rule keep the old canon until `users:backfill-email-canon --apply`
   rewrites them. Only bare addresses with a hyphenated username change, but dry-run it on
   production before deploying. Until then a canon match is a candidate and not an answer:
-  `TnUserProvisioner` also compares `User::tnUsernameFromEmail` before it treats one as the same member.
+  compare `User::tnUsernameFromEmail` as well before treating one as the same member.
 - Go's `CanonicalizePartnerEmail` is not a copy of `canonMail`. It treats an alias and a BARE
   `username@user.trashnothing.com` address alike as TN (`user.TNIdentity`), strips the suffix and the
   domain dots, and so agrees with PHP for both. It lowercases, which `canonMail` does not, and it does

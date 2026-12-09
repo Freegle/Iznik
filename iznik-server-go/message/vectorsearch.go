@@ -76,7 +76,7 @@ type scoredResult struct {
 // logs — see the type comment for why.
 // allowedIDs, when non-nil, restricts the search to those msgids (the browse-feed universe
 // for browse-scoped searches); nil = no restriction.
-func VectorSearch(term string, limit int, groupids []uint64, allowedIDs map[uint64]bool, msgtype string,
+func VectorSearch(term string, limit int, allowedIDs map[uint64]bool, msgtype string,
 	nelat, nelng, swlat, swlng float32) ([]SearchResult, VectorStats, error) {
 
 	stats := VectorStats{StoreSize: embedding.Global.Count()}
@@ -94,7 +94,7 @@ func VectorSearch(term string, limit int, groupids []uint64, allowedIDs map[uint
 
 	// Fetch more than needed so we can re-rank with keyword boost.
 	storeStart := time.Now()
-	vecResults := embedding.Global.Search(queryVec, limit*3, msgtype, groupids,
+	vecResults := embedding.Global.Search(queryVec, limit*3, msgtype,
 		allowedIDs, swlat, swlng, nelat, nelng)
 	stats.StoreMs = float64(time.Since(storeStart).Microseconds()) / 1000.0
 	stats.Candidates = len(vecResults)
@@ -145,7 +145,6 @@ func VectorSearch(term string, limit int, groupids []uint64, allowedIDs map[uint
 		sr := SearchResult{
 			Msgid:   vr.Msgid,
 			Arrival: vr.Arrival,
-			Groupid: vr.Groupid,
 			Lat:     lat,
 			Lng:     lng,
 			Word:    term,
@@ -190,8 +189,8 @@ func VectorSearch(term string, limit int, groupids []uint64, allowedIDs map[uint
 		for _, s := range bodyTier {
 			seen[s.result.Msgid] = true
 		}
-		lexical := embedding.Global.LexicalMatch(queryWords, msgtype, groupids, allowedIDs, swlat, swlng, nelat, nelng)
-		lexical = append(lexical, embedding.Global.ItemMatch(termItemKey, msgtype, groupids, allowedIDs, swlat, swlng, nelat, nelng)...)
+		lexical := embedding.Global.LexicalMatch(queryWords, msgtype, allowedIDs, swlat, swlng, nelat, nelng)
+		lexical = append(lexical, embedding.Global.ItemMatch(termItemKey, msgtype, allowedIDs, swlat, swlng, nelat, nelng)...)
 		for _, lr := range lexical {
 			if seen[lr.Msgid] {
 				continue
@@ -202,7 +201,6 @@ func VectorSearch(term string, limit int, groupids []uint64, allowedIDs map[uint
 				result: SearchResult{
 					Msgid:   lr.Msgid,
 					Arrival: lr.Arrival,
-					Groupid: lr.Groupid,
 					Lat:     lat,
 					Lng:     lng,
 					Word:    term,
@@ -273,17 +271,12 @@ func fingerprintVec(v []float32) string {
 
 // logVectorSearch emits a structured diagnostic log to Loki summarising one
 // vector search call. Cheap no-op when Loki is disabled.
-func logVectorSearch(term string, groupids []uint64, msgtype string, userID uint64,
+func logVectorSearch(term string, msgtype string, userID uint64,
 	returned int, fallbackTaken bool, stats VectorStats) {
 
 	l := misc.GetLoki()
 	if l == nil || !l.IsEnabled() {
 		return
-	}
-
-	groupStrs := make([]string, len(groupids))
-	for i, g := range groupids {
-		groupStrs[i] = strconv.FormatUint(g, 10)
 	}
 
 	labels := map[string]string{
@@ -295,7 +288,6 @@ func logVectorSearch(term string, groupids []uint64, msgtype string, userID uint
 		"term":            term,
 		"term_len":        len(term),
 		"msgtype":         msgtype,
-		"groupids":        strings.Join(groupStrs, ","),
 		"user_id":         userID,
 		"returned":        returned,
 		"fallback_taken":  fallbackTaken,

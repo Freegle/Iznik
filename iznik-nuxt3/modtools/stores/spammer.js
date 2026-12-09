@@ -3,7 +3,7 @@ import { runHoldAware, asHeldByOtherError } from '~/api/heldConflict'
 import api from '~/api'
 import { fetchMe } from '~/composables/useMe'
 import { useUserStore } from '~/stores/user'
-import { useMemberStore } from '~/stores/member'
+import { useMemberStore } from '~/modtools/stores/member'
 
 // How many of a bulk action's requests run at once. Each member is still its own
 // request to the API, which has no bulk endpoint; this keeps fifty of them from

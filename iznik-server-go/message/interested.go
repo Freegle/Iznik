@@ -50,9 +50,9 @@ type InterestedMark struct {
 }
 
 // postStillOpenSQL is true for a message row (alias m) that is not deleted, has no outcome and is still
-// approved on a community.
+// approved.
 const postStillOpenSQL = "m.deleted IS NULL AND NOT EXISTS (SELECT 1 FROM messages_outcomes mo WHERE mo.msgid = m.id) " +
-	"AND EXISTS (SELECT 1 FROM messages_groups mg WHERE mg.msgid = m.id AND mg.collection = 'Approved' AND mg.deleted = 0)"
+	"AND m.collection = 'Approved'"
 
 // interestedEligible says whether the member could mark this post: an open Offer or Wanted that is not
 // theirs, with neither side a TrashNothing member (their replies travel through TrashNothing, so a

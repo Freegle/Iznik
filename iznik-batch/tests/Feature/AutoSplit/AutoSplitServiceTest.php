@@ -2,7 +2,7 @@
 
 namespace Tests\Feature\AutoSplit;
 
-use App\Models\MessageGroup;
+use App\Models\Message;
 use App\Services\AutoSplit\AutoSplitService;
 use App\Services\AutoSplit\GeminiJson;
 use Illuminate\Http\Client\Request;
@@ -75,15 +75,15 @@ class AutoSplitServiceTest extends TestCase
         return app(AutoSplitService::class);
     }
 
-    private function newPost(array $attributes = [], string $collection = MessageGroup::COLLECTION_PENDING): int
+    private function newPost(array $attributes = [], string $collection = Message::COLLECTION_PENDING): int
     {
-        $msg = $this->createTestMessage($this->createTestUser(), $this->createTestGroup(), array_merge([
+        $msg = $this->createTestMessage($this->createTestUser(), array_merge([
             'subject' => 'OFFER: Sofa and two chairs (Town)',
             'textbody' => 'Leather sofa and two kitchen chairs.',
             'availableinitially' => 1,
             'availablenow' => 1,
+            'collection' => $collection,
         ], $attributes));
-        DB::table('messages_groups')->where('msgid', $msg->id)->update(['collection' => $collection]);
 
         return $msg->id;
     }
@@ -324,18 +324,16 @@ class AutoSplitServiceTest extends TestCase
         DB::table('messages_bulk_items')->insert(['msgid' => $clearance, 'name' => 'Desk', 'quantity' => 1]);
         $taken = $this->newPost();
         DB::table('messages_outcomes')->insert(['msgid' => $taken, 'outcome' => 'Taken']);
-        $rejected = $this->newPost([], 'Rejected');
-        $draft = $this->newPost([], 'Draft');
-        $removed = $this->newPost();
-        DB::table('messages_groups')->where('msgid', $removed)->update(['deleted' => 1]);
-        $live = $this->newPost([], MessageGroup::COLLECTION_APPROVED);
+        $rejected = $this->newPost([], Message::COLLECTION_REJECTED);
+        $spam = $this->newPost([], Message::COLLECTION_SPAM);
+        $live = $this->newPost([], Message::COLLECTION_APPROVED);
         $pending = $this->newPost();
 
         $ids = array_map(fn ($m) => (int) $m->id, $this->service()->candidates(100));
 
         $this->assertContains($live, $ids);
         $this->assertContains($pending, $ids);
-        foreach ([$tn, $wanted, $old, $deleted, $clearance, $taken, $rejected, $draft, $removed] as $no) {
+        foreach ([$tn, $wanted, $old, $deleted, $clearance, $taken, $rejected, $spam] as $no) {
             $this->assertNotContains($no, $ids);
         }
     }

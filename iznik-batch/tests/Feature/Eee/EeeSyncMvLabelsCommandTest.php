@@ -41,7 +41,7 @@ class EeeSyncMvLabelsCommandTest extends TestCase
         };
 
         $user = $this->createTestUser();
-        $message = $this->createTestMessage($user, $this->createTestGroup());
+        $message = $this->createTestMessage($user);
         $attId = DB::table('messages_attachments')->insertGetId(['msgid' => $message->id, 'contenttype' => 'image/jpeg']);
         DB::table('microactions')->insert([
             'actiontype' => 'EEELabel', 'userid' => $user->id, 'eee_attachment_id' => $attId,

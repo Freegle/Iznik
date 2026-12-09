@@ -76,25 +76,7 @@ class UserCommandsTest extends TestCase
         ]);
     }
 
-    /**
-     * Members are deliberately out of scope: forgetInactiveUsers() anti-joins on
-     * memberships, so someone who joined a community keeps their data however long
-     * they stay away. V1 (User::userRetention) worked the same way. Without this
-     * guard the job would strip millions of dormant members, and because forgetUser()
-     * deletes users_emails they could never log back in.
-     */
-    public function test_forget_inactive_leaves_members_alone(): void
-    {
-        $user = $this->createInactiveUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($user, $group);
-
-        app(UserManagementService::class)->forgetInactiveUsers();
-
-        $this->assertNull($user->fresh()->forgotten, 'A member must not be forgotten for inactivity');
-    }
-
-    public function test_forget_inactive_forgets_users_with_no_memberships(): void
+    public function test_forget_inactive_forgets_users(): void
     {
         $user = $this->createInactiveUser();
 
@@ -127,5 +109,38 @@ class UserCommandsTest extends TestCase
         $count = app(UserManagementService::class)->forgetInactiveUsers(FALSE, 1);
 
         $this->assertLessThanOrEqual(1, $count, 'The limit must cap how many users a run touches');
+    }
+
+    public function test_forget_inactive_keeps_a_user_who_ever_posted(): void
+    {
+        $user = $this->createInactiveUser();
+        $this->createTestMessage($user);
+
+        app(UserManagementService::class)->forgetInactiveUsers();
+
+        $this->assertNull($user->fresh()->forgotten, 'An account that posted is kept');
+    }
+
+    public function test_forget_inactive_keeps_a_user_who_ever_chatted(): void
+    {
+        $user = $this->createInactiveUser();
+        $other = $this->createTestUser();
+        $room = $this->createTestChatRoom($user, $other);
+        $this->createTestChatMessage($room, $user);
+
+        app(UserManagementService::class)->forgetInactiveUsers();
+
+        $this->assertNull($user->fresh()->forgotten, 'An account that chatted is kept');
+    }
+
+    public function test_forget_inactive_keeps_a_banned_user(): void
+    {
+        $user = $this->createInactiveUser();
+        $user->banned = now()->subYear();
+        $user->save();
+
+        app(UserManagementService::class)->forgetInactiveUsers();
+
+        $this->assertNull($user->fresh()->forgotten, 'The evidence of a ban is kept');
     }
 }

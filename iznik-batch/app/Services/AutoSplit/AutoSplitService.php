@@ -2,6 +2,7 @@
 
 namespace App\Services\AutoSplit;
 
+use App\Models\Message;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -57,7 +58,7 @@ class AutoSplitService
 
     /**
      * New native Freegle OFFERs the splitter has not decided on: no partner posts, no clearances,
-     * nothing with an outcome, nothing withdrawn from every community. Oldest first, so nothing
+     * nothing with an outcome, nothing rejected or marked spam. Oldest first, so nothing
      * ages out of the window while newer posts are served.
      *
      * @return list<object>
@@ -77,10 +78,7 @@ class AutoSplitService
             ->whereNotExists(fn ($q) => $q->from('messages_autosplit')->whereColumn('messages_autosplit.msgid', 'm.id'))
             ->whereNotExists(fn ($q) => $q->from('messages_bulk_items')->whereColumn('messages_bulk_items.msgid', 'm.id'))
             ->whereNotExists(fn ($q) => $q->from('messages_outcomes')->whereColumn('messages_outcomes.msgid', 'm.id'))
-            ->whereExists(fn ($q) => $q->from('messages_groups')
-                ->whereColumn('messages_groups.msgid', 'm.id')
-                ->where('messages_groups.deleted', 0)
-                ->whereIn('messages_groups.collection', ['Pending', 'Approved']))
+            ->whereIn('m.collection', [Message::COLLECTION_PENDING, Message::COLLECTION_APPROVED])
             ->orderBy('m.id')
             ->limit($limit)
             ->get()

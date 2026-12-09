@@ -3,7 +3,6 @@
 namespace Tests\Feature\Message;
 
 use App\Mail\Message\FamiliarPosts;
-use App\Models\Group;
 use App\Models\Message;
 use App\Models\User;
 use App\Services\EmailSpoolerService;
@@ -21,8 +20,6 @@ use Tests\TestCase;
  */
 class FamiliarPostsCommandTest extends TestCase
 {
-    private ?Group $group = null;
-
     /** @var array<int, FamiliarPosts> */
     private array $spooled = [];
 
@@ -64,11 +61,7 @@ class FamiliarPostsCommandTest extends TestCase
 
     private function member(array $attributes = []): User
     {
-        $user = $this->createTestUser($attributes + ['lastaccess' => now()]);
-        $this->group ??= $this->createTestGroup();
-        $this->createMembership($user, $this->group);
-
-        return $user;
+        return $this->createTestUser($attributes + ['lastaccess' => now()]);
     }
 
     /** A chat between the two in which each wrote, the newest $daysAgo days ago. */
@@ -84,7 +77,7 @@ class FamiliarPostsCommandTest extends TestCase
 
     private function newPost(User $poster, array $attributes = []): Message
     {
-        return $this->createTestMessage($poster, $this->group, $attributes + ['arrival' => now()->subMinutes(20)]);
+        return $this->createTestMessage($poster, $attributes + ['arrival' => now()->subMinutes(20)]);
     }
 
     private function run_(array $options = []): void
@@ -176,9 +169,9 @@ class FamiliarPostsCommandTest extends TestCase
         $optedOut = $this->member(['relevantallowed' => 0]);
         $this->chatted($poster, $optedOut);
 
-        // Not a member of the post's community.
-        $outsider = $this->createTestUser(['lastaccess' => now()]);
-        $this->chatted($poster, $outsider);
+        // Banned, so cannot reply.
+        $banned = $this->member(['banned' => now()]);
+        $this->chatted($poster, $banned);
 
         $post = $this->newPost($poster);
 
@@ -201,12 +194,12 @@ class FamiliarPostsCommandTest extends TestCase
         $this->chatted($poster, $friend);
 
         $reposted = $this->newPost($poster);
-        DB::table('messages_groups')->where('msgid', $reposted->id)->update(['autoreposts' => 1]);
+        DB::table('messages')->where('id', $reposted->id)->update(['autoreposts' => 1]);
         $old = $this->newPost($poster, ['arrival' => now()->subHours(8)]);
         $taken = $this->newPost($poster);
         DB::table('messages_outcomes')->insert(['msgid' => $taken->id, 'outcome' => 'Taken', 'timestamp' => now()]);
         $pending = $this->newPost($poster);
-        DB::table('messages_groups')->where('msgid', $pending->id)->update(['collection' => 'Pending']);
+        DB::table('messages')->where('id', $pending->id)->update(['collection' => Message::COLLECTION_PENDING]);
 
         $this->run_();
 

@@ -50,11 +50,7 @@
       :key="'memberlist-' + member.id"
       class="p-0 mt-2"
     >
-      <ModMember
-        :membershipid="member.id"
-        :actions="false"
-        :expand-comments="parseInt(filter) === 1"
-      >
+      <ModMember :membershipid="member.id" :actions="false">
         <template #select>
           <b-form-checkbox
             :model-value="bulk.isSelected(member.userid)"
@@ -87,17 +83,15 @@ import { useSpammerStore } from '~/stores/spammer'
 import { useMemberStore } from '~/stores/member'
 import { useMe } from '~/composables/useMe'
 
-const { filter, visibleMembers } = setupModMembers()
+const { visibleMembers } = setupModMembers()
 const spammerStore = useSpammerStore()
 const memberStore = useMemberStore()
 const { me } = useMe()
 
-// Bulk selection keyed by userid, not membership: a search across all communities
-// lists one row per membership, and picking a person once must pick them once.
+// Bulk selection is keyed by userid, so a person is picked once.
 //
 // There is no Copy here. Moderators do not take member lists away
-// (.claude/rules/conventions.md); the spammer list has Copy, for the spam team's
-// records, once the people are on it.
+// (.claude/rules/conventions.md).
 const bulk = useBulkSelect()
 const bulkBusy = ref(false)
 const bulkResult = ref(null)
@@ -107,9 +101,9 @@ const shownUserIds = computed(() => [
   ...new Set(visibleMembers.value.map((m) => m.userid)),
 ])
 
-// The list is replaced under us when the community, filter, order or search
-// changes, and this component stays mounted. A selection that outlived the list
-// would report people no longer on screen.
+// The list is replaced under us when the filter or search changes, and
+// this component stays mounted. A selection that outlived the list would report
+// people no longer on screen.
 watch(shownUserIds, (ids) => {
   bulk.keepOnly(ids)
 })
@@ -120,7 +114,7 @@ function nameOf(userid) {
 }
 
 // Reporting goes to the Spam team as Pending Add for everyone, Spam admin
-// included: a Spam admin confirms them in one go on the spammer list. A direct add
+// included: a Spam admin confirms them. A direct add
 // would replace a safelisted, held or already reported row, and lose who first
 // reported them; Pending Add leaves an existing row alone.
 async function bulkReport(reason) {

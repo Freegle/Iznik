@@ -2,10 +2,9 @@
 
 namespace App\Services\Concerns;
 
-use App\Models\Group;
-use App\Models\Membership;
 use App\Models\User;
 use App\Models\UserDigest;
+use App\Support\GreatCircle;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\LazyCollection;
 
@@ -13,11 +12,12 @@ use Illuminate\Support\LazyCollection;
  * Shared plumbing for the user-centric "roundup" digests (community events and
  * volunteering opportunities).
  *
- * Both roundups now send ONE combined email per user covering every group they
- * belong to — instead of a separate per-group email — with the same item
- * (cross-posted to several of the user's groups) shown once. The user/group
- * eligibility, the per-user cadence guard and the "which of my groups is this
- * shared with" attribution are identical between the two, so they live here.
+ * The site is national now: there is no group to be eligible for and no group
+ * to attribute an item to, so eligibility is just the user's own opt-in flag
+ * (users.eventsallowed / users.volunteeringallowed) and email frequency
+ * (users.emailfrequency), plus the per-user cadence guard against sending the
+ * same roundup twice inside MIN_INTERVAL_DAYS. Both roundups send ONE email
+ * per user covering every eligible item, deduplicated by item id.
  */
 trait BuildsUserRoundups
 {
@@ -25,74 +25,20 @@ trait BuildsUserRoundups
     public const MIN_INTERVAL_DAYS = 3;
 
     /**
-     * Freegle groups eligible for a roundup of the given kind, keyed by id.
-     *
-     * Mirrors the per-group eligibility the old per-group services applied:
-     * published, on-here Freegle groups that aren't playgrounds, aren't closed,
-     * and have the relevant feature setting enabled (default on).
-     *
-     * Each value carries the friendly display name plus the /explore link for
-     * the group, so the roundup can show a "Posted on <group>" byline matching
-     * the message digest (UnifiedDigest "Posted by … on <group>").
-     *
-     * @param string $settingKey 'communityevents' | 'volunteering'
-     * @return array<int,array{name:string,url:string}>
-     */
-    protected function eligibleGroups(string $settingKey): array
-    {
-        $userSite = config('freegle.sites.user');
-
-        $candidates = Group::query()
-            ->where('type', Group::TYPE_FREEGLE)
-            ->where('publish', 1)
-            ->where('onhere', 1)
-            ->where('nameshort', 'NOT LIKE', '%playground%')
-            ->get(['id', 'nameshort', 'namefull', 'settings']);
-
-        $eligible = [];
-        foreach ($candidates as $group) {
-            if (!$group->getSetting($settingKey, true)) {
-                continue;
-            }
-            if ($group->isClosed()) {
-                continue;
-            }
-            $eligible[(int) $group->id] = [
-                'name' => $group->namefull ?: $group->nameshort,
-                'url'  => $userSite . '/explore/' . rawurlencode($group->nameshort),
-            ];
-        }
-
-        return $eligible;
-    }
-
-    /**
      * Stream users eligible for a roundup: deliverable (active / not on holiday /
-     * not bouncing / simplemail != None), with at least one approved membership
-     * in an eligible group that has the relevant per-group flag set and a
+     * not bouncing / simplemail != None), opted in via the given flag, a
      * non-zero email frequency, and not already sent this roundup type within
      * MIN_INTERVAL_DAYS.
      *
-     * @param array<int> $groupIds      Eligible group ids.
-     * @param string     $allowedColumn 'eventsallowed' | 'volunteeringallowed'.
-     * @param string     $mode          users_digests.mode ('events' | 'volunteering').
+     * @param  string  $allowedColumn  'eventsallowed' | 'volunteeringallowed'.
+     * @param  string  $mode  users_digests.mode ('events' | 'volunteering').
      */
-    protected function eligibleUsers(array $groupIds, string $allowedColumn, string $mode): LazyCollection
+    protected function eligibleUsers(string $allowedColumn, string $mode): LazyCollection
     {
-        if (empty($groupIds)) {
-            return User::query()->whereIn('id', [])->lazyById(500);
-        }
-
         return User::query()
             ->select(['users.id'])
-            ->whereExists(function ($q) use ($groupIds, $allowedColumn) {
-                $q->from('memberships')
-                    ->whereColumn('memberships.userid', 'users.id')
-                    ->whereIn('memberships.groupid', $groupIds)
-                    ->where('memberships.collection', Membership::COLLECTION_APPROVED)
-                    ->where("memberships.$allowedColumn", 1)
-                    ->where('memberships.emailfrequency', '!=', 0);
-            })
+            ->where("users.$allowedColumn", 1)
+            ->where('users.emailfrequency', '!=', 0)
             ->whereNotExists(function ($q) use ($mode) {
                 $q->from('users_digests')
                     ->whereColumn('users_digests.userid', 'users.id')
@@ -104,33 +50,66 @@ trait BuildsUserRoundups
     }
 
     /**
-     * The subset of a user's approved memberships (with the relevant flag set and
-     * non-zero frequency) that fall within the eligible group set.
-     *
-     * @param array<int> $eligibleGroupIds
-     * @return array<int>
-     */
-    protected function userGroupIds(int $userId, array $eligibleGroupIds, string $allowedColumn): array
-    {
-        if (empty($eligibleGroupIds)) {
-            return [];
-        }
-
-        return DB::table('memberships')
-            ->where('userid', $userId)
-            ->whereIn('groupid', $eligibleGroupIds)
-            ->where('collection', Membership::COLLECTION_APPROVED)
-            ->where($allowedColumn, 1)
-            ->where('emailfrequency', '!=', 0)
-            ->pluck('groupid')
-            ->map(fn ($id) => (int) $id)
-            ->all();
-    }
-
-    /**
      * Record that we sent this roundup type to the user, so the next run inside
      * MIN_INTERVAL_DAYS skips them.
      */
+    /**
+     * Where to measure a member from: the place they chose in their settings, else their
+     * last location. Null when we know neither.
+     *
+     * @return array{0: float, 1: float}|null
+     */
+    protected function memberLatLng(User $user): ?array
+    {
+        $chosen = User::chosenLatLng($user->settings, $user->tnuserid);
+        if ($chosen) {
+            return $chosen;
+        }
+
+        [$lat, $lng] = $user->getLatLng();
+
+        return ($lat && $lng) ? [(float) $lat, (float) $lng] : null;
+    }
+
+    /**
+     * The items whose reach covers a member, nearest first, then the online ones, which
+     * reach everyone. Each item is shown around its own centre (lat, lng) as far as its
+     * reachmiles, or the fallback radius when routing could not size it. An item with no
+     * centre reaches nobody, and neither does anything but an online item reach a member
+     * with no location. The Go lists apply the same rule (localreach.Within).
+     *
+     * @param  array<int,array>  $items  each with lat, lng, reachmiles and optionally online
+     * @param  array{0: float, 1: float}|null  $latLng
+     * @return array<int,array>
+     */
+    protected function itemsReaching(array $items, ?array $latLng): array
+    {
+        $fallback = (float) config('freegle.local_reach.fallback_miles');
+        $local = [];
+        $online = [];
+
+        foreach ($items as $item) {
+            if (! empty($item['online'])) {
+                $online[] = $item;
+
+                continue;
+            }
+
+            if ($latLng === null || $item['lat'] === null || $item['lng'] === null) {
+                continue;
+            }
+
+            $miles = GreatCircle::distanceMiles($latLng[0], $latLng[1], $item['lat'], $item['lng']);
+            if ($miles <= ($item['reachmiles'] ?? $fallback)) {
+                $local[] = [$miles, $item];
+            }
+        }
+
+        usort($local, fn ($a, $b) => $a[0] <=> $b[0]);
+
+        return array_merge(array_column($local, 1), $online);
+    }
+
     protected function markRoundupSent(int $userId, string $mode, bool $dryRun): void
     {
         if ($dryRun) {

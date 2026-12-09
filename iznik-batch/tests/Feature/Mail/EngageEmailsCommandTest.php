@@ -2,10 +2,7 @@
 
 namespace Tests\Feature\Mail;
 
-use App\Mail\Engage\EngageMail;
 use App\Services\EmailSpoolerService;
-use App\Models\Group;
-use App\Models\Membership;
 use App\Models\User;
 use App\Services\EngageEmailService;
 use Illuminate\Support\Facades\DB;
@@ -32,33 +29,6 @@ class EngageEmailsCommandTest extends TestCase
 
     // ── Helpers ─────────────────────────────────────────────────────────────
 
-    private function createFreegleGroup(): Group
-    {
-        return Group::create([
-            'nameshort' => 'TestEngage_' . uniqid(),
-            'type'      => Group::TYPE_FREEGLE,
-            'publish'   => 1,
-            'onmap'     => 1,
-            'onhere'    => 1,
-            'lat'       => 51.5074,
-            'lng'       => -0.1278,
-        ]);
-    }
-
-    private function createUserWithGroupMembership(array $userAttributes = []): object
-    {
-        $user = $this->createTestUser($userAttributes);
-        $group = $this->createFreegleGroup();
-        DB::table('memberships')->insertOrIgnore([
-            'userid' => $user->id,
-            'groupid' => $group->id,
-            'collection' => Membership::COLLECTION_APPROVED,
-            'role' => Membership::ROLE_MEMBER,
-            'added' => now(),
-        ]);
-        return $user;
-    }
-
     private function createEngageMail(string $engagement, string $template = 'missing'): object
     {
         $id = DB::table('engage_mails')->insertGetId([
@@ -70,6 +40,7 @@ class EngageEmailsCommandTest extends TestCase
             'action' => 0,
             'rate' => 0,
         ]);
+
         return DB::table('engage_mails')->where('id', $id)->first();
     }
 
@@ -102,11 +73,11 @@ class EngageEmailsCommandTest extends TestCase
 
     public function test_sends_at_risk_email(): void
     {
-        $user = $this->createUserWithGroupMembership(['relevantallowed' => 0]);
+        $user = $this->createTestUser(['relevantallowed' => 0]);
         $this->createEngageMail(EngageEmailService::ENGAGEMENT_AT_RISK, 'inactive');
         $this->setLastAccess($user->id, $this->atRiskDate());
 
-        $result = (new EngageEmailService())->processEngageEmails(false);
+        $result = (new EngageEmailService)->processEngageEmails(false);
 
         $this->assertSame(1, $result['at_risk_sent']);
 
@@ -120,12 +91,12 @@ class EngageEmailsCommandTest extends TestCase
 
     public function test_at_risk_sends_even_when_relevantallowed_false(): void
     {
-        $user = $this->createUserWithGroupMembership();
+        $user = $this->createTestUser();
         DB::table('users')->where('id', $user->id)->update(['relevantallowed' => 0]);
         $this->createEngageMail(EngageEmailService::ENGAGEMENT_AT_RISK, 'inactive');
         $this->setLastAccess($user->id, $this->atRiskDate());
 
-        $result = (new EngageEmailService())->processEngageEmails(false);
+        $result = (new EngageEmailService)->processEngageEmails(false);
 
         $this->assertSame(1, $result['at_risk_sent']);
     }
@@ -136,12 +107,12 @@ class EngageEmailsCommandTest extends TestCase
      */
     public function test_skips_trash_nothing_members(): void
     {
-        $stamped = $this->createUserWithGroupMembership();
+        $stamped = $this->createTestUser();
         DB::table('users')->where('id', $stamped->id)->update(['tnuserid' => random_int(900000000, 999999999)]);
         $this->setLastAccess($stamped->id, $this->atRiskDate());
 
-        $tnEmail = $this->createUserWithGroupMembership([
-            'email_preferred' => 'tn' . uniqid() . '-g1' . User::TN_EMAIL_SUFFIX,
+        $tnEmail = $this->createTestUser([
+            'email_preferred' => 'tn' . uniqid() . User::TN_EMAIL_SUFFIX,
         ]);
         DB::table('users')->where('id', $tnEmail->id)->update([
             'relevantallowed' => 1,
@@ -159,11 +130,11 @@ class EngageEmailsCommandTest extends TestCase
 
     public function test_does_not_send_at_risk_for_wrong_date(): void
     {
-        $user = $this->createUserWithGroupMembership();
+        $user = $this->createTestUser();
         $this->createEngageMail(EngageEmailService::ENGAGEMENT_AT_RISK, 'inactive');
         $this->setLastAccess($user->id, now()->subDays(10)->toDateString());
 
-        $result = (new EngageEmailService())->processEngageEmails(false);
+        $result = (new EngageEmailService)->processEngageEmails(false);
 
         $this->assertSame(0, $result['at_risk_sent']);
         Mail::assertNothingSent();
@@ -173,14 +144,14 @@ class EngageEmailsCommandTest extends TestCase
 
     public function test_sends_inactive_email(): void
     {
-        $user = $this->createUserWithGroupMembership();
+        $user = $this->createTestUser();
         DB::table('users')->where('id', $user->id)->update([
             'relevantallowed' => 1,
             'engagement' => EngageEmailService::ENGAGEMENT_INACTIVE,
         ]);
         $this->createEngageMail(EngageEmailService::ENGAGEMENT_INACTIVE, 'missing');
 
-        $result = (new EngageEmailService())->processEngageEmails(false);
+        $result = (new EngageEmailService)->processEngageEmails(false);
 
         $this->assertSame(1, $result['inactive_sent']);
 
@@ -191,14 +162,14 @@ class EngageEmailsCommandTest extends TestCase
 
     public function test_skips_inactive_user_with_relevantallowed_false(): void
     {
-        $user = $this->createUserWithGroupMembership();
+        $user = $this->createTestUser();
         DB::table('users')->where('id', $user->id)->update([
             'relevantallowed' => 0,
             'engagement' => EngageEmailService::ENGAGEMENT_INACTIVE,
         ]);
         $this->createEngageMail(EngageEmailService::ENGAGEMENT_INACTIVE, 'missing');
 
-        $result = (new EngageEmailService())->processEngageEmails(false);
+        $result = (new EngageEmailService)->processEngageEmails(false);
 
         $this->assertSame(0, $result['inactive_sent']);
         Mail::assertNothingSent();
@@ -206,26 +177,14 @@ class EngageEmailsCommandTest extends TestCase
 
     public function test_does_not_send_when_no_engage_mail_variants(): void
     {
-        $user = $this->createUserWithGroupMembership();
+        $user = $this->createTestUser();
         DB::table('users')->where('id', $user->id)->update([
             'relevantallowed' => 1,
             'engagement' => EngageEmailService::ENGAGEMENT_INACTIVE,
         ]);
         // No engage_mails rows inserted
 
-        $result = (new EngageEmailService())->processEngageEmails(false);
-
-        $this->assertSame(0, $result['inactive_sent']);
-        Mail::assertNothingSent();
-    }
-
-    public function test_does_not_send_to_user_without_membership(): void
-    {
-        $user = $this->createTestUser(['relevantallowed' => 1]);
-        DB::table('users')->where('id', $user->id)->update(['engagement' => EngageEmailService::ENGAGEMENT_INACTIVE]);
-        $this->createEngageMail(EngageEmailService::ENGAGEMENT_INACTIVE, 'missing');
-
-        $result = (new EngageEmailService())->processEngageEmails(false);
+        $result = (new EngageEmailService)->processEngageEmails(false);
 
         $this->assertSame(0, $result['inactive_sent']);
         Mail::assertNothingSent();
@@ -233,7 +192,7 @@ class EngageEmailsCommandTest extends TestCase
 
     public function test_respects_weekly_resend_interval(): void
     {
-        $user = $this->createUserWithGroupMembership();
+        $user = $this->createTestUser();
         DB::table('users')->where('id', $user->id)->update([
             'relevantallowed' => 1,
             'engagement' => EngageEmailService::ENGAGEMENT_INACTIVE,
@@ -248,7 +207,7 @@ class EngageEmailsCommandTest extends TestCase
             'timestamp' => now()->subDays(3),
         ]);
 
-        $result = (new EngageEmailService())->processEngageEmails(false);
+        $result = (new EngageEmailService)->processEngageEmails(false);
 
         $this->assertSame(0, $result['inactive_sent']);
         Mail::assertNothingSent();
@@ -256,7 +215,7 @@ class EngageEmailsCommandTest extends TestCase
 
     public function test_sends_after_resend_interval_has_passed(): void
     {
-        $user = $this->createUserWithGroupMembership();
+        $user = $this->createTestUser();
         DB::table('users')->where('id', $user->id)->update([
             'relevantallowed' => 1,
             'engagement' => EngageEmailService::ENGAGEMENT_INACTIVE,
@@ -271,7 +230,7 @@ class EngageEmailsCommandTest extends TestCase
             'timestamp' => now()->subDays(8),
         ]);
 
-        $result = (new EngageEmailService())->processEngageEmails(false);
+        $result = (new EngageEmailService)->processEngageEmails(false);
 
         $this->assertSame(1, $result['inactive_sent']);
     }
@@ -280,28 +239,28 @@ class EngageEmailsCommandTest extends TestCase
 
     public function test_dry_run_does_not_send_emails(): void
     {
-        $user = $this->createUserWithGroupMembership();
+        $user = $this->createTestUser();
         DB::table('users')->where('id', $user->id)->update([
             'relevantallowed' => 1,
             'engagement' => EngageEmailService::ENGAGEMENT_INACTIVE,
         ]);
         $this->createEngageMail(EngageEmailService::ENGAGEMENT_INACTIVE, 'missing');
 
-        (new EngageEmailService())->processEngageEmails(true);
+        (new EngageEmailService)->processEngageEmails(true);
 
         Mail::assertNothingSent();
     }
 
     public function test_dry_run_does_not_record_attempts(): void
     {
-        $user = $this->createUserWithGroupMembership();
+        $user = $this->createTestUser();
         DB::table('users')->where('id', $user->id)->update([
             'relevantallowed' => 1,
             'engagement' => EngageEmailService::ENGAGEMENT_INACTIVE,
         ]);
         $this->createEngageMail(EngageEmailService::ENGAGEMENT_INACTIVE, 'missing');
 
-        (new EngageEmailService())->processEngageEmails(true);
+        (new EngageEmailService)->processEngageEmails(true);
 
         $this->assertDatabaseMissing('engage', ['userid' => $user->id]);
     }
@@ -310,14 +269,14 @@ class EngageEmailsCommandTest extends TestCase
 
     public function test_records_engage_attempt_after_send(): void
     {
-        $user = $this->createUserWithGroupMembership();
+        $user = $this->createTestUser();
         DB::table('users')->where('id', $user->id)->update([
             'relevantallowed' => 1,
             'engagement' => EngageEmailService::ENGAGEMENT_INACTIVE,
         ]);
         $this->createEngageMail(EngageEmailService::ENGAGEMENT_INACTIVE, 'missing');
 
-        (new EngageEmailService())->processEngageEmails(false);
+        (new EngageEmailService)->processEngageEmails(false);
 
         $this->assertDatabaseHas('engage', [
             'userid' => $user->id,
@@ -327,14 +286,14 @@ class EngageEmailsCommandTest extends TestCase
 
     public function test_increments_engage_mail_shown_count(): void
     {
-        $user = $this->createUserWithGroupMembership();
+        $user = $this->createTestUser();
         DB::table('users')->where('id', $user->id)->update([
             'relevantallowed' => 1,
             'engagement' => EngageEmailService::ENGAGEMENT_INACTIVE,
         ]);
         $engageMail = $this->createEngageMail(EngageEmailService::ENGAGEMENT_INACTIVE, 'missing');
 
-        (new EngageEmailService())->processEngageEmails(false);
+        (new EngageEmailService)->processEngageEmails(false);
 
         $updated = DB::table('engage_mails')->where('id', $engageMail->id)->value('shown');
         $this->assertSame(1, (int) $updated);

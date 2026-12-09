@@ -1407,7 +1407,7 @@ SysAdmin UX tab.
 reply. It is decided in Go, so the app build carries no switch.
 
 - **Who.** A signed-in member on the website who opens an Offer or Wanted they could reply to: not their own, not
-  deleted, no outcome, still approved on a community, and neither member a TrashNothing account. Not a request from the
+  deleted, no outcome, still approved, and neither member a TrashNothing account. Not a request from the
   app. `GET /message/:id/interested` (`iznik-server-go/message/interested.go`) decides: it looks the arm up with
   `ux.ExperimentArm` and writes a `view` exposure (subject `messages.id`) for both arms. In the arm `button` the post
   shows an outlined **I'm interested** button beside Reply (`components/MessageInterested.vue`,

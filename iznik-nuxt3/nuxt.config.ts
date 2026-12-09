@@ -187,7 +187,6 @@ export default defineNuxtConfig({
       ? {
           '/': { prerender: true },
           '/ask': { prerender: true },
-          '/explore': { prerender: true },
           '/unsubscribe**': { prerender: true },
           '/about': { prerender: true },
           '/disclaimer': { prerender: true },
@@ -222,8 +221,8 @@ export default defineNuxtConfig({
     // results and mail already sent. Each was seen as a 404 in Sentry (NUXT3-DC6 family). On Netlify
     // public/_redirects answers first, at the edge (and holds /mygroups, which it already had); these
     // cover hosts that do not read that file.
-    '/groups': { redirect: { to: '/explore', statusCode: 301 } },
-    '/groups/**': { redirect: { to: '/explore', statusCode: 301 } },
+    '/groups': { redirect: { to: '/browse', statusCode: 301 } },
+    '/groups/**': { redirect: { to: '/browse', statusCode: 301 } },
     '/search': { redirect: { to: '/browse', statusCode: 301 } },
     '/ask/search': { redirect: { to: '/browse', statusCode: 301 } },
     '/offer': { redirect: { to: '/give', statusCode: 301 } },
@@ -257,13 +256,8 @@ export default defineNuxtConfig({
     '/paypalcompetition': { ssr: false },
 
     // Render on demand - may never be shown in a given build - then cache for a while.
-    '/explore/region/**': { isr: 3600 },
     '/communityevent/**': { isr: 3600 },
     '/communityevents/**': { isr: 3600 },
-    // A community page is the crawl path into that community's new posts, so an
-    // hour of cache meant a new post could sit invisible to a crawler for an hour
-    // after it landed. Ten minutes matches how fast the board actually moves.
-    '/explore/**': { isr: 600 },
     '/message/**': { isr: 600 },
     '/story/**': { isr: 3600 },
     '/shortlink/**': { isr: 600 },
@@ -418,6 +412,8 @@ export default defineNuxtConfig({
       GOOGLE_CLIENT_ID: config.GOOGLE_CLIENT_ID,
       GOOGLE_IOS_CLIENT_ID: config.GOOGLE_IOS_CLIENT_ID,
       USER_SITE: config.USER_SITE,
+      // Experiment: a member site with no communities (composables/useGroupless.js).
+      GROUPLESS: process.env.GROUPLESS || '',
       USER_DOMAIN: config.USER_DOMAIN,
       MODTOOLS_SITE: config.MODTOOLS_SITE,
       IMAGE_SITE: config.IMAGE_SITE,

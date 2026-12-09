@@ -4,17 +4,15 @@ import (
 	"errors"
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/localreach"
 	"github.com/freegle/iznik-server-go/lockdown"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/newsfeed"
-	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 	"html"
-	"log"
 	"os"
 	"strconv"
 	"strings"
@@ -27,31 +25,33 @@ func (Volunteering) TableName() string {
 }
 
 type Volunteering struct {
-	ID             uint64             `json:"id" gorm:"primary_key"`
-	Userid         uint64             `json:"userid"`
-	Pending        bool               `json:"pending"`
-	Heldby         *uint64            `json:"heldby"`
-	Title          string             `json:"title"`
-	Online         bool               `json:"online"`
-	Location       string             `json:"location"`
-	Contactname    string             `json:"contactname"`
-	Contactphone   string             `json:"contactphone"`
-	Contactemail   string             `json:"contactemail"`
-	Contacturl     string             `json:"contacturl"`
-	Description    string             `json:"description"`
-	Timecommitment string             `json:"timecommitment"`
-	Added          time.Time          `json:"added"`
+	ID             uint64    `json:"id" gorm:"primary_key"`
+	Userid         uint64    `json:"userid"`
+	Pending        bool      `json:"pending"`
+	Heldby         *uint64   `json:"heldby"`
+	Title          string    `json:"title"`
+	Online         bool      `json:"online"`
+	Location       string    `json:"location"`
+	Contactname    string    `json:"contactname"`
+	Contactphone   string    `json:"contactphone"`
+	Contactemail   string    `json:"contactemail"`
+	Contacturl     string    `json:"contacturl"`
+	Description    string    `json:"description"`
+	Timecommitment string    `json:"timecommitment"`
+	Added          time.Time `json:"added"`
 	// Renewed is when the owner last confirmed the opportunity is still active. The
 	// client needs it to know whether a confirmation is due, so that it only asks when
 	// the batch renewal clock says so rather than on every visit.
-	Renewed        *time.Time         `json:"renewed"`
-	Groups         []uint64           `json:"groups"  gorm:"-"`
-	Image          *VolunteeringImage `json:"image" gorm:"-"`
-	Dates          []VolunteeringDate `json:"dates" gorm:"-"`
-	Expired        bool               `json:"expired"`
-	Canmodify      bool               `json:"canmodify" gorm:"-"`
-	Url            string             `json:"url" gorm:"-"`
-
+	Renewed      *time.Time         `json:"renewed"`
+	Lat          *float64           `json:"lat"`
+	Lng          *float64           `json:"lng"`
+	Reachminutes *int               `json:"reachminutes"`
+	Reachmiles   *float64           `json:"reachmiles"`
+	Image        *VolunteeringImage `json:"image" gorm:"-"`
+	Dates        []VolunteeringDate `json:"dates" gorm:"-"`
+	Expired      bool               `json:"expired"`
+	Canmodify    bool               `json:"canmodify" gorm:"-"`
+	Url          string             `json:"url" gorm:"-"`
 }
 
 // listLimit caps how many opportunities a member's list returns. National ops are taken
@@ -69,152 +69,49 @@ func List(c *fiber.Ctx) error {
 	db := database.DBConn
 	pending := c.Query("pending") == "true"
 
-	memberships := user.GetMemberships(myid)
-	var groupids []uint64
-	for _, membership := range memberships {
-		groupids = append(groupids, membership.Groupid)
-	}
-
 	var ids []uint64
 
 	if pending {
-		// Return only pending volunteering visible to this active moderator/admin.
-		// Use GetActiveModGroupIDs to exclude backup mods.
-		modGroupIDs := user.GetActiveModGroupIDs(myid)
-
-		seen := make(map[uint64]bool)
-
-		if len(modGroupIDs) > 0 {
-			var groupIds []uint64
+		// Pending opportunities are a national moderation queue, not scoped to a community.
+		if auth.IsModerator(myid) {
 			db.Table("volunteering").
 				Select("DISTINCT volunteering.id").
-				Joins("INNER JOIN volunteering_groups ON volunteering.id = volunteering_groups.volunteeringid").
-				Where("groupid IN (?) AND volunteering.deleted = 0 AND pending = 1", modGroupIDs).
+				Where("volunteering.deleted = 0 AND pending = 1").
 				Order("id DESC").
-				Pluck("id", &groupIds)
-			for _, id := range groupIds {
-				if !seen[id] {
-					seen[id] = true
-					ids = append(ids, id)
-				}
-			}
-		}
-
-		// Mirrors V1 User::getWorkCounts (User.php:6651-6656): users with
-		// PERM_NATIONAL_VOLUNTEERS see pending national ops (no volunteering_groups
-		// row, i.e. groupid IS NULL) in addition to their per-group ones.
-		if auth.HasPermission(myid, auth.PERM_NATIONAL_VOLUNTEERS) {
-			var nationalIds []uint64
-			db.Table("volunteering").
-				Select("volunteering.id").
-				Joins("LEFT JOIN volunteering_groups ON volunteering.id = volunteering_groups.volunteeringid").
-				Where("volunteering_groups.groupid IS NULL AND volunteering.deleted = 0 AND pending = 1").
-				Order("volunteering.id DESC").
-				Pluck("id", &nationalIds)
-			for _, id := range nationalIds {
-				if !seen[id] {
-					seen[id] = true
-					ids = append(ids, id)
-				}
-			}
+				Pluck("id", &ids)
 		}
 	} else {
 		start := time.Now().Format("2006-01-02")
-		seen := make(map[uint64]bool)
+		loc := user.GetLatLng(myid)
 
-		// National opportunities have NO volunteering_groups row (that absence is what makes
-		// them national), so the group query below can never find them - they were missing
-		// from the list entirely. Fetch them separately and put them FIRST: they apply
-		// whoever is looking, whereas ordering everything by id DESC would bury them under
-		// whatever local ops happen to be newer.
-		var nationalIds []uint64
-		db.Table("volunteering").
+		query := db.Table("volunteering").
 			Select("DISTINCT volunteering.id").
-			Joins("LEFT JOIN volunteering_groups ON volunteering.id = volunteering_groups.volunteeringid").
 			Joins("LEFT JOIN volunteering_dates ON volunteering.id = volunteering_dates.volunteeringid").
 			Joins("LEFT JOIN users ON volunteering.userid = users.id").
-			Where("volunteering_groups.groupid IS NULL AND (applyby IS NULL OR applyby >= ?) AND (end IS NULL OR end >= ?) AND volunteering.deleted = 0 AND expired = 0 AND (pending = 0 OR volunteering.userid = ?) AND users.deleted IS NULL",
+			Where("(applyby IS NULL OR applyby >= ?) AND (end IS NULL OR end >= ?) AND volunteering.deleted = 0 AND expired = 0 AND (pending = 0 OR volunteering.userid = ?) AND users.deleted IS NULL",
 				start, start, myid).
-			Order("volunteering.id DESC").
-			Limit(listLimit).
-			Pluck("id", &nationalIds)
+			Limit(listLimit)
 
-		for _, id := range nationalIds {
-			if !seen[id] {
-				seen[id] = true
-				ids = append(ids, id)
-			}
+		// A member sees the opportunities whose reach covers them, nearest first, then the
+		// online ones, which are shown everywhere. Their own are always shown. With no
+		// location there is nothing to measure from, so only online ones and their own.
+		lat, lng := float64(loc.Lat), float64(loc.Lng)
+		if lat != 0 || lng != 0 {
+			within, args := localreach.Within("volunteering", lat, lng)
+			query = query.Where("(volunteering.userid = ? OR volunteering.online = 1 OR ("+within+"))", append([]interface{}{myid}, args...)...).
+				Order("volunteering.online ASC").
+				Order(localreach.Nearest("volunteering", lat, lng))
+		} else {
+			query = query.Where("(volunteering.userid = ? OR volunteering.online = 1)", myid).
+				Order("volunteering.id DESC")
 		}
 
-		if len(groupids) > 0 && len(ids) < listLimit {
-			var groupOpIds []uint64
-			db.Table("volunteering").
-				Select("DISTINCT volunteering.id").
-				Joins("INNER JOIN volunteering_groups ON volunteering.id = volunteering_groups.volunteeringid").
-				Joins("LEFT JOIN volunteering_dates ON volunteering.id = volunteering_dates.volunteeringid").
-				Joins("LEFT JOIN users ON volunteering.userid = users.id").
-				Where("groupid IN (?) AND (applyby IS NULL OR applyby >= ?) AND (end IS NULL OR end >= ?) AND volunteering.deleted = 0 AND expired = 0 AND (pending = 0 OR volunteering.userid = ?) AND users.deleted IS NULL",
-					groupids, start, start, myid).
-				Order("id DESC").
-				Limit(listLimit).
-				Pluck("id", &groupOpIds)
-
-			for _, id := range groupOpIds {
-				if len(ids) >= listLimit {
-					break
-				}
-				if !seen[id] {
-					seen[id] = true
-					ids = append(ids, id)
-				}
-			}
-		}
+		query.Pluck("id", &ids)
 	}
 
 	if len(ids) > 0 {
 		return c.JSON(ids)
 	} else {
-		return c.JSON(make([]string, 0))
-	}
-}
-
-func ListGroup(c *fiber.Ctx) error {
-	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
-
-	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "Invalid groupid")
-	}
-
-	db := database.DBConn
-
-	// Gate on the group's volunteering setting. Mirrors V1 Volunteering::listForGroup's
-	// $g->getSetting('volunteering', 1) check: NULL or absent key means enabled (default 1);
-	// only an explicit 0 disables it.
-	var cnt int64
-	db.Raw("SELECT COUNT(*) FROM `groups` WHERE id = ? AND "+
-		"(settings IS NULL OR JSON_EXTRACT(settings, '$.volunteering') IS NULL OR JSON_EXTRACT(settings, '$.volunteering') != 0)", id).Scan(&cnt)
-	if cnt == 0 {
-		return c.JSON(make([]string, 0))
-	}
-
-	var ids []uint64
-
-	start := time.Now().Format("2006-01-02")
-
-	db.Table("volunteering").
-		Select("DISTINCT volunteering.id").
-		Joins("LEFT JOIN volunteering_groups ON volunteering.id = volunteering_groups.volunteeringid").
-		Joins("LEFT JOIN volunteering_dates ON volunteering.id = volunteering_dates.volunteeringid").
-		Joins("LEFT JOIN users ON volunteering.userid = users.id").
-		Where("groupid = ? AND (applyby IS NULL OR applyby >= ?) AND (end IS NULL OR end >= ?) AND volunteering.deleted = 0 AND expired = 0 AND pending = 0 AND users.deleted IS NULL",
-			id, start, start).
-		Order("id DESC").
-		Pluck("volunteeringid", &ids)
-
-	if len(ids) > 0 {
-		return c.JSON(ids)
-	} else {
-		// Force [] rather than null to be returned.
 		return c.JSON(make([]string, 0))
 	}
 }
@@ -224,7 +121,6 @@ func Single(c *fiber.Ctx) error {
 	var volunteering Volunteering
 	var image VolunteeringImage
 	var found bool
-	var groups []uint64
 	var dates []VolunteeringDate
 	imageDomain := os.Getenv("IMAGE_DOMAIN")
 
@@ -271,14 +167,6 @@ func Single(c *fiber.Ctx) error {
 		go func() {
 			defer wg.Done()
 
-			db.Table("volunteering_groups").Where("volunteeringid = ?", id).Pluck("groupid", &groups)
-		}()
-
-		wg.Add(1)
-
-		go func() {
-			defer wg.Done()
-
 			db.Table("volunteering_dates").Where("volunteeringid = ?", id).Scan(&dates)
 		}()
 
@@ -288,11 +176,6 @@ func Single(c *fiber.Ctx) error {
 			if image.ID > 0 {
 				volunteering.Image = &image
 			}
-
-			if groups == nil {
-				groups = make([]uint64, 0)
-			}
-			volunteering.Groups = groups
 
 			if dates == nil {
 				dates = make([]VolunteeringDate, 0)
@@ -326,6 +209,12 @@ func Single(c *fiber.Ctx) error {
 				volunteering.Canmodify = canModify(myid, volunteering.ID)
 			}
 
+			// The centre is usually the poster's own location, so only someone who can
+			// edit the opportunity sees it. Everyone else gets the free-text location.
+			if !volunteering.Canmodify {
+				volunteering.Lat, volunteering.Lng = nil, nil
+			}
+
 			return c.JSON(volunteering)
 		}
 	}
@@ -333,9 +222,6 @@ func Single(c *fiber.Ctx) error {
 	return fiber.NewError(fiber.StatusNotFound, "Not found")
 }
 
-// canModify checks if a user can modify a volunteering opportunity.
-// They can if they created it, are admin/support, or are a moderator/owner of a group
-// the volunteering is linked to.
 func canModify(myid uint64, volunteeringID uint64) bool {
 	db := database.DBConn
 
@@ -346,34 +232,7 @@ func canModify(myid uint64, volunteeringID uint64) bool {
 		return true
 	}
 
-	return isModerator(myid, volunteeringID)
-}
-
-// isModerator checks if a user is a moderator who can hold/release volunteering opportunities.
-func isModerator(myid uint64, volunteeringID uint64) bool {
-	if user.IsAdminOrSupport(myid) {
-		return true
-	}
-
-	// Single query to check if user is moderator/owner of any linked group.
-	db := database.DBConn
-	var count int64
-	db.Table("memberships m").
-		Select("COUNT(*)").
-		Joins("INNER JOIN volunteering_groups vg ON vg.groupid = m.groupid").
-		Where("vg.volunteeringid = ? AND m.userid = ? AND m.collection = ? AND m.role IN (?, ?)",
-			volunteeringID, myid, utils.COLLECTION_APPROVED, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
-		Scan(&count)
-
-	return count > 0
-}
-
-// isMemberOfGroup checks if a user has an approved membership in the given group.
-func isMemberOfGroup(myid uint64, groupid uint64) bool {
-	db := database.DBConn
-	var count int64
-	db.Table("memberships").Where("userid = ? AND groupid = ? AND collection = ?", myid, groupid, utils.COLLECTION_APPROVED).Count(&count)
-	return count > 0
+	return auth.IsModerator(myid)
 }
 
 type CreateRequest struct {
@@ -386,7 +245,11 @@ type CreateRequest struct {
 	Contacturl     string `json:"contacturl"`
 	Description    string `json:"description"`
 	Timecommitment string `json:"timecommitment"`
-	GroupID        uint64 `json:"groupid"`
+	// Where it is shown around, if not the poster's own location.
+	Lat *float64 `json:"lat,omitempty"`
+	Lng *float64 `json:"lng,omitempty"`
+	// How far it is shown, as a drive time; the density cap at the centre if absent.
+	Reachminutes *int `json:"reachminutes,omitempty"`
 }
 
 // Create handles POST /volunteering - create a new volunteering opportunity.
@@ -412,11 +275,10 @@ func Create(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "title, location and description are required")
 	}
 
-	// Validate group membership if a group is provided (frontend may add groups separately via AddGroup).
-	if req.GroupID > 0 && !user.IsAdminOrSupport(myid) {
-		if !isMemberOfGroup(myid, req.GroupID) {
-			return fiber.NewError(fiber.StatusForbidden, "Not a member of the specified group")
-		}
+	// An online opportunity is shown everywhere, so it needs no centre. Anything else does.
+	reach, ok := localreach.Resolve(myid, req.Lat, req.Lng, req.Reachminutes)
+	if !ok && !req.Online {
+		return fiber.NewError(fiber.StatusBadRequest, "We need to know where the opportunity is - please add a postcode")
 	}
 
 	db := database.DBConn
@@ -437,6 +299,11 @@ func Create(c *fiber.Ctx) error {
 		"description":    req.Description,
 		"timecommitment": req.Timecommitment,
 	}
+	if ok {
+		for k, v := range reach.Columns() {
+			row[k] = v
+		}
+	}
 	if err := db.Table("volunteering").Create(row).Error; err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to create volunteering")
 	}
@@ -447,46 +314,32 @@ func Create(c *fiber.Ctx) error {
 	idInt, _ := row["@id"].(int64)
 	id := uint64(idInt)
 
-	if id > 0 && req.GroupID > 0 {
-		// Converted together with its
-		// identical twin below (316bb6807874): a half-converted pair renumbers
-		// the survivor's site ID, so gate (h) refuses the split state.
-		db.Table("volunteering_groups").Clauses(clause.Insert{Modifier: "IGNORE"}).
-			Create(map[string]interface{}{"volunteeringid": id, "groupid": req.GroupID})
-	}
-
 	return c.JSON(fiber.Map{"id": id})
 }
 
 type PatchRequest struct {
-	ID             uint64  `json:"id"`
-	Action         string  `json:"action"`
-	Title          *string `json:"title,omitempty"`
-	Location       *string `json:"location,omitempty"`
-	Online         *bool   `json:"online,omitempty"`
-	Pending        *bool   `json:"pending,omitempty"`
-	Contactname    *string `json:"contactname,omitempty"`
-	Contactphone   *string `json:"contactphone,omitempty"`
-	Contactemail   *string `json:"contactemail,omitempty"`
-	Contacturl     *string `json:"contacturl,omitempty"`
-	Description    *string `json:"description,omitempty"`
-	Timecommitment *string `json:"timecommitment,omitempty"`
-	GroupID        uint64  `json:"groupid"`
-	DateID         uint64  `json:"dateid"`
-	PhotoID        uint64  `json:"photoid"`
-	Start          string  `json:"start"`
-	End            string  `json:"end"`
-	Applyby        string  `json:"applyby"`
+	ID             uint64   `json:"id"`
+	Action         string   `json:"action"`
+	Title          *string  `json:"title,omitempty"`
+	Location       *string  `json:"location,omitempty"`
+	Online         *bool    `json:"online,omitempty"`
+	Pending        *bool    `json:"pending,omitempty"`
+	Contactname    *string  `json:"contactname,omitempty"`
+	Contactphone   *string  `json:"contactphone,omitempty"`
+	Contactemail   *string  `json:"contactemail,omitempty"`
+	Contacturl     *string  `json:"contacturl,omitempty"`
+	Description    *string  `json:"description,omitempty"`
+	Timecommitment *string  `json:"timecommitment,omitempty"`
+	Lat            *float64 `json:"lat,omitempty"`
+	Lng            *float64 `json:"lng,omitempty"`
+	Reachminutes   *int     `json:"reachminutes,omitempty"`
+	DateID         uint64   `json:"dateid"`
+	PhotoID        uint64   `json:"photoid"`
+	Start          string   `json:"start"`
+	End            string   `json:"end"`
+	Applyby        string   `json:"applyby"`
 }
 
-// Update handles PATCH /volunteering - update a volunteering opportunity.
-//
-// @Summary Update a volunteering opportunity
-// @Tags volunteering
-// @Accept json
-// @Produce json
-// @Success 200 {object} map[string]interface{}
-// @Router /volunteering [patch]
 // volunteeringHeldByAnother returns the id and name of a DIFFERENT moderator holding
 // this opportunity, or 0 if it is free to act on.
 func volunteeringHeldByAnother(db *gorm.DB, id uint64, myid uint64) (uint64, string) {
@@ -511,6 +364,14 @@ func heldByAnotherResponse(c *fiber.Ctx, holder uint64, name string) error {
 	})
 }
 
+// Update handles PATCH /volunteering - update a volunteering opportunity.
+//
+// @Summary Update a volunteering opportunity
+// @Tags volunteering
+// @Accept json
+// @Produce json
+// @Success 200 {object} map[string]interface{}
+// @Router /volunteering [patch]
 func Update(c *fiber.Ctx) error {
 	myid := user.WhoAmI(c)
 	if myid == 0 {
@@ -541,7 +402,7 @@ func Update(c *fiber.Ctx) error {
 	// A moderator holding this has an exclusive claim on it. Only block other
 	// MODERATORS: canModify also passes the owner, and a mod hold must not stop an
 	// owner editing their own opportunity. Release remains available below.
-	if req.Action != "Release" && isModerator(myid, req.ID) {
+	if req.Action != "Release" && auth.IsModerator(myid) {
 		if holder, name := volunteeringHeldByAnother(db, req.ID, myid); holder != 0 {
 			return heldByAnotherResponse(c, holder, name)
 		}
@@ -562,8 +423,9 @@ func Update(c *fiber.Ctx) error {
 	isApprove := req.Pending != nil && !*req.Pending && req.Action == "" &&
 		req.Title == nil && req.Location == nil && req.Online == nil &&
 		req.Contactname == nil && req.Contactphone == nil && req.Contactemail == nil &&
-		req.Contacturl == nil && req.Description == nil && req.Timecommitment == nil
-	if isApprove && isModerator(myid, req.ID) {
+		req.Contacturl == nil && req.Description == nil && req.Timecommitment == nil &&
+		req.Lat == nil && req.Lng == nil && req.Reachminutes == nil
+	if isApprove && auth.IsModerator(myid) {
 		lockdown.CountApproval(myid)
 	} else if lockdown.GateMember(c, myid, "events") {
 		return nil
@@ -579,6 +441,11 @@ func Update(c *fiber.Ctx) error {
 	if req.Online != nil {
 		db.Table("volunteering").Where("id = ?", req.ID).Update("online", *req.Online)
 	}
+	if req.Lat != nil || req.Lng != nil || req.Reachminutes != nil {
+		if err := localreach.Update(db, "volunteering", "userid", req.ID, req.Lat, req.Lng, req.Reachminutes); err != nil {
+			return err
+		}
+	}
 	if req.Pending != nil {
 		// Approving out of moderation is terminal, so clear the hold with it rather
 		// than leaving the opportunity pinned as "Held" forever.
@@ -587,6 +454,13 @@ func Update(c *fiber.Ctx) error {
 		} else {
 			db.Table("volunteering").Where("id = ?", req.ID).
 				Updates(map[string]interface{}{"pending": *req.Pending, "heldby": gorm.Expr("NULL")})
+
+			var ownerID *uint64
+			db.Table("volunteering").Select("userid").Where("id = ?", req.ID).Scan(&ownerID)
+			if ownerID != nil && *ownerID > 0 {
+				volID := req.ID
+				newsfeed.CreateNewsfeedEntry(newsfeed.TypeVolunteerOpportunity, *ownerID, nil, &volID)
+			}
 		}
 	}
 	if req.Contactname != nil {
@@ -610,37 +484,6 @@ func Update(c *fiber.Ctx) error {
 
 	// Process action
 	switch req.Action {
-	case "AddGroup":
-		if req.GroupID > 0 {
-			// Validate group membership: regular users must be a member of the group.
-			if !user.IsAdminOrSupport(myid) && !isMemberOfGroup(myid, req.GroupID) {
-				return fiber.NewError(fiber.StatusForbidden, "Not a member of the specified group")
-			}
-
-			// Twin of c77cdc1a1f5f above.
-			db.Table("volunteering_groups").Clauses(clause.Insert{Modifier: "IGNORE"}).
-				Create(map[string]interface{}{"volunteeringid": req.ID, "groupid": req.GroupID})
-
-			// Side effects: create newsfeed entry and notify group moderators.
-			// 1. Create newsfeed entry for this volunteering opportunity.
-			var ownerID *uint64
-			db.Table("volunteering").Select("userid").Where("id = ?", req.ID).Scan(&ownerID)
-			if ownerID != nil && *ownerID > 0 {
-				volID := req.ID
-				newsfeed.CreateNewsfeedEntry(newsfeed.TypeVolunteerOpportunity, *ownerID, req.GroupID, nil, &volID)
-			}
-
-			// 2. Notify group moderators via background task queue.
-			if err := queue.QueueTask(queue.TaskPushNotifyGroupMods, map[string]interface{}{
-				"group_id": req.GroupID,
-			}); err != nil {
-				log.Printf("Failed to queue push notification for group %d: %v", req.GroupID, err)
-			}
-		}
-	case "RemoveGroup":
-		if req.GroupID > 0 {
-			db.Table("volunteering_groups").Where("volunteeringid = ? AND groupid = ?", req.ID, req.GroupID).Delete(nil)
-		}
 	case "AddDate":
 		db.Table("volunteering_dates").Create(map[string]interface{}{
 			"volunteeringid": req.ID,
@@ -662,7 +505,7 @@ func Update(c *fiber.Ctx) error {
 	case "Expire":
 		db.Table("volunteering").Where("id = ?", req.ID).Update("expired", gorm.Expr("1"))
 	case "Hold":
-		if isModerator(myid, req.ID) {
+		if auth.IsModerator(myid) {
 			// Don't take a hold off another mod - Release is how you do that.
 			if holder, name := volunteeringHeldByAnother(db, req.ID, myid); holder != 0 {
 				return heldByAnotherResponse(c, holder, name)
@@ -670,7 +513,7 @@ func Update(c *fiber.Ctx) error {
 			db.Table("volunteering").Where("id = ?", req.ID).Update("heldby", myid)
 		}
 	case "Release":
-		if isModerator(myid, req.ID) {
+		if auth.IsModerator(myid) {
 			db.Table("volunteering").Where("id = ?", req.ID).Update("heldby", gorm.Expr("NULL"))
 		}
 	}

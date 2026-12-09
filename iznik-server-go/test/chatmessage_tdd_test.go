@@ -22,17 +22,15 @@ func TestGetChatMessages_ModSeesDeletedUserMessages(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("modviewdel")
 
-	groupID := CreateTestGroup(t, prefix)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	victimID := CreateTestUser(t, prefix+"_victim", utils.SYSTEMROLE_USER)
 	phisherID := CreateTestUser(t, prefix+"_phisher", utils.SYSTEMROLE_USER)
 
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, victimID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 	// phisher has no membership (already unsubscribed)
 
 	// User2User chat: victim initiated, phisher replied with scam
-	chatID := CreateTestChatRoom(t, victimID, &phisherID, nil, "User2User")
+	chatID := CreateTestChatRoom(t, victimID, &phisherID, "User2User")
 
 	db.Exec(
 		"INSERT INTO chat_messages (chatid, userid, message, date, reviewrequired, reviewrejected, processingsuccessful) "+
@@ -90,17 +88,14 @@ func TestGetChatMessages_HeldReplyHiddenFromPoster(t *testing.T) {
 		"source ENUM('email','tn','web') NOT NULL DEFAULT 'email', " +
 		"lat DOUBLE NULL, lng DOUBLE NULL, status VARCHAR(20) DEFAULT 'held', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
 
-	groupID := CreateTestGroup(t, prefix)
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
 	replierID := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, replierID, groupID, utils.ROLE_MEMBER)
 
 	// The original post (messages.id) that the chat is about — required by the FK on rippling_held_replies.msgid.
-	postMsgID := CreateTestMessage(t, posterID, groupID, "OFFER: Test item (heldreply)", 51.5, -0.1)
+	postMsgID := CreateTestMessage(t, posterID, "OFFER: Test item (heldreply)", 51.5, -0.1)
 
 	// Poster initiated the chat; replier replied (a fully-processed, normally-visible message).
-	chatID := CreateTestChatRoom(t, posterID, &replierID, nil, "User2User")
+	chatID := CreateTestChatRoom(t, posterID, &replierID, "User2User")
 	db.Exec(
 		"INSERT INTO chat_messages (chatid, userid, message, date, reviewrequired, reviewrejected, processingsuccessful) "+
 			"VALUES (?, ?, 'I can collect this please', NOW(), 0, 0, 1)",

@@ -1,0 +1,125 @@
+package microvolunteering
+
+import (
+	"github.com/freegle/iznik-server-go/lockdown"
+	"github.com/freegle/iznik-server-go/utils"
+	"gorm.io/gorm"
+)
+
+// Experiment: graded micro-volunteering.
+//
+// A graded task is a CheckMessage task on a post whose verdict other members have already
+// settled, so the answer can be marked. It is what a frequent replier has to get right
+// before the next reply is accepted (see chat.ReplyGateAfter). Nobody has to be there: the
+// answer key is the quorum that already exists.
+
+// GradedWindowHours is how long a correct answer keeps the reply gate open.
+const GradedWindowHours = 24
+
+// SettledVerdict returns "Approve" or "Reject" when at least ApprovalQuorum other members
+// agree on the post, or "" when they do not. The member being graded is excluded, so their
+// own answer can never settle the post they are answering about.
+func SettledVerdict(db *gorm.DB, msgid uint64, excludeUser uint64) string {
+	var approves, rejects int64
+	db.Table("microactions").
+		Where("actiontype = ? AND msgid = ? AND userid <> ? AND result = ?", ChallengeCheckMessage, msgid, excludeUser, "Approve").
+		Count(&approves)
+	db.Table("microactions").
+		Where("actiontype = ? AND msgid = ? AND userid <> ? AND result = ?", ChallengeCheckMessage, msgid, excludeUser, "Reject").
+		Count(&rejects)
+
+	quorum := int64(ApprovalQuorum)
+	switch {
+	case approves >= quorum && rejects < quorum:
+		return "Approve"
+	case rejects >= quorum && approves < quorum:
+		return "Reject"
+	default:
+		return ""
+	}
+}
+
+// Grade says whether a member's answer on a post agrees with the settled verdict. nil when
+// the post is not settled, so the answer cannot be marked either way.
+func Grade(db *gorm.DB, msgid uint64, userid uint64, result string) *bool {
+	settled := SettledVerdict(db, msgid, userid)
+	if settled == "" {
+		return nil
+	}
+	ok := settled == result
+	return &ok
+}
+
+// HasRecentGradedPass reports whether the member has answered a graded task correctly in
+// the last GradedWindowHours. It is computed from the rows rather than stored, so a verdict
+// that settles later counts too.
+func HasRecentGradedPass(db *gorm.DB, userid uint64) bool {
+	type row struct {
+		Msgid  uint64
+		Result string
+	}
+	var mine []row
+	db.Table("microactions").
+		Select("msgid, result").
+		Where("actiontype = ? AND userid = ? AND msgid IS NOT NULL AND timestamp >= DATE_SUB(NOW(), INTERVAL ? HOUR)",
+			ChallengeCheckMessage, userid, GradedWindowHours).
+		Order("timestamp DESC").
+		Limit(20).
+		Scan(&mine)
+	for _, m := range mine {
+		if g := Grade(db, m.Msgid, userid, m.Result); g != nil && *g {
+			return true
+		}
+	}
+	return false
+}
+
+// GradedChallengeAvailable says whether the graded endpoint would offer this member a task
+// right now. It is false while mods or posts are locked down, for a member who has asked not to
+// be asked, and when no settled post is near them. The reply gate lets the reply through in
+// those cases: the member has no way to pass it.
+func GradedChallengeAvailable(db *gorm.DB, userID uint64) bool {
+	if lockdown.Held("mods") || lockdown.Held("posts") {
+		return false
+	}
+	var trustLevel string
+	if err := db.Table("users").Select("COALESCE(trustlevel, ?)", TrustBasic).
+		Where("id = ?", userID).Scan(&trustLevel).Error; err != nil {
+		return false
+	}
+	if trustLevel == TrustDeclined || trustLevel == TrustExcluded {
+		return false
+	}
+	return getGradedMessageChallenge(db, userID) != nil
+}
+
+// getGradedMessageChallenge picks a settled post that the member has not answered on and did
+// not write. Newest first, so the post is still recognisable.
+func getGradedMessageChallenge(db *gorm.DB, userID uint64) *Challenge {
+	near, nearArgs, ok := nearMember("m", userID)
+	if !ok {
+		return nil
+	}
+
+	var candidates []uint64
+	db.Table("messages AS m").
+		Where(near, nearArgs...).
+		Select("m.id").
+		Where("m.collection = ? AND m.deleted IS NULL "+
+			"AND COALESCE(m.fromuser, 0) <> ? "+
+			"AND NOT EXISTS (SELECT 1 FROM messages_outcomes mo WHERE mo.msgid = m.id) "+
+			"AND NOT EXISTS (SELECT 1 FROM microactions mine WHERE mine.msgid = m.id AND mine.userid = ? AND mine.actiontype = ?) "+
+			"AND (SELECT COUNT(*) FROM microactions o WHERE o.msgid = m.id AND o.actiontype = ? AND o.userid <> ?) >= ?",
+			utils.COLLECTION_APPROVED, userID, userID, ChallengeCheckMessage, ChallengeCheckMessage, userID, ApprovalQuorum).
+		Order("m.arrival DESC, m.id DESC").
+		Limit(25).
+		Scan(&candidates)
+
+	for _, msgid := range candidates {
+		if SettledVerdict(db, msgid, userID) != "" {
+			id := msgid
+			return &Challenge{Type: ChallengeCheckMessage, Msgid: &id, Graded: true}
+		}
+	}
+	return nil
+}

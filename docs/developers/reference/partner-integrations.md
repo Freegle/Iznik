@@ -44,7 +44,8 @@ flowchart LR
 ## TrashNothing
 
 By far the biggest and the most important. TrashNothing is a separate reuse site whose
-members can use Freegle groups. Their members appear in our database as real members with
+members use Freegle as one national site (the community model was removed in this experiment;
+only `partner_areas` remains, which is how TrashNothing still addresses its members). Their members appear in our database as real members with
 addresses at `*@user.trashnothing.com`, so a great deal of Freegle traffic is theirs.
 
 Because it is large and long-standing it has its own page:
@@ -127,6 +128,9 @@ volunteering listings.
 - Service: `ReachVolunteeringService`
 - Config: `freegle.reach_volunteering.feed_url`, `username`, `password`,
   `fetch_attempts` (3), `retry_delay_seconds` (30)
+- Each opportunity is shown around its postcode. The batch does not route, so its reach is
+  the fallback radius, `freegle.local_reach.fallback_miles` (15 miles), rather than a drive
+  time. Members add their own with a drive-time slider; see `iznik-server-go/localreach`.
 
 **Known fragility, already handled in code:** their Drupal feed intermittently returns a
 PHP fatal-error page (execution time exceeded) with an HTTP 200 status instead of JSON. The

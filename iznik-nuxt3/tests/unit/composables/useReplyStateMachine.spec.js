@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { defineComponent, ref, customRef } from 'vue'
+import { defineComponent, ref } from 'vue'
 import {
   useReplyStateMachine,
   ReplyState,
@@ -14,22 +14,16 @@ import { action as mockAction } from '~/composables/useClientLog'
 
 const {
   mockClearReply,
-  mockMessageFetch,
-  mockMessageById,
   mockFetchMeFn,
   mockReplyToPostFn,
   mockSaveDraft,
   mockClearDraft,
-  mockGroupFetch,
 } = vi.hoisted(() => ({
   mockClearReply: vi.fn(),
-  mockMessageFetch: vi.fn(),
-  mockMessageById: vi.fn(),
   mockFetchMeFn: vi.fn(),
   mockReplyToPostFn: vi.fn(),
   mockSaveDraft: vi.fn(),
   mockClearDraft: vi.fn(),
-  mockGroupFetch: vi.fn(),
 }))
 
 // ============================================================
@@ -112,33 +106,11 @@ vi.mock('~/stores/reply', () => ({
 }))
 
 // ============================================================
-// MESSAGE STORE MOCK
-// ============================================================
-
-vi.mock('~/stores/message', () => ({
-  useMessageStore: () => ({
-    fetch: mockMessageFetch,
-    byId: mockMessageById,
-  }),
-}))
-
-// ============================================================
-// GROUP STORE MOCK — used to look up lat/lng for the "closest group" join pick
-// ============================================================
-
-vi.mock('~/stores/group', () => ({
-  useGroupStore: () => ({
-    fetch: mockGroupFetch,
-  }),
-}))
-
-// ============================================================
 // useMe MOCK — lazy getters avoid TDZ for mutable state
 // ============================================================
 
 let mockMeValue = null
 let mockMyidValue = null
-let mockMyGroupsValue = {}
 
 vi.mock('~/composables/useMe', () => ({
   useMe: () => ({
@@ -150,11 +122,6 @@ vi.mock('~/composables/useMe', () => ({
     myid: {
       get value() {
         return mockMyidValue
-      },
-    },
-    myGroups: {
-      get value() {
-        return mockMyGroupsValue
       },
     },
     fetchMe: mockFetchMeFn,
@@ -279,7 +246,6 @@ beforeEach(() => {
   mockAuthStore = {
     forceLogin: mockForceLogin,
     loggedInEver: mockLoggedInEver,
-    joinGroup: vi.fn().mockResolvedValue(undefined),
     setAuth: vi.fn(),
     fetchUser: vi.fn().mockResolvedValue(undefined),
   }
@@ -319,18 +285,9 @@ beforeEach(() => {
   // useMe
   mockMeValue = null
   mockMyidValue = null
-  mockMyGroupsValue = {}
 
   // Other mocks
   mockFetchMeFn.mockResolvedValue(undefined)
-  mockMessageFetch.mockResolvedValue({
-    id: MSG_ID,
-    groups: [{ groupid: 100 }],
-  })
-  // Default: no group data (tests that care about distance configure this themselves).
-  mockGroupFetch.mockResolvedValue(null)
-  // Default: the post is reply-eligible (no reach block) unless a test overrides byId.
-  mockMessageById.mockReturnValue(null)
   mockReplyToPostFn.mockResolvedValue(MSG_ID)
 })
 
@@ -349,7 +306,6 @@ describe('ReplyState and ReplyEvent enums', () => {
     expect(ReplyState.COMPOSING).toBe('COMPOSING')
     expect(ReplyState.VALIDATING).toBe('VALIDATING')
     expect(ReplyState.AUTHENTICATING).toBe('AUTHENTICATING')
-    expect(ReplyState.JOINING_GROUP).toBe('JOINING_GROUP')
     expect(ReplyState.CREATING_CHAT).toBe('CREATING_CHAT')
     expect(ReplyState.SENDING).toBe('SENDING')
     expect(ReplyState.SHOWING_WELCOME).toBe('SHOWING_WELCOME')
@@ -380,7 +336,6 @@ describe('computed: canSend', () => {
     ['ERROR', true],
     ['VALIDATING', false],
     ['AUTHENTICATING', false],
-    ['JOINING_GROUP', false],
     ['CREATING_CHAT', false],
     ['SENDING', false],
     ['SHOWING_WELCOME', false],
@@ -400,7 +355,6 @@ describe('computed: isProcessing', () => {
   const cases = [
     ['VALIDATING', true],
     ['AUTHENTICATING', true],
-    ['JOINING_GROUP', true],
     ['CREATING_CHAT', true],
     ['SENDING', true],
     ['IDLE', false],
@@ -512,7 +466,7 @@ describe('reset', () => {
 })
 
 describe('fallbackToComposing', () => {
-  it.each(['VALIDATING', 'JOINING_GROUP', 'CREATING_CHAT', 'ERROR'])(
+  it.each(['VALIDATING', 'CREATING_CHAT', 'ERROR'])(
     'always transitions to COMPOSING from %s',
     (state) => {
       const { result } = mountComposable()
@@ -695,22 +649,22 @@ describe('initialize', () => {
     expect(result.state.value).toBe(ReplyState.COMPOSING)
   })
 
-  it('restores JOINING_GROUP + logged-in as COMPOSING (mid-process resume)', () => {
+  it('restores CREATING_CHAT + logged-in as COMPOSING (mid-process resume)', () => {
     mockReplyMsgId = MSG_ID
-    mockReplyMessage = 'Join reply'
+    mockReplyMessage = 'Chat reply'
     mockReplyingAt = Date.now() - 60 * 1000
-    mockMachineState = ReplyState.JOINING_GROUP
+    mockMachineState = ReplyState.CREATING_CHAT
     mockMeValue = { id: 7 }
     const { result } = mountComposable()
     result.initialize()
     expect(result.state.value).toBe(ReplyState.COMPOSING)
   })
 
-  it('restores JOINING_GROUP + not logged-in as COMPOSING (auth_state_mismatch)', () => {
+  it('restores CREATING_CHAT + not logged-in as COMPOSING (auth_state_mismatch)', () => {
     mockReplyMsgId = MSG_ID
-    mockReplyMessage = 'Join reply'
+    mockReplyMessage = 'Chat reply'
     mockReplyingAt = Date.now() - 60 * 1000
-    mockMachineState = ReplyState.JOINING_GROUP
+    mockMachineState = ReplyState.CREATING_CHAT
     mockMeValue = null
     const { result } = mountComposable()
     result.initialize()
@@ -923,14 +877,9 @@ describe('draft persistence (typing survives close/reopen)', () => {
 })
 
 describe('onLoginSuccess', () => {
-  it('from AUTHENTICATING with reply text: resumes to join-group → completed', async () => {
+  it('from AUTHENTICATING with reply text: resumes to chat creation → completed', async () => {
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
-    mockMessageFetch.mockResolvedValue({
-      id: MSG_ID,
-      groups: [{ groupid: 100 }],
-    })
     mockReplyToPostFn.mockResolvedValue(MSG_ID)
 
     const { result } = mountComposable()
@@ -984,17 +933,18 @@ describe('onLoginSuccess', () => {
     expect(result.state.value).toBe(ReplyState.IDLE)
   })
 
-  it('non-auth error in handleJoinGroup during resume transitions to ERROR', async () => {
-    // handleJoinGroup catches errors internally and transitions to ERROR without
+  it('non-auth error in handleCreateChat during resume transitions to ERROR', async () => {
+    // handleCreateChat catches errors internally and transitions to ERROR without
     // re-throwing, so onLoginSuccess's catch block is not reached.
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMessageFetch.mockRejectedValue(new Error('Network error'))
+    mockReplyToPostFn.mockRejectedValue(new Error('Network error'))
 
     const { result } = mountComposable()
     result.initialize()
     result.state.value = ReplyState.AUTHENTICATING
     result.replyText.value = 'Reply text'
+    result.setRefs({ chatButton: makeChatButtonRef() })
 
     await result.onLoginSuccess()
     await flushPromises()
@@ -1076,11 +1026,6 @@ describe('submit', () => {
   it('logged-in + already a member → COMPLETED', async () => {
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
-    mockMessageFetch.mockResolvedValue({
-      id: MSG_ID,
-      groups: [{ groupid: 100 }],
-    })
     mockReplyToPostFn.mockResolvedValue(MSG_ID)
 
     const { result } = mountComposable()
@@ -1099,11 +1044,6 @@ describe('submit', () => {
   it('logged-in new user → SHOWING_WELCOME after sending', async () => {
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
-    mockMessageFetch.mockResolvedValue({
-      id: MSG_ID,
-      groups: [{ groupid: 100 }],
-    })
     mockReplyToPostFn.mockResolvedValue(MSG_ID)
 
     const { result } = mountComposable()
@@ -1147,11 +1087,6 @@ describe('submit', () => {
     mockFetchMeFn.mockImplementation(() => {
       mockMeValue = { id: 99 }
       mockMyidValue = 99
-    })
-    mockMyGroupsValue = { 0: { id: 100 } }
-    mockMessageFetch.mockResolvedValue({
-      id: MSG_ID,
-      groups: [{ groupid: 100 }],
     })
     mockReplyToPostFn.mockResolvedValue(MSG_ID)
 
@@ -1232,280 +1167,10 @@ describe('submit', () => {
   })
 })
 
-describe('handleJoinGroup (via submit with logged-in user)', () => {
-  async function doLoggedInSubmit(result) {
-    result.startTyping()
-    result.replyText.value = 'My reply'
-    await result.submit()
-    await flushPromises()
-  }
-
-  it('joins group when user is not already a member', async () => {
-    mockMeValue = { id: 10 }
-    mockMyidValue = 10
-    mockMyGroupsValue = {} // no memberships
-    mockMessageFetch.mockResolvedValue({
-      id: MSG_ID,
-      groups: [{ groupid: 200 }],
-    })
-    mockReplyToPostFn.mockResolvedValue(MSG_ID)
-
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
-    await doLoggedInSubmit(result)
-
-    expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(10, 200, 'replied')
-    expect(result.state.value).toBe(ReplyState.COMPLETED)
-  })
-
-  it('skips joining when already a member', async () => {
-    mockMeValue = { id: 10 }
-    mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
-    mockMessageFetch.mockResolvedValue({
-      id: MSG_ID,
-      groups: [{ groupid: 100 }],
-    })
-    mockReplyToPostFn.mockResolvedValue(MSG_ID)
-
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
-    await doLoggedInSubmit(result)
-
-    expect(mockAuthStore.joinGroup).not.toHaveBeenCalled()
-    expect(result.state.value).toBe(ReplyState.COMPLETED)
-  })
-
-  it('transitions to ERROR when message has no groups', async () => {
-    mockMeValue = { id: 10 }
-    mockMyidValue = 10
-    mockMessageFetch.mockResolvedValue({ id: MSG_ID, groups: [] })
-
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
-    await doLoggedInSubmit(result)
-
-    expect(result.state.value).toBe(ReplyState.ERROR)
-    expect(result.error.value).toBeTruthy()
-  })
-
-  it('transitions to ERROR when message fetch fails', async () => {
-    mockMeValue = { id: 10 }
-    mockMyidValue = 10
-    mockMessageFetch.mockRejectedValue(new Error('Network error'))
-
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
-    await doLoggedInSubmit(result)
-
-    expect(result.state.value).toBe(ReplyState.ERROR)
-  })
-
-  it('does not leave a reply that ended in ERROR armed to send on the next page load', async () => {
-    mockMeValue = { id: 10 }
-    mockMyidValue = 10
-    mockMyGroupsValue = {}
-    mockMessageFetch.mockResolvedValue({
-      id: MSG_ID,
-      groups: [{ groupid: 200 }],
-    })
-    mockAuthStore.joinGroup.mockRejectedValue(new Error('banned'))
-
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
-    await doLoggedInSubmit(result)
-
-    expect(result.state.value).toBe(ReplyState.ERROR)
-    // useReplyToPost sends whatever sits in these three fields for a
-    // logged-in member, so after an error they must be empty.
-    expect(mockReplyMsgId).toBeNull()
-    expect(mockReplyMessage).toBeNull()
-    expect(mockReplyingAt).toBeNull()
-    // The text is kept as a draft so the member can retry.
-    expect(mockDraftMsgId).toBe(MSG_ID)
-    expect(mockDraftMessage).toBe('My reply')
-  })
-
-  it('triggers auth error flow when message fetch returns 401', async () => {
-    mockMeValue = { id: 10 }
-    mockMyidValue = 10
-    const authErr = Object.assign(new Error('session expired'), { status: 401 })
-    mockMessageFetch.mockRejectedValue(authErr)
-
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true) })
-    await doLoggedInSubmit(result)
-
-    expect(mockForceLogin.value).toBe(true)
-    expect(result.state.value).toBe(ReplyState.AUTHENTICATING)
-  })
-
-  it('triggers auth error when myid is null (session expired)', async () => {
-    mockMeValue = { id: 10 }
-    mockMyidValue = null // no ID despite me being set
-
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true) })
-    await doLoggedInSubmit(result)
-
-    expect(mockForceLogin.value).toBe(true)
-    expect(result.state.value).toBe(ReplyState.AUTHENTICATING)
-  })
-})
-
-// ============================================================
-// Multi-group posts: which group do we auto-join?
-//
-// Requirement (Edward, 2026-08-02): only join when the replier has no group in
-// common with the post, and when we do join, pick the group CLOSEST to the
-// replier - not the post's origin/home group, and not whichever group happens to
-// be first or last in msg.groups (API ordering is arbitrary). Regression case:
-// Glen replied to a post on Runcton-area Portsmouth_Freegle and was auto-joined
-// to Portsmouth, nowhere near him. See
-// plans/2026-08-02-reply-join-closest-group.md.
-// ============================================================
-describe('handleJoinGroup: closest-group selection for multi-group posts', () => {
-  async function doLoggedInSubmit(result) {
-    result.startTyping()
-    result.replyText.value = 'My reply'
-    await result.submit()
-    await flushPromises()
-  }
-
-  // Replier is in central London. GROUP_FAR (Edinburgh) is ~330 miles away,
-  // GROUP_MEDIUM (Birmingham) ~100 miles, GROUP_CLOSEST ~1 mile. The message lists
-  // them far/closest/medium - so the closest group sits in the MIDDLE of the
-  // array, not first (would pass under a naive "first wins" bug) and not last
-  // (today's actual bug - groupToJoin is overwritten on every loop iteration and
-  // ends up as the last entry).
-  const REPLIER_LAT = 51.5074
-  const REPLIER_LNG = -0.1278
-  const GROUP_FAR = { id: 301, lat: 55.9533, lng: -3.1883 } // Edinburgh
-  const GROUP_CLOSEST = { id: 302, lat: 51.51, lng: -0.13 } // Central London
-  const GROUP_MEDIUM = { id: 303, lat: 52.4862, lng: -1.8904 } // Birmingham
-
-  function mockGroupFixtures() {
-    mockGroupFetch.mockImplementation((id) =>
-      Promise.resolve(
-        {
-          [GROUP_FAR.id]: GROUP_FAR,
-          [GROUP_CLOSEST.id]: GROUP_CLOSEST,
-          [GROUP_MEDIUM.id]: GROUP_MEDIUM,
-        }[id] || null
-      )
-    )
-  }
-
-  it('no join at all when the replier is already a member of one of the groups', async () => {
-    mockMeValue = { id: 10, lat: REPLIER_LAT, lng: REPLIER_LNG }
-    mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: GROUP_MEDIUM.id } } // member of one of the three
-    mockGroupFixtures()
-    mockMessageFetch.mockResolvedValue({
-      id: MSG_ID,
-      groups: [
-        { groupid: GROUP_FAR.id },
-        { groupid: GROUP_CLOSEST.id },
-        { groupid: GROUP_MEDIUM.id },
-      ],
-    })
-
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
-    await doLoggedInSubmit(result)
-
-    expect(mockAuthStore.joinGroup).not.toHaveBeenCalled()
-    expect(result.state.value).toBe(ReplyState.COMPLETED)
-  })
-
-  it('joins the group closest to the replier when there is no overlap - not first, not last', async () => {
-    mockMeValue = { id: 10, lat: REPLIER_LAT, lng: REPLIER_LNG }
-    mockMyidValue = 10
-    mockMyGroupsValue = {} // no memberships at all
-    mockGroupFixtures()
-    mockMessageFetch.mockResolvedValue({
-      id: MSG_ID,
-      groups: [
-        { groupid: GROUP_FAR.id }, // first
-        { groupid: GROUP_CLOSEST.id }, // middle - the correct pick
-        { groupid: GROUP_MEDIUM.id }, // last
-      ],
-    })
-
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
-    await doLoggedInSubmit(result)
-
-    expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(
-      10,
-      GROUP_CLOSEST.id,
-      'replied'
-    )
-    expect(result.state.value).toBe(ReplyState.COMPLETED)
-  })
-
-  it('falls back to the last group in the list when the replier has no known location', async () => {
-    mockMeValue = { id: 10 } // no lat/lng
-    mockMyidValue = 10
-    mockMyGroupsValue = {}
-    mockGroupFixtures()
-    mockMessageFetch.mockResolvedValue({
-      id: MSG_ID,
-      groups: [
-        { groupid: GROUP_FAR.id },
-        { groupid: GROUP_CLOSEST.id },
-        { groupid: GROUP_MEDIUM.id }, // last - previous (arbitrary) behaviour
-      ],
-    })
-
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
-    await doLoggedInSubmit(result)
-
-    expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(
-      10,
-      GROUP_MEDIUM.id,
-      'replied'
-    )
-    expect(result.state.value).toBe(ReplyState.COMPLETED)
-    // No location known, so there's nothing to look distances up against.
-    expect(mockGroupFetch).not.toHaveBeenCalled()
-  })
-
-  it('joins a single-group post directly without any group-store lookup, even with a known location', async () => {
-    mockMeValue = { id: 10, lat: REPLIER_LAT, lng: REPLIER_LNG }
-    mockMyidValue = 10
-    mockMyGroupsValue = {} // no memberships
-    mockGroupFixtures()
-    mockMessageFetch.mockResolvedValue({
-      id: MSG_ID,
-      groups: [{ groupid: GROUP_CLOSEST.id }],
-    })
-
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
-    await doLoggedInSubmit(result)
-
-    expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(
-      10,
-      GROUP_CLOSEST.id,
-      'replied'
-    )
-    expect(result.state.value).toBe(ReplyState.COMPLETED)
-    // A single-group post has a forced answer - no need to look up distance.
-    expect(mockGroupFetch).not.toHaveBeenCalled()
-  })
-})
-
 describe('handleCreateChat (via submit with logged-in user)', () => {
   function setupLoggedIn() {
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
-    mockMessageFetch.mockResolvedValue({
-      id: MSG_ID,
-      groups: [{ groupid: 100 }],
-    })
   }
 
   it('transitions to ERROR when replyToPost returns falsy', async () => {
@@ -1576,9 +1241,8 @@ describe('processing timeout', () => {
   it('falls back to COMPOSING after 30s stuck in a processing state', async () => {
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
-    // Message fetch never resolves — keeps state machine stuck in JOINING_GROUP
-    mockMessageFetch.mockImplementation(() => new Promise(() => {}))
+    // replyToPost never resolves — keeps state machine stuck in CREATING_CHAT
+    mockReplyToPostFn.mockImplementation(() => new Promise(() => {}))
 
     const { result } = mountComposable()
     result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
@@ -1620,7 +1284,6 @@ describe('processing timeout', () => {
 
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
     await result.onLoginSuccess()
     await flushPromises()
 
@@ -1697,7 +1360,6 @@ describe('processing timeout', () => {
 
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
     await result.onLoginSuccess()
     await flushPromises()
 
@@ -1737,19 +1399,12 @@ describe('reach gate (rippling-out reply eligibility)', () => {
   function setupLoggedIn() {
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
-    mockMessageFetch.mockResolvedValue({
-      id: MSG_ID,
-      groups: [{ groupid: 100 }],
-    })
   }
 
   const CLOSEST = 'closest to it first'
 
   it('no longer blocks a replyeligible=false reply — it lets the send proceed (held server-side)', async () => {
     await setupLoggedIn()
-    // The message the member is replying to is flagged not-yet-reachable by the server.
-    mockMessageById.mockReturnValue({ id: MSG_ID, replyeligible: false })
 
     const { result } = mountComposable()
     result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
@@ -1767,7 +1422,6 @@ describe('reach gate (rippling-out reply eligibility)', () => {
 
   it('does NOT block when replyeligible is true / absent (normal reply proceeds)', async () => {
     await setupLoggedIn()
-    mockMessageById.mockReturnValue({ id: MSG_ID }) // no replyeligible => eligible
 
     const { result } = mountComposable()
     result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
@@ -1826,11 +1480,87 @@ describe('reach gate (rippling-out reply eligibility)', () => {
     // Not the reach message — a different 403 must not be mislabelled as "closest first".
     expect(result.error.value).not.toContain(CLOSEST)
   })
+
+  describe('reply gate (428 from the send)', () => {
+    function setupLoggedIn() {
+      mockMeValue = { id: 10 }
+      mockMyidValue = 10
+    }
+
+    it('moves to REPLY_GATE instead of ERROR and keeps the reply', async () => {
+      await setupLoggedIn()
+      const gateErr = Object.assign(new Error('reply_gate'), {
+        status: 428,
+        response: { status: 428, data: { message: 'reply_gate' } },
+      })
+      mockReplyToPostFn.mockRejectedValue(gateErr)
+
+      const { result } = mountComposable()
+      result.setRefs({
+        form: makeFormRef(true),
+        chatButton: makeChatButtonRef(),
+      })
+      result.startTyping()
+      result.replyText.value = 'Hello'
+      await result.submit()
+      await flushPromises()
+
+      expect(result.state.value).toBe(ReplyState.REPLY_GATE)
+      expect(result.error.value).toBeNull()
+      expect(mockForceLogin.value).toBe(false)
+    })
+
+    it('sends the reply again once the gate is passed', async () => {
+      await setupLoggedIn()
+      const gateErr = Object.assign(new Error('reply_gate'), { status: 428 })
+      mockReplyToPostFn
+        .mockRejectedValueOnce(gateErr)
+        .mockResolvedValueOnce(MSG_ID)
+
+      const { result } = mountComposable()
+      result.setRefs({
+        form: makeFormRef(true),
+        chatButton: makeChatButtonRef(),
+      })
+      result.startTyping()
+      result.replyText.value = 'Hello'
+      await result.submit()
+      await flushPromises()
+      expect(result.state.value).toBe(ReplyState.REPLY_GATE)
+
+      await result.onGatePassed()
+      await flushPromises()
+      expect(mockReplyToPostFn).toHaveBeenCalledTimes(2)
+      expect(result.state.value).toBe(ReplyState.COMPLETED)
+    })
+
+    it('explains and goes back to composing when the gate is failed', async () => {
+      await setupLoggedIn()
+      const gateErr = Object.assign(new Error('reply_gate'), { status: 428 })
+      mockReplyToPostFn.mockRejectedValue(gateErr)
+
+      const { result } = mountComposable()
+      result.setRefs({
+        form: makeFormRef(true),
+        chatButton: makeChatButtonRef(),
+      })
+      result.startTyping()
+      result.replyText.value = 'Hello'
+      await result.submit()
+      await flushPromises()
+
+      result.onGateFailed()
+      expect(result.state.value).toBe(ReplyState.ERROR)
+      expect(result.error.value).toContain('replied to a lot of posts today')
+      expect(result.error.value).not.toContain('tomorrow')
+      expect(result.error.value).toContain('kept')
+    })
+  })
 })
 
 // ============================================================
 // Error classification (isNotInReachError / isAuthError), exercised through the
-// catch block of handleJoinGroup, handleCreateChat and handleAuthentication.
+// catch block of handleCreateChat and handleAuthentication.
 // ============================================================
 
 describe('error classification', () => {
@@ -1937,7 +1667,6 @@ describe('error classification', () => {
   async function submitLoggedIn() {
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
     const { result } = mountComposable()
     result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
     result.startTyping()
@@ -1947,13 +1676,6 @@ describe('error classification', () => {
     await flushPromises()
     return { result, callback }
   }
-
-  it.each(rows)('handleJoinGroup: %s', async (_name, err, outcome) => {
-    mockMessageFetch.mockRejectedValue(err)
-    const { result, callback } = await submitLoggedIn()
-    expectOutcome(result, outcome)
-    expect(callback).toHaveBeenCalledTimes(1)
-  })
 
   it.each(rows)('handleCreateChat: %s', async (_name, err, outcome) => {
     mockReplyToPostFn.mockRejectedValue(err)
@@ -2043,155 +1765,8 @@ describe('error classification', () => {
 })
 
 // ============================================================
-// closestGroupToReplier edge cases
+// submit: email revalidation and late refs
 // ============================================================
-
-describe('closestGroupToReplier edge cases', () => {
-  async function joinWith({ me, groups, fetchImpl }) {
-    mockMeValue = me
-    mockMyidValue = 10
-    mockMyGroupsValue = {}
-    mockMessageFetch.mockResolvedValue({ id: MSG_ID, groups })
-    mockGroupFetch.mockImplementation(
-      fetchImpl || (() => Promise.resolve(null))
-    )
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
-    result.startTyping()
-    result.replyText.value = 'Hello'
-    await result.submit()
-    await flushPromises()
-    return result
-  }
-
-  const G = (id, lat, lng) => ({ id, lat, lng })
-
-  it.each([
-    [
-      'single group: forced, no store lookup',
-      { id: 10, lat: 51.5, lng: -0.1 },
-      [{ groupid: 5 }],
-      null,
-      5,
-      false,
-    ],
-    [
-      'no replier location: last group',
-      { id: 10 },
-      [{ groupid: 5 }, { groupid: 6 }],
-      null,
-      6,
-      false,
-    ],
-    [
-      'replier lat/lng both 0: last group',
-      { id: 10, lat: 0, lng: 0 },
-      [{ groupid: 5 }, { groupid: 6 }],
-      null,
-      6,
-      false,
-    ],
-    [
-      'store returns null for some groups: nearest of the rest',
-      { id: 10, lat: 51.5, lng: -0.1 },
-      [{ groupid: 5 }, { groupid: 6 }, { groupid: 7 }],
-      (id) =>
-        Promise.resolve(
-          { 5: null, 6: G(6, 55.9, -3.2), 7: G(7, 52.5, -1.9) }[id]
-        ),
-      7,
-      true,
-    ],
-    [
-      'store returns null for all groups: fallback to last',
-      { id: 10, lat: 51.5, lng: -0.1 },
-      [{ groupid: 5 }, { groupid: 6 }],
-      () => Promise.resolve(null),
-      6,
-      true,
-    ],
-    [
-      'all milesAway null (groups lack lat/lng): fallback to last',
-      { id: 10, lat: 51.5, lng: -0.1 },
-      [{ groupid: 5 }, { groupid: 6 }],
-      (id) => Promise.resolve({ id }),
-      6,
-      true,
-    ],
-    [
-      'one group without lat/lng is skipped',
-      { id: 10, lat: 51.5, lng: -0.1 },
-      [{ groupid: 5 }, { groupid: 6 }],
-      (id) => Promise.resolve({ 5: { id: 5 }, 6: G(6, 55.9, -3.2) }[id]),
-      6,
-      true,
-    ],
-  ])('%s', async (_n, me, groups, fetchImpl, expectedId, expectLookup) => {
-    await joinWith({ me, groups, fetchImpl })
-    expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(
-      10,
-      expectedId,
-      'replied'
-    )
-    expect(mockGroupFetch).toHaveBeenCalledTimes(
-      expectLookup ? groups.length : 0
-    )
-  })
-
-  it('handles a null myGroups (treated as not a member)', async () => {
-    mockMeValue = { id: 10 }
-    mockMyidValue = 10
-    mockMyGroupsValue = null
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
-    result.startTyping()
-    result.replyText.value = 'Hello'
-    await result.submit()
-    await flushPromises()
-    expect(mockAuthStore.joinGroup).toHaveBeenCalledWith(10, 100, 'replied')
-  })
-})
-
-// ============================================================
-// handleJoinGroup / submit edge cases
-// ============================================================
-
-describe('handleJoinGroup guards', () => {
-  it('no myid: handleAuthError and callback', async () => {
-    mockMeValue = { id: 10 }
-    mockMyidValue = null
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
-    result.startTyping()
-    result.replyText.value = 'Hello'
-    const cb = vi.fn()
-    await result.submit(cb)
-    await flushPromises()
-    expect(result.state.value).toBe(ReplyState.AUTHENTICATING)
-    expect(mockForceLogin.value).toBe(true)
-    expect(cb).toHaveBeenCalledTimes(1)
-  })
-
-  it.each([
-    ['groups undefined', { id: MSG_ID }],
-    ['groups empty', { id: MSG_ID, groups: [] }],
-    ['message null', null],
-  ])('ERROR when %s', async (_n, msg) => {
-    mockMeValue = { id: 10 }
-    mockMyidValue = 10
-    mockMessageFetch.mockResolvedValue(msg)
-    const { result } = mountComposable()
-    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
-    result.startTyping()
-    result.replyText.value = 'Hello'
-    const cb = vi.fn()
-    await result.submit(cb)
-    await flushPromises()
-    expect(result.state.value).toBe(ReplyState.ERROR)
-    expect(result.error.value).toBe('Message has no groups')
-    expect(cb).toHaveBeenCalledTimes(1)
-  })
-})
 
 describe('submit: email revalidation and late refs', () => {
   function anonymous() {
@@ -2250,7 +1825,6 @@ describe('submit: email revalidation and late refs', () => {
   it('waits for a late chat button ref instead of failing', async () => {
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
     const { result } = mountComposable()
     result.setRefs({ form: makeFormRef(true) })
     result.startTyping()
@@ -2274,7 +1848,6 @@ describe('handleCreateChat outcomes', () => {
   async function send(replyResult, { newUser = false } = {}) {
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
     mockReplyToPostFn.mockResolvedValue(replyResult)
     const { result } = mountComposable()
     result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
@@ -2324,15 +1897,11 @@ describe('handleCreateChat outcomes', () => {
 // ============================================================
 
 describe('onLoginSuccess', () => {
-  it('falls back to COMPOSING if resuming from AUTHENTICATING throws', async () => {
-    mockMyidValue = null // handleJoinGroup -> handleAuthError -> sets forceLogin
-    const throwing = customRef(() => ({
-      get: () => false,
-      set: () => {
-        throw new Error('boom')
-      },
-    }))
-    mockAuthStore.forceLogin = throwing
+  it('resumes straight to creating the chat after login from AUTHENTICATING', async () => {
+    // There is no join step: a signed-in member goes directly to the chat.
+    mockMeValue = { id: 10 }
+    mockMyidValue = 10
+    mockReplyToPostFn.mockResolvedValue(MSG_ID)
     const { result } = mountComposable()
     result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
     result.startTyping()
@@ -2340,7 +1909,8 @@ describe('onLoginSuccess', () => {
     result.state.value = ReplyState.AUTHENTICATING
     await result.onLoginSuccess()
     await flushPromises()
-    expect(result.state.value).toBe(ReplyState.COMPOSING)
+    expect(mockReplyToPostFn).toHaveBeenCalled()
+    expect(result.state.value).toBe(ReplyState.COMPLETED)
   })
 })
 
@@ -2528,7 +2098,6 @@ describe('helpers and lifecycle', () => {
   it('saveReplyToStore (via submit) appends collection times and source', async () => {
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
     const { result } = mountComposable()
     result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
     result.setReplySource('browse')
@@ -2550,7 +2119,6 @@ describe('helpers and lifecycle', () => {
   it('saveReplyToStore (via submit) keeps the photo for the send', async () => {
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
     const { result } = mountComposable()
     result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
     result.startTyping()
@@ -2620,11 +2188,6 @@ describe('flow telemetry', () => {
   function loggedInReady(extra = {}) {
     mockMeValue = { id: 10 }
     mockMyidValue = 10
-    mockMyGroupsValue = { 0: { id: 100 } }
-    mockMessageFetch.mockResolvedValue({
-      id: MSG_ID,
-      groups: [{ groupid: 100 }],
-    })
     const m = mountComposable()
     m.result.setRefs({
       form: makeFormRef(true),

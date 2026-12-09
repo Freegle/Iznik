@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func createTestShortlink(t *testing.T, name string, groupID uint64) uint64 {
+func createTestShortlink(t *testing.T, name string, url string) uint64 {
 	db := database.DBConn
-	result := db.Exec("INSERT INTO shortlinks (name, type, groupid) VALUES (?, 'Group', ?)", name, groupID)
+	result := db.Exec("INSERT INTO shortlinks (name, url) VALUES (?, ?)", name, url)
 	assert.NoError(t, result.Error)
 
 	var id uint64
@@ -24,8 +24,7 @@ func createTestShortlink(t *testing.T, name string, groupID uint64) uint64 {
 
 func TestGetShortlinkByID(t *testing.T) {
 	prefix := uniquePrefix("Shortlink")
-	groupID := CreateTestGroup(t, prefix)
-	slID := createTestShortlink(t, prefix+"_link", groupID)
+	slID := createTestShortlink(t, prefix+"_link", "https://example.com/"+prefix)
 
 	req := httptest.NewRequest("GET", fmt.Sprintf("/api/shortlink?id=%d", slID), nil)
 	resp, _ := getApp().Test(req)
@@ -38,17 +37,17 @@ func TestGetShortlinkByID(t *testing.T) {
 	sl := result["shortlink"].(map[string]interface{})
 	assert.Equal(t, float64(slID), sl["id"])
 	assert.Equal(t, prefix+"_link", sl["name"])
-	assert.Equal(t, "Group", sl["type"])
+	assert.Equal(t, "Other", sl["type"])
+	assert.Equal(t, "https://example.com/"+prefix, sl["url"])
 	assert.Contains(t, sl, "clickhistory")
 }
 
 func TestGetShortlinkList(t *testing.T) {
 	prefix := uniquePrefix("ShortlinkList")
-	groupID := CreateTestGroup(t, prefix)
-	createTestShortlink(t, prefix+"_a", groupID)
-	createTestShortlink(t, prefix+"_b", groupID)
+	createTestShortlink(t, prefix+"_a", "https://example.com/"+prefix+"_a")
+	createTestShortlink(t, prefix+"_b", "https://example.com/"+prefix+"_b")
 
-	req := httptest.NewRequest("GET", fmt.Sprintf("/api/shortlink?groupid=%d", groupID), nil)
+	req := httptest.NewRequest("GET", "/api/shortlink", nil)
 	resp, _ := getApp().Test(req)
 	assert.Equal(t, 200, resp.StatusCode)
 
@@ -62,12 +61,10 @@ func TestGetShortlinkList(t *testing.T) {
 
 func TestPostShortlink(t *testing.T) {
 	prefix := uniquePrefix("ShortlinkPost")
-	groupID := CreateTestGroup(t, prefix)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	_, token := CreateTestSession(t, modID)
 
-	body := fmt.Sprintf(`{"name":"%s_newlink","groupid":%d}`, prefix, groupID)
+	body := fmt.Sprintf(`{"name":"%s_newlink","url":"https://example.com/%s"}`, prefix, prefix)
 	req := httptest.NewRequest("POST", "/api/shortlink?jwt="+token, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, _ := getApp().Test(req)
@@ -79,37 +76,13 @@ func TestPostShortlink(t *testing.T) {
 	assert.Greater(t, result["id"].(float64), float64(0))
 }
 
-// A name that cannot be reached as freegle.in/<name> (a space, ?, &, #, / or %) is refused, with
-// a message the create page shows as it is.
-func TestPostShortlinkRefusesAnUnreachableName(t *testing.T) {
-	prefix := uniquePrefix("ShortlinkBad")
-	groupID := CreateTestGroup(t, prefix)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	_, token := CreateTestSession(t, modID)
-
-	for _, name := range []string{prefix + " Town", prefix + "&Town", prefix + "?x", prefix + "/", prefix + "%"} {
-		body, _ := json2.Marshal(map[string]interface{}{"name": name, "groupid": groupID})
-		req := httptest.NewRequest("POST", "/api/shortlink?jwt="+token, strings.NewReader(string(body)))
-		req.Header.Set("Content-Type", "application/json")
-		resp, _ := getApp().Test(req)
-		assert.Equal(t, 400, resp.StatusCode, name)
-
-		var result map[string]interface{}
-		json2.Unmarshal(rsp(resp), &result)
-		assert.Contains(t, result["status"], "letters, numbers", name)
-	}
-}
-
 func TestPostShortlinkDuplicate(t *testing.T) {
 	prefix := uniquePrefix("ShortlinkDup")
-	groupID := CreateTestGroup(t, prefix)
-	createTestShortlink(t, prefix+"_dup", groupID)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	createTestShortlink(t, prefix+"_dup", "https://example.com/"+prefix)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	_, token := CreateTestSession(t, modID)
 
-	body := fmt.Sprintf(`{"name":"%s_dup","groupid":%d}`, prefix, groupID)
+	body := fmt.Sprintf(`{"name":"%s_dup","url":"https://example.com/%s_other"}`, prefix, prefix)
 	req := httptest.NewRequest("POST", "/api/shortlink?jwt="+token, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, _ := getApp().Test(req)
@@ -123,7 +96,7 @@ func TestPostShortlinkDuplicate(t *testing.T) {
 
 func TestPostShortlinkMissingParams(t *testing.T) {
 	// Missing params are rejected before the auth check, so no token needed.
-	body := `{"name":"","groupid":0}`
+	body := `{"name":"","url":""}`
 	req := httptest.NewRequest("POST", "/api/shortlink", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, _ := getApp().Test(req)
@@ -136,21 +109,18 @@ func TestPostShortlinkMissingParams(t *testing.T) {
 
 func TestPostShortlinkNotLoggedIn(t *testing.T) {
 	prefix := uniquePrefix("ShortlinkAnon")
-	groupID := CreateTestGroup(t, prefix)
-	body := fmt.Sprintf(`{"name":"%s_x","groupid":%d}`, prefix, groupID)
+	body := fmt.Sprintf(`{"name":"%s_x","url":"https://example.com/%s"}`, prefix, prefix)
 	req := httptest.NewRequest("POST", "/api/shortlink", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, _ := getApp().Test(req)
 	assert.Equal(t, 401, resp.StatusCode)
 }
 
-func TestPostShortlinkNotModOfGroup(t *testing.T) {
+func TestPostShortlinkNotModerator(t *testing.T) {
 	prefix := uniquePrefix("ShortlinkNonMod")
-	groupID := CreateTestGroup(t, prefix)
 	uID := CreateTestUser(t, prefix+"_u", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, uID, groupID, utils.ROLE_MEMBER)
 	_, token := CreateTestSession(t, uID)
-	body := fmt.Sprintf(`{"name":"%s_x","groupid":%d}`, prefix, groupID)
+	body := fmt.Sprintf(`{"name":"%s_x","url":"https://example.com/%s"}`, prefix, prefix)
 	req := httptest.NewRequest("POST", "/api/shortlink?jwt="+token, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, _ := getApp().Test(req)

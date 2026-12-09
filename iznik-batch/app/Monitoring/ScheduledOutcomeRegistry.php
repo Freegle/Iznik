@@ -3,7 +3,7 @@
 namespace App\Monitoring;
 
 use App\Models\ChatMessage;
-use App\Models\MessageGroup;
+use App\Models\Message;
 use App\Monitoring\Checks\BacklogCheck;
 use App\Monitoring\Checks\CallbackCheck;
 use App\Monitoring\Checks\FreshnessCheck;
@@ -36,9 +36,11 @@ class ScheduledOutcomeRegistry
         return array_merge([
             // ---- Fire-once: did it produce output this period? -------------
 
-            // stats:generate-daily (daily 02:30) writes one `stats` row per
-            // group/type for YESTERDAY. Strong fire-once signal. Only checked
-            // from 06:00 so the 02:30 run has comfortably completed.
+            // stats:generate-daily (daily 02:30) writes a `stats` row for
+            // YESTERDAY. Strong fire-once signal. Only checked from 06:00 so
+            // the 02:30 run has comfortably completed. The site is national
+            // now, so there is no per-community coverage to assert — one row
+            // is the whole signal.
             (new ProducedSinceCheck(
                 'stats:generate-daily',
                 'stats',
@@ -46,59 +48,7 @@ class ScheduledOutcomeRegistry
                 fn (CarbonInterface $now) => $now->copy()->setTimezone($tz)->startOfDay()->subDay(),
                 (int) config('freegle.monitoring.stats_daily_min_expected', 1),
             ))
-                ->describedAs('Per-group daily stats rows generated for yesterday')
-                ->inCategory('fire-once-output')
-                ->activeBetween(6, 24, $tz),
-
-            // The check above has a floor of 1, so it only says the 02:30 run started. That is
-            // the same shape that let the daily digest collapse for three days while its own
-            // check passed (see the digest window check below). Here the floor needs no
-            // guessing at all: stats:generate-daily writes for EVERY group, and over
-            // 2026-09-07..16 coverage was 507 of 507 on all ten days without exception, while
-            // the raw row count wandered between 4,227 and 4,395 with activity. So assert
-            // coverage rather than volume, and take the expected number from the groups table
-            // at check time - it then tracks communities being added or retired by itself.
-            (new CallbackCheck(
-                'stats:generate-daily coverage',
-                function (CarbonInterface $now) use ($tz) {
-                    $slug = 'stats:generate-daily coverage';
-                    $day = $now->copy()->setTimezone($tz)->startOfDay()->subDay()->toDateString();
-
-                    // Groups founded AFTER the day in question have no stats for it and must
-                    // not count against coverage. founded is NULL on a handful of the oldest
-                    // groups, which long pre-date any day this could check.
-                    $expected = DB::table('groups')
-                        ->where(function ($q) use ($day) {
-                            $q->whereNull('founded')->orWhere('founded', '<', $day);
-                        })
-                        ->count();
-
-                    if ($expected === 0) {
-                        return OutcomeResult::skipped($slug, 'no groups existed on '.$day);
-                    }
-
-                    $covered = DB::table('stats')
-                        ->where('date', $day)
-                        ->distinct()
-                        ->count('groupid');
-
-                    if ($covered < $expected) {
-                        $missing = $expected - $covered;
-
-                        return OutcomeResult::breach(
-                            $slug,
-                            "daily stats cover {$covered} of {$expected} communities for {$day} - "
-                            ."{$missing} missing. The 02:30 run did not get through them all."
-                        );
-                    }
-
-                    return OutcomeResult::ok(
-                        $slug,
-                        "daily stats cover all {$expected} communities for {$day}"
-                    );
-                }
-            ))
-                ->describedAs('Every community got daily stats for yesterday')
+                ->describedAs('Daily stats row generated for yesterday')
                 ->inCategory('fire-once-output')
                 ->activeBetween(6, 24, $tz),
 
@@ -119,36 +69,6 @@ class ScheduledOutcomeRegistry
                 ->enabledWhen(fn () => trim((string) config('freegle.digest.daily_allowlist', '')) !== '')
                 ->activeBetween(13, 24, $tz),
 
-            // tn:sync (every ten seconds) ingests TrashNothing posts into `messages`,
-            // stamping messages.tnpostid. TN is a high-volume feed, so a window
-            // with NO post at all means either TN is down/returning nothing or
-            // our ingestion is failing every cycle — the two cases this alert
-            // exists for. TNSyncCommand::alertIfSyncStale() covers the same
-            // ground from the inside, but only fires if the command completes a
-            // run; this check fires from a separate command, so it still alerts
-            // when tn:sync is crashing in a loop, wedged on its lock, or not
-            // being scheduled at all.
-            //
-            // ProducedSinceCheck (not FreshnessCheck) so the query is bounded:
-            // `messages` is huge and `WHERE tnpostid IS NOT NULL` matches years
-            // of rows, so a MAX(arrival) over it is expensive. Counting inside
-            // the window lets the (arrival, ...) index do the work.
-            //
-            // Gated on the API-ingestion flag: while it is off, posts arrive via
-            // the V1 email path, which this app does not own.
-            (new ProducedSinceCheck(
-                'tn:sync (posts)',
-                'messages',
-                'arrival',
-                fn (CarbonInterface $now) => $now->copy()->subHours(
-                    (int) config('freegle.monitoring.tn_posts_max_age_hours', 6)
-                ),
-                (int) config('freegle.monitoring.tn_posts_min_expected', 1),
-                fn ($q) => $q->whereNotNull('tnpostid'),
-            ))
-                ->describedAs('TrashNothing posts still being ingested from the TN API')
-                ->inCategory('cursor-staleness')
-                ->enabledWhen(fn () => (bool) config('freegle.trashnothing.ingest_posts_via_api')),
             // The check above asks only "did ANY daily digest go out today?", floor 1. That is
             // a liveness check, and a liveness check cannot see a collapse. On 2026-09-15..17
             // the daily run fell to a thirteenth of its throughput and ran around the clock -
@@ -347,28 +267,26 @@ class ScheduledOutcomeRegistry
 
             // messages:contentcheck (every minute) promotes/blocks Pending
             // posts and always stamps contentcheck_checked_at. A Pending,
-            // un-checked, undeleted post whose message+user are live (mirrors
-            // the worker's exact join) that has sat past $backlogMin = a stalled
+            // un-checked, undeleted post whose user is live (mirrors the
+            // worker's exact join) that has sat past $backlogMin = a stalled
             // moderation pipeline. The predicates exclude rows the worker skips
-            // (deleted message / null fromuser / held-by-a-mod) so they don't
+            // (deleted / null fromuser / held-by-a-mod) so they don't
             // false-alarm: a held post is deliberately pulled back for review and
             // is never checked until a mod releases it, so it can sit indefinitely.
             (new BacklogCheck(
                 'messages:contentcheck',
-                'messages_groups as mg',
-                'mg.arrival',
+                'messages',
+                'arrival',
                 $backlogMin,
                 fn ($q) => $q
-                    ->join('messages as m', 'm.id', '=', 'mg.msgid')
-                    ->join('users as u', 'u.id', '=', 'm.fromuser')
-                    ->where('mg.collection', MessageGroup::COLLECTION_PENDING)
-                    ->whereNull('mg.contentcheck_checked_at')
-                    ->where('mg.deleted', 0)
-                    ->whereNull('mg.heldby')
-                    ->whereNull('m.deleted')
-                    ->whereNotNull('m.fromuser')
+                    ->join('users as u', 'u.id', '=', 'messages.fromuser')
+                    ->where('messages.collection', Message::COLLECTION_PENDING)
+                    ->whereNull('messages.contentcheck_checked_at')
+                    ->whereNull('messages.deleted')
+                    ->whereNull('messages.heldby')
+                    ->whereNotNull('messages.fromuser')
                     ->whereNull('u.deleted'),
-                key: 'msgid',
+                key: 'id',
             ))
                 ->describedAs('Content-check moderation queue not backing up')
                 ->inCategory('cursor-staleness'),
@@ -391,23 +309,6 @@ class ScheduledOutcomeRegistry
                     ->whereRaw('NOT '.ChatMessage::heldOrReleasedSinceSql('chat_messages'), [$cutoff, $cutoff]),
             ))
                 ->describedAs('Incoming chat-message processing queue not backing up')
-                ->inCategory('cursor-staleness'),
-
-            // memberships:process (every minute) clears processingrequired on
-            // every history row it visits. A row still flagged past $backlogMin
-            // = welcome-mail / review processing is stuck. added is the join
-            // date, and a backfill writes rows dated from joins months ago, so
-            // only rows that joined within the last day count: a stuck worker
-            // still leaves those behind.
-            (new BacklogCheck(
-                'memberships:process',
-                'memberships_history',
-                'added',
-                $backlogMin,
-                fn ($q) => $q->where('processingrequired', 1)
-                    ->where('added', '>=', now()->subDay()),
-            ))
-                ->describedAs('Membership-history processing queue not backing up')
                 ->inCategory('cursor-staleness'),
 
             // users:process-exports (every minute) sets completed when a GDPR

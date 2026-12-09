@@ -2,17 +2,16 @@ package communityevent
 
 import (
 	"errors"
+	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/localreach"
 	"github.com/freegle/iznik-server-go/lockdown"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/newsfeed"
-	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
-	"log"
 	"os"
 	"strconv"
 	"sync"
@@ -37,7 +36,10 @@ type CommunityEvent struct {
 	Description    string               `json:"description"`
 	Timecommitment string               `json:"timecommitment"`
 	Added          time.Time            `json:"added"`
-	Groups         []uint64             `json:"groups" gorm:"-"`
+	Lat            *float64             `json:"lat"`
+	Lng            *float64             `json:"lng"`
+	Reachminutes   *int                 `json:"reachminutes"`
+	Reachmiles     *float64             `json:"reachmiles"`
 	Image          *CommunityEventImage `json:"image" gorm:"-"`
 	Dates          []CommunityEventDate `json:"dates" gorm:"-"`
 	Canmodify      bool                 `json:"canmodify" gorm:"-"`
@@ -52,83 +54,47 @@ func List(c *fiber.Ctx) error {
 
 	db := database.DBConn
 	pending := c.Query("pending") == "true"
-
-	memberships := user.GetMemberships(myid)
-	var groupids []uint64
-	for _, membership := range memberships {
-		groupids = append(groupids, membership.Groupid)
-	}
+	start := time.Now().Format("2006-01-02")
 
 	var ids []uint64
 
 	if pending {
-		// Return only pending events on groups where the user is Owner/Moderator.
-		// Must join communityevents_dates and filter to future events.
-		modGroupIDs := user.GetActiveModGroupIDs(myid)
-
-		if len(modGroupIDs) > 0 {
-			start := time.Now().Format("2006-01-02")
+		// Pending events are a national moderation queue, not scoped to a community.
+		if auth.IsModerator(myid) {
 			db.Table("communityevents").
 				Select("DISTINCT communityevents.id").
-				Joins("INNER JOIN communityevents_groups ON communityevents.id = communityevents_groups.eventid").
 				Joins("INNER JOIN communityevents_dates ON communityevents_dates.eventid = communityevents.id").
-				Where("groupid IN (?) AND communityevents.deleted = 0 AND pending = 1 AND communityevents_dates.end >= ?", modGroupIDs, start).
+				Where("communityevents.deleted = 0 AND pending = 1 AND communityevents_dates.end >= ?", start).
 				Order("communityevents_dates.end ASC").
 				Pluck("id", &ids)
 		}
-	} else if len(groupids) > 0 {
-		start := time.Now().Format("2006-01-02")
+	} else {
+		loc := user.GetLatLng(myid)
+		lat, lng := float64(loc.Lat), float64(loc.Lng)
 
-		db.Table("communityevents").
+		query := db.Table("communityevents").
 			Select("DISTINCT communityevents.id").
-			Joins("INNER JOIN communityevents_groups ON communityevents.id = communityevents_groups.eventid").
 			Joins("LEFT JOIN communityevents_dates ON communityevents.id = communityevents_dates.eventid").
 			Joins("LEFT JOIN users ON communityevents.userid = users.id").
-			Where("groupid IN (?) AND end IS NOT NULL AND end >= ? AND communityevents.deleted = 0 AND (pending = 0 OR communityevents.userid = ?) AND users.deleted IS NULL",
-				groupids, start, myid).
-			Order("end ASC").
-			Pluck("id", &ids)
+			Where("end IS NOT NULL AND end >= ? AND communityevents.deleted = 0 AND (pending = 0 OR communityevents.userid = ?) AND users.deleted IS NULL",
+				start, myid)
+
+		// A member sees the events whose reach covers them, nearest first, and always
+		// their own. With no location there is nothing to measure from, so only their own.
+		if lat != 0 || lng != 0 {
+			within, args := localreach.Within("communityevents", lat, lng)
+			query = query.Where("(communityevents.userid = ? OR ("+within+"))", append([]interface{}{myid}, args...)...).
+				Order(localreach.Nearest("communityevents", lat, lng))
+		} else {
+			query = query.Where("communityevents.userid = ?", myid).Order("end ASC")
+		}
+
+		query.Pluck("id", &ids)
 	}
 
 	if len(ids) > 0 {
 		return c.JSON(ids)
 	} else {
-		return c.JSON(make([]string, 0))
-	}
-}
-
-func ListGroup(c *fiber.Ctx) error {
-	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
-
-	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "Invalid groupid")
-	}
-
-	db := database.DBConn
-
-	// Allow the logged-in creator to see their own pending event on the group page,
-	// matching List's behaviour: `pending = 0 OR communityevents.userid = myid`.
-	// Anonymous requests (myid = 0) only see approved events.
-	myid := user.WhoAmI(c)
-
-	var ids []uint64
-
-	start := time.Now().Format("2006-01-02")
-
-	db.Table("communityevents").
-		Select("DISTINCT communityevents.id").
-		Joins("LEFT JOIN communityevents_groups ON communityevents.id = communityevents_groups.eventid").
-		Joins("LEFT JOIN communityevents_dates ON communityevents.id = communityevents_dates.eventid").
-		Joins("LEFT JOIN users ON communityevents.userid = users.id").
-		Where("groupid = ? AND end IS NOT NULL AND end >= ? AND communityevents.deleted = 0 AND (pending = 0 OR communityevents.userid = ?) AND users.deleted IS NULL",
-			id, start, myid).
-		Order("end ASC").
-		Pluck("id", &ids)
-
-	if len(ids) > 0 {
-		return c.JSON(ids)
-	} else {
-		// Force [] rather than null to be returned.
 		return c.JSON(make([]string, 0))
 	}
 }
@@ -138,7 +104,6 @@ func Single(c *fiber.Ctx) error {
 	var communityevent CommunityEvent
 	var image CommunityEventImage
 	var found bool
-	var groups []uint64
 	var dates []CommunityEventDate
 	imageDomain := os.Getenv("IMAGE_DOMAIN")
 
@@ -186,14 +151,6 @@ func Single(c *fiber.Ctx) error {
 		go func() {
 			defer wg.Done()
 
-			db.Table("communityevents_groups").Where("eventid = ?", id).Pluck("groupid", &groups)
-		}()
-
-		wg.Add(1)
-
-		go func() {
-			defer wg.Done()
-
 			db.Table("communityevents_dates").Where("eventid = ?", id).Scan(&dates)
 		}()
 
@@ -204,11 +161,6 @@ func Single(c *fiber.Ctx) error {
 				communityevent.Image = &image
 			}
 
-			if groups == nil {
-				groups = make([]uint64, 0)
-			}
-			communityevent.Groups = groups
-
 			if dates == nil {
 				dates = make([]CommunityEventDate, 0)
 			}
@@ -217,6 +169,12 @@ func Single(c *fiber.Ctx) error {
 			myid := user.WhoAmI(c)
 			if myid > 0 {
 				communityevent.Canmodify = canModify(myid, communityevent.ID)
+			}
+
+			// The centre is usually the poster's own location, so only someone who can
+			// edit the event sees it. Everyone else gets the free-text location.
+			if !communityevent.Canmodify {
+				communityevent.Lat, communityevent.Lng = nil, nil
 			}
 
 			return c.JSON(communityevent)
@@ -236,32 +194,7 @@ func canModify(myid uint64, eventID uint64) bool {
 		return true
 	}
 
-	return isModerator(myid, eventID)
-}
-
-func isModerator(myid uint64, eventID uint64) bool {
-	if user.IsAdminOrSupport(myid) {
-		return true
-	}
-
-	// Single query to check if user is moderator/owner of any linked group.
-	db := database.DBConn
-	var count int64
-	db.Table("memberships m").
-		Joins("INNER JOIN communityevents_groups ceg ON ceg.groupid = m.groupid").
-		Where("ceg.eventid = ? AND m.userid = ? AND m.collection = ? AND m.role IN (?, ?)",
-			eventID, myid, utils.COLLECTION_APPROVED, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
-		Count(&count)
-
-	return count > 0
-}
-
-// isMemberOfGroup checks if a user has an approved membership in the given group.
-func isMemberOfGroup(myid uint64, groupid uint64) bool {
-	db := database.DBConn
-	var count int64
-	db.Table("memberships").Where("userid = ? AND groupid = ? AND collection = ?", myid, groupid, utils.COLLECTION_APPROVED).Count(&count)
-	return count > 0
+	return auth.IsModerator(myid)
 }
 
 type CreateRequest struct {
@@ -272,7 +205,11 @@ type CreateRequest struct {
 	Contactemail string `json:"contactemail"`
 	Contacturl   string `json:"contacturl"`
 	Description  string `json:"description"`
-	GroupID      uint64 `json:"groupid"`
+	// Where the event is shown around, if not the poster's own location.
+	Lat *float64 `json:"lat,omitempty"`
+	Lng *float64 `json:"lng,omitempty"`
+	// How far it is shown, as a drive time; the density cap at the centre if absent.
+	Reachminutes *int `json:"reachminutes,omitempty"`
 }
 
 // Create handles POST /communityevent - create a new community event.
@@ -298,11 +235,9 @@ func Create(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "title, location and description are required")
 	}
 
-	// Validate group membership if a group is provided (frontend may add groups separately via AddGroup).
-	if req.GroupID > 0 && !user.IsAdminOrSupport(myid) {
-		if !isMemberOfGroup(myid, req.GroupID) {
-			return fiber.NewError(fiber.StatusForbidden, "Not a member of the specified group")
-		}
+	reach, ok := localreach.Resolve(myid, req.Lat, req.Lng, req.Reachminutes)
+	if !ok {
+		return fiber.NewError(fiber.StatusBadRequest, "We need to know where the event is - please add a postcode")
 	}
 
 	db := database.DBConn
@@ -321,6 +256,9 @@ func Create(c *fiber.Ctx) error {
 		"contacturl":   req.Contacturl,
 		"description":  req.Description,
 	}
+	for k, v := range reach.Columns() {
+		row[k] = v
+	}
 	if err := db.Table("communityevents").Create(row).Error; err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to create community event")
 	}
@@ -331,32 +269,27 @@ func Create(c *fiber.Ctx) error {
 	idInt, _ := row["@id"].(int64)
 	id := uint64(idInt)
 
-	if id > 0 && req.GroupID > 0 {
-		db.Table("communityevents_groups").Clauses(clause.Insert{Modifier: "IGNORE"}).Create(map[string]interface{}{
-			"eventid": id,
-			"groupid": req.GroupID,
-		})
-	}
-
 	return c.JSON(fiber.Map{"id": id})
 }
 
 type PatchRequest struct {
-	ID           uint64  `json:"id"`
-	Action       string  `json:"action"`
-	Title        *string `json:"title,omitempty"`
-	Location     *string `json:"location,omitempty"`
-	Pending      *bool   `json:"pending,omitempty"`
-	Contactname  *string `json:"contactname,omitempty"`
-	Contactphone *string `json:"contactphone,omitempty"`
-	Contactemail *string `json:"contactemail,omitempty"`
-	Contacturl   *string `json:"contacturl,omitempty"`
-	Description  *string `json:"description,omitempty"`
-	GroupID      uint64  `json:"groupid"`
-	DateID       uint64  `json:"dateid"`
-	PhotoID      uint64  `json:"photoid"`
-	Start        string  `json:"start"`
-	End          string  `json:"end"`
+	ID           uint64   `json:"id"`
+	Action       string   `json:"action"`
+	Title        *string  `json:"title,omitempty"`
+	Location     *string  `json:"location,omitempty"`
+	Pending      *bool    `json:"pending,omitempty"`
+	Contactname  *string  `json:"contactname,omitempty"`
+	Contactphone *string  `json:"contactphone,omitempty"`
+	Contactemail *string  `json:"contactemail,omitempty"`
+	Contacturl   *string  `json:"contacturl,omitempty"`
+	Description  *string  `json:"description,omitempty"`
+	Lat          *float64 `json:"lat,omitempty"`
+	Lng          *float64 `json:"lng,omitempty"`
+	Reachminutes *int     `json:"reachminutes,omitempty"`
+	DateID       uint64   `json:"dateid"`
+	PhotoID      uint64   `json:"photoid"`
+	Start        string   `json:"start"`
+	End          string   `json:"end"`
 }
 
 // Update handles PATCH /communityevent - update a community event.
@@ -420,7 +353,7 @@ func Update(c *fiber.Ctx) error {
 	// A moderator holding this event has an exclusive claim on it. Only block other
 	// MODERATORS: canModify also passes the event's owner, and a mod hold must not
 	// stop an owner editing their own event. Release remains available below.
-	if req.Action != "Release" && isModerator(myid, req.ID) {
+	if req.Action != "Release" && auth.IsModerator(myid) {
 		if holder, name := eventHeldByAnother(db, req.ID, myid); holder != 0 {
 			return heldByAnotherResponse(c, holder, name)
 		}
@@ -441,8 +374,8 @@ func Update(c *fiber.Ctx) error {
 	isApprove := req.Pending != nil && !*req.Pending && req.Action == "" &&
 		req.Title == nil && req.Location == nil && req.Contactname == nil &&
 		req.Contactphone == nil && req.Contactemail == nil && req.Contacturl == nil &&
-		req.Description == nil
-	if isApprove && isModerator(myid, req.ID) {
+		req.Description == nil && req.Lat == nil && req.Lng == nil && req.Reachminutes == nil
+	if isApprove && auth.IsModerator(myid) {
 		lockdown.CountApproval(myid)
 	} else if lockdown.GateMember(c, myid, "events") {
 		return nil
@@ -455,6 +388,11 @@ func Update(c *fiber.Ctx) error {
 	if req.Location != nil {
 		db.Table("communityevents").Where("id = ?", req.ID).Update("location", *req.Location)
 	}
+	if req.Lat != nil || req.Lng != nil || req.Reachminutes != nil {
+		if err := localreach.Update(db, "communityevents", "userid", req.ID, req.Lat, req.Lng, req.Reachminutes); err != nil {
+			return err
+		}
+	}
 	if req.Pending != nil {
 		// Approving out of moderation is terminal, so clear the hold with it rather
 		// than leaving the event pinned as "Held" forever.
@@ -463,6 +401,14 @@ func Update(c *fiber.Ctx) error {
 		} else {
 			db.Table("communityevents").Where("id = ?", req.ID).
 				Updates(map[string]interface{}{"pending": *req.Pending, "heldby": gorm.Expr("NULL")})
+
+			// Approved: the event is now publicly visible, so post it to the newsfeed.
+			var ownerID *uint64
+			db.Table("communityevents").Select("userid").Where("id = ?", req.ID).Scan(&ownerID)
+			if ownerID != nil && *ownerID > 0 {
+				eventID := req.ID
+				newsfeed.CreateNewsfeedEntry(newsfeed.TypeCommunityEvent, *ownerID, &eventID, nil)
+			}
 		}
 	}
 	if req.Contactname != nil {
@@ -483,38 +429,6 @@ func Update(c *fiber.Ctx) error {
 
 	// Process action
 	switch req.Action {
-	case "AddGroup":
-		if req.GroupID > 0 {
-			// Validate group membership: regular users must be a member of the group.
-			if !user.IsAdminOrSupport(myid) && !isMemberOfGroup(myid, req.GroupID) {
-				return fiber.NewError(fiber.StatusForbidden, "Not a member of the specified group")
-			}
-
-			db.Table("communityevents_groups").Clauses(clause.Insert{Modifier: "IGNORE"}).Create(map[string]interface{}{
-				"eventid": req.ID,
-				"groupid": req.GroupID,
-			})
-
-			// Side effects: create newsfeed entry and notify group moderators.
-			// 1. Create newsfeed entry for this community event.
-			var ownerID *uint64
-			db.Table("communityevents").Select("userid").Where("id = ?", req.ID).Scan(&ownerID)
-			if ownerID != nil && *ownerID > 0 {
-				eventID := req.ID
-				newsfeed.CreateNewsfeedEntry(newsfeed.TypeCommunityEvent, *ownerID, req.GroupID, &eventID, nil)
-			}
-
-			// 2. Notify group moderators via background task queue.
-			if err := queue.QueueTask(queue.TaskPushNotifyGroupMods, map[string]interface{}{
-				"group_id": req.GroupID,
-			}); err != nil {
-				log.Printf("Failed to queue push notification for group %d: %v", req.GroupID, err)
-			}
-		}
-	case "RemoveGroup":
-		if req.GroupID > 0 {
-			db.Table("communityevents_groups").Where("eventid = ? AND groupid = ?", req.ID, req.GroupID).Delete(nil)
-		}
 	case "AddDate":
 		db.Table("communityevents_dates").Create(map[string]interface{}{
 			"eventid": req.ID,
@@ -530,7 +444,7 @@ func Update(c *fiber.Ctx) error {
 			db.Table("communityevents_images").Where("id = ?", req.PhotoID).Update("eventid", req.ID)
 		}
 	case "Hold":
-		if isModerator(myid, req.ID) {
+		if auth.IsModerator(myid) {
 			// Don't take a hold off another mod - Release is how you do that.
 			if holder, name := eventHeldByAnother(db, req.ID, myid); holder != 0 {
 				return heldByAnotherResponse(c, holder, name)
@@ -538,7 +452,7 @@ func Update(c *fiber.Ctx) error {
 			db.Table("communityevents").Where("id = ?", req.ID).Update("heldby", myid)
 		}
 	case "Release":
-		if isModerator(myid, req.ID) {
+		if auth.IsModerator(myid) {
 			db.Table("communityevents").Where("id = ?", req.ID).Update("heldby", gorm.Expr("NULL"))
 		}
 	}

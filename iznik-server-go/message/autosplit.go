@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/gofiber/fiber/v2"
@@ -134,7 +135,8 @@ func ownerOrMod(db *gorm.DB, myid uint64, msgid uint64) error {
 	if fromuser == 0 {
 		return fiber.NewError(fiber.StatusNotFound, "Message not found")
 	}
-	if fromuser != myid && !isModForMessage(db, myid, msgid) {
+	// Moderators are a national pool, so any moderator may change any post.
+	if fromuser != myid && !auth.IsModerator(myid) {
 		return fiber.NewError(fiber.StatusForbidden, "Not your post")
 	}
 	return nil

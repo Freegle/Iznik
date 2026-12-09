@@ -2,7 +2,6 @@ import { defineStore } from 'pinia'
 import dayjs from 'dayjs'
 import api from '~/api'
 import { useAuthStore } from '~/stores/auth'
-import { useGroupStore } from '~/stores/group'
 import { useMessageStore } from '~/stores/message'
 import { useMiscStore } from '~/stores/misc'
 import { useUserStore } from '~/stores/user'
@@ -263,25 +262,18 @@ export const useChatStore = defineStore('chat', {
         this.listByChatMessageId[m.id] = m
       })
 
-      // V2 pattern: fetch user and group details by ID, then attach to messages.
+      // V2 pattern: fetch user details by ID, then attach to messages.
       const userStore = useUserStore()
-      const groupStore = useGroupStore()
 
       const userIds = new Set()
-      const groupIds = new Set()
 
       for (const m of deduped) {
         if (m.fromuserid) userIds.add(m.fromuserid)
         if (m.touserid) userIds.add(m.touserid)
-        if (m.groupid) groupIds.add(m.groupid)
-        if (m.groupidfrom) groupIds.add(m.groupidfrom)
       }
 
-      await Promise.all([
-        ...[...userIds].map((uid) => userStore.fetch(uid)),
-        ...[...groupIds].map((gid) => groupStore.fetch(gid)),
-      ])
-      if (seq !== reviewFetchSeq) return null
+      await Promise.all([...userIds].map((uid) => userStore.fetch(uid)))
+      if (seq !== reviewFetchSeq) return
 
       for (const m of deduped) {
         if (m.fromuserid) {
@@ -289,12 +281,6 @@ export const useChatStore = defineStore('chat', {
         }
         if (m.touserid) {
           m.touser = userStore.list[m.touserid] || null
-        }
-        if (m.groupid) {
-          m.group = groupStore.get(m.groupid) || null
-        }
-        if (m.groupidfrom) {
-          m.groupfrom = groupStore.get(m.groupidfrom) || null
         }
       }
 
@@ -536,12 +522,6 @@ export const useChatStore = defineStore('chat', {
       })
       this.fetchMessages(chatid)
     },
-    async commonGroups(chatid) {
-      return await api(this.config).chat.commonGroups(chatid)
-    },
-    async reportNoGroup(chatid, reason, comment) {
-      await api(this.config).chat.reportNoGroup(chatid, reason, comment)
-    },
     // Chat review moderation actions (approve/reject/hold/release/redact).
     async _sendChatMT(data) {
       // 404 means the message was already acted on (race condition with another mod).
@@ -600,16 +580,6 @@ export const useChatStore = defineStore('chat', {
             if (data && data.ret === 4) {
               // Don't log errors for banned users.
               logIt = false
-            } else if (
-              data &&
-              data.error === 403 &&
-              params?.chattype === 'User2Mod' &&
-              params?.userid
-            ) {
-              // Moderators may not start a chat with this member (a TrashNothing member
-              // who didn't choose the community). Expected, so not an error; the caller
-              // gets no id and says so.
-              logIt = false
             } else {
               logIt = true
             }
@@ -636,11 +606,9 @@ export const useChatStore = defineStore('chat', {
 
       return id
     },
-    async openChatToMods(groupid, userid) {
+    async openChatToMods() {
       const id = await this.openChat({
         chattype: 'User2Mod',
-        groupid,
-        userid,
       })
 
       return id
@@ -649,7 +617,6 @@ export const useChatStore = defineStore('chat', {
       // We might have a type override.
       const data = {
         chattype: params.chattype ? params.chattype : 'User2User',
-        groupid: params.groupid,
         userid: params.userid,
       }
 

@@ -1,6 +1,5 @@
 /**
- * The desktop Ask flow's postcode step. When the community near the postcode is closed
- * the Next button is hidden, so the page has to say why.
+ * The desktop Ask flow's postcode step. The Next button shows only for a valid postcode.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -28,9 +27,7 @@ vi.mock('~/composables/useCompose', async () => {
   return {
     setup: async () => ({
       initialPostcode: ref(''),
-      postcodeValid: ref(true),
-      noGroups: ref(false),
-      closed: ref(state.closed),
+      postcodeValid: ref(state.postcodeValid),
       group: ref(null),
     }),
     postcodeSelect: vi.fn(),
@@ -61,24 +58,23 @@ async function mountPage() {
   return wrapper
 }
 
-describe('ask/whereami: a closed community', () => {
+describe('ask/whereami: the next step', () => {
   beforeEach(() => {
-    state.closed = false
+    state.postcodeValid = true
   })
 
-  it('offers the next step when the community is open', async () => {
+  it('offers the next step for a valid postcode', async () => {
     const wrapper = await mountPage()
 
     expect(wrapper.find('.b-btn').exists()).toBe(true)
     expect(wrapper.find('.notice').exists()).toBe(false)
   })
 
-  it('says the community is closed when the next step is hidden', async () => {
-    state.closed = true
+  it('hides the next step until the postcode is valid', async () => {
+    state.postcodeValid = false
 
     const wrapper = await mountPage()
 
     expect(wrapper.find('.b-btn').exists()).toBe(false)
-    expect(wrapper.find('.notice').text().toLowerCase()).toContain('closed')
   })
 })

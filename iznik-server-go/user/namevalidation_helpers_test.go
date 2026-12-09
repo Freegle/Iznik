@@ -7,48 +7,31 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// ── IsExemptBySystemroleAndMod ────────────────────────────────────────────────
+// ── IsExemptBySystemrole ────────────────────────────────────────────────────
 
-func TestIsExemptBySystemroleAndMod_ModeratorRole(t *testing.T) {
-	assert.True(t, IsExemptBySystemroleAndMod(utils.SYSTEMROLE_MODERATOR, false))
+func TestIsExemptBySystemrole_ModeratorRole(t *testing.T) {
+	assert.True(t, IsExemptBySystemrole(utils.SYSTEMROLE_MODERATOR))
 }
 
-func TestIsExemptBySystemroleAndMod_SupportRole(t *testing.T) {
-	assert.True(t, IsExemptBySystemroleAndMod(utils.SYSTEMROLE_SUPPORT, false))
+func TestIsExemptBySystemrole_SupportRole(t *testing.T) {
+	assert.True(t, IsExemptBySystemrole(utils.SYSTEMROLE_SUPPORT))
 }
 
-func TestIsExemptBySystemroleAndMod_AdminRole(t *testing.T) {
-	assert.True(t, IsExemptBySystemroleAndMod(utils.SYSTEMROLE_ADMIN, false))
+func TestIsExemptBySystemrole_AdminRole(t *testing.T) {
+	assert.True(t, IsExemptBySystemrole(utils.SYSTEMROLE_ADMIN))
 }
 
-func TestIsExemptBySystemroleAndMod_UserRoleWithGroupMod(t *testing.T) {
-	// Ordinary user who is a group moderator is exempt.
-	assert.True(t, IsExemptBySystemroleAndMod(utils.SYSTEMROLE_USER, true))
+func TestIsExemptBySystemrole_UserRoleNotMod(t *testing.T) {
+	// Ordinary user is NOT exempt.
+	assert.False(t, IsExemptBySystemrole(utils.SYSTEMROLE_USER))
 }
 
-func TestIsExemptBySystemroleAndMod_UserRoleNotMod(t *testing.T) {
-	// Ordinary user who is not a group moderator is NOT exempt.
-	assert.False(t, IsExemptBySystemroleAndMod(utils.SYSTEMROLE_USER, false))
+func TestIsExemptBySystemrole_EmptyRoleNotMod(t *testing.T) {
+	assert.False(t, IsExemptBySystemrole(""))
 }
 
-func TestIsExemptBySystemroleAndMod_EmptyRoleNotMod(t *testing.T) {
-	// Empty systemrole and not a group mod: NOT exempt.
-	assert.False(t, IsExemptBySystemroleAndMod("", false))
-}
-
-func TestIsExemptBySystemroleAndMod_EmptyRoleIsGroupMod(t *testing.T) {
-	// Empty systemrole but is a group mod: exempt.
-	assert.True(t, IsExemptBySystemroleAndMod("", true))
-}
-
-func TestIsExemptBySystemroleAndMod_UnknownRoleNotMod(t *testing.T) {
-	// Unrecognised systemrole and not a mod: NOT exempt.
-	assert.False(t, IsExemptBySystemroleAndMod("Guest", false))
-}
-
-func TestIsExemptBySystemroleAndMod_UnknownRoleIsGroupMod(t *testing.T) {
-	// Unrecognised systemrole but is a group mod: exempt.
-	assert.True(t, IsExemptBySystemroleAndMod("Guest", true))
+func TestIsExemptBySystemrole_UnknownRoleNotMod(t *testing.T) {
+	assert.False(t, IsExemptBySystemrole("Guest"))
 }
 
 // ── normalise ─────────────────────────────────────────────────────────────────

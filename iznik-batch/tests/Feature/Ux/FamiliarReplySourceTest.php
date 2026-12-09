@@ -2,7 +2,6 @@
 
 namespace Tests\Feature\Ux;
 
-use App\Models\Group;
 use App\Models\Message;
 use App\Models\User;
 use App\Services\Ux\Sources\FamiliarReplySource;
@@ -25,8 +24,6 @@ class FamiliarReplySourceTest extends TestCase
     private const ARMS = ['control' => [0, 49], 'notify' => [50, 99]];
 
     private FamiliarReplySource $source;
-
-    private ?Group $group = null;
 
     protected function setUp(): void
     {
@@ -54,9 +51,7 @@ class FamiliarReplySourceTest extends TestCase
 
     private function makePost(): Message
     {
-        $this->group ??= $this->createTestGroup();
-
-        return $this->createTestMessage($this->createTestUser(), $this->group);
+        return $this->createTestMessage($this->createTestUser());
     }
 
     private function exposed(User $member, Message $post, string $arm, string $at): void

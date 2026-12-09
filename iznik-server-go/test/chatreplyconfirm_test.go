@@ -49,7 +49,6 @@ func ensureReplyConfirmColumns(t *testing.T) {
 }
 
 type replyConfirmFixture struct {
-	groupID      uint64
 	posterID     uint64
 	replierID    uint64
 	msgID        uint64
@@ -70,12 +69,11 @@ func newOfferFixture(t *testing.T, name string, subject string) replyConfirmFixt
 	ensureFreegleUser(t)
 
 	prefix := uniquePrefix(name)
-	groupID := CreateTestGroup(t, prefix)
-	f := replyConfirmFixture{groupID: groupID}
+	f := replyConfirmFixture{}
 	f.posterID = CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
 	f.replierID = CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
-	f.msgID = CreateTestMessage(t, f.posterID, groupID, subject+" ("+prefix+")", 51.5, -0.1)
-	f.chatID = CreateTestChatRoom(t, f.replierID, &f.posterID, nil, "User2User")
+	f.msgID = CreateTestMessage(t, f.posterID, subject+" ("+prefix+")", 51.5, -0.1)
+	f.chatID = CreateTestChatRoom(t, f.replierID, &f.posterID, "User2User")
 	_, f.posterToken = CreateTestSession(t, f.posterID)
 	_, f.replierToken = CreateTestSession(t, f.replierID)
 
@@ -305,7 +303,7 @@ func TestReplyConfirm_ANoWithdrawsTheReplyAndWhatTheReplierWroteAfterIt(t *testi
 func TestReplyConfirm_ANoLeavesOtherChatsAndLaterMessagesAlone(t *testing.T) {
 	f := newReplyConfirmFixture(t, "rcnoother")
 	otherPoster := CreateTestUser(t, uniquePrefix("rcnoother_op"), utils.SYSTEMROLE_USER)
-	otherChat := CreateTestChatRoom(t, f.replierID, &otherPoster, nil, "User2User")
+	otherChat := CreateTestChatRoom(t, f.replierID, &otherPoster, "User2User")
 
 	replyID := f.reply(t, "Is it still available?", true)
 
@@ -532,7 +530,7 @@ func TestReplyConfirm_EveryCountOfRepliesLeavesOutAHeldOrRefusedReply(t *testing
 		f := held()
 		f.reply(t, "Is it still available?", true)
 		otherPoster := CreateTestUser(t, uniquePrefix("rccount_op"), utils.SYSTEMROLE_USER)
-		otherChat := CreateTestChatRoom(t, f.replierID, &otherPoster, nil, "User2User")
+		otherChat := CreateTestChatRoom(t, f.replierID, &otherPoster, "User2User")
 		resp := postChatmessages(t, fmt.Sprintf("/api/chat/%d/message", otherChat), map[string]interface{}{"message": "Hello"}, f.replierToken)
 		require.Equal(t, 200, resp.StatusCode)
 
@@ -598,8 +596,6 @@ func (f replyConfirmFixture) posterView(t *testing.T, replyID uint64) map[string
 func TestReplyConfirm_ARippleHeldReplyIsNotAskedAbout(t *testing.T) {
 	db := database.DBConn
 	f := newReplyConfirmFixture(t, "rcripple")
-	CreateTestMembership(t, f.posterID, f.groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, f.replierID, f.groupID, utils.ROLE_MEMBER)
 	db.Exec(`UPDATE users SET settings = '{"mylocation":{"lat":51.5,"lng":-0.1}}' WHERE id = ?`, f.replierID)
 
 	// A reach that exists and does not cover the replier, far to the east.
@@ -654,8 +650,6 @@ func TestReplyConfirm_MyPostsDoesNotListAHeldReply(t *testing.T) {
 	}
 	reply := func(t *testing.T, subject string) (replyConfirmFixture, uint64) {
 		f := newOfferFixture(t, "rcmyposts", subject)
-		CreateTestMembership(t, f.posterID, f.groupID, utils.ROLE_MEMBER)
-		CreateTestMembership(t, f.replierID, f.groupID, utils.ROLE_MEMBER)
 
 		return f, f.reply(t, "Is it still available?", true)
 	}
@@ -712,11 +706,10 @@ func TestReplyConfirm_AnsweringIsNotCountedAsAFreegleChatPromptAnswer(t *testing
 
 	// A prompt of another kind is a poster answering Freegle's question in their own chat, and it counts.
 	prefix := uniquePrefix("rcmetricdelivery")
-	groupID := CreateTestGroup(t, prefix)
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
 	freegleID := CreateTestUser(t, prefix+"_freegle", utils.SYSTEMROLE_USER)
-	msgID := CreateTestMessage(t, posterID, groupID, "OFFER: metric test", 51.5, -0.1)
-	chatID := CreateTestChatRoom(t, freegleID, &posterID, nil, "User2User")
+	msgID := CreateTestMessage(t, posterID, "OFFER: metric test", 51.5, -0.1)
+	chatID := CreateTestChatRoom(t, freegleID, &posterID, "User2User")
 	chatMsgID := seedPrompt(t, chatID, freegleID, msgID, "delivery", deliveryOptions)
 	t.Cleanup(func() {
 		database.DBConn.Exec("DELETE FROM chat_prompts WHERE chatmsgid = ?", chatMsgID)
@@ -846,7 +839,7 @@ func TestReplyConfirm_AReplyInAChatWithSomeoneWhoDidNotPostIsNotAskedAbout(t *te
 	f := newReplyConfirmFixture(t, "rcelsewhere")
 	other := CreateTestUser(t, uniquePrefix("rcelsewhere")+"_other", utils.SYSTEMROLE_USER)
 	g := f
-	g.chatID = CreateTestChatRoom(t, f.replierID, &other, nil, "User2User")
+	g.chatID = CreateTestChatRoom(t, f.replierID, &other, "User2User")
 
 	g.reply(t, "Is it still available?", true)
 
@@ -890,7 +883,7 @@ func TestReplyConfirm_ListingChatsLooksTheFreegleAccountUpOnceWhenThereIsNone(t 
 	me := CreateTestUser(t, prefix+"_me", utils.SYSTEMROLE_USER)
 	for i := 0; i < 4; i++ {
 		other := CreateTestUser(t, fmt.Sprintf("%s_other%d", prefix, i), utils.SYSTEMROLE_USER)
-		chatID := CreateTestChatRoom(t, me, &other, nil, "User2User")
+		chatID := CreateTestChatRoom(t, me, &other, "User2User")
 		CreateTestChatMessage(t, chatID, other, "Hello")
 	}
 	_, token := CreateTestSession(t, me)
@@ -1014,10 +1007,7 @@ func TestReplyConfirm_ApprovingAHeldReplyShowsItsQuestionAndRejectingItDoesNot(t
 		require.Equal(t, 200, f.answer(t, p.Chatmsgid, f.replierToken, "yes"))
 		database.DBConn.Exec("UPDATE chat_messages SET processingrequired = 0, processingsuccessful = 1, reviewrequired = 1, "+
 			"reportreason = 'Spam' WHERE id = ?", replyID)
-		// The poster is on the moderator's community, so the held reply is in the moderator's review queue.
-		CreateTestMembership(t, f.posterID, f.groupID, utils.ROLE_MEMBER)
-		modID := CreateTestUser(t, uniquePrefix("rcmod"), utils.SYSTEMROLE_USER)
-		CreateTestMembership(t, modID, f.groupID, utils.ROLE_MODERATOR)
+		modID := CreateTestUser(t, uniquePrefix("rcmod"), utils.SYSTEMROLE_MODERATOR)
 		_, modToken := CreateTestSession(t, modID)
 
 		assert.NotContains(t, f.messageTypes(t, f.posterToken), "Prompt", "held: no question for the poster")

@@ -18,14 +18,12 @@ func TestMessagePatch_BadAIImageForceReject(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("badaiimg")
 
-	groupID := CreateTestGroup(t, prefix)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	PromoteTestUserToModerator(t, modID)
 	_, modToken := CreateTestSession(t, modID)
 
 	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, ownerID, groupID, "Test item "+prefix, 55.0, -1.0)
+	msgID := CreateTestMessage(t, ownerID, "Test item "+prefix, 55.0, -1.0)
 
 	aiName := "badai-" + prefix
 	aiUID := "freegletusd-test-" + aiName
@@ -62,14 +60,12 @@ func TestMessagePatch_NormalAIDeletionVote(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("normalaidel")
 
-	groupID := CreateTestGroup(t, prefix)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	PromoteTestUserToModerator(t, modID)
 	_, modToken := CreateTestSession(t, modID)
 
 	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, ownerID, groupID, "Test item "+prefix, 55.0, -1.0)
+	msgID := CreateTestMessage(t, ownerID, "Test item "+prefix, 55.0, -1.0)
 
 	aiName := "normalai-" + prefix
 	aiUID := "freegletusd-test-" + aiName

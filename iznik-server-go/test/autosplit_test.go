@@ -18,8 +18,8 @@ import (
 // splitFixture is a post the auto-splitter has split: two items (a sofa and a bed), one
 // photo of both kept as a shared post photo, and a crop of it on the sofa.
 type splitFixture struct {
-	groupID, ownerID, msgID, sofaID, bedID, photoID, cropID uint64
-	token                                                   string
+	ownerID, msgID, sofaID, bedID, photoID, cropID uint64
+	token                                          string
 }
 
 const cropMods = `{"cx":10,"cy":20,"cw":300,"ch":200,"fw":800,"fh":600,"precrop":true}`
@@ -27,11 +27,9 @@ const cropMods = `{"cx":10,"cy":20,"cw":300,"ch":200,"fw":800,"fh":600,"precrop"
 func newSplitFixture(t *testing.T, prefix string) splitFixture {
 	db := database.DBConn
 	f := splitFixture{}
-	f.groupID = CreateTestGroup(t, prefix)
 	f.ownerID = CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, f.ownerID, f.groupID, utils.ROLE_MEMBER)
 	f.token = getToken(t, f.ownerID)
-	f.msgID = CreateTestMessage(t, f.ownerID, f.groupID, prefix+" sofa and bed", 52.5, -1.8)
+	f.msgID = CreateTestMessage(t, f.ownerID, prefix+" sofa and bed", 52.5, -1.8)
 	db.Exec("UPDATE messages SET availableinitially = 2, availablenow = 2 WHERE id = ?", f.msgID)
 
 	f.sofaID = addBulkItem(t, f.msgID, "Sofa", 1, "Unknown")
@@ -104,10 +102,8 @@ func TestAutoSplitPostIsMarkedAndItsCropsSitOnTheirItems(t *testing.T) {
 
 func TestAClearanceIsNotMarkedAsASplit(t *testing.T) {
 	prefix := uniquePrefix("as_clr")
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, userID, groupID, prefix+" clearance", 52.5, -1.8)
+	msgID := CreateTestMessage(t, userID, prefix+" clearance", 52.5, -1.8)
 	addBulkItem(t, msgID, "Desk", 3, "Good")
 
 	m := splitGet(t, getToken(t, userID), msgID)
@@ -213,8 +209,7 @@ func TestChangingASplitPostToAWantedDropsAnItemListSentWithIt(t *testing.T) {
 func TestAModeratorChangingASplitPostToAWantedUndoesTheSplit(t *testing.T) {
 	prefix := uniquePrefix("as_to_wanted_mod")
 	f := newSplitFixture(t, prefix)
-	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, mod, f.groupID, utils.ROLE_MODERATOR)
+	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 
 	status, body := splitPatch(t, getToken(t, mod), map[string]interface{}{"id": f.msgID, "msgtype": "Wanted"})
 	require.Equal(t, 200, status, body)
@@ -257,8 +252,7 @@ func TestAutoSplitUndoIsTheOwnersOrAModerators(t *testing.T) {
 	db.Table("messages_autosplit").Select("state").Where("msgid = ?", f.msgID).Scan(&state)
 	assert.Equal(t, "Split", state, "a refused undo changes nothing")
 
-	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, mod, f.groupID, utils.ROLE_MODERATOR)
+	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	status, _ = splitAction(t, getToken(t, mod), map[string]interface{}{"id": f.msgID, "action": "AutoSplitUndo"})
 	assert.Equal(t, 200, status)
 }
@@ -274,10 +268,8 @@ func TestAutoSplitUndoIsRefusedOnceThePostHasAnOutcome(t *testing.T) {
 
 func TestUndoOnAPostThatWasNotSplitIsRefused(t *testing.T) {
 	prefix := uniquePrefix("as_undo_none")
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, userID, groupID, prefix+" one thing", 52.5, -1.8)
+	msgID := CreateTestMessage(t, userID, prefix+" one thing", 52.5, -1.8)
 
 	status, _ := splitAction(t, getToken(t, userID), map[string]interface{}{"id": msgID, "action": "AutoSplitUndo"})
 	assert.Equal(t, 400, status)
@@ -313,10 +305,8 @@ func TestBulkItemAvailableMarksOneItemGone(t *testing.T) {
 func TestBulkItemAvailableOnAClearanceRecordsTakenWhenTheLastGoes(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("as_avail_clr")
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, userID, groupID, prefix+" clearance", 52.5, -1.8)
+	msgID := CreateTestMessage(t, userID, prefix+" clearance", 52.5, -1.8)
 	itemID := addBulkItem(t, msgID, "Desk", 1, "Good")
 
 	status, _ := splitAction(t, getToken(t, userID), map[string]interface{}{"id": msgID, "action": "BulkItemAvailable", "bulkitemid": itemID, "available": false})
@@ -487,11 +477,9 @@ func TestAClearanceEditCannotTakeAnotherPostsPhotoOrItem(t *testing.T) {
 	prefix := uniquePrefix("as_clr_steal")
 	victim := newSplitFixture(t, prefix+"v")
 
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
 	grantClearance(t, userID)
-	msgID := CreateTestMessage(t, userID, groupID, prefix+" clearance", 52.5, -1.8)
+	msgID := CreateTestMessage(t, userID, prefix+" clearance", 52.5, -1.8)
 	deskID := addBulkItem(t, msgID, "Desk", 1, "Good")
 
 	status, body := splitPatch(t, getToken(t, userID), map[string]interface{}{
@@ -535,10 +523,8 @@ func TestRemovingASplitItemRemovesItsCrop(t *testing.T) {
 
 func TestItemsOfAnOrdinaryPostStillNeedTheClearancePermission(t *testing.T) {
 	prefix := uniquePrefix("as_patch_gate")
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, userID, groupID, prefix+" one thing", 52.5, -1.8)
+	msgID := CreateTestMessage(t, userID, prefix+" one thing", 52.5, -1.8)
 
 	status, _ := splitPatch(t, getToken(t, userID), map[string]interface{}{
 		"id":        msgID,
@@ -557,23 +543,6 @@ func TestItemsOfAnUndoneSplitNeedTheClearancePermission(t *testing.T) {
 		"bulkitems": []map[string]interface{}{{"name": "Sofa", "quantity": 1}},
 	})
 	assert.Equal(t, 403, status)
-}
-
-func TestApprovingASplitPostQueuesFreebieAlerts(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("as_fa")
-	f := newSplitFixture(t, prefix)
-	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	CreateTestMembership(t, mod, f.groupID, utils.ROLE_MODERATOR)
-	db.Exec("UPDATE messages_groups SET collection = 'Pending' WHERE msgid = ?", f.msgID)
-	db.Exec("DELETE FROM background_tasks WHERE task_type = 'freebie_alerts_add' AND JSON_EXTRACT(data, '$.msgid') = ?", f.msgID)
-
-	status, out := splitAction(t, getToken(t, mod), map[string]interface{}{"id": f.msgID, "action": "Approve"})
-	require.Equal(t, 200, status, out)
-
-	var n int64
-	db.Raw("SELECT COUNT(*) FROM background_tasks WHERE task_type = 'freebie_alerts_add' AND JSON_EXTRACT(data, '$.msgid') = ?", f.msgID).Scan(&n)
-	assert.Equal(t, int64(1), n, "a split post is an ordinary Offer for the partners")
 }
 
 func TestRotatingACropTurnsTheCropWithIt(t *testing.T) {

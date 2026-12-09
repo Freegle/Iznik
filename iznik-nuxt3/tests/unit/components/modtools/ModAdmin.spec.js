@@ -1,11 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { ref, reactive } from 'vue'
-import {
-  createMockAdminsStore,
-  createMockUserStore,
-  createMockGroupStore,
-} from '../../mocks/stores'
+import { createMockAdminsStore, createMockUserStore } from '../../mocks/stores'
 import ModAdmin from '~/modtools/components/ModAdmin.vue'
 
 // Create mock store instances
@@ -13,7 +9,6 @@ const mockAdminsStore = createMockAdminsStore({
   test: vi.fn().mockResolvedValue('test-token'),
 })
 const mockUserStore = createMockUserStore()
-const mockGroupStore = createMockGroupStore()
 const mockCheckWork = vi.fn()
 
 // Mock the store imports
@@ -23,10 +18,6 @@ vi.mock('~/stores/admins', () => ({
 
 vi.mock('~/stores/user', () => ({
   useUserStore: () => mockUserStore,
-}))
-
-vi.mock('~/stores/group', () => ({
-  useGroupStore: () => mockGroupStore,
 }))
 
 // Mock the composables
@@ -66,8 +57,9 @@ describe('ModAdmin', () => {
     subject: 'Test Admin',
     text: 'Test body',
     created: '2024-01-01',
-    groupid: 1,
     pending: true,
+    // Sent to the whole country unless a test gives it an area.
+    national: true,
   }
 
   function mountComponent(props = {}, adminOverrides = {}) {
@@ -168,11 +160,6 @@ describe('ModAdmin', () => {
       const wrapper = mountComponent()
       expect(wrapper.text()).toContain('1')
     })
-
-    it('displays group name', () => {
-      const wrapper = mountComponent()
-      expect(wrapper.text()).toContain('Test Group')
-    })
   })
 
   describe('expand/collapse', () => {
@@ -205,11 +192,6 @@ describe('ModAdmin', () => {
     it('gets admin from store using id prop', () => {
       mountComponent({ id: 123 })
       expect(mockAdminsStore.get).toHaveBeenCalledWith(123)
-    })
-
-    it('gets group name from group store', () => {
-      mountComponent()
-      expect(mockGroupStore.get).toHaveBeenCalledWith(1)
     })
 
     it('returns holder when admin has heldby', () => {
@@ -321,59 +303,12 @@ describe('ModAdmin', () => {
     })
   })
 
-  describe('guidance for local moderators', () => {
-    const guidance = 'Add your own names at the end and drop paragraph two.'
-
-    it('shows guidance clearly marked as not sent to members', async () => {
-      const wrapper = mountComponent({ open: true }, { modguidance: guidance })
-      await wrapper.vm.$nextTick()
-      const box = wrapper.find('.modguidance')
-      expect(box.exists()).toBe(true)
-      expect(box.text()).toContain(guidance)
-      expect(box.text()).toContain('NOT')
-      expect(box.text()).toContain('sent to members')
-    })
-
-    it('shows no guidance block when there is none', () => {
-      const wrapper = mountComponent({ open: true }, { modguidance: null })
-      expect(wrapper.find('.modguidance').exists()).toBe(false)
-    })
-
-    it('keeps guidance out of the body textarea', async () => {
-      const wrapper = mountComponent({ open: true }, { modguidance: guidance })
-      await wrapper.vm.$nextTick()
-      expect(wrapper.find('textarea').element.value).toBe('Test body')
-    })
-
-    it('saving does not fold guidance into the text or send it', async () => {
-      const wrapper = mountComponent({}, { modguidance: guidance })
-      await wrapper.vm.save()
-
-      const params = mockAdminsStore.edit.mock.calls[0][0]
-      expect(params.text).toBe('Test body')
-      expect(JSON.stringify(params)).not.toContain(guidance)
-    })
-  })
-
   describe('copy of a suggested ADMIN', () => {
     it('shows the suggested-ADMIN notice and label when the admin has a parent', async () => {
       const wrapper = mountComponent({ open: true }, { parentid: 7 })
       await wrapper.vm.$nextTick()
       expect(wrapper.text()).toContain('This is a copy of a suggested ADMIN')
       expect(wrapper.text()).toContain('Suggested ADMIN')
-    })
-
-    it('shows the guidance instead of the standard notice when there is some', async () => {
-      const wrapper = mountComponent(
-        { open: true },
-        { parentid: 7, modguidance: 'Add your local recycling centre' }
-      )
-      await wrapper.vm.$nextTick()
-      expect(wrapper.text()).not.toContain(
-        'This is a copy of a suggested ADMIN'
-      )
-      expect(wrapper.text()).toContain('Add your local recycling centre')
-      expect(wrapper.text()).toContain('This is advice on how you might adapt')
     })
 
     it('shows no suggested-ADMIN notice without a parent, and names the creator', async () => {
@@ -589,7 +524,6 @@ describe('ModAdmin', () => {
       expect(wrapper.find('.test-first').exists()).toBe(false)
       expect(mockAdminsStore.test).toHaveBeenCalledWith(
         expect.objectContaining({
-          groupid: 1,
           mjml,
           email: 'mod@example.com',
         })
@@ -792,6 +726,29 @@ describe('ModAdmin', () => {
     it('mounts without error and renders nothing', () => {
       const wrapper = mountComponent({ id: 99 }, null)
       expect(wrapper.find('.card').exists()).toBe(false)
+    })
+  })
+
+  describe('who it goes to', () => {
+    it.each([
+      [{ national: true }, 'Goes to everyone in the UK'],
+      [
+        { national: false, lat: 51.5, reachmiles: 14.6 },
+        'Goes to members within about 15 miles',
+      ],
+      [{ national: false, lat: null }, 'Goes to nobody yet'],
+    ])('says who %o goes to', async (audience, text) => {
+      const wrapper = mountComponent({ open: true }, audience)
+      await wrapper.vm.$nextTick()
+      expect(wrapper.text()).toContain(text)
+    })
+
+    it('says an area ADMIN goes to the members in the area, not all members', () => {
+      const wrapper = mountComponent(
+        {},
+        { national: false, lat: 51.5, reachmiles: 10 }
+      )
+      expect(wrapper.vm.audience).toBe('members in the area')
     })
   })
 })

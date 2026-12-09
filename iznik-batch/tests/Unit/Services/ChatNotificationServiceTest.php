@@ -6,7 +6,6 @@ use App\Mail\Chat\ChatNotification;
 use App\Models\ChatMessage;
 use App\Models\ChatRoom;
 use App\Models\ChatRoster;
-use App\Models\Membership;
 use App\Models\User;
 use App\Services\ChatNotificationService;
 use Illuminate\Support\Facades\DB;
@@ -20,7 +19,7 @@ class ChatNotificationServiceTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->service = new ChatNotificationService();
+        $this->service = new ChatNotificationService;
         Mail::fake();
     }
 
@@ -402,8 +401,7 @@ class ChatNotificationServiceTest extends TestCase
     {
         $sender = $this->createTestUser();
         $recipient = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $post = $this->createTestMessage($sender, $group); // the post P (msgid FK)
+        $post = $this->createTestMessage($sender); // the post P (msgid FK)
 
         $room = $this->createTestChatRoom($sender, $recipient, [
             'latestmessage' => now(),
@@ -452,8 +450,7 @@ class ChatNotificationServiceTest extends TestCase
         // keyed on releasedat.
         $sender = $this->createTestUser();
         $recipient = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $post = $this->createTestMessage($sender, $group);
+        $post = $this->createTestMessage($sender);
 
         $room = $this->createTestChatRoom($sender, $recipient, [
             'latestmessage' => now(),
@@ -511,7 +508,7 @@ class ChatNotificationServiceTest extends TestCase
     {
         $sender = $this->createTestUser();
         $recipient = $this->createTestUser();
-        $post = $this->createTestMessage($sender, $this->createTestGroup());
+        $post = $this->createTestMessage($sender);
         $room = $this->createTestChatRoom($sender, $recipient, ['latestmessage' => now()]);
 
         // The reply is three days old: well outside the 24 hour look-back window.
@@ -561,7 +558,7 @@ class ChatNotificationServiceTest extends TestCase
         // it for a moderator. The question stays with the replier: the poster is emailed it only with a reply they get.
         $replier = $this->createTestUser(['chatmodstatus' => 'Fully']);
         $poster = $this->createTestUser();
-        $post = $this->createTestMessage($poster, $this->createTestGroup());
+        $post = $this->createTestMessage($poster);
         $room = $this->createTestChatRoom($replier, $poster, ['latestmessage' => now()]);
         $reply = $this->createTestChatMessage($room, $replier, [
             'type' => 'Interested', 'refmsgid' => $post->id, 'processingrequired' => 1, 'processingsuccessful' => 0, 'platform' => 1,
@@ -599,7 +596,7 @@ class ChatNotificationServiceTest extends TestCase
         $replier = $this->createTestUser();
         $poster = $this->createTestUser();
         $freegle = $this->createTestUser();
-        $post = $this->createTestMessage($poster, $this->createTestGroup());
+        $post = $this->createTestMessage($poster);
         $room = $this->createTestChatRoom($replier, $poster, ['latestmessage' => now()]);
         foreach ([$replier, $poster] as $member) {
             ChatRoster::create(['chatid' => $room->id, 'userid' => $member->id, 'lastmsgemailed' => null]);
@@ -1040,110 +1037,6 @@ class ChatNotificationServiceTest extends TestCase
         $this->assertEquals(0, DB::table('chat_late_mails')->count());
     }
 
-    public function test_a_reply_released_from_a_rippling_hold_after_a_later_reply_was_mailed_to_several_moderators(): void
-    {
-        // A member-to-volunteers chat: the member's reply is held, a second is mailed to both moderators, and the held
-        // one is released. Each moderator is mailed it once. A moderator who joined after the first run has no mark
-        // and gets it in the ordinary way. Nobody is mailed twice.
-        $member = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $post = $this->createTestMessage($member, $group);
-        $modA = $this->createTestUser();
-        $modB = $this->createTestUser();
-        $modC = $this->createTestUser();
-
-        foreach ([$modA, $modB] as $mod) {
-            Membership::create(['userid' => $mod->id, 'groupid' => $group->id, 'role' => Membership::ROLE_MODERATOR, 'added' => now()]);
-        }
-
-        $room = ChatRoom::create([
-            'chattype' => ChatRoom::TYPE_USER2MOD,
-            'user1' => $member->id,
-            'groupid' => $group->id,
-            'created' => now(),
-            'latestmessage' => now(),
-        ]);
-        ChatRoster::create(['chatid' => $room->id, 'userid' => $member->id, 'lastmsgemailed' => null]);
-
-        $held = $this->createTestChatMessage($room, $member, ['date' => now()->subHours(3), 'message' => 'Held reply']);
-        $hold = (int) DB::table('rippling_held_replies')->insertGetId([
-            'chatid' => $room->id,
-            'chatmsgid' => $held->id,
-            'msgid' => $post->id,
-            'replieruserid' => $member->id,
-            'lat' => 51.5,
-            'lng' => -0.1,
-            'status' => 'held',
-            'created_at' => now()->subHours(3),
-        ]);
-        $later = $this->createTestChatMessage($room, $member, ['date' => now()->subMinutes(5), 'message' => 'Second reply']);
-
-        $this->assertEquals(2, $this->service->notifyByEmail(ChatRoom::TYPE_USER2MOD, $room->id));
-        $this->assertEquals([(int) $later->id], $this->mailedIdsTo($modA));
-        $this->assertEquals([(int) $later->id], $this->mailedIdsTo($modB));
-
-        Membership::create(['userid' => $modC->id, 'groupid' => $group->id, 'role' => Membership::ROLE_MODERATOR, 'added' => now()]);
-        DB::table('rippling_held_replies')->where('id', $hold)->update(['status' => 'released', 'releasedat' => now()->subMinute()]);
-
-        // Mod A and Mod B late for the held reply; Mod C ordinary for the held reply and then for the second one.
-        $this->assertEquals(4, $this->service->notifyByEmail(ChatRoom::TYPE_USER2MOD, $room->id));
-        $this->assertEquals([(int) $later->id, (int) $held->id], $this->mailedIdsTo($modA));
-        $this->assertEquals([(int) $later->id, (int) $held->id], $this->mailedIdsTo($modB));
-        $this->assertEquals([(int) $held->id, (int) $later->id], $this->mailedIdsTo($modC));
-        $this->assertEquals([], $this->mailedIdsTo($member));
-
-        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_USER2MOD, $room->id));
-        $this->assertEquals(2, DB::table('chat_late_mails')->where('chatmsgid', $held->id)->count());
-    }
-
-    public function test_a_reply_released_from_a_rippling_hold_is_mailed_late_in_a_volunteer_chat(): void
-    {
-        // A chat among volunteers: the other two moderators were mailed a later message while the first was held.
-        $group = $this->createTestGroup();
-        $post = $this->createTestMessage($this->createTestUser(), $group);
-        $author = $this->createTestUser();
-        $modA = $this->createTestUser();
-        $modB = $this->createTestUser();
-
-        foreach ([$author, $modA, $modB] as $mod) {
-            Membership::create(['userid' => $mod->id, 'groupid' => $group->id, 'role' => Membership::ROLE_MODERATOR, 'added' => now()]);
-        }
-
-        $room = ChatRoom::create([
-            'chattype' => ChatRoom::TYPE_MOD2MOD,
-            'groupid' => $group->id,
-            'created' => now(),
-            'latestmessage' => now(),
-        ]);
-
-        foreach ([$author, $modA, $modB] as $mod) {
-            ChatRoster::create(['chatid' => $room->id, 'userid' => $mod->id, 'lastmsgemailed' => null]);
-        }
-
-        $held = $this->createTestChatMessage($room, $author, ['date' => now()->subHours(3), 'message' => 'Held note']);
-        $hold = (int) DB::table('rippling_held_replies')->insertGetId([
-            'chatid' => $room->id,
-            'chatmsgid' => $held->id,
-            'msgid' => $post->id,
-            'replieruserid' => $author->id,
-            'lat' => 51.5,
-            'lng' => -0.1,
-            'status' => 'held',
-            'created_at' => now()->subHours(3),
-        ]);
-        $later = $this->createTestChatMessage($room, $author, ['date' => now()->subMinutes(5), 'message' => 'Second note']);
-
-        $this->assertEquals(2, $this->service->notifyByEmail(ChatRoom::TYPE_MOD2MOD, $room->id));
-
-        DB::table('rippling_held_replies')->where('id', $hold)->update(['status' => 'released', 'releasedat' => now()->subMinute()]);
-
-        $this->assertEquals(2, $this->service->notifyByEmail(ChatRoom::TYPE_MOD2MOD, $room->id));
-        $this->assertEquals([(int) $later->id, (int) $held->id], $this->mailedIdsTo($modA));
-        $this->assertEquals([(int) $later->id, (int) $held->id], $this->mailedIdsTo($modB));
-        $this->assertEquals([], $this->mailedIdsTo($author));
-        $this->assertEquals(0, $this->service->notifyByEmail(ChatRoom::TYPE_MOD2MOD, $room->id));
-    }
-
     public function test_a_late_reply_stays_selectable_while_a_recipient_owed_it_is_held_back(): void
     {
         // With the sender's own mark advanced, as processing does, every roster mark is above the late message, so
@@ -1540,33 +1433,17 @@ class ChatNotificationServiceTest extends TestCase
         $this->assertEquals(0, $count);
     }
 
-    public function test_notify_by_email_user2mod_notifies_group_moderators(): void
+    public function test_notify_by_email_user2mod_notifies_moderators(): void
     {
         $member = $this->createTestUser();
-        $group = $this->createTestGroup();
 
-        // Create moderators for the group.
-        $moderator1 = $this->createTestUser();
-        $moderator2 = $this->createTestUser();
-
-        Membership::create([
-            'userid' => $moderator1->id,
-            'groupid' => $group->id,
-            'role' => Membership::ROLE_MODERATOR,
-            'added' => now(),
-        ]);
-
-        Membership::create([
-            'userid' => $moderator2->id,
-            'groupid' => $group->id,
-            'role' => Membership::ROLE_OWNER,
-            'added' => now(),
-        ]);
+        // Create national moderators.
+        $moderator1 = $this->createTestUser(['systemrole' => User::SYSTEMROLE_MODERATOR]);
+        $moderator2 = $this->createTestUser(['systemrole' => User::SYSTEMROLE_MODERATOR]);
 
         $room = ChatRoom::create([
             'chattype' => ChatRoom::TYPE_USER2MOD,
             'user1' => $member->id,
-            'groupid' => $group->id,
             'created' => now(),
             'latestmessage' => now(),
         ]);
@@ -1597,28 +1474,19 @@ class ChatNotificationServiceTest extends TestCase
             ->first();
 
         $this->assertNotNull($mod1Roster, 'Moderator 1 should have a roster entry');
-        $this->assertNotNull($mod2Roster, 'Moderator 2 (Owner) should have a roster entry');
+        $this->assertNotNull($mod2Roster, 'Moderator 2 should have a roster entry');
     }
 
     public function test_notify_by_email_user2mod_notifies_member(): void
     {
         $member = $this->createTestUser();
-        $group = $this->createTestGroup();
 
         // Create a moderator.
-        $moderator = $this->createTestUser();
-
-        Membership::create([
-            'userid' => $moderator->id,
-            'groupid' => $group->id,
-            'role' => Membership::ROLE_MODERATOR,
-            'added' => now(),
-        ]);
+        $moderator = $this->createTestUser(['systemrole' => User::SYSTEMROLE_MODERATOR]);
 
         $room = ChatRoom::create([
             'chattype' => ChatRoom::TYPE_USER2MOD,
             'user1' => $member->id,
-            'groupid' => $group->id,
             'created' => now(),
             'latestmessage' => now(),
         ]);
@@ -1646,24 +1514,16 @@ class ChatNotificationServiceTest extends TestCase
         $member = $this->createTestUser([
             'fullname' => 'Alice Member',
         ]);
-        $group = $this->createTestGroup();
 
         // Create a moderator.
         $moderator = $this->createTestUser([
             'fullname' => 'Bob Moderator',
-        ]);
-
-        Membership::create([
-            'userid' => $moderator->id,
-            'groupid' => $group->id,
-            'role' => Membership::ROLE_MODERATOR,
-            'added' => now(),
+            'systemrole' => User::SYSTEMROLE_MODERATOR,
         ]);
 
         $room = ChatRoom::create([
             'chattype' => ChatRoom::TYPE_USER2MOD,
             'user1' => $member->id,
-            'groupid' => $group->id,
             'created' => now(),
             'latestmessage' => now(),
         ]);
@@ -1694,150 +1554,18 @@ class ChatNotificationServiceTest extends TestCase
         $this->assertNotNull($modRoster->lastmsgemailed, 'Moderator roster should be updated after notification');
     }
 
-    public function test_notify_by_email_user2mod_skips_backup_moderators(): void
-    {
-        $member = $this->createTestUser();
-        $group = $this->createTestGroup();
-
-        // Create an active moderator.
-        $activeMod = $this->createTestUser([
-            'fullname' => 'Active Mod',
-        ]);
-
-        // Create a backup moderator (settings['active'] = false).
-        $backupMod = $this->createTestUser([
-            'fullname' => 'Backup Mod',
-        ]);
-
-        // Active mod - no settings means active by default.
-        Membership::create([
-            'userid' => $activeMod->id,
-            'groupid' => $group->id,
-            'role' => Membership::ROLE_MODERATOR,
-            'added' => now(),
-            'settings' => null,
-        ]);
-
-        // Backup mod - explicitly marked as inactive.
-        Membership::create([
-            'userid' => $backupMod->id,
-            'groupid' => $group->id,
-            'role' => Membership::ROLE_MODERATOR,
-            'added' => now(),
-            'settings' => ['active' => false],
-        ]);
-
-        $room = ChatRoom::create([
-            'chattype' => ChatRoom::TYPE_USER2MOD,
-            'user1' => $member->id,
-            'groupid' => $group->id,
-            'created' => now(),
-            'latestmessage' => now(),
-        ]);
-
-        // Create roster for member.
-        ChatRoster::create([
-            'chatid' => $room->id,
-            'userid' => $member->id,
-            'lastmsgemailed' => null,
-        ]);
-
-        // Member sends message.
-        $this->createTestChatMessage($room, $member, [
-            'date' => now()->subMinutes(5),
-        ]);
-
-        $count = $this->service->notifyByEmail(ChatRoom::TYPE_USER2MOD, $room->id);
-
-        // Should have sent notification to active mod but not backup mod.
-        $this->assertGreaterThan(0, $count, 'Should have sent notifications');
-
-        // Verify active mod roster entry was created and updated.
-        $activeModRoster = ChatRoster::where('chatid', $room->id)
-            ->where('userid', $activeMod->id)
-            ->first();
-        $this->assertNotNull($activeModRoster, 'Active moderator should have roster entry');
-        $this->assertNotNull($activeModRoster->lastmsgemailed, 'Active moderator should have been notified');
-
-        // Verify backup mod was NOT added to roster (not notified).
-        $backupModRoster = ChatRoster::where('chatid', $room->id)
-            ->where('userid', $backupMod->id)
-            ->first();
-        $this->assertNull($backupModRoster, 'Backup moderator should NOT have roster entry');
-    }
-
-    public function test_notify_by_email_user2mod_includes_explicitly_active_moderators(): void
-    {
-        $member = $this->createTestUser();
-        $group = $this->createTestGroup();
-
-        // Create a moderator explicitly marked as active.
-        $activeMod = $this->createTestUser([
-            'fullname' => 'Explicit Active Mod',
-        ]);
-
-        Membership::create([
-            'userid' => $activeMod->id,
-            'groupid' => $group->id,
-            'role' => Membership::ROLE_MODERATOR,
-            'added' => now(),
-            'settings' => ['active' => true],
-        ]);
-
-        $room = ChatRoom::create([
-            'chattype' => ChatRoom::TYPE_USER2MOD,
-            'user1' => $member->id,
-            'groupid' => $group->id,
-            'created' => now(),
-            'latestmessage' => now(),
-        ]);
-
-        ChatRoster::create([
-            'chatid' => $room->id,
-            'userid' => $member->id,
-            'lastmsgemailed' => null,
-        ]);
-
-        $this->createTestChatMessage($room, $member, [
-            'date' => now()->subMinutes(5),
-        ]);
-
-        $count = $this->service->notifyByEmail(ChatRoom::TYPE_USER2MOD, $room->id);
-
-        $this->assertGreaterThan(0, $count);
-
-        // Verify explicitly active mod was notified.
-        $modRoster = ChatRoster::where('chatid', $room->id)
-            ->where('userid', $activeMod->id)
-            ->first();
-        $this->assertNotNull($modRoster, 'Explicitly active moderator should have roster entry');
-        $this->assertNotNull($modRoster->lastmsgemailed, 'Explicitly active moderator should have been notified');
-    }
-
     public function test_notify_by_email_user2mod_mod_message_notifies_other_mods_not_sender(): void
     {
         $member = $this->createTestUser(['fullname' => 'Alice Member']);
-        $group = $this->createTestGroup();
 
         // Create three moderators.
-        $modA = $this->createTestUser(['fullname' => 'Mod A (sender)']);
-        $modB = $this->createTestUser(['fullname' => 'Mod B']);
-        $modC = $this->createTestUser(['fullname' => 'Mod C']);
-
-        foreach ([$modA, $modB, $modC] as $mod) {
-            Membership::create([
-                'userid' => $mod->id,
-                'groupid' => $group->id,
-                'role' => Membership::ROLE_MODERATOR,
-                'added' => now(),
-                'settings' => null, // Active by default.
-            ]);
-        }
+        $modA = $this->createTestUser(['fullname' => 'Mod A (sender)', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
+        $modB = $this->createTestUser(['fullname' => 'Mod B', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
+        $modC = $this->createTestUser(['fullname' => 'Mod C', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
 
         $room = ChatRoom::create([
             'chattype' => ChatRoom::TYPE_USER2MOD,
             'user1' => $member->id,
-            'groupid' => $group->id,
             'created' => now(),
             'latestmessage' => now(),
         ]);
@@ -1892,180 +1620,15 @@ class ChatNotificationServiceTest extends TestCase
         }
     }
 
-    public function test_notify_by_email_user2mod_mod_message_to_other_mod_is_from_the_author_not_the_member(): void
-    {
-        $member = $this->createTestUser(['fullname' => 'Alice Member']);
-        $group = $this->createTestGroup();
-
-        $modA = $this->createTestUser(['fullname' => 'Mod A (author)']);
-        $modB = $this->createTestUser(['fullname' => 'Mod B (recipient)']);
-
-        foreach ([$modA, $modB] as $mod) {
-            Membership::create([
-                'userid' => $mod->id,
-                'groupid' => $group->id,
-                'role' => Membership::ROLE_MODERATOR,
-                'added' => now(),
-                'settings' => null,
-            ]);
-        }
-
-        $room = ChatRoom::create([
-            'chattype' => ChatRoom::TYPE_USER2MOD,
-            'user1' => $member->id,
-            'groupid' => $group->id,
-            'created' => now(),
-            'latestmessage' => now(),
-        ]);
-
-        ChatRoster::create([
-            'chatid' => $room->id,
-            'userid' => $member->id,
-            'lastmsgemailed' => null,
-        ]);
-
-        $this->createTestChatMessage($room, $modA, [
-            'date' => now()->subMinutes(5),
-            'message' => 'Hello from Mod A',
-        ]);
-
-        $this->service->notifyByEmail(ChatRoom::TYPE_USER2MOD, $room->id);
-
-        // Mod B reads Mod A's words, so the mail is from the author and from the volunteers, not from the member.
-        Mail::assertSent(ChatNotification::class, function ($mail) use ($modA, $modB, $member) {
-            if ($mail->recipient->id !== $modB->id) {
-                return false;
-            }
-
-            $this->assertSame($modA->id, $mail->sender->id, 'Sender is the message author, not the member');
-            $this->assertNotSame($member->id, $mail->sender->id);
-
-            $fromName = $mail->envelope()->from->name;
-            $this->assertStringNotContainsString('via', $fromName);
-            $this->assertStringContainsString('Volunteers', $fromName);
-
-            return true;
-        });
-    }
-
-    public function test_notify_by_email_user2mod_active_mod_reply_notifies_other_active_not_backup(): void
-    {
-        $member = $this->createTestUser(['fullname' => 'Alice Member']);
-        $group = $this->createTestGroup();
-
-        // Create two active mods and one backup mod.
-        $activeMod1 = $this->createTestUser(['fullname' => 'Active Mod 1']);
-        $activeMod2 = $this->createTestUser(['fullname' => 'Active Mod 2']);
-        $backupMod = $this->createTestUser(['fullname' => 'Backup Mod']);
-
-        // Active mod 1 - null settings means active.
-        Membership::create([
-            'userid' => $activeMod1->id,
-            'groupid' => $group->id,
-            'role' => Membership::ROLE_MODERATOR,
-            'added' => now(),
-            'settings' => null,
-        ]);
-
-        // Active mod 2 - explicitly active.
-        Membership::create([
-            'userid' => $activeMod2->id,
-            'groupid' => $group->id,
-            'role' => Membership::ROLE_MODERATOR,
-            'added' => now(),
-            'settings' => ['active' => true],
-        ]);
-
-        // Backup mod - explicitly inactive.
-        Membership::create([
-            'userid' => $backupMod->id,
-            'groupid' => $group->id,
-            'role' => Membership::ROLE_MODERATOR,
-            'added' => now(),
-            'settings' => ['active' => false],
-        ]);
-
-        $room = ChatRoom::create([
-            'chattype' => ChatRoom::TYPE_USER2MOD,
-            'user1' => $member->id,
-            'groupid' => $group->id,
-            'created' => now(),
-            'latestmessage' => now(),
-        ]);
-
-        // Create roster for member.
-        ChatRoster::create([
-            'chatid' => $room->id,
-            'userid' => $member->id,
-            'lastmsgemailed' => null,
-        ]);
-
-        // Active Mod 1 sends a reply to member.
-        $this->createTestChatMessage($room, $activeMod1, [
-            'date' => now()->subMinutes(5),
-            'message' => 'Reply from Active Mod 1',
-        ]);
-
-        $count = $this->service->notifyByEmail(ChatRoom::TYPE_USER2MOD, $room->id);
-
-        // Should notify: member + Active Mod 2 = 2 notifications.
-        // Should NOT notify: Active Mod 1 (sender), Backup Mod (inactive).
-        $this->assertGreaterThanOrEqual(2, $count, 'Should notify member and other active mod');
-
-        // Verify member was notified.
-        $memberRoster = ChatRoster::where('chatid', $room->id)
-            ->where('userid', $member->id)
-            ->first();
-        $this->assertNotNull($memberRoster->lastmsgemailed, 'Member should have been notified');
-
-        // Verify Active Mod 2 was notified.
-        $activeMod2Roster = ChatRoster::where('chatid', $room->id)
-            ->where('userid', $activeMod2->id)
-            ->first();
-        $this->assertNotNull($activeMod2Roster, 'Active Mod 2 should have roster entry');
-        $this->assertNotNull($activeMod2Roster->lastmsgemailed, 'Active Mod 2 should have been notified');
-
-        // Verify Active Mod 1 (sender) was NOT notified.
-        $activeMod1Roster = ChatRoster::where('chatid', $room->id)
-            ->where('userid', $activeMod1->id)
-            ->first();
-        if ($activeMod1Roster) {
-            $this->assertNull($activeMod1Roster->lastmsgemailed, 'Active Mod 1 (sender) should NOT be notified');
-        }
-
-        // Verify Backup Mod was NOT notified (not even roster entry created).
-        $backupModRoster = ChatRoster::where('chatid', $room->id)
-            ->where('userid', $backupMod->id)
-            ->first();
-        $this->assertNull($backupModRoster, 'Backup Mod should NOT have roster entry');
-    }
-
     public function test_notify_by_email_for_mod2mod(): void
     {
-        $group = $this->createTestGroup();
-
         // Create two moderators.
-        $mod1 = $this->createTestUser(['fullname' => 'Mod One']);
-        $mod2 = $this->createTestUser(['fullname' => 'Mod Two']);
-
-        Membership::create([
-            'userid' => $mod1->id,
-            'groupid' => $group->id,
-            'role' => Membership::ROLE_MODERATOR,
-            'added' => now(),
-        ]);
-
-        Membership::create([
-            'userid' => $mod2->id,
-            'groupid' => $group->id,
-            'role' => Membership::ROLE_MODERATOR,
-            'added' => now(),
-        ]);
+        $mod1 = $this->createTestUser(['fullname' => 'Mod One', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
+        $mod2 = $this->createTestUser(['fullname' => 'Mod Two', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
 
         // Create Mod2Mod chat room (user1/user2 are NULL for Mod2Mod).
         $room = ChatRoom::create([
             'chattype' => ChatRoom::TYPE_MOD2MOD,
-            'groupid' => $group->id,
             'user1' => null,
             'user2' => null,
             'created' => now(),
@@ -2099,25 +1662,13 @@ class ChatNotificationServiceTest extends TestCase
 
     public function test_notify_by_email_mod2mod_notifies_all_roster_members(): void
     {
-        $group = $this->createTestGroup();
-
         // Create three moderators.
-        $mod1 = $this->createTestUser(['fullname' => 'Mod One']);
-        $mod2 = $this->createTestUser(['fullname' => 'Mod Two']);
-        $mod3 = $this->createTestUser(['fullname' => 'Mod Three']);
-
-        foreach ([$mod1, $mod2, $mod3] as $mod) {
-            Membership::create([
-                'userid' => $mod->id,
-                'groupid' => $group->id,
-                'role' => Membership::ROLE_MODERATOR,
-                'added' => now(),
-            ]);
-        }
+        $mod1 = $this->createTestUser(['fullname' => 'Mod One', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
+        $mod2 = $this->createTestUser(['fullname' => 'Mod Two', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
+        $mod3 = $this->createTestUser(['fullname' => 'Mod Three', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
 
         $room = ChatRoom::create([
             'chattype' => ChatRoom::TYPE_MOD2MOD,
-            'groupid' => $group->id,
             'user1' => null,
             'user2' => null,
             'created' => now(),
@@ -2165,23 +1716,11 @@ class ChatNotificationServiceTest extends TestCase
 
     public function test_notify_by_email_mod2mod_uses_message_author_as_sender(): void
     {
-        $group = $this->createTestGroup();
-
-        $mod1 = $this->createTestUser(['fullname' => 'Mod Sender']);
-        $mod2 = $this->createTestUser(['fullname' => 'Mod Recipient']);
-
-        foreach ([$mod1, $mod2] as $mod) {
-            Membership::create([
-                'userid' => $mod->id,
-                'groupid' => $group->id,
-                'role' => Membership::ROLE_MODERATOR,
-                'added' => now(),
-            ]);
-        }
+        $mod1 = $this->createTestUser(['fullname' => 'Mod Sender', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
+        $mod2 = $this->createTestUser(['fullname' => 'Mod Recipient', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
 
         $room = ChatRoom::create([
             'chattype' => ChatRoom::TYPE_MOD2MOD,
-            'groupid' => $group->id,
             'user1' => null,
             'user2' => null,
             'created' => now(),
@@ -2217,23 +1756,11 @@ class ChatNotificationServiceTest extends TestCase
 
     public function test_notify_by_email_mod2mod_respects_delay(): void
     {
-        $group = $this->createTestGroup();
-
-        $mod1 = $this->createTestUser(['fullname' => 'Mod One']);
-        $mod2 = $this->createTestUser(['fullname' => 'Mod Two']);
-
-        foreach ([$mod1, $mod2] as $mod) {
-            Membership::create([
-                'userid' => $mod->id,
-                'groupid' => $group->id,
-                'role' => Membership::ROLE_MODERATOR,
-                'added' => now(),
-            ]);
-        }
+        $mod1 = $this->createTestUser(['fullname' => 'Mod One', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
+        $mod2 = $this->createTestUser(['fullname' => 'Mod Two', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
 
         $room = ChatRoom::create([
             'chattype' => ChatRoom::TYPE_MOD2MOD,
-            'groupid' => $group->id,
             'user1' => null,
             'user2' => null,
             'created' => now(),
@@ -2263,23 +1790,11 @@ class ChatNotificationServiceTest extends TestCase
 
     public function test_notify_by_email_mod2mod_skips_already_mailed(): void
     {
-        $group = $this->createTestGroup();
-
-        $mod1 = $this->createTestUser(['fullname' => 'Mod One']);
-        $mod2 = $this->createTestUser(['fullname' => 'Mod Two']);
-
-        foreach ([$mod1, $mod2] as $mod) {
-            Membership::create([
-                'userid' => $mod->id,
-                'groupid' => $group->id,
-                'role' => Membership::ROLE_MODERATOR,
-                'added' => now(),
-            ]);
-        }
+        $mod1 = $this->createTestUser(['fullname' => 'Mod One', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
+        $mod2 = $this->createTestUser(['fullname' => 'Mod Two', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
 
         $room = ChatRoom::create([
             'chattype' => ChatRoom::TYPE_MOD2MOD,
-            'groupid' => $group->id,
             'user1' => null,
             'user2' => null,
             'created' => now(),
@@ -2307,23 +1822,11 @@ class ChatNotificationServiceTest extends TestCase
 
     public function test_notify_by_email_mod2mod_with_force_all(): void
     {
-        $group = $this->createTestGroup();
-
-        $mod1 = $this->createTestUser(['fullname' => 'Mod One']);
-        $mod2 = $this->createTestUser(['fullname' => 'Mod Two']);
-
-        foreach ([$mod1, $mod2] as $mod) {
-            Membership::create([
-                'userid' => $mod->id,
-                'groupid' => $group->id,
-                'role' => Membership::ROLE_MODERATOR,
-                'added' => now(),
-            ]);
-        }
+        $mod1 = $this->createTestUser(['fullname' => 'Mod One', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
+        $mod2 = $this->createTestUser(['fullname' => 'Mod Two', 'systemrole' => User::SYSTEMROLE_MODERATOR]);
 
         $room = ChatRoom::create([
             'chattype' => ChatRoom::TYPE_MOD2MOD,
-            'groupid' => $group->id,
             'user1' => null,
             'user2' => null,
             'created' => now(),
@@ -2629,24 +2132,16 @@ class ChatNotificationServiceTest extends TestCase
     public function test_notify_by_email_excludes_closed_user2mod_mod(): void
     {
         // Bug: When a moderator closes a User2Mod chat, their chat_roster.status is set
-        // to 'Closed'. But getMembersToNotify() fetches mods from group memberships and
-        // then creates/fetches their roster without checking status — so Closed mods
-        // were still receiving notifications.
+        // to 'Closed'. But getMembersToNotify() fetches mods from the national moderator
+        // pool and then creates/fetches their roster without checking status — so Closed
+        // mods were still receiving notifications.
         $member = $this->createTestUser();
-        $group = $this->createTestGroup();
 
-        $moderator = $this->createTestUser();
-        Membership::create([
-            'userid' => $moderator->id,
-            'groupid' => $group->id,
-            'role' => Membership::ROLE_MODERATOR,
-            'added' => now(),
-        ]);
+        $moderator = $this->createTestUser(['systemrole' => User::SYSTEMROLE_MODERATOR]);
 
         $room = ChatRoom::create([
             'chattype' => ChatRoom::TYPE_USER2MOD,
             'user1' => $member->id,
-            'groupid' => $group->id,
             'created' => now(),
             'latestmessage' => now(),
         ]);
@@ -2664,6 +2159,10 @@ class ChatNotificationServiceTest extends TestCase
             'lastmsgemailed' => null,
             'status' => ChatRoster::STATUS_CLOSED,
         ]);
+
+        // Moderators are national, so fixture moderators would also be notified.
+        DB::table('users')->whereIn('systemrole', [User::SYSTEMROLE_MODERATOR, User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN])
+            ->where('id', '!=', $moderator->id)->update(['systemrole' => User::SYSTEMROLE_USER]);
 
         $this->createTestChatMessage($room, $member, ['date' => now()->subMinutes(5)]);
 
@@ -2719,4 +2218,96 @@ class ChatNotificationServiceTest extends TestCase
         $this->assertNotContains($duplicate->id, $ids, 'Duplicate copy of the current message should be excluded');
     }
 
+    public function test_warn_not_hold_emails_a_held_message_with_a_warning_not_the_text(): void
+    {
+        $sender = $this->createTestUser();
+        $recipient = $this->createTestUser();
+        $room = $this->createTestChatRoom($sender, $recipient, ['latestmessage' => now()]);
+        $msg = $this->createTestChatMessage($room, $sender, [
+            'message' => 'Send me £20 first',
+            'date' => now()->subMinutes(5),
+            'reviewrequired' => 1,
+        ]);
+        DB::table('chat_messages')->where('id', $msg->id)->update(['reportreason' => 'Money']);
+
+        $selected = function () use ($room, $msg): bool {
+            $method = new \ReflectionMethod($this->service, 'getUnmailedMessages');
+            $method->setAccessible(true);
+            $rows = $method->invoke($this->service, ChatRoom::TYPE_USER2USER, $room->id, 0, 24, false);
+
+            return $rows->contains(fn ($r) => (int) $r->id === (int) $msg->id);
+        };
+
+        config(['freegle.moderation.chat_warn_not_hold' => false]);
+        $this->assertFalse($selected(), 'held messages are not emailed today');
+
+        config(['freegle.moderation.chat_warn_not_hold' => true]);
+        $this->assertTrue($selected(), 'with the flag on the held message is emailed');
+
+        $mail = new \App\Mail\Chat\ChatNotification(
+            $recipient->fresh(), $sender->fresh(), $room->fresh(), $msg->fresh(), ChatRoom::TYPE_USER2USER
+        );
+        $prepare = new \ReflectionMethod($mail, 'prepareMessage');
+        $prepare->setAccessible(true);
+        $prepared = $prepare->invoke($mail, $msg->fresh());
+        $this->assertStringNotContainsString('£20', $prepared['text'], 'the email does not carry the guarded text');
+        $this->assertSame(\App\Support\ChatWarnNotHold::warningText('money'), $prepared['text']);
+        $this->assertSame('money', $prepared['sensitive']);
+    }
+
+    public function test_warn_not_hold_does_not_email_a_hold_for_a_reused_image(): void
+    {
+        config(['freegle.moderation.chat_warn_not_hold' => true]);
+
+        $sender = $this->createTestUser();
+        $recipient = $this->createTestUser();
+        $room = $this->createTestChatRoom($sender, $recipient, ['latestmessage' => now()]);
+        $msg = $this->createTestChatMessage($room, $sender, [
+            'message' => '',
+            'type' => \App\Models\ChatMessage::TYPE_IMAGE,
+            'date' => now()->subMinutes(5),
+            'reviewrequired' => 1,
+        ]);
+        DB::table('chat_messages')->where('id', $msg->id)->update(['reportreason' => 'SameImage']);
+
+        $method = new \ReflectionMethod($this->service, 'getUnmailedMessages');
+        $method->setAccessible(true);
+        $rows = $method->invoke($this->service, ChatRoom::TYPE_USER2USER, $room->id, 0, 24, false);
+
+        $this->assertFalse(
+            $rows->contains(fn ($r) => (int) $r->id === (int) $msg->id),
+            'a hold for a reused image is not emailed, even with the switch on'
+        );
+    }
+
+    public function test_a_message_shown_behind_a_warning_carries_no_image_map_or_item_link(): void
+    {
+        config(['freegle.moderation.chat_warn_not_hold' => true]);
+
+        $sender = $this->createTestUser();
+        $recipient = $this->createTestUser();
+        $room = $this->createTestChatRoom($sender, $recipient, ['latestmessage' => now()]);
+        $msg = $this->createTestChatMessage($room, $sender, [
+            'message' => 'Send me £20 first',
+            'type' => \App\Models\ChatMessage::TYPE_IMAGE,
+            'date' => now()->subMinutes(5),
+            'reviewrequired' => 1,
+        ]);
+        $imageId = DB::table('chat_images')->insertGetId([
+            'chatmsgid' => $msg->id,
+            'hash' => 'warnedimagehash01',
+            'contenttype' => 'image/jpeg',
+        ]);
+        DB::table('chat_messages')->where('id', $msg->id)->update(['imageid' => $imageId, 'reportreason' => 'Money']);
+
+        $mail = new \App\Mail\Chat\ChatNotification(
+            $recipient->fresh(), $sender->fresh(), $room->fresh(), $msg->fresh(), ChatRoom::TYPE_USER2USER
+        );
+        $prepare = new \ReflectionMethod($mail, 'prepareMessage');
+        $prepare->setAccessible(true);
+        $prepared = $prepare->invoke($mail, $msg->fresh());
+
+        $this->assertSame('money', $prepared['sensitive']);
+        $this->assertNull($prepared['imageUrl'], 'a held image is not shown in the email');
+    }
 }

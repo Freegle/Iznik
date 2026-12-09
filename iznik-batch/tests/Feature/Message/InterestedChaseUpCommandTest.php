@@ -3,7 +3,6 @@
 namespace Tests\Feature\Message;
 
 use App\Mail\Message\InterestedChaseUp;
-use App\Models\Group;
 use App\Models\Message;
 use App\Models\MessageInterested;
 use App\Models\User;
@@ -18,8 +17,6 @@ use Tests\TestCase;
  */
 class InterestedChaseUpCommandTest extends TestCase
 {
-    private ?Group $group = null;
-
     /** @var array<int, InterestedChaseUp> */
     private array $spooled = [];
 
@@ -43,9 +40,7 @@ class InterestedChaseUpCommandTest extends TestCase
 
     private function openPost(array $attributes = []): Message
     {
-        $this->group ??= $this->createTestGroup();
-
-        return $this->createTestMessage($this->createTestUser(), $this->group, $attributes);
+        return $this->createTestMessage($this->createTestUser(), $attributes);
     }
 
     private function mark(User $member, Message $post, string $ago = '30 hours'): MessageInterested
@@ -104,11 +99,9 @@ class InterestedChaseUpCommandTest extends TestCase
         $cases['promised'] = $this->openPost();
         DB::table('messages_promises')->insert(['msgid' => $cases['promised']->id, 'userid' => $this->member()->id, 'promisedat' => now()]);
 
-        $cases['not_approved'] = $this->openPost();
-        DB::table('messages_groups')->where('msgid', $cases['not_approved']->id)->update(['collection' => 'Pending']);
+        $cases['not_approved'] = $this->openPost(['collection' => Message::COLLECTION_PENDING]);
 
-        $cases['retracted'] = $this->openPost();
-        DB::table('messages_groups')->where('msgid', $cases['retracted']->id)->update(['deleted' => 1]);
+        $cases['rejected'] = $this->openPost(['collection' => Message::COLLECTION_REJECTED]);
 
         $marks = [];
         foreach ($cases as $name => $post) {
@@ -344,7 +337,7 @@ class InterestedChaseUpCommandTest extends TestCase
         $member = $this->member();
         $post = $this->openPost();
         DB::table('messages_attachments')->insert(['msgid' => $post->id, 'externaluid' => 'freegletusd-abc', 'primary' => 1]);
-        $mail = new InterestedChaseUp($member, $member->email_preferred, [$post->fresh(['attachments', 'groups'])]);
+        $mail = new InterestedChaseUp($member, $member->email_preferred, [$post->fresh(['attachments'])]);
         $mail->build();
 
         $this->assertStringContainsString('timg_', urldecode($this->renderView($mail)));

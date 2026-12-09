@@ -75,8 +75,6 @@ func TestLockdownRefusesModFeedback(t *testing.T) {
 	db := database.DBConn
 
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
 	_, modToken := CreateTestSession(t, modID)
 
 	regularID := CreateTestUser(t, prefix+"_user", utils.SYSTEMROLE_USER)

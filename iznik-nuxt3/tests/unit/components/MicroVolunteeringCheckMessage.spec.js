@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { defineComponent, h, Suspense, ref } from 'vue'
 import MicroVolunteeringCheckMessage from '~/components/MicroVolunteeringCheckMessage.vue'
-import { ROLE_MEMBER } from '~/constants'
 
 // Mock stores
 const mockMessageById = vi.fn()
@@ -26,12 +25,6 @@ vi.mock('~/stores/microvolunteering', () => ({
 vi.mock('~/stores/notification', () => ({
   useNotificationStore: () => ({
     fetchCount: mockNotificationFetchCount,
-  }),
-}))
-
-vi.mock('~/stores/auth', () => ({
-  useAuthStore: () => ({
-    groups: [{ groupid: 456, role: ROLE_MEMBER }],
   }),
 }))
 
@@ -100,7 +93,6 @@ describe('MicroVolunteeringCheckMessage', () => {
     type: 'Offer',
     date: '2023-01-01T10:00:00Z',
     area: 'Test Area',
-    groups: [{ groupid: 456, arrival: '2023-01-01T10:00:00Z' }],
     attachments: [
       {
         id: 1,
@@ -275,7 +267,6 @@ describe('MicroVolunteeringCheckMessage', () => {
 
       expect(mockMicroVolunteeringRespond).toHaveBeenCalledWith({
         msgid: 123,
-        groupid: 456,
         response: 'Approve',
       })
     })
@@ -300,19 +291,6 @@ describe('MicroVolunteeringCheckMessage', () => {
       expect(wrapper.text()).not.toContain('Yes, that looks ok')
     })
 
-    it('says so when the post is on none of my communities', async () => {
-      const wrapper = createWrapper(
-        {},
-        {
-          ...mockMessage,
-          groups: [{ groupid: 999, arrival: '2023-01-01T10:00:00Z' }],
-        }
-      )
-      await flushPromises()
-
-      expect(wrapper.text()).toContain(NO_LONGER)
-    })
-
     it('says so, instead of an error, when the vote is refused', async () => {
       mockMicroVolunteeringRespond.mockRejectedValueOnce(
         Object.assign(
@@ -332,6 +310,38 @@ describe('MicroVolunteeringCheckMessage', () => {
       await flushPromises()
 
       expect(wrapper.text()).toContain(NO_LONGER)
+    })
+  })
+
+  describe('in the reply gate', () => {
+    it('hands control back when the post has an outcome', async () => {
+      const wrapper = createWrapper(
+        { gate: true },
+        { ...mockMessage, outcomes: [{ outcome: 'Taken' }] }
+      )
+      await flushPromises()
+      expect(
+        wrapper.findComponent(MicroVolunteeringCheckMessage).emitted('next')
+      ).toHaveLength(1)
+    })
+
+    it('hands control back when the post cannot be found', async () => {
+      const wrapper = createWrapper({ gate: true }, null)
+      await flushPromises()
+      expect(
+        wrapper.findComponent(MicroVolunteeringCheckMessage).emitted('next')
+      ).toHaveLength(1)
+    })
+
+    it('does not hand control back outside the gate', async () => {
+      const wrapper = createWrapper(
+        {},
+        { ...mockMessage, outcomes: [{ outcome: 'Taken' }] }
+      )
+      await flushPromises()
+      expect(
+        wrapper.findComponent(MicroVolunteeringCheckMessage).emitted('next')
+      ).toBeFalsy()
     })
   })
 
@@ -445,7 +455,6 @@ describe('MicroVolunteeringCheckMessage', () => {
 
       expect(mockMicroVolunteeringRespond).toHaveBeenCalledWith({
         msgid: 123,
-        groupid: 456,
         response: 'Reject',
         comments: 'Test comment',
         msgcategory: 'CouldBeBetter',
@@ -571,6 +580,46 @@ describe('MicroVolunteeringCheckMessage', () => {
     it('requires id prop', () => {
       createWrapper({ id: 456 })
       expect(mockMessageFetch).toHaveBeenCalledWith(456, true)
+    })
+  })
+
+  describe('graded answers (reply gate)', () => {
+    it('emits next with the mark the server gave the answer', async () => {
+      mockMicroVolunteeringRespond.mockResolvedValueOnce({
+        ret: 0,
+        status: 'Success',
+        graded: false,
+      })
+      const wrapper = createWrapper()
+      await flushPromises()
+
+      const approveBtn = wrapper
+        .findAll('button')
+        .find((b) => b.text().includes('Yes'))
+      await approveBtn.trigger('click')
+      await flushPromises()
+
+      const child = wrapper.findComponent(MicroVolunteeringCheckMessage)
+      expect(child.emitted('next')).toBeTruthy()
+      expect(child.emitted('next')[0]).toEqual([false])
+    })
+
+    it('emits next with nothing when the answer could not be marked', async () => {
+      mockMicroVolunteeringRespond.mockResolvedValueOnce({
+        ret: 0,
+        status: 'Success',
+      })
+      const wrapper = createWrapper()
+      await flushPromises()
+
+      const approveBtn = wrapper
+        .findAll('button')
+        .find((b) => b.text().includes('Yes'))
+      await approveBtn.trigger('click')
+      await flushPromises()
+
+      const child = wrapper.findComponent(MicroVolunteeringCheckMessage)
+      expect(child.emitted('next')[0]).toEqual([undefined])
     })
   })
 })

@@ -40,8 +40,8 @@
 # to prerendered pages. nuxt.config.ts routeRules repeat them for hosts that do not read this file.
 /mygroups /browse/ 301!
 /mygroups/* /browse/ 301!
-/groups /explore/ 301!
-/groups/* /explore/ 301!
+/groups /browse/ 301!
+/groups/* /browse/ 301!
 /search /browse/ 301!
 /ask/search /browse/ 301!
 /offer /give/ 301!
@@ -64,4 +64,4 @@
 # mail linked to /volunteering). Send them from the edge instead.
 /volunteering /volunteerings/ 301!
 /communityevent /communityevents/ 301!
-/explore/join /explore/ 301!
+/explore/join /browse/ 301!

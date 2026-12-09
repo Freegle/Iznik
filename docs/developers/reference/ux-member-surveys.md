@@ -209,8 +209,8 @@ they wrap to two rows at 360 wide.
 To check a change, run `tests/e2e/test-microvolunteering-ux-prompt.spec.js`. It runs against the member-site
 production container (`freegle-prod-local`), which is built and not synced, so rebuild that container
 after each edit to the card or the frame. The spec logs in as the seeded member and moderator of the
-`microvolunteeringuxprompt` entry in `tests/e2e/test-envs.json` (the base fixtures: the first community, the
-base offer to open), and its session and `/microvolunteering` answers are canned, so no row is needed in
+`microvolunteeringuxprompt` entry in `tests/e2e/test-envs.json` (the base fixtures: the base offer to
+open), and its session and `/microvolunteering` answers are canned, so no row is needed in
 the database and the answers it posts are kept and checked, never stored. The unit specs
 (`MicroVolunteeringUxPrompt.spec.js`, `MicroVolunteering.spec.js`) cover the behaviour. Only the browser test can see whether the card fits.
 
@@ -246,9 +246,9 @@ when all of these hold, and each one narrows the pool:
 - The member is not `Declined` or `Excluded`. A member who presses `Don't ask me again` in the footer of
   any task is `Declined` for every task. On 2 November 2026, 77% of the times the gate ran in a day were for
   a `Declined` member (18,123 of 23,448), and 139 were for a member who could be asked.
-- The member is on a community with microvolunteering switched on, joined more than 7 days ago, and has not
-  been asked on that device in the last hour (the front end keeps the time; `Ask again tomorrow` and a
-  day with nothing to offer move it to the next morning).
+- The member's account is more than 7 days old, and they have not been asked on that device in the last
+  hour (the front end keeps the time; `Ask again tomorrow` and a day with nothing to offer move it to the
+  next morning).
 - The page is one that mounts `MicroVolunteering.vue`: Browse, a post's page, or a chat just after the member
   sent a message. The separate `/microvolunteering` page lists its own types and does not carry `UxPrompt`.
 - The web build the member has includes `UxPrompt` in its types. **App JavaScript is baked in at build time**

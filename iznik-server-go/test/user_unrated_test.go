@@ -41,18 +41,17 @@ func TestUserUnrated_NotLoggedIn(t *testing.T) {
 func TestUserUnrated_BothDirectionsAndRated(t *testing.T) {
 	prefix := uniquePrefix("unrated")
 	db := database.DBConn
-	group := CreateTestGroup(t, prefix)
 	me := CreateTestUser(t, prefix+"me", utils.SYSTEMROLE_USER)
 	taker := CreateTestUser(t, prefix+"taker", utils.SYSTEMROLE_USER)
 	giver := CreateTestUser(t, prefix+"giver", utils.SYSTEMROLE_USER)
 	_, token := CreateTestSession(t, me)
 
 	// I offered a sofa and marked it taken by taker.
-	mine := CreateTestMessage(t, me, group, fmt.Sprintf("OFFER: Sofa %s (Here)", prefix), 51.5, -0.1)
+	mine := CreateTestMessage(t, me, fmt.Sprintf("OFFER: Sofa %s (Here)", prefix), 51.5, -0.1)
 	handedOver(t, mine, taker, 1)
 
 	// Giver offered a lamp and marked it taken by me.
-	theirs := CreateTestMessage(t, giver, group, fmt.Sprintf("OFFER: Lamp %s (Here)", prefix), 51.5, -0.1)
+	theirs := CreateTestMessage(t, giver, fmt.Sprintf("OFFER: Lamp %s (Here)", prefix), 51.5, -0.1)
 	handedOver(t, theirs, me, 2)
 	defer db.Exec("DELETE FROM messages_by WHERE msgid IN (?, ?)", mine, theirs)
 
@@ -88,23 +87,22 @@ func TestUserUnrated_BothDirectionsAndRated(t *testing.T) {
 func TestUserUnrated_WantedOldAndDuplicates(t *testing.T) {
 	prefix := uniquePrefix("unrated2")
 	db := database.DBConn
-	group := CreateTestGroup(t, prefix)
 	me := CreateTestUser(t, prefix+"me", utils.SYSTEMROLE_USER)
 	other := CreateTestUser(t, prefix+"other", utils.SYSTEMROLE_USER)
 	stale := CreateTestUser(t, prefix+"stale", utils.SYSTEMROLE_USER)
 	_, token := CreateTestSession(t, me)
 
 	// I asked for a bike and other gave it to me: on a Wanted the poster receives.
-	wanted := CreateTestMessage(t, me, group, fmt.Sprintf("WANTED: Bike %s (Here)", prefix), 51.5, -0.1)
+	wanted := CreateTestMessage(t, me, fmt.Sprintf("WANTED: Bike %s (Here)", prefix), 51.5, -0.1)
 	db.Exec("UPDATE messages SET type = 'Wanted' WHERE id = ?", wanted)
 	handedOver(t, wanted, other, 3)
 
 	// The same person also took an offer of mine: one entry for them, the most recent handover.
-	offer := CreateTestMessage(t, me, group, fmt.Sprintf("OFFER: Chair %s (Here)", prefix), 51.5, -0.1)
+	offer := CreateTestMessage(t, me, fmt.Sprintf("OFFER: Chair %s (Here)", prefix), 51.5, -0.1)
 	handedOver(t, offer, other, 1)
 
 	// A handover older than the window is not asked about.
-	old := CreateTestMessage(t, me, group, fmt.Sprintf("OFFER: Table %s (Here)", prefix), 51.5, -0.1)
+	old := CreateTestMessage(t, me, fmt.Sprintf("OFFER: Table %s (Here)", prefix), 51.5, -0.1)
 	handedOver(t, old, stale, user.UNRATED_DAYS+1)
 	defer db.Exec("DELETE FROM messages_by WHERE msgid IN (?, ?, ?)", wanted, offer, old)
 

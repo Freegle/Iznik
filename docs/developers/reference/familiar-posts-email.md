@@ -30,14 +30,13 @@ experiment is running.
   (`lookback_days`).
 - **It did not go badly.** Neither has rated the other down, and nobody blocked the chat. A rating up is not
   needed.
-- **They could reply.** They are an approved member of a community the post is approved on, and have not
-  already replied to it.
+- **They could reply.** They are not banned, the post is still approved, and they have not already
+  replied to it.
 - **They want this kind of mail.** `users.relevantallowed` is 1, the consent the matched-posts mail uses,
   and `sendOurMails()` is true (not deleted, inactive, bouncing, on holiday or with mail off).
 
-A new post is an OFFER or WANTED whose home community copy (not rippled in, never reposted) was approved in
-the run's window, or arrived then when no approval time is recorded, and which is still open: no outcome and
-nothing promised.
+A new post is an OFFER or WANTED, never reposted, that was approved in the run's window, or arrived then
+when no approval time is recorded, and which is still open: not deleted, no outcome and nothing promised.
 
 ## Not too many
 

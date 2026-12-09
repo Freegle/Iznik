@@ -39,7 +39,7 @@ a run, oldest first.
 | A WANTED | Never | A WANTED asks for something. Repliers have nothing to choose between, and there is nothing to mark TAKEN. See [WANTED posts](#wanted-posts). |
 | A TrashNothing post | Never | The post belongs to TrashNothing's member, and TrashNothing shows its own copy. |
 | A clearance, or any post that already has items | Never | It already has an item list. |
-| A post with an outcome, deleted, or removed from every community | Never | Nothing to split. |
+| A post with an outcome, deleted, rejected or marked spam | Never | Nothing to split. |
 | A post that arrived more than 2 hours ago (`AUTOSPLIT_WINDOW_MINUTES`) | Never | The first minutes are when people reply. Changing a post later surprises them. |
 | A post already decided (any `messages_autosplit` row) | Never | Each post is decided once. Undo is final. A repost or an edit does not ask again. |
 | A post waiting for a moderator | Yes | The moderator then sees the split while reviewing it. |

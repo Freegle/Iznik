@@ -11,8 +11,6 @@ import (
 )
 
 const (
-	clGroupID  = "logs.groupid = ?"
-	clGroupIn  = "logs.groupid IN (?)"
 	clType     = "logs.type IN (?)"
 	clSubtype  = "logs.subtype IN (?)"
 	clUserExcl = "NOT (logs.type = 'User' AND logs.subtype IN ('Created', 'Merged'))"
@@ -25,7 +23,7 @@ const (
 	tail       = "ORDER BY logs.id DESC LIMIT ?"
 )
 
-var allClauses = []string{clGroupID, clGroupIn, clType, clSubtype, clUserExcl, clModmail, clDate, clContext, clUser, clSearch, joinUsers}
+var allClauses = []string{clType, clSubtype, clUserExcl, clModmail, clDate, clContext, clUser, clSearch, joinUsers}
 
 var (
 	defaultMessageSubtypes = []string{log.LOG_SUBTYPE_RECEIVED, log.LOG_SUBTYPE_APPROVED, log.LOG_SUBTYPE_REJECTED, log.LOG_SUBTYPE_DELETED, log.LOG_SUBTYPE_AUTO_REPOSTED, log.LOG_SUBTYPE_AUTO_APPROVED, log.LOG_SUBTYPE_OUTCOME, log.LOG_SUBTYPE_HOLD, log.LOG_SUBTYPE_RELEASE}
@@ -37,7 +35,6 @@ var (
 // in builds the full input set; rows override only what they care about.
 type in struct {
 	logtype      string
-	groupid      uint64
 	userid       uint64
 	logsubtype   string
 	dateStr      string
@@ -46,7 +43,6 @@ type in struct {
 	limit        int
 	contextID    uint64
 	isAdmin      bool
-	modGroupIDs  []uint64
 }
 
 func TestBuildGetLogsQuery(t *testing.T) {
@@ -68,27 +64,13 @@ func TestBuildGetLogsQuery(t *testing.T) {
 		{"messages explicit subtype", in{logtype: "messages", logsubtype: "Edit", limit: 10},
 			[]string{clType, clSubtype}, []interface{}{[]string{log.LOG_TYPE_MESSAGE}, []string{"Edit"}, 10}},
 		{"memberships default subtypes", in{logtype: "memberships", limit: 10},
-			[]string{clType, clSubtype}, []interface{}{[]string{log.LOG_TYPE_GROUP, log.LOG_TYPE_USER}, defaultMemberSubtypes, 10}},
+			[]string{clType, clSubtype}, []interface{}{[]string{log.LOG_TYPE_USER}, defaultMemberSubtypes, 10}},
 		{"memberships explicit subtype", in{logtype: "memberships", logsubtype: "Left", limit: 10},
-			[]string{clType, clSubtype}, []interface{}{[]string{log.LOG_TYPE_GROUP, log.LOG_TYPE_USER}, []string{"Left"}, 10}},
+			[]string{clType, clSubtype}, []interface{}{[]string{log.LOG_TYPE_USER}, []string{"Left"}, 10}},
 		{"user excludes Created/Merged, no types", in{logtype: "user", limit: 10},
 			[]string{clUserExcl}, []interface{}{10}},
 		{"user ignores logsubtype", in{logtype: "user", logsubtype: "Edit", limit: 10},
 			[]string{clUserExcl}, []interface{}{10}},
-
-		{"groupid set", in{groupid: 7, limit: 1}, []string{clGroupID}, []interface{}{uint64(7), 1}},
-		{"groupid set wins over modGroupIDs", in{groupid: 7, modGroupIDs: []uint64{1, 2}, limit: 1},
-			[]string{clGroupID}, []interface{}{uint64(7), 1}},
-		{"non-admin mod groups used when no groupid", in{modGroupIDs: []uint64{1, 2, 3}, limit: 1},
-			[]string{clGroupIn}, []interface{}{[]uint64{1, 2, 3}, 1}},
-		{"admin skips mod groups", in{isAdmin: true, modGroupIDs: []uint64{1, 2}, limit: 1}, nil, []interface{}{1}},
-		{"user logtype skips mod groups", in{logtype: "user", modGroupIDs: []uint64{1, 2}, limit: 1},
-			[]string{clUserExcl}, []interface{}{1}},
-		{"empty mod groups not added", in{modGroupIDs: []uint64{}, limit: 1}, nil, []interface{}{1}},
-		{"nil mod groups not added", in{limit: 1}, nil, []interface{}{1}},
-		{"messages with mod groups", in{logtype: "messages", modGroupIDs: []uint64{4}, limit: 2},
-			[]string{clGroupIn, clType, clSubtype},
-			[]interface{}{[]uint64{4}, []string{log.LOG_TYPE_MESSAGE}, defaultMessageSubtypes, 2}},
 
 		{"modmailsonly", in{modmailsonly: true, limit: 3}, []string{clModmail}, append(append([]interface{}{}, modmailArgs...), 3)},
 		{"modmailsonly false", in{modmailsonly: false, limit: 3}, nil, []interface{}{3}},
@@ -105,10 +87,10 @@ func TestBuildGetLogsQuery(t *testing.T) {
 		{"search adds join and like clause", in{search: "bob", limit: 1}, []string{joinUsers, clSearch},
 			[]interface{}{"%bob%", "%bob%", "%bob%", "%bob%", "%bob%", 1}},
 
-		{"everything at once", in{logtype: "messages", groupid: 3, userid: 5, logsubtype: "Edit", dateStr: "2", search: "x",
-			modmailsonly: true, limit: 50, contextID: 100, isAdmin: false, modGroupIDs: []uint64{9}},
-			[]string{clGroupID, clType, clSubtype, clModmail, clDate, clContext, clUser, clSearch, joinUsers},
-			append(append([]interface{}{uint64(3), []string{log.LOG_TYPE_MESSAGE}, []string{"Edit"}}, modmailArgs...),
+		{"everything at once", in{logtype: "messages", userid: 5, logsubtype: "Edit", dateStr: "2", search: "x",
+			modmailsonly: true, limit: 50, contextID: 100, isAdmin: false},
+			[]string{clType, clSubtype, clModmail, clDate, clContext, clUser, clSearch, joinUsers},
+			append(append([]interface{}{[]string{log.LOG_TYPE_MESSAGE}, []string{"Edit"}}, modmailArgs...),
 				date, uint64(100), uint64(5), uint64(5), "%x%", "%x%", "%x%", "%x%", "%x%", 50)},
 		{"user logtype with search and userid", in{logtype: "user", userid: 8, search: "a b", limit: 4},
 			[]string{clUserExcl, clUser, clSearch, joinUsers},
@@ -118,7 +100,7 @@ func TestBuildGetLogsQuery(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			i := tc.in
-			q, args := buildGetLogsQuery(i.logtype, i.groupid, i.userid, i.logsubtype, i.dateStr, i.search, i.modmailsonly, i.limit, i.contextID, i.isAdmin, i.modGroupIDs)
+			q, args := buildGetLogsQuery(i.logtype, i.userid, i.logsubtype, i.dateStr, i.search, i.modmailsonly, i.limit, i.contextID, i.isAdmin)
 
 			// Structure that never varies.
 			assert.True(t, strings.HasPrefix(q, "SELECT logs.*"))
@@ -162,9 +144,9 @@ func contains(list []string, s string) bool {
 }
 
 func TestBuildGetLogsQueryDateValues(t *testing.T) {
-	_, a0 := buildGetLogsQuery("", 0, 0, "", "0", "", false, 1, 0, true, nil)
-	_, a7 := buildGetLogsQuery("", 0, 0, "", "7", "", false, 1, 0, true, nil)
-	_, abc := buildGetLogsQuery("", 0, 0, "", "abc", "", false, 1, 0, true, nil)
+	_, a0 := buildGetLogsQuery("", 0, "", "0", "", false, 1, 0, true)
+	_, a7 := buildGetLogsQuery("", 0, "", "7", "", false, 1, 0, true)
+	_, abc := buildGetLogsQuery("", 0, "", "abc", "", false, 1, 0, true)
 
 	assert.Equal(t, a0[0], abc[0], "non-numeric behaves as 0 days")
 	assert.NotEqual(t, a0[0], a7[0], "7 days back differs from today")
@@ -172,9 +154,9 @@ func TestBuildGetLogsQueryDateValues(t *testing.T) {
 }
 
 func TestBuildGetLogsQueryClauseOrder(t *testing.T) {
-	q, _ := buildGetLogsQuery("messages", 3, 5, "", "1", "x", true, 9, 100, false, nil)
+	q, _ := buildGetLogsQuery("messages", 5, "", "1", "x", true, 9, 100, false)
 	last := -1
-	for _, c := range []string{"1=1", clGroupID, clType, clSubtype, clModmail, clDate, clContext, clUser, clSearch} {
+	for _, c := range []string{"1=1", clType, clSubtype, clModmail, clDate, clContext, clUser, clSearch} {
 		idx := strings.Index(q, c)
 		require.Greater(t, idx, last, c)
 		last = idx

@@ -101,10 +101,6 @@ function cleanFirstPassRequest(body) {
   if (!chatid) return { error: 'chat.id must be a positive integer' }
   if (!CHAT_TYPES.includes(c.type)) return { error: 'chat.type must be User2Mod, User2User, Mod2Mod or Group' }
   if (!Array.isArray(c.messages)) return { error: 'chat.messages must be a list' }
-  let group = null
-  if (c.group && typeof c.group === 'object') {
-    group = { id: posInt(c.group.id), name: str(c.group.name, 120) }
-  }
   const messages = c.messages.slice(-MAX_MESSAGES).map((m) => {
     const x = m && typeof m === 'object' ? m : {}
     return {
@@ -159,7 +155,7 @@ function cleanFirstPassRequest(body) {
   // image messages beyond those sent are taken to be the skipped ones.
   const imagesSkipped = Number.isInteger(b.imagesSkipped) && b.imagesSkipped >= 0 ? Math.min(b.imagesSkipped, 1000) + imagesDropped : null
 
-  return { referralid, memberid, source, chat: { id: chatid, type: c.type, group, messages }, images, imagesSkipped, imagesDropped, mailHistory }
+  return { referralid, memberid, source, chat: { id: chatid, type: c.type, messages }, images, imagesSkipped, imagesDropped, mailHistory }
 }
 
 // ---------------------------------------------------------------------------

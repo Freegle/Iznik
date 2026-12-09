@@ -29,8 +29,8 @@ posted, or post a **WANTED** describing what you are looking for. Often you will
    go. It arrives in the chat just after your message.
 3. Send it. This starts a private **chat** with the person offering.
 
-Replies go **privately** to the person offering, not onto the community board. That keeps
-the board readable when a popular item gets lots of replies. Say a little about yourself:
+Replies go **privately** to the person offering, not shown to anyone else. That keeps
+Browse readable when a popular item gets lots of replies. Say a little about yourself:
 offers are not first come first served, and many people like to give to whoever will make
 good use of the item.
 
@@ -47,7 +47,15 @@ you when: either when the post is due to reach your area, or, if it is never goi
 spread quite that far, when it stops spreading and your reply goes anyway. It shows as
 "waiting to send" until it has gone.
 
-When you reply to an offer of a child car seat, Freegle asks you in the chat whether you still want it before passing your reply on, and tells you what to check first: that you know the seat's history, that it has never been in an accident, that it carries the E mark, and how long its maker says it lasts. The question is addressed to you by name, as "@your name". You are asked the same way when the photo of an offer looks damaged, or too big to carry home when no delivery is offered.
+### If you are replying to a lot of posts
+
+After five replies in a day, Freegle asks you to answer one quick question about somebody
+else's post before your next reply goes out - for example, whether it looks like a genuine
+item. This is not a punishment: it is there so that one very active account cannot crowd
+out replies from everyone else. Your reply is not lost while you do this. Get the question
+right and it sends straight away; get it wrong and you can simply try again.
+
+When you reply to an offer of a child car seat, Freegle asks you in the chat whether you still want it before passing your reply on, and tells you what to check first: that you know the seat's history, that it has never been in an accident, that it carries the E mark, and how long its maker says it lasts. The question is addressed to you by name, as "@your name".
 
 Tap **Yes, send my reply** and it goes. The person offering sees the question and your answer
 with it. Tap **No, don't send it** and they see none of it. Only the two buttons answer. Anything
@@ -66,8 +74,7 @@ If nobody is offering what you need, post a WANTED and let it find you.
    details screen. If you add a photo, **Next** stays greyed out until the photo has finished
    uploading. On the details screen, with no photo of your own, the description needs at least 3
    characters, and the screen says so before you move on.
-3. Enter your postcode. As with an OFFER, Freegle works out your local community for you. If
-   the community is closed, a note says so and you cannot post until you change the postcode.
+3. Enter your postcode. As with an OFFER, Freegle works out where you are from it.
    The last step says why too if the post button is off, for example because your saved
    postcode no longer works or your account is deleted.
 4. Confirm your email if you are not logged in, then click **Freegle it!**
@@ -91,6 +98,10 @@ Everything after the first reply happens in the **chat** (`/chats`).
 If the person offering **promises** the item to you, you will see a "promised to you"
 banner in the chat.
 
+Occasionally a message you or the other person sends gets held for a moderator to look at
+first, rather than blocked outright - Freegle still delivers it to the chat straight away,
+just with a warning banner on it so you know it is under review.
+
 ### Staying safe
 
 - Arrange collection somewhere you are comfortable, and tell someone where you are going.
@@ -111,6 +122,9 @@ TAKEN. You do not need to do anything, though a thank-you in the chat is always 
 
 ## A few ground rules
 
+The full rules are one page, the same for everyone: `/rules`. A few worth knowing before
+you start:
+
 - **Everything is free.** Do not offer or ask for payment, and do not swap item for item.
   Freegle is about giving, not trading.
 - **Only legal items.** If something cannot legally be given away, it is not for Freegle.
@@ -125,4 +139,4 @@ TAKEN. You do not need to do anything, though a thank-you in the chat is always 
 ## Next steps
 
 - Want to give something back? See [Giving something away](giving.md).
-- Manage your emails, communities and profile in [Your account](your-account.md).
+- Manage your emails and profile in [Your account](your-account.md).

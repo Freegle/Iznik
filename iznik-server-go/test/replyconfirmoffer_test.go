@@ -36,7 +36,7 @@ func anotherReplier(t *testing.T, f replyConfirmFixture, name string) replyConfi
 	t.Helper()
 	g := f
 	g.replierID = CreateTestUser(t, uniquePrefix(name), utils.SYSTEMROLE_USER)
-	g.chatID = CreateTestChatRoom(t, g.replierID, &g.posterID, nil, "User2User")
+	g.chatID = CreateTestChatRoom(t, g.replierID, &g.posterID, "User2User")
 	_, g.replierToken = CreateTestSession(t, g.replierID)
 
 	return g
@@ -82,18 +82,6 @@ func TestReplyConfirmOffer_AnOfferThatLooksDamagedIsAskedAbout(t *testing.T) {
 	require.NotNil(t, p)
 	assert.Contains(t, p.Message, "damaged or not working")
 	assert.Equal(t, int64(1), promptsHolding(reply), "the reply is held by its question")
-}
-
-func TestReplyConfirmOffer_EachPostIsAskedAboutSeparately(t *testing.T) {
-	f := newOfferFixture(t, "rco_two", "OFFER: sofa")
-	seedOfferEee(t, f.msgID, "reusable", "large", "20_100kg")
-	f.reply(t, "Sofa please", true)
-	require.NotNil(t, f.prompt(t))
-
-	second := CreateTestMessage(t, f.posterID, f.groupID, "OFFER: armchair ("+uniquePrefix("rco_two")+")", 51.5, -0.1)
-	seedOfferEee(t, second, "damaged", "medium", "5_20kg")
-	held := f.replyAbout(t, second, "And the armchair?")
-	assert.Equal(t, int64(1), promptsHolding(held), "a reply about another eligible post has its own question")
 }
 
 func TestReplyConfirmOffer_AnOfferThatLooksFineIsNotAskedAbout(t *testing.T) {

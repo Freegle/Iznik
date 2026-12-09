@@ -4,27 +4,18 @@ import api from '~/api'
 import { APIError } from '~/api/APIErrors'
 import { isOutcomeAlreadyRecorded } from '~/api/outcomeConflict'
 import { useAuthStore } from '~/stores/auth'
-import { useUserStore } from '~/stores/user'
 import { useNearbyStore } from '~/stores/nearby'
-import { useGroupStore } from '~/stores/group'
 import { useMiscStore } from '~/stores/misc'
 import {
   prewarmRoadDistances,
   roadAnswersVersion,
 } from '~/composables/useDriveDistance'
-import { ROLE_MODERATOR, ROLE_OWNER } from '~/constants'
 
 // Debounce delay for batching message fetches (ms)
 const BATCH_DELAY = 50
 
 // Refetch a cached message after this long, in case its state has changed.
 const CACHE_TTL_SECONDS = 600
-
-// The extra argument the message API takes to act on several communities at once, or none,
-// so a single-community action is called exactly as it always has been.
-function severalCommunities(groupids) {
-  return groupids ? [groupids] : []
-}
 
 export const useMessageStore = defineStore('message', {
   state: () => ({
@@ -43,11 +34,6 @@ export const useMessageStore = defineStore('message', {
     bounds: {},
     activePostsCounter: 0,
 
-    // The most recent "all my communities" (mygroups) feed, kept so the distance slider can
-    // scale its range to these posts' distances - the nearby store is empty on this view, so
-    // without this the slider max collapsed to its floor and mis-scaled on mygroups.
-    myGroupsList: [],
-
     // The context from the last fetch, used for fetchMore (ModTools)
     context: null,
 
@@ -61,26 +47,17 @@ export const useMessageStore = defineStore('message', {
       // Messages we're in the process of fetching
       this.fetching = {}
       this.fetchingCount = 0
-      this.fetchingMyGroups = {}
       // Debounced batching state
       this.pendingFetches = []
       this.batchTimer = null
       // ModTools context
       this.context = null
     },
-    async fetchCount(
-      browseView,
-      maxDistance,
-      log = true,
-      browseType,
-      browseGroup
-    ) {
+    async fetchCount(maxDistance, log = true, browseType) {
       const ret = await api(this.config).message.count(
-        browseView,
         maxDistance,
         log,
-        browseType,
-        browseGroup
+        browseType
       )
       this.count = ret?.count || 0
       return this.count
@@ -336,32 +313,11 @@ export const useMessageStore = defineStore('message', {
         for (const chunkMsgs of bareChunks) {
           prewarmRoadDistances(chunkMsgs)
         }
-
-        // Batch-fetch the groups these messages belong to in one request, so the per-post
-        // MessageTag components find their group cached instead of each firing its own
-        // /group/{id} call. Done here (rather than only in the list component) so it covers
-        // every fetch path uniformly - initial render AND lazy pagination. It matters most
-        // for heavy-membership users on the nearby/reach and "all my communities" feeds,
-        // where a post can be in a group the viewer isn't a member of (so it isn't in the
-        // membership cache loaded at login). fetchBatch de-dupes against the cache and
-        // no-ops when everything is already present.
-        const groupIds = [
-          ...new Set(
-            left
-              .flatMap((id) => this.list[id]?.groups ?? [])
-              .map((g) => g.groupid)
-              .filter(Boolean)
-          ),
-        ]
-        if (groupIds.length) {
-          useGroupStore().fetchBatch(groupIds)
-        }
       }
     },
-    async fetchInBounds(swlat, swlng, nelat, nelng, groupid, limit, cache) {
+    async fetchInBounds(swlat, swlng, nelat, nelng, limit, cache) {
       let ret
-      const key =
-        swlat + ':' + swlng + ':' + nelat + ':' + nelng + ':' + groupid
+      const key = swlat + ':' + swlng + ':' + nelat + ':' + nelng
 
       if (cache && this.bounds[key]) {
         ret = this.bounds[key]
@@ -372,7 +328,6 @@ export const useMessageStore = defineStore('message', {
           swlng,
           nelat,
           nelng,
-          groupid,
           limit
         )
 
@@ -390,33 +345,6 @@ export const useMessageStore = defineStore('message', {
     // wanted→offer "people are offering these near you" panel.
     async matches(query, lat, lng, limit) {
       return await api(this.config).message.matches(query, lat, lng, limit)
-    },
-    async fetchMyGroups(gid) {
-      let ret
-      const key = gid || 0
-
-      if (this.fetchingMyGroups[key]) {
-        ret = await this.fetchingMyGroups[key]
-        await nextTick()
-      } else {
-        const request = api(this.config).message.mygroups(gid)
-        this.fetchingMyGroups[key] = request
-
-        try {
-          ret = await request
-        } finally {
-          // Clear on failure too, or every later call re-awaits the rejected request.
-          if (this.fetchingMyGroups[key] === request) {
-            delete this.fetchingMyGroups[key]
-          }
-        }
-      }
-      // Keep the combined ("all my communities", gid falsy) feed so the distance slider can
-      // scale to it. Skip single-group fetches, which aren't the slider's universe.
-      if (!gid && Array.isArray(ret)) {
-        this.myGroupsList = ret
-      }
-      return ret
     },
     async fetchByUser(userid, active, force) {
       let messages = []
@@ -715,18 +643,16 @@ export const useMessageStore = defineStore('message', {
         }
       })
 
-      // Refresh the badge for the member's ACTUAL browse view and distance limit. Calling
-      // fetchCount() with no arguments recomputed the count for the default view (nearby,
-      // unlimited), so a 'mygroups' member - or anyone with the distance slider set - saw
-      // the badge repaint with a different view's number right after marking seen, i.e. it
-      // didn't drop to zero. Mirror nearbyStore.fetchMessages and read the settings here.
+      // Refresh the badge for the member's ACTUAL distance limit. Calling fetchCount() with
+      // no arguments recomputed the count for the default (unlimited) distance, so anyone
+      // with the distance slider set saw the badge repaint with a different number right
+      // after marking seen, i.e. it didn't drop to zero. Mirror nearbyStore.fetchMessages
+      // and read the settings here.
       const settings = useAuthStore().user?.settings
       await this.fetchCount(
-        settings?.browseView,
         settings?.browseMaxDistance,
         true,
-        settings?.browseType,
-        settings?.browseGroup
+        settings?.browseType
       )
     },
     // Mark the hidden crosspost/repost copies of an already-shown post as seen. The browse
@@ -778,9 +704,6 @@ export const useMessageStore = defineStore('message', {
       const results = await api(this.config).message.search({
         search: params.term,
         messagetype: 'All',
-        groupids: params.groupid ? String(params.groupid) : undefined,
-        // Approved Messages "Only this group's own posts (hide rippled-in)".
-        originonly: params.originonly ? 'true' : undefined,
       })
 
       if (!results || results.length === 0) return []
@@ -817,7 +740,10 @@ export const useMessageStore = defineStore('message', {
 
       const data = await api(this.config).message.fetchMessages(params)
       if (!data.messages || data.messages.length === 0) return
-      const messageIDs = data.messages // Now returns IDs only (uint64 array)
+      // The national listing returns rows ({ id, subject, ... }); other lists return ids.
+      const messageIDs = data.messages.map((m) =>
+        typeof m === 'object' ? m.id : m
+      )
       const context = data.context // Can be undefined if search complete
 
       if (params.collection !== 'Draft') {
@@ -858,28 +784,6 @@ export const useMessageStore = defineStore('message', {
       // Rely on refresh elsewhere
       return await api(this.config).message.update(params)
     },
-    async delete(params) {
-      await this.runHoldAware(params.id, () =>
-        api(this.config).message.delete(
-          params.id,
-          params.groupid,
-          params.subject,
-          params.stdmsgid,
-          params.body,
-          ...severalCommunities(params.groupids)
-        )
-      )
-
-      if (params.groupids) {
-        // Deleted from several communities at once: any copy left (held by somebody
-        // else, or locked by the home community) is theirs to deal with.
-        await this.refreshOrRemoveFromMTList(params.id, {
-          severalCommunities: true,
-        })
-      } else {
-        delete this.list[params.id]
-      }
-    },
     async approveedits(params) {
       await api(this.config).message.approveEdits(params.id)
 
@@ -890,209 +794,32 @@ export const useMessageStore = defineStore('message', {
 
       this.remove({ id: params.id })
     },
-    async backToPending(id, groupid) {
-      await api(this.config).message.update({
-        id,
-        groupid,
-        action: 'BackToPending',
-      })
-      this.remove({ id })
+    // Self-moderating rework: undo a system takedown. Poster is told by the
+    // server. Used by ModMessage.vue and the new ModTools home page's
+    // "Taken down" section.
+    async restore(id) {
+      await api(this.config).message.restore(id)
+      const message = await api(this.config).message.fetchMT({ id })
+      this.list[message.id] = message
+      return message
     },
-    // After a PER-GROUP mod action (approve/reject) on a post that may be pending on several of
-    // the mod's groups, re-fetch it and KEEP it in the review list if any group copy is still in
-    // the review queue - so the next group's copy is immediately actionable without reloading the
-    // pending page (Discourse 9862). Only drop it once nothing's left. The review-queue states
-    // match ModMessage's own predicate; mirrors hold()/release()'s re-fetch, but conditional.
-    //
-    // After an action on several communities at once (severalCommunities), the copies it
-    // left alone - held by another moderator, or locked by the home community - do not keep
-    // the card: they were named on it and are not this moderator's to act on, so keeping it
-    // would show the post again as if nothing had happened.
-    async refreshOrRemoveFromMTList(id, { severalCommunities = false } = {}) {
-      let message
-      try {
-        message = await this.fetchMT({ id }, false)
-      } catch (e) {
-        message = null
-      }
-      // Only copies on groups this moderator moderates. A rippled post's other copies are
-      // mostly pending on communities they do not run, and keeping the post for those left
-      // its card showing the copy just approved in "All my communities".
-      const authStore = useAuthStore()
-      const moderates = (g) =>
-        typeof authStore?.member !== 'function' ||
-        [ROLE_MODERATOR, ROLE_OWNER].includes(authStore.member(g.groupid))
-      const myid = parseInt(authStore?.user?.id)
-      const leftAlone = (g) => {
-        if (!severalCommunities) return false
-        const holder = parseInt(
-          g.heldby && typeof g.heldby === 'object' ? g.heldby.id : g.heldby
-        )
-        return (
-          (Boolean(holder) && holder !== myid) ||
-          parseInt(g.locked_by_home) === 1
-        )
-      }
-      const stillInReviewQueue = !!message?.groups?.some(
-        (g) =>
-          ['Pending', 'PendingOther', 'Spam'].includes(g.collection) &&
-          moderates(g) &&
-          !leftAlone(g)
-      )
-      if (stillInReviewQueue) {
-        this.list[message.id] = message
-      } else {
-        this.remove({ id })
-      }
-    },
-    // The server refuses a moderation action with 409 when a DIFFERENT moderator
-    // holds the post (see dispatchPostMessageAction). That normally means our copy
-    // of the message is stale - the hold happened after we last fetched it - so
-    // re-fetch, which makes the "Held by X" banner appear and hides the action
-    // buttons, and hand the caller a message naming the holder (Discourse #9946).
-    async runHoldAware(id, fn) {
-      try {
-        return await fn()
-      } catch (e) {
-        if (e?.response?.status !== 409 || !e?.response?.data?.heldby) throw e
-
-        try {
-          const message = await api(this.config).message.fetchMT({ id }, false)
-          if (message) this.list[message.id] = message
-        } catch (fetchError) {
-          // Leave the stale copy in place; the thrown error still explains why.
-        }
-
-        const who = e.response.data.heldbyname || 'Another moderator'
-        const held = new Error(
-          `${who} is holding this post. Check with them, or release it first.`
-        )
-        held.heldByOtherMod = true
-        throw held
-      }
-    },
-    // groupids, when given, approves (or below, rejects) on every one of those communities
-    // at once; see the Go API's resolveActionGroups.
-    async approve(id, groupid, subject, stdmsgid, body, groupids) {
-      const msg = this.byId(id)
-      const fromuser = msg?.fromuser
-
-      await this.runHoldAware(id, () =>
-        api(this.config).message.approve(
-          id,
-          groupid,
-          subject,
-          stdmsgid,
-          body,
-          ...severalCommunities(groupids)
-        )
-      )
-      await this.refreshOrRemoveFromMTList(id, {
-        severalCommunities: Boolean(groupids),
-      })
-
-      // Re-fetch the sender so posting status changes from stdmsg take effect.
-      if (fromuser) {
-        const uid = typeof fromuser === 'number' ? fromuser : fromuser.id
-        if (uid) {
-          useUserStore().fetch(uid, true)
-        }
-      }
-    },
-    async reject(id, groupid, subject, stdmsgid, body, groupids) {
-      const msg = this.byId(id)
-      const fromuser = msg?.fromuser
-
-      await this.runHoldAware(id, () =>
-        api(this.config).message.reject(
-          id,
-          groupid,
-          subject,
-          stdmsgid,
-          body,
-          ...severalCommunities(groupids)
-        )
-      )
-      await this.refreshOrRemoveFromMTList(id, {
-        severalCommunities: Boolean(groupids),
-      })
-
-      if (fromuser) {
-        const uid = typeof fromuser === 'number' ? fromuser : fromuser.id
-        if (uid) {
-          useUserStore().fetch(uid, true)
-        }
-      }
+    // Self-moderating rework: a volunteer takes down a published post with a
+    // reason, which the poster is told. Used by ModMessage.vue and the home
+    // page's "Just published" section.
+    async takeDown(id, reason) {
+      await api(this.config).message.takeDown(id, reason)
+      const message = await api(this.config).message.fetchMT({ id })
+      this.list[message.id] = message
+      return message
     },
     async reply(params) {
       await api(this.config).message.reply(
         params.id,
-        params.groupid,
         params.subject,
         params.stdmsgid,
         params.body
       )
       // Do not remove from list
-    },
-    async report(id, groupid, message) {
-      await api(this.config).message.report(id, groupid, message)
-    },
-    async hold(params) {
-      await this.runHoldAware(params.id, () =>
-        api(this.config).message.hold(params.id, params.groupid)
-      )
-      const message = await api(this.config).message.fetchMT({
-        id: params.id,
-      })
-      this.list[message.id] = message
-    },
-    async release(params) {
-      await api(this.config).message.release(params.id, params.groupid)
-      const message = await api(this.config).message.fetchMT({
-        id: params.id,
-      })
-      this.list[message.id] = message
-    },
-    async spam(params) {
-      await this.runHoldAware(params.id, () =>
-        api(this.config).message.spam(params.id, params.groupid)
-      )
-
-      this.remove({ id: params.id })
-    },
-    async move(params) {
-      await api(this.config).message.update({
-        id: params.id,
-        groupid: params.groupid,
-        action: 'Move',
-      })
-
-      const message = await api(this.config).message.fetchMT({
-        id: params.id,
-      })
-      this.list[message.id] = message
-    },
-    async searchMember(term, groupid) {
-      const data = await api(this.config).message.fetchMessages({
-        subaction: 'searchmemb',
-        search: term,
-        groupid,
-      })
-      await this.clear()
-      if (!data.messages || data.messages.length === 0) return
-      // Response is IDs only — fetch full details for each.
-      await Promise.all(
-        data.messages.map(async (id) => {
-          try {
-            const message = await this.fetchMT({ id })
-            if (message) {
-              this.list[message.id] = message
-            }
-          } catch (e) {
-            console.log('Failed to fetch message', id, e?.message)
-          }
-        })
-      )
     },
   },
   getters: {
@@ -1102,24 +829,14 @@ export const useMessageStore = defineStore('message', {
     helperById: (state) => {
       return (id) => state.helper[id]
     },
-    inBounds: (state) => (swlat, swlng, nelat, nelng, groupid) => {
-      const key =
-        swlat + ':' + swlng + ':' + nelat + ':' + nelng + ':' + groupid
+    inBounds: (state) => (swlat, swlng, nelat, nelng) => {
+      const key = swlat + ':' + swlng + ':' + nelat + ':' + nelng
 
       return key in state.bounds ? state.bounds[key] : []
     },
     all: (state) => Object.values(state.list),
     byUser: (state) => (userid) => {
       return state.byUserList[userid] || []
-    },
-    getByGroup: (state) => (groupid) => {
-      // ModTools — match any group in the message's groups array (multi-group support).
-      const gid = parseInt(groupid)
-      const ret = Object.values(state.list).filter((message) => {
-        // A message fetched without its groups has none to match.
-        return message.groups?.some((g) => parseInt(g.groupid) === gid)
-      })
-      return ret
     },
   },
 })

@@ -111,24 +111,23 @@ class ReferToSupportTest extends TestCase
     /**
      * Queue a referral the way the Go API does. 'data' overrides what is in the task, 'task' the row.
      *
-     * @return array{task: int, referrer: User, member: User, chat: int, group: object}
+     * @return array{task: int, referrer: User, member: User, chat: int}
      */
     private function refer(array $over = []): array
     {
         $referrer = $over['referrer'] ?? $this->createTestUser(['fullname' => 'Referring Mod']);
         $member = $over['member'] ?? $this->createTestUser(['fullname' => 'Some Member']);
-        $group = $over['group'] ?? $this->createTestGroup();
         $chat = $over['chat'] ?? DB::table('chat_rooms')->insertGetId([
-            'chattype' => 'User2Mod', 'user1' => $member->id, 'groupid' => $group->id, 'created' => now(),
+            'chattype' => 'User2Mod', 'user1' => $member->id, 'created' => now(),
         ]);
         $data = array_merge([
-            'chatid' => $chat, 'userid' => $referrer->id, 'memberid' => $member->id, 'groupid' => $group->id, 'reason' => '',
+            'chatid' => $chat, 'userid' => $referrer->id, 'memberid' => $member->id, 'reason' => '',
         ], $over['data'] ?? []);
         $id = DB::table('background_tasks')->insertGetId(array_merge([
             'task_type' => BackgroundTask::TASK_REFER_TO_SUPPORT, 'data' => json_encode($data),
         ], $over['task'] ?? []));
 
-        return ['task' => $id, 'referrer' => $referrer, 'member' => $member, 'chat' => (int) $chat, 'group' => $group];
+        return ['task' => $id, 'referrer' => $referrer, 'member' => $member, 'chat' => (int) $chat];
     }
 
     private function runPass(): void
@@ -164,7 +163,7 @@ class ReferToSupportTest extends TestCase
         ], $o));
     }
 
-    public function test_a_referral_is_one_mail_from_the_volunteers_address_with_the_first_pass_and_no_chat_content(): void
+    public function test_a_referral_is_one_mail_from_no_reply_with_the_first_pass_and_no_chat_content(): void
     {
         Mail::fake();
         $c = $this->refer(['data' => ['reason' => 'Member says they cannot collect']]);
@@ -174,17 +173,15 @@ class ReferToSupportTest extends TestCase
 
         $this->assertCount(1, $this->mailsFrom($c['referrer']));
         $mail = $this->mailsFrom($c['referrer'])->first();
-        $volunteers = $c['group']->nameshort.'-volunteers@'.config('freegle.mail.group_domain');
         $envelope = $mail->envelope();
-        $this->assertSame($volunteers, $envelope->from->address, 'it comes from the community, not from no-reply');
-        $this->assertSame(($c['group']->namefull ?: $c['group']->nameshort).' Volunteers', $envelope->from->name);
-        $this->assertSame($volunteers, $envelope->replyTo[0]->address);
+        $this->assertSame(config('freegle.mail.noreply_addr'), $envelope->from->address, 'there are no communities, so it comes from no-reply');
+        $this->assertSame($c['referrer']->email_preferred, $envelope->replyTo[0]->address);
         $this->assertSame("{$c['referrer']->fullname} (#{$c['referrer']->id}) asked for help with chat #{$c['chat']} with {$c['member']->fullname} (#{$c['member']->id})", $envelope->subject);
 
         $site = rtrim(config('freegle.sites.mod'), '/');
         $text = $this->textOf($mail);
         $this->assertStringContainsString('The moderator asked: Member says they cannot collect', $text);
-        $this->assertStringContainsString('Community: '.($c['group']->namefull ?: $c['group']->nameshort), $text);
+        $this->assertStringNotContainsString('Community:', $text);
         $this->assertStringContainsString("Member: {$c['member']->fullname} (#{$c['member']->id})", $text);
         $this->assertStringContainsString("Chat: #{$c['chat']} (A member writing to the volunteers)", $text);
         $this->assertStringContainsString('The question: Why can the member not collect the item?', $text);
@@ -239,32 +236,13 @@ class ReferToSupportTest extends TestCase
         $this->assertCount(1, $this->helperRequests);
     }
 
-    public function test_a_member_to_member_chat_uses_the_community_the_api_chose(): void
-    {
-        Mail::fake();
-        $member = $this->createTestUser();
-        $other = $this->createTestUser();
-        $chat = DB::table('chat_rooms')->insertGetId(['chattype' => 'User2User', 'user1' => $member->id, 'user2' => $other->id, 'created' => now()]);
-        $c = $this->refer(['chat' => $chat, 'data' => ['memberid' => 0]]);
-
-        $this->runPass();
-
-        $mail = $this->mailsFrom($c['referrer'])->first();
-        $this->assertSame($c['group']->nameshort.'-volunteers@'.config('freegle.mail.group_domain'), $mail->envelope()->from->address);
-        $this->assertSame("{$c['referrer']->fullname} (#{$c['referrer']->id}) asked for help with chat #{$chat}", $mail->envelope()->subject);
-        $this->assertStringContainsString("Chat: #{$chat} (Two members)", $this->textOf($mail));
-        $this->assertStringNotContainsString('Member:', $this->textOf($mail));
-        $this->assertNull($this->helperRequests[0]->data()['memberid'], 'with no single member the pass is chat-only');
-        $this->assertSame($c['group']->id, $this->helperRequests[0]->data()['chat']['group']['id']);
-    }
-
     public function test_with_no_community_it_comes_from_no_reply_and_replies_go_to_the_referrer(): void
     {
         Mail::fake();
         $member = $this->createTestUser();
         $other = $this->createTestUser();
         $chat = DB::table('chat_rooms')->insertGetId(['chattype' => 'User2User', 'user1' => $member->id, 'user2' => $other->id, 'created' => now()]);
-        $c = $this->refer(['chat' => $chat, 'data' => ['groupid' => 0]]);
+        $c = $this->refer(['chat' => $chat]);
 
         $this->runPass();
 
@@ -280,9 +258,8 @@ class ReferToSupportTest extends TestCase
         Mail::fake();
         $referrer = $this->createTestUser();
         $member = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $chat = DB::table('chat_rooms')->insertGetId(['chattype' => 'User2User', 'user1' => $member->id, 'user2' => $referrer->id, 'groupid' => $group->id, 'created' => now()]);
-        $c = $this->refer(['referrer' => $referrer, 'member' => $member, 'group' => $group, 'chat' => $chat, 'data' => ['reason' => 'Help'], 'task' => ['created_at' => DB::raw('NOW() - INTERVAL 5 MINUTE')]]);
+        $chat = DB::table('chat_rooms')->insertGetId(['chattype' => 'User2User', 'user1' => $member->id, 'user2' => $referrer->id, 'created' => now()]);
+        $c = $this->refer(['referrer' => $referrer, 'member' => $member, 'chat' => $chat, 'data' => ['reason' => 'Help'], 'task' => ['created_at' => DB::raw('NOW() - INTERVAL 5 MINUTE')]]);
         $other = $this->createTestUser();
         $this->chatMessage($chat, $member->id, 'member says hello');
         $this->chatMessage($chat, $referrer->id, 'mod replies');
@@ -320,7 +297,7 @@ class ReferToSupportTest extends TestCase
         $referredAt = \Carbon\Carbon::parse($this->task($c['task'])->created_at, config('app.timezone'))->utc()->format('Y-m-d H:i:s');
         $this->assertSame(['kind' => 'referral', 'chatid' => $chat, 'referrerid' => $referrer->id, 'reason' => 'Help', 'referredAt' => $referredAt], $body['source']);
         $this->assertSame('User2User', $body['chat']['type']);
-        $this->assertSame($group->id, $body['chat']['group']['id']);
+        $this->assertArrayNotHasKey('group', $body['chat']);
 
         $texts = array_column($body['chat']['messages'], 'text');
         $this->assertContains('member says hello', $texts);
@@ -352,7 +329,7 @@ class ReferToSupportTest extends TestCase
     {
         return (object) [
             'id' => $c['task'], 'chatid' => $c['chat'], 'userid' => $c['member']->id, 'referrerid' => $c['referrer']->id,
-            'groupid' => $c['group']->id, 'reason' => null, 'created_at' => $this->task($c['task'])->created_at,
+            'reason' => null, 'created_at' => $this->task($c['task'])->created_at,
         ];
     }
 
@@ -791,20 +768,6 @@ class ReferToSupportTest extends TestCase
         $this->assertArrayNotHasKey('reason', $left);
         $this->assertArrayNotHasKey('brief', $left);
         $this->assertArrayNotHasKey('mailfails', $left);
-    }
-
-    public function test_a_community_whose_short_name_makes_no_address_is_treated_as_no_community(): void
-    {
-        Mail::fake();
-        config()->set('freegle.support.first_pass.enabled', false);
-        $c = $this->refer();
-        DB::table('groups')->where('id', $c['group']->id)->update(['nameshort' => 'Two Words '.uniqid()]);
-
-        $this->runPass();
-
-        $envelope = $this->mailsFrom($c['referrer'])->first()->envelope();
-        $this->assertSame(config('freegle.mail.noreply_addr'), $envelope->from->address);
-        $this->assertSame($c['referrer']->email_preferred, $envelope->replyTo[0]->address);
     }
 
     public function test_a_member_forgotten_during_the_pass_does_not_get_their_reason_put_back(): void

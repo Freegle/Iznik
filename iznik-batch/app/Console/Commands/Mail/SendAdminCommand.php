@@ -2,14 +2,13 @@
 
 namespace App\Console\Commands\Mail;
 
-use App\Models\Membership;
 use App\Console\Concerns\PreventsOverlapping;
 use App\Mail\Admin\AdminMail;
 use App\Mail\Traits\AvatarResolver;
 use App\Mail\Traits\FeatureFlags;
-use App\Models\Group;
 use App\Models\User;
 use App\Services\EmailSpoolerService;
+use App\Support\GreatCircle;
 use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -40,7 +39,7 @@ class SendAdminCommand extends Command
                             {--dry-run : Count what would be sent without actually sending}
                             {--id= : Send a specific admin by ID (for testing)}";
 
-    protected $description = 'Send approved admin emails to group members';
+    protected $description = 'Send approved admin emails to members';
 
     private const EMAIL_TYPE = 'Admin';
 
@@ -58,6 +57,8 @@ class SendAdminCommand extends Command
      * Chunk size for batch-loading User models to avoid N+1 queries.
      */
     private const USER_CHUNK_SIZE = 100;
+
+    private const MOD_ROLES = [User::SYSTEMROLE_MODERATOR, User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN];
 
     public function handle(EmailSpoolerService $spooler): int
     {
@@ -99,8 +100,8 @@ class SendAdminCommand extends Command
             'skipped_relevantallowed' => 0,
             'skipped_marketingconsent' => 0,
             'skipped_donationasks' => 0,
-            'skipped_not_chosen' => 0,
             'skipped_dedup' => 0,
+            'skipped_outside_area' => 0,
             'skipped_no_email' => 0,
             'skipped_simplemail' => 0,
             'errors' => 0,
@@ -141,8 +142,8 @@ class SendAdminCommand extends Command
                 ['Skipped (relevantallowed)', $stats['skipped_relevantallowed']],
                 ['Skipped (no marketing consent)', $stats['skipped_marketingconsent']],
                 ['Skipped (donation requests off)', $stats['skipped_donationasks']],
-                ['Skipped (not chosen by member)', $stats['skipped_not_chosen']],
                 ['Skipped (dedup)', $stats['skipped_dedup']],
+                ['Skipped (outside the area)', $stats['skipped_outside_area']],
                 ['Skipped (no email)', $stats['skipped_no_email']],
                 ['Skipped (simplemail=None)', $stats['skipped_simplemail']],
                 ['Errors', $stats['errors']],
@@ -220,27 +221,20 @@ class SendAdminCommand extends Command
     }
 
     /**
-     * Get local volunteers (active moderators who haven't opted out via
-     * "Show me as a volunteer") for a group.
+     * Get the volunteers (active national moderators who haven't opted out via
+     * "Show me as a volunteer").
      *
-     * Uses users.settings.showmod (default true) — same source of truth the
-     * modtools toggle writes to and the Go API's group volunteer list reads
-     * (iznik-server-go group/groupVolunteer.go:45). V1's Donations.php birthday
-     * code filtered on users.publishconsent (a different consent — "republish
-     * my posts to non-members" — that defaults to 0 and is never set by the
-     * UI toggle), which silently excluded almost every active mod. See
-     * BirthdayService::getActiveVolunteers for the full rationale.
+     * Uses users.settings.showmod (default true), the setting the ModTools
+     * "Show me as a volunteer" toggle writes. users.publishconsent is a different
+     * consent and must not be used here.
      */
-    public static function getLocalVolunteers(int $groupId): array
+    public static function getVolunteers(): array
     {
         $oneYearAgo  = now()->subYear();
         $avatarBase  = rtrim(config('freegle.avatar_server_url', ''), '/');
 
         $mods = User::select('users.id', 'users.fullname')
-            ->join('memberships', 'memberships.userid', '=', 'users.id')
-            ->where('memberships.groupid', $groupId)
-            ->where('memberships.collection', 'Approved')
-            ->whereIn('memberships.role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
+            ->whereIn('users.systemrole', self::MOD_ROLES)
             ->where('users.lastaccess', '>', $oneYearAgo)
             ->where(function ($q) {
                 $q->whereJsonDoesntContainKey('users.settings->showmod')
@@ -269,7 +263,21 @@ class SendAdminCommand extends Command
     }
 
     /**
-     * Process a single admin — send to all eligible members of its group.
+     * Whether a member lives within radius miles of an ADMIN's centre: the place they chose in
+     * their settings, else their last location. A member with no location is outside every area.
+     */
+    private function inArea(object $member, float $lat, float $lng, float $radius): bool
+    {
+        $at = User::chosenLatLng($member->settings, $member->tnuserid)
+            ?? (($member->loclat !== null && $member->loclng !== null)
+                ? [(float) $member->loclat, (float) $member->loclng]
+                : null);
+
+        return $at !== null && GreatCircle::distanceMiles($lat, $lng, $at[0], $at[1]) <= $radius;
+    }
+
+    /**
+     * Process a single admin: send to every eligible member in its audience.
      */
     protected function processAdmin(
         object $admin,
@@ -281,32 +289,22 @@ class SendAdminCommand extends Command
     ): int {
         $sent = 0;
 
-        // Admin must have a group to send to.
-        if (!$admin->groupid) {
-            Log::warning("Admin {$admin->id} has no groupid, skipping.");
+        $groupName = 'Freegle';
+        $modsEmail = config('freegle.mail.support_addr');
+
+        $this->info("Processing admin {$admin->id}...");
+
+        // Who it goes to. With no communities an ADMIN is either national or shown around a centre,
+        // like an event; one with neither goes to nobody rather than to everyone.
+        if (! $admin->national && ($admin->lat === null || $admin->lng === null)) {
+            $this->warn("Admin {$admin->id} says neither national nor where it goes; not sending.");
+            Log::warning('SendAdmin: admin has no audience', ['admin_id' => $admin->id]);
 
             return 0;
         }
-
-        $group = Group::find($admin->groupid);
-
-        if (!$group) {
-            Log::warning("Admin {$admin->id}: group {$admin->groupid} not found.");
-
-            return 0;
-        }
-
-        // Only send to active, non-external Freegle groups.
-        if ($group->type !== Group::TYPE_FREEGLE || !$group->onhere || !$group->publish || $group->external) {
-            Log::info("Admin {$admin->id}: group {$group->id} not an active Freegle group, skipping.");
-
-            return 0;
-        }
-
-        $groupName = $group->namefull ?: $group->nameshort;
-        $modsEmail = $group->nameshort ? "{$group->nameshort}-volunteers@groups.ilovefreegle.org" : null;
-
-        $this->info("Processing admin {$admin->id} for group {$groupName}...");
+        $radius = $admin->national
+            ? null
+            : (float) ($admin->reachmiles ?? config('freegle.local_reach.fallback_miles'));
 
         // Pre-load dedup set: all user IDs already sent for this admin's parent (or self).
         // Uses a flipped collection for O(1) lookups instead of per-user DB queries.
@@ -316,26 +314,26 @@ class SendAdminCommand extends Command
             ->pluck('userid')
             ->flip();
 
-        // Get local volunteers for the group footer, unless the ADMIN is sent for someone else.
-        $volunteers = ($admin->volunteercredits ?? 1) ? self::getLocalVolunteers($admin->groupid) : [];
+        // Volunteers for the footer, unless the ADMIN is sent for someone else.
+        $volunteers = ($admin->volunteercredits ?? 1) ? self::getVolunteers() : [];
 
-        // Query members with relevantallowed from users table.
-        // Note: V1 queries all memberships regardless of collection. We intentionally
-        // filter to Approved only to avoid sending to spam-flagged or pending members.
-        $members = DB::table('memberships')
-            ->join('users', 'users.id', '=', 'memberships.userid')
-            ->where('memberships.groupid', $admin->groupid)
-            ->where('memberships.collection', 'Approved')
+        $members = DB::table('users')
+            ->leftJoin('locations', 'locations.id', '=', 'users.lastlocation')
+            ->whereNull('users.deleted')
+            ->whereNull('users.banned')
             ->select([
-                'memberships.userid',
-                'memberships.role',
-                'memberships.rippled',
-                'memberships.implicit',
+                'users.id AS userid',
+                'users.systemrole',
                 'users.relevantallowed',
                 'users.marketingconsent',
                 'users.lastaccess',
                 'users.deleted',
+                'users.settings',
+                'users.tnuserid',
+                'locations.lat AS loclat',
+                'locations.lng AS loclng',
             ])
+            ->orderBy('users.id')
             ->cursor();
 
         $activeThreshold = now()->subDays(User::USER_INACTIVE_DAYS);
@@ -369,6 +367,12 @@ class SendAdminCommand extends Command
                 continue;
             }
 
+            if ($radius !== null && ! $this->inArea($member, (float) $admin->lat, (float) $admin->lng, $radius)) {
+                $stats['skipped_outside_area']++;
+
+                continue;
+            }
+
             // Filter: activeonly — skip users not accessed in USER_INACTIVE_DAYS (~6 months).
             // V1: strtotime(NULL) returns FALSE (=0), which is always < threshold, so NULL lastaccess = skipped.
             if ($admin->activeonly) {
@@ -389,7 +393,7 @@ class SendAdminCommand extends Command
             // Filter: non-essential admins skip users with relevantallowed=0.
             // Moderators are always included (they can't opt out).
             if (!$admin->essential && !$member->relevantallowed) {
-                $isMod = in_array($member->role, [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER]);
+                $isMod = in_array($member->systemrole, self::MOD_ROLES);
                 if (!$isMod) {
                     $stats['skipped_relevantallowed']++;
 
@@ -401,13 +405,6 @@ class SendAdminCommand extends Command
             // consent. That holds for moderators too.
             if (!$admin->essential && !$member->marketingconsent) {
                 $stats['skipped_marketingconsent']++;
-
-                continue;
-            }
-
-            // Nor may it come from a community Rippling or TrashNothing put the member on.
-            if (!$admin->essential && ($member->rippled || $member->implicit)) {
-                $stats['skipped_not_chosen']++;
 
                 continue;
             }
@@ -425,7 +422,7 @@ class SendAdminCommand extends Command
             if (count($memberBuffer) >= self::USER_CHUNK_SIZE) {
                 $sent += $this->processChunk(
                     $memberBuffer, $admin, $adminArr, $stats, $dryRun, $useSpool, $spooler,
-                    $groupName, $modsEmail, $group->nameshort, $dedupAdminId, $sentUserIds, $volunteers, $limit
+                    $groupName, $modsEmail, null, $dedupAdminId, $sentUserIds, $volunteers, $limit
                 );
                 $memberBuffer = [];
             }
@@ -435,7 +432,7 @@ class SendAdminCommand extends Command
         if (!empty($memberBuffer) && !$interrupted) {
             $sent += $this->processChunk(
                 $memberBuffer, $admin, $adminArr, $stats, $dryRun, $useSpool, $spooler,
-                $groupName, $modsEmail, $group->nameshort, $dedupAdminId, $sentUserIds, $volunteers, $limit
+                $groupName, $modsEmail, null, $dedupAdminId, $sentUserIds, $volunteers, $limit
             );
         }
 

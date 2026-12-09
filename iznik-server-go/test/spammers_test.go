@@ -25,9 +25,7 @@ func createTestSpammer(t *testing.T, userID uint64, collection string, reason st
 
 func TestGetSpammers(t *testing.T) {
 	prefix := uniquePrefix("SpamGet")
-	groupID := CreateTestGroup(t, prefix)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR) // System-level mod needed for auth.IsSystemMod check
-	CreateTestMembership(t, modID, groupID, utils.ROLE_OWNER)
 	_, token := CreateTestSession(t, modID)
 
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
@@ -57,9 +55,7 @@ func TestGetSpammersNotModerator(t *testing.T) {
 
 func TestPostSpammer(t *testing.T) {
 	prefix := uniquePrefix("SpamPost")
-	groupID := CreateTestGroup(t, prefix)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_OWNER)
 	_, token := CreateTestSession(t, modID)
 
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
@@ -228,9 +224,7 @@ func TestDeleteSpammerJSONBody(t *testing.T) {
 
 func TestDeleteSpammerNotAdmin(t *testing.T) {
 	prefix := uniquePrefix("SpamDelNA")
-	groupID := CreateTestGroup(t, prefix)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_OWNER)
 	_, token := CreateTestSession(t, modID)
 
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)

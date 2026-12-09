@@ -7,12 +7,11 @@ import (
 	"net/http"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
-	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
@@ -85,23 +84,13 @@ func GetDashboard(c *fiber.Ctx) error {
 
 	groupIDs := resolveGroupIDs(myid, uint64(groupID), systemwide, allgroups)
 
-	// Asking for one community and for everything at once is a contradiction, and
-	// resolveGroupIDs settles it by taking the community. Settle it the same way here, so
-	// the components that branch on this agree with the groups they were handed. Left as
-	// it was, group=5&systemwide=true would work out the figures for the whole network
-	// and then file them under community 5.
-	if groupID > 0 {
-		systemwide = false
-	}
+	// There are no communities: every figure is national, whatever scope was asked for.
+	systemwide = true
+	_ = allgroups
+	_ = groupID
 
-	// Check if user is a moderator (for mod-only components).
-	isMod := false
-	if myid > 0 && len(groupIDs) > 0 {
-		var modCount int64
-		db.Table("memberships").Where("userid = ? AND role IN (?, ?) AND groupid IN ?",
-			myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER, groupIDs).Count(&modCount)
-		isMod = modCount > 0
-	}
+	// Moderators are a national pool (for mod-only components).
+	isMod := myid > 0 && auth.IsModerator(myid)
 
 	// Component-based (new style).
 	// Accept both "components=X,Y" and "components[]=X&components[]=Y" query styles.
@@ -137,13 +126,8 @@ func GetDashboard(c *fiber.Ctx) error {
 	dashboard["newmembers"] = 0
 	dashboard["newmessages"] = 0
 
-	if len(groupIDs) > 0 {
-		// Bounded rewrite of a single COUNT(DISTINCT messages.id) JOIN messages_groups
-		// statement (70-81s over a year-plus range, caught live on db3): windowed
-		// messages_groups walk, then batched primary-key existence counts. This legacy count
-		// has no messages.arrival condition - the INNER JOIN only required the messages row
-		// to exist - so the batched count is unfiltered.
-		ctx, cancel := dashboardContext(dashboardDeadline, "legacy_counts", len(groupIDs), startQ, endQ)
+	{
+		ctx, cancel := context.WithTimeout(context.Background(), dashboardDeadline)
 		defer cancel()
 		bdb := db.WithContext(ctx)
 		var msgCount int64
@@ -155,12 +139,7 @@ func GetDashboard(c *fiber.Ctx) error {
 		dashboard["newmessages"] = msgCount
 
 		var memCount int64
-		// Converted together with its
-		// identical sibling in getRecentCounts below: leaving one of two
-		// textually identical statements raw is the configuration that
-		// renumbers the survivor's site ID (ratchet gate h).
-		db.Table("memberships").Where("groupid IN ? AND added >= ? AND added <= ?",
-			groupIDs, startQ, endQ).Count(&memCount)
+		db.Table("users").Where("added >= ? AND added <= ?", startQ, endQ).Count(&memCount)
 		dashboard["newmembers"] = memCount
 	}
 
@@ -182,7 +161,7 @@ func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwid
 	case "RecentCounts":
 		compute = func() interface{} { return getRecentCounts(groupIDs, startQ, endQ) }
 	case "PopularPosts":
-		compute = func() interface{} { return getPopularPosts(groupIDs, startQ, endQ, systemwide) }
+		compute = func() interface{} { return getPopularPosts(startQ, endQ) }
 	case "UsersPosting":
 		if !isMod {
 			return nil
@@ -232,7 +211,7 @@ func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwid
 	if ttl <= 0 {
 		return compute()
 	}
-	return cachedComponentWithin(componentCacheKey(comp, groupIDs, startQ, endQ, systemwide), ttl, componentWait, compute)
+	return cachedComponent(componentCacheKey(comp, groupIDs, startQ, endQ, systemwide), ttl, compute)
 }
 
 // rangeDaysBetween is how many days the requested dashboard range spans, used only to pick
@@ -256,16 +235,13 @@ func rangeDaysBetween(startQ, endQ string) int {
 func getRecentCounts(groupIDs []uint64, startQ, endQ string) map[string]int64 {
 	db := database.DBConn
 	result := map[string]int64{"newmembers": 0, "newmessages": 0}
-	if len(groupIDs) == 0 {
-		return result
-	}
 
 	// Bounded rewrite of a single COUNT(DISTINCT messages.id) JOIN messages_groups statement,
 	// which over a systemwide/year-plus range scanned for 70-81s (caught live on db3): walk the
 	// range in bounded windows, then count the matching messages in batched primary-key lookups.
 	// The DISTINCT is preserved by scopedMessageIDs' dedup.
 	var newmessages, newmembers int64
-	ctx, cancel := dashboardContext(dashboardDeadline, "recent_counts", len(groupIDs), startQ, endQ)
+	ctx, cancel := context.WithTimeout(context.Background(), dashboardDeadline)
 	defer cancel()
 	bdb := db.WithContext(ctx)
 	if ids, ok := scopedMessageIDs(bdb, groupIDs, startQ, endQ); ok {
@@ -276,8 +252,7 @@ func getRecentCounts(groupIDs []uint64, startQ, endQ string) map[string]int64 {
 
 	// Identical sibling of
 	// 770ce1ca6e09 above in GetDashboard; converted together (ratchet gate h).
-	db.Table("memberships").Where("groupid IN ? AND added >= ? AND added <= ?",
-		groupIDs, startQ, endQ).Count(&newmembers)
+	db.Table("users").Where("added >= ? AND added <= ?", startQ, endQ).Count(&newmembers)
 
 	result["newmessages"] = newmessages
 	result["newmembers"] = newmembers
@@ -290,13 +265,11 @@ func getRecentCounts(groupIDs []uint64, startQ, endQ string) map[string]int64 {
 // over a systemwide/year-plus range that one statement scanned a large fraction of the 9.4M-row
 // messages_groups table for 70-81s (caught live on db3, several stacked concurrently). It now
 // walks the range in bounded windows (scopedMessageIDs) and folds per-batch GROUP BY fromuser
-// counts in application code. The IN-subquery deduplicated msgids, so scopedMessageIDs'
-// DISTINCT set preserves the old counts for crossposted messages: each post counts once.
+// counts in application code, exactly as getUsersReplying already did. The IN-subquery
+// deduplicated msgids, so scopedMessageIDs' DISTINCT set (no multiplicity) preserves the old
+// counts for crossposted messages.
 func getUsersPosting(groupIDs []uint64, startQ, endQ string) []map[string]interface{} {
-	if len(groupIDs) == 0 {
-		return []map[string]interface{}{}
-	}
-	ctx, cancel := dashboardContext(dashboardDeadline, "users_posting", len(groupIDs), startQ, endQ)
+	ctx, cancel := context.WithTimeout(context.Background(), dashboardDeadline)
 	defer cancel()
 	db := database.DBConn.WithContext(ctx)
 
@@ -368,33 +341,6 @@ const dashboardBatch = 1500
 // caller always gets a reply, even an empty one, and stops retrying.
 const dashboardDeadline = 40 * time.Second
 
-// usersReplyingDeadline is longer than a request waits (componentWait), on purpose. A
-// systemwide year of UsersReplying is 2.65 million messages_groups rows naming 630,000 posts
-// whose replies have to be counted: timed in parts on production in November 2026 at about
-// 65s on the read node (14s for the window scan, about 50s for 420 reply batches), and slower
-// on the busier node apiv2 reads from, so at the 40s deadline it was
-// cut off every time, never finished, was never cached, and the widget was always empty
-// (Sentry GO-88). Allowed this long it finishes in the background after the first request
-// stops waiting, and is served from the 30-minute cache from then on. Single-flight in the
-// cache means reloads join that one computation rather than starting more.
-const usersReplyingDeadline = 3 * time.Minute
-
-// usersReplyingSlots limits how many UsersReplying computations run at once, per process.
-var usersReplyingSlots = make(chan struct{}, 2)
-
-// acquireSlot takes one of slots, waiting at most wait. ok is false if none came free; the
-// caller then does not run.
-func acquireSlot(slots chan struct{}, wait time.Duration) (release func(), ok bool) {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	select {
-	case slots <- struct{}{}:
-		return func() { <-slots }, true
-	case <-timer.C:
-		return func() {}, false
-	}
-}
-
 // arrivalWindow is one bounded sub-range of a dashboard date range, as produced by
 // arrivalWindows: scan it as [Start, End) normally, or [Start, End] when LastInclusive - the
 // final window keeps the replaced single statements' "arrival <= endQ" semantics (endQ is the
@@ -447,11 +393,11 @@ func scopedMessageIDs(db *gorm.DB, groupIDs []uint64, startQ, endQ string) ([]ui
 
 	for _, w := range arrivalWindows(startQ, endQ) {
 		var msgids []uint64
-		q := db.Table("messages_groups").Select("msgid")
+		q := db.Table("messages").Select("id")
 		if w.LastInclusive {
-			q = q.Where("arrival >= ? AND arrival <= ? AND groupid IN ?", w.Start, w.End, groupIDs)
+			q = q.Where("arrival >= ? AND arrival <= ? AND deleted IS NULL", w.Start, w.End)
 		} else {
-			q = q.Where("arrival >= ? AND arrival < ? AND groupid IN ?", w.Start, w.End, groupIDs)
+			q = q.Where("arrival >= ? AND arrival < ? AND deleted IS NULL", w.Start, w.End)
 		}
 		if err := q.Scan(&msgids).Error; err != nil {
 			return nil, false
@@ -489,35 +435,22 @@ func countMessagesByID(db *gorm.DB, ids []uint64, startQ, endQ string, arrivalFi
 }
 
 func getUsersReplying(groupIDs []uint64, startQ, endQ string) []map[string]interface{} {
-	if len(groupIDs) == 0 {
-		return []map[string]interface{}{}
-	}
-	// At most usersReplyingSlots of these run at once, whatever the scope: each can now run for
-	// minutes after its request has gone, so without a limit a moderator changing the date
-	// range, or several with different groups, would stack them on the database.
-	release, ok := acquireSlot(usersReplyingSlots, componentWait)
-	if !ok {
-		return []map[string]interface{}{}
-	}
-	defer release()
-
-	ctx, cancel := dashboardContext(usersReplyingDeadline, "users_replying", len(groupIDs), startQ, endQ)
+	ctx, cancel := context.WithTimeout(context.Background(), dashboardDeadline)
 	defer cancel()
 	db := database.DBConn.WithContext(ctx)
 
-	// Each reply counts once, however many of the selected communities its post reached, as
-	// UsersPosting counts each post once. Rippling puts a post on several communities, and
-	// counting a reply once per community made the figures about seven times too big across
-	// all communities (#2104).
-	ids, ok := scopedMessageIDs(db, groupIDs, startQ, endQ)
-	if !ok || len(ids) == 0 {
+	// Step 1: which messages got replies in scope, and how many of the selected groups each one
+	// matched (a message crossposted to k of them counts k times below, matching the old single
+	// JOIN's behaviour of producing one row per (chat_message, messages_groups) match).
+	multiplicity := repliedMessageMultiplicity(db, groupIDs, startQ, endQ)
+	if len(multiplicity) == 0 {
 		return []map[string]interface{}{}
 	}
 
-	totals, ok := repliesByUser(db, ids)
-	if !ok {
-		return []map[string]interface{}{}
-	}
+	// Step 2: batch-fetch reply counts per (message, user) for those messages, then fold them
+	// into per-user totals weighted by multiplicity.
+	rows := repliesForMessages(db, multiplicity)
+	totals := mergeReplyCounts(rows, multiplicity)
 	users := topUserCounts(totals, 5)
 
 	result := make([]map[string]interface{}, len(users))
@@ -533,31 +466,71 @@ func getUsersReplying(groupIDs []uint64, startQ, endQ string) []map[string]inter
 	return result
 }
 
-// repliesByUser counts the replies (Interested chat messages) to the posts in msgids, per
-// replier, in dashboardBatch-sized IN (...) lookups on the refmsgid index, so no statement grows
-// with the scope. A reply names one post and msgids holds each post once, so no reply is counted
-// twice. ok is false if any lookup failed: all or nothing, so a widget is never short of a batch.
-func repliesByUser(db *gorm.DB, msgids []uint64) (map[uint64]int, bool) {
-	type userReplies struct {
-		Userid uint64
-		Count  int
+// repliedMessageMultiplicity walks [startQ, endQ] in dashboardWindowDays-day sub-windows (see
+// arrivalWindows), each running a bounded arrival-indexed scan of messages_groups, and returns
+// how many times each msgid matched the group scope. Unlike scopedMessageIDs this keeps the
+// per-window MULTIPLICITY: a message crossposted to k of the selected groups counts k times,
+// matching the old single JOIN's behaviour of producing one row per (chat_message,
+// messages_groups) match.
+func repliedMessageMultiplicity(db *gorm.DB, groupIDs []uint64, startQ, endQ string) map[uint64]int {
+	multiplicity := make(map[uint64]int)
+
+	for _, w := range arrivalWindows(startQ, endQ) {
+		var msgids []uint64
+		q := db.Table("messages").Select("id")
+		if w.LastInclusive {
+			q = q.Where("arrival >= ? AND arrival <= ? AND deleted IS NULL", w.Start, w.End)
+		} else {
+			q = q.Where("arrival >= ? AND arrival < ? AND deleted IS NULL", w.Start, w.End)
+		}
+		if err := q.Scan(&msgids).Error; err != nil {
+			// Fail the whole component (empty top-5, like the replaced single
+			// statement did on error) rather than silently missing a window's
+			// worth of messages from the counts.
+			return map[uint64]int{}
+		}
+
+		for _, id := range msgids {
+			multiplicity[id]++
+		}
 	}
 
-	totals := make(map[uint64]int)
-	for _, batch := range chunkUint64s(msgids, dashboardBatch) {
-		var rows []userReplies
-		if err := db.Table("chat_messages").
-			Select("userid, COUNT(*) AS count").
-			Where("refmsgid IN ? AND type = ?", batch, utils.CHAT_MESSAGE_INTERESTED).
-			Group("userid").
-			Scan(&rows).Error; err != nil {
-			return nil, false
-		}
-		for _, r := range rows {
-			totals[r.Userid] += r.Count
-		}
+	return multiplicity
+}
+
+// refUserCount is one row of "how many replies did this user leave on this message", as batched
+// out of chat_messages by repliesForMessages.
+type refUserCount struct {
+	Refmsgid uint64
+	Userid   uint64
+	Count    int
+}
+
+// repliesForMessages batches the msgids in multiplicity into dashboardBatch-sized IN (...)
+// lookups against chat_messages (existing refmsgid index), so no single statement grows with the
+// number of messages the date range/group scope matched.
+func repliesForMessages(db *gorm.DB, multiplicity map[uint64]int) []refUserCount {
+	msgids := make([]uint64, 0, len(multiplicity))
+	for id := range multiplicity {
+		msgids = append(msgids, id)
 	}
-	return totals, true
+
+	var rows []refUserCount
+	for _, batch := range chunkUint64s(msgids, dashboardBatch) {
+		var batchRows []refUserCount
+		if err := db.Table("chat_messages").
+			Select("refmsgid, userid, COUNT(*) AS count").
+			Where("refmsgid IN ? AND type = ?", batch, utils.CHAT_MESSAGE_INTERESTED).
+			Group("refmsgid, userid").
+			Scan(&batchRows).Error; err != nil {
+			// All-or-nothing, matching the replaced single statement's
+			// fail-empty behaviour.
+			return nil
+		}
+		rows = append(rows, batchRows...)
+	}
+
+	return rows
 }
 
 // chunkUint64s splits ids into consecutive batches of at most size, preserving order. Pure and
@@ -580,6 +553,23 @@ func chunkUint64s(ids []uint64, size int) [][]uint64 {
 		batches = append(batches, ids[start:end])
 	}
 	return batches
+}
+
+// mergeReplyCounts folds per-(msgid,userid) reply counts into per-user totals, weighting each row
+// by that msgid's multiplicity. This PRESERVES the original single-statement query's behaviour: a
+// message crossposted to k of the selected groups had its INNER JOIN row - and so its replies -
+// counted k times, so this multiplies each (msgid,userid) count by k before summing rather than
+// deduplicating msgids.
+func mergeReplyCounts(rows []refUserCount, multiplicity map[uint64]int) map[uint64]int {
+	totals := make(map[uint64]int)
+	for _, r := range rows {
+		k := multiplicity[r.Refmsgid]
+		if k == 0 {
+			continue
+		}
+		totals[r.Userid] += r.Count * k
+	}
+	return totals
 }
 
 // userCount is one entry of the sorted-and-limited output of topUserCounts.
@@ -611,53 +601,28 @@ func topUserCounts(totals map[uint64]int, limit int) []userCount {
 
 func getModeratorsActive(groupIDs []uint64) []map[string]interface{} {
 	db := database.DBConn
-	if len(groupIDs) == 0 {
-		return []map[string]interface{}{}
-	}
 
 	type ModRow struct {
 		Userid     uint64
 		Lastactive *string
 	}
 
-	// Each membership's subquery reads ONE index entry: the newest one under
-	// (approvedby, groupid) in the covering index lastapproved (approvedby,
-	// groupid, arrival), read backwards. Two things are needed for that, and
-	// both were missing once:
-	//
-	//   - FORCE INDEX. The index statistics on production put the
-	//     cardinality of approvedby and groupid at 21, so the optimiser
-	//     picked the groupid index and read every message of the group per
-	//     membership.
-	//   - ORDER BY the whole index key DESC LIMIT 1, not MAX(arrival). In a
-	//     dependent subquery MAX is not turned into a seek: it read every
-	//     approval of that moderator in that group, up to 430,000 rows.
-	//
-	// Measured on production for the 496-community scope (1,408
-	// memberships): 14s with MAX and the forced index, 0.2s like this. The
-	// arrival of the last message a moderator approved is the "last active"
-	// signal; approvedat is not in any index and must not be sorted on.
-	//
-	// The 30s ceiling is the backstop: if this ever regresses, the query dies
-	// instead of stacking - a missing widget beats a downed write node.
-	ctx, cancel := dashboardContext(30*time.Second, "moderators_active", len(groupIDs), "", "")
+	// When a moderator was last active is the arrival of the last message they approved.
+	// The 30s ceiling is the backstop: if this ever regresses, the query dies instead of
+	// stacking.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	var mods []ModRow
-	db.WithContext(ctx).Table("memberships").
-		Select("userid, (SELECT messages_groups.arrival FROM messages_groups FORCE INDEX (lastapproved) "+
-			"WHERE messages_groups.approvedby = memberships.userid AND messages_groups.groupid = memberships.groupid "+
-			"ORDER BY messages_groups.approvedby DESC, messages_groups.groupid DESC, messages_groups.arrival DESC LIMIT 1) AS lastactive").
-		Where("groupid IN (?) AND role IN (?, ?)", groupIDs, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
+	db.WithContext(ctx).Table("users").
+		Select("id AS userid, (SELECT MAX(messages.arrival) FROM messages WHERE messages.approvedby = users.id) AS lastactive").
+		Where("systemrole IN (?, ?, ?)", utils.SYSTEMROLE_MODERATOR, utils.SYSTEMROLE_SUPPORT, utils.SYSTEMROLE_ADMIN).
 		Having("lastactive IS NOT NULL").
 		Scan(&mods)
 
-	// One row per person, most recent first. The query is one row per membership, so a
-	// moderator of several communities came back once per community, each with that
-	// community's own time, in whatever order the scan returned; the page then showed the
-	// first ten of those. Collapsing here keeps the per-membership subquery above, which the
-	// lastapproved index answers with one seek each, and sorts a few hundred rows in memory
-	// rather than asking the database to filesort a derived column.
+	// One row per person, most recent first. The query is one row per moderator; collapsing by
+	// user here keeps that true whatever the scan returns, and sorts a few hundred rows in
+	// memory rather than asking the database to filesort a derived column.
 	latest := make(map[uint64]string, len(mods))
 	order := make([]uint64, 0, len(mods))
 	for _, m := range mods {
@@ -691,9 +656,6 @@ func getModeratorsActive(groupIDs []uint64) []map[string]interface{} {
 // We parse each and sum the Offer/Wanted totals.
 func getMessageBreakdown(groupIDs []uint64, startQ, endQ string) map[string]int64 {
 	db := database.DBConn
-	if len(groupIDs) == 0 {
-		return map[string]int64{}
-	}
 
 	type BreakdownRow struct {
 		Breakdown *string
@@ -701,8 +663,8 @@ func getMessageBreakdown(groupIDs []uint64, startQ, endQ string) map[string]int6
 
 	var rows []BreakdownRow
 	db.Table("stats").Select("breakdown").
-		Where("type = 'MessageBreakdown' AND groupid IN ? AND date >= ? AND date <= ?",
-			groupIDs, startQ, endQ).Scan(&rows)
+		Where("type = 'MessageBreakdown' AND date >= ? AND date <= ?",
+			startQ, endQ).Scan(&rows)
 
 	result := map[string]int64{"Offer": 0, "Wanted": 0}
 	for _, r := range rows {
@@ -722,9 +684,6 @@ func getMessageBreakdown(groupIDs []uint64, startQ, endQ string) map[string]int6
 // getStatsTimeSeries reads from the pre-computed stats table.
 func getStatsTimeSeries(component string, groupIDs []uint64, startQ, endQ string) []map[string]interface{} {
 	db := database.DBConn
-	if len(groupIDs) == 0 {
-		return []map[string]interface{}{}
-	}
 
 	// Map component names to stats table types.
 	statsType := component
@@ -752,7 +711,7 @@ func getStatsTimeSeries(component string, groupIDs []uint64, startQ, endQ string
 
 	var rows []StatsRow
 	db.Table("stats").Select("date, SUM(count) AS count").
-		Where("type = ? AND groupid IN ? AND date >= ? AND date <= ?", statsType, groupIDs, startQ, endQ).
+		Where("type = ? AND date >= ? AND date <= ?", statsType, startQ, endQ).
 		Group("date").Order("date ASC").Scan(&rows)
 
 	result := make([]map[string]interface{}, len(rows))
@@ -783,14 +742,6 @@ func getDonations(groupIDs []uint64, startQ, endQ string, systemwide bool) []map
 		db.Table("users_donations").
 			Select("SUM(GrossAmount) AS count, DATE(timestamp) AS date").
 			Where("timestamp >= ? AND timestamp <= ?", startQ, endQ).
-			Group("date").
-			Order("date ASC").
-			Scan(&rows)
-	} else if len(groupIDs) > 0 {
-		db.Table("users_donations").
-			Select("SUM(GrossAmount) AS count, DATE(timestamp) AS date").
-			Where("userid IN (SELECT DISTINCT userid FROM memberships WHERE groupid IN (?)) AND timestamp >= ? AND timestamp <= ?",
-				groupIDs, startQ, endQ).
 			Group("date").
 			Order("date ASC").
 			Scan(&rows)
@@ -833,15 +784,11 @@ var happinessTypes = []string{"Happy", "Fine", "Unhappy"}
 // systemwide year on production, which is paid once per scope per cache window rather
 // than on every dashboard load.
 func getHappiness(groupIDs []uint64, startQ, endQ string, systemwide bool) []map[string]interface{} {
-	if !systemwide && len(groupIDs) == 0 {
-		return []map[string]interface{}{}
-	}
-
 	// Every other component that was slow enough to need caching also bounds itself, so
 	// that one stuck query can't hold up the request. That matters more now they share
 	// results: callers asking for the same figures wait on the first one to finish
 	// instead of each running their own, so without a limit they would all wait forever.
-	ctx, cancel := dashboardContext(dashboardDeadline, "happiness", len(groupIDs), startQ, endQ)
+	ctx, cancel := context.WithTimeout(context.Background(), dashboardDeadline)
 	defer cancel()
 
 	db := database.DBConn.WithContext(ctx)
@@ -863,14 +810,6 @@ func getHappiness(groupIDs []uint64, startQ, endQ string, systemwide bool) []map
 		// needed. It also means a rating still counts when the post it was left on has
 		// since been deleted or moved between communities, which the join would drop.
 		q = q.Select("COUNT(*) AS count, messages_outcomes.happiness")
-	} else {
-		// Per-community, the listings table is the only thing that says which community a
-		// rating belongs to, so the join has to be here. rippled_in = 0 picks the
-		// community the post was written in; counting the copies it rippled out to as
-		// well was what made these figures four times too high.
-		q = q.Select("COUNT(DISTINCT messages_outcomes.id) AS count, messages_outcomes.happiness").
-			Joins("INNER JOIN messages_groups ON messages_groups.msgid = messages_outcomes.msgid AND messages_groups.rippled_in = 0").
-			Where("messages_groups.groupid IN (?)", groupIDs)
 	}
 
 	q.Group("messages_outcomes.happiness").Scan(&rows)
@@ -940,18 +879,8 @@ func getDiscourseTopics() interface{} {
 
 // resolveGroupIDs determines which groups to query based on parameters.
 func resolveGroupIDs(myid uint64, groupID uint64, systemwide, allgroups bool) []uint64 {
-	var groupIDs []uint64
-
-	if groupID > 0 {
-		groupIDs = []uint64{groupID}
-	} else if systemwide {
-		database.DBConn.Table("groups").Select("id").Where("publish = 1 AND onhere = 1").Scan(&groupIDs)
-	} else if allgroups && myid > 0 {
-		database.DBConn.Table("memberships").Select("groupid").
-			Where("userid = ? AND role IN (?, ?)", myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
-			Scan(&groupIDs)
-	}
-	return groupIDs
+	// There are no communities: every dashboard figure is national, so there is no scope list.
+	return []uint64{}
 }
 
 func parseRelativeDate(s string) time.Time {
@@ -977,22 +906,4 @@ func parseRelativeDate(s string) time.Time {
 		}
 		return t
 	}
-}
-
-// dashboardContext is the bounded context a dashboard query runs under. It carries the
-// component, how many communities were asked about and the date range, so that when the
-// deadline is hit the Sentry report says which figure and how broad a request it was.
-// Without these a timeout is just "context deadline exceeded".
-func dashboardContext(timeout time.Duration, component string, groupCount int, startQ, endQ string) (context.Context, context.CancelFunc) {
-	tags := map[string]string{
-		"dashboard_component": component,
-		"dashboard_groups":    strconv.Itoa(groupCount),
-	}
-	if startQ != "" {
-		tags["dashboard_start"] = startQ
-		tags["dashboard_end"] = endQ
-		tags["dashboard_range_days"] = strconv.Itoa(rangeDaysBetween(startQ, endQ))
-	}
-	ctx := sentrylogpackage.WithTags(context.Background(), tags)
-	return context.WithTimeout(ctx, timeout)
 }

@@ -83,41 +83,10 @@
           @mobilehidemenu="mobilehidemenu"
         />
         <hr />
-        <div class="ps-1">Messages</div>
-        <ModMenuItemLeft
-          link="/messages/pending"
-          name="Pending"
-          :count="['pending', 'spam']"
-          :othercount="['pendingother']"
-          indent
-          @mobilehidemenu="mobilehidemenu"
-        />
-        <ModMenuItemLeft
-          link="/messages/approved"
-          name="Approved"
-          indent
-          @mobilehidemenu="mobilehidemenu"
-        />
-        <ModMenuItemLeft
-          link="/messages/edits"
-          name="Edits"
-          :count="['editreview']"
-          indent
-          @mobilehidemenu="mobilehidemenu"
-        />
-        <hr />
         <div class="ps-1">Members</div>
         <ModMenuItemLeft
           link="/members/approved"
           name="Approved"
-          indent
-          @mobilehidemenu="mobilehidemenu"
-        />
-        <ModMenuItemLeft
-          link="/members/review"
-          name="Member Review"
-          :count="['spammembers']"
-          :othercount="['spammembersother']"
           indent
           @mobilehidemenu="mobilehidemenu"
         />
@@ -214,16 +183,6 @@
           :count="['pendingadmins']"
           @mobilehidemenu="mobilehidemenu"
         />
-        <ModMenuItemLeft
-          link="/spammers"
-          name="Spammers"
-          :count="
-            hasPermissionSpamAdmin
-              ? ['spammerpendingadd', 'spammerpendingremove']
-              : []
-          "
-          @mobilehidemenu="mobilehidemenu"
-        />
         <hr />
         <ModMenuItemLeft
           link="/logs"
@@ -259,24 +218,8 @@
           @mobilehidemenu="mobilehidemenu"
         />
         <ModMenuItemLeft
-          link="/rippling"
-          name="Rippling"
-          @mobilehidemenu="mobilehidemenu"
-        />
-        <ModMenuItemLeft
-          link="/settings"
-          name="Settings"
-          @mobilehidemenu="mobilehidemenu"
-        />
-        <ModMenuItemLeft
           link="/teams"
           name="Teams"
-          @mobilehidemenu="mobilehidemenu"
-        />
-        <ModMenuItemLeft
-          v-if="onPartnershipsTeam"
-          link="/partnerships"
-          name="Partnerships"
           @mobilehidemenu="mobilehidemenu"
         />
         <div>
@@ -308,7 +251,6 @@
     />
     <LoginModal v-if="!loggedIn" ref="loginModal" :key="'login-' + bumpLogin" />
     <div id="sizer" ref="sizer" class="d-none d-lg-block" />
-    <ModAlertReplyGate v-if="loggedIn" />
     <SomethingWentWrong />
   </div>
 </template>
@@ -318,10 +260,9 @@ import { useRouter } from '#imports'
 import { useAuthStore } from '@/stores/auth'
 import { useChatStore } from '@/stores/chat'
 import { useMiscStore } from '@/stores/misc'
-import { useModGroupStore } from '@/stores/modgroup'
 import { useModConfigStore } from '@/stores/modconfig'
 import { useMe } from '~/composables/useMe'
-import { useModMe } from '~/composables/useModMe'
+import { useModMe } from '~/modtools/composables/useModMe'
 import { useAIImages } from '~/modtools/composables/useAIImages'
 import { useMobileStore } from '@/stores/mobile'
 
@@ -349,16 +290,13 @@ await authStore.adoptRestoredSession()
 const jwt = authStore.auth.jwt
 const chatStore = useChatStore()
 const miscStore = useMiscStore()
-const modGroupStore = useModGroupStore()
 const modConfigStore = useModConfigStore()
 const persistent = authStore.auth.persistent
 const { supportOrAdmin, admin } = useMe()
 const {
   hasPermissionNewsletter,
-  hasPermissionSpamAdmin,
   hasPermissionGiftAid,
   hasPermissionClearance,
-  onPartnershipsTeam,
   checkWork,
   resetCheckWork,
 } = useModMe()
@@ -455,8 +393,6 @@ watch(
         window.sessionStorage.setItem('inMTapp', queryinMTapp)
         inMTapp.value = queryinMTapp
       }
-      // Get per-group-work and ensure all current groups are in modGroupStore
-      await modGroupStore.getModGroups()
     }
   }
 )

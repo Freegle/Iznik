@@ -2,7 +2,6 @@
 
 namespace Tests\Unit\Services\Mail;
 
-use App\Models\Membership;
 use App\Models\User;
 use App\Services\Mail\DailyDigestLagService;
 use Carbon\Carbon;
@@ -24,16 +23,15 @@ class DailyDigestLagServiceTest extends TestCase
     }
 
     /**
-     * A member active this week with an Approved daily membership whose last daily digest went
-     * out $daysAgo days ago. $user and $membership override the defaults.
+     * A member active this week on daily mail whose last daily digest went out $daysAgo days
+     * ago. $user overrides the defaults.
      */
-    private function member(int $daysAgo, array $user = [], array $membership = []): User
+    private function member(int $daysAgo, array $user = []): User
     {
-        $u = $this->createTestUser(array_merge(['lastaccess' => $this->now->copy()->subDays(2)], $user));
-        $this->createMembership($u, $this->createTestGroup(), array_merge(
-            ['emailfrequency' => Membership::EMAIL_FREQUENCY_DAILY],
-            $membership
-        ));
+        $u = $this->createTestUser(array_merge([
+            'lastaccess' => $this->now->copy()->subDays(2),
+            'emailfrequency' => 24,
+        ], $user));
         DB::table('users_digests')->insert([
             'userid' => $u->id,
             'mode' => 'daily',
@@ -70,12 +68,12 @@ class DailyDigestLagServiceTest extends TestCase
     {
         $tn = $this->member(40, ['tnuserid' => 900000000 + random_int(1, 99999999)]);
         $bouncing = $this->member(40, ['bouncing' => 1]);
-        $noDaily = $this->member(40, [], ['emailfrequency' => Membership::EMAIL_FREQUENCY_IMMEDIATE]);
-        $pending = $this->member(40, [], ['collection' => Membership::COLLECTION_PENDING]);
+        $immediate = $this->member(40, ['emailfrequency' => -1]);
+        $never = $this->member(40, ['emailfrequency' => 0]);
         $dormant = $this->member(40, ['lastaccess' => $this->now->copy()->subDays(60)]);
         $owed = $this->member(40);
 
-        $this->assertSame([$owed->id], $this->lagging([$tn, $bouncing, $noDaily, $pending, $dormant, $owed]));
+        $this->assertSame([$owed->id], $this->lagging([$tn, $bouncing, $immediate, $never, $dormant, $owed]));
     }
 
     public function test_leaves_out_a_member_who_turned_mail_off(): void
@@ -89,17 +87,9 @@ class DailyDigestLagServiceTest extends TestCase
     public function test_counts_any_periodic_cadence_as_daily(): void
     {
         // A daily run folds hourly to daily into one roll-up, so a 4-hourly member is owed one.
-        $fourHourly = $this->member(3, [], ['emailfrequency' => 4]);
+        $fourHourly = $this->member(3, ['emailfrequency' => 4]);
 
         $this->assertSame([$fourHourly->id], $this->lagging([$fourHourly]));
-    }
-
-    public function test_one_daily_membership_among_others_is_enough(): void
-    {
-        $owed = $this->member(3, [], ['emailfrequency' => Membership::EMAIL_FREQUENCY_NEVER]);
-        $this->createMembership($owed, $this->createTestGroup(), ['emailfrequency' => Membership::EMAIL_FREQUENCY_DAILY]);
-
-        $this->assertSame([$owed->id], $this->lagging([$owed]));
     }
 
     public function test_measure_splits_out_the_part_more_than_a_week_behind(): void

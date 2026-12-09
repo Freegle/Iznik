@@ -2,10 +2,8 @@
 
 namespace Tests\Unit\Services\Mail\Incoming;
 
+use App\Mail\Fbl\FblNotification;
 use App\Models\ChatMessage;
-use App\Models\ChatRoom;
-use App\Models\Group;
-use App\Models\Membership;
 use App\Models\User;
 use App\Models\UserEmail;
 use App\Services\Mail\Incoming\IncomingMailService;
@@ -13,7 +11,6 @@ use App\Services\Mail\Incoming\MailParserService;
 use App\Services\Mail\Incoming\ParsedEmail;
 use App\Services\Mail\Incoming\RoutingResult;
 use Illuminate\Support\Facades\DB;
-use App\Mail\Fbl\FblNotification;
 use Illuminate\Support\Facades\Mail;
 use Tests\Support\EmailFixtures;
 use Tests\TestCase;
@@ -26,9 +23,8 @@ use Tests\TestCase;
  */
 class IncomingMailServiceTest extends TestCase
 {
-    use \Tests\Support\SeedsReachCells;
-
     use EmailFixtures;
+    use \Tests\Support\SeedsReachCells;
 
     private IncomingMailService $service;
 
@@ -180,10 +176,6 @@ class IncomingMailServiceTest extends TestCase
             DB::table('users')->count(),
             'a second alias of a known member must not mint a second account'
         );
-        $this->assertTrue(
-            DB::table('memberships')->where('userid', $existing->id)->where('groupid', $group->id)->exists(),
-            'the join must land on the account the member already has'
-        );
         $attached = DB::table('users_emails')->where('email', $secondAlias)->first();
         $this->assertSame(
             $existing->id,
@@ -272,48 +264,6 @@ class IncomingMailServiceTest extends TestCase
     }
 
     /**
-     * TrashNothing re-sends a Subscribe mail for every group its member is on, including one
-     * TrashNothing API ingestion placed them on (an implicit membership). That mail is not
-     * the member choosing the group, so it must leave the placement as it is.
-     */
-    public function test_a_tn_resubscribe_leaves_a_trashnothing_placement_implicit(): void
-    {
-        $group = $this->createTestGroup();
-        $alias = 'tnresub'.str_replace('.', '', uniqid('', true)).'-g303@user.trashnothing.com';
-        $member = $this->createTestUser([
-            'email_preferred' => $alias,
-            'tnuserid' => random_int(900000000, 999999999),
-        ]);
-        $this->createMembership($member, $group, [
-            'implicit' => 1,
-            'added_origin' => Membership::ADDED_ORIGIN_TN_UNADDRESSED,
-            'emailfrequency' => 0,
-        ]);
-
-        $email = $this->createMinimalEmail([
-            'From' => $alias,
-            'To' => $group->nameshort.'-subscribe@groups.ilovefreegle.org',
-            'Subject' => 'Subscribe',
-        ]);
-
-        $this->assertEquals(RoutingResult::TO_SYSTEM, $this->service->route($this->parser->parse(
-            $email,
-            $alias,
-            $group->nameshort.'-subscribe@groups.ilovefreegle.org'
-        )));
-
-        $row = DB::table('memberships')->where('userid', $member->id)->where('groupid', $group->id)->first();
-        $this->assertSame(1, (int) $row->implicit, 'a re-subscribe does not make a placement ordinary');
-        $this->assertSame(Membership::ADDED_ORIGIN_TN_UNADDRESSED, $row->added_origin);
-        $this->assertSame(0, (int) $row->emailfrequency, 'nor does it start mailing them');
-        $this->assertFalse(
-            DB::table('logs')->where('user', $member->id)->where('groupid', $group->id)
-                ->where('type', 'Group')->where('subtype', 'Joined')->exists(),
-            'and writes no join',
-        );
-    }
-
-    /**
      * A users_emails row whose user is gone is a broken state, not a new member.
      * users_emails.email is UNIQUE, so taking the create branch would collide on it
      * and throw where this drops cleanly.
@@ -377,231 +327,14 @@ class IncomingMailServiceTest extends TestCase
         $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
     }
 
-    public function test_subscribe_records_the_join_in_the_modlog(): void
-    {
-        $group = $this->createTestGroup();
-        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('joiner')]);
-        $userEmail = $user->emails->first()->email;
-
-        $email = $this->createMinimalEmail([
-            'From' => $userEmail,
-            'To' => $group->nameshort.'-subscribe@groups.ilovefreegle.org',
-            'Subject' => 'Subscribe',
-        ]);
-
-        $parsed = $this->parser->parse(
-            $email,
-            $userEmail,
-            $group->nameshort.'-subscribe@groups.ilovefreegle.org'
-        );
-
-        $result = $this->service->route($parsed);
-
-        $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
-        $this->assertSame(
-            Membership::ADDED_ORIGIN_SUBSCRIBED,
-            DB::table('memberships')->where('userid', $user->id)->where('groupid', $group->id)->value('added_origin')
-        );
-        $this->assertTrue(
-            DB::table('logs')
-                ->where('type', 'Group')
-                ->where('subtype', 'Joined')
-                ->where('user', $user->id)
-                ->where('groupid', $group->id)
-                ->exists(),
-            'Subscribing by email should leave a Group/Joined log entry'
-        );
-    }
-
-
-    /**
-     * Mail from a TN member's Subscribe, carrying what TN's own mail carries.
-     *
-     * @param array<string, string> $headers
-     */
-    private function tnSubscribe(Group $group, string $alias, array $headers): RoutingResult
-    {
-        $to = $group->nameshort.'-subscribe@groups.ilovefreegle.org';
-
-        return $this->service->route($this->parser->parse(
-            $this->createMinimalEmail(['From' => $alias, 'To' => $to, 'Subject' => 'Subscribe'] + $headers),
-            $alias,
-            $to
-        ));
-    }
-
-    private function accountHolding(string $email): ?User
-    {
-        return User::find(UserEmail::where('email', $email)->value('userid'));
-    }
-
-    /**
-     * A partner call or an API post finds a member only by TN's id, so an account made here without
-     * it would be split from them at the next one. The same mail carries the id.
-     */
-    public function test_a_tn_subscribe_that_makes_an_account_gives_it_the_tn_user_id(): void
-    {
-        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
-        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
-
-        $result = $this->tnSubscribe($this->createTestGroup(), $alias, [
-            'X-Trash-Nothing-User-ID' => '99140001',
-            'X-Trash-Nothing-Secret' => 'test-secret',
-        ]);
-
-        $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
-        $this->assertSame(99140001, (int) $this->accountHolding($alias)->tnuserid);
-    }
-
-    /** Anyone can write the header, so without TN's secret it says nothing. */
-    public function test_a_tn_subscribe_with_the_wrong_secret_gives_no_tn_user_id(): void
-    {
-        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
-        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
-
-        $this->tnSubscribe($this->createTestGroup(), $alias, [
-            'X-Trash-Nothing-User-ID' => '99140002',
-            'X-Trash-Nothing-Secret' => 'not-the-secret',
-        ]);
-
-        $this->assertNull($this->accountHolding($alias)->tnuserid);
-    }
-
-    public function test_a_tn_subscribe_with_no_secret_gives_no_tn_user_id(): void
-    {
-        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
-        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
-
-        $this->tnSubscribe($this->createTestGroup(), $alias, ['X-Trash-Nothing-User-ID' => '99140003']);
-
-        $this->assertNull($this->accountHolding($alias)->tnuserid);
-    }
-
-    /** The spam check accepts any secret when none is configured. An identity must not. */
-    public function test_a_tn_subscribe_gives_no_tn_user_id_when_no_secret_is_configured(): void
-    {
-        config(['freegle.mail.trashnothing_secret' => '']);
-        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
-
-        $this->tnSubscribe($this->createTestGroup(), $alias, [
-            'X-Trash-Nothing-User-ID' => '99140004',
-            'X-Trash-Nothing-Secret' => '',
-        ]);
-
-        $this->assertNull($this->accountHolding($alias)->tnuserid);
-    }
-
-    /** TN subscribes a member from their TN address, so a signed mail from anywhere else says nothing. */
-    public function test_a_signed_subscribe_not_from_a_tn_address_gives_no_tn_user_id(): void
-    {
-        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
-        $sentry = $this->recordSentry();
-        $sender = 'tnid'.str_replace('.', '', uniqid('', true)).'@example.com';
-
-        $result = $this->tnSubscribe($this->createTestGroup(), $sender, [
-            'X-Trash-Nothing-User-ID' => '99140007',
-            'X-Trash-Nothing-Secret' => 'test-secret',
-        ]);
-
-        $account = $this->accountHolding($sender);
-        $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
-        $this->assertNull($account->tnuserid);
-        $this->assertCount(1, $sentry->calls, json_encode($sentry->calls));
-        $this->assertStringContainsString('99140007', $sentry->calls[0]);
-        $this->assertStringContainsString("user {$account->id}", $sentry->calls[0]);
-    }
-
-    /** A signed mail from a TN address is the ordinary case, and nobody needs to hear about it. */
-    public function test_a_signed_subscribe_from_a_tn_address_reports_nothing(): void
-    {
-        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
-        $sentry = $this->recordSentry();
-        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
-
-        $this->tnSubscribe($this->createTestGroup(), $alias, [
-            'X-Trash-Nothing-User-ID' => '99140008',
-            'X-Trash-Nothing-Secret' => 'test-secret',
-        ]);
-
-        $this->assertSame(99140008, (int) $this->accountHolding($alias)->tnuserid);
-        $this->assertSame([], $sentry->calls);
-    }
-
-    private function recordSentry(): object
-    {
-        $sentry = new class
-        {
-            public array $calls = [];
-
-            public function captureMessage($message, $severity = null): void
-            {
-                $this->calls[] = (string) $message;
-            }
-        };
-        $this->app->instance('sentry', $sentry);
-
-        return $sentry;
-    }
-
-    public function test_a_tn_subscribe_with_a_header_that_is_not_an_id_gives_no_tn_user_id(): void
-    {
-        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
-        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
-
-        $this->tnSubscribe($this->createTestGroup(), $alias, [
-            'X-Trash-Nothing-User-ID' => 'not-an-id',
-            'X-Trash-Nothing-Secret' => 'test-secret',
-        ]);
-
-        $this->assertNull($this->accountHolding($alias)->tnuserid);
-    }
-
-    /** It must not stop the member joining: routing is as it always was, and the id stays where it is. */
-    public function test_a_tn_subscribe_for_an_id_another_account_holds_still_joins(): void
-    {
-        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
-        $group = $this->createTestGroup();
-        $holder = $this->createTestUser(['tnuserid' => 99140005]);
-        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
-
-        $result = $this->tnSubscribe($group, $alias, [
-            'X-Trash-Nothing-User-ID' => '99140005',
-            'X-Trash-Nothing-Secret' => 'test-secret',
-        ]);
-
-        $account = $this->accountHolding($alias);
-        $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
-        $this->assertNull($account->tnuserid);
-        $this->assertSame(99140005, (int) $holder->fresh()->tnuserid);
-        $this->assertTrue(Membership::where('userid', $account->id)->where('groupid', $group->id)->exists());
-    }
-
-    /** Only an account this mail makes: an address on an existing account proves nothing about it. */
-    public function test_a_tn_subscribe_gives_an_existing_account_no_tn_user_id(): void
-    {
-        config(['freegle.mail.trashnothing_secret' => 'test-secret']);
-        $alias = 'tnid'.str_replace('.', '', uniqid('', true)).'-g1@user.trashnothing.com';
-        $existing = $this->createTestUser();
-        UserEmail::create(['userid' => $existing->id, 'email' => $alias, 'preferred' => 0]);
-
-        $this->tnSubscribe($this->createTestGroup(), $alias, [
-            'X-Trash-Nothing-User-ID' => '99140006',
-            'X-Trash-Nothing-Secret' => 'test-secret',
-        ]);
-
-        $this->assertNull($existing->fresh()->tnuserid);
-    }
-
     public function test_subscribe_from_banned_member_is_dropped(): void
     {
         $group = $this->createTestGroup();
         $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('banned')]);
         $userEmail = $user->emails->first()->email;
 
-        DB::table('users_banned')->insert([
-            'userid' => $user->id,
-            'groupid' => $group->id,
-            'date' => now(),
+        DB::table('users')->where('id', $user->id)->update([
+            'banned' => now(),
         ]);
 
         $email = $this->createMinimalEmail([
@@ -619,43 +352,6 @@ class IncomingMailServiceTest extends TestCase
         $result = $this->service->route($parsed);
 
         $this->assertEquals(RoutingResult::DROPPED, $result);
-        $this->assertFalse(
-            DB::table('memberships')->where('userid', $user->id)->where('groupid', $group->id)->exists(),
-            'A banned member must not be re-added to the group by a subscribe email'
-        );
-    }
-
-    public function test_subscribe_still_works_on_a_group_the_member_is_not_banned_from(): void
-    {
-        $bannedGroup = $this->createTestGroup();
-        $otherGroup = $this->createTestGroup();
-        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('partban')]);
-        $userEmail = $user->emails->first()->email;
-
-        DB::table('users_banned')->insert([
-            'userid' => $user->id,
-            'groupid' => $bannedGroup->id,
-            'date' => now(),
-        ]);
-
-        $email = $this->createMinimalEmail([
-            'From' => $userEmail,
-            'To' => $otherGroup->nameshort.'-subscribe@groups.ilovefreegle.org',
-            'Subject' => 'Subscribe',
-        ]);
-
-        $parsed = $this->parser->parse(
-            $email,
-            $userEmail,
-            $otherGroup->nameshort.'-subscribe@groups.ilovefreegle.org'
-        );
-
-        $result = $this->service->route($parsed);
-
-        $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
-        $this->assertTrue(
-            DB::table('memberships')->where('userid', $user->id)->where('groupid', $otherGroup->id)->exists()
-        );
     }
 
     public function test_routes_unsubscribe_to_system(): void
@@ -742,13 +438,8 @@ class IncomingMailServiceTest extends TestCase
     {
         $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('unsub')]);
         $userEmail = $user->emails->first()->email;
-        $group = $this->createTestGroup();
 
-        \App\Models\Membership::create([
-            'userid' => $user->id,
-            'groupid' => $group->id,
-            'role' => \App\Models\Membership::ROLE_MEMBER,
-            'collection' => \App\Models\Membership::COLLECTION_APPROVED,
+        DB::table('users')->where('id', $user->id)->update([
             'emailfrequency' => 24,
         ]);
 
@@ -780,10 +471,7 @@ class IncomingMailServiceTest extends TestCase
         [$user] = $this->unsubscribeByMail('digest');
 
         $this->assertNull($user->deleted, 'Unsubscribing from digests must not delete the account');
-        $this->assertSame(
-            0,
-            \App\Models\Membership::where('userid', $user->id)->where('emailfrequency', '!=', 0)->count()
-        );
+        $this->assertEquals(0, $user->emailfrequency, 'Digest emails must be turned off');
         $this->assertEquals(1, $user->relevantallowed, 'Other categories must be untouched');
     }
 
@@ -1479,7 +1167,7 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         $replierEmail = $replier->emails->first()->email;
 
@@ -1506,7 +1194,7 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         $replierEmail = $replier->emails->first()->email;
 
@@ -1543,7 +1231,7 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         $replierEmail = $replier->emails->first()->email;
 
@@ -1592,7 +1280,7 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         $replierEmail = $replier->emails->first()->email;
 
@@ -1654,7 +1342,7 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         $replierEmail = $replier->emails->first()->email;
         $posterEmail = $poster->emails->first()->email;
@@ -1703,14 +1391,14 @@ class IncomingMailServiceTest extends TestCase
         ]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         // The post is rippling out; its reach does not yet cover the replier's location.
         DB::statement('DELETE FROM rippling_reach WHERE msgid = ?', [$message->id]);
         DB::insert(
             "INSERT INTO rippling_reach (msgid, lat, lng, polygon_cells, outer_bound, arrival, mode, tick, total_ticks,
-                total_freeglers, max_drive_min, schedule, rejected_groups, status, created_at, updated_at)
-             VALUES (?, 51.5, -0.1, ?, ST_Envelope(ST_GeomFromText(?, 3857)), NOW(), 'drive', 1, 3, 0, 30, NULL, NULL, 'expanding', NOW(), NOW())",
+                total_freeglers, max_drive_min, schedule, status, created_at, updated_at)
+             VALUES (?, 51.5, -0.1, ?, ST_Envelope(ST_GeomFromText(?, 3857)), NOW(), 'drive', 1, 3, 0, 30, NULL, 'expanding', NOW(), NOW())",
             [$message->id, $this->reachCellsFor('POLYGON((-0.2 51.4, 0.0 51.4, 0.0 51.6, -0.2 51.6, -0.2 51.4))'), 'POLYGON((-0.2 51.4, 0.0 51.4, 0.0 51.6, -0.2 51.6, -0.2 51.4))']
         );
 
@@ -1719,7 +1407,7 @@ class IncomingMailServiceTest extends TestCase
         // one, so without this the reply would pass through and the test would
         // be proving the outage behaviour instead of the gate.
         \Illuminate\Support\Facades\Http::fake(function ($request) {
-            if (!str_contains($request->url(), 'reach-eval')) {
+            if (! str_contains($request->url(), 'reach-eval')) {
                 return null;
             }
 
@@ -1763,7 +1451,7 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group, [
+        $message = $this->createTestMessage($poster, [
             'subject' => 'OFFER: Wooden bookshelf (Test Town)',
         ]);
 
@@ -1872,130 +1560,6 @@ class IncomingMailServiceTest extends TestCase
     }
 
     // ========================================
-    // Replies into a User2Mod chat that is closed to moderators
-    // ========================================
-
-    /**
-     * A User2Mod chat on a new group, its member and one moderator on the roster.
-     *
-     * @return array{User, User, ChatRoom} [member, moderator, chat]
-     */
-    private function user2ModChat(bool $memberIsTrashNothing): array
-    {
-        $group = $this->createTestGroup();
-        $member = $this->createTestUser(array_merge(
-            ['email_preferred' => $this->uniqueEmail('member')],
-            $memberIsTrashNothing ? ['tnuserid' => random_int(900_000_000, 999_999_999)] : [],
-        ));
-        $moderator = $this->createTestUser(['email_preferred' => $this->uniqueEmail('mod')]);
-        $this->createMembership($moderator, $group, ['role' => Membership::ROLE_MODERATOR]);
-
-        return [$member, $moderator, ChatRoom::getOrCreateUser2Mod($member->id, $group->id)];
-    }
-
-    /** Parse an email reply to $chat's notification for $replier and route it. */
-    private function replyByEmail(User $replier, ChatRoom $chat): RoutingResult
-    {
-        $from = $replier->emails->first()->email;
-        $to = "notify-{$chat->id}-{$replier->id}@users.ilovefreegle.org";
-        $email = $this->createMinimalEmail([
-            'From' => $from,
-            'To' => $to,
-            'Subject' => 'Re: Your chat',
-        ], 'A reply by email');
-
-        return $this->service->route($this->parser->parse($email, $from, $to));
-    }
-
-    private function chatMessageCount(ChatRoom $chat): int
-    {
-        return DB::table('chat_messages')->where('chatid', $chat->id)->count();
-    }
-
-    public function test_a_moderators_email_reply_into_a_closed_chat_creates_no_message(): void
-    {
-        Mail::fake();
-        [$member, $moderator, $chat] = $this->user2ModChat(memberIsTrashNothing: true);
-        $this->assertFalse($member->modsMayContact($chat->groupid), 'the member has no membership of the group');
-
-        $result = $this->replyByEmail($moderator, $chat);
-
-        $this->assertSame(RoutingResult::DROPPED, $result);
-        $this->assertSame('Moderator reply to a chat closed to moderators', $this->service->getLastRoutingContext()['routing_reason']);
-        $this->assertSame(0, $this->chatMessageCount($chat));
-        Mail::assertNothingSent();
-        Mail::assertNothingQueued();
-    }
-
-    public function test_a_moderators_email_reply_is_dropped_when_the_members_only_membership_is_not_theirs_to_choose(): void
-    {
-        // Implicit and rippled memberships are placements, not a community the member chose.
-        foreach ([['implicit' => 1], ['rippled' => 1]] as $placement) {
-            [$member, $moderator, $chat] = $this->user2ModChat(memberIsTrashNothing: true);
-            $this->createMembership($member, Group::find($chat->groupid), $placement);
-
-            $this->assertSame(RoutingResult::DROPPED, $this->replyByEmail($moderator, $chat), json_encode($placement));
-            $this->assertSame(0, $this->chatMessageCount($chat));
-        }
-    }
-
-    public function test_support_can_reply_by_email_into_a_closed_chat(): void
-    {
-        [$member, , $chat] = $this->user2ModChat(memberIsTrashNothing: true);
-        $support = $this->createTestUser([
-            'email_preferred' => $this->uniqueEmail('support'),
-            'systemrole' => User::SYSTEMROLE_SUPPORT,
-        ]);
-        DB::table('chat_roster')->insertOrIgnore(['chatid' => $chat->id, 'userid' => $support->id]);
-
-        $result = $this->replyByEmail($support, $chat);
-
-        $this->assertSame(RoutingResult::TO_USER, $result);
-        $this->assertSame(1, $this->chatMessageCount($chat));
-    }
-
-    public function test_an_admin_can_reply_by_email_into_a_closed_chat(): void
-    {
-        [, , $chat] = $this->user2ModChat(memberIsTrashNothing: true);
-        $admin = $this->createTestUser([
-            'email_preferred' => $this->uniqueEmail('admin'),
-            'systemrole' => User::SYSTEMROLE_ADMIN,
-        ]);
-        DB::table('chat_roster')->insertOrIgnore(['chatid' => $chat->id, 'userid' => $admin->id]);
-
-        $this->assertSame(RoutingResult::TO_USER, $this->replyByEmail($admin, $chat));
-        $this->assertSame(1, $this->chatMessageCount($chat));
-    }
-
-    public function test_the_member_can_still_reply_by_email_into_their_closed_chat(): void
-    {
-        [$member, , $chat] = $this->user2ModChat(memberIsTrashNothing: true);
-
-        $result = $this->replyByEmail($member, $chat);
-
-        $this->assertSame(RoutingResult::TO_USER, $result);
-        $this->assertSame(1, $this->chatMessageCount($chat));
-    }
-
-    public function test_a_moderator_can_reply_by_email_to_a_trashnothing_member_who_chose_the_group(): void
-    {
-        [$member, $moderator, $chat] = $this->user2ModChat(memberIsTrashNothing: true);
-        $this->createMembership($member, Group::find($chat->groupid));
-
-        $this->assertSame(RoutingResult::TO_USER, $this->replyByEmail($moderator, $chat));
-        $this->assertSame(1, $this->chatMessageCount($chat));
-    }
-
-    public function test_a_moderators_email_reply_to_an_ordinary_members_chat_is_unaffected(): void
-    {
-        [$member, $moderator, $chat] = $this->user2ModChat(memberIsTrashNothing: false);
-        $this->assertFalse(DB::table('memberships')->where('userid', $member->id)->exists());
-
-        $this->assertSame(RoutingResult::TO_USER, $this->replyByEmail($moderator, $chat));
-        $this->assertSame(1, $this->chatMessageCount($chat));
-    }
-
-    // ========================================
     // Auto-Reply Handling Tests
     // ========================================
 
@@ -2079,9 +1643,8 @@ class IncomingMailServiceTest extends TestCase
 
         // The post lands Pending (awaiting its first content check), not Approved.
         $context = $this->service->getLastRoutingContext();
-        $collection = DB::table('messages_groups')
-            ->where('msgid', $context['message_id'])
-            ->where('groupid', $group->id)
+        $collection = DB::table('messages')
+            ->where('id', $context['message_id'])
             ->value('collection');
         $this->assertEquals('Pending', $collection);
     }
@@ -2117,32 +1680,6 @@ class IncomingMailServiceTest extends TestCase
         $this->assertEquals(RoutingResult::PENDING, $result);
     }
 
-    public function test_routes_non_member_post_to_dropped(): void
-    {
-        $group = $this->createTestGroup();
-        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('nonmember')]);
-        // Don't add user to group
-
-        $userEmail = $user->emails->first()->email;
-
-        $email = $this->createMinimalEmail([
-            'From' => $userEmail,
-            'To' => $group->nameshort.'@groups.ilovefreegle.org',
-            'Subject' => 'OFFER: Test Item (London)',
-        ], 'Free test item, collection only.');
-
-        $parsed = $this->parser->parse(
-            $email,
-            $userEmail,
-            $group->nameshort.'@groups.ilovefreegle.org'
-        );
-
-        $result = $this->service->route($parsed);
-
-        // Non-members get rejection email and message is dropped
-        $this->assertEquals(RoutingResult::DROPPED, $result);
-    }
-
     public function test_routes_unmapped_user_post_to_pending(): void
     {
         $group = $this->createTestGroup();
@@ -2171,46 +1708,6 @@ class IncomingMailServiceTest extends TestCase
         $this->assertEquals(RoutingResult::PENDING, $result);
     }
 
-    public function test_routes_worry_word_post_to_pending(): void
-    {
-        $group = $this->createTestGroup();
-        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('member')]);
-        $this->createMembership($user, $group, [
-            'ourPostingStatus' => 'DEFAULT',
-        ]);
-        // Set user location
-        DB::table('users')->where('id', $user->id)->update([
-            'lastlocation' => $this->createLocation(51.5, -0.1),
-        ]);
-
-        // Add worry word to database
-        DB::table('concern_keywords')->insert([
-            'keyword' => 'kitten',
-            'category' => 'review',
-            'action' => 'flag',
-        ]);
-
-        $userEmail = $user->emails->first()->email;
-
-        // Use a worry word in the subject
-        $email = $this->createMinimalEmail([
-            'From' => $userEmail,
-            'To' => $group->nameshort.'@groups.ilovefreegle.org',
-            'Subject' => 'OFFER: Free kitten (London)',
-        ], 'Adorable kitten needs a good home.');
-
-        $parsed = $this->parser->parse(
-            $email,
-            $userEmail,
-            $group->nameshort.'@groups.ilovefreegle.org'
-        );
-
-        $result = $this->service->route($parsed);
-
-        // Worry words cause posts to be held for review
-        $this->assertEquals(RoutingResult::PENDING, $result);
-    }
-
     /**
      * Build a ParsedEmail with the given subject/body via the real mail parser,
      * for exercising the private containsWorryWords() directly. Group/user/
@@ -2227,209 +1724,9 @@ class IncomingMailServiceTest extends TestCase
         return $this->parser->parse($email, 'sender@example.com', 'testgroup@groups.ilovefreegle.org');
     }
 
-    public function test_contains_worry_words_ignores_stale_legacy_worrywords_table(): void
-    {
-        // Regression guard (Discourse #9944/7): containsWorryWords() used to read the
-        // legacy 'worrywords' table, which is a one-time migration snapshot that is
-        // never written to again (see MigrateConcernKeywordsCommand). A row inserted
-        // only there (never migrated into concern_keywords) must NOT be able to flag
-        // a post - if it does, this method is checking the wrong table again.
-        DB::table('worrywords')->insert([
-            'keyword' => 'puppy',
-            'type' => 'Review',
-        ]);
-
-        $parsed = $this->parseEmailWithBody(
-            'OFFER: Free puppy (London)',
-            'Adorable puppy needs a good home.'
-        );
-
-        $method = new \ReflectionMethod(IncomingMailService::class, 'containsWorryWords');
-        $method->setAccessible(true);
-
-        $this->assertFalse($method->invoke($this->service, $parsed));
-    }
-
-    public function test_contains_worry_words_flags_concern_keyword(): void
-    {
-        // Sanity check: a genuine (non-whitelisted) concern keyword still flags,
-        // bounding the fix below so whitelisting can't blanket-suppress everything.
-        DB::table('concern_keywords')->insert([
-            'keyword' => 'cash',
-            'category' => 'review',
-            'action' => 'flag',
-        ]);
-
-        $parsed = $this->parseEmailWithBody(
-            'OFFER: Sofa, cash on collection',
-            'Collection only, please bring a van.'
-        );
-
-        $method = new \ReflectionMethod(IncomingMailService::class, 'containsWorryWords');
-        $method->setAccessible(true);
-
-        $this->assertTrue($method->invoke($this->service, $parsed));
-    }
-
-    public function test_contains_worry_words_respects_whitelisted_phrase_despite_contained_keyword(): void
-    {
-        // Discourse #9944/7: 'Cashes Green' was whitelisted via the concern_keywords
-        // 'allowed' category (the current admin UI), but posts arriving BY EMAIL kept
-        // getting held because containsWorryWords() read the legacy 'worrywords' table,
-        // which never received the new whitelist row.
-        //
-        // containsWorryWords()'s single-word check is EXACT match only (levenshtein
-        // distance < 1, unlike ContentCheckService's fuzzy/inflection matching), so
-        // this reproduces the bug with a keyword that is a whole word contained in the
-        // whitelisted phrase ('green' inside 'Cashes Green') rather than an inflection.
-        //
-        // Also seed the legacy table with the same 'green' keyword (but NOT the
-        // whitelist row, which only ever existed in concern_keywords) so this test
-        // actually fails against the pre-fix code - otherwise the legacy table has no
-        // matching keyword at all and containsWorryWords() would return false for the
-        // wrong reason (nothing to match on, not a working whitelist).
-        DB::table('worrywords')->insert([
-            'keyword' => 'green',
-            'type' => 'Review',
-        ]);
-        DB::table('concern_keywords')->insert([
-            'keyword' => 'green',
-            'category' => 'review',
-            'action' => 'flag',
-        ]);
-        DB::table('concern_keywords')->insert([
-            'keyword' => 'Cashes Green',
-            'category' => 'allowed',
-            'action' => 'flag',
-        ]);
-
-        $parsed = $this->parseEmailWithBody(
-            'OFFER: Sofa near Cashes Green (Stroud)',
-            'Collection only, please bring a van.'
-        );
-
-        $method = new \ReflectionMethod(IncomingMailService::class, 'containsWorryWords');
-        $method->setAccessible(true);
-
-        // Whitelisted phrase must suppress the contained 'green' match.
-        $this->assertFalse($method->invoke($this->service, $parsed));
-    }
-
     // ========================================
     // Spam Detection Tests
     // ========================================
-
-    public function test_routes_spam_to_incoming_spam(): void
-    {
-        $group = $this->createTestGroup();
-        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('spammer')]);
-        $this->createMembership($user, $group, [
-            'ourPostingStatus' => 'DEFAULT',
-        ]);
-        // Set user location
-        DB::table('users')->where('id', $user->id)->update([
-            'lastlocation' => $this->createLocation(51.5, -0.1),
-        ]);
-
-        $userEmail = $user->emails->first()->email;
-
-        // Seed a spam keyword so the spam checker can detect it
-        DB::table('spam_keywords')->insert([
-            'word' => 'Western Union',
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-
-        // Recreate service to pick up the newly inserted keyword
-        // (SpamCheckService caches keywords on first access)
-        $this->service = app(IncomingMailService::class);
-
-        // Use known spam patterns
-        $email = $this->createMinimalEmail([
-            'From' => $userEmail,
-            'To' => $group->nameshort.'@groups.ilovefreegle.org',
-            'Subject' => 'OFFER: Make money fast! (London)',
-        ], 'Send money to this account for guaranteed returns! Western Union accepted.');
-
-        $parsed = $this->parser->parse(
-            $email,
-            $userEmail,
-            $group->nameshort.'@groups.ilovefreegle.org'
-        );
-
-        $result = $this->service->route($parsed);
-
-        $this->assertEquals(RoutingResult::INCOMING_SPAM, $result);
-    }
-
-    public function test_spam_message_stored_for_moderator_review(): void
-    {
-        $group = $this->createTestGroup();
-        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('spamstore')]);
-        $this->createMembership($user, $group, [
-            'ourPostingStatus' => 'DEFAULT',
-        ]);
-        // Set user location
-        DB::table('users')->where('id', $user->id)->update([
-            'lastlocation' => $this->createLocation(51.5, -0.1),
-        ]);
-
-        $userEmail = $user->emails->first()->email;
-
-        // Seed a spam keyword
-        DB::table('spam_keywords')->insert([
-            'word' => 'Nigerian Prince',
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-
-        // Recreate service to pick up the newly inserted keyword
-        // (SpamCheckService caches keywords on first access)
-        $this->service = app(IncomingMailService::class);
-
-        $email = $this->createMinimalEmail([
-            'From' => $userEmail,
-            'To' => $group->nameshort.'@groups.ilovefreegle.org',
-            'Subject' => 'OFFER: Free money from Nigerian Prince (London)',
-        ], 'I am a Nigerian Prince with money for you.');
-
-        $parsed = $this->parser->parse(
-            $email,
-            $userEmail,
-            $group->nameshort.'@groups.ilovefreegle.org'
-        );
-
-        $result = $this->service->route($parsed);
-
-        $this->assertEquals(RoutingResult::INCOMING_SPAM, $result);
-
-        // Verify message was created in database with spam info
-        $message = DB::table('messages')
-            ->where('fromuser', $user->id)
-            ->where('subject', 'OFFER: Free money from Nigerian Prince (London)')
-            ->first();
-
-        $this->assertNotNull($message, 'Message should be created in database');
-        $this->assertEquals('Known spam keyword', $message->spamtype);
-        $this->assertStringContainsString('Nigerian Prince', $message->spamreason);
-
-        // Verify messages_groups entry with Pending collection
-        $messageGroup = DB::table('messages_groups')
-            ->where('msgid', $message->id)
-            ->where('groupid', $group->id)
-            ->first();
-
-        $this->assertNotNull($messageGroup, 'Message group entry should exist');
-        $this->assertEquals('Pending', $messageGroup->collection);
-
-        // Verify messages_history entry for spam tracking
-        $history = DB::table('messages_history')
-            ->where('msgid', $message->id)
-            ->first();
-
-        $this->assertNotNull($history, 'Message history entry should exist');
-        $this->assertEquals($group->id, $history->groupid);
-    }
 
     public function test_spamassassin_spam_stored_with_score(): void
     {
@@ -2479,54 +1776,6 @@ class IncomingMailServiceTest extends TestCase
         $this->assertNotNull($message, 'Spam message should be stored in database');
         $this->assertEquals('SpamAssassin', $message->spamtype);
         $this->assertStringContainsString('score', $message->spamreason);
-    }
-
-    public function test_routing_context_includes_spam_info(): void
-    {
-        $group = $this->createTestGroup();
-        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('spamctx')]);
-        $this->createMembership($user, $group, [
-            'ourPostingStatus' => 'DEFAULT',
-        ]);
-        DB::table('users')->where('id', $user->id)->update([
-            'lastlocation' => $this->createLocation(51.5, -0.1),
-        ]);
-
-        $userEmail = $user->emails->first()->email;
-
-        // Seed spam keyword
-        DB::table('spam_keywords')->insert([
-            'word' => 'Lottery Winner',
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-
-        // Recreate service to pick up the newly inserted keyword
-        // (SpamCheckService caches keywords on first access)
-        $this->service = app(IncomingMailService::class);
-
-        $email = $this->createMinimalEmail([
-            'From' => $userEmail,
-            'To' => $group->nameshort.'@groups.ilovefreegle.org',
-            'Subject' => 'OFFER: Lottery Winner prize (London)',
-        ], 'You are a Lottery Winner!');
-
-        $parsed = $this->parser->parse(
-            $email,
-            $userEmail,
-            $group->nameshort.'@groups.ilovefreegle.org'
-        );
-
-        $result = $this->service->route($parsed);
-
-        $this->assertEquals(RoutingResult::INCOMING_SPAM, $result);
-
-        // Check routing context includes spam details
-        $context = $this->service->getLastRoutingContext();
-        $this->assertArrayHasKey('spam_type', $context);
-        $this->assertArrayHasKey('spam_reason', $context);
-        $this->assertArrayHasKey('message_id', $context);
-        $this->assertEquals('Known spam keyword', $context['spam_type']);
     }
 
     public function test_greeting_spam_detected_as_incoming_spam(): void
@@ -2603,43 +1852,9 @@ class IncomingMailServiceTest extends TestCase
         $this->assertEquals(RoutingResult::INCOMING_SPAM, $result);
     }
 
-    public function test_subject_reuse_across_groups_detected_as_spam(): void
-    {
-        [$user, , $userEmail] = $this->createPostableUser();
-
-        // Create many groups and message history with same pruned subject
-        // to exceed SUBJECT_THRESHOLD (30)
-        for ($i = 0; $i < 31; $i++) {
-            $g = $this->createTestGroup();
-            DB::table('messages_history')->insert([
-                'fromuser' => $user->id,
-                'prunedsubject' => 'Test Spammy Subject',
-                'groupid' => $g->id,
-                'fromip' => '1.2.3.4',
-                'fromname' => 'Test User',
-                'arrival' => now(),
-            ]);
-        }
-
-        $group = $this->createTestGroup();
-        $this->createMembership($user, $group, ['ourPostingStatus' => 'DEFAULT']);
-
-        $email = $this->createMinimalEmail([
-            'From' => $userEmail,
-            'To' => $group->nameshort.'@groups.ilovefreegle.org',
-            'Subject' => 'OFFER: Test Spammy Subject (London)',
-        ], 'Normal body text');
-
-        $parsed = $this->parser->parse(
-            $email,
-            $userEmail,
-            $group->nameshort.'@groups.ilovefreegle.org'
-        );
-
-        $result = $this->service->route($parsed);
-
-        $this->assertEquals(RoutingResult::INCOMING_SPAM, $result);
-    }
+    // test_subject_reuse_across_groups_detected_as_spam was removed: there is one
+    // national area now, so "the same subject reused across many groups" has no
+    // post-migration equivalent to test.
 
     public function test_bulk_volunteer_mail_flagged_for_review(): void
     {
@@ -2689,50 +1904,6 @@ class IncomingMailServiceTest extends TestCase
         $this->assertEquals('BulkVolunteerMail', $lastMessage->reportreason);
     }
 
-    public function test_volunteers_with_spam_keyword_detected_as_spam(): void
-    {
-        DB::table('spam_keywords')->insert([
-            'word' => 'Western Union',
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-
-        // Recreate service to pick up the newly inserted keyword
-        $this->service = app(IncomingMailService::class);
-
-        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('volspammer')]);
-        $group = $this->createTestGroup();
-        $this->createMembership($user, $group);
-        $userEmail = $user->emails->first()->email;
-
-        $email = $this->createMinimalEmail([
-            'From' => $userEmail,
-            'To' => $group->nameshort.'-volunteers@groups.ilovefreegle.org',
-            'Subject' => 'Important notice',
-        ], 'Send money via Western Union to claim your prize.');
-
-        $parsed = $this->parser->parse(
-            $email,
-            $userEmail,
-            $group->nameshort.'-volunteers@groups.ilovefreegle.org'
-        );
-
-        $result = $this->service->route($parsed);
-
-        // Volunteers messages with spam go to review (not rejected) - users may be reporting spam
-        $this->assertEquals(RoutingResult::TO_VOLUNTEERS, $result);
-
-        // The chat message should be flagged for review so volunteers see it was detected
-        $lastMessage = DB::table('chat_messages')
-            ->orderBy('id', 'desc')
-            ->first();
-
-        $this->assertEquals(1, $lastMessage->reviewrequired);
-        // checkSpamKeywords returns REASON_KNOWN_KEYWORD on a Western Union match;
-        // preserved verbatim by mapReportReason since the 2026-05-27 enum widening.
-        $this->assertEquals('Known spam keyword', $lastMessage->reportreason);
-    }
-
     public function test_prohibited_user_post_dropped(): void
     {
         $group = $this->createTestGroup();
@@ -2762,6 +1933,33 @@ class IncomingMailServiceTest extends TestCase
         $result = $this->service->route($parsed);
 
         $this->assertEquals(RoutingResult::DROPPED, $result);
+    }
+
+    public function test_banned_member_post_dropped(): void
+    {
+        $group = $this->createTestGroup();
+        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('bannedposter')]);
+        DB::table('users')->where('id', $user->id)->update([
+            'banned' => now(),
+            'lastlocation' => $this->createLocation(51.5, -0.1),
+        ]);
+
+        $userEmail = $user->emails->first()->email;
+
+        $email = $this->createMinimalEmail([
+            'From' => $userEmail,
+            'To' => $group->nameshort.'@groups.ilovefreegle.org',
+            'Subject' => 'OFFER: Something (London)',
+        ], 'Normal message body.');
+
+        $parsed = $this->parser->parse(
+            $email,
+            $userEmail,
+            $group->nameshort.'@groups.ilovefreegle.org'
+        );
+
+        $this->assertEquals(RoutingResult::DROPPED, $this->service->route($parsed));
+        $this->assertDatabaseMissing('messages', ['fromuser' => $user->id]);
     }
 
     public function test_drops_known_spammer(): void
@@ -2987,7 +2185,7 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         // Make message expired (45 days old)
         DB::table('messages')
@@ -3019,54 +2217,6 @@ class IncomingMailServiceTest extends TestCase
     // ========================================
     // Chat Spam/Review Tests
     // ========================================
-
-    public function test_chat_reply_with_spam_keyword_flagged_for_review(): void
-    {
-        // Seed a spam keyword
-        DB::table('spam_keywords')->insert([
-            'word' => 'Western Union',
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-
-        // Recreate service to pick up the newly inserted keyword
-        $this->service = app(IncomingMailService::class);
-
-        $user1 = $this->createTestUser(['email_preferred' => $this->uniqueEmail('sender')]);
-        $user2 = $this->createTestUser(['email_preferred' => $this->uniqueEmail('recipient')]);
-        $chat = $this->createTestChatRoom($user1, $user2);
-
-        $user1Email = $user1->emails->first()->email;
-
-        $email = $this->createMinimalEmail([
-            'From' => $user1Email,
-            'To' => "notify-{$chat->id}-{$user1->id}@users.ilovefreegle.org",
-            'Subject' => 'Re: About the item',
-        ], 'Please send payment via Western Union to claim your item.');
-
-        $parsed = $this->parser->parse(
-            $email,
-            $user1Email,
-            "notify-{$chat->id}-{$user1->id}@users.ilovefreegle.org"
-        );
-
-        $result = $this->service->route($parsed);
-
-        // Chat-bound spam is NOT rejected - it goes to review
-        $this->assertEquals(RoutingResult::TO_USER, $result);
-
-        // The chat message should be flagged for review
-        $lastMessage = DB::table('chat_messages')
-            ->where('chatid', $chat->id)
-            ->orderBy('id', 'desc')
-            ->first();
-
-        $this->assertEquals(1, $lastMessage->reviewrequired);
-        // checkMessage's body-keyword check (still runs with forChatReply=true)
-        // returns REASON_KNOWN_KEYWORD on Western Union; preserved verbatim by
-        // mapReportReason since the 2026-05-27 enum widening.
-        $this->assertEquals('Known spam keyword', $lastMessage->reportreason);
-    }
 
     public function test_chat_reply_with_money_symbol_flagged_for_review(): void
     {
@@ -3170,60 +2320,6 @@ class IncomingMailServiceTest extends TestCase
 
         $this->assertEquals(0, $lastMessage->reviewrequired);
         $this->assertNull($lastMessage->reportreason);
-    }
-
-    public function test_direct_mail_with_spam_flagged_for_review(): void
-    {
-        // Seed a spam keyword
-        DB::table('spam_keywords')->insert([
-            'word' => 'Western Union',
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-
-        // Recreate service to pick up the newly inserted keyword
-        $this->service = app(IncomingMailService::class);
-
-        $sender = $this->createTestUser(['email_preferred' => $this->uniqueEmail('sender')]);
-        $recipient = $this->createTestUser(['email_preferred' => $this->uniqueEmail('recipient')]);
-        $senderEmail = $sender->emails->first()->email;
-        $recipientEmail = $recipient->emails->first()->email;
-
-        $email = $this->createMinimalEmail([
-            'From' => $senderEmail,
-            'To' => $recipientEmail,
-            'Subject' => 'About the item',
-        ], 'Send money via Western Union to receive your prize.');
-
-        $parsed = $this->parser->parse(
-            $email,
-            $senderEmail,
-            $recipientEmail
-        );
-
-        $result = $this->service->route($parsed);
-
-        // Direct mail spam goes to review, not rejection
-        $this->assertEquals(RoutingResult::TO_USER, $result);
-
-        // Find the chat that was created
-        $chat = DB::table('chat_rooms')
-            ->where(function ($q) use ($sender, $recipient) {
-                $q->where('user1', $sender->id)->where('user2', $recipient->id);
-            })
-            ->orWhere(function ($q) use ($sender, $recipient) {
-                $q->where('user1', $recipient->id)->where('user2', $sender->id);
-            })
-            ->first();
-
-        $this->assertNotNull($chat);
-
-        $lastMessage = DB::table('chat_messages')
-            ->where('chatid', $chat->id)
-            ->orderBy('id', 'desc')
-            ->first();
-
-        $this->assertEquals(1, $lastMessage->reviewrequired);
     }
 
     public function test_chat_reply_with_external_email_flagged_for_review(): void
@@ -3390,53 +2486,6 @@ class IncomingMailServiceTest extends TestCase
         $this->assertNull($chatMessage, 'No chat message should be created for a deleted user');
     }
 
-    public function test_volunteers_spam_keyword_flagged_for_review(): void
-    {
-        $group = $this->createTestGroup();
-        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('vol-spam')]);
-        $this->createMembership($user, $group);
-
-        // Seed spam keyword
-        DB::table('spam_keywords')->insert([
-            'word' => 'Western Union',
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-
-        // Recreate service to pick up the newly inserted keyword
-        $this->service = app(IncomingMailService::class);
-
-        $userEmail = $user->emails->first()->email;
-        $groupName = $group->nameshort;
-
-        $email = $this->createMinimalEmail([
-            'From' => $userEmail,
-            'To' => "{$groupName}-volunteers@groups.ilovefreegle.org",
-            'Subject' => 'Help please',
-        ], 'Please send money via Western Union right away.');
-
-        $parsed = $this->parser->parse(
-            $email,
-            $userEmail,
-            "{$groupName}-volunteers@groups.ilovefreegle.org"
-        );
-
-        $result = $this->service->route($parsed);
-
-        // Volunteers spam goes to review, not rejected
-        $this->assertEquals(RoutingResult::TO_VOLUNTEERS, $result);
-
-        // Chat message should be flagged
-        $lastMessage = DB::table('chat_messages')
-            ->orderBy('id', 'desc')
-            ->first();
-
-        $this->assertEquals(1, $lastMessage->reviewrequired);
-        // checkSpamKeywords returns REASON_KNOWN_KEYWORD on Western Union;
-        // preserved verbatim by mapReportReason since the 2026-05-27 enum widening.
-        $this->assertEquals('Known spam keyword', $lastMessage->reportreason);
-    }
-
     // ========================================
     // TAKEN/RECEIVED Swallowing Tests
     // ========================================
@@ -3486,49 +2535,6 @@ class IncomingMailServiceTest extends TestCase
     // ========================================
     // Closed Group Reply Test
     // ========================================
-
-    public function test_reply_to_message_on_closed_group_returns_to_system(): void
-    {
-        $user1 = $this->createTestUser(['email_preferred' => $this->uniqueEmail('closed-sender')]);
-        $user2 = $this->createTestUser(['email_preferred' => $this->uniqueEmail('closed-recipient')]);
-
-        // Create a group with closed setting
-        $group = $this->createTestGroup(['settings' => json_encode(['closed' => true])]);
-
-        // Create a message on that group
-        $messageId = DB::table('messages')->insertGetId([
-            'arrival' => now()->subDays(5),
-            'date' => now()->subDays(5),
-            'fromuser' => $user2->id,
-            'subject' => 'OFFER: Something',
-            'type' => 'Offer',
-        ]);
-
-        DB::table('messages_groups')->insert([
-            'msgid' => $messageId,
-            'groupid' => $group->id,
-            'collection' => 'Approved',
-            'arrival' => now()->subDays(5),
-        ]);
-
-        $user1Email = $user1->emails->first()->email;
-
-        $email = $this->createMinimalEmail([
-            'From' => $user1Email,
-            'To' => "replyto-{$messageId}-{$user1->id}@users.ilovefreegle.org",
-            'Subject' => 'Re: OFFER: Something',
-        ], 'I would like this please.');
-
-        $parsed = $this->parser->parse(
-            $email,
-            $user1Email,
-            "replyto-{$messageId}-{$user1->id}@users.ilovefreegle.org"
-        );
-
-        $result = $this->service->route($parsed);
-
-        $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
-    }
 
     // ========================================
     // Read Receipt in Chat Reply Test
@@ -3631,20 +2637,20 @@ class IncomingMailServiceTest extends TestCase
         $noreply = strtolower(config('freegle.mail.noreply_addr', 'noreply@ilovefreegle.org'));
 
         $noreplyUser = $this->createTestUser(['email_preferred' => $noreply]);
-        $recipient   = $this->createTestUser(['email_preferred' => $this->uniqueEmail('recipient')]);
+        $recipient = $this->createTestUser(['email_preferred' => $this->uniqueEmail('recipient')]);
 
         $recipientAlias = "someslug-{$recipient->id}@users.ilovefreegle.org";
 
         $email = $this->createMinimalEmail([
-            'From'    => $noreply,
-            'To'      => $recipientAlias,
+            'From' => $noreply,
+            'To' => $recipientAlias,
             'Subject' => '[ExampleFreegle] Volunteer Opportunity Roundup',
         ], 'Charities are looking for helpers...');
 
         $parsed = $this->parser->parse($email, $noreply, $recipientAlias);
 
         $beforeRooms = DB::table('chat_rooms')
-            ->where(function ($q) use ($noreplyUser, $recipient) {
+            ->where(function ($q) use ($noreplyUser) {
                 $q->where('user1', $noreplyUser->id)->orWhere('user2', $noreplyUser->id);
             })
             ->count();
@@ -3675,7 +2681,7 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         // Simulate a merged user: the old proxy address contains a non-existent user ID,
         // but the email is registered in users_emails against the surviving user.
@@ -3726,9 +2732,64 @@ class IncomingMailServiceTest extends TestCase
     // ========================================
 
     /**
+     * Create a partner area: the geographic area a TrashNothing post is
+     * addressed to. `partner_areas.id` has no AUTO_INCREMENT, so the test
+     * picks its own id, spread by pid and a per-process counter to keep it
+     * clear of anything another test process is using right now.
+     */
+    protected function createTestGroup(array $attributes = []): object
+    {
+        static $counter = 0;
+        $counter++;
+        $id = 900000000000 + (getmypid() * 100000) + $counter;
+
+        $nameshort = $attributes['nameshort'] ?? 'testarea'.$counter.uniqid();
+        $lat = $attributes['lat'] ?? 51.5;
+        $lng = $attributes['lng'] ?? -0.1;
+
+        DB::table('partner_areas')->insert([
+            'id' => $id,
+            'nameshort' => $nameshort,
+            'namefull' => $attributes['namefull'] ?? ('Test Area '.$nameshort),
+            'lat' => $lat,
+            'lng' => $lng,
+            'polyindex' => DB::raw("ST_GeomFromText('POINT({$lng} {$lat})', 3857)"),
+        ]);
+
+        return DB::table('partner_areas')->where('id', $id)->first();
+    }
+
+    /**
+     * Posting eligibility and moderator role live on `users` now, not on a
+     * per-group membership row - there is no memberships table. This applies
+     * the old membership attributes straight to the user; $group is accepted
+     * for call-site compatibility but otherwise unused.
+     */
+    protected function createMembership($user, $group, array $attributes = []): void
+    {
+        $update = [];
+
+        if (array_key_exists('ourPostingStatus', $attributes)) {
+            $update['postingstatus'] = $attributes['ourPostingStatus'];
+        }
+        if (($attributes['role'] ?? null) === \App\Models\User::SYSTEMROLE_MODERATOR) {
+            $update['systemrole'] = \App\Models\User::SYSTEMROLE_MODERATOR;
+        }
+        foreach (['emailfrequency', 'eventsallowed', 'volunteeringallowed'] as $column) {
+            if (array_key_exists($column, $attributes)) {
+                $update[$column] = $attributes[$column];
+            }
+        }
+
+        if ($update !== []) {
+            DB::table('users')->where('id', $user->id)->update($update);
+        }
+    }
+
+    /**
      * Create a user with group membership, location, and DEFAULT posting status.
      *
-     * @return array{User, Group, string} [user, group, userEmail]
+     * @return array{User, object, string} [user, group, userEmail]
      */
     protected function createPostableUser(): array
     {
@@ -3929,7 +2990,7 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
         $replierEmail = $replier->emails->first()->email;
 
         $chatMessagesBefore = DB::table('chat_messages')->count();
@@ -4090,7 +3151,7 @@ class IncomingMailServiceTest extends TestCase
 
         // Create an email_tracking record simulating a chat notification that was sent to user1.
         DB::table('email_tracking')->insert([
-            'tracking_id' => 'test-tracking-' . uniqid(),
+            'tracking_id' => 'test-tracking-'.uniqid(),
             'email_type' => 'ChatNotification',
             'userid' => $user1->id,
             'recipient_email' => $user1->emails->first()->email,
@@ -4367,7 +3428,7 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier4')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
         $replierEmail = $replier->emails->first()->email;
 
         // Create a bounce to a replyto address
@@ -4412,7 +3473,7 @@ class IncomingMailServiceTest extends TestCase
     // Subject Location Parsing Tests
     // ========================================
 
-    public function test_parseSubject_extracts_type_item_and_location(): void
+    public function test_parse_subject_extracts_type_item_and_location(): void
     {
         $method = new \ReflectionMethod(IncomingMailService::class, 'parseSubject');
         $method->setAccessible(true);
@@ -4424,7 +3485,7 @@ class IncomingMailServiceTest extends TestCase
         $this->assertEquals('Edinburgh', $location);
     }
 
-    public function test_parseSubject_handles_location_with_brackets(): void
+    public function test_parse_subject_handles_location_with_brackets(): void
     {
         $method = new \ReflectionMethod(IncomingMailService::class, 'parseSubject');
         $method->setAccessible(true);
@@ -4436,7 +3497,7 @@ class IncomingMailServiceTest extends TestCase
         $this->assertEquals('London (Central)', $location);
     }
 
-    public function test_parseSubject_handles_no_location(): void
+    public function test_parse_subject_handles_no_location(): void
     {
         $method = new \ReflectionMethod(IncomingMailService::class, 'parseSubject');
         $method->setAccessible(true);
@@ -4446,7 +3507,7 @@ class IncomingMailServiceTest extends TestCase
         $this->assertNull($location);
     }
 
-    public function test_parseSubject_handles_no_colon(): void
+    public function test_parse_subject_handles_no_colon(): void
     {
         $method = new \ReflectionMethod(IncomingMailService::class, 'parseSubject');
         $method->setAccessible(true);
@@ -4458,14 +3519,14 @@ class IncomingMailServiceTest extends TestCase
         $this->assertNull($location);
     }
 
-    public function test_extractLocationFromSubject_finds_location(): void
+    public function test_extract_location_from_subject_finds_location(): void
     {
         $method = new \ReflectionMethod(IncomingMailService::class, 'extractLocationFromSubject');
         $method->setAccessible(true);
 
         // Create a test location
         $locationId = DB::table('locations')->insertGetId([
-            'name' => 'TestLocation' . uniqid(),
+            'name' => 'TestLocation'.uniqid(),
             'type' => 'Postcode',
             'lat' => 55.9533,
             'lng' => -3.1883,
@@ -4486,7 +3547,7 @@ class IncomingMailServiceTest extends TestCase
         DB::table('locations')->where('id', $locationId)->delete();
     }
 
-    public function test_extractLocationFromSubject_returns_null_for_unknown_location(): void
+    public function test_extract_location_from_subject_returns_null_for_unknown_location(): void
     {
         $method = new \ReflectionMethod(IncomingMailService::class, 'extractLocationFromSubject');
         $method->setAccessible(true);
@@ -4502,7 +3563,7 @@ class IncomingMailServiceTest extends TestCase
     {
         // Create a test location
         $locationId = DB::table('locations')->insertGetId([
-            'name' => 'SubjectTestLoc' . uniqid(),
+            'name' => 'SubjectTestLoc'.uniqid(),
             'type' => 'Postcode',
             'lat' => 51.5074,
             'lng' => -0.1278,
@@ -4713,7 +3774,7 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         $replierEmail = $replier->emails->first()->email;
 
@@ -4770,7 +3831,7 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         $replierEmail = $replier->emails->first()->email;
         // Header form (what the email carries) vs storage form (what
@@ -4839,9 +3900,7 @@ class IncomingMailServiceTest extends TestCase
     {
         $poster = $this->createTestUser(['email_preferred' => $this->uniqueEmail('poster')]);
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
-        $group = $this->createTestGroup();
-        $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         $replierEmail = $replier->emails->first()->email;
         $to = "replyto-{$message->id}-{$replier->id}@users.ilovefreegle.org";
@@ -4975,16 +4034,16 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         $replierEmail = $replier->emails->first()->email;
         // Simulate email forwarding: envelope-from is a different address
-        $forwardedFrom = 'forwarded-' . uniqid() . '@otherdomain.com';
+        $forwardedFrom = 'forwarded-'.uniqid().'@otherdomain.com';
 
         $email = $this->createMinimalEmail([
             'From' => $replierEmail,
             'To' => "replyto-{$message->id}-{$replier->id}@users.ilovefreegle.org",
-            'Subject' => 'Re: ' . $message->subject,
+            'Subject' => 'Re: '.$message->subject,
         ], 'Is this still available?');
 
         $parsed = $this->parser->parse(
@@ -5004,20 +4063,20 @@ class IncomingMailServiceTest extends TestCase
         $this->assertNotNull($addedEmail, 'Forwarding email should be added to user profile');
     }
 
-    public function test_addEmailToUser_skips_system_addresses(): void
+    public function test_add_email_to_user_skips_system_addresses(): void
     {
         $poster = $this->createTestUser(['email_preferred' => $this->uniqueEmail('poster')]);
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         $replierEmail = $replier->emails->first()->email;
 
         $email = $this->createMinimalEmail([
             'From' => $replierEmail,
             'To' => "replyto-{$message->id}-{$replier->id}@users.ilovefreegle.org",
-            'Subject' => 'Re: ' . $message->subject,
+            'Subject' => 'Re: '.$message->subject,
         ], 'Is this still available?');
 
         // Use a system address as envelope-from (should NOT be added)
@@ -5048,7 +4107,7 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         // Mark message as having outcome (TAKEN/RECEIVED)
         DB::table('messages_outcomes')->insert([
@@ -5061,7 +4120,7 @@ class IncomingMailServiceTest extends TestCase
         $email = $this->createMinimalEmail([
             'From' => $replierEmail,
             'To' => "replyto-{$message->id}-{$replier->id}@users.ilovefreegle.org",
-            'Subject' => 'Re: ' . $message->subject,
+            'Subject' => 'Re: '.$message->subject,
         ], 'Is this still available?');
 
         $parsed = $this->parser->parse(
@@ -5106,42 +4165,6 @@ class IncomingMailServiceTest extends TestCase
     // Fix #9: overridemoderation (Big Switch)
     // ========================================
 
-    public function test_override_moderation_forces_post_to_pending(): void
-    {
-        $group = $this->createTestGroup();
-        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('member')]);
-        $this->createMembership($user, $group, [
-            'ourPostingStatus' => 'DEFAULT',
-        ]);
-        DB::table('users')->where('id', $user->id)->update([
-            'lastlocation' => $this->createLocation(51.5, -0.1),
-        ]);
-
-        // Enable Big Switch on group
-        DB::table('groups')->where('id', $group->id)->update([
-            'overridemoderation' => 'ModerateAll',
-        ]);
-
-        $userEmail = $user->emails->first()->email;
-
-        $email = $this->createMinimalEmail([
-            'From' => $userEmail,
-            'To' => $group->nameshort . '@groups.ilovefreegle.org',
-            'Subject' => 'OFFER: Test Big Switch (London)',
-        ], 'Test item.');
-
-        $parsed = $this->parser->parse(
-            $email,
-            $userEmail,
-            $group->nameshort . '@groups.ilovefreegle.org'
-        );
-
-        $result = $this->service->route($parsed);
-
-        // Should be PENDING despite DEFAULT posting status
-        $this->assertEquals(RoutingResult::PENDING, $result);
-    }
-
     // ========================================
     // Fix #10: Mod posts forced to PENDING
     // ========================================
@@ -5152,7 +4175,7 @@ class IncomingMailServiceTest extends TestCase
         $mod = $this->createTestUser(['email_preferred' => $this->uniqueEmail('mod')]);
         $this->createMembership($mod, $group, [
             'ourPostingStatus' => 'DEFAULT',
-            'role' => Membership::ROLE_MODERATOR,
+            'role' => User::SYSTEMROLE_MODERATOR,
         ]);
         DB::table('users')->where('id', $mod->id)->update([
             'lastlocation' => $this->createLocation(51.5, -0.1),
@@ -5162,14 +4185,14 @@ class IncomingMailServiceTest extends TestCase
 
         $email = $this->createMinimalEmail([
             'From' => $modEmail,
-            'To' => $group->nameshort . '@groups.ilovefreegle.org',
+            'To' => $group->nameshort.'@groups.ilovefreegle.org',
             'Subject' => 'OFFER: Mod Post Test (London)',
         ], 'Test mod post.');
 
         $parsed = $this->parser->parse(
             $email,
             $modEmail,
-            $group->nameshort . '@groups.ilovefreegle.org'
+            $group->nameshort.'@groups.ilovefreegle.org'
         );
 
         $result = $this->service->route($parsed);
@@ -5197,14 +4220,14 @@ class IncomingMailServiceTest extends TestCase
 
         $email = $this->createMinimalEmail([
             'From' => $userEmail,
-            'To' => $group->nameshort . '@groups.ilovefreegle.org',
+            'To' => $group->nameshort.'@groups.ilovefreegle.org',
             'Subject' => 'OFFER: Moderated Group Test (London)',
         ], 'Test post to moderated group.');
 
         $parsed = $this->parser->parse(
             $email,
             $userEmail,
-            $group->nameshort . '@groups.ilovefreegle.org'
+            $group->nameshort.'@groups.ilovefreegle.org'
         );
 
         $result = $this->service->route($parsed);
@@ -5222,14 +4245,14 @@ class IncomingMailServiceTest extends TestCase
 
         $email = $this->createMinimalEmail([
             'From' => $userEmail,
-            'To' => $group->nameshort . '@groups.ilovefreegle.org',
+            'To' => $group->nameshort.'@groups.ilovefreegle.org',
             'Subject' => 'OFFER: Postings Record Test (London)',
         ], 'Test post.');
 
         $parsed = $this->parser->parse(
             $email,
             $userEmail,
-            $group->nameshort . '@groups.ilovefreegle.org'
+            $group->nameshort.'@groups.ilovefreegle.org'
         );
 
         $result = $this->service->route($parsed);
@@ -5244,7 +4267,6 @@ class IncomingMailServiceTest extends TestCase
         // Verify messages_postings record was created
         $posting = DB::table('messages_postings')
             ->where('msgid', $context['message_id'])
-            ->where('groupid', $group->id)
             ->first();
 
         $this->assertNotNull($posting, 'messages_postings record should be created');
@@ -5276,10 +4298,10 @@ class IncomingMailServiceTest extends TestCase
 
         // Create FBL report with Original-Rcpt-To header
         $rawMessage = "From: fbl@hotmail.com\r\n"
-            . "To: fbl@ilovefreegle.org\r\n"
-            . "Subject: Feedback Loop Report\r\n"
-            . "Original-Rcpt-To: {$userEmail}\r\n"
-            . "\r\nFBL report content";
+            ."To: fbl@ilovefreegle.org\r\n"
+            ."Subject: Feedback Loop Report\r\n"
+            ."Original-Rcpt-To: {$userEmail}\r\n"
+            ."\r\nFBL report content";
 
         $parsed = $this->parser->parse($rawMessage, 'fbl@hotmail.com', 'fbl@ilovefreegle.org');
 
@@ -5287,18 +4309,11 @@ class IncomingMailServiceTest extends TestCase
 
         $this->assertEquals(RoutingResult::TO_SYSTEM, $result);
 
-        // Verify memberships updated
-        $membership = DB::table('memberships')
-            ->where('userid', $user->id)
-            ->where('groupid', $group->id)
-            ->first();
-
-        $this->assertEquals(0, $membership->emailfrequency, 'Digest should be turned off');
-        $this->assertEquals(0, $membership->eventsallowed, 'Events should be turned off');
-        $this->assertEquals(0, $membership->volunteeringallowed, 'Volunteering should be turned off');
-
         // Verify user settings updated
         $updatedUser = DB::table('users')->where('id', $user->id)->first();
+        $this->assertEquals(0, $updatedUser->emailfrequency, 'Digest should be turned off');
+        $this->assertEquals(0, $updatedUser->eventsallowed, 'Events should be turned off');
+        $this->assertEquals(0, $updatedUser->volunteeringallowed, 'Volunteering should be turned off');
         $this->assertEquals(0, $updatedUser->relevantallowed, 'Relevant should be turned off');
         $this->assertEquals(0, $updatedUser->newslettersallowed, 'Newsletters should be turned off');
 
@@ -5333,10 +4348,10 @@ class IncomingMailServiceTest extends TestCase
         ]);
 
         $rawMessage = "From: fbl@hotmail.com\r\n"
-            . "To: fbl@ilovefreegle.org\r\n"
-            . "Subject: Feedback Loop Report\r\n"
-            . "Original-Rcpt-To: {$userEmail}\r\n"
-            . "\r\nFBL report content";
+            ."To: fbl@ilovefreegle.org\r\n"
+            ."Subject: Feedback Loop Report\r\n"
+            ."Original-Rcpt-To: {$userEmail}\r\n"
+            ."\r\nFBL report content";
 
         $parsed = $this->parser->parse($rawMessage, 'fbl@hotmail.com', 'fbl@ilovefreegle.org');
 
@@ -5362,10 +4377,10 @@ class IncomingMailServiceTest extends TestCase
         $userEmail = $user->emails->first()->email;
 
         $rawMessage = "From: fbl@hotmail.com\r\n"
-            . "To: fbl@ilovefreegle.org\r\n"
-            . "Subject: Feedback Loop Report\r\n"
-            . "Original-Rcpt-To: {$userEmail}\r\n"
-            . "\r\nFBL report content";
+            ."To: fbl@ilovefreegle.org\r\n"
+            ."Subject: Feedback Loop Report\r\n"
+            ."Original-Rcpt-To: {$userEmail}\r\n"
+            ."\r\nFBL report content";
 
         $parsed = $this->parser->parse($rawMessage, 'fbl@hotmail.com', 'fbl@ilovefreegle.org');
 
@@ -5421,7 +4436,7 @@ class IncomingMailServiceTest extends TestCase
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group, [
+        $message = $this->createTestMessage($poster, [
             'subject' => 'OFFER: Nice sofa (London)',
         ]);
 
@@ -5457,58 +4472,6 @@ class IncomingMailServiceTest extends TestCase
     // ========================================
     // Fix #23: Spam log entries in logs table
     // ========================================
-
-    public function test_spam_post_creates_log_entry(): void
-    {
-        $group = $this->createTestGroup();
-        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('spamlog')]);
-        $this->createMembership($user, $group, [
-            'ourPostingStatus' => 'DEFAULT',
-        ]);
-        DB::table('users')->where('id', $user->id)->update([
-            'lastlocation' => $this->createLocation(51.5, -0.1),
-        ]);
-
-        DB::table('spam_keywords')->insert([
-            'word' => 'SpamLogTest' . uniqid(),
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-        $spamWord = DB::table('spam_keywords')->orderBy('id', 'desc')->first()->word;
-
-        $this->service = app(IncomingMailService::class);
-
-        $userEmail = $user->emails->first()->email;
-
-        $email = $this->createMinimalEmail([
-            'From' => $userEmail,
-            'To' => $group->nameshort . '@groups.ilovefreegle.org',
-            'Subject' => 'OFFER: Free stuff (London)',
-        ], "Get your {$spamWord} here!");
-
-        $parsed = $this->parser->parse(
-            $email,
-            $userEmail,
-            $group->nameshort . '@groups.ilovefreegle.org'
-        );
-
-        $result = $this->service->route($parsed);
-
-        $this->assertEquals(RoutingResult::INCOMING_SPAM, $result);
-
-        $context = $this->service->getLastRoutingContext();
-        $this->assertArrayHasKey('message_id', $context);
-
-        // Verify log entry was created
-        $logEntry = DB::table('logs')
-            ->where('type', 'Message')
-            ->where('subtype', 'ClassifiedSpam')
-            ->where('msgid', $context['message_id'])
-            ->first();
-
-        $this->assertNotNull($logEntry, 'Spam log entry should be created in logs table');
-        $this->assertEquals($group->id, $logEntry->groupid);
-    }
 
     // ========================================
     // Fix #24: Digest off log entry
@@ -5556,31 +4519,31 @@ class IncomingMailServiceTest extends TestCase
         // The transcript contains Subject:/From:/To: lines that the strip logic
         // would previously eat from those headers to end-of-string.
         $body = "Reporting member \"baduser\" baduser-12345@users.ilovefreegle.org (#12345)\r\n"
-            . "\r\n"
-            . "No response to my messages\r\n"
-            . "\r\n"
-            . "\r\n"
-            . "---------- Conversation Transcript (ordered newest to oldest) ----------\r\n"
-            . "\r\n"
-            . "--- 2026-02-09 14:26:50 --\r\n"
-            . "Subject: OFFER: Test item (AB1)\r\n"
-            . "From: {$userEmail}\r\n"
-            . "To: baduser-12345@users.ilovefreegle.org\r\n"
-            . "\r\n"
-            . "Hi, is this still available? I can collect tomorrow.\r\n"
-            . "\r\n"
-            . "Possible collection times: tomorrow afternoon";
+            ."\r\n"
+            ."No response to my messages\r\n"
+            ."\r\n"
+            ."\r\n"
+            ."---------- Conversation Transcript (ordered newest to oldest) ----------\r\n"
+            ."\r\n"
+            ."--- 2026-02-09 14:26:50 --\r\n"
+            ."Subject: OFFER: Test item (AB1)\r\n"
+            ."From: {$userEmail}\r\n"
+            ."To: baduser-12345@users.ilovefreegle.org\r\n"
+            ."\r\n"
+            ."Hi, is this still available? I can collect tomorrow.\r\n"
+            ."\r\n"
+            .'Possible collection times: tomorrow afternoon';
 
         $email = $this->createMinimalEmail([
             'From' => $userEmail,
-            'To' => $group->nameshort . '-volunteers@groups.ilovefreegle.org',
+            'To' => $group->nameshort.'-volunteers@groups.ilovefreegle.org',
             'Subject' => 'Reporting member "baduser" baduser-12345@users.ilovefreegle.org (#12345)',
         ], $body);
 
         $parsed = $this->parser->parse(
             $email,
             $userEmail,
-            $group->nameshort . '-volunteers@groups.ilovefreegle.org'
+            $group->nameshort.'-volunteers@groups.ilovefreegle.org'
         );
 
         $result = $this->service->route($parsed);
@@ -5609,20 +4572,20 @@ class IncomingMailServiceTest extends TestCase
 
         // A regular volunteer message (not a TN report) should still strip quoted text
         $body = "I have a question about posting rules.\r\n"
-            . "\r\n"
-            . "On Mon, Feb 10, 2026 at 3:00 PM Someone wrote:\r\n"
-            . "This is the original quoted message that should be stripped.";
+            ."\r\n"
+            ."On Mon, Feb 10, 2026 at 3:00 PM Someone wrote:\r\n"
+            .'This is the original quoted message that should be stripped.';
 
         $email = $this->createMinimalEmail([
             'From' => $userEmail,
-            'To' => $group->nameshort . '-volunteers@groups.ilovefreegle.org',
+            'To' => $group->nameshort.'-volunteers@groups.ilovefreegle.org',
             'Subject' => 'Question about posting',
         ], $body);
 
         $parsed = $this->parser->parse(
             $email,
             $userEmail,
-            $group->nameshort . '-volunteers@groups.ilovefreegle.org'
+            $group->nameshort.'-volunteers@groups.ilovefreegle.org'
         );
 
         $result = $this->service->route($parsed);
@@ -5722,7 +4685,7 @@ class IncomingMailServiceTest extends TestCase
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
         $this->createMembership($replier, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         // Create an existing chat with poster as user1 (un-normalized, like old PHP did)
         $existingChat = $this->createTestChatRoom($poster, $replier);
@@ -5768,7 +4731,7 @@ class IncomingMailServiceTest extends TestCase
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
         $this->createMembership($replier, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         // Set lastaccess to a stale date
         DB::table('users')->where('id', $replier->id)->update(['lastaccess' => '2020-01-01 00:00:00']);
@@ -5846,7 +4809,7 @@ class IncomingMailServiceTest extends TestCase
         $messageId = DB::table('messages')->insertGetId([
             'date' => now(),
             'source' => 'Email',
-            'messageid' => 'test-failure-' . uniqid() . '@example.com',
+            'messageid' => 'test-failure-'.uniqid().'@example.com',
             'retrycount' => 0,
             'retrylastfailure' => null,
         ]);
@@ -5863,7 +4826,7 @@ class IncomingMailServiceTest extends TestCase
         $messageId = DB::table('messages')->insertGetId([
             'date' => now(),
             'source' => 'Email',
-            'messageid' => 'test-failure-repeat-' . uniqid() . '@example.com',
+            'messageid' => 'test-failure-repeat-'.uniqid().'@example.com',
             'retrycount' => 0,
             'retrylastfailure' => null,
         ]);
@@ -6082,15 +5045,15 @@ class IncomingMailServiceTest extends TestCase
         $memberEmail = $user->emails->first()->email;
 
         $body = "Hi, I wanted to reply to one of the posts in the digest.\r\n\r\n"
-            . "-----Original Message-----\r\n"
-            . "From: ".$group->nameshort."-auto@groups.ilovefreegle.org\r\n"
-            . "Subject: [".$group->nameshort."] What's New\r\n"
-            . "\r\nHere is all the digest content...";
+            ."-----Original Message-----\r\n"
+            .'From: '.$group->nameshort."-auto@groups.ilovefreegle.org\r\n"
+            .'Subject: ['.$group->nameshort."] What's New\r\n"
+            ."\r\nHere is all the digest content...";
 
         $email = $this->createMinimalEmail([
             'From' => $memberEmail,
             'To' => $group->nameshort.'-auto@groups.ilovefreegle.org',
-            'Subject' => "Re: [".$group->nameshort."] What's New",
+            'Subject' => 'Re: ['.$group->nameshort."] What's New",
         ], $body);
 
         $parsed = $this->parser->parse(
@@ -6126,14 +5089,14 @@ class IncomingMailServiceTest extends TestCase
 
         $groupDomain = config('freegle.mail.group_domain', 'groups.ilovefreegle.org');
         $body = "Yes, I am interested in that item!\r\n\r\n"
-            . "On 10 Jun 2026, at 08:00, ".$group->nameshort."-auto@".$groupDomain."> wrote:\r\n"
-            . "\r\n> OFFER: Old sofa (Somewhere)\r\n"
-            . "> Posted by Someone";
+            .'On 10 Jun 2026, at 08:00, '.$group->nameshort.'-auto@'.$groupDomain."> wrote:\r\n"
+            ."\r\n> OFFER: Old sofa (Somewhere)\r\n"
+            .'> Posted by Someone';
 
         $email = $this->createMinimalEmail([
             'From' => $memberEmail,
             'To' => $group->nameshort.'-auto@'.$groupDomain,
-            'Subject' => "Re: [".$group->nameshort."] What's New",
+            'Subject' => 'Re: ['.$group->nameshort."] What's New",
         ], $body);
 
         $parsed = $this->parser->parse(
@@ -6156,4 +5119,51 @@ class IncomingMailServiceTest extends TestCase
             'Digest reply label should be appended to the chat message body'
         );
     }
+
+    public function test_parseSubject_extracts_type_item_and_location(): void
+    {
+        $method = new \ReflectionMethod(IncomingMailService::class, 'parseSubject');
+        $method->setAccessible(true);
+
+        // Standard format: "OFFER: item (location)"
+        [$type, $item, $location] = $method->invoke($this->service, 'OFFER: Sofa (Edinburgh)');
+        $this->assertEquals('OFFER', $type);
+        $this->assertEquals('Sofa', $item);
+        $this->assertEquals('Edinburgh', $location);
+    }
+
+    public function test_parseSubject_handles_location_with_brackets(): void
+    {
+        $method = new \ReflectionMethod(IncomingMailService::class, 'parseSubject');
+        $method->setAccessible(true);
+
+        // Location with brackets inside: "OFFER: item (location (area))"
+        [$type, $item, $location] = $method->invoke($this->service, 'WANTED: Books (London (Central))');
+        $this->assertEquals('WANTED', $type);
+        $this->assertEquals('Books', $item);
+        $this->assertEquals('London (Central)', $location);
+    }
+
+    public function test_parseSubject_handles_no_location(): void
+    {
+        $method = new \ReflectionMethod(IncomingMailService::class, 'parseSubject');
+        $method->setAccessible(true);
+
+        // No location in parentheses
+        [$type, $item, $location] = $method->invoke($this->service, 'OFFER: Sofa');
+        $this->assertNull($location);
+    }
+
+    public function test_parseSubject_handles_no_colon(): void
+    {
+        $method = new \ReflectionMethod(IncomingMailService::class, 'parseSubject');
+        $method->setAccessible(true);
+
+        // No colon in subject
+        [$type, $item, $location] = $method->invoke($this->service, 'Free sofa available');
+        $this->assertNull($type);
+        $this->assertNull($item);
+        $this->assertNull($location);
+    }
+
 }

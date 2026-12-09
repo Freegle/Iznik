@@ -55,6 +55,16 @@
                 <span class="detail-value">{{ event.location }}</span>
               </div>
             </div>
+            <div v-if="canmodify && event.reachmiles" class="detail-item">
+              <v-icon icon="users" class="detail-icon" />
+              <div class="detail-content">
+                <span class="detail-label">Shown to</span>
+                <span class="detail-value">
+                  Freeglers within about
+                  {{ Math.max(1, Math.round(event.reachmiles)) }} miles
+                </span>
+              </div>
+            </div>
             <div v-if="event?.dates?.length" class="detail-item">
               <v-icon icon="calendar-alt" class="detail-icon" />
               <div class="detail-content">
@@ -123,36 +133,12 @@
           </div>
           <p v-if="user?.id" class="posted-by">
             Posted by {{ user.displayname }}
-            <template v-if="groups.length">
-              &nbsp;on
-              <ShowMore :items="groups" :limit="3" inline>
-                <template #item="{ item }">{{ item.namedisplay }}</template>
-              </ShowMore>
-            </template>
           </p>
         </div>
         <VeeForm v-else-if="event" ref="form">
           <b-row>
             <b-col cols="12" md="6">
-              <b-form-group label="For which community?" :state="true">
-                <GroupSelect v-model="groupid" :systemwide="true" />
-                <p v-if="showGroupError" class="text-danger fw-bold">
-                  Please select a community.
-                </p>
-                <NoticeMessage
-                  v-if="groupid === -2"
-                  variant="danger"
-                  class="mt-1"
-                >
-                  This is a national community event which will go out to all
-                  communities. Please review carefully.
-                </NoticeMessage>
-                <b-form-invalid-feedback>
-                  Please select a community
-                </b-form-invalid-feedback>
-              </b-form-group>
               <b-form-group
-                v-if="enabled"
                 label="What's the event?"
                 label-for="title"
                 :state="true"
@@ -169,7 +155,7 @@
                 <ErrorMessage name="title" class="text-danger fw-bold" />
               </b-form-group>
             </b-col>
-            <b-col v-if="enabled" cols="12" md="6">
+            <b-col cols="12" md="6">
               <div v-if="image" class="container">
                 <div
                   class="clickme rotateleft stacked"
@@ -208,7 +194,7 @@
               </div>
             </b-col>
           </b-row>
-          <span v-if="enabled">
+          <span>
             <OurUploader
               v-if="!image"
               v-model="currentAtts"
@@ -259,6 +245,9 @@
                 :rules="validateLocation"
               />
               <ErrorMessage name="location" class="text-danger fw-bold" />
+            </b-form-group>
+            <b-form-group label="Who should see it?" :state="true">
+              <ReachPicker v-model="reach" />
             </b-form-group>
             <b-form-group label="When is it?" :state="true">
               <p>
@@ -325,10 +314,6 @@
               />
             </b-form-group>
           </span>
-          <NoticeMessage v-else variant="warning" class="mt-2">
-            <v-icon icon="info-circle" />&nbsp;This community has chosen not to
-            allow Community Events.
-          </NoticeMessage>
         </VeeForm>
       </div>
     </template>
@@ -350,7 +335,6 @@
             Cancel
           </b-button>
           <SpinButton
-            v-if="enabled"
             variant="primary"
             :disabled="uploadingPhoto"
             icon-name="save"
@@ -390,7 +374,7 @@
   </b-modal>
 </template>
 <script setup>
-import { ref, computed, watch, defineAsyncComponent } from 'vue'
+import { ref, reactive, computed, watch, defineAsyncComponent } from 'vue'
 import { defineRule, Form as VeeForm, Field, ErrorMessage } from 'vee-validate'
 import { required, email, min, max } from '@vee-validate/rules'
 import EmailValidator from './EmailValidator'
@@ -399,7 +383,6 @@ import { useComposeStore } from '~/stores/compose'
 import { useUserStore } from '~/stores/user'
 import { useAuthStore } from '~/stores/auth'
 import { uid } from '~/composables/useId'
-import { useGroupStore } from '~/stores/group'
 import { useImageStore } from '~/stores/image'
 import { twem } from '~/composables/useTwem'
 import { useOurModal } from '~/composables/useOurModal'
@@ -412,23 +395,20 @@ defineRule('min', min)
 defineRule('max', max)
 
 // Load components asynchronously
-const GroupSelect = defineAsyncComponent(
-  () => import('~/components/GroupSelect')
-)
 const OurUploader = defineAsyncComponent(
   () => import('~/components/OurUploader')
 )
 const StartEndCollection = defineAsyncComponent(
   () => import('~/components/StartEndCollection')
 )
-const NoticeMessage = defineAsyncComponent(
-  () => import('~/components/NoticeMessage')
-)
 const DonationButton = defineAsyncComponent(
   () => import('~/components/DonationButton')
 )
 const ExternalLink = defineAsyncComponent(
   () => import('~/components/ExternalLink')
+)
+const ReachPicker = defineAsyncComponent(
+  () => import('~/components/ReachPicker')
 )
 
 // Props
@@ -449,7 +429,6 @@ const props = defineProps({
 const communityEventStore = useCommunityEventStore()
 const composeStore = useComposeStore()
 const userStore = useUserStore()
-const groupStore = useGroupStore()
 const imageStore = useImageStore()
 const authStore = useAuthStore()
 
@@ -457,12 +436,10 @@ const authStore = useAuthStore()
 const form = ref(null)
 
 // State variables
-const groupid = ref(null)
 const oldPhoto = ref(null)
 const editing = ref(props.startEdit)
 const added = ref(false)
 const cacheBust = ref(Date.now())
-const showGroupError = ref(false)
 const saveError = ref(null)
 const photoUploading = ref(false)
 const photoFailed = ref(false)
@@ -481,8 +458,9 @@ const { modal, hide } = useOurModal()
 const { supportOrAdmin, askForDonations } = useMe()
 
 // Helper function to create initial event
+// Reactive, so a child writing into it through v-model (ReachPicker) sees its own change.
 function initialEvent() {
-  return {
+  return reactive({
     id: null,
     title: null,
     description: null,
@@ -490,6 +468,9 @@ function initialEvent() {
     user: null,
     url: null,
     location: null,
+    lat: null,
+    lng: null,
+    reachminutes: null,
     dates: [
       {
         uniqueid: uid('date-'),
@@ -500,23 +481,17 @@ function initialEvent() {
         past: false,
       },
     ],
-    groups: [],
     contactname: null,
     contactemail: null,
     contactphone: null,
     contacturl: null,
-  }
+  })
 }
 
 // Fetch data
 if (props.id) {
   const v = await communityEventStore.fetch(props.id)
   await userStore.fetch(v.userid)
-
-  v.groups?.forEach(async (id) => {
-    groupid.value = id
-    await groupStore.fetch(id)
-  })
 
   oldPhoto.value = communityEventStore.byId(props.id)?.image
 }
@@ -536,21 +511,22 @@ const event = computed(() => {
   return ret
 })
 
-const canmodify = computed(() => {
-  return event.value?.userid === authStore.user?.id || supportOrAdmin
+// Where the event is shown and how far, for ReachPicker.
+const reach = computed({
+  get: () => ({
+    lat: event.value?.lat ?? null,
+    lng: event.value?.lng ?? null,
+    reachminutes: event.value?.reachminutes ?? null,
+  }),
+  set: (v) => {
+    event.value.lat = v.lat
+    event.value.lng = v.lng
+    event.value.reachminutes = v.reachminutes
+  },
 })
 
-const groups = computed(() => {
-  const ret = []
-  event.value?.groups?.forEach((id) => {
-    const group = groupStore?.get(id)
-
-    if (group) {
-      ret.push(group)
-    }
-  })
-
-  return ret
+const canmodify = computed(() => {
+  return event.value?.userid === authStore.user?.id || supportOrAdmin
 })
 
 const user = computed(() => {
@@ -563,20 +539,6 @@ const uploadingPhoto = computed(() => {
 
 const isExisting = computed(() => {
   return Boolean(event.value?.id)
-})
-
-const enabled = computed(() => {
-  const group = groupStore.get(groupid.value)
-
-  let ret = true
-
-  if (group?.settings) {
-    if ('communityevents' in group.settings) {
-      ret = group.settings.communityevents
-    }
-  }
-
-  return ret
 })
 
 // Validation functions
@@ -629,7 +591,7 @@ async function deleteIt() {
 const SAVE_FAILED =
   'Sorry, your event was not saved. Your details are still here. Please check your connection and try again.'
 const SAVE_PARTIAL =
-  'Your event was created, but its photo, community or dates did not all save. Please try again.'
+  'Your event was created, but its photo or dates did not all save. Please try again.'
 
 // Does the save and says whether it all worked.  Throws if a request fails.
 async function doSave() {
@@ -645,13 +607,6 @@ async function doSave() {
   }
 
   const validate = await form.value.validate()
-
-  if (!groupid.value) {
-    showGroupError.value = true
-    return false
-  } else {
-    showGroupError.value = false
-  }
 
   if (event.value.dates?.length) {
     for (const date of event.value.dates) {
@@ -687,21 +642,6 @@ async function doSave() {
       await communityEventStore.setPhoto(id, shouldUpdatePhoto)
     }
 
-    const oldgroupid = wip.groups?.length ? wip.groups[0] : null
-
-    if (groupid.value !== oldgroupid) {
-      // Save the new group, then remove the old group, so it won't get stranded.
-      //
-      // Checking for groupid > 0 allows systemwide opportunities.
-      if (groupid.value > 0) {
-        await communityEventStore.addGroup(id, groupid.value)
-      }
-
-      if (oldgroupid) {
-        await communityEventStore.removeGroup(id, oldgroupid)
-      }
-    }
-
     await communityEventStore.setDates({
       id,
       olddates: wip.dates,
@@ -735,11 +675,6 @@ async function doSave() {
 
   if (photoid) {
     await communityEventStore.setPhoto(id, photoid)
-  }
-
-  // Save the group.
-  if (groupid.value > 0) {
-    await communityEventStore.addGroup(id, groupid.value)
   }
 
   if (dates && dates.length) {

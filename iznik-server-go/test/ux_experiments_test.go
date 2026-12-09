@@ -878,16 +878,12 @@ func TestUxExperimentsVerdictCountsInSessionWork(t *testing.T) {
 	prefix := uniquePrefix("uxverdict")
 	uxExpClean(t, prefix)
 	db := database.DBConn
-	groupID := CreateTestGroup(t, prefix)
 
 	adminID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_ADMIN)
-	CreateTestMembership(t, adminID, groupID, utils.ROLE_MODERATOR)
 	_, adminToken := CreateTestSession(t, adminID)
 	supportID := CreateTestUser(t, prefix+"_support", utils.SYSTEMROLE_SUPPORT)
-	CreateTestMembership(t, supportID, groupID, utils.ROLE_MODERATOR)
 	_, supportToken := CreateTestSession(t, supportID)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	_, modToken := CreateTestSession(t, modID)
 
 	baseConfirm, baseRemove := ux.VerdictCounts()

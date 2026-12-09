@@ -14,12 +14,11 @@ export { FLOW_TITLES, flowTitle }
 // and are drawn as one stage (see funnelsFor).
 const STATE_ORDER = {
   // The order of useReplyStateMachine: the flow starts when the member types, they are only
-  // joined to the community and given a chat after sending and, if need be, signing in.
+  // given a chat after sending and, if need be, signing in.
   reply: [
     'COMPOSING',
     'VALIDATING',
     'AUTHENTICATING',
-    'JOINING_GROUP',
     'CREATING_CHAT',
     'SHOWING_WELCOME',
     'COMPLETED',
@@ -57,7 +56,6 @@ export const STEP_LABELS = {
   'ask-mobile-details': 'Details',
   'ask-whoami': 'Who you are',
   'ask-mobile-whereami': 'Location and who you are',
-  JOINING_GROUP: 'Joining the community',
   CREATING_CHAT: 'Opening the chat',
   COMPOSING: 'Writing the reply',
   VALIDATING: 'Checking the reply',
@@ -88,7 +86,7 @@ export const STEP_HELP = {
   'give-clearance':
     '/give/clearance, the start of a clearance: the member lists lots of items in one post instead of one at a time.',
   'give-whereami':
-    '/give/whereami, step 2 on a computer or tablet: the member enters their postcode and picks their local community.',
+    '/give/whereami, step 2 on a computer or tablet: the member enters their postcode.',
   'give-mobile-details':
     '/give/mobile/details, step 2 in the app and on phones: the member names and describes the item, with their photos shown above.',
   'give-options':
@@ -98,28 +96,26 @@ export const STEP_HELP = {
   'give-whoami':
     '/give/whoami, step 4 on a computer or tablet: the member gives their email address, or confirms the one they are signed in with, and posts.',
   'give-mobile-whereami':
-    '/give/mobile/whereami, the last step in the app and on phones: the member enters their postcode, picks their community, gives their email address and posts.',
+    '/give/mobile/whereami, the last step in the app and on phones: the member enters their postcode, gives their email address and posts.',
   ask: '/ask, step 1 on a computer or tablet: the member says what they are looking for and adds photos if they have any.',
   'ask-mobile':
     '/ask/mobile, where the app and phones start: it only sends the member on to the photos screen.',
   'ask-mobile-photos':
     '/ask/mobile/photos, step 1 in the app and on phones: the member adds a photo of what they are looking for, if they have one.',
   'ask-whereami':
-    '/ask/whereami, step 2 on a computer or tablet: the member enters their postcode and picks their local community.',
+    '/ask/whereami, step 2 on a computer or tablet: the member enters their postcode.',
   'ask-mobile-details':
     '/ask/mobile/details, step 2 in the app and on phones: the member says what they are looking for, with any photo shown above.',
   'ask-whoami':
     '/ask/whoami, step 3 on a computer or tablet: the member gives their email address, or confirms the one they are signed in with, and posts.',
   'ask-mobile-whereami':
-    '/ask/mobile/whereami, the last step in the app and on phones: the member enters their postcode, picks their community, gives their email address and posts.',
+    '/ask/mobile/whereami, the last step in the app and on phones: the member enters their postcode, gives their email address and posts.',
   COMPOSING:
     'The reply box on a post: the member types their reply. The funnel starts when they begin typing.',
   VALIDATING:
     'The reply box on a post: the member pressed send and the reply is checked, for example that it has some text and a usable email address.',
   AUTHENTICATING:
     'The sign-in window: the member is not signed in, so they sign in or join before the reply can be sent.',
-  JOINING_GROUP:
-    'Behind the scenes after sending: the member is joined to the community the post is in, if they were not already in it.',
   CREATING_CHAT:
     'Behind the scenes after sending: the reply is turned into a chat with the person who posted.',
   SHOWING_WELCOME:

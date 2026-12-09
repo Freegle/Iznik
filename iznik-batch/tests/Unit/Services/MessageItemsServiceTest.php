@@ -2,7 +2,7 @@
 
 namespace Tests\Unit\Services;
 
-use App\Models\MessageGroup;
+use App\Models\Message;
 use App\Services\ItemCleanerService;
 use App\Services\MessageItemsService;
 use Illuminate\Support\Facades\DB;
@@ -46,10 +46,10 @@ class MessageItemsServiceTest extends TestCase
 
     private function livePost(string $subject): int
     {
-        $msg = $this->createTestMessage($this->createTestUser(), $this->createTestGroup(), ['subject' => $subject]);
+        $msg = $this->createTestMessage($this->createTestUser(), ['subject' => $subject]);
         DB::statement(
-            "INSERT INTO messages_spatial (msgid, point, groupid, msgtype, arrival) VALUES (?, ST_GeomFromText('POINT(-0.1 51.5)', 3857), ?, 'Offer', ?)",
-            [$msg->id, DB::table('messages_groups')->where('msgid', $msg->id)->value('groupid') ?? 0, now()]
+            "INSERT INTO messages_spatial (msgid, point, msgtype, arrival) VALUES (?, ST_GeomFromText('POINT(-0.1 51.5)', 3857), 'Offer', ?)",
+            [$msg->id, now()]
         );
 
         return $msg->id;
@@ -57,8 +57,9 @@ class MessageItemsServiceTest extends TestCase
 
     private function pendingPost(string $subject): int
     {
-        $msg = $this->createTestMessage($this->createTestUser(), $this->createTestGroup(), ['subject' => $subject]);
-        DB::table('messages_groups')->where('msgid', $msg->id)->update(['collection' => MessageGroup::COLLECTION_PENDING, 'arrival' => now()]);
+        $msg = $this->createTestMessage($this->createTestUser(), [
+            'subject' => $subject, 'collection' => Message::COLLECTION_PENDING, 'arrival' => now(),
+        ]);
 
         return $msg->id;
     }

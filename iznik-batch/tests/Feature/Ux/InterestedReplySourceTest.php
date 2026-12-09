@@ -4,7 +4,6 @@ namespace Tests\Feature\Ux;
 
 use App\Models\ChatMessage;
 use App\Models\ChatRoom;
-use App\Models\Group;
 use App\Models\Message;
 use App\Models\MessageInterested;
 use App\Models\User;
@@ -30,8 +29,6 @@ class InterestedReplySourceTest extends TestCase
     private const ARMS = ['control' => [0, 49], 'button' => [50, 99]];
 
     private InterestedReplySource $source;
-
-    private ?Group $group = null;
 
     protected function setUp(): void
     {
@@ -67,9 +64,7 @@ class InterestedReplySourceTest extends TestCase
 
     private function makePost(?User $poster = null): Message
     {
-        $this->group ??= $this->createTestGroup();
-
-        return $this->createTestMessage($poster ?? $this->createTestUser(), $this->group);
+        return $this->createTestMessage($poster ?? $this->createTestUser());
     }
 
     /** A member's view of a post, as the Go API records it. */

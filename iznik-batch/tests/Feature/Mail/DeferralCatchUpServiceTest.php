@@ -574,8 +574,7 @@ class DeferralCatchUpServiceTest extends TestCase
         $deletedSender = $this->createTestUser(['deleted' => now()]);
         $room = $this->createTestChatRoom($other, $member);
         $this->roster($room, $other, $member);
-        $group = $this->createTestGroup();
-        $post = $this->createTestMessage($other, $group);
+        $post = $this->createTestMessage($other);
 
         // The one message they can read.
         $this->createTestChatMessage($room, $other);
@@ -623,7 +622,7 @@ class DeferralCatchUpServiceTest extends TestCase
         $freegle = $this->createTestUser();
         $room = $this->createTestChatRoom($member, $poster);
         $this->roster($room, $poster, $member);
-        $post = $this->createTestMessage($poster, $this->createTestGroup());
+        $post = $this->createTestMessage($poster);
 
         $reply = $this->createTestChatMessage($room, $member, [
             'type' => 'Interested', 'refmsgid' => $post->id, 'processingrequired' => 1, 'processingsuccessful' => 0,

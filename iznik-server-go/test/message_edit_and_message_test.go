@@ -52,19 +52,16 @@ func logStdmsgid(msgid uint64, subtype string) uint64 {
 
 func TestEditAndMessageEditsThePostAndMessagesThePoster(t *testing.T) {
 	prefix := uniquePrefix("editmsg")
-	group := CreateTestGroup(t, prefix)
 	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, mod, group, utils.ROLE_MODERATOR)
+	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	_, modToken := CreateTestSession(t, mod)
-	msg := CreateTestMessage(t, poster, group, "OFFER: Kitchen knives "+prefix, 51.5, -0.1)
+	msg := CreateTestMessage(t, poster, "OFFER: Kitchen knives "+prefix, 51.5, -0.1)
 
 	cfg := createTestModConfig(t, prefix+"_cfg", mod)
 	stdmsg := createTestStdMsg(t, cfg, prefix+"_knives")
 
 	status, _ := patchMessageAsMod(t, modToken, map[string]interface{}{
 		"id":           msg,
-		"groupid":      group,
 		"textbody":     "Set of knives.\n\nYou must be 18 or over to collect.",
 		"replysubject": "Re: OFFER: Kitchen knives",
 		"replybody":    "We've added a note about knives to your post.",
@@ -73,7 +70,7 @@ func TestEditAndMessageEditsThePostAndMessagesThePoster(t *testing.T) {
 	assert.Equal(t, 200, status)
 
 	assert.Contains(t, messageTextbody(msg), "18 or over", "the post is edited")
-	assert.Equal(t, 1, notifyPosterFlag(t, "email_message_reply", msg, group), "the poster is messaged")
+	assert.Equal(t, int64(1), replyTaskCount(msg), "the poster is messaged")
 
 	var body string
 	database.DBConn.Raw("SELECT JSON_UNQUOTE(JSON_EXTRACT(data, '$.body')) FROM background_tasks "+
@@ -86,12 +83,10 @@ func TestEditAndMessageEditsThePostAndMessagesThePoster(t *testing.T) {
 
 func TestPlainEditStillSendsNothing(t *testing.T) {
 	prefix := uniquePrefix("editonly")
-	group := CreateTestGroup(t, prefix)
 	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, mod, group, utils.ROLE_MODERATOR)
+	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	_, modToken := CreateTestSession(t, mod)
-	msg := CreateTestMessage(t, poster, group, "OFFER: Firewood "+prefix, 51.5, -0.1)
+	msg := CreateTestMessage(t, poster, "OFFER: Firewood "+prefix, 51.5, -0.1)
 
 	status, _ := patchMessageAsMod(t, modToken, map[string]interface{}{
 		"id": msg, "textbody": "Logs, dry.",
@@ -101,56 +96,16 @@ func TestPlainEditStillSendsNothing(t *testing.T) {
 	assert.Equal(t, int64(0), replyTaskCount(msg), "an edit without replybody messages nobody")
 }
 
-func TestEditAndMessageOnAnUnaddressedPostChangesNothing(t *testing.T) {
-	prefix := uniquePrefix("editmsgtn")
-	group := CreateTestGroup(t, prefix)
-	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, mod, group, utils.ROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, mod)
-	msg := CreateTestMessage(t, poster, group, "OFFER: Knives "+prefix, 51.5, -0.1)
-	makeUnaddressed(msg)
-	before := messageTextbody(msg)
-
-	status, _ := patchMessageAsMod(t, modToken, map[string]interface{}{
-		"id": msg, "groupid": group, "textbody": "Changed.",
-		"replysubject": "Re: OFFER", "replybody": "We changed your post.",
-	})
-	assert.Equal(t, 403, status)
-	assert.Equal(t, before, messageTextbody(msg), "the post is unchanged")
-	assert.Equal(t, int64(0), replyTaskCount(msg), "and nothing is sent")
-}
-
-func TestEditAndMessageFromARippledInCommunityChangesNothing(t *testing.T) {
-	prefix := uniquePrefix("editmsgrip")
-	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	_, rippled, msg := rippledInPost(t, prefix, poster, "Approved")
-	CreateTestMembership(t, mod, rippled, utils.ROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, mod)
-	before := messageTextbody(msg)
-
-	status, _ := patchMessageAsMod(t, modToken, map[string]interface{}{
-		"id": msg, "groupid": rippled, "textbody": "Changed.",
-		"replysubject": "Re: OFFER", "replybody": "We changed your post.",
-	})
-	assert.Equal(t, 403, status, "only the home community may message the poster")
-	assert.Equal(t, before, messageTextbody(msg), "so the post is unchanged")
-	assert.Equal(t, int64(0), replyTaskCount(msg))
-}
-
 func TestEditAndMessageWithAnEmptyMessageChangesNothing(t *testing.T) {
 	prefix := uniquePrefix("editmsgempty")
-	group := CreateTestGroup(t, prefix)
 	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, mod, group, utils.ROLE_MODERATOR)
+	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	_, modToken := CreateTestSession(t, mod)
-	msg := CreateTestMessage(t, poster, group, "OFFER: Knives "+prefix, 51.5, -0.1)
+	msg := CreateTestMessage(t, poster, "OFFER: Knives "+prefix, 51.5, -0.1)
 	before := messageTextbody(msg)
 
 	status, _ := patchMessageAsMod(t, modToken, map[string]interface{}{
-		"id": msg, "groupid": group, "textbody": "Changed.",
+		"id": msg, "textbody": "Changed.",
 		"replysubject": "Re: OFFER", "replybody": "  \n ",
 	})
 	assert.Equal(t, 400, status)
@@ -160,11 +115,9 @@ func TestEditAndMessageWithAnEmptyMessageChangesNothing(t *testing.T) {
 
 func TestEditAndMessageByTheOwnerWhoIsNotAModIsRefused(t *testing.T) {
 	prefix := uniquePrefix("editmsgowner")
-	group := CreateTestGroup(t, prefix)
 	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, poster, group, utils.ROLE_MEMBER)
 	_, posterToken := CreateTestSession(t, poster)
-	msg := CreateTestMessage(t, poster, group, "OFFER: Knives "+prefix, 51.5, -0.1)
+	msg := CreateTestMessage(t, poster, "OFFER: Knives "+prefix, 51.5, -0.1)
 	before := messageTextbody(msg)
 
 	status, _ := patchMessageAsMod(t, posterToken, map[string]interface{}{

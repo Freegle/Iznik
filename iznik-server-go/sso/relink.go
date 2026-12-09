@@ -17,7 +17,6 @@ import (
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
 	flog "github.com/freegle/iznik-server-go/log"
-	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -104,21 +103,12 @@ func RelinkMerged(userID uint64) (bool, error) {
 	return false, nil
 }
 
-// IsModerator is whether a user could have a Discourse account: a mod-level system role and an
-// Owner or Moderator membership of a Freegle community, the same test as signing in.
+// IsModerator is whether a user could have a Discourse account: a mod-level system role, the
+// same test as signing in. Moderators are a national pool, so there is no membership to check.
 func IsModerator(userID uint64) bool {
-	db := database.DBConn
 	var systemrole string
-	db.Table("users").Select("COALESCE(systemrole, '')").Where("id = ?", userID).Scan(&systemrole)
-	if !isModSystemrole(systemrole) {
-		return false
-	}
-	var n int64
-	db.Table("memberships").
-		Joins("INNER JOIN `groups` ON memberships.groupid = `groups`.id").
-		Where("memberships.userid = ? AND memberships.role IN (?, ?) AND `groups`.type = 'Freegle'", userID, utils.ROLE_OWNER, utils.ROLE_MODERATOR).
-		Count(&n)
-	return n > 0
+	database.DBConn.Table("users").Select("COALESCE(systemrole, '')").Where("id = ?", userID).Scan(&systemrole)
+	return isModSystemrole(systemrole)
 }
 
 // mergedAwayIDs lists the accounts merged into userID, newest first. A merge moves the merged

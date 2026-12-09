@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import RipplingAPI from '~/api/RipplingAPI'
 import MergeAPI from '~/api/MergeAPI'
 import PafAPI from '~/api/PafAPI'
 import SupportAIAPI from '~/api/SupportAIAPI'
@@ -52,96 +51,6 @@ function make(Cls, returns = {}) {
 
 // Each row: [method, args, verb, expected args passed to the verb].
 const TABLES = {
-  RipplingAPI: [
-    RipplingAPI,
-    [
-      ['fetchMetrics', [], '$getv2', ['/rippling/metrics', {}]],
-      ['fetchMetrics', [5], '$getv2', ['/rippling/metrics', { groupid: 5 }]],
-      [
-        'fetchMetrics',
-        [0, 'a'],
-        '$getv2',
-        ['/rippling/metrics', { start: 'a' }],
-      ],
-      [
-        'fetchMetrics',
-        [0, '', 'b'],
-        '$getv2',
-        ['/rippling/metrics', { end: 'b' }],
-      ],
-      [
-        'fetchMetrics',
-        [3, 'a', 'b'],
-        '$getv2',
-        ['/rippling/metrics', { groupid: 3, start: 'a', end: 'b' }],
-      ],
-      ['fetchDensity', [], '$getv2', ['/rippling/density', { days: 30 }]],
-      ['fetchDensity', [90], '$getv2', ['/rippling/density', { days: 90 }]],
-      [
-        'fetchAnalytics',
-        [],
-        '$getv2',
-        ['/rippling/analytics', { stratum: 'all' }],
-      ],
-      [
-        'fetchAnalytics',
-        ['rural', 's', 'e'],
-        '$getv2',
-        ['/rippling/analytics', { stratum: 'rural', start: 's', end: 'e' }],
-      ],
-      [
-        'fetchAnalytics',
-        ['dense', 's'],
-        '$getv2',
-        ['/rippling/analytics', { stratum: 'dense', start: 's' }],
-      ],
-      [
-        'fetchAnalytics',
-        ['dense', '', 'e'],
-        '$getv2',
-        ['/rippling/analytics', { stratum: 'dense', end: 'e' }],
-      ],
-      [
-        'fetchAnalyticsDriveTimes',
-        [],
-        '$getv2',
-        ['/rippling/analytics/drivetime', { stratum: 'all' }],
-      ],
-      [
-        'fetchAnalyticsDriveTimes',
-        ['suburban', 's', 'e'],
-        '$getv2',
-        [
-          '/rippling/analytics/drivetime',
-          { stratum: 'suburban', start: 's', end: 'e' },
-        ],
-      ],
-      [
-        'fetchAnalyticsDriveTimes',
-        ['all', 's'],
-        '$getv2',
-        ['/rippling/analytics/drivetime', { stratum: 'all', start: 's' }],
-      ],
-      [
-        'fetchAnalyticsDriveTimes',
-        ['all', '', 'e'],
-        '$getv2',
-        ['/rippling/analytics/drivetime', { stratum: 'all', end: 'e' }],
-      ],
-      [
-        'scoreAnalyticsDriveTimes',
-        [[1, 2]],
-        '$postv2',
-        ['/rippling/analytics/drivetime/score', { posts: [1, 2] }],
-      ],
-      [
-        'aggregateAnalyticsDriveTimes',
-        [[{ a: 1 }]],
-        '$postv2',
-        ['/rippling/analytics/drivetime/aggregate', { obs: [{ a: 1 }] }],
-      ],
-    ],
-  ],
   MergeAPI: [
     MergeAPI,
     [

@@ -436,6 +436,7 @@ describe('LayoutCommon', () => {
     it('re-checks login by fetching the user when the chat refetch fails', async () => {
       mockMe.value = { id: 3 }
       mockChatStore.fetchChats.mockRejectedValueOnce(new Error('logged out'))
+      mockMe.value = { id: 3 }
       createWrapper()
       await flushPromises()
       setHidden(false)

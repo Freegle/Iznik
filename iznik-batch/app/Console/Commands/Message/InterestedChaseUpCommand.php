@@ -22,7 +22,7 @@ use App\Console\Concerns\OnCronJobsTab;
  * max_age_days old, with chasedat still empty, and chasedat is set on exactly the marks the run names, so each
  * mark is named once and a second run finds nothing.
  *
- * A post that has gone (deleted, taken or received, promised, or no longer approved on a community) is left
+ * A post that has gone (deleted, taken or received, promised, or no longer approved) is left
  * alone, and so is a mark that has had a reply: both age out. A member who is deleted, has no usable address,
  * is bouncing or has turned our mail off is not mailed, but their marks still get chasedat, so they are not
  * picked again every hour for the rest of the week.
@@ -105,9 +105,8 @@ class InterestedChaseUpCommand extends Command
             ->whereNull('i.chasedat')
             ->where('i.added', '<=', $now->copy()->subHours($after)->toDateTimeString())
             ->where('i.added', '>=', $now->copy()->subDays($maxAge)->toDateTimeString())
-            ->whereExists(fn ($q) => $q->from('messages as m')->whereColumn('m.id', 'i.msgid')->whereNull('m.deleted'))
-            ->whereExists(fn ($q) => $q->from('messages_groups as mg')->whereColumn('mg.msgid', 'i.msgid')
-                ->where('mg.collection', 'Approved')->where('mg.deleted', 0))
+            ->whereExists(fn ($q) => $q->from('messages as m')->whereColumn('m.id', 'i.msgid')->whereNull('m.deleted')
+                ->where('m.collection', Message::COLLECTION_APPROVED))
             ->whereNotExists(fn ($q) => $q->from('messages_outcomes as o')->whereColumn('o.msgid', 'i.msgid'))
             ->whereNotExists(fn ($q) => $q->from('messages_promises as p')->whereColumn('p.msgid', 'i.msgid'))
             ->whereNotExists(fn ($q) => $q->from('chat_messages as cm')->whereColumn('cm.userid', 'i.userid')
@@ -136,7 +135,7 @@ class InterestedChaseUpCommand extends Command
             return;
         }
 
-        $messages = Message::query()->whereIn('id', array_map(fn ($m) => (int) $m->msgid, $marks))->with(['attachments', 'groups'])->get()->all();
+        $messages = Message::query()->whereIn('id', array_map(fn ($m) => (int) $m->msgid, $marks))->with(['attachments'])->get()->all();
         if (! $messages) {
             return;
         }

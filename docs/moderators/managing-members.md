@@ -6,7 +6,6 @@ covers:
   - iznik-batch/app/Services/MembershipsProcessingService.php
   - iznik-nuxt3/modtools/pages/chats/**
   - iznik-nuxt3/modtools/layouts/default.vue
-  - iznik-nuxt3/modtools/pages/spammers.vue
   - iznik-nuxt3/modtools/components/ModMember*.vue
   - iznik-nuxt3/modtools/components/ModBulk*.vue
   - iznik-nuxt3/modtools/composables/useBulkSelect.js
@@ -17,37 +16,27 @@ covers:
   - iznik-nuxt3/modtools/components/ModChatFooter.vue
   - iznik-batch/app/Services/ChatProcessService.php
   - iznik-batch/app/Console/Commands/User/DetectRelatedAccountsCommand.php
-  # cross-stack behaviour tests (change when the behaviour changes)
-  - iznik-nuxt3/tests/e2e/test-modtools-member-review.spec.js
-  - iznik-nuxt3/tests/e2e/test-modtools-spammers.spec.js
-  - iznik-server-go/test/modmessaging_test.go
 ---
 
 # Managing members
 
-Most of moderation is about people, not posts. ModTools gives you tools to welcome, help,
-review and, when you must, remove members.
+Most of moderation is about people, not posts. Moderators are national: there is no
+community to belong to and nothing scoped to one. ModTools gives you tools to welcome,
+help, review and, when you must, ban members.
 
-## The members list
+## New members
 
 ![The members list](assets/members.png)
 
-**Members > Approved** (`/members/approved`) lists a community's members.
-
-From here you can:
+**Members > Approved** (`/members/approved`) lists everyone who has signed up. Freegle
+already ran its checks on each one when they joined. From here you can:
 
 - **Filter** by type (with notes, moderators, bouncing email, banned, mod-mails) and
   **search** by name, email or id.
-- **Order** the list **Newest first** (the default) or **Oldest first**, by when each person
-  joined. The order works with any filter and with a search. A member who left and joined
-  again keeps their place from when they first joined.
-- **Add** a member by email (this sends the standard welcome). A TrashNothing member cannot be
-  added this way: you are told so, and nothing happens. They join communities through TrashNothing.
-- **Ban** a member by id, with a reason.
+- **Add** a member by email (this sends the standard welcome).
 - **Merge** two accounts that are the same person (irreversible; you choose which email
   survives). A TrashNothing account can't be merged, with another TrashNothing account or with a
   Freegle one, so the Related Members list never suggests it. Add a note to each account instead.
-- Change a member's **role** (Member, Moderator, Owner).
 
 ### How far a search reaches
 
@@ -96,26 +85,16 @@ Contrast this with the red **bouncing** notice, which really does mean their add
 rejecting mail - a closed account, a typo, a full mailbox - and where reactivating after
 they have fixed it is the right move.
 
-## Member review
+## Flagged members
 
-**Members > Review** (`/members/review`) is a queue of members automatically flagged by
-Freegle's unusual-behaviour checks, across all your communities. For each, you see notes,
-spammer status, whether they are active in places far apart, whether they have changed
-location repeatedly, bouncing-email status and ban history, plus a postcode tester.
+**Members > Review** (`/members/review`) lists members Freegle's unusual-behaviour checks
+have already flagged. For each, you see notes, spammer status, whether they are active in
+places far apart, whether they have changed location repeatedly, bouncing-email status and
+ban history, plus a postcode tester.
 
-The count beside **Member Review** in the menu is red for members nobody has dealt with yet,
-and blue for members who are held by a moderator or flagged in a community where you are not
-an active moderator. Once you have reviewed or held everything, the red count goes and only
-blue is left.
-
-When you mark a member as OK, that is your community's decision. A member flagged for being
-on many communities does not come back to your queue each time they join another one: they
-come back only if they join another more than 31 days after you looked at them. Other kinds
-of flag, such as a note flagged to other communities, still show straight away.
-
-Treat these as prompts to look, not verdicts. There is no rule against joining several
-communities or posting enthusiastically. Ban only with clear evidence of harm, and prefer
-leaving well-meaning members alone.
+Treat these as prompts to look, not verdicts. There is no rule against posting
+enthusiastically. Ban only with clear evidence of harm, and prefer leaving well-meaning
+members alone.
 
 ## Related members
 
@@ -150,93 +129,7 @@ confirmed spammers; with the Spam admin permission you also handle pending addit
 safelisting and removals. You can add a member to the list, safelist someone wrongly
 flagged, or request a removal.
 
-Reporting a genuine spammer helps every community, not just yours.
-
-### Dealing with many at once
-
-A spammer often creates dozens of accounts with the same name and different email
-addresses. Both the spammer list and the members list have a bar above the rows for
-dealing with up to fifty of them in one go:
-
-- Tick the members you want, or **Select all shown**. Each tick box sits in the top
-  corner of its card. The count shows how many you have, and the button that acts on them
-  appears once at least one is ticked.
-- On **Pending Add**, with Spam admin, **Confirm add to spammer list** confirms every
-  ticked report. A report somebody else is holding cannot be ticked there; release it
-  first. If one cannot be confirmed, the notice afterwards says which and why, and the
-  rest still go through.
-- On the members list, **Report N as spammers** asks for one reason and reports every
-  ticked person to the Spam team, Spam admins included: they then confirm the reports in
-  one go on Pending Add. Anyone already reported, already on the list or safelisted is left
-  as they are, and the notice afterwards says how many. Ticking a person who is on several
-  of your communities ticks them once, and the cards show the report straight away.
-- On the spammer list, **Copy list** puts the ticked members on the clipboard as plain
-  text, one per line with the fields separated by tabs: id, name, email, reason, date added
-  and who reported them, always in that order. With nothing ticked it copies everything
-  shown. It pastes into a spreadsheet as columns and into a document as readable lines,
-  with none of the page's other text. A name that starts with a sign a spreadsheet would
-  treat as a formula is prefixed so it stays text. There is no Copy on the members list:
-  moderators do not take member lists away.
-
-## Chat review
-
-**Chats > Review** (`/chats/review`) shows member-to-member chat messages automatically
-flagged for **worry words** (money, phone numbers, email addresses, bad language) or by a
-community's "quicker chat review" setting. You can approve a message, or add a moderator
-note that both people in the chat can see. "Delete All" clears the queue. A long queue loads
-more as you scroll down.
-
-You can act on messages in chats with your community's moderators, and in chats where the
-person receiving the message is a member of a community you moderate. If the person receiving
-the message is not in any community, the message is yours to review when the person sending it
-is in one of your communities. This includes a backup moderator of the community. A message that appears only because of wider review can be approved
-but not held, deleted or changed, and you cannot act on a chat you are in yourself. Messages in a chat you are in do not appear in
-your own queue or in your review count, though other moderators of the community still see them. A moderator
-with no connection to the community cannot act on its messages.
-
-Some chats are held because a post has not yet rippled out to the member who replied.
-Those release automatically; you do not need to do anything. See
-[./rippling-out.md](./rippling-out.md).
-
-When someone replies to an OFFER of a child car seat, Freegle asks them what to check and
-whether they still want it before their reply is passed on. The same happens for an offer whose
-photo looks damaged, or too big to carry home when no delivery is offered. Only they see the question until
-they answer. After a Yes the person offering sees the question and the answer with the reply.
-A reply they said no to, or never answered within three days, is not delivered, and the message
-shows why when you look at it. If their reply is held for your review, the question is held
-with it, and the person offering sees it when you approve the reply.
-
-A message that matches a Freegle-wide **block** keyword does not come to this queue at
-all. It is dropped: the other person never receives it, and it is marked rejected with
-the reason recorded, exactly as if you had rejected it yourself. That applies whatever
-the sender's chat moderation setting, apart from Unmoderated. Block keywords are
-Freegle-wide scam signatures kept by support; the words that bring a message here for
-you to judge are flag keywords.
-
-### Putting one member's chat under review
-
-A member's own **Support** record has a **Chat Moderation** setting, which decides what
-happens to every message they send:
-
-- **Moderated** - the default. Messages are checked for worry words and held if they match.
-- **Unmoderated** - those checks are skipped.
-- **Fully moderated** - every message they send is held for review before it reaches the
-  other person.
-
-"Fully moderated" is effectively a shadow ban: the member sees their message sent as normal
-and gets no indication that it is waiting for a moderator. Use it for someone whose messages
-all need reading before they go out - for example a member who keeps returning under new
-accounts. Set it on each account you have linked to them; it follows the account, not the
-person. The setting is recorded in the member's logs, with who changed it.
-
-Once a member is under review, later messages in the same conversation stay held while an
-earlier one is unreviewed, so a chat cannot get ahead of the queue.
-
-Approving a held message with **approve all future** turns the setting off for that member,
-so use plain approve if you want them to stay under review.
-
-(This is different from moderating the **ChitChat** discussion feed, which is done on the
-main Freegle site by the ChitChat Moderation team, not in ModTools.)
+Reporting a genuine spammer helps everyone, not just the person who reported it.
 
 ## During a lockdown
 
@@ -254,10 +147,9 @@ still goes there.
 
 ## Notes about members
 
-**Members > Notes** (`/members/notes`) is a feed of moderator notes. Flagged notes are
-always visible; others are scoped to the selected community. You can add a note from many
-places - a member row, the sender panel on a post, or the ban dialog, which records who
-banned whom and why. Notes are how the team keeps a shared memory of a member.
+**Members > Notes** (`/members/notes`) is a feed of moderator notes. You can add a note
+from many places - a member row, the sender panel on a post, or the ban dialog, which
+records who banned whom and why. Notes are how the team keeps a shared memory of a member.
 
 ## Messaging a member
 
@@ -265,117 +157,39 @@ banned whom and why. Notes are how the team keeps a shared memory of a member.
 - Or open **Chats** (`/chats`), which lists your conversations with members and with other
   moderators, with a chat pane and search.
 
-### Trash Nothing members who didn't choose your community
+## Banning
 
-Some members exist here only because posts of theirs came in from Trash Nothing and we
-matched them to a community from where they are - they never chose your community. Those
-members carry a warning on their member row saying so, and the **Chat**, **Mail** and
-standard-message buttons are not offered, because there is no relationship to use and no
-way for them to reply to you. You can still remove or ban them.
+Banning is a last resort. A friendly word usually solves the problem. When you must, ban a
+member with a reason; the ban is confirmed with an extra step and a note is recorded
+automatically.
 
-Their membership log shows **TrashNothing unaddressed** ("TN post with no Freegle groups chosen by
-user, group chosen by system"). A TrashNothing member who joined a community
-through TrashNothing shows **via partner** instead and is an ordinary member. Members of either
-kind are left out of the Stories newsletter, Freegle's engagement emails and Community News.
-
-The warning is about your community only: choosing a different community doesn't change
-anything on yours.
-
-### Contacting Trash Nothing members
-
-- **A chat they opened stays open to you.** If a Trash Nothing member writes to your volunteers,
-  by email or with the Contact button, that chat is open to every moderator on your community,
-  and you can reply in it even after they leave. A new chat is different: once a Trash Nothing
-  member leaves, you can't start one with them. A **Chat** button for a Trash Nothing member you
-  can't contact says so instead of opening a chat.
-- **The same goes for notes in chat review.** You can add a note to a chat between two members
-  only if any Trash Nothing member in it has chosen a community you moderate.
-- **Removing them still sends your message.** If you remove a Trash Nothing member of your
-  community with a standard message, it goes, because they were a member when you sent it. A
-  Trash Nothing request to join that is still waiting for approval isn't a membership yet, so
-  rejecting it sends nothing.
-- **Support and Admin aren't bound by this.** They act for Freegle as a whole, so they can
-  contact any Trash Nothing member.
-- **Your messages are signed.** Trash Nothing shows them your message as if it came from a
-  Freegle member, so a chat message, a standard message or a reply about a post from your team
-  ends with "From the volunteers who run" and your community's name.
-- **Someone who replies is already a member.** Trash Nothing joins its members to a community
-  before they can reply to its posts, so a Trash Nothing member who replies to a post on your
-  community is in your member list, and you can ban them or hold their chat as for anyone.
-  Replying doesn't change a placement, though: only choosing your community on Trash Nothing
-  does.
-
-## Refer a chat to Support
-
-If a chat needs more help than you can give, refer it to Support.
-
-1. Open the member's chat and press **Refer to Support**.
-2. If you like, say what you need help with in the box. It is optional, but it helps.
-3. Confirm. You will see a note that it has gone.
-
-Support get an email from your community's volunteers address. They look at the chat and reply by
-email. Their reply arrives in ModTools **Chats**, like any other email to your volunteers address, so
-every moderator of the community can see it and answer.
-
-Nothing is sent to the member. If they need to be told something, Support will tell you and you can
-tell them.
-
-If you refer the same chat again, Support get another email. Say what has changed in the box.
-
-For Support volunteers: each referral is one email in the Support mailbox. It says who referred
-which chat and why, links to the chat and the member, and holds what the AI helper found when it
-looked into the question, with a suggested reply. Check it before relying on it. Reply to the email
-to answer the volunteers. Your reply goes to the moderators, not the member.
-
-## Banning and removing
-
-On a member you can:
-
-- **Remove** them from the community (they simply leave), or
-- **Ban** them, which requires a reason and is confirmed with an extra step. A note is
-  recorded automatically.
-
-You cannot remove yourself while you are an owner or moderator, because that would drop your
-role. ModTools shows the reason when you try. To leave, change your own role to Member first,
-or ask another owner to.
-
-Removing or banning is a last resort. A friendly word usually solves the problem.
-
-A ban stops someone posting on your community and replying to posts there. It also withdraws
-their open OFFERs and WANTEDs that were posted on your community, and takes them out of any
-neighbouring community they had rippled to but which hadn't approved them yet; one still
-waiting for your approval is deleted. A post that rippled in from a neighbour is left to that
-neighbour. It does **not**
-stop them writing to your volunteers, by email or with the Contact button on your community
-page, and that is deliberate: it is how someone appeals a ban. Their message arrives in
-their chat with your volunteers, which every moderator on the community can see. A Trash
-Nothing member you have banned is no longer a member, but a chat they opened stays open to
-you, so you can read it and reply in it.
+A ban stops someone posting and replying to posts. It does **not** stop them writing to
+the volunteer team, by email or with the Contact button, and that is deliberate: it is how
+someone appeals a ban. Their message arrives under **Messages to Freegle**, which every
+moderator can see. See [Moderating posts](moderating-posts.md).
 
 The **spammer list** is the stronger measure. Someone on it is banned everywhere, and
-nothing they send reaches us at all: their email is dropped, the volunteers address
-included, and a message to volunteers from the site or app is never delivered. It does not
-lock their account, so they can still sign in. Someone only *proposed* for the list, and
-still waiting on a second moderator, can write to volunteers as normal, so they can put
-their case before the decision is made.
+nothing they send reaches us at all: their email is dropped, and a message to the
+volunteer team from the site or app is never delivered. It does not lock their account, so
+they can still sign in. Someone only *proposed* for the list, and still waiting on a second
+moderator, can write to the volunteer team as normal, so they can put their case before the
+decision is made.
 
-Some members are on your list only because a post of theirs **rippled in**: rippling
-joins the poster so the post can live on your community. You can contact them from the
-member list like anyone else, with **Chat**, **Mail** and the member standard messages.
-Replies about the rippled post itself stay with the community they posted it on. The
-membership becomes an ordinary one once they have something to do with your community:
-they join it, move into your area, post on it, reply to one of its posts, or write back to
-one of your members about their rippled post. See [rippling out](rippling-out.md).
+## Partner platforms
+
+Someone who posts through TrashNothing or LoveJunk arrives on Freegle as an ordinary
+member and is moderated exactly the same way as anyone else. See
+[TrashNothing](../developers/reference/trashnothing.md) for how the two platforms connect.
 
 ## Feedback and micro-volunteering
 
 - **Members > Feedback** (`/members/feedback`) collects members' free-text feedback and
-  happy/unhappy ratings, with charts, so you can see how the community feels.
+  happy/unhappy ratings, with charts, so you can see how members feel.
 - **Members > Micro-volunteering** (`/members/microvolunteering`) shows the members who
   help moderate through lightweight review tasks, with an accuracy score. These members
   are a real help; a thank-you goes a long way.
 
 ## Next steps
 
-- The queues these members' posts flow through: [Moderating posts](moderating-posts.md).
-- Community-level configuration: [Running your community](running-your-community.md).
+- The posts these members send: [Moderating posts](moderating-posts.md).
+- Other tools in ModTools: [README](README.md#other-modtools-pages).

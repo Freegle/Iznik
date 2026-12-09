@@ -118,9 +118,7 @@ func TestLockdownRefusesNewsfeedReferToActions(t *testing.T) {
 
 func TestLockdownRefusesNewsfeedAttachToThread(t *testing.T) {
 	prefix := uniquePrefix("ld_nf_attach")
-	groupID := CreateTestGroup(t, prefix)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	_, modToken := CreateTestSession(t, modID)
 	nfID := CreateTestNewsfeed(t, modID, 52.2, -0.1, "Test attach "+prefix)
 	otherID := CreateTestNewsfeed(t, modID, 52.2, -0.1, "Test attach target "+prefix)
@@ -134,10 +132,8 @@ func TestLockdownRefusesNewsfeedAttachToThread(t *testing.T) {
 
 func TestLockdownRefusesNewsfeedConvertToStory(t *testing.T) {
 	prefix := uniquePrefix("ld_nf_story")
-	groupID := CreateTestGroup(t, prefix)
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	_, modToken := CreateTestSession(t, modID)
 	nfID := CreateTestNewsfeed(t, posterID, 52.2, -0.1, "Test story "+prefix)
 

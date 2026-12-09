@@ -1,14 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER } from '~/constants'
 
 const mockMe = { value: null }
 const mockSupportOrAdmin = { value: false }
+const mockIsModerator = { value: false }
 const mockFetchMe = vi.fn()
-const mockGetModGroups = vi.fn()
 const mockFetchMod = vi.fn()
 const mockSetBadgeCount = vi.fn()
-const modGroupList = {}
-const mockModGroupGet = vi.fn()
 const mockMiscStore = {
   workTimer: null,
   deferGetMessages: false,
@@ -16,17 +13,11 @@ const mockMiscStore = {
 }
 
 vi.mock('@/stores/misc', () => ({ useMiscStore: () => mockMiscStore }))
-vi.mock('@/stores/modgroup', () => ({
-  useModGroupStore: () => ({
-    list: modGroupList,
-    get: mockModGroupGet,
-    getModGroups: mockGetModGroups,
-  }),
-}))
 vi.mock('~/composables/useMe', () => ({
   useMe: () => ({
     me: mockMe,
     supportOrAdmin: mockSupportOrAdmin,
+    isModerator: mockIsModerator,
     fetchMe: mockFetchMe,
   }),
 }))
@@ -55,12 +46,10 @@ beforeEach(() => {
   }
   mockMe.value = null
   mockSupportOrAdmin.value = false
+  mockIsModerator.value = false
   mockFetchMod.mockReset().mockResolvedValue({})
-  mockGetModGroups.mockReset().mockResolvedValue(undefined)
   mockFetchMe.mockReset()
   mockSetBadgeCount.mockReset()
-  mockModGroupGet.mockReset()
-  Object.keys(modGroupList).forEach((k) => delete modGroupList[k])
   mockMiscStore.workTimer = null
   mockMiscStore.deferGetMessages = false
   mockMiscStore.modtoolsediting = false
@@ -68,8 +57,6 @@ beforeEach(() => {
   globalThis.__mockAuthStore = {
     work: null,
     user: { settings: {} },
-    member: vi.fn(() => null),
-    groups: [],
   }
   globalThis.__mockChatStore = { unreadCount: 0 }
   vi.resetModules()
@@ -138,31 +125,19 @@ describe('useModMe onTeam', () => {
   })
 })
 
-describe('useModMe groups', () => {
-  it('myModGroups lists the store values', async () => {
-    modGroupList[1] = { id: 1 }
-    modGroupList[2] = { id: 2 }
-    const m = await load()
-    expect(m.myModGroups.value).toEqual([{ id: 1 }, { id: 2 }])
-  })
-
-  it('myModGroup delegates to the store', async () => {
-    mockModGroupGet.mockReturnValue({ id: 5 })
-    const m = await load()
-    expect(m.myModGroup(5)).toEqual({ id: 5 })
-    expect(mockModGroupGet).toHaveBeenCalledWith(5)
-  })
-
+describe('useModMe amAModerator', () => {
+  // Moderators are one national pool: the system role decides, not a community.
   it.each([
-    [ROLE_MODERATOR, true],
-    [ROLE_OWNER, true],
-    [ROLE_MEMBER, false],
-    [null, false],
-  ])('amAModOn is %s => %s', async (role, expected) => {
-    globalThis.__mockAuthStore.member = vi.fn(() => role)
-    const m = await load()
-    expect(m.amAModOn(1)).toBe(expected)
-  })
+    [true, true],
+    [false, false],
+  ])(
+    'follows the moderator system role (%s => %s)',
+    async (isMod, expected) => {
+      mockIsModerator.value = isMod
+      const m = await load()
+      expect(m.amAModerator()).toBe(expected)
+    }
+  )
 })
 
 describe('useModMe checkWork', () => {

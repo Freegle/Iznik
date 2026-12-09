@@ -2,10 +2,7 @@
 
 namespace Tests\Unit\Models;
 
-use App\Models\Group;
-use App\Models\Membership;
 use App\Models\User;
-use App\Services\Ripple\RippleEngagementService;
 use App\Services\TrashNothing\Sync\TnUserIdMergeConflict;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
@@ -55,257 +52,12 @@ class UserMergeTest extends TestCase
         $this->assertEquals($user1PrimaryEmail, $preferred);
     }
 
-    public function test_merge_preserves_highest_role(): void
-    {
-        $user1 = $this->createTestUser();
-        $user2 = $this->createTestUser();
-        $group = $this->createTestGroup();
-
-        // user1 is Member, user2 is Moderator on same group.
-        $this->createMembership($user1, $group, ['role' => Membership::ROLE_MEMBER]);
-        $this->createMembership($user2, $group, ['role' => Membership::ROLE_MODERATOR]);
-
-        $this->assertTrue(User::merge($user1->id, $user2->id, self::MERGE_REASON));
-
-        $role = DB::table('memberships')
-            ->where('userid', $user1->id)
-            ->where('groupid', $group->id)
-            ->value('role');
-
-        $this->assertEquals(Membership::ROLE_MODERATOR, $role);
-    }
-
-    public function test_merge_preserves_oldest_membership_date(): void
-    {
-        $user1 = $this->createTestUser();
-        $user2 = $this->createTestUser();
-        $group = $this->createTestGroup();
-
-        $this->createMembership($user1, $group, ['added' => self::OLDER_DATE]);
-        $this->createMembership($user2, $group, ['added' => '2024-01-01 00:00:00']);
-
-        $this->assertTrue(User::merge($user1->id, $user2->id, self::MERGE_REASON));
-
-        $added = DB::table('memberships')
-            ->where('userid', $user1->id)
-            ->where('groupid', $group->id)
-            ->value('added');
-
-        $this->assertEquals(self::OLDER_DATE, $added);
-    }
-
-    public function test_merge_takes_the_older_rows_origin_and_the_lower_implicit(): void
-    {
-        $user1 = $this->createTestUser();
-        $user2 = $this->createTestUser();
-        $group = $this->createTestGroup();
-
-        // The survivor's row is a newer ripple join; the merged account chose the group earlier.
-        $this->createMembership($user1, $group, [
-            'added' => '2024-01-01 00:00:00', 'added_origin' => Membership::ADDED_ORIGIN_RIPPLED,
-            'implicit' => 1, 'rippled' => 1,
-        ]);
-        $this->createMembership($user2, $group, [
-            'added' => self::OLDER_DATE, 'added_origin' => Membership::ADDED_ORIGIN_MANUAL,
-            'implicit' => 0, 'rippled' => 0,
-        ]);
-
-        $this->assertTrue(User::merge($user1->id, $user2->id, self::MERGE_REASON));
-
-        $m = DB::table('memberships')->where('userid', $user1->id)->where('groupid', $group->id)->first();
-        $this->assertSame(Membership::ADDED_ORIGIN_MANUAL, $m->added_origin, 'the origin goes with the older added date');
-        $this->assertSame(0, (int) $m->implicit, 'either account having chosen the group is enough');
-        $this->assertSame(0, (int) $m->rippled);
-        $this->assertSame(1, $this->becameOrdinaryLogs($user1, $group, RippleEngagementService::LOG_PREFIX),
-            'the ripple join became ordinary');
-    }
-
-    public function test_merge_keeps_the_survivors_origin_and_implicit_when_its_row_is_older_and_both_are_implicit(): void
-    {
-        $user1 = $this->createTestUser();
-        $user2 = $this->createTestUser();
-        $group = $this->createTestGroup();
-
-        $this->createMembership($user1, $group, [
-            'added' => self::OLDER_DATE, 'added_origin' => Membership::ADDED_ORIGIN_TN_UNADDRESSED,
-            'implicit' => 1, 'rippled' => 0,
-        ]);
-        $this->createMembership($user2, $group, [
-            'added' => '2024-01-01 00:00:00', 'added_origin' => Membership::ADDED_ORIGIN_RIPPLED,
-            'implicit' => 1, 'rippled' => 1,
-        ]);
-
-        $this->assertTrue(User::merge($user1->id, $user2->id, self::MERGE_REASON));
-
-        $m = DB::table('memberships')->where('userid', $user1->id)->where('groupid', $group->id)->first();
-        $this->assertSame(Membership::ADDED_ORIGIN_TN_UNADDRESSED, $m->added_origin);
-        $this->assertSame(1, (int) $m->implicit, 'both were implicit, so the merged row still is');
-        $this->assertSame(0, (int) $m->rippled);
-        $this->assertSame(0, $this->becameOrdinaryLogs($user1, $group, RippleEngagementService::LOG_PREFIX), 'nothing became ordinary');
-        $this->assertSame(0, $this->becameOrdinaryLogs($user1, $group, RippleEngagementService::LOG_PREFIX_TN));
-    }
-
-    /**
-     * A TrashNothing placement merged with a newer membership the member chose keeps its origin,
-     * as the older row, and becomes ordinary. The log says so, as every other clear does, and
-     * says it was a TrashNothing placement.
-     */
-    public function test_merge_logs_a_placement_made_ordinary_by_the_other_account(): void
-    {
-        $user1 = $this->createTestUser();
-        $user2 = $this->createTestUser();
-        $group = $this->createTestGroup();
-
-        $this->createMembership($user1, $group, [
-            'added' => '2024-01-01 00:00:00', 'added_origin' => Membership::ADDED_ORIGIN_MANUAL,
-            'implicit' => 0, 'rippled' => 0,
-        ]);
-        $this->createMembership($user2, $group, [
-            'added' => self::OLDER_DATE, 'added_origin' => Membership::ADDED_ORIGIN_TN_UNADDRESSED,
-            'implicit' => 1, 'rippled' => 0,
-        ]);
-
-        $this->assertTrue(User::merge($user1->id, $user2->id, self::MERGE_REASON));
-
-        $m = DB::table('memberships')->where('userid', $user1->id)->where('groupid', $group->id)->first();
-        $this->assertSame(Membership::ADDED_ORIGIN_TN_UNADDRESSED, $m->added_origin);
-        $this->assertSame(0, (int) $m->implicit);
-        $this->assertSame(1, $this->becameOrdinaryLogs($user1, $group, RippleEngagementService::LOG_PREFIX_TN),
-            'the log says it was a TrashNothing placement');
-    }
-
-    private function becameOrdinaryLogs(User $user, Group $group, string $prefix): int
-    {
-        return DB::table('logs')->where('user', $user->id)->where('groupid', $group->id)
-            ->where('type', 'Group')->where('subtype', 'Joined')
-            ->where('text', $prefix.RippleEngagementService::REASON_MERGED)
-            ->count();
-    }
-
-    /**
-     * An older ripple join and a newer TN placement: the merged row is a TN placement, a state
-     * ingestion writes, not a ripple-origin row with rippled = 0 that no writer makes and that
-     * ripple clean-up would delete.
-     */
-    public function test_merge_of_an_older_ripple_join_and_a_tn_placement_is_a_tn_placement(): void
-    {
-        $user1 = $this->createTestUser();
-        $user2 = $this->createTestUser();
-        $group = $this->createTestGroup();
-
-        $this->createMembership($user1, $group, [
-            'added' => self::OLDER_DATE, 'added_origin' => Membership::ADDED_ORIGIN_RIPPLED,
-            'implicit' => 1, 'rippled' => 1,
-        ]);
-        $this->createMembership($user2, $group, [
-            'added' => '2024-01-01 00:00:00', 'added_origin' => Membership::ADDED_ORIGIN_TN_UNADDRESSED,
-            'implicit' => 1, 'rippled' => 0,
-        ]);
-
-        $this->assertTrue(User::merge($user1->id, $user2->id, self::MERGE_REASON));
-
-        $m = DB::table('memberships')->where('userid', $user1->id)->where('groupid', $group->id)->first();
-        $this->assertSame(Membership::ADDED_ORIGIN_TN_UNADDRESSED, $m->added_origin);
-        $this->assertSame(1, (int) $m->implicit);
-        $this->assertSame(0, (int) $m->rippled);
-        $this->assertEquals(self::OLDER_DATE, $m->added);
-    }
-
-    /** Two ripple joins stay a ripple join, with the older row's flags. */
-    public function test_merge_of_two_ripple_joins_is_a_ripple_join(): void
-    {
-        $user1 = $this->createTestUser();
-        $user2 = $this->createTestUser();
-        $group = $this->createTestGroup();
-
-        $this->createMembership($user1, $group, [
-            'added' => '2024-01-01 00:00:00', 'added_origin' => Membership::ADDED_ORIGIN_RIPPLED,
-            'implicit' => 1, 'rippled' => 1,
-        ]);
-        $this->createMembership($user2, $group, [
-            'added' => self::OLDER_DATE, 'added_origin' => Membership::ADDED_ORIGIN_RIPPLED,
-            'implicit' => 1, 'rippled' => 1,
-        ]);
-
-        $this->assertTrue(User::merge($user1->id, $user2->id, self::MERGE_REASON));
-
-        $m = DB::table('memberships')->where('userid', $user1->id)->where('groupid', $group->id)->first();
-        $this->assertSame(Membership::ADDED_ORIGIN_RIPPLED, $m->added_origin);
-        $this->assertSame([1, 1], [(int) $m->implicit, (int) $m->rippled]);
-    }
-
-    public function test_merge_transfers_unique_memberships(): void
-    {
-        $user1 = $this->createTestUser();
-        $user2 = $this->createTestUser();
-        $group1 = $this->createTestGroup();
-        $group2 = $this->createTestGroup();
-
-        $this->createMembership($user1, $group1);
-        $this->createMembership($user2, $group2);
-
-        $this->assertTrue(User::merge($user1->id, $user2->id, self::MERGE_REASON));
-
-        // user1 should now be a member of both groups.
-        $this->assertEquals(2, DB::table('memberships')->where('userid', $user1->id)->count());
-        $this->assertEquals(0, DB::table('memberships')->where('userid', $user2->id)->count());
-    }
-
-    /**
-     * Mixed case: user2 has both a UNIQUE membership (reparented to user1) and a
-     * CONFLICT membership (shared group, merged into user1's row then removed).
-     * This exercises the post-commit cleanup path: the reparented membership must
-     * survive on user1 while only the conflict row is deleted. Under the read/write
-     * split, re-querying user2's memberships after commit could read a lagging
-     * replica and wrongly delete the just-reparented row — this guards against that
-     * by asserting the reparented membership still belongs to user1.
-     */
-    public function test_merge_keeps_reparented_membership_when_also_merging_conflict(): void
-    {
-        $user1 = $this->createTestUser();
-        $user2 = $this->createTestUser();
-        $sharedGroup = $this->createTestGroup();
-        $uniqueGroup = $this->createTestGroup();
-
-        // Conflict: both are members of sharedGroup (user2 is Moderator).
-        $this->createMembership($user1, $sharedGroup, ['role' => Membership::ROLE_MEMBER]);
-        $this->createMembership($user2, $sharedGroup, ['role' => Membership::ROLE_MODERATOR]);
-
-        // Reparent: only user2 is a member of uniqueGroup.
-        $this->createMembership($user2, $uniqueGroup);
-
-        $this->assertTrue(User::merge($user1->id, $user2->id, self::MERGE_REASON));
-
-        // user1 keeps both groups; user2 has none left.
-        $this->assertEquals(2, DB::table('memberships')->where('userid', $user1->id)->count());
-        $this->assertEquals(0, DB::table('memberships')->where('userid', $user2->id)->count());
-
-        // The reparented (unique) membership must have survived on user1.
-        $this->assertTrue(
-            DB::table('memberships')
-                ->where('userid', $user1->id)
-                ->where('groupid', $uniqueGroup->id)
-                ->exists(),
-            'Reparented membership for the unique group must survive on user1'
-        );
-
-        // The conflict membership merged into user1 keeping the highest role.
-        $sharedRole = DB::table('memberships')
-            ->where('userid', $user1->id)
-            ->where('groupid', $sharedGroup->id)
-            ->value('role');
-        $this->assertEquals(Membership::ROLE_MODERATOR, $sharedRole);
-    }
-
     public function test_merge_transfers_messages(): void
     {
         $user1 = $this->createTestUser();
         $user2 = $this->createTestUser();
-        $group = $this->createTestGroup();
 
-        $this->createMembership($user1, $group);
-        $this->createMembership($user2, $group);
-        $message = $this->createTestMessage($user2, $group);
+        $message = $this->createTestMessage($user2);
 
         $this->assertTrue(User::merge($user1->id, $user2->id, self::MERGE_REASON));
 
@@ -352,6 +104,24 @@ class UserMergeTest extends TestCase
 
         $role = DB::table('users')->where('id', $user1->id)->value('systemrole');
         $this->assertEquals(User::SYSTEMROLE_SUPPORT, $role);
+    }
+
+    public function test_merge_keeps_the_stricter_posting_status(): void
+    {
+        $clean = $this->createTestUser(['postingstatus' => 'DEFAULT']);
+        $prohibited = $this->createTestUser(['postingstatus' => 'PROHIBITED']);
+        $this->assertTrue(User::merge($clean->id, $prohibited->id, self::MERGE_REASON));
+        $this->assertEquals('PROHIBITED', DB::table('users')->where('id', $clean->id)->value('postingstatus'));
+
+        $unmoderated = $this->createTestUser(['postingstatus' => 'UNMODERATED']);
+        $moderated = $this->createTestUser(['postingstatus' => 'MODERATED']);
+        $this->assertTrue(User::merge($unmoderated->id, $moderated->id, self::MERGE_REASON));
+        $this->assertEquals('MODERATED', DB::table('users')->where('id', $unmoderated->id)->value('postingstatus'));
+
+        $restricted = $this->createTestUser(['postingstatus' => 'PROHIBITED']);
+        $other = $this->createTestUser(['postingstatus' => 'DEFAULT']);
+        $this->assertTrue(User::merge($restricted->id, $other->id, self::MERGE_REASON));
+        $this->assertEquals('PROHIBITED', DB::table('users')->where('id', $restricted->id)->value('postingstatus'), 'a clean absorbed account does not loosen the survivor');
     }
 
     /**
@@ -493,27 +263,6 @@ class UserMergeTest extends TestCase
         Exceptions::assertReportedCount(1);
         Exceptions::assertReported(fn (TnUserIdMergeConflict $e) =>
             str_contains($e->getMessage(), 'Refused merge of two TN usernames'));
-    }
-
-    public function test_merge_of_two_freegle_accounts_is_not_reported(): void
-    {
-        Exceptions::fake();
-
-        // One TN username on both, neither as the preferred address: two Freegle accounts.
-        $username = 'same-' . uniqid();
-        $user1 = $this->createTestUser();
-        $user2 = $this->createTestUser();
-        foreach ([[$user1, 'g1'], [$user2, 'g2']] as [$user, $group]) {
-            DB::table('users_emails')->insert([
-                'userid'    => $user->id,
-                'email'     => "{$username}-{$group}@user.trashnothing.com",
-                'preferred' => 0,
-            ]);
-        }
-
-        $this->assertTrue(User::merge($user1->id, $user2->id, self::MERGE_REASON));
-
-        Exceptions::assertNotReported(TnUserIdMergeConflict::class);
     }
 
     public function test_merge_returns_false_for_same_user(): void

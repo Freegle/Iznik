@@ -808,34 +808,6 @@ describe('LoginModal', () => {
       expect(mockMarkAskNameLater).not.toHaveBeenCalled()
     })
 
-    it('signs up on the community when on its join page', async () => {
-      // Every logged-out Join lands on /explore/join/<id>, so the account is created on that
-      // community with added_origin signup (PutUser's groupid and origin).
-      mockRoute.path = '/explore/join/123'
-      mockRoute.params = { id: '123' }
-      const wrapper = createWrapper()
-      await flushPromises()
-
-      await wrapper.find('input[name="fullname"]').setValue('Test User')
-      await wrapper.find('.email-validator').setValue('test@example.com')
-      await wrapper.find('.password-entry').setValue('password123')
-      await flushPromises()
-
-      await wrapper.find('form').trigger('submit', {
-        preventDefault: vi.fn(),
-        stopPropagation: vi.fn(),
-      })
-      await flushPromises()
-
-      expect(mockSignUp).toHaveBeenCalledWith({
-        displayname: 'Test User',
-        email: 'test@example.com',
-        password: 'password123',
-        groupid: 123,
-        origin: 'signup',
-      })
-    })
-
     it('shows error when sign up fails', async () => {
       mockSignUp.mockRejectedValue(new SignUpError(409, 'Email already exists'))
       const wrapper = createWrapper()

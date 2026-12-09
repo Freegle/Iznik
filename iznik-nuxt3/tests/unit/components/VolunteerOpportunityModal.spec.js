@@ -9,7 +9,6 @@ const mockVolunteeringFetch = vi.fn()
 const mockVolunteeringAdd = vi.fn()
 const mockVolunteeringEdit = vi.fn()
 const mockVolunteeringDelete = vi.fn()
-const mockVolunteeringAddGroup = vi.fn()
 const mockVolunteeringSetPhoto = vi.fn()
 const mockVolunteeringSetDates = vi.fn()
 
@@ -20,7 +19,6 @@ vi.mock('~/stores/volunteering', () => ({
     add: mockVolunteeringAdd,
     edit: mockVolunteeringEdit,
     delete: mockVolunteeringDelete,
-    addGroup: mockVolunteeringAddGroup,
     setPhoto: mockVolunteeringSetPhoto,
     setDates: mockVolunteeringSetDates,
   }),
@@ -39,16 +37,6 @@ vi.mock('~/stores/user', () => ({
   useUserStore: () => ({
     byId: mockUserById,
     fetch: mockUserFetch,
-  }),
-}))
-
-const mockGroupGet = vi.fn()
-const mockGroupFetch = vi.fn()
-
-vi.mock('~/stores/group', () => ({
-  useGroupStore: () => ({
-    get: mockGroupGet,
-    fetch: mockGroupFetch,
   }),
 }))
 
@@ -96,8 +84,6 @@ vi.mock('~/composables/useTwem', () => ({
 }))
 
 // Mock child components
-
-// GroupSelect stubbed in global.stubs
 
 vi.mock('~/components/UserName', () => ({
   default: {
@@ -165,7 +151,6 @@ describe('VolunteerOpportunityModal', () => {
     contactemail: 'john@example.com',
     userid: 1,
     image: null,
-    groups: [],
   }
 
   function createWrapper(props = {}, volunteeringData = mockVolunteering) {
@@ -251,10 +236,6 @@ describe('VolunteerOpportunityModal', () => {
             template: '<div class="our-uploader"></div>',
             props: ['modelValue', 'type'],
           },
-          GroupSelect: {
-            template: '<select class="group-select"></select>',
-            props: ['modelValue', 'all', 'showCount'],
-          },
           VeeForm: {
             template: '<form @submit.prevent><slot /></form>',
           },
@@ -279,6 +260,14 @@ describe('VolunteerOpportunityModal', () => {
           ErrorMessage: {
             template: '<span class="error-message"></span>',
             props: ['name'],
+          },
+          ReachPicker: {
+            props: ['modelValue', 'online'],
+            template: '<div class="reach-picker-stub" />',
+          },
+          'b-form-checkbox': {
+            props: ['modelValue'],
+            template: '<label class="b-form-checkbox"><slot /></label>',
           },
           StartEndCollection: {
             template: '<div class="start-end-collection"></div>',
@@ -367,6 +356,13 @@ describe('VolunteerOpportunityModal', () => {
       const wrapper = createWrapper({ id: 123, startEdit: true })
       await flushPromises()
       expect(wrapper.text()).toContain('Edit Volunteer Opportunity')
+    })
+
+    it('shows the reach picker and the online choice in edit mode', async () => {
+      const wrapper = createWrapper({ startEdit: true })
+      await flushPromises()
+      expect(wrapper.text()).toContain('People can do this online')
+      expect(wrapper.find('.reach-picker-stub').exists()).toBe(true)
     })
   })
 
@@ -520,15 +516,14 @@ describe('VolunteerOpportunityModal', () => {
       expect(mockHide).toHaveBeenCalled()
     })
   })
+
   describe('saving', () => {
     async function openAdd() {
       mockVolunteeringAdd.mockResolvedValue(123)
-      mockVolunteeringAddGroup.mockResolvedValue(undefined)
       const wrapper = createWrapper({ startEdit: true }, null)
       await flushPromises()
       const vm = wrapper.findComponent(VolunteerOpportunityModal).vm
       vm.form = { validate: async () => ({ valid: true }) }
-      vm.groupid = 1
       return { wrapper, vm }
     }
 
@@ -585,7 +580,8 @@ describe('VolunteerOpportunityModal', () => {
 
     it('does not create a second opportunity when a retry follows a partial failure', async () => {
       const { vm } = await openAdd()
-      mockVolunteeringAddGroup.mockRejectedValueOnce(new Error('network'))
+      vm.volunteering.image = { id: 5 }
+      mockVolunteeringSetPhoto.mockRejectedValueOnce(new Error('network'))
       const first = vi.fn()
       await vm.saveIt(first)
       expect(first).toHaveBeenCalledWith(false)
