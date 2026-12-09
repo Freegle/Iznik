@@ -345,6 +345,62 @@ class ChatProcessServiceTest extends TestCase
         $this->assertSame('BannedFromPost', $updated->processingfailreason);
     }
 
+    public function test_a_photo_sent_after_a_refused_reply_is_refused_with_it(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+        $group = $this->createTestGroup();
+        $message = $this->createTestMessage($poster, $group);
+        DB::table('users_banned')->insert([
+            'userid' => $replier->id, 'groupid' => $group->id, 'byuser' => $poster->id,
+        ]);
+
+        $reply = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 0, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+        $photo = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'message' => null,
+            'platform' => 0, 'type' => ChatMessage::TYPE_IMAGE,
+        ]);
+        $second = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'message' => null,
+            'platform' => 0, 'type' => ChatMessage::TYPE_IMAGE,
+        ]);
+
+        $this->service->processIncoming();
+
+        foreach ([$reply, $photo, $second] as $m) {
+            $row = DB::table('chat_messages')->where('id', $m->id)->first();
+            $this->assertEquals(0, $row->processingsuccessful, "message {$m->id} is refused");
+            $this->assertSame('BannedFromPost', $row->processingfailreason);
+        }
+    }
+
+    public function test_a_photo_sent_after_a_delivered_reply_is_delivered(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+        $group = $this->createTestGroup();
+        $message = $this->createTestMessage($poster, $group);
+
+        $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 0, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+        $photo = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'message' => null,
+            'platform' => 0, 'type' => ChatMessage::TYPE_IMAGE,
+        ]);
+
+        $this->service->processIncoming();
+
+        $row = DB::table('chat_messages')->where('id', $photo->id)->first();
+        $this->assertEquals(1, $row->processingsuccessful);
+    }
+
     /**
      * The silence was the worst part: a suppressed reply looked identical to one that was
      * never written, so it got misdiagnosed. Record why on the message itself.
