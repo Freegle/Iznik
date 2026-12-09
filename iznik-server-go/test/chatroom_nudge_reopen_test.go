@@ -9,8 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// An ordinary message in a chat the other person has closed reopens it for them. A nudge is recorded as a message but
-// does not: a chat they closed stays closed, as a blocked chat stays blocked.
+// A guard on the API side: a Nudge writes the nudge and touches only the sender's roster row, so a chat the other
+// person closed stays closed. The batch decides whether the chat is reopened when it processes the nudge, and its
+// tests are in ChatProcessServiceTest.
 func TestNudgeDoesNotReopenAChatTheOtherPersonClosed(t *testing.T) {
 	prefix := uniquePrefix("nudge_reopen")
 	sender := CreateTestUser(t, prefix+"_sender", utils.SYSTEMROLE_USER)
