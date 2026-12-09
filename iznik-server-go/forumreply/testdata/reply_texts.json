@@ -445,6 +445,144 @@
       "text": "Try support at ilovefreegle dot org.",
       "authorTeam": true,
       "ok": false
+    },
+    {
+      "name": "markdown link whose text starts like a forum tag",
+      "text": "The [Code of conduct](https://wiki.ilovefreegle.org/Code_of_conduct) covers this.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "markdown link to the email settings page",
+      "text": "See the [Email settings](https://www.ilovefreegle.org/settings) page.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "a missing space before a capital is not a link",
+      "text": "Open the app.It then asks you to log in.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "prices and decimals",
+      "text": "It costs 10.50 and takes 2.5 hours on average.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "a postcode",
+      "text": "Posts for SW1A 1AA go to the Westminster community.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "bare domain with more labels after the top-level name",
+      "text": "See evil.com.deals for more.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bare domain with a hyphenated tail",
+      "text": "See evil.co.uk-shop now.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "line separator before a protocol-relative link",
+      "text": "Look here //evil.example/y",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "support-side writer told to ask support across a line separator",
+      "text": "You could ask support about it.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "bad percent escape in a link",
+      "text": "See https://wiki.ilovefreegle.org/a%zz for more.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "link ending in a percent sign",
+      "text": "See https://wiki.ilovefreegle.org/100% for more.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "github link with an encoded letter in the path",
+      "text": "See https://github.com/%46reegle/Iznik",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "support team hidden with an invisible mark, to a support-side writer",
+      "text": "The supp‎ort team can check the account.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "bare domain hidden with an invisible mark",
+      "text": "See evil‎.com/x for details.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bbcode bold",
+      "text": "This is [b]important[/b] to know.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bbcode url with a target",
+      "text": "[url=https://wiki.ilovefreegle.org/Rules]the rules[/url]",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bbcode quote without attributes",
+      "text": "[quote]Somebody said this[/quote] I agree.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "words in brackets that start like a forum tag",
+      "text": "Pick one from the [list of options] on that page.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "bbcode poll with attributes",
+      "text": "[poll type=multiple results=always]",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bbcode closing tag on its own",
+      "text": "Something [/details] else.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "control character inside a link",
+      "text": "See https://wiki.ilovefreegle.org/a\u0001b for more.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "github link with an accented letter in the path",
+      "text": "See https://github.com/Freegle/Iznik/blob/master/café.md",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "github link with an escaped query only",
+      "text": "See https://github.com/Freegle/Iznik/search?q=a%20b",
+      "authorTeam": false,
+      "ok": true
     }
   ]
 }

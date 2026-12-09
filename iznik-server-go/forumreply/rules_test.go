@@ -262,3 +262,116 @@ func TestNeutraliseQuote(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckReplyTextForumMarkup(t *testing.T) {
+	host, addr := DefaultForumHost, DefaultSupportAddr
+	cases := []struct {
+		text string
+		ok   bool
+	}{
+		{"See [Email settings](https://www.ilovefreegle.org/settings).", true},
+		{"Read the [Code of conduct](https://wiki.ilovefreegle.org/Code_of_conduct).", true},
+		{"a [list of options] here", true},
+		{"the [size of the photo] matters", true},
+		{"[poll type=multiple results=always]", false},
+		{"[quote name=Robin]", false},
+		{"a [lists of options] here", true},
+		{"a [Right to reply] note", true},
+		{"Use [Details] here", false},
+		{"[quote=\"a\"]x", false},
+		{"[b]x[/b]", false},
+		{"x [/quote]", false},
+		{"[details=x]", false},
+		{"[url=http://x]", false},
+		{"[URL=http://x]", false},
+		{"[size=5]", false},
+		{"[spoiler x]", true},
+		{"[spoiler x=1]", false},
+		{"[spoiler]", false},
+		{"[b](https://wiki.ilovefreegle.org/x)", true},
+		{"[bold]", true},
+	}
+	for _, c := range cases {
+		if ok, why := CheckReplyText(c.text, false, host, addr); ok != c.ok {
+			t.Errorf("%q gave %v (%q), want %v", c.text, ok, why, c.ok)
+		}
+	}
+}
+
+func TestCheckReplyTextBareDomainLabels(t *testing.T) {
+	host, addr := DefaultForumHost, DefaultSupportAddr
+	cases := []struct {
+		text string
+		ok   bool
+	}{
+		{"see evil.com.deals", false},
+		{"see evil.com.coffee", false},
+		{"see evil.co.uk-shop", false},
+		{"see evil.com.uk1", false},
+		{"see wiki.ilovefreegle.org.evil.net/x", false},
+		{"Open the app.It then", true},
+		{"Open the post.Then choose Edit.", true},
+		{"e.g. this", true},
+		{"it cost 10.50 today", true},
+		{"see wiki.ilovefreegle.org/Rules.", true},
+		{"see wiki.ilovefreegle.org/Rules)", true},
+		{"see wiki.ilovefreegle.org/x/evil.com", true},
+		{"see evil.com/x", false},
+		{"see a.evil.org", false},
+	}
+	for _, c := range cases {
+		if ok, why := CheckReplyText(c.text, false, host, addr); ok != c.ok {
+			t.Errorf("%q gave %v (%q), want %v", c.text, ok, why, c.ok)
+		}
+	}
+}
+
+func TestAllowedURLPercentEscapes(t *testing.T) {
+	host := DefaultForumHost
+	cases := map[string]bool{
+		"https://wiki.ilovefreegle.org/a%zz":            false,
+		"https://wiki.ilovefreegle.org/100%":            false,
+		"https://wiki.ilovefreegle.org/a?x=%zz":         false,
+		"https://wiki.ilovefreegle.org/a%20b":           true,
+		"https://github.com/Freegle/Iznik/a%20b":        false,
+		"https://github.com/%46reegle/x":                false,
+		"https://github.com/Freegle/Iznik/pull/1?x=%20": true,
+	}
+	for raw, want := range cases {
+		if got := AllowedURL(raw, host); got != want {
+			t.Errorf("AllowedURL(%q) = %v, want %v", raw, got, want)
+		}
+	}
+}
+
+func TestNormaliseReplyTextFormatCharacters(t *testing.T) {
+	cases := map[string]string{
+		"supp\u200eort":        "support",
+		"a\u202ab\u202ec":      "abc",
+		"a\u2061b\u2064c":      "abc",
+		"a\u180eb":             "ab",
+		"a\ufe0fb\ufe00c":      "abc",
+		"a\u2028b\u2029c":      "a b c",
+		"x\u00adyz\u2060":      "xyz",
+		"keep\ttabs\nand text": "keep\ttabs\nand text",
+	}
+	for in, want := range cases {
+		if got := NormaliseReplyText(in); got != want {
+			t.Errorf("NormaliseReplyText(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	host, addr := DefaultForumHost, DefaultSupportAddr
+	if ok, _ := CheckReplyText("Tell the supp\u200eort team", true, host, addr); ok {
+		t.Error("a bidi mark inside support team must not hide it")
+	}
+	if ok, _ := CheckReplyText("see evil\u200e.com", false, host, addr); ok {
+		t.Error("a bidi mark inside a domain must not hide it")
+	}
+	if ok, _ := CheckReplyText("x\u2028//evil.com", false, host, addr); ok {
+		t.Error("a line separator before // must read as a space")
+	}
+	if ok, _ := CheckReplyText("ask\u2028support", true, host, addr); ok {
+		t.Error("a line separator is a space for the support phrases")
+	}
+}

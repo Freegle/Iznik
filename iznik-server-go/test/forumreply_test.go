@@ -1405,10 +1405,12 @@ func TestForumReplyDepositTwiceAtOnceBothSucceed(t *testing.T) {
 	var wg sync.WaitGroup
 	ids := make([]float64, 4)
 	codes := make([]int, 4)
+	start := make(chan struct{})
 	for i := range ids {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
+			<-start
 			code, body, _ := frCall(t, "POST", "/api/forumreply", "", frKey, frDeposit(topic, post, nil))
 			codes[i] = code
 			if v, ok := body["id"].(float64); ok {
@@ -1416,9 +1418,11 @@ func TestForumReplyDepositTwiceAtOnceBothSucceed(t *testing.T) {
 			}
 		}(i)
 	}
+	close(start)
 	wg.Wait()
 
 	for i := range ids {
+		assert.Less(t, codes[i], 500, "deposit %d", i)
 		assert.Equal(t, 200, codes[i], "deposit %d", i)
 		assert.NotZero(t, ids[i])
 		assert.Equal(t, ids[0], ids[i], "all deposits of one post give one id")
@@ -1426,4 +1430,77 @@ func TestForumReplyDepositTwiceAtOnceBothSucceed(t *testing.T) {
 	var n int64
 	database.DBConn.Raw("SELECT COUNT(*) FROM forum_reply_suggestions WHERE postid = ?", post).Scan(&n)
 	assert.EqualValues(t, 1, n)
+}
+
+func TestForumReplyRecoveryRefusedWhileAnotherRowOfTheTopicIsSending(t *testing.T) {
+	s := newSendFixture(t, nil, 3)
+	frUnconfirmed(t, s, nil)
+	// A later post on the same topic is being sent right now and has not recorded its post yet.
+	_, otherPost := frIDs()
+	other := frInsert(t, s.topic, otherPost, "Sending", map[string]interface{}{"postnumber": 5, "lastpostnumber": 5,
+		"decided_at": time.Now(), "decidedby": s.userID, "reply": "In flight."})
+	s.f.topics[s.topic].posts = []fakePost{{ID: 99, Username: frHelper, Number: 4,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}}
+
+	_, body, raw := s.send(t, nil)
+	assert.Equal(t, false, body["sent"], raw)
+	assert.Equal(t, "unconfirmed", body["reason"], raw)
+	assert.Nil(t, body["recovered"])
+	assert.Zero(t, s.f.postedCount())
+	r := frRow(t, s.id)
+	assert.Equal(t, "Sending", r["status"])
+	assert.Nil(t, r["forumpostid"])
+	assert.Equal(t, "Sending", frRow(t, other)["status"])
+}
+
+func TestForumReplyAPostJustMadeIsRecordedOnItsOwnRow(t *testing.T) {
+	s := newSendFixture(t, nil, 3)
+	// Another row wrongly records the id the forum is about to hand out. The row that is sent must still
+	// end up Sent with its post, or a later Send would post the same reply again.
+	_, otherPost := frIDs()
+	taken := s.f.nextPost + 1
+	other := frInsert(t, s.topic, otherPost, "Sent", map[string]interface{}{"forumpostid": taken, "postnumber": 2, "lastpostnumber": 2})
+
+	_, body, raw := s.send(t, nil)
+	assert.Equal(t, true, body["sent"], raw)
+	assert.Equal(t, 1, s.f.postedCount())
+	row := frRow(t, s.id)
+	assert.Equal(t, "Sent", row["status"])
+	assert.EqualValues(t, taken, *row["forumpostid"].(*uint64))
+	assert.EqualValues(t, taken, *frRow(t, other)["forumpostid"].(*uint64))
+
+	// Pressing Send again does not post a second time.
+	code, _, raw := s.send(t, nil)
+	assert.Equal(t, 409, code, raw)
+	assert.Equal(t, 1, s.f.postedCount())
+}
+
+func TestForumReplyDepositOfAnAlreadyHandledPostLeavesTheNewerPendingRow(t *testing.T) {
+	newFakeForumHelper(t)
+	topic, older := frIDs()
+	_, newer := frIDs()
+	frCleanupTopic(t, topic)
+
+	deposit := func(post uint64, text string) (uint64, string) {
+		code, body, raw := frCall(t, "POST", "/api/forumreply", "", frKey, frDeposit(topic, post, map[string]interface{}{"suggestion": text}))
+		require.Equal(t, 200, code, raw)
+		return uint64(body["id"].(float64)), body["state"].(string)
+	}
+
+	olderID, _ := deposit(older, "A reply to the older post.")
+	newerID, _ := deposit(newer, "A reply to the newer post.")
+	require.Equal(t, "Superseded", frRow(t, olderID)["status"])
+
+	for _, st := range []string{"Superseded", "Sent", "Discarded"} {
+		database.DBConn.Exec("UPDATE forum_reply_suggestions SET status = ? WHERE id = ?", st, olderID)
+		_, state := deposit(older, "The older post again.")
+		assert.Equal(t, st, state)
+		assert.Equal(t, "Pending", frRow(t, newerID)["status"], "re-depositing a %s post touches nothing", st)
+	}
+
+	// A re-deposit of a post whose row is still Pending does supersede the topic's other pending rows.
+	database.DBConn.Exec("UPDATE forum_reply_suggestions SET status = 'Pending' WHERE id = ?", olderID)
+	_, state := deposit(older, "The older post, pending again.")
+	assert.Equal(t, "Pending", state)
+	assert.Equal(t, "Superseded", frRow(t, newerID)["status"])
 }

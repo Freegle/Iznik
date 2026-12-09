@@ -22,8 +22,16 @@ const (
 )
 
 var (
-	htmlRe   = regexp.MustCompile(`<[A-Za-z/!]`)
-	bbcodeRe = regexp.MustCompile(`(?i)\[/?(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)\b[^\]]*\]`)
+	htmlRe = regexp.MustCompile(`<[A-Za-z/!]`)
+
+	// bracketRe finds each bracket group. A group is forum markup only when the character after it is not
+	// "(" and its content is one of the three shapes below: a bare tag, a tag with a value, or a tag with
+	// attributes (a space, then something holding "="). Words in brackets such as "[list of options]" are not
+	// markup.
+	bracketRe     = regexp.MustCompile(`\[[^\]\n]*\]`)
+	bbBareRe      = regexp.MustCompile(`(?i)^/?(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)$`)
+	bbValueRe     = regexp.MustCompile(`(?i)^(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)=`)
+	bbAttributeRe = regexp.MustCompile(`(?i)^(quote|details|poll|wrap|spoiler|date|img|url|list|size|color) [^=]*=`)
 
 	// A reference-style link is a definition on a line of its own, or a use of one.
 	refDefRe = regexp.MustCompile(`(?m)^[ \t]{0,3}\[[^\]\n]+\]:[ \t]`)
@@ -35,10 +43,12 @@ var (
 	wwwRe      = regexp.MustCompile(`(?i)\bwww\.[^\s<>\[\]"']+`)
 	protoRelRe = regexp.MustCompile(`(^|[\s(])//[A-Za-z0-9]`)
 
-	// bareDomainRe finds what the forum would turn into a link without a scheme. Group 2 is the host and
-	// group 3 an optional path. The caller checks the character after the top-level name, because RE2
-	// has no lookahead.
-	bareDomainRe = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9@._%+/:-])((?:[a-z0-9][a-z0-9-]*\.)+(?:com|net|org|io|onion|co|tv|ru|cn|us|uk|me|de|fr|fi|gov))(/[^\s<>\[\]"']*)?`)
+	// domainRunRe finds each maximal run of dotted labels. bareDomainTLDs are the top-level names the
+	// forum turns into links; the run is split into labels and read in code (see bareDomainCandidates).
+	domainRunRe    = regexp.MustCompile(`[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+`)
+	bareDomainTLDs = map[string]bool{"com": true, "net": true, "org": true, "io": true, "onion": true, "co": true,
+		"tv": true, "ru": true, "cn": true, "us": true, "uk": true, "me": true, "de": true, "fr": true, "fi": true, "gov": true}
+	pathEndChars = " \t\n\r\f\v<>[]\"'"
 
 	addressShapeRe = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s.]{2,}$`)
 	tokenRe        = regexp.MustCompile(`\S+`)
@@ -68,11 +78,15 @@ var allowedHosts = map[string]bool{
 // and a host of plain characters with no user name and no port.
 var urlShapeRe = regexp.MustCompile(`(?i)^https?://[a-z0-9.-]+(?:[/?#]|$)`)
 
+// urlOriginRe is the scheme and host at the start of a link, which is cut off to read the path as written.
+var urlOriginRe = regexp.MustCompile(`(?i)^https?://[^/?#]*`)
+
 // AllowedURL says whether a reply may link to raw: http or https, a plain host with no user name and no
 // port, and a host that is the forum, the wiki, the member site, ModTools, or the Freegle code on GitHub
-// (a path inside /Freegle/ with no dot segments and no encoded dots or slashes).
+// (a path inside /Freegle/ with no dot segments and no percent sign). A percent sign anywhere must start
+// a two-digit escape. The path is judged on the text as written, not on a parsed and tidied copy.
 func AllowedURL(raw string, forumHost string) bool {
-	if !urlShapeRe.MatchString(raw) || strings.Contains(raw, "\\") {
+	if !urlShapeRe.MatchString(raw) || strings.Contains(raw, "\\") || hasBadPercent(raw) {
 		return false
 	}
 	u, err := url.Parse(raw)
@@ -94,29 +108,51 @@ func AllowedURL(raw string, forumHost string) bool {
 		return false
 	}
 
-	escaped := strings.ToLower(u.EscapedPath())
-	if strings.Contains(escaped, "%2e") || strings.Contains(escaped, "%2f") || strings.Contains(escaped, "%5c") {
+	path := urlOriginRe.ReplaceAllString(raw, "")
+	if cut := strings.IndexAny(path, "?#"); cut >= 0 {
+		path = path[:cut]
+	}
+	if !strings.HasPrefix(path, "/Freegle/") || strings.Contains(path, "%") {
 		return false
 	}
-	for _, seg := range strings.Split(u.Path, "/") {
+	for _, seg := range strings.Split(path, "/") {
 		if seg == "." || seg == ".." {
 			return false
 		}
 	}
-	return strings.HasPrefix(u.Path, "/Freegle/")
+	return true
+}
+
+// hasBadPercent is true when raw holds a % that is not followed by two hex digits.
+func hasBadPercent(raw string) bool {
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '%' {
+			continue
+		}
+		if i+2 >= len(raw) || !isHexDigit(raw[i+1]) || !isHexDigit(raw[i+2]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHexDigit(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
 }
 
 // NormaliseReplyText puts a reply into the form that is checked, stored and posted: line breaks are
-// plain \n, zero-width and soft-hyphen characters are removed, every other kind of space becomes an
-// ordinary space, and the ends are trimmed. The same steps are in discourse-frontline/src/checks.mjs.
+// plain \n, every invisible format character (Unicode category Cf, which covers zero-width, bidi and
+// soft-hyphen characters), U+180E and the variation selectors are removed, every other kind of space and
+// the line and paragraph separators become an ordinary space, and the ends are trimmed. The same steps are in discourse-frontline/src/checks.mjs.
 func NormaliseReplyText(text string) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 	text = strings.Map(func(r rune) rune {
-		switch r {
-		case '\u200b', '\u200c', '\u200d', '\u2060', '\ufeff', '\u00ad':
+		if unicode.Is(unicode.Cf, r) || r == '\u180e' || (r >= '\ufe00' && r <= '\ufe0f') {
 			return -1
-		case '\u00a0', '\u1680', '\u202f', '\u205f', '\u3000', '\u0085', '\u000b', '\u000c':
+		}
+		switch r {
+		case '\u00a0', '\u1680', '\u202f', '\u205f', '\u3000', '\u0085', '\u000b', '\u000c', '\u2028', '\u2029':
 			return ' '
 		}
 		if r >= '\u2000' && r <= '\u200a' {
@@ -181,9 +217,53 @@ func hasMention(text string) bool {
 	return false
 }
 
-// isHostChar is true for the characters that would carry on a top-level name.
-func isHostChar(b byte) bool {
-	return b == '-' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+// hasForumMarkup is true when text holds a forum markup tag in square brackets. A group followed by "("
+// is the label of a markdown link, never markup.
+func hasForumMarkup(text string) bool {
+	for _, loc := range bracketRe.FindAllStringIndex(text, -1) {
+		if loc[1] < len(text) && text[loc[1]] == '(' {
+			continue
+		}
+		content := text[loc[0]+1 : loc[1]-1]
+		if bbBareRe.MatchString(content) || bbValueRe.MatchString(content) || bbAttributeRe.MatchString(content) {
+			return true
+		}
+	}
+	return false
+}
+
+// isDomainPrefixChar is true for the characters that stop a run of labels being the start of a host.
+func isDomainPrefixChar(b byte) bool {
+	return strings.IndexByte("@._%+/:-", b) >= 0 || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+// bareDomainCandidates reads the text for what the forum would turn into a link without a scheme and
+// returns each candidate address without its scheme. Every maximal run of dotted labels is split at the
+// dots; each label after the first that is a link top-level name ends a candidate host, and when that
+// label is the last of the run and a "/" follows, the path is added.
+func bareDomainCandidates(text string) []string {
+	var out []string
+	for _, loc := range domainRunRe.FindAllStringIndex(text, -1) {
+		if loc[0] > 0 && isDomainPrefixChar(text[loc[0]-1]) {
+			continue
+		}
+		labels := strings.Split(text[loc[0]:loc[1]], ".")
+		for i := 1; i < len(labels); i++ {
+			if !bareDomainTLDs[strings.ToLower(labels[i])] {
+				continue
+			}
+			cand := strings.Join(labels[:i+1], ".")
+			if i == len(labels)-1 && loc[1] < len(text) && text[loc[1]] == '/' {
+				end := loc[1]
+				for end < len(text) && !strings.ContainsRune(pathEndChars, rune(text[end])) {
+					end++
+				}
+				cand += trimURLEnd(text[loc[1]:end])
+			}
+			out = append(out, cand)
+		}
+	}
+	return out
 }
 
 // CheckReplyText applies the hard rules to a reply before it is stored or posted. It returns false and
@@ -205,7 +285,7 @@ func CheckReplyText(text string, authorTeam bool, forumHost string, supportAddr 
 	if htmlRe.MatchString(text) {
 		return false, "The reply contains HTML"
 	}
-	if bbcodeRe.MatchString(text) {
+	if hasForumMarkup(text) {
 		return false, "The reply contains forum markup"
 	}
 	if strings.Contains(text, "![") {
@@ -240,16 +320,8 @@ func CheckReplyText(text string, authorTeam bool, forumHost string, supportAddr 
 		return false, "The reply contains a link without a scheme"
 	}
 
-	for _, m := range bareDomainRe.FindAllStringSubmatchIndex(text, -1) {
-		host := text[m[4]:m[5]]
-		path := ""
-		if m[6] >= 0 {
-			path = text[m[6]:m[7]]
-		} else if m[1] < len(text) && isHostChar(text[m[1]]) {
-			// The top-level name runs straight into more letters, as in "post.Then", so this is not a host.
-			continue
-		}
-		if !AllowedURL("https://"+trimURLEnd(host+path), forumHost) {
+	for _, cand := range bareDomainCandidates(text) {
+		if !AllowedURL("https://"+cand, forumHost) {
 			return false, "A link goes to a site that is not allowed"
 		}
 	}

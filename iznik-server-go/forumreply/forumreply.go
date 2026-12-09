@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"os"
@@ -634,8 +635,15 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 		}
 	} else {
 		if unconfirmed && st.helperPostID > 0 {
+			// A helper post could belong to another suggestion of this topic that is being sent right now and
+			// has not recorded its post yet, so nothing is credited while one is in flight.
+			var inFlight int64
+			if err := writeDB().Table("forum_reply_suggestions").
+				Where("topicid = ? AND id <> ? AND status = 'Sending'", row.Topicid, row.ID).Count(&inFlight).Error; err != nil || inFlight > 0 {
+				return c.JSON(ok(fiber.Map{"sent": false, "reason": "unconfirmed"}))
+			}
 			// The earlier attempt did arrive. Record it and do not post again.
-			res := database.DBConn.Model(&Suggestion{}).
+			res := notHeldByAnother(database.DBConn.Model(&Suggestion{}), st.helperPostID, row.ID).
 				Where("id = ? AND status = 'Sending'", row.ID).
 				Updates(map[string]interface{}{"status": "Sent", "forumpostid": st.helperPostID, "statusreason": nil})
 			if res.Error != nil {
@@ -675,6 +683,7 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 
 	switch {
 	case forumPostID > 0:
+		// The forum has just made this post for this row, so it is recorded here whatever else is going on.
 		upd := database.DBConn.Model(&Suggestion{}).Where("id = ?", row.ID).
 			Updates(map[string]interface{}{"status": "Sent", "reply": text, "forumpostid": forumPostID, "statusreason": nil})
 		if upd.Error != nil {
@@ -699,6 +708,13 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 		log.Printf("[ForumReply] could not mark suggestion %d unconfirmed: %v", row.ID, upd.Error)
 	}
 	return c.JSON(ok(fiber.Map{"sent": false, "reason": "unconfirmed"}))
+}
+
+// notHeldByAnother limits an update to the case where no row other than id already records forumPostID.
+// It guards the recovery of an unconfirmed send, where the post is one found on the forum and could have
+// been credited to another row since it was found.
+func notHeldByAnother(q *gorm.DB, forumPostID uint64, id uint64) *gorm.DB {
+	return q.Where("NOT EXISTS (SELECT 1 FROM (SELECT id FROM forum_reply_suggestions WHERE forumpostid = ? AND id <> ?) held)", forumPostID, id)
 }
 
 // postReply posts the reply as the helper account. It returns the new post's id on success;
@@ -847,8 +863,11 @@ func Deposit(c *fiber.Ctx) error {
 	var state string
 	var err error
 	// Two deposits of the same new post can collide on the insert, as a duplicate key or a deadlock.
-	// The loser tries once more and finds the winner's row.
-	for attempt := 0; attempt < 2; attempt++ {
+	// A loser tries again, after a short jittered pause, and finds the winner's row.
+	for attempt := 0; attempt < depositAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt)*10*time.Millisecond + time.Duration(rand.Intn(20))*time.Millisecond)
+		}
 		fields.ID = 0
 		id, state, err = storeSuggestion(&fields)
 		if err == nil || !isRetryable(err) {
@@ -866,6 +885,9 @@ func Deposit(c *fiber.Ctx) error {
 	return c.JSON(ok(fiber.Map{"id": id, "state": state}))
 }
 
+// depositAttempts is how many times a deposit tries the insert when it collides with another.
+const depositAttempts = 4
+
 var errTooManyPending = errors.New("too many pending suggestions")
 
 // isRetryable is true for a duplicate key (1062) or a deadlock (1213).
@@ -882,16 +904,19 @@ func isRetryable(err error) bool {
 // a new row would be added.
 func storeSuggestion(fields *Suggestion) (id uint64, state string, err error) {
 	err = database.DBConn.Transaction(func(tx *gorm.DB) error {
-		reason := supersededReason
-		if err := tx.Model(&Suggestion{}).
-			Where("topicid = ? AND postid <> ? AND status = 'Pending'", fields.Topicid, fields.Postid).
-			Updates(map[string]interface{}{"status": "Superseded", "statusreason": reason}).Error; err != nil {
-			return err
-		}
-
 		var existing []Suggestion
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("postid = ?", fields.Postid).Limit(1).Find(&existing).Error; err != nil {
 			return err
+		}
+
+		// Other pending suggestions of the topic are superseded only when this post's own row is new or
+		// still pending; a post that was already sent, discarded or superseded touches nothing.
+		if len(existing) == 0 || existing[0].Status == "Pending" {
+			if err := tx.Model(&Suggestion{}).
+				Where("topicid = ? AND postid <> ? AND status = 'Pending'", fields.Topicid, fields.Postid).
+				Updates(map[string]interface{}{"status": "Superseded", "statusreason": supersededReason}).Error; err != nil {
+				return err
+			}
 		}
 
 		switch {
