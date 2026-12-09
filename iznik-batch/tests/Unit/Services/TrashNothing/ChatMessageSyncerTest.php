@@ -154,6 +154,29 @@ class ChatMessageSyncerTest extends TestCase
         $this->tearDownLokiCapture();
     }
 
+    public function test_a_sender_no_account_holds_is_skipped_and_reported_once_a_day(): void
+    {
+        $poster = $this->createTestUser();
+        $member = $this->createTestUser();
+        $chat = $this->createTestChatRoom($poster, $member);
+        $to = "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain');
+        $tnUserId = random_int(50_000_000, 99_999_999);
+        Http::fake(['*/chat-messages*' => Http::response(['messages' => [
+            ['tn_chat_message_id' => 4001, 'date' => '2026-11-17T10:00:00', 'from_tn_user_id' => $tnUserId, 'to_email' => $to, 'content' => 'Hello.'],
+            ['tn_chat_message_id' => 4002, 'date' => '2026-11-17T10:00:01', 'from_tn_user_id' => $tnUserId, 'to_email' => $to, 'content' => 'Still there?'],
+        ]], 200)]);
+        \Illuminate\Support\Facades\Cache::forget('tn-chat:reported:tn-sender-unknown:' . now()->format('Y-m-d'));
+        \Illuminate\Support\Facades\Log::spy();
+
+        $syncer = new ChatMessageSyncer(false, false, 'k', 'https://tn.example.invalid/fd/api', app(LokiService::class), write: true);
+        $syncer->sync('2026-11-17T09:00:00Z', '2026-11-17T11:00:00Z');
+
+        $this->assertSame(0, \App\Models\ChatMessage::where('chatid', $chat->id)->count());
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->withArgs(
+            fn ($message) => str_contains($message, "no account holds TN user {$tnUserId}") && str_contains($message, 'account to stamp')
+        )->once();
+    }
+
     public function test_writing_stops_at_a_record_tn_withheld_the_text_of(): void
     {
         $poster = $this->createTestUser();
