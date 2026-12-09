@@ -1573,6 +1573,23 @@ Schedule::command('donations:paypal-download')
     ->appendOutputTo(cronLog('donations:paypal-download'))
     ->runInBackground();
 
+// Xero donations pull. finish-connect turns the treasurer's approval into a connection
+// (Xero's codes last five minutes; with nothing waiting it is one config read). The import
+// runs daily, after Unity's overnight feed and clear of the backup drain, and refreshing the
+// login each day is also what keeps it alive: an unused Xero refresh token dies after 60
+// days. Both say so and stop if Xero has not been connected.
+Schedule::command('xero:finish-connect')
+    ->everyMinute()
+    ->withoutOverlapping(5)
+    ->appendOutputTo(cronLog('xero:finish-connect'))
+    ->runInBackground();
+
+Schedule::command('xero:import-donations')
+    ->dailyAt('06:15')
+    ->withoutOverlapping(60)
+    ->appendOutputTo(cronLog('xero:import-donations'))
+    ->runInBackground();
+
 // Report Freegle groups not represented by an active mod on Discourse + mods not
 // signed up. V1: cron/discourse_not_signed_up.php (daily at 03:23). Skips if key unset.
 Schedule::command('discourse:not-signed-up')

@@ -6551,3 +6551,15 @@ type getSupportAIRunParams struct {
 //	400: errorResponse
 //	401: errorResponse
 //	403: errorResponse
+
+// swagger:route GET /xero/callback xero getXeroCallback
+// Xero approval landing page
+//
+// Where Xero sends whoever approved Freegle's Xero app. Checks the state
+// against the link xero:connect made and saves the code for the batch to
+// finish the connection. Answers an HTML page for a person, not JSON.
+//
+// Responses:
+//
+//	200: genericResponse
+//	400: errorResponse
