@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-09
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/AutoSplit/**
@@ -25,8 +25,7 @@ Freegle turns it into the item list a clearance has: one post, a list of items, 
 own photos, each marked TAKEN on its own. Repliers can say which items they want. The post is
 still the member's ordinary OFFER. It gets none of the clearance extras, and it can be undone.
 
-The decisions behind it, and why each was made, are in
-`plans/token-burn/auto-split-multi-item-posts.md`.
+The decisions behind it, and why each was made, are under [Decisions and why](#decisions-and-why).
 
 ## Which posts are considered
 
@@ -238,7 +237,8 @@ These are the words on screen. All of them are an OFFER's, because only an OFFER
 `AUTOSPLIT_MODE` is `off` (the default), `shadow` or `on`; anything else is off. Shadow runs both
 steps and records the answer in `messages_autosplit` with state `Shadow`, without changing the
 post. The model is pinned (`AUTOSPLIT_MODEL`, `gemini-3.8-flash`) because the prompts were tuned
-and backtested on it. No `GOOGLE_GEMINI_API_KEY`, no splitting.
+and backtested on it. No `GOOGLE_GEMINI_API_KEY`, no splitting. The switch is off by default. In production it is
+turned on by setting it to `shadow` first, looking at the `Shadow` rows, then setting it to `on`.
 
 Setting `AUTOSPLIT_MODE=off` stops new splits at once. Posts already split stay split, and their
 posters can still undo them. Each split's original counts are on its row, so a split can also be
@@ -259,3 +259,27 @@ were bed-and-mattress posts, which the rules split on purpose. Half of the photo
 whole to one item, a few are cropped, and the rest stay shared, mostly because the items overlap
 in the photo; a reviewer model found every crop clean. The figures are in
 `plans/reports/2026-11-07-auto-split-measurement.md`.
+
+## Decisions and why
+
+- **Built unattended, on the recommended answers.** Edward, 2026-11-07: "do the several items one,
+  no intervention". Each open question had a recommended answer. Each was taken as the decision.
+- **The split post is the existing multi-item post, not a new type.** Edward's brief of
+  2026-11-03 asked to "auto split posts of multiple items into the type of post we have which
+  allows multiple items". The post stays an OFFER with `messages_bulk_items` rows, so the item
+  display, per-item TAKEN and per-item photos already work.
+- **Photos are split as well as the words.** Edward, 2026-11-03: "will need to split photos too".
+  A photo can belong to only one item (`attachmentid` is unique in
+  `messages_bulk_item_attachments`), so a photo of several items is cropped into one new photo
+  per item.
+- **The model reads the whole post, not a separator test.** Edward, 2026-11-07: "some may not have
+  neat separators". The list is often in the description, not the subject.
+- **Measure before building.** The share of posts this affects was not known, so the kinds of
+  post the splitter handles and its thresholds come from a backtest on recorded posts, not from a
+  guess. See [Checking a change](#checking-a-change).
+- **Automatic after posting, with undo and edit.** The brief was "auto". A confirm step is where
+  people give up. The poster sees the result on My Posts, with one tap to undo or edit.
+- **A split post gets no clearance extras.** No Helper, no collection slots, no outreach, no
+  pinning and no "Register interest". Those are gated on the Clearance permission for a reason.
+  Most code used to read "has bulk items" as "is a clearance", so a split post is marked as split
+  and those tests leave it out. See [Clearance or split](#clearance-or-split).
