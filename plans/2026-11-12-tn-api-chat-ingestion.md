@@ -1088,8 +1088,8 @@ from the feed until step 6. Everything runs on batch-prod, which also routes inb
 4. **Split the shared accounts**, any time before cutover. Repeat Q4c on a few more snapshots, then
    on production, for each account it lists, run `tn:split-shared-account {userid} {username}
    {tnuserid}` once without and once with `--commit`.
-5. **Parallel run, once TN's chat mail carries the key still to be agreed (5.2) and the code reads the
-   endpoint TN built (section 6).** Check that `FREEGLE_TN_API_KEY` is on batch-prod,
+5. **Parallel run.** TN's chat mail carries the key from 8 December (5.2) and the code reads the
+   endpoint TN built. Check that `FREEGLE_TN_API_KEY` is on batch-prod,
    then turn on **`FREEGLE_TN_READ_CHAT_FEED`**. `tn:sync` then reads and plans each record and writes
    nothing, and `tn:chat-parity-check` runs hourly at :17. Alongside it:
    - Every day, on yesterday, run `tn:chat-parity-check --email-side=db --apply` with
