@@ -296,6 +296,48 @@ describe('ModSupportForumReply', () => {
     finished('Send').toHaveBeenCalledWith(false)
   })
 
+  describe.each([409, 404])('when the API answers %i', (code) => {
+    const refusal = () => ({
+      response: { status: code, data: { message: 'Already sent by Sam' } },
+    })
+
+    it('closes the card after a refused send and lowers the count', async () => {
+      mockSend.mockRejectedValue(refusal())
+      const w = make()
+      await press(w, 'Send')
+      expect(w.find('[data-testid="forumreply-result"]').text()).toContain(
+        'Already sent by Sam'
+      )
+      expect(w.emitted('decided')).toEqual([[1]])
+      expect(w.find('.spin[data-label="Send"]').exists()).toBe(false)
+      expect(w.find('.spin[data-label="Discard"]').exists()).toBe(false)
+      expect(w.find('.spin[data-label="Send anyway"]').exists()).toBe(false)
+      expect(w.find('[data-testid="forumreply-readonly"]').exists()).toBe(true)
+      finished('Send').toHaveBeenCalledWith(false)
+    })
+
+    it('closes the card after a refused discard and lowers the count', async () => {
+      mockDiscard.mockRejectedValue(refusal())
+      const w = make()
+      await press(w, 'Discard')
+      expect(w.find('[data-testid="forumreply-result"]').text()).toContain(
+        'Already sent by Sam'
+      )
+      expect(w.emitted('decided')).toEqual([[1]])
+      expect(w.find('.spin[data-label="Send"]').exists()).toBe(false)
+      expect(w.find('.spin[data-label="Discard"]').exists()).toBe(false)
+      finished('Discard').toHaveBeenCalledWith(false)
+    })
+  })
+
+  it('keeps the card open for a refusal that is not a 409 or 404', async () => {
+    mockSend.mockRejectedValue({ response: { status: 500, data: {} } })
+    const w = make()
+    await press(w, 'Send')
+    expect(w.emitted('decided')).toBeUndefined()
+    expect(w.find('.spin[data-label="Send"]').exists()).toBe(true)
+  })
+
   it('falls back to the plain text when the refusal has no message', async () => {
     mockSend.mockRejectedValue({ response: { status: 500, data: {} } })
     const w = make()
