@@ -351,6 +351,43 @@ class ChatMessageIngestionServiceTest extends TestCase
         $this->assertSame("About your bookcase\r\n\r\nDo you still have the bookcase?", $plan->text);
     }
 
+    /** In the shape of the first record TN sent whole, 9 December 2026. */
+    public function test_photos_are_stored_as_links_after_the_text_as_the_email_path_stores_them(): void
+    {
+        $recipient = $this->createTestUser();
+        $member = $this->tnUser();
+        $url = 'https://trashnothing.com/img/2026-12-09/AbCdEfG-hIjKlMn-sofa';
+        $fields = [
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->member($recipient->id),
+            'subject' => 'Sofa (Town AB1)', 'content' => 'Here it is', 'photos' => ["$url.1200x785.jpg", "$url.800x600.jpg"],
+        ];
+
+        $plan = $this->service->plan($this->record($fields));
+        $this->assertSame(ChatIngestPlan::RESULT_WRITE, $plan->result);
+        $this->assertSame("Sofa (Town AB1)\r\n\r\nHere it is\r\n\r\n$url.1200x785.jpg\n$url.800x600.jpg", $plan->text);
+
+        // A photo with nothing written is still a message.
+        $alone = $this->service->plan($this->record(['content' => '', 'subject' => null, 'photos' => ["$url.1200x785.jpg"]] + $fields));
+        $this->assertSame("$url.1200x785.jpg", $alone->text);
+    }
+
+    public function test_the_review_check_reads_the_photo_links(): void
+    {
+        $recipient = $this->createTestUser();
+        $member = $this->tnUser();
+        $record = $this->record([
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->member($recipient->id),
+            'photos' => ['https://trashnothing.com/img/2026-12-09/AbCdEfG-hIjKlMn-sofa.1200x785.jpg'],
+        ]);
+
+        // As for a link in TN's mail: held unless the domain is on the list of trusted ones.
+        DB::table('spam_whitelist_links')->where('domain', 'LIKE', 'trashnothing.com%')->delete();
+        $this->assertTrue($this->service->plan($record)->reviewRequired);
+
+        DB::table('spam_whitelist_links')->insert(['domain' => 'trashnothing.com', 'count' => 3]);
+        $this->assertFalse($this->service->plan($record)->reviewRequired);
+    }
+
     public function test_direct_message_drops(): void
     {
         $member = $this->tnUser();
@@ -488,6 +525,7 @@ class ChatMessageIngestionServiceTest extends TestCase
         $this->assertSame(122890694, $record->fdMsgid);
         $this->assertNull($record->toEmail);
         $this->assertNull($record->kind);
+        $this->assertSame('Hello', $record->body());
     }
 
     public function test_records_sort_by_date_then_numeric_id(): void

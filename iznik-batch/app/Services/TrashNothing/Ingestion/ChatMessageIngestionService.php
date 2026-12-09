@@ -605,13 +605,13 @@ class ChatMessageIngestionService
 
     /**
      * The body createChatMessageFromEmail() stores: the subject in front when asked, the digest
-     * reply label, and quoted text and signatures stripped unless kept for a report. TN sends the
-     * text part of its email, which Q9 found carries no quoting, so stripping takes little; it is
-     * run so whatever TN adds is treated alike, including its automated-response note (row 6).
+     * reply label, and quoted text and signatures stripped unless kept for a report. Q9 found TN's
+     * mail carries no quoting, so stripping takes little; it is run so whatever TN adds is treated
+     * alike, including its automated-response note (row 6). Photos are links in the text (body()).
      */
     private function text(TnChatMessage $r, ?string $prependSubject, bool $skipStripQuoted): string
     {
-        $body = $r->text;
+        $body = $r->body();
 
         if ($prependSubject !== null) {
             $body = $prependSubject . "\r\n\r\n" . $body;
@@ -655,7 +655,7 @@ class ChatMessageIngestionService
             toAddresses: $to !== '' ? [$to] : [],
             messageId: null,
             date: null,
-            textBody: $r->text,
+            textBody: $r->body(),
             htmlBody: null,
             headers: [],
             targetGroupName: $group?->nameshort,

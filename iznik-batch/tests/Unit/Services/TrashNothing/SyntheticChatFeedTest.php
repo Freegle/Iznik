@@ -81,6 +81,7 @@ class SyntheticChatFeedTest extends TestCase
         $withheld = fn (string $id) => TnChatMessage::fromArray([
             'tn_chat_message_id' => $id, 'from_tn_user_id' => 1, 'to_email' => $to,
             'subject' => TnChatMessage::REDACTED, 'content' => TnChatMessage::REDACTED,
+            'photos' => ['https://trashnothing.com/img/2026-12-09/AbCdEfG-hIjKlMn-sofa.1200x785.jpg'],
         ]);
         $given = TnChatMessage::fromArray(['tn_chat_message_id' => '58600003', 'subject' => 'Re: x', 'content' => 'Sent as is.', 'to_email' => $to]);
 
@@ -91,7 +92,7 @@ class SyntheticChatFeedTest extends TestCase
 
         $this->assertSame(1, $filled);
         $this->assertSame('Re: OFFER: Bookcase (Town)', $records[0]->subject);
-        $this->assertSame('Hello there.', trim($records[0]->text));
+        $this->assertSame('Hello there.', trim($records[0]->body()), 'The email\'s text has the photo links already.');
         $this->assertSame('chat_reply', $records[0]->kind);
         $this->assertTrue($records[1]->isRedacted(), 'No email in the window names it, so it keeps the marker.');
         $this->assertSame($given, $records[2]);

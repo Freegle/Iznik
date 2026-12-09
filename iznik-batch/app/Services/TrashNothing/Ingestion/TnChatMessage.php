@@ -51,7 +51,7 @@ final class TnChatMessage
     public readonly ?string $kind;
 
     /**
-     * @param  list<mixed>  $photos
+     * @param  list<string>  $photos
      */
     public function __construct(
         // TN's id for the message, tn_chat_message_id.
@@ -67,11 +67,12 @@ final class TnChatMessage
         public readonly ?int $toFdUserId,
         public readonly ?string $subject,
         public readonly string $text,
-        // Not used: the email path keeps photos as links in the text (plan, Q9).
+        // The addresses of the photos sent with it, which need no login. TN leaves them out of the
+        // text; body() puts them in it. Null or empty, as on a record TN withheld the text of, is none.
         public readonly array $photos,
         // The Freegle post, as X-FD-MsgId names it today.
         public readonly ?int $fdMsgid,
-        // The address TN mailed. Promised by TN, not yet in the feed.
+        // The address TN mailed. About one record a day has none.
         public readonly ?string $toEmail,
     ) {
         $this->address = TnChatAddress::read($toEmail, $subject, $fdMsgid);
@@ -97,7 +98,9 @@ final class TnChatMessage
             toFdUserId: self::int($r['to_fd_user_id'] ?? null),
             subject: self::str($r['subject'] ?? null),
             text: (string) ($r['content'] ?? ''),
-            photos: is_array($r['photos'] ?? null) ? array_values($r['photos']) : [],
+            photos: is_array($r['photos'] ?? null)
+                ? array_values(array_filter($r['photos'], fn ($url) => is_string($url) && trim($url) !== ''))
+                : [],
             fdMsgid: self::int($r['fd_message_id'] ?? null),
             toEmail: self::str($r['to_email'] ?? null),
         );
@@ -114,11 +117,23 @@ final class TnChatMessage
         return count(array_filter($records, fn (self $r) => $r->isRedacted()));
     }
 
-    /** The same record with this subject and text, and the address read again with the subject. */
+    /**
+     * The text as TN's email gives it: what the member wrote, then a link to each photo. The email
+     * path stores a photo as the link TN puts in the text (plan, Q9), and so does this one.
+     */
+    public function body(): string
+    {
+        return implode("\n\n", array_filter([rtrim($this->text), implode("\n", $this->photos)], fn ($part) => $part !== ''));
+    }
+
+    /**
+     * The same record with its email's subject and text, and the address read again with the subject.
+     * No photos, because the email's text already has the links to them.
+     */
     public function withSubjectAndText(?string $subject, string $text): self
     {
         return new self($this->id, $this->date, $this->tnUserId, $this->fdUserId, $this->tnUsername, $this->toFdUserId,
-            $subject, $text, $this->photos, $this->fdMsgid, $this->toEmail);
+            $subject, $text, [], $this->fdMsgid, $this->toEmail);
     }
 
     /** Whether TN withheld the text or the subject: either is the marker and nothing else. */
