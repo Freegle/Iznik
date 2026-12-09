@@ -279,5 +279,17 @@ test.describe('ModTools Support Tools', () => {
     await expect(
       page.getByText('The forum helper reads new posts on the volunteer forum')
     ).toBeVisible({ timeout: timeouts.ui.appearance })
+
+    // Only a working API gives one of these: the empty notice or at least one card. A failed fetch shows
+    // "Forum replies are not available at the moment." instead. The mod account is an Admin in the
+    // fixtures, which the endpoint needs.
+    await expect(
+      page
+        .getByText('No suggested replies are waiting.')
+        .or(page.getByTestId('forumreply-card').first())
+    ).toBeVisible({ timeout: timeouts.ui.appearance })
+    await expect(
+      page.getByText('Forum replies are not available at the moment.')
+    ).toHaveCount(0)
   })
 })

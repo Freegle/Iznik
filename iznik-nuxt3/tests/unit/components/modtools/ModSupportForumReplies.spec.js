@@ -140,6 +140,32 @@ describe('ModSupportForumReplies', () => {
       'Forum replies are not available at the moment.'
     )
     expect(w.find('[data-testid="forumreplies-empty"]').exists()).toBe(false)
+    expect(w.find('[data-testid="forumreplies-stale"]').exists()).toBe(false)
+    expect(w.find('[data-testid="forumreplies-lastlap"]').exists()).toBe(false)
+  })
+
+  it('drops a slow response for a filter that has been switched away from', async () => {
+    let releaseSlow
+    mockFetch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseSlow = () =>
+            resolve({ suggestions: [suggestion(7)], pending: 1, cansend: true })
+        })
+    )
+    const w = mount(ModSupportForumReplies, { global: { stubs } })
+    await flushPromises()
+    mockFetch.mockResolvedValueOnce({
+      suggestions: [suggestion(1), suggestion(2)],
+      pending: 0,
+      cansend: true,
+    })
+    await w.find('.filter [data-value="All"]').trigger('click')
+    await flushPromises()
+    releaseSlow()
+    await flushPromises()
+    const titles = w.findAll('.reply').map((r) => r.text())
+    expect(titles).toEqual(['Topic 1', 'Topic 2'])
   })
 
   it('switches to the last month and starts again', async () => {

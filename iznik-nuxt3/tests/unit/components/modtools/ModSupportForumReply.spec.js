@@ -21,10 +21,10 @@ const NoticeMessage = {
 globalThis.__spinFinish = {}
 
 const SpinButton = {
-  props: ['label', 'handleParam'],
+  props: ['label', 'handleParam', 'disabled'],
   emits: ['handle'],
   template:
-    '<button class="spin" :data-label="label" @click="$emit(\'handle\', finish, handleParam)">{{ label }}</button>',
+    '<button class="spin" :data-label="label" :disabled="disabled" @click="$emit(\'handle\', finish, handleParam)">{{ label }}</button>',
   setup(props) {
     const finish = vi.fn()
     globalThis.__spinFinish[props.label] = finish
@@ -279,6 +279,149 @@ describe('ModSupportForumReply', () => {
     expect(w.find('[data-testid="forumreply-readonly"]').text()).toContain(
       'Discarded'
     )
+  })
+
+  it('shows the API message when a send is refused', async () => {
+    mockSend.mockRejectedValue({
+      response: {
+        status: 409,
+        data: { error: 409, message: 'Being sent now by Sam' },
+      },
+    })
+    const w = make()
+    await press(w, 'Send')
+    expect(w.find('[data-testid="forumreply-result"]').text()).toContain(
+      'Being sent now by Sam'
+    )
+    finished('Send').toHaveBeenCalledWith(false)
+  })
+
+  it('falls back to the plain text when the refusal has no message', async () => {
+    mockSend.mockRejectedValue({ response: { status: 500, data: {} } })
+    const w = make()
+    await press(w, 'Send')
+    expect(w.find('[data-testid="forumreply-result"]').text()).toContain(
+      'Could not send this reply'
+    )
+  })
+
+  it('does not send a blank text and disables Send', async () => {
+    const w = make()
+    await w.find('textarea').setValue('   ')
+    expect(
+      w.find('.spin[data-label="Send"]').attributes('disabled')
+    ).toBeDefined()
+    // A disabled button cannot be pressed, so call the handler the way the button would.
+    const finish = vi.fn()
+    w.findComponent('.spin[data-label="Send"]').vm.$emit('handle', finish)
+    await flushPromises()
+    expect(mockSend).not.toHaveBeenCalled()
+    expect(finish).toHaveBeenCalledWith(false)
+    expect(w.find('[data-testid="forumreply-result"]').text()).toContain(
+      'Write a reply before sending.'
+    )
+    await w.find('textarea').setValue('Something')
+    expect(
+      w.find('.spin[data-label="Send"]').attributes('disabled')
+    ).toBeUndefined()
+  })
+
+  it('disables Send anyway while the text is blank', async () => {
+    mockSend.mockResolvedValue({
+      sent: false,
+      reason: 'overtaken',
+      newposts: 1,
+    })
+    const w = make()
+    await press(w, 'Send')
+    expect(
+      w.find('[data-testid="forumreply-force"]').exists() ||
+        w.find('.spin[data-label="Send anyway"]').exists()
+    ).toBe(true)
+    await w.find('textarea').setValue('')
+    expect(
+      w.find('.spin[data-label="Send anyway"]').attributes('disabled')
+    ).toBeDefined()
+    mockSend.mockClear()
+    await press(w, 'Send anyway')
+    expect(mockSend).not.toHaveBeenCalled()
+  })
+
+  it('drops Send anyway and the notice when the card is discarded', async () => {
+    mockSend.mockResolvedValue({
+      sent: false,
+      reason: 'overtaken',
+      newposts: 1,
+    })
+    mockDiscard.mockResolvedValue({})
+    const w = make()
+    await press(w, 'Send')
+    expect(w.find('.spin[data-label="Send anyway"]').exists()).toBe(true)
+    await press(w, 'Discard')
+    expect(w.find('.spin[data-label="Send anyway"]').exists()).toBe(false)
+    expect(w.find('[data-testid="forumreply-result"]').exists()).toBe(false)
+  })
+
+  describe('after an unconfirmed send', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('disables Send for a minute', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      mockSend.mockResolvedValue({ sent: false, reason: 'unconfirmed' })
+      const w = make()
+      await press(w, 'Send')
+      expect(
+        w.find('.spin[data-label="Send"]').attributes('disabled')
+      ).toBeDefined()
+      vi.advanceTimersByTime(59000)
+      await w.vm.$nextTick()
+      expect(
+        w.find('.spin[data-label="Send"]').attributes('disabled')
+      ).toBeDefined()
+      vi.advanceTimersByTime(2000)
+      await w.vm.$nextTick()
+      expect(
+        w.find('.spin[data-label="Send"]').attributes('disabled')
+      ).toBeUndefined()
+    })
+  })
+
+  describe('quote and later posts', () => {
+    it('shows what will be quoted', () => {
+      const w = make({ quote: 'It says error' })
+      expect(w.find('[data-testid="forumreply-quote"]').text()).toBe(
+        'Will be quoted: It says error'
+      )
+      expect(make().find('[data-testid="forumreply-quote"]').exists()).toBe(
+        false
+      )
+    })
+
+    it('shows how many posts came after, in the singular and plural', () => {
+      expect(
+        make({ postnumber: 28, lastpostnumber: 29 })
+          .find('[data-testid="forumreply-later"]')
+          .text()
+      ).toContain('1 later post when this was written.')
+      expect(
+        make({ postnumber: 28, lastpostnumber: 34 })
+          .find('[data-testid="forumreply-later"]')
+          .text()
+      ).toContain('6 later posts when this was written.')
+    })
+
+    it('shows nothing when there are no later posts', () => {
+      expect(
+        make({ postnumber: 28, lastpostnumber: 28 })
+          .find('[data-testid="forumreply-later"]')
+          .exists()
+      ).toBe(false)
+      expect(make().find('[data-testid="forumreply-later"]').exists()).toBe(
+        false
+      )
+    })
   })
 
   it('handles a rejected discard and still finishes the spinner', async () => {
