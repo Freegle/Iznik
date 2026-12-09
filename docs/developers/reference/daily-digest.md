@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-12
+last_reviewed: 2026-12-09
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/UnifiedDigestService.php
@@ -87,6 +87,15 @@ the same days every run. `updateDigestTracker()` writes the cursor, `carryover` 
 together, and stamps `lastsent` only when a digest went out or posts were considered for one.
 
 A run that examined only held-back posts moves the cursor and the list and sends nothing.
+
+A member in many busy communities can have more than `DIGEST_LOAD_CAP` window rows a day.
+Reading oldest first then never catches up: the cursor falls further behind each day and the
+digest is built from old posts. So when the window from the cursor fills the cap and the cursor
+is more than `DIGEST_SKIP_AHEAD_HOURS` (24) old, the window is instead the newest
+`DIGEST_LOAD_CAP` rows of the last 24 hours, and the cursor moves to the newest of them. Posts
+older than a day that were skipped are not offered. A window under the cap, or a cursor under a
+day old, is read in full as before. The immediate mode has its own group cursors and is not
+changed. The daily-posts push shares this window, so it skips ahead the same way.
 
 ## Not covered here
 
