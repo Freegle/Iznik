@@ -3294,10 +3294,15 @@ func moderatedMemberMayNotEdit(db *gorm.DB, posterid, msgid uint64) bool {
 // patchChangesContent reports whether a PATCH changes what the post says. The edit form sends every
 // field each time, so a content field counts only when its value differs from what is stored:
 // subject, item, text, type, location, coordinates and the set of photo ids. Counts left, the
-// deadline and the group are not content. Anything that cannot be compared (bulk details, bad
-// photo flags, a postcode name that does not resolve) counts as a change when sent.
+// deadline and the group are not content, nor is the item list of an automatic split post. Anything that cannot be
+// compared (bulk details, bad photo flags, a postcode name that does not resolve) counts as a change when sent.
 func patchChangesContent(db *gorm.DB, req patchMessageRequest) bool {
-	if len(req.BadAIImages) > 0 || req.Bulkitems != nil || req.Bulkslots != nil || req.Accessinstructions != nil {
+	if len(req.BadAIImages) > 0 || req.Bulkslots != nil || req.Accessinstructions != nil {
+		return true
+	}
+	// The item list of an automatic split post can only take items off or recount them, which is the number left,
+	// so it is not content there. On a clearance it is.
+	if req.Bulkitems != nil && !isAutoSplit(db, req.ID) {
 		return true
 	}
 
