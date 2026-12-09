@@ -5,6 +5,11 @@ import { ref } from 'vue'
 import SupportPage from '~/modtools/pages/support/[[id]].vue'
 import { useLockdownStore } from '~/stores/lockdown'
 
+const mockForumCount = vi.fn()
+vi.mock('~/api', () => ({
+  default: () => ({ forumreply: { count: mockForumCount } }),
+}))
+
 // Mock stores
 const mockChatStore = {
   list: [],
@@ -133,6 +138,10 @@ describe('support/[[id]].vue page', () => {
           ModSupportConcernKeywords: {
             template: '<div class="mod-support-concern-keywords" />',
           },
+          ModSupportForumReplies: {
+            template: '<div class="mod-support-forum-replies" />',
+            emits: ['count'],
+          },
           ModSupportLockdown: {
             template: '<div class="mod-support-lockdown" />',
           },
@@ -164,6 +173,7 @@ describe('support/[[id]].vue page', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mockForumCount.mockResolvedValue({ pending: 0 })
     setActivePinia(createPinia())
     mockRouteParams.value = { id: undefined }
     mockRouteQuery.value = {}
@@ -193,6 +203,53 @@ describe('support/[[id]].vue page', () => {
       const titles = wrapper.findAll('.b-tab').map((t) => t.text())
       expect(titles[titles.length - 1]).toContain('Lockdown')
       expect(titles.some((t) => t.includes('Cases'))).toBe(false)
+    })
+
+    it('puts the Forum replies tab after Spam and before Lockdown', () => {
+      const wrapper = mountComponent()
+      const titles = wrapper.findAll('.b-tab').map((t) => t.text())
+      const spam = titles.findIndex((t) => t.includes('Spam'))
+      const forum = titles.findIndex((t) => t.includes('Forum replies'))
+      const lockdown = titles.findIndex((t) => t.includes('Lockdown'))
+      expect(forum).toBe(spam + 1)
+      expect(lockdown).toBe(forum + 1)
+    })
+
+    it('mounts the forum replies only once the tab is opened', async () => {
+      const wrapper = mountComponent()
+      expect(wrapper.find('.mod-support-forum-replies').exists()).toBe(false)
+      const tab = wrapper
+        .findAll('.b-tab')
+        .find((t) => t.text().includes('Forum replies'))
+      await tab.trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.mod-support-forum-replies').exists()).toBe(true)
+    })
+
+    it('shows the number waiting on the tab title', async () => {
+      mockForumCount.mockResolvedValue({ pending: 3 })
+      const wrapper = mountComponent()
+      await flushPromises()
+      expect(mockForumCount).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('[data-testid="forum-tab-count"]').text()).toBe('3')
+    })
+
+    it('shows no badge when nothing is waiting', async () => {
+      const wrapper = mountComponent()
+      await flushPromises()
+      expect(wrapper.find('[data-testid="forum-tab-count"]').exists()).toBe(
+        false
+      )
+    })
+
+    it('shows no badge, and does not fail, when the count cannot be had', async () => {
+      mockForumCount.mockRejectedValue(new Error('404'))
+      const wrapper = mountComponent()
+      await flushPromises()
+      expect(wrapper.find('.b-tabs').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="forum-tab-count"]').exists()).toBe(
+        false
+      )
     })
 
     it('renders the Lockdown tab title in red', () => {
@@ -288,12 +345,21 @@ describe('support/[[id]].vue page', () => {
       expect(wrapper.vm.activeTab).toBe(1)
     })
 
-    it('sets activeTab to 5 for the lockdown tab', async () => {
+    it('sets activeTab to 6 for the lockdown tab', async () => {
       mockRouteQuery.value = { tab: 'lockdown' }
       const wrapper = mountComponent()
       await wrapper.vm.$nextTick()
       await flushPromises()
+      expect(wrapper.vm.activeTab).toBe(6)
+    })
+
+    it('sets activeTab to 5 and mounts the forum replies for the forum tab', async () => {
+      mockRouteQuery.value = { tab: 'forum' }
+      const wrapper = mountComponent()
+      await wrapper.vm.$nextTick()
+      await flushPromises()
       expect(wrapper.vm.activeTab).toBe(5)
+      expect(wrapper.find('.mod-support-forum-replies').exists()).toBe(true)
     })
   })
 
@@ -337,7 +403,7 @@ describe('support/[[id]].vue page', () => {
       setActivePinia(pinia)
       useLockdownStore().active = true
       const wrapper = mountComponent(pinia)
-      expect(wrapper.vm.activeTab).toBe(5)
+      expect(wrapper.vm.activeTab).toBe(6)
     })
   })
 })

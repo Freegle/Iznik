@@ -1,0 +1,174 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import ModSupportForumReplies from '~/modtools/components/ModSupportForumReplies.vue'
+
+const mockFetch = vi.fn()
+
+vi.mock('~/api', () => ({
+  default: () => ({ forumreply: { fetch: mockFetch } }),
+}))
+
+const NoticeMessage = {
+  props: ['variant'],
+  template: '<div class="notice" :data-variant="variant"><slot /></div>',
+}
+
+const stubs = {
+  NoticeMessage,
+  ModSupportForumReply: {
+    props: ['suggestion', 'cansend'],
+    emits: ['decided'],
+    template:
+      '<div class="reply" :data-cansend="cansend" @click="$emit(\'decided\', suggestion.id)">{{ suggestion.topictitle }}</div>',
+  },
+  'b-spinner': true,
+  'b-button': {
+    template: '<button class="btn" @click="$emit(\'click\')"><slot /></button>',
+    emits: ['click'],
+  },
+  'b-form-radio-group': {
+    props: ['modelValue', 'options'],
+    emits: ['update:modelValue'],
+    template:
+      '<div class="filter"><button v-for="o in options" :key="o.value" :data-value="o.value" @click="$emit(\'update:modelValue\', o.value)">{{ o.text }}</button></div>',
+  },
+}
+
+function suggestion(id) {
+  return { id, topictitle: 'Topic ' + id }
+}
+
+function words(w) {
+  return w.text().replace(/\s+/g, ' ').trim()
+}
+
+const NOW = new Date('2026-12-09T12:00:00Z')
+
+async function render(response) {
+  mockFetch.mockResolvedValue({
+    suggestions: [],
+    pending: 0,
+    cansend: true,
+    forum: 'https://discourse.example',
+    helper: { lastlap: '2026-12-09T11:57:00Z' },
+    ...response,
+  })
+  const w = mount(ModSupportForumReplies, { global: { stubs } })
+  await flushPromises()
+  return w
+}
+
+describe('ModSupportForumReplies', () => {
+  beforeEach(() => {
+    mockFetch.mockReset()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('explains what it is', async () => {
+    const w = await render()
+    expect(words(w)).toContain(
+      'The forum helper reads new posts on the volunteer forum and suggests replies. Nothing is posted until you send it. Suggestions are kept for a month.'
+    )
+  })
+
+  it('asks for the waiting ones first', async () => {
+    await render()
+    expect(mockFetch).toHaveBeenCalledWith({ status: 'Pending', limit: 50 })
+  })
+
+  it('shows the empty state', async () => {
+    const w = await render()
+    expect(w.find('[data-testid="forumreplies-empty"]').text()).toBe(
+      'No suggested replies are waiting.'
+    )
+  })
+
+  it('shows a card per suggestion and passes cansend down', async () => {
+    const w = await render({
+      suggestions: [suggestion(2), suggestion(1)],
+      pending: 2,
+    })
+    const cards = w.findAll('.reply')
+    expect(cards).toHaveLength(2)
+    expect(cards[0].attributes('data-cansend')).toBe('true')
+  })
+
+  it('says when the helper last looked', async () => {
+    const w = await render()
+    expect(w.find('[data-testid="forumreplies-lastlap"]').text()).toMatch(
+      /^It last looked at the forum 3 minutes ago\.$/
+    )
+    expect(w.find('[data-testid="forumreplies-stale"]').exists()).toBe(false)
+  })
+
+  it('warns when the helper has not run for over 30 minutes', async () => {
+    const w = await render({ helper: { lastlap: '2026-12-09T10:00:00Z' } })
+    const warn = w.find('[data-testid="forumreplies-stale"]')
+    expect(warn.attributes('data-variant')).toBe('warning')
+    expect(warn.text()).toContain('The forum helper has not run since')
+  })
+
+  it('warns when there is no heartbeat at all', async () => {
+    const w = await render({ helper: null })
+    expect(w.find('[data-testid="forumreplies-stale"]').exists()).toBe(true)
+  })
+
+  it('emits the waiting count', async () => {
+    const w = await render({ pending: 3, suggestions: [suggestion(1)] })
+    expect(w.emitted('count')).toEqual([[3]])
+  })
+
+  it('lowers the count when a card is sent or discarded', async () => {
+    const w = await render({
+      pending: 2,
+      suggestions: [suggestion(2), suggestion(1)],
+    })
+    await w.find('.reply').trigger('click')
+    expect(w.emitted('count')).toEqual([[2], [1]])
+  })
+
+  it('shows a quiet notice, and throws nothing, when the API fails', async () => {
+    mockFetch.mockRejectedValue(new Error('404'))
+    const w = mount(ModSupportForumReplies, { global: { stubs } })
+    await flushPromises()
+    expect(w.find('[data-testid="forumreplies-error"]').text()).toBe(
+      'Forum replies are not available at the moment.'
+    )
+    expect(w.find('[data-testid="forumreplies-empty"]').exists()).toBe(false)
+  })
+
+  it('switches to the last month and starts again', async () => {
+    const w = await render({ suggestions: [suggestion(1)] })
+    mockFetch.mockClear()
+    await w.find('.filter [data-value="All"]').trigger('click')
+    await flushPromises()
+    expect(mockFetch).toHaveBeenCalledWith({ status: 'All', limit: 50 })
+    expect(w.findAll('.reply')).toHaveLength(1)
+  })
+
+  it('has no Load more for a short page', async () => {
+    const w = await render({ suggestions: [suggestion(1)] })
+    expect(w.find('[data-testid="forumreplies-more"]').exists()).toBe(false)
+  })
+
+  it('loads more from the last id when a page is full', async () => {
+    const full = Array.from({ length: 50 }, (_, i) => suggestion(100 - i))
+    const w = await render({ suggestions: full })
+    mockFetch.mockClear()
+    mockFetch.mockResolvedValue({ suggestions: [suggestion(40)], pending: 0 })
+    await w.find('[data-testid="forumreplies-more"]').trigger('click')
+    await flushPromises()
+    expect(mockFetch).toHaveBeenCalledWith({
+      status: 'Pending',
+      limit: 50,
+      before: 51,
+    })
+    expect(w.findAll('.reply')).toHaveLength(51)
+    expect(w.find('[data-testid="forumreplies-more"]').exists()).toBe(false)
+  })
+})

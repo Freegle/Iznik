@@ -1,0 +1,376 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import ModSupportForumReply from '~/modtools/components/ModSupportForumReply.vue'
+
+const mockSend = vi.fn()
+const mockDiscard = vi.fn()
+
+vi.mock('~/api', () => ({
+  default: () => ({
+    forumreply: { send: mockSend, discard: mockDiscard },
+  }),
+}))
+
+const NoticeMessage = {
+  props: ['variant'],
+  template: '<div class="notice" :data-variant="variant"><slot /></div>',
+}
+
+// The spinner button is stubbed so a test can press it and see that the
+// component always finishes it.
+globalThis.__spinFinish = {}
+
+const SpinButton = {
+  props: ['label', 'handleParam'],
+  emits: ['handle'],
+  template:
+    '<button class="spin" :data-label="label" @click="$emit(\'handle\', finish, handleParam)">{{ label }}</button>',
+  setup(props) {
+    const finish = vi.fn()
+    globalThis.__spinFinish[props.label] = finish
+    return { finish }
+  },
+}
+
+const stubs = {
+  NoticeMessage,
+  SpinButton,
+  ExternalLink: {
+    props: ['href'],
+    template: '<a class="ext" :href="href"><slot /></a>',
+  },
+  'v-icon': true,
+  'b-card': { template: '<div class="card"><slot /></div>' },
+  'b-card-header': { template: '<div class="card-header"><slot /></div>' },
+  'b-card-body': { template: '<div class="card-body"><slot /></div>' },
+  'b-card-footer': { template: '<div class="card-footer"><slot /></div>' },
+  'b-badge': { template: '<span class="badge"><slot /></span>' },
+  'b-button': {
+    template: '<button class="btn" @click="$emit(\'click\')"><slot /></button>',
+    emits: ['click'],
+  },
+  'b-form-textarea': {
+    props: ['modelValue', 'readonly'],
+    emits: ['update:modelValue'],
+    template:
+      '<textarea :value="modelValue" :readonly="readonly" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+  },
+}
+
+const row = {
+  id: 1,
+  topicid: 10324,
+  postnumber: 28,
+  topictitle: 'Chat will not load',
+  category: 'Tech & ModTools',
+  author: 'Pat',
+  authorteam: false,
+  excerpt: 'It says <b>error</b>\nsecond line',
+  kind: 'Answer',
+  suggestion: 'Thanks for telling us. Could you say which phone you use?',
+  notes: 'They did not say which device.',
+  sources: [{ title: 'Wiki page', url: 'https://wiki.ilovefreegle.org/x' }],
+  warnings: [],
+  status: 'Pending',
+  decidedname: null,
+  decided_at: null,
+  created_at: '2026-12-09T10:00:00Z',
+  url: 'https://discourse.example/t/10324/28',
+  replyurl: null,
+  unconfirmed: false,
+}
+
+function make(over = {}, props = {}) {
+  return mount(ModSupportForumReply, {
+    props: { suggestion: { ...row, ...over }, cansend: true, ...props },
+    global: { stubs },
+  })
+}
+
+function words(w) {
+  return w.text().replace(/\s+/g, ' ').trim()
+}
+
+function finished(label) {
+  return expect(globalThis.__spinFinish[label])
+}
+
+async function press(wrapper, label) {
+  await wrapper.find(`.spin[data-label="${label}"]`).trigger('click')
+  await flushPromises()
+}
+
+describe('ModSupportForumReply', () => {
+  beforeEach(() => {
+    mockSend.mockReset()
+    mockDiscard.mockReset()
+  })
+
+  it('shows the topic, kind, author, excerpt as text, reason and sources', () => {
+    const w = make()
+    expect(w.find('[data-testid="forumreply-title"]').attributes('href')).toBe(
+      row.url
+    )
+    expect(w.find('[data-testid="forumreply-kind"]').text()).toBe('Answer')
+    expect(words(w)).toContain('Pat wrote:')
+    // Markup in forum text is shown, never interpreted.
+    expect(w.find('[data-testid="forumreply-excerpt"]').text()).toContain(
+      '<b>error</b>'
+    )
+    expect(w.find('[data-testid="forumreply-excerpt"] b').exists()).toBe(false)
+    expect(w.find('[data-testid="forumreply-notes"]').text()).toContain(
+      'They did not say which device.'
+    )
+    expect(
+      w.find('[data-testid="forumreply-sources"] a').attributes('href')
+    ).toBe('https://wiki.ilovefreegle.org/x')
+    expect(w.find('[data-testid="forumreply-team"]').exists()).toBe(false)
+  })
+
+  it('labels each kind', () => {
+    expect(
+      make({ kind: 'Question' }).find('[data-testid="forumreply-kind"]').text()
+    ).toBe('Question')
+    expect(
+      make({ kind: 'Escalate' }).find('[data-testid="forumreply-kind"]').text()
+    ).toBe('Suggests support mailbox')
+  })
+
+  it('flags an author on the support team or Geeks', () => {
+    const w = make({ authorteam: true })
+    expect(w.find('[data-testid="forumreply-team"]').text()).toBe(
+      'On the support team or Geeks'
+    )
+  })
+
+  it('shows warnings', () => {
+    const w = make({ warnings: ['Mentions a member'] })
+    expect(w.find('[data-testid="forumreply-warnings"]').text()).toContain(
+      'Mentions a member'
+    )
+  })
+
+  it('hides Send when sending is not set up', () => {
+    const w = make({}, { cansend: false })
+    expect(w.find('.spin[data-label="Send"]').exists()).toBe(false)
+    expect(w.find('.spin[data-label="Discard"]').exists()).toBe(true)
+    expect(w.find('[data-testid="forumreply-copy"]').exists()).toBe(true)
+  })
+
+  it('sends the edited text and shows Sent with the reply link', async () => {
+    mockSend.mockResolvedValue({
+      sent: true,
+      forumpostid: 5,
+      replyurl: 'https://discourse.example/t/10324/29',
+    })
+    const w = make()
+    await w.find('textarea').setValue('My edited reply')
+    await press(w, 'Send')
+
+    expect(mockSend).toHaveBeenCalledWith(1, 'My edited reply', false)
+    const res = w.find('[data-testid="forumreply-result"]')
+    expect(res.text()).toContain('Sent')
+    expect(res.find('a').attributes('href')).toBe(
+      'https://discourse.example/t/10324/29'
+    )
+    finished('Send').toHaveBeenCalledWith(true)
+    expect(w.emitted('decided')).toHaveLength(1)
+    // No longer editable or sendable.
+    expect(w.find('.spin[data-label="Send"]').exists()).toBe(false)
+    expect(w.find('[data-testid="forumreply-readonly"]').exists()).toBe(true)
+  })
+
+  it('offers View topic and Send anyway when new posts arrived, and sends with force', async () => {
+    mockSend.mockResolvedValueOnce({
+      sent: false,
+      reason: 'overtaken',
+      newposts: 2,
+    })
+    const w = make()
+    await press(w, 'Send')
+
+    const res = w.find('[data-testid="forumreply-result"]')
+    expect(res.text()).toContain('2 new posts since this was written.')
+    expect(res.text()).toContain('View topic')
+    finished('Send').toHaveBeenCalledWith(false)
+
+    mockSend.mockResolvedValueOnce({ sent: true, replyurl: 'https://x.test/1' })
+    await press(w, 'Send anyway')
+    expect(mockSend).toHaveBeenLastCalledWith(1, row.suggestion, true)
+    expect(w.find('[data-testid="forumreply-force"]').exists()).toBe(false)
+  })
+
+  it('says 1 new post in the singular', async () => {
+    mockSend.mockResolvedValue({
+      sent: false,
+      reason: 'overtaken',
+      newposts: 1,
+    })
+    const w = make()
+    await press(w, 'Send')
+    expect(w.find('[data-testid="forumreply-result"]').text()).toContain(
+      '1 new post since'
+    )
+  })
+
+  it('offers Send anyway when the check could not be made', async () => {
+    mockSend.mockResolvedValue({ sent: false, reason: 'unchecked' })
+    const w = make()
+    await press(w, 'Send')
+    const res = w.find('[data-testid="forumreply-result"]')
+    expect(res.text()).toContain('Could not check for new posts.')
+    expect(res.find('[data-testid="forumreply-force"]').exists()).toBe(true)
+  })
+
+  it.each([
+    ['closed', 'The topic is closed.'],
+    [
+      'unconfirmed',
+      'The forum did not confirm this reply. Look at the topic before trying again.',
+    ],
+    [
+      'not-set-up',
+      'Sending from here is not set up. Copy the reply and post it yourself.',
+    ],
+  ])('shows the text for %s, with no Send anyway', async (reason, expected) => {
+    mockSend.mockResolvedValue({ sent: false, reason })
+    const w = make()
+    await press(w, 'Send')
+    const res = w.find('[data-testid="forumreply-result"]')
+    expect(words(res)).toContain(expected)
+    expect(res.find('[data-testid="forumreply-force"]').exists()).toBe(false)
+    finished('Send').toHaveBeenCalledWith(false)
+  })
+
+  it.each(['text-refused', 'forum-refused'])(
+    'shows the message for %s',
+    async (reason) => {
+      mockSend.mockResolvedValue({
+        sent: false,
+        reason,
+        message: 'That text is not allowed.',
+      })
+      const w = make()
+      await press(w, 'Send')
+      expect(w.find('[data-testid="forumreply-result"]').text()).toContain(
+        'That text is not allowed.'
+      )
+    }
+  )
+
+  it('handles a rejected send (409) and still finishes the spinner', async () => {
+    mockSend.mockRejectedValue(new Error('409'))
+    const w = make()
+    await press(w, 'Send')
+    expect(w.find('[data-testid="forumreply-result"]').text()).toContain(
+      'Could not send this reply'
+    )
+    finished('Send').toHaveBeenCalledWith(false)
+    expect(w.emitted('decided')).toBeUndefined()
+  })
+
+  it('discards, becomes read-only and finishes the spinner', async () => {
+    mockDiscard.mockResolvedValue({})
+    const w = make()
+    await press(w, 'Discard')
+    expect(mockDiscard).toHaveBeenCalledWith(1)
+    finished('Discard').toHaveBeenCalled()
+    expect(w.emitted('decided')).toHaveLength(1)
+    expect(w.find('[data-testid="forumreply-readonly"]').text()).toContain(
+      'Discarded'
+    )
+  })
+
+  it('handles a rejected discard and still finishes the spinner', async () => {
+    mockDiscard.mockRejectedValue(new Error('409'))
+    const w = make()
+    await press(w, 'Discard')
+    expect(w.find('[data-testid="forumreply-result"]').text()).toContain(
+      'Could not discard'
+    )
+    finished('Discard').toHaveBeenCalledWith(false)
+  })
+
+  describe('copy', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('copies the edited text and shows Copied briefly', async () => {
+      vi.useFakeTimers()
+      const writeText = vi.fn().mockResolvedValue()
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      })
+      const w = make()
+      await w.find('textarea').setValue('Edited')
+      await w.find('[data-testid="forumreply-copy"]').trigger('click')
+      await flushPromises()
+      expect(writeText).toHaveBeenCalledWith('Edited')
+      expect(w.find('[data-testid="forumreply-copy"]').text()).toContain(
+        'Copied'
+      )
+      vi.advanceTimersByTime(2500)
+      await w.vm.$nextTick()
+      expect(w.find('[data-testid="forumreply-copy"]').text()).not.toContain(
+        'Copied'
+      )
+    })
+
+    it('does not throw when the clipboard is blocked', async () => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: vi.fn().mockRejectedValue(new Error('no')) },
+        configurable: true,
+      })
+      const w = make()
+      await w.find('[data-testid="forumreply-copy"]').trigger('click')
+      await flushPromises()
+      expect(w.find('[data-testid="forumreply-copy"]').text()).not.toContain(
+        'Copied'
+      )
+    })
+  })
+
+  describe('rows that are not pending', () => {
+    it('is read-only and shows status, who decided, when, and the reply link', () => {
+      const w = make({
+        status: 'Sent',
+        decidedname: 'Sam',
+        decided_at: '2026-12-09T11:00:00Z',
+        replyurl: 'https://discourse.example/t/10324/29',
+      })
+      expect(w.find('textarea').attributes('readonly')).toBeDefined()
+      expect(w.find('.spin').exists()).toBe(false)
+      const foot = w.find('[data-testid="forumreply-readonly"]')
+      expect(foot.text()).toContain('Sent')
+      expect(foot.text()).toContain('by Sam')
+      expect(foot.find('a').attributes('href')).toBe(
+        'https://discourse.example/t/10324/29'
+      )
+    })
+
+    it('shows the reason a suggestion was replaced', () => {
+      const w = make({
+        status: 'Superseded',
+        statusreason: 'Replaced by a newer suggestion',
+      })
+      expect(w.find('[data-testid="forumreply-readonly"]').text()).toContain(
+        'Replaced by a newer suggestion'
+      )
+    })
+
+    it('treats an unconfirmed Sending row as still open, with a warning', () => {
+      const w = make({ status: 'Sending', unconfirmed: true })
+      expect(w.find('.spin[data-label="Send"]').exists()).toBe(true)
+      expect(
+        w.find('[data-testid="forumreply-unconfirmed-row"]').exists()
+      ).toBe(true)
+    })
+
+    it('treats a recent Sending row as not open', () => {
+      const w = make({ status: 'Sending', unconfirmed: false })
+      expect(w.find('.spin').exists()).toBe(false)
+    })
+  })
+})
