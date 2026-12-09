@@ -350,5 +350,9 @@ func TestReplyRuleReadPathNeverMarksTheOwnersOwnPost(t *testing.T) {
 	msgs := message.GetMessagesByIds(f.posterID, []string{fmt.Sprint(f.msgID)}, false)
 	if assert.Len(t, msgs, 1) {
 		assert.Nil(t, msgs[0].ReplyRefused, "the owner's own post is never refused")
+		// replyeligible is worked out as for any viewer; only replyrefused is left off the owner's post.
+		if assert.NotNil(t, msgs[0].ReplyEligible, "replyeligible is still set for the owner") {
+			assert.False(t, *msgs[0].ReplyEligible)
+		}
 	}
 }
