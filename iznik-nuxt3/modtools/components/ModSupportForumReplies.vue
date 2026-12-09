@@ -156,6 +156,7 @@ async function load() {
 function reload() {
   suggestions.value = []
   more.value = false
+  error.value = false
   load()
 }
 

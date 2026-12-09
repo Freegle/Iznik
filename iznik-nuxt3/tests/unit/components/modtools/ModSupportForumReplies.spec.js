@@ -158,6 +158,29 @@ describe('ModSupportForumReplies', () => {
     expect(w.find('[data-testid="forumreplies-lastlap"]').exists()).toBe(false)
   })
 
+  it('shows the spinner, not the error, while a filter switch is fetching after a failure', async () => {
+    mockFetch.mockRejectedValueOnce(new Error('500'))
+    const w = mount(ModSupportForumReplies, { global: { stubs } })
+    await flushPromises()
+    expect(w.find('[data-testid="forumreplies-error"]').exists()).toBe(true)
+    let release
+    mockFetch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({ suggestions: [suggestion(1)], pending: 1, cansend: true })
+        })
+    )
+    await w.find('.filter [data-value="All"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="forumreplies-error"]').exists()).toBe(false)
+    expect(w.find('b-spinner-stub').exists()).toBe(true)
+    release()
+    await flushPromises()
+    expect(w.findAll('.reply')).toHaveLength(1)
+    expect(w.find('[data-testid="forumreplies-error"]').exists()).toBe(false)
+  })
+
   it('drops a slow response for a filter that has been switched away from', async () => {
     let releaseSlow
     mockFetch.mockImplementationOnce(

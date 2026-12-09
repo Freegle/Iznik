@@ -273,6 +273,15 @@ function apiMessage(e) {
   return typeof m === 'string' && m.trim() ? m : null
 }
 
+// A 409 or 404 means another volunteer has already dealt with this suggestion. The card keeps the
+// API's message, stops offering Send and Discard, and the waiting count drops by one.
+function dealtWithElsewhere(e) {
+  const code = e?.response?.status
+  if (code !== 409 && code !== 404) return
+  localStatus.value = 'Dealt with'
+  emit('decided', props.suggestion.id)
+}
+
 async function doSend(callback, force) {
   if (!canSendText.value) {
     result.value = {
@@ -316,6 +325,7 @@ async function doSend(callback, force) {
         apiMessage(e) ||
         'Could not send this reply. It may already have been dealt with. Reload the list to check.',
     }
+    dealtWithElsewhere(e)
     callback(false)
   }
 }
@@ -343,6 +353,7 @@ async function discard(callback) {
         apiMessage(e) ||
         'Could not discard this reply. It may already have been dealt with. Reload the list to check.',
     }
+    dealtWithElsewhere(e)
     callback(false)
   }
 }
