@@ -679,3 +679,22 @@ func TestBulkItemAvailablePutBackKeepsATakenWithNoMark(t *testing.T) {
 	db.Raw("SELECT COUNT(*) FROM messages_outcomes WHERE msgid = ? AND outcome = ?", msgID, utils.OUTCOME_TAKEN).Scan(&taken)
 	assert.Equal(t, int64(1), taken, "the owner's Taken stays")
 }
+
+// A split post marked Taken through an update link carries the mark. The toggle's put-back that
+// leaves items available takes that Taken back, as the update page does.
+func TestBulkItemAvailablePutBackOnASplitTakesBackAMarkedTaken(t *testing.T) {
+	db := database.DBConn
+	f := newSplitFixture(t, uniquePrefix("as_avail_split"))
+
+	status, out := splitAction(t, f.token, map[string]interface{}{"id": f.msgID, "action": "BulkItemAvailable", "bulkitemid": f.sofaID, "available": false})
+	require.Equal(t, 200, status, out)
+	db.Exec("INSERT INTO messages_outcomes (msgid, outcome, comments) VALUES (?, ?, 'Auto-Expired')", f.msgID, utils.OUTCOME_TAKEN)
+
+	status, out = splitAction(t, f.token, map[string]interface{}{"id": f.msgID, "action": "BulkItemAvailable", "bulkitemid": f.sofaID, "available": true})
+	require.Equal(t, 200, status, out)
+	assert.Equal(t, float64(2), out["availablenow"])
+
+	var outcomes int64
+	db.Table("messages_outcomes").Where("msgid = ?", f.msgID).Count(&outcomes)
+	assert.Zero(t, outcomes, "the marked Taken is taken back")
+}
