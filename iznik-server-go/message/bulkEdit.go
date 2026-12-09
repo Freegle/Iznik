@@ -191,16 +191,19 @@ const bulkAutoTakenComment = "Auto-Expired"
 // recorded (Taken, Received or Withdrawn; a legacy Partial row does not count) is a no-op, so a
 // closed post keeps its one outcome. An expiry marker our jobs wrote is replaced by Taken.
 func recordBulkOutcomeIfComplete(db *gorm.DB, msgid uint64) {
-	var availablenow int
-	db.Table("messages").Select("availablenow").Where("id = ?", msgid).Scan(&availablenow)
-	if availablenow > 0 {
-		removeBulkAutoTaken(db, msgid)
-		return
-	}
 	// An outcome the owner recorded stands. An expiry marker our jobs wrote (Expired, or Withdrawn
 	// with the comment Auto-expired) does not: Taken replaces it, as handleOutcome does when a member
 	// records Taken on an expired post.
 	db.Transaction(func(tx *gorm.DB) error {
+		// The read is made on the primary and locks the post's row, so a completion and a
+		// put-back of the same post take turns.
+		var availablenow int
+		tx.Clauses(clause.Locking{Strength: "UPDATE"}).Table("messages").Select("availablenow").Where("id = ?", msgid).Scan(&availablenow)
+		if availablenow > 0 {
+			removeBulkAutoTaken(tx, msgid)
+			return nil
+		}
+
 		var recorded int64
 		if err := tx.Table("messages_outcomes").
 			Where("msgid = ? AND outcome != ? AND NOT (outcome = ? OR (outcome = ? AND COALESCE(comments, '') = 'Auto-expired'))",
