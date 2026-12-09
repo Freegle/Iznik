@@ -6498,7 +6498,7 @@ func holderOn(db *gorm.DB, msgid uint64, myid uint64, groups []uint64) (uint64, 
 	}
 
 	var holderName string
-	db.Table("users").Select("fullname").Where("id = ?", holder).Scan(&holderName)
+	db.Table("users").Select(utils.UserNameSQL).Where("id = ?", holder).Scan(&holderName)
 	return holder, holderName
 }
 

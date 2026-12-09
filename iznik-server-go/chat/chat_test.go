@@ -366,3 +366,18 @@ func TestGetChatNameFallsBackToFirstAndLastName(t *testing.T) {
 	db.Exec("UPDATE users SET fullname = '' WHERE id = ?", otherID)
 	assert.Equal(t, "Pat Example", getChatName(db, utils.CHAT_TYPE_USER2USER, 0, uint64(otherID), 1, 1))
 }
+
+// A moderator sees a member-to-mods chat under the member's name. A member with no fullname is
+// named from their first and last name, and reading the NULL does not raise a scan error, which
+// was Sentry GO-9K from the ModTools chat review queue.
+func TestGetChatNameForModsFallsBackToFirstAndLastName(t *testing.T) {
+	db := database.DBConn
+
+	row := map[string]interface{}{"firstname": "Pat", "lastname": "Example", "added": gorm.Expr("NOW()")}
+	require.NoError(t, db.Table("users").Create(row).Error)
+	memberID, _ := row["@id"].(int64)
+	require.NotZero(t, memberID)
+	t.Cleanup(func() { db.Exec("DELETE FROM users WHERE id = ?", memberID) })
+
+	assert.Equal(t, "Pat Example", getChatName(db, utils.CHAT_TYPE_USER2MOD, 0, uint64(memberID), 0, 1))
+}
