@@ -4828,8 +4828,14 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 	// edit?" set to No (settings.allowedits.moderated). Only a change to the post's content is
 	// refused: extending the deadline or updating the number left is not. A moderator editing the
 	// post is not affected, and nor is an edit coming through the TrashNothing partner path.
-	if isOwner && !isMod && !fromPartner && moderatedMemberMayNotEdit(db, fromuser, req.ID) && patchChangesContent(db, req) {
-		return fiber.NewError(fiber.StatusForbidden, "This community does not let moderated members edit their posts")
+	if isOwner && !isMod && !fromPartner && moderatedMemberMayNotEdit(db, fromuser, req.ID) {
+		if patchChangesContent(db, req) {
+			return fiber.NewError(fiber.StatusForbidden, "This community does not let moderated members edit their posts")
+		}
+		// Nothing in the content differs, so only the deadline and the counts are written: the
+		// subject is not rebuilt and no edit is recorded.
+		req.Item, req.Location, req.Locationid, req.Type, req.Msgtype, req.Messagetype = nil, nil, nil, nil, nil, nil
+		req.Textbody, req.Attachments, req.Lat, req.Lng, req.Subject = nil, nil, nil, nil, nil
 	}
 
 	// An automatic split's items can only be taken off the list or recounted; the
