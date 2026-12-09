@@ -1895,7 +1895,7 @@ commands:
               if node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' 2>/dev/null; then
                 sh "$FL_DIR/check.sh"
               else
-                docker run --rm -v "$FSM_DIR/..":/repo -w /repo/discourse-frontline node:22 sh check.sh
+                docker run --rm -e CI -v "$FSM_DIR/..":/repo -w /repo/discourse-frontline node:22 sh check.sh
               fi
               echo "discourse-frontline unit tests passed"
             ) > ~/test-output/monitor-fsm.out 2>&1 || RC=$?
