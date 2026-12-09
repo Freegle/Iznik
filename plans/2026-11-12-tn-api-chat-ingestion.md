@@ -1216,9 +1216,20 @@ What we found with them, the same evening:
   all post replies to Freegle members, 4 to 9 December (0.6%). Yesterday (snapshot 9 December
   04:08) has a chat message on the post, in a chat with the recipient, within 15 minutes, for 80 of
   the 81 sent before the snapshot, so TN emailed them and the log is incomplete. It cannot be a
-  witness for layer 1. The one not found, 58592041 (7 December 08:41 UTC), is still to be traced:
-  never emailed, dropped by the email path, or late. The match does not check the sender, so one of
-  the 80 (58601229) may have matched an earlier message in the same chat.
+  witness for layer 1. The one not found, 58592041 (7 December 08:41 UTC), was most likely never
+  emailed: nothing reached the recipient's chats that morning, the post was open, and no account
+  holds its sender's TN id (11207952). The match does not check the sender, so one of the 80
+  (58601229) may have matched an earlier message in the same chat.
+- **Senders the feed does not name.** On 7 December, 55 of 3,250 records had no `from_fd_user_id`,
+  and 21 had no `from_tn_username` either. 20 of those 21 came from two TN members who **do** have
+  Freegle accounts, made by the email path from their address and never stamped with `tnuserid`:
+  TN 9582105 is 43894364 (19 records, one afternoon's conversation in chat 21684342) and TN 11085495
+  is 44065623 (1). The email path delivered 15 of the 20; five of 9582105's (13:38:59, one of
+  13:43:12/13:43:37, 13:48:39, 13:54:17, 13:54:45) have no chat message though TN's log lists them,
+  to trace in Loki. **The API path would skip all 20** as `tn-sender-unknown` (3.1): no account
+  holds the TN id and the feed gives no Freegle id. So the cutover would lose messages the email
+  path delivers today, unless TN fills these fields or those accounts are stamped first
+  (`tn:backfill-user-ids`). Decision 1 sized this at about 4 a day; this one sender was 19.
 - **No unredacted record in a week of feed** (19,882 records, 1 to 8 December): neither test
   account sent any chat in that time. The format of `content` (collection times, photo links) and
   `photos` is still unseen.
@@ -1257,6 +1268,10 @@ What we found with them, the same evening:
 - **The id log leaves out mail TN sent** ("Andrew's answers", above): 80 of 81 checked arrived by
   email. Tell Andrew, and ask about 58592041 if our side does not explain it. Ids on
   request; all post replies, 4 to 9 December.
+- **Why `from_fd_user_id` and `from_tn_username` are empty** for TN 9582105 and 11085495, whose
+  members have Freegle accounts ("Andrew's answers", above). Are they cleared later, when a TN
+  account is deleted, or did TN never link the accounts? Either way the API path cannot place
+  these messages, and the email path does.
 - **Dates in the id log**, or say which window each file covers. Without them it can be checked
   only against a feed read over a wider window.
 - **Test traffic.** Our test account has had no chat in a week. Send, from a TN test account to our
