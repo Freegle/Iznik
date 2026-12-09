@@ -196,7 +196,9 @@ class ChatMessageSyncer
             }
             DeliberateSkips::record($key, (string) $plan->reason());
 
-            if ($plan->reason() === ChatMessageIngestionService::REASON_SENDER_NOT_IN_CHAT) {
+            // Decision 1 of the plan: a sender the TN id cannot place is skipped and reported, so a
+            // person can split the shared account or stamp the member's own.
+            if (in_array($plan->reason(), [ChatMessageIngestionService::REASON_SENDER_NOT_IN_CHAT, ChatMessageIngestionService::REASON_SENDER_UNKNOWN], true)) {
                 $this->reportOncePerDay($plan);
             }
         }
@@ -233,9 +235,10 @@ class ChatMessageSyncer
     }
 
     /**
-     * Sentry hears once a day that a sender TN names is not in the chat TN names. The email path
-     * files such a message on an account that does not hold the sender's TN id, so it is most likely
-     * an account two members share, which a person can split with tn:split-shared-account.
+     * Sentry hears once a day, per reason, of a sender the TN id cannot place (decision 1). One not in
+     * the chat TN names is most likely on an account two members share, which a person can split with
+     * tn:split-shared-account. One no account holds is often a member whose account the email path
+     * made from their address and nothing stamped with the TN id.
      */
     private function reportOncePerDay(ChatIngestPlan $plan): void
     {
@@ -244,8 +247,13 @@ class ChatMessageSyncer
             return;
         }
 
-        $message = "TN chat message skipped ({$reason}): user " . ($plan->context['user_id'] ?? '?')
-            . ' is not in chat ' . ($plan->context['chat_id'] ?? '?') . ', look for a shared account to split';
+        $message = $reason === ChatMessageIngestionService::REASON_SENDER_UNKNOWN
+            ? "TN chat message skipped ({$reason}): no account holds TN user " . ($plan->record->tnUserId ?: '?')
+                . ($plan->record->fdUserId !== null
+                    ? ', and Freegle user ' . $plan->record->fdUserId . ' that TN names holds another TN id or is gone: look for a shared account to split'
+                    : ', and TN names no Freegle user: look for the member\'s account to stamp')
+            : "TN chat message skipped ({$reason}): user " . ($plan->context['user_id'] ?? '?')
+                . ' is not in chat ' . ($plan->context['chat_id'] ?? '?') . ', look for a shared account to split';
         Log::warning($message, ['tn_message_id' => $plan->record->id]);
         if (function_exists('\Sentry\captureMessage')) {
             \Sentry\captureMessage($message);
