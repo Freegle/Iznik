@@ -90,3 +90,22 @@ func TestPatchMessageByTNWithAPartnerKeyIsNotRefusedForAModeratedMember(t *testi
 	require.NoError(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 }
+
+// Two locations can share a name. When the stored location is not the first of them, a form that carries the stored
+// location's own name is not a change of location.
+func TestPatchMessageFullFormWithANameSharedByTwoLocationsIsNotAChange(t *testing.T) {
+	db := database.DBConn
+	msgID, token, form := editFormFixture(t, "allowedits_dupname")
+	locName := form["location"].(string)
+
+	require.NoError(t, db.Exec("INSERT INTO locations (name, type, lat, lng) VALUES (?, 'Postcode', 55.0, -1.0)", locName).Error)
+	var dupID uint64
+	db.Raw("SELECT id FROM locations WHERE name = ? ORDER BY id DESC LIMIT 1", locName).Scan(&dupID)
+	var firstID uint64
+	db.Raw("SELECT id FROM locations WHERE name = ? ORDER BY id ASC LIMIT 1", locName).Scan(&firstID)
+	require.NotEqual(t, firstID, dupID)
+	t.Cleanup(func() { db.Exec("DELETE FROM locations WHERE id = ?", dupID) })
+	db.Exec("UPDATE messages SET locationid = ? WHERE id = ?", dupID, msgID)
+
+	assert.Equal(t, 200, patchForm(t, token, form), "the unchanged location is not refused")
+}
