@@ -336,3 +336,19 @@ func TestReplyRuleRefusedAmongNamesOnlyTheRefusedPost(t *testing.T) {
 	refused := message.ReplyRefusedAmong(db, f.replierID, []uint64{f.msgID, cleanMsg})
 	assert.Equal(t, map[uint64]bool{f.msgID: true}, refused)
 }
+
+// A poster banned from the only community of their own live post is not told they cannot reply to it: the post carries no
+// replyrefused for its owner.
+func TestReplyRuleReadPathNeverMarksTheOwnersOwnPost(t *testing.T) {
+	t.Setenv("RIPPLE_ENABLED", "true")
+	f := newReplyRuleFixture(t, "rrown")
+	db := database.DBConn
+	db.Exec("DELETE FROM messages_groups WHERE msgid = ? AND groupid = ?", f.msgID, f.otherID)
+	db.Exec("INSERT INTO users_banned (userid, groupid, byuser, date) VALUES (?, ?, ?, NOW())", f.posterID, f.homeID, f.posterID)
+	t.Cleanup(func() { db.Exec("DELETE FROM users_banned WHERE userid = ?", f.posterID) })
+
+	msgs := message.GetMessagesByIds(f.posterID, []string{fmt.Sprint(f.msgID)}, false)
+	if assert.Len(t, msgs, 1) {
+		assert.Nil(t, msgs[0].ReplyRefused, "the owner's own post is never refused")
+	}
+}
