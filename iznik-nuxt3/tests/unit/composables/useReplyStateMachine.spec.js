@@ -1537,9 +1537,9 @@ describe('handleCreateChat (via submit with logged-in user)', () => {
     expect(result.state.value).toBe(ReplyState.ERROR)
   })
 
-  it('triggers auth error when replyToPost throws 403', async () => {
+  it('triggers auth error when replyToPost throws 401', async () => {
     await setupLoggedIn()
-    const authErr = Object.assign(new Error('unauthorized'), { status: 403 })
+    const authErr = Object.assign(new Error('unauthorized'), { status: 401 })
     mockReplyToPostFn.mockRejectedValue(authErr)
 
     const { result } = mountComposable()

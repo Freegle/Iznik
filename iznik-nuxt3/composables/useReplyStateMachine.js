@@ -525,6 +525,20 @@ export function useReplyStateMachine(messageId, options = {}) {
     return `${error.message || ''} ${bodyText}`.includes('not_in_reach')
   }
 
+  // Any other 403 on a send is the server refusing this member's reply (a ban, for a page
+  // loaded before it).
+  function isReplyRefusedError(error) {
+    if (!error || isNotInReachError(error)) return false
+    return (error.status || error.response?.status) === 403
+  }
+
+  function handleReplyRefused(callback) {
+    transitionTo(ReplyState.ERROR, { event: ReplyEvent.ERROR_OCCURRED })
+    error.value = "You can't reply to this post."
+    action('reply_refused', { message_id: messageId })
+    callback?.()
+  }
+
   // Show the graceful reach explanation and keep the typed text; do NOT force a re-login.
   function handleNotInReach(callback) {
     transitionTo(ReplyState.ERROR, { event: ReplyEvent.ERROR_OCCURRED })
@@ -1072,6 +1086,11 @@ export function useReplyStateMachine(messageId, options = {}) {
         return
       }
 
+      if (isReplyRefusedError(e)) {
+        handleReplyRefused(callback)
+        return
+      }
+
       if (isAuthError(e)) {
         handleAuthError()
         callback?.()
@@ -1297,6 +1316,11 @@ export function useReplyStateMachine(messageId, options = {}) {
       // surface the graceful "closest first" message and keep the typed reply.
       if (isNotInReachError(e)) {
         handleNotInReach(callback)
+        return
+      }
+
+      if (isReplyRefusedError(e)) {
+        handleReplyRefused(callback)
         return
       }
 

@@ -423,6 +423,16 @@
               </div>
               <NoticeMessage
                 v-if="
+                  replyRefused && replyable && !replied && !message.successful
+                "
+                variant="info"
+                class="mb-2"
+                data-testid="reply-refused"
+              >
+                You can't reply to this post.
+              </NoticeMessage>
+              <NoticeMessage
+                v-if="
                   reachBlocked && replyable && !replied && !message.successful
                 "
                 variant="info"
@@ -479,7 +489,7 @@
                 </b-button>
                 <MessageInterested v-if="canMarkInterested" :id="message.id" />
                 <b-button
-                  v-if="!fromme"
+                  v-if="!fromme && !replyRefused"
                   variant="primary"
                   size="lg"
                   class="reply-button"
@@ -532,6 +542,14 @@
           <v-icon icon="handshake" />
           {{ message.promisedtoyou ? 'Promised to you' : 'Already promised' }}
         </div>
+        <NoticeMessage
+          v-if="replyRefused && replyable && !replied && !message.successful"
+          variant="info"
+          class="mb-2"
+          data-testid="reply-refused"
+        >
+          You can't reply to this post.
+        </NoticeMessage>
         <NoticeMessage
           v-if="reachBlocked && replyable && !replied && !message.successful"
           variant="info"
@@ -586,7 +604,7 @@
           </b-button>
           <MessageInterested v-if="canMarkInterested" :id="message.id" />
           <b-button
-            v-if="!fromme"
+            v-if="!fromme && !replyRefused"
             variant="primary"
             size="lg"
             class="reply-button"
@@ -831,7 +849,15 @@ const stickyAdRendered = computed(() => miscStore.stickyAdRendered)
 // ("we'll pass it on when it reaches you"). Never set for the poster's own post; inert (false)
 // until the reach engine populates rippling_reach.
 const reachBlocked = computed(
-  () => message.value?.replyeligible === false && !fromme.value
+  () =>
+    message.value?.replyeligible === false &&
+    !message.value?.replyrefused &&
+    !fromme.value
+)
+
+// A ban refuses the reply for good. The page says so once and offers no reply.
+const replyRefused = computed(
+  () => message.value?.replyrefused === true && !fromme.value
 )
 
 // When the post is due to reach here, as a sentence. Null when the API sent no

@@ -152,6 +152,15 @@
            ripples to them (the server records a rippling_held_replies row). Tell them what
            will happen so the send isn't a surprise. -->
       <NoticeMessage
+        v-if="replyRefused && !me?.deleted"
+        variant="info"
+        class="reply-card__reach-blocked"
+        data-testid="reply-refused"
+      >
+        You can't reply to this post.
+      </NoticeMessage>
+
+      <NoticeMessage
         v-if="reachBlocked && !me?.deleted"
         variant="info"
         class="reply-card__reach-blocked"
@@ -174,7 +183,7 @@
            composer-scrollable; the error notice and Send row stay pinned
            below so the primary action is never scrolled out of view, even
            in very short windows. -->
-      <div v-if="!me?.deleted" class="reply-card__composer">
+      <div v-if="!me?.deleted && !replyRefused" class="reply-card__composer">
         <div class="composer-scrollable">
           <!-- Email for logged-out users -->
           <div v-if="!me" class="composer-field">
@@ -541,7 +550,12 @@ const message = computed(() => {
 // Rippling-out reply gate (#5): the API returns replyeligible === false when the post is
 // visible to this viewer but its reach hasn't reached them yet. Gate the composer so no entry
 // path shows a reply box whose send the server-side reach check would reject.
-const reachBlocked = computed(() => message.value?.replyeligible === false)
+const reachBlocked = computed(
+  () => message.value?.replyeligible === false && !message.value?.replyrefused
+)
+
+// A ban refuses the reply for good: one plain notice, no composer.
+const replyRefused = computed(() => message.value?.replyrefused === true)
 
 // When the post is due to reach here, as a sentence. Null when the API sent no
 // estimate, in which case the notice falls back to saying only that we'll pass it on.
