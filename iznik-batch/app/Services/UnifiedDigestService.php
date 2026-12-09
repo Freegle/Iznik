@@ -854,6 +854,7 @@ class UnifiedDigestService
                  WHERE mr.msgid = ?
                    AND mr.status <> 'held'
                    AND ms.collection = 'Approved' AND ms.deleted IS NULL
+                   AND (ms.fromuser IS NULL OR u.id <> ms.fromuser)
                    AND NOT EXISTS (
                          SELECT 1 FROM messages_outcomes mo
                          WHERE mo.msgid = mr.msgid AND mo.outcome IN ('Taken', 'Received', 'Withdrawn')
