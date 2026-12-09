@@ -1210,11 +1210,15 @@ Read with the partner key from the dev environment, over the day to 18:45 UTC, a
 
 What we found with them, the same evening:
 
-- **The id log has ids only**, one a line, no header and no dates, not in order: 12,331 ids on
-  8 December, about four days. Every one in the range the feed was read over is in the feed. 76 feed
-  records in its range are **not** in the log, all post replies to Freegle members, spread across
-  4 to 8 December (0.6%). Either the log leaves some sends out or TN never emailed them; if the
-  second, the API would deliver messages the email path never did. Asked below.
+- **The id log has ids only**, one a line, no header and no dates, not in order, and it grows: it
+  started at the same id on 8 and 9 December (12,331 ids, then 14,119). Every id in it is in the
+  feed. **It leaves out mail TN sent**: 84 feed records in its range were not in it on 9 December,
+  all post replies to Freegle members, 4 to 9 December (0.6%). Yesterday (snapshot 9 December
+  04:08) has a chat message on the post, in a chat with the recipient, within 15 minutes, for 80 of
+  the 81 sent before the snapshot, so TN emailed them and the log is incomplete. It cannot be a
+  witness for layer 1. The one not found, 58592041 (7 December 08:41 UTC), is still to be traced:
+  never emailed, dropped by the email path, or late. The match does not check the sender, so one of
+  the 80 (58601229) may have matched an earlier message in the same chat.
 - **No unredacted record in a week of feed** (19,882 records, 1 to 8 December): neither test
   account sent any chat in that time. The format of `content` (collection times, photo links) and
   `photos` is still unseen.
@@ -1250,8 +1254,9 @@ What we found with them, the same evening:
   API path would replace the email TN sends today, which carries that text. Ask whether TN will serve
   it to `tn:sync` on batch-prod, the same text it already emails us. Without that, the cutover cannot
   happen and chat stays on email.
-- **The 76 feed records not in the id log** ("Andrew's answers", above): did TN email them? Ids on
-  request; all post replies, 4 to 8 December.
+- **The id log leaves out mail TN sent** ("Andrew's answers", above): 80 of 81 checked arrived by
+  email. Tell Andrew, and ask about 58592041 if our side does not explain it. Ids on
+  request; all post replies, 4 to 9 December.
 - **Dates in the id log**, or say which window each file covers. Without them it can be checked
   only against a feed read over a wider window.
 - **Test traffic.** Our test account has had no chat in a week. Send, from a TN test account to our
