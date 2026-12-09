@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Ripple;
 
+use App\Models\ChatMessage;
 use App\Services\Ripple\RippleReplyService;
 use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
@@ -170,7 +171,7 @@ class ReleaseRepliesCommand extends Command
 
         $released = 0;
         $skippedGone = 0;
-        $replies = $rows->where('type', '<>', 'Image')->count();
+        $replies = $rows->where('type', '<>', ChatMessage::TYPE_IMAGE)->count();
 
         foreach ($rows as $row) {
             if ($this->postIsGone((int) $row->msgid)) {
@@ -180,7 +181,7 @@ class ReleaseRepliesCommand extends Command
             }
             if ($dryRun) {
                 // A photo travels with its reply and is not counted again.
-                $released += $row->type === 'Image' ? 0 : 1;
+                $released += $row->type === ChatMessage::TYPE_IMAGE ? 0 : 1;
             } else {
                 $released += $svc->releaseHeldRow((int) $row->id);
             }
@@ -219,7 +220,7 @@ class ReleaseRepliesCommand extends Command
             ->join('chat_messages as cm', 'cm.id', '=', 'h.chatmsgid')
             ->where('h.msgid', $msgid)
             ->where('h.status', 'held')
-            ->where('cm.type', '<>', 'Image')
+            ->where('cm.type', '<>', ChatMessage::TYPE_IMAGE)
             ->count();
     }
 }
