@@ -583,6 +583,60 @@
       "text": "See https://github.com/Freegle/Iznik/search?q=a%20b",
       "authorTeam": false,
       "ok": true
+    },
+    {
+      "name": "a stray bracket before a poll tag",
+      "text": "Vote here [x [poll]\n* yes\n[x [/poll]",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "doubled brackets round a tag",
+      "text": "[[b]]hello",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "an unclosed bracket before a tag",
+      "text": "Like this [a [b] one",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "a bracketed number as a markdown link label",
+      "text": "See [[1]](https://www.ilovefreegle.org/help) for more.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "bare domain with an accented letter",
+      "text": "Try evilé.com now",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bare domain that starts with an accented word",
+      "text": "voilà.com",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bare domain with an umlaut",
+      "text": "bücher.com has it",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "an accented word before a full stop",
+      "text": "The café is open. Come along.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "our address, then an @ in front of it again",
+      "text": "Write to geeks@ilovefreegle.org and @geeks@ilovefreegle.org.x",
+      "authorTeam": false,
+      "ok": false
     }
   ]
 }

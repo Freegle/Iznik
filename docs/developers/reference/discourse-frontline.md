@@ -129,7 +129,7 @@ withdrawn, and the API could not be reached, so each lap tries again), `withdraw
 The API's answer to a deposit decides the local state. `Pending` means `deposited`. Any other
 state (`Sent`, `Discarded`, `Superseded`, `Sending`) closes the local row as `withdrawn`, with the
 API's state as the reason. A permanent refusal of a repeat deposit leaves a `deposited` row as it
-is. A `held` row that has not reached the API within a day becomes `withdrawn`. With
+is. With an API set up, a `held` row that has not reached it within a day becomes `withdrawn`. With
 `FRONTLINE_MODE=off` the process stays up and idle, so a restart policy does not loop, and it
 still stops promptly on SIGTERM.
 
@@ -211,9 +211,12 @@ when the helper last looked at the forum, with a warning after half an hour of s
 card (`ModSupportForumReply.vue`) shows the topic, the writer and an extract of the post, the
 short quote that the reply will carry, how many later posts there were when it was written, the
 reply in a box to edit, the helper's note, its sources and any warnings. It offers Send (when the
-API can post), Discard and Copy. If the API answers a Send or Discard with 409 or 404, another
-volunteer has already dealt with the suggestion: the card shows the API's message, offers nothing
-more to do, and the waiting count drops by one.
+API can post), Discard and Copy. If the API refuses a Send or Discard because another volunteer
+has already sent or discarded the suggestion, or it has been replaced or is gone, the card shows
+the API's message, offers nothing more to do, and the waiting count drops by one. It tells those
+refusals by the opening words of the message (`conflictMessage` in `forumreply.go`). Any other
+refusal, such as one saying someone is sending it at that moment, shows the message and leaves the
+card as it is.
 
 ## Running and evaluating it
 

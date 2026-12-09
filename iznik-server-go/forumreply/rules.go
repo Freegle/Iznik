@@ -24,11 +24,12 @@ const (
 var (
 	htmlRe = regexp.MustCompile(`<[A-Za-z/!]`)
 
-	// bracketRe finds each bracket group. A group is forum markup only when the character after it is not
+	// bracketRe finds each innermost bracket group, so a stray "[" earlier on the line cannot hide a tag.
+	// A group is forum markup only when the character after it is not
 	// "(" and its content is one of the three shapes below: a bare tag, a tag with a value, or a tag with
 	// attributes (a space, then something holding "="). Words in brackets such as "[list of options]" are not
 	// markup.
-	bracketRe     = regexp.MustCompile(`\[[^\]\n]*\]`)
+	bracketRe     = regexp.MustCompile(`\[[^\[\]\n]*\]`)
 	bbBareRe      = regexp.MustCompile(`(?i)^/?(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)$`)
 	bbValueRe     = regexp.MustCompile(`(?i)^(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)=`)
 	bbAttributeRe = regexp.MustCompile(`(?i)^(quote|details|poll|wrap|spoiler|date|img|url|list|size|color) [^=]*=`)
@@ -43,9 +44,10 @@ var (
 	wwwRe      = regexp.MustCompile(`(?i)\bwww\.[^\s<>\[\]"']+`)
 	protoRelRe = regexp.MustCompile(`(^|[\s(])//[A-Za-z0-9]`)
 
-	// domainRunRe finds each maximal run of dotted labels. bareDomainTLDs are the top-level names the
+	// domainRunRe finds each maximal run of dotted labels, in letters and digits of any script, since the
+	// forum links hosts with accented letters too. bareDomainTLDs are the top-level names the
 	// forum turns into links; the run is split into labels and read in code (see bareDomainCandidates).
-	domainRunRe    = regexp.MustCompile(`[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+`)
+	domainRunRe    = regexp.MustCompile(`[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+`)
 	bareDomainTLDs = map[string]bool{"com": true, "net": true, "org": true, "io": true, "onion": true, "co": true,
 		"tv": true, "ru": true, "cn": true, "us": true, "uk": true, "me": true, "de": true, "fr": true, "fi": true, "gov": true}
 	pathEndChars = " \t\n\r\f\v<>[]\"'"

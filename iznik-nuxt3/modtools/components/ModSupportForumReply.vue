@@ -275,11 +275,18 @@ function apiMessage(e) {
   return typeof m === 'string' && m.trim() ? m : null
 }
 
-// A 409 or 404 means another volunteer has already dealt with this suggestion. The card keeps the
-// API's message, stops offering Send and Discard, and the waiting count drops by one.
+// The API's refusals that mean the suggestion is finished: sent, discarded, replaced or gone.
+const FINISHED =
+  /^(Already sent|Already discarded|This suggestion was replaced|Suggestion not found)/
+
+// When another volunteer has already dealt with this suggestion, the card keeps the API's message,
+// stops offering Send and Discard, and the waiting count drops by one. Any other refusal leaves the
+// card as it is: someone may be sending it right now and the forum may yet refuse, and a 404 can
+// also mean the API has no such route.
 function dealtWithElsewhere(e) {
   const code = e?.response?.status
   if (code !== 409 && code !== 404) return
+  if (!FINISHED.test(apiMessage(e) || '')) return
   localStatus.value = 'Dealt with'
   emit('decided', props.suggestion.id)
 }

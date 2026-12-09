@@ -15,10 +15,11 @@ export const MAX_REPLY_CHARS = 1500
 export const MAX_GRADE = 11
 export const MAX_SENTENCE_WORDS = 30
 
-// A bracket group is forum markup when the character after it is not "(" (so a markdown link label
+// Each innermost bracket group is read, so a stray "[" earlier on the line cannot hide a tag. A
+// group is forum markup when the character after it is not "(" (so a markdown link label
 // never counts) and its content is a bare tag, a tag with a value, or a tag with attributes (a space,
 // then something holding "="). Words in brackets such as "[list of options]" are not markup.
-const BRACKET_GROUP = /\[[^\]\n]*\]/gu
+const BRACKET_GROUP = /\[[^[\]\n]*\]/gu
 const BB_BARE = /^\/?(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)$/iu
 const BB_VALUE = /^(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)=/iu
 const BB_ATTRIBUTE = /^(quote|details|poll|wrap|spoiler|date|img|url|list|size|color) [^=]*=/iu
@@ -29,9 +30,10 @@ const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>[\]"']+/giu
 const WWW_RE = /\bwww\.[^\s<>[\]"']+/giu
 const MD_TARGET = /\]\(\s*([^)\s]*)/gu
 const PROTOCOL_RELATIVE = /(^|[\s(])\/\/[A-Za-z0-9]/u
-// A bare domain is what the forum would turn into a link. Each maximal run of dotted labels is read
+// A bare domain is what the forum would turn into a link. Each maximal run of dotted labels (in
+// letters and digits of any script, since the forum links accented hosts too) is read
 // in code (bareDomainCandidates), the same way as in the Go checker.
-const DOMAIN_RUN = /[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/gu
+const DOMAIN_RUN = /[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu
 const BARE_TLDS = new Set(['com', 'net', 'org', 'io', 'onion', 'co', 'tv', 'ru', 'cn', 'us', 'uk', 'me', 'de', 'fr', 'fi', 'gov'])
 const DOMAIN_PREFIX = /[A-Za-z0-9@._%+/:-]/u
 const PATH_END = /[\t\n\f\r\v <>[\]"']/u
@@ -186,14 +188,20 @@ export function hardFailure(text, { authorInsider = false, cfg }) {
 
   // Addresses: any token that looks like one must be ours. The ones that are ours are blanked
   // before the @name check, so that a mailbox address is not read as a mention.
-  let rest = text
-  for (const token of text.split(/[\t\n\f\r ]+/)) {
+  // Only the address's own place in the text is blanked, as the Go checker does it.
+  let rest = ''
+  let last = 0
+  for (const m of text.matchAll(/[^\t\n\f\r ]+/g)) {
+    const token = m[0]
     if (!token.includes('@')) continue
     const bare = token.replace(EDGE_PUNCTUATION, '')
     if (!EMAIL_SHAPE.test(bare)) continue
     if (!bare.toLowerCase().endsWith(OWN_ADDRESS_END)) return 'email-address'
-    rest = rest.split(bare).join(' ')
+    const at = m.index + token.indexOf(bare)
+    rest += text.slice(last, at) + ' '.repeat(bare.length)
+    last = at + bare.length
   }
+  rest += text.slice(last)
   if (MENTION.test(rest)) return 'mention'
   if (PHONE.test(text)) return 'phone-number'
   if (authorInsider) {
