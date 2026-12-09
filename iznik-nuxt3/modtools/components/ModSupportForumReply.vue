@@ -186,7 +186,7 @@
       data-testid="forumreply-readonly"
     >
       {{ statusText }}
-      <ExternalLink v-if="replyUrl" :href="replyUrl"
+      <ExternalLink v-if="replyUrl && !justSent" :href="replyUrl"
         >See the reply</ExternalLink
       >
     </b-card-footer>
@@ -246,6 +246,8 @@ const replyUrl = computed(
   () => localReplyUrl.value || props.suggestion.replyurl
 )
 const canSendText = computed(() => text.value.trim().length > 0)
+// A reply sent from this card just now has its link in the notice above, so the footer does not repeat it.
+const justSent = computed(() => Boolean(result.value?.sent))
 const laterPosts = computed(() => {
   const s = props.suggestion
   return (s.lastpostnumber || 0) - (s.postnumber || 0)
@@ -391,5 +393,11 @@ onBeforeUnmount(() => {
 
 .forum-reply__button {
   white-space: normal;
+}
+
+/* A label may wrap, so that a long one does not make the card wider than a phone screen. */
+.forum-reply :deep(.badge) {
+  white-space: normal;
+  text-align: left;
 }
 </style>
