@@ -1472,9 +1472,11 @@ one community in either direction (§4a), set only via `php artisan ripple:opt-o
   the post was built under - `density_band`, `density_radius_miles`, `max_minutes_cap` (§3a).
   Bounds maintained in the same statements as the polygon writes; prod schema migrated via
   `ripple:migrate-reach-bounds-schema` (shadow copy + swap).
-- `rippling_held_replies` - one row per reply held for being outside the reach, with `dueat`
-  (§7a) and `releasedat`. Two similar names, one letter apart: `dueat` is when it becomes
-  due, `releasedat` is when it actually went.
+- `rippling_held_replies` - one row per reply held for being outside the reach, and one for
+  each photo sent with a held reply, which carries the reply's hold time so it is released or
+  dropped with it. Each row has `dueat` (§7a) and `releasedat`, two similar names one letter
+  apart: `dueat` is when it becomes due, `releasedat` is when it actually went. A count of held
+  replies leaves out rows whose chat message is an Image.
 - `messages_groups.rippled_in = 1` - marks a rippled-in copy (vs the origin membership).
   It is also how the post's **home groups** are identified, and they are a SET: `HomeGroups`
   (`iznik-server-go/message/message.go`) is every `rippled_in = 0` row, and
@@ -1798,7 +1800,7 @@ Where each question is answered once the columns are gone:
 | Map overlay, reach and rings | `POST /v1/reach/vectorize` - the grid traced back to a boundary, at a display tolerance |
 | Sandwich bounds after a write or clip | Derived from the traced grid; fallback is the grid's header bbox |
 | Which groups a reach touches (clip, retraction, crosspost count) | `POST /v1/groups/intersecting` - grid-vs-grid `Intersects`/`Within` on the shared lattice |
-| The rejection clip | `Subtract` on two grids; the row is deleted when nothing is left |
+| The rejection clip | `Subtract` on two grids; when nothing is left the row stays with an empty grid while the post is live, and is deleted once it is not |
 
 **Tracing is the inverse valve, and lives in one place** for the same reason rasterising
 does. `cellset.ToMultiPolygonWKT` walks the grid's boundary edges, taking the left turn at

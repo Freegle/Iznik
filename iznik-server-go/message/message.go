@@ -3189,8 +3189,8 @@ func ClipReachForRejectedGroup(db *gorm.DB, msgid, gid uint64) {
 		Update("rejected_groups", gorm.Expr("JSON_ARRAY_APPEND(COALESCE(rejected_groups, JSON_ARRAY()), '$', ?)", gid))
 
 	// The whole clip is grid arithmetic - read the row's cells and the
-	// group's area, subtract, write back (or delete the row when nothing
-	// remains). The sandwich inner bound is NULLed inside; the outer bound
+	// group's area, subtract and write back; the row is deleted only when
+	// nothing remains and the post is no longer live. The sandwich inner bound is NULLed inside; the outer bound
 	// stays stale-loose, a still-valid superset of the SHRUNK reach.
 	clipReachCellsOnly(db, msgid, gid)
 }
