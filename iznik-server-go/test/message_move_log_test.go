@@ -41,12 +41,14 @@ func TestMoveLogsOnBothCommunities(t *testing.T) {
 }
 
 // A community that had already deleted its copy is not one the post was moved from, so it gets
-// no Move log row, while the rippled-in copy that was live does.
+// no Move log row, while the rippled-in copy that was live and that the moderator runs does.
 func TestMoveLogSkipsDeletedCopy(t *testing.T) {
 	f := newHomeLockFixture(t, "move_log_del")
 	target := addModCommunity(t, "move_log_del_target")
 	gone := addModCommunity(t, "move_log_del_gone")
 	CreateTestMembership(t, f.modHome, target.gid, utils.ROLE_MODERATOR)
+	CreateTestMembership(t, f.modHome, f.recv, utils.ROLE_MODERATOR)
+	CreateTestMembership(t, f.modHome, gone.gid, utils.ROLE_MODERATOR)
 	db := database.DBConn
 	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, autoreposts, rippled_in, deleted) VALUES (?, ?, NOW(), 'Approved', 0, 1, 1)",
 		f.msgID, gone.gid)

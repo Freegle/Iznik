@@ -631,10 +631,11 @@ func BannedFromEveryGroupOfPost(db *gorm.DB, userid uint64, msgid uint64) bool {
 		Banned int
 	}
 
-	db.Raw("SELECT COUNT(DISTINCT mg.groupid) AS total, COUNT(DISTINCT ub.groupid) AS banned "+
-		"FROM messages_groups mg "+
-		"LEFT JOIN users_banned ub ON ub.groupid = mg.groupid AND ub.userid = ? "+
-		"WHERE mg.msgid = ? AND mg.deleted = 0", userid, msgid).Scan(&counts)
+	db.Table("messages_groups mg").
+		Select("COUNT(DISTINCT mg.groupid) AS total, COUNT(DISTINCT ub.groupid) AS banned").
+		Joins("LEFT JOIN users_banned ub ON ub.groupid = mg.groupid AND ub.userid = ?", userid).
+		Where("mg.msgid = ? AND mg.deleted = 0", msgid).
+		Scan(&counts)
 
 	return counts.Total > 0 && counts.Banned == counts.Total
 }
