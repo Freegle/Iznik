@@ -5363,9 +5363,12 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 			deleteOrphanCrops(db, req.ID)
 			recomputeBulkAvailableNow(db, req.ID)
 		} else {
-			// The edit makes every item available again, so a Taken that completion
-			// added is taken back.
-			if total > 0 {
+			// An edit that leaves an item on offer (a new item is on offer) takes back
+			// the Taken that completion added. An edit that puts nothing back leaves it.
+			var onOffer int64
+			db.Clauses(dbresolver.Write).Table("messages_bulk_items").
+				Where("msgid = ? AND available = 1 AND quantity > 0", req.ID).Count(&onOffer)
+			if onOffer > 0 {
 				removeBulkAutoTaken(db, req.ID)
 			}
 			if req.Textbody == nil {
