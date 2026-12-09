@@ -266,6 +266,7 @@ class UnifiedDigestRetryTest extends TestCase
 
         $this->assertSame(1, $rows(), 'a retried digest must not count as a second digest shown');
     }
+
     public function test_a_retried_digest_brings_its_tracking_row_up_to_date(): void
     {
         $poster = $this->createTestUser();
@@ -307,5 +308,16 @@ class UnifiedDigestRetryTest extends TestCase
             \Illuminate\Support\Carbon::parse($rows->first()->sent_at)->gt(now()->subMinutes(5)),
             'the row carries the time of the attempt that is sent'
         );
+    }
+
+    public function test_a_retried_digest_carries_no_tracking_when_tracking_is_switched_off(): void
+    {
+        [$digest] = $this->makeDigestWithContext();
+        $this->assertNotNull($digest->getTracking());
+
+        config(['freegle.mail.tracking_enabled' => false]);
+        $rebuilt = UnifiedDigest::rebuildFromDescriptor($digest->mailDescriptor());
+
+        $this->assertNull($rebuilt->getTracking());
     }
 }
