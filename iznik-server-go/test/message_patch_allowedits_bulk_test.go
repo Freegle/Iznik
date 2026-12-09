@@ -80,6 +80,66 @@ func TestPatchMessageByTNWithoutAPartnerKeyIsRefusedForAModeratedMember(t *testi
 	assert.Equal(t, int64(1), photos, "the photo is still there")
 }
 
+// On this route a textbody also sets the photos: they are deleted and fetched again from the links in it. So a
+// signed-in owner who may not change content is refused even when the text sent is the text stored, and the photo
+// stays.
+func TestPatchMessageByTNWithoutAPartnerKeyKeepsThePhotoWhenTheSameTextIsSent(t *testing.T) {
+	db := database.DBConn
+	msgID, token, _, _, _ := partnerEditFixture(t, "allowedits_tnsame")
+	tnPostID := fmt.Sprintf("tn-allowedits-same-%d", msgID)
+	db.Exec("UPDATE messages SET tnpostid = ?, textbody = 'original text' WHERE id = ?", tnPostID, msgID)
+	db.Exec("INSERT INTO messages_attachments (msgid, externaluid, externalmods) VALUES (?, ?, ?)", msgID, "freegletusd-tn-same-"+tnPostID, "{}")
+
+	body := strings.NewReader(`{"textbody":"original text"}`)
+	req := httptest.NewRequest("PATCH", "/api/message/tn/"+tnPostID+"?jwt="+token, body)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req, -1)
+	require.NoError(t, err)
+	assert.Equal(t, 403, resp.StatusCode)
+
+	var photos int64
+	db.Raw("SELECT COUNT(*) FROM messages_attachments WHERE msgid = ?", msgID).Scan(&photos)
+	assert.Equal(t, int64(1), photos, "the photo is still there")
+}
+
+// A request over several copies of one TrashNothing post changes none of them when the owner may not change one.
+func TestPatchMessageByTNWithoutAPartnerKeyChangesNoCopyWhenOneIsLocked(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("allowedits_tncopies")
+
+	freeGroup := CreateTestGroup(t, prefix+"_free")
+	lockedGroup := CreateTestGroup(t, prefix+"_locked")
+	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, ownerID, freeGroup, utils.ROLE_MEMBER)
+	CreateTestMembership(t, ownerID, lockedGroup, utils.ROLE_MEMBER)
+	_, token := CreateTestSession(t, ownerID)
+	db.Exec("UPDATE memberships SET ourPostingStatus = 'MODERATED' WHERE userid = ?", ownerID)
+	db.Exec("UPDATE `groups` SET settings = JSON_OBJECT('allowedits', JSON_OBJECT('moderated', 0, 'group', 1)) WHERE id = ?", lockedGroup)
+
+	// The copy the owner may change comes first, so it is the one a request that stopped half way would have changed.
+	freeCopy := CreateTestMessage(t, ownerID, freeGroup, "OFFER: Lamp "+prefix, 55.0, -1.0)
+	lockedCopy := CreateTestMessage(t, ownerID, lockedGroup, "OFFER: Lamp "+prefix, 55.0, -1.0)
+	require.Less(t, freeCopy, lockedCopy)
+	tnPostID := fmt.Sprintf("tn-allowedits-copies-%d", freeCopy)
+	db.Exec("UPDATE messages SET tnpostid = ? WHERE id IN (?, ?)", tnPostID, freeCopy, lockedCopy)
+
+	var before string
+	db.Raw("SELECT subject FROM messages WHERE id = ?", freeCopy).Scan(&before)
+
+	body := strings.NewReader(`{"subject":"Changed by caller"}`)
+	req := httptest.NewRequest("PATCH", "/api/message/tn/"+tnPostID+"?jwt="+token, body)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req, -1)
+	require.NoError(t, err)
+	assert.Equal(t, 403, resp.StatusCode)
+
+	for _, id := range []uint64{freeCopy, lockedCopy} {
+		var subject string
+		db.Raw("SELECT subject FROM messages WHERE id = ?", id).Scan(&subject)
+		assert.Equal(t, before, subject, "copy %d is unchanged", id)
+	}
+}
+
 // The real partner call on the same route is not refused.
 func TestPatchMessageByTNWithAPartnerKeyIsNotRefusedForAModeratedMember(t *testing.T) {
 	db := database.DBConn
