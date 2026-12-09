@@ -10,8 +10,9 @@ import (
 )
 
 // A member banned from the only community a post is on cannot reply to it in the app, as they cannot through a
-// LoveJunk link. A ban removes their membership, so the batch's banned-in-common-groups check has no common group to
-// look at and delivers the reply.
+// LoveJunk link. The rule is message.ReplyRefused: a reply is refused when the replier is banned from a community the
+// post is live on and is not an Approved member of another live community of the post that has not banned them.
+// The batch applies the same rule to the chat line.
 func TestCreateChatMessage_ReplyRefusedWhenBannedFromTheOnlyGroupOfThePost(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("replybanone")
@@ -33,8 +34,8 @@ func TestCreateChatMessage_ReplyRefusedWhenBannedFromTheOnlyGroupOfThePost(t *te
 	assert.Equal(t, int64(0), written, "a refused reply writes no chat message")
 }
 
-// A replier banned from one community of a post, who can still see the post on another it is on, may reply: the reply
-// is refused only when no community of the post is left to see it on.
+// A replier banned from one community of a post who is an Approved member of another community it is live on may
+// reply.
 func TestCreateChatMessage_ReplyAllowedWhenBannedFromOnlyOneOfTheGroupsOfThePost(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("replybantwo")

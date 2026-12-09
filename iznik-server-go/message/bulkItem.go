@@ -196,6 +196,11 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 		return fiber.NewError(fiber.StatusBadRequest, "Cannot register interest in your own post")
 	}
 
+	// A reply the rule refuses writes no interest row.
+	if ReplyRefused(db, target, req.ID) {
+		return fiber.NewError(fiber.StatusForbidden, "User banned from group")
+	}
+
 	// Validate each item belongs to this message, then split into active picks
 	// and withdrawals. Withdrawals don't need a chat room.
 	type selected struct {

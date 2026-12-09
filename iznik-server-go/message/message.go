@@ -1295,30 +1295,20 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 			})
 		}
 
-		// Banned-blocked: the viewer is banned from every group the post is on. Only run
-		// the per-message check when the viewer actually has a ban somewhere.
+		// Banned-blocked: a reply is refused by the rule in ReplyRefused. Only run the per-message
+		// check when the viewer actually has a ban somewhere.
 		var banCount int64
 		db.Table("users_banned").Where("userid = ?", myid).Count(&banCount)
 		if banCount > 0 {
-			var bannedBlocked []struct {
-				Msgid uint64 `gorm:"column:msgid"`
-			}
-			db.Table("messages_groups mg").
-				Select("mg.msgid").
-				Joins("LEFT JOIN users_banned ub ON ub.groupid = mg.groupid AND ub.userid = ?", myid).
-				Where("mg.msgid IN (?) AND mg.deleted = 0", ids).
-				Group("mg.msgid").
-				Having("COUNT(mg.groupid) = COUNT(ub.groupid)").
-				Scan(&bannedBlocked)
-			for _, b := range bannedBlocked {
-				blockedSet[b.Msgid] = true
+			for msgid := range ReplyRefusedAmong(db, myid, ids) {
+				blockedSet[msgid] = true
 
 				// A banned viewer is not waiting for the ripple, they are not
 				// getting through at all. Telling them when it would arrive would
 				// be a promise we have no intention of keeping, so drop any
 				// estimate the reach check produced for the same post.
-				delete(coverage, b.Msgid)
-				delete(finished, b.Msgid)
+				delete(coverage, msgid)
+				delete(finished, msgid)
 			}
 		}
 
