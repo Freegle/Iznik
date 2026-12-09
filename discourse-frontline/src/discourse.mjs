@@ -56,7 +56,9 @@ export function createDiscourse(cfg, { fetchFn = fetch, sleep = (ms) => new Prom
         throw new DiscourseError(`${path}: ${e.message}`, 0)
       }
       if (resp.status === 429 && attempt < 4) {
-        const asked = Number(resp.headers.get('Retry-After'))
+        // The forum says how long to wait in the header, or only in the body (extras.wait_seconds).
+        const body = await resp.json().catch(() => null)
+        const asked = Number(resp.headers.get('Retry-After')) || Number(body?.extras?.wait_seconds)
         await sleep(Math.min(Number.isFinite(asked) && asked > 0 ? asked * 1000 : wait, 60000))
         wait *= 2
         continue
