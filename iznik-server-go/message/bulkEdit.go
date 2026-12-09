@@ -189,7 +189,9 @@ const bulkAutoTakenComment = "Auto-Expired"
 // legacy stats pipeline (heatmap, happiness, V1 readers). Called after either
 // recompute path. Idempotent: a second call when the post already has an outcome its owner
 // recorded (Taken, Received or Withdrawn; a legacy Partial row does not count) is a no-op, so a
-// closed post keeps its one outcome. An expiry marker our jobs wrote is replaced by Taken.
+// closed post keeps its one outcome. An expiry marker our jobs wrote is replaced by Taken. When
+// items are available again it takes back the Taken it added (removeBulkAutoTaken) and leaves a
+// Taken the owner recorded.
 func recordBulkOutcomeIfComplete(db *gorm.DB, msgid uint64) {
 	// An outcome the owner recorded stands. An expiry marker our jobs wrote (Expired, or Withdrawn
 	// with the comment Auto-expired) does not: Taken replaces it, as handleOutcome does when a member
