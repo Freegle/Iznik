@@ -164,6 +164,71 @@ func (f *fakeForumHelper) postedCount() int {
 	return len(f.posted)
 }
 
+// The handler holds the fake's lock while it serves a request, and a dropped connection sends nothing
+// back to order the two sides. So a test reads and changes the fake only through these.
+
+// setMode says how the fake answers a post from now on.
+func (f *fakeForumHelper) setMode(mode string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.postMode = mode
+}
+
+// failTopic makes the topic check fail, or work again.
+func (f *fakeForumHelper) failTopic(fail bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.topicFail = fail
+}
+
+// editTopic changes one topic's state.
+func (f *fakeForumHelper) editTopic(id uint64, fn func(tp *fakeTopic)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn(f.topics[id])
+}
+
+// setPosts replaces the posts the fake shows in a topic.
+func (f *fakeForumHelper) setPosts(id uint64, posts []fakePost) {
+	f.editTopic(id, func(tp *fakeTopic) { tp.posts = posts })
+}
+
+// postsOf returns a copy of the posts in a topic.
+func (f *fakeForumHelper) postsOf(id uint64) []fakePost {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]fakePost(nil), f.topics[id].posts...)
+}
+
+// postedAt returns the i-th post the fake was asked to make.
+func (f *fakeForumHelper) postedAt(i int) recordedPost {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.posted[i]
+}
+
+// topicKey returns the key and username the i-th topic check carried.
+func (f *fakeForumHelper) topicKey(i int) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.topicKeys[i]
+}
+
+// nextID returns the id of the last post the fake made, which the next one follows.
+func (f *fakeForumHelper) nextID() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.nextPost
+}
+
+// setOnTopic sets what runs while a topic check is being answered. It runs with the fake locked, so
+// it must not call these helpers.
+func (f *fakeForumHelper) setOnTopic(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onTopic = fn
+}
+
 func frCall(t *testing.T, method, path, token, key string, body interface{}) (int, map[string]interface{}, string) {
 	var reader io.Reader
 	if body != nil {
@@ -829,7 +894,7 @@ func TestForumReplySendPostsTheEditedText(t *testing.T) {
 	assert.Equal(t, s.srv.URL+fmt.Sprintf("/p/%d", postID), body["replyurl"])
 
 	require.Equal(t, 1, s.f.postedCount())
-	p := s.f.posted[0]
+	p := s.f.postedAt(0)
 	assert.Equal(t, frHelperKey, p.apiKey)
 	assert.False(t, p.hasUsername, "no Api-Username may be sent, so the key alone decides who posts")
 	assert.EqualValues(t, s.topic, p.body["topic_id"])
@@ -838,8 +903,8 @@ func TestForumReplySendPostsTheEditedText(t *testing.T) {
 	for k := range p.body {
 		assert.Contains(t, []string{"topic_id", "raw", "reply_to_post_number"}, k, "nothing else in the request can pick the account")
 	}
-	assert.Contains(t, s.f.topicKeys[0], frHelperKey+"|")
-	assert.True(t, strings.HasSuffix(s.f.topicKeys[0], "|"), "the topic check sends no Api-Username either")
+	assert.Contains(t, s.f.topicKey(0), frHelperKey+"|")
+	assert.True(t, strings.HasSuffix(s.f.topicKey(0), "|"), "the topic check sends no Api-Username either")
 
 	r := frRow(t, s.id)
 	assert.Equal(t, "Sent", r["status"])
@@ -860,7 +925,7 @@ func TestForumReplySendUsesTheStoredTextAndSkipsReplyToForTheFirstPost(t *testin
 	code, body, raw := s.send(t, nil)
 	require.Equal(t, 200, code, raw)
 	assert.Equal(t, true, body["sent"])
-	p := s.f.posted[0]
+	p := s.f.postedAt(0)
 	_, has := p.body["reply_to_post_number"]
 	assert.False(t, has)
 	assert.True(t, strings.HasSuffix(p.body["raw"].(string), "\n\nThe stored suggestion."))
@@ -899,7 +964,7 @@ func TestForumReplySendChecksTheTopic(t *testing.T) {
 	s := newSendFixture(t, nil, 3)
 
 	// Someone has replied since.
-	s.f.topics[s.topic].highest = 5
+	s.f.editTopic(s.topic, func(tp *fakeTopic) { tp.highest = 5 })
 	_, body, _ := s.send(t, nil)
 	assert.Equal(t, false, body["sent"])
 	assert.Equal(t, "overtaken", body["reason"])
@@ -917,9 +982,9 @@ func TestForumReplySendRefusesAClosedTopicEvenWithForce(t *testing.T) {
 	for _, mode := range []string{"closed", "archived"} {
 		s := newSendFixture(t, nil, 3)
 		if mode == "closed" {
-			s.f.topics[s.topic].closed = true
+			s.f.editTopic(s.topic, func(tp *fakeTopic) { tp.closed = true })
 		} else {
-			s.f.topics[s.topic].archived = true
+			s.f.editTopic(s.topic, func(tp *fakeTopic) { tp.archived = true })
 		}
 		for _, force := range []bool{false, true} {
 			_, body, _ := s.send(t, map[string]interface{}{"force": force})
@@ -932,7 +997,7 @@ func TestForumReplySendRefusesAClosedTopicEvenWithForce(t *testing.T) {
 
 func TestForumReplySendWhenTheTopicCannotBeChecked(t *testing.T) {
 	s := newSendFixture(t, nil, 3)
-	s.f.topicFail = true
+	s.f.failTopic(true)
 
 	_, body, _ := s.send(t, nil)
 	assert.Equal(t, false, body["sent"])
@@ -941,12 +1006,12 @@ func TestForumReplySendWhenTheTopicCannotBeChecked(t *testing.T) {
 
 	// An unknown topic (404) is a failed check too.
 	delete(s.f.topics, s.topic)
-	s.f.topicFail = false
+	s.f.failTopic(false)
 	_, body, _ = s.send(t, nil)
 	assert.Equal(t, "unchecked", body["reason"])
 
 	// Force is the volunteer saying they know.
-	s.f.topicFail = true
+	s.f.failTopic(true)
 	_, body, raw := s.send(t, map[string]interface{}{"force": true})
 	assert.Equal(t, true, body["sent"], raw)
 	assert.Equal(t, 1, s.f.postedCount())
@@ -954,7 +1019,7 @@ func TestForumReplySendWhenTheTopicCannotBeChecked(t *testing.T) {
 
 func TestForumReplySendBackToPendingWhenTheForumRefuses(t *testing.T) {
 	s := newSendFixture(t, nil, 3)
-	s.f.postMode = "refuse"
+	s.f.setMode("refuse")
 
 	_, body, raw := s.send(t, nil)
 	assert.Equal(t, false, body["sent"], raw)
@@ -967,7 +1032,7 @@ func TestForumReplySendBackToPendingWhenTheForumRefuses(t *testing.T) {
 	assert.Nil(t, r["reply"])
 
 	// And it can be sent once the forum is happy.
-	s.f.postMode = "ok"
+	s.f.setMode("ok")
 	_, body, raw = s.send(t, nil)
 	assert.Equal(t, true, body["sent"], raw)
 }
@@ -975,7 +1040,7 @@ func TestForumReplySendBackToPendingWhenTheForumRefuses(t *testing.T) {
 func TestForumReplySendUnknownOutcomeIsNeverRepeatedBlind(t *testing.T) {
 	for _, mode := range []string{"fivexx", "noid"} {
 		s := newSendFixture(t, nil, 3)
-		s.f.postMode = mode
+		s.f.setMode(mode)
 
 		_, body, raw := s.send(t, nil)
 		assert.Equal(t, false, body["sent"], raw)
@@ -991,7 +1056,7 @@ func TestForumReplySendUnknownOutcomeIsNeverRepeatedBlind(t *testing.T) {
 
 		// Later, when the forum cannot be asked, it is still not repeated, even with force.
 		database.DBConn.Exec("UPDATE forum_reply_suggestions SET decided_at = ? WHERE id = ?", time.Now().Add(-5*time.Minute), s.id)
-		s.f.topicFail = true
+		s.f.failTopic(true)
 		for _, force := range []bool{false, true} {
 			_, body, _ = s.send(t, map[string]interface{}{"force": force})
 			assert.Equal(t, "unconfirmed", body["reason"], mode)
@@ -1003,7 +1068,7 @@ func TestForumReplySendUnknownOutcomeIsNeverRepeatedBlind(t *testing.T) {
 
 func TestForumReplySendRecoversAPostThatArrivedButWasNotConfirmed(t *testing.T) {
 	s := newSendFixture(t, nil, 3)
-	s.f.postMode = "drop"
+	s.f.setMode("drop")
 
 	_, body, raw := s.send(t, nil)
 	assert.Equal(t, false, body["sent"], raw)
@@ -1013,7 +1078,7 @@ func TestForumReplySendRecoversAPostThatArrivedButWasNotConfirmed(t *testing.T) 
 
 	// The forum did get the post. Once the attempt is old enough, the next Send finds it and does not post again.
 	database.DBConn.Exec("UPDATE forum_reply_suggestions SET decided_at = ? WHERE id = ?", time.Now().Add(-2*time.Minute), s.id)
-	s.f.postMode = "ok"
+	s.f.setMode("ok")
 	code, body, raw := s.send(t, nil)
 	require.Equal(t, 200, code, raw)
 	assert.Equal(t, true, body["sent"], raw)
@@ -1021,19 +1086,19 @@ func TestForumReplySendRecoversAPostThatArrivedButWasNotConfirmed(t *testing.T) 
 	assert.Equal(t, 1, s.f.postedCount(), "no second post")
 	r := frRow(t, s.id)
 	assert.Equal(t, "Sent", r["status"])
-	assert.EqualValues(t, s.f.topics[s.topic].posts[0].ID, *r["forumpostid"].(*uint64))
+	assert.EqualValues(t, s.f.postsOf(s.topic)[0].ID, *r["forumpostid"].(*uint64))
 	assert.EqualValues(t, body["forumpostid"], *r["forumpostid"].(*uint64))
 	assert.Nil(t, r["statusreason"])
 }
 
 func TestForumReplySendRetriesAnUnconfirmedPostThatNeverArrived(t *testing.T) {
 	s := newSendFixture(t, nil, 3)
-	s.f.postMode = "fivexx"
+	s.f.setMode("fivexx")
 	s.send(t, nil)
 	require.Equal(t, 1, s.f.postedCount())
 
 	database.DBConn.Exec("UPDATE forum_reply_suggestions SET decided_at = ? WHERE id = ?", time.Now().Add(-2*time.Minute), s.id)
-	s.f.postMode = "ok"
+	s.f.setMode("ok")
 	_, body, raw := s.send(t, nil)
 	assert.Equal(t, true, body["sent"], raw)
 	assert.Nil(t, body["recovered"])
@@ -1044,11 +1109,11 @@ func TestForumReplySendRetriesAnUnconfirmedPostThatNeverArrived(t *testing.T) {
 func TestForumReplySendIgnoresAnEarlierHelperPost(t *testing.T) {
 	s := newSendFixture(t, map[string]interface{}{"postnumber": 5, "lastpostnumber": 5}, 5)
 	// The helper's own older post, and someone else's newer one, are not a sign that this attempt arrived.
-	s.f.topics[s.topic].posts = []fakePost{{ID: 11, Username: "helper_bot", Number: 2}, {ID: 12, Username: "Someone_Else", Number: 5}}
-	s.f.postMode = "fivexx"
+	s.f.setPosts(s.topic, []fakePost{{ID: 11, Username: "helper_bot", Number: 2}, {ID: 12, Username: "Someone_Else", Number: 5}})
+	s.f.setMode("fivexx")
 	s.send(t, nil)
 	database.DBConn.Exec("UPDATE forum_reply_suggestions SET decided_at = ? WHERE id = ?", time.Now().Add(-2*time.Minute), s.id)
-	s.f.postMode = "ok"
+	s.f.setMode("ok")
 	_, body, raw := s.send(t, nil)
 	assert.Equal(t, true, body["sent"], raw)
 	assert.Nil(t, body["recovered"])
@@ -1056,9 +1121,9 @@ func TestForumReplySendIgnoresAnEarlierHelperPost(t *testing.T) {
 
 	// The helper's name is matched without regard to case.
 	s2 := newSendFixture(t, nil, 3)
-	s2.f.postMode = "drop"
+	s2.f.setMode("drop")
 	s2.send(t, nil)
-	s2.f.topics[s2.topic].posts[0].Username = strings.ToLower(frHelper)
+	s2.f.editTopic(s2.topic, func(tp *fakeTopic) { tp.posts[0].Username = strings.ToLower(frHelper) })
 	database.DBConn.Exec("UPDATE forum_reply_suggestions SET decided_at = ? WHERE id = ?", time.Now().Add(-2*time.Minute), s2.id)
 	_, body, _ = s2.send(t, nil)
 	assert.Equal(t, true, body["recovered"])
@@ -1114,7 +1179,7 @@ func TestForumReplyAccountCannotBeChosenByTheRequest(t *testing.T) {
 	// Fields a caller might add to steer the post are not read.
 	code, _, raw := s.send(t, map[string]interface{}{"username": "Someone_Else", "api_username": "system", "topic_id": 1, "raw": "other", "reply_to_post_number": 1})
 	require.Equal(t, 200, code, raw)
-	p := s.f.posted[0]
+	p := s.f.postedAt(0)
 	assert.False(t, p.hasUsername)
 	assert.Equal(t, frHelperKey, p.apiKey)
 	assert.EqualValues(t, s.topic, p.body["topic_id"])
@@ -1166,7 +1231,7 @@ func TestForumReplyDiscardClearsTheStatusReason(t *testing.T) {
 
 func TestForumReplySendTreatsARedirectAsARefusal(t *testing.T) {
 	s := newSendFixture(t, nil, 3)
-	s.f.postMode = "redirect"
+	s.f.setMode("redirect")
 
 	_, body, raw := s.send(t, nil)
 	assert.Equal(t, false, body["sent"], raw)
@@ -1178,7 +1243,7 @@ func TestForumReplySendTreatsARedirectAsARefusal(t *testing.T) {
 	assert.Equal(t, 1, s.f.postedCount())
 
 	// It is not stuck: once the forum is right, the same row sends.
-	s.f.postMode = "ok"
+	s.f.setMode("ok")
 	_, body, raw = s.send(t, nil)
 	assert.Equal(t, true, body["sent"], raw)
 }
@@ -1200,8 +1265,8 @@ func TestForumReplyRecoveryIgnoresAHelperPostFromBeforeTheAttempt(t *testing.T) 
 	frUnconfirmed(t, s, nil)
 	// The helper posted on this topic an hour ago, after the suggestion's last post number but long before
 	// this attempt. It is not this attempt's post.
-	s.f.topics[s.topic].posts = []fakePost{{ID: 77, Username: frHelper, Number: 4,
-		CreatedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)}}
+	s.f.setPosts(s.topic, []fakePost{{ID: 77, Username: frHelper, Number: 4,
+		CreatedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)}})
 
 	_, body, raw := s.send(t, nil)
 	assert.Equal(t, true, body["sent"], raw)
@@ -1215,8 +1280,8 @@ func TestForumReplyRecoveryIgnoresAPostAnotherRowAlreadyRecorded(t *testing.T) {
 	frUnconfirmed(t, s, nil)
 	_, otherPost := frIDs()
 	frInsert(t, s.topic, otherPost, "Sent", map[string]interface{}{"forumpostid": 88, "postnumber": 4, "lastpostnumber": 4})
-	s.f.topics[s.topic].posts = []fakePost{{ID: 88, Username: frHelper, Number: 4,
-		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}}
+	s.f.setPosts(s.topic, []fakePost{{ID: 88, Username: frHelper, Number: 4,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}})
 
 	_, body, raw := s.send(t, nil)
 	assert.Equal(t, true, body["sent"], raw)
@@ -1228,8 +1293,8 @@ func TestForumReplyRecoveryIgnoresAPostAnotherRowAlreadyRecorded(t *testing.T) {
 func TestForumReplyRecoveryAcceptsAPostMadeDuringTheAttempt(t *testing.T) {
 	s := newSendFixture(t, nil, 3)
 	frUnconfirmed(t, s, nil)
-	s.f.topics[s.topic].posts = []fakePost{{ID: 99, Username: frHelper, Number: 4,
-		CreatedAt: time.Now().Add(-5 * time.Minute).UTC().Format(time.RFC3339Nano)}}
+	s.f.setPosts(s.topic, []fakePost{{ID: 99, Username: frHelper, Number: 4,
+		CreatedAt: time.Now().Add(-5 * time.Minute).UTC().Format(time.RFC3339Nano)}})
 
 	_, body, raw := s.send(t, nil)
 	assert.Equal(t, true, body["recovered"], raw)
@@ -1240,12 +1305,12 @@ func TestForumReplyRecoveryAcceptsAPostMadeDuringTheAttempt(t *testing.T) {
 func TestForumReplyRecoveryAnswers409WhenTheRowChangedUnderIt(t *testing.T) {
 	s := newSendFixture(t, nil, 3)
 	frUnconfirmed(t, s, nil)
-	s.f.topics[s.topic].posts = []fakePost{{ID: 99, Username: frHelper, Number: 4,
-		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}}
+	s.f.setPosts(s.topic, []fakePost{{ID: 99, Username: frHelper, Number: 4,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}})
 	// Someone discards the row while the topic is being checked.
-	s.f.onTopic = func() {
+	s.f.setOnTopic(func() {
 		database.DBConn.Exec("UPDATE forum_reply_suggestions SET status = 'Discarded' WHERE id = ?", s.id)
-	}
+	})
 
 	code, _, raw := s.send(t, nil)
 	assert.Equal(t, 409, code, raw)
@@ -1258,7 +1323,7 @@ func TestForumReplyRecoveryAnswers409WhenTheRowChangedUnderIt(t *testing.T) {
 func TestForumReplySendOnlyOnePressWinsWithForce(t *testing.T) {
 	s := newSendFixture(t, nil, 3)
 	// Someone replied since, so only force gets past the topic check.
-	s.f.topics[s.topic].highest = 5
+	s.f.editTopic(s.topic, func(tp *fakeTopic) { tp.highest = 5 })
 
 	var wg sync.WaitGroup
 	var sentCount int64
@@ -1304,7 +1369,7 @@ func TestForumReplySendStoresAndPostsTheNormalisedText(t *testing.T) {
 	code, body, raw := s.send(t, map[string]interface{}{"text": "Open Settings, then​ Email.\r\nThanks."})
 	require.Equal(t, 200, code, raw)
 	assert.Equal(t, true, body["sent"])
-	assert.True(t, strings.HasSuffix(s.f.posted[0].body["raw"].(string), "\n\nOpen Settings, then Email.\nThanks."))
+	assert.True(t, strings.HasSuffix(s.f.postedAt(0).body["raw"].(string), "\n\nOpen Settings, then Email.\nThanks."))
 	assert.Equal(t, "Open Settings, then Email.\nThanks.", *frRow(t, s.id)["reply"].(*string))
 
 	// A phone number cannot be hidden with odd spaces.
@@ -1439,8 +1504,8 @@ func TestForumReplyRecoveryRefusedWhileAnotherRowOfTheTopicIsSending(t *testing.
 	_, otherPost := frIDs()
 	other := frInsert(t, s.topic, otherPost, "Sending", map[string]interface{}{"postnumber": 5, "lastpostnumber": 5,
 		"decided_at": time.Now(), "decidedby": s.userID, "reply": "In flight."})
-	s.f.topics[s.topic].posts = []fakePost{{ID: 99, Username: frHelper, Number: 4,
-		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}}
+	s.f.setPosts(s.topic, []fakePost{{ID: 99, Username: frHelper, Number: 4,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}})
 
 	_, body, raw := s.send(t, nil)
 	assert.Equal(t, false, body["sent"], raw)
@@ -1458,7 +1523,7 @@ func TestForumReplyAPostJustMadeIsRecordedOnItsOwnRow(t *testing.T) {
 	// Another row wrongly records the id the forum is about to hand out. The row that is sent must still
 	// end up Sent with its post, or a later Send would post the same reply again.
 	_, otherPost := frIDs()
-	taken := s.f.nextPost + 1
+	taken := s.f.nextID() + 1
 	other := frInsert(t, s.topic, otherPost, "Sent", map[string]interface{}{"forumpostid": taken, "postnumber": 2, "lastpostnumber": 2})
 
 	_, body, raw := s.send(t, nil)
