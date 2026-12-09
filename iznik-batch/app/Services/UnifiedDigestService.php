@@ -2668,17 +2668,28 @@ class UnifiedDigestService
         // offered. The cursor still only moves forward (updateDigestTracker). A member whose
         // window is under the cap, or whose cursor is recent, reads exactly as before, and the
         // immediate mode keeps its own group cursors and is not touched.
+        $skipFrom = null;
         if ($mode !== self::MODE_IMMEDIATE
             && $tracker->lastmsgdate
             && $posts->count() >= self::DIGEST_LOAD_CAP
             && $tracker->lastmsgdate < now()->subHours(self::DIGEST_SKIP_AHEAD_HOURS)) {
+            $skipFrom = now()->subHours(self::DIGEST_SKIP_AHEAD_HOURS);
+            // Leave room for the carried and held-back ids, which are merged in below and share
+            // the cap: otherwise they would push the newest window rows out.
+            $room = max(1, self::DIGEST_LOAD_CAP
+                - count($tracker->carryover ?? []) - count($tracker->held_back ?? []));
             $posts = $armFor()
-                ->where('messages_groups.arrival', '>=', now()->subHours(self::DIGEST_SKIP_AHEAD_HOURS))
+                ->where('messages_groups.arrival', '>=', $skipFrom)
                 ->reorder('messages_groups.arrival', 'desc')
-                ->limit(self::DIGEST_LOAD_CAP)
+                ->orderBy('messages.id', 'desc')
+                ->limit($room)
                 ->get()
                 ->reverse()
                 ->values();
+            \Illuminate\Support\Facades\Log::info('Digest window skipped ahead for a backlogged member', [
+                'mode' => $mode,
+                'rows_in_last_window' => $posts->count(),
+            ]);
         }
 
         // Loading the carried posts is NOT showing them first: newPostsFirst() sinks them below
@@ -2724,7 +2735,13 @@ class UnifiedDigestService
             ->values();
 
         if ($rows->isEmpty()) {
-            return $none;
+            // Skipped ahead and nothing arrived in the last day: move the cursor to the start of
+            // that day, or it stays behind and every run reads the full window again.
+            return $skipFrom === null ? $none : [
+                'posts' => collect(),
+                'held' => [],
+                'examined' => ['id' => $tracker->lastmsgid, 'arrival' => $skipFrom],
+            ];
         }
 
         // The cursor goes to the newest row examined, held back or not. Anything held back that
