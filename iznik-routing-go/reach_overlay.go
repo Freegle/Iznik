@@ -229,19 +229,24 @@ func (ov *Overlay) compactChains(endB []NodeID, offA, offB []uint16, snappable *
 	words := (n + 63) / 64
 	ov.keptBits = make([]uint64, words)
 	ov.keptCount = make([]uint32, words)
-	kept := 0
+	kept, absorbed, snapOnly := 0, 0, 0
 	for v := 0; v < n; v++ {
 		r := ov.Ref[v]
 		if r&refAbsorbed == 0 {
 			continue
 		}
+		absorbed++
 		if r == refDropped || !chainKept(offA[v], offB[v], snappable, NodeID(v)) {
 			ov.Ref[v] = refDropped
 			continue
 		}
+		if offA[v] == offUnusable && offB[v] == offUnusable {
+			snapOnly++
+		}
 		ov.keptBits[v>>6] |= 1 << uint(v&63)
 		kept++
 	}
+	log.Printf("reach: chain tables keep %d of %d absorbed nodes (%d of them only because they are drive-snappable)", kept, absorbed, snapOnly)
 	run := uint32(0)
 	for w := range ov.keptBits {
 		ov.keptCount[w] = run

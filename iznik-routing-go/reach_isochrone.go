@@ -121,13 +121,11 @@ func (ov *Overlay) expandChains(out map[NodeID]float32, limit float32) {
 			}
 		}
 		if best <= limit {
-			id := NodeID(v)
-			if cur, ok := out[id]; !ok || best < cur {
-				out[id] = best
+			if cur, ok := out[v]; !ok || best < cur {
+				out[v] = best
 			}
 		}
 	}
-
 }
 
 // refineOriginChain overlays the direct along-chain arrivals from a mid-chain

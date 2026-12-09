@@ -18,7 +18,7 @@ import (
 
 // fragmentGraph is one large drive component (so smaller fragments are not
 // drive-snappable) with, beside it, small drive fragments with chain nodes,
-// one-way chains, walk-only chains and a one-way chain that no car can enter.
+// one-way chains and walk-only chains.
 func fragmentGraph() *Graph {
 	var nodes []RawNodeSpec
 	var ways []RawWaySpec
@@ -96,6 +96,9 @@ func requireChainTablesMatchFull(t *testing.T, g *Graph) (kept, dropped int) {
 			}
 		} else {
 			dropped++
+			if g.DriveSnappable != nil && g.DriveSnappable.Get(int(v)) {
+				t.Fatalf("node %d is drive-snappable but its chain entry was dropped", v)
+			}
 			if ov.ChainA(v) != 0 || ov.ChainB(v) != 0 {
 				t.Fatalf("node %d is dropped but still reports chain ends", v)
 			}
@@ -193,6 +196,60 @@ func TestChainTablesFragments(t *testing.T) {
 		t.Fatalf("fixture must exercise both outcomes: kept %d, dropped %d", kept, dropped)
 	}
 	requireExpandChainsMatch(t, g, 40)
+}
+
+// The rule keeps a node with no usable offset when it is drive-snappable. The
+// UK graph has no such node (every absorbed drive node is reachable from an end
+// of its chain), so a graph that has one cannot be built from ways; the rule is
+// checked on its own.
+func TestChainKeptRule(t *testing.T) {
+	snap := NewBitset(10)
+	snap.Set(3)
+	if !chainKept(offUnusable, offUnusable, snap, 3) {
+		t.Fatal("a drive-snappable node with no usable offset must be kept")
+	}
+	if chainKept(offUnusable, offUnusable, snap, 4) {
+		t.Fatal("a non-snappable node with no usable offset must be dropped")
+	}
+	if !chainKept(0, offUnusable, snap, 4) || !chainKept(offUnusable, 7, snap, 4) {
+		t.Fatal("a node with a usable offset from either end must be kept")
+	}
+	if !chainKept(offUnusable, offUnusable, nil, 4) {
+		t.Fatal("with no snappable set every absorbed node is kept")
+	}
+}
+
+// Real labels on Bristol: expand the junction arrivals of a label query over
+// the compact tables and over the full ones, and require the same map.
+func TestChainTablesRealLabelsBristol(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short mode")
+	}
+	g, eng := buildBristolEngine(t)
+	full, endB, offA, offB := buildOverlayFull(g)
+	for _, c := range [][3]float64{{51.4545, -2.5879, 900}, {51.49, -2.59, 600}, {51.46, -2.52, 1200}} {
+		lbl := eng.QueryLabels(c[0], c[1], float32(c[2]))
+		reached := eng.ReachedNodes(lbl, float32(c[2]))
+		in := map[NodeID]float32{}
+		for v, a := range reached {
+			if eng.Ov.IdxOf(v) != 0 {
+				in[v] = a
+			}
+		}
+		want := map[NodeID]float32{}
+		got := map[NodeID]float32{}
+		for k, v := range in {
+			want[k], got[k] = v, v
+		}
+		referenceExpandChains(full, endB, offA, offB, want, float32(c[2]))
+		eng.Ov.expandChains(got, float32(c[2]))
+		if !reflect.DeepEqual(want, got) {
+			t.Fatalf("origin %v: expanded chains differ (%d vs %d nodes)", c, len(want), len(got))
+		}
+		if len(got) <= len(in) {
+			t.Fatalf("origin %v: no chain nodes were expanded", c)
+		}
+	}
 }
 
 func TestChainTablesBristol(t *testing.T) {
