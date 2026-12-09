@@ -17,6 +17,9 @@ covers:
   - discourse-frontline/src/llm/prompt.mjs
   - discourse-frontline/src/kb/index.mjs
   - discourse-frontline/src/kb/code.mjs
+  - discourse-frontline/src/run-loop.mjs
+  - discourse-frontline/README.md
+  - discourse-frontline/test/fixtures/reply_texts.json
   - discourse-frontline/bin/frontline.mjs
   - discourse-frontline/eval/**
   - iznik-server-go/forumreply/**
@@ -86,53 +89,88 @@ The lap is in `src/pipeline.mjs`, and the README lists its steps. In short:
 
 1. The forum's own category list decides what may be read. Only categories the forum does not
    restrict are read, less `FRONTLINE_SKIP_CATEGORIES`.
-2. Each new post is kept or set aside by rule (`src/prefilter.mjs`). Private messages and posts in
-   categories that are not allowed are never stored.
-3. A thread is looked at once its newest post has settled (`FRONTLINE_SETTLE_MINUTES`), so a burst
-   of replies is read as one.
-4. The writer is classified as support or not: the settings, then the forum's staff flag, then the
+2. The first lap reads back the last month (`FRONTLINE_RETENTION_DAYS`) and keeps it as context,
+   so the helper knows what was said before it started. It looks at none of it.
+3. Each new post is kept or set aside by rule (`src/prefilter.mjs`). Only regular, visible posts
+   are kept: private messages, posts in categories that are not allowed, whispers, small actions
+   such as closing a topic, and posts the forum has hidden or deleted are never stored.
+4. A thread is looked at once its newest post has settled (`FRONTLINE_SETTLE_MINUTES`), so a burst
+   of replies is read as one. Just before that, the thread is refreshed from the forum: a topic
+   that is gone or no longer readable is forgotten, edited posts are updated, and a post the forum
+   no longer lists is deleted if it is gone or hidden. If the forum cannot be reached the post
+   counts as an attempt.
+5. The writer is classified as support or not: the settings, then the forum's staff flag, then the
    API. If nobody can say, the writer counts as support for that draft, so an unknown writer is
    never sent to the mailbox.
-5. One agent run builds the reply from the thread and what the tools find (`src/context.mjs`,
-   `src/llm/prompt.mjs`).
-6. `src/checks.mjs` tests the draft. Hard failures drop it. Soft ones become warnings the volunteer
+6. One agent run builds the reply from the thread and what the tools find (`src/context.mjs`,
+   `src/llm/prompt.mjs`). The model says which post in the thread its reply answers, so the quote,
+   the writer and the support-side check follow that post. It may also decide that a reply already
+   waiting for a volunteer should stay, in which case that suggestion is refreshed rather than
+   replaced.
+7. `src/checks.mjs` tests the draft. Hard failures drop it. Soft ones become warnings the volunteer
    sees.
-7. The suggestion is deposited with the API. A newer one for the same topic replaces an older one.
+8. The suggestion is deposited with the API. A newer one for the same topic replaces an older one.
    When the helper account posts in the topic, or the model decides there is nothing to say, an
    open suggestion is withdrawn.
 
 Daily limits on tokens, drafts, and drafts for one topic stop a bad day getting expensive.
 
+In the service a suggestion is `held` (not yet at the API), `deposited`, `closing` (to be
+withdrawn, and the API could not be reached, so each lap tries again), `withdrawn`, `replaced` or
+`refused` (the API will never take it). The README describes each.
+
 ## Where suggestions live and for how long
 
 - **MySQL:** the `forum_reply_suggestions` table, written only by the Go API
   ([`iznik-server-go/forumreply`](../../../iznik-server-go/forumreply/forumreply.go)). One row per
-  post looked at, kept 31 days. The batch command `discourse:purge-suggestions` deletes older rows
-  daily (`PurgeSuggestionsCommand.php`, retention in the `forum_helper` block of
-  `config/freegle.php`).
+  post looked at, kept 31 days. Its status is `Pending` (waiting for a person), `Sending` (a send
+  has started, or its outcome is unknown), `Sent`, `Discarded` (by a person) or `Superseded`
+  (replaced by a newer suggestion for the topic, or withdrawn because the conversation moved on).
+  The batch command `discourse:purge-suggestions` deletes older rows daily
+  (`PurgeSuggestionsCommand.php`, retention in the `forum_helper` block of `config/freegle.php`).
 - **The service's SQLite file** in the state volume: the last month of posts, its suggestions and
   its token use. `FRONTLINE_RETENTION_DAYS` bounds it, and the service prunes it once a day.
 
 Nothing is kept longer than 31 days in either place.
+
+## The text rules
+
+The same rules run in the service (`src/checks.mjs`) when it drafts, in the API
+(`iznik-server-go/forumreply/rules.go`) when it keeps a suggestion, and again when a person presses
+Send. The text is normalised first: line endings, invisible characters and odd space characters
+are tidied and the ends are trimmed, and the tidied text is what is stored and posted. Then the
+first failing rule refuses it. In words, the text must not be empty or too long, hold HTML, forum
+markup, images or reference-style links, or link anywhere but the forum, the wiki, the Freegle and
+ModTools sites and the project's repository. That covers links with or without a scheme, bare
+domains, and protocol-relative links. It must not name an email address other than the support
+one, mention a forum user with `@`, or hold a phone number. The patterns are in the two source
+files. They are tested against one shared set of cases, `reply_texts.json`, kept as a copy in
+`discourse-frontline/test/fixtures` and another in `iznik-server-go/forumreply/testdata`. Both
+sides must pass every case, and `test/boundary.test.mjs` fails if the copies differ.
 
 ## How Send works, and why a reply is never posted twice
 
 ModTools calls `PATCH /forumreply` with the volunteer's text. The Go API, in order:
 
 1. Checks the volunteer has the Support or Admin role.
-2. Checks the text again with the same rules as the service (`forumreply/rules.go`, and
-   `src/checks.mjs`). Both read one shared fixture, `reply_texts.json`, so a draft that passes in
-   one passes in the other. Text that fails is refused.
-3. Checks the topic is open and that no new posts have arrived since the suggestion was made. If
-   some have, nothing is posted and the volunteer is told how many. They can send anyway.
-4. Claims the row with a single conditional update, `Pending` to `Sending`. Only one request wins.
-5. Posts to the forum as the helper account, then marks the row `Sent` with the forum's post id.
+2. Normalises the text and checks it with the rules above. Text that fails is not posted.
+3. Checks the forum is set up for posting. If not, the volunteer is told to copy the text.
+4. Asks the forum about the topic, as the helper account. If it cannot tell, nothing is posted
+   (a volunteer may send anyway on a first attempt, but never on an unconfirmed one). If the topic
+   is closed or archived, nothing is posted. If newer posts have arrived since the suggestion was
+   made, nothing is posted and the volunteer is told how many. They can send anyway.
+5. Claims the row with a single conditional update, `Pending` to `Sending`. Only one request wins.
+6. Posts to the forum as the helper account, quoting the post it answers, then marks the row
+   `Sent` with the forum's post id. If the forum refuses with a 4xx, the row goes back to `Pending`
+   and the reason is shown.
 
 If the outcome is unknown (the connection dropped, the forum answered 5xx), the row stays in
-`Sending`, ModTools says so, and the post is not repeated. Before any later attempt the API looks
-in the topic for a post by the helper account made after the suggestion was written. If it finds
-one, the row is marked `Sent` with that post's id and nothing is posted. A second volunteer pressing Send on a row already `Sent` or being sent is told who
-got there first.
+`Sending` and ModTools says so. Send is not offered again for a minute. After that the API looks in
+the topic for a post by the helper account made after the suggestion's last post and no earlier
+than the attempt, that no other row has already recorded. If it finds one, the row is marked
+`Sent` with that post's id and nothing is posted. If the topic cannot be read, nothing is posted.
+A second volunteer pressing Send on a row already `Sent` or being sent is told who got there
+first.
 
 ## The support-team-or-Geeks rule
 
@@ -140,13 +178,26 @@ A writer who is on the support team or the Geeks is never pointed at the support
 enforced three times, because the model may ignore the prompt:
 
 - The prompt tells the model who the writer is.
-- `src/checks.mjs` drops a draft for such a writer that names the mailbox.
+- `src/checks.mjs` drops a draft for such a writer that names the mailbox, in the address or in
+  words that send someone to the support team.
 - The Go API refuses the same text at deposit and at Send.
+
+When the reply answers a post by someone other than the post looked at, either writer being on the
+support side keeps the mailbox out.
 
 Who counts is decided by `FRONTLINE_TEAM` in the service, then the forum's own staff flag, then the
 API's answer to `GET /forumreply/poster`. The API links the forum user to the Freegle account and
 says yes for the Support and Admin roles and for members of the Freegle teams named in
 `FORUM_HELPER_TEAMS` (default: Support and Geeks). It says "unknown" when it cannot tell.
+
+## What the ModTools tab shows
+
+`ModSupportForumReplies.vue` lists suggestions waiting, or the last month, 50 at a time, and says
+when the helper last looked at the forum, with a warning after half an hour of silence. Each
+card (`ModSupportForumReply.vue`) shows the topic, the writer and an extract of the post, the
+short quote that the reply will carry, how many later posts there were when it was written, the
+reply in a box to edit, the helper's note, its sources and any warnings. It offers Send (when the
+API can post), Discard and Copy.
 
 ## Running and evaluating it
 
@@ -158,7 +209,8 @@ says yes for the Support and Admin roles and for members of the Freegle teams na
   and no live forum, then `eval/cases.mjs` turns the output into cases a person can judge.
 - In a container it is the `discourse-frontline` service in `docker-compose.yml`, profile
   `forum-helper`, which is never part of a development or CI stack. With the profile on and
-  `FRONTLINE_MODE=off` it does nothing. The environment names are in
+  `FRONTLINE_MODE=off` it syncs nothing, reads nothing and drafts nothing. It is given two minutes
+  to stop so that a lap in progress finishes. The environment names are in
   [deployment-switches.md](deployment-switches.md).
 
 ## Rules that are easy to break
@@ -172,7 +224,8 @@ says yes for the Support and Admin roles and for members of the Freegle teams na
 - **Restricted categories and private messages are never stored.** The allowlist is built from the
   forum's own category list; an empty list is refused rather than treated as "everything".
 - **The text rules exist twice, in JavaScript and Go, and must agree.** Change
-  `reply_texts.json` in both places and the boundary test compares them byte for byte.
+  `reply_texts.json` in both places; the boundary test compares the copies byte for byte, and the
+  Go tests and the service tests each run every case.
 - **Never repeat an attempt whose outcome is unknown** until the topic has been checked.
 - **Keep the 31 days.** A new table or file for this feature needs a purge, and a test of it.
 - **Do not turn it into a ticketing system.** No case ids, no follow-up promises, no reminders.

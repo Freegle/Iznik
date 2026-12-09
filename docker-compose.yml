@@ -736,8 +736,11 @@ services:
     networks:
       - default
     restart: unless-stopped
+    # A lap in progress finishes before the service stops, so give it time.
+    stop_grace_period: 2m
     environment:
-      # "off" does nothing, so enabling the profile alone is harmless. "suggest" drafts replies.
+      # "off" syncs nothing and reads nothing, so enabling the profile alone is harmless.
+      # "suggest" drafts replies.
       - FRONTLINE_MODE=${FRONTLINE_MODE:-off}
       - FRONTLINE_STATE_DIR=/app/state
       - DISCOURSE_URL=${DISCOURSE_URL:-https://discourse.ilovefreegle.org}

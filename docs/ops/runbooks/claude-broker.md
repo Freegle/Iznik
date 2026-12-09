@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-16
+last_reviewed: 2026-12-09
 owner: Freegle dev team
 covers:
   - docker-compose.yml
@@ -26,8 +26,9 @@ The helper's automatic first pass on a referral to Support (see [../../developer
   (which can only spend them).
 - In the project `.env`, `CLAUDE_BROKER_URL` is `http://claude-broker:3399/api/gateway` and
   `CLAUDE_CODE_OAUTH_TOKEN` is the broker's **gateway** password, not a real token.
-  `docker-compose.yml` passes the first to `ai-support-helper` and `batch-prod` as
-  `ANTHROPIC_BASE_URL`. Claude Code sends the second as its bearer token, which the gateway
+  `docker-compose.yml` passes the first to `ai-support-helper`, `batch-prod` and, when the
+  `forum-helper` profile is on, `discourse-frontline` (the
+  [forum helper](../../developers/reference/discourse-frontline.md)) as `ANTHROPIC_BASE_URL`. Claude Code sends the second as its bearer token, which the gateway
   accepts, and stays in subscription mode.
 - Elsewhere (dev, CI) `CLAUDE_BROKER_URL` is unset, `ANTHROPIC_BASE_URL` is Anthropic's own
   address, and `CLAUDE_CODE_OAUTH_TOKEN` is a real token as before.
