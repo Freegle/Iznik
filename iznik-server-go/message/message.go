@@ -1303,9 +1303,11 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 		// check when the viewer actually has a ban somewhere.
 		var banCount int64
 		db.Table("users_banned").Where("userid = ?", myid).Count(&banCount)
+		refusedSet := map[uint64]bool{}
 		if banCount > 0 {
 			for msgid := range ReplyRefusedAmong(db, myid, ids) {
 				blockedSet[msgid] = true
+				refusedSet[msgid] = true
 
 				// A banned viewer is not waiting for the ripple, they are not
 				// getting through at all. Telling them when it would arrive would
@@ -1321,6 +1323,11 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 			for ix := range messages {
 				if blockedSet[messages[ix].ID] {
 					messages[ix].ReplyEligible = &notEligible
+
+					if refusedSet[messages[ix].ID] {
+						refused := true
+						messages[ix].ReplyRefused = &refused
+					}
 
 					// Only the reach reason carries an arrival. A ban also lands in
 					// blockedSet and has no coverage entry, so it stays nil.
