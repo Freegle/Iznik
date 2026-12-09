@@ -669,6 +669,28 @@ describe('auth store', () => {
       expect(result.unknown).toBe(false)
     })
 
+    it('passes on which provider a social-login-only account uses', async () => {
+      mockLostPassword.mockResolvedValue({
+        ret: 1,
+        socialSignin: true,
+        providers: ['Google'],
+      })
+      const result = await store.lostPassword('social@test.com')
+      expect(result.providers).toEqual(['Google'])
+    })
+
+    it('falls back to Google or Facebook when the server does not name the provider', async () => {
+      mockLostPassword.mockResolvedValue({ ret: 1, socialSignin: true })
+      const result = await store.lostPassword('social@test.com')
+      expect(result.providers).toEqual(['Google', 'Facebook'])
+    })
+
+    it('returns no providers for an ordinary account', async () => {
+      mockLostPassword.mockResolvedValue({ ret: 0 })
+      const result = await store.lostPassword('test@test.com')
+      expect(result.providers).toEqual([])
+    })
+
     it('returns worked=false on other errors', async () => {
       mockLostPassword.mockRejectedValue(new Error('network'))
       const result = await store.lostPassword('test@test.com')
@@ -722,6 +744,21 @@ describe('auth store', () => {
 
       expect(store.auth.jwt).toBe('valid-jwt')
       expect(store.user.id).toBe(42)
+    })
+  })
+
+  // The server answers a refused validation key with HTTP 200 and ret 11, so the
+  // confirm-email page only sees a failure if saveAndGet turns that into a rejection.
+  describe('saveAndGet with a validation key the server refuses', () => {
+    it('rejects when PATCH /session answers ret 11', async () => {
+      store.setAuth('valid-jwt', 'valid-persistent')
+      mockSave.mockResolvedValue({
+        ret: 11,
+        status: 'Validation key not found',
+      })
+      mockFetchv2.mockResolvedValue({ me: { id: 42 }, groups: [] })
+
+      await expect(store.saveAndGet({ key: 'made-up-key' })).rejects.toThrow()
     })
   })
 

@@ -927,6 +927,15 @@ return [
     // port, NOT the KNN finder and NOT the JWT-guarded external port).
     'routing_server_url' => EnvSetting::env('ROUTING_SERVER_URL', 'http://spatial:8194'),
 
+    // The Browse window (MessageSpatialService::RECENT_DAYS) went from 31 to 90 days. It
+    // grows one day a day from this date, so posts that had already left Browse do not all
+    // come back at once. Before this date it stays at 31 days. Set BROWSE_WINDOW_GROW_FROM to
+    // the deploy date if the deploy is later than the default. Cast to a string because env()
+    // reads the text "null" as null, which (tests only) means the full window at once.
+    'browse_window' => [
+        'grow_from' => (string) EnvSetting::env('BROWSE_WINDOW_GROW_FROM', '2026-12-09'),
+    ],
+
     // Rippling-out reach engine parameters (ripple:expand / ReachService).
     'ripple' => [
         // Master activation switch for the whole rippling-out feature. Ships DARK (false) so all the
@@ -1417,6 +1426,11 @@ return [
     // batch-prod must set BROWSE_TOWN_NEAR_URL for its own network.
     'town_near_url' => EnvSetting::env('BROWSE_TOWN_NEAR_URL', 'http://apiv2:8192/api/town/near'),
 
+    // The Go API's merge endpoint, which merges:complete-accepted calls so that a late Accept goes
+    // through the same code as one made on the /merge page. Same reachability note as above:
+    // PROD must set APIV2_MERGE_URL for its network.
+    'apiv2_merge_url' => EnvSetting::env('APIV2_MERGE_URL', 'http://apiv2:8192/api/merge'),
+
     // monitor:deprecated-endpoints observation window (days). Bounded under Loki's
     // max_query_length (~30d) — a longer since-sunset range 400s; this many days of
     // post-sunset silence is enough to call an endpoint retirable.
@@ -1816,12 +1830,24 @@ return [
     // ~400 rows (only DB cache + UK postcode fallback could ever match).
     'geocoder' => EnvSetting::env('FREEGLE_GEOCODER_URL', 'https://geocode.ilovefreegle.org'),
 
+    // The newest public store release of each app may be at most this old before
+    // data:check-app-releases fails and the SysAdmin Cron Jobs tab goes red. Releases are
+    // weekly, so 14 days is two missed releases.
+    'app_release' => [
+        'max_age_days' => (int) EnvSetting::env('APP_RELEASE_MAX_AGE_DAYS', 14),
+    ],
+
     'whatjobs' => [
         'feed1' => EnvSetting::env('WHATJOBS_FEED1', ''),
         'feed2' => EnvSetting::env('WHATJOBS_FEED2', ''),
         // The newest job may be at most this old before integrations:check-whatjobs-freshness
         // fails and the SysAdmin Cron Jobs tab goes red.
         'max_feed_age_hours' => (int) EnvSetting::env('WHATJOBS_MAX_FEED_AGE_HOURS', 48),
+        // ...and when WhatJobs published a newer feed than the jobs table holds this long ago.
+        'max_unloaded_feed_hours' => (int) EnvSetting::env('WHATJOBS_MAX_UNLOADED_FEED_HOURS', 9),
+        // integrations:sync-whatjobs refuses to replace the jobs table with a feed that keeps
+        // fewer jobs than this (WhatJobsService::MIN_SWAP_JOBS explains the number).
+        'min_swap_jobs' => (int) EnvSetting::env('WHATJOBS_MIN_SWAP_JOBS', 10000),
         // The partner dashboard login, read daily by integrations:whatjobs-clicks. Unset, the
         // command does nothing.
         'partner_url' => EnvSetting::env('WHATJOBS_PARTNER_URL', 'https://partner.whatjobs.com'),

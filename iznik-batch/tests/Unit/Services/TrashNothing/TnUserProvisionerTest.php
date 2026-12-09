@@ -246,6 +246,7 @@ class TnUserProvisionerTest extends TestCase
     public function test_the_bare_address_moves_to_the_member_from_an_account_with_no_tn_id(): void
     {
         $sentry   = $this->recordSentry();
+        $logged   = $this->recordMoveLogs();
         $tnId     = $this->tnId();
         $username = $this->uniqueUsername('bare');
         $bare     = "{$username}@user.trashnothing.com";
@@ -262,10 +263,11 @@ class TnUserProvisionerTest extends TestCase
         $this->assertSame($bare, $user->fresh()->email_preferred);
         $this->assertSame($spare, $existing->fresh()->email_preferred, 'the account it left keeps a preferred address');
 
-        $this->assertCount(1, $sentry->calls, json_encode($sentry->calls));
-        $this->assertStringContainsString("user {$existing->id}", $sentry->calls[0][0]);
-        $this->assertStringNotContainsString('another TN user id', $sentry->calls[0][0], 'the account it left holds no TN id');
-        $this->assertStringNotContainsString($username, $sentry->calls[0][0], 'a report names ids, never an address');
+        $this->assertSame([], $sentry->calls, 'a moved address is logged, not sent to Sentry');
+        $this->assertCount(1, $logged, json_encode($logged->getArrayCopy()));
+        $this->assertStringContainsString("user {$existing->id}", $logged[0]);
+        $this->assertStringNotContainsString('another TN user id', $logged[0], 'the account it left holds no TN id');
+        $this->assertStringNotContainsString($username, $logged[0], 'a report names ids, never an address');
     }
 
     /**
@@ -291,6 +293,7 @@ class TnUserProvisionerTest extends TestCase
     public function test_taking_an_address_that_has_moved_takes_it_from_its_holder_now(): void
     {
         $sentry = $this->recordSentry();
+        $logged = $this->recordMoveLogs();
         $holderTnId = $this->tnId();
         $bare   = $this->uniqueUsername('moved') . '@user.trashnothing.com';
         $from   = $this->createTestUser();
@@ -302,10 +305,11 @@ class TnUserProvisionerTest extends TestCase
         $this->assertSame($taker->id, (int) UserEmail::where('email', $bare)->value('userid'));
         $this->assertSame($holderTnId, (int) $holder->fresh()->tnuserid, 'the other member keeps their id');
 
-        $this->assertCount(1, $sentry->calls, json_encode($sentry->calls));
-        $this->assertStringContainsString("from user {$holder->id}", $sentry->calls[0][0]);
-        $this->assertStringContainsString("another TN user id ({$holderTnId})", $sentry->calls[0][0]);
-        $this->assertStringNotContainsString("user {$from->id},", $sentry->calls[0][0]);
+        $this->assertSame([], $sentry->calls, 'a moved address is logged, not sent to Sentry');
+        $this->assertCount(1, $logged, json_encode($logged->getArrayCopy()));
+        $this->assertStringContainsString("from user {$holder->id}", $logged[0]);
+        $this->assertStringContainsString("another TN user id ({$holderTnId})", $logged[0]);
+        $this->assertStringNotContainsString("user {$from->id},", $logged[0]);
     }
 
     public function test_the_bare_address_moves_from_an_account_holding_another_tn_id(): void
@@ -316,6 +320,7 @@ class TnUserProvisionerTest extends TestCase
         $holder   = $this->createTestUser(['email_preferred' => $bare, 'tnuserid' => $tnId + 1]);
         $this->tnUsers[$tnId] = [200, $this->tnUser($username)];
         $sentry = $this->recordSentry();
+        $logged = $this->recordMoveLogs();
 
         $user = $this->provisioner()->resolveOrCreate($tnId);
 
@@ -323,10 +328,11 @@ class TnUserProvisionerTest extends TestCase
         $this->assertSame($tnId + 1, (int) $holder->fresh()->tnuserid);
         $this->assertSame($user->id, (int) UserEmail::where('email', $bare)->value('userid'));
 
-        // The move is right, and it is flagged: the account it left is another TN member's.
-        $this->assertCount(1, $sentry->calls, json_encode($sentry->calls));
-        $this->assertStringContainsString('another TN user id (' . ($tnId + 1) . ')', $sentry->calls[0][0]);
-        $this->assertStringContainsString("TN user id {$tnId}", $sentry->calls[0][0]);
+        // The move is right, and the log flags it: the account it left is another TN member's.
+        $this->assertSame([], $sentry->calls, 'a moved address is logged, not sent to Sentry');
+        $this->assertCount(1, $logged, json_encode($logged->getArrayCopy()));
+        $this->assertStringContainsString('another TN user id (' . ($tnId + 1) . ')', $logged[0]);
+        $this->assertStringContainsString("TN user id {$tnId}", $logged[0]);
     }
 
     /**
@@ -768,6 +774,19 @@ class TnUserProvisionerTest extends TestCase
             TnUserProvisioner::REASON_LOOKUP_FAILED,
             TnUserProvisioner::REASON_LOOKUP_FAILED,
         ], $reasons);
+    }
+
+    /** Collects the log lines that report a moved TN address. */
+    private function recordMoveLogs(): \ArrayObject
+    {
+        $lines = new \ArrayObject();
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Log\Events\MessageLogged::class, function ($event) use ($lines) {
+            if (str_starts_with($event->message, 'TN address moved')) {
+                $lines[] = $event->message;
+            }
+        });
+
+        return $lines;
     }
 
     /** Binds a recorder as 'sentry' and returns it. */

@@ -12,6 +12,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Find out whether a provider has stopped accepting our mail, and stop
@@ -31,6 +32,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'mail:deferrals:scan')]
 class ScanDeferralsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Mail Deferrals';
+
+    const CRON_TAB_CATEGORY = 'Email — Bounces';
+
     protected $signature = 'mail:deferrals:scan
         {--dry-run : Report what would change without writing anything}
         {--purge : Delete the queued backlog for suppressed relays (dry-run unless --force)}

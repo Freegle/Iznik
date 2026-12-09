@@ -9,6 +9,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Daily: copy our click figures from the WhatJobs partner dashboard into whatjobs_clicks_daily,
@@ -21,6 +22,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'integrations:whatjobs-clicks')]
 class WhatJobsClicksCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'WhatJobs Clicks Alert';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
     protected $signature = 'integrations:whatjobs-clicks
         {--months=2 : Months of dashboard figures to read, counting the current one (more fills in history)}
         {--no-mail : Judge the days but send no alert}';

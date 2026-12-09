@@ -5,10 +5,19 @@ namespace App\Console\Commands\Group;
 use App\Services\WelcomeReviewService;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'groups:welcome-review')]
 class WelcomeReviewCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Welcome Mail Review';
+
+    const CRON_TAB_CATEGORY = 'Groups & Chats';
+
+    const CRON_TAB_DESCRIPTION = 'Sends each group\'s welcome email to its mods once a year for review (dedupes via groups.welcomereview)';
+
     protected $signature = 'groups:welcome-review
                             {--dry-run : Report counts without sending emails or updating records}';
 

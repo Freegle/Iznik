@@ -352,9 +352,10 @@ Schedule::command('eee:classify-new --limit=1000')
 // Daily, not hourly: every figure is a rolling twelve-month aggregate, so intra-day
 // freshness would cost a heavy pass over messages joined to messages_eee, messages_items
 // and messages_outcomes and change nothing a reader could see. Runs after
-// eee:classify-new has had the night to catch up.
+// eee:classify-new has had the night to catch up. 05:50, after the hold the data-node
+// maintenance puts on the scheduler (BackupDrainWindowTest).
 Schedule::command('electricals:stats')
-    ->dailyAt('05:10')
+    ->dailyAt('05:50')
     ->withoutOverlapping(240)
     ->appendOutputTo(cronLog('electricals:stats'))
     ->runInBackground();
@@ -750,10 +751,10 @@ Schedule::command('purge:logs')
 
 // Daily syntactic email validation (last 30 days only).
 // V1: cron/email_validate.php
-// 05:20, after the Tuesday data-node maintenance gives the scheduler back (see
+// 05:30, after the data-node maintenance gives the scheduler back (see
 // BackupDrainWindowTest::test_no_once_a_day_job_fires_while_data_node_maintenance_holds_the_scheduler).
 Schedule::command('emails:validate')
-    ->dailyAt('05:20')
+    ->dailyAt('05:30')
     ->withoutOverlapping(360)
     ->appendOutputTo(cronLog('emails:validate'))
     ->runInBackground();
@@ -819,11 +820,11 @@ Schedule::command('chats:update-expected')
     ->runInBackground();
 
 // The nightly backstop: re-check every waiting message, catching anything the two
-// triggers above cannot see. 05:25 is clear of the backup drain window and of the hold
-// the Tuesday data-node maintenance puts on the scheduler (BackupDrainWindowTest keeps
+// triggers above cannot see. 05:35 is clear of the backup drain window and of the hold
+// the data-node maintenance puts on the scheduler (BackupDrainWindowTest keeps
 // it out of both).
 Schedule::command('chats:update-expected --full')
-    ->dailyAt('05:25')
+    ->dailyAt('05:35')
     ->withoutOverlapping(60)
     ->appendOutputTo(cronLog('chats:update-expected-full'))
     ->runInBackground();
@@ -1581,9 +1582,10 @@ Schedule::command('discourse:not-signed-up')
     ->runInBackground();
 
 // Update cached location names in user settings when the canonical name has changed.
-// V1: cron/users_remap.php (daily at 05:00)
+// V1: cron/users_remap.php (daily at 05:00). 05:55 here, after the hold the data-node
+// maintenance puts on the scheduler (BackupDrainWindowTest).
 Schedule::command('users:remap-locations')
-    ->dailyAt('05:00')
+    ->dailyAt('05:55')
     ->withoutOverlapping(360)
     ->appendOutputTo(cronLog('users:remap-locations'))
     ->runInBackground();
@@ -1646,6 +1648,13 @@ Schedule::command('jobs:generate-illustrations')
     ->appendOutputTo(cronLog('jobs:generate-illustrations'))
     ->runInBackground();
 
+// Rebuilds the SysAdmin Cron Jobs tab's list from this schedule (also run at container start).
+// Hourly, so a ->when() condition switched on or off shows within the hour.
+Schedule::command('cron:publish-tab')
+    ->hourlyAt(7)
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('cron:publish-tab'));
+
 // Fetch app versions from iOS App Store and Google Play - runs every 6 hours.
 // V1: cron/get_app_release_versions.php
 Schedule::command('data:fetch-app-versions')
@@ -1653,6 +1662,15 @@ Schedule::command('data:fetch-app-versions')
     ->withoutOverlapping(240)
     ->appendOutputTo(cronLog('data:fetch-app-versions'))
     ->runInBackground();
+
+// Fails when an app has had no public store release for more than 14 days, which turns the
+// SysAdmin Cron Jobs tab red. Every CI job looked green while the weekly promotion stalled
+// for four weeks from 4 November 2026 (emulator tests failing, an App Store version Apple
+// would not accept), and nobody noticed until members on old builds hit a real problem.
+Schedule::command('data:check-app-releases')
+    ->hourly()
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('data:check-app-releases'));
 
 // Sync WhatJobs job listings from XML feeds into the jobs table.
 // V1: cron/whatjobs.php (hourly 08:00-22:00). With the Photon geocoder now
@@ -1763,9 +1781,10 @@ Schedule::command('purge:messages')
     ->appendOutputTo(cronLog('purge:messages'))
     ->runInBackground();
 
-// V1: cron/locations_skewwhiff.php
+// V1: cron/locations_skewwhiff.php. 05:50, after the hold the data-node maintenance puts
+// on the scheduler (BackupDrainWindowTest).
 Schedule::command('locations:fix-skewed')
-    ->dailyAt('05:00')
+    ->dailyAt('05:50')
     ->withoutOverlapping(360)
     ->appendOutputTo(cronLog('locations:fix-skewed'))
     ->runInBackground();

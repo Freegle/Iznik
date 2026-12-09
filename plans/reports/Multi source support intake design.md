@@ -1,5 +1,9 @@
 # Handling support reports from Discourse, email and the app
 
+Status (2026-12-09): research, not built. A slice that showed referrals as cases in ModTools was
+built in #1998 and removed in #2061, so a referral is now one mail and no shared case list exists.
+The monitor FSM and the support helper are still two separate systems.
+
 ## The short version
 
 Our problem isn't that we have nowhere to keep tickets. It's that most reports arrive incomplete, and someone has to go back and forth with the reporter to find out what happened, who it happened to, and how urgent it is. Nothing you can buy does that well for us.

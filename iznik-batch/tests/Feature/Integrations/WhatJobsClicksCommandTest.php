@@ -265,6 +265,25 @@ class WhatJobsClicksCommandTest extends TestCase
         $this->assertContains('Job ad clicks in our own log: 90, usually 250 (down 64%).', $text['lines']);
     }
 
+    public function test_a_drop_led_by_latent_clicks_points_at_our_stale_jobs_table(): void
+    {
+        // 26 November 2026: our clicks as usual, half of them counted Latent, because the jobs
+        // table still showed an advertiser WhatJobs had already taken out of the feed.
+        $f = [
+            'date' => '2026-11-26', 'codes' => ['share-drop'], 'billable' => 85, 'usual' => 160.0,
+            'our' => 222, 'ourUsual' => 260.0, 'active' => 3945, 'activeUsual' => 4000.0,
+            'share' => 0.38, 'shareUsual' => 0.63,
+            'discarded' => ['invalid' => 37, 'duplicate' => 4, 'foreign' => 0, 'latent' => 111], 'week' => null,
+        ];
+
+        $reading = app(ClickMonitorService::class)->describe($f)['reading'];
+
+        $this->assertStringContainsString('WhatJobs counted 50% of our clicks as Latent', $reading);
+        $this->assertStringContainsString('That is our side', $reading);
+        $this->assertStringContainsString('integrations:sync-whatjobs', $reading);
+        $this->assertStringNotContainsString('That is on their side', $reading);
+    }
+
     public function test_each_reading_of_where_a_change_came_from(): void
     {
         $read = fn (array $codes, string $dir, ?float $ours, ?float $active) => ClickMonitorService::reading($codes, $dir, $ours, $active);

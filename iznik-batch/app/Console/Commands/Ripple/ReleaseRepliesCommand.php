@@ -8,6 +8,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * ripple:release-replies — releases or expires held external replies (#3 / PR C)
@@ -28,6 +29,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'ripple:release-replies')]
 class ReleaseRepliesCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Rippling Release Replies';
+
+    const CRON_TAB_CATEGORY = 'Rippling';
+
+    const CRON_TAB_DESCRIPTION = 'Releases/expires held external replies as posts ripple out';
+
     use GracefulShutdown;
 
     protected $signature = 'ripple:release-replies

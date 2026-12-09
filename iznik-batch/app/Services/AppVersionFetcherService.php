@@ -39,6 +39,7 @@ class AppVersionFetcherService
                 if (!$dryRun) {
                     $this->storeConfig("app_{$app}_version_ios_latest", $result['version']);
                     $this->storeConfig("app_{$app}_version_ios_date", $result['date']);
+                    $this->storeConfig("app_{$app}_version_ios_fetched", now()->toIso8601ZuluString());
                 }
                 $fetched[] = $key;
                 Log::info("AppVersionFetcher: iOS {$app} = {$result['version']} ({$result['date']})");
@@ -57,6 +58,7 @@ class AppVersionFetcherService
                 if (!$dryRun) {
                     $this->storeConfig("app_{$app}_version_android_latest", $result['version']);
                     $this->storeConfig("app_{$app}_version_android_date", $result['date']);
+                    $this->storeConfig("app_{$app}_version_android_fetched", now()->toIso8601ZuluString());
                 }
                 $fetched[] = $key;
                 Log::info("AppVersionFetcher: Android {$app} = {$result['version']} ({$result['date']})");

@@ -1,96 +1,162 @@
-# Candidate: the monitor FSM answers the geeks mailbox
+# Candidate: understand the three mailboxes from recorded mail (geeks@, support@, info@)
 
 Status: draft
-Last reviewed: 2026-10-29
+Last reviewed: 2026-12-09
 
 ## Goal
 
-Mail to geeks@ilovefreegle.org is read, sorted and acted on by the monitor FSM: machine mail is
-turned into state or dropped, referrals and questions are answered in a conversation from the
-mailbox when the FSM can answer them, and the rest reaches the CTO as a short summary with a
-draft reply and the thread, not as twenty-six raw mails a day. Brief from Edward, 2026-10-29:
-handle geeks@ conversationally where required, escalate to the CTO as appropriate, and check
-the overlap with the other candidates.
+We know what arrives in support@ and info@ (@ilovefreegle.org), who answers it and how fast, and
+we have a classifier that sorts a mail into a known kind. geeks@ is added only if Edward agrees
+(see the open questions). All of it is built from recorded mail, read-only. The scan report says
+how much mail arrives, of what kinds, and how quickly a person answers it today. The classifier
+and a replay over the recorded mail show how well each kind can be told apart.
+
+Briefs from Edward: 2026-10-29, handle geeks@ conversationally where required and escalate to the
+CTO as appropriate; 2026-11-01, "scan info mailbox, build an FSM for queries", then "ditto
+support@ - same task". Both are Edward's words as recorded in the two earlier candidates (since deleted); they were not re-checked. This file replaces them.
 
 ## Why it qualifies
 
-- Token-heavy because: a mail intake into the FSM (IMAP, threading, dedupe, idempotent replies), classification over a mailbox that is three quarters machine mail from a dozen senders with their own formats, a conversation state per thread, the escalation rules and the CTO digest, and a replay of six months of the mailbox to tune and prove it; the FSM also has to run on a server rather than a laptop for this to be always-on.
-- Unattended because: the mailbox, its credentials and the FSM exist; the rules below are the decisions; the replay runs on recorded mail.
-- Worth it because: geeks@ is about 26 messages a day, 72% machine (app store and Play release mail, Sentry, CircleCI), with roughly one support forward a day and the rest partners, vendors and volunteers; every one of them is read by one person today, and the ones that matter are buried in the ones that do not.
+- Token-heavy because: weak. A scan script, an anonymised fixture set and a classifier replay are
+  a week or two of work, and the parked live-mail work (see the exclusions section) would carry
+  the weight.
+- Unattended because: it is not, as written. The recorded mail holds personal data and the
+  read-only credentials sit in a local `.env`. A subagent cannot read that mail. A person's
+  session has to pull and anonymise the corpus first, so that step is a prerequisite Edward does.
+- Worth it because: weak. Nothing changes for members or volunteers until drafting exists, and
+  the monitor is not fit to run alone. This looks like ordinary work (one scan script and a
+  report), not a token-burn candidate. The first open question asks Edward.
 
 ## What exists today
 
-- The mailbox: `GEEKS_MAIL_USER` and `GEEKS_MAIL_PASS` in `.env` give read-only IMAP and SMTP (set up 2026-10-27); its 180-day profile is in the memory notes: about 1,900 Apple and Play mails, 600 Sentry, 100 CircleCI, support forwards about one a day.
-- The monitor FSM (`monitor-fsm/README.md`): already reads Sentry and CircleCI through their APIs, fixes bugs by PR, answers Discourse questions, holds a report as `needs-detail` and asks for more, and has a dashboard and a database with a `discourse_draft` table that records every reply it sends. It does not read mail. `run-loop.sh` runs it on a laptop under a flock; it is not an always-on service and the memory notes say it needs heavy oversight.
-- Refer to geeks: the support helper's `POST /api/refer-to-geeks` mails geeks@ with a referral text and the transcript, Reply-To support@ (`claude-agent-sdk/referral-email.js`), so a reply from geeks@ goes back to the support team.
-- The support helper and the broker on the docker host: the always-on home for a service that reads a mailbox and spends Claude, with an audit trail.
-
-## Overlap with the other candidates, checked
-
-| Candidate | Overlap | Resolution |
-|---|---|---|
-| Discourse reply bot and single channel | Both answer questions in a conversation; the bot's rule is that reports anywhere else get a pointer to the channel | geeks@ stays as the channel for machines and outside parties, who cannot use Discourse. A volunteer who mails geeks@ with a question gets an answer and a pointer. The two share the dialogue engine and the retrieval over code, docs and wiki; build it once, in whichever lands first. |
-| Support helper first pass | Referrals to geeks@ come from the helper; a reply goes to support@ | The FSM reads the referral mail, runs the helper's first pass on it (same entry point as the referral candidate), replies to support@ when confident, and escalates to the CTO when not. No second triage. |
-| Incident response | Sentry, CircleCI and provider notices arrive as mail | The FSM already has Sentry and CI by API, so that mail is archived unread. Mail that no API gives (App Store review outcomes, Play policy notices, DMARC reports, certificate and domain notices, vendor billing) is turned into state and, where it is an incident trigger, handed to the incident path. |
-| Deep code review | None | - |
-| Infrastructure and broker | The FSM must run always-on and spend the shared pool | Run it on the docker host through the broker like the support helper; the oversight the memory notes require becomes the CTO digest plus the dashboard. |
+- `claude-agent-sdk/mail-history.js:40-47` - reads the support@ and info@ mailboxes read-only from
+  `SUPPORT_MAIL_*` and `INFO_MAIL_*`, for a member's known addresses. Built in #2076 (merged
+  2026-11-16). geeks@ is not read by it. `YEARS_BACK = 2` is at line 18.
+- `claude-agent-sdk/first-pass-prompt.js:220` - the past-mail slot says "Not available" only when
+  mail history is not set up. `claude-agent-sdk/prompt.js:117` and
+  `docs/developers/reference/ai-support-helper.md:119-123` describe the `support_mail_history`
+  tool and the past-mail section.
+- `docs/developers/reference/ai-support-helper.md:309-312` - the helper's reply length was tuned
+  from a sample of sent mail in both mailboxes (#2087, merged 2026-11-19), with the method to
+  measure again.
+- `claude-agent-sdk/referral-email.js:88-103` and `claude-agent-sdk/server.js:422` - the endpoint
+  `POST /api/refer-to-geeks` mails geeks@ with Reply-To support@. It is still called:
+  `iznik-nuxt3/modtools/components/ModSupportAIAssistant.vue:1153` posts to it, so geeks@ still
+  receives AI helper referrals alongside the Refer to Support mail described in
+  `docs/developers/reference/refer-to-support.md` (#2061, merged 2026-11-13).
+- `monitor-fsm/src` - has Discourse, Sentry-side and CI code and a `discourse_draft` table
+  (`monitor-fsm/src/db/schema.ts:275`). A search for IMAP in `monitor-fsm/src` finds nothing, so it
+  reads no mail. The last commit touching `monitor-fsm` is dated 2026-10-31 (`git log`).
+  `run-loop.sh` runs it from a laptop.
+- `iznik-batch/config/freegle.php:281-288` - info@ is the default for `info_addr`,
+  `fundraising_addr` and `thanks_addr`, so the donation summary and the thank-prep digest go to it.
+  `iznik-server-go/queue/queue.go:21` names the notice sent to info@ for each external donation
+  (`DonateExternalMail.php` in `iznik-batch/app/Mail/Donation/`). That mail is automatic and each
+  one has a copy kept in the database.
+- `iznik-server-go/user/namevalidation.go:55` - "info" is a reserved name, so members cannot use it.
+- `plans/token-burn/finance-dashboard.md` (exclusions, and `plans/future/finance-donations-automation.md`) - a donor thanks log with mailbox history is wanted there; the reader from #2076 exists, the thanks log does not.
+- `docker-compose.yml:694-697` - passes `SUPPORT_MAIL_USER`, `SUPPORT_MAIL_PASS`, `INFO_MAIL_USER`
+  and `INFO_MAIL_PASS` into the helper service, empty by default. Whether the live host sets them:
+  unknown.
+- Credentials: Edward reports read-only IMAP for support@ and info@ (2026-11-16, local `.env`, not in the repository); not checkable here. geeks@ read-only IMAP was set up 2026-10-27.
+- Mailbox profile for geeks@ (an earlier measurement over the 180 days to October 2026, not
+  re-measured and not reproduced here): about 26 messages a day, mostly automatic mail (app store
+  and Play release mail, Sentry, CircleCI), about one support forward a day. Treat the share as
+  unknown until task 1. Volume and mix for support@ and info@: unknown until task 1.
+- Who answers today (Edward, 2026-11-01, quoted from the earlier candidate, not re-checked): the
+  support team reads support@ and info@.
+- No scan report, corpus or classifier exists in the repository (searched `plans/` and
+  `monitor-fsm/`).
 
 ## Decisions settled
 
-- **Three outcomes, nothing else.** Every thread ends as archived (machine mail with an API twin, or noise), answered (a reply from geeks@, with the thread's state recorded), or escalated (a digest entry for the CTO with the summary, the draft reply, the thread, and why the FSM stopped). A thread the FSM cannot place is escalated, never left.
-- **Conversation is allowed with known kinds of correspondent, with a round limit.** Support referrals, volunteers, partners asking for facts, vendors asking routine questions: up to two rounds asking for what is missing, then an answer or an escalation. Members are not written to from geeks@; a member matter goes to the support helper's case.
-- **Escalate on money, commitment, law, security, press, and doubt.** Anything that would spend, promise, concede, disclose, or that the FSM cannot classify with confidence, goes to the CTO with a draft. The CTO's reply is sent from geeks@ by the FSM once approved, so the correspondent sees one mailbox.
-- **Idempotent and auditable.** Every reply is recorded before it is sent (the same table as Discourse replies), threads are keyed by Message-ID, and a restart never sends twice.
-- **The CTO digest replaces the inbox.** One mail a day (or on demand) listing escalations with drafts, plus a line per archived class with counts, so the inbox can be left unread.
-- **Machine mail is state, not reading.** Release outcomes update the app release record, DMARC reports feed the mail-health page, provider notices with dates become calendar items; none of it is summarised to a person unless it is an incident trigger.
+- **The scan reads recorded mail only, and raw mail stays local.** Reason: these mailboxes hold
+  members' and donors' personal data, and the repository is public (`CLAUDE.md`, never put member
+  details in GitHub; `.claude/rules/conventions.md`). Only counts, kinds and synthetic or fully
+  anonymised examples are written to the repository.
+- **Scan before building.** The kinds come from the measured mailboxes, not from a guess, so the
+  scan report decides the class list. Reason: a class list guessed first would be tuned to the
+  guess.
+- **The scan window is two years.** Builder's choice, matching the past-mail reader window in
+  `claude-agent-sdk/mail-history.js:18`. Reason: two years catches seasonal mail. The earlier
+  candidate quoted Edward on 2026-11-01 for this, not re-checked.
+- **The rule "support@ and info@ only, two years back" applies to the past-mail reader** (Edward,
+  2026-10-28 and 2026-11-07, quoted from the earlier candidate, not re-checked). It is not a bar
+  on the scan; whether the scan may read more is an open question below.
+- **Nothing is sent without a person approving it** (Edward, 2026-11-01, quoted from the earlier
+  candidate, not re-checked). This candidate sends nothing.
+- **The monitor is not relied on to run by itself** (Edward, 2026-09-27: not fit for unattended
+  use, heavy oversight needed). Reason: this work needs no live monitor.
 
 ## Open questions for Edward
 
-- Which correspondents may the FSM reply to without a person seeing the reply first? Recommended: support@ referrals and known volunteers; partners and vendors get drafts in the digest for the first month, then the ones that were sent unchanged move to automatic.
-- Where does the escalation land: a daily digest mail to cto@, a page in the FSM dashboard, or both? Recommended: both, with the digest linking to the page where the reply is approved.
-- Does the FSM move to the docker host as part of this? Recommended: yes; it is the prerequisite for always-on, and the oversight becomes the digest and dashboard rather than watching a laptop.
-- What does the FSM do with mail in a language or tone it cannot handle (threats, legal)? Recommended: escalate immediately with no reply.
+- Is this a token-burn candidate at all? Recommended: no. Do it as ordinary work, one scan script
+  and one report, when Edward has the time to pull the corpus himself, and take it out of the
+  candidate list. Reason: it fails the unattended test, and nothing uses the classifier until
+  drafting is built.
+- Does the scan read geeks@ and other volunteer mail, which holds volunteers' own messages?
+  Recommended: support@ and info@ only first, with counts and kinds only, because volunteers did
+  not write to a research corpus. If yes, geeks@ is added for the same two years.
+- Where do the classifier and the corpus live? Recommended: a local script folder outside
+  `monitor-fsm`, with only anonymised fixtures committed, because the monitor is not relied on and
+  the raw corpus stays local.
+- Which automatic mail may be archived without a person seeing it? Recommended: none. The scan
+  only counts it, and the classifier output is a report, not an action.
 
 ## External prerequisites
 
-- [ ] The FSM's host: the docker host, through the broker, with its database on a volume. Owner: Edward (a production container, so approved and recreated by him).
-- [ ] The geeks@ credentials moved from the laptop `.env` to the host's secrets.
+- [x] Read-only IMAP for support@ and info@ (2026-11-16), held in the local `.env`. Owner: Edward.
+- [x] Read-only IMAP for geeks@ (2026-10-27), held in the local `.env`. Owner: Edward.
+- [ ] A recorded corpus pulled and anonymised in a person's session, because a subagent cannot read
+  the mail. Owner: Edward.
 
 ## Tasks
 
+One PR. It cannot start until Edward answers the first two open questions and the corpus exists.
+
 | # | Task | Depends on | Parallel track | Touches |
 |---|------|-----------|----------------|---------|
-| 1 | Mail intake: IMAP reader with thread keys, dedupe, a recorded six-month corpus for tests, and the three-outcome record | - | A | monitor-fsm |
-| 2 | Classifier and archive rules: per-sender formats for the machine mail, state writers (release record, DMARC, notices), measured against the corpus | 1 | A | monitor-fsm |
-| 3 | Conversation: the dialogue engine shared with the Discourse bot, the two-round limit, replies from geeks@ via SMTP, recorded before sending | 1 | B | monitor-fsm |
-| 4 | Referral path: a geeks@ referral runs the support helper's first pass and replies to support@ or escalates | 1 | B | monitor-fsm, claude-agent-sdk |
-| 5 | Escalation: the CTO digest and the approval page, the escalate-on rules, sending the approved reply | 1 | C | monitor-fsm dashboard |
-| 6 | Always-on: the FSM on the docker host through the broker, with its database and the mailbox secrets; runbook | - | D | docker-compose on the host, docs/ops |
-| 7 | Replay and proof: the six-month corpus through the whole path, outcomes compared with what was actually done, and the misses listed | 2 to 5 | A | monitor-fsm tests |
+| 1 | Scan report in `plans/reports/` (volume per day, sender kinds, query kinds, reply rate and time to a human reply, who replied by role only, overlap between mailboxes), anonymised fixtures, and a classifier with a replay over the corpus, kept as a local tool | - | A | plans, a local script folder |
 
 ## Acceptance
 
-- Over the replayed corpus, every mail ends as archived, answered or escalated; nothing is left; the archived classes match the known machine senders.
-- A support referral gets a first-pass reply to support@ within the FSM's interval when confident, and an escalation with a draft when not.
-- An escalation appears in the digest and on the page with the thread, the summary and the draft; approving it sends from geeks@ once.
-- A restart mid-run sends no duplicate reply.
-- The FSM runs on the host through the broker with no laptop involved, and the dashboard shows the mailbox state.
+- The report gives, per mailbox, the share of mail by kind and the median and 90th-percentile
+  time to a human reply. It names no member or volunteer.
+- The classifier replay gives the share of a hand-labelled sample of 200 mails that it sorts
+  correctly, per kind, and names the kinds under 80 per cent.
+- A reviewer reads ten anonymised examples per kind and agrees with the label.
+- No raw mail, address or name is in any committed file.
 
 ## Review burden
 
-- PRs: 7, in monitor-fsm and the host compose
-- Each UI PR carries: screenshots of the dashboard page and a digest
-- Each migration PR carries: none expected in the production database (the FSM has its own)
-- Docs page(s) to add or update, with `covers:`: `monitor-fsm/README.md`, an ops runbook for the FSM on the host, the AI support helper page for the referral loop
+- PRs: 1 (report, fixtures and classifier replay).
+- Each UI PR carries: none, there is no UI.
+- Each migration PR carries: none, there is no migration.
+- Docs page(s) to add or update, with `covers:`: none beyond the report.
 
 ## Out of scope
 
-- Reading cto@ or support@ themselves; those are the mailbox-history service in the support candidate.
+- Live mail intake, drafts, an approval page and moving the monitor to the docker host: not
+  planned until Edward judges the monitor fit to run alone. Questions for those are asked when
+  they are unparked. If they are, one question to ask then: should a person's answer suppress a
+  draft? Recommended: yes, because the team still reads the mailboxes.
+- Refer to Support referrals are handled by the helper (#1998, #2076, #2061); this candidate does
+  not change them.
 - Writing to members from geeks@.
-- Replacing Sentry or CircleCI integration with their mail.
+- Replacing the Sentry and CI integrations with their mail.
+- The donor thanks log with mailbox history (see `plans/future/finance-donations-automation.md`); it would use the reader built in #2076.
+- Showing past mail in the ModTools case page: not built, and not part of this candidate.
+- Answering thanks or Gift Aid questions automatically.
 
 ## Related plans
 
-- `plans/token-burn/discourse-reply-bot.md` - shares the dialogue engine and retrieval.
-- `plans/token-burn/support-helper-flow-through.md` - the referral first pass.
-- `plans/token-burn/incident-response-automation.md` - where incident triggers from mail go.
+- `plans/token-burn/discourse-reply-bot.md` - linked; live-mail work, if unparked, would share its
+  dialogue engine.
+- `plans/token-burn/incident-response-automation.md` - linked; where incident triggers from mail
+  would go.
+- `plans/token-burn/finance-dashboard.md` - linked; donation and thanks mail (its exclusions section).
+- `plans/reports/Multi source support intake design.md` - linked; research on a shared support
+  intake, not built.
+- #1998 (referral first pass), #2076 (past-mail reader) and #2087 (reply tuning) - built; the
+  helper side of the support mailboxes. `docs/developers/reference/ai-support-helper.md` and
+  `docs/developers/reference/refer-to-support.md` describe them.
