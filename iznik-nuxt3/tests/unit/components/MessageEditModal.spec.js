@@ -192,7 +192,13 @@ describe('MessageEditModal', () => {
           draggable: {
             template:
               '<div class="draggable"><slot name="item" v-for="(el, i) in modelValue" :element="el" :index="i" /><slot name="footer" /></div>',
-            props: ['modelValue', 'itemKey', 'animation', 'ghostClass'],
+            props: [
+              'modelValue',
+              'itemKey',
+              'animation',
+              'ghostClass',
+              'disabled',
+            ],
             emits: ['update:modelValue', 'start', 'end'],
           },
         },
@@ -722,7 +728,7 @@ describe('MessageEditModal', () => {
       expect(wrapper.find('.topleft').exists()).toBe(false)
       expect(wrapper.find('.topright').exists()).toBe(false)
       expect(wrapper.find('.bottomright').exists()).toBe(false)
-      expect(wrapper.find('.draggable').attributes('disabled')).toBeDefined()
+      expect(wrapper.findComponent('.draggable').props('disabled')).toBe(true)
     })
 
     it('leaves the photo controls and dragging when canedit is absent', () => {
@@ -732,7 +738,7 @@ describe('MessageEditModal', () => {
       const wrapper = createWrapper({}, { realPostPhoto: true })
       expect(wrapper.find('.topleft').exists()).toBe(true)
       expect(wrapper.find('.bottomright').exists()).toBe(true)
-      expect(wrapper.find('.draggable').attributes('disabled')).toBeUndefined()
+      expect(wrapper.findComponent('.draggable').props('disabled')).toBe(false)
     })
 
     it('leaves the number left and the deadline editable', () => {
