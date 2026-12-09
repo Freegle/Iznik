@@ -854,7 +854,6 @@ class UnifiedDigestService
                  WHERE mr.msgid = ?
                    AND mr.status <> 'held'
                    AND ms.collection = 'Approved' AND ms.deleted IS NULL
-                   AND (ms.fromuser IS NULL OR u.id <> ms.fromuser)
                    AND NOT EXISTS (
                          SELECT 1 FROM messages_outcomes mo
                          WHERE mo.msgid = mr.msgid AND mo.outcome IN ('Taken', 'Received', 'Withdrawn')
@@ -862,6 +861,7 @@ class UnifiedDigestService
                    AND u.deleted IS NULL AND (u.lastaccess IS NULL OR u.lastaccess > ?)
                    AND u.bouncing = 0
                    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(u.settings, '$.simplemail')), '') <> 'None'$onlySql
+                   AND u.added <= DATE_ADD(ms.arrival, INTERVAL ? MINUTE)
                    AND NOT EXISTS (
                          SELECT 1 FROM rippling_reach_member_pending p
                          WHERE p.userid = u.id AND p.reason <> 'joined'
@@ -876,7 +876,7 @@ class UnifiedDigestService
                     $primaryParams,
                     [-1, $msgid, now()->subSeconds(365 * 12 * 3600)],
                     $onlyParams,
-                    [$eligibleWindow],
+                    [$eligibleWindow, $eligibleWindow],
                     $sinceParams,
                     [$srid],
                     $overflowParams,
