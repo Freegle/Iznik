@@ -113,6 +113,20 @@ describe('ModSupportForumReplies', () => {
     expect(warn.text()).toContain('The forum helper has not run since')
   })
 
+  it("goes by when the API heard from the helper, not by the helper's own clock", async () => {
+    // The helper\'s clock is an hour slow here; the API stamped the record three minutes ago.
+    const w = await render({
+      helper: {
+        lastlap: '2026-12-09T10:57:00Z',
+        received: '2026-12-09T11:57:00Z',
+      },
+    })
+    expect(w.find('[data-testid="forumreplies-stale"]').exists()).toBe(false)
+    expect(w.find('[data-testid="forumreplies-lastlap"]').text()).toMatch(
+      /^It last looked at the forum 3 minutes ago\.$/
+    )
+  })
+
   it('warns when there is no heartbeat at all', async () => {
     const w = await render({ helper: null })
     expect(w.find('[data-testid="forumreplies-stale"]').exists()).toBe(true)

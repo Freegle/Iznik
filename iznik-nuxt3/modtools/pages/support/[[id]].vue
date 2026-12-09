@@ -118,7 +118,7 @@
                 Forum replies
                 <b-badge
                   v-if="forumPending"
-                  variant="danger"
+                  variant="info"
                   class="ms-1"
                   data-testid="forum-tab-count"
                 >
