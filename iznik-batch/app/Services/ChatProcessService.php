@@ -368,6 +368,13 @@ class ChatProcessService
                 return true;
             }
 
+            // A photo sent straight after a reply that was refused for a ban on the post is refused with it: it has
+            // no post of its own to check, and would otherwise reach the poster on its own.
+            if ($message->type === ChatMessage::TYPE_IMAGE && $this->followsRefusedReply($chatid, $userid, $id)) {
+                $this->processFailed($id, ChatMessage::PROCESSFAIL_BANNED_FROM_POST);
+                return true;
+            }
+
             // Check if sender's messages should be held for review.
             $user = DB::table('users')->where('id', $userid)->first();
             $chatmodstatus = $user?->chatmodstatus ?? 'Moderated';
@@ -626,6 +633,19 @@ class ChatProcessService
             ->whereIn('groupid', $groups)
             ->whereNotIn('groupid', $banned)
             ->exists();
+    }
+
+    /**
+     * Is the sender's message just before $id in this chat a reply, or a photo, refused for a ban on the post?
+     */
+    private function followsRefusedReply(int $chatid, int $userid, int $id): bool
+    {
+        return DB::table('chat_messages')
+            ->where('chatid', $chatid)
+            ->where('userid', $userid)
+            ->where('id', '<', $id)
+            ->orderByDesc('id')
+            ->value('processingfailreason') === ChatMessage::PROCESSFAIL_BANNED_FROM_POST;
     }
 
     /**
