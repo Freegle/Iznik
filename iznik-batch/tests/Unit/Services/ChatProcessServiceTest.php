@@ -104,6 +104,476 @@ class ChatProcessServiceTest extends TestCase
     }
 
     /**
+     * A ban removes the membership, so the replier shares no community with the poster any more. The reply is still
+     * refused, because the post is on one community only and the replier is banned from it.
+     */
+    public function test_reply_suppressed_when_banned_from_the_only_group_of_the_post_without_membership(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+
+        $group = $this->createTestGroup();
+        $this->createMembership($poster, $group);
+        $message = $this->createTestMessage($poster, $group);
+
+        DB::table('users_banned')->insert([
+            'userid' => $replier->id, 'groupid' => $group->id, 'byuser' => $poster->id,
+        ]);
+
+        $msg = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 1, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+
+        $this->service->processIncoming();
+
+        $updated = DB::table('chat_messages')->where('id', $msg->id)->first();
+        $this->assertEquals(0, $updated->processingsuccessful, 'banned from every community of the post, so refused');
+        $this->assertEquals('BannedFromPost', $updated->processingfailreason,
+            'a refused reply carries its own reason');
+    }
+
+    /**
+     * Banned from one community of the post, but the post is also on another: the replier can still see it there.
+     */
+    public function test_reply_delivered_when_banned_from_only_one_of_the_groups_of_the_post(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+
+        $bannedGroup = $this->createTestGroup();
+        $otherGroup = $this->createTestGroup();
+        $this->createMembership($poster, $bannedGroup);
+        $this->createMembership($poster, $otherGroup);
+        $this->createMembership($replier, $otherGroup);
+        $message = $this->createTestMessage($poster, $bannedGroup);
+        DB::table('messages_groups')->insert([
+            'msgid' => $message->id, 'groupid' => $otherGroup->id, 'arrival' => now(), 'collection' => 'Approved',
+        ]);
+
+        DB::table('users_banned')->insert([
+            'userid' => $replier->id, 'groupid' => $bannedGroup->id, 'byuser' => $poster->id,
+        ]);
+
+        $msg = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 1, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+
+        $this->service->processIncoming();
+
+        $updated = DB::table('chat_messages')->where('id', $msg->id)->first();
+        $this->assertNotEquals(ChatMessage::PROCESSFAIL_BANNED_IN_COMMON, $updated->processingfailreason,
+            'a replier who can see the post on another community is not refused');
+    }
+
+    /**
+     * Twin of the first test above with the message typed as a reply to the post: a member in good standing on a
+     * community shared with the poster is delivered although the post rippled onto a community that banned them.
+     */
+    public function test_interested_reply_delivered_when_banned_only_on_a_community_the_post_rippled_into(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+
+        $shared = $this->createTestGroup();
+        $elsewhere = $this->createTestGroup();
+        $this->createMembership($poster, $shared);
+        $this->createMembership($replier, $shared);
+
+        $message = $this->createTestMessage($poster, $shared);
+        DB::table('messages_groups')->insert([
+            'msgid' => $message->id, 'groupid' => $elsewhere->id,
+            'collection' => 'Approved', 'arrival' => now(), 'deleted' => 0, 'rippled_in' => 1,
+        ]);
+        DB::table('users_banned')->insert([
+            'userid' => $replier->id, 'groupid' => $elsewhere->id, 'byuser' => $poster->id,
+        ]);
+
+        $msg = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 1, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+
+        $this->service->processIncoming();
+
+        $updated = DB::table('chat_messages')->where('id', $msg->id)->first();
+        $this->assertEquals(1, $updated->processingsuccessful,
+            'a member in good standing on a community the post is on is delivered');
+    }
+
+    /**
+     * Twin of the second test above with the message typed as a reply to the post: banned from the only community
+     * the post is on, so refused.
+     */
+    public function test_interested_reply_suppressed_when_banned_on_the_community_they_share(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+
+        $shared = $this->createTestGroup();
+        $this->createMembership($poster, $shared);
+        $this->createMembership($replier, $shared);
+        $message = $this->createTestMessage($poster, $shared);
+        DB::table('users_banned')->insert([
+            'userid' => $replier->id, 'groupid' => $shared->id, 'byuser' => $poster->id,
+        ]);
+
+        $msg = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 1, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+
+        $this->service->processIncoming();
+
+        $updated = DB::table('chat_messages')->where('id', $msg->id)->first();
+        $this->assertEquals(0, $updated->processingsuccessful);
+    }
+
+    /**
+     * Send a reply to a post and return whether it was delivered.
+     *
+     * @param  array<int, array{ban?: bool, member?: bool, collection?: string, deleted?: int}>  $groups  one entry per community of the
+     *                                                                              post: the first is the home community
+     */
+    private function replyIsDelivered(array $groups): bool
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+
+        $message = null;
+        foreach ($groups as $i => $spec) {
+            $group = $this->createTestGroup();
+            if ($i === 0) {
+                $message = $this->createTestMessage($poster, $group);
+                $this->createMembership($poster, $group);
+                if (!empty($spec['deleted'])) {
+                    DB::table('messages_groups')->where('msgid', $message->id)->update(['deleted' => 1]);
+                }
+            } else {
+                DB::table('messages_groups')->insert([
+                    'msgid' => $message->id, 'groupid' => $group->id, 'collection' => 'Approved',
+                    'arrival' => now(), 'deleted' => $spec['deleted'] ?? 0, 'rippled_in' => 1,
+                ]);
+            }
+            if (!empty($spec['member'])) {
+                $this->createMembership($replier, $group, ['collection' => $spec['collection'] ?? 'Approved']);
+            }
+            if (!empty($spec['ban'])) {
+                DB::table('users_banned')->insert([
+                    'userid' => $replier->id, 'groupid' => $group->id, 'byuser' => $poster->id,
+                ]);
+            }
+        }
+
+        $msg = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 1, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+
+        $this->service->processIncoming();
+
+        return (int) DB::table('chat_messages')->where('id', $msg->id)->value('processingsuccessful') === 1;
+    }
+
+    public function test_reply_rule_case_1_a_newcomer_banned_nowhere_and_a_member_of_nothing_is_allowed(): void
+    {
+        $this->assertTrue($this->replyIsDelivered([[]]));
+    }
+
+    public function test_reply_rule_case_3_banned_from_every_community_of_the_post_is_refused(): void
+    {
+        $this->assertFalse($this->replyIsDelivered([['ban' => true], ['ban' => true]]));
+    }
+
+    public function test_reply_rule_case_4_banned_at_home_and_not_a_member_of_the_rippled_copy_is_refused(): void
+    {
+        $this->assertFalse($this->replyIsDelivered([['ban' => true], []]));
+    }
+
+    public function test_reply_rule_case_5_banned_at_home_and_a_member_of_the_rippled_copy_is_allowed(): void
+    {
+        $this->assertTrue($this->replyIsDelivered([['ban' => true], ['member' => true]]));
+    }
+
+    public function test_reply_rule_a_membership_that_is_not_approved_does_not_count_as_somewhere_they_may_reply(): void
+    {
+        $this->assertFalse($this->replyIsDelivered([['ban' => true], ['member' => true, 'collection' => 'Pending']]));
+    }
+
+    public function test_reply_rule_case_6_a_withdrawn_copy_does_not_count_as_somewhere_they_may_reply(): void
+    {
+        $this->assertFalse($this->replyIsDelivered([['ban' => true], ['member' => true, 'deleted' => 1]]));
+    }
+
+    public function test_reply_rule_case_7_a_post_with_no_live_copy_is_not_refused_by_the_rule(): void
+    {
+        $this->assertTrue($this->replyIsDelivered([['deleted' => 1]]));
+    }
+
+    public function test_reply_rule_membership_in_a_community_that_banned_them_does_not_count(): void
+    {
+        $this->assertFalse($this->replyIsDelivered([['ban' => true, 'member' => true], []]));
+    }
+
+    public function test_a_reply_refused_through_a_rippled_copy_is_stored_with_its_own_reason(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+
+        $home = $this->createTestGroup();
+        $other = $this->createTestGroup();
+        $message = $this->createTestMessage($poster, $home);
+        DB::table('messages_groups')->insert([
+            'msgid' => $message->id, 'groupid' => $other->id, 'collection' => 'Approved',
+            'arrival' => now(), 'deleted' => 0, 'rippled_in' => 1,
+        ]);
+        DB::table('users_banned')->insert([
+            'userid' => $replier->id, 'groupid' => $home->id, 'byuser' => $poster->id,
+        ]);
+
+        $msg = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 1, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+
+        $this->service->processIncoming();
+
+        $updated = DB::table('chat_messages')->where('id', $msg->id)->first();
+        $this->assertEquals(0, $updated->processingsuccessful);
+        $this->assertSame('BannedFromPost', $updated->processingfailreason);
+    }
+
+    public function test_a_photo_sent_after_a_refused_reply_is_refused_with_it(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+        $group = $this->createTestGroup();
+        $message = $this->createTestMessage($poster, $group);
+        DB::table('users_banned')->insert([
+            'userid' => $replier->id, 'groupid' => $group->id, 'byuser' => $poster->id,
+        ]);
+
+        $reply = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 0, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+        $photo = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'message' => null,
+            'platform' => 0, 'type' => ChatMessage::TYPE_IMAGE,
+        ]);
+        $second = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'message' => null,
+            'platform' => 0, 'type' => ChatMessage::TYPE_IMAGE,
+        ]);
+
+        $this->service->processIncoming();
+
+        foreach ([$reply, $photo, $second] as $m) {
+            $row = DB::table('chat_messages')->where('id', $m->id)->first();
+            $this->assertEquals(0, $row->processingsuccessful, "message {$m->id} is refused");
+            $this->assertSame('BannedFromPost', $row->processingfailreason);
+        }
+    }
+
+    public function test_a_photo_sent_after_a_refused_reply_is_delivered_when_the_ban_has_been_lifted(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+        $group = $this->createTestGroup();
+        $message = $this->createTestMessage($poster, $group);
+        DB::table('users_banned')->insert([
+            'userid' => $replier->id, 'groupid' => $group->id, 'byuser' => $poster->id,
+        ]);
+
+        $reply = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 0, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+        $this->service->processIncoming();
+        $this->assertSame('BannedFromPost', DB::table('chat_messages')->where('id', $reply->id)->value('processingfailreason'));
+
+        DB::table('users_banned')->where('userid', $replier->id)->delete();
+        $photo = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'message' => null,
+            'platform' => 0, 'type' => ChatMessage::TYPE_IMAGE,
+        ]);
+        $this->service->processIncoming();
+
+        $this->assertEquals(1, DB::table('chat_messages')->where('id', $photo->id)->value('processingsuccessful'));
+    }
+
+    public function test_a_photo_sent_after_a_taken_gone_reply_stays_undelivered_and_the_replier_is_told_once(): void
+    {
+        [$reply, $photo, $rowId] = $this->heldReplyThenPhoto();
+        $msgid = (int) DB::table('rippling_held_replies')->where('id', $rowId)->value('msgid');
+        app(\App\Services\Ripple\RippleReplyService::class)->markGone($msgid);
+        $systemCount = fn () => DB::table('chat_messages')->where('chatid', $reply->chatid)->where('type', ChatMessage::TYPE_SYSTEM)->count();
+        $this->assertSame(1, $systemCount(), 'the replier is told once when the reply is taken-gone');
+
+        $this->service->processIncoming();
+
+        $replyRow = DB::table('rippling_held_replies')->where('id', $rowId)->first();
+        $photoRow = DB::table('rippling_held_replies')->where('chatmsgid', $photo->id)->first();
+        $this->assertNotNull($photoRow, 'the photo has a row of its own');
+        $this->assertSame('taken-gone', $photoRow->status);
+        $this->assertSame($replyRow->releasedat, $photoRow->releasedat);
+        $this->assertTrue(app(\App\Services\Ripple\RippleReplyService::class)->isDeliveryHeld($photo->id));
+        $this->assertSame(1, $systemCount(), 'no second notice');
+    }
+
+    public function test_a_photo_after_a_later_reply_with_no_hold_is_not_held_by_an_earlier_held_reply(): void
+    {
+        [$replyA, $photoUnused, $rowId] = $this->heldReplyThenPhoto();
+        DB::table('chat_messages')->where('id', $photoUnused->id)->delete();
+        $room = ChatRoom::find($replyA->chatid);
+        $replier = User::find($replyA->userid);
+        $other = $this->createTestMessage(User::find($room->user1), $this->createTestGroup());
+        $this->createTestChatMessage($room, $replier, [
+            'refmsgid' => $other->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+        $photo = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'message' => null,
+            'platform' => 1, 'type' => ChatMessage::TYPE_IMAGE,
+        ]);
+
+        $this->service->processIncoming();
+
+        $this->assertFalse(DB::table('rippling_held_replies')->where('chatmsgid', $photo->id)->exists());
+    }
+
+    public function test_a_photo_sent_after_a_delivered_reply_is_delivered(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+        $group = $this->createTestGroup();
+        $message = $this->createTestMessage($poster, $group);
+
+        $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 0, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+        $photo = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'message' => null,
+            'platform' => 0, 'type' => ChatMessage::TYPE_IMAGE,
+        ]);
+
+        $this->service->processIncoming();
+
+        $row = DB::table('chat_messages')->where('id', $photo->id)->first();
+        $this->assertEquals(1, $row->processingsuccessful);
+    }
+
+    /**
+     * A held reply in a chat, then the photo its sender sends after it.
+     *
+     * @return array{0: ChatMessage, 1: ChatMessage, 2: int} the held reply, the photo and the reply's hold row id
+     */
+    private function heldReplyThenPhoto(string $status = 'held'): array
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+        $message = $this->createTestMessage($poster, $this->createTestGroup());
+
+        $reply = $this->createTestChatMessage($room, $replier, [
+            'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+        $rowId = DB::table('rippling_held_replies')->insertGetId([
+            'chatid' => $room->id, 'chatmsgid' => $reply->id, 'msgid' => $message->id,
+            'replieruserid' => $replier->id, 'source' => 'platform', 'lat' => 51.5, 'lng' => -0.1,
+            'status' => $status, 'created_at' => now()->subHour()->startOfSecond(),
+            'dueat' => now()->addMinutes(30)->startOfSecond(),
+        ]);
+        $photo = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'message' => null,
+            'platform' => 1, 'type' => ChatMessage::TYPE_IMAGE,
+        ]);
+
+        return [$reply, $photo, $rowId];
+    }
+
+    public function test_a_photo_sent_after_a_held_reply_is_held_with_it(): void
+    {
+        [$reply, $photo, $rowId] = $this->heldReplyThenPhoto();
+
+        $this->service->processIncoming();
+
+        $replyRow = DB::table('rippling_held_replies')->where('id', $rowId)->first();
+        $photoRow = DB::table('rippling_held_replies')->where('chatmsgid', $photo->id)->first();
+        $this->assertNotNull($photoRow, 'the photo has a row of its own');
+        $this->assertSame('held', $photoRow->status);
+        $this->assertSame($replyRow->created_at, $photoRow->created_at, 'it carries the reply\'s hold time');
+        $this->assertSame($replyRow->dueat, $photoRow->dueat);
+        $this->assertTrue(DB::table('rippling_held_replies')
+            ->where('chatmsgid', $photo->id)->where('status', '<>', 'released')->exists(), 'delivery is held');
+    }
+
+    public function test_two_photos_after_a_held_reply_are_both_held_on_the_replys_hold_time(): void
+    {
+        [$reply, $photo, $rowId] = $this->heldReplyThenPhoto();
+        $room = ChatRoom::find($reply->chatid);
+        $second = $this->createTestChatMessage($room, User::find($reply->userid), [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'message' => null,
+            'platform' => 1, 'type' => ChatMessage::TYPE_IMAGE,
+        ]);
+
+        $this->service->processIncoming();
+
+        $replyRow = DB::table('rippling_held_replies')->where('id', $rowId)->first();
+        foreach ([$photo, $second] as $p) {
+            $photoRow = DB::table('rippling_held_replies')->where('chatmsgid', $p->id)->first();
+            $this->assertNotNull($photoRow, "photo {$p->id} is held");
+            $this->assertSame('held', $photoRow->status);
+            $this->assertSame($replyRow->created_at, $photoRow->created_at);
+            $this->assertSame($replyRow->dueat, $photoRow->dueat);
+        }
+    }
+
+    public function test_a_photo_sent_after_a_released_reply_is_not_held(): void
+    {
+        [$reply, $photo] = $this->heldReplyThenPhoto('released');
+
+        $this->service->processIncoming();
+
+        $this->assertFalse(DB::table('rippling_held_replies')->where('chatmsgid', $photo->id)->exists());
+    }
+
+    public function test_a_photo_that_already_has_a_hold_row_is_not_given_a_second_one(): void
+    {
+        [$reply, $photo, $rowId] = $this->heldReplyThenPhoto();
+        $replyRow = DB::table('rippling_held_replies')->where('id', $rowId)->first();
+        app(\App\Services\Ripple\RippleReplyService::class)->holdPhotos($rowId, [$photo->id]);
+
+        $this->service->processIncoming();
+
+        $this->assertSame(1, DB::table('rippling_held_replies')->where('chatmsgid', $photo->id)->count());
+    }
+
+    public function test_a_photo_from_the_poster_is_not_held_by_the_repliers_hold(): void
+    {
+        [$reply, $photo, $rowId] = $this->heldReplyThenPhoto();
+        $room = ChatRoom::find($reply->chatid);
+        $posterPhoto = $this->createTestChatMessage($room, User::find($room->user1), [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'message' => null,
+            'platform' => 1, 'type' => ChatMessage::TYPE_IMAGE,
+        ]);
+
+        $this->service->processIncoming();
+
+        $this->assertFalse(DB::table('rippling_held_replies')->where('chatmsgid', $posterPhoto->id)->exists());
+    }
+
+    /**
      * The silence was the worst part: a suppressed reply looked identical to one that was
      * never written, so it got misdiagnosed. Record why on the message itself.
      */
@@ -445,6 +915,63 @@ class ChatProcessServiceTest extends TestCase
 
         $roster = DB::table('chat_roster')->where('chatid', $room->id)->where('userid', $user2->id)->first();
         $this->assertEquals(ChatRoster::STATUS_OFFLINE, $roster->status);
+    }
+
+    public function test_nudge_does_not_reopen_a_chat_the_other_person_closed(): void
+    {
+        $user1 = $this->createTestUser();
+        $user2 = $this->createTestUser();
+        $room = $this->createTestChatRoom($user1, $user2);
+
+        DB::table('chat_roster')->insert([
+            'chatid' => $room->id,
+            'userid' => $user2->id,
+            'status' => ChatRoster::STATUS_CLOSED,
+            'lastmsgseen' => null,
+            'lastmsgemailed' => null,
+        ]);
+
+        $this->createTestChatMessage($room, $user1, [
+            'type' => ChatMessage::TYPE_NUDGE,
+            'processingrequired' => 1,
+            'processingsuccessful' => 0,
+            'platform' => 1,
+        ]);
+
+        $this->service->processIncoming();
+
+        $roster = DB::table('chat_roster')->where('chatid', $room->id)->where('userid', $user2->id)->first();
+        $this->assertEquals(ChatRoster::STATUS_CLOSED, $roster->status, 'a nudge leaves the closed chat closed');
+    }
+
+    public function test_nudge_reopens_the_nudgers_own_closed_chat_but_not_the_other_persons(): void
+    {
+        $nudger = $this->createTestUser();
+        $other = $this->createTestUser();
+        $room = $this->createTestChatRoom($nudger, $other);
+
+        foreach ([$nudger, $other] as $user) {
+            DB::table('chat_roster')->insert([
+                'chatid' => $room->id,
+                'userid' => $user->id,
+                'status' => ChatRoster::STATUS_CLOSED,
+                'lastmsgseen' => null,
+                'lastmsgemailed' => null,
+            ]);
+        }
+
+        $this->createTestChatMessage($room, $nudger, [
+            'type' => ChatMessage::TYPE_NUDGE,
+            'processingrequired' => 1,
+            'processingsuccessful' => 0,
+            'platform' => 1,
+        ]);
+
+        $this->service->processIncoming();
+
+        $status = fn ($user) => DB::table('chat_roster')->where('chatid', $room->id)->where('userid', $user->id)->value('status');
+        $this->assertNotEquals(ChatRoster::STATUS_CLOSED, $status($nudger), 'the nudger has just acted in the chat, so it is open for them');
+        $this->assertEquals(ChatRoster::STATUS_CLOSED, $status($other), 'the other person keeps their chat closed');
     }
 
     public function test_blocked_chat_stays_blocked_after_processing(): void

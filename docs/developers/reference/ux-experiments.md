@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-08
+last_reviewed: 2026-12-09
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/Ux/UxExperimentService.php

@@ -29,6 +29,7 @@ func buildGetLogsQuery(logtype string, groupid uint64, userid uint64, logsubtype
 	// Build query based on logtype.
 	var types []string
 	var subtypes []string
+	editsOnlyInACommunity := false
 
 	switch logtype {
 	case "messages":
@@ -36,7 +37,10 @@ func buildGetLogsQuery(logtype string, groupid uint64, userid uint64, logsubtype
 		if logsubtype != "" {
 			subtypes = []string{logsubtype}
 		} else {
-			subtypes = []string{log.LOG_SUBTYPE_RECEIVED, log.LOG_SUBTYPE_APPROVED, log.LOG_SUBTYPE_REJECTED, log.LOG_SUBTYPE_DELETED, log.LOG_SUBTYPE_AUTO_REPOSTED, log.LOG_SUBTYPE_AUTO_APPROVED, log.LOG_SUBTYPE_OUTCOME, log.LOG_SUBTYPE_HOLD, log.LOG_SUBTYPE_RELEASE}
+			subtypes = []string{log.LOG_SUBTYPE_RECEIVED, log.LOG_SUBTYPE_APPROVED, log.LOG_SUBTYPE_REJECTED, log.LOG_SUBTYPE_DELETED, log.LOG_SUBTYPE_AUTO_REPOSTED, log.LOG_SUBTYPE_AUTO_APPROVED, log.LOG_SUBTYPE_OUTCOME, log.LOG_SUBTYPE_HOLD, log.LOG_SUBTYPE_RELEASE, log.LOG_SUBTYPE_EDIT}
+			// An Edit is listed only when it belongs to a community, as a Move does. A member's own edit is
+			// logged against no community (groupid 0) and stays out for every caller.
+			editsOnlyInACommunity = true
 		}
 	case "memberships":
 		types = []string{log.LOG_TYPE_GROUP, log.LOG_TYPE_USER}
@@ -103,6 +107,11 @@ func buildGetLogsQuery(logtype string, groupid uint64, userid uint64, logsubtype
 	if len(subtypes) > 0 {
 		where = append(where, "logs.subtype IN (?)")
 		args = append(args, subtypes)
+	}
+
+	if editsOnlyInACommunity {
+		where = append(where, "(logs.subtype <> ? OR COALESCE(logs.groupid, 0) > 0)")
+		args = append(args, log.LOG_SUBTYPE_EDIT)
 	}
 
 	// Apply modmailsonly filter if requested.

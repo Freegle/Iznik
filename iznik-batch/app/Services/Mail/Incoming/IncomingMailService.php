@@ -1851,7 +1851,11 @@ class IncomingMailService
         $band = $replier->settings['browseDensityBand'] ?? null;
 
         if ($service->shouldHold($msgid, $lat, $lng, is_string($band) ? $band : null)) {
-            $service->hold($chatId, $chatMsgId, $msgid, $replier->id, $lat, $lng, $source);
+            $replyRowId = $service->hold($chatId, $chatMsgId, $msgid, $replier->id, $lat, $lng, $source);
+
+            // Photos in the same email are separate chat messages. Each is held with its own row, on the reply's
+            // hold time, so the delivery gate withholds it and every release or drop of the reply covers it too.
+            $service->holdPhotos($replyRowId, $this->lastPhotoChatMsgIds);
             Log::info('ripple:held-external-reply', [
                 'msgid' => $msgid,
                 'chatid' => $chatId,
@@ -2110,6 +2114,9 @@ class IncomingMailService
             ->exists();
     }
 
+    /** Chat message ids of the photos the last createChatMessageFromEmail call wrote. */
+    private array $lastPhotoChatMsgIds = [];
+
     /**
      * Create a chat message from an incoming email.
      *
@@ -2286,6 +2293,7 @@ class IncomingMailService
         $this->storeChatEmailMessage($chatMsg, $email, $userId);
 
         // Extract image attachments and create TYPE_IMAGE chat messages for each.
+        $this->lastPhotoChatMsgIds = [];
         $this->addPhotosToChat($chat->id, $userId, $email);
 
         Log::info('Created chat message from email', [
@@ -2484,6 +2492,7 @@ class IncomingMailService
                 }
 
                 $count++;
+                $this->lastPhotoChatMsgIds[] = (int) $imageMsg->id;
 
                 Log::debug('Created chat image from email attachment', [
                     'chat_room_id' => $chatRoomId,

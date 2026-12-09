@@ -126,6 +126,58 @@ describe('give/clearance: closing date', () => {
     )
   })
 
+  it('offers no item editor for a clearance whose post cannot be edited', async () => {
+    state.query = { id: '42' }
+    mockFetch.mockResolvedValue({
+      id: 42,
+      subject: 'OFFER: Office clearance',
+      textbody: 'Everything must go',
+      canedit: false,
+      bulkitems: [{ id: 1, name: 'Desk', quantity: 1 }],
+    })
+
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain(
+      "Your community doesn't let you change the items of this clearance."
+    )
+    expect(wrapper.find('[data-testid="clearance-title"]').exists()).toBe(false)
+    expect(wrapper.find('.spin').exists()).toBe(false)
+  })
+
+  it('links back to the clearance from the page that cannot edit it', async () => {
+    state.query = { id: '42' }
+    mockFetch.mockResolvedValue({
+      id: 42,
+      subject: 'OFFER: Office clearance',
+      textbody: 'Everything must go',
+      canedit: false,
+      bulkitems: [{ id: 1, name: 'Desk', quantity: 1 }],
+    })
+
+    const wrapper = await mountPage()
+    const link = wrapper.find('[data-testid="back-to-clearance"]')
+    expect(link.exists()).toBe(true)
+    expect(link.attributes('href')).toBe('/clearance/42')
+    expect(link.text()).toBe('Back to your clearance')
+  })
+
+  it('does not offer the link back when the clearance can be edited', async () => {
+    state.query = { id: '42' }
+    mockFetch.mockResolvedValue({
+      id: 42,
+      subject: 'OFFER: Office clearance',
+      textbody: 'Everything must go',
+      canedit: true,
+      bulkitems: [{ id: 1, name: 'Desk', quantity: 1 }],
+    })
+
+    const wrapper = await mountPage()
+    expect(wrapper.find('[data-testid="back-to-clearance"]').exists()).toBe(
+      false
+    )
+    expect(wrapper.find('[data-testid="clearance-title"]').exists()).toBe(true)
+  })
+
   it('does not post a clearance with a closing date that has already gone', async () => {
     state.draft = {
       title: 'Office clearance',

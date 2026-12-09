@@ -627,6 +627,28 @@ class ChaseUpServiceTest extends TestCase
         ]);
     }
 
+    public function test_tidy_outcomes_keeps_the_mark_completing_a_bulk_offer_adds_to_a_taken(): void
+    {
+        $message = $this->createTestMessage($this->createTestUser(), $this->createTestGroup());
+
+        // Completing a bulk offer adds a Taken carrying this mark; putting the item back finds it by
+        // the text, so the hourly tidy must not clear it as a dull comment.
+        $outcomeId = DB::table('messages_outcomes')->insertGetId([
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_TAKEN,
+            'comments' => 'Auto-Expired',
+            'timestamp' => now()->subDays(2),
+        ]);
+
+        $this->service->tidyOutcomes();
+
+        $this->assertDatabaseHas('messages_outcomes', [
+            'id' => $outcomeId,
+            'outcome' => MessageOutcome::OUTCOME_TAKEN,
+            'comments' => 'Auto-Expired',
+        ]);
+    }
+
     public function test_constants(): void
     {
         $this->assertEquals(90, ChaseUpService::LOOKBACK_DAYS);

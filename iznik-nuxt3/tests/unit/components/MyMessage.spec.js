@@ -23,6 +23,7 @@ const {
   mockMessageStore: {
     fetch: vi.fn().mockResolvedValue({}),
     byId: vi.fn(),
+    patch: vi.fn(),
   },
   mockChatStore: {
     list: [],
@@ -199,7 +200,7 @@ describe('MyMessage', () => {
     })
   })
 
-  async function createWrapper(props = {}) {
+  async function createWrapper(props = {}, extraStubs = {}) {
     const wrapper = mount(MyMessage, {
       props: {
         id: 123,
@@ -290,9 +291,14 @@ describe('MyMessage', () => {
             emits: ['hidden'],
           },
           MessageEditModal: {
-            template: '<div class="message-edit-modal" />',
+            template:
+              '<div class="message-edit-modal"><button class="refuse" @click="$emit(\'refused\')" /></div>',
             props: ['id'],
-            emits: ['hidden'],
+            emits: ['hidden', 'refused'],
+          },
+          NoticeMessage: {
+            template: '<div class="notice-message"><slot /></div>',
+            props: ['variant'],
           },
           PromiseModal: {
             template: '<div class="promise-modal" />',
@@ -315,6 +321,7 @@ describe('MyMessage', () => {
             template: '<div class="transition"><slot /></div>',
             props: ['name'],
           },
+          ...extraStubs,
         },
         directives: {
           'observe-visibility': {
@@ -690,6 +697,31 @@ describe('MyMessage', () => {
       expect(editBtn.length).toBe(0)
     })
 
+    it('does not offer Edit when the server says the post cannot be edited', async () => {
+      mockData.message.outcomes = []
+      mockData.message.canedit = false
+      const wrapper = await createWrapper()
+      expect(wrapper.find('.desktop-edit-btn').exists()).toBe(false)
+      const editBtn = wrapper
+        .findAll('.action-btn')
+        .filter((btn) => btn.text().includes('Edit'))
+      expect(editBtn.length).toBe(0)
+    })
+
+    it('offers Edit when canedit is absent', async () => {
+      mockData.message.outcomes = []
+      delete mockData.message.canedit
+      const wrapper = await createWrapper()
+      expect(wrapper.find('.desktop-edit-btn').exists()).toBe(true)
+    })
+
+    it('still opens the form for the Extend action when canedit is false', async () => {
+      mockData.message.outcomes = []
+      mockData.message.canedit = false
+      const wrapper = await createWrapper({ action: 'extend' })
+      expect(wrapper.find('.message-edit-modal').exists()).toBe(true)
+    })
+
     it('does not show TAKEN button when already taken', async () => {
       mockData.message.type = 'Offer'
       mockData.message.outcomes = [{ outcome: 'Taken' }]
@@ -770,6 +802,84 @@ describe('MyMessage', () => {
       await flushPromises()
       expect(wrapper.find('.message-edit-modal').exists()).toBe(true)
     })
+
+    it('shows a notice under the post when the server refuses a save', async () => {
+      mockData.message.outcomes = []
+      const wrapper = await createWrapper()
+      expect(wrapper.text()).not.toContain("We couldn't save that change")
+      await wrapper
+        .findAll('.action-btn')
+        .find((btn) => btn.text().includes('Edit'))
+        .trigger('click')
+      await flushPromises()
+      await wrapper.find('.message-edit-modal .refuse').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain(
+        "We couldn't save that change. Your community doesn't let you change the words or photos of a post once it's live."
+      )
+    })
+
+    it('fetches the post again when the server refuses a save, so Edit is not offered', async () => {
+      mockData.message.outcomes = []
+      const wrapper = await createWrapper()
+      await wrapper
+        .findAll('.action-btn')
+        .find((btn) => btn.text().includes('Edit'))
+        .trigger('click')
+      await flushPromises()
+      mockMessageStore.fetch.mockClear()
+      await wrapper.find('.message-edit-modal .refuse').trigger('click')
+      await flushPromises()
+      expect(mockMessageStore.fetch).toHaveBeenCalledWith(123, true)
+    })
+
+    it('shows the refusal notice when the real edit form is saved and the server answers 403', async () => {
+      mockData.message.outcomes = []
+      mockMessageStore.patch.mockRejectedValue({ response: { status: 403 } })
+      const wrapper = await createWrapper(
+        {},
+        {
+          MessageEditModal: false,
+          'b-modal': {
+            template:
+              '<div class="b-modal"><slot name="title" /><slot /><slot name="footer" /></div>',
+          },
+          PostItem: { template: '<div />' },
+          PostCode: { template: '<div />' },
+          NumberIncrementDecrement: { template: '<div />' },
+          OurUploader: { template: '<div />' },
+          draggable: { template: '<div />' },
+          'b-form-select': { template: '<div />' },
+          'b-form-textarea': { template: '<div />' },
+          'b-input': { template: '<div />' },
+          'b-form-input': { template: '<div />' },
+          'b-button': { template: '<button><slot /></button>' },
+          SpinButton: { template: '<button />' },
+        }
+      )
+      await wrapper
+        .findAll('.action-btn')
+        .find((btn) => btn.text().includes('Edit'))
+        .trigger('click')
+      await flushPromises()
+      // The form is an async component, and the real one is loaded here. Loading it can take
+      // seconds when the whole suite is running, so the wait is long and the test has room.
+      await vi.waitFor(
+        () =>
+          expect(
+            wrapper.findComponent({ name: 'MessageEditModal' }).exists()
+          ).toBe(true),
+        { timeout: 20000, interval: 50 }
+      )
+      const modal = wrapper.findComponent({ name: 'MessageEditModal' })
+      await modal.vm.save(vi.fn())
+      await flushPromises()
+
+      expect(mockMessageStore.patch).toHaveBeenCalled()
+      expect(wrapper.text()).toContain(
+        "We couldn't save that change. Your community doesn't let you change the words or photos of a post once it's live."
+      )
+    }, 30000)
 
     it('clicking share button shows share modal', async () => {
       const wrapper = await createWrapper()

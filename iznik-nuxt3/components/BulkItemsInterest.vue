@@ -4,18 +4,14 @@
       <v-icon icon="gift" class="me-1 text-success" />
       {{ items.length }} items in this offer
     </h4>
-    <p v-if="!isOwner && !message.successful" class="bulkitems__prompt">
+    <p v-if="canPick" class="bulkitems__prompt">
       Tap <strong>Yes please</strong> on each item you want — pick as many as
       you like, and choose how many of each.
     </p>
 
     <ul class="bulkitems__list">
       <!-- Column headings, so it's clear what "6 available" / "Good" mean. -->
-      <li
-        v-if="!isOwner && !message.successful"
-        class="bitem bitem--head"
-        aria-hidden="true"
-      >
+      <li v-if="canPick" class="bitem bitem--head" aria-hidden="true">
         <span class="bitem__photo bitem__photo--spacer" />
         <span class="bitem__detail">Item</span>
         <span class="bitem__meta">
@@ -83,7 +79,7 @@
         </div>
 
         <!-- Recipient: labelled toggle + quantity dropdown, inline. -->
-        <div v-else-if="!message.successful" class="bitem__pick">
+        <div v-else-if="canPick" class="bitem__pick">
           <b-button-group
             size="sm"
             class="bitem__choice"
@@ -140,7 +136,7 @@
       @hidden="showPhotos = false"
     />
 
-    <div v-if="!isOwner && !message.successful" class="bulkitems__actions">
+    <div v-if="canPick" class="bulkitems__actions">
       <b-form-group
         label="Which collection times can you make? Tick all that suit you."
         class="mb-2"
@@ -186,6 +182,10 @@
 import { ref, reactive, computed, watch, defineAsyncComponent } from 'vue'
 import { useMessageStore } from '~/stores/message'
 import { useAuthStore } from '~/stores/auth'
+import {
+  isReplyRefusedError,
+  REPLY_REFUSED_SENTENCE,
+} from '~/composables/replyRefused'
 
 const MessagePhotosModal = defineAsyncComponent(
   () => import('~/components/MessagePhotosModal')
@@ -193,6 +193,8 @@ const MessagePhotosModal = defineAsyncComponent(
 
 const props = defineProps({
   id: { type: Number, required: true },
+  // Lists the items only, with no pick controls: for a member who cannot reply.
+  readonly: { type: Boolean, default: false },
 })
 
 // The page's main reply button drives the actual "Register interest" action, so
@@ -219,6 +221,12 @@ const isOwner = computed(
     !!message.value &&
     authStore.user.id === message.value.fromuser
 )
+// Only someone who can still reply to an open offer picks items.
+const canPick = computed(
+  () => !isOwner.value && !message.value.successful && !props.readonly
+)
+// Set when the server refuses the interest because the member is banned.
+const refused = ref(false)
 
 // `submitted` = interest was registered THIS visit (drives the thanks message).
 // `hadInterestOnLoad` = interest already existed when the page loaded (drives the
@@ -309,6 +317,7 @@ function onCheck(item) {
 // e.g. they pressed "Register interest" without choosing any item. Kept reactive
 // so the message always reflects the current state (and clears when resolved).
 const validationError = computed(() => {
+  if (refused.value) return REPLY_REFUSED_SENTENCE
   if (!anyPicked.value) {
     return "Please choose at least one item — tap 'Yes please' on the ones you'd like."
   }
@@ -393,12 +402,19 @@ async function submit(callback) {
   }
   const payload = buildPayload()
   if (payload.length) {
-    await messageStore.bulkInterest(
-      props.id,
-      payload,
-      undefined,
-      comment.value.trim() || null
-    )
+    try {
+      await messageStore.bulkInterest(
+        props.id,
+        payload,
+        undefined,
+        comment.value.trim() || null
+      )
+    } catch (e) {
+      if (!isReplyRefusedError(e)) throw e
+      refused.value = true
+      if (callback) callback()
+      return
+    }
     submitted.value = true
   }
   if (callback) callback()

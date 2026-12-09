@@ -13,7 +13,7 @@ read of 2026-10-29, when a session found real faults in those mails (see the Cal
 of the triage page).
 
 Two rounds have run. Round 3 finishes what they left: the fixes Edward decided on 2026-11-29
-that were never built, the confirmed bugs that still have no test, the one open item from #2101,
+(in #2143), the confirmed bugs that still have no test, the one open item from #2101,
 and the areas nobody has read.
 
 ## Why it qualifies
@@ -42,10 +42,11 @@ Round 1 and its follow-ups (merged):
   14 to 17, 20 and 21. Items 1, 3 to 6, 8, 11 to 13, 18, 19, 26 and 31 were decided as no change.
   Item 2 (a burst on the first run of late chat mail) has no decision. Item 10 (a sign-in check in the session code) is not confirmed either way.
 - Items 22 to 37 of #2101 are the 16 "Not fixed here" items of #2051. On 2026-11-29 Edward decided
-  each one and wrote that they are "fixed test first in a separate pull request". That pull
-  request was never made. Items 22 to 24, 27 to 30 and 32 to 37 (13 fixes) are not on master and
-  are in none of #2102, #2103 or #2131 to #2136: no body names them and no commit since 2026-11-29
-  does. One example on master is item 32 (who may file a spammer report), which is not yet changed. Item 25 asks for research on mail scanner
+  each one and wrote that they are "fixed test first in a separate pull request". Twelve of the
+  13 fixes (items 22 to 24, 27 to 30 and 32 to 36) were built on the branch
+  `fix/deep-review-carried` on 2026-11-29 and 30, and no pull request was opened. #2143, opened
+  on 2026-12-09, brings that branch up to master, adds item 37 and fixes what a fresh review of
+  it found. None of the 13 is on master until #2143 merges. Item 25 asks for research on mail scanner
   clicks before any change, which needs production data. Items 26 and 31 are no change.
 - Item 38 is new (2026-11-29): a chat message sometimes skips review in a rare case (item 38 of #2101). Live data for 7 days showed
   21 cases; about 10 are expected, about 8 are real, and the count is rough. Cause unknown; no PR
@@ -185,7 +186,7 @@ task 2, because they touch the same code.
 
 | # | Task | PRs | Depends on | Parallel track | Touches |
 |---|------|-----|-----------|----------------|---------|
-| 1 | The 13 fixes Edward decided on 2026-11-29 that were never built: #2101 items 22 to 24, 27 to 30 and 32 to 37, each with its failing test first. Item 34 (what a reach row holds when a clip empties it) is in its own commits and is called out in the PR body, because he called it a delicate area. Item 25 is left out: it is research that needs production data | 1 | - | A | iznik-batch, iznik-server-go, iznik-nuxt3 |
+| 1 | In #2143. The 13 fixes Edward decided on 2026-11-29: #2101 items 22 to 24, 27 to 30 and 32 to 37, each with its failing test first. Item 34 (what a reach row holds when a clip empties it) is in its own commits and is called out in the PR body, because he called it a delicate area. Item 25 is left out: it is research that needs production data | 1 | - | A | iznik-batch, iznik-server-go, iznik-nuxt3 |
 | 2 | Count-only reconcile of the 117 round-1 confirmed bugs against #2051, #2102 and #2103, then a failing test for each still untested, then the fixes (safe PR and behaviour PR) | 2 | 1, round 2 decisions | A | iznik-batch, iznik-server-go, iznik-nuxt3 |
 | 3 | #2101 item 38: reproduce the held-chat-message fault in a test, then fix. Look at item 10 and say in the PR whether it needs a change. Keep #2101 open until items 2, 10, 25 and 38 are settled | 1 | live data check | B | iznik-batch (chat processing), iznik-server-go/session |
 | 4 | One sweep of the unread areas on the member path: ModTools components and pages, member pages, every `v-html` use that shows member text, the unread Go packages and parts of `message`, `user` and `auth`, and the unread batch services. Docs pages the review found missing or wrong are fixed in the same PRs (safe PR and behaviour PR) | 2 | 2 | A | iznik-nuxt3, iznik-server-go, iznik-batch, docs |

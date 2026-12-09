@@ -92,6 +92,8 @@ class ChatMessage extends Model implements Auditable
      */
     public const PROCESSFAIL_SPAMMER = 'Spammer';
     public const PROCESSFAIL_BANNED_IN_COMMON = 'BannedInCommonGroups';
+    // A reply to a post refused because the replier is banned from a community of the post and belongs to no other.
+    public const PROCESSFAIL_BANNED_FROM_POST = 'BannedFromPost';
     // The replier was asked whether they still wanted an item that looked damaged or too big
     // to carry, and never answered.
     public const PROCESSFAIL_NOT_CONFIRMED = 'ReplyNotConfirmed';

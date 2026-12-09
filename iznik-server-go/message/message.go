@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -273,7 +274,7 @@ type Message struct {
 	// was removed (Discourse 9481/636). Computed per viewer by effectiveHeldby; there is
 	// no messages.heldby column behind it any more. Remove once the app floor has moved
 	// past the per-group frontend.
-	Heldby           *uint64          `json:"heldby"`
+	Heldby *uint64 `json:"heldby"`
 	// Lockdownheld: section 10.6/10.12 of the lockdown plan. True while this post has an
 	// unresolved lockdown_holds row (kind='post') - inserted by the Laravel batch lockdown:tick
 	// service, not by this API - so ModTools can label the pending card "held by lockdown"
@@ -306,6 +307,14 @@ type Message struct {
 	// i.e. has no rippling_reach row, or eligibility wasn't computed). false = the post
 	// has rippled out but not yet to the viewer's location, so the UI shows it view-only.
 	ReplyEligible *bool `json:"replyeligible,omitempty" gorm:"-"`
+	// ReplyRefused is true, and only then present, on a post that ReplyRefused refuses for the viewer: they are banned
+	// from a community of the post and are an Approved member of none that has not banned them. ReplyEligible is false
+	// as well. A post blocked only by reach, or one the viewer may reply to, does not carry it.
+	ReplyRefused *bool `json:"replyrefused,omitempty" gorm:"-"`
+	// Canedit is false, and only then present, on the poster's own copy of a post whose content a
+	// change would be refused: they are moderated on a community that has "Moderated members can
+	// edit?" set to No and they do not moderate the post. Absent for every other viewer and case.
+	Canedit *bool `json:"canedit,omitempty" gorm:"-"`
 	// ReachesYouAt: when this post's rippling reach is expected to arrive at the
 	// viewer, for a post they can see but which has not rippled to them yet. Set only
 	// alongside ReplyEligible=false and only for the reach reason - a viewer blocked
@@ -1116,6 +1125,30 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 
 	wgOuter.Wait()
 
+	// canedit is worked out only for posts the viewer owns, so other reads cost nothing extra.
+	if myid > 0 {
+		var owned []uint64
+		for ix := range messages {
+			if messages[ix].Fromuser == myid {
+				owned = append(owned, messages[ix].ID)
+			}
+		}
+		if len(owned) > 0 {
+			locked := moderatedMembersMayNotEdit(db, myid, owned)
+			if len(locked) > 0 {
+				for id := range moderatesAnyCommunityOf(db, myid, locked) {
+					delete(locked, id)
+				}
+			}
+			cannotEdit := false
+			for ix := range messages {
+				if locked[messages[ix].ID] {
+					messages[ix].Canedit = &cannotEdit
+				}
+			}
+		}
+	}
+
 	// Check worry words for moderators.
 	// Any group-level mod sees worry words, not just system mods.
 	if myid > 0 && len(messages) > 0 {
@@ -1130,8 +1163,7 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 	// cannot reply to it yet. Two reasons:
 	//   - rippling-out: the post has rippled out (has a rippling_reach row) but not yet to
 	//     the viewer's location; or
-	//   - the viewer is banned from every group the post is on, so they must not interact
-	//     with it (mirrors the digest ban exclusion, but for the location-based reach path).
+	//   - the reply rule refuses the viewer (see ReplyRefused), so they must not interact with it.
 	// Posts with no reach row and no ban stay eligible (the field is omitted). The queries
 	// only run when there's something to find (a known location / an actual ban), keeping
 	// them off the hot path for the common case.
@@ -1280,30 +1312,22 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 			})
 		}
 
-		// Banned-blocked: the viewer is banned from every group the post is on. Only run
-		// the per-message check when the viewer actually has a ban somewhere.
+		// Banned-blocked: a reply is refused by the rule in ReplyRefused. Only run the per-message
+		// check when the viewer actually has a ban somewhere.
 		var banCount int64
 		db.Table("users_banned").Where("userid = ?", myid).Count(&banCount)
+		refusedSet := map[uint64]bool{}
 		if banCount > 0 {
-			var bannedBlocked []struct {
-				Msgid uint64 `gorm:"column:msgid"`
-			}
-			db.Table("messages_groups mg").
-				Select("mg.msgid").
-				Joins("LEFT JOIN users_banned ub ON ub.groupid = mg.groupid AND ub.userid = ?", myid).
-				Where("mg.msgid IN (?) AND mg.deleted = 0", ids).
-				Group("mg.msgid").
-				Having("COUNT(mg.groupid) = COUNT(ub.groupid)").
-				Scan(&bannedBlocked)
-			for _, b := range bannedBlocked {
-				blockedSet[b.Msgid] = true
+			for msgid := range ReplyRefusedAmong(db, myid, ids) {
+				blockedSet[msgid] = true
+				refusedSet[msgid] = true
 
 				// A banned viewer is not waiting for the ripple, they are not
 				// getting through at all. Telling them when it would arrive would
 				// be a promise we have no intention of keeping, so drop any
 				// estimate the reach check produced for the same post.
-				delete(coverage, b.Msgid)
-				delete(finished, b.Msgid)
+				delete(coverage, msgid)
+				delete(finished, msgid)
 			}
 		}
 
@@ -1312,6 +1336,11 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 			for ix := range messages {
 				if blockedSet[messages[ix].ID] {
 					messages[ix].ReplyEligible = &notEligible
+
+					if refusedSet[messages[ix].ID] && messages[ix].Fromuser != myid {
+						refused := true
+						messages[ix].ReplyRefused = &refused
+					}
 
 					// Only the reach reason carries an arrival. A ban also lands in
 					// blockedSet and has no coverage entry, so it stays nil.
@@ -3159,7 +3188,8 @@ func handleReject(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 // rippling reach, so the post stops showing — and stops being reply-eligible —
 // in that group's area (#6). The post's reach grid (rippling_reach.polygon_cells)
 // is trimmed by the group's DPA-or-CGA area (groups.polyindex). If the reach lies
-// wholly within the rejected group, nothing remains, so the reach row is dropped.
+// wholly within the rejected group, nothing remains: the row is kept with an empty grid while the
+// post is live, and dropped once it is not.
 //
 // Errors are ignored on purpose: until the reach engine (PR A) is live there is no
 // rippling_reach table/row to clip, in which case this is a harmless no-op.
@@ -3173,8 +3203,8 @@ func ClipReachForRejectedGroup(db *gorm.DB, msgid, gid uint64) {
 		Update("rejected_groups", gorm.Expr("JSON_ARRAY_APPEND(COALESCE(rejected_groups, JSON_ARRAY()), '$', ?)", gid))
 
 	// The whole clip is grid arithmetic - read the row's cells and the
-	// group's area, subtract, write back (or delete the row when nothing
-	// remains). The sandwich inner bound is NULLed inside; the outer bound
+	// group's area, subtract and write back; the row is deleted only when
+	// nothing remains and the post is no longer live. The sandwich inner bound is NULLed inside; the outer bound
 	// stays stale-loose, a still-valid superset of the SHRUNK reach.
 	clipReachCellsOnly(db, msgid, gid)
 }
@@ -3238,18 +3268,224 @@ func clipReachCellsOnly(db *gorm.DB, msgid, gid uint64) {
 	if !reach.Intersects(group) {
 		return
 	}
-	if reach.Within(group) {
-		// Nothing valid remains: drop the reach row, exactly as the legacy
-		// path's wholly-within DELETE did.
+	if reach.Within(group) && !postIsLive(db, msgid) {
+		// Nothing valid remains and the post is gone, so there is no reach to keep.
 		db.Table("rippling_reach").Where("msgid = ?", msgid).Delete(nil)
 		return
 	}
+	// A reach wholly inside the rejecting community, on a post that is still live, is written back
+	// as an empty grid. The row stays, with its rejected_groups, so the expander does not start a
+	// fresh reach that ripples back into the refusing community; an empty grid admits nobody.
 
 	clipped := reach.Subtract(group).Encode()
 	db.Table("rippling_reach").Where("msgid = ?", msgid).Updates(map[string]interface{}{
 		"polygon_cells": clipped,
 		"inner_bound":   gorm.Expr("NULL"),
 	})
+}
+
+// moderatedMemberMayNotEdit reports whether the poster is moderated on a community where the post
+// is live and the community's "Moderated members can edit?" setting is No. A missing setting means
+// Yes. "Moderated" is the test that holds a new post in Pending (postingModerated), so a poster
+// with no membership of the community counts as moderated there, as for a new post: a member who
+// has left a community cannot edit their live post on it while the setting is No.
+// Only communities the post was posted to are asked (rippled_in = 0): a copy that rippled in to a
+// neighbour has no posting status for the poster there, and the neighbour's setting is not theirs.
+func moderatedMemberMayNotEdit(db *gorm.DB, posterid, msgid uint64) bool {
+	return moderatedMembersMayNotEdit(db, posterid, []uint64{msgid})[msgid]
+}
+
+// moderatedMembersMayNotEdit answers moderatedMemberMayNotEdit for several of one poster's posts in
+// one query. The result holds the posts that may not be edited.
+func moderatedMembersMayNotEdit(db *gorm.DB, posterid uint64, msgids []uint64) map[uint64]bool {
+	locked := map[uint64]bool{}
+	if len(msgids) == 0 {
+		return locked
+	}
+
+	var rows []struct {
+		Msgid     uint64
+		Moderated string
+		Closed    string
+		Ps        *string
+	}
+	db.Table("messages_groups mg").
+		Select("mg.msgid AS msgid, "+postingFlagsSelect+", ms.ourPostingStatus AS ps").
+		Joins("JOIN `groups` g ON g.id = mg.groupid").
+		Joins("LEFT JOIN memberships ms ON ms.groupid = mg.groupid AND ms.userid = ?", posterid).
+		Where("mg.msgid IN (?) AND mg.collection = ? AND mg.deleted = 0 AND mg.rippled_in = 0", msgids, utils.COLLECTION_APPROVED).
+		Where("JSON_UNQUOTE(JSON_EXTRACT(g.settings, '$.allowedits.moderated')) IN ('0', 'false')").
+		Scan(&rows)
+	for _, r := range rows {
+		if postingModerated(r.Moderated, r.Closed, r.Ps) {
+			locked[r.Msgid] = true
+		}
+	}
+	return locked
+}
+
+// moderatesAnyCommunityOf returns the posts of the set that the user moderates a community of, or all
+// of them for an admin or support. It is isModForMessage for a set of posts, in one query.
+func moderatesAnyCommunityOf(db *gorm.DB, userid uint64, msgids map[uint64]bool) map[uint64]bool {
+	mods := map[uint64]bool{}
+	if auth.IsAdminOrSupport(userid) {
+		for id := range msgids {
+			mods[id] = true
+		}
+		return mods
+	}
+
+	ids := make([]uint64, 0, len(msgids))
+	for id := range msgids {
+		ids = append(ids, id)
+	}
+	var modOf []uint64
+	db.Table("messages_groups mg").
+		Joins("JOIN memberships m ON m.groupid = mg.groupid").
+		Where("mg.msgid IN (?) AND m.userid = ? AND m.role IN (?, ?)", ids, userid, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
+		Distinct().Pluck("mg.msgid", &modOf)
+	for _, id := range modOf {
+		mods[id] = true
+	}
+	return mods
+}
+
+// patchChangesContent reports whether a PATCH changes what the post says. The edit form sends every
+// field each time, so a content field counts only when its value differs from what is stored:
+// subject, item, text, type, location, coordinates and the set of photo ids. Counts left, the
+// deadline and the group are not content, nor is the item list of an automatic split post. Anything that cannot be
+// compared (bulk details, bad photo flags, a postcode name that does not resolve) counts as a change when sent.
+func patchChangesContent(db *gorm.DB, req patchMessageRequest) bool {
+	if len(req.BadAIImages) > 0 || req.Bulkslots != nil || req.Accessinstructions != nil {
+		return true
+	}
+	// The item list of an automatic split post can only take items off or recount them, which is the number left,
+	// so it is not content there. On a clearance it is.
+	if req.Bulkitems != nil && !isAutoSplit(db, req.ID) {
+		return true
+	}
+
+	var stored struct {
+		Subject    string
+		Textbody   string
+		Type       string
+		Locationid *uint64
+		Lat        *float64
+		Lng        *float64
+	}
+	db.Table("messages").
+		Select("COALESCE(subject, '') AS subject, COALESCE(textbody, '') AS textbody, COALESCE(type, '') AS type, locationid, lat, lng").
+		Where("id = ?", req.ID).Scan(&stored)
+
+	if req.Subject != nil && *req.Subject != stored.Subject {
+		return true
+	}
+	if req.Textbody != nil && *req.Textbody != stored.Textbody {
+		return true
+	}
+	for _, typ := range []*string{req.Type, req.Msgtype, req.Messagetype} {
+		if typ != nil && *typ != stored.Type {
+			return true
+		}
+	}
+
+	if req.Item != nil && *req.Item != "" {
+		var itemName string
+		db.Table("items i").Select("i.name").
+			Joins("INNER JOIN messages_items mi ON mi.itemid = i.id").
+			Where("mi.msgid = ?", req.ID).Limit(1).Scan(&itemName)
+		// With no item row the form shows the item parsed from the subject.
+		if itemName == "" {
+			itemName = itemFromSubject(stored.Subject)
+		}
+		if *req.Item != itemName {
+			return true
+		}
+	}
+
+	if req.Locationid != nil && (stored.Locationid == nil || *req.Locationid != *stored.Locationid) {
+		return true
+	}
+	if req.Location != nil && *req.Location != "" {
+		// The form shows the stored location's own name, so that is compared first: several locations can
+		// share a name, and a lookup by name need not return the stored one.
+		var storedName string
+		if stored.Locationid != nil {
+			db.Table("locations").Select("name").Where("id = ?", *stored.Locationid).Scan(&storedName)
+		}
+		if storedName == "" || *req.Location != storedName {
+			var locID uint64
+			db.Table("locations").Select("id").Where("name = ?", *req.Location).Limit(1).Scan(&locID)
+			// With no stored location the form shows the postcode nearest the stored coordinates.
+			shownFromCoords := stored.Locationid == nil && stored.Lat != nil && stored.Lng != nil &&
+				*req.Location == location.ClosestPostcode(float32(*stored.Lat), float32(*stored.Lng)).Name
+			if !shownFromCoords && (locID == 0 || stored.Locationid == nil || locID != *stored.Locationid) {
+				return true
+			}
+		}
+	}
+
+	if req.Lat != nil && (stored.Lat == nil || math.Abs(*req.Lat-*stored.Lat) > 1e-6) {
+		return true
+	}
+	if req.Lng != nil && (stored.Lng == nil || math.Abs(*req.Lng-*stored.Lng) > 1e-6) {
+		return true
+	}
+
+	if req.Attachments != nil {
+		var attIDs []uint64
+		db.Table("messages_attachments").Where("msgid = ?", req.ID).Pluck("id", &attIDs)
+		// The read leaves out an auto-split post's crops, so the form never lists them.
+		crops := map[uint64]bool{}
+		for _, id := range cropAttachmentIDs(db, req.ID) {
+			crops[id] = true
+		}
+		have := map[uint64]bool{}
+		for _, id := range attIDs {
+			if crops[id] {
+				continue
+			}
+			have[id] = true
+		}
+		sent := map[uint64]bool{}
+		for _, id := range req.Attachments {
+			sent[id] = true
+		}
+		if len(have) != len(sent) {
+			return true
+		}
+		for id := range sent {
+			if !have[id] {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// itemFromSubject is the item name in a subject such as "OFFER: Kettle (Somewhere)", the way the
+// edit form takes it when a post has no item row.
+func itemFromSubject(subject string) string {
+	m := subjectItemRegexp.FindStringSubmatch(subject)
+	if m == nil {
+		return ""
+	}
+	return strings.TrimSpace(m[1])
+}
+
+var subjectItemRegexp = regexp.MustCompile(`(?i)^(?:offer|wanted):\s*(.+?)(?:\s*\(.*\))?\s*$`)
+
+// postIsLive reports whether the post is not deleted and still has an undeleted copy on a
+// community it was posted to. Any collection counts: a post waiting in Pending is live, and so is a
+// copy in Rejected, since the poster can edit it and send it again.
+func postIsLive(db *gorm.DB, msgid uint64) bool {
+	var n int64
+	db.Table("messages_groups mg").
+		Joins("JOIN messages m ON m.id = mg.msgid").
+		Where("mg.msgid = ? AND mg.rippled_in = 0 AND mg.deleted = 0 AND m.deleted IS NULL", msgid).
+		Count(&n)
+	return n > 0
 }
 
 // RecordRippleEvent bumps the per-day counter for a rippling-out event (design §15/§16 —
@@ -4662,6 +4898,23 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 		return fiber.NewError(fiber.StatusForbidden, "Not allowed to modify this message")
 	}
 
+	// A moderated member cannot edit a live post on a community that has "Moderated members can
+	// edit?" set to No (settings.allowedits.moderated). Only a change to the post's content is
+	// refused: extending the deadline or updating the number left is not. A moderator editing the
+	// post is not affected, and nor is an edit coming through the TrashNothing partner path.
+	// A call with a partner parameter reaches here only after PatchMessage or PatchMessageByTN has
+	// checked the key, so the parameter being present means a real partner made the call. A signed-in
+	// owner on the TrashNothing route with no partner parameter is an ordinary member.
+	if isOwner && !isMod && c.Query("partner") == "" && moderatedMemberMayNotEdit(db, fromuser, req.ID) {
+		if patchChangesContent(db, req) {
+			return fiber.NewError(fiber.StatusForbidden, "This community does not let moderated members edit their posts")
+		}
+		// Nothing in the content differs, so only the deadline and the counts are written: the
+		// subject is not rebuilt and no edit is recorded.
+		req.Item, req.Location, req.Locationid, req.Type, req.Msgtype, req.Messagetype = nil, nil, nil, nil, nil, nil
+		req.Textbody, req.Attachments, req.Lat, req.Lng, req.Subject = nil, nil, nil, nil, nil
+	}
+
 	// An automatic split's items can only be taken off the list or recounted; the
 	// list written is built from the post's own items (splitItemsEdit).
 	if req.Bulkitems != nil && splitPost {
@@ -5175,24 +5428,8 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 				var collection string
 				db.Table("messages_groups").Select("collection").Where("msgid = ? AND groupid = ?", req.ID, gid).Scan(&collection)
 
-				if strings.EqualFold(collection, "Approved") {
-					// Check if the group is set to moderate all posts.
-					var groupModerated, groupClosed int
-					db.Table("groups").Select("COALESCE(JSON_EXTRACT(settings, '$.moderated'), 0), COALESCE(JSON_EXTRACT(settings, '$.closed'), 0)").Where("id = ?", gid).Row().Scan(&groupModerated, &groupClosed)
-
-					if groupModerated == 1 || groupClosed == 1 {
-						// Group moderates all posts — this edit needs review.
-						reviewRequired = 1
-					} else {
-						// Check the member's individual posting status.
-						var postingStatus *string
-						db.Table("memberships").Select("ourPostingStatus").Where("userid = ? AND groupid = ?", myid, gid).Scan(&postingStatus)
-
-						// NULL, empty, or MODERATED → member is moderated → review required.
-						if postingStatus == nil || *postingStatus == "" || strings.EqualFold(*postingStatus, "MODERATED") || strings.EqualFold(*postingStatus, "PROHIBITED") {
-							reviewRequired = 1
-						}
-					}
+				if strings.EqualFold(collection, utils.COLLECTION_APPROVED) && postingWouldBeModerated(myid, gid) {
+					reviewRequired = 1
 				}
 			}
 		}
@@ -5229,6 +5466,14 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 		// 9d1cfd7098bc (PutMessageAs); converted together per gate (h).
 		db.Table("messages").Where("id = ?", req.ID).
 			Updates(map[string]interface{}{"availableinitially": total, "availablenow": total})
+		// An edit that leaves an item on offer takes back the Taken that completion marked, on a split
+		// post and on a clearance. An edit that puts nothing back leaves it.
+		var onOffer int64
+		db.Clauses(dbresolver.Write).Table("messages_bulk_items").
+			Where("msgid = ? AND available = 1 AND quantity > 0", req.ID).Count(&onOffer)
+		if onOffer > 0 {
+			removeBulkAutoTaken(db, req.ID)
+		}
 		if splitPost {
 			// The poster's own description stays; a removed item takes its crops with
 			// it; items already marked gone stay gone in the count. No photo links to
@@ -5433,6 +5678,25 @@ func PatchMessageByTN(c *fiber.Ctx) error {
 			db.Table("messages").Select("fromuser").Where("id = ?", msgID).Scan(&fromuser)
 			if fromuser != actingid && !isModForMessage(db, actingid, msgID) {
 				return fiber.NewError(fiber.StatusForbidden, "Not allowed to modify this message")
+			}
+		}
+	}
+
+	// A signed-in owner with no partner parameter is an ordinary member, so the moderated members
+	// rule applies to every copy before any copy is touched. On this route a textbody also sets
+	// the photos (they are deleted and fetched again below), so sending one is a change of content
+	// whatever its text.
+	if c.Query("partner") == "" {
+		for _, msgID := range msgIDs {
+			var fromuser uint64
+			db.Table("messages").Select("fromuser").Where("id = ?", msgID).Scan(&fromuser)
+			if fromuser != myid || isModForMessage(db, myid, msgID) || !moderatedMemberMayNotEdit(db, fromuser, msgID) {
+				continue
+			}
+			check := req
+			check.ID = msgID
+			if req.Textbody != nil || patchChangesContent(db, check) {
+				return fiber.NewError(fiber.StatusForbidden, "This community does not let moderated members edit their posts")
 			}
 		}
 	}
@@ -5792,21 +6056,36 @@ func ResolveOnBehalfPosting(author uint64) (*OnBehalfPosting, error) {
 
 // postingWouldBeModerated says whether a post by author on groupid waits in
 // Pending for a human moderator. Same tests the content check batch job
-// applies (and applyPatchMessageCore's edit-review path above): the group's
+// applies, and the ones the edit-review path and moderatedMemberMayNotEdit call: the group's
 // "moderate everything" setting, else the member's posting status, where no
 // membership row, NULL, empty, MODERATED and PROHIBITED all mean a human
 // looks first.
 func postingWouldBeModerated(author uint64, groupid uint64) bool {
 	db := database.DBConn
 
-	var groupModerated, groupClosed int
-	db.Table("groups").Select("COALESCE(JSON_EXTRACT(settings, '$.moderated'), 0), COALESCE(JSON_EXTRACT(settings, '$.closed'), 0)").Where("id = ?", groupid).Row().Scan(&groupModerated, &groupClosed)
-	if groupModerated == 1 || groupClosed == 1 {
-		return true
+	var flags struct {
+		Moderated string
+		Closed    string
 	}
+	db.Table("`groups` g").Select(postingFlagsSelect).Where("g.id = ?", groupid).Scan(&flags)
 
 	var ps *string
 	db.Table("memberships").Select("ourPostingStatus").Where("userid = ? AND groupid = ?", author, groupid).Scan(&ps)
+
+	return postingModerated(flags.Moderated, flags.Closed, ps)
+}
+
+// postingFlagsSelect reads a community's "moderate everything" and closed flags. Each is stored as 1 or as the
+// JSON value true, and reads as '0' when unset.
+const postingFlagsSelect = "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(g.settings, '$.moderated')), '0') AS moderated, " +
+	"COALESCE(JSON_UNQUOTE(JSON_EXTRACT(g.settings, '$.closed')), '0') AS closed"
+
+// postingModerated is the test behind postingWouldBeModerated, given a community's two flags and the
+// member's posting status (nil when there is no membership row or no status).
+func postingModerated(moderated, closed string, ps *string) bool {
+	if moderated == "1" || moderated == "true" || closed == "1" || closed == "true" {
+		return true
+	}
 
 	return ps == nil || *ps == "" ||
 		strings.EqualFold(*ps, utils.POSTING_STATUS_MODERATED) ||
@@ -7325,6 +7604,14 @@ func handleMove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 		return fiber.NewError(fiber.StatusForbidden, "Not a moderator on the target group")
 	}
 
+	// Read the communities it leaves and its poster before the DELETE removes the rows.
+	// Only the live copies on communities the moderator runs are moved, so only those are communities it leaves;
+	// a deleted copy is not logged against.
+	var fromGroups []uint64
+	db.Table("messages_groups").Where("msgid = ? AND deleted = 0 AND groupid IN ?", req.ID, sourceGroups).Pluck("groupid", &fromGroups)
+	var posterID uint64
+	db.Table("messages").Select("fromuser").Where("id = ?", req.ID).Scan(&posterID)
+
 	// Use a transaction to ensure DELETE + INSERT are atomic.
 	// Without this, a failure after DELETE would orphan the message.
 	err = db.Transaction(func(tx *gorm.DB) error {
@@ -7358,6 +7645,29 @@ func handleMove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to move message: "+err.Error())
 	}
+
+	// Log the move against every community it left and the one it went to. There is no Moved log
+	// subtype, so it is an Edit with the destination in the text. Each community's moderators read
+	// it in ModTools Logs, Messages (the default list includes Edit), and it also shows in the
+	// poster's member log.
+	var names []struct {
+		ID        uint64
+		Nameshort string
+	}
+	db.Table("`groups`").Select("id, nameshort").Where("id IN ?", append(append([]uint64{}, fromGroups...), *req.Groupid)).Scan(&names)
+	nameOf := map[uint64]string{}
+	for _, n := range names {
+		nameOf[n.ID] = n.Nameshort
+	}
+	for _, from := range fromGroups {
+		if from == *req.Groupid {
+			continue
+		}
+		text := fmt.Sprintf("Moved from %s to %s", nameOf[from], nameOf[*req.Groupid])
+		logModAction(db, flog.LOG_TYPE_MESSAGE, flog.LOG_SUBTYPE_EDIT, from, posterID, myid, req.ID, 0, text)
+	}
+	logModAction(db, flog.LOG_TYPE_MESSAGE, flog.LOG_SUBTYPE_EDIT, *req.Groupid, posterID, myid, req.ID, 0,
+		fmt.Sprintf("Moved to %s", nameOf[*req.Groupid]))
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }

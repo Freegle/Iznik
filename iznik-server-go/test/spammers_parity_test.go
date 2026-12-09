@@ -127,6 +127,8 @@ func TestGetUserSpammerPendingAddHiddenFromMembers(t *testing.T) {
 func TestPostSpammerPendingAddSuppressesNewsfeed(t *testing.T) {
 	prefix := uniquePrefix("SpamParSup")
 	reporterID := CreateTestUser(t, prefix+"_reporter", utils.SYSTEMROLE_USER)
+	// Only a moderator or above may report a spammer.
+	CreateTestMembership(t, reporterID, CreateTestGroup(t, prefix), utils.ROLE_MODERATOR)
 	_, reporterToken := CreateTestSession(t, reporterID)
 
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
@@ -152,9 +154,13 @@ func TestPostSpammerPendingAddSuppressesNewsfeed(t *testing.T) {
 func TestPostSpammerPendingAddPreservesOriginalReporter(t *testing.T) {
 	prefix := uniquePrefix("SpamParDup")
 
+	// Only a moderator or above may report a spammer.
+	reportersGroup := CreateTestGroup(t, prefix)
 	firstReporterID := CreateTestUser(t, prefix+"_r1", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, firstReporterID, reportersGroup, utils.ROLE_MODERATOR)
 	_, firstToken := CreateTestSession(t, firstReporterID)
 	secondReporterID := CreateTestUser(t, prefix+"_r2", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, secondReporterID, reportersGroup, utils.ROLE_MODERATOR)
 	_, secondToken := CreateTestSession(t, secondReporterID)
 
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)

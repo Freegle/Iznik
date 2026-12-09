@@ -57,6 +57,7 @@ func TestReplyEligibleReach(t *testing.T) {
 	msgs = message.GetMessagesByIds(viewerID, []string{idStr}, false)
 	if assert.Len(t, msgs, 1) && assert.NotNil(t, msgs[0].ReplyEligible, "outside reach → replyeligible set") {
 		assert.False(t, *msgs[0].ReplyEligible, "outside reach → replyeligible=false")
+		assert.Nil(t, msgs[0].ReplyRefused, "blocked only by reach, so replyrefused is absent")
 	}
 	// Q5 (§15): a reach-blocked view increments the reply-blocked-by-reach counter.
 	var blockedCount int
