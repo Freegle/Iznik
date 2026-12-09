@@ -61,6 +61,18 @@ function deletePosts(db, where, ...args) {
 }
 
 /**
+ * Move the cursor back to `postId` so that the posts after it are read again as if new. The
+ * stored copies of those posts are forgotten first: a post that is already stored keeps what was
+ * made of it, so without this a post kept as background would never be looked at.
+ */
+export function rewind(db, postId) {
+  tx(db, () => {
+    deletePosts(db, 'post_id > ?', postId)
+    setKv(db, 'cursor', postId)
+  })
+}
+
+/**
  * The page in the public repository for a file in the exported code tree, or '' when the
  * name is not a file there. The name comes from the model, so it is checked, not trusted.
  */

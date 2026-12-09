@@ -11,7 +11,7 @@ import { createSink } from '../src/sink.mjs'
 import { ingestDocs, ingestWiki, searchKb } from '../src/kb/index.mjs'
 import { syncCode } from '../src/kb/code.mjs'
 import { createModel } from '../src/llm/agent.mjs'
-import { createPipeline, refreshCategories } from '../src/pipeline.mjs'
+import { createPipeline, refreshCategories, rewind } from '../src/pipeline.mjs'
 import { runLoop } from '../src/run-loop.mjs'
 import { runEval } from '../eval/run.mjs'
 import { replay } from '../eval/replay.mjs'
@@ -77,8 +77,8 @@ const commands = {
     const d = db()
     const latest = await createDiscourse(cfg).latestPostId()
     const from = Math.max(0, latest - Number(args[0] ?? 100))
-    setKv(d, 'cursor', from)
-    out(`cursor set to ${from} (latest is ${latest})`)
+    rewind(d, from)
+    out(`cursor set to ${from} (latest is ${latest}); the posts after it will be read again`)
   },
 
   status() {

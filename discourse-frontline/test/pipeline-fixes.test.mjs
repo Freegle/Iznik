@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { openDb } from '../src/db.mjs'
-import { storePost } from '../src/pipeline.mjs'
+import { rewind, storePost } from '../src/pipeline.mjs'
 import { SinkError } from '../src/sink.mjs'
 import { ModelFailed } from '../src/llm/agent.mjs'
 import { NO_REPLY, fakeForum, fakeSink, form, harness, post, testConfig } from './helpers.mjs'
@@ -452,4 +452,22 @@ test('a run that failed without a usage report records nothing', async () => {
 test('a fake forum with its own thread still works when it names the topic', async () => {
   const forum = fakeForum({ posts: [] })
   assert.equal(await forum.topic(42), null)
+})
+
+test('moving the cursor back makes posts that were only background be read again, and looked at', async () => {
+  const h = harness({ script: [NO_REPLY] })
+  // The first lap keeps the month as background and looks at none of it.
+  h.forum.add(post(1))
+  const first = await h.pipeline.lap()
+  assert.equal(first.first, true)
+  assert.equal(h.db.prepare('SELECT disposition FROM post WHERE post_id = 1001').get().disposition, 'context')
+  // Without a rewind a later lap has nothing to do with it.
+  h.at(30)
+  assert.equal((await h.pipeline.lap()).looked, 0)
+  rewind(h.db, 1000)
+  assert.equal(h.db.prepare('SELECT COUNT(*) AS n FROM post').get().n, 0)
+  h.at(60)
+  const again = await h.pipeline.lap()
+  assert.equal(again.looked, 1)
+  assert.equal(h.model.calls.length, 1)
 })
