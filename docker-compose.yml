@@ -748,7 +748,9 @@ services:
       - FRONTLINE_DISCOURSE_KEY=${FRONTLINE_DISCOURSE_KEY:-}
       - FRONTLINE_DISCOURSE_KEY_HEADER=${FRONTLINE_DISCOURSE_KEY_HEADER:-Api-Key}
       - FRONTLINE_DISCOURSE_USER=${FRONTLINE_DISCOURSE_USER:-}
-      - FRONTLINE_BOT_USERNAME=${FRONTLINE_BOT_USERNAME:-}
+      # Must name the same forum account as DISCOURSE_HELPER_USERNAME, the account the API posts as.
+      # Blank, it follows that setting.
+      - FRONTLINE_BOT_USERNAME=${FRONTLINE_BOT_USERNAME:-${DISCOURSE_HELPER_USERNAME:-}}
       - FRONTLINE_TEAM=${FRONTLINE_TEAM:-}
       - FRONTLINE_SKIP_CATEGORIES=${FRONTLINE_SKIP_CATEGORIES:-}
       # Where suggestions go: the Go API's /forumreply routes, with the key the API holds as
@@ -762,6 +764,11 @@ services:
       - FRONTLINE_LAP_SECONDS=${FRONTLINE_LAP_SECONDS:-300}
       - FRONTLINE_MAX_DRAFTS_PER_DAY=${FRONTLINE_MAX_DRAFTS_PER_DAY:-30}
       - FRONTLINE_MAX_TOKENS_PER_DAY=${FRONTLINE_MAX_TOKENS_PER_DAY:-2000000}
+      # Blank means the service's own default.
+      - FRONTLINE_SETTLE_MINUTES=${FRONTLINE_SETTLE_MINUTES:-}
+      - FRONTLINE_FRESH_HOURS=${FRONTLINE_FRESH_HOURS:-}
+      - FRONTLINE_MAX_DRAFTS_PER_TOPIC_DAY=${FRONTLINE_MAX_DRAFTS_PER_TOPIC_DAY:-}
+      - FRONTLINE_MAX_TURNS=${FRONTLINE_MAX_TURNS:-}
       # Model login, as for ai-support-helper: a token (live sets CLAUDE_BROKER_URL to the
       # claude-broker gateway, with its password as the token) or an API key. The token wins.
       - CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN:-}

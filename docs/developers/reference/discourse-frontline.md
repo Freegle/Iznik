@@ -95,10 +95,15 @@ The lap is in `src/pipeline.mjs`, and the README lists its steps. In short:
    are kept: private messages, posts in categories that are not allowed, whispers, small actions
    such as closing a topic, and posts the forum has hidden or deleted are never stored.
 4. A thread is looked at once its newest post has settled (`FRONTLINE_SETTLE_MINUTES`), so a burst
-   of replies is read as one. Just before that, the thread is refreshed from the forum: a topic
-   that is gone or no longer readable is forgotten, edited posts are updated, and a post the forum
-   no longer lists is deleted if it is gone or hidden. If the forum cannot be reached the post
-   counts as an attempt.
+   of replies is read as one. First the thread is refreshed from the forum: a topic that is gone or
+   no longer readable is forgotten, edited posts are updated, and a post the forum no longer lists
+   is deleted if it is gone or hidden. If the forum cannot be reached, or anything unexpected goes
+   wrong with the thread, the post counts as an attempt, the error is logged and the lap goes on to
+   the next thread. Then a suggestion the service has already deposited for the thread is deposited
+   again, unchanged, to learn its state at the API. A reply a volunteer has sent or discarded is
+   therefore closed locally and is not shown to the model as still waiting. When the newest
+   suggestion the API holds for the thread was discarded by a volunteer, the model is shown it as
+   discarded and is told not to offer the same thing again.
 5. The writer is classified as support or not: the settings, then the forum's staff flag, then the
    API. If nobody can say, the writer counts as support for that draft, so an unknown writer is
    never sent to the mailbox.
@@ -109,15 +114,24 @@ The lap is in `src/pipeline.mjs`, and the README lists its steps. In short:
    replaced.
 7. `src/checks.mjs` tests the draft. Hard failures drop it. Soft ones become warnings the volunteer
    sees.
-8. The suggestion is deposited with the API. A newer one for the same topic replaces an older one.
-   When the helper account posts in the topic, or the model decides there is nothing to say, an
-   open suggestion is withdrawn.
+8. The suggestion is deposited with the API. A newer one for the same topic replaces an older one,
+   and a post that is looked at again replaces its own earlier suggestion. When the helper account
+   posts in the topic, or the model decides there is nothing to say, an open suggestion is
+   withdrawn. When it decides to say nothing, its reason is kept with the post (`note`) and the
+   replay output shows it, so a silence can be judged.
 
 Daily limits on tokens, drafts, and drafts for one topic stop a bad day getting expensive.
 
 In the service a suggestion is `held` (not yet at the API), `deposited`, `closing` (to be
 withdrawn, and the API could not be reached, so each lap tries again), `withdrawn`, `replaced` or
 `refused` (the API will never take it). The README describes each.
+
+The API's answer to a deposit decides the local state. `Pending` means `deposited`. Any other
+state (`Sent`, `Discarded`, `Superseded`, `Sending`) closes the local row as `withdrawn`, with the
+API's state as the reason. A permanent refusal of a repeat deposit leaves a `deposited` row as it
+is. A `held` row that has not reached the API within a day becomes `withdrawn`. With
+`FRONTLINE_MODE=off` the process stays up and idle, so a restart policy does not loop, and it
+still stops promptly on SIGTERM.
 
 ## Where suggestions live and for how long
 
@@ -197,7 +211,9 @@ when the helper last looked at the forum, with a warning after half an hour of s
 card (`ModSupportForumReply.vue`) shows the topic, the writer and an extract of the post, the
 short quote that the reply will carry, how many later posts there were when it was written, the
 reply in a box to edit, the helper's note, its sources and any warnings. It offers Send (when the
-API can post), Discard and Copy.
+API can post), Discard and Copy. If the API answers a Send or Discard with 409 or 404, another
+volunteer has already dealt with the suggestion: the card shows the API's message, offers nothing
+more to do, and the waiting count drops by one.
 
 ## Running and evaluating it
 
@@ -226,6 +242,11 @@ API can post), Discard and Copy.
 - **The text rules exist twice, in JavaScript and Go, and must agree.** Change
   `reply_texts.json` in both places; the boundary test compares the copies byte for byte, and the
   Go tests and the service tests each run every case.
+- **The service and the API must name the same forum account.** `FRONTLINE_BOT_USERNAME` (the
+  service) and `DISCOURSE_HELPER_USERNAME` (the API) are set in two places. The service knows the
+  helper's own posts only by the first, and the API posts as the second. If they differ, a sent
+  reply is stored as an ordinary waiting post, may be answered, and does not withdraw open
+  suggestions. Compose lets the first follow the second when it is left blank.
 - **Never repeat an attempt whose outcome is unknown** until the topic has been checked.
 - **Keep the 31 days.** A new table or file for this feature needs a purge, and a test of it.
 - **Do not turn it into a ticketing system.** No case ids, no follow-up promises, no reminders.

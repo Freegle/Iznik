@@ -210,8 +210,8 @@ Send.** Suggestions are kept for a month and then removed.
 
 Each card shows the topic, who wrote the post, an extract of it, the short quote the reply will
 carry, and the suggested reply in a box you can edit. If the topic has had new posts since the
-suggestion was written, the card says how many. Under the box, "Why" says what the helper was trying to do, and links show where it
-looked. A label says whether the reply answers, asks a question or suggests the support mailbox. The
+suggestion was written, the card says how many. Under the box, "Why" says what the helper was
+trying to do, and links show where it looked. A label says whether the reply answers, asks a question or suggests the support mailbox. The
 **Waiting** view shows what needs a decision, and **Last month** also shows what was sent,
 discarded or replaced.
 If the writer is on the support team or the Geeks, the card says so. The helper will not point
@@ -223,9 +223,14 @@ may have something wrong.
   than the support one, an `@` mention or a phone number. It also checks that the topic is open
   and that nobody has posted in it since the suggestion was written. If they have, you are told
   how many new posts there are, and you can look at the topic and use **Send anyway**.
-- **Discard** throws the suggestion away. Do this for anything that is wrong or not needed.
+- **Discard** throws the suggestion away. Do this for anything that is wrong or not needed. The
+  helper is told the next time it reads that topic, and does not offer the same thing again
+  unless a later post needs something different.
 - **Copy** copies the text so you can post it yourself, for instance if you want to answer under
   your own name.
+
+If another volunteer has already sent or discarded a suggestion, pressing Send or Discard shows
+a message saying so, the card stops offering buttons, and the number of waiting replies goes down.
 
 A yellow warning on a card means the helper is not sure about something: a link it did not
 check, a reply that is hard to read, something that sounds like a promise, or a stock phrase. Read
@@ -233,8 +238,9 @@ those carefully. A note that an earlier attempt to send was not confirmed means 
 say whether the reply went out. Open the topic and look before you try again, so it is not posted
 twice. Send is switched off on that card for a minute, to give the forum time to catch up. If the
 helper itself posts in a topic, or the conversation moves on, the suggestion is removed from the
-waiting list. If the tab says the forum helper has not run for a while, no new suggestions are arriving.
-Tell the developers.
+waiting list. A post that is looked at again gets a fresh suggestion in place of the old one. If
+the tab says the forum helper has not run for a while, no new suggestions are arriving. Tell the
+developers.
 
 This one is for the Admin system role only, and is not in the menu for anyone else:
 
