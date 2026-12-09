@@ -5873,4 +5873,135 @@ public function test_a_held_copy_of_an_item_does_not_stop_another_copy_being_sen
         $this->assertEquals(2, $stats['users_processed'], 'one member\'s bad data must not end the run for the rest');
         $this->assertGreaterThanOrEqual(1, $stats['emails_sent'], 'the member with good data still gets their digest');
     }
+
+    // -------------------------------------------------------------------------
+    // A member who is far behind catches up to today's posts
+    // -------------------------------------------------------------------------
+
+    /**
+     * Stamp a daily cursor $days days back, as left by earlier runs that each read only the
+     * first DIGEST_LOAD_CAP rows of a window bigger than the cap.
+     */
+    private function dailyCursorBehind(User $recipient, int $days): UserDigest
+    {
+        return UserDigest::create([
+            'userid' => $recipient->id,
+            'mode' => UnifiedDigestService::MODE_DAILY,
+            'lastmsgdate' => now()->subDays($days),
+        ]);
+    }
+
+    /** @return int[] ids of the posts in the digest the run under test spooled. */
+    private function spooledPostIds(): array
+    {
+        return array_map(
+            fn ($p) => (int) $p['msgid'],
+            $this->lastDailyDigest()->mailDescriptor()['posts']
+        );
+    }
+
+    public function test_a_backlogged_member_gets_todays_posts_and_the_cursor_reaches_them(): void
+    {
+        $cap = UnifiedDigestService::DIGEST_LOAD_CAP;
+        [$recipient, $poster, $group] = $this->dailyDigestMembers();
+        $this->dailyCursorBehind($recipient, 5);
+
+        // More than the load cap of posts from days ago, all after the cursor. Oldest-first
+        // reading would spend the whole cap on these and never reach today.
+        for ($i = 1; $i <= $cap + 1; $i++) {
+            $this->createTestMessage($poster, $group, [
+                'subject' => "OFFER: Backlog{$i}Zq (TestLocation)",
+                'arrival' => now()->subDays(4)->addSeconds($i),
+            ]);
+        }
+        $today = [];
+        foreach ([5, 4, 3] as $hours) {
+            $today[] = (int) $this->createTestMessage($poster, $group, [
+                'subject' => "OFFER: Today{$hours}Zq (TestLocation)",
+                'arrival' => now()->subHours($hours),
+            ])->id;
+        }
+
+        Mail::fake();
+        $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+
+        $sent = $this->spooledPostIds();
+        foreach ($today as $id) {
+            $this->assertContains($id, $sent, 'today\'s post is in the digest of a member who was behind');
+        }
+
+        $tracker = $this->digestTrackerFor($recipient);
+        $this->assertSame(end($today), (int) $tracker->lastmsgid, 'the cursor reaches the newest post in one run');
+        $this->assertTrue($tracker->lastmsgdate->greaterThan(now()->subHours(4)), 'the cursor is no longer days behind');
+    }
+
+    public function test_a_backlogged_member_with_more_than_the_cap_in_the_last_day_gets_the_newest(): void
+    {
+        $cap = UnifiedDigestService::DIGEST_LOAD_CAP;
+        [$recipient, $poster, $group] = $this->dailyDigestMembers();
+        $this->dailyCursorBehind($recipient, 5);
+
+        for ($i = 1; $i <= $cap + 1; $i++) {
+            $this->createTestMessage($poster, $group, [
+                'subject' => "OFFER: Day{$i}Zq (TestLocation)",
+                'arrival' => now()->subHours(20)->addSeconds($i),
+            ]);
+        }
+        $newest = $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Newest Zq (TestLocation)',
+            'arrival' => now()->subHour(),
+        ]);
+
+        Mail::fake();
+        $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+
+        $this->assertContains((int) $newest->id, $this->spooledPostIds(), 'the newest post is not left behind the cap');
+        $this->assertSame((int) $newest->id, (int) $this->digestTrackerFor($recipient)->lastmsgid);
+    }
+
+    public function test_a_member_who_is_not_backlogged_still_reads_everything_since_the_cursor(): void
+    {
+        [$recipient, $poster, $group] = $this->dailyDigestMembers();
+        $this->dailyCursorBehind($recipient, 3);
+
+        // The cursor is older than a day but the window is well under the cap, for example after
+        // a missed run: nothing is skipped.
+        $ids = [];
+        foreach ([60, 40, 3] as $hours) {
+            $ids[] = (int) $this->createTestMessage($poster, $group, [
+                'subject' => "OFFER: Ordinary{$hours}Zq (TestLocation)",
+                'arrival' => now()->subHours($hours),
+            ])->id;
+        }
+
+        Mail::fake();
+        $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+
+        $sent = $this->spooledPostIds();
+        foreach ($ids as $id) {
+            $this->assertContains($id, $sent, 'a window under the cap is read in full from the cursor');
+        }
+    }
+
+    public function test_skipping_ahead_never_moves_the_cursor_backwards(): void
+    {
+        $cap = UnifiedDigestService::DIGEST_LOAD_CAP;
+        [$recipient, $poster, $group] = $this->dailyDigestMembers();
+        $tracker = $this->dailyCursorBehind($recipient, 5);
+
+        for ($i = 1; $i <= $cap + 1; $i++) {
+            $this->createTestMessage($poster, $group, [
+                'subject' => "OFFER: Fwd{$i}Zq (TestLocation)",
+                'arrival' => now()->subDays(4)->addSeconds($i),
+            ]);
+        }
+
+        Mail::fake();
+        $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+
+        $this->assertTrue(
+            $this->digestTrackerFor($recipient)->lastmsgdate->greaterThanOrEqualTo(now()->subDays(5)),
+            'the cursor is never older than it was'
+        );
+    }
 }
