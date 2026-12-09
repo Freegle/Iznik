@@ -5360,24 +5360,8 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 				var collection string
 				db.Table("messages_groups").Select("collection").Where("msgid = ? AND groupid = ?", req.ID, gid).Scan(&collection)
 
-				if strings.EqualFold(collection, "Approved") {
-					// Check if the group is set to moderate all posts.
-					var groupModerated, groupClosed int
-					db.Table("groups").Select("COALESCE(JSON_EXTRACT(settings, '$.moderated'), 0), COALESCE(JSON_EXTRACT(settings, '$.closed'), 0)").Where("id = ?", gid).Row().Scan(&groupModerated, &groupClosed)
-
-					if groupModerated == 1 || groupClosed == 1 {
-						// Group moderates all posts — this edit needs review.
-						reviewRequired = 1
-					} else {
-						// Check the member's individual posting status.
-						var postingStatus *string
-						db.Table("memberships").Select("ourPostingStatus").Where("userid = ? AND groupid = ?", myid, gid).Scan(&postingStatus)
-
-						// NULL, empty, or MODERATED → member is moderated → review required.
-						if postingStatus == nil || *postingStatus == "" || strings.EqualFold(*postingStatus, "MODERATED") || strings.EqualFold(*postingStatus, "PROHIBITED") {
-							reviewRequired = 1
-						}
-					}
+				if strings.EqualFold(collection, utils.COLLECTION_APPROVED) && postingWouldBeModerated(myid, gid) {
+					reviewRequired = 1
 				}
 			}
 		}
@@ -5985,7 +5969,7 @@ func ResolveOnBehalfPosting(author uint64) (*OnBehalfPosting, error) {
 
 // postingWouldBeModerated says whether a post by author on groupid waits in
 // Pending for a human moderator. Same tests the content check batch job
-// applies (and applyPatchMessageCore's edit-review path above): the group's
+// applies, and the ones the edit-review path and moderatedMemberMayNotEdit call: the group's
 // "moderate everything" setting, else the member's posting status, where no
 // membership row, NULL, empty, MODERATED and PROHIBITED all mean a human
 // looks first.
