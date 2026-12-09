@@ -3930,6 +3930,23 @@ public function test_a_held_copy_of_an_item_does_not_stop_another_copy_being_sen
         );
     }
 
+    public function test_reach_mail_leaves_out_a_post_with_an_expired_outcome(): void
+    {
+        [$message] = $this->setUpRippledPostWithReachableImmediateMember();
+
+        DB::table('messages_outcomes')->insert([
+            'msgid' => $message->id,
+            'outcome' => 'Expired',
+            'timestamp' => now(),
+        ]);
+
+        $this->assertSame(0, $this->service->mailNewlyReachedForPost($message->id), 'an Expired post is closed for reach mail');
+
+        // The same post without the outcome is mailed, so the zero above comes from the outcome.
+        DB::table('messages_outcomes')->where('msgid', $message->id)->delete();
+        $this->assertSame(1, $this->service->mailNewlyReachedForPost($message->id));
+    }
+
     public function test_send_reach_digests_is_idempotent_via_ledger(): void
     {
         $this->setUpRippledPostWithReachableImmediateMember();
