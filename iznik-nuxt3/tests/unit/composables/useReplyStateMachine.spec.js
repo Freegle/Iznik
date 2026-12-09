@@ -1804,6 +1804,26 @@ describe('reach gate (rippling-out reply eligibility)', () => {
     expect(mockForceLogin.value).toBe(false)
   })
 
+  it('says the member cannot reply, and does not log them in again, on a 403 from the send', async () => {
+    await setupLoggedIn()
+    const refused = Object.assign(new Error('Request failed'), {
+      status: 403,
+      response: { status: 403, data: { error: 403, message: 'Forbidden' } },
+    })
+    mockReplyToPostFn.mockRejectedValue(refused)
+
+    const { result } = mountComposable()
+    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
+    result.startTyping()
+    result.replyText.value = 'Hello'
+    await result.submit()
+    await flushPromises()
+
+    expect(result.state.value).toBe(ReplyState.ERROR)
+    expect(result.error.value).toBe("You can't reply to this post.")
+    expect(mockForceLogin.value).toBe(false)
+  })
+
   it('does NOT treat other 403s (e.g. banned) as a reach block', async () => {
     await setupLoggedIn()
     const bannedErr = Object.assign(new Error('Request failed'), {
