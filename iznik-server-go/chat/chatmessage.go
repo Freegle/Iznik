@@ -15,6 +15,7 @@ import (
 	"github.com/freegle/iznik-server-go/firstreply"
 	"github.com/freegle/iznik-server-go/lockdown"
 	"github.com/freegle/iznik-server-go/log"
+	"github.com/freegle/iznik-server-go/message"
 	"github.com/freegle/iznik-server-go/microvolunteering"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/modmessaging"
@@ -623,23 +624,6 @@ func recordReplyAttribution(db *gorm.DB, myid uint64, refmsgid uint64, reach rep
 // errChatImageTaken means the image was linked to another chat message first.
 var errChatImageTaken = fiber.NewError(fiber.StatusConflict, "Image already used")
 
-// BannedFromEveryGroupOfPost is true when the post is on at least one community and userid is banned from all of
-// them. A post on no community is not refused.
-func BannedFromEveryGroupOfPost(db *gorm.DB, userid uint64, msgid uint64) bool {
-	var counts struct {
-		Total  int
-		Banned int
-	}
-
-	db.Table("messages_groups mg").
-		Select("COUNT(DISTINCT mg.groupid) AS total, COUNT(DISTINCT ub.groupid) AS banned").
-		Joins("LEFT JOIN users_banned ub ON ub.groupid = mg.groupid AND ub.userid = ?", userid).
-		Where("mg.msgid = ? AND mg.deleted = 0", msgid).
-		Scan(&counts)
-
-	return counts.Total > 0 && counts.Banned == counts.Total
-}
-
 // checkChatImageUnused rejects an imageid that does not exist (400) or is already attached to
 // a chat message (409). One image belongs to one message: when that message is deleted its
 // chat_images row goes with it, and every other message pointing at the image is left empty.
@@ -863,10 +847,8 @@ func CreateChatMessage(c *fiber.Ctx) error {
 			return c.JSON(ret)
 		}
 
-		// A replier may reply when the post is on at least one community they are not banned from. A ban removes the
-		// membership, so this reads the post's communities rather than the replier's, and refuses only when every one
-		// of them has banned them.
-		if roomType == utils.CHAT_TYPE_USER2USER && BannedFromEveryGroupOfPost(db, myid, *payload.Refmsgid) {
+		// A reply is refused by the rule in message.ReplyRefused.
+		if roomType == utils.CHAT_TYPE_USER2USER && message.ReplyRefused(db, myid, *payload.Refmsgid) {
 			return fiber.NewError(fiber.StatusForbidden, "User banned from group")
 		}
 
@@ -1253,8 +1235,8 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 		}
 	}
 
-	// Find the user who sent the message we are replying to, and the post's home community: the copy that did not
-	// ripple in. The replier joins that one.
+	// Find the user who sent the message we are replying to, and the post's home community: the live copy that did not
+	// ripple in, or a live rippled-in copy when there is none. The replier joins that one.
 	type msgInfo struct {
 		Fromuser uint64
 		Groupid  uint64
@@ -1266,8 +1248,8 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 		Select("fromuser, groupid").
 		Joins("INNER JOIN messages_groups ON messages_groups.msgid = messages.id").
 		Joins("INNER JOIN users ON users.id = messages.fromuser").
-		Where("messages.id = ? AND messages.deleted IS NULL AND users.deleted IS NULL AND messages_groups.rippled_in = 0 AND messages_groups.deleted = 0", payload.Refmsgid).
-		Order("messages_groups.groupid").
+		Where("messages.id = ? AND messages.deleted IS NULL AND users.deleted IS NULL AND messages_groups.deleted = 0", payload.Refmsgid).
+		Order("messages_groups.rippled_in, messages_groups.groupid").
 		Limit(1).
 		Scan(&m)
 
@@ -1275,8 +1257,8 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "Invalid message id "+strconv.FormatUint(*payload.Refmsgid, 10))
 	}
 
-	// The same rule as an in-app reply: refused only when the post is on no community the replier is not banned from.
-	if BannedFromEveryGroupOfPost(db, myid, *payload.Refmsgid) {
+	// The same rule as an in-app reply.
+	if message.ReplyRefused(db, myid, *payload.Refmsgid) {
 		return fiber.NewError(fiber.StatusForbidden, "User banned from group")
 	}
 
