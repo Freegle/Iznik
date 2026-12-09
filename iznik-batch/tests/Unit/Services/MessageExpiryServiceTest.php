@@ -44,8 +44,13 @@ class MessageExpiryServiceTest extends TestCase
         $this->assertDatabaseHas('messages_outcomes', [
             'msgid' => $message->id,
             'outcome' => MessageOutcome::OUTCOME_EXPIRED,
-            'comments' => 'Reached deadline',
+            'comments' => null,
         ]);
+        $this->assertEquals(
+            0,
+            (int) DB::table('messages_outcomes')->where('msgid', $message->id)->value('feedback'),
+            'the deadline pass writes no member words, so it is not counted or listed as feedback'
+        );
         $this->assertDatabaseMissing('messages_outcomes', [
             'msgid' => $message->id,
             'outcome' => MessageOutcome::OUTCOME_WITHDRAWN,
