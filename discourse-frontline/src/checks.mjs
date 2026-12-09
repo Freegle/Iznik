@@ -23,6 +23,9 @@ const BRACKET_GROUP = /\[[^[\]\n]*\]/gu
 const BB_BARE = /^\/?(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)$/iu
 const BB_VALUE = /^(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)=/iu
 const BB_ATTRIBUTE = /^(quote|details|poll|wrap|spoiler|date|img|url|list|size|color) [^=]*=/iu
+// A closing tag of any name, which is how the forum writes one: a tag it knows only through a plugin
+// is caught by its closing tag too.
+const BB_CLOSE_ANY = /^\/[A-Za-z]+$/u
 const REF_DEFINITION = /^[ \t]{0,3}\[[^\]\n]+\]:[ \t]/mu
 const REF_USE = /\]\[[^\]\n]*\]/u
 const SCHEME = /\b(javascript|data|vbscript|file|mailto):/iu
@@ -146,7 +149,7 @@ function hasForumMarkup(text) {
     // its closing tag, so refusing every one of them leaves nothing that can take effect.
     if (content.startsWith('/') && BB_BARE.test(content)) return true
     if (text[m.index + m[0].length] === '(') continue
-    if (BB_BARE.test(content) || BB_VALUE.test(content) || BB_ATTRIBUTE.test(content)) return true
+    if (BB_BARE.test(content) || BB_VALUE.test(content) || BB_ATTRIBUTE.test(content) || BB_CLOSE_ANY.test(content)) return true
   }
   return false
 }

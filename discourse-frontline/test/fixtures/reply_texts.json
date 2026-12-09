@@ -673,6 +673,18 @@
       "text": "[quote ]words with no closing tag",
       "authorTeam": false,
       "ok": true
+    },
+    {
+      "name": "a closing tag the list does not name",
+      "text": "[ul]one[/ul]",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "a markdown link whose label is a path",
+      "text": "Go to [/settings](https://www.ilovefreegle.org/settings) for that.",
+      "authorTeam": false,
+      "ok": true
     }
   ]
 }

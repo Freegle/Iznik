@@ -33,6 +33,9 @@ var (
 	bbBareRe      = regexp.MustCompile(`(?i)^/?(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)$`)
 	bbValueRe     = regexp.MustCompile(`(?i)^(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)=`)
 	bbAttributeRe = regexp.MustCompile(`(?i)^(quote|details|poll|wrap|spoiler|date|img|url|list|size|color) [^=]*=`)
+	// bbCloseAnyRe is a closing tag of any name, which is how the forum writes one: a tag it knows only
+	// through a plugin is caught by its closing tag too.
+	bbCloseAnyRe = regexp.MustCompile(`^/[A-Za-z]+$`)
 
 	// A reference-style link is a definition on a line of its own, or a use of one.
 	refDefRe = regexp.MustCompile(`(?m)^[ \t]{0,3}\[[^\]\n]+\]:[ \t]`)
@@ -244,7 +247,7 @@ func hasForumMarkup(text string) bool {
 		if loc[1] < len(text) && text[loc[1]] == '(' {
 			continue
 		}
-		if bbBareRe.MatchString(content) || bbValueRe.MatchString(content) || bbAttributeRe.MatchString(content) {
+		if bbBareRe.MatchString(content) || bbValueRe.MatchString(content) || bbAttributeRe.MatchString(content) || bbCloseAnyRe.MatchString(content) {
 			return true
 		}
 	}
