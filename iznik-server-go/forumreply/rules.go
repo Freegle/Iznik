@@ -44,10 +44,10 @@ var (
 	wwwRe      = regexp.MustCompile(`(?i)\bwww\.[^\s<>\[\]"']+`)
 	protoRelRe = regexp.MustCompile(`(^|[\s(])//[A-Za-z0-9]`)
 
-	// domainRunRe finds each maximal run of dotted labels, in letters and digits of any script, since the
-	// forum links hosts with accented letters too. bareDomainTLDs are the top-level names the
+	// domainRunRe finds each maximal run of dotted labels, in letters, accents and digits of any script,
+	// since the forum links hosts with accented letters too. bareDomainTLDs are the top-level names the
 	// forum turns into links; the run is split into labels and read in code (see bareDomainCandidates).
-	domainRunRe    = regexp.MustCompile(`[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+`)
+	domainRunRe    = regexp.MustCompile(`[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+`)
 	bareDomainTLDs = map[string]bool{"com": true, "net": true, "org": true, "io": true, "onion": true, "co": true,
 		"tv": true, "ru": true, "cn": true, "us": true, "uk": true, "me": true, "de": true, "fr": true, "fi": true, "gov": true}
 	pathEndChars = " \t\n\r\f\v<>[]\"'"
@@ -125,6 +125,18 @@ func AllowedURL(raw string, forumHost string) bool {
 	return true
 }
 
+// asciiLower lowercases A to Z and nothing else. Full Unicode lowercasing would turn a look-alike such
+// as the dotted capital I into an ASCII letter, and Go and JavaScript do not agree on how.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
 // hasBadPercent is true when raw holds a % that is not followed by two hex digits.
 func hasBadPercent(raw string) bool {
 	for i := 0; i < len(raw); i++ {
@@ -191,7 +203,7 @@ func maskAllowedAddresses(text string) (masked string, outside bool) {
 		if !addressShapeRe.MatchString(stripped) {
 			continue
 		}
-		if !strings.HasSuffix(strings.ToLower(stripped), "@ilovefreegle.org") {
+		if !strings.HasSuffix(asciiLower(stripped), "@ilovefreegle.org") {
 			outside = true
 			continue
 		}
@@ -251,7 +263,7 @@ func bareDomainCandidates(text string) []string {
 		}
 		labels := strings.Split(text[loc[0]:loc[1]], ".")
 		for i := 1; i < len(labels); i++ {
-			if !bareDomainTLDs[strings.ToLower(labels[i])] {
+			if !bareDomainTLDs[asciiLower(labels[i])] {
 				continue
 			}
 			cand := strings.Join(labels[:i+1], ".")
@@ -340,7 +352,7 @@ func CheckReplyText(text string, authorTeam bool, forumHost string, supportAddr 
 	}
 
 	if authorTeam {
-		if supportAddr != "" && strings.Contains(strings.ToLower(text), strings.ToLower(supportAddr)) {
+		if supportAddr != "" && strings.Contains(asciiLower(text), asciiLower(supportAddr)) {
 			return false, "The reply points a support volunteer at the support mailbox"
 		}
 		if supportAskRe.MatchString(text) || supportNounRe.MatchString(text) || supportAtRe.MatchString(text) {

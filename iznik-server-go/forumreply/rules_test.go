@@ -331,6 +331,31 @@ func TestCheckReplyTextBareDomainLabels(t *testing.T) {
 	}
 }
 
+func TestCheckReplyTextFoldsOnlyASCIICase(t *testing.T) {
+	host, addr := DefaultForumHost, DefaultSupportAddr
+	cases := []struct {
+		text string
+		team bool
+		ok   bool
+	}{
+		// A dotted capital I is not an "i": this is not a link the forum would make, and not our domain.
+		{"see evil.\u0130o now", false, true},
+		{"Write to helper@\u0130lovefreegle.org", false, false},
+		{"Write to HELPER@ILOVEFREEGLE.ORG", false, true},
+		{"see evil.COM now", false, false},
+		{"visit cafe\u0301.com today", false, false},
+		{"You could email SUPPORT@ILOVEFREEGLE.ORG about it.", true, false},
+	}
+	for _, c := range cases {
+		if ok, why := CheckReplyText(c.text, c.team, host, addr); ok != c.ok {
+			t.Errorf("%q gave %v (%q), want %v", c.text, ok, why, c.ok)
+		}
+	}
+	if got := asciiLower("ABC-\u0130-xyz"); got != "abc-\u0130-xyz" {
+		t.Errorf("asciiLower gave %q", got)
+	}
+}
+
 func TestAllowedURLPercentEscapes(t *testing.T) {
 	host := DefaultForumHost
 	cases := map[string]bool{
