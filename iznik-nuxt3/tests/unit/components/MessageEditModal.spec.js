@@ -41,6 +41,14 @@ vi.mock('~/stores/message', () => ({
   useMessageStore: () => mockMessageStore,
 }))
 
+vi.mock('~/stores/image', () => ({
+  useImageStore: () => ({ post: vi.fn().mockResolvedValue({}) }),
+}))
+
+vi.mock('~/stores/misc', () => ({
+  useMiscStore: () => ({ breakpoint: 'md' }),
+}))
+
 vi.mock('~/stores/compose', () => ({
   useComposeStore: () => mockComposeStore,
 }))
@@ -82,7 +90,7 @@ describe('MessageEditModal', () => {
     mockComposeStore.uploading = false
   })
 
-  function createWrapper(props = {}) {
+  function createWrapper(props = {}, { realPostPhoto = false } = {}) {
     return mount(MessageEditModal, {
       props: {
         id: 1,
@@ -100,20 +108,30 @@ describe('MessageEditModal', () => {
             template: '<div class="notice-message"><slot /></div>',
             props: ['variant'],
           },
-          PostPhoto: {
-            template: '<div class="post-photo" @click="$emit(\'click\')" />',
-            props: [
-              'id',
-              'path',
-              'paththumb',
-              'thumbnail',
-              'externaluid',
-              'ouruid',
-              'externalmods',
-              'primary',
-            ],
-            emits: ['remove', 'click'],
-          },
+          ...(realPostPhoto
+            ? {
+                'v-icon': { template: '<span class="v-icon" />' },
+                'b-img': { template: '<img class="b-img" />' },
+                OurUploadedImage: { template: '<img class="our-image" />' },
+              }
+            : {}),
+          PostPhoto: realPostPhoto
+            ? false
+            : {
+                template:
+                  '<div class="post-photo" @click="$emit(\'click\')" />',
+                props: [
+                  'id',
+                  'path',
+                  'paththumb',
+                  'thumbnail',
+                  'externaluid',
+                  'ouruid',
+                  'externalmods',
+                  'primary',
+                ],
+                emits: ['remove', 'click'],
+              },
           OurUploader: {
             template: '<div class="our-uploader" />',
             props: ['modelValue', 'type', 'multiple'],
@@ -695,6 +713,26 @@ describe('MessageEditModal', () => {
       expect(
         wrapper.find('.post-photo').element.closest('fieldset').disabled
       ).toBe(true)
+    })
+
+    it('shows the photos with no rotate or remove control and no dragging', () => {
+      mockMessageStore.byId.mockReturnValue(lockedMessage())
+      const wrapper = createWrapper({}, { realPostPhoto: true })
+      expect(wrapper.find('.image-wrapper').exists()).toBe(true)
+      expect(wrapper.find('.topleft').exists()).toBe(false)
+      expect(wrapper.find('.topright').exists()).toBe(false)
+      expect(wrapper.find('.bottomright').exists()).toBe(false)
+      expect(wrapper.find('.draggable').attributes('disabled')).toBeDefined()
+    })
+
+    it('leaves the photo controls and dragging when canedit is absent', () => {
+      mockMessageStore.byId.mockReturnValue(
+        lockedMessage({ canedit: undefined })
+      )
+      const wrapper = createWrapper({}, { realPostPhoto: true })
+      expect(wrapper.find('.topleft').exists()).toBe(true)
+      expect(wrapper.find('.bottomright').exists()).toBe(true)
+      expect(wrapper.find('.draggable').attributes('disabled')).toBeUndefined()
     })
 
     it('leaves the number left and the deadline editable', () => {
