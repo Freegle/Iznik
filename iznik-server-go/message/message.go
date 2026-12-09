@@ -4834,9 +4834,10 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 	// edit?" set to No (settings.allowedits.moderated). Only a change to the post's content is
 	// refused: extending the deadline or updating the number left is not. A moderator editing the
 	// post is not affected, and nor is an edit coming through the TrashNothing partner path.
-	// A call with a partner parameter reaches here only after PatchMessage has checked the key, so
-	// the parameter being present means a real partner made the call.
-	if isOwner && !isMod && !fromPartner && c.Query("partner") == "" && moderatedMemberMayNotEdit(db, fromuser, req.ID) {
+	// A call with a partner parameter reaches here only after PatchMessage or PatchMessageByTN has
+	// checked the key, so the parameter being present means a real partner made the call. A signed-in
+	// owner on the TrashNothing route with no partner parameter is an ordinary member.
+	if isOwner && !isMod && c.Query("partner") == "" && moderatedMemberMayNotEdit(db, fromuser, req.ID) {
 		if patchChangesContent(db, req) {
 			return fiber.NewError(fiber.StatusForbidden, "This community does not let moderated members edit their posts")
 		}
