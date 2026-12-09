@@ -107,6 +107,18 @@ class ExpressionsDialectTest extends TestCase
         $this->assertSame('1', $member('$.keep'));
     }
 
+    public function test_keep_the_later_time_upsert_qualifies_the_existing_column(): void
+    {
+        $sql = \App\Database\Sql::onDuplicateKeyUpdate(['userid'], [], [
+            'since = '.\App\Database\Sql::render(new \App\Database\Expressions\Greatest('t.since', new \App\Database\Expressions\InsertedValue('since'))),
+        ]);
+
+        $greatest = new \App\Database\Expressions\Greatest('t.since', new \App\Database\Expressions\InsertedValue('since'));
+        $this->assertSame('GREATEST(`t`.`since`, VALUES(`since`))', $greatest->getValue($this->mysql));
+        $this->assertSame('(CASE WHEN num_nulls("t"."since", excluded."since") > 0 THEN NULL ELSE GREATEST("t"."since", excluded."since") END)', $greatest->getValue($this->pg));
+        $this->assertStringStartsWith('ON ', $sql);
+    }
+
     public function test_straight_join_is_a_mysql_hint_only(): void
     {
         $this->assertSame('STRAIGHT_JOIN', (new StraightJoin)->getValue($this->mysql));

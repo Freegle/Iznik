@@ -5426,7 +5426,8 @@ public function test_a_held_copy_of_an_item_does_not_stop_another_copy_being_sen
 
         $this->service->sendReachDigests(null, false, 0, 1);
 
-        $this->assertSame($later->toDateTimeString(), DB::table('rippling_reach_member_since')->where('userid', $member->id)->value('since'));
+        // PostgreSQL returns the zone with the time, so the two are compared as instants.
+        $this->assertSame($later->timestamp, \Illuminate\Support\Carbon::parse(DB::table('rippling_reach_member_since')->where('userid', $member->id)->value('since'))->timestamp);
     }
 
     /**
