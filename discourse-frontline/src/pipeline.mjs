@@ -1,342 +1,386 @@
-// One lap: read what is new on the forum and deal with each post in turn.
+// One lap: read what is new on the forum, then look at the threads that have gone quiet.
 //
-// The order of work for a post is the order of cost. Rules first (free), then the
-// thread it belongs to (a database read), then one model call if it is still needed,
-// then a decision by rule, then the reply through the one outbound door.
-//
-// The cursor moves one post at a time, in the same transaction that stores what was
-// made of that post. A crash or a failed model call leaves the cursor where it was,
-// and the next lap reads that post again.
+// Reading costs nothing: each new post is kept or set aside by rule, and the cursor moves
+// past it in the same transaction. Looking costs a model call, so it waits until a thread
+// has settled, looks at its newest post once with the whole thread in view, and stays
+// within a daily budget. A suggestion is checked, kept in the store, and deposited with
+// Freegle for a person to read. Nothing here posts to the forum.
 
-import { getKv, setKv, tx, ftsQuery } from './db.mjs'
+import { getKv, setKv, tx, prune as pruneStore } from './db.mjs'
 import { prefilter } from './prefilter.mjs'
-import { extractFacts, mergeFacts } from './slots.mjs'
-import { searchKb } from './kb/index.mjs'
-import { buildUserMessage, checkForm } from './llm/prompt.mjs'
-import { decide, pickAnchor } from './decide.mjs'
-import { deliverReply, recordReply } from './outbound.mjs'
-import { writeReport } from './report.mjs'
+import { buildContext } from './context.mjs'
+import { buildTools } from './tools.mjs'
+import { SYSTEM, OUTPUT_SCHEMA, buildUserMessage, checkForm } from './llm/prompt.mjs'
+import { allowedUrl, checkDraft, quoteFor } from './checks.mjs'
+import { ModelFailed, ModelUnavailable } from './llm/agent.mjs'
+import { clip } from './text.mjs'
 
-const QUESTION_LIKE = /\?|\b(?:how (?:do|can|should|to)|is (?:there|it)|can (?:i|we|you|a)|should (?:i|we)|what(?:'s| is| are| do| does| should)|where (?:do|can|is)|why (?:do|does|is|are)|does (?:anyone|anybody)|anyone know|wondering)\b/i
+const MINUTE = 60000
+const HOUR = 3600000
+const DAY = 24 * HOUR
 const MAX_ATTEMPTS = 3
-const EMPTY_FACTS = extractFacts('')
+const KIND = { answer: 'Answer', question: 'Question', escalate: 'Escalate' }
 
-export class LapStopped extends Error {}
+const POST_COLUMNS = 'post_id, topic_id, post_number, reply_to, author, user_id, forum_staff, created_at, version, topic_title, text, has_image, category_id, disposition'
 
-export function createPipeline({ db, cfg, discourse, ask, now = () => new Date(), log = () => {} }) {
-  const q = {
-    postRow: db.prepare('SELECT * FROM post WHERE topic_id = ? AND post_number = ?'),
-    postById: db.prepare('SELECT * FROM post WHERE post_id = ?'),
-    caseById: db.prepare('SELECT * FROM "case" WHERE id = ?'),
-    waitingFor: db.prepare(`SELECT * FROM "case" WHERE topic_id = ? AND reporter = ? AND state = 'waiting-reporter' ORDER BY id DESC LIMIT 1`),
-    recentBug: db.prepare(`SELECT * FROM "case" WHERE topic_id = ? AND kind = 'bug' AND state != 'duplicate' AND updated_at > ? ORDER BY id DESC LIMIT 1`),
-    topicCases: db.prepare(`SELECT * FROM "case" WHERE topic_id = ? AND state != 'duplicate' AND updated_at > ? ORDER BY id DESC LIMIT 3`),
-    casePosts: db.prepare(`SELECT author, text, has_image, disposition FROM post WHERE case_id = ? ORDER BY post_id`),
-    tokensToday: db.prepare(`SELECT COALESCE(SUM(input_tokens + cache_read + cache_write + output_tokens), 0) AS n FROM usage WHERE substr(at, 1, 10) = ?`),
+/** Keep a post, with its search row. false when it was already there. */
+export function storePost(db, post, disposition) {
+  const r = db.prepare(`INSERT OR IGNORE INTO post (${POST_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    post.postId, post.topicId, post.postNumber, post.replyTo ?? null, post.author, post.userId ?? null, post.forumStaff ? 1 : 0,
+    post.createdAt, post.version ?? 1, post.topicTitle ?? null, clip(post.text ?? '', 20000), post.hasImage ? 1 : 0, post.categoryId ?? null, disposition
+  )
+  if (Number(r.changes) === 0) return false
+  db.prepare('INSERT INTO post_fts (rowid, title, body) VALUES (?, ?, ?)').run(r.lastInsertRowid, post.topicTitle ?? '', post.text ?? '')
+  return true
+}
+
+/** A stored row as the post shape the rest of the service uses. */
+export function rowToPost(r) {
+  return {
+    postId: r.post_id,
+    topicId: r.topic_id,
+    postNumber: r.post_number,
+    replyTo: r.reply_to,
+    author: r.author,
+    userId: r.user_id,
+    forumStaff: Boolean(r.forum_staff),
+    createdAt: r.created_at,
+    version: r.version,
+    topicTitle: r.topic_title,
+    text: r.text,
+    hasImage: Boolean(r.has_image),
+    categoryId: r.category_id,
   }
-  const postUrl = (t, n) => `${cfg.discourseBase}/t/${t}/${n}`
-  // Forward only. A re-read of an edited post must not wind the cursor back.
-  const advance = (postId) => {
-    if (postId > (getKv(db, 'cursor') ?? 0)) setKv(db, 'cursor', postId)
-  }
-  const daysAgo = (d) => new Date(now().getTime() - d * 86400000).toISOString()
+}
 
-  /** A duplicate stands for the case it was folded into. */
-  function resolve(c) {
-    for (let i = 0; c && c.state === 'duplicate' && c.duplicate_of && i < 5; i++) c = q.caseById.get(c.duplicate_of)
-    return c ?? null
+/**
+ * The categories anybody may read: those the forum does not restrict, less the ones named
+ * in the settings. Kept in the store for a day. Posts already stored from a category that
+ * is no longer on the list are deleted.
+ */
+export async function refreshCategories({ db, cfg, discourse, now = () => new Date(), force = false, log = () => {} }) {
+  const stored = getKv(db, 'categories', null)
+  if (!force && stored && now().getTime() - Date.parse(stored.at) < DAY) return stored
+  let fetched
+  try {
+    fetched = await discourse.categories()
+  } catch (e) {
+    if (!stored) throw new Error(`the forum's category list could not be read: ${e.message}`)
+    log({ event: 'categories-stale', error: e.message })
+    return stored
   }
+  const allowed = fetched.filter((c) => !c.restricted && !cfg.skipCategories.includes(c.id)).map((c) => ({ id: c.id, name: c.name }))
+  if (!allowed.length) {
+    if (!stored) throw new Error('the forum listed no readable categories')
+    log({ event: 'categories-empty' })
+    return stored
+  }
+  const fresh = { at: now().toISOString(), allowed }
+  tx(db, () => {
+    setKv(db, 'categories', fresh)
+    const marks = allowed.map(() => '?').join(',')
+    const ids = allowed.map((c) => c.id)
+    db.prepare(`DELETE FROM post_fts WHERE rowid IN (SELECT id FROM post WHERE category_id IS NULL OR category_id NOT IN (${marks}))`).run(...ids)
+    db.prepare(`DELETE FROM post WHERE category_id IS NULL OR category_id NOT IN (${marks})`).run(...ids)
+  })
+  return fresh
+}
 
-  /** The case a post belongs to by threading alone: what it replies to, quotes, or answers. */
-  function threadCase(post) {
-    const refs = [post.replyTo, ...post.quotes.filter((x) => !x.topic || x.topic === post.topicId).map((x) => x.post)].filter(Boolean)
-    for (const n of refs) {
-      const row = q.postRow.get(post.topicId, n)
-      if (row?.case_id) return { row: resolve(q.caseById.get(row.case_id)), by: 'reply' }
+/**
+ * @param {object} deps
+ * @param sink   the API client (src/sink.mjs); unconfigured, suggestions stay in the store
+ * @param model  `{draft({system, user, schema, tools, codeDir})}` (src/llm/agent.mjs)
+ * @param now    a function returning a Date, so a replay can run on its own clock
+ * @param live   false (replay, eval) keeps the forum tools to the local store
+ */
+export function createPipeline({ db, cfg, discourse, sink, model, now = () => new Date(), log = () => {}, live = true }) {
+  const iso = (ms) => new Date(ms).toISOString()
+  const startOfToday = () => `${now().toISOString().slice(0, 10)}T00:00:00.000Z`
+  const botName = cfg.botUsername
+
+  const tokensToday = () => db.prepare('SELECT COALESCE(SUM(input_tokens + cache_read + cache_write + output_tokens), 0) AS n FROM usage WHERE at >= ?').get(startOfToday()).n
+  const draftsToday = (topicId) => (topicId == null
+    ? db.prepare('SELECT COUNT(*) AS n FROM suggestion WHERE created_at >= ?').get(startOfToday()).n
+    : db.prepare('SELECT COUNT(*) AS n FROM suggestion WHERE created_at >= ? AND topic_id = ?').get(startOfToday(), topicId).n)
+
+  /** Delete what is older than the retention window, and the cached poster answers with it. */
+  function prune() {
+    const cutoff = iso(now().getTime() - cfg.retentionDays * DAY)
+    const counts = pruneStore(db, cutoff)
+    for (const { k, v } of db.prepare("SELECT k, v FROM kv WHERE k LIKE 'poster:%'").all()) {
+      if (JSON.parse(v).at < cutoff) db.prepare('DELETE FROM kv WHERE k = ?').run(k)
     }
-    // Weaker: nothing links the post to the case except who wrote it and where.
-    return { row: q.waitingFor.get(post.topicId, post.author) ?? null, by: 'author' }
+    setKv(db, 'pruned', { at: now().toISOString() })
+    return counts
   }
 
-  function candidatesFor(post, openCase) {
-    const byId = new Map()
-    const add = (c) => c && !byId.has(c.id) && byId.set(c.id, c)
-    add(openCase)
-    for (const c of q.topicCases.all(post.topicId, daysAgo(30))) add(c)
-    const match = ftsQuery(post.text, 16)
-    if (match) {
-      // No score floor here. These are only offered: the model says whether one matches.
-      const rows = db.prepare(`SELECT rowid AS id, -bm25(case_fts, 4.0, 2.0, 1.0) AS score FROM case_fts WHERE case_fts MATCH ? ORDER BY score DESC LIMIT 6`).all(match)
-      for (const r of rows) {
-        if (byId.size >= 5) break
-        const c = resolve(q.caseById.get(r.id))
-        if (c && c.updated_at > daysAgo(60)) add(c)
+  /** End the open suggestions for a topic: take them back from Freegle and mark them here. */
+  async function closeOpen(topicId, reason, state = 'withdrawn') {
+    const open = db.prepare("SELECT id, state FROM suggestion WHERE topic_id = ? AND state IN ('held', 'deposited')").all(topicId)
+    if (!open.length) return 0
+    let withdrawn = false
+    if (open.some((s) => s.state === 'deposited')) {
+      if (!sink?.configured) return 0
+      try {
+        await sink.withdraw(topicId, reason)
+        withdrawn = true
+      } catch (e) {
+        log({ event: 'withdraw-failed', topicId, error: e.message })
       }
     }
-    return [...byId.values()].map((c) => ({ label: `C${c.id}`, kind: c.kind, summary: c.summary, sameTopic: c.topic_id === post.topicId, row: c }))
+    for (const s of open) {
+      if (s.state === 'held' || withdrawn) db.prepare('UPDATE suggestion SET state = ? WHERE id = ?').run(state, s.id)
+    }
+    return open.length
   }
 
-  function storePost(post, disposition, caseId = null) {
-    db.prepare(`INSERT INTO post (post_id, topic_id, post_number, reply_to, author, created_at, version, topic_title, text, has_image, category_id, disposition, case_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(post_id) DO UPDATE SET version = excluded.version, text = excluded.text, has_image = excluded.has_image,
-        disposition = excluded.disposition, case_id = COALESCE(excluded.case_id, post.case_id)`)
-      .run(post.postId, post.topicId, post.postNumber, post.replyTo, post.author, post.createdAt, post.version, post.topicTitle, post.text, post.hasImage ? 1 : 0, post.categoryId ?? null, disposition, caseId)
-  }
-
-  function indexCase(id) {
-    const c = q.caseById.get(id)
-    const body = q.casePosts.all(id).map((p) => p.text).join('\n').slice(0, 4000)
-    db.prepare('DELETE FROM case_fts WHERE rowid = ?').run(id)
-    db.prepare('INSERT INTO case_fts (rowid, summary, area, body) VALUES (?, ?, ?, ?)').run(id, c.summary, c.area, body)
-  }
-
-  function patchCase(id, p) {
-    const c = q.caseById.get(id)
-    db.prepare(`UPDATE "case" SET state = ?, summary = ?, facts = ?, unknowns = ?, asks = ?, affected = ?, still_broken = ?, human_replied = ?, updated_at = ? WHERE id = ?`).run(
-      p.state ?? c.state, p.summary ?? c.summary, JSON.stringify(p.facts ?? JSON.parse(c.facts)), JSON.stringify(p.unknowns ?? JSON.parse(c.unknowns)),
-      p.asks ?? c.asks, c.affected + (p.affectedDelta ?? 0), p.stillBroken ? 1 : c.still_broken, p.humanReplied ? 1 : c.human_replied,
-      // `touch: false` is for other people's chatter on a case. It must not put off
-      // the day a reporter who never answered is given up on.
-      p.touch === false ? c.updated_at : now().toISOString(), id)
-  }
-
-  /** Everything the reporter has said in a case, with this post added. */
-  function reporterView(caseRow, post) {
-    const rows = caseRow ? q.casePosts.all(caseRow.id).filter((p) => p.author === caseRow.reporter) : []
-    const mine = !caseRow || post.author === caseRow.reporter
-    const texts = [...rows.map((p) => p.text), ...(mine ? [post.text] : [])]
-    let facts = caseRow ? JSON.parse(caseRow.facts) : EMPTY_FACTS
-    if (mine) facts = mergeFacts(facts, extractFacts(post.text, { hasImage: post.hasImage }))
-    return { facts, caseText: texts.join('\n\n') }
-  }
-
-  /** Posts settled by rule. Returns false when the post needs the model after all. */
-  function applySignal(post, pf, openCase) {
-    if (pf.signal === 'staff') {
+  /** Deposit one stored suggestion. true when Freegle has it. */
+  async function deposit(row) {
+    try {
+      const r = await sink.deposit(JSON.parse(row.payload))
       tx(db, () => {
-        if (openCase) patchCase(openCase.id, { humanReplied: true, touch: false })
-        storePost(post, 'signal:staff', openCase?.id ?? null)
-        advance(post.postId)
+        db.prepare("UPDATE suggestion SET state = 'deposited', remote_id = ?, remote_state = ? WHERE id = ?").run(r.id ?? null, r.state ?? null, row.id)
+        db.prepare("UPDATE suggestion SET state = 'replaced' WHERE topic_id = ? AND state = 'deposited' AND id <> ?").run(row.topic_id, row.id)
       })
       return true
+    } catch (e) {
+      log({ event: 'deposit-failed', suggestion: row.id, error: e.message })
+      return false
     }
-    if (pf.signal === 'metoo' || pf.signal === 'still-broken') {
-      // Only when it is plain which case is meant: the post is threaded to it, or its
-      // own reporter is saying it is still broken. A bare "same here" in a long shared
-      // topic could be about any of several problems, so the model reads that one.
-      const recent = pf.signal === 'still-broken' ? q.recentBug.get(post.topicId, daysAgo(21)) : null
-      const target = openCase ?? (recent?.reporter === post.author ? recent : null)
-      if (!target) return false
-      // A reporter we have asked a question of is answering it, even if the answer
-      // opens with "still not working". The model reads that.
-      if (target.state === 'waiting-reporter' && post.author === target.reporter) return false
-      tx(db, () => {
-        patchCase(target.id, pf.signal === 'metoo' ? { affectedDelta: post.author === target.reporter ? 0 : 1, touch: false } : { stillBroken: true, touch: false })
-        storePost(post, `signal:${pf.signal}`, target.id)
-        writeReport(db, cfg, target.id)
-        advance(post.postId)
-      })
-      return true
-    }
-    tx(db, () => {
-      // The service's own reply joins the case it answered, so a reporter replying
-      // to it is threaded to the right case. It also settles a send we were unsure of.
-      const own = pf.why === 'own-or-system' && openCase
-      if (own) db.prepare(`UPDATE outbound SET status = 'sent', discourse_post_id = ? WHERE topic_id = ? AND post_number = ? AND status IN ('sending','unknown')`).run(post.postId, post.topicId, post.replyTo ?? 0)
-      storePost(post, `skipped:${pf.why}`, own || pf.signal ? openCase?.id ?? null : null)
-      advance(post.postId)
-    })
-    return true
   }
 
-  async function handlePost(post, lapState) {
-    const pf = prefilter(post, cfg)
-    const threaded = threadCase(post)
-    const openCase = threaded.row
-    if (!pf.pass && applySignal(post, pf, openCase)) {
-      lapState.byRule++
+  async function retryHeld(counts) {
+    if (!sink?.configured) return
+    const since = iso(now().getTime() - DAY)
+    const rows = db.prepare(`
+      SELECT * FROM suggestion s WHERE state = 'held' AND created_at >= ?
+        AND id = (SELECT MAX(id) FROM suggestion x WHERE x.topic_id = s.topic_id AND x.state <> 'replaced')
+      ORDER BY id`).all(since)
+    for (const row of rows) {
+      if (!(await deposit(row))) break
+      counts.deposited++
+    }
+  }
+
+  // Whether this writer is on the support team or the Geeks. Anything unknown counts as yes,
+  // for this draft only, so that an unknown writer is never pointed at the mailbox.
+  async function isInsider(row) {
+    if (cfg.team.includes(row.author.toLowerCase()) || row.forum_staff) return true
+    if (row.user_id == null) return true
+    const cached = getKv(db, `poster:${row.user_id}`, null)
+    if (cached && now().getTime() - Date.parse(cached.at) < 7 * DAY) return cached.insider
+    const answer = sink ? await sink.poster(row.user_id, row.author) : null
+    if (typeof answer !== 'boolean') return true
+    setKv(db, `poster:${row.user_id}`, { insider: answer, at: now().toISOString() })
+    return answer
+  }
+
+  // Make sure the first post of a thread is stored, fetching the topic once if it is not.
+  async function ensureThreadStart(topicId, allowed) {
+    if (!live || db.prepare('SELECT 1 FROM post WHERE topic_id = ? AND post_number = 1').get(topicId)) return
+    let t
+    try {
+      t = await discourse.topic(topicId)
+    } catch (e) {
+      log({ event: 'thread-fetch-failed', topicId, error: e.message })
       return
     }
+    if (!t || t.archetype !== 'regular' || !allowed.has(t.categoryId)) return
+    tx(db, () => {
+      for (const p of t.posts) {
+        const own = botName && p.author.toLowerCase() === botName
+        storePost(db, { ...p, categoryId: p.categoryId ?? t.categoryId, topicTitle: p.topicTitle ?? t.title }, own ? 'own' : 'context')
+      }
+    })
+  }
 
-    if (q.tokensToday.get(now().toISOString().slice(0, 10)).n >= cfg.maxTokensPerDay) throw new LapStopped('daily token cap reached')
+  function recordUsage(postId, usage, turns) {
+    db.prepare('INSERT INTO usage (at, post_id, model, input_tokens, cache_read, cache_write, output_tokens, turns) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(now().toISOString(), postId, usage?.model ?? cfg.model, usage?.input ?? 0, usage?.cacheRead ?? 0, usage?.cacheWrite ?? 0, usage?.output ?? 0, turns ?? 1)
+  }
 
-    const candidates = candidatesFor(post, openCase)
-    const found = !openCase && QUESTION_LIKE.test(post.text) ? searchKb(db, `${post.topicTitle ?? ''} ${post.text}`) : []
-    const sections = found.map((s, i) => ({ ...s, label: `S${i + 1}` }))
-    const thread = openCase
-      ? q.casePosts.all(openCase.id).slice(-4).map((p) => ({ role: p.disposition.startsWith('skipped:own') ? 'the helper' : p.author === openCase.reporter ? 'the reporter' : 'another volunteer', text: p.text }))
-      : []
-    const facts0 = extractFacts(post.text, { hasImage: post.hasImage })
+  const setDisposition = (id, d) => db.prepare('UPDATE post SET disposition = ? WHERE id = ?').run(d, id)
+
+  // Look at one settled thread. Returns 'stop' when the lap should end here.
+  async function look(topicId, allowed, counts) {
+    const waiting = db.prepare("SELECT * FROM post WHERE topic_id = ? AND disposition = 'waiting' ORDER BY post_number").all(topicId)
+    const target = waiting.at(-1)
+    for (const older of waiting.slice(0, -1)) {
+      setDisposition(older.id, 'merged')
+      counts.merged++
+    }
+    if (draftsToday() >= cfg.maxDraftsPerDay || draftsToday(topicId) >= cfg.maxDraftsPerTopicDay) {
+      setDisposition(target.id, 'capped')
+      counts.capped++
+      return null
+    }
+    await ensureThreadStart(topicId, allowed)
+    const insider = await isInsider(target)
+    const post = rowToPost(target)
+    const seen = new Set()
+    const ctx = buildContext({ db, cfg, post, insider, now: now() })
+    for (const r of [...ctx.related, ...ctx.recent]) seen.add(r.url)
+    const tools = buildTools({ db, cfg, discourse, allowed, seen, live, now })
+
+    let drafted
+    try {
+      drafted = await model.draft({ system: SYSTEM, user: buildUserMessage(ctx), schema: OUTPUT_SCHEMA, tools, codeDir: cfg.codeDir })
+    } catch (e) {
+      if (e instanceof ModelUnavailable) {
+        log({ event: 'model-unavailable', error: e.message })
+        return 'model-unavailable'
+      }
+      if (!(e instanceof ModelFailed)) throw e
+      const attempts = target.attempts + 1
+      db.prepare('UPDATE post SET attempts = ?, disposition = ? WHERE id = ?').run(attempts, attempts >= MAX_ATTEMPTS ? 'error' : 'waiting', target.id)
+      log({ event: 'model-failed', postId: target.post_id, attempts, error: e.message })
+      counts.errors++
+      return 'model-failed'
+    }
+    counts.looked++
+    recordUsage(target.post_id, drafted.usage, drafted.turns)
 
     let form
     try {
-      const out = await ask(buildUserMessage({ post, thread, candidates, sections, facts: facts0 }))
-      const u = out.usage
-      db.prepare('INSERT INTO usage (at, post_id, model, input_tokens, cache_read, cache_write, output_tokens) VALUES (?, ?, ?, ?, ?, ?, ?)').run(now().toISOString(), post.postId, u.model, u.input, u.cacheRead, u.cacheWrite, u.output)
-      form = checkForm(out.form, { candidates, sections })
+      form = checkForm(drafted.form)
     } catch (e) {
-      // Try again next lap, a few times. After that the post is set aside for a
-      // person and the lap moves on, so one bad post cannot hold up the forum.
-      // An edit being re-read is already stored; checkEdits counts its own tries.
-      if (post.edited) throw e
-      const attempts = (q.postById.get(post.postId)?.attempts ?? 0) + 1
-      tx(db, () => {
-        storePost(post, 'error')
-        db.prepare('UPDATE post SET attempts = ? WHERE post_id = ?').run(attempts, post.postId)
-        if (attempts >= MAX_ATTEMPTS) advance(post.postId)
-      })
-      if (attempts >= MAX_ATTEMPTS) {
-        lapState.errors++
-        return
-      }
-      throw new LapStopped(`post ${post.postId}: ${e.message}`)
+      const attempts = target.attempts + 1
+      db.prepare('UPDATE post SET attempts = ?, disposition = ? WHERE id = ?').run(attempts, attempts >= MAX_ATTEMPTS ? 'error' : 'waiting', target.id)
+      log({ event: 'form-rejected', postId: target.post_id, attempts, error: e.message })
+      counts.errors++
+      return 'model-failed'
     }
-    lapState.byModel++
 
-    const sameAs = form.sameAs ? candidates.find((c) => c.label === form.sameAs).row : null
-    // An edited post is the one its case was opened from. Whatever the model makes
-    // of the new wording, it is more detail on that case and never a second case.
-    const anchor = post.edited && openCase ? { row: openCase, type: 'detail' } : pickAnchor({ form, post, openCase, sameAs, threadedBy: threaded.by })
-    const { facts, caseText } = reporterView(anchor?.row ?? null, post)
-    const d = decide({ form, post, anchor, sameAs, facts, caseText, sources: sections.filter((s) => form.answerSources.includes(s.label)), cfg, postUrl })
+    if (form.reply === null) {
+      setDisposition(target.id, 'none')
+      counts.none++
+      await closeOpen(topicId, 'The conversation moved on')
+      return null
+    }
+    const checked = checkDraft({ text: form.reply, post, authorInsider: insider, seen, cfg })
+    if (!checked.ok) {
+      setDisposition(target.id, `dropped:${checked.drop}`)
+      counts.dropped++
+      log({ event: 'dropped', postId: target.post_id, why: checked.drop, text: checked.text })
+      await closeOpen(topicId, 'The conversation moved on')
+      return null
+    }
 
-    let caseId = null
-    let reportFor = null
-    let draft = null
-    let replyId = null
-    tx(db, () => {
-      const iso = now().toISOString()
-      if (d.op === 'skip') {
-        storePost(post, `skipped:${d.why}`)
-      } else if (d.op === 'followup') {
-        caseId = d.caseId
-        // Another volunteer answering a question means a person has it in hand.
-        const target = q.caseById.get(caseId)
-        const answeredByPerson = target.kind === 'question' && post.author !== target.reporter && d.type === 'detail'
-        patchCase(caseId, { ...d.patch, humanReplied: answeredByPerson })
-        storePost(post, `followup:${d.type}`, caseId)
-        reportFor = caseId
-      } else {
-        const n = d.newCase
-        const r = db.prepare(`INSERT INTO "case" (topic_id, post_number, reporter, kind, state, summary, area, urgency, facts, unknowns, asks, duplicate_of, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(post.topicId, post.postNumber, post.author, n.kind, n.state, n.summary, n.area, n.urgency, JSON.stringify(n.facts), JSON.stringify(n.unknowns), n.asks, d.op === 'duplicate' ? d.of : null, iso, iso)
-        caseId = Number(r.lastInsertRowid)
-        storePost(post, 'case', caseId)
-        if (d.op === 'duplicate') {
-          patchCase(d.of, { affectedDelta: d.countsAsAffected ? 1 : 0 })
-          reportFor = d.of
-        } else {
-          reportFor = caseId
-        }
-      }
-      if (caseId) indexCase(caseId)
-      if (reportFor) writeReport(db, cfg, reportFor)
-      // The reply is recorded with the case, in the same transaction. A crash before
-      // it is sent then leaves a row that the next lap finds, not a case waiting on a
-      // question nobody was asked.
-      if (d.reply) {
-        draft = { ...d.reply, topicId: post.topicId, postNumber: post.postNumber, caseId, quote: post.text || '(picture)', quoteUser: post.author, listenOnly: pf.listenOnly }
-        replyId = recordReply(db, draft, now())
-      }
-      advance(post.postId)
+    // Links with an address go to the reviewer as sources. A source that is a place in the code has
+    // no address, so it goes in the notes: the API refuses a source whose address does not pass.
+    const linked = form.sources.filter((s) => s.url && allowedUrl(s.url, cfg.linkHosts))
+    const inCode = form.sources.filter((s) => !s.url).map((s) => s.title)
+    const notes = clip([form.notes, inCode.length ? `Code looked at: ${inCode.join(', ')}.` : ''].filter(Boolean).join(' '), 2000)
+    const last = db.prepare('SELECT MAX(post_number) AS n FROM post WHERE topic_id = ?').get(topicId).n
+    const payload = {
+      topicid: target.topic_id,
+      postid: target.post_id,
+      postnumber: target.post_number,
+      lastpostnumber: Math.max(last ?? 0, target.post_number),
+      topictitle: clip(target.topic_title ?? '', 255),
+      category: ctx.category || null,
+      author: target.author,
+      authorteam: insider,
+      excerpt: clip(target.text, 4000),
+      quote: quoteFor(post),
+      kind: KIND[form.kind] ?? 'Answer',
+      suggestion: checked.text,
+      notes,
+      sources: linked.map((s) => ({ title: s.title, url: s.url })),
+      warnings: checked.warnings.slice(0, 8).map((w) => clip(w, 200)),
+    }
+    const made = tx(db, () => {
+      db.prepare("UPDATE suggestion SET state = 'replaced' WHERE topic_id = ? AND state = 'held'").run(topicId)
+      const r = db.prepare(`INSERT INTO suggestion (post_id, topic_id, post_number, last_post_number, kind, body, notes, sources, warnings, payload, state, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'held', ?)`).run(
+        payload.postid, payload.topicid, payload.postnumber, payload.lastpostnumber, payload.kind, payload.suggestion, payload.notes,
+        JSON.stringify(payload.sources), JSON.stringify(payload.warnings), JSON.stringify(payload), now().toISOString()
+      )
+      setDisposition(target.id, 'suggested')
+      return { id: Number(r.lastInsertRowid), payload }
     })
-
-    if (d.reply) {
-      const outcome = replyId ? await deliverReply(db, discourse, cfg, replyId, draft, lapState, now()) : 'exists'
-      lapState.replies[outcome] = (lapState.replies[outcome] ?? 0) + 1
-      // A question that did not go out is not being waited on. Without this the
-      // reporter's next post, about anything, would be read as their answer to it.
-      if (d.reply.kind === 'ask' && outcome !== 'sent' && q.caseById.get(caseId).state === 'waiting-reporter') {
-        tx(db, () => {
-          patchCase(caseId, { state: 'ready' })
-          writeReport(db, cfg, caseId)
-        })
-      }
+    counts.suggested++
+    if (sink?.configured) {
+      const row = db.prepare('SELECT * FROM suggestion WHERE id = ?').get(made.id)
+      if (await deposit(row)) counts.deposited++
+    } else {
+      counts.drafts.push({ topicId, postId: target.post_id, kind: payload.kind, text: payload.suggestion, notes: payload.notes, warnings: payload.warnings })
     }
-    log({ post: post.postId, topic: post.topicId, kind: form.kind, op: d.op, case: caseId, reply: d.reply?.kind ?? null })
-  }
-
-  /** A reporter who edits their post to add what was asked for has answered. */
-  async function checkEdits(lapState) {
-    const waiting = db.prepare(`SELECT c.id, p.post_id, p.version, p.category_id, p.topic_title FROM "case" c JOIN post p ON p.topic_id = c.topic_id AND p.post_number = c.post_number WHERE c.state = 'waiting-reporter'`).all()
-    for (const w of waiting) {
-      let fresh
-      try {
-        fresh = await discourse.post(w.post_id)
-      } catch (e) {
-        // The post has been deleted or hidden. Stop waiting on it; one missing post
-        // must not stop the lap. Any other fault will show when the new posts are read.
-        if ([403, 404, 410].includes(e.status)) tx(db, () => {
-          patchCase(w.id, { state: 'ready' })
-          writeReport(db, cfg, w.id)
-        })
-        continue
-      }
-      if (fresh.version > w.version && fresh.text) {
-        const key = `edit-tries:${w.post_id}:${fresh.version}`
-        try {
-          // The category it was first read in still decides whether a reply needs a person.
-          await handlePost({ ...fresh, categoryId: w.category_id, topicTitle: fresh.topicTitle ?? w.topic_title, edited: true }, lapState)
-        } catch (e) {
-          if (e instanceof LapStopped) throw e
-          // The next lap sees the same edit again, three times at most. A failure
-          // here must not keep the lap from the new posts.
-          const tries = getKv(db, key, 0) + 1
-          setKv(db, key, tries)
-          lapState.errors++
-          if (tries < MAX_ATTEMPTS) continue
-        }
-        db.prepare('UPDATE post SET version = ? WHERE post_id = ?').run(fresh.version, w.post_id)
-      }
-    }
-  }
-
-  /** Reporters who never answered: hand over what there is, marked incomplete. */
-  function sweepStale() {
-    const stale = db.prepare(`SELECT id FROM "case" WHERE state = 'waiting-reporter' AND updated_at < ?`).all(daysAgo(cfg.staleDays))
-    for (const { id } of stale) tx(db, () => {
-      patchCase(id, { state: 'ready' })
-      writeReport(db, cfg, id)
-    })
-    return stale.length
+    return null
   }
 
   async function lap() {
-    const lapState = { read: 0, byRule: 0, byModel: 0, errors: 0, sent: 0, replies: {}, stale: 0, stopped: null }
-    if (cfg.mode === 'off') return { ...lapState, stopped: 'mode off' }
+    if (cfg.mode === 'off') return { off: true }
+    const counts = { read: 0, stored: 0, looked: 0, suggested: 0, none: 0, dropped: 0, capped: 0, merged: 0, errors: 0, deposited: 0, drafts: [], stopped: null }
+    const pruned = getKv(db, 'pruned', null)
+    if (!pruned || now().getTime() - Date.parse(pruned.at) >= DAY) counts.pruned = prune()
 
-    // A reply caught mid-send by a crash may or may not have landed. A person looks.
-    // One a person is confirming at this moment is left alone for two minutes.
-    db.prepare(`UPDATE outbound SET status = 'unknown', reason = 'interrupted while sending' WHERE status = 'sending' AND COALESCE(sent_at, '') < ?`).run(new Date(now().getTime() - 120000).toISOString())
-    // A reply recorded and never checked or sent: the run died in between. It stays a
-    // draft for a person, and a question among them is no longer waited on.
-    tx(db, () => {
-      db.prepare(`UPDATE "case" SET state = 'ready' WHERE state = 'waiting-reporter' AND id IN (SELECT case_id FROM outbound WHERE status = 'draft' AND reason IS NULL AND kind = 'ask')`).run()
-      db.prepare(`UPDATE outbound SET reason = 'interrupted before sending' WHERE status = 'draft' AND reason IS NULL`).run()
-    })
+    const { allowed: list } = await refreshCategories({ db, cfg, discourse, now, log })
+    const allowed = new Set(list.map((c) => c.id))
+    await retryHeld(counts)
 
-    let cursor = getKv(db, 'cursor')
+    const cursor = getKv(db, 'cursor', null)
     if (cursor === null) {
-      cursor = await discourse.latestPostId()
-      setKv(db, 'cursor', cursor)
-      return { ...lapState, stopped: `first run: watching from post ${cursor}` }
+      const latest = await discourse.latestPostId()
+      setKv(db, 'cursor', latest)
+      return { ...counts, first: true, cursor: latest }
     }
-    try {
-      await checkEdits(lapState)
-      const posts = (await discourse.postsAfter(cursor)).slice(0, cfg.maxPostsPerLap)
-      for (const post of posts) {
-        lapState.read++
-        await handlePost(post, lapState)
+
+    // READ
+    const fresh = (await discourse.postsAfter(cursor)).slice(0, cfg.maxPostsPerLap)
+    for (const post of fresh) {
+      let ownTopic = null
+      tx(db, () => {
+        const helperInTopic = Boolean(db.prepare("SELECT 1 FROM post WHERE topic_id = ? AND disposition = 'own'").get(post.topicId))
+        const rule = prefilter(post, cfg, { allowed, helperInTopic })
+        if (rule.store) {
+          let disposition = !rule.look ? (rule.why === 'own' ? 'own' : 'context') : 'waiting'
+          if (disposition === 'waiting' && now().getTime() - Date.parse(post.createdAt) > cfg.freshHours * HOUR) disposition = 'context'
+          if (storePost(db, post, disposition)) counts.stored++
+          if (disposition === 'own') ownTopic = post.topicId
+        }
+        if (post.postId > (getKv(db, 'cursor', 0) ?? 0)) setKv(db, 'cursor', post.postId)
+      })
+      counts.read++
+      if (ownTopic !== null) await closeOpen(ownTopic, 'The helper account posted in the topic')
+    }
+
+    // LOOK
+    const settledBefore = now().getTime() - cfg.settleMinutes * MINUTE
+    const topics = db.prepare(`
+      SELECT w.topic_id AS topic_id, MIN(w.created_at) AS oldest,
+             (SELECT MAX(created_at) FROM post p WHERE p.topic_id = w.topic_id) AS newest
+      FROM post w WHERE w.disposition = 'waiting' GROUP BY w.topic_id ORDER BY oldest`).all()
+    for (const t of topics) {
+      if (Date.parse(t.newest) > settledBefore) continue
+      if (tokensToday() >= cfg.maxTokensPerDay) {
+        counts.stopped = 'token-cap'
+        break
       }
-    } catch (e) {
-      if (!(e instanceof LapStopped)) throw e
-      lapState.stopped = e.message
+      const stop = await look(t.topic_id, allowed, counts)
+      if (stop) {
+        counts.stopped = stop
+        break
+      }
     }
-    lapState.stale = sweepStale()
-    setKv(db, 'last_lap', { at: now().toISOString(), ...lapState })
-    return lapState
+
+    // HEARTBEAT
+    const synced = {}
+    for (const { k, v } of db.prepare("SELECT k, v FROM kv WHERE k LIKE 'synced:%'").all()) synced[k.slice(7)] = JSON.parse(v).at
+    const status = {
+      lastlap: now().toISOString(),
+      cursor: getKv(db, 'cursor', null),
+      waiting: db.prepare("SELECT COUNT(*) AS n FROM post WHERE disposition = 'waiting'").get().n,
+      held: db.prepare("SELECT COUNT(*) AS n FROM suggestion WHERE state = 'held'").get().n,
+      draftsToday: draftsToday(),
+      tokensToday: tokensToday(),
+      stopped: counts.stopped,
+      synced,
+    }
+    setKv(db, 'last_lap', status)
+    if (sink) await sink.heartbeat(status)
+    return { ...counts, ...status }
   }
 
-  return { lap, handlePost, sweepStale }
+  return { lap, prune }
 }

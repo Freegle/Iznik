@@ -1,4 +1,4 @@
-// The only place that talks to the forum.
+// The only place that talks to the forum, and it only reads: nothing here posts.
 //
 // Every read fails loudly. A failed fetch that came back as "no new posts" would look
 // exactly like a quiet day, and the service would sit there doing nothing while
@@ -23,6 +23,8 @@ export function normalisePost(p) {
     author: p.username,
     createdAt: p.created_at,
     version: p.version ?? 1,
+    userId: p.user_id ?? null,
+    forumStaff: Boolean(p.staff || p.admin || p.moderator),
     postType: p.post_type ?? 1,
     topicTitle: p.topic_title ?? p.topic?.title ?? null,
     categoryId: p.category_id ?? null,
@@ -34,11 +36,10 @@ export function normalisePost(p) {
 }
 
 export function createDiscourse(cfg, { fetchFn = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
-  function headers(json) {
+  function headers() {
     const h = { Accept: 'application/json' }
     if (cfg.discourseKey) h[cfg.discourseKeyHeader] = cfg.discourseKey
     if (cfg.discourseUser) h['Api-Username'] = cfg.discourseUser
-    if (json) h['Content-Type'] = 'application/json'
     return h
   }
 
@@ -48,7 +49,7 @@ export function createDiscourse(cfg, { fetchFn = fetch, sleep = (ms) => new Prom
       let resp
       try {
         // A connection that hangs must not hang the lap with it.
-        resp = await fetchFn(`${cfg.discourseBase}${path}`, { ...init, headers: headers(Boolean(init.body)), signal: AbortSignal.timeout(30000) })
+        resp = await fetchFn(`${cfg.discourseBase}${path}`, { ...init, headers: headers(), signal: AbortSignal.timeout(30000) })
       } catch (e) {
         throw new DiscourseError(`${path}: ${e.message}`, 0)
       }
@@ -94,11 +95,71 @@ export function createDiscourse(cfg, { fetchFn = fetch, sleep = (ms) => new Prom
       return normalisePost(await request(`/posts/${postId}.json`))
     },
 
-    async reply(topicId, raw, replyToPostNumber) {
-      const body = { topic_id: topicId, raw }
-      if (replyToPostNumber > 1) body.reply_to_post_number = replyToPostNumber
-      const data = await request('/posts.json', { method: 'POST', body: JSON.stringify(body) })
-      return data.id
+    /** The categories the forum lists, with whether each is restricted. A subcategory of a restricted category is restricted. */
+    async categories() {
+      const data = await request('/categories.json?include_subcategories=true')
+      const out = []
+      const walk = (c, parentRestricted) => {
+        const restricted = Boolean(c.read_restricted) || parentRestricted
+        out.push({ id: c.id, name: c.name, slug: c.slug, restricted })
+        for (const sub of c.subcategory_list ?? []) walk(sub, restricted)
+      }
+      for (const c of data.category_list?.categories ?? []) walk(c, false)
+      return out
+    },
+
+    /**
+     * A topic with its first 20 posts and, when it is longer, its last 20, merged by
+     * post number. null when the forum has no such topic or will not show it.
+     */
+    async topic(id) {
+      if (!Number.isSafeInteger(id) || id <= 0) throw new DiscourseError('topic id must be a positive integer', 0)
+      let first
+      try {
+        first = await request(`/t/${id}.json`)
+      } catch (e) {
+        if (e.status === 404 || e.status === 403 || e.status === 410) return null
+        throw e
+      }
+      const byNumber = new Map()
+      const take = (data) => {
+        for (const p of data.post_stream?.posts ?? []) {
+          byNumber.set(p.post_number, normalisePost({ ...p, topic_id: p.topic_id ?? id, topic_title: data.title, category_id: data.category_id, archetype: data.archetype }))
+        }
+      }
+      take(first)
+      const shown = first.post_stream?.posts?.length ?? 0
+      const total = first.highest_post_number ?? shown
+      if (total > shown) take(await request(`/t/${id}/last.json`))
+      return {
+        topicId: first.id ?? id,
+        title: first.title ?? '',
+        categoryId: first.category_id ?? null,
+        archetype: first.archetype ?? null,
+        closed: Boolean(first.closed),
+        archived: Boolean(first.archived),
+        highestPostNumber: total,
+        posts: [...byNumber.values()].sort((a, b) => a.postNumber - b.postNumber),
+      }
+    },
+
+    /** The forum's own search. Callers filter the results by the allowed categories. */
+    async search(q) {
+      const data = await request(`/search.json?q=${encodeURIComponent(String(q).slice(0, 200))}`)
+      const topics = new Map((data.topics ?? []).map((t) => [t.id, t]))
+      return (data.posts ?? []).map((p) => {
+        const t = topics.get(p.topic_id) ?? {}
+        return {
+          topicId: p.topic_id,
+          title: t.title ?? '',
+          categoryId: t.category_id ?? null,
+          archetype: t.archetype ?? null,
+          postNumber: p.post_number,
+          author: p.username,
+          createdAt: p.created_at,
+          blurb: p.blurb ?? '',
+        }
+      })
     },
   }
 }

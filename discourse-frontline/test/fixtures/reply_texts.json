@@ -1,0 +1,252 @@
+{
+  "forumHost": "discourse.ilovefreegle.org",
+  "supportAddress": "support@ilovefreegle.org",
+  "cases": [
+    {
+      "name": "plain answer",
+      "text": "You can change that under Settings, then Email. It takes effect for the next digest.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "wiki link in markdown",
+      "text": "The wiki covers this: [Moderating members](https://wiki.ilovefreegle.org/Moderating_members).",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "forum topic link",
+      "text": "This looks like the same thing as https://discourse.ilovefreegle.org/t/10324/3 from last week.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "member site and ModTools links",
+      "text": "Members do this at https://www.ilovefreegle.org/settings and you can check it at https://modtools.org/members/approved.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "Freegle code on GitHub",
+      "text": "The change is here: https://github.com/Freegle/Iznik/pull/2049",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "support mailbox for an ordinary volunteer",
+      "text": "Someone needs to look at the account for this. Please email support@ilovefreegle.org with the member id, and do not post their details here.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "another Freegle address",
+      "text": "For a new community, mentors@ilovefreegle.org can help.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "steps as a list, quotes and a comparison",
+      "text": "Try this:\n\n1. Open the post.\n2. Choose \"Edit\".\n3. If the count is < 5, save it again.\n\nI may have this wrong, so say if it does not help.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "numbered note in brackets",
+      "text": "It repeats after 14 days [1]. The setting is per community.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "team writer, ordinary answer",
+      "text": "I may have this wrong, but the code sends that email once a day, not each time.",
+      "authorTeam": true,
+      "ok": true
+    },
+    {
+      "name": "team writer, the Support tab is not the mailbox",
+      "text": "You can see this under the Support tab in ModTools.",
+      "authorTeam": true,
+      "ok": true
+    },
+    {
+      "name": "link followed by a full stop",
+      "text": "See https://wiki.ilovefreegle.org/Rules.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "empty",
+      "text": "   \n ",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "too long",
+      "text": "This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. ",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "html image",
+      "text": "Look <img src=\"https://evil.example/x.png\"> here",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "html details",
+      "text": "<details><summary>More</summary>hidden</details>",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "html comment",
+      "text": "Fine text <!-- hidden --> more",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "closing tag",
+      "text": "text </div> more",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bbcode quote",
+      "text": "[quote=\"Someone, post:1, topic:2\"]\nI said this\n[/quote]\nOk",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bbcode details",
+      "text": "[details=More]\nhidden\n[/details]",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bbcode poll",
+      "text": "[poll type=regular]\n* a\n* b\n[/poll]",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "markdown image",
+      "text": "![chart](https://wiki.ilovefreegle.org/chart.png)",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "mention",
+      "text": "@Edward_Hibbert may know about this.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "mention mid sentence",
+      "text": "I think (@Jos) said so.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "link off the list",
+      "text": "See https://evil.example/page for more.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "lookalike host",
+      "text": "See https://github.com.evil.tld/Freegle/Iznik",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "github outside Freegle",
+      "text": "See https://github.com/someone/else",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "userinfo trick",
+      "text": "See https://wiki.ilovefreegle.org@evil.tld/page",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "link shortener",
+      "text": "See http://bit.ly/abc123",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bare www link off the list",
+      "text": "Try www.evil.example today.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "other scheme",
+      "text": "Get it from ftp://wiki.ilovefreegle.org/file",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "script scheme in a link",
+      "text": "[click](javascript:alert(1))",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "mailto link",
+      "text": "[email us](mailto:support@ilovefreegle.org)",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "markdown link off the list",
+      "text": "[the wiki](https://wiki.ilovefreegle.org.evil.tld/x)",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "outside email address",
+      "text": "Write to someone@gmail.com about it.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "phone number",
+      "text": "Ring 07700 900123 and ask.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "international phone number",
+      "text": "Ring +44 7700 900123 and ask.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "team writer sent to the mailbox",
+      "text": "Please email support@ilovefreegle.org with the details.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "team writer told to contact support",
+      "text": "It would be best to contact support about this one.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "team writer told to ask the support team",
+      "text": "The support team can look at the account.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "team writer pointed at the support mailbox",
+      "text": "This is one for the support mailbox.",
+      "authorTeam": true,
+      "ok": false
+    }
+  ]
+}

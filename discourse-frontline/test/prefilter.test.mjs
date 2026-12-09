@@ -1,59 +1,56 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { prefilter } from '../src/prefilter.mjs'
-import { makePost, testConfig } from './helpers.mjs'
+import { loadConfig } from '../src/config.mjs'
 
-const cfg = testConfig()
-const run = (text, over = {}) => prefilter(makePost({ author: 'mod_a', text, ...over }, 0), cfg)
+const cfg = loadConfig({ FRONTLINE_BOT_USERNAME: 'helper', FRONTLINE_SKIP_CATEGORIES: '9' })
+const allowed = new Set([5, 9])
+const post = (text, over = {}) => ({ author: 'mod_a', text, postType: 1, categoryId: 5, archetype: 'regular', hasImage: false, ...over })
+const run = (text, over = {}, ctx = {}) => prefilter(post(text, over), cfg, { allowed, helperInTopic: false, ...ctx })
 
-test('the service never reads its own posts or a developer\'s as reports', () => {
-  assert.equal(run('Thanks for reporting this.', { author: 'Helper' }).why, 'own-or-system')
-  assert.equal(run('I have deployed a fix for this.', { author: 'dev_sam' }).signal, 'staff')
+test('a private message or a category nobody may read is not stored at all', () => {
+  assert.deepEqual(run('Something private about a member.', { categoryId: null }), { store: false, why: 'private-message' })
+  assert.deepEqual(run('Something private about a member.', { archetype: 'private_message' }), { store: false, why: 'private-message' })
+  assert.deepEqual(run('Staff talk.', { categoryId: 4 }), { store: false, why: 'category-not-allowed' })
+  assert.deepEqual(run('Skipped by name.', { categoryId: 9 }), { store: false, why: 'category-never-read' })
 })
 
-test('small actions and whispers are not posts', () => {
-  assert.equal(run('closed', { postType: 3 }).pass, false)
+test('the helper\'s own posts, system posts and small actions are context', () => {
+  assert.deepEqual(run('Thanks for asking.', { author: 'Helper' }), { store: true, look: false, why: 'own' })
+  assert.equal(run('Welcome!', { author: 'discobot' }).why, 'system')
+  assert.equal(run('closed', { postType: 3 }).why, 'not-a-regular-post')
+  assert.equal(run('   ').why, 'empty')
 })
 
-test('a private message is never read', () => {
-  assert.equal(run('The app shows a white screen when I open Chats on my phone.', { categoryId: null }).why, 'private-message')
+test('nobody is skipped for who they are', () => {
+  const staffy = { author: 'dev_sam', forumStaff: true, userId: 1 }
+  assert.deepEqual(run('When I approve a pending message the spinner never stops and I reload the page.', staffy), { store: true, look: true })
 })
 
-test('a bare thank-you costs nothing', () => {
-  for (const t of ['Thanks!', 'Brilliant, thank you so much', 'OK great', 'Perfect, cheers']) assert.equal(run(t).signal, 'thanks', t)
+test('a bare thank-you is context when the helper has not spoken', () => {
+  for (const t of ['Thanks!', 'Brilliant, thank you so much', 'OK great', 'Perfect, cheers']) assert.equal(run(t).why, 'thanks', t)
+  assert.equal(run('All working now').why, 'resolved')
+  assert.equal(run('Hmm right').why, 'too-short')
 })
 
-test('a thank-you with a complaint in it is not a thank-you', () => {
+test('the same short reply is looked at once the helper has asked something in the topic', () => {
+  for (const t of ['Thanks!', 'All working now', 'Yes', 'Android']) assert.deepEqual(run(t, {}, { helperInTopic: true }), { store: true, look: true }, t)
+})
+
+test('a thank-you with a complaint or a question in it is looked at', () => {
   for (const t of ['Thanks, but it is still wrong', 'Thanks. How do I turn it off?', 'Great, however the count has not changed']) {
-    assert.notEqual(run(t).signal, 'thanks', t)
+    assert.deepEqual(run(t), { store: true, look: true }, t)
   }
 })
 
-test('me too, still broken and fixed are told apart by rule', () => {
-  assert.equal(run('Same here on Firefox').signal, 'metoo')
-  assert.equal(run('+1').signal, 'metoo')
-  assert.equal(run('Still not working for me this morning').signal, 'still-broken')
-  assert.equal(run('Thanks but it is still happening').signal, 'still-broken')
-  assert.equal(run('All working now').signal, 'resolved')
+test('three words or fewer that name a problem are looked at', () => {
+  assert.deepEqual(run('app keeps crashing'), { store: true, look: true })
 })
 
-test('a real report goes through', () => {
-  assert.equal(run('When I approve a pending message in ModTools the spinner never stops and I have to reload the page.').pass, true)
+test('a picture with no words is looked at', () => {
+  assert.deepEqual(run('', { hasImage: true }), { store: true, look: true })
 })
 
-test('a long post that says "same here" in passing is still read', () => {
-  assert.equal(run('Same here, and I also noticed that when I open the member log for anyone who joined this week the page shows a different person entirely, which seems much more serious to me.').pass, true)
-})
-
-test('every category is read, and outside the support ones a post is marked listen-only', () => {
-  const only = { ...cfg, categories: [9] }
-  const elsewhere = (text) => prefilter(makePost({ author: 'mod_a', text }, 0), only)
-  for (const t of [
-    'I think three days is too long a wait before a repost, and I would vote for two.',
-    'Since this morning the app shows a white screen when I open Chats on my phone.',
-    'Members tell me the digest emails are not arriving this week.',
-    'ModTools keeps logging me out every few minutes today.',
-    'I get an error when I try to approve anything.',
-  ]) assert.deepEqual(elsewhere(t), { pass: true, listenOnly: true }, t)
-  assert.deepEqual(prefilter(makePost({ author: 'mod_a', categoryId: 9, text: 'I think three days is too long a wait before a repost.' }, 0), only), { pass: true, listenOnly: false })
+test('a real question goes through', () => {
+  assert.deepEqual(run('How do I put a member on moderation in ModTools?'), { store: true, look: true })
 })

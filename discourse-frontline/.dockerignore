@@ -1,0 +1,14 @@
+# Keep the build context to the service itself: no tests, no local state,
+# no installed modules (the image installs its own), no environment files.
+node_modules
+state
+test
+check.sh
+README.md
+*.log
+.env
+.env.*
+.git
+.gitignore
+Dockerfile
+.dockerignore

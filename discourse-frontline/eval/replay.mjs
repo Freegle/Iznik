@@ -1,21 +1,21 @@
-// Run an archive of past forum posts through the service, in the order they were
-// written, and record what it would have done with each.
+// Run an archive of past forum posts through the same lap() that production runs, on a
+// clock of its own, and record what the service would have suggested for each post.
 //
-// This is how a change is judged against history: nothing is posted, and the outcome
-// for every post is written out so it can be compared with what people later made of
-// the same posts. One thing history cannot show is how a reporter answers a question
-// they were never asked, so in a replay a question is drafted and not waited on.
+// The forum here is a stand-in that serves archive posts up to the simulated time, and the
+// forum tools answer from the local store only. There is no sink, so nothing is deposited
+// and the Freegle API is never called. The outcome of every post that was looked at is
+// appended to the output file as it happens, so a long run can be read while it goes and
+// is not lost if it stops.
 //
 // The archive is one JSON object per line:
 //   { id, topic, post, title, cat, user, at, reply_to, type, raw, staff }
 
-import { readFileSync, writeFileSync } from 'node:fs'
-import { createPipeline, LapStopped } from '../src/pipeline.mjs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { createPipeline, storePost } from '../src/pipeline.mjs'
 import { rawToParts } from '../src/text.mjs'
 import { getKv, setKv } from '../src/db.mjs'
-import { noForum, outcome } from './run.mjs'
 
-export function archivePost(r) {
+export function archivePost(r, userId = null) {
   const parts = rawToParts(r.raw)
   return {
     postId: r.id,
@@ -25,50 +25,121 @@ export function archivePost(r) {
     author: r.user,
     createdAt: r.at,
     version: 1,
+    userId,
+    forumStaff: Boolean(r.staff),
     postType: r.type ?? 1,
     topicTitle: r.title ?? null,
     categoryId: r.cat ?? null,
-    archetype: null,
+    archetype: 'regular',
     text: parts.text,
     hasImage: parts.hasImage,
     quotes: parts.quotes,
   }
 }
 
-export async function replay({ db, cfg, ask, file, outFile, log = () => {} }) {
-  if (!file) throw new Error('replay needs the path of a posts archive')
-  const rows = readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).sort((a, b) => a.id - b.id)
-  // The archive's own staff mark is the forum's (its moderators), not ours: those
-  // people report problems like anyone else. Developers are the ones in the settings.
-  const runCfg = { ...cfg, mode: 'shadow' }
-  // A replay empties the record before it starts. It will only do that to a record a
-  // replay made, never to the one the live service keeps.
-  const used = db.prepare('SELECT (SELECT COUNT(*) FROM post) + (SELECT COUNT(*) FROM kv) AS n').get().n
-  if (used > 0 && getKv(db, 'made-by-replay') !== true) throw new Error('this state directory holds the live record; point FRONTLINE_STATE_DIR at one of its own for a replay')
-  for (const t of ['post', '"case"', 'case_fts', 'outbound', 'usage', 'kv']) db.exec(`DELETE FROM ${t}`)
+/** A forum that holds the archive and shows only what had been posted by the simulated time. */
+export function archiveForum(rows, clock, categories) {
+  const ids = new Map()
+  const idOf = (name) => {
+    if (!ids.has(name)) ids.set(name, ids.size + 1)
+    return ids.get(name)
+  }
+  const visible = () => rows.filter((r) => Date.parse(r.at) <= clock().getTime())
+  const cats = categories ?? [...new Set(rows.map((r) => r.cat).filter((c) => c != null))].map((id) => ({ id, name: `Category ${id}`, slug: `c${id}`, restricted: false }))
+  return {
+    postsAfter: async (afterId) => visible().filter((r) => r.id > afterId).sort((a, b) => a.id - b.id).map((r) => archivePost(r, idOf(r.user))),
+    latestPostId: async () => Math.max(0, ...visible().map((r) => r.id)),
+    post: async (id) => archivePost(rows.find((r) => r.id === id)),
+    categories: async () => cats,
+    topic: async () => null,
+    search: async () => [],
+  }
+}
+
+// What a replay is allowed to leave behind: it may only empty a store that an earlier replay made.
+function prepareStore(db) {
+  const live = db.prepare('SELECT (SELECT COUNT(*) FROM post) AS posts').get().posts > 0 || getKv(db, 'cursor', null) !== null
+  if (live && getKv(db, 'made-by-replay') !== true) {
+    throw new Error('this state directory holds the live record; point FRONTLINE_STATE_DIR at one of its own for a replay')
+  }
+  for (const t of ['post_fts', 'post', 'suggestion', 'usage']) db.exec(`DELETE FROM ${t}`)
+  db.exec("DELETE FROM kv WHERE k NOT LIKE 'synced:%'")
   setKv(db, 'made-by-replay', true)
+}
+
+const DECIDED = "disposition IN ('none', 'suggested', 'capped', 'error') OR disposition LIKE 'dropped:%'"
+
+/**
+ * @param {object} args
+ * @param rows     the archive, as parsed lines (or `file`, a path to read them from)
+ * @param seed     archive rows to store as context before the run, without looking at them
+ * @param model    `{draft}`, real or scripted
+ * @param outFile  where each outcome is appended, as a JSON line
+ */
+export async function replay({ db, cfg, model, file, rows: given, seed = [], outFile, log = () => {}, categories }) {
+  const rows = (given ?? (file ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : null))
+  if (!rows) throw new Error('replay needs the path of a posts archive')
+  rows.sort((a, b) => a.id - b.id)
+  prepareStore(db)
+  if (outFile) writeFileSync(outFile, '')
 
   let clock = new Date(rows[0]?.at ?? Date.now())
-  const pipeline = createPipeline({ db, cfg: { ...runCfg, maxTokensPerDay: Number.MAX_SAFE_INTEGER }, discourse: noForum, ask, now: () => clock, log })
-  const lapState = { read: 0, byRule: 0, byModel: 0, errors: 0, sent: 0, replies: {} }
-  const outcomes = {}
-  for (const r of rows) {
-    const post = archivePost(r)
-    clock = new Date(r.at)
-    // A model failure gets the same three tries a live lap would give it.
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        await pipeline.handlePost(post, lapState)
-        break
-      } catch (e) {
-        if (!(e instanceof LapStopped)) throw e
+  const forum = archiveForum([...seed, ...rows], () => clock, categories)
+  const runCfg = { ...cfg, mode: 'suggest', maxTokensPerDay: Number.MAX_SAFE_INTEGER, maxDraftsPerDay: Number.MAX_SAFE_INTEGER }
+  // Nobody can be asked who is on the support team here, so only the archive's own staff flag and
+  // the settings count: everyone else is an ordinary poster.
+  const sink = { configured: false, poster: async () => false, heartbeat: async () => {} }
+  const dropped = new Map()
+  const pipeline = createPipeline({
+    db, cfg: runCfg, discourse: forum, sink, model, live: false, now: () => clock,
+    log: (e) => {
+      if (e.event === 'dropped') dropped.set(e.postId, e.text)
+      log(e)
+    },
+  })
+
+  for (const r of seed) storePost(db, archivePost(r), runCfg.botUsername && r.user.toLowerCase() === runCfg.botUsername ? 'own' : 'context')
+  setKv(db, 'cursor', rows[0] ? rows[0].id - 1 : 0)
+
+  const reported = new Set()
+  const totals = { posts: rows.length, laps: 0, looked: 0, suggested: 0, none: 0, dropped: 0, capped: 0, errors: 0 }
+  const results = []
+  let stoppedRun = 0
+  const last = rows.at(-1)
+  for (let guard = 0; last && guard < 200000; guard++) {
+    const res = await pipeline.lap()
+    totals.laps++
+    for (const k of ['looked', 'suggested', 'none', 'dropped', 'capped', 'errors']) totals[k] += res[k] ?? 0
+    for (const p of db.prepare(`SELECT * FROM post WHERE ${DECIDED} ORDER BY id`).all()) {
+      if (reported.has(p.id)) continue
+      reported.add(p.id)
+      const s = db.prepare('SELECT * FROM suggestion WHERE post_id = ?').get(p.post_id)
+      const u = db.prepare('SELECT SUM(input_tokens + cache_read + cache_write + output_tokens) AS tokens, SUM(turns) AS turns FROM usage WHERE post_id = ?').get(p.post_id)
+      const line = {
+        topic: p.topic_id, post: p.post_number, postId: p.post_id, at: clock.toISOString(), outcome: p.disposition,
+        kind: s?.kind ?? null, suggestion: s?.body ?? dropped.get(p.post_id) ?? null, notes: s ? s.notes : null,
+        sources: s ? JSON.parse(s.sources) : [], warnings: s ? JSON.parse(s.warnings) : [],
+        tokens: u.tokens ?? 0, turns: u.turns ?? 0,
       }
+      results.push(line)
+      if (outFile) appendFileSync(outFile, `${JSON.stringify(line)}\n`)
     }
-    lapState.read++
-    outcomes[`${r.topic}:${r.post}`] = outcome(db, post)
-    if (outFile && lapState.read % 50 === 0) writeFileSync(outFile, JSON.stringify(outcomes))
+    if (res.stopped === 'model-unavailable') throw new Error('replay stopped: the model could not be reached')
+    stoppedRun = res.stopped ? stoppedRun + 1 : 0
+    if (stoppedRun >= 9) throw new Error(`replay stopped: ${res.stopped} nine laps running`)
+
+    const waiting = db.prepare("SELECT COUNT(*) AS n FROM post WHERE disposition = 'waiting'").get().n
+    const unread = getKv(db, 'cursor', 0) < last.id
+    if (!waiting && !unread) break
+    const step = clock.getTime() + cfg.lapSeconds * 1000
+    if (waiting) {
+      clock = new Date(step)
+    } else {
+      // Nothing to wait for: skip the quiet time to the next post.
+      const next = rows.find((r) => r.id > getKv(db, 'cursor', 0))
+      clock = new Date(Math.max(step, next ? Date.parse(next.at) : step))
+    }
   }
-  if (outFile) writeFileSync(outFile, JSON.stringify(outcomes))
-  const u = db.prepare('SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens + cache_read + cache_write + output_tokens), 0) AS tokens FROM usage').get()
-  return { posts: rows.length, ...lapState, modelCalls: u.calls, tokens: u.tokens, cases: db.prepare('SELECT kind, state, COUNT(*) AS n FROM "case" GROUP BY kind, state').all() }
+  const u = db.prepare('SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens + cache_read + cache_write + output_tokens), 0) AS tokens, COALESCE(SUM(turns), 0) AS turns FROM usage').get()
+  return { ...totals, modelCalls: u.calls, tokens: u.tokens, turns: u.turns, results }
 }

@@ -1,53 +1,189 @@
-import { loadConfig } from '../src/config.mjs'
-import { openDb } from '../src/db.mjs'
-import { createPipeline } from '../src/pipeline.mjs'
+// Stand-ins for the forum, the model and the Freegle API, and a harness that wires them to
+// the real pipeline on a clock the test controls.
+
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-export { makePost, outcome } from '../eval/run.mjs'
+import { loadConfig } from '../src/config.mjs'
+import { getKv, openDb, setKv } from '../src/db.mjs'
+import { createPipeline } from '../src/pipeline.mjs'
+
+export const T0 = Date.parse('2026-12-01T09:00:00Z')
+export const MINUTE = 60000
+export const HOUR = 3600000
+export const DAY = 86400000
+export const CATEGORIES = [
+  { id: 5, name: 'Tech & ModTools', slug: 'tech', restricted: false },
+  { id: 6, name: 'Chat', slug: 'chat', restricted: false },
+  { id: 4, name: 'Staff only', slug: 'staff', restricted: true },
+  { id: 9, name: 'Skipped by name', slug: 'skipped', restricted: false },
+]
 
 export function testConfig(over = {}) {
-  return { ...loadConfig({ FRONTLINE_MODE: 'live', FRONTLINE_BOT_USERNAME: 'helper', FRONTLINE_STAFF: 'dev_sam', FRONTLINE_STATE_DIR: mkdtempSync(join(tmpdir(), 'frontline-')) }), ...over }
+  const env = {
+    FRONTLINE_BOT_USERNAME: 'helper',
+    FRONTLINE_STATE_DIR: mkdtempSync(join(tmpdir(), 'frontline-')),
+    FRONTLINE_SKIP_CATEGORIES: '9',
+    ...(over.env ?? {}),
+  }
+  const { env: _env, ...rest } = over
+  return { ...loadConfig(env), ...rest }
 }
 
-/** The form a model would return, with the fields a test cares about overridden. */
-export function form(over = {}) {
+/** A post in the shape discourse.mjs returns. `at` is minutes after T0. */
+export function post(n, over = {}) {
+  const { at = n, ...rest } = over
   return {
-    kind: 'bug', summary: 'Approving a pending message spins and never finishes.', area: 'ModTools pending messages',
-    has_actual: true, has_expected: true, has_steps: true, has_platform: true, has_when: true,
-    extra_question: null, same_as: null, followup_type: 'none', answer: null, answer_sources: [],
-    urgency: 'normal', confidence: 'high', ...over,
+    postId: 1000 + n,
+    topicId: 1,
+    postNumber: n,
+    replyTo: null,
+    author: 'Robin_Example',
+    createdAt: new Date(T0 + at * MINUTE).toISOString(),
+    version: 1,
+    userId: 77,
+    forumStaff: false,
+    postType: 1,
+    topicTitle: 'Approve spinner',
+    categoryId: 5,
+    archetype: 'regular',
+    text: 'When I click Approve on a pending message in ModTools the spinner goes round for ever and I have to reload.',
+    hasImage: false,
+    quotes: [],
+    ...rest,
   }
 }
 
-/** A stand-in forum that records what was posted to it. */
-export function fakeForum(over = {}) {
-  const sent = []
+/** The form the model returns, with the fields a test cares about overridden. */
+export function form(over = {}) {
   return {
-    sent,
-    reply: async (topicId, raw, replyTo) => {
-      sent.push({ topicId, raw, replyTo })
-      return 9000 + sent.length
-    },
-    post: async () => ({ version: 0 }),
-    postsAfter: async () => [],
-    latestPostId: async () => 0,
+    reply: 'Sorry about that. Which community was it on, and has it happened every time since this morning?',
+    kind: 'question',
+    notes: 'The report does not say which community or since when.',
+    sources: [],
+    confidence: 'high',
     ...over,
   }
 }
 
-/** A service with a scripted model: each call takes the next form (or function) in line. */
-export function harness({ forms = [], cfg = testConfig(), forum = fakeForum(), now } = {}) {
-  const db = openDb(':memory:')
-  const calls = []
-  const ask = async (message) => {
-    calls.push(message)
-    const next = forms.shift()
-    if (next === undefined) throw new Error('the model was called more often than the test expected')
-    if (next instanceof Error) throw next
-    return { form: typeof next === 'function' ? next(message) : next, usage: { model: 'fake', input: 100, cacheRead: 900, cacheWrite: 0, output: 50 } }
+export const NO_REPLY = { reply: null, kind: 'none', notes: 'People are chatting.', sources: [], confidence: 'high' }
+
+/** A forum holding a list of posts that a test can add to. Counts the calls it gets. */
+export function fakeForum({ posts = [], categories = CATEGORIES, topics = {}, searchHits = [] } = {}) {
+  const calls = { postsAfter: 0, topic: [], search: [], categories: 0 }
+  const forum = {
+    calls,
+    posts,
+    categoryList: categories,
+    failNext: null,
+    add(...p) {
+      posts.push(...p)
+    },
+    async postsAfter(after) {
+      calls.postsAfter++
+      if (forum.failNext) {
+        const e = forum.failNext
+        forum.failNext = null
+        throw e
+      }
+      return posts.filter((p) => p.postId > after).sort((a, b) => a.postId - b.postId)
+    },
+    async latestPostId() {
+      return Math.max(0, ...posts.map((p) => p.postId))
+    },
+    async categories() {
+      calls.categories++
+      if (forum.categoryError) throw forum.categoryError
+      return forum.categoryList
+    },
+    async topic(id) {
+      calls.topic.push(id)
+      return topics[id] ?? null
+    },
+    async search(q) {
+      calls.search.push(q)
+      return searchHits
+    },
   }
-  const pipeline = createPipeline({ db, cfg, discourse: forum, ask, now })
-  const lapState = () => ({ read: 0, byRule: 0, byModel: 0, errors: 0, sent: 0, replies: {} })
-  return { db, cfg, forum, calls, pipeline, lapState }
+  return forum
+}
+
+/**
+ * A model that takes the next scripted answer for each call. An entry is a form, a function
+ * from the call to a form, or an Error to throw. Calls are recorded in `calls`.
+ */
+export function fakeModel(script = []) {
+  const calls = []
+  const model = {
+    calls,
+    script,
+    async draft(args) {
+      calls.push(args)
+      const next = script.shift()
+      if (next === undefined) throw new Error('the model was called more often than the test expected')
+      if (next instanceof Error) throw next
+      const f = typeof next === 'function' ? await next(args) : next
+      return { form: f, usage: { model: 'fake', input: 100, cacheRead: 900, cacheWrite: 0, output: 50 }, turns: 2 }
+    },
+  }
+  return model
+}
+
+/** A sink that records what it is given. `over` replaces any method. */
+export function fakeSink(over = {}) {
+  const sink = {
+    configured: true,
+    deposits: [],
+    withdrawals: [],
+    heartbeats: [],
+    posterAnswers: new Map(),
+    async deposit(payload) {
+      if (sink.failDeposit) throw sink.failDeposit
+      sink.deposits.push(payload)
+      return { id: 500 + sink.deposits.length, state: 'Pending' }
+    },
+    async withdraw(topicId, reason) {
+      sink.withdrawals.push({ topicId, reason })
+      return { withdrawn: 1 }
+    },
+    async poster(userId) {
+      return sink.posterAnswers.has(userId) ? sink.posterAnswers.get(userId) : false
+    },
+    async heartbeat(obj) {
+      sink.heartbeats.push(obj)
+    },
+    ...over,
+  }
+  return sink
+}
+
+/** The real pipeline over an in-memory store, with stand-ins around it and a clock to move. */
+export function harness({ posts = [], script = [], cfg = testConfig(), forum = fakeForum({ posts }), sink = fakeSink(), live = true, log } = {}) {
+  const db = openDb(':memory:')
+  const model = fakeModel(script)
+  const logged = []
+  const state = { now: T0 }
+  const pipeline = createPipeline({
+    db, cfg, discourse: forum, sink, model, live,
+    now: () => new Date(state.now),
+    log: log ?? ((l) => logged.push(l)),
+  })
+  return {
+    db, cfg, forum, sink, model, pipeline, logged, state,
+    /** Move the clock to `minutes` after T0. */
+    at(minutes) {
+      state.now = T0 + minutes * MINUTE
+    },
+    advance(ms) {
+      state.now += ms
+    },
+    /** Mark the start so that only later posts are read. */
+    start(cursor = 0) {
+      setKv(db, 'cursor', cursor)
+    },
+    cursor: () => getKv(db, 'cursor'),
+    row: (postId) => db.prepare('SELECT * FROM post WHERE post_id = ?').get(postId),
+    disposition: (postId) => db.prepare('SELECT disposition FROM post WHERE post_id = ?').get(postId)?.disposition ?? null,
+    suggestions: () => db.prepare('SELECT * FROM suggestion ORDER BY id').all(),
+  }
 }
