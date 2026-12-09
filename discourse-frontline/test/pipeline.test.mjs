@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { getKv, setKv } from '../src/db.mjs'
 import { ModelFailed, ModelUnavailable } from '../src/llm/agent.mjs'
 import { DAY, MINUTE, NO_REPLY, T0, fakeForum, fakeSink, form, harness, post, testConfig } from './helpers.mjs'
@@ -315,19 +317,40 @@ test('no reply is recorded as none and stored nowhere else', async () => {
   assert.equal(h.db.prepare('SELECT COUNT(*) AS n FROM usage').get().n, 1)
 })
 
-test('sources with an address go to the reviewer, and code files go in the notes', async () => {
+test('sources reach the reviewer as links: a code file as its page in the repository, a made-up file or an outside link not at all', async () => {
   const h = harness({
     script: [form({
       reply: 'You can find it under Settings.', kind: 'answer', notes: 'Checked the guide.',
-      sources: [{ title: 'Moderating posts', url: 'https://github.com/Freegle/Iznik/blob/master/docs/moderators/moderating-posts.md' }, { title: 'iznik-nuxt3/modtools/pages/settings.vue', url: '' }, { title: 'Elsewhere', url: 'https://elsewhere.example/x' }],
+      sources: [
+        { title: 'Moderating posts', url: 'https://github.com/Freegle/Iznik/blob/master/docs/moderators/moderating-posts.md' },
+        { title: 'iznik-nuxt3/modtools/pages/settings.vue', url: '' },
+        { title: 'iznik-nuxt3/pages/made-up.vue', url: '' },
+        { title: '../../etc/passwd', url: '' },
+        { title: 'Elsewhere', url: 'https://elsewhere.example/x' },
+      ],
     })],
   })
+  mkdirSync(join(h.cfg.codeDir, 'iznik-nuxt3/modtools/pages'), { recursive: true })
+  writeFileSync(join(h.cfg.codeDir, 'iznik-nuxt3/modtools/pages/settings.vue'), '<template><div /></template>')
   h.start(999)
   h.forum.add(post(1))
   await settled(h, 12)
   const d = h.sink.deposits[0]
-  assert.deepEqual(d.sources.map((s) => s.title), ['Moderating posts'])
-  assert.match(d.notes, /Code looked at: iznik-nuxt3\/modtools\/pages\/settings\.vue\./)
+  assert.deepEqual(d.sources, [
+    { title: 'Moderating posts', url: 'https://github.com/Freegle/Iznik/blob/master/docs/moderators/moderating-posts.md' },
+    { title: 'iznik-nuxt3/modtools/pages/settings.vue', url: 'https://github.com/Freegle/Iznik/blob/master/iznik-nuxt3/modtools/pages/settings.vue' },
+  ])
+  assert.equal(d.notes, 'Checked the guide.')
+})
+
+test('a thread the helper account has already answered is not looked at again', async () => {
+  const h = harness({ script: [] })
+  h.start(999)
+  h.forum.add(post(1))
+  h.forum.add(post(2, { author: 'helper', text: 'Which community was it on?' }))
+  const r = await settled(h, 20)
+  assert.equal(h.model.calls.length, 0)
+  assert.equal(r.none, 1)
 })
 
 test('without an API the suggestion stays held, is listed, and nothing is withdrawn or sent', async () => {

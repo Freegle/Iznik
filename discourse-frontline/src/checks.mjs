@@ -68,6 +68,8 @@ export function allowedUrl(raw, linkHosts) {
   }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return false
   if (u.username || u.password) return false
+  // A port names a different service on the same machine, which nobody has vouched for.
+  if (u.port) return false
   const host = u.hostname.toLowerCase()
   if (!linkHosts.map((h) => h.toLowerCase().replace(/:\d+$/, '')).includes(host)) return false
   return host !== 'github.com' || u.pathname.startsWith('/Freegle/')

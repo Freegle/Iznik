@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 // Command line for the forum helper. See ../README.md.
 
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadConfig } from '../src/config.mjs'
@@ -141,11 +141,24 @@ const commands = {
   /**
    * Run an archive of past posts through the helper as if they were arriving now, depositing
    * nothing: replay <posts.jsonl> <out.jsonl>. Uses the state directory, so point
-   * FRONTLINE_STATE_DIR somewhere of its own.
+   * FRONTLINE_STATE_DIR somewhere of its own. --from keeps earlier rows as context only;
+   * --shard 0/4 looks at a quarter of the topics, so four processes can share an archive.
    */
   async replay() {
-    if (!args[0] || !args[1]) throw new Error('usage: replay <posts.jsonl> <out.jsonl>')
-    const r = await replay({ db: db(), cfg, model: createModel(cfg), file: args[0], outFile: args[1], log })
+    const usage = 'usage: replay <posts.jsonl> <out.jsonl> [--from YYYY-MM-DD] [--shard index/of] [--categories names.json]'
+    if (!args[0] || !args[1]) throw new Error(usage)
+    const flag = (name) => {
+      const i = args.indexOf(name)
+      return i > 1 ? args[i + 1] : null
+    }
+    const part = flag('--shard')?.match(/^(\d+)\/(\d+)$/)
+    if (flag('--shard') && !part) throw new Error(usage)
+    const r = await replay({
+      db: db(), cfg, model: createModel(cfg), file: args[0], outFile: args[1], log,
+      from: flag('--from'),
+      shard: part ? { index: Number(part[1]), of: Number(part[2]) } : null,
+      categories: flag('--categories') ? JSON.parse(readFileSync(flag('--categories'), 'utf8')) : undefined,
+    })
     const { results, ...summary } = r
     out(summary)
   },

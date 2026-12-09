@@ -77,3 +77,15 @@ test('docs are read from the folders named, and a missing folder keeps the old i
   assert.throws(() => ingestDocs(db, { ...cfg, docsDirs: [join(root, 'docs/missing')] }), /left as it was/)
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM kb WHERE source = 'docs'").get().n, 1)
 })
+
+test('a page with Windows line endings is cut the same way as one without', () => {
+  const page = ['---', 'last_reviewed: 2026-12-01', '---', '# Running your community', '', 'Intro paragraph that is long enough to be kept as a section of its own.', '', '## Settings', '', 'How to change the settings for your community, in enough words to keep.', ''].join('\n')
+  const unix = chunkMarkdown(page)
+  const windows = chunkMarkdown(page.replace(/\n/g, '\r\n'))
+  assert.deepEqual(windows, unix)
+  assert.equal(unix.title, 'Running your community')
+  assert.deepEqual(unix.chunks.map((c) => c.heading), ['Running your community', 'Settings'])
+  assert.ok(!unix.chunks[0].body.includes('last_reviewed'))
+  const wiki = '== Rules ==\nMembers must be polite to each other at all times, in every message.\n== Posts ==\nA post is an offer or a wanted, with a clear title and a place.\n'
+  assert.deepEqual(chunkWikitext(wiki.replace(/\n/g, '\r\n')), chunkWikitext(wiki))
+})

@@ -14,6 +14,8 @@ import { SYSTEM, OUTPUT_SCHEMA, buildUserMessage, checkForm } from './llm/prompt
 import { allowedUrl, checkDraft, quoteFor } from './checks.mjs'
 import { ModelFailed, ModelUnavailable } from './llm/agent.mjs'
 import { clip } from './text.mjs'
+import { statSync } from 'node:fs'
+import { join } from 'node:path'
 
 const MINUTE = 60000
 const HOUR = 3600000
@@ -32,6 +34,21 @@ export function storePost(db, post, disposition) {
   if (Number(r.changes) === 0) return false
   db.prepare('INSERT INTO post_fts (rowid, title, body) VALUES (?, ?, ?)').run(r.lastInsertRowid, post.topicTitle ?? '', post.text ?? '')
   return true
+}
+
+/**
+ * The page in the public repository for a file in the exported code tree, or '' when the
+ * name is not a file there. The name comes from the model, so it is checked, not trusted.
+ */
+export function codeFileUrl(cfg, name) {
+  const rel = String(name ?? '').trim().replace(/^\.?\/+/, '').replace(/:\d+(-\d+)?$/, '')
+  if (!rel || rel.split('/').some((seg) => seg === '..' || seg.startsWith('.'))) return ''
+  try {
+    if (!statSync(join(cfg.codeDir, rel)).isFile()) return ''
+  } catch {
+    return ''
+  }
+  return `${cfg.codeUrlBase}/${rel.split('/').map(encodeURIComponent).join('/')}`
 }
 
 /** A stored row as the post shape the rest of the service uses. */
@@ -92,8 +109,10 @@ export async function refreshCategories({ db, cfg, discourse, now = () => new Da
  * @param model  `{draft({system, user, schema, tools, codeDir})}` (src/llm/agent.mjs)
  * @param now    a function returning a Date, so a replay can run on its own clock
  * @param live   false (replay, eval) keeps the forum tools to the local store
+ * @param only   when given, a post it answers false for is kept as context and never looked at;
+ *               a replay uses it to split a long archive across several processes
  */
-export function createPipeline({ db, cfg, discourse, sink, model, now = () => new Date(), log = () => {}, live = true }) {
+export function createPipeline({ db, cfg, discourse, sink, model, now = () => new Date(), log = () => {}, live = true, only = null }) {
   const iso = (ms) => new Date(ms).toISOString()
   const startOfToday = () => `${now().toISOString().slice(0, 10)}T00:00:00.000Z`
   const botName = cfg.botUsername
@@ -209,6 +228,12 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       setDisposition(older.id, 'merged')
       counts.merged++
     }
+    // The helper account has posted since: whatever was waiting has had its reply.
+    if (db.prepare("SELECT 1 FROM post WHERE topic_id = ? AND disposition = 'own' AND post_number > ?").get(topicId, target.post_number)) {
+      setDisposition(target.id, 'none')
+      counts.none++
+      return null
+    }
     if (draftsToday() >= cfg.maxDraftsPerDay || draftsToday(topicId) >= cfg.maxDraftsPerTopicDay) {
       setDisposition(target.id, 'capped')
       counts.capped++
@@ -266,11 +291,11 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       return null
     }
 
-    // Links with an address go to the reviewer as sources. A source that is a place in the code has
-    // no address, so it goes in the notes: the API refuses a source whose address does not pass.
-    const linked = form.sources.filter((s) => s.url && allowedUrl(s.url, cfg.linkHosts))
-    const inCode = form.sources.filter((s) => !s.url).map((s) => s.title)
-    const notes = clip([form.notes, inCode.length ? `Code looked at: ${inCode.join(', ')}.` : ''].filter(Boolean).join(' '), 2000)
+    // Sources go to the reviewer as links. A source that is a file in the code tree has no address
+    // of its own, so it is given the file's page in the public repository; one that names no real
+    // file is left out, as is a link that is not on the list.
+    const linked = form.sources.map((s) => (s.url ? s : { title: s.title, url: codeFileUrl(cfg, s.title) })).filter((s) => s.url && allowedUrl(s.url, cfg.linkHosts))
+    const notes = clip(form.notes, 2000)
     const last = db.prepare('SELECT MAX(post_number) AS n FROM post WHERE topic_id = ?').get(topicId).n
     const payload = {
       topicid: target.topic_id,
@@ -336,6 +361,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
         if (rule.store) {
           let disposition = !rule.look ? (rule.why === 'own' ? 'own' : 'context') : 'waiting'
           if (disposition === 'waiting' && now().getTime() - Date.parse(post.createdAt) > cfg.freshHours * HOUR) disposition = 'context'
+          if (disposition === 'waiting' && only && !only(post)) disposition = 'context'
           if (storePost(db, post, disposition)) counts.stored++
           if (disposition === 'own') ownTopic = post.topicId
         }

@@ -87,7 +87,7 @@ func TestAllowedURL(t *testing.T) {
 		"//wiki.ilovefreegle.org/x":                      false,
 		"https:///path":                                  false,
 		"":                                               false,
-		"https://wiki.ilovefreegle.org:8443/x":           true,
+		"https://wiki.ilovefreegle.org:8443/x":           false,
 		"https://discourse.ilovefreegle.org.evil.tld/t/": false,
 	}
 	for raw, want := range cases {

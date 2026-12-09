@@ -35,7 +35,8 @@ test('forum text sits between markers it cannot forge', () => {
   const tag = /<<post ([0-9a-f]{12})>>/.exec(a)[1]
   assert.ok(a.includes(`<<end post ${tag}>>`))
   assert.notEqual(tag, /<<post ([0-9a-f]{12})>>/.exec(b)[1], 'the tag must differ each call')
-  for (const name of ['category and topic title', 'post 1 by writer', 'related posts', 'recent topics']) assert.ok(a.includes(`<<${name} ${tag}>>`), name)
+  for (const name of ['category and topic title', 'related posts', 'recent topics']) assert.ok(a.includes(`<<${name} ${tag}>>`), name)
+  assert.match(a, new RegExp(`<<post 1 by writer( [A-Za-z0-9_.-]+)?, [a-z0-9 ]+ ${tag}>>`))
 })
 
 test('the pieces come in the agreed order, with the post last', () => {

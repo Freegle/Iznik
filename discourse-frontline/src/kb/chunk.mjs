@@ -42,9 +42,14 @@ function sections(lines, headingOf) {
   return out
 }
 
+// A page may arrive with Windows line endings (a checkout or an export made with git's
+// line-ending conversion on). Headings, front matter and paragraph breaks are all found
+// by "\n", so everything is brought to that first.
+const unixLines = (s) => String(s ?? '').replace(/\r\n?/g, '\n')
+
 /** Markdown from docs/. Front matter, images and link targets are dropped. */
 export function chunkMarkdown(md) {
-  const text = md
+  const text = unixLines(md)
     .replace(/^---\n[\s\S]*?\n---\n/, '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
@@ -60,7 +65,7 @@ export function chunkMarkdown(md) {
 
 /** MediaWiki wikitext, reduced to the words on the page. */
 export function wikitextToPlain(wt) {
-  let s = wt
+  let s = unixLines(wt)
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<ref\b[^>]*>[\s\S]*?<\/ref>|<ref\b[^>]*\/>/gi, '')
     .replace(/<(gallery|nowiki|pre|syntaxhighlight)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
