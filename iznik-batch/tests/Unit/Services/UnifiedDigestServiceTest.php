@@ -1836,7 +1836,8 @@ class UnifiedDigestServiceTest extends TestCase
     private function setUpRippledPostWithReachableImmediateMember(): array
     {
         config(['freegle.digest.immediate_allowlist' => '*']);
-        $poster = $this->createTestUser();
+        // No location for the poster, as the other reach tests do, so only $member is in the reach.
+        $poster = $this->createTestUser(['lastlocation' => null]);
         DB::table('users')->where('id', $poster->id)->update(['emailfrequency' => -1]);
         $member = $this->createTestUser();
         DB::table('users')->where('id', $member->id)->update(['emailfrequency' => -1, 'added' => now()->subHours(72)]);
@@ -3295,14 +3296,7 @@ class UnifiedDigestServiceTest extends TestCase
         $member->lastaccess = now()->subDays(120);
         $member->save();
 
-        $sent = $this->service->mailNewlyReachedForPost($message->id);
-        // Name who was mailed when this fails, so a stray recipient is identified from the CI log.
-        $this->assertSame(1, $sent, json_encode([
-            'member' => $member->id,
-            'poster' => (int) $message->fromuser,
-            'mailed' => DB::table('rippling_reach_notified')->where('msgid', $message->id)->pluck('userid')->all(),
-            'poster_row' => DB::table('users')->where('id', $message->fromuser)->first(['settings', 'lastlocation', 'added', 'emailfrequency']),
-        ]));
+        $this->assertSame(1, $this->service->mailNewlyReachedForPost($message->id));
     }
 
     public function test_reach_mail_skips_a_member_with_a_bouncing_address(): void
