@@ -3,6 +3,7 @@
 namespace App\Console\Commands\Ux;
 
 use App\Services\Ux\UxIdeasService;
+use App\Console\Concerns\OnCronJobsTab;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
 
@@ -15,6 +16,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'ux:ideas-sync')]
 class IdeasSyncCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'UX Ideas Status Sync';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
     protected $signature = 'ux:ideas-sync';
 
     protected $description = 'Bring the status of each queued or running UX idea in line with its experiment';
