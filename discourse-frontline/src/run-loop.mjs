@@ -28,7 +28,16 @@ export async function runLoop({ cfg, pipeline, sync, log, proc = process, now = 
     log({ event: 'started', mode: cfg.mode, model: cfg.model })
     if (cfg.mode === 'off') {
       log({ event: 'off', note: 'FRONTLINE_MODE is off: nothing is synced or read until it is changed' })
-      if (!stopping) await new Promise((resolve) => { wake = resolve })
+      // A signal handler does not keep Node running, so a timer holds the process up while it waits.
+      if (!stopping) {
+        await new Promise((resolve) => {
+          const keepAlive = setInterval(() => {}, 60000)
+          wake = () => {
+            clearInterval(keepAlive)
+            resolve()
+          }
+        })
+      }
       log({ event: 'stopped' })
       return
     }

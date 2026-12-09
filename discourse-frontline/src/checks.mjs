@@ -15,7 +15,13 @@ export const MAX_REPLY_CHARS = 1500
 export const MAX_GRADE = 11
 export const MAX_SENTENCE_WORDS = 30
 
-const BBCODE = /\[\/?(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)\b[^\]]*\]/iu
+// A bracket group is forum markup when the character after it is not "(" (so a markdown link label
+// never counts) and its content is a bare tag, a tag with a value, or a tag with attributes (a space,
+// then something holding "="). Words in brackets such as "[list of options]" are not markup.
+const BRACKET_GROUP = /\[[^\]\n]*\]/gu
+const BB_BARE = /^\/?(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)$/iu
+const BB_VALUE = /^(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)=/iu
+const BB_ATTRIBUTE = /^(quote|details|poll|wrap|spoiler|date|img|url|list|size|color) [^=]*=/iu
 const REF_DEFINITION = /^[ \t]{0,3}\[[^\]\n]+\]:[ \t]/mu
 const REF_USE = /\]\[[^\]\n]*\]/u
 const SCHEME = /\b(javascript|data|vbscript|file|mailto):/iu
@@ -23,8 +29,12 @@ const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>[\]"']+/giu
 const WWW_RE = /\bwww\.[^\s<>[\]"']+/giu
 const MD_TARGET = /\]\(\s*([^)\s]*)/gu
 const PROTOCOL_RELATIVE = /(^|[\s(])\/\/[A-Za-z0-9]/u
-// A bare domain is what the forum would turn into a link. The lookahead keeps "post.Then" from counting.
-const BARE_DOMAIN = /(^|[^A-Za-z0-9@._%+/:-])((?:[a-z0-9][a-z0-9-]*\.)+(?:com|net|org|io|onion|co|tv|ru|cn|us|uk|me|de|fr|fi|gov))(?![A-Za-z0-9-])(\/[^\s<>[\]"']*)?/giu
+// A bare domain is what the forum would turn into a link. Each maximal run of dotted labels is read
+// in code (bareDomainCandidates), the same way as in the Go checker.
+const DOMAIN_RUN = /[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/gu
+const BARE_TLDS = new Set(['com', 'net', 'org', 'io', 'onion', 'co', 'tv', 'ru', 'cn', 'us', 'uk', 'me', 'de', 'fr', 'fi', 'gov'])
+const DOMAIN_PREFIX = /[A-Za-z0-9@._%+/:-]/u
+const PATH_END = /[\t\n\f\r\v <>[\]"']/u
 const EMAIL_SHAPE = /^[^@]+@[^@]+\.[^@.]{2,}$/u
 const EDGE_PUNCTUATION = /^[<>()[\]"',;:.!?]+|[<>()[\]"',;:.!?]+$/gu
 const MENTION = /@[\p{L}\p{Nd}_]/u
@@ -48,13 +58,15 @@ const FILE_NAME = /\b[\w./[\]-]+\.(vue|js|mjs|ts|php|go|json)\b/
 const LONG_NUMBER = /\b\d{5,}\b/
 const STOCK = ['I hope this helps', 'I understand your frustration', 'rest assured', 'please be advised', 'thanks for your patience']
 
-// Zero-width characters go; every other space but a line break and a tab becomes a plain space.
-const INVISIBLE = /[​‌‍⁠﻿­]/g
-const ODD_SPACE = /[   -   　\u0085\u000B\u000C]/g
+// Every invisible format character goes (Unicode category Cf, which covers zero-width, bidi and
+// soft-hyphen characters), and so do U+180E and the variation selectors. Every other space but a
+// line break and a tab, and the line and paragraph separators, become a plain space.
+const INVISIBLE = /[\p{Cf}\u180e\ufe00-\ufe0f]/gu
+const ODD_SPACE = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u0085\u000b\u000c\u2028\u2029]/g
 
 /**
  * The text as it is stored and posted: line endings are plain, invisible characters are gone,
- * odd spaces are plain spaces and the ends are trimmed. Dashes used as punctuation become
+ * odd spaces and line separators are plain spaces and the ends are trimmed. Dashes used as punctuation become
  * commas (or a list dash at the start of a line), trailing spaces go and runs of blank lines
  * shrink. Go's NormaliseReplyText does the first four steps and the same checks follow.
  */
@@ -91,6 +103,8 @@ export function quoteFor(post) {
 }
 
 const URL_SHAPE = /^https?:\/\/[a-z0-9.-]+(?:[/?#]|$)/iu
+// A control character in an address is refused, as Go's parser refuses it.
+const CONTROL = /[\u0000-\u001f\u007f]/u
 
 /**
  * A link a reply may carry. The text must be http or https with exactly two slashes and a plain
@@ -99,7 +113,7 @@ const URL_SHAPE = /^https?:\/\/[a-z0-9.-]+(?:[/?#]|$)/iu
  * slash, dot or backslash. Judged on the text as written, not on a parsed and tidied copy.
  */
 export function allowedUrl(raw, linkHosts) {
-  if (typeof raw !== 'string' || !URL_SHAPE.test(raw) || raw.includes('\\')) return false
+  if (typeof raw !== 'string' || !URL_SHAPE.test(raw) || raw.includes('\\') || /%(?![0-9a-f]{2})/iu.test(raw) || CONTROL.test(raw)) return false
   let u
   try {
     u = new URL(raw)
@@ -112,11 +126,47 @@ export function allowedUrl(raw, linkHosts) {
   if (host !== 'github.com') return true
   const path = raw.replace(/^https?:\/\/[^/?#]*/iu, '').split(/[?#]/)[0]
   if (!path.startsWith('/Freegle/')) return false
-  if (/%2e|%2f|%5c/i.test(path)) return false
+  if (path.includes('%')) return false
   return !path.split('/').some((seg) => seg === '.' || seg === '..')
 }
 
 const trimUrl = (s) => s.replace(/[.,;:!?)]+$/, '')
+
+/** Whether the text holds a forum markup tag in square brackets. */
+function hasForumMarkup(text) {
+  for (const m of text.matchAll(BRACKET_GROUP)) {
+    if (text[m.index + m[0].length] === '(') continue
+    const content = m[0].slice(1, -1)
+    if (BB_BARE.test(content) || BB_VALUE.test(content) || BB_ATTRIBUTE.test(content)) return true
+  }
+  return false
+}
+
+/**
+ * What the forum would turn into a link without a scheme, each as an address without its scheme.
+ * Every maximal run of dotted labels is split at the dots; each label after the first that is a link
+ * top-level name ends a candidate host, and when that label is the last of the run and a "/" follows,
+ * the path is added.
+ */
+function bareDomainCandidates(text) {
+  const out = []
+  for (const m of text.matchAll(DOMAIN_RUN)) {
+    if (m.index > 0 && DOMAIN_PREFIX.test(text[m.index - 1])) continue
+    const labels = m[0].split('.')
+    const end = m.index + m[0].length
+    for (let i = 1; i < labels.length; i++) {
+      if (!BARE_TLDS.has(labels[i].toLowerCase())) continue
+      let cand = labels.slice(0, i + 1).join('.')
+      if (i === labels.length - 1 && text[end] === '/') {
+        let stop = end
+        while (stop < text.length && !PATH_END.test(text[stop])) stop++
+        cand += trimUrl(text.slice(end, stop))
+      }
+      out.push(cand)
+    }
+  }
+  return out
+}
 
 /** The first hard failure in the (already normalised) text, or null. */
 export function hardFailure(text, { authorInsider = false, cfg }) {
@@ -124,7 +174,7 @@ export function hardFailure(text, { authorInsider = false, cfg }) {
   if (length < 1) return 'empty'
   if (length > MAX_REPLY_CHARS) return 'too-long'
   if (/<[A-Za-z/!]/.test(text)) return 'html'
-  if (BBCODE.test(text)) return 'bbcode'
+  if (hasForumMarkup(text)) return 'bbcode'
   if (text.includes('![')) return 'image'
   if (REF_DEFINITION.test(text) || REF_USE.test(text)) return 'reference-link'
   for (const m of text.matchAll(MD_TARGET)) if (!allowedUrl(m[1], cfg.linkHosts)) return 'link-not-allowed'
@@ -132,7 +182,7 @@ export function hardFailure(text, { authorInsider = false, cfg }) {
   for (const m of text.matchAll(URL_RE)) if (!allowedUrl(trimUrl(m[0]), cfg.linkHosts)) return 'link-not-allowed'
   for (const m of text.matchAll(WWW_RE)) if (!allowedUrl(`https://${trimUrl(m[0])}`, cfg.linkHosts)) return 'link-not-allowed'
   if (PROTOCOL_RELATIVE.test(text)) return 'link-not-allowed'
-  for (const m of text.matchAll(BARE_DOMAIN)) if (!allowedUrl(`https://${trimUrl(m[2] + (m[3] ?? ''))}`, cfg.linkHosts)) return 'link-not-allowed'
+  for (const cand of bareDomainCandidates(text)) if (!allowedUrl(`https://${cand}`, cfg.linkHosts)) return 'link-not-allowed'
 
   // Addresses: any token that looks like one must be ours. The ones that are ours are blanked
   // before the @name check, so that a mailbox address is not read as a mention.

@@ -88,8 +88,10 @@ const DECIDED = "disposition IN ('none', 'suggested', 'capped', 'error') OR disp
  *                 processes can share one archive; every post is still stored as context
  * @param categories  the forum's categories as `[{id, name, restricted?}]`: their names, and which are restricted
  *                 (a restricted category's rows are never stored)
+ * @param prepared  called with the store once it has been emptied, to put in anything else the run
+ *                 should start with (the made-up threads use it for a reply a volunteer discarded)
  */
-export async function replay({ db, cfg, model, file, rows: given, seed: givenSeed = [], outFile, log = () => {}, categories, from = null, shard = null }) {
+export async function replay({ db, cfg, model, file, rows: given, seed: givenSeed = [], outFile, log = () => {}, categories, from = null, shard = null, prepared = null }) {
   const all = (given ?? (file ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : null))
   if (!all) throw new Error('replay needs the path of a posts archive')
   all.sort((a, b) => a.id - b.id)
@@ -98,6 +100,7 @@ export async function replay({ db, cfg, model, file, rows: given, seed: givenSee
   const seed = (fromMs ? [...givenSeed, ...all.filter((r) => Date.parse(r.at) < fromMs)] : givenSeed).filter((r) => r.cat != null)
   const only = shard ? (post) => post.topicId % shard.of === shard.index : null
   prepareStore(db)
+  if (prepared) prepared(db)
   if (outFile) writeFileSync(outFile, '')
 
   let clock = new Date(rows[0]?.at ?? Date.now())
@@ -141,7 +144,7 @@ export async function replay({ db, cfg, model, file, rows: given, seed: givenSee
       const u = db.prepare('SELECT SUM(input_tokens + cache_read + cache_write + output_tokens) AS tokens, SUM(turns) AS turns FROM usage WHERE post_id = ?').get(p.post_id)
       const line = {
         topic: p.topic_id, post: p.post_number, postId: p.post_id, at: clock.toISOString(), outcome: p.disposition,
-        kind: s?.kind ?? null, suggestion: s?.body ?? dropped.get(p.post_id) ?? null, notes: s ? s.notes : null,
+        kind: s?.kind ?? null, suggestion: s?.body ?? dropped.get(p.post_id) ?? null, notes: s ? s.notes : (p.note ?? null),
         sources: s ? JSON.parse(s.sources) : [], warnings: s ? JSON.parse(s.warnings) : [],
         tokens: u.tokens ?? 0, turns: u.turns ?? 0,
       }

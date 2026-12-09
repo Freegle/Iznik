@@ -218,13 +218,21 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
   }
 
   /**
-   * Deposit one stored suggestion. A refusal that will never change (a 4xx, apart from 408 and
-   * 429) marks the row `refused`; anything else leaves it held for the next lap.
-   * @returns {Promise<{ok: boolean, permanent?: boolean}>}
+   * Deposit one stored suggestion. The API's answer decides what the row is now: Pending is
+   * `deposited`; any other state (Sent, Discarded, Superseded, Sending) means a volunteer or a
+   * newer suggestion has dealt with it, and the row is closed. A refusal that will never change
+   * (a 4xx, apart from 408 and 429) marks a held row `refused`; a row already deposited stays
+   * deposited, because the API still holds it and it must still be withdrawn. Anything else
+   * leaves the row as it is for the next lap.
+   * @returns {Promise<{ok: boolean, permanent?: boolean, closed?: boolean}>}
    */
   async function deposit(row) {
     try {
       const r = await sink.deposit(JSON.parse(row.payload))
+      if (r.state && r.state !== 'Pending') {
+        db.prepare("UPDATE suggestion SET state = 'withdrawn', reason = ?, remote_id = ?, remote_state = ? WHERE id = ?").run(clip(`Freegle: ${r.state}`, 500), r.id ?? null, r.state, row.id)
+        return { ok: true, closed: true }
+      }
       tx(db, () => {
         db.prepare("UPDATE suggestion SET state = 'deposited', remote_id = ?, remote_state = ? WHERE id = ?").run(r.id ?? null, r.state ?? null, row.id)
         db.prepare("UPDATE suggestion SET state = 'replaced' WHERE topic_id = ? AND state IN ('deposited', 'closing') AND id <> ?").run(row.topic_id, row.id)
@@ -233,9 +241,14 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     } catch (e) {
       const permanent = isPermanent(e.status)
       log({ event: permanent ? 'deposit-refused' : 'deposit-failed', suggestion: row.id, status: e.status ?? 0, error: e.message })
-      if (permanent) db.prepare("UPDATE suggestion SET state = 'refused', reason = ? WHERE id = ?").run(clip(String(e.message), 500), row.id)
+      if (permanent && row.state !== 'deposited') db.prepare("UPDATE suggestion SET state = 'refused', reason = ? WHERE id = ?").run(clip(String(e.message), 500), row.id)
       return { ok: false, permanent }
     }
+  }
+
+  /** A reply that could not be deposited within a day is given up, so it is no longer an open suggestion. */
+  function expireHeld() {
+    db.prepare("UPDATE suggestion SET state = 'withdrawn', reason = 'Not deposited within a day' WHERE state = 'held' AND created_at < ?").run(iso(now().getTime() - DAY))
   }
 
   async function retryHeld(counts) {
@@ -247,7 +260,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       ORDER BY id`).all(since)
     for (const row of rows) {
       const r = await deposit(row)
-      if (r.ok) counts.deposited++
+      if (r.ok) counts.deposited += r.closed ? 0 : 1
       else if (r.permanent) counts.refused++
       else break
     }
@@ -371,6 +384,12 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       }
       target = fresh.target
     }
+    // Ask Freegle what became of a reply that is waiting, so one a volunteer has sent or discarded is
+    // not shown to the model as still waiting.
+    if (sink?.configured) {
+      const waitingRow = db.prepare("SELECT * FROM suggestion WHERE topic_id = ? AND state = 'deposited' ORDER BY id DESC LIMIT 1").get(topicId)
+      if (waitingRow) await deposit(waitingRow)
+    }
     const insider = await isInsider(target)
     const post = rowToPost(target)
     const seen = new Set()
@@ -378,6 +397,10 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     for (const r of [...ctx.related, ...ctx.recent]) seen.add(r.url)
     const open = db.prepare("SELECT * FROM suggestion WHERE topic_id = ? AND state IN ('held', 'deposited') ORDER BY id DESC LIMIT 1").get(topicId)
     if (open) ctx.openSuggestion = { postNumber: open.post_number, text: open.body }
+    // When the newest suggestion Freegle was given for this thread was discarded by a volunteer, the
+    // model is shown it, so that it does not offer the same thing again.
+    const latest = open ? null : db.prepare('SELECT post_number, body, remote_state FROM suggestion WHERE topic_id = ? AND remote_state IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1').get(topicId)
+    if (latest?.remote_state === 'Discarded') ctx.discardedSuggestion = { postNumber: latest.post_number, text: latest.body }
     const tools = buildTools({ db, cfg, discourse, allowed, seen, live, now })
 
     let drafted
@@ -410,7 +433,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     }
 
     if (form.reply === null) {
-      setDisposition(target.id, 'none')
+      db.prepare("UPDATE post SET disposition = 'none', note = ? WHERE id = ?").run(clip(form.notes, 500), target.id)
       counts.none++
       if (open && form.keepWaiting) await keepWaiting(open, topicId)
       else await closeOpen(topicId, 'The conversation moved on')
@@ -460,19 +483,24 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     }
     const made = tx(db, () => {
       db.prepare("UPDATE suggestion SET state = 'replaced' WHERE topic_id = ? AND state = 'held'").run(topicId)
-      const r = db.prepare(`INSERT INTO suggestion (post_id, topic_id, post_number, last_post_number, kind, body, notes, sources, warnings, payload, state, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'held', ?)`).run(
+      // A post that has a suggestion row already (read again after a backfill) has it replaced.
+      db.prepare(`INSERT INTO suggestion (post_id, topic_id, post_number, last_post_number, kind, body, notes, sources, warnings, payload, state, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'held', ?)
+        ON CONFLICT(post_id) DO UPDATE SET topic_id = excluded.topic_id, post_number = excluded.post_number,
+          last_post_number = excluded.last_post_number, kind = excluded.kind, body = excluded.body, notes = excluded.notes,
+          sources = excluded.sources, warnings = excluded.warnings, payload = excluded.payload, state = 'held',
+          reason = NULL, remote_id = NULL, remote_state = NULL, created_at = excluded.created_at`).run(
         payload.postid, payload.topicid, payload.postnumber, payload.lastpostnumber, payload.kind, payload.suggestion, payload.notes,
         JSON.stringify(payload.sources), JSON.stringify(payload.warnings), JSON.stringify(payload), now().toISOString()
       )
       setDisposition(target.id, 'suggested')
-      return { id: Number(r.lastInsertRowid), payload }
+      return { id: db.prepare('SELECT id FROM suggestion WHERE post_id = ?').get(payload.postid).id, payload }
     })
     counts.suggested++
     if (sink?.configured) {
       const row = db.prepare('SELECT * FROM suggestion WHERE id = ?').get(made.id)
       const r = await deposit(row)
-      if (r.ok) counts.deposited++
+      if (r.ok) counts.deposited += r.closed ? 0 : 1
       else if (r.permanent) counts.refused++
     } else {
       counts.drafts.push({ topicId, postId: target.post_id, kind: payload.kind, text: payload.suggestion, notes: payload.notes, warnings: payload.warnings })
@@ -490,6 +518,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     const allowed = new Set(list.map((c) => c.id))
     await retryClosing()
     await closeAfterHelper()
+    expireHeld()
     await retryHeld(counts)
 
     const cursor = getKv(db, 'cursor', null)
@@ -543,7 +572,16 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
         counts.stopped = 'token-cap'
         break
       }
-      const stop = await look(t.topic_id, allowed, counts)
+      let stop = null
+      try {
+        stop = await look(t.topic_id, allowed, counts)
+      } catch (e) {
+        // One thread that goes wrong counts as an attempt for its post and does not stop the lap.
+        log({ event: 'look-failed', topicId: t.topic_id, error: e.message })
+        counts.errors++
+        const stuck = db.prepare("SELECT * FROM post WHERE topic_id = ? AND disposition = 'waiting' ORDER BY post_number DESC LIMIT 1").get(t.topic_id)
+        if (stuck) bumpAttempt(stuck)
+      }
       if (stop) {
         counts.stopped = stop
         break

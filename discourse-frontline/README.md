@@ -43,7 +43,8 @@ A lap does these in order (`src/pipeline.mjs`).
    not restrict are read, less any named in `FRONTLINE_SKIP_CATEGORIES`.
 2. **Loose ends.** Suggestions that must be withdrawn but could not be (state `closing`) are
    tried again. Open suggestions in a topic where the helper account has posted since they were
-   written are withdrawn. Held suggestions that could not be deposited earlier are tried again:
+   written are withdrawn. A held suggestion that has not reached the API within a day is given up
+   (`withdrawn`, "Not deposited within a day"). Younger held suggestions that could not be deposited earlier are tried again:
    a refusal the API will never change (a 4xx other than 408 and 429) marks the suggestion
    `refused` and the retry carries on to the next; a transport error, 408, 429 or a 5xx stops it
    until the next lap.
@@ -55,8 +56,10 @@ A lap does these in order (`src/pipeline.mjs`).
    the cursor moves past it, one transaction a post. Only regular posts are ever kept: a private
    message, a post in a category that is not allowed, a whisper, a small action ("closed the
    topic") and a post the forum has hidden or deleted are never stored. The helper's own posts are
-   kept as context, and so are system posts, a picture with no words, a bare thank-you (one that
-   also asks something is looked at) and posts older than `FRONTLINE_FRESH_HOURS`. Everything else
+   kept as context, and so are system posts, a picture with no words, a short post that only says
+   the problem is fixed or only says thanks (one that also asks something, or sounds like a fault,
+   is looked at), a post of three words or fewer with no picture and no sign of a fault, and posts
+   older than `FRONTLINE_FRESH_HOURS`. Everything else
    waits, whoever wrote it. While the helper has posted in a topic, or a reply of its is waiting
    for a volunteer, even a short post may be an answer and is looked at. When the helper account
    posts in a topic with an open suggestion, that suggestion is over and is withdrawn.
@@ -68,14 +71,19 @@ A lap does these in order (`src/pipeline.mjs`).
    search rows are deleted and its open suggestions withdrawn) and is not looked at; otherwise
    each post the forum returns is refreshed (a post not yet read is left for the read step), and a
    post the forum no longer lists is asked for by number, and forgotten if it is gone or hidden.
-   If the forum cannot be reached the post counts as an attempt.
+   If the forum cannot be reached the post counts as an attempt. An unexpected error while looking
+   at one thread is logged, counts as an attempt for its post, and the lap goes on to the next thread.
+   If a suggestion for the thread is `deposited`, it is deposited again unchanged first, to learn
+   what the API holds: a reply a volunteer has sent or discarded is closed here and is not shown to
+   the model as waiting.
 6. **Who is the writer?** The settings, then the forum's own staff flag, then the API's answer
    (kept for 7 days). If nobody can say, the writer counts as support for this draft only, so
    that an unknown writer is never pointed at the mailbox.
 7. **One agent run** (`src/llm/agent.mjs`). The model sees the date, the category and title, a
    note on the writer, how often the helper has replied, the thread (each post labelled `helper`,
    `writer`, `team` or `other`), related posts from the last month, the topics active this month,
-   a reply that is already waiting for a volunteer (if there is one), and the post
+   a reply that is already waiting for a volunteer or one a volunteer discarded (if there is
+   one), and the post
    (`src/context.mjs`, `src/llm/prompt.mjs`). It may look things up. It returns a form: a reply or
    none, `answers` (the number of the post in the thread the reply answers, or null for the post
    looked at), `keep_waiting` (see below), a kind, notes for the reviewer, sources and a
@@ -89,14 +97,25 @@ A lap does these in order (`src/pipeline.mjs`).
    characters, odd spaces, the ends trimmed; for style, dashes become commas and blank runs
    shrink), and the normalised text is what is stored and posted. Hard failures drop the draft:
    too long, markup, a reference-style link, a link or a bare domain anywhere not listed, an
-   address that is not ours, an `@name`, a phone number, the mailbox for a support writer. Soft
+   address that is not ours, an `@name`, a phone number, the mailbox for a support writer. Forum
+   markup means a real tag in square brackets (`[quote]`, `[url=...]`, `[poll type=multiple]`),
+   not a markdown link label or ordinary words in brackets.
+   Bare domains are read label by label, so `evil.com.deals` is refused and `post.Then` is not.
+   Every format character that is invisible is removed, and a `%` that is not followed by two hex
+   digits, or a control character, makes a link unacceptable. Soft
    ones become warnings the reviewer sees: a link the service did not build, hard to read, a
    promise, a stock phrase, a file name, a long number.
-10. **Deposit.** The suggestion is stored as `held`, then deposited with the API and marked
-    `deposited`. A newer suggestion for the topic replaces an older one. If the model finds
+10. **Deposit.** The suggestion is stored as `held` (a post that already has a suggestion row has
+    it replaced, so a post read again after `backfill` is looked at normally), then deposited with
+    the API. The API's answer decides the state: `Pending` is `deposited`; anything else (sent,
+    discarded, superseded, sending) closes the row as `withdrawn` with the reason "Freegle: <state>".
+    A newer suggestion for the topic replaces an older one. If the model finds
     nothing to say, or the draft is dropped, an open suggestion for the topic is withdrawn, unless
     the model returned no reply with `keep_waiting` true: then it stays, its last post number is
-    raised to the newest post and it is deposited again (the API updates it in place).
+    raised to the newest post and it is deposited again (the API updates it in place). If the API
+    refuses that re-deposit for good, the row stays `deposited`, so it can still be withdrawn.
+    When the model stays quiet, its reason is kept on the post (`note`, up to 500 characters) and
+    the replay output carries it as `notes`.
 
 A suggestion is in one of these states: `held` (not at the API yet), `deposited`, `closing` (to
 be withdrawn, and the API could not be reached; each lap tries again, and the reason is kept),
@@ -107,17 +126,17 @@ If the model cannot be reached (login, quota, network), the lap stops and the po
 as tried. If a run goes wrong for one post, it counts as an attempt, and the third sets the post
 aside as `error`.
 
-At the end of each lap the service sends a heartbeat. ModTools shows when the helper last looked
+At the end of every lap after the first the service sends a heartbeat. ModTools shows when the helper last looked
 at the forum, and warns if it has been silent for half an hour.
 
 ## Settings
 
-All are environment variables, read once at start (`src/config.mjs`). There is no setting for a
+All are environment variables, read once at start (`src/config.mjs`). An empty value means the default. There is no setting for a
 database, a log store, an error tracker or any Freegle API path other than `/forumreply`.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `FRONTLINE_MODE` | `suggest` | `suggest`, or `off` to do nothing. Anything else is refused |
+| `FRONTLINE_MODE` | `suggest` | `suggest`, or `off` to do nothing (the process stays up and waits to be stopped). Empty means `suggest`; anything else is refused |
 | `FRONTLINE_STATE_DIR` | `./state` | Where the SQLite file and the code clone live |
 | `DISCOURSE_URL` | `https://discourse.ilovefreegle.org` | The forum |
 | `FRONTLINE_DISCOURSE_KEY` or `FRONTLINE_PROFILE_PATH` | | A read-only forum key, or a user API key profile |
@@ -162,7 +181,7 @@ node bin/frontline.mjs run              # sync now and every 6 hours, a lap ever
 
 Sync the code first: the docs index is read from the exported code tree. The first lap reads back
 the last month as context and looks at none of it; from then on only new posts are looked at.
-`FRONTLINE_MODE=off` makes `run` neither sync nor lap: it logs once and waits. SIGTERM and SIGINT
+`FRONTLINE_MODE=off` makes `run` neither sync nor lap: it logs once and waits, with a timer keeping the process alive. SIGTERM and SIGINT
 end `run` promptly: a lap in progress finishes, and no sleep or further lap is started.
 
 | Command | What it does |
@@ -194,7 +213,7 @@ forum, the model and the API are stand-ins, and the Agent SDK is never loaded. F
 - `pipeline`, `pipeline-fixes`, `context`, `tools`, `replay`, `replay-rules`: the lap, what the model is shown, what it may look up,
   and the replay and evaluation runners.
 - `checks`, `checks-rules`, `prompt`, `prompt-fixes`, `agent`, `agent-env`, `prefilter`,
-  `regular-posts`, `run-loop`, `text`, `discourse`, `kb`, `code`, `sink`, `db`, `config`: each module.
+  `regular-posts`, `second-round`, `run-loop`, `text`, `discourse`, `kb`, `code`, `sink`, `db`, `config`: each module.
 
 The evaluation costs tokens, so it is run by hand. `eval/golden.mjs` holds about twenty made-up
 threads (a how-to the guides answer, a vague report, a problem about one member, the same from a

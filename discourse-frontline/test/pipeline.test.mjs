@@ -87,7 +87,8 @@ test('a newer suggestion for the topic replaces the open one', async () => {
   await settled(h, 12)
   h.forum.add(post(2, { at: 20, text: 'It is still doing it after I cleared the cache.' }))
   await settled(h, 32)
-  assert.equal(h.sink.deposits.length, 2)
+  // The first reply is deposited again unchanged before the thread is looked at, then the new one.
+  assert.equal(h.sink.deposits.length, 3)
   assert.deepEqual(h.suggestions().map((s) => s.state), ['replaced', 'deposited'])
 })
 

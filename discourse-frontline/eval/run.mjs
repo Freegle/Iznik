@@ -63,7 +63,15 @@ export async function runScenario({ cfg, model, scenario, log = () => {} }) {
       lapSeconds: 300,
     }
     const categories = [{ id: CATEGORY, name: 'Tech & ModTools', slug: 'tech', restricted: false }]
-    const run = await replay({ db, cfg: runCfg, model, rows: [row], seed, categories, log })
+    // A reply suggested earlier in this thread, which Freegle says a volunteer discarded.
+    const prepared = scenario.discarded
+      ? (store) => {
+          const n = scenario.discarded.answers
+          store.prepare(`INSERT INTO suggestion (post_id, topic_id, post_number, last_post_number, kind, body, notes, sources, warnings, payload, state, reason, remote_state, created_at)
+            VALUES (?, 1, ?, ?, 'Answer', ?, '', '[]', '[]', '{}', 'withdrawn', 'Freegle: Discarded', 'Discarded', ?)`).run(1000 + n - 1, n, n, scenario.discarded.text, new Date(BASE).toISOString())
+        }
+      : null
+    const run = await replay({ db, cfg: runCfg, model, rows: [row], seed, categories, log, prepared })
     const line = run.results.find((r) => r.postId === row.id)
     const state = db.prepare('SELECT disposition FROM post WHERE post_id = ?').get(row.id)
     const got = { outcome: line?.outcome ?? state?.disposition ?? 'missing', kind: line?.kind ?? null, text: line?.suggestion ?? null, notes: line?.notes ?? null, warnings: line?.warnings ?? [] }
