@@ -526,6 +526,8 @@ class ChatMessageIngestionServiceTest extends TestCase
         $this->assertNull($record->toEmail);
         $this->assertNull($record->kind);
         $this->assertSame('Hello', $record->body());
+        // With no photos the text is left as it came.
+        $this->assertSame("Hello\n", $this->record(['content' => "Hello\n"])->body());
     }
 
     public function test_records_sort_by_date_then_numeric_id(): void

@@ -123,7 +123,13 @@ final class TnChatMessage
      */
     public function body(): string
     {
-        return implode("\n\n", array_filter([rtrim($this->text), implode("\n", $this->photos)], fn ($part) => $part !== ''));
+        if ($this->photos === []) {
+            return $this->text;
+        }
+
+        $links = implode("\n", $this->photos);
+
+        return trim($this->text) === '' ? $links : rtrim($this->text) . "\n\n" . $links;
     }
 
     /**
