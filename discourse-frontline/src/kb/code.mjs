@@ -68,7 +68,9 @@ export async function syncCode(cfg, { run = defaultRun, now = () => new Date() }
     const tree = join(work, 'tree')
     const tarFile = join(work, 'export.tar')
     await mkdir(tree)
-    await run('git', ['--git-dir', bare, 'archive', '--format=tar', '-o', tarFile, ref, '--', ...cfg.codePaths])
+    // Files come out byte for byte as they are in the repository, whatever line-ending
+    // conversion this machine's git is set to do on a checkout.
+    await run('git', ['--git-dir', bare, '-c', 'core.autocrlf=false', 'archive', '--format=tar', '-o', tarFile, ref, '--', ...cfg.codePaths])
     await run('tar', ['-xf', tarFile, '-C', tree, '--no-same-owner'])
     await rm(tarFile, { force: true })
     const links = await removeLinks(tree)

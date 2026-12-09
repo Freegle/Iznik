@@ -84,7 +84,7 @@ How to write:
 
 The support mailbox:
 The support team reads the mailbox given with the post. They can look at accounts and data, which you cannot. Suggest emailing it when the matter needs someone to look at a particular member, post, community or account, when personal details are needed, when it is about someone's safety, or when your questions have not settled it. Say what to put in the email, and say not to post personal details on the forum.
-If the note with the post says the writer is on the support team or the Geeks, never suggest the support mailbox and never tell them to contact support. They are the people who answer it. You can still reply to them when one of the reasons above applies: they may be asking as the moderator of their own community, or may have something wrong.
+If the note with the post says the writer is on the support side, never suggest the support mailbox and never tell them to contact support. They have Support Tools or answer that mailbox themselves, so being sent there is annoying. If the matter needs a look at a member's account, they can do that themselves: say what to check, if you know. You can still reply to them when one of the reasons above applies: they may be asking as the moderator of their own community, or may have something wrong.
 
 The form:
 reply: the text to post, or null for no reply.
@@ -95,6 +95,18 @@ confidence: how sure you are that the reply is right and worth posting.`
 
 const ISO_DAY = (d) => new Date(d).toISOString().slice(0, 10)
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
+
+// How long before `now` something was posted, in words, so the model can tell a live thread from a cold one.
+export function ago(now, then) {
+  const minutes = Math.round((new Date(now).getTime() - new Date(then).getTime()) / 60000)
+  if (!Number.isFinite(minutes) || minutes < 2) return 'just now'
+  if (minutes < 90) return `${minutes} minutes ago`
+  if (minutes < 36 * 60) return `${Math.round(minutes / 60)} hours ago`
+  return `${Math.round(minutes / 1440)} days ago`
+}
+
+// A forum name as it may be shown outside a marker block: the forum only allows these characters.
+const safeName = (s) => String(s ?? '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 60)
 
 /**
  * The part that changes with each post, in a fixed order: the date, the category and
@@ -113,13 +125,16 @@ export function buildUserMessage(ctx) {
   parts.push(block('category and topic title', `${oneLine(category)}\n${clip(oneLine(post.topicTitle), 160)}`))
   parts.push(
     authorInsider
-      ? 'The writer is on the support team or the Geeks: never suggest the support mailbox to them.'
+      ? 'The writer is on the support side (they have Support Tools, or are on the support team or the Geeks): never suggest the support mailbox to them.'
       : `The support mailbox is ${supportAddress}.`
   )
   parts.push(`The helper has already replied ${helperReplies} time${helperReplies === 1 ? '' : 's'} in this thread.`)
   if (thread.length) {
     parts.push('The thread so far, oldest first:')
-    for (const t of thread) parts.push(block(`post ${t.postNumber} by ${t.role}`, clip(t.text ?? '', 1200)))
+    for (const t of thread) {
+      const who = [t.role, safeName(t.author)].filter(Boolean).join(' ')
+      parts.push(block(`post ${t.postNumber} by ${who}, ${ago(now ?? Date.now(), t.createdAt)}`, clip(t.text ?? '', 1200)))
+    }
   }
   if (related.length) {
     parts.push('Related posts from other topics:')
@@ -129,7 +144,7 @@ export function buildUserMessage(ctx) {
     parts.push('Topics active in the last month, newest first:')
     parts.push(block('recent topics', recent.map((r) => `${clip(oneLine(r.title), 120)} [${oneLine(r.category)}, ${r.posts} posts] ${r.url}`).join('\n')))
   }
-  parts.push('The post to consider:')
+  parts.push(safeName(post.author) ? `The post to consider, written by ${safeName(post.author)}:` : 'The post to consider:')
   parts.push(block('post', clip(post.text ?? '', 4000)))
   return parts.join('\n\n')
 }

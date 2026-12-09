@@ -60,6 +60,8 @@ export function loadConfig(env = process.env) {
     docsBase: env.FRONTLINE_DOCS_BASE || 'https://github.com/Freegle/Iznik/blob/master/docs',
     codeDir,
     codeRepo: env.FRONTLINE_CODE_REPO || 'https://github.com/Freegle/Iznik.git',
+    // Where a reviewer can read a file the helper looked at.
+    codeUrlBase: (env.FRONTLINE_CODE_URL_BASE || 'https://github.com/Freegle/Iznik/blob/master').replace(/\/+$/, ''),
     codePaths: list(env.FRONTLINE_CODE_PATHS || 'iznik-nuxt3,iznik-server-go,iznik-batch,docs/members,docs/moderators,docs/developers'),
     retentionDays: int(env.FRONTLINE_RETENTION_DAYS, 31),
     // A thread is looked at once its newest post is this old, so a burst of replies is read as one.

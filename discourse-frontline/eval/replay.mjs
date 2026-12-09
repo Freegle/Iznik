@@ -45,7 +45,8 @@ export function archiveForum(rows, clock, categories) {
     return ids.get(name)
   }
   const visible = () => rows.filter((r) => Date.parse(r.at) <= clock().getTime())
-  const cats = categories ?? [...new Set(rows.map((r) => r.cat).filter((c) => c != null))].map((id) => ({ id, name: `Category ${id}`, slug: `c${id}`, restricted: false }))
+  const named = new Map((categories ?? []).map((c) => [c.id, c.name]))
+  const cats = [...new Set(rows.map((r) => r.cat).filter((c) => c != null))].map((id) => ({ id, name: named.get(id) ?? `Category ${id}`, slug: `c${id}`, restricted: false }))
   return {
     postsAfter: async (afterId) => visible().filter((r) => r.id > afterId).sort((a, b) => a.id - b.id).map((r) => archivePost(r, idOf(r.user))),
     latestPostId: async () => Math.max(0, ...visible().map((r) => r.id)),
@@ -75,11 +76,19 @@ const DECIDED = "disposition IN ('none', 'suggested', 'capped', 'error') OR disp
  * @param seed     archive rows to store as context before the run, without looking at them
  * @param model    `{draft}`, real or scripted
  * @param outFile  where each outcome is appended, as a JSON line
+ * @param from     a date: archive rows before it are stored as context and not looked at
+ * @param shard    `{index, of}`: look only at topics whose id leaves that remainder, so several
+ *                 processes can share one archive; every post is still stored as context
+ * @param categories  the forum's categories as `[{id, name}]`, for their names
  */
-export async function replay({ db, cfg, model, file, rows: given, seed = [], outFile, log = () => {}, categories }) {
-  const rows = (given ?? (file ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : null))
-  if (!rows) throw new Error('replay needs the path of a posts archive')
-  rows.sort((a, b) => a.id - b.id)
+export async function replay({ db, cfg, model, file, rows: given, seed: givenSeed = [], outFile, log = () => {}, categories, from = null, shard = null }) {
+  const all = (given ?? (file ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : null))
+  if (!all) throw new Error('replay needs the path of a posts archive')
+  all.sort((a, b) => a.id - b.id)
+  const fromMs = from ? Date.parse(from) : null
+  const rows = fromMs ? all.filter((r) => Date.parse(r.at) >= fromMs) : all
+  const seed = fromMs ? [...givenSeed, ...all.filter((r) => Date.parse(r.at) < fromMs)] : givenSeed
+  const only = shard ? (post) => post.topicId % shard.of === shard.index : null
   prepareStore(db)
   if (outFile) writeFileSync(outFile, '')
 
@@ -91,7 +100,7 @@ export async function replay({ db, cfg, model, file, rows: given, seed = [], out
   const sink = { configured: false, poster: async () => false, heartbeat: async () => {} }
   const dropped = new Map()
   const pipeline = createPipeline({
-    db, cfg: runCfg, discourse: forum, sink, model, live: false, now: () => clock,
+    db, cfg: runCfg, discourse: forum, sink, model, live: false, now: () => clock, only,
     log: (e) => {
       if (e.event === 'dropped') dropped.set(e.postId, e.text)
       log(e)

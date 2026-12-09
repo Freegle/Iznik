@@ -60,6 +60,10 @@ func AllowedURL(raw string, forumHost string) bool {
 	if u.User != nil {
 		return false
 	}
+	// A port names a different service on the same machine, which nobody has vouched for.
+	if u.Port() != "" {
+		return false
+	}
 
 	host := strings.ToLower(u.Hostname())
 	if host == "" {

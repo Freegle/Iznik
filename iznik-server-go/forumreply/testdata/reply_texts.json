@@ -171,6 +171,12 @@
       "ok": false
     },
     {
+      "name": "port on an allowed host",
+      "text": "See https://wiki.ilovefreegle.org:8443/page for more.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
       "name": "link shortener",
       "text": "See http://bit.ly/abc123",
       "authorTeam": false,

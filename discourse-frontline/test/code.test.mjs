@@ -48,6 +48,8 @@ test('the first sync clones, archives only the named paths, extracts, and remove
   const archive = calls[1]
   assert.deepEqual(archive.slice(0, 3), ['git', '--git-dir', join(stateDir, 'code.git')])
   assert.ok(archive.includes('archive') && archive.includes('--format=tar') && archive.includes('HEAD'))
+  // Files are exported as they are in the repository, not with this machine's line endings.
+  assert.ok(archive.indexOf('core.autocrlf=false') > 0 && archive.indexOf('core.autocrlf=false') < archive.indexOf('archive'))
   assert.deepEqual(archive.slice(-3), ['--', 'docs', 'src'])
   assert.equal(calls[2][0], 'tar')
   assert.equal(readFileSync(join(cfg.codeDir, 'docs/a.md'), 'utf8'), 'one')
