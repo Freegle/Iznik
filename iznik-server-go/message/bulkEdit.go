@@ -178,11 +178,11 @@ func recomputeBulkAvailableNow(db *gorm.DB, msgid uint64) {
 }
 
 // bulkAutoTakenComment marks the Taken that completing a bulk offer adds, as the expiry jobs mark
-// the outcomes they write. It is the same text as the expiry marker because that text is already
-// left out of the feedback count (the generated messages_outcomes.feedback column), the happiness
-// lists and the tidy of dull comments, so the marker is never shown or counted as a member's
-// words. Only a Taken carries it; the expiry marker is a Withdrawn.
-const bulkAutoTakenComment = "Auto-expired"
+// the outcomes they write. The feedback column and the two happiness lists spell it "Auto-Expired"
+// and match it because messages_outcomes.comments compares without case, so the mark is never
+// counted or shown as a member's words. The batch tidy of dull comments does not list it, so the
+// mark is kept. On a Withdrawn the same text is the expiry marker.
+const bulkAutoTakenComment = "Auto-Expired"
 
 // recordBulkOutcomeIfComplete inserts a Taken outcome row for a bulk offer once
 // its availablenow reaches zero, making the completed offer visible to every
