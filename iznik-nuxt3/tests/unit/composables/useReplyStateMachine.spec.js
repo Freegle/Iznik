@@ -1537,9 +1537,9 @@ describe('handleCreateChat (via submit with logged-in user)', () => {
     expect(result.state.value).toBe(ReplyState.ERROR)
   })
 
-  it('triggers auth error when replyToPost throws 401', async () => {
+  it('triggers auth error when replyToPost throws 403', async () => {
     await setupLoggedIn()
-    const authErr = Object.assign(new Error('unauthorized'), { status: 401 })
+    const authErr = Object.assign(new Error('unauthorized'), { status: 403 })
     mockReplyToPostFn.mockRejectedValue(authErr)
 
     const { result } = mountComposable()
@@ -1804,11 +1804,15 @@ describe('reach gate (rippling-out reply eligibility)', () => {
     expect(mockForceLogin.value).toBe(false)
   })
 
-  it('says the member cannot reply, and does not log them in again, on a 403 from the send', async () => {
+  it('says the member cannot reply, and does not log them in again, when the send is refused for a ban', async () => {
     await setupLoggedIn()
+    // Server body is { error: 403, message: "User banned from group" }.
     const refused = Object.assign(new Error('Request failed'), {
       status: 403,
-      response: { status: 403, data: { error: 403, message: 'Forbidden' } },
+      response: {
+        status: 403,
+        data: { error: 403, message: 'User banned from group' },
+      },
     })
     mockReplyToPostFn.mockRejectedValue(refused)
 
@@ -1822,6 +1826,28 @@ describe('reach gate (rippling-out reply eligibility)', () => {
     expect(result.state.value).toBe(ReplyState.ERROR)
     expect(result.error.value).toBe("You can't reply to this post.")
     expect(mockForceLogin.value).toBe(false)
+  })
+
+  it('does not call another 403 a ban', async () => {
+    await setupLoggedIn()
+    const other = Object.assign(new Error('Request failed'), {
+      status: 403,
+      response: {
+        status: 403,
+        data: { error: 403, message: 'Not a member of this chat' },
+      },
+    })
+    mockReplyToPostFn.mockRejectedValue(other)
+
+    const { result } = mountComposable()
+    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
+    result.startTyping()
+    result.replyText.value = 'Hello'
+    await result.submit()
+    await flushPromises()
+
+    expect(result.state.value).toBe(ReplyState.ERROR)
+    expect(result.error.value).not.toBe("You can't reply to this post.")
   })
 
   it('does NOT treat other 403s (e.g. banned) as a reach block', async () => {

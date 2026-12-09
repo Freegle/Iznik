@@ -1513,6 +1513,19 @@ describe('MessageExpanded', () => {
       expect(marked(wrapper).exists()).toBe(false)
     })
 
+    it('shows no button on a post the member cannot reply to', async () => {
+      const wrapper = await interestedWrapper(
+        { arm: 'button', interested: false, eligible: true },
+        () => {
+          mockFromme.value = false
+          mockMessage.value.replyeligible = false
+          mockMessage.value.replyrefused = true
+        }
+      )
+      expect(button(wrapper).exists()).toBe(false)
+      expect(marked(wrapper).exists()).toBe(false)
+    })
+
     it('shows the marked state whatever the arm', async () => {
       const wrapper = await interestedWrapper({
         arm: '',
