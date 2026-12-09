@@ -5983,11 +5983,11 @@ public function test_a_held_copy_of_an_item_does_not_stop_another_copy_being_sen
         }
     }
 
-    public function test_skipping_ahead_never_moves_the_cursor_backwards(): void
+    public function test_a_backlogged_member_with_nothing_in_the_last_day_still_moves_the_cursor_forward(): void
     {
         $cap = UnifiedDigestService::DIGEST_LOAD_CAP;
         [$recipient, $poster, $group] = $this->dailyDigestMembers();
-        $tracker = $this->dailyCursorBehind($recipient, 5);
+        $this->dailyCursorBehind($recipient, 5);
 
         for ($i = 1; $i <= $cap + 1; $i++) {
             $this->createTestMessage($poster, $group, [
@@ -5999,9 +5999,12 @@ public function test_a_held_copy_of_an_item_does_not_stop_another_copy_being_sen
         Mail::fake();
         $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
 
+        // Nothing is offered, and the cursor is no longer days behind, so the next run does not
+        // read the same full window again.
+        Mail::assertNothingSent();
         $this->assertTrue(
-            $this->digestTrackerFor($recipient)->lastmsgdate->greaterThanOrEqualTo(now()->subDays(5)),
-            'the cursor is never older than it was'
+            $this->digestTrackerFor($recipient)->lastmsgdate->greaterThan(now()->subHours(25)),
+            'the cursor moves to the start of the last day'
         );
     }
 }
