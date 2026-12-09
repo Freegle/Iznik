@@ -6,6 +6,7 @@ use App\Models\BackgroundTask;
 use App\Models\ChatMessage;
 use App\Models\ChatRoom;
 use App\Models\ChatRoster;
+use App\Models\Membership;
 use App\Services\ContentCheckService;
 use App\Services\Lockdown\LockdownService;
 use App\Services\Lockdown\LockdownHoldsService;
@@ -636,7 +637,7 @@ class ChatProcessService
 
         return !DB::table('memberships')
             ->where('userid', $userId)
-            ->where('collection', 'Approved')
+            ->where('collection', Membership::COLLECTION_APPROVED)
             ->whereIn('groupid', $groups)
             ->whereNotIn('groupid', $banned)
             ->exists();
