@@ -35,6 +35,15 @@ test('a rate limit is waited out as long as the forum asks', async () => {
   assert.deepEqual(waits, [7000])
 })
 
+test('a rate limit whose wait is only in the body is waited out too, and a long one is capped at a minute', async () => {
+  const waits = []
+  let n = 0
+  const answers = [res(429, { error_type: 'rate_limit', extras: { wait_seconds: 13 } }), res(429, { extras: { wait_seconds: 500 } }), res(429, {}), res(200, { latest_posts: [raw(5)] })]
+  const fetchFn = async () => answers[n++]
+  assert.equal(await createDiscourse(testConfig(), { fetchFn, sleep: async (ms) => waits.push(ms) }).latestPostId(), 5)
+  assert.deepEqual(waits, [13000, 60000, 8000])
+})
+
 test('a post keeps its author id and whether the forum calls them staff', async () => {
   const p = { ...raw(1), user_id: 42, admin: true }
   const q = { ...raw(2), user_id: 43, staff: false }

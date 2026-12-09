@@ -37,7 +37,9 @@ Nothing is kept longer than 31 days, in this store or in the API's table.
 
 ## How a post is handled
 
-A lap does these in order (`src/pipeline.mjs`).
+A lap does these in order (`src/pipeline.mjs`). Every forum read waits out a rate limit for as
+long as the forum asks (the `Retry-After` header, or `extras.wait_seconds` in the answer), up to a
+minute at a time and four times, before it counts as a failure (`src/discourse.mjs`).
 
 1. **Categories.** The forum's own category list, refreshed daily. Only categories the forum does
    not restrict are read, less any named in `FRONTLINE_SKIP_CATEGORIES`.
