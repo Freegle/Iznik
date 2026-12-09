@@ -529,17 +529,21 @@ class RippleReplyService
             ->selectRaw("h.*, JSON_UNQUOTE(JSON_EXTRACT(u.settings, '$.browseDensityBand')) AS density_band")
             ->get();
 
+        // The reach is asked once for each reply, and its photos are released with it in the same pass.
         $released = 0;
-        foreach ($held as $row) {
-            if ($row->lat === null || $row->lng === null) {
+        foreach ($held->sortBy('id')->groupBy(fn ($row) => $row->chatid . ':' . $row->replieruserid) as $group) {
+            $replyRow = $group->first(fn ($row) => ! $this->isPhotoRow((int) $row->chatmsgid)) ?? $group->first();
+            if ($replyRow->lat === null || $replyRow->lng === null) {
                 continue;
             }
-            if (!$this->reach->isWithinReach($msgid, (float) $row->lat, (float) $row->lng, $row->density_band ?? null)) {
+            if (!$this->reach->isWithinReach($msgid, (float) $replyRow->lat, (float) $replyRow->lng, $replyRow->density_band ?? null)) {
                 continue;
             }
-            $this->release($row->id, 'covered');
-            if (! $this->isPhotoRow((int) $row->chatmsgid)) {
-                $released++;
+            foreach ($group as $row) {
+                $this->release($row->id, 'covered');
+                if (! $this->isPhotoRow((int) $row->chatmsgid)) {
+                    $released++;
+                }
             }
         }
 
