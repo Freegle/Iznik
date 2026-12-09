@@ -1337,7 +1337,7 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 				if blockedSet[messages[ix].ID] {
 					messages[ix].ReplyEligible = &notEligible
 
-					if refusedSet[messages[ix].ID] {
+					if refusedSet[messages[ix].ID] && messages[ix].Fromuser != myid {
 						refused := true
 						messages[ix].ReplyRefused = &refused
 					}
@@ -5678,6 +5678,14 @@ func PatchMessageByTN(c *fiber.Ctx) error {
 			db.Table("messages").Select("fromuser").Where("id = ?", msgID).Scan(&fromuser)
 			if fromuser != actingid && !isModForMessage(db, actingid, msgID) {
 				return fiber.NewError(fiber.StatusForbidden, "Not allowed to modify this message")
+			}
+			// A signed-in owner with no partner parameter is an ordinary member, so the moderated
+			// members rule applies before any photo is deleted or fetched.
+			if c.Query("partner") == "" && fromuser == actingid && !isModForMessage(db, actingid, msgID) && moderatedMemberMayNotEdit(db, fromuser, msgID) {
+				req.ID = msgID
+				if patchChangesContent(db, req) {
+					return fiber.NewError(fiber.StatusForbidden, "This community does not let moderated members edit their posts")
+				}
 			}
 		}
 	}
