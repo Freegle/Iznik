@@ -197,7 +197,9 @@ These are the words on screen. All of them are an OFFER's, because only an OFFER
   moderator, any post with items). On a clearance the last item going records TAKEN, as the
   logged-out update page does. On a split post the poster does that. Putting an item back on a
   clearance, by Undo TAKEN or on the update page, takes back the TAKEN that the last item going
-  recorded. A TAKEN the poster recorded stays.
+  recorded. Saving the item list with an item on offer takes it back too; saving with nothing
+  put back leaves it. On a split post that was marked TAKEN through an update link, Undo TAKEN
+  and **Edit items** do the same. A TAKEN the poster recorded stays.
 - **Undo** (`POST /message` action `AutoSplitUndo`, owner or moderator, while the post has no
   outcome) removes the items, their photo links and the crops, and puts the counts back. The post
   is never split again.
