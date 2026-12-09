@@ -311,6 +311,7 @@
               v-if="isBulk"
               :id="id"
               ref="bulkInterestRef"
+              :readonly="replyRefused"
               @can-register="bulkCanRegister = $event"
               @submitted="bulkSubmitted = $event"
               @had-interest="bulkHadInterest = $event"

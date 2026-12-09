@@ -1850,7 +1850,7 @@ describe('reach gate (rippling-out reply eligibility)', () => {
     expect(result.error.value).not.toBe("You can't reply to this post.")
   })
 
-  it('does NOT treat other 403s (e.g. banned) as a reach block', async () => {
+  it('does not show a ban refusal with the reach message', async () => {
     await setupLoggedIn()
     const bannedErr = Object.assign(new Error('Request failed'), {
       status: 403,
@@ -1869,7 +1869,7 @@ describe('reach gate (rippling-out reply eligibility)', () => {
     await flushPromises()
 
     expect(result.state.value).toBe(ReplyState.ERROR)
-    // Not the reach message — a different 403 must not be mislabelled as "closest first".
+    // The ban has its own sentence; it must not be mislabelled as "closest first".
     expect(result.error.value).not.toContain(CLOSEST)
   })
 })
