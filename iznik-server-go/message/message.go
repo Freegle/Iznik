@@ -274,7 +274,7 @@ type Message struct {
 	// was removed (Discourse 9481/636). Computed per viewer by effectiveHeldby; there is
 	// no messages.heldby column behind it any more. Remove once the app floor has moved
 	// past the per-group frontend.
-	Heldby           *uint64          `json:"heldby"`
+	Heldby *uint64 `json:"heldby"`
 	// Lockdownheld: section 10.6/10.12 of the lockdown plan. True while this post has an
 	// unresolved lockdown_holds row (kind='post') - inserted by the Laravel batch lockdown:tick
 	// service, not by this API - so ModTools can label the pending card "held by lockdown"
@@ -7453,9 +7453,10 @@ func handleMove(c *fiber.Ctx, myid uint64, req PostMessageRequest) error {
 	}
 
 	// Read the communities it leaves and its poster before the DELETE removes the rows.
-	// Only live copies count as communities it leaves; a deleted copy is not logged against.
+	// Only the live copies on communities the moderator runs are moved, so only those are communities it leaves;
+	// a deleted copy is not logged against.
 	var fromGroups []uint64
-	db.Table("messages_groups").Where("msgid = ? AND deleted = 0", req.ID).Pluck("groupid", &fromGroups)
+	db.Table("messages_groups").Where("msgid = ? AND deleted = 0 AND groupid IN ?", req.ID, sourceGroups).Pluck("groupid", &fromGroups)
 	var posterID uint64
 	db.Table("messages").Select("fromuser").Where("id = ?", req.ID).Scan(&posterID)
 
