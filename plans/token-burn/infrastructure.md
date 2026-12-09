@@ -1,132 +1,190 @@
-# Infrastructure for the token window: one VM per stream, nothing shared
+# Builder VMs for a token-burn window
 
 Status: draft
-Last reviewed: 2026-10-28
+Last reviewed: 2026-12-09
 
-## The problem
+## Goal
 
-During the window the tokens are close to free and the CPU is not. The candidates in this folder
-split into about eleven parallel tracks (finance 4, ModTools 4, the combined experiment 3), each
-of which wants its own Compose stack to develop against and its own CI runs. Running several
-stacks on one host is what we do today and it is the thing to stop doing: the Playwright
-container is host-network and any container churn on the box aborts its page loads, timings are
-skewed by whatever else is running, and an out-of-memory kill silently swaps a worktree's dev
-container for its baked image. The dev box is already shared with other projects' stacks (60 GB
-of 94 GB in use by them on 2026-10-28). Chasing those problems is wasted time.
+Two things exist when this is done. First, a page in `docs/developers/reference` that says how a
+token-burn window runs and what limits it, so the method does not live in a plan that gets pruned.
+Second, if Edward wants them, a fleet of Katapult builder VMs, one per stream, each running Claude
+Code on its own branch. The page is for whoever starts the next window. The builder option is for
+a track that needs a running stack that subagents in clones cannot give.
 
-## What one unit costs
+## Why it qualifies
+
+This is not a normal candidate. The method page is a docs task and the builder fleet fails two
+tests, so the file keeps only the builder option and says so.
+
+- Token-heavy because: it is not. The work is plumbing (scripts, a snapshot, a fleet command) and
+  the VMs cost CPU, not tokens.
+- Unattended because: a builder would run its task headless, but none has run a real task. Real
+  windows ran with the parent session watching, and the first real task needs Edward's input.
+- Worth it because: only if a track needs a running stack that clones cannot serve. Scratchpad
+  clones plus CI have been enough so far, so the value is unproven.
+
+## What exists today
+
+- `scripts/katapult/provision-builder.sh`, `builder-bootstrap.sh`, `provision-runner.sh`,
+  `destroy-vm.sh`, `list.sh`, `lib.sh`, `broker-pool.sh`, `broker-host-setup.sh`: the builder and
+  runner scripts (#1961, merged). The proof run took 344 seconds from create to destroyed. The
+  bootstrap pins Docker 27.5.1 and sets up swap, cache mirrors, Node 22, Claude Code and a repo
+  clone with a `run-task` entrypoint for `ralph.sh`.
+- `scripts/katapult/README.md` line 4: links to this file by name.
+- `docs/developers/README.md` line 107 and `docs/ops/runbooks/claude-broker.md` line 112 link to
+  `docs/developers/reference/cloud-builders.md`. That page does not exist (checked in
+  `docs/developers/reference`). Task 1 creates it.
+- `scripts/hetzner/cloud-init.yaml`, `provision-runner.sh`, `reap-runner.sh`, `teardown-runner.sh`:
+  the Hetzner CI runner scripts. `cloud-init.yaml` sets the 20 GB swap.
+- `.circleci/config.yml` lines 164 to 200: the runner provider is chosen by `RUNNER_PROVIDER`
+  (default `katapult` when unset). The Hetzner path provisions a `cpx62` in `nbg1` (line 187) and
+  caps runners at `MAX_RUNNERS=2` (line 175).
+- `docs/ops/runbooks/claude-broker.md` ("The burn pool for cloud builders", line 109): how a
+  builder spends the broker's `burn` pool. Whether the pool holds accounts now: unknown.
+- Not built, checked in the repo: no `fleet` command in `freegle`, no snapshot script in
+  `scripts/katapult`, no ops page for builders.
+
+The method used in windows, to carry into the docs page (from the build notes of 2026-11-10,
+2026-11-11 and 2026-12-08, not recounted here):
+
+- One subagent per track, each in its own `git clone --shared` of the monorepo under the
+  scratchpad. Not `./freegle` worktrees: the worktree guard allows one sibling worktree per
+  session and subagents share the session.
+- Setup per clone: a shared clone with no checkout, `origin` set to GitHub, fetch master, point
+  local `master` at `origin/master` (the hooks diff against it), then `checkout -b <branch>
+  origin/master`. About a minute each.
+- One brief file with the rules, scope, checks and PR shape. Each prompt adds only its track.
+- A watcher on CI over a CI status script (`ci-status`, project `github/Freegle/Iznik`), reporting terminal
+  states only. CI runs the full suites on push. Database-backed suites run in CI or on the second
+  machine, never on the main one.
+- Three or four tracks at once. There is one CI runner, so more tracks only queue.
+- Runs: 2026-11-10 (role constants, six PRs), 2026-11-11 (Sentry noise, #2032 and its siblings),
+  2026-12-08 (PR upkeep, deep review round 2, routing memory, #2131 to #2140). Time to green: unknown.
+
+Limits found in use:
+
+- A subagent's final message reaches the parent cut at 16,000 characters, and a hook stops
+  subagents writing report files. Ask for the report in parts under 8,000 characters.
+- Agents report checks as passed that they ran before committing. Re-run each on the committed
+  state.
+- The push hook's review record is per clone, `<clone>/.git/adversarial-reviewed`.
+- `gh pr create` from a clone can fail the PR-text hook: push, fetch the branch in a worktree and
+  create the PR from there.
+- A message to an idle subagent resumes it and it edits its branch again.
+- "Playwright: false" with no failing test is collateral: CI stops Playwright when Laravel or Go
+  fails. The real failures are in the `test-output` artifacts.
+- A branch merged with master can fail master's newer rules. Scan every scheduled command.
+- Merge every track locally and run the full set once before calling them done.
+- CI time and Edward's review time limit a window, not tokens. A run takes about 16 minutes with
+  the serial checks overlapped (#1933), 20 to 22 before. Edward had 22 open PRs to read on
+  2026-12-09. The Hetzner shared-core cap fits one cpx62 runner (Edward, 2026-10-10), though the
+  config asks for two. The current cap: unknown, read it in the Hetzner console.
+
+## Cost of one unit
 
 | Unit | Measured | Source |
 |---|---|---|
 | One dev stack | about 29 containers, 15 to 19 GiB warm, about 100 GB disk on first build; percona in RAM | `docs/getting-started/developer-track.md`, `.claude/rules/dev-containers.md` |
-| One CI run | one `build-and-test` job on a cpx62 (16 shared vCPU, 32 GB, 20 GB swap), 16 min with the serial checks overlapped (PR #1933), 20 to 22 min before; three small CircleCI-cloud jobs beside it | `ci-status` on branch `ci/overlap-serial-steps`, `scripts/hetzner/cloud-init.yaml` |
-| Runner limit | the Hetzner project's shared-core cap fits one cpx62 at a time, though the config asks for two | memory note from 2026-10-10 |
-| Runner cost | cpx62 is now €0.21/hr (€130/mo) after Hetzner's June 2026 increase; billed per started hour, which `reap-runner.sh` already exploits | Hetzner price adjustment page |
+| One CI run | one `build-and-test` job on a `cpx62`, 16 min with the serial checks overlapped (#1933); the runner's memory is unknown, not in this repo | `.circleci/config.yml` line 187 |
+| Runner cost | `cpx62` about €0.21 an hour, billed per started hour (which `reap-runner.sh` exploits); about €66 a month for about 318 server-hours | Edward's CI cost note, 2026-11-23 (a mail, not in this repo) |
 
-## Two kinds of VM
-
-**Builder.** One per stream. Runs Claude Code headless (`ralph.sh` on the candidate's task), a
-clone of the monorepo on its own branch, one Compose stack, and the targeted tests. It pushes the
-PR; CI runs the full suites. It holds state that is expensive to rebuild (the warm stack, the
-in-RAM database, the agent's place in the task), so it is **not** a spot instance. Size: 16
-vCPU, 64 GB, 200 GB disk. Candidates, post-increase prices:
+Builder options, size 16 vCPU, 64 GB, 200 GB disk:
 
 | Option | Spec | Price | Note |
 |---|---|---|---|
-| Krystal Cloud (Katapult) C-48 | 16 vCPU, 48 GB, 350 GB | list £0.3185/hr (£232.50/mo); **about £0.16/hr, £3.80/day at Freegle's 50% charity discount** | billed by the second; the production estate already runs here at that discount (about £530/month); the CI orb still knows how to run runners here (`RUNNER_PROVIDER=katapult`); 48 GB is enough for one stack |
-| Hetzner CCX43 | 16 dedicated vCPU, 64 GB, 360 GB | €0.44/hr, about €10.60/day | no preemption; the runner scripts are already written for Hetzner; dedicated cores |
-| GCP c3d-standard-16 on demand | 16 vCPU, 64 GB | about $0.76 to 0.86/hr | dearer than Hetzner for the same thing |
-| GCP c3d-standard-16 spot | 16 vCPU, 64 GB | about $0.21/hr in europe-west1, $0.40 to 0.45 in west3/west4 | cheapest, but can be stopped with 30 seconds' notice; a stopped builder loses its RAM database and its warm stack and costs 20 to 30 minutes to re-warm |
+| Krystal Cloud (Katapult) C-48 | 16 vCPU, 48 GB, 350 GB | list £0.3185/hr; about £0.16/hr at Freegle's 50% charity discount | billed by the second; production already runs here at that discount; 48 GB is enough for one stack |
+| Hetzner CCX43 | 16 dedicated vCPU, 64 GB, 360 GB | €0.44/hr | no preemption; runner scripts exist for Hetzner |
+| GCP c3d-standard-16 on demand | 16 vCPU, 64 GB | about $0.76 to 0.86/hr | dearer than Hetzner |
+| GCP c3d-standard-16 spot | 16 vCPU, 64 GB | about $0.21/hr in europe-west1 | cheapest, but can stop with 30 seconds' notice; a stopped builder loses its RAM database and takes 20 to 30 minutes to warm again |
 
-Recommendation: builders on Krystal Cloud C-48. With the discount it is a third of the Hetzner
-price and cheaper than GCP spot, without preemption, and it is billed by the second so a builder
-reaped the moment its PR opens costs only what it used. Two cautions: the discount should be
-confirmed on the next invoice as applying to Cloud compute (Krystal's public charity page names
-VPS and shared hosting; ours was agreed separately in 2023 and is what the production bill shows),
-and a payment-card failure on this account blocked all CI in July 2026, so the card and the
-spending cap are checked before the window, not during it. Hetzner CCX43 is the fallback if the
-account cannot carry eight more VMs.
+Prices are from the provider pages (Google Cloud spot pricing, Katapult pricing, Hetzner price
+adjustment of 2026-06-15), not reopened for this review. The 50% discount is on the production
+invoices. Whether it applies to Cloud compute lines needs confirming on the next invoice. A card
+failure on this account blocked all CI in July 2026, so check the card and spending cap before a
+window.
 
-**CI runner.** Normal CI is unchanged and stays on the Hetzner runners (Edward, 2026-10-28). What follows is capacity the window could add, not a change to CI.
-
-Stateless and already ephemeral (`scripts/hetzner/provision-runner.sh`,
-`cloud-init.yaml`, `reap-runner.sh`). This is exactly what spot is for. Two routes, do both:
-
-Why CI is on Hetzner at all: the Katapult runner path stalled on 2026-07-11 when a payment-card
-problem on the account blocked VM creation, and Hetzner was wired in as a drop-in the same day.
-It stayed because nobody switched back; the Katapult path in `.circleci/config.yml` is intact and
-dormant behind `RUNNER_PROVIDER`.
-
-1. Run them on Krystal Cloud at the discount, which the orb already supports
-   (`RUNNER_PROVIDER=katapult`): a C-48 runner is about £0.16/hr against the Hetzner cpx62's
-   €0.21/hr, with more RAM, and no Hetzner core cap. Confirm the account's VM quota allows three or
-   four at once. Keep Hetzner as the switch-back (`RUNNER_PROVIDER=hetzner`) and ask Hetzner for
-   the core limit anyway, since that request is free and slow.
-2. Port the runner cloud-init to GCP spot as overflow: `gcloud compute instances create
-   --provisioning-model=SPOT --instance-termination-action=DELETE`, same user-data, Docker pinned
-   to 27.5.1, the Hub mirror and build cache at the Katapult registry VM reachable from GCP.
-   A preempted runner just fails the job, and CircleCI reruns it on the next runner.
-
-## How many
-
-- Builders: up to eleven tracks, but Edward's review bandwidth caps useful concurrency at about
-  six to eight. Plan for eight, spin them up as tracks start, and reap each when its PR is open.
-- Runners: eight builders pushing three to six times a day is 25 to 50 CI runs a day, 7 to 14
-  runner-hours. Three runners during working hours keep queue wait under ten minutes; one
-  overnight. Spot overflow covers bursts.
-- Rough week on Krystal Cloud at the discount: 8 builders x £3.80 x 7 = about £215; runners
-  3 x 10h x 7 x £0.16 = about £35. Order of £250 to £350 for the window, under £1,000 even if
-  everything ran on Hetzner instead. The local host carries Edward's own session and nothing else.
+Eight builders for a week at the discount: 8 x £3.80 x 7 = about £215, plus runners about £35.
+This is an upper bound: it assumes eight builders and two runners.
 
 ## Decisions settled
 
-- **One stack per VM.** No second Compose project on any VM, ever, for the reasons above.
-- **Builders are not spot.** State is expensive; the saving is small.
-- **Runners stay on the existing provisioning paths.** Krystal Cloud first (the orb's katapult path), Hetzner as the switch-back, GCP spot as a port of the Hetzner scripts for overflow, not a new design.
-- **Docker is pinned to 27.5.1 everywhere.** Docker 28 breaks container-to-container networking on these runners (commit `5ec47b823`).
-- **A golden image, not a cold build.** A Hetzner snapshot (or GCP custom image) with Docker, the repo, pulled images, `node_modules` and the Go module cache, so a builder is useful in minutes rather than the hour a first build takes. Snapshot storage is €0.014/GB/month.
-- **Builders spend the broker's `burn` pool, not their own tokens** (Edward, 2026-10-28). The pool is a separate set of accounts on the live claude-broker, reached over a restricted ssh tunnel to the docker host; `docs/ops/runbooks/claude-broker.md` has the mechanics. A `claude setup-token` token is the fallback only.
-- **Builders carry dev secrets only.** The dev `.env`, no production keys; anything that needs production data runs from Edward's machine as now.
+- **Subagents in scratchpad clones are the method.** Used on three windows, each ending with open
+  PRs. Reasons are in What exists today.
+- **Database-backed test runs go on the second machine** (Edward, 2026-11-29). Subagents run only
+  the touched tests with a filter and CI runs the full suites (Edward, 2026-12-07: "run only the
+  touched tests locally, with a filter, prove each new test can fail, and let CI run the full
+  suites").
+- **Normal CI stays on the Hetzner runners** (Edward, 2026-10-28). The Katapult runner path stays
+  dormant behind `RUNNER_PROVIDER`.
+- **No GCP spot runner.** Follows from the line above. The 2026-11-23 CI cost note (written by
+  Claude, not an Edward ruling) found spot does not pay at this volume.
+- **One stack per VM, if builders are used.** Two Compose projects on one host skew timings and
+  abort Playwright page loads (`.claude/rules/dev-containers.md`).
+- **Docker is pinned to 27.5.1 everywhere.** Docker 28 breaks container-to-container networking
+  on the runners (`.circleci` notes, commit `5ec47b823`; also `CLAUDE.md`).
+- **Builders spend the broker's `burn` pool, not their own tokens** (Edward, 2026-10-28), over a
+  restricted tunnel; `docs/ops/runbooks/claude-broker.md` has the mechanics.
+- **Only people merge; the monitor is not used to run a window unattended** (Edward, 2026-09-27:
+  the monitor is not fit for unattended use and needs heavy oversight).
 
 ## Open questions for Edward
 
-- Krystal Cloud: does the account's quota and spending cap allow eight builders and four runners at once, and does the 50% discount show on Cloud compute lines? Recommended: check the billing console now and raise the cap; the invoice line settles the discount.
-- Hetzner limit request: how many shared cores to ask for as the fallback? Recommended: enough for four cpx62 runners (64), asked for today.
-- Does the GCP spot port happen at all if Hetzner raises the limit? Recommended: build it anyway as the cheap overflow; it is a day's work and removes a single point of failure.
-- Region: Recommended: Hetzner nbg1 as now; GCP europe-west1 for spot, where c3d spot was half the price of west3/west4.
-- Budget ceiling for the week? Recommended: €1,000, with the fleet script printing the running spend.
+- Are builder VMs wanted at all? Recommended: no. Keep the scripts, build nothing more, and
+  revisit only when a candidate needs a running stack that clones cannot give. A no retires tasks
+  2 and 3.
+- Should the method page move to `docs/developers/reference` and this file shrink to the builder
+  option? Recommended: yes, plans get pruned and the method does not go stale. Task 1 does it.
+- If builders are used: on demand, no spot? Recommended: yes, because a stopped builder loses its
+  RAM database and the saving is small against the lost warm-up.
+- If builders are used: what budget ceiling and region? Recommended: £250 a window (the upper
+  bound above is £215 plus £35 runners), in the region production uses.
+- Is a Hetzner core limit increase worth requesting? Recommended: yes, ask for 64 cores (four
+  cpx62), because CI time is the limit on every window. Current cap: unknown.
 
 ## External prerequisites
 
-- [ ] Krystal Cloud quota, spending cap and payment card checked; discount confirmed on Cloud compute. Owner: Edward. Start now.
-- [x] Katapult token rotated on 2026-10-28 in both places the old expired one lived: the reaper on the cache VM (`/etc/katapult-reaper.env`, answers 200 again) and the CircleCI project variable `KATAPULT_API_TOKEN` (ends with the same four characters as the new token).
-- [ ] Hetzner shared-core limit increase, as the fallback. Owner: Edward. Start now.
-- [ ] GCP project with billing, Compute API, and spot vCPU quota in europe-west1 (new projects get a low quota; the request takes days). Owner: Edward.
-- [ ] The accounts for the window imported into the live broker and moved into the `burn` pool (`scripts/katapult/broker-pool.sh add <id>`). Owner: Edward. Done so far (2026-10-28): the pool mechanics on the host, the tunnel user, the loopback port, the burn-order setting; the pool itself is empty.
-- [ ] Hetzner API token and an SSH key for builders in the same project as the runners (exists for runners).
+Needed only if builder VMs are used, except the last.
 
-## Tasks to do before the window
+- [ ] Krystal Cloud quota, spending cap and payment card checked; discount confirmed on Cloud
+  compute lines. Owner: Edward.
+- [x] Katapult token rotated on 2026-10-28 in both places the old one lived (the reaper on the
+  cache VM and the CircleCI project variable `KATAPULT_API_TOKEN`).
+- [ ] Check the burn pool holds accounts: Edward, on the docker host. Add with
+  `scripts/katapult/broker-pool.sh add <id>`. Current contents: unknown.
+- [ ] Hetzner shared-core limit increase (applies to CI, not only builders). Owner: Edward.
+
+## Tasks
 
 | # | Task | Depends on | Parallel track | Touches |
 |---|------|-----------|----------------|---------|
-| 1 | Builder provisioning: `scripts/katapult/provision-builder.sh` and `builder-bootstrap.sh` (written 2026-10-28; Docker 27.5.1, cache mirrors, swap, Node 22, Claude Code, repo clone, `run-task` entrypoint for `ralph.sh`); a Hetzner variant only if the fallback is ever needed | - | A | scripts/katapult |
-| 2 | Golden snapshot build and refresh script (pull images, warm caches, snapshot) | 1 | A | scripts/hetzner |
-| 3 | GCP spot runner: port of cloud-init and provision/reap scripts; registry reachability; CircleCI registration under the existing resource class | - | B | scripts/gcp, .circleci/orb |
-| 4 | Fleet script: `./freegle fleet up <track> | ls | reap <name>` listing VM, branch, PR, uptime and spend | 1 | A | freegle CLI |
-| 5 | Dry run: one builder on a small real task end to end, timed from create to PR open; fix what it finds. Done 2026-10-28 up to the smoke test: VM in 75 to 99 s, runner registered in 2 min; a real task waits for accounts in the pool | 2, 4 | A | - |
-| 6 | Runner concurrency check: `scripts/katapult/provision-runner.sh` proves one registers; then two at once and two PRs building in parallel, with `RUNNER_PROVIDER` switched to katapult and `MAX_VMS` raised from 2 | - | B | .circleci/config.yml |
-| 7 | Ops page for the fleet: how to start, watch and stop it, with no secrets | 5 | A | docs/ops |
+| 1 | Docs page `cloud-builders.md`: how a window runs, what limits it, the builder option; fixes the two dead links; points `scripts/katapult/README.md` at it | - | A | docs/developers, scripts/katapult |
+| 2 | Builder fleet, only if the first question is yes: golden snapshot script, fleet command `./freegle fleet up <track> \| ls \| reap <name>`, ops page with no secrets | 1 | B | scripts/katapult, freegle CLI, docs/ops |
+| 3 | Builder on a small agreed real task, timed from create to PR open. Cannot start until the prerequisites marked Owner: Edward are ticked | 2 | B | - |
+
+The provisioning scripts (#1961) are done. Runner work (a GCP spot runner, Katapult runner
+concurrency) is dropped: normal CI stays on Hetzner and the cap is one runner.
 
 ## Acceptance
 
-- A new builder is doing useful work (tests passing on the warm stack) within 15 minutes of the create call, from the golden image.
-- Two builders and two runners run at the same time with no shared host between any of them, and Playwright on each runner sees no network-changed aborts.
-- A runner preempted mid-job causes one CircleCI rerun and nothing else.
-- The fleet listing shows every VM with its branch and PR, and nothing is left running an hour after its PR is open.
-- No production secret is on any VM.
+- The page exists, passes `scripts/check-docs-freshness.mjs`, and both links to it resolve.
+- If builders are built: `scripts/katapult/list.sh` shows every VM with its branch; a builder
+  started on a small agreed task has a draft PR open within 30 minutes of the create call; none is
+  still running an hour after the PR opens; `git grep` finds no key on any VM image.
 
-## Sources
+## Review burden
 
-- Google Cloud spot prices: [gcloud-compute.com c3d-standard-16](https://gcloud-compute.com/c3d-standard-16.html), [gcloud-compute.com n2d-standard-16](https://gcloud-compute.com/n2d-standard-16.html), [DevZero c3d-standard-16](https://www.devzero.io/instances/gcp/c3d-standard-16), [Spot VMs pricing](https://cloud.google.com/spot-vms/pricing)
-- Krystal Cloud: [Cloud pricing](https://katapult.io/pricing/), [charity hosting discount](https://help.krystal.io/sales-faq/how-to-get-free-charity-hosting-with-krystal); the 50% Freegle discount is in the February 2023 and April 2025 mail threads and on the production invoices
-- Hetzner: [Price adjustment 15 June 2026](https://docs.hetzner.com/general/infrastructure-and-availability/price-adjustment/), [Northflank breakdown](https://northflank.com/blog/hetzner-cloud-server-price-increases), [cloudtally price list](https://cloudtally.eu/hetzner-cloud-prices)
+- PRs: 1 (the docs page). Builder PRs (2 and 3) are read only if Edward answers yes to the first
+  question.
+- Docs page to add, with `covers:` on `scripts/katapult`: `docs/developers/reference/cloud-builders.md`.
+  An ops page under `docs/ops` if builders run.
+
+## Out of scope
+
+- Running more than one Compose stack on one VM.
+- Spot instances for builders.
+- A GCP spot runner, or any change to normal CI.
+
+## Related plans
+
+- `plans/token-burn/README.md` - linked; its row and exception sentence need updating.
+- `scripts/katapult/README.md` - links here by file name; task 1 repoints it.
