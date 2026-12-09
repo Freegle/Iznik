@@ -1,5 +1,17 @@
 # Front-End Server Migration — consolidated plan (2026-06-25)
 
+Status (2026-12-09): the repository shows the edge stack (the `edge` profile, `frontend-nginx.conf`
+and `docker-compose.override.edge.yml`) and the images cutover as done. The HAProxy record
+(`haproxy/haproxy.cfg`) shows the old-domain redirects, the images vhost and the users vhost moved
+to the edge front door, with the old application server kept only as a backup backend.
+`docs/ops/production.md` says that server carries no live HTTP traffic. Step 4 below is therefore
+done, although its entry in the revision block still says LEFT. Whether the old application server
+still exists is a production fact: check the repository's docs and the running estate against each
+other and correct whichever is wrong. These leftovers have no recorded outcome: promtail on the
+edge, the Sentry image-error throttle, removing the stopped rollback containers, the disk resize,
+the geocode (Photon) containers, and the mail-alias MX for the users domain. The `cdn` vhost was
+deliberately not moved.
+
 > ## REVISION 2026-07-08 — scale-in-place on the existing docker host (DECIDED)
 >
 > **Direction change (Edward):** no new VM. Scale the existing `docker` host,

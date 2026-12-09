@@ -1,5 +1,15 @@
 # App Login/Signup Improvement Plan
 
+Status (2026-12-09): Phases 1 and 2 are not built: there is no biometric plugin and no
+`users_devices` table or device login. Small parts of phases 3 and 4 exist: the login modal says
+which method the member usually uses (`iznik-nuxt3/components/LoginModal.vue`, `loginType` in
+`iznik-nuxt3/stores/auth.js`), and forgot password sends Google and Facebook members to that
+sign-in button (#2129). The Android app also keeps its persistent token in Block Store so a new
+device can restore the sign-in (`docs/developers/reference/play-technical-quality.md`); that is
+not a device account. The server examples below name the retired PHP API (`Session.php`,
+`POST /api/session`); session code is now Go, in `iznik-server-go/session`. Login backoff is
+separate security work and is not in this plan (`docs/developers/reference/login-backoff.md`).
+
 ## Current State Summary
 
 ### Existing Authentication Methods

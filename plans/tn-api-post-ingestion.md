@@ -1,5 +1,29 @@
 # TN API Ingestion Migration Plan
 
+Status (2026-12-09): the posts path is built. `tn:sync` ingests TN posts through `Sync/PostSyncer` and
+`Ingestion/GroupPostIngestionService` (first merged in #1013, 2026-09-25), with `tn:parity-check`,
+`tn:verify-email-coverage` and the email-routing gate (see "File layout" for the folders). The switch is
+`FREEGLE_TN_INGEST_POSTS_VIA_API`. Its repository default is off (`iznik-batch/config/freegle.php:468`,
+`iznik-batch/.env.example:169`). The switch-on checklist, #1975, closed on 2026-11-03.
+
+`iznik-batch/app/Console/Commands/TrashNothing/TNBackfillPostSendersCommand.php:24` also names 2026-11-03
+as the day the API started ingesting posts. The repository cannot show what production is set to now.
+
+- The canonical page is
+  [docs/developers/reference/trashnothing.md](../docs/developers/reference/trashnothing.md).
+  This file is design history and live-test evidence. Where it differs from that page or from the
+  code, the page and the code are right. Code comments and the page cite sections I, Q and S, so
+  those headings stay.
+- Two differences matter. TN's `user_id` is TN's own id and never a Freegle id. The sections below that
+  speak of `fd_user_id` or stub users describe code that `1c7ac72deb` (2026-09-25) replaced. Since #1976
+  (2026-11-03), `Ingestion/TnUserProvisioner.php` finds or creates the poster by `users.tnuserid`. And the
+  moderator-messaging gate in section P is built, not outstanding.
+- Chat is not part of this. TN chat replies still arrive by email. Draft PR #2084, from the partner's
+  developer, would move them to the API. It waits on the partner's chat API and has conflicts with
+  master.
+- Open work on the posts path: #2134 (fixes from a code review of the sync and ingestion, with three
+  items that need a decision).
+
 Replace email-based ingestion of Trash Nothing (TN) posts and chat messages with API-based ingestion driven from `TNSyncCommand`, while keeping the existing email path **byte-identical** for parallel comparison.
 
 ## Guiding constraint
@@ -10,11 +34,13 @@ Replace email-based ingestion of Trash Nothing (TN) posts and chat messages with
 
 ```
 TNSyncCommand (orchestrator)
-  ├── TNApiClient                       (paging, auth, fixtures, retries)
-  ├── RatingsSyncer                     (existing logic, extracted)
-  ├── UserChangesSyncer                 (existing logic, extracted)
-  ├── DuplicateUserMerger               (existing logic, extracted)
-  └── PostsSyncer            ── uses ── GroupPostIngestionService (new, TN-only)
+  ├── Sync/RatingsSyncer                (partner API, /ratings)
+  ├── Sync/UserChangesSyncer            (partner API, /user-changes)
+  ├── flagDuplicateTNUsers()            (a method on the command: flags shared usernames, merges nothing)
+  └── Sync/PostSyncer        ── uses ── Ingestion/GroupPostIngestionService (TN-only)
+                                          └── Ingestion/TnUserProvisioner (finds the poster by users.tnuserid)
+Sync/TrashNothingRateLimiter paces every TN request. PostSyncer reads the public posts API through the
+generated client in PublicApi/. There is no TNApiClient class.
 ```
 
 `GroupPostIngestionService` is the new TN-only service that re-implements the posts slice of `IncomingMailService` logic, operating on TN API DTOs instead of `ParsedEmail`. The email service is not touched.
@@ -23,25 +49,64 @@ TNSyncCommand (orchestrator)
 
 ## File layout
 
-- `iznik-batch/app/Console/Commands/TrashNothing/TNSyncCommand.php` — slim orchestrator ✅
-- `iznik-batch/app/Services/TrashNothing/TNApiClient.php`
-- `iznik-batch/app/Services/TrashNothing/Syncers/RatingsSyncer.php`
-- `iznik-batch/app/Services/TrashNothing/Syncers/UserChangesSyncer.php`
-- `iznik-batch/app/Services/TrashNothing/Sync/RatingsSyncer.php` ✅
-- `iznik-batch/app/Services/TrashNothing/Sync/UserChangesSyncer.php` ✅
-- `iznik-batch/app/Services/TrashNothing/Sync/PostSyncer.php` — paging + group lookup ✅
-- `iznik-batch/app/Services/TrashNothing/Syncers/DuplicateUserMerger.php`
-- `iznik-batch/app/Services/TrashNothing/Ingestion/GroupPostIngestionService.php` ✅
-- `iznik-batch/app/Services/TrashNothing/Ingestion/TNPayloadToRfc822.php` — RFC822 synthesis inlined into GroupPostIngestionService for now
-- `iznik-batch/app/Services/TrashNothing/Dto/TNPostPayload.php`
-- `iznik-batch/app/Services/TrashNothing/Dto/SyncResult.php`
-- `iznik-batch/tests/fixtures/tn_sync/posts_page_1.json` — local-testing fixture ✅
-- `iznik-batch/tests/Unit/Services/TrashNothing/GroupPostIngestionServiceTest.php` ✅
-- `iznik-batch/config/freegle.php` — `trashnothing.ingest_posts_via_api` feature flag ✅
-- `iznik-batch/app/Console/Commands/TrashNothing/TNParityCheckCommand.php` — `tn:parity-check`, runs both paths + prints the report ✅
-- `iznik-batch/app/Services/TrashNothing/Sync/ParityComparer.php` — coverage-first five-layer comparison logic (4 DB layers + Loki entry parity), see section Q ✅
-- `iznik-batch/tests/fixtures/tn_sync/parity/{all_clean,layer1_missing,layer2_extra,layer3_mismatch,layer4_divergent_group}/` — per-layer parity test fixtures ✅
-- `iznik-batch/tests/Feature/TrashNothing/EmailApiParityTest.php` — per-layer parity tests against `ParityComparer`, including Layer 5 (Loki) ✅
+Checked against master on 2026-12-09. Paths are under `iznik-batch/`. The list that stood here named
+files that were never created: `TNApiClient`, `Syncers/`, `DuplicateUserMerger`, `TNPayloadToRfc822`
+and `Dto/`. These are the real files.
+
+Commands, in `app/Console/Commands/TrashNothing/`:
+
+- `TNSyncCommand.php`: `tn:sync`, the orchestrator. It runs the ratings, user-changes and posts
+  syncers, with a check between the second and the third for accounts that share a TN username. That
+  check flags them and merges nothing. It also holds the stored date back when a feed cannot be read.
+- `TNParityCheckCommand.php`: `tn:parity-check`, which runs both paths and prints the layered report
+  (section Q).
+- `TNVerifyEmailCoverageCommand.php`: `tn:verify-email-coverage` (section S).
+- `TNReconcileMembershipsCommand.php`: `tn:reconcile-memberships`, which writes the membership a recent
+  API post should have behind it.
+- `TNReplayEmailsCommand.php`: `tn:replay-emails`, an ad hoc replay of TN post emails through the email
+  path, for parity runs.
+- `TNBackfillPostSendersCommand.php`, `TNBackfillUserIdsCommand.php`, `TNRewriteSubjectsCommand.php` and
+  `TNSplitSharedAccountCommand.php`: backfills and repairs. Each reports only, unless told to write.
+
+Services, in `app/Services/TrashNothing/`:
+
+- `Sync/PostSyncer.php`: reads TN's posts, places each on a community (`placement()`), and writes one
+  routed Loki entry per post. `lookupPostById()` and `ingestFetchedPost()` serve the coverage check. It
+  uses the generated client in `PublicApi/` (`PublicApi/lib/Api/PostsApi.php`), built in
+  `buildApiClient()`.
+- `Sync/RatingsSyncer.php` and `Sync/UserChangesSyncer.php`: the partner feeds `/ratings` and
+  `/user-changes`. They use Laravel's `Http` client and read a day at a time
+  (`Sync/ReadsTnFeedByDay.php`).
+- `Sync/TrashNothingRateLimiter.php`: one throttle in front of every TN request.
+  `Sync/TnMemberMatch.php` says which Freegle account a feed row means. `Sync/TnUserIdMergeConflict.php`
+  is the error `User::merge` reports when it refuses to join two TN accounts.
+- `Sync/ParityComparer.php`, `Sync/EmailReplaySyncer.php` and `Sync/PostLogCsvFetcher.php`: the parity
+  check (section Q).
+- `Ingestion/GroupPostIngestionService.php`: routes one post. The RFC822 text is built inside it. There
+  is no separate class for that.
+- `Ingestion/TnUserProvisioner.php`: finds the poster by `users.tnuserid`, or creates them from TN's
+  users endpoint.
+- `Ingestion/TnMembershipReconcileService.php`, `Ingestion/ClosedPostOutcome.php` and
+  `Ingestion/DeliberateSkips.php`: the membership repair, the outcome of a post already closed on TN,
+  and the note of why ingestion skipped a post for want of a user.
+- `Verify/TnEmailRoutingGate.php`, `Verify/ArchiveInventoryService.php` and `Verify/CoverageVerifier.php`:
+  the email-path gate and the coverage check (section S).
+- `SharedAccountSplitter.php` and `SplitRefused.php`: behind `tn:split-shared-account`.
+
+Config, fixtures and tests:
+
+- `config/freegle.php`: the `trashnothing` block, with `ingest_posts_via_api` at line 468. The matching
+  line in `.env.example` is 169.
+- `tests/Unit/Services/TrashNothing/`: `GroupPostIngestionServiceTest.php`, `PostSyncerTest.php`,
+  `TnUserProvisionerTest.php`, `UserChangesSyncerTest.php`, `TnApiLokiParityTest.php` and the tests for
+  the verify classes.
+- `tests/Feature/TrashNothing/`: `EmailApiParityTest.php` (one test per parity layer),
+  `TNSyncCommandTest.php`, `TNParityCheckCommandTest.php`, `CoverageVerifierTest.php`,
+  `TNVerifyEmailCoverageCommandTest.php` and tests for the other commands.
+- `tests/fixtures/tn_sync/`: `posts_page_1.json`, `ratings_page_1.json`, `user_changes_page_1.json`,
+  `post_emails_page_1.json`, `fd_post_log.csv`, `users/` (one file for each TN user), and `parity/`
+  with one folder for each case: `all_clean`, `layer1_missing`, `layer1_out_of_bounds`,
+  `layer2_extra`, `layer3_mismatch` and `layer4_divergent_group`.
 
 ## Key design decisions
 
@@ -332,12 +397,12 @@ Follows on from the section 6 decision (`Location::groupsNear()` replacing TN's 
 - `notifyGroupMods` fires unconditionally on the Pending branch, independent of membership — confirmed no membership dependency there.
 - Non-member TN posts are **not** specially forced to Pending — they follow the same routing tree as a `DEFAULT` member. This was an open question; resolved by defaulting to `'DEFAULT'` rather than special-casing non-members. Since the section-D fix, that tree lands every unmoderated poster (member or not) in Pending awaiting `messages:contentcheck`, which promotes it if clean — so the fallback now decides which *check* applies, not whether the post goes live unseen. `ContentCheckService::isUserModerated()` applies the same fallback for TN posts so a non-member's post is actually promotable there.
 
-**Moderator-messaging consent:** storage + ingestion wiring done; ModTools-side gate still outstanding
+**Moderator-messaging consent:** storage + ingestion wiring done; the ModTools-side gate was overtaken (see the last bullet)
 - ✅ `PostSyncer::processPost()` computes `$moderatorMessagingAllowed` from `freegle_group_ids` and defaults to **disallowed**: every TN post starts with mod messaging off unless the resolved group is explicitly present in `freegle_group_ids` (an absent/empty field means no consent was given, so it stays disallowed). This differs from the table-wide column default (allowed, for ordinary non-TN Freegle posts) — TN posts always pass an explicit boolean, so the column default never applies to them.
 - ✅ Storage added: `messages_groups.mod_messaging_allowed` (migration `2026_07_23_000001_add_mod_messaging_allowed_to_messages_groups`), boolean, defaults to `1` (allowed) at the schema level for non-TN rows.
 - ✅ `GroupPostIngestionService::ingest()`/`createMessage()` take `bool $modMessagingAllowed` and persist it on the `MessageGroup::create()` call. Deliberately **not** added to the shared `[WRITE] table=messages_groups` trace line, since `EmailApiParityTest` diffs that line byte-for-byte against the email path (which has no equivalent field) — logged separately via the existing `[POST-META]` tag instead.
 - ✅ Fixture/test coverage: `PostSyncerTest` covers absent field (disallowed), group in list (allowed), group not in list (disallowed); `GroupPostIngestionServiceTest` covers default persists true and explicit false persists.
-- ❌ **Deferred, not started**: the actual gate in a mod-messaging feature (ModTools UI/API) that reads `mod_messaging_allowed` before allowing a moderator to contact the poster directly. There is no existing "mod messages the poster directly" feature in ModTools to gate — the current mod chat UI is just the normal reply-to-poster thread, with no separate contact-poster action. Building the gate therefore means designing and building that feature from scratch (new endpoint + UI), which is out of scope until there's a concrete design/decision to build it. Only the storage and ingestion wiring exist so far.
+- ~~❌ **Deferred, not started**: the actual gate in a mod-messaging feature (ModTools UI/API) that reads `mod_messaging_allowed` before allowing a moderator to contact the poster directly. There is no existing "mod messages the poster directly" feature in ModTools to gate: the current mod chat UI is just the normal reply-to-poster thread, with no separate contact-poster action. Building the gate therefore means designing and building that feature from scratch (new endpoint + UI), which is out of scope until there's a concrete design/decision to build it. Only the storage and ingestion wiring exist so far.~~ ✅ **Overtaken (2026-12-09): the gate is built, and it no longer reads the post.** #1422 (stacked on #1013, so on master from 2026-09-25) added `iznik-server-go/modmessaging` and the ModTools changes that read `mod_messaging_allowed`. #1935 (merged 2026-10-30) then recorded a TN placement as an implicit membership, and #1976 (merged 2026-11-03) made contact a per-community decision from the membership. `modmessaging.MayContact` (`iznik-server-go/modmessaging/modmessaging.go:76`) refuses a new chat (`iznik-server-go/chat/chatroom.go:417`), Mail and standard messages (`iznik-server-go/membership/membership.go:213`) and a reply about a post (`iznik-server-go/message/message.go:3914`) to a TN member who has no Approved, non-implicit membership of that community. The post's flag now only marks an unaddressed post (`PostIsUnaddressed`, `modmessaging.go:36`), which gets no Edit, Blank Reply or standard messages. #2004 (merged 2026-11-08) lets moderators reply in a chat a member opened. See "Posts nobody chose" and "Contacting a TrashNothing member" in `docs/developers/reference/trashnothing.md`.
 
 ### Q. Parity check redesign — coverage-first, five-layer model ✅ complete (`TNParityCheckCommand` rewritten; logic extracted to `ParityComparer`; `EmailApiParityTest` rewritten with per-layer fixture coverage)
 
@@ -395,7 +460,7 @@ Byte-identical trace diffing can't express either of these — it fails the mome
 
 **Real-run observation — two distinct causes of Layer 1 misses, confirmed against live TN data (2026-07-29):**
 - **Boundary propagation lag** (self-resolving). The API path's own returned `max_date` can trail the query window's `to` by tens of seconds (e.g. one run returned `max_date=2026-07-29T18:41:54Z` against a `to` of `18:42:24Z`) — TN's public Posts API hadn't indexed the newest post(s) yet at query time. Confirmed self-resolving: re-running the identical `--date-min` window ~43 minutes later, the earlier boundary miss (`post_id=47081111`, "Rice cooker") was gone from the failure list. A production run on a schedule will simply pick these up next cycle — not a real regression.
-- **Persistent TN-side data gap** (not a Freegle bug, does not resolve with time). Three posts — `post_id=47081039` ("Chest of drawers", Newlyn TR18), `47081059` ("dfs grey cord sofa", Southport PR8), `47081073` ("Filing cabinet", Fleet Hampshire GU51) — were present in TN's partner email feed (`fd-post-log.csv`) but never appeared in TN's public Posts API at all, confirmed by re-running the same window ~43 minutes later with all pagination fetched (`page=1 count=50` + `page=2 count=38`, correctly terminated). Each is chronologically sandwiched between other posts that *did* sync correctly on both sides, ruling out a pagination or window-boundary explanation. This looks like a genuine completeness gap in TN's own public API relative to their partner email channel, worth raising with TN directly. Until/unless resolved on TN's side, expect a small, low, roughly-constant trickle of Layer 1 misses on real runs that are not Freegle regressions — worth keeping in mind when triaging a `tn:parity-check` failure so a handful of misses isn't mistaken for a code regression.
+- **Persistent TN-side data gap** (not a Freegle bug, does not resolve with time). Three posts — `post_id=47081039`, `47081059` and `47081073` — were present in TN's partner email feed (`fd-post-log.csv`) but never appeared in TN's public Posts API at all, confirmed by re-running the same window ~43 minutes later with all pagination fetched (`page=1 count=50` + `page=2 count=38`, correctly terminated). Each is chronologically sandwiched between other posts that *did* sync correctly on both sides, ruling out a pagination or window-boundary explanation. This looks like a genuine completeness gap in TN's own public API relative to their partner email channel, worth raising with TN directly. Until/unless resolved on TN's side, expect a small, low, roughly-constant trickle of Layer 1 misses on real runs that are not Freegle regressions — worth keeping in mind when triaging a `tn:parity-check` failure so a handful of misses isn't mistaken for a code regression.
 
 **Live-data testing infrastructure — email-path stub user creation.** ✅ **Implemented.** Testing `tn:parity-check` against real live TN data (not local fixtures) requires a real `groups` table with `polyindex` boundary data, plus real `users`/`users_emails`/`memberships` for the specific posters in the test window — without matching users, every email-path post dropped as `unknown-user` before ever reaching `createGroupPostMessage()`, never exercising that code path. The API path already handles this (`GroupPostIngestionService::findOrCreateUser()` stub-creates a user keyed on TN's numeric `fd_user_id`); the email path had no equivalent, and per the guiding constraint `IncomingMailService` can never be touched to add one.
   - Fix: `EmailReplaySyncer::ensureUserExists()` (new, test-harness-only — this syncer is explicitly "not a scheduled job... meant to be run once against a disposable test database", never real production traffic) stub-creates a user + Approved membership before calling `route()`, mirroring the API path's approach. Only creates a stub if no matching `users_emails` row already exists; never touches an existing user.
@@ -408,7 +473,7 @@ Byte-identical trace diffing can't express either of these — it fails the mome
   - `ParityComparer::dedupeApiCrosspostsAndReposts()` (new) groups API-side ingested posts (a messages row must exist — nothing to compare without one) by `(fromuser, subject, rounded lat, rounded lng)` and keeps only the earliest-dated `post_id` per group; every other `post_id` in that group is dropped entirely from `apiResults`/`apiMessages` before any layer is computed, not just from the Layer 2/ingestion-gain stats. Runs before `apiResultPostIds` is derived, so a dropped duplicate is invisible everywhere downstream.
   - No email-side equivalent needed: TN's partner email feed reuses the *same* `post_id` across a crosspost's emails (confirmed early in this project), so `parseResults()`'s post_id-keyed map already collapses email-side duplicates naturally.
   - New `computeLayers()` return key `apiDuplicatesDropped` (the dropped `post_id`s), surfaced in the report as its own informational section plus a summary count line, deliberately separate from the four layers (dedup happens before layer computation, so it's not really "Layer 0" — just a preprocessing step worth being visible about).
-  - Confirmed live on the exact window that raised the question: 1 genuine duplicate found and collapsed (`47102946`, a repost/crosspost of `47102938` "Electric sander," identical subject and coordinates) — correctly leaving every other same-coordinate cluster alone once their subjects were checked (e.g. four "gents/rayleigh mountain bike" listings at the same spot were genuinely different items posted close together, not TN duplicates), confirming the `(fromuser, subject, lat, lng)` key doesn't over-merge.
+  - Confirmed live on the exact window that raised the question: 1 genuine duplicate found and collapsed (`47102946`, a repost/crosspost of `47102938` "Electric sander," identical subject and coordinates) — correctly leaving every other same-coordinate cluster alone once their subjects were checked (for example four listings of similar bikes at the same spot were different items posted close together, not TN duplicates), confirming the `(fromuser, subject, lat, lng)` key doesn't over-merge.
 
 **Implementation notes**:
 - No changes needed in `GroupPostIngestionService` — every trace line needed is already emitted. One correction found in `IncomingMailService`/`EmailReplaySyncer`: see the Layer 1 note above (`[EMAIL-RESULT]`, not `[POST-RESULT]`, is the email path's reliable outcome marker).
@@ -484,7 +549,7 @@ Section Q's crosspost/repost dedup (`ParityComparer::dedupeApiCrosspostsAndRepos
   - Accepted consequence: `Dropped` will dominate a naive `count by (subtype)` panel, since TN emits one discarded copy per group per post. Filter on `routing_reason != "crosspost"` for outcome-mix comparisons. That is a dashboard-query concern, not a reason to log less.
   - **This invariant is now enforced structurally, not merely asserted**: emission is a single statement in `PostSyncer::processPost()` after `ingest()` returns, so a post cannot produce two entries — if `ingest()` throws, nothing was emitted and the catch emits once instead. `CapturesRoutedLokiEntries::onlyRoutedEntry()` additionally asserts exactly one entry in every test that reads the stream.
 - Two earlier candidate decisions are **closed as ruled out** by the email-path freeze, with their consequences recorded in I.5a and I.6: adding `tn_post_id` to the email-side entry (join instead via the FD msgid → `messages.tnpostid`, which only works for outcomes that created a message — everything else is aggregate-only), and having `EmailReplaySyncer` emit `logIncomingEmail()` (so Loki parity is checkable only against live production traffic, never from `tn:parity-check`).
-- See section P: the ModTools-side gate that reads `messages_groups.mod_messaging_allowed` before allowing a moderator to message a poster directly. Deliberately deferred — there's no existing contact-poster feature to gate, so this needs a concrete feature design before implementation, not just a wiring task.
+- ~~See section P: the ModTools-side gate that reads `messages_groups.mod_messaging_allowed` before allowing a moderator to message a poster directly. Deliberately deferred: there's no existing contact-poster feature to gate, so this needs a concrete feature design before implementation, not just a wiring task.~~ **Overtaken (2026-12-09):** the gate is built (#1422) and now reads the membership (#1935, #1976). See section P.
 
 ### S. Post-cutover coverage verification via the incoming email archive ✅ implemented
 
@@ -608,4 +673,4 @@ Note this is a *batch* stream entry, not a routed one — the same split section
 7. **Group lookup**: superseded by commit `676ed453b`, and again on 2026-11-08 (Discourse 10315): a post now goes on a community the member chose in `freegle_group_ids` (`PostSyncer::placement()`), and only a post that names none is placed by location as below. TN's `group_id` in API responses is TN's own opaque internal ID (not the Freegle `nameshort` originally assumed), and drifts out of step with Freegle's group boundaries, so it is never used for placement. `PostSyncer::processPost()` instead resolves the group from the post's lat/lng via `Location::groupsNear($lat, $lng, limit: 1)`, matching the member-placement logic. No config map exists from TN group IDs to Freegle groups. ✅
 8. **Duplicate detection in dry-run** — trace lines carry `would_be_duplicate=true` when a row with the same `tnpostid` already exists. ✅
 9. **Non-member group posting (API path)** — the group is chosen for the post via coordinates, not supplied by a member, so the email path's membership gate does not apply. See section P. ✅
-10. **Moderator-messaging consent storage** — `messages_groups.mod_messaging_allowed`, computed from TN's `freegle_group_ids`, defaults to disallowed for TN posts specifically. See section P. Gating logic in ModTools is not yet built. ✅ (storage/ingestion only)
+10. **Moderator-messaging consent storage**: `messages_groups.mod_messaging_allowed`, computed from TN's `freegle_group_ids`, defaults to disallowed for TN posts specifically. See section P. ~~Gating logic in ModTools is not yet built.~~ The gate is built (#1422) and now reads the membership (#1935, #1976). ✅

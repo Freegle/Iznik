@@ -1,5 +1,10 @@
 # Support Helper — investigation flowcharts (ai-flower)
 
+Status (2026-12-09): not on master. Master's support helper does not use a flow engine: it runs a
+bounded first pass with claim checks (#1911, #1998, #2001). The flow engine was built on a branch
+that was never merged (`feature/ai-support-helper-rebuild`, still on origin). This plan is kept for
+its split of reports into three families and its catalogue of flows.
+
 Design for turning the AI Support Helper from a free-roaming agent into a set of
 **constrained investigation flowcharts** built on `ai-flower`
 (`github:freegle/ai-flower`). Full flow set designed here first, then built.
@@ -7,7 +12,7 @@ Design for turning the AI Support Helper from a free-roaming agent into a set of
 ## Why (the problem this solves)
 
 The current helper is one big system prompt + a bag of tools, and it reasons freely.
-That confabulates: e.g. it told support a member's posts were held on NewhamFreegle
+That confabulates: e.g. it told support a member's posts were held on one community
 because of a "replied to posts 16 miles apart" review flag — but that flag had
 `reviewedat` set (reviewed and **cleared** in Dec 2025) and `ourPostingStatus` was NULL
 on that group exactly like all their other groups. A knowledgeable interlocutor
