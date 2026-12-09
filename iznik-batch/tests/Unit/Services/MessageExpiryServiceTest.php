@@ -1068,12 +1068,12 @@ class MessageExpiryServiceTest extends TestCase
         MessageOutcome::create([
             'msgid' => $message->id,
             'outcome' => MessageOutcome::OUTCOME_EXPIRED,
-            'timestamp' => now()->subHours(2),
+            'timestamp' => now()->subDays(3),
         ]);
         MessageOutcome::create([
             'msgid' => $message->id,
             'outcome' => MessageOutcome::OUTCOME_TAKEN,
-            'timestamp' => now()->subHour(),
+            'timestamp' => now()->subDays(2),
         ]);
 
         $this->service->processExpiredFromSpatialIndex();
