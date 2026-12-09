@@ -30,8 +30,8 @@ class MessageExpiryService
 
     /**
      * Whole days an Expired outcome is left in place. The Extend link in the deadline email works by
-     * removing it. The grace is counted in calendar days: an Expired outcome is left for the rest of
-     * the day it was written, and the age pass acts on it from the first run on a later day.
+     * removing it. The grace is counted in calendar days: an Expired outcome is left until the
+     * first run after midnight on the day it was written, so with the nightly run a member has about a day.
      */
     public const EXPIRED_GRACE_DAYS = 1;
 
