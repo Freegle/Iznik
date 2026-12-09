@@ -154,7 +154,8 @@ Needs Node 22.13 or later (it uses the built-in SQLite).
 ```sh
 npm ci                                  # the Agent SDK and zod; the tests do not need them
 node bin/frontline.mjs sync             # code tree, docs index, wiki index, category list
-node bin/frontline.mjs backfill 100     # optional: start 100 posts back, to try it
+node bin/frontline.mjs lap              # the first lap reads the last month as background and looks at nothing
+node bin/frontline.mjs backfill 100     # optional: read the last 100 posts again as if new, to try it
 node bin/frontline.mjs lap              # one lap
 node bin/frontline.mjs run              # sync now and every 6 hours, a lap every FRONTLINE_LAP_SECONDS
 ```

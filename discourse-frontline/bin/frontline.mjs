@@ -75,6 +75,8 @@ const commands = {
   /** Start the cursor N posts back, to try the helper on recent posts. */
   async backfill() {
     const d = db()
+    // The first lap is the one that reads the last month as background; a cursor set here first would skip it.
+    if (getKv(d, 'cursor', null) === null) throw new Error('run one lap first: it reads the last month as background and looks at nothing')
     const latest = await createDiscourse(cfg).latestPostId()
     const from = Math.max(0, latest - Number(args[0] ?? 100))
     rewind(d, from)
