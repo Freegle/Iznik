@@ -208,17 +208,21 @@ for posts on the volunteer forum. The helper reads new posts and drafts a short,
 when one might help. It is only a suggestion. **Nothing is posted to the forum until you press
 Send.** Suggestions are kept for a month and then removed.
 
-Each card shows the topic, who wrote the post, an extract of it, and the suggested reply in a box
-you can edit. Under it, "Why" says what the helper was trying to do, and links show where it
-looked. A label says whether the reply answers, asks a question or suggests the support mailbox.
+Each card shows the topic, who wrote the post, an extract of it, the short quote the reply will
+carry, and the suggested reply in a box you can edit. If the topic has had new posts since the
+suggestion was written, the card says how many. Under the box, "Why" says what the helper was trying to do, and links show where it
+looked. A label says whether the reply answers, asks a question or suggests the support mailbox. The
+**Waiting** view shows what needs a decision, and **Last month** also shows what was sent,
+discarded or replaced.
 If the writer is on the support team or the Geeks, the card says so. The helper will not point
 them at the mailbox, but may still reply, because they may be asking about their own community or
 may have something wrong.
 
-- **Send** posts your text to the forum, as the helper's account. It checks the text again first,
-  and checks that nobody has posted in the topic since the suggestion was written. If they have,
-  you are told how many new posts there are, and you can look at the topic and use **Send
-  anyway**.
+- **Send** posts your text to the forum, as the helper's account, with a short quote of the post
+  it answers. It checks your text again first, so you cannot add a link, an email address other
+  than the support one, an `@` mention or a phone number. It also checks that the topic is open
+  and that nobody has posted in it since the suggestion was written. If they have, you are told
+  how many new posts there are, and you can look at the topic and use **Send anyway**.
 - **Discard** throws the suggestion away. Do this for anything that is wrong or not needed.
 - **Copy** copies the text so you can post it yourself, for instance if you want to answer under
   your own name.
@@ -227,7 +231,9 @@ A yellow warning on a card means the helper is not sure about something: a link 
 check, a reply that is hard to read, something that sounds like a promise, or a stock phrase. Read
 those carefully. A note that an earlier attempt to send was not confirmed means the forum did not
 say whether the reply went out. Open the topic and look before you try again, so it is not posted
-twice. If the tab says the forum helper has not run for a while, no new suggestions are arriving.
+twice. Send is switched off on that card for a minute, to give the forum time to catch up. If the
+helper itself posts in a topic, or the conversation moves on, the suggestion is removed from the
+waiting list. If the tab says the forum helper has not run for a while, no new suggestions are arriving.
 Tell the developers.
 
 This one is for the Admin system role only, and is not in the menu for anyone else:
