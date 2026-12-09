@@ -147,13 +147,16 @@ describe('BulkItemsInterest', () => {
     w.vm.picks[10].checked = true
     w.vm.picks[10].quantity = 1
     await nextTick()
-    await expect(w.vm.submit()).resolves.toBeUndefined()
+    const done = vi.fn()
+    await expect(w.vm.submit(done)).resolves.toBeUndefined()
     await nextTick()
     expect(w.vm.validationError).toBe("You can't reply to this post.")
     expect(w.emitted('validation').pop()).toEqual([
       "You can't reply to this post.",
     ])
     expect(w.emitted('submitted')?.pop()).not.toEqual([true])
+    // A caller's spinner is told the attempt is over.
+    expect(done).toHaveBeenCalledTimes(1)
   })
 
   it('still throws any other failure of the interest call', async () => {

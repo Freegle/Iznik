@@ -412,6 +412,7 @@ async function submit(callback) {
     } catch (e) {
       if (!isReplyRefusedError(e)) throw e
       refused.value = true
+      if (callback) callback()
       return
     }
     submitted.value = true
