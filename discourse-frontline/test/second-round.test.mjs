@@ -272,3 +272,14 @@ test('only the place of our own address is blanked before the @name check', () =
   assert.equal(drop('Write to geeks@ilovefreegle.org and @geeks@ilovefreegle.org.x'), 'mention')
   assert.equal(checkDraft({ text: 'Write to geeks@ilovefreegle.org, or (support@ilovefreegle.org).', post: { text: 'x' }, cfg }).ok, true)
 })
+
+test('only ASCII letters are folded when a top-level name or our own domain is matched', () => {
+  const cfg = { supportAddress: 'support@ilovefreegle.org', linkHosts: ['www.ilovefreegle.org'] }
+  const check = (text, authorInsider = false) => checkDraft({ text, post: { text: 'x' }, authorInsider, cfg })
+  assert.equal(check('see evil.\u0130o now').ok, true)
+  assert.equal(check('Write to helper@\u0130lovefreegle.org').drop, 'email-address')
+  assert.equal(check('Write to HELPER@ILOVEFREEGLE.ORG').ok, true)
+  assert.equal(check('see evil.COM now').drop, 'link-not-allowed')
+  assert.equal(check('visit cafe\u0301.com today').drop, 'link-not-allowed')
+  assert.equal(check('You could email SUPPORT@ILOVEFREEGLE.ORG about it.', true).drop, 'support-to-insider')
+})

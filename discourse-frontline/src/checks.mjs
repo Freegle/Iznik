@@ -31,9 +31,9 @@ const WWW_RE = /\bwww\.[^\s<>[\]"']+/giu
 const MD_TARGET = /\]\(\s*([^)\s]*)/gu
 const PROTOCOL_RELATIVE = /(^|[\s(])\/\/[A-Za-z0-9]/u
 // A bare domain is what the forum would turn into a link. Each maximal run of dotted labels (in
-// letters and digits of any script, since the forum links accented hosts too) is read
+// letters, accents and digits of any script, since the forum links accented hosts too) is read
 // in code (bareDomainCandidates), the same way as in the Go checker.
-const DOMAIN_RUN = /[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu
+const DOMAIN_RUN = /[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+/gu
 const BARE_TLDS = new Set(['com', 'net', 'org', 'io', 'onion', 'co', 'tv', 'ru', 'cn', 'us', 'uk', 'me', 'de', 'fr', 'fi', 'gov'])
 const DOMAIN_PREFIX = /[A-Za-z0-9@._%+/:-]/u
 const PATH_END = /[\t\n\f\r\v <>[\]"']/u
@@ -132,6 +132,10 @@ export function allowedUrl(raw, linkHosts) {
   return !path.split('/').some((seg) => seg === '.' || seg === '..')
 }
 
+// Lowercases A to Z and nothing else. Full Unicode lowercasing would turn a look-alike such as the
+// dotted capital I into an ASCII letter, and JavaScript and Go do not agree on how.
+const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase())
+
 const trimUrl = (s) => s.replace(/[.,;:!?)]+$/, '')
 
 /** Whether the text holds a forum markup tag in square brackets. */
@@ -157,7 +161,7 @@ function bareDomainCandidates(text) {
     const labels = m[0].split('.')
     const end = m.index + m[0].length
     for (let i = 1; i < labels.length; i++) {
-      if (!BARE_TLDS.has(labels[i].toLowerCase())) continue
+      if (!BARE_TLDS.has(asciiLower(labels[i]))) continue
       let cand = labels.slice(0, i + 1).join('.')
       if (i === labels.length - 1 && text[end] === '/') {
         let stop = end
@@ -196,7 +200,7 @@ export function hardFailure(text, { authorInsider = false, cfg }) {
     if (!token.includes('@')) continue
     const bare = token.replace(EDGE_PUNCTUATION, '')
     if (!EMAIL_SHAPE.test(bare)) continue
-    if (!bare.toLowerCase().endsWith(OWN_ADDRESS_END)) return 'email-address'
+    if (!asciiLower(bare).endsWith(OWN_ADDRESS_END)) return 'email-address'
     const at = m.index + token.indexOf(bare)
     rest += text.slice(last, at) + ' '.repeat(bare.length)
     last = at + bare.length
@@ -205,7 +209,7 @@ export function hardFailure(text, { authorInsider = false, cfg }) {
   if (MENTION.test(rest)) return 'mention'
   if (PHONE.test(text)) return 'phone-number'
   if (authorInsider) {
-    if (cfg.supportAddress && text.toLowerCase().includes(cfg.supportAddress.toLowerCase())) return 'support-to-insider'
+    if (cfg.supportAddress && asciiLower(text).includes(asciiLower(cfg.supportAddress))) return 'support-to-insider'
     if (SUPPORT_PHRASES.some((p) => p.test(text))) return 'support-to-insider'
   }
   return null

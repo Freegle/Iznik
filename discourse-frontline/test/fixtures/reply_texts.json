@@ -637,6 +637,30 @@
       "text": "Write to geeks@ilovefreegle.org and @geeks@ilovefreegle.org.x",
       "authorTeam": false,
       "ok": false
+    },
+    {
+      "name": "a dotted capital I is not folded into a top-level name",
+      "text": "see evil.İo now",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "a look-alike of our domain is not our address",
+      "text": "Write to helper@İlovefreegle.org",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "our address in capitals",
+      "text": "Write to HELPER@ILOVEFREEGLE.ORG",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "bare domain with a combining accent",
+      "text": "visit café.com today",
+      "authorTeam": false,
+      "ok": false
     }
   ]
 }
