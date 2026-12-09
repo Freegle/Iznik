@@ -237,7 +237,7 @@ class ChatProcessServiceTest extends TestCase
     /**
      * Send a reply to a post and return whether it was delivered.
      *
-     * @param  array<int, array{ban?: bool, member?: bool, deleted?: int}>  $groups  one entry per community of the
+     * @param  array<int, array{ban?: bool, member?: bool, collection?: string, deleted?: int}>  $groups  one entry per community of the
      *                                                                              post: the first is the home community
      */
     private function replyIsDelivered(array $groups): bool
@@ -262,7 +262,7 @@ class ChatProcessServiceTest extends TestCase
                 ]);
             }
             if (!empty($spec['member'])) {
-                $this->createMembership($replier, $group);
+                $this->createMembership($replier, $group, ['collection' => $spec['collection'] ?? 'Approved']);
             }
             if (!empty($spec['ban'])) {
                 DB::table('users_banned')->insert([
@@ -299,6 +299,11 @@ class ChatProcessServiceTest extends TestCase
     public function test_reply_rule_case_5_banned_at_home_and_a_member_of_the_rippled_copy_is_allowed(): void
     {
         $this->assertTrue($this->replyIsDelivered([['ban' => true], ['member' => true]]));
+    }
+
+    public function test_reply_rule_a_membership_that_is_not_approved_does_not_count_as_somewhere_they_may_reply(): void
+    {
+        $this->assertFalse($this->replyIsDelivered([['ban' => true], ['member' => true, 'collection' => 'Pending']]));
     }
 
     public function test_reply_rule_case_6_a_withdrawn_copy_does_not_count_as_somewhere_they_may_reply(): void
