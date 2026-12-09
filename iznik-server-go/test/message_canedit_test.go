@@ -3,6 +3,8 @@ package test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -92,4 +94,84 @@ func TestMessageCaneditAbsentWhenSettingIsOnOrMissing(t *testing.T) {
 	msgID, posterID, _ = caneditFixture(t, "canedit_none", "MODERATED", "JSON_OBJECT('other', 1)")
 	_, present = caneditAsSeenBy(t, posterID, msgID)
 	assert.False(t, present, "setting missing")
+}
+
+// A page of the poster's own posts is answered together: only the posts whose community stops moderated members
+// editing are told, and not the posts on a community that allows it, one the poster moderates, or another member's.
+func TestMessageCaneditForSeveralOwnedPostsTellsOnlyTheLockedOnes(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("canedit_many")
+	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
+
+	post := func(name, settingsJSON string, role string, owner uint64) uint64 {
+		gid := CreateTestGroup(t, prefix+name)
+		CreateTestMembership(t, owner, gid, role)
+		db.Exec("UPDATE memberships SET ourPostingStatus = 'MODERATED' WHERE userid = ? AND groupid = ?", owner, gid)
+		db.Exec("UPDATE `groups` SET settings = "+settingsJSON+" WHERE id = ?", gid)
+		return CreateTestMessage(t, owner, gid, "OFFER: Stool "+prefix+name, 55.0, -1.0)
+	}
+	lockedA := post("_a", editingOffSettings, utils.ROLE_MEMBER, posterID)
+	lockedB := post("_b", editingOffSettings, utils.ROLE_MEMBER, posterID)
+	allowed := post("_c", "JSON_OBJECT('allowedits', JSON_OBJECT('moderated', 1, 'group', 1))", utils.ROLE_MEMBER, posterID)
+	modded := post("_d", editingOffSettings, utils.ROLE_MODERATOR, posterID)
+	others := post("_e", editingOffSettings, utils.ROLE_MEMBER, otherID)
+
+	ids := []string{fmt.Sprint(lockedA), fmt.Sprint(lockedB), fmt.Sprint(allowed), fmt.Sprint(modded), fmt.Sprint(others)}
+	msgs := message.GetMessagesByIds(posterID, ids, false)
+	require.Len(t, msgs, 5)
+
+	for _, m := range msgs {
+		switch m.ID {
+		case lockedA, lockedB:
+			if assert.NotNil(t, m.Canedit, "post %d is locked", m.ID) {
+				assert.False(t, *m.Canedit)
+			}
+		default:
+			assert.Nil(t, m.Canedit, "post %d is not locked for the viewer", m.ID)
+		}
+	}
+}
+
+// Only the Approved copy counts: a post still waiting in Pending on the community can be edited.
+func TestMessageCaneditAbsentForAPendingCopy(t *testing.T) {
+	msgID, posterID, groupID := caneditFixture(t, "canedit_pending", "MODERATED", editingOffSettings)
+	database.DBConn.Exec("UPDATE messages_groups SET collection = 'Pending' WHERE msgid = ? AND groupid = ?", msgID, groupID)
+
+	_, present := caneditAsSeenBy(t, posterID, msgID)
+	assert.False(t, present)
+}
+
+// Only a community the post was posted to counts: a rippled-in copy on a neighbour that stops moderated members
+// editing, where the poster is moderated, does not lock the post at home.
+func TestMessageCaneditAbsentForAStricterRippledInNeighbour(t *testing.T) {
+	db := database.DBConn
+	msgID, posterID, _ := caneditFixture(t, "canedit_rippled", "MODERATED", "")
+	neighbourID := CreateTestGroup(t, uniquePrefix("canedit_rippled_n"))
+	CreateTestMembership(t, posterID, neighbourID, utils.ROLE_MEMBER)
+	db.Exec("UPDATE memberships SET ourPostingStatus = 'MODERATED' WHERE userid = ? AND groupid = ?", posterID, neighbourID)
+	db.Exec("UPDATE `groups` SET settings = "+editingOffSettings+" WHERE id = ?", neighbourID)
+	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, autoreposts, rippled_in) "+
+		"VALUES (?, ?, NOW(), 'Approved', 0, 1)", msgID, neighbourID)
+
+	_, present := caneditAsSeenBy(t, posterID, msgID)
+	assert.False(t, present)
+}
+
+// A poster with no membership of the community counts as moderated, as for a new post: while the community stops
+// moderated members editing, their live post is locked, in the field and in a PATCH of its text.
+func TestMessageCaneditFalseForPosterWithNoMembershipOfTheCommunity(t *testing.T) {
+	db := database.DBConn
+	msgID, posterID, groupID := caneditFixture(t, "canedit_nomember", "UNMODERATED", editingOffSettings)
+	db.Exec("DELETE FROM memberships WHERE userid = ? AND groupid = ?", posterID, groupID)
+
+	v, present := caneditAsSeenBy(t, posterID, msgID)
+	require.True(t, present)
+	assert.Equal(t, false, v)
+
+	body := fmt.Sprintf(`{"id":%d,"textbody":"edited text"}`, msgID)
+	req := httptest.NewRequest("PATCH", "/api/message?jwt="+getToken(t, posterID), strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, 403, resp.StatusCode)
 }
