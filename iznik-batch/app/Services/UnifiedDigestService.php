@@ -853,6 +853,7 @@ class UnifiedDigestService
                  LEFT JOIN locations l ON l.id = u.lastlocation
                  WHERE mr.msgid = ?
                    AND mr.status <> 'held'
+                   AND ms.collection = 'Approved' AND ms.deleted IS NULL
                    AND NOT EXISTS (
                          SELECT 1 FROM messages_outcomes mo
                          WHERE mo.msgid = mr.msgid AND mo.outcome IN ('Taken', 'Received', 'Withdrawn')
@@ -872,7 +873,7 @@ class UnifiedDigestService
                        )",
                 array_merge(
                     $primaryParams,
-                    [-1, $msgid, now()->subDays(90)],
+                    [-1, $msgid, now()->subSeconds(365 * 12 * 3600)],
                     $onlyParams,
                     [$eligibleWindow],
                     $sinceParams,

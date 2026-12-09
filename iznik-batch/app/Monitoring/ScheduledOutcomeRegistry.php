@@ -286,7 +286,7 @@ class ScheduledOutcomeRegistry
                     ->whereNull('messages.heldby')
                     ->whereNotNull('messages.fromuser')
                     ->whereNull('u.deleted'),
-                key: 'msgid',
+                key: 'id',
             ))
                 ->describedAs('Content-check moderation queue not backing up')
                 ->inCategory('cursor-staleness'),

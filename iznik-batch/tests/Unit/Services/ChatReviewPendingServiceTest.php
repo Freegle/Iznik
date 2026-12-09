@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Services;
 
+use App\Services\ChatProcessService;
 use App\Services\ChatReviewPendingService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;

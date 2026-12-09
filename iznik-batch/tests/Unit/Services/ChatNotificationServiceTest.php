@@ -3,6 +3,7 @@
 namespace Tests\Unit\Services;
 
 use App\Mail\Chat\ChatNotification;
+use App\Models\ChatMessage;
 use App\Models\ChatRoom;
 use App\Models\ChatRoster;
 use App\Models\User;
