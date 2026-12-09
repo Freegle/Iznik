@@ -9,6 +9,7 @@ import (
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // A reply held with two photos has three rows, one for the reply and one for each photo, so that the photos are
@@ -58,4 +59,115 @@ func TestRipplingMetricsHeldReplyWithPhotosCountsOnce(t *testing.T) {
 	defer db.Exec("DELETE FROM rippling_held_replies WHERE chatmsgid IN (?, ?, ?)", reply, photo1, photo2)
 
 	assert.Equal(t, before+1, heldCount(), "a reply with two photos is one held reply")
+}
+
+// holdReplyWithTwoPhotos files a held reply on msgID with two photos, each with its own chat message and held row, and
+// returns the three chat message ids. The held rows are backdated so they sit inside every window the reports read.
+func holdReplyWithTwoPhotos(t *testing.T, msgID, posterID, replierID uint64, source string) []uint64 {
+	t.Helper()
+	db := database.DBConn
+
+	chatID := CreateTestChatRoom(t, replierID, &posterID, nil, "User2User")
+	ids := []uint64{replyInRoom(t, chatID, msgID, replierID, heldMinutesAgo)}
+	for i := 0; i < 2; i++ {
+		db.Exec("INSERT INTO chat_messages (chatid, userid, message, type, date, reviewrequired, processingrequired, processingsuccessful) "+
+			"VALUES (?, ?, 'photo', 'Image', NOW() - INTERVAL ? MINUTE, 0, 0, 1)", chatID, replierID, heldMinutesAgo)
+		var id uint64
+		db.Raw("SELECT id FROM chat_messages WHERE chatid = ? ORDER BY id DESC LIMIT 1", chatID).Scan(&id)
+		ids = append(ids, id)
+	}
+
+	for _, id := range ids {
+		res := db.Exec("INSERT INTO rippling_held_replies (chatid, chatmsgid, msgid, replieruserid, source, status, created_at) "+
+			"VALUES (?, ?, ?, ?, ?, 'held', NOW() - INTERVAL ? MINUTE)", chatID, id, msgID, replierID, source, heldMinutesAgo)
+		require.NoError(t, res.Error)
+	}
+	t.Cleanup(func() {
+		db.Exec("DELETE FROM rippling_held_replies WHERE msgid = ?", msgID)
+		db.Exec("DELETE FROM chat_messages WHERE id IN (?, ?, ?)", ids[0], ids[1], ids[2])
+	})
+
+	return ids
+}
+
+// The density report counts a held reply with two photos once.
+func TestRipplingDensityHeldReplyWithPhotosCountsOnce(t *testing.T) {
+	prefix := uniquePrefix("densityphoto")
+	adminID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_SUPPORT)
+	_, token := CreateTestSession(t, adminID)
+	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	replierID := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
+	groupID := CreateTestGroup(t, prefix)
+	msgID := CreateTestMessage(t, posterID, groupID, prefix+" shelf", 51.5, -0.1)
+
+	const band = "tdphoto"
+	db := database.DBConn
+	db.Exec("DELETE FROM rippling_reach WHERE density_band = ?", band)
+	t.Cleanup(func() { db.Exec("DELETE FROM rippling_reach WHERE density_band = ?", band) })
+	mustExec(t, reachInsert, msgID, 4000, 19, band, 1.25, 20, insideWindow())
+
+	holdReplyWithTwoPhotos(t, msgID, posterID, replierID, "web")
+
+	row := bandRow(t, token, band)
+	if assert.NotNil(t, row, "the band must appear") {
+		assert.Equal(t, float64(1), row["held"], "a reply with two photos is one held reply")
+	}
+}
+
+// The analytics report counts a held reply with two photos once.
+func TestRipplingAnalyticsHeldReplyWithPhotosCountsOnce(t *testing.T) {
+	prefix := uniquePrefix("analyticsphoto")
+	adminID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_SUPPORT)
+	_, token := CreateTestSession(t, adminID)
+	groupID := CreateTestGroup(t, prefix)
+	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	replierID := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, replierID, groupID, utils.ROLE_MEMBER)
+
+	heldReplies := func() float64 {
+		resp, err := getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/rippling/analytics?jwt=%s&stratum=rural", token), nil), 30000)
+		require.NoError(t, err)
+		var body map[string]interface{}
+		json.Unmarshal(rsp(resp), &body)
+		return body["section1"].(map[string]interface{})["held_replies"].(float64)
+	}
+
+	msgID := seedHeldSplitPost(t, posterID, groupID, "OFFER: analytics held photo")
+	t.Cleanup(func() { database.DBConn.Exec("DELETE FROM rippling_reach WHERE msgid = ?", msgID) })
+	before := heldReplies()
+
+	holdReplyWithTwoPhotos(t, msgID, posterID, replierID, "web")
+
+	assert.Equal(t, before+1, heldReplies(), "a reply with two photos is one held reply")
+}
+
+// The by-source breakdown counts a held reply with two photos once.
+func TestRipplingMetricsHeldBySourceWithPhotosCountsOnce(t *testing.T) {
+	prefix := uniquePrefix("sourcephoto")
+	adminID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_SUPPORT)
+	_, token := CreateTestSession(t, adminID)
+	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	replierID := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
+	groupID := CreateTestGroup(t, prefix)
+	msgID := CreateTestMessage(t, posterID, groupID, "OFFER: by source photo", 51.5, -0.1)
+
+	heldFrom := func() float64 {
+		resp, _ := getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/rippling/metrics?jwt=%s", token), nil))
+		var result map[string]interface{}
+		json.Unmarshal(rsp(resp), &result)
+		rows, _ := result["held_reply_by_source"].([]interface{})
+		for _, row := range rows {
+			m, ok := row.(map[string]interface{})
+			if ok && m["source"] == "tn" && m["status"] == "held" {
+				return m["count"].(float64)
+			}
+		}
+		return 0
+	}
+
+	before := heldFrom()
+	holdReplyWithTwoPhotos(t, msgID, posterID, replierID, "tn")
+
+	assert.Equal(t, before+1, heldFrom(), "a reply with two photos is one held reply")
 }
