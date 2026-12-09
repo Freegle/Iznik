@@ -13,8 +13,8 @@ const redirectsFile = readFileSync(join(ROOT, 'public', '_redirects'), 'utf8')
 const LEGACY = [
   ['/mygroups', '/browse'],
   ['/mygroups/*', '/browse'],
-  ['/groups', '/explore'],
-  ['/groups/*', '/explore'],
+  ['/groups', '/browse'],
+  ['/groups/*', '/browse'],
   ['/search', '/browse'],
   ['/ask/search', '/browse'],
   ['/offer', '/give'],

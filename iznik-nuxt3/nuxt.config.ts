@@ -221,8 +221,8 @@ export default defineNuxtConfig({
     // results and mail already sent. Each was seen as a 404 in Sentry (NUXT3-DC6 family). On Netlify
     // public/_redirects answers first, at the edge (and holds /mygroups, which it already had); these
     // cover hosts that do not read that file.
-    '/groups': { redirect: { to: '/explore', statusCode: 301 } },
-    '/groups/**': { redirect: { to: '/explore', statusCode: 301 } },
+    '/groups': { redirect: { to: '/browse', statusCode: 301 } },
+    '/groups/**': { redirect: { to: '/browse', statusCode: 301 } },
     '/search': { redirect: { to: '/browse', statusCode: 301 } },
     '/ask/search': { redirect: { to: '/browse', statusCode: 301 } },
     '/offer': { redirect: { to: '/give', statusCode: 301 } },

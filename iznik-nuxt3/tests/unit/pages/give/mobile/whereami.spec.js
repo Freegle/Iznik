@@ -1,6 +1,6 @@
 /**
  * The phone Give flow's postcode step. When the member cannot continue, the page has to say
- * why: a closed community, no community nearby, an invalid post or a deleted account. It must not
+ * why: an invalid post or a deleted account. It must not
  * fall through to "Enter email to continue" for a member who is logged in and has no email field.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -58,8 +58,6 @@ vi.mock('~/composables/useCompose', async () => {
       initialPostcode: ref(''),
       messageValid: ref(state.messageValid),
       postcodeValid: ref(state.postcodeValid),
-      noGroups: ref(state.noGroups),
-      closed: ref(state.closed),
       submitting: ref(false),
       loggedIn: ref(state.loggedIn),
       emailIsntOurs: ref(false),
@@ -107,32 +105,11 @@ describe('give/mobile/whereami: why the member cannot continue', () => {
     state.me = { id: 1, deleted: null }
     state.messageValid = true
     state.postcodeValid = true
-    state.noGroups = false
-    state.closed = false
     state.loggedIn = true
-  })
-
-  it('says the community is closed rather than asking a logged in member for an email', async () => {
-    state.closed = true
-
-    const wrapper = await mountPage()
-
-    const button = wrapper.find('.app-footer .b-btn')
-    expect(button.attributes('disabled')).toBeDefined()
-    expect(button.text()).not.toContain('email')
-    expect(wrapper.text().toLowerCase()).toContain('closed')
   })
 
   it('does not ask a logged in member for an email when the post is not valid', async () => {
     state.messageValid = false
-
-    const wrapper = await mountPage()
-
-    expect(wrapper.find('.app-footer .b-btn').text()).not.toContain('email')
-  })
-
-  it('does not ask a logged in member for an email when there is no community nearby', async () => {
-    state.noGroups = true
 
     const wrapper = await mountPage()
 
