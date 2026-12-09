@@ -1127,10 +1127,24 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 
 	// canedit is worked out only for posts the viewer owns, so other reads cost nothing extra.
 	if myid > 0 {
-		cannotEdit := false
+		var owned []uint64
 		for ix := range messages {
-			if messages[ix].Fromuser == myid && moderatedMemberMayNotEdit(db, myid, messages[ix].ID) && !isModForMessage(db, myid, messages[ix].ID) {
-				messages[ix].Canedit = &cannotEdit
+			if messages[ix].Fromuser == myid {
+				owned = append(owned, messages[ix].ID)
+			}
+		}
+		if len(owned) > 0 {
+			locked := moderatedMembersMayNotEdit(db, myid, owned)
+			if len(locked) > 0 {
+				for id := range moderatesAnyCommunityOf(db, myid, locked) {
+					delete(locked, id)
+				}
+			}
+			cannotEdit := false
+			for ix := range messages {
+				if locked[messages[ix].ID] {
+					messages[ix].Canedit = &cannotEdit
+				}
 			}
 		}
 	}
@@ -3273,22 +3287,68 @@ func clipReachCellsOnly(db *gorm.DB, msgid, gid uint64) {
 
 // moderatedMemberMayNotEdit reports whether the poster is moderated on a community where the post
 // is live and the community's "Moderated members can edit?" setting is No. A missing setting means
-// Yes. "Moderated" is postingWouldBeModerated, the same test that holds a new post in Pending.
+// Yes. "Moderated" is the test that holds a new post in Pending (postingModerated), so a poster
+// with no membership of the community counts as moderated there, as for a new post: a member who
+// has left a community cannot edit their live post on it while the setting is No.
 // Only communities the post was posted to are asked (rippled_in = 0): a copy that rippled in to a
 // neighbour has no posting status for the poster there, and the neighbour's setting is not theirs.
 func moderatedMemberMayNotEdit(db *gorm.DB, posterid, msgid uint64) bool {
-	var groupIDs []uint64
+	return moderatedMembersMayNotEdit(db, posterid, []uint64{msgid})[msgid]
+}
+
+// moderatedMembersMayNotEdit answers moderatedMemberMayNotEdit for several of one poster's posts in
+// one query. The result holds the posts that may not be edited.
+func moderatedMembersMayNotEdit(db *gorm.DB, posterid uint64, msgids []uint64) map[uint64]bool {
+	locked := map[uint64]bool{}
+	if len(msgids) == 0 {
+		return locked
+	}
+
+	var rows []struct {
+		Msgid     uint64
+		Moderated string
+		Closed    string
+		Ps        *string
+	}
 	db.Table("messages_groups mg").
+		Select("mg.msgid AS msgid, "+postingFlagsSelect+", ms.ourPostingStatus AS ps").
 		Joins("JOIN `groups` g ON g.id = mg.groupid").
-		Where("mg.msgid = ? AND mg.collection = ? AND mg.deleted = 0 AND mg.rippled_in = 0", msgid, utils.COLLECTION_APPROVED).
+		Joins("LEFT JOIN memberships ms ON ms.groupid = mg.groupid AND ms.userid = ?", posterid).
+		Where("mg.msgid IN (?) AND mg.collection = ? AND mg.deleted = 0 AND mg.rippled_in = 0", msgids, utils.COLLECTION_APPROVED).
 		Where("JSON_UNQUOTE(JSON_EXTRACT(g.settings, '$.allowedits.moderated')) IN ('0', 'false')").
-		Pluck("mg.groupid", &groupIDs)
-	for _, gid := range groupIDs {
-		if postingWouldBeModerated(posterid, gid) {
-			return true
+		Scan(&rows)
+	for _, r := range rows {
+		if postingModerated(r.Moderated, r.Closed, r.Ps) {
+			locked[r.Msgid] = true
 		}
 	}
-	return false
+	return locked
+}
+
+// moderatesAnyCommunityOf returns the posts of the set that the user moderates a community of, or all
+// of them for an admin or support. It is isModForMessage for a set of posts, in one query.
+func moderatesAnyCommunityOf(db *gorm.DB, userid uint64, msgids map[uint64]bool) map[uint64]bool {
+	mods := map[uint64]bool{}
+	if auth.IsAdminOrSupport(userid) {
+		for id := range msgids {
+			mods[id] = true
+		}
+		return mods
+	}
+
+	ids := make([]uint64, 0, len(msgids))
+	for id := range msgids {
+		ids = append(ids, id)
+	}
+	var modOf []uint64
+	db.Table("messages_groups mg").
+		Joins("JOIN memberships m ON m.groupid = mg.groupid").
+		Where("mg.msgid IN (?) AND m.userid = ? AND m.role IN (?, ?)", ids, userid, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
+		Distinct().Pluck("mg.msgid", &modOf)
+	for _, id := range modOf {
+		mods[id] = true
+	}
+	return mods
 }
 
 // patchChangesContent reports whether a PATCH changes what the post says. The edit form sends every
@@ -5976,19 +6036,29 @@ func ResolveOnBehalfPosting(author uint64) (*OnBehalfPosting, error) {
 func postingWouldBeModerated(author uint64, groupid uint64) bool {
 	db := database.DBConn
 
-	// Each flag is stored as 1 or as the JSON value true.
 	var flags struct {
 		Moderated string
 		Closed    string
 	}
-	db.Table("groups").Select("COALESCE(JSON_UNQUOTE(JSON_EXTRACT(settings, '$.moderated')), '0') AS moderated, "+
-		"COALESCE(JSON_UNQUOTE(JSON_EXTRACT(settings, '$.closed')), '0') AS closed").Where("id = ?", groupid).Scan(&flags)
-	if flags.Moderated == "1" || flags.Moderated == "true" || flags.Closed == "1" || flags.Closed == "true" {
-		return true
-	}
+	db.Table("`groups` g").Select(postingFlagsSelect).Where("g.id = ?", groupid).Scan(&flags)
 
 	var ps *string
 	db.Table("memberships").Select("ourPostingStatus").Where("userid = ? AND groupid = ?", author, groupid).Scan(&ps)
+
+	return postingModerated(flags.Moderated, flags.Closed, ps)
+}
+
+// postingFlagsSelect reads a community's "moderate everything" and closed flags. Each is stored as 1 or as the
+// JSON value true, and reads as '0' when unset.
+const postingFlagsSelect = "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(g.settings, '$.moderated')), '0') AS moderated, " +
+	"COALESCE(JSON_UNQUOTE(JSON_EXTRACT(g.settings, '$.closed')), '0') AS closed"
+
+// postingModerated is the test behind postingWouldBeModerated, given a community's two flags and the
+// member's posting status (nil when there is no membership row or no status).
+func postingModerated(moderated, closed string, ps *string) bool {
+	if moderated == "1" || moderated == "true" || closed == "1" || closed == "true" {
+		return true
+	}
 
 	return ps == nil || *ps == "" ||
 		strings.EqualFold(*ps, utils.POSTING_STATUS_MODERATED) ||
