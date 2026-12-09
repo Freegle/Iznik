@@ -6,7 +6,7 @@
       month.
     </p>
     <NoticeMessage
-      v-if="loaded && helperStale"
+      v-if="loaded && !error && helperStale"
       variant="warning"
       class="mb-2"
       data-testid="forumreplies-stale"
@@ -17,7 +17,7 @@
       <template v-else>The forum helper has not run yet.</template>
     </NoticeMessage>
     <p
-      v-else-if="loaded && lastLap"
+      v-else-if="loaded && !error && lastLap"
       class="small text-muted"
       data-testid="forumreplies-lastlap"
     >
@@ -117,7 +117,12 @@ function setPending(n) {
   }
 }
 
+// Each call takes a number. A response that is not from the latest call is for a list that has been
+// replaced, so it is dropped.
+let requestSeq = 0
+
 async function load() {
+  const mine = ++requestSeq
   loading.value = true
   try {
     const params = { status: filter.value, limit: PAGE }
@@ -125,6 +130,7 @@ async function load() {
       params.before = suggestions.value[suggestions.value.length - 1].id
     }
     const ret = await apiInstance.forumreply.fetch(params)
+    if (mine !== requestSeq) return
     const page = ret?.suggestions || []
     suggestions.value.push(...page)
     more.value = page.length === PAGE
@@ -133,10 +139,13 @@ async function load() {
     setPending(ret?.pending)
     error.value = false
   } catch (e) {
+    if (mine !== requestSeq) return
     error.value = true
   } finally {
-    loading.value = false
-    loaded.value = true
+    if (mine === requestSeq) {
+      loading.value = false
+      loaded.value = true
+    }
   }
 }
 

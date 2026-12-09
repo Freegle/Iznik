@@ -32,6 +32,21 @@
       <div class="forum-reply__excerpt mb-3" data-testid="forumreply-excerpt">
         {{ suggestion.excerpt }}
       </div>
+      <p
+        v-if="suggestion.quote"
+        class="small text-muted mb-1 forum-reply__quote"
+        data-testid="forumreply-quote"
+      >
+        Will be quoted: {{ suggestion.quote }}
+      </p>
+      <p
+        v-if="laterPosts > 0"
+        class="small text-muted mb-3"
+        data-testid="forumreply-later"
+      >
+        {{ laterPosts }} later {{ laterPosts === 1 ? 'post' : 'posts' }} when
+        this was written.
+      </p>
 
       <label
         class="small text-muted mb-1"
@@ -121,6 +136,7 @@
             size="sm"
             label="Send anyway"
             icon-name="paper-plane"
+            :disabled="!canSendText"
             class="forum-reply__button"
             data-testid="forumreply-force"
             @handle="forceSend"
@@ -138,6 +154,7 @@
         variant="primary"
         label="Send"
         icon-name="paper-plane"
+        :disabled="!canSendText || unconfirmedWait"
         confirm
         class="forum-reply__button"
         data-testid="forumreply-send"
@@ -204,11 +221,15 @@ const KINDS = {
 
 const text = ref(props.suggestion.suggestion || '')
 const result = ref(null)
+// Set for a minute after the forum did not confirm a post, so Send is not pressed again straight away.
+const unconfirmedWait = ref(false)
 const copied = ref(false)
 // The row's state once this card has dealt with it.
 const localStatus = ref(null)
 const localReplyUrl = ref(null)
 let copyTimer = null
+let waitTimer = null
+const UNCONFIRMED_WAIT_MS = 60 * 1000
 
 const status = computed(() => localStatus.value || props.suggestion.status)
 const pending = computed(
@@ -224,8 +245,14 @@ const warnings = computed(() => props.suggestion.warnings || [])
 const replyUrl = computed(
   () => localReplyUrl.value || props.suggestion.replyurl
 )
+const canSendText = computed(() => text.value.trim().length > 0)
+const laterPosts = computed(() => {
+  const s = props.suggestion
+  return (s.lastpostnumber || 0) - (s.postnumber || 0)
+})
 const canForce = computed(
   () =>
+    pending.value &&
     result.value &&
     !result.value.sent &&
     (result.value.reason === 'overtaken' || result.value.reason === 'unchecked')
@@ -240,7 +267,23 @@ const statusText = computed(() => {
   return parts.join(', ') + '.'
 })
 
+// The API's own message for a refusal, when it sent one.
+function apiMessage(e) {
+  const m = e?.response?.data?.message
+  return typeof m === 'string' && m.trim() ? m : null
+}
+
 async function doSend(callback, force) {
+  if (!canSendText.value) {
+    result.value = {
+      sent: false,
+      reason: 'error',
+      message: 'Write a reply before sending.',
+    }
+    callback(false)
+    return
+  }
+
   try {
     const ret = await apiInstance.forumreply.send(
       props.suggestion.id,
@@ -250,6 +293,13 @@ async function doSend(callback, force) {
     result.value = ret || {
       sent: false,
       reason: 'unconfirmed',
+    }
+    if (result.value.reason === 'unconfirmed') {
+      unconfirmedWait.value = true
+      clearTimeout(waitTimer)
+      waitTimer = setTimeout(() => {
+        unconfirmedWait.value = false
+      }, UNCONFIRMED_WAIT_MS)
     }
     if (result.value.sent) {
       localStatus.value = 'Sent'
@@ -263,6 +313,7 @@ async function doSend(callback, force) {
       sent: false,
       reason: 'error',
       message:
+        apiMessage(e) ||
         'Could not send this reply. It may already have been dealt with. Reload the list to check.',
     }
     callback(false)
@@ -281,6 +332,7 @@ async function discard(callback) {
   try {
     await apiInstance.forumreply.discard(props.suggestion.id)
     localStatus.value = 'Discarded'
+    result.value = null
     emit('decided', props.suggestion.id)
     callback()
   } catch (e) {
@@ -288,6 +340,7 @@ async function discard(callback) {
       sent: false,
       reason: 'error',
       message:
+        apiMessage(e) ||
         'Could not discard this reply. It may already have been dealt with. Reload the list to check.',
     }
     callback(false)
@@ -307,7 +360,10 @@ async function copy() {
   }
 }
 
-onBeforeUnmount(() => clearTimeout(copyTimer))
+onBeforeUnmount(() => {
+  clearTimeout(copyTimer)
+  clearTimeout(waitTimer)
+})
 </script>
 <style scoped lang="scss">
 .forum-reply__excerpt {
