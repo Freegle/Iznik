@@ -175,3 +175,53 @@ func TestMessageCaneditFalseForPosterWithNoMembershipOfTheCommunity(t *testing.T
 	resp, _ := getApp().Test(req)
 	assert.Equal(t, 403, resp.StatusCode)
 }
+
+// Every home copy of a post counts, each with its own setting and the poster's own posting status there: one copy on a
+// community that allows editing, one that stops it but where the poster is not moderated, and one that stops it where the
+// poster is moderated. The post is locked.
+func TestMessageCaneditFalseWhenOneOfSeveralHomeCopiesLocksThePoster(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("canedit_copies")
+	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+
+	copyOn := func(name, settingsJSON, postingStatus string) uint64 {
+		gid := CreateTestGroup(t, prefix+name)
+		CreateTestMembership(t, posterID, gid, utils.ROLE_MEMBER)
+		db.Exec("UPDATE memberships SET ourPostingStatus = ? WHERE userid = ? AND groupid = ?", postingStatus, posterID, gid)
+		db.Exec("UPDATE `groups` SET settings = "+settingsJSON+" WHERE id = ?", gid)
+		return gid
+	}
+	allowedGroup := copyOn("_a", "JSON_OBJECT('allowedits', JSON_OBJECT('moderated', 1, 'group', 1))", "MODERATED")
+	unmoderatedGroup := copyOn("_b", editingOffSettings, "UNMODERATED")
+	lockedGroup := copyOn("_c", editingOffSettings, "MODERATED")
+
+	msgID := CreateTestMessage(t, posterID, allowedGroup, "OFFER: Stool "+prefix, 55.0, -1.0)
+	for _, gid := range []uint64{unmoderatedGroup, lockedGroup} {
+		db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, autoreposts, rippled_in) "+
+			"VALUES (?, ?, NOW(), 'Approved', 0, 0)", msgID, gid)
+	}
+
+	v, present := caneditAsSeenBy(t, posterID, msgID)
+	require.True(t, present, "the poster is told")
+	assert.Equal(t, false, v)
+}
+
+// The setting can be stored as the JSON number 0, the JSON false, or the text "0" or "false". Each stops a moderated
+// member editing.
+func TestMessageCaneditFalseForEachStoredFormOfTheSetting(t *testing.T) {
+	forms := map[string]string{
+		"number": "JSON_OBJECT('allowedits', JSON_OBJECT('moderated', 0))",
+		"false":  "JSON_OBJECT('allowedits', JSON_OBJECT('moderated', CAST('false' AS JSON)))",
+		"text0":  "JSON_OBJECT('allowedits', JSON_OBJECT('moderated', '0'))",
+		"textfl": "JSON_OBJECT('allowedits', JSON_OBJECT('moderated', 'false'))",
+	}
+	for name, settings := range forms {
+		t.Run(name, func(t *testing.T) {
+			msgID, posterID, _ := caneditFixture(t, "canedit_form_"+name, "MODERATED", settings)
+
+			v, present := caneditAsSeenBy(t, posterID, msgID)
+			require.True(t, present, "the poster is told")
+			assert.Equal(t, false, v)
+		})
+	}
+}
