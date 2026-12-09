@@ -5363,6 +5363,11 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 			deleteOrphanCrops(db, req.ID)
 			recomputeBulkAvailableNow(db, req.ID)
 		} else {
+			// The edit makes every item available again, so a Taken that completion
+			// added is taken back.
+			if total > 0 {
+				removeBulkAutoTaken(db, req.ID)
+			}
 			if req.Textbody == nil {
 				if summary := buildBulkSummary(req.Bulkitems, req.Bulkslots); summary != "" {
 					// Identical golden to

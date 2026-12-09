@@ -177,6 +177,13 @@ func recomputeBulkAvailableNow(db *gorm.DB, msgid uint64) {
 		Update("availablenow", gorm.Expr("(SELECT COALESCE(SUM(quantity), 0) FROM messages_bulk_items WHERE msgid = ? AND available = 1)", msgid))
 }
 
+// bulkAutoTakenComment marks the Taken that completing a bulk offer adds, as the expiry jobs mark
+// the outcomes they write. It is the same text as the expiry marker because that text is already
+// left out of the feedback count (the generated messages_outcomes.feedback column), the happiness
+// lists and the tidy of dull comments, so the marker is never shown or counted as a member's
+// words. Only a Taken carries it; the expiry marker is a Withdrawn.
+const bulkAutoTakenComment = "Auto-expired"
+
 // recordBulkOutcomeIfComplete inserts a Taken outcome row for a bulk offer once
 // its availablenow reaches zero, making the completed offer visible to every
 // legacy stats pipeline (heatmap, happiness, V1 readers). Called after either
@@ -187,6 +194,7 @@ func recordBulkOutcomeIfComplete(db *gorm.DB, msgid uint64) {
 	var availablenow int
 	db.Table("messages").Select("availablenow").Where("id = ?", msgid).Scan(&availablenow)
 	if availablenow > 0 {
+		removeBulkAutoTaken(db, msgid)
 		return
 	}
 	// An outcome the owner recorded stands. An expiry marker our jobs wrote (Expired, or Withdrawn
@@ -209,12 +217,23 @@ func recordBulkOutcomeIfComplete(db *gorm.DB, msgid uint64) {
 		}
 
 		return database.InsertSelect(tx, "messages_outcomes",
-			"(msgid, outcome) "+
-				"SELECT ?, ? WHERE NOT EXISTS "+
+			"(msgid, outcome, comments) "+
+				"SELECT ?, ?, ? WHERE NOT EXISTS "+
 				"(SELECT 1 FROM messages_outcomes WHERE msgid = ? AND outcome != ?)",
-			msgid, utils.OUTCOME_TAKEN,
+			msgid, utils.OUTCOME_TAKEN, bulkAutoTakenComment,
 			msgid, utils.OUTCOME_PARTIAL).Error
 	})
+}
+
+// removeBulkAutoTaken takes back the Taken that completing a bulk offer added, once the offer has
+// items available again. The row is the one whose comment is bulkAutoTakenComment; a Taken the
+// member recorded carries no such comment and stays. The expiry marker that completion replaced
+// is not put back: the offer is open with no outcome, and the expiry jobs apply their own rules
+// to it again.
+func removeBulkAutoTaken(db *gorm.DB, msgid uint64) {
+	db.Table("messages_outcomes").
+		Where("msgid = ? AND outcome = ? AND comments = ?", msgid, utils.OUTCOME_TAKEN, bulkAutoTakenComment).
+		Delete(nil)
 }
 
 // GetBulkEditOffer returns a bulk offer's catalogue for the logged-out owner
