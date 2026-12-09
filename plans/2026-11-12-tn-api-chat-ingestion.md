@@ -46,6 +46,11 @@ account to ours, with a photo. **TN leaves the photo out of `content` and gives 
 `photos`**, so the API path now puts the links back after the text (`TnChatMessage::body()`), as TN's
 email does. What the email for that record said is still to be read, to match its layout.
 
+**9 December, later: Andrew has explained what we found** (7.1, "Andrew's answers (9 December)").
+Senders the feed does not name have removed their TN accounts, and the id log was leaving out one
+kind of mail, now fixed. What is left before the cutover is the unredacted text, to be asked for when
+we are ready to deploy.
+
 ---
 
 ## 1. What TN sends us by email today
@@ -1103,6 +1108,8 @@ from the feed until step 6. Everything runs on batch-prod, which also routes inb
    - Rehearse the cutover and the rollback on yesterday (5.6).
    - Wait for the cutover gate (5.3): fourteen clean days, every extra explained, and rows 4 and 5
      each seen clean.
+   - Last, ask Andrew for unredacted results and run the comparison on yesterday with TN's own text
+     (7.1). Go on to step 6 only if they will stay unredacted.
 6. **Cutover.** All kinds at once (decision 3). Turn on
    **`FREEGLE_TN_INGEST_CHAT_VIA_API`**. That flag:
    - lets `tn:sync` write;
@@ -1217,39 +1224,50 @@ What we found with them, the same evening:
 
 - **The id log has ids only**, one a line, no header and no dates, not in order, and it grows: it
   started at the same id on 8 and 9 December (12,331 ids, then 14,119). Every id in it is in the
-  feed. **It leaves out mail TN sent**: 84 feed records in its range were not in it on 9 December,
-  all post replies to Freegle members, 4 to 9 December (0.6%). Yesterday (snapshot 9 December
-  04:08) has a chat message on the post, in a chat with the recipient, within 15 minutes, for 80 of
-  the 81 sent before the snapshot, so TN emailed them and the log is incomplete. It cannot be a
-  witness for layer 1. The one not found, 58592041 (7 December 08:41 UTC), was most likely never
-  emailed: nothing reached the recipient's chats that morning, the post was open, and no account
-  holds its sender's TN id (11207952). The match does not check the sender, so one of the 80
-  (58601229) may have matched an earlier message in the same chat.
-- **What the records missing from the log have in common** (9 December, 86 by then, against 14,442
-  logged in the same id range): every one is mailed to the poster's own address (`post_reply`), and
-  83 of them come from a member who had already written about the same post: in its chat (40), to
-  the same address (43, 13 of them before the log began). Of logged replies to a post, 93% are a
-  member's first message about it. So the log seems to leave out a member's later messages sent as a
-  new reply to the post rather than in the chat. A question for Andrew; it does not touch `tn:sync`,
-  which reads the feed, where all of them are.
+  feed. **It left out mail TN sent**: 84 feed records in its range were not in it on 9 December,
+  all post replies to Freegle members, 4 to 9 December (0.6%), and 83 of the 86 by then came from a
+  member who had already written about the post. Yesterday (snapshot 9 December 04:08) has a chat
+  message on the post, in a chat with the recipient, within 15 minutes, for 80 of the 81 sent before
+  the snapshot. The one not found is 58592041. Both are explained below.
 - **Senders the feed does not name.** On 7 December, 55 of 3,250 records had no `from_fd_user_id`,
-  and 21 had no `from_tn_username` either. 20 of those 21 came from two TN members who **do** have
-  Freegle accounts, made by the email path from their address and never stamped with `tnuserid`:
-  TN 9582105 is 43894364 (19 records, one afternoon's conversation in chat 21684342) and TN 11085495
-  is 44065623 (1). The email path delivered 15 of the 20; five of 9582105's (13:38:59, one of
-  13:43:12/13:43:37, 13:48:39, 13:54:17, 13:54:45) have no chat message though TN's log lists them,
-  to trace in Loki. **The API path would skip all 20** as `tn-sender-unknown` (3.1): no account
-  holds the TN id and the feed gives no Freegle id. So the cutover would lose messages the email
-  path delivers today, unless TN fills these fields or those accounts are stamped first
-  (`tn:backfill-user-ids`). Decision 1 sized this at about 4 a day; this one sender was 19.
+  and 21 had no `from_tn_username` either. 20 of those 21 came from two TN members who do have
+  Freegle accounts, with no `tnuserid`: TN 9582105 is 43894364 (19 records, one afternoon's
+  conversation in chat 21684342) and TN 11085495 is 44065623 (1). The email path delivered 15 of the
+  20. Read late, the API path skips all 20 as `tn-sender-unknown`. Explained below.
   On yesterday (7 to 9 December, 04:00 to 04:00): 21 of 6,031 TN chat emails (0.35%) came from an
-  account with no `tnuserid`, 3 accounts in all. The backfill may not reach them: it stamps an account
-  only when TN's user-changes feed names its Freegle id, and TN's chat feed does not have it for these.
+  account with no `tnuserid`, 3 accounts in all.
 - **No unredacted record in a week of feed** (19,882 records, 1 to 8 December): neither test
   account sent any chat in that time. The first came on 9 December (below).
 - **TN resets about one connection in seventy** on the chat feed (3 in about 200 requests). The
   /fd/api syncers now count that as a page not read instead of failing the whole `tn:sync`, and
   the error is logged without the key.
+
+#### Andrew's answers (9 December)
+
+- **A sender with no `from_fd_user_id` and no `from_tn_username` has removed their TN account**, and TN
+  no longer has either. So the 20 records above were sent before their senders left, and TN cleared the
+  fields afterwards. The missing `tnuserid` fits: TN tells us of a removal, and `User::forget()` clears
+  it. To confirm, `users.forgotten` should be set on 43894364 and 44065623. **The cutover would not have
+  lost them**, as this section first said: `tn:sync` reads a message within seconds, while the account
+  is still there. The parity check reads an hour late, so it will go on finding some, and lists them
+  as explained. Records with a username and no Freegle id (34 of the 55) are members TN has not
+  linked, and are still placed by TN user id.
+- **58592041 was never emailed.** It is an automatic "I'm no longer interested in this item", which TN
+  sends for a member after a short delay. The member had removed their account by then, so it failed.
+  Andrew expects the API to improve this case, but it will not: its sender has no TN id on any account
+  here and no Freegle id in the feed, so the API path skips it. Nothing is lost that email delivers.
+- **The records missing from the id log are all "post interest change" notices** (the same kind), and
+  Andrew has fixed the log. Read at 21:23 UTC on 9 December, 4 of the 1,019 records since 15:00 were
+  missing, the last from 18:14, and none of the 314 since 19:00. The older ids are still missing. Once
+  a few days bear it out, the log can be a witness for layer 1, over mail from 10 December on.
+- **The unredacted text.** Testing until then uses the test accounts. When we are ready to deploy we
+  ask for unredacted results, run the comparison against yesterday, and go live. Andrew has not yet
+  said yes. It has to cover three things: `photos` as well as the subject and text, the two days of
+  messages yesterday still has mail for, and **every message from then on**, since `tn:sync` stops at
+  the first one withheld.
+
+So a skipped sender who has left TN no longer goes to Sentry (`TnChatMessage::senderLeftTn()`): there
+is nothing to do about one, and it would use up the day's report of one a person can fix.
 
 #### The first record seen whole (9 December)
 
@@ -1303,25 +1321,15 @@ What we found with them, the same evening:
 #### Still to ask
 
 - ~~**`to_email`**~~: added by 8 December.
-- **The text for the production sync.** Andrew withholds subject and content for privacy (above).
-  Testing no longer needs them: pairing is by header, and the parity check takes a withheld record's
-  text from its email. **The cutover does**: a record without its text has nothing to write, and the
-  API path would replace the email TN sends today, which carries that text. Ask whether TN will serve
-  it to `tn:sync` on batch-prod, the same text it already emails us. Without that, the cutover cannot
-  happen and chat stays on email. `photos` too, which seem to be withheld with it (above).
-- **The id log leaves out mail TN sent** ("Andrew's answers", above): 80 of 81 checked arrived by
-  email. Tell Andrew, and ask about 58592041 if our side does not explain it. Ids on
-  request; all post replies, 4 to 9 December.
-- **Why `from_fd_user_id` and `from_tn_username` are empty** for TN 9582105 and 11085495, whose
-  members have Freegle accounts ("Andrew's answers", above). Are they cleared later, when a TN
-  account is deleted, or did TN never link the accounts? Either way the API path cannot place
-  these messages, and the email path does.
-  58592041, the one record neither in the id log nor received by email, is the same shape: no
-  `from_fd_user_id` and no `from_tn_username` (TN user 11207952). If TN clears both when it deletes
-  or blocks an account, a record it held back and one it emailed before the account went look the
-  same in the feed, and the API path cannot tell them apart. Ask whether 58592041 was ever emailed.
-- **Dates in the id log**, or say which window each file covers. Without them it can be checked
-  only against a feed read over a wider window.
+- **The text for the production sync**, once we are ready to deploy ("Andrew's answers (9 December)",
+  above). Testing does not need it: pairing is by header, and the parity check takes a withheld
+  record's text from its email. **The cutover does**: a record without its text has nothing to write,
+  and the API path would replace the email TN sends today, which carries that text. So TN has to serve
+  it to `tn:sync` on batch-prod for good, with `photos`. Without that, chat stays on email.
+- ~~**The id log leaves out mail TN sent**~~: fixed 9 December (above).
+- ~~**Why `from_fd_user_id` and `from_tn_username` are empty**~~, and whether 58592041 was emailed:
+  answered 9 December (above).
+- ~~**Dates in the id log**~~: not needed. Each id's date is in the feed.
 - **Test traffic.** One message to a member and one with a photo have come (9 December, above). Still
   wanted, from a TN test account to our test account: a reply to a post, a reply in the chat, one with
   several photos, a photo with nothing written, a long one and one to the volunteers.
@@ -1350,8 +1358,8 @@ What we found with them, the same evening:
 
 - ~~**Something on TN's chat mail that matches each email to its API record**~~: added 8 December,
   `X-trash-nothing-Message-ID` (5.2). The parallel run's fourteen days count from mail carrying it.
-- **The chat message id log** (7.1): delivered 8 December, ids without dates. Layer 1 of the parity
-  job (5.3) can use it as a witness once it has dates or a known window.
+- **The chat message id log** (7.1): delivered 8 December, and fixed on 9 December to list every kind
+  of chat mail. Layer 1 of the parity job (5.3) can use it as a witness, for mail from 10 December on.
 - **Not needed: the secret on chat mail.** Q2 found it on none of the 5,441 replies, and the gate
   does without it (4.3). The TN user id header is on all but two replies, which is enough for
   measuring.
@@ -1374,7 +1382,8 @@ What we found with them, the same evening:
 ## 8. Decisions needed
 
 1. **Decided 9 December: a sender the TN id puts on another account, or on none, is skipped and
-   reported (3.1).** Both reasons go to Sentry once a day (`ChatMessageSyncer::reportOncePerDay`).
+   reported (3.1).** Both reasons go to Sentry once a day (`ChatMessageSyncer::reportOncePerDay`),
+   except for a sender who has left TN, where there is nothing to fix.
    The alternative for an unknown sender, provisioning a new user as the posts path does, would
    split a member known only by address from their chats. Q4 and Q4b show how little is at stake:
    - 5,436 of 5,458 messages in two days need no decision;
