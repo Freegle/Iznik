@@ -164,7 +164,7 @@ not tasks here: each PR lists them under Needs a decision.
 
 ## Review burden
 
-- PRs: 4. Task 1 is the ledger only (no code). Tasks 2, 4 and 6 each add failing tests beside
+- PRs: 4. Task 1 is the ledger only (no code). Tasks 2, 3 and 4 each add failing tests beside
   safe fixes for one group. The ledger is the biggest read, as it is a table of several hundred
   rows.
 - Each PR with a fix: the commit with the failing test first, then the fix (Edward, 2026-11-29).

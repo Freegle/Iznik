@@ -174,8 +174,7 @@ Recommended answer first.
   the yesterday database for the spatial benchmark?** Recommended: yes, because posts and
   community boundaries are public and the extract carries no member data. Without it the
   benchmark runs on synthetic polygons and cannot answer the go/no-go question the evaluation set.
-- **What should happen to the bad data rows (invalid enum values, zero dates, NUL characters) that the checks in #2053 find? (invalid enum values, zero
-  dates, NUL characters)?** Recommended: clean them on MySQL first with a reviewed migration that
+- **What should happen to the bad data rows (invalid enum values, zero dates, NUL characters) that the checks in #2053 find?** Recommended: clean them on MySQL first with a reviewed migration that
   carries its production SQL, because the PostgreSQL side refuses these values by design.
 
 ## External prerequisites
@@ -222,7 +221,7 @@ What a reviewer checks to pass the work. Plain words.
   `user:demerge` `--backup-port` default of 3309 is wrong on PostgreSQL; (6) in
   `iznik-server-go/chat/chatroom.go`, `GetOrCreateUser2ModChat` ignores the error from its locking
   read, unreproduced and the same on master, so a fix belongs on master first.
-- Each migration PR carries: raw production SQL in the description. Any cleanup of the audit's
+- Each migration PR carries: raw production SQL in the description. Any cleanup of the
   bad data rows would carry its own.
 - Docs page(s) to add or update, with `covers:`: a new page `docs/developers/reference/database-engines.md`
   (created by #2053); `docs/developers/reference/coding-standards.md` (raw SQL and migration

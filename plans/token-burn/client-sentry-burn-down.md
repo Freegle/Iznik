@@ -98,7 +98,7 @@ Each line names a file opened on master (1b8abd8e32).
 - **Resolving issues in Sentry is a person's step after deploy.** It goes in each PR's Deploy
   section, as in #2130. `sentry.md` step 4 says resolve once live, so a regression reopens.
 - **Four PRs, grouped by safe versus behaviour-changing, not by surface or issue.** Noise filters (A), safe and then behaviour-changing fixes with a Needs a decision list (B, in sequence), and ModTools faults (C, only if it has real faults). Edward has 22 open PRs to read on 2026-12-09, and he
-  asked for safe and behaviour fixes apart (2026-11-28). B and C share files, so they run in
+  asked for safe and behaviour fixes apart (2026-11-28). Tasks 2 and 3 share files, so they run in
   sequence. App-only faults fold into B or C, grouped by environment.
 - **Local test runs are filtered and prove each new test can fail** (Edward, 2026-12-07); CI runs
   the full suites.

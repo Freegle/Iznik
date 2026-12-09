@@ -2,8 +2,7 @@
 
 Status (2026-12-09): all seven items went into #1976 (merged 2026-11-03), whose description is the
 item-by-item record. The issue copy of this plan, #1949, was combined into it, and the switch-on
-checklist, #1975, was closed the same day. The switch-on checklist #1975 closed on
-2026-11-03. The repository default is still off (`iznik-batch/.env.example:169`).
+checklist, #1975, was closed the same day, 2026-11-03. The repository default is still off (`iznik-batch/.env.example:169`).
 
 - Done: items 1, 3, 6 and 7.
 - Changed by decision, with two leftovers (see Open): item 2 (a closed existing chat was built, then reversed on 2026-11-08,

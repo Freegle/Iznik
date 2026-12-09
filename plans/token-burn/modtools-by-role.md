@@ -10,7 +10,7 @@ each is and then by how near it is to them, with no left-hand menu to learn. Peo
 is not moderating (Support, SysAdmin, Finance, Partnerships) land in a view built for that role
 and do not see the moderation screens. The whole tool uses one set of design tokens.
 
-Edward's brief, 2026-10-28, as recorded in the plan notes, not re-checked against his own words: the left-hand menu "is all wrong"; most people who sign in are ordinary
+Edward's brief, 2026-10-28, not re-checked against his own words: the left-hand menu "is all wrong"; most people who sign in are ordinary
 moderators, so the primary view is theirs; other roles go to their own views; the moderator view
 is organised by most urgent first (chat review at the top), biased towards local activity but not
 limited to it, using travel-time distance to place the activity.

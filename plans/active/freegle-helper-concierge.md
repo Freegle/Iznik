@@ -47,7 +47,9 @@ When the poller detects a change, the LLM:
 
 If the background poll times out (10 min max), it's restarted. The poll script is a simple bash/curl loop with no LLM dependencies — it just compares `chatcount:unseencount` against the last known state.
 
-**Message identity**: Messages are sent as the offerer. The Helper is invisible to the replier — they think they're talking to the person who posted the items. This means the tone must be natural and human, not robotic or formulaic. No "I'm a bot" disclosure.
+**Message identity**: Messages are sent as the offerer, in the offerer's name. The tone must be
+natural and human, not robotic or formulaic. As built, the first automatic message to each replier
+carries a short line saying some messages may come from an automated assistant.
 
 ## Batch Configuration
 
@@ -233,12 +235,13 @@ All available via existing APIs:
 All three phases are built (see the status line). The text below is the original brief.
 
 ### Phase 1: API Authentication (built)
-- The Helper authenticates as the offerer via the API (Link key → JWT)
-- Messages sent as the offerer — invisible to the replier
-- Bot messages flagged via a separate mechanism (TBD) so the offerer can distinguish Helper-sent messages from their own in the UI
+- The driver calls the Helper API with a JWT for the offerer's account (the caller must hold the Clearance permission and be the offerer or a moderator of the message)
+- Messages are sent as the offerer. The first automatic message to each replier ends with a line saying some messages may come from an automated assistant
+- Helper-sent messages are recorded in `helper_sent_messages`, which the clearance page uses to mark the repliers the Helper has messaged
 - The Helper processes all chats for the offerer — no reliable way to scope to specific message IDs, so the Helper must use judgement to identify which chats relate to the current batch (by timing, item references, content)
 - As built: the driver calls `GET /helper/:msgid` and `POST /helper` (`iznik-server-go/message/helper.go`), which
-  check that the caller is the offerer of that message or one of its moderators (`helperAuthForMsg`).
+  check that the caller holds the Clearance permission and is the offerer of that message or one of
+  its moderators (`helperAuthForMsg`).
   Messages it sends are recorded in `helper_sent_messages`, and the first automatic message to a
   replier carries a short line saying some messages may come from an automated assistant. So the
   judgement point above is not needed.
@@ -483,7 +486,7 @@ From codebase analysis of nudge/renege/timeout patterns:
 
 ## Open Questions
 
-1. **Bot identity**: RESOLVED. Messages sent as the offerer (invisible). Bot messages flagged via a separate mechanism (not in the message itself — TBD how).
+1. **Bot identity**: RESOLVED. Messages are sent as the offerer. Helper-sent messages are recorded in `helper_sent_messages`, and the first automatic message to each replier carries a disclosure line.
 2. **Opt-in**: Opt-in per batch, activated when running bulk post command. RESOLVED.
 3. **Manual override**: Offerer sends message → 1-hour cooldown, then Helper resumes if consistent. RESOLVED (see transition table).
 4. **Multiple batches**: Each batch has its own `managed_message_ids` list. Helper scopes all operations to these IDs. RESOLVED.

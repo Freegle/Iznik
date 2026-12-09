@@ -2,7 +2,7 @@
 
 Status (2026-12-09): in progress, and the master tracker for this work. The framework, the SysAdmin
 tab, the member surveys and the experiments engine are on master (#1786, #1787, #1790, #1791,
-#1792). Edward recorded on 2026-12-07 that three server experiments were started on live, and on 2026-12-08 that eight browser experiments were to be queued (see "Running and queued on live") (see "Running and queued on live"). The idea generator is open PR #1794, held by the
+#1792). Edward recorded on 2026-12-07 that three server experiments were started on live, and on 2026-12-08 that eight browser experiments were to be queued (see "Running and queued on live"). The idea generator is open PR #1794, held by the
 `Blocked` label.
 
 **Date:** 2026-10-14
