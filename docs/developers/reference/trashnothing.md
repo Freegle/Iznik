@@ -909,12 +909,12 @@ check compares the two on real traffic, and one switch moves over.
 one ends the window; a bad request is a 400 with a line of text. Each record (`TnChatMessage`) has
 `tn_chat_message_id`, `date`, `from_tn_user_id`, `from_fd_user_id` (`0` or `null` when TN
 has none), `from_tn_username`, `to_fd_user_id`, `subject`, `content`, `photos` and
-`fd_message_id`. TN keeps no kinds and no Freegle chat or community ids, so it is adding
+`fd_message_id`. TN keeps no kinds and no Freegle chat or community ids, so the record has
 `to_email`, the address it mailed, and `TnChatAddress` reads that as `route()` reads an
 envelope-to: a `notify-` address is a reply in that chat, `{community}-volunteers@` is mail to the
 volunteers (a report when the subject starts `Reporting `), and a member's `*-{uid}@` address is a
-direct message, about a post when `fd_message_id` names one. Until `to_email` arrives every record
-is skipped as `tn-no-address`; an address no chat handler takes, such as `noreply@`, is skipped as
+direct message, about a post when `fd_message_id` names one. About one record a day has no
+`to_email` and is skipped as `tn-no-address`; an address no chat handler takes, such as `noreply@`, is skipped as
 `tn-address-not-carried`.
 
 **Reading and deciding.** `ChatMessageSyncer` reads the feed in `tn:sync` with the partner key, a
@@ -936,6 +936,12 @@ it. It reads and never writes. On purpose it differs in three ways:
   address and nothing stamped with the TN id; TN then names no Freegle id for them either.
 - The post comes from `fd_message_id`, with no fuzzy subject match.
 - No address is attached to the sender's account.
+
+A photo is a link in the message's text, as the email path has it. TN leaves it out of `content` and
+gives `photos`, an array of addresses that need no login (`null` when there are none), so
+`TnChatMessage::body()` puts them after the text, one a line, for the stored message and for the spam
+and review checks. Anything that reads a record's text wants `body()`, not `text`: `text` alone loses
+the photo with no error.
 
 TN's own notices to volunteers, from `noreply@trashnothing.com`, make no chat message at TN, so
 the feed never carries them, and they stay on email.
