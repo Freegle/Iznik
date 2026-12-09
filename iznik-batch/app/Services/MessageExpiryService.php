@@ -156,7 +156,6 @@ class MessageExpiryService
         MessageOutcome::create([
             'msgid' => $message->id,
             'outcome' => MessageOutcome::OUTCOME_EXPIRED,
-            'comments' => 'Reached deadline',
             'timestamp' => now(),
         ]);
 
