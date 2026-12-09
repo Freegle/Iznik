@@ -1766,7 +1766,8 @@ Schedule::command('integrations:sync-repaircafewales')
 // Message expiry - process deadline-expired messages and spatial index expiry.
 // V1: cron/messages_expired.php (was hourly; daily is sufficient since deadline < CURDATE() only changes daily).
 // Fixed: clears messages_outcomes_intended before creating outcome (matches V1 mark()).
-// Spatial pass mirrors V1 Message::processExpiry(): only acts on messages already marked OUTCOME_EXPIRED.
+// The age pass mirrors V1 Message::processExpiry(): it withdraws a post that has aged past its community's
+// threshold, or whose Expired outcome was written on an earlier day (the Extend link needs it to stay today).
 Schedule::command('messages:process-expired --spatial')
     ->dailyAt('03:00')
     ->withoutOverlapping(360)

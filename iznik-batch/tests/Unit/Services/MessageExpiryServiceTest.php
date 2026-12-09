@@ -401,12 +401,11 @@ class MessageExpiryServiceTest extends TestCase
 
         $message = $this->createTestMessage($user, $group);
 
-        // Existing EXPIRED outcome (e.g. the deadline-expiry path ran earlier
-        // in the same scheduled batch).
+        // Existing EXPIRED outcome, written by the deadline-expiry path on an earlier day.
         MessageOutcome::create([
             'msgid' => $message->id,
             'outcome' => MessageOutcome::OUTCOME_EXPIRED,
-            // Older than a day: the age pass leaves a fresher Expired outcome alone so Extend can work.
+            // Written on an earlier day: the age pass leaves an Expired outcome written today alone so Extend can work.
             'timestamp' => now()->subDays(2),
         ]);
 
@@ -447,11 +446,10 @@ class MessageExpiryServiceTest extends TestCase
     }
 
     /**
-     * Regression: a message that hits the deadline-expiry path and then the
-     * spatial-index expiry path in the same scheduled run must end up with
-     * exactly one outcome row. Previously both paths inserted without
-     * deleting first, leaving duplicate (Expired + Withdrawn) rows that
-     * caused the Go API to 409 when the owner tried to mark the post Taken.
+     * Regression: a message that hits the deadline-expiry path and then, on a later day, the
+     * spatial-index expiry path must end up with exactly one outcome row. Duplicate
+     * (Expired + Withdrawn) rows would make the Go API answer 409 when the owner
+     * tried to mark the post Taken.
      */
     public function test_deadline_then_spatial_expiry_leaves_single_outcome(): void
     {
@@ -495,7 +493,7 @@ class MessageExpiryServiceTest extends TestCase
         $this->assertEquals(
             1,
             MessageOutcome::where('msgid', $message->id)->count(),
-            'a message hitting both expiry paths in one run must keep a single outcome row'
+            'a message hitting both expiry paths must keep a single outcome row'
         );
         $this->assertDatabaseHas('messages_outcomes', [
             'msgid' => $message->id,
@@ -995,7 +993,7 @@ class MessageExpiryServiceTest extends TestCase
             MessageOutcome::create([
                 'msgid' => $message->id,
                 'outcome' => MessageOutcome::OUTCOME_EXPIRED,
-                // Older than a day: the age pass leaves a fresher Expired outcome alone so Extend can work.
+                // Written on an earlier day: the age pass leaves an Expired outcome written today alone so Extend can work.
                 'timestamp' => now()->subDays(2),
             ]);
 

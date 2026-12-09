@@ -196,7 +196,8 @@ class MessageExpiryService
      *   - Group arrival is older than max(maxreposts, maxagetoshow) AND
      *   - No chat reply in the last 6 days AND
      *   - No promise.
-     * (Also acts when a real OUTCOME_EXPIRED row already exists.)
+     * (Also acts on a real OUTCOME_EXPIRED row once it is older than EXPIRED_GRACE_DAYS, never in
+     * the run that wrote it.)
      *
      * When the (virtual or real) EXPIRED is present, V1 deletes the spatial row and
      * inserts an OUTCOME_WITHDRAWN "Auto-expired".
@@ -350,9 +351,9 @@ SQL;
      * Mirrors V1 Message::processExpiry() → mark(), which deletes any
      * existing outcomes before inserting. Skipping the delete previously
      * left duplicate rows in messages_outcomes whenever this path ran on
-     * a message that already had an Expired row (the deadline-expiry path
-     * runs first in the same scheduled job), which then caused the Go
-     * outcome handler to return 409 when the owner tried to mark Taken.
+     * a message that already had an Expired row (written by the deadline-expiry
+     * path on an earlier day), which then caused the Go outcome handler to
+     * return 409 when the owner tried to mark Taken.
      */
     protected function processMessageExpiry(int $msgid): void
     {
