@@ -41,6 +41,11 @@ withheld record takes its subject and text from its own email and everything els
 one open question is the cutover itself:** a withheld record has nothing to write, so the API path
 can only replace email if TN serves our production sync the text (7.1, "Still to ask").
 
+**9 December: the first record seen whole** (7.1, "The first record seen whole"), from a TN test
+account to ours, with a photo. **TN leaves the photo out of `content` and gives its address in
+`photos`**, so the API path now puts the links back after the text (`TnChatMessage::body()`), as TN's
+email does. What the email for that record said is still to be read, to match its layout.
+
 ---
 
 ## 1. What TN sends us by email today
@@ -136,7 +141,7 @@ What this settles:
   row 3 message, so the fuzzy subject match decided nothing in the window.
 - **TN attaches no images to chat mail.** None of the 5,468 has an image part, so `addPhotosToChat`
   never runs for TN mail and the API path need not mirror it for parity. Photos arrive as links in
-  the text instead (Q9, below).
+  the text instead (Q9, below). The feed gives them in `photos` instead (7.1).
 - **Q2 missed TN's per-mail id.** It tested only for header names with "message", "chat" or "reply"
   in them. The header scan (below) found `X-Trash-Nothing-Log-Id` on every mail.
 - **Nearly every reply is multipart with an HTML part.** The email path uses the text part. Q2's
@@ -161,8 +166,8 @@ What this settles:
 - **First replies carry TN's "Possible collection times:".** 1,528 of 1,691 do, about 90%. It is
   part of the text the email path stores, so the feed's `text` must include it the same way (7.1).
 - **Photos arrive as links in the text.** 56 of the 5,289 mails carry a `trashnothing.com/pics/`
-  link, about 1%. The email path stores them as text, so for parity the API path does the same.
-  Fetching them as attachments would be a later improvement, made on both paths (7.1, `images`).
+  link, about 1%. The email path stores them as text, so for parity the API path does the same, from
+  the feed's `photos` (7.1). Fetching them as attachments would be a later improvement, made on both paths.
 - **No automated responses in two days.** Q9 found none in the decoded text, as Q2 found none in
   the raw mail. Row 6 may no longer be in use. The feed keeps the `automated` flag anyway, since it
   costs nothing and the email path still handles the note.
@@ -466,7 +471,7 @@ does it by a different rule, deliberately), or **not applicable** (no email, so 
 | `ChatMessage::create` with `platform = 0`, `processingrequired = 1`, `date = now()` | Mirrored. `platform = 0` matters: `ChatProcessService::updateSenderRoster` treats it as "came by email" and marks the message seen and mailed for its sender. `date` must be the time of ingestion, not TN's date (see 3.5) |
 | `spamscore` from SpamAssassin over the raw mail (row 2-3 only) | Not applicable, left null. It is stored, not acted on |
 | `storeChatEmailMessage` (:2277) keeps the raw mail in `messages` and links it in `chat_messages_byemail`, which is what ModTools chat review shows as the original email (`cme.msgid` in `chat/chatmessage.go`). Only for two days: `purge:messages` then deletes both (section 1, Results so far) | Not applicable. The message has no original email, like a message written in the app |
-| Each image attachment becomes its own `Image` message: uploaded to tusd, a `chat_images` row, the Freegle logo hashes suppressed, held for review as `SameImage` when the hash was used more than 20 times in 24 hours | Not needed for parity: TN chat mail carries no image attachments (Q2), and the email path stores photos as links in the text. The feed has a `photos` array (7.1), but for parity the API path keeps the links in the text too. Fetching them as `Image` messages is a later improvement on both paths, taking the largest size as `GroupPostIngestionService::bestPhotoUrl()` does |
+| Each image attachment becomes its own `Image` message: uploaded to tusd, a `chat_images` row, the Freegle logo hashes suppressed, held for review as `SameImage` when the hash was used more than 20 times in 24 hours | Not needed for parity: TN chat mail carries no image attachments (Q2), and the email path stores photos as links in the text. The feed leaves the links out of the text and gives them in `photos` (7.1), so for parity the API path puts them back in it. Fetching them as `Image` messages is a later improvement on both paths; `photos` gives one address for each, with no sizes to choose from |
 | `users.lastaccess` set to now | Mirrored. `UserManagementService::forgetInactiveUsers` reads it (for accounts with no memberships and no recent logs), so leaving it stale would change who that sweep takes |
 | `trackEmailReply` marks our last chat notification to this member as replied, `replied_via = 'email'` | Mirrored with `replied_via = 'tn_api'` (a `varchar(50)`) |
 | `addEmailToUser($email->envelopeFrom)` attaches the sending address to the account | **Replaced: not done.** On row 1 the account comes from the notify address and is never looked up, so this attaches whatever address sent the mail to whichever account the address names. That is the address-decides-identity behaviour `.claude/rules/conventions.md` says the replacement must not repeat |
@@ -628,8 +633,8 @@ instead.
 
 A new table rather than a column on `chat_messages`, which is very large and would need a
 node-by-node ALTER. The message and this row are written in one transaction, and the unique key
-decides a race. If the feed later carries photos (7.1), their `Image` messages join the same
-transaction and `chatmsgid` names the first message written. The uploads to tusd then happen before
+decides a race. The feed's photos are links in the text (7.1). If they are later stored as photos,
+their `Image` messages join the same transaction and `chatmsgid` names the first message written. The uploads to tusd then happen before
 the transaction, and a lost race orphans those blobs, which is acceptable.
 
 ### 3.5 `date` is the time of ingestion
@@ -680,8 +685,9 @@ Built like `UserChangesSyncer`, which reads the same partner API:
 ### 4.2 `ChatMessageIngestionService` (`app/Services/TrashNothing/Ingestion/`)
 
 A TN-only reimplementation of the four handlers in section 2 plus `createChatMessageFromEmail`,
-working on a DTO instead of `ParsedEmail`. `addPhotosToChat` is left out of the first version,
-because TN chat mail carries no images (Q2); it is added only if the feed carries photos (7.1). Same structure as
+working on a DTO instead of `ParsedEmail`. `addPhotosToChat` is left out, because TN chat mail
+carries no images (Q2): the email path has the photos as links in the text, and so does this one, from
+the feed's `photos` (7.1). Same structure as
 `GroupPostIngestionService`: it decides the outcome and never touches Loki; it keeps a routing
 context with the email path's `dropped()` / `getLastRoutingContext()` semantics; drop reasons use the
 email path's exact strings where there is an equivalent (`Reply to non-existent chat`,
@@ -736,7 +742,7 @@ email path replayed at all.
   That is permanent: they make no chat message at TN, so the feed never carries them (decision 7).
 - **Drift guard.** Add the chat handlers, `createChatMessageFromEmail`, `findRefMessage` and the
   envelope-to parsing the API path copies (3.2) to `EmailPathMirrorDriftTest`, so an edit to the email side forces a decision about the API side. Add
-  `addPhotosToChat` too if the API path comes to handle photos.
+  `addPhotosToChat` too if the API path comes to store photos rather than link to them.
 
 ### 4.4 Loki
 
@@ -898,8 +904,8 @@ What to run there:
     yesterday run sets it.
   - Before an `--apply` run, check that `TUS_UPLOADER` in the container is the local tusd. The
     yesterday override points the API and the dev sites at `uploads.ilovefreegle.org`, and an image
-    upload there writes to production storage. TN chat mail carries no images today (Q2), so this
-    only matters if the feed carries photos.
+    upload there writes to production storage. The API path uploads nothing, photos being links in the
+    text, so this only matters if it comes to store them.
   - Running `chats:process-incoming` on the clone afterwards also compares the state after
     processing. It queues push tasks, but nothing on yesterday sends them while batch is off.
 - **Test the gate predicate on real mail.** Run `isTrashNothingChatMessage()` and the existing
@@ -909,7 +915,7 @@ What to run there:
   stop routing. Repeat on several snapshots.
 - **Check query plans.** Run `EXPLAIN` on production-sized tables for each query the ingestion
   service and the parity job run: the "last message in the chat" read and the `chat_messages_tn`
-  lookups, plus the `SameImage` count over `chat_images` if photos are added. Run the `chat_messages_tn` migration on the
+  lookups, plus the `SameImage` count over `chat_images` if photos come to be stored. Run the `chat_messages_tn` migration on the
   clone to time it.
 - **Rehearse the cutover and the rollback.**
   1. In a one-off container on the clone, with the flag on, read a past day of the feed and write it.
@@ -1001,7 +1007,7 @@ Decided while building, for review:
   copy with no link and no post type as matched, chat message deleted since.
 - **Built 3 December:** the `db` side's drop counts from Loki (`ChatEmailDrops`), compared per
   reason with what `plan()` drops among the records with no email. Tested on fixtures; it needs the
-  real feed, with `to_email`, to mean anything. **Not built yet:** photos.
+  real feed, with `to_email`, to mean anything. Photos were built on 9 December, as links (7.1).
 
 **Changed for the endpoint TN built** (7.1, 2 December). Done on `tn-chat-api`, each item as its own
 commit, all tested:
@@ -1129,7 +1135,7 @@ Andrew's reply of 2 December, to the request this section first made. TN had alr
 | `to_fd_user_id` | The Freegle member written to | A check on the recipient the address gives (3.2) |
 | `subject` | | Row 3's body prefix, and what tells a report from other mail to the volunteers (3.2) |
 | `content` | The text | The message text |
-| `photos` | An array of photos | Not used for parity: the email path keeps photos as links in the text (Q9) |
+| `photos` | An array of addresses, one a photo, or `null`. They need no login | Added to the text as links, where the email path has them (Q9) |
 | `fd_message_id` | The Freegle post, as `X-FD-MsgId` today | `refmsgid` on a post reply (row 2). Ignored on a chat reply, as the email path does |
 | `to_email` | The address TN mailed (live by 8 December), such as a notify address, `{nameshort}-volunteers@groups.…` or `*-{uid}@users.…` | The kind, the chat, the recipient and the community (3.2) |
 
@@ -1183,8 +1189,7 @@ Read with the partner key from the dev environment, over the day to 18:45 UTC, a
 - **`to_fd_user_id` agrees with the uid in the address** on all 45 direct mails in an hour.
 - **Subject and content are `[redacted-for-privacy]`** on every record, on the list and on the
   single record. The response carries no header about it.
-- **`photos` is null** on all of them. With the content redacted, whether photo links stay in the
-  text cannot be seen.
+- **`photos` is null** on all of them (but see "The first record seen whole", below).
 - **`GET /chat-messages/{id}`** now answers 200 with the same fields as the list.
 - **Volume.** 2,931 in the day, against the 2,729 a day the email path handled in Q1. Busiest hours
   about 200, at 17:00 to 20:00 UTC.
@@ -1241,11 +1246,40 @@ What we found with them, the same evening:
   account with no `tnuserid`, 3 accounts in all. The backfill may not reach them: it stamps an account
   only when TN's user-changes feed names its Freegle id, and TN's chat feed does not have it for these.
 - **No unredacted record in a week of feed** (19,882 records, 1 to 8 December): neither test
-  account sent any chat in that time. The format of `content` (collection times, photo links) and
-  `photos` is still unseen.
+  account sent any chat in that time. The first came on 9 December (below).
 - **TN resets about one connection in seventy** on the chat feed (3 in about 200 requests). The
   /fd/api syncers now count that as a page not read instead of failing the whole `tn:sync`, and
   the error is logged without the key.
+
+#### The first record seen whole (9 December)
+
+58627701, from a TN test account to our test account at 19:30:55 UTC, given whole on the list and by id:
+
+| Field | Value |
+|---|---|
+| `to_email` | Our member's own address, `*-{uid}@users.…` |
+| `fd_message_id` | `null` |
+| `subject` | `TN test (Stockbridge EH3)` |
+| `content` | `test photo TN --> FD` |
+| `photos` | `["https://trashnothing.com/img/2026-12-09/PXtCooW-aCSKiM5-azul.1200x785.jpg"]` |
+
+- **Photos are not in `content`.** They are plain strings, one address a photo, with no smaller
+  sizes. The address answers with the image and no login. Since the API path kept only `content`, the
+  photo would have been lost. It now stores the text, a blank line, then one address a line
+  (`TnChatMessage::body()`), and the spam and review checks read the same, as they read the link in
+  TN's email. A photo sent with nothing written is just its link.
+- **The layout is a guess until the email is read.** In November the email path's text had a
+  `trashnothing.com/pics/` page (Q9), not the `/img/` address the feed gives, so the two stored texts
+  will differ on a message with photos. No record outside the test accounts can show it today, since a
+  withheld one takes its email's text (5.3). With real text it would fail the parity check's text
+  comparison on about 1% of messages. Compare with what the email path stored for 58627701, then
+  match the wording and have the check treat the two addresses as the same.
+- **TN seems to withhold `photos` with the text.** Of 5,026 records on 8 and 9 December, this is the
+  only one with any. At Q9's 1% about 50 should have some. So the text Andrew is asked to serve to
+  batch-prod has to come with `photos`.
+- **It is a row 3 message:** to a member, naming no post. The email path may still have tied it to
+  one by its fuzzy subject match, which the API path leaves out (3.2). It would then be an `Interested`
+  message there and a `Default` one with the subject in front here. The same look at 58627701 shows which.
 
 #### Replies to Andrew's questions
 
@@ -1274,7 +1308,7 @@ What we found with them, the same evening:
   text from its email. **The cutover does**: a record without its text has nothing to write, and the
   API path would replace the email TN sends today, which carries that text. Ask whether TN will serve
   it to `tn:sync` on batch-prod, the same text it already emails us. Without that, the cutover cannot
-  happen and chat stays on email.
+  happen and chat stays on email. `photos` too, which seem to be withheld with it (above).
 - **The id log leaves out mail TN sent** ("Andrew's answers", above): 80 of 81 checked arrived by
   email. Tell Andrew, and ask about 58592041 if our side does not explain it. Ids on
   request; all post replies, 4 to 9 December.
@@ -1288,14 +1322,13 @@ What we found with them, the same evening:
   same in the feed, and the API path cannot tell them apart. Ask whether 58592041 was ever emailed.
 - **Dates in the id log**, or say which window each file covers. Without them it can be checked
   only against a feed read over a wider window.
-- **Test traffic.** Our test account has had no chat in a week. Send, from a TN test account to our
-  test account, a reply to a post, a reply in the chat, one with a photo, a long one and one to the
-  volunteers, to see `content` and `photos` unredacted.
-- **A sample covering each kind of address**, a report, a message with photos and a long one, once
+- **Test traffic.** One message to a member and one with a photo have come (9 December, above). Still
+  wanted, from a TN test account to our test account: a reply to a post, a reply in the chat, one with
+  several photos, a photo with nothing written, a long one and one to the volunteers.
+- **A sample covering each kind of address**, a report and a long one, once
   `to_email` is in, to check `TnChatAddress` against what TN really sends.
 - **Is `content` the text part of the email TN sends today?** Including "Possible collection times:"
-  (on 90% of first replies) and any `trashnothing.com/pics/` links (Q9). If photo links are moved out
-  of `content` into `photos`, the API path must put them back as links for parity; say which.
+  (on 90% of first replies). Photo links are not in it: they are in `photos`, and we put them back.
 - **`date` must not change after the fact.** `/posts/all` filters on a `date` that moves when a post
   is edited or reposted, which pushed real posts out of every window (posts plan, section Q).
 - **The same set of messages TN emails us today, no more and no fewer**, and one record per email.
@@ -1303,8 +1336,7 @@ What we found with them, the same evening:
   several communities' volunteers.
 - **Replies TN sent to `noreply@`** (row 8): are they in the feed? With `to_email` naming
   `noreply@`, the API path drops them as the email path does.
-- **What `photos` holds**: URLs and sizes, and whether they work without a login. Needed only for the
-  later improvement (section 2).
+- ~~**What `photos` holds**~~: one address a photo, which needs no login (9 December, above).
 - The same record on every read of a window. Seen on 8 December for one hour read twice; TN to
   confirm it holds.
 - ~~How far back the feed goes~~: at least 60 days, seen on 8 December.
