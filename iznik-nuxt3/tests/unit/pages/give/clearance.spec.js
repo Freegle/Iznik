@@ -126,6 +126,24 @@ describe('give/clearance: closing date', () => {
     )
   })
 
+  it('offers no item editor for a clearance whose post cannot be edited', async () => {
+    state.query = { id: '42' }
+    mockFetch.mockResolvedValue({
+      id: 42,
+      subject: 'OFFER: Office clearance',
+      textbody: 'Everything must go',
+      canedit: false,
+      bulkitems: [{ id: 1, name: 'Desk', quantity: 1 }],
+    })
+
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain(
+      "Your community doesn't let you change the items of this clearance."
+    )
+    expect(wrapper.find('[data-testid="clearance-title"]').exists()).toBe(false)
+    expect(wrapper.find('.spin').exists()).toBe(false)
+  })
+
   it('does not post a clearance with a closing date that has already gone', async () => {
     state.draft = {
       title: 'Office clearance',
