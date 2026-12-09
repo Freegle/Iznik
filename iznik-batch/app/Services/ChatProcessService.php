@@ -9,6 +9,7 @@ use App\Models\ChatRoster;
 use App\Services\ContentCheckService;
 use App\Services\Lockdown\LockdownService;
 use App\Services\Lockdown\LockdownHoldsService;
+use App\Services\Ripple\RippleReplyService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -452,6 +453,12 @@ class ChatProcessService
             }
         }
 
+        // A photo sent after a reply that is held by rippling is held with it, so it does not reach the poster ahead
+        // of the reply. A photo that arrived in the reply's email already has its row.
+        if ($chattype === ChatRoom::TYPE_USER2USER && $message->type === ChatMessage::TYPE_IMAGE) {
+            $this->holdPhotoWithHeldReply($id, $chatid, $userid);
+        }
+
         // Mark the message as processed.
         DB::table('chat_messages')
             ->where('id', $id)
@@ -633,6 +640,31 @@ class ChatProcessService
             ->whereIn('groupid', $groups)
             ->whereNotIn('groupid', $banned)
             ->exists();
+    }
+
+    /**
+     * Give a photo a hold row when its sender has a reply held earlier in the same chat. The photo takes the reply's
+     * hold time, as a photo that came in the same email does.
+     */
+    private function holdPhotoWithHeldReply(int $photoId, int $chatid, int $userid): void
+    {
+        if (DB::table('rippling_held_replies')->where('chatmsgid', $photoId)->exists()) {
+            return;
+        }
+
+        $replyRowId = DB::table('rippling_held_replies as h')
+            ->join('chat_messages as cm', 'cm.id', '=', 'h.chatmsgid')
+            ->where('h.chatid', $chatid)
+            ->where('h.replieruserid', $userid)
+            ->where('h.status', 'held')
+            ->where('h.chatmsgid', '<', $photoId)
+            ->where('cm.type', '<>', ChatMessage::TYPE_IMAGE)
+            ->orderByDesc('h.id')
+            ->value('h.id');
+
+        if ($replyRowId !== null) {
+            app(RippleReplyService::class)->holdPhotos((int) $replyRowId, [$photoId]);
+        }
     }
 
     /**
