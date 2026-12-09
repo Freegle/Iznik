@@ -12,6 +12,7 @@ import (
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // When the last item goes, the Taken outcome is added for the owner. Putting an item back on the
@@ -294,4 +295,35 @@ func TestBulkPutBackKeepsTheIntendedTakenWhenTheOwnersTakenStays(t *testing.T) {
 	var intended int64
 	db.Raw("SELECT COUNT(*) FROM messages_outcomes_intended WHERE msgid = ?", msgID).Scan(&intended)
 	assert.Equal(t, int64(1), intended, "nothing was taken back, so the intent stays")
+}
+
+// The completion reads availablenow with a row lock on the post. The statement the database receives is recorded for
+// a completion made through the update page: the read selects availablenow from messages for the post's id and ends
+// FOR UPDATE.
+func TestBulkCompletionReadsAvailableNowWithForUpdateOnThePostsRow(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("bforupdate")
+	groupID := CreateTestGroup(t, prefix)
+	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
+	msgID := CreateTestMessage(t, ownerID, groupID, prefix+" Clearance", 55.95, -3.18)
+	deskID := addBulkItem(t, msgID, "Desk", 1, "Good")
+	db.Exec("UPDATE messages SET availablenow = 1 WHERE id = ?", msgID)
+	token := fmt.Sprintf("edittok_%s_0123456789abcdef", prefix)
+	setEditToken(t, msgID, token)
+
+	var queries []string
+	database.DBConn = db.Session(&gorm.Session{Logger: &queryRecorder{sql: &queries}})
+	res := postUpdate(t, token, map[string]interface{}{"itemid": deskID, "available": false})
+	database.DBConn = db
+	require.Equal(t, 200, res.StatusCode)
+
+	found := false
+	for _, q := range queries {
+		if strings.Contains(q, "availablenow") && strings.Contains(q, fmt.Sprintf("WHERE id = %d", msgID)) &&
+			strings.HasPrefix(q, "SELECT availablenow FROM") && strings.HasSuffix(strings.TrimSpace(q), "FOR UPDATE") {
+			found = true
+		}
+	}
+	assert.True(t, found, "no read of availablenow ending FOR UPDATE on the post's row in: %v", queries)
 }
