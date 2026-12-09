@@ -23,6 +23,7 @@ const {
   mockMessageStore: {
     fetch: vi.fn().mockResolvedValue({}),
     byId: vi.fn(),
+    patch: vi.fn(),
   },
   mockChatStore: {
     list: [],
@@ -199,7 +200,7 @@ describe('MyMessage', () => {
     })
   })
 
-  async function createWrapper(props = {}) {
+  async function createWrapper(props = {}, extraStubs = {}) {
     const wrapper = mount(MyMessage, {
       props: {
         id: 123,
@@ -320,6 +321,7 @@ describe('MyMessage', () => {
             template: '<div class="transition"><slot /></div>',
             props: ['name'],
           },
+          ...extraStubs,
         },
         directives: {
           'observe-visibility': {
@@ -812,6 +814,65 @@ describe('MyMessage', () => {
       await flushPromises()
       await wrapper.find('.message-edit-modal .refuse').trigger('click')
       await flushPromises()
+      expect(wrapper.text()).toContain(
+        "We couldn't save that change. Your community doesn't let you change the words or photos of a post once it's live."
+      )
+    })
+
+    it('fetches the post again when the server refuses a save, so Edit is not offered', async () => {
+      mockData.message.outcomes = []
+      const wrapper = await createWrapper()
+      await wrapper
+        .findAll('.action-btn')
+        .find((btn) => btn.text().includes('Edit'))
+        .trigger('click')
+      await flushPromises()
+      mockMessageStore.fetch.mockClear()
+      await wrapper.find('.message-edit-modal .refuse').trigger('click')
+      await flushPromises()
+      expect(mockMessageStore.fetch).toHaveBeenCalledWith(123, true)
+    })
+
+    it('shows the refusal notice when the real edit form is saved and the server answers 403', async () => {
+      mockData.message.outcomes = []
+      mockMessageStore.patch.mockRejectedValue({ response: { status: 403 } })
+      const wrapper = await createWrapper(
+        {},
+        {
+          MessageEditModal: false,
+          'b-modal': {
+            template:
+              '<div class="b-modal"><slot name="title" /><slot /><slot name="footer" /></div>',
+          },
+          PostItem: { template: '<div />' },
+          PostCode: { template: '<div />' },
+          NumberIncrementDecrement: { template: '<div />' },
+          OurUploader: { template: '<div />' },
+          draggable: { template: '<div />' },
+          'b-form-select': { template: '<div />' },
+          'b-form-textarea': { template: '<div />' },
+          'b-input': { template: '<div />' },
+          'b-form-input': { template: '<div />' },
+          'b-button': { template: '<button><slot /></button>' },
+          SpinButton: { template: '<button />' },
+        }
+      )
+      await wrapper
+        .findAll('.action-btn')
+        .find((btn) => btn.text().includes('Edit'))
+        .trigger('click')
+      await flushPromises()
+      // The form is an async component: wait for it to load.
+      await vi.waitFor(() =>
+        expect(
+          wrapper.findComponent({ name: 'MessageEditModal' }).exists()
+        ).toBe(true)
+      )
+      const modal = wrapper.findComponent({ name: 'MessageEditModal' })
+      await modal.vm.save(vi.fn())
+      await flushPromises()
+
+      expect(mockMessageStore.patch).toHaveBeenCalled()
       expect(wrapper.text()).toContain(
         "We couldn't save that change. Your community doesn't let you change the words or photos of a post once it's live."
       )
