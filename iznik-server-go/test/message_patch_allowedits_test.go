@@ -149,6 +149,15 @@ func TestPatchMessageAllowsModeratedMemberToExtendDeadlineWithFullEditForm(t *te
 	var deadline string
 	db.Raw("SELECT COALESCE(DATE_FORMAT(deadline, '%Y-%m-%d'), '') FROM messages WHERE id = ?", msgID).Scan(&deadline)
 	assert.Equal(t, "2037-01-01", deadline)
+
+	var subject, text string
+	var edits int64
+	db.Raw("SELECT subject FROM messages WHERE id = ?", msgID).Scan(&subject)
+	db.Raw("SELECT textbody FROM messages WHERE id = ?", msgID).Scan(&text)
+	db.Raw("SELECT COUNT(*) FROM messages_edits WHERE msgid = ?", msgID).Scan(&edits)
+	assert.Contains(t, subject, "(Somewhere)", "the subject is not rebuilt")
+	assert.Equal(t, "original text", text)
+	assert.Equal(t, int64(0), edits, "no edit is recorded when nothing differs")
 }
 
 // The same form with the text changed is an edit of the content, and is refused.
