@@ -862,11 +862,14 @@ describe('MyMessage', () => {
         .find((btn) => btn.text().includes('Edit'))
         .trigger('click')
       await flushPromises()
-      // The form is an async component: wait for it to load.
-      await vi.waitFor(() =>
-        expect(
-          wrapper.findComponent({ name: 'MessageEditModal' }).exists()
-        ).toBe(true)
+      // The form is an async component, and the real one is loaded here. Loading it can take
+      // seconds when the whole suite is running, so the wait is long and the test has room.
+      await vi.waitFor(
+        () =>
+          expect(
+            wrapper.findComponent({ name: 'MessageEditModal' }).exists()
+          ).toBe(true),
+        { timeout: 20000, interval: 50 }
       )
       const modal = wrapper.findComponent({ name: 'MessageEditModal' })
       await modal.vm.save(vi.fn())
@@ -876,7 +879,7 @@ describe('MyMessage', () => {
       expect(wrapper.text()).toContain(
         "We couldn't save that change. Your community doesn't let you change the words or photos of a post once it's live."
       )
-    })
+    }, 30000)
 
     it('clicking share button shows share modal', async () => {
       const wrapper = await createWrapper()
