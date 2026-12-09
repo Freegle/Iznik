@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Commands\Ripple;
 
+use App\Models\ChatMessage;
 use App\Services\Ripple\RippleReplyService;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -131,9 +132,8 @@ class ReleaseRepliesCommandTest extends TestCase
         [$recentRow] = $this->seedHeldNoReach();
         [$oldRow, $oldMsgId] = $this->seedHeldNoReach();
 
-        // Age the old reply's chat message beyond the window.
-        $oldChatMsgId = DB::table('rippling_held_replies')->where('id', $oldRow)->value('chatmsgid');
-        DB::table('chat_messages')->where('id', $oldChatMsgId)->update(['date' => now()->subHours(72)]);
+        // Age the old reply's hold beyond the window.
+        DB::table('rippling_held_replies')->where('id', $oldRow)->update(['created_at' => now()->subHours(72)]);
 
         $this->artisan('ripple:release-replies', ['--release-open' => true, '--since-hours' => 48])
             ->assertExitCode(0);
@@ -142,6 +142,50 @@ class ReleaseRepliesCommandTest extends TestCase
             'recent held reply for an open post is released');
         $this->assertSame('held', DB::table('rippling_held_replies')->where('id', $oldRow)->value('status'),
             'held reply older than the window is left alone');
+    }
+
+    /** A held reply for a post with no reach row, with $photos photos held with it. @return array{0:int,1:int[]} */
+    private function seedHeldNoReachWithPhotos(int $photos): array
+    {
+        [$rowId] = $this->seedHeldNoReach();
+        $row = DB::table('rippling_held_replies')->where('id', $rowId)->first();
+        $ids = [];
+        for ($i = 0; $i < $photos; $i++) {
+            $ids[] = ChatMessage::create([
+                'chatid' => $row->chatid, 'userid' => $row->replieruserid, 'type' => ChatMessage::TYPE_IMAGE,
+                'date' => now(), 'platform' => 0, 'processingrequired' => 0, 'processingsuccessful' => 1,
+                'reviewrequired' => 0, 'reviewrejected' => 0, 'replyreceived' => 0,
+            ])->id;
+        }
+        app(RippleReplyService::class)->holdPhotos($rowId, $ids);
+
+        return [$rowId, $ids];
+    }
+
+    public function test_release_open_since_hours_picks_a_reply_and_its_photos_by_the_hold_time_they_share(): void
+    {
+        // The reply's own chat message is older than the window and its photo's is inside it, but the hold was
+        // written outside the window: the reply and its photo are both left held.
+        [$rowId, $photoIds] = $this->seedHeldNoReachWithPhotos(1);
+        DB::table('rippling_held_replies')->whereIn('chatmsgid', [DB::table('rippling_held_replies')->where('id', $rowId)->value('chatmsgid'), $photoIds[0]])
+            ->update(['created_at' => now()->subHours(72)]);
+        $replyMsgId = DB::table('rippling_held_replies')->where('id', $rowId)->value('chatmsgid');
+        DB::table('chat_messages')->where('id', $replyMsgId)->update(['date' => now()->subHours(72)]);
+
+        $this->artisan('ripple:release-replies', ['--release-open' => true, '--since-hours' => 48])
+            ->assertExitCode(0);
+
+        $this->assertSame('held', DB::table('rippling_held_replies')->where('id', $rowId)->value('status'));
+        $this->assertSame('held', DB::table('rippling_held_replies')->where('chatmsgid', $photoIds[0])->value('status'));
+    }
+
+    public function test_release_open_since_hours_counts_replies_not_photo_rows(): void
+    {
+        $this->seedHeldNoReachWithPhotos(2);
+
+        $this->artisan('ripple:release-replies', ['--release-open' => true, '--since-hours' => 48])
+            ->expectsOutputToContain('Recent held replies (≤48h): 1, released 1')
+            ->assertExitCode(0);
     }
 
     public function test_release_open_since_hours_skips_gone_posts(): void
