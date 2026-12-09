@@ -251,3 +251,58 @@ func TestPatchMessageFullFormWithItemFromSubjectIsNotAChange(t *testing.T) {
 
 	assert.Equal(t, 200, patchForm(t, token, form), "the item parsed from the subject is not a change")
 }
+
+// partnerEditFixture is a post by a TrashNothing member who is moderated on a community with
+// editing off, and a partner key for the TrashNothing domain.
+func partnerEditFixture(t *testing.T, name string) (msgID uint64, ownerToken, key, tnEmail string, tnID int) {
+	db := database.DBConn
+	prefix := uniquePrefix(name)
+
+	groupID := CreateTestGroup(t, prefix)
+	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
+	_, ownerToken = CreateTestSession(t, ownerID)
+	db.Exec("UPDATE memberships SET ourPostingStatus = 'MODERATED' WHERE userid = ? AND groupid = ?", ownerID, groupID)
+	db.Exec("UPDATE `groups` SET settings = JSON_OBJECT('allowedits', JSON_OBJECT('moderated', 0, 'group', 1)) WHERE id = ?", groupID)
+	tnID = 66000 + int(ownerID%1000)
+	db.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", tnID, ownerID)
+
+	msgID = CreateTestMessage(t, ownerID, groupID, "OFFER: Mirror "+prefix, 55.0, -1.0)
+	key = insertTestPartnerKeyMsg(t, prefix, "test.com")
+	tnEmail = prefix + "@test.com"
+	return
+}
+
+func patchSubject(t *testing.T, url string, msgID uint64) int {
+	body, _ := json.Marshal(map[string]interface{}{"id": msgID, "subject": "Changed by caller"})
+	req := httptest.NewRequest("PATCH", url, strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req, -1)
+	return resp.StatusCode
+}
+
+// An edit that passed partner authentication is TrashNothing's own copy of the member's edit, so
+// the setting does not refuse it.
+func TestPatchMessagePartnerEditNotRefusedForModeratedMember(t *testing.T) {
+	db := database.DBConn
+	msgID, _, key, email, tnID := partnerEditFixture(t, "allowedits_partner")
+
+	url := fmt.Sprintf("/api/message?partner=%s&tnuserid=%d&email=%s", key, tnID, email)
+	assert.Equal(t, 200, patchSubject(t, url, msgID), "a real partner call is not refused")
+
+	var subject string
+	db.Raw("SELECT subject FROM messages WHERE id = ?", msgID).Scan(&subject)
+	assert.Equal(t, "Changed by caller", subject)
+}
+
+// Adding a partner parameter that is not a real key to an ordinary member's call buys nothing.
+func TestPatchMessageMadeUpPartnerParameterStillRefusedForModeratedMember(t *testing.T) {
+	db := database.DBConn
+	msgID, token, _, _, _ := partnerEditFixture(t, "allowedits_fakepartner")
+
+	assert.Equal(t, 403, patchSubject(t, "/api/message?jwt="+token+"&partner=not-a-real-key", msgID))
+
+	var subject string
+	db.Raw("SELECT subject FROM messages WHERE id = ?", msgID).Scan(&subject)
+	assert.NotEqual(t, "Changed by caller", subject, "the post is unchanged")
+}
