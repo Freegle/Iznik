@@ -74,7 +74,7 @@ export function buildContext({ db, cfg, post, insider, now }) {
 
   const rows = db.prepare('SELECT * FROM post WHERE topic_id = ? ORDER BY post_number').all(post.topicId)
   const shown = rows.length > THREAD_FIRST + THREAD_LAST ? [...rows.slice(0, THREAD_FIRST), ...rows.slice(-THREAD_LAST)] : rows
-  const thread = shown.map((r) => ({ postNumber: r.post_number, author: r.author, role: roleOf(r), createdAt: r.created_at, text: clip(r.text, POST_CLIP) }))
+  const thread = shown.map((r) => ({ postNumber: r.post_number, author: r.author, role: roleOf(r), createdAt: r.created_at, hasImage: Boolean(r.has_image), text: clip(r.text, POST_CLIP) }))
   const helperReplies = rows.filter((r) => roleOf(r) === 'helper').length
 
   const related = searchStored(db, cfg, `${post.topicTitle ?? ''} ${post.text ?? ''}`, { excludeTopic: post.topicId, sinceIso })

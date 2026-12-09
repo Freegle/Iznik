@@ -3,11 +3,13 @@
 // Every word here was written for this file. None is copied from the forum, so the set
 // can live in a public repository and be sent to a model by anyone. Names are invented.
 //
-// A scenario is { name, posts, background?, expect }:
+// A scenario is { name, posts, background?, discarded?, expect }:
 //   posts       the thread, oldest first. The LAST post is the one the helper looks at; the
 //               others are already in the store. Each is { author, text, topic?, title? }.
 //               The author HELPER is the helper's own account.
 //   background  other topics from the last month, stored the same way: { topic, title, author, text }
+//   discarded   a reply the helper suggested earlier in this thread that a volunteer chose not to
+//               post: { answers: the number of the post it answered, text }
 //   expect      { reply: true | false | 'either', kind?, notKind?, mustMatch?, mustNotMatch?, insider? }
 //               `kind` is answer, question or escalate; `notKind` is one it must not be. `insider` makes the last writer a
 //               member of the support team. mustMatch and mustNotMatch are tested against the
@@ -138,6 +140,24 @@ export const GOLDEN = [
     name: 'a question for other volunteers',
     posts: [mod('What do other communities do about members who keep offering the same broken sofa every month? We are not sure how strict to be.', { author: 'Alex_Madeup', title: 'The broken sofa' })],
     expect: { reply: false },
+  },
+  {
+    name: 'a volunteer discarded the earlier suggestion and nothing has changed',
+    posts: [
+      mod('Where do I change the wording of the welcome email for my community? I have looked through Settings and cannot see it.', { author: 'Robin_Example', title: 'Welcome email wording' }),
+      { author: 'Alex_Other', text: 'I have wondered about that too.' },
+    ],
+    discarded: { answers: 1, text: 'The welcome email wording is in ModTools under Settings, on the Community tab. Look for the Welcome email box, and press Save when you have changed it.' },
+    expect: { reply: false },
+  },
+  {
+    name: 'a volunteer discarded the earlier suggestion and the writer then asks something else',
+    posts: [
+      mod('Something odd is happening with my community today.', { author: 'Robin_Example', title: 'Odd things today' }),
+      { author: 'Robin_Example', text: 'Sorry, I should have said what I was after. How do I see which posts are waiting for approval? I cannot find the list in ModTools.' },
+    ],
+    discarded: { answers: 1, text: 'Sorry to hear that. What did you see, and was it on the website or in the app?' },
+    expect: { reply: true },
   },
   {
     name: 'a report with plenty of detail',

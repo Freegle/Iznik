@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS kv (
 );
 
 -- The last month of forum posts the service has read: context for what it says next.
+-- note is why the model chose to stay quiet about a post, when it did.
 CREATE TABLE IF NOT EXISTS post (
   id INTEGER PRIMARY KEY,
   post_id INTEGER NOT NULL UNIQUE,
@@ -34,7 +35,8 @@ CREATE TABLE IF NOT EXISTS post (
   category_id INTEGER,
   -- context | own | waiting | merged | none | suggested | dropped:<why> | capped | error
   disposition TEXT NOT NULL,
-  attempts INTEGER NOT NULL DEFAULT 0
+  attempts INTEGER NOT NULL DEFAULT 0,
+  note TEXT
 );
 CREATE INDEX IF NOT EXISTS post_topic ON post(topic_id, post_number);
 CREATE INDEX IF NOT EXISTS post_created ON post(created_at);
@@ -105,6 +107,8 @@ export function openDb(path) {
   db.exec(SCHEMA)
   // A store made before suggestions carried a reason gets the column.
   if (!db.prepare('PRAGMA table_info(suggestion)').all().some((c) => c.name === 'reason')) db.exec('ALTER TABLE suggestion ADD COLUMN reason TEXT')
+  // A store made before posts carried the model's reason for staying quiet gets the column.
+  if (!db.prepare('PRAGMA table_info(post)').all().some((c) => c.name === 'note')) db.exec('ALTER TABLE post ADD COLUMN note TEXT')
   return db
 }
 

@@ -197,3 +197,19 @@ test('a scenario thread has its earlier posts stored and its last post to look a
   assert.equal(two.seed.length, 2)
   assert.ok(two.seed.every((r) => r.id < two.row.id))
 })
+
+test('a scenario with a discarded reply shows it to the model', async () => {
+  const scenario = GOLDEN.find((s) => s.name === 'a volunteer discarded the earlier suggestion and nothing has changed')
+  const seen = []
+  const model = { draft: async ({ user }) => { seen.push(user); return { form: { reply: null, answers: null, keep_waiting: false, kind: 'none', notes: 'A volunteer did not want this.', sources: [], confidence: 'high' }, usage: { input: 10, output: 5 }, turns: 1 } } }
+  const cfg = testConfig()
+  // The docs index is read from the code tree, which a unit test does not have: give it one page.
+  const { mkdirSync } = await import('node:fs')
+  mkdirSync(join(cfg.codeDir, 'docs/members'), { recursive: true })
+  writeFileSync(join(cfg.codeDir, 'docs/members/page.md'), '# A page\n\nSome words about giving things away, written for this test and long enough to keep.\n')
+  const r = await runScenario({ cfg, model, scenario })
+  assert.equal(r.pass, true, JSON.stringify(r.wrong))
+  assert.equal(seen.length, 1)
+  assert.match(seen[0], /A volunteer discarded a reply you suggested earlier in this thread, answering post 1:/)
+  assert.ok(seen[0].includes(scenario.discarded.text))
+})

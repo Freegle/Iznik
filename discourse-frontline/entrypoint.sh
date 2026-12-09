@@ -18,6 +18,6 @@ else
   echo "WARNING: no CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY: the helper cannot draft"
 fi
 
-echo "Mode: ${FRONTLINE_MODE:-off}"
+echo "Mode: ${FRONTLINE_MODE:-suggest}"
 
 exec node --disable-warning=ExperimentalWarning bin/frontline.mjs run

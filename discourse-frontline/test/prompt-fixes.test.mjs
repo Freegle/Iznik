@@ -69,3 +69,24 @@ test('a store made before suggestions carried a reason gains the column', () => 
   again.close()
   rmSync(dir, { recursive: true, force: true })
 })
+
+test('a picture the model cannot see is said so, on a thread post and on the post to consider', () => {
+  const now = new Date('2026-12-09T12:00:00Z')
+  const post = { author: 'Robin_Example', topicTitle: 'What does this mean?', text: 'See below', hasImage: true }
+  const thread = [{ postNumber: 1, author: 'Robin_Example', role: 'writer', createdAt: '2026-12-09T10:00:00Z', hasImage: true, text: '' }, { postNumber: 2, author: 'Sam_Sample', role: 'other', createdAt: '2026-12-09T11:00:00Z', hasImage: false, text: 'I think it is the flag reason.' }]
+  const m = buildUserMessage({ post, category: 'Tech & ModTools', authorInsider: false, thread, supportAddress: 'support@ilovefreegle.org', now })
+  assert.match(m, /<<post 1 by writer Robin_Example, 2 hours ago, with a picture [0-9a-f]{12}>>/)
+  assert.match(m, /<<post 2 by other Sam_Sample, 60 minutes ago [0-9a-f]{12}>>/)
+  assert.match(m, /The post to consider, written by Robin_Example: It has a picture, which you cannot see\./)
+  assert.match(SYSTEM, /You cannot see pictures either/)
+})
+
+test('a discarded reply is shown in its own block, before the post to consider', () => {
+  const post = { author: 'Robin_Example', topicTitle: 'Repost setting', text: 'Me too.' }
+  const m = buildUserMessage({ post, category: 'Tech & ModTools', authorInsider: false, thread: [], supportAddress: 'support@ilovefreegle.org', now: new Date('2026-12-09T12:00:00Z'), discardedSuggestion: { postNumber: 3, text: 'It is under Settings.' } })
+  assert.match(m, /A volunteer discarded a reply you suggested earlier in this thread, answering post 3:\n\n<<discarded reply [0-9a-f]{12}>>\nIt is under Settings\.\n<<end discarded reply [0-9a-f]{12}>>/)
+  assert.ok(m.indexOf('discarded reply') < m.indexOf('The post to consider'))
+  assert.match(SYSTEM, /a volunteer discarded\. They chose not to post it\./)
+  const none = buildUserMessage({ post, category: 'Tech & ModTools', authorInsider: false, thread: [], supportAddress: 'support@ilovefreegle.org', now: new Date('2026-12-09T12:00:00Z') })
+  assert.doesNotMatch(none, /discarded/)
+})
