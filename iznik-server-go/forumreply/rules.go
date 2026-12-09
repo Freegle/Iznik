@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -21,20 +22,38 @@ const (
 )
 
 var (
-	htmlRe        = regexp.MustCompile(`<[A-Za-z/!]`)
-	bbcodeRe      = regexp.MustCompile(`(?i)\[/?(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)\b[^\]]*\]`)
-	mdTargetRe    = regexp.MustCompile(`\]\(\s*([^)\s]*)`)
-	schemeRe      = regexp.MustCompile(`(?i)\b(javascript|data|vbscript|file|mailto):`)
-	urlRe         = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s<>\[\]"']+`)
-	wwwRe         = regexp.MustCompile(`(?i)\bwww\.[^\s<>\[\]"']+`)
-	emailRe       = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
-	mentionRe     = regexp.MustCompile(`(^|[^A-Za-z0-9._%+-])@[A-Za-z0-9_]`)
-	phoneRe       = regexp.MustCompile(`(?:\+44[\s-]?|\b0)\d(?:[\s-]?\d){8,10}\b`)
-	supportAskRe  = regexp.MustCompile(`(?i)\b(e-?mail|contact|write to|get in touch with|ask)\s+(the\s+)?support\b`)
-	supportTeamRe = regexp.MustCompile(`(?i)\bsupport\s+(mailbox|team)\b`)
+	htmlRe   = regexp.MustCompile(`<[A-Za-z/!]`)
+	bbcodeRe = regexp.MustCompile(`(?i)\[/?(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)\b[^\]]*\]`)
+
+	// A reference-style link is a definition on a line of its own, or a use of one.
+	refDefRe = regexp.MustCompile(`(?m)^[ \t]{0,3}\[[^\]\n]+\]:[ \t]`)
+	refUseRe = regexp.MustCompile(`\]\[[^\]\n]*\]`)
+
+	mdTargetRe = regexp.MustCompile(`\]\(\s*([^)\s]*)`)
+	schemeRe   = regexp.MustCompile(`(?i)\b(javascript|data|vbscript|file|mailto):`)
+	urlRe      = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s<>\[\]"']+`)
+	wwwRe      = regexp.MustCompile(`(?i)\bwww\.[^\s<>\[\]"']+`)
+	protoRelRe = regexp.MustCompile(`(^|[\s(])//[A-Za-z0-9]`)
+
+	// bareDomainRe finds what the forum would turn into a link without a scheme. Group 2 is the host and
+	// group 3 an optional path. The caller checks the character after the top-level name, because RE2
+	// has no lookahead.
+	bareDomainRe = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9@._%+/:-])((?:[a-z0-9][a-z0-9-]*\.)+(?:com|net|org|io|onion|co|tv|ru|cn|us|uk|me|de|fr|fi|gov))(/[^\s<>\[\]"']*)?`)
+
+	addressShapeRe = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s.]{2,}$`)
+	tokenRe        = regexp.MustCompile(`\S+`)
+	phoneRe        = regexp.MustCompile(`(?:\+44[\s()-]*|\b0)\d(?:[\s()-]*\d){8,10}\b`)
+
+	supportAskRe  = regexp.MustCompile(`(?i)\b(e-?mail|mail|contact|write to|get in touch with|ask|message|tell|drop|forward (?:it|this|that|them) to|pass (?:it|this|that|them) (?:on )?to|send (?:it|this|that|them|the details|details) to|raise (?:it|this|that) with|report (?:it|this|that) to|refer (?:it|this|that) to)\s+(?:the\s+)?support\b`)
+	supportNounRe = regexp.MustCompile(`(?i)\bsupport\s+(mailbox|team|address|inbox|email|e-mail|line|desk|volunteers)\b`)
+	supportAtRe   = regexp.MustCompile(`(?i)\bsupport\s+at\s+ilovefreegle\b`)
+
 	quoteStripRe  = regexp.MustCompile("[\\[\\]<>`]")
 	quoteSchemeRe = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://`)
 )
+
+// zeroWidthSpace goes after an @ or a full stop in a quote, so the forum does not link or notify it.
+const zeroWidthSpace = "\u200b"
 
 // allowedHosts are the hosts a reply may link to, besides the forum itself.
 var allowedHosts = map[string]bool{
@@ -45,28 +64,24 @@ var allowedHosts = map[string]bool{
 	"www.modtools.org":      true,
 }
 
-// AllowedURL says whether a reply may link to raw: http or https, no user info, and a host that is the
-// forum, the wiki, the member site, ModTools, or the Freegle code on GitHub.
+// urlShapeRe is what a link must look like before it is parsed: http or https, exactly two slashes,
+// and a host of plain characters with no user name and no port.
+var urlShapeRe = regexp.MustCompile(`(?i)^https?://[a-z0-9.-]+(?:[/?#]|$)`)
+
+// AllowedURL says whether a reply may link to raw: http or https, a plain host with no user name and no
+// port, and a host that is the forum, the wiki, the member site, ModTools, or the Freegle code on GitHub
+// (a path inside /Freegle/ with no dot segments and no encoded dots or slashes).
 func AllowedURL(raw string, forumHost string) bool {
+	if !urlShapeRe.MatchString(raw) || strings.Contains(raw, "\\") {
+		return false
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return false
 	}
 
-	scheme := strings.ToLower(u.Scheme)
-	if scheme != "https" && scheme != "http" {
-		return false
-	}
-	if u.User != nil {
-		return false
-	}
-	// A port names a different service on the same machine, which nobody has vouched for.
-	if u.Port() != "" {
-		return false
-	}
-
 	host := strings.ToLower(u.Hostname())
-	if host == "" {
+	if host == "" || strings.HasSuffix(host, ".") {
 		return false
 	}
 	if fh := strings.ToLower(forumHost); fh != "" && host == fh {
@@ -75,16 +90,109 @@ func AllowedURL(raw string, forumHost string) bool {
 	if allowedHosts[host] {
 		return true
 	}
-	return host == "github.com" && strings.HasPrefix(u.Path, "/Freegle/")
+	if host != "github.com" {
+		return false
+	}
+
+	escaped := strings.ToLower(u.EscapedPath())
+	if strings.Contains(escaped, "%2e") || strings.Contains(escaped, "%2f") || strings.Contains(escaped, "%5c") {
+		return false
+	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return strings.HasPrefix(u.Path, "/Freegle/")
+}
+
+// NormaliseReplyText puts a reply into the form that is checked, stored and posted: line breaks are
+// plain \n, zero-width and soft-hyphen characters are removed, every other kind of space becomes an
+// ordinary space, and the ends are trimmed. The same steps are in discourse-frontline/src/checks.mjs.
+func NormaliseReplyText(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	text = strings.Map(func(r rune) rune {
+		switch r {
+		case '\u200b', '\u200c', '\u200d', '\u2060', '\ufeff', '\u00ad':
+			return -1
+		case '\u00a0', '\u1680', '\u202f', '\u205f', '\u3000', '\u0085', '\u000b', '\u000c':
+			return ' '
+		}
+		if r >= '\u2000' && r <= '\u200a' {
+			return ' '
+		}
+		return r
+	}, text)
+	return strings.TrimSpace(text)
+}
+
+// trimURLEnd takes the punctuation that ends a sentence off the end of a link.
+func trimURLEnd(s string) string {
+	return strings.TrimRight(s, ".,;:!?)")
+}
+
+// isAddressEdge is true for the characters stripped from each end of a word before it is read as an
+// email address.
+func isAddressEdge(r rune) bool {
+	return strings.ContainsRune("<>()[]\"',;:.!?", r)
+}
+
+// maskAllowedAddresses finds every word that has the shape of an email address. It reports whether any of
+// them is not a Freegle address, and returns the text with the Freegle ones blanked out, so a mention
+// check does not trip over them.
+func maskAllowedAddresses(text string) (masked string, outside bool) {
+	var b strings.Builder
+	last := 0
+	for _, loc := range tokenRe.FindAllStringIndex(text, -1) {
+		token := text[loc[0]:loc[1]]
+		if !strings.Contains(token, "@") {
+			continue
+		}
+		stripped := strings.TrimFunc(token, isAddressEdge)
+		if !addressShapeRe.MatchString(stripped) {
+			continue
+		}
+		if !strings.HasSuffix(strings.ToLower(stripped), "@ilovefreegle.org") {
+			outside = true
+			continue
+		}
+		at := loc[0] + strings.Index(token, stripped)
+		b.WriteString(text[last:at])
+		b.WriteString(strings.Repeat(" ", len(stripped)))
+		last = at + len(stripped)
+	}
+	b.WriteString(text[last:])
+	return b.String(), outside
+}
+
+// hasMention is true when an @ is directly followed by a letter, digit or underscore.
+func hasMention(text string) bool {
+	runes := []rune(text)
+	for i, r := range runes {
+		if r != '@' || i+1 >= len(runes) {
+			continue
+		}
+		n := runes[i+1]
+		if n == '_' || unicode.IsLetter(n) || unicode.IsDigit(n) {
+			return true
+		}
+	}
+	return false
+}
+
+// isHostChar is true for the characters that would carry on a top-level name.
+func isHostChar(b byte) bool {
+	return b == '-' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 // CheckReplyText applies the hard rules to a reply before it is stored or posted. It returns false and
 // a short reason on the first rule broken. authorTeam is true when the post being answered was
-// written by someone on the support team or the Geeks, who must never be pointed at the support
-// mailbox. The same rules, with the same verdicts, are in discourse-frontline/src/checks.mjs, and
-// testdata/reply_texts.json pins both.
+// written by someone on the support side (the support team or the Geeks), who must never be pointed at
+// the support mailbox. The text is normalised first (NormaliseReplyText). The same rules, with the same
+// verdicts, are in discourse-frontline/src/checks.mjs, and testdata/reply_texts.json pins both.
 func CheckReplyText(text string, authorTeam bool, forumHost string, supportAddr string) (bool, string) {
-	text = strings.TrimSpace(text)
+	text = NormaliseReplyText(text)
 
 	n := utf8.RuneCountInString(text)
 	if n < 1 {
@@ -103,15 +211,13 @@ func CheckReplyText(text string, authorTeam bool, forumHost string, supportAddr 
 	if strings.Contains(text, "![") {
 		return false, "The reply contains an image"
 	}
+	if refDefRe.MatchString(text) || refUseRe.MatchString(text) {
+		return false, "The reply contains a reference-style link"
+	}
 
 	for _, m := range mdTargetRe.FindAllStringSubmatch(text, -1) {
-		target := m[1]
-		lower := strings.ToLower(target)
-		if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		if !AllowedURL(m[1], forumHost) {
 			return false, "A link goes somewhere that is not allowed"
-		}
-		if !AllowedURL(target, forumHost) {
-			return false, "A link goes to a site that is not allowed"
 		}
 	}
 
@@ -120,30 +226,39 @@ func CheckReplyText(text string, authorTeam bool, forumHost string, supportAddr 
 	}
 
 	for _, m := range urlRe.FindAllString(text, -1) {
-		m = strings.TrimRight(m, ".,;:!?)")
-		lower := strings.ToLower(m)
-		if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
-			return false, "A link uses a type that is not allowed"
-		}
-		if !AllowedURL(m, forumHost) {
+		if !AllowedURL(trimURLEnd(m), forumHost) {
 			return false, "A link goes to a site that is not allowed"
 		}
 	}
 	for _, m := range wwwRe.FindAllString(text, -1) {
-		m = strings.TrimRight(m, ".,;:!?)")
-		if !AllowedURL("https://"+m, forumHost) {
+		if !AllowedURL("https://"+trimURLEnd(m), forumHost) {
 			return false, "A link goes to a site that is not allowed"
 		}
 	}
 
-	for _, m := range emailRe.FindAllString(text, -1) {
-		domain := strings.ToLower(m[strings.LastIndex(m, "@")+1:])
-		if domain != "ilovefreegle.org" {
-			return false, "The reply contains an email address that is not a Freegle one"
+	if protoRelRe.MatchString(text) {
+		return false, "The reply contains a link without a scheme"
+	}
+
+	for _, m := range bareDomainRe.FindAllStringSubmatchIndex(text, -1) {
+		host := text[m[4]:m[5]]
+		path := ""
+		if m[6] >= 0 {
+			path = text[m[6]:m[7]]
+		} else if m[1] < len(text) && isHostChar(text[m[1]]) {
+			// The top-level name runs straight into more letters, as in "post.Then", so this is not a host.
+			continue
+		}
+		if !AllowedURL("https://"+trimURLEnd(host+path), forumHost) {
+			return false, "A link goes to a site that is not allowed"
 		}
 	}
 
-	if mentionRe.MatchString(text) {
+	masked, outside := maskAllowedAddresses(text)
+	if outside {
+		return false, "The reply contains an email address that is not a Freegle one"
+	}
+	if hasMention(masked) {
 		return false, "The reply mentions someone with @"
 	}
 	if phoneRe.MatchString(text) {
@@ -154,7 +269,7 @@ func CheckReplyText(text string, authorTeam bool, forumHost string, supportAddr 
 		if supportAddr != "" && strings.Contains(strings.ToLower(text), strings.ToLower(supportAddr)) {
 			return false, "The reply points a support volunteer at the support mailbox"
 		}
-		if supportAskRe.MatchString(text) || supportTeamRe.MatchString(text) {
+		if supportAskRe.MatchString(text) || supportNounRe.MatchString(text) || supportAtRe.MatchString(text) {
 			return false, "The reply points a support volunteer at the support team"
 		}
 	}
@@ -163,16 +278,47 @@ func CheckReplyText(text string, authorTeam bool, forumHost string, supportAddr 
 }
 
 // NeutraliseQuote makes a copy of someone's post safe to put inside a quote block: whitespace is
-// collapsed, brackets, angle brackets and backticks are removed, a zero-width space follows every @
-// so it cannot notify anyone, link schemes are removed so nothing becomes a link, and the result is
-// clipped to MaxQuoteRunes. The author is checked separately.
+// collapsed, brackets, angle brackets and backticks are removed, link schemes are removed, a zero-width
+// space follows every @ and every full stop between a letter or digit and a letter (so a bare domain or
+// an address in someone else's words does not become a link or a mention under the helper's name), and
+// the result is clipped to MaxQuoteRunes. Running it again changes nothing. The author is checked
+// separately.
 func NeutraliseQuote(s string) string {
+	// Removing one thing can leave another behind ("x" + "y://" once a scheme between them goes), so go
+	// round until nothing changes.
+	for {
+		t := quoteSchemeRe.ReplaceAllString(quoteStripRe.ReplaceAllString(s, ""), "")
+		if t == s {
+			break
+		}
+		s = t
+	}
 	s = strings.Join(strings.Fields(s), " ")
-	s = quoteStripRe.ReplaceAllString(s, "")
-	s = quoteSchemeRe.ReplaceAllString(s, "")
-	s = strings.ReplaceAll(s, "@", "@​")
-	s = clipRunes(s, MaxQuoteRunes)
-	return strings.TrimSpace(s)
+
+	runes := []rune(s)
+	var b strings.Builder
+	for i, r := range runes {
+		b.WriteRune(r)
+		var next rune
+		if i+1 < len(runes) {
+			next = runes[i+1]
+		}
+		switch {
+		case r == '@' && next != '\u200b':
+			b.WriteString(zeroWidthSpace)
+		case r == '.' && i > 0 && next != 0 && unicode.IsLetter(next) &&
+			(unicode.IsLetter(runes[i-1]) || unicode.IsDigit(runes[i-1])):
+			b.WriteString(zeroWidthSpace)
+		}
+	}
+
+	s = strings.TrimSpace(clipRunes(b.String(), MaxQuoteRunes))
+	// A clip can leave an @ at the very end with nothing after it; take it off so a second run has nothing
+	// to add.
+	for strings.HasSuffix(s, "@") {
+		s = strings.TrimSpace(strings.TrimSuffix(s, "@"))
+	}
+	return s
 }
 
 // clipRunes cuts s to at most max characters.

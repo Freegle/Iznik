@@ -253,6 +253,198 @@
       "text": "This is one for the support mailbox.",
       "authorTeam": true,
       "ok": false
+    },
+    {
+      "name": "the word support in ordinary use, to a support-side writer",
+      "text": "Thanks for your support on this. We support the idea, and the Support Tools page shows the same count.",
+      "authorTeam": true,
+      "ok": true
+    },
+    {
+      "name": "support-side writer pointed at a forum category, not the mailbox",
+      "text": "You could ask in the Tech category, where the developers read.",
+      "authorTeam": true,
+      "ok": true
+    },
+    {
+      "name": "abbreviations with full stops are not links",
+      "text": "Use a clear title, e.g. \"Sofa\". Then save it, i.e. press the green button, etc.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "a bare link to an allowed site",
+      "text": "It is on wiki.ilovefreegle.org/Rules if you want to read more.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "dates and times are not phone numbers",
+      "text": "It ran on 01.12.2026 at 10.30 and again on 02/12/2026 at 09:15.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "a non-breaking space in ordinary text",
+      "text": "Open Settings, then Email.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "a missing space after a full stop is not a link",
+      "text": "Open the post.Then choose Edit.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "bare domain with a path",
+      "text": "See evil.com/free-stuff for details.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bare domain without a path",
+      "text": "Go to evil.co.uk and log in.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bare lookalike of an allowed site",
+      "text": "It is on wiki.ilovefreegle.org.evil.net/Rules now.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "protocol-relative link",
+      "text": "See //evil.example/x for more.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "reference-style link",
+      "text": "Read [the wiki][1] first.\n\n[1]: https://evil.example/x",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "reference definition on its own",
+      "text": "Read the wiki first.\n\n[wiki]: https://wiki.ilovefreegle.org/Rules",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "github link that climbs out of Freegle",
+      "text": "See https://github.com/Freegle/../someone/repo",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "github link that climbs out, percent-encoded",
+      "text": "See https://github.com/Freegle/%2e%2e/someone/repo",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "default port on an allowed host",
+      "text": "See https://wiki.ilovefreegle.org:443/Rules",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "three slashes after the scheme",
+      "text": "See https:///wiki.ilovefreegle.org/Rules",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "markdown link target ending in a full stop",
+      "text": "[the wiki](https://wiki.ilovefreegle.org.)",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "upper-case scheme off the list",
+      "text": "See HTTPS://EVIL.EXAMPLE/x",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "phone number with non-breaking spaces",
+      "text": "Ring 07700 900123 and ask.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "phone number with a narrow non-breaking space",
+      "text": "Ring 07700 900123 and ask.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "phone number with brackets",
+      "text": "Ring (07700) 900123 and ask.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "international phone number with a bracketed zero",
+      "text": "Ring +44 (0)7700 900123 and ask.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "mention straight after a full stop",
+      "text": "Thanks.@admin please check.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "mention hidden with a zero-width space",
+      "text": "Over to @​Edward_Hibbert for this.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "email address at an outside domain with an accent",
+      "text": "Write to jo@bücher.example about it.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "support-side writer told to raise it with support",
+      "text": "It may be best to raise it with support.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "support-side writer told to drop support a line",
+      "text": "Drop support a line and they can look.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "support-side writer told to send the details to support",
+      "text": "Send the details to support and they will check the account.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "support-side writer told to message support",
+      "text": "Please message support about this one.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "support-side writer pointed at the support address",
+      "text": "This is one for the support address.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "support-side writer given the mailbox spelt out",
+      "text": "Try support at ilovefreegle dot org.",
+      "authorTeam": true,
+      "ok": false
     }
   ]
 }
