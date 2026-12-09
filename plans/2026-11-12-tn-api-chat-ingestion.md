@@ -1097,7 +1097,7 @@ from the feed until step 6. Everything runs on batch-prod, which also routes inb
    - Rehearse the cutover and the rollback on yesterday (5.6).
    - Wait for the cutover gate (5.3): fourteen clean days, every extra explained, and rows 4 and 5
      each seen clean.
-6. **Cutover.** Optionally narrow `FREEGLE_TN_INGEST_CHAT_KINDS` first (decision 3). Then turn on
+6. **Cutover.** All kinds at once (decision 3). Turn on
    **`FREEGLE_TN_INGEST_CHAT_VIA_API`**. That flag:
    - lets `tn:sync` write;
    - makes the gate skip routing TN chat mail of those kinds (it is still archived);
@@ -1356,8 +1356,8 @@ What we found with them, the same evening:
    the wrong account need nothing: the API path files them on the right one.
 2. **Done: a separate cutover flag (4.3).** `FREEGLE_TN_INGEST_CHAT_VIA_API`, apart from
    `FREEGLE_TN_INGEST_POSTS_VIA_API`.
-3. **Per-row gating (4.3).** Recommended: gate each row of section 1 on its own, so the cutover can
-   start with the rows the feed carries and the rest stay on email.
+3. **Decided 9 December: every kind switches at once (4.3).** `FREEGLE_TN_INGEST_CHAT_KINDS` stays,
+   already built, at its default of all five kinds, and is not set on production.
 4. **Decided 9 December: automated responses do exactly what the email path does (row 6).** It
    drops most of them:
    always on row 2, and on row 1 when the chat had a message in the last 5 hours. Only an older
