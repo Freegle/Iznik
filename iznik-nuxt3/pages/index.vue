@@ -1,95 +1,100 @@
 <template>
-  <div v-if="!me" class="landing-page">
-    <LazyBreakpointFettler hydrate-on-idle />
+  <div>
+    <!-- One stable root element: a root that flips between a comment (signed in) and an element
+         gives the page transition a stale anchor when sign-in lands mid-navigation to Browse, which
+         throws insertBefore errors. -->
+    <div v-if="!me" class="landing-page">
+      <LazyBreakpointFettler hydrate-on-idle />
 
-    <!-- Main Layout (all breakpoints) -->
-    <div class="main-layout">
-      <!-- Hero: Full viewport photo mosaic with CTA overlay -->
-      <div class="hero-viewport">
-        <FreeglerPhotoGrid />
-        <div class="hero-overlay">
-          <div class="hero-glass-card">
-            <h1 class="hero-slogan">
-              <span class="slogan-line1">Share the love.</span>
-              <span class="slogan-line2">Love the share.</span>
-            </h1>
-            <p class="hero-subtitle">Give and get stuff locally for free.</p>
-            <div class="action-buttons">
-              <NuxtLink
-                to="/give"
-                class="action-btn action-btn--give"
-                @click="clicked('give')"
-              >
-                <v-icon icon="gift" class="action-btn__icon" />
-                <span>Give</span>
-              </NuxtLink>
-              <NuxtLink
-                to="/ask"
-                class="action-btn action-btn--ask"
-                @click="clicked('ask')"
-              >
-                <v-icon icon="shopping-cart" class="action-btn__icon" />
-                <span>Ask</span>
-              </NuxtLink>
+      <!-- Main Layout (all breakpoints) -->
+      <div class="main-layout">
+        <!-- Hero: Full viewport photo mosaic with CTA overlay -->
+        <div class="hero-viewport">
+          <FreeglerPhotoGrid />
+          <div class="hero-overlay">
+            <div class="hero-glass-card">
+              <h1 class="hero-slogan">
+                <span class="slogan-line1">Share the love.</span>
+                <span class="slogan-line2">Love the share.</span>
+              </h1>
+              <p class="hero-subtitle">Give and get stuff locally for free.</p>
+              <div class="action-buttons">
+                <NuxtLink
+                  to="/give"
+                  class="action-btn action-btn--give"
+                  @click="clicked('give')"
+                >
+                  <v-icon icon="gift" class="action-btn__icon" />
+                  <span>Give</span>
+                </NuxtLink>
+                <NuxtLink
+                  to="/ask"
+                  class="action-btn action-btn--ask"
+                  @click="clicked('ask')"
+                >
+                  <v-icon icon="shopping-cart" class="action-btn__icon" />
+                  <span>Ask</span>
+                </NuxtLink>
+              </div>
+              <p class="photo-credit">
+                Photos of real freeglers by
+                <ExternalLink href="https://www.alexbamford.com/"
+                  >Alex Bamford</ExternalLink
+                >
+              </p>
             </div>
-            <p class="photo-credit">
-              Photos of real freeglers by
-              <ExternalLink href="https://www.alexbamford.com/"
-                >Alex Bamford</ExternalLink
-              >
-            </p>
           </div>
         </div>
-      </div>
 
-      <!-- Sample Offers -->
-      <div class="sample-section sample-stack">
-        <div class="loading-grid-ssr">
-          <div v-for="i in 8" :key="i" class="loading-card-ssr">
-            <div class="loading-shimmer-ssr"></div>
+        <!-- Sample Offers -->
+        <div class="sample-section sample-stack">
+          <div class="loading-grid-ssr">
+            <div v-for="i in 8" :key="i" class="loading-card-ssr">
+              <div class="loading-shimmer-ssr"></div>
+            </div>
           </div>
+          <LazyMobileVisualiseList hydrate-on-visible class="sample-grid" />
         </div>
-        <LazyMobileVisualiseList hydrate-on-visible class="sample-grid" />
-      </div>
 
-      <!-- App Download -->
-      <div v-if="!isApp" class="app-section">
-        <a
-          href="https://play.google.com/store/apps/details?id=org.ilovefreegle.direct"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Get it on Google Play"
-        >
-          <ProxyImage
-            alt="Get it on Google Play"
-            class="app-badge"
-            src="/en-play-badge.png"
-            loading="lazy"
-            :width="201"
-            :height="60"
-            sizes="100px"
-          />
-        </a>
-        <a
-          href="https://itunes.apple.com/gb/app/freegle/id970045029?ls=1&amp;mt=8"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Download on the App Store"
-        >
-          <ProxyImage
-            alt="Download on the App Store"
-            class="app-badge"
-            src="/app-store-black-sm.png"
-            loading="lazy"
-            :width="203"
-            :height="60"
-            sizes="100px"
-          />
-        </a>
-      </div>
+        <!-- App Download -->
+        <div v-if="!isApp" class="app-section">
+          <a
+            href="https://play.google.com/store/apps/details?id=org.ilovefreegle.direct"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Get it on Google Play"
+          >
+            <ProxyImage
+              alt="Get it on Google Play"
+              class="app-badge"
+              src="/en-play-badge.png"
+              loading="lazy"
+              :width="201"
+              :height="60"
+              sizes="100px"
+            />
+          </a>
+          <a
+            href="https://itunes.apple.com/gb/app/freegle/id970045029?ls=1&amp;mt=8"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Download on the App Store"
+          >
+            <ProxyImage
+              alt="Download on the App Store"
+              class="app-badge"
+              src="/app-store-black-sm.png"
+              loading="lazy"
+              :width="203"
+              :height="60"
+              sizes="100px"
+            />
+          </a>
+        </div>
 
-      <!-- Footer -->
-      <LazyMainFooter hydrate-on-visible class="thefooter" />
+        <!-- Footer -->
+        <LazyMainFooter hydrate-on-visible class="thefooter" />
+      </div>
     </div>
   </div>
 </template>
