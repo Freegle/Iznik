@@ -156,6 +156,8 @@ import { useChatStore } from '~/stores/chat'
 import VisibleWhen from '~/components/VisibleWhen.vue'
 import DaDisableCTA from '~/components/DaDisableCTA.vue'
 import { useReplyToPost } from '~/composables/useReplyToPost'
+import { isReplyRefusedError } from '~/composables/replyRefused'
+import { useReplyStore } from '~/stores/reply'
 import { useMe } from '~/composables/useMe'
 import { useMobileStore } from '@/stores/mobile'
 import ChatButton from '~/components/ChatButton'
@@ -415,9 +417,16 @@ onMounted(async () => {
           'ChatButton ref not available after wait — reply will be retried on next page load'
         )
       }
-      const replyResult = replyToPostChatButton.value
-        ? await replyToPost(replyToPostChatButton.value)
-        : null
+      let replyResult = null
+      try {
+        replyResult = replyToPostChatButton.value
+          ? await replyToPost(replyToPostChatButton.value)
+          : null
+      } catch (e) {
+        // A reply refused for a ban is cleared so it is not sent again; the rest of the start-up goes on.
+        if (!isReplyRefusedError(e)) throw e
+        useReplyStore().clearReply()
+      }
       if (replyResult) {
         replySent()
       }
