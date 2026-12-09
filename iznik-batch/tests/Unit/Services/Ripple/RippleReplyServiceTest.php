@@ -437,14 +437,16 @@ class RippleReplyServiceTest extends TestCase
     {
         [$id, $cmid] = $this->seedHeldReply($msgid, $latLng);
         $row = DB::table('rippling_held_replies')->where('id', $id)->first();
+        $photoIds = [];
         foreach ([1, 2] as $ignored) {
             $photo = ChatMessage::create([
                 'chatid' => $row->chatid, 'userid' => $row->replieruserid, 'type' => ChatMessage::TYPE_IMAGE,
                 'date' => now(), 'platform' => 0, 'processingrequired' => 0, 'processingsuccessful' => 1,
                 'reviewrequired' => 0, 'reviewrejected' => 0, 'replyreceived' => 0,
             ]);
-            $this->service()->hold($row->chatid, $photo->id, $msgid, $row->replieruserid, $latLng[0], $latLng[1]);
+            $photoIds[] = $photo->id;
         }
+        $this->service()->holdPhotos($id, $photoIds);
     }
 
     public function test_a_held_reply_with_two_photos_is_counted_once(): void
