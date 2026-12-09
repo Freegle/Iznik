@@ -634,4 +634,99 @@ describe('MessageEditModal', () => {
       expect(wrapper.find('.our-uploader').exists()).toBe(true)
     })
   })
+  describe('a post whose content cannot be edited', () => {
+    const NOTICE =
+      "Your community doesn't let you change the words or photos of a post once it's live."
+
+    function lockedMessage(extra = {}) {
+      return {
+        id: 1,
+        subject: 'Test Subject',
+        textbody: 'Test description',
+        type: 'Offer',
+        availablenow: 2,
+        deadline: null,
+        location: { name: 'AB1 2CD' },
+        item: { name: 'Test Item' },
+        attachments: [{ id: 5, path: '/a.jpg', paththumb: '/a.jpg' }],
+        groups: [{ groupid: 1 }],
+        canedit: false,
+        ...extra,
+      }
+    }
+
+    it('shows one notice at the top of the form', () => {
+      mockMessageStore.byId.mockReturnValue(lockedMessage())
+      const wrapper = createWrapper()
+      expect(wrapper.text()).toContain(NOTICE)
+      expect(wrapper.text()).toContain('You can still change')
+    })
+
+    it('shows no notice when canedit is absent', () => {
+      const wrapper = createWrapper()
+      expect(wrapper.text()).not.toContain(NOTICE)
+    })
+
+    it('disables the type, item, postcode and description controls', () => {
+      mockMessageStore.byId.mockReturnValue(lockedMessage())
+      const wrapper = createWrapper()
+      expect(
+        wrapper.find('.b-form-select').attributes('disabled')
+      ).toBeDefined()
+      expect(
+        wrapper.find('.b-form-textarea').attributes('disabled')
+      ).toBeDefined()
+      expect(
+        wrapper.find('.post-item').element.closest('fieldset').disabled
+      ).toBe(true)
+      expect(
+        wrapper.find('.post-code').element.closest('fieldset').disabled
+      ).toBe(true)
+    })
+
+    it('offers no way to add or remove photos', () => {
+      mockMessageStore.byId.mockReturnValue(lockedMessage())
+      const wrapper = createWrapper()
+      expect(wrapper.find('.our-uploader').exists()).toBe(false)
+      expect(
+        wrapper.find('.post-photo').element.closest('fieldset').disabled
+      ).toBe(true)
+    })
+
+    it('leaves the number left and the deadline editable', () => {
+      mockMessageStore.byId.mockReturnValue(lockedMessage())
+      const wrapper = createWrapper()
+      expect(wrapper.find('.b-input').attributes('disabled')).toBeUndefined()
+      expect(
+        wrapper.find('.number-increment').element.closest('fieldset')
+      ).toBeNull()
+    })
+
+    it('leaves everything editable when canedit is absent', () => {
+      const wrapper = createWrapper()
+      expect(
+        wrapper.find('.b-form-select').attributes('disabled')
+      ).toBeUndefined()
+      expect(wrapper.find('.our-uploader').exists()).toBe(true)
+      expect(wrapper.findAll('fieldset[disabled]').length).toBe(0)
+    })
+
+    it('saves with the same parameters as before', async () => {
+      mockMessageStore.byId.mockReturnValue(lockedMessage())
+      const wrapper = createWrapper()
+      await wrapper.vm.save(vi.fn())
+      expect(mockMessageStore.patch).toHaveBeenCalledWith({
+        id: 1,
+        groupid: 1,
+        msgtype: 'Offer',
+        item: 'Test Item',
+        location: 'AB1 2CD',
+        textbody: 'Test description',
+        attachments: [5],
+        availablenow: 2,
+        availableinitially: 2,
+        deadline: null,
+      })
+    })
+  })
 })
