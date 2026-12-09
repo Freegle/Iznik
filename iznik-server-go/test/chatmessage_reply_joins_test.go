@@ -87,8 +87,8 @@ func TestCreateChatMessage_ReplyJoinsGroup(t *testing.T) {
 }
 
 // TestCreateChatMessage_ReplyRespectsBan verifies the join enforcement does not resurrect a banned
-// user's membership. A refmsgid reply from someone banned from every community of the post is refused,
-// and must NOT (re)join them.
+// user's membership. A refmsgid reply that the reply rule refuses (see message.ReplyRefused) is refused,
+// and must NOT (re)join the replier.
 func TestCreateChatMessage_ReplyRespectsBan(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("replybanned")

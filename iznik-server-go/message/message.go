@@ -1163,8 +1163,7 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 	// cannot reply to it yet. Two reasons:
 	//   - rippling-out: the post has rippled out (has a rippling_reach row) but not yet to
 	//     the viewer's location; or
-	//   - the viewer is banned from every group the post is on, so they must not interact
-	//     with it (mirrors the digest ban exclusion, but for the location-based reach path).
+	//   - the reply rule refuses the viewer (see ReplyRefused), so they must not interact with it.
 	// Posts with no reach row and no ban stay eligible (the field is omitted). The queries
 	// only run when there's something to find (a known location / an actual ban), keeping
 	// them off the hot path for the common case.
