@@ -11,21 +11,22 @@ import (
 )
 
 const (
-	clGroupID  = "logs.groupid = ?"
-	clGroupIn  = "logs.groupid IN (?)"
-	clType     = "logs.type IN (?)"
-	clSubtype  = "logs.subtype IN (?)"
-	clUserExcl = "NOT (logs.type = 'User' AND logs.subtype IN ('Created', 'Merged'))"
-	clModmail  = "((logs.type = ? AND logs.subtype IN (?, ?, ?)) OR (logs.type = ? AND logs.subtype IN (?, ?, ?)))"
-	clDate     = "logs.timestamp >= ?"
-	clContext  = "logs.id < ?"
-	clUser     = "(logs.user = ? OR logs.byuser = ?)"
-	clSearch   = "(users.firstname LIKE ? OR users.lastname LIKE ? OR users.fullname LIKE ? OR CONCAT(users.firstname, ' ', users.lastname) LIKE ? OR messages.subject LIKE ?)"
-	joinUsers  = "LEFT JOIN users ON users.id = logs.user"
-	tail       = "ORDER BY logs.id DESC LIMIT ?"
+	clGroupID   = "logs.groupid = ?"
+	clGroupIn   = "logs.groupid IN (?)"
+	clType      = "logs.type IN (?)"
+	clSubtype   = "logs.subtype IN (?)"
+	clUserExcl  = "NOT (logs.type = 'User' AND logs.subtype IN ('Created', 'Merged'))"
+	clModmail   = "((logs.type = ? AND logs.subtype IN (?, ?, ?)) OR (logs.type = ? AND logs.subtype IN (?, ?, ?)))"
+	clDate      = "logs.timestamp >= ?"
+	clContext   = "logs.id < ?"
+	clUser      = "(logs.user = ? OR logs.byuser = ?)"
+	clEditGroup = "(logs.subtype <> ? OR COALESCE(logs.groupid, 0) > 0)"
+	clSearch    = "(users.firstname LIKE ? OR users.lastname LIKE ? OR users.fullname LIKE ? OR CONCAT(users.firstname, ' ', users.lastname) LIKE ? OR messages.subject LIKE ?)"
+	joinUsers   = "LEFT JOIN users ON users.id = logs.user"
+	tail        = "ORDER BY logs.id DESC LIMIT ?"
 )
 
-var allClauses = []string{clGroupID, clGroupIn, clType, clSubtype, clUserExcl, clModmail, clDate, clContext, clUser, clSearch, joinUsers}
+var allClauses = []string{clGroupID, clGroupIn, clType, clSubtype, clEditGroup, clUserExcl, clModmail, clDate, clContext, clUser, clSearch, joinUsers}
 
 var (
 	defaultMessageSubtypes = []string{log.LOG_SUBTYPE_RECEIVED, log.LOG_SUBTYPE_APPROVED, log.LOG_SUBTYPE_REJECTED, log.LOG_SUBTYPE_DELETED, log.LOG_SUBTYPE_AUTO_REPOSTED, log.LOG_SUBTYPE_AUTO_APPROVED, log.LOG_SUBTYPE_OUTCOME, log.LOG_SUBTYPE_HOLD, log.LOG_SUBTYPE_RELEASE, log.LOG_SUBTYPE_EDIT}
@@ -64,7 +65,7 @@ func TestBuildGetLogsQuery(t *testing.T) {
 		{"unknown logtype ignores logsubtype", in{logtype: "logins", logsubtype: "Edit", limit: 5}, nil, []interface{}{5}},
 
 		{"messages default subtypes", in{logtype: "messages", limit: 10},
-			[]string{clType, clSubtype}, []interface{}{[]string{log.LOG_TYPE_MESSAGE}, defaultMessageSubtypes, 10}},
+			[]string{clType, clSubtype, clEditGroup}, []interface{}{[]string{log.LOG_TYPE_MESSAGE}, defaultMessageSubtypes, log.LOG_SUBTYPE_EDIT, 10}},
 		{"messages explicit subtype", in{logtype: "messages", logsubtype: "Edit", limit: 10},
 			[]string{clType, clSubtype}, []interface{}{[]string{log.LOG_TYPE_MESSAGE}, []string{"Edit"}, 10}},
 		{"memberships default subtypes", in{logtype: "memberships", limit: 10},
@@ -87,8 +88,8 @@ func TestBuildGetLogsQuery(t *testing.T) {
 		{"empty mod groups not added", in{modGroupIDs: []uint64{}, limit: 1}, nil, []interface{}{1}},
 		{"nil mod groups not added", in{limit: 1}, nil, []interface{}{1}},
 		{"messages with mod groups", in{logtype: "messages", modGroupIDs: []uint64{4}, limit: 2},
-			[]string{clGroupIn, clType, clSubtype},
-			[]interface{}{[]uint64{4}, []string{log.LOG_TYPE_MESSAGE}, defaultMessageSubtypes, 2}},
+			[]string{clGroupIn, clType, clSubtype, clEditGroup},
+			[]interface{}{[]uint64{4}, []string{log.LOG_TYPE_MESSAGE}, defaultMessageSubtypes, log.LOG_SUBTYPE_EDIT, 2}},
 
 		{"modmailsonly", in{modmailsonly: true, limit: 3}, []string{clModmail}, append(append([]interface{}{}, modmailArgs...), 3)},
 		{"modmailsonly false", in{modmailsonly: false, limit: 3}, nil, []interface{}{3}},
