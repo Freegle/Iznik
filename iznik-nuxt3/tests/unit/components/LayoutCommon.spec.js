@@ -55,7 +55,7 @@ vi.mock('~/composables/useMe', () => ({
   }),
 }))
 
-const mockReplyStore = { clearReply: vi.fn() }
+const mockReplyStore = { clearReply: vi.fn(), clearStoredReply: vi.fn() }
 vi.mock('~/stores/reply', () => ({
   useReplyStore: () => mockReplyStore,
 }))
@@ -416,7 +416,9 @@ describe('LayoutCommon', () => {
       const addListener = vi.spyOn(document, 'addEventListener')
       const wrapper = createWrapper()
       await flushPromises()
-      expect(mockReplyStore.clearReply).toHaveBeenCalledTimes(1)
+      // Only the reply that was refused goes: a draft for another post is kept.
+      expect(mockReplyStore.clearStoredReply).toHaveBeenCalledTimes(1)
+      expect(mockReplyStore.clearReply).not.toHaveBeenCalled()
       expect(wrapper.find('.interested-modal').exists()).toBe(false)
       expect(addListener.mock.calls.map((c) => c[0])).toContain(
         'visibilitychange'
@@ -443,6 +445,7 @@ describe('LayoutCommon', () => {
       })
       await flushPromises()
       expect(mockReplyStore.clearReply).not.toHaveBeenCalled()
+      expect(mockReplyStore.clearStoredReply).not.toHaveBeenCalled()
       expect(errors.map((e) => e.message)).toContain('Server error')
     })
 
