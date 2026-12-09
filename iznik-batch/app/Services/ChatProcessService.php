@@ -643,8 +643,24 @@ class ChatProcessService
     }
 
     /**
-     * Give a photo a hold row when its sender has a reply held earlier in the same chat. The photo takes the reply's
-     * hold time, as a photo that came in the same email does.
+     * The message a photo belongs to: the sender's latest message in the chat before the photo that is not itself a
+     * photo.
+     */
+    private function messageBeforePhoto(int $photoId, int $chatid, int $userid): ?object
+    {
+        return DB::table('chat_messages')
+            ->where('chatid', $chatid)
+            ->where('userid', $userid)
+            ->where('id', '<', $photoId)
+            ->where('type', '<>', ChatMessage::TYPE_IMAGE)
+            ->orderByDesc('id')
+            ->first(['id', 'type', 'refmsgid', 'processingfailreason']);
+    }
+
+    /**
+     * Give a photo a hold row when the reply it belongs to is held or taken-gone by rippling. The photo takes the
+     * reply's status, hold time and due time, as a photo that came in the same email does. A reply that is released,
+     * has no row, or is not a reply leaves the photo free.
      */
     private function holdPhotoWithHeldReply(int $photoId, int $chatid, int $userid): void
     {
@@ -652,15 +668,15 @@ class ChatProcessService
             return;
         }
 
-        $replyRowId = DB::table('rippling_held_replies as h')
-            ->join('chat_messages as cm', 'cm.id', '=', 'h.chatmsgid')
-            ->where('h.chatid', $chatid)
-            ->where('h.replieruserid', $userid)
-            ->where('h.status', 'held')
-            ->where('h.chatmsgid', '<', $photoId)
-            ->where('cm.type', '<>', ChatMessage::TYPE_IMAGE)
-            ->orderByDesc('h.id')
-            ->value('h.id');
+        $reply = $this->messageBeforePhoto($photoId, $chatid, $userid);
+        if ($reply === null) {
+            return;
+        }
+
+        $replyRowId = DB::table('rippling_held_replies')
+            ->where('chatmsgid', $reply->id)
+            ->whereIn('status', ['held', 'taken-gone'])
+            ->value('id');
 
         if ($replyRowId !== null) {
             app(RippleReplyService::class)->holdPhotos((int) $replyRowId, [$photoId]);
@@ -668,16 +684,18 @@ class ChatProcessService
     }
 
     /**
-     * Is the sender's message just before $id in this chat a reply, or a photo, refused for a ban on the post?
+     * Does this photo belong to a reply that was refused for a ban on the post, and would a reply by the same member
+     * to that post still be refused now?
      */
     private function followsRefusedReply(int $chatid, int $userid, int $id): bool
     {
-        return DB::table('chat_messages')
-            ->where('chatid', $chatid)
-            ->where('userid', $userid)
-            ->where('id', '<', $id)
-            ->orderByDesc('id')
-            ->value('processingfailreason') === ChatMessage::PROCESSFAIL_BANNED_FROM_POST;
+        $reply = $this->messageBeforePhoto($id, $chatid, $userid);
+
+        return $reply !== null
+            && $reply->type === ChatMessage::TYPE_INTERESTED
+            && $reply->refmsgid
+            && $reply->processingfailreason === ChatMessage::PROCESSFAIL_BANNED_FROM_POST
+            && $this->isReplyRefusedByBan($userid, (int) $reply->refmsgid);
     }
 
     /**
