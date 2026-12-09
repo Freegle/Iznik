@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-29
+last_reviewed: 2026-12-09
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/ask/**
@@ -99,6 +99,9 @@ banner in the chat.
   the chat if anything feels wrong. Blocking hides the conversation and stops their messages
   and nudges reaching you, and withdraws any promise you had made them. It stays in place,
   even if you open the conversation to look at it, until you choose **Unblock**.
+- **Worried about a child?** Freegle does not allow child sexual abuse and exploitation of any
+  kind. The child safety standards (`/child-safety`) say how to report a concern and what we
+  do about it. If a child is in immediate danger, call 999.
 
 ## When you have it: marking it RECEIVED
 

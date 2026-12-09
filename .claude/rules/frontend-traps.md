@@ -281,6 +281,19 @@ silent ways to fail, and a unit test with one mounted copy catches neither:
   instead, and keep the request somewhere outside the component (a module-level ref) until the copy
   that opens it is the one on the new page.
 
+## A page a crawler has to read must not be inside `<client-only>`
+
+`/terms`, `/privacy`, `/disclaimer`, `/help`, `/about` and `/security` wrap their whole body
+in `<client-only>`, because Bootstrap components are not safe to render on the server. They look
+complete in a browser, and the server sends a title and no words. Nothing fails: a unit test stubs
+`client-only` and sees the text, and a browser test waits for the page to draw.
+
+`/child-safety` is the page Google Play fetches when it reviews the apps, and an app update was
+rejected in December 2026 because there was no such page. It is plain HTML with an `isr` route
+rule, like `/compare/**`. `tests/e2e/test-child-safety.spec.js` asks the server for it and reads
+the reply, and `tests/unit/pages/child-safety.spec.js` refuses a `client-only` or Bootstrap tag
+in its source. Do the same for any other page a reviewer or a crawler must be able to read.
+
 ## See also
 
 - `docs/developers/` for how the feeds and stores are meant to work.
