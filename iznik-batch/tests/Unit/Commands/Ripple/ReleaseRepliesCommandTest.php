@@ -211,6 +211,15 @@ class ReleaseRepliesCommandTest extends TestCase
             ->assertExitCode(0);
     }
 
+    public function test_release_open_since_hours_dry_run_counts_a_reply_with_photos_once(): void
+    {
+        $this->seedHeldNoReachWithPhotos(2);
+
+        $this->artisan('ripple:release-replies', ['--release-open' => true, '--since-hours' => 48, '--dry-run' => true])
+            ->expectsOutputToContain('Recent held replies (≤48h): 1, would release 1')
+            ->assertExitCode(0);
+    }
+
     public function test_release_open_since_hours_skips_gone_posts(): void
     {
         // A recent held reply whose post is gone is skipped by the scoped backfill (left for
