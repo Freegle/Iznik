@@ -96,6 +96,10 @@ describe('MessageEditModal', () => {
             props: ['scrollable', 'size', 'titleClass'],
             emits: ['hidden'],
           },
+          NoticeMessage: {
+            template: '<div class="notice-message"><slot /></div>',
+            props: ['variant'],
+          },
           PostPhoto: {
             template: '<div class="post-photo" @click="$emit(\'click\')" />',
             props: [
