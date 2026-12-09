@@ -1220,6 +1220,13 @@ What we found with them, the same evening:
   emailed: nothing reached the recipient's chats that morning, the post was open, and no account
   holds its sender's TN id (11207952). The match does not check the sender, so one of the 80
   (58601229) may have matched an earlier message in the same chat.
+- **What the records missing from the log have in common** (9 December, 86 by then, against 14,442
+  logged in the same id range): every one is mailed to the poster's own address (`post_reply`), and
+  83 of them come from a member who had already written about the same post: in its chat (40), to
+  the same address (43, 13 of them before the log began). Of logged replies to a post, 93% are a
+  member's first message about it. So the log seems to leave out a member's later messages sent as a
+  new reply to the post rather than in the chat. A question for Andrew; it does not touch `tn:sync`,
+  which reads the feed, where all of them are.
 - **Senders the feed does not name.** On 7 December, 55 of 3,250 records had no `from_fd_user_id`,
   and 21 had no `from_tn_username` either. 20 of those 21 came from two TN members who **do** have
   Freegle accounts, made by the email path from their address and never stamped with `tnuserid`:
