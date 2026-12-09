@@ -18,12 +18,13 @@ rubric, tone rules, failure modes, and trial findings. This skill is the operati
 helper control plane (`/helper`), chat read/send-as-offerer, user reputation, and the haversine.
 
 ## What's already built (the foundation this drives)
-- **Per-item interest** (#618): `GET /message/<id>` returns `bulkitems[].interest[]` with
+- **Per-item interest** (#838, which carried the closed #618): `GET /message/<id>` returns `bulkitems[].interest[]` with
   `userid, firstname, created_at, blurred lat/lng, quantity, cancollect, state` (owner-visible).
 - **Control plane** (#838): `helper_batches` + `helper_repliers` (the knowledge record) +
   `helper_item_states` + `helper_proposals` + `helper_sent_messages`, driven by `GET/POST /helper`.
-- **Send-as-offerer** (#618 + #838): scoped `helper_delegate` token + the `Send` action; sends
-  are rate-limited (20/chat/24h), scoped to the offer's chats, and written `fromhelper=1`.
+- **Send-as-offerer** (#838): the `Send` action of `POST /helper`, allowed for the offerer or a
+  moderator of that offer; each send is recorded in `helper_sent_messages`, and the first automatic
+  message to a replier carries a short disclosure line.
 - **Allocation**: `POST /message {action:"BulkInterestState", state:"Reserved"|"Collected"|"Rejected"}`
   (writes the promise + notifies) or the batch endpoint `POST /message/bulk/state`.
 

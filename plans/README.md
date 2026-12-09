@@ -20,6 +20,9 @@ history keeps the removed ones if you ever need them.
 - Files at the top level are designs, research notes and option papers that are still live.
   Most are dated `YYYY-MM-DD-`; a few older ones are not.
 
+Reviewed on 2026-12-09: ten plans that had shipped or gone stale were removed, and the rest were
+given a dated status line where their state had changed.
+
 Pruned on 2026-10-28: everything shipped, superseded by a `docs/` page, or decided against was
 removed (about 120 files, including the `in-progress/`, `reference/`, `design-review/`,
 `research_notes/` and screenshot folders). Where a doc or skill linked to a removed plan, the
