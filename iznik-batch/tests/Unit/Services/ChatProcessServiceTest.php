@@ -402,6 +402,85 @@ class ChatProcessServiceTest extends TestCase
     }
 
     /**
+     * A held reply in a chat, then the photo its sender sends after it.
+     *
+     * @return array{0: ChatMessage, 1: ChatMessage, 2: int} the held reply, the photo and the reply's hold row id
+     */
+    private function heldReplyThenPhoto(string $status = 'held'): array
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+        $message = $this->createTestMessage($poster, $this->createTestGroup());
+
+        $reply = $this->createTestChatMessage($room, $replier, [
+            'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+        $rowId = DB::table('rippling_held_replies')->insertGetId([
+            'chatid' => $room->id, 'chatmsgid' => $reply->id, 'msgid' => $message->id,
+            'replieruserid' => $replier->id, 'source' => 'platform', 'lat' => 51.5, 'lng' => -0.1,
+            'status' => $status, 'created_at' => now()->subHour()->startOfSecond(),
+            'dueat' => now()->addMinutes(30)->startOfSecond(),
+        ]);
+        $photo = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'message' => null,
+            'platform' => 1, 'type' => ChatMessage::TYPE_IMAGE,
+        ]);
+
+        return [$reply, $photo, $rowId];
+    }
+
+    public function test_a_photo_sent_after_a_held_reply_is_held_with_it(): void
+    {
+        [$reply, $photo, $rowId] = $this->heldReplyThenPhoto();
+
+        $this->service->processIncoming();
+
+        $replyRow = DB::table('rippling_held_replies')->where('id', $rowId)->first();
+        $photoRow = DB::table('rippling_held_replies')->where('chatmsgid', $photo->id)->first();
+        $this->assertNotNull($photoRow, 'the photo has a row of its own');
+        $this->assertSame('held', $photoRow->status);
+        $this->assertSame($replyRow->created_at, $photoRow->created_at, 'it carries the reply\'s hold time');
+        $this->assertSame($replyRow->dueat, $photoRow->dueat);
+        $this->assertTrue(DB::table('rippling_held_replies')
+            ->where('chatmsgid', $photo->id)->where('status', '<>', 'released')->exists(), 'delivery is held');
+    }
+
+    public function test_a_photo_sent_after_a_released_reply_is_not_held(): void
+    {
+        [$reply, $photo] = $this->heldReplyThenPhoto('released');
+
+        $this->service->processIncoming();
+
+        $this->assertFalse(DB::table('rippling_held_replies')->where('chatmsgid', $photo->id)->exists());
+    }
+
+    public function test_a_photo_that_already_has_a_hold_row_is_not_given_a_second_one(): void
+    {
+        [$reply, $photo, $rowId] = $this->heldReplyThenPhoto();
+        $replyRow = DB::table('rippling_held_replies')->where('id', $rowId)->first();
+        app(\App\Services\Ripple\RippleReplyService::class)->holdPhotos($rowId, [$photo->id]);
+
+        $this->service->processIncoming();
+
+        $this->assertSame(1, DB::table('rippling_held_replies')->where('chatmsgid', $photo->id)->count());
+    }
+
+    public function test_a_photo_from_the_poster_is_not_held_by_the_repliers_hold(): void
+    {
+        [$reply, $photo, $rowId] = $this->heldReplyThenPhoto();
+        $room = ChatRoom::find($reply->chatid);
+        $posterPhoto = $this->createTestChatMessage($room, User::find($room->user1), [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'message' => null,
+            'platform' => 1, 'type' => ChatMessage::TYPE_IMAGE,
+        ]);
+
+        $this->service->processIncoming();
+
+        $this->assertFalse(DB::table('rippling_held_replies')->where('chatmsgid', $posterPhoto->id)->exists());
+    }
+
+    /**
      * The silence was the worst part: a suppressed reply looked identical to one that was
      * never written, so it got misdiagnosed. Record why on the message itself.
      */
