@@ -71,6 +71,13 @@ describe('BotLeftBox', () => {
       expect(link.text()).toBe('Disclaimer')
     })
 
+    it('includes Child safety link', () => {
+      const wrapper = createWrapper()
+      const link = wrapper.find('a[href="/child-safety"]')
+      expect(link.exists()).toBe(true)
+      expect(link.text()).toBe('Child safety')
+    })
+
     it('includes Donate link', () => {
       const wrapper = createWrapper()
       const link = wrapper.find('a[href="/donate"]')

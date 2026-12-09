@@ -105,6 +105,14 @@ describe('MainFooter', () => {
       expect(link.attributes('href')).toBe('/privacy')
     })
 
+    it('has Child safety link', () => {
+      const wrapper = createWrapper()
+      const link = wrapper.find('.test-footer-child-safety')
+      expect(link.exists()).toBe(true)
+      expect(link.attributes('href')).toBe('/child-safety')
+      expect(link.text()).toBe('Child safety')
+    })
+
     it('has Donate link', () => {
       const wrapper = createWrapper()
       const link = wrapper.find('.test-footer-donate')
@@ -119,9 +127,11 @@ describe('MainFooter', () => {
       expect(link.attributes('href')).toBe('/help')
     })
 
-    it('shows navigation dividers', () => {
+    it('shows a divider between each pair of links', () => {
       const wrapper = createWrapper()
-      expect(wrapper.findAll('.nav-divider').length).toBe(6)
+      const links = wrapper.findAll('.test-footer-links .nav-link').length
+      expect(links).toBe(8)
+      expect(wrapper.findAll('.nav-divider').length).toBe(links - 1)
     })
   })
 })
