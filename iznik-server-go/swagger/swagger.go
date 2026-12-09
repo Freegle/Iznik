@@ -4407,6 +4407,82 @@ type getSupportAIRunParams struct {
 	ID int64 `json:"id"`
 }
 
+// swagger:route GET /forumreply forumreply listForumReplySuggestions
+// List suggested forum replies
+//
+// Returns the forum helper's suggested replies, newest first, with the count waiting, whether Send is set up and the helper's last status. Support/Admin only.
+//
+// security:
+// - BearerAuth: []
+//
+// Responses:
+//
+//	200: genericResponse
+//	401: errorResponse
+//	403: errorResponse
+
+// swagger:route PATCH /forumreply forumreply decideForumReplySuggestion
+// Send or discard a suggested forum reply
+//
+// Send checks the text and the topic again, then posts to the forum as the helper account; Discard drops the suggestion. Support/Admin only.
+//
+// security:
+// - BearerAuth: []
+//
+// Responses:
+//
+//	200: genericResponse
+//	400: errorResponse
+//	401: errorResponse
+//	403: errorResponse
+//	404: errorResponse
+//	409: errorResponse
+
+// swagger:route POST /forumreply forumreply depositForumReplySuggestion
+// Deposit a suggested forum reply
+//
+// Stores a suggestion from the forum helper, replacing earlier pending ones for the topic. Needs the forum helper key in the X-Forum-Helper-Key header.
+//
+// Responses:
+//
+//	200: genericResponse
+//	400: errorResponse
+//	401: errorResponse
+//	429: errorResponse
+
+// swagger:route POST /forumreply/withdraw forumreply withdrawForumReplySuggestions
+// Withdraw a topic's suggested forum replies
+//
+// Marks the pending suggestions for a topic as superseded. Needs the forum helper key in the X-Forum-Helper-Key header.
+//
+// Responses:
+//
+//	200: genericResponse
+//	400: errorResponse
+//	401: errorResponse
+
+// swagger:route GET /forumreply/poster forumreply forumReplyPoster
+// Is a forum user on the support team or the Geeks
+//
+// Looks a forum user up and says whether they are an insider. Needs the forum helper key in the X-Forum-Helper-Key header.
+//
+// Responses:
+//
+//	200: genericResponse
+//	400: errorResponse
+//	401: errorResponse
+
+// swagger:route POST /forumreply/heartbeat forumreply forumReplyHeartbeat
+// Record the forum helper's status
+//
+// Stores a small status object, shown on the Forum replies tab. Needs the forum helper key in the X-Forum-Helper-Key header.
+//
+// Responses:
+//
+//	200: genericResponse
+//	400: errorResponse
+//	401: errorResponse
+
 // swagger:route POST /donations/bulk donations bulkUploadDonations
 // Bulk upload donations
 //
