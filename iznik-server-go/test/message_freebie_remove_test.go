@@ -2,7 +2,7 @@ package test
 
 import (
 	"fmt"
-	"strings"
+	"regexp"
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -60,6 +60,8 @@ func TestRejectToDraftQueuesFreebieAlertsRemove(t *testing.T) {
 	assert.Equal(t, int64(1), freebieRemoveTasks(msgID), "sending the only live copy back to draft takes the post off the external site")
 }
 
+var liveCopyCountSQL = regexp.MustCompile(`collection = (\?|\$\d+) AND deleted = 0`)
+
 // failLiveCopyCount makes the count of a post's live copies fail, as a lock wait or a dropped
 // connection would. Only that count is touched: a COUNT on messages_groups for Approved copies
 // that are not deleted. Another test running at the same time would see it, so a test that
@@ -72,7 +74,8 @@ func failLiveCopyCount(t *testing.T) {
 		if _, isCount := tx.Statement.Dest.(*int64); !isCount || tx.Statement.Table != "messages_groups" {
 			return
 		}
-		if !strings.Contains(tx.Statement.SQL.String(), "collection = ? AND deleted = 0") {
+		// The statement text holds ? on MySQL and $n on PostgreSQL.
+		if !liveCopyCountSQL.MatchString(tx.Statement.SQL.String()) {
 			return
 		}
 		for _, v := range tx.Statement.Vars {
