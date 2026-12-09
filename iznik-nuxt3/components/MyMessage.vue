@@ -430,6 +430,11 @@
             </div>
           </div>
 
+          <NoticeMessage v-if="editRefused" variant="warning" class="m-2">
+            We couldn't save that change. Your community doesn't let you change
+            the words or photos of a post once it's live.
+          </NoticeMessage>
+
           <!-- The post's own text. The post page always shows it; on My Posts the
                title opens and closes it. -->
           <div v-if="showText" :id="textId" class="my-message-text">
@@ -620,7 +625,12 @@
         :id="message.id"
         @hidden="showShareModal = false"
       />
-      <MessageEditModal v-if="showEditModal" :id="id" @hidden="hidden" />
+      <MessageEditModal
+        v-if="showEditModal"
+        :id="id"
+        @hidden="hidden"
+        @refused="editRefused = true"
+      />
       <LazyPromiseModal
         v-if="showPromiseModal"
         :messages="[message]"
@@ -768,6 +778,7 @@ function toggleText() {
 const showOutcomeModal = ref(false)
 const outcomeType = ref(null)
 const showEditModal = ref(false)
+const editRefused = ref(false)
 const showShareModal = ref(false)
 const showPromiseModal = ref(false)
 const showRenegeModal = ref(false)
@@ -1101,6 +1112,7 @@ const edit = async (e) => {
     e.stopPropagation()
   }
   await messageStore.fetch(props.id, true)
+  editRefused.value = false
   showEditModal.value = true
 }
 
