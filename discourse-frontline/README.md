@@ -172,7 +172,7 @@ end `run` promptly: a lap in progress finishes, and no sleep or further lap is s
 | `status` | Mode, cursor, last lap, posts by disposition, suggestions by state, tokens today |
 | `drafts` | The suggestions kept here, newest first, with their state |
 | `search <words>` | Try the wiki and docs index. Costs nothing |
-| `backfill <n>` | Move the cursor back `n` posts |
+| `backfill <n>` | Move the cursor back `n` posts and forget the stored copies of them, so they are read again as new |
 | `replay <archive> <out>` | Run past posts through the same lap on a simulated clock |
 | `eval [results.json]` | Run the made-up threads through the real model and score them |
 
