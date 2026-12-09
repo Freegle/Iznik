@@ -29,6 +29,13 @@ func TestMoveLogsOnBothCommunities(t *testing.T) {
 		User    uint64
 		Text    string
 	}
+	var homeName, targetName string
+	db.Raw("SELECT nameshort FROM `groups` WHERE id = ?", f.home).Scan(&homeName)
+	db.Raw("SELECT nameshort FROM `groups` WHERE id = ?", target.gid).Scan(&targetName)
+	wantText := map[uint64]string{
+		f.home:     "Moved from " + homeName + " to " + targetName,
+		target.gid: "Moved to " + targetName,
+	}
 	for _, gid := range []uint64{f.home, target.gid} {
 		var rows []logRow
 		db.Raw("SELECT groupid, byuser, `user`, text FROM logs WHERE type = 'Message' AND subtype = 'Edit' AND msgid = ? AND groupid = ? AND text LIKE 'Moved%'",
@@ -36,8 +43,17 @@ func TestMoveLogsOnBothCommunities(t *testing.T) {
 		if assert.Len(t, rows, 1, "the move is logged on community %d", gid) {
 			assert.Equal(t, f.modHome, rows[0].Byuser, "naming the moderator")
 			assert.Equal(t, posterID, rows[0].User, "and the poster")
+			assert.Equal(t, wantText[gid], rows[0].Text, "with the exact text")
 		}
 	}
+
+	// The community the moderator does not run keeps its copy, so the post was not moved from it
+	// and it gets no row.
+	var recvRows int64
+	db.Raw("SELECT COUNT(*) FROM logs WHERE type = 'Message' AND subtype = 'Edit' AND msgid = ? AND groupid = ? AND text LIKE 'Moved%'",
+		f.msgID, f.recv).Scan(&recvRows)
+	assert.Equal(t, int64(0), recvRows, "no Move row on a community whose copy stays")
+	assert.Equal(t, int64(1), groupRowCount(f.msgID, f.recv), "and that copy is still there")
 }
 
 // A community that had already deleted its copy is not one the post was moved from, so it gets
