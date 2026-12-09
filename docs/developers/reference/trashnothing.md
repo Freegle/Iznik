@@ -1068,7 +1068,10 @@ empty: the post's coordinates are where the item is, not where the member is.
 When the sync moves `lastlocation` it writes a `User`/`PostcodeChange` log row with the
 postcode name, the same row a postcode change in Settings writes, so moderators see a TN
 member's moves in their logs. The nightly reach reconcile reads those rows and queues the
-member for reach mail; the daily digest and the reach mail both skip TN members (`tnuserid` set), so nothing is sent to them.
+member for reach mail. Two mails leave TN members (`tnuserid` set) out: the daily digest and reach mail
+(a post reaching a member through rippling). Two do not check `tnuserid`: Immediate mail for a community
+the member belongs to (a new post is mailed on arrival, before its reach row exists), and the matched-post
+mail (first-reply match). Whether those two should leave TN members out is not decided.
 
 Each change row carries the member's *current* state, not the state at that row's
 `date`, so re-reading old rows from the feed cannot show what a past sync received;
