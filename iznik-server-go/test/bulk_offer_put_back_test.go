@@ -97,6 +97,12 @@ func TestBulkPutBackKeepsATakenTheMemberRecorded(t *testing.T) {
 			var taken int64
 			db.Raw("SELECT COUNT(*) FROM messages_outcomes WHERE msgid = ? AND outcome = ?", msgID, utils.OUTCOME_TAKEN).Scan(&taken)
 			assert.Equal(t, int64(1), taken, "the member's Taken stays")
+
+			var available, availablenow int
+			db.Raw("SELECT available FROM messages_bulk_items WHERE id = ?", deskID).Scan(&available)
+			db.Raw("SELECT availablenow FROM messages WHERE id = ?", msgID).Scan(&availablenow)
+			assert.Equal(t, 1, available, "the put-back was applied to the item")
+			assert.Equal(t, 1, availablenow, "the put-back was applied to the post")
 		})
 	}
 }
