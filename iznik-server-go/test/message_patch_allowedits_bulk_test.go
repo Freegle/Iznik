@@ -1,6 +1,9 @@
 package test
 
 import (
+	"fmt"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -51,4 +54,39 @@ func TestPatchMessageClearanceItemListIsStillContentForAModeratedMember(t *testi
 	var qty int
 	db.Table("messages_bulk_items").Select("quantity").Where("id = ?", deskID).Scan(&qty)
 	assert.Equal(t, 1, qty)
+}
+
+// A signed-in owner who calls the TrashNothing route without a partner key is an ordinary member, so the rule applies.
+func TestPatchMessageByTNWithoutAPartnerKeyIsRefusedForAModeratedMember(t *testing.T) {
+	db := database.DBConn
+	msgID, token, _, _, _ := partnerEditFixture(t, "allowedits_tnjwt")
+	tnPostID := fmt.Sprintf("tn-allowedits-%d", msgID)
+	db.Exec("UPDATE messages SET tnpostid = ?, textbody = 'original text' WHERE id = ?", tnPostID, msgID)
+
+	body := strings.NewReader(`{"textbody":"edited text"}`)
+	req := httptest.NewRequest("PATCH", "/api/message/tn/"+tnPostID+"?jwt="+token, body)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req, -1)
+	require.NoError(t, err)
+	assert.Equal(t, 403, resp.StatusCode)
+
+	var text string
+	db.Raw("SELECT textbody FROM messages WHERE id = ?", msgID).Scan(&text)
+	assert.Equal(t, "original text", text, "the post is unchanged")
+}
+
+// The real partner call on the same route is not refused.
+func TestPatchMessageByTNWithAPartnerKeyIsNotRefusedForAModeratedMember(t *testing.T) {
+	db := database.DBConn
+	msgID, _, key, email, tnID := partnerEditFixture(t, "allowedits_tnkey")
+	tnPostID := fmt.Sprintf("tn-allowedits-key-%d", msgID)
+	db.Exec("UPDATE messages SET tnpostid = ? WHERE id = ?", tnPostID, msgID)
+
+	body := strings.NewReader(`{"textbody":"edited text"}`)
+	url := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=%d&email=%s", tnPostID, key, tnID, email)
+	req := httptest.NewRequest("PATCH", url, body)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req, -1)
+	require.NoError(t, err)
+	assert.Equal(t, 200, resp.StatusCode)
 }
