@@ -81,6 +81,30 @@ class ReleaseRepliesCommandTest extends TestCase
         $this->assertSame('released', DB::table('rippling_held_replies')->where('id', $rowId)->value('status'));
     }
 
+    public function test_a_photo_held_with_its_reply_is_unread_for_the_poster_only_after_release(): void
+    {
+        [$rowId, $cmid] = $this->seedHeldInsideReach();
+        $row = DB::table('rippling_held_replies')->where('id', $rowId)->first();
+        $poster = DB::table('chat_rooms')->where('id', $row->chatid)->value('user2');
+        $photoId = ChatMessage::create([
+            'chatid' => $row->chatid, 'userid' => $row->replieruserid, 'type' => ChatMessage::TYPE_IMAGE,
+            'date' => now(), 'platform' => 0, 'processingrequired' => 0, 'processingsuccessful' => 1,
+            'reviewrequired' => 0, 'reviewrejected' => 0, 'replyreceived' => 0,
+        ])->id;
+        app(RippleReplyService::class)->holdPhotos($rowId, [$photoId]);
+        // The poster has seen everything up to the reply, so only the photo can be unread.
+        DB::table('chat_roster')->insert(['chatid' => $row->chatid, 'userid' => $poster, 'lastmsgseen' => $cmid]);
+        $push = app(\App\Services\PushNotificationService::class);
+
+        [$unreadHeld] = $push->consumerUnreadCounts((int) $poster);
+        $this->assertSame(0, $unreadHeld, 'a photo held with its reply is not unread for the poster');
+
+        $this->artisan('ripple:release-replies')->assertExitCode(0);
+
+        [$unreadReleased] = $push->consumerUnreadCounts((int) $poster);
+        $this->assertSame(1, $unreadReleased, 'the released photo is unread for the poster');
+    }
+
     public function test_dry_run_counts_a_reply_with_two_photos_once(): void
     {
         [$rowId, $cmid] = $this->seedHeldInsideReach();
