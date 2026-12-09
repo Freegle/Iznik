@@ -266,4 +266,46 @@ class UnifiedDigestRetryTest extends TestCase
 
         $this->assertSame(1, $rows(), 'a retried digest must not count as a second digest shown');
     }
+    public function test_a_retried_digest_brings_its_tracking_row_up_to_date(): void
+    {
+        $poster = $this->createTestUser();
+        $recipient = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($recipient, $group);
+        $kept = $this->createTestMessage($poster, $group);
+        $gone = $this->createTestMessage($poster, $group);
+
+        $digest = new UnifiedDigest(
+            $recipient,
+            collect([
+                ['message' => $kept, 'postedToGroups' => [$group->id]],
+                ['message' => $gone, 'postedToGroups' => [$group->id]],
+            ]),
+            UnifiedDigestService::MODE_IMMEDIATE,
+            collect()
+        );
+        $firstId = $digest->getTracking()->id;
+        $this->assertSame([$kept->id, $gone->id], $digest->getTracking()->metadata['post_msgids']);
+
+        // The first attempt was a while ago, and one of its posts has gone since.
+        \Illuminate\Support\Facades\DB::table('email_tracking')->where('id', $firstId)
+            ->update(['sent_at' => now()->subHours(20)]);
+        \Illuminate\Support\Facades\DB::table('messages_groups')->where('msgid', $gone->id)->delete();
+        \Illuminate\Support\Facades\DB::table('messages')->where('id', $gone->id)->delete();
+
+        $rebuilt = UnifiedDigest::rebuildFromDescriptor($digest->mailDescriptor());
+
+        $rows = \Illuminate\Support\Facades\DB::table('email_tracking')->where('userid', $recipient->id)->get();
+        $this->assertCount(1, $rows, 'still one tracking row');
+        $this->assertSame($firstId, $rebuilt->getTracking()->id, 'the rebuilt digest carries the first one\'s tracking row');
+        $this->assertSame(
+            [$kept->id],
+            json_decode($rows->first()->metadata, true)['post_msgids'],
+            'the row lists the posts in the mail that is sent'
+        );
+        $this->assertTrue(
+            \Illuminate\Support\Carbon::parse($rows->first()->sent_at)->gt(now()->subMinutes(5)),
+            'the row carries the time of the attempt that is sent'
+        );
+    }
 }
