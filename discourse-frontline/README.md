@@ -45,7 +45,7 @@ minute at a time and four times, before it counts as a failure (`src/discourse.m
    not restrict are read, less any named in `FRONTLINE_SKIP_CATEGORIES`.
 2. **Loose ends.** Suggestions that must be withdrawn but could not be (state `closing`) are
    tried again. Open suggestions in a topic where the helper account has posted since they were
-   written are withdrawn. A held suggestion that has not reached the API within a day is given up
+   written are withdrawn. With an API set up, a held suggestion that has not reached it within a day is given up
    (`withdrawn`, "Not deposited within a day"). Younger held suggestions that could not be deposited earlier are tried again:
    a refusal the API will never change (a 4xx other than 408 and 429) marks the suggestion
    `refused` and the retry carries on to the next; a transport error, 408, 429 or a 5xx stops it
@@ -147,7 +147,7 @@ database, a log store, an error tracker or any Freegle API path other than `/for
 | `FRONTLINE_BOT_USERNAME` | | The helper account on the forum: its posts are our own replies |
 | `FRONTLINE_TEAM` | | Extra forum usernames to treat as support or Geeks |
 | `FRONTLINE_SKIP_CATEGORIES` | none | Category ids never read, on top of the restricted ones |
-| `FRONTLINE_API_URL`, `FRONTLINE_API_KEY` | | The Freegle API and the helper's key. Without both, suggestions stay in the local store |
+| `FRONTLINE_API_URL`, `FRONTLINE_API_KEY` | | The Freegle API and the helper's key. Without both, suggestions stay in the local store as `held`, for `frontline drafts` to show, and are never given up for being old |
 | `FRONTLINE_SUPPORT_ADDRESS` | `support@ilovefreegle.org` | The mailbox |
 | `FRONTLINE_MODEL` | `claude-opus-5-5` | The model |
 | `FRONTLINE_EFFORT` | `medium` | Reasoning effort |

@@ -231,6 +231,7 @@ may have something wrong.
 
 If another volunteer has already sent or discarded a suggestion, pressing Send or Discard shows
 a message saying so, the card stops offering buttons, and the number of waiting replies goes down.
+If someone is sending it at that very moment, the card says so and stays as it is.
 
 A yellow warning on a card means the helper is not sure about something: a link it did not
 check, a reply that is hard to read, something that sounds like a promise, or a stock phrase. Read

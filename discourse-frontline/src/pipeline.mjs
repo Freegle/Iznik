@@ -246,8 +246,12 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     }
   }
 
-  /** A reply that could not be deposited within a day is given up, so it is no longer an open suggestion. */
+  /**
+   * A reply that could not be deposited within a day is given up, so it is no longer an open
+   * suggestion. With no API set up, held is where a suggestion rests, so nothing is given up.
+   */
   function expireHeld() {
+    if (!sink?.configured) return
     db.prepare("UPDATE suggestion SET state = 'withdrawn', reason = 'Not deposited within a day' WHERE state = 'held' AND created_at < ?").run(iso(now().getTime() - DAY))
   }
 

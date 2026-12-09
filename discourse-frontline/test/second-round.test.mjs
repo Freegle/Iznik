@@ -240,3 +240,35 @@ test('a deposit that Freegle has already dealt with is not counted as deposited'
   assert.equal(counts.deposited, 0)
   assert.equal(h.suggestions()[0].state, 'withdrawn')
 })
+
+test('with no API set up, a held suggestion stays held however old it is', async () => {
+  const h = harness({ script: [form()], sink: { configured: false, poster: async () => false, heartbeat: async () => {} } })
+  h.start(999)
+  h.forum.add(post(1))
+  await settled(h, 12)
+  assert.equal(h.suggestions()[0].state, 'held')
+  h.advance(49 * HOUR)
+  await h.pipeline.lap()
+  assert.equal(h.suggestions()[0].state, 'held')
+})
+
+test('a stray bracket cannot hide forum markup, and a bracketed number in a link label is not markup', () => {
+  const cfg = { supportAddress: 'support@ilovefreegle.org', linkHosts: ['www.ilovefreegle.org'] }
+  const ok = (text) => checkDraft({ text, post: { text: 'x' }, cfg }).ok
+  for (const bad of ['Vote [x [poll] here', '[x [quote="a"]hi[x [/quote]', '[[b]]hi', '[a [b]', '[x [details]hi[x [/details]']) assert.equal(ok(bad), false, bad)
+  assert.equal(ok('See [[1]](https://www.ilovefreegle.org/help) for more.'), true)
+})
+
+test('a host with an accented letter is still read as a bare domain', () => {
+  const cfg = { supportAddress: 'support@ilovefreegle.org', linkHosts: ['www.ilovefreegle.org'] }
+  const ok = (text) => checkDraft({ text, post: { text: 'x' }, cfg }).ok
+  for (const bad of ['Try evil\u00e9.com now', 'voil\u00e0.com', 'b\u00fccher.com has it']) assert.equal(ok(bad), false, bad)
+  for (const good of ['The caf\u00e9 is open. Come along.', 'It is na\u00efve.Then again, maybe not.']) assert.equal(ok(good), true, good)
+})
+
+test('only the place of our own address is blanked before the @name check', () => {
+  const cfg = { supportAddress: 'support@ilovefreegle.org', linkHosts: [] }
+  const drop = (text) => checkDraft({ text, post: { text: 'x' }, cfg }).drop
+  assert.equal(drop('Write to geeks@ilovefreegle.org and @geeks@ilovefreegle.org.x'), 'mention')
+  assert.equal(checkDraft({ text: 'Write to geeks@ilovefreegle.org, or (support@ilovefreegle.org).', post: { text: 'x' }, cfg }).ok, true)
+})

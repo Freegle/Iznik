@@ -307,6 +307,9 @@ func nameFor(id *uint64) string {
 	return name
 }
 
+// conflictMessage says why a suggestion can no longer be changed. The ModTools card reads the opening
+// words to tell a finished suggestion ("Already sent", "Already discarded", "This suggestion was
+// replaced") from one that is being sent right now and may yet come back, so keep the openings.
 func conflictMessage(s *Suggestion) string {
 	switch s.Status {
 	case "Sent":

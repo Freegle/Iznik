@@ -297,6 +297,48 @@ describe('ModSupportForumReply', () => {
       'Being sent now by Sam'
     )
     finished('Send').toHaveBeenCalledWith(false)
+    // Someone is sending it right now and the forum may yet refuse, so the card stays as it is.
+    expect(w.emitted('decided')).toBeUndefined()
+    expect(w.find('.spin[data-label="Send"]').exists()).toBe(true)
+    expect(w.find('.spin[data-label="Discard"]').exists()).toBe(true)
+  })
+
+  it.each([
+    [409, 'This suggestion has just been dealt with'],
+    [404, 'Cannot PATCH /forumreply'],
+    [409, ''],
+  ])(
+    'keeps the card open for a %i that does not say the suggestion is finished (%s)',
+    async (status, message) => {
+      mockSend.mockRejectedValue({ response: { status, data: { message } } })
+      mockDiscard.mockRejectedValue({ response: { status, data: { message } } })
+      const w = make()
+      await press(w, 'Send')
+      await press(w, 'Discard')
+      expect(w.emitted('decided')).toBeUndefined()
+      expect(w.find('.spin[data-label="Send"]').exists()).toBe(true)
+      expect(w.find('.spin[data-label="Discard"]').exists()).toBe(true)
+    }
+  )
+
+  it.each([
+    'Already discarded by Sam',
+    'This suggestion was replaced by a newer one',
+    'Suggestion not found',
+  ])('closes the card when the API says "%s"', async (message) => {
+    mockDiscard.mockRejectedValue({
+      response: {
+        status: message.startsWith('Suggestion') ? 404 : 409,
+        data: { message },
+      },
+    })
+    const w = make()
+    await press(w, 'Discard')
+    expect(w.emitted('decided')).toEqual([[1]])
+    expect(w.find('.spin[data-label="Discard"]').exists()).toBe(false)
+    expect(w.find('[data-testid="forumreply-result"]').text()).toContain(
+      message
+    )
   })
 
   describe.each([409, 404])('when the API answers %i', (code) => {
