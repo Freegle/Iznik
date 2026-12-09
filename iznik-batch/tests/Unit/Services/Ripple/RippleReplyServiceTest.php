@@ -480,6 +480,32 @@ class RippleReplyServiceTest extends TestCase
         $this->assertSame(0, DB::table('rippling_held_replies')->where('msgid', $msgid)->where('status', 'held')->count(), 'its photos go with it');
     }
 
+    public function test_covered_release_asks_the_reach_for_the_reply_and_releases_its_photos_with_it(): void
+    {
+        $msgid = $this->seedReachedPost();
+        $this->seedHeldReplyWithTwoPhotos($msgid, self::INSIDE);
+
+        $reach = new class extends ReachQueryService {
+            public int $calls = 0;
+
+            public function isWithinReach(int $msgid, float $lat, float $lng, ?string $band = null): bool
+            {
+                return ++$this->calls > 1;
+            }
+        };
+
+        // The first answer is no: the reply and its photos all stay held.
+        (new RippleReplyService($reach))->releaseCovered($msgid);
+        $states = DB::table('rippling_held_replies')->where('msgid', $msgid)->pluck('status')->unique()->values()->all();
+        $this->assertSame(['held'], $states, 'a no on the reply holds its photos');
+
+        // The next answer is yes: all three release in one pass.
+        (new RippleReplyService($reach))->releaseCovered($msgid);
+        $states = DB::table('rippling_held_replies')->where('msgid', $msgid)->pluck('status')->unique()->values()->all();
+        $this->assertSame(['released'], $states, 'a yes on the reply releases its photos');
+        $this->assertSame(2, $reach->calls, 'the reach is asked once per pass for the reply');
+    }
+
     public function test_releasing_a_held_row_counts_a_reply_and_not_its_photo(): void
     {
         $msgid = $this->seedReachedPost();
