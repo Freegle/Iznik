@@ -141,8 +141,11 @@ const trimUrl = (s) => s.replace(/[.,;:!?)]+$/, '')
 /** Whether the text holds a forum markup tag in square brackets. */
 function hasForumMarkup(text) {
   for (const m of text.matchAll(BRACKET_GROUP)) {
-    if (text[m.index + m[0].length] === '(') continue
     const content = m[0].slice(1, -1)
+    // A closing tag is markup wherever it stands, even before "(": the forum shows no tag without
+    // its closing tag, so refusing every one of them leaves nothing that can take effect.
+    if (content.startsWith('/') && BB_BARE.test(content)) return true
+    if (text[m.index + m[0].length] === '(') continue
     if (BB_BARE.test(content) || BB_VALUE.test(content) || BB_ATTRIBUTE.test(content)) return true
   }
   return false
