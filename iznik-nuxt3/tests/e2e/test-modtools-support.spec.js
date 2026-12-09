@@ -260,4 +260,24 @@ test.describe('ModTools Support Tools', () => {
       expect(Number(prefetched[0].userId)).toBe(Number(testEnv.user.id))
     }
   })
+
+  test('Forum replies tab opens and explains what it is', async ({
+    page,
+    testEnv,
+  }) => {
+    await loginViaModTools(page, testEnv.mod.email)
+
+    await page.goto(`${MODTOOLS_URL}/support`, {
+      timeout: timeouts.navigation.initial,
+    })
+    await page.waitForLoadState('domcontentloaded', {
+      timeout: timeouts.navigation.default,
+    })
+    await dismissAllModals(page)
+
+    await page.getByRole('tab', { name: /Forum replies/ }).click()
+    await expect(
+      page.getByText('The forum helper reads new posts on the volunteer forum')
+    ).toBeVisible({ timeout: timeouts.ui.appearance })
+  })
 })

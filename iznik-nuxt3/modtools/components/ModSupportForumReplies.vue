@@ -1,0 +1,158 @@
+<template>
+  <div class="p-2">
+    <p class="text-muted small">
+      The forum helper reads new posts on the volunteer forum and suggests
+      replies. Nothing is posted until you send it. Suggestions are kept for a
+      month.
+    </p>
+    <NoticeMessage
+      v-if="loaded && helperStale"
+      variant="warning"
+      class="mb-2"
+      data-testid="forumreplies-stale"
+    >
+      <template v-if="lastLap">
+        The forum helper has not run since {{ timeago(lastLap) }}.
+      </template>
+      <template v-else>The forum helper has not run yet.</template>
+    </NoticeMessage>
+    <p
+      v-else-if="loaded && lastLap"
+      class="small text-muted"
+      data-testid="forumreplies-lastlap"
+    >
+      It last looked at the forum {{ timeago(lastLap) }}.
+    </p>
+
+    <div class="mb-3">
+      <b-form-radio-group
+        v-model="filter"
+        :options="filterOptions"
+        buttons
+        button-variant="outline-secondary"
+        size="sm"
+        data-testid="forumreplies-filter"
+        @update:model-value="reload"
+      />
+    </div>
+
+    <NoticeMessage v-if="error" variant="info" data-testid="forumreplies-error">
+      Forum replies are not available at the moment.
+    </NoticeMessage>
+    <div v-else-if="loading && !suggestions.length" class="text-center p-4">
+      <b-spinner />
+    </div>
+    <p
+      v-else-if="loaded && !suggestions.length"
+      class="text-muted"
+      data-testid="forumreplies-empty"
+    >
+      {{
+        filter === 'Pending'
+          ? 'No suggested replies are waiting.'
+          : 'No suggested replies in the last month.'
+      }}
+    </p>
+
+    <ModSupportForumReply
+      v-for="s in suggestions"
+      :key="s.id"
+      :suggestion="s"
+      :cansend="cansend"
+      @decided="decided"
+    />
+
+    <div v-if="more" class="text-center mt-3">
+      <b-button
+        variant="outline-secondary"
+        :disabled="loading"
+        data-testid="forumreplies-more"
+        @click="load"
+      >
+        <b-spinner v-if="loading" small /> Load more
+      </b-button>
+    </div>
+  </div>
+</template>
+<script setup>
+import { ref, computed, onMounted } from 'vue'
+import api from '~/api'
+import { timeago } from '~/composables/useTimeFormat'
+
+const PAGE = 50
+const STALE_MS = 30 * 60 * 1000
+
+const emit = defineEmits(['count'])
+
+const runtimeConfig = useRuntimeConfig()
+const apiInstance = api(runtimeConfig)
+
+const filterOptions = [
+  { text: 'Waiting', value: 'Pending' },
+  { text: 'Last month', value: 'All' },
+]
+
+const filter = ref('Pending')
+const suggestions = ref([])
+const loading = ref(false)
+const loaded = ref(false)
+const error = ref(false)
+const more = ref(false)
+const cansend = ref(false)
+const helper = ref(null)
+const pending = ref(null)
+
+const lastLap = computed(() => helper.value?.lastlap || null)
+
+const helperStale = computed(() => {
+  if (!lastLap.value) return true
+  const t = new Date(lastLap.value).getTime()
+  return isNaN(t) || Date.now() - t > STALE_MS
+})
+
+function setPending(n) {
+  if (typeof n === 'number' && n !== pending.value) {
+    pending.value = n
+    emit('count', n)
+  }
+}
+
+async function load() {
+  loading.value = true
+  try {
+    const params = { status: filter.value, limit: PAGE }
+    if (suggestions.value.length) {
+      params.before = suggestions.value[suggestions.value.length - 1].id
+    }
+    const ret = await apiInstance.forumreply.fetch(params)
+    const page = ret?.suggestions || []
+    suggestions.value.push(...page)
+    more.value = page.length === PAGE
+    cansend.value = !!ret?.cansend
+    helper.value = ret?.helper || null
+    setPending(ret?.pending)
+    error.value = false
+  } catch (e) {
+    error.value = true
+  } finally {
+    loading.value = false
+    loaded.value = true
+  }
+}
+
+function reload() {
+  suggestions.value = []
+  more.value = false
+  load()
+}
+
+// A card was sent or discarded: the waiting count drops by one.
+function decided() {
+  if (typeof pending.value === 'number' && pending.value > 0) {
+    pending.value--
+    emit('count', pending.value)
+  }
+}
+
+onMounted(load)
+</script>
