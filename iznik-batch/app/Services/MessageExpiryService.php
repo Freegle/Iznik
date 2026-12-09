@@ -29,6 +29,13 @@ class MessageExpiryService
     public const AGE_EXPIRY_BATCH = 20000;
 
     /**
+     * Whole days an Expired outcome is left in place. The Extend link in the deadline email works by
+     * removing it. The grace is counted in calendar days: an Expired outcome is left for the rest of
+     * the day it was written, and the age pass acts on it from the first run on a later day.
+     */
+    public const EXPIRED_GRACE_DAYS = 1;
+
+    /**
      * Full Message models fetched at a time by the deadline pass. These carry the
      * text columns, so the whole candidate set at once exhausts memory.
      */

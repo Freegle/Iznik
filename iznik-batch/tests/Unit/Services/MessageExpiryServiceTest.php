@@ -1011,6 +1011,51 @@ class MessageExpiryServiceTest extends TestCase
         $this->assertEquals(100, $count);
     }
 
+    public function test_age_pass_leaves_an_expired_outcome_until_a_later_day(): void
+    {
+        $user = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group);
+
+        $message = $this->createTestMessage($user, $group);
+
+        // The last moment the grace covers: the very start of the oldest day it still protects.
+        MessageOutcome::create([
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_EXPIRED,
+            'timestamp' => today()->subDays(MessageExpiryService::EXPIRED_GRACE_DAYS - 1),
+        ]);
+
+        $this->assertEquals(0, $this->service->processExpiredFromSpatialIndex());
+        $this->assertDatabaseHas('messages_outcomes', [
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_EXPIRED,
+        ]);
+    }
+
+    public function test_age_pass_withdraws_an_expired_outcome_from_the_first_run_on_a_later_day(): void
+    {
+        $user = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group);
+
+        $message = $this->createTestMessage($user, $group);
+
+        // One second past the grace.
+        MessageOutcome::create([
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_EXPIRED,
+            'timestamp' => today()->subDays(MessageExpiryService::EXPIRED_GRACE_DAYS - 1)->subSecond(),
+        ]);
+
+        $this->assertEquals(1, $this->service->processExpiredFromSpatialIndex());
+        $this->assertDatabaseHas('messages_outcomes', [
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_WITHDRAWN,
+            'comments' => 'Auto-expired',
+        ]);
+    }
+
     public function test_age_expiry_keeps_a_taken_outcome_that_sits_beside_an_expired_one(): void
     {
         $user = $this->createTestUser();
