@@ -629,7 +629,7 @@
         v-if="showEditModal"
         :id="id"
         @hidden="hidden"
-        @refused="editRefused = true"
+        @refused="onEditRefused"
       />
       <LazyPromiseModal
         v-if="showPromiseModal"
@@ -1163,6 +1163,13 @@ const repost = async (e) => {
 
   await composeStore.setAttachmentsForMessage(0, msg.attachments)
   router.push(msg.type === 'Offer' ? '/give' : '/ask')
+}
+
+// The post in the store was read before the refusal. Read it again so Edit is
+// not offered while the community's setting forbids the change.
+const onEditRefused = async () => {
+  editRefused.value = true
+  await messageStore.fetch(props.id, true)
 }
 
 const hidden = () => {
