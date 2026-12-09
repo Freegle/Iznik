@@ -224,6 +224,18 @@ describe('ModChatReview', () => {
     })
   })
 
+  describe('banned from the post', () => {
+    it('says the sender is banned from a community the post is on', () => {
+      const text = mountComponent({
+        processingfailreason: 'BannedFromPost',
+      }).text()
+      expect(text).toContain(
+        'Not delivered: the sender is banned from a community this post is on, and belongs to no other community it is on.'
+      )
+      expect(text).not.toContain('(BannedFromPost)')
+    })
+  })
+
   describe('View Original Email button', () => {
     it('shows when bymailid or msgid exists, hides when neither', () => {
       expect(mountComponent({ bymailid: 111 }).text()).toContain(
