@@ -511,6 +511,27 @@ class ChatProcessServiceTest extends TestCase
             ->where('chatmsgid', $photo->id)->where('status', '<>', 'released')->exists(), 'delivery is held');
     }
 
+    public function test_two_photos_after_a_held_reply_are_both_held_on_the_replys_hold_time(): void
+    {
+        [$reply, $photo, $rowId] = $this->heldReplyThenPhoto();
+        $room = ChatRoom::find($reply->chatid);
+        $second = $this->createTestChatMessage($room, User::find($reply->userid), [
+            'processingrequired' => 1, 'processingsuccessful' => 0, 'message' => null,
+            'platform' => 1, 'type' => ChatMessage::TYPE_IMAGE,
+        ]);
+
+        $this->service->processIncoming();
+
+        $replyRow = DB::table('rippling_held_replies')->where('id', $rowId)->first();
+        foreach ([$photo, $second] as $p) {
+            $photoRow = DB::table('rippling_held_replies')->where('chatmsgid', $p->id)->first();
+            $this->assertNotNull($photoRow, "photo {$p->id} is held");
+            $this->assertSame('held', $photoRow->status);
+            $this->assertSame($replyRow->created_at, $photoRow->created_at);
+            $this->assertSame($replyRow->dueat, $photoRow->dueat);
+        }
+    }
+
     public function test_a_photo_sent_after_a_released_reply_is_not_held(): void
     {
         [$reply, $photo] = $this->heldReplyThenPhoto('released');
