@@ -292,3 +292,12 @@ test('a closing forum tag is markup even before a link target', () => {
   assert.equal(check('[quote ]words with no closing tag').ok, true)
   assert.equal(check('The [Code of conduct](https://www.ilovefreegle.org/help) covers this.').ok, true)
 })
+
+test('a closing tag of any name is markup, unless it is a link label', () => {
+  const cfg = { supportAddress: 'support@ilovefreegle.org', linkHosts: ['www.ilovefreegle.org'] }
+  const check = (text) => checkDraft({ text, post: { text: 'x' }, cfg })
+  assert.equal(check('[ul]one[/ul]').drop, 'bbcode')
+  assert.equal(check('[sub]2[/sub]').drop, 'bbcode')
+  assert.equal(check('Go to [/settings](https://www.ilovefreegle.org/settings) for that.').ok, true)
+  assert.equal(check('a [/ b] and a [/b ] are not closing tags').ok, true)
+})

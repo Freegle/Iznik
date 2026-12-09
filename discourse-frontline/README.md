@@ -101,7 +101,8 @@ minute at a time and four times, before it counts as a failure (`src/discourse.m
    too long, markup, a reference-style link, a link or a bare domain anywhere not listed, an
    address that is not ours, an `@name`, a phone number, the mailbox for a support writer. Forum
    markup means a real tag in square brackets (`[quote]`, `[url=...]`, `[poll type=multiple]`),
-   not a markdown link label or ordinary words in brackets.
+   not a markdown link label or ordinary words in brackets. A closing tag of any name
+   (`[/quote]`, `[/ul]`) is always markup, since the forum shows no tag without one.
    Bare domains are read label by label, so `evil.com.deals` is refused and `post.Then` is not.
    Every format character that is invisible is removed, and a `%` that is not followed by two hex
    digits, or a control character, makes a link unacceptable. Soft
