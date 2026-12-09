@@ -5398,6 +5398,14 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 		// 9d1cfd7098bc (PutMessageAs); converted together per gate (h).
 		db.Table("messages").Where("id = ?", req.ID).
 			Updates(map[string]interface{}{"availableinitially": total, "availablenow": total})
+		// An edit that leaves an item on offer takes back the Taken that completion marked, on a split
+		// post and on a clearance. An edit that puts nothing back leaves it.
+		var onOffer int64
+		db.Clauses(dbresolver.Write).Table("messages_bulk_items").
+			Where("msgid = ? AND available = 1 AND quantity > 0", req.ID).Count(&onOffer)
+		if onOffer > 0 {
+			removeBulkAutoTaken(db, req.ID)
+		}
 		if splitPost {
 			// The poster's own description stays; a removed item takes its crops with
 			// it; items already marked gone stay gone in the count. No photo links to
@@ -5405,14 +5413,6 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 			deleteOrphanCrops(db, req.ID)
 			recomputeBulkAvailableNow(db, req.ID)
 		} else {
-			// An edit that leaves an item on offer (a new item is on offer) takes back
-			// the Taken that completion added. An edit that puts nothing back leaves it.
-			var onOffer int64
-			db.Clauses(dbresolver.Write).Table("messages_bulk_items").
-				Where("msgid = ? AND available = 1 AND quantity > 0", req.ID).Count(&onOffer)
-			if onOffer > 0 {
-				removeBulkAutoTaken(db, req.ID)
-			}
 			if req.Textbody == nil {
 				if summary := buildBulkSummary(req.Bulkitems, req.Bulkslots); summary != "" {
 					// Identical golden to
