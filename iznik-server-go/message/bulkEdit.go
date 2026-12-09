@@ -177,11 +177,10 @@ func recomputeBulkAvailableNow(db *gorm.DB, msgid uint64) {
 		Update("availablenow", gorm.Expr("(SELECT COALESCE(SUM(quantity), 0) FROM messages_bulk_items WHERE msgid = ? AND available = 1)", msgid))
 }
 
-// bulkAutoTakenComment marks the Taken that completing a bulk offer adds, as the expiry jobs mark
-// the outcomes they write. The feedback column and the two happiness lists spell it "Auto-Expired"
-// and match it because messages_outcomes.comments compares without case, so the mark is never
-// counted or shown as a member's words. The batch tidy of dull comments does not list it, so the
-// mark is kept. On a Withdrawn the same text is the expiry marker.
+// bulkAutoTakenComment marks the Taken that completing a bulk offer adds. It is the text the feedback
+// column and both happiness lists leave out, spelled as they spell it, so the mark is never counted or
+// shown as a member's words. The batch tidy of dull comments does not list it, so the mark is kept. On a
+// Withdrawn the expiry jobs write a text that differs only in case.
 const bulkAutoTakenComment = "Auto-Expired"
 
 // recordBulkOutcomeIfComplete inserts a Taken outcome row for a bulk offer once

@@ -1,6 +1,9 @@
 package message
 
-import "gorm.io/gorm"
+import (
+	"github.com/freegle/iznik-server-go/utils"
+	"gorm.io/gorm"
+)
 
 // The rule for a reply to a post, in one place so the send and the reply button cannot disagree.
 //
@@ -62,5 +65,5 @@ func replyRuleCounts(db *gorm.DB, userid uint64) *gorm.DB {
 	return db.Table("messages_groups mg").
 		Select(replyRuleBannedCount+", "+replyRuleMemberCount).
 		Joins("LEFT JOIN users_banned ub ON ub.groupid = mg.groupid AND ub.userid = ?", userid).
-		Joins("LEFT JOIN memberships m ON m.groupid = mg.groupid AND m.userid = ? AND m.collection = 'Approved'", userid)
+		Joins("LEFT JOIN memberships m ON m.groupid = mg.groupid AND m.userid = ? AND m.collection = ?", userid, utils.COLLECTION_APPROVED)
 }
