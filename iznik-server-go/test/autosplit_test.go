@@ -698,3 +698,37 @@ func TestBulkItemAvailablePutBackOnASplitTakesBackAMarkedTaken(t *testing.T) {
 	db.Table("messages_outcomes").Where("msgid = ?", f.msgID).Count(&outcomes)
 	assert.Zero(t, outcomes, "the marked Taken is taken back")
 }
+
+// splitEditWithATaken saves an item edit on a split post that has a Taken outcome with the given comment and an item
+// on offer, and returns how many Taken rows the post has afterwards.
+func splitEditWithATaken(t *testing.T, prefix string, comment interface{}) int64 {
+	t.Helper()
+	db := database.DBConn
+	f := newSplitFixture(t, uniquePrefix(prefix))
+	db.Exec("UPDATE messages_bulk_items SET available = 0 WHERE id = ?", f.sofaID)
+	db.Exec("INSERT INTO messages_outcomes (msgid, outcome, comments) VALUES (?, ?, ?)", f.msgID, utils.OUTCOME_TAKEN, comment)
+
+	status, body := splitPatch(t, f.token, map[string]interface{}{
+		"id":        f.msgID,
+		"bulkitems": []map[string]interface{}{{"id": f.sofaID, "quantity": 1}, {"id": f.bedID, "quantity": 2}},
+	})
+	require.Equal(t, 200, status, body)
+
+	var availablenow int
+	db.Table("messages").Select("availablenow").Where("id = ?", f.msgID).Scan(&availablenow)
+	require.Equal(t, 2, availablenow, "an item is on offer after the edit")
+
+	var taken int64
+	db.Table("messages_outcomes").Where("msgid = ? AND outcome = ?", f.msgID, utils.OUTCOME_TAKEN).Count(&taken)
+	return taken
+}
+
+// An item edit on a split post that leaves an item on offer takes back the Taken that completion marked.
+func TestSplitItemEditTakesBackAMarkedTakenWhenAnItemIsOnOffer(t *testing.T) {
+	assert.Zero(t, splitEditWithATaken(t, "as_edit_marked", "Auto-Expired"))
+}
+
+// A Taken the owner recorded carries no mark and stays.
+func TestSplitItemEditKeepsAnUnmarkedTaken(t *testing.T) {
+	assert.Equal(t, int64(1), splitEditWithATaken(t, "as_edit_unmarked", nil))
+}
