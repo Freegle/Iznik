@@ -5985,9 +5985,14 @@ func ResolveOnBehalfPosting(author uint64) (*OnBehalfPosting, error) {
 func postingWouldBeModerated(author uint64, groupid uint64) bool {
 	db := database.DBConn
 
-	var groupModerated, groupClosed int
-	db.Table("groups").Select("COALESCE(JSON_EXTRACT(settings, '$.moderated'), 0), COALESCE(JSON_EXTRACT(settings, '$.closed'), 0)").Where("id = ?", groupid).Row().Scan(&groupModerated, &groupClosed)
-	if groupModerated == 1 || groupClosed == 1 {
+	// Each flag is stored as 1 or as the JSON value true.
+	var flags struct {
+		Moderated string
+		Closed    string
+	}
+	db.Table("groups").Select("COALESCE(JSON_UNQUOTE(JSON_EXTRACT(settings, '$.moderated')), '0') AS moderated, "+
+		"COALESCE(JSON_UNQUOTE(JSON_EXTRACT(settings, '$.closed')), '0') AS closed").Where("id = ?", groupid).Scan(&flags)
+	if flags.Moderated == "1" || flags.Moderated == "true" || flags.Closed == "1" || flags.Closed == "true" {
 		return true
 	}
 
