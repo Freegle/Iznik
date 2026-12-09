@@ -630,3 +630,52 @@ func TestDeliveryUrlCarriesTheCrop(t *testing.T) {
 	assert.False(t, misc.IsCrop(``))
 	assert.True(t, misc.IsCrop(cropMods))
 }
+
+// The toggle puts an item back as well as taking it away. Taking the last item away records the
+// Taken that completion adds; putting it back takes that Taken back and opens the offer again.
+func TestBulkItemAvailableOnAClearancePutBackTakesBackTheCompletionTaken(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("as_avail_back")
+	groupID := CreateTestGroup(t, prefix)
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
+	msgID := CreateTestMessage(t, userID, groupID, prefix+" clearance", 52.5, -1.8)
+	itemID := addBulkItem(t, msgID, "Desk", 1, "Good")
+	db.Exec("UPDATE messages SET availablenow = 1 WHERE id = ?", msgID)
+	token := getToken(t, userID)
+
+	status, _ := splitAction(t, token, map[string]interface{}{"id": msgID, "action": "BulkItemAvailable", "bulkitemid": itemID, "available": false})
+	require.Equal(t, 200, status)
+	var outcomes []string
+	db.Raw("SELECT outcome FROM messages_outcomes WHERE msgid = ?", msgID).Scan(&outcomes)
+	require.Equal(t, []string{utils.OUTCOME_TAKEN}, outcomes)
+
+	status, out := splitAction(t, token, map[string]interface{}{"id": msgID, "action": "BulkItemAvailable", "bulkitemid": itemID, "available": true})
+	require.Equal(t, 200, status, out)
+	assert.Equal(t, float64(1), out["availablenow"])
+	outcomes = nil
+	db.Raw("SELECT outcome FROM messages_outcomes WHERE msgid = ?", msgID).Scan(&outcomes)
+	assert.Empty(t, outcomes, "the Taken that completion added is taken back")
+}
+
+// A Taken with no mark was recorded by the owner. The toggle's put-back leaves it.
+func TestBulkItemAvailablePutBackKeepsATakenWithNoMark(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("as_avail_keep")
+	groupID := CreateTestGroup(t, prefix)
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
+	msgID := CreateTestMessage(t, userID, groupID, prefix+" clearance", 52.5, -1.8)
+	itemID := addBulkItem(t, msgID, "Desk", 1, "Good")
+	db.Exec("UPDATE messages_bulk_items SET available = 0 WHERE id = ?", itemID)
+	db.Exec("UPDATE messages SET availablenow = 0 WHERE id = ?", msgID)
+	db.Exec("INSERT INTO messages_outcomes (msgid, outcome) VALUES (?, ?)", msgID, utils.OUTCOME_TAKEN)
+
+	status, out := splitAction(t, getToken(t, userID), map[string]interface{}{"id": msgID, "action": "BulkItemAvailable", "bulkitemid": itemID, "available": true})
+	require.Equal(t, 200, status, out)
+	assert.Equal(t, float64(1), out["availablenow"], "the put-back took effect")
+
+	var taken int64
+	db.Raw("SELECT COUNT(*) FROM messages_outcomes WHERE msgid = ? AND outcome = ?", msgID, utils.OUTCOME_TAKEN).Scan(&taken)
+	assert.Equal(t, int64(1), taken, "the owner's Taken stays")
+}
