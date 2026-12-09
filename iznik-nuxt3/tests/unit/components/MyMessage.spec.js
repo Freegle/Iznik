@@ -290,9 +290,14 @@ describe('MyMessage', () => {
             emits: ['hidden'],
           },
           MessageEditModal: {
-            template: '<div class="message-edit-modal" />',
+            template:
+              '<div class="message-edit-modal"><button class="refuse" @click="$emit(\'refused\')" /></div>',
             props: ['id'],
-            emits: ['hidden'],
+            emits: ['hidden', 'refused'],
+          },
+          NoticeMessage: {
+            template: '<div class="notice-message"><slot /></div>',
+            props: ['variant'],
           },
           PromiseModal: {
             template: '<div class="promise-modal" />',
@@ -794,6 +799,22 @@ describe('MyMessage', () => {
       await editBtn.trigger('click')
       await flushPromises()
       expect(wrapper.find('.message-edit-modal').exists()).toBe(true)
+    })
+
+    it('shows a notice under the post when the server refuses a save', async () => {
+      mockData.message.outcomes = []
+      const wrapper = await createWrapper()
+      expect(wrapper.text()).not.toContain("We couldn't save that change")
+      await wrapper
+        .findAll('.action-btn')
+        .find((btn) => btn.text().includes('Edit'))
+        .trigger('click')
+      await flushPromises()
+      await wrapper.find('.message-edit-modal .refuse').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain(
+        "We couldn't save that change. Your community doesn't let you change the words or photos of a post once it's live."
+      )
     })
 
     it('clicking share button shows share modal', async () => {
