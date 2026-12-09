@@ -352,3 +352,58 @@ func TestOnBehalfPostingModeratedWhenCommunitySettingIsJSONTrue(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, posting.Moderated, "moderated with the setting true")
 }
+
+// A post that is not live on the community can still be edited by a moderated member: that is how
+// a rejected post is fixed. A Rejected copy goes back to Pending for review.
+func TestPatchMessageAllowsModeratedMemberToEditRejectedOrPendingCopy(t *testing.T) {
+	db := database.DBConn
+	for _, collection := range []string{utils.COLLECTION_REJECTED, utils.COLLECTION_PENDING} {
+		msgID, token, form := editFormFixture(t, "allowedits_"+strings.ToLower(collection))
+		db.Exec("UPDATE messages_groups SET collection = ? WHERE msgid = ?", collection, msgID)
+		form["textbody"] = "edited text"
+
+		assert.Equal(t, 200, patchForm(t, token, form), "a %s copy can be edited", collection)
+
+		var text, now string
+		db.Raw("SELECT textbody FROM messages WHERE id = ?", msgID).Scan(&text)
+		db.Raw("SELECT collection FROM messages_groups WHERE msgid = ?", msgID).Scan(&now)
+		assert.Equal(t, "edited text", text, collection)
+		assert.Equal(t, utils.COLLECTION_PENDING, now, "%s goes to or stays in Pending", collection)
+	}
+}
+
+// A member who is not moderated can edit on a community with the setting off.
+func TestPatchMessageAllowsUnmoderatedMemberToEditWhenSettingOff(t *testing.T) {
+	db := database.DBConn
+	for _, status := range []string{"UNMODERATED", "DEFAULT"} {
+		msgID, token, form := editFormFixture(t, "allowedits_free_"+strings.ToLower(status))
+		db.Exec("UPDATE memberships SET ourPostingStatus = ? WHERE userid = (SELECT fromuser FROM messages WHERE id = ?)", status, msgID)
+		form["textbody"] = "edited text"
+
+		assert.Equal(t, 200, patchForm(t, token, form), "posting status %s", status)
+
+		var text string
+		db.Raw("SELECT textbody FROM messages WHERE id = ?", msgID).Scan(&text)
+		assert.Equal(t, "edited text", text, status)
+	}
+}
+
+// Changing the photos alone is a change of the post's content.
+func TestPatchMessageRefusesModeratedMemberChangingOnlyPhotos(t *testing.T) {
+	db := database.DBConn
+	msgID, token, form := editFormFixture(t, "allowedits_photos")
+	db.Exec("INSERT INTO messages_attachments (msgid, externaluid, externalmods) VALUES (?, ?, ?)",
+		msgID, "freegletusd-"+uniquePrefix("ph"), "{}")
+	var photoID uint64
+	db.Raw("SELECT id FROM messages_attachments WHERE msgid = ? ORDER BY id DESC LIMIT 1", msgID).Scan(&photoID)
+
+	form["attachments"] = []uint64{photoID}
+	assert.Equal(t, 200, patchForm(t, token, form), "the photo the post has, sent back, is not a change")
+
+	form["attachments"] = []uint64{}
+	assert.Equal(t, 403, patchForm(t, token, form), "taking the photo off is a change")
+
+	var n int64
+	db.Raw("SELECT COUNT(*) FROM messages_attachments WHERE msgid = ?", msgID).Scan(&n)
+	assert.Equal(t, int64(1), n, "the photo is still there")
+}
