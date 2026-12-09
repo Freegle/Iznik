@@ -43,8 +43,8 @@ can only replace email if TN serves our production sync the text (7.1, "Still to
 
 **9 December: the first record seen whole** (7.1, "The first record seen whole"), from a TN test
 account to ours, with a photo. **TN leaves the photo out of `content` and gives its address in
-`photos`**, so the API path now puts the links back after the text (`TnChatMessage::body()`), as TN's
-email does. What the email for that record said is still to be read, to match its layout.
+`photos`**, so the API path now lists the photos' own links after the text (`TnChatMessage::body()`), in
+place of the email's one link to a page on TN (decision 10).
 
 **9 December, later: Andrew has explained what we found** (7.1, "Andrew's answers (9 December)").
 Senders the feed does not name have removed their TN accounts, and the id log was leaving out one
@@ -171,8 +171,8 @@ What this settles:
 - **First replies carry TN's "Possible collection times:".** 1,528 of 1,691 do, about 90%. It is
   part of the text the email path stores, so the feed's `text` must include it the same way (7.1).
 - **Photos arrive as links in the text.** 56 of the 5,289 mails carry a `trashnothing.com/pics/`
-  link, about 1%. The email path stores them as text, so for parity the API path does the same, from
-  the feed's `photos` (7.1). Fetching them as attachments would be a later improvement, made on both paths.
+  link, about 1%, to a page with all the photos. The email path stores it as text. The API path has no
+  such link, so it lists each photo's own, from the feed's `photos` (7.1, decision 10). Fetching them as attachments would be a later improvement, made on both paths.
 - **No automated responses in two days.** Q9 found none in the decoded text, as Q2 found none in
   the raw mail. Row 6 may no longer be in use. The feed keeps the `automated` flag anyway, since it
   costs nothing and the email path still handles the note.
@@ -476,7 +476,7 @@ does it by a different rule, deliberately), or **not applicable** (no email, so 
 | `ChatMessage::create` with `platform = 0`, `processingrequired = 1`, `date = now()` | Mirrored. `platform = 0` matters: `ChatProcessService::updateSenderRoster` treats it as "came by email" and marks the message seen and mailed for its sender. `date` must be the time of ingestion, not TN's date (see 3.5) |
 | `spamscore` from SpamAssassin over the raw mail (row 2-3 only) | Not applicable, left null. It is stored, not acted on |
 | `storeChatEmailMessage` (:2277) keeps the raw mail in `messages` and links it in `chat_messages_byemail`, which is what ModTools chat review shows as the original email (`cme.msgid` in `chat/chatmessage.go`). Only for two days: `purge:messages` then deletes both (section 1, Results so far) | Not applicable. The message has no original email, like a message written in the app |
-| Each image attachment becomes its own `Image` message: uploaded to tusd, a `chat_images` row, the Freegle logo hashes suppressed, held for review as `SameImage` when the hash was used more than 20 times in 24 hours | Not needed for parity: TN chat mail carries no image attachments (Q2), and the email path stores photos as links in the text. The feed leaves the links out of the text and gives them in `photos` (7.1), so for parity the API path puts them back in it. Fetching them as `Image` messages is a later improvement on both paths; `photos` gives one address for each, with no sizes to choose from |
+| Each image attachment becomes its own `Image` message: uploaded to tusd, a `chat_images` row, the Freegle logo hashes suppressed, held for review as `SameImage` when the hash was used more than 20 times in 24 hours | Not needed for parity: TN chat mail carries no image attachments (Q2), and the email path stores photos as links in the text. The feed leaves them out of the text and gives each photo's own link in `photos` (7.1), so the API path lists those after the text (decision 10). Fetching them as `Image` messages is a later improvement on both paths; `photos` gives one address for each, with no sizes to choose from |
 | `users.lastaccess` set to now | Mirrored. `UserManagementService::forgetInactiveUsers` reads it (for accounts with no memberships and no recent logs), so leaving it stale would change who that sweep takes |
 | `trackEmailReply` marks our last chat notification to this member as replied, `replied_via = 'email'` | Mirrored with `replied_via = 'tn_api'` (a `varchar(50)`) |
 | `addEmailToUser($email->envelopeFrom)` attaches the sending address to the account | **Replaced: not done.** On row 1 the account comes from the notify address and is never looked up, so this attaches whatever address sent the mail to whichever account the address names. That is the address-decides-identity behaviour `.claude/rules/conventions.md` says the replacement must not repeat |
@@ -1142,7 +1142,7 @@ Andrew's reply of 2 December, to the request this section first made. TN had alr
 | `to_fd_user_id` | The Freegle member written to | A check on the recipient the address gives (3.2) |
 | `subject` | | Row 3's body prefix, and what tells a report from other mail to the volunteers (3.2) |
 | `content` | The text | The message text |
-| `photos` | An array of addresses, one a photo, or `null`. They need no login | Added to the text as links, where the email path has them (Q9) |
+| `photos` | An array of addresses, one a photo, or `null`. They need no login | Listed after the text as links, in place of the email's one link to a page on TN (Q9, decision 10) |
 | `fd_message_id` | The Freegle post, as `X-FD-MsgId` today | `refmsgid` on a post reply (row 2). Ignored on a chat reply, as the email path does |
 | `to_email` | The address TN mailed (live by 8 December), such as a notify address, `{nameshort}-volunteers@groups.…` or `*-{uid}@users.…` | The kind, the chat, the recipient and the community (3.2) |
 
@@ -1286,18 +1286,18 @@ is nothing to do about one, and it would use up the day's report of one a person
   photo would have been lost. It now stores the text, a blank line, then one address a line
   (`TnChatMessage::body()`), and the spam and review checks read the same, as they read the link in
   TN's email. A photo sent with nothing written is just its link.
-- **The layout is a guess until the email is read.** In November the email path's text had a
-  `trashnothing.com/pics/` page (Q9), not the `/img/` address the feed gives, so the two stored texts
-  will differ on a message with photos. No record outside the test accounts can show it today, since a
-  withheld one takes its email's text (5.3). With real text it would fail the parity check's text
-  comparison on about 1% of messages. Compare with what the email path stored for 58627701, then
-  match the wording and have the check treat the two addresses as the same.
+- **The stored text differs from the email's on purpose** (decision 10). The email ends with one
+  `Photos: https://trashnothing.com/pics/…` link, to a page with all the photos, which the feed does not
+  give: 61 of the 64 chat mails with a TN photo link on yesterday (9 December), 17 of them with nothing
+  else. The other 3 have a link with no label and more text after it, and what they are was not looked at. The parity check
+  lists such a message (`photo_links`) when nothing else in the text differs, and fails if anything
+  does.
 - **TN seems to withhold `photos` with the text.** Of 5,026 records on 8 and 9 December, this is the
   only one with any. At Q9's 1% about 50 should have some. So the text Andrew is asked to serve to
   batch-prod has to come with `photos`.
 - **It is a row 3 message:** to a member, naming no post. The email path may still have tied it to
   one by its fuzzy subject match, which the API path leaves out (3.2). It would then be an `Interested`
-  message there and a `Default` one with the subject in front here. The same look at 58627701 shows which.
+  message there and a `Default` one with the subject in front here. What was stored for 58627701 shows which.
 
 #### Replies to Andrew's questions
 
@@ -1423,6 +1423,9 @@ is nothing to do about one, and it would use up the day's report of one a person
    email path's own patterns, rather than ask TN to keep kinds and Freegle ids it does not have. It
    matches the email path by construction. The address never decides who the sender is, so the TN
    user id rule (3.1) is untouched.
+10. **Decided 9 December: photos are listed as their own links after the text (7.1).** Each opens the
+   photo itself. The email's link to a page on TN with all of them goes, which is an accepted
+   difference between the two paths.
 
 ## 9. Found along the way, outside this work
 

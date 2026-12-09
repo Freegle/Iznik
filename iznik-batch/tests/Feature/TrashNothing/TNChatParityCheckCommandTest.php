@@ -174,6 +174,47 @@ class TNChatParityCheckCommandTest extends TestCase
             ->assertExitCode(1);
     }
 
+    private const PHOTOS = [
+        'https://trashnothing.com/img/2026-12-09/AbCdEfG-hIjKlMn-sofa.1200x785.jpg',
+        'https://trashnothing.com/img/2026-12-09/OpQrStU-vWxYzAb-sofa.1200x785.jpg',
+    ];
+
+    /** As on production, so a link to TN is not held for review. */
+    private function trustTnLinks(): void
+    {
+        DB::table('spam_whitelist_links')->updateOrInsert(['domain' => 'trashnothing.com'], ['count' => 3]);
+    }
+
+    public function test_photo_links_in_place_of_the_emails_link_to_their_page_on_tn_are_listed_not_failed(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathWrote($logId, "See you at six.\r\n\r\nPhotos: https://trashnothing.com/pics/2vwPHsx");
+        $this->feed([$this->record($logId, ['photos' => self::PHOTOS])]);
+        $this->trustTnLinks();
+
+        $this->check()->expectsOutputToContain('[note] Photos: the email links to a page of them on TN, the record to each one: 1')->assertExitCode(0);
+    }
+
+    public function test_a_photo_sent_with_nothing_written_is_listed_too(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathWrote($logId, 'Photos: https://trashnothing.com/pics/2vwPHsx');
+        $this->feed([$this->record($logId, ['content' => '', 'photos' => self::PHOTOS])]);
+        $this->trustTnLinks();
+
+        $this->check()->expectsOutputToContain('[note] Photos: the email links to a page of them on TN, the record to each one: 1')->assertExitCode(0);
+    }
+
+    public function test_other_text_lost_beside_a_photo_still_fails(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathWrote($logId, "See you at six.\r\n\r\nMind the dog.\r\n\r\nPhotos: https://trashnothing.com/pics/2vwPHsx");
+        $this->feed([$this->record($logId, ['photos' => self::PHOTOS])]);
+        $this->trustTnLinks();
+
+        $this->check()->expectsOutputToContain('"fields":["text"]')->assertExitCode(1);
+    }
+
     public function test_more_text_in_the_email_is_reported_not_failed(): void
     {
         $logId = (string) Str::uuid();

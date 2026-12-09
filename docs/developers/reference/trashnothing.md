@@ -942,10 +942,11 @@ it. It reads and never writes. On purpose it differs in three ways:
 - The post comes from `fd_message_id`, with no fuzzy subject match.
 - No address is attached to the sender's account.
 
-A photo is a link in the message's text, as the email path has it. TN leaves it out of `content` and
-gives `photos`, an array of addresses that need no login (`null` when there are none), so
+Photos are links in the message's text. TN leaves them out of `content` and gives `photos`, an array
+of addresses that show each photo without a login (`null` when there are none), so
 `TnChatMessage::body()` puts them after the text, one a line, for the stored message and for the spam
-and review checks. Anything that reads a record's text wants `body()`, not `text`: `text` alone loses
+and review checks. TN's email ends instead with one link to a page on TN with
+all of them, `Photos: https://trashnothing.com/pics/…`. Anything that reads a record's text wants `body()`, not `text`: `text` alone loses
 the photo with no error.
 
 TN's own notices to volunteers, from `noreply@trashnothing.com`, make no chat message at TN, so
@@ -1005,7 +1006,8 @@ both write, the same chat, sender, type, post, text and hold. A hold only the em
 allowed when its reason is one `chats:process-incoming` writes, since processing can add a hold but
 never clear one. Differences the TN id rule explains are listed apart, and so are changes to the email
 path's row after it was written: a hold a moderator has since approved or rejected (`reviewedby`), and
-text cleared when the sender was forgotten. A `to_fd_user_id` that is not the member the address
+text cleared when the sender was forgotten. So is a message with photos, where the email has one link
+to TN's page of them and the record a link to each (`photo_links`). A `to_fd_user_id` that is not the member the address
 gives is listed too; the address wins. On batch-prod it reads the
 incoming archive (`--email-side=archive`); on yesterday it reads the raw mail kept beside each chat
 message (`--email-side=db`), which lasts about two days. That keeps only mail that made a message,

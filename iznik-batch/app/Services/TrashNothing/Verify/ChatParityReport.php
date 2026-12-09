@@ -78,6 +78,7 @@ final class ChatParityReport
             'extra_failures' => count($this->failures('extras')),
             'drop_failures' => count($this->failures('drops')),
             'explained' => count($this->notes('explained')),
+            'photo_links' => count($this->notes('photo_links')),
             'email_extra_text' => count($this->notes('email_extra_text')),
             'unverifiable' => count($this->notes('unverifiable')),
             'shared_message_id' => count($this->notes('shared_message_id')),
