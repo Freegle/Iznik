@@ -232,11 +232,15 @@ func recordBulkOutcomeIfComplete(db *gorm.DB, msgid uint64) {
 // items available again. The row is the one whose comment is bulkAutoTakenComment; a Taken the
 // member recorded carries no such comment and stays. The expiry marker that completion replaced
 // is not put back: the offer is open with no outcome, and the expiry jobs apply their own rules
-// to it again.
+// to it again. When a Taken was removed, an intended Taken from a chase-up email goes too, or
+// the hourly job would close the offer again with a Taken that nothing takes back.
 func removeBulkAutoTaken(db *gorm.DB, msgid uint64) {
-	db.Table("messages_outcomes").
+	res := db.Table("messages_outcomes").
 		Where("msgid = ? AND outcome = ? AND comments = ?", msgid, utils.OUTCOME_TAKEN, bulkAutoTakenComment).
 		Delete(nil)
+	if res.Error == nil && res.RowsAffected > 0 {
+		clearIntendedTaken(db, msgid)
+	}
 }
 
 // GetBulkEditOffer returns a bulk offer's catalogue for the logged-out owner
