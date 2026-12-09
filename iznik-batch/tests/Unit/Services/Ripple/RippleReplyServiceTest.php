@@ -471,6 +471,44 @@ class RippleReplyServiceTest extends TestCase
         $this->assertSame(1, $count('taken_gone'));
     }
 
+    public function test_covered_release_counts_a_reply_with_two_photos_once(): void
+    {
+        $msgid = $this->seedReachedPost();
+        $this->seedHeldReplyWithTwoPhotos($msgid, self::INSIDE);
+
+        $this->assertSame(1, $this->service()->releaseCovered($msgid), 'one reply released');
+        $this->assertSame(0, DB::table('rippling_held_replies')->where('msgid', $msgid)->where('status', 'held')->count(), 'its photos go with it');
+    }
+
+    public function test_releasing_a_held_row_counts_a_reply_and_not_its_photo(): void
+    {
+        $msgid = $this->seedReachedPost();
+        [$replyRow] = $this->seedHeldReply($msgid, self::OUTSIDE);
+        $reply = DB::table('rippling_held_replies')->where('id', $replyRow)->first();
+        $photo = ChatMessage::create([
+            'chatid' => $reply->chatid, 'userid' => $reply->replieruserid, 'type' => ChatMessage::TYPE_IMAGE,
+            'date' => now(), 'platform' => 0, 'processingrequired' => 0, 'processingsuccessful' => 1,
+            'reviewrequired' => 0, 'reviewrejected' => 0, 'replyreceived' => 0,
+        ]);
+        $this->service()->holdPhotos($replyRow, [$photo->id]);
+        $photoRow = (int) DB::table('rippling_held_replies')->where('chatmsgid', $photo->id)->value('id');
+
+        $this->assertSame(0, $this->service()->releaseHeldRow($photoRow), 'a photo is not a reply');
+        $this->assertSame(1, $this->service()->releaseHeldRow($replyRow), 'a reply is');
+    }
+
+    public function test_marking_a_post_gone_tells_the_replier_once_per_chat(): void
+    {
+        $msgid = $this->seedReachedPost();
+        $this->seedHeldReplyWithTwoPhotos($msgid, self::OUTSIDE);
+        $chatid = (int) DB::table('rippling_held_replies')->where('msgid', $msgid)->value('chatid');
+
+        $this->service()->markGone($msgid);
+
+        $this->assertSame(1, DB::table('chat_messages')
+            ->where('chatid', $chatid)->where('type', ChatMessage::TYPE_SYSTEM)->count(), 'one notice for the chat');
+    }
+
     public function test_a_held_photo_comes_off_hold_in_the_same_pass_as_its_reply(): void
     {
         config(['freegle.ripple.reply_delay.enabled' => true]);

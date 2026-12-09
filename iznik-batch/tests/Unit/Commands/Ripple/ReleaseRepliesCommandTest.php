@@ -81,6 +81,29 @@ class ReleaseRepliesCommandTest extends TestCase
         $this->assertSame('released', DB::table('rippling_held_replies')->where('id', $rowId)->value('status'));
     }
 
+    public function test_dry_run_counts_a_reply_with_two_photos_once(): void
+    {
+        [$rowId, $cmid] = $this->seedHeldInsideReach();
+        $row = DB::table('rippling_held_replies')->where('id', $rowId)->first();
+        $ids = [];
+        foreach ([1, 2] as $ignored) {
+            $ids[] = ChatMessage::create([
+                'chatid' => $row->chatid, 'userid' => $row->replieruserid, 'type' => ChatMessage::TYPE_IMAGE,
+                'date' => now(), 'platform' => 0, 'processingrequired' => 0, 'processingsuccessful' => 1,
+                'reviewrequired' => 0, 'reviewrejected' => 0, 'replyreceived' => 0,
+            ])->id;
+        }
+        app(RippleReplyService::class)->holdPhotos($rowId, $ids);
+
+        $this->artisan('ripple:release-replies', ['--dry-run' => true])
+            ->expectsOutputToContain('would release ≤1,')
+            ->assertExitCode(0);
+
+        $this->artisan('ripple:release-replies')
+            ->expectsOutputToContain('Released: 1,')
+            ->assertExitCode(0);
+    }
+
     public function test_no_reach_but_post_still_active_does_not_mark_gone(): void
     {
         // Regression: a post transiently absent from messages_spatial (reach row gone)
