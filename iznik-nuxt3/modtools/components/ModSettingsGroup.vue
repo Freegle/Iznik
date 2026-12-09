@@ -375,10 +375,11 @@
           :groupid="groupid"
           name="settings.allowedits.moderated"
           label="Moderated members can edit?"
-          description="When this setting is Yes (for most communities), moderated members can edit their own posts; edits go live immediately but are retrospectively reviewed from Messages->Edits. When this setting is No, moderated members cannot edit."
+          description="When this setting is Yes (for most communities), moderated members can edit their own posts; edits go live immediately but are retrospectively reviewed from Messages->Edits. When this setting is No, moderated members cannot change the words or photos of their posts, but can still change the deadline and the number left."
           type="toggle"
           toggle-checked="Yes"
           toggle-unchecked="No"
+          :default-value="true"
         />
         <ModGroupSetting
           :groupid="groupid"

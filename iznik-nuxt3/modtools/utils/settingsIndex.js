@@ -102,7 +102,7 @@ export const SETTINGS_INDEX = [
     sectionLabel: 'Features for Members',
     label: 'Moderated members can edit?',
     description:
-      'When this setting is Yes (for most communities), moderated members can edit their own posts; edits go live immediately but are retrospectively reviewed from Messages->Edits. When this setting is No, moderated members cannot edit.',
+      'When this setting is Yes (for most communities), moderated members can edit their own posts; edits go live immediately but are retrospectively reviewed from Messages->Edits. When this setting is No, moderated members cannot change the words or photos of their posts, but can still change the deadline and the number left.',
   },
   {
     id: 'settings.allowedits.group',
