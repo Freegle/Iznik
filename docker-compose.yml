@@ -723,6 +723,62 @@ services:
       retries: 3
       start_period: 30s
 
+  # The forum helper: reads the volunteer forum and drafts suggested replies for ModTools. It holds
+  # no live data and cannot post. Off unless the forum-helper profile is enabled AND FRONTLINE_MODE
+  # is "suggest". See docs/developers/reference/discourse-frontline.md.
+  discourse-frontline:
+    build:
+      context: ./discourse-frontline
+      network: host
+    container_name: ${COMPOSE_PROJECT_NAME:-freegle}-discourse-frontline
+    profiles:
+      - forum-helper
+    networks:
+      - default
+    restart: unless-stopped
+    # A lap in progress finishes before the service stops, so give it time.
+    stop_grace_period: 2m
+    environment:
+      # "off" syncs nothing and reads nothing, so enabling the profile alone is harmless.
+      # "suggest" drafts replies.
+      - FRONTLINE_MODE=${FRONTLINE_MODE:-off}
+      - FRONTLINE_STATE_DIR=/app/state
+      - DISCOURSE_URL=${DISCOURSE_URL:-https://discourse.ilovefreegle.org}
+      # A read-only forum key. Without one the forum cannot be read.
+      - FRONTLINE_DISCOURSE_KEY=${FRONTLINE_DISCOURSE_KEY:-}
+      - FRONTLINE_DISCOURSE_KEY_HEADER=${FRONTLINE_DISCOURSE_KEY_HEADER:-Api-Key}
+      - FRONTLINE_DISCOURSE_USER=${FRONTLINE_DISCOURSE_USER:-}
+      # Must name the same forum account as DISCOURSE_HELPER_USERNAME, the account the API posts as.
+      # Blank, it follows that setting.
+      - FRONTLINE_BOT_USERNAME=${FRONTLINE_BOT_USERNAME:-${DISCOURSE_HELPER_USERNAME:-}}
+      - FRONTLINE_TEAM=${FRONTLINE_TEAM:-}
+      - FRONTLINE_SKIP_CATEGORIES=${FRONTLINE_SKIP_CATEGORIES:-}
+      # Where suggestions go: the Go API's /forumreply routes, with the key the API holds as
+      # FORUM_HELPER_KEY. The service's only Freegle address. Blank, it is the address the AI
+      # Support Helper uses for the Go API (FREEGLE_API_URL) with /api added.
+      - FRONTLINE_API_URL=${FRONTLINE_API_URL:-${FREEGLE_API_URL:-http://apiv2-live:8192}/api}
+      - FRONTLINE_API_KEY=${FORUM_HELPER_KEY:-}
+      - FRONTLINE_SUPPORT_ADDRESS=${FREEGLE_SUPPORT_ADDR:-support@ilovefreegle.org}
+      - FRONTLINE_MODEL=${FRONTLINE_MODEL:-claude-opus-5-5}
+      - FRONTLINE_EFFORT=${FRONTLINE_EFFORT:-medium}
+      - FRONTLINE_RETENTION_DAYS=${FRONTLINE_RETENTION_DAYS:-31}
+      - FRONTLINE_LAP_SECONDS=${FRONTLINE_LAP_SECONDS:-300}
+      - FRONTLINE_MAX_DRAFTS_PER_DAY=${FRONTLINE_MAX_DRAFTS_PER_DAY:-30}
+      - FRONTLINE_MAX_TOKENS_PER_DAY=${FRONTLINE_MAX_TOKENS_PER_DAY:-2000000}
+      # Blank means the service's own default.
+      - FRONTLINE_SETTLE_MINUTES=${FRONTLINE_SETTLE_MINUTES:-}
+      - FRONTLINE_FRESH_HOURS=${FRONTLINE_FRESH_HOURS:-}
+      - FRONTLINE_MAX_DRAFTS_PER_TOPIC_DAY=${FRONTLINE_MAX_DRAFTS_PER_TOPIC_DAY:-}
+      - FRONTLINE_MAX_TURNS=${FRONTLINE_MAX_TURNS:-}
+      # Model login, as for ai-support-helper: a token (live sets CLAUDE_BROKER_URL to the
+      # claude-broker gateway, with its password as the token) or an API key. The token wins.
+      - CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN:-}
+      - ANTHROPIC_BASE_URL=${CLAUDE_BROKER_URL:-https://api.anthropic.com}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+    volumes:
+      # The last month of posts, the suggestions and the exported code tree. Nothing else.
+      - discourse-frontline-state:/app/state
+
   embedding-sidecar:
     container_name: ${COMPOSE_PROJECT_NAME:-freegle}-embedding-sidecar
     profiles:
@@ -869,6 +925,17 @@ services:
       - USERDUMP_API_KEY=${USERDUMP_API_KEY:-}
       # Dedicated key for the support first pass, accepted in the X-Dump-Key header only (blank = disabled)
       - USERDUMP_INTERNAL_KEY=${USERDUMP_INTERNAL_KEY:-}
+      # Forum replies (iznik-server-go/forumreply). The key is shared with the discourse-frontline
+      # service, which deposits suggestions with it. DISCOURSE_APIKEY (an admin key) lets the API say
+      # whether a forum writer is on the support team. The helper account is the forum user Send posts
+      # as. Any left blank, the routes refuse and Send says the forum is not set up.
+      - FORUM_HELPER_KEY=${FORUM_HELPER_KEY:-}
+      - DISCOURSE_API=${DISCOURSE_API:-}
+      - DISCOURSE_APIKEY=${DISCOURSE_APIKEY:-}
+      - DISCOURSE_HELPER_APIKEY=${DISCOURSE_HELPER_APIKEY:-}
+      - DISCOURSE_HELPER_USERNAME=${DISCOURSE_HELPER_USERNAME:-}
+      - FORUM_HELPER_TEAMS=${FORUM_HELPER_TEAMS:-}
+      - FREEGLE_SUPPORT_ADDR=${FREEGLE_SUPPORT_ADDR:-support@ilovefreegle.org}
       # Allowed domains for email tracking redirects
       - USER_SITE=www.ilovefreegle.org
       - IMAGE_DOMAIN=images.ilovefreegle.org
@@ -1079,6 +1146,17 @@ services:
       - USERDUMP_API_KEY=${USERDUMP_API_KEY:-}
       # Dedicated key for the support first pass, accepted in the X-Dump-Key header only (blank = disabled)
       - USERDUMP_INTERNAL_KEY=${USERDUMP_INTERNAL_KEY:-}
+      # Forum replies (iznik-server-go/forumreply). The key is shared with the discourse-frontline
+      # service, which deposits suggestions with it. DISCOURSE_APIKEY (an admin key) lets the API say
+      # whether a forum writer is on the support team. The helper account is the forum user Send posts
+      # as. Any left blank, the routes refuse and Send says the forum is not set up.
+      - FORUM_HELPER_KEY=${FORUM_HELPER_KEY:-}
+      - DISCOURSE_API=${DISCOURSE_API:-}
+      - DISCOURSE_APIKEY=${DISCOURSE_APIKEY:-}
+      - DISCOURSE_HELPER_APIKEY=${DISCOURSE_HELPER_APIKEY:-}
+      - DISCOURSE_HELPER_USERNAME=${DISCOURSE_HELPER_USERNAME:-}
+      - FORUM_HELPER_TEAMS=${FORUM_HELPER_TEAMS:-}
+      - FREEGLE_SUPPORT_ADDR=${FREEGLE_SUPPORT_ADDR:-support@ilovefreegle.org}
       - USER_SITE=www.ilovefreegle.org
       - IMAGE_DOMAIN=images.ilovefreegle.org
       - GROUP_DOMAIN=groups.ilovefreegle.org
@@ -2126,6 +2204,9 @@ volumes:
     driver: local   # Grafana Alloy positions/WAL (edge log shipping)
   wiki-elastic-data:
     driver: local   # Elasticsearch index for the wiki's CirrusSearch (edge)
+  # The forum helper's own store. Rows and files older than FRONTLINE_RETENTION_DAYS are deleted.
+  discourse-frontline-state:
+    driver: local
   ai-support-audit:
     driver: local   # durable audit log of AI Support Helper investigations (who queried whom)
   ai-support-sessions:

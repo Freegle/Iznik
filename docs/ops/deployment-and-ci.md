@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-03
+last_reviewed: 2026-12-08
 owner: Freegle dev team
 covers:
   - docs/ops/reference/circleci.md
@@ -41,7 +41,7 @@ flowchart LR
    The `check-ux-cleanups` job fails a UX cleanup note (`iznik-batch/config/ux_cleanups.php`) that is
    malformed or names an experiment switch that still exists.
    Four checks run as **background steps** so they overlap the container build and the
-   parallel suites instead of sitting on the critical path: `monitor-fsm` (vitest, which also
+   parallel suites instead of sitting on the critical path: `monitor-fsm` (vitest, followed by the `discourse-frontline` unit suite; it also
    needs python3 and make, started before the build), `eslint .` over `iznik-nuxt3` (in the
    ModTools dev container, started once the containers are up), and the `spatial-go` and
    `routing-go` suites (through the status container, started just before the parallel

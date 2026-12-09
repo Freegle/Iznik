@@ -7927,6 +7927,150 @@
     }
    }
   },
+  "/forumreply": {
+   "get": {
+    "security": [
+     {
+      "BearerAuth": []
+     }
+    ],
+    "description": "Returns the forum helper's suggested replies, newest first, with the count waiting, whether Send is set up and the helper's last status. Support/Admin only.",
+    "tags": [
+     "forumreply"
+    ],
+    "summary": "List suggested forum replies",
+    "operationId": "listForumReplySuggestions",
+    "responses": {
+     "200": {
+      "$ref": "#/responses/genericResponse"
+     },
+     "401": {
+      "$ref": "#/responses/errorResponse"
+     },
+     "403": {
+      "$ref": "#/responses/errorResponse"
+     }
+    }
+   },
+   "post": {
+    "description": "Stores a suggestion from the forum helper, replacing earlier pending ones for the topic. Needs the forum helper key in the X-Forum-Helper-Key header.",
+    "tags": [
+     "forumreply"
+    ],
+    "summary": "Deposit a suggested forum reply",
+    "operationId": "depositForumReplySuggestion",
+    "responses": {
+     "200": {
+      "$ref": "#/responses/genericResponse"
+     },
+     "400": {
+      "$ref": "#/responses/errorResponse"
+     },
+     "401": {
+      "$ref": "#/responses/errorResponse"
+     },
+     "429": {
+      "$ref": "#/responses/errorResponse"
+     }
+    }
+   },
+   "patch": {
+    "security": [
+     {
+      "BearerAuth": []
+     }
+    ],
+    "description": "Send checks the text and the topic again, then posts to the forum as the helper account; Discard drops the suggestion. Support/Admin only.",
+    "tags": [
+     "forumreply"
+    ],
+    "summary": "Send or discard a suggested forum reply",
+    "operationId": "decideForumReplySuggestion",
+    "responses": {
+     "200": {
+      "$ref": "#/responses/genericResponse"
+     },
+     "400": {
+      "$ref": "#/responses/errorResponse"
+     },
+     "401": {
+      "$ref": "#/responses/errorResponse"
+     },
+     "403": {
+      "$ref": "#/responses/errorResponse"
+     },
+     "404": {
+      "$ref": "#/responses/errorResponse"
+     },
+     "409": {
+      "$ref": "#/responses/errorResponse"
+     }
+    }
+   }
+  },
+  "/forumreply/heartbeat": {
+   "post": {
+    "description": "Stores a small status object, shown on the Forum replies tab. Needs the forum helper key in the X-Forum-Helper-Key header.",
+    "tags": [
+     "forumreply"
+    ],
+    "summary": "Record the forum helper's status",
+    "operationId": "forumReplyHeartbeat",
+    "responses": {
+     "200": {
+      "$ref": "#/responses/genericResponse"
+     },
+     "400": {
+      "$ref": "#/responses/errorResponse"
+     },
+     "401": {
+      "$ref": "#/responses/errorResponse"
+     }
+    }
+   }
+  },
+  "/forumreply/poster": {
+   "get": {
+    "description": "Looks a forum user up and says whether they are an insider. Needs the forum helper key in the X-Forum-Helper-Key header.",
+    "tags": [
+     "forumreply"
+    ],
+    "summary": "Is a forum user on the support team or the Geeks",
+    "operationId": "forumReplyPoster",
+    "responses": {
+     "200": {
+      "$ref": "#/responses/genericResponse"
+     },
+     "400": {
+      "$ref": "#/responses/errorResponse"
+     },
+     "401": {
+      "$ref": "#/responses/errorResponse"
+     }
+    }
+   }
+  },
+  "/forumreply/withdraw": {
+   "post": {
+    "description": "Marks the pending suggestions for a topic as superseded. Needs the forum helper key in the X-Forum-Helper-Key header.",
+    "tags": [
+     "forumreply"
+    ],
+    "summary": "Withdraw a topic's suggested forum replies",
+    "operationId": "withdrawForumReplySuggestions",
+    "responses": {
+     "200": {
+      "$ref": "#/responses/genericResponse"
+     },
+     "400": {
+      "$ref": "#/responses/errorResponse"
+     },
+     "401": {
+      "$ref": "#/responses/errorResponse"
+     }
+    }
+   }
+  },
   "/supportai/runs": {
    "get": {
     "security": [

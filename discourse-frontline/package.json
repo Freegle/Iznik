@@ -1,0 +1,20 @@
+{
+  "name": "discourse-frontline",
+  "license": "AGPL-3.0-or-later",
+  "version": "0.2.0",
+  "description": "Suggested replies for Freegle's volunteer forum. Reads the forum, the wiki and a copy of the code with read-only tools, drafts a reply, and hands it to ModTools for a support volunteer to review. Holds no production data and posts nothing itself.",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "bin": { "frontline": "bin/frontline.mjs" },
+  "scripts": {
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.mjs",
+    "eval": "node --disable-warning=ExperimentalWarning bin/frontline.mjs eval",
+    "lap": "node --disable-warning=ExperimentalWarning bin/frontline.mjs lap",
+    "run": "node --disable-warning=ExperimentalWarning bin/frontline.mjs run"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.319",
+    "zod": "^4.0.0"
+  }
+}

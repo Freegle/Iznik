@@ -741,6 +741,14 @@ Schedule::command('support:purge-runs')
     ->appendOutputTo(cronLog('support:purge-runs'))
     ->runInBackground();
 
+// Retention for the forum helper's drafted replies: rows older than the retention period (31 days)
+// are deleted. 02:50 is clear of the backup drain window.
+Schedule::command('discourse:purge-suggestions')
+    ->dailyAt('02:50')
+    ->withoutOverlapping(60)
+    ->appendOutputTo(cronLog('discourse:purge-suggestions'))
+    ->runInBackground();
+
 // Daily log/bounce/likes purge.
 // V1: cron/purge_logs.php
 Schedule::command('purge:logs')
