@@ -52,7 +52,10 @@ MAINT_REBOOT_PKG_RE="${MAINT_REBOOT_PKG_RE:-^(linux-image|linux-modules|linux-ba
 MAINT_BOOT_TIMEOUT="${MAINT_BOOT_TIMEOUT:-1200}"
 MAINT_MONIT_TIMEOUT="${MAINT_MONIT_TIMEOUT:-300}"
 # systemd services that may legitimately be running before and not after a reboot.
-MAINT_SVC_IGNORE_RE="${MAINT_SVC_IGNORE_RE:-^(apt-|unattended-upgrades|packagekit|fwupd|user@|session-|systemd-|snapd|ua-|ubuntu-advantage|motd|man-db|getty@|serial-getty@|polkit|udisks2|upower|ModemManager|multipathd|cloud-|certbot|e2scrub|logrotate|sysstat-|dpkg-db-backup|phpsessionclean|exim4-base|apport)}"
+# freegle-maint: a run started from a unit of its own (a one-off made with systemd-run is
+# Type=simple, so it lists as running) must not count that unit, which is gone after a
+# Docker host reboot. The timer slots are Type=oneshot and never list as running.
+MAINT_SVC_IGNORE_RE="${MAINT_SVC_IGNORE_RE:-^(freegle-maint|apt-|unattended-upgrades|packagekit|fwupd|user@|session-|systemd-|snapd|ua-|ubuntu-advantage|motd|man-db|getty@|serial-getty@|polkit|udisks2|upower|ModemManager|multipathd|cloud-|certbot|e2scrub|logrotate|sysstat-|dpkg-db-backup|phpsessionclean|exim4-base|apport)}"
 
 MAINT_LB_STATS_PORT="${MAINT_LB_STATS_PORT:-1936}"
 MAINT_LB_CONFIG="${MAINT_LB_CONFIG:-/etc/haproxy/haproxy.cfg}"
@@ -268,7 +271,7 @@ send_alert() {  # send_alert <subject> <body>
 # Cron Jobs tab: timer runs also report to the ModTools SysAdmin Cron Jobs tab
 # (cron_job_status), through `artisan cron:record` in batch-prod, as the job
 # "freegle-maint <slot>". The tab's name, schedule and overdue interval for each
-# slot come from the Go API's cron registry. A slot that fails or is skipped
+# slot come from iznik-batch/config/cron_tab.php. A slot that fails or is skipped
 # shows as failed there, and one that stops running shows overdue.
 # Reporting never fails a run: batch-prod can be down, for one.
 # ---------------------------------------------------------------------------

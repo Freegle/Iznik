@@ -5,6 +5,7 @@ namespace App\Console\Commands\Items;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Recompute items.popularity from messages_items.
@@ -33,6 +34,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'items:backfill-popularity')]
 class BackfillItemPopularityCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Item Popularity';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
     protected $signature = 'items:backfill-popularity
                             {--chunk=5000 : Items to process per pass}
                             {--limit=0    : Stop after this many items (0 = all)}

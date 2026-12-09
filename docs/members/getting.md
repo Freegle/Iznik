@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-12
+last_reviewed: 2026-11-29
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/ask/**
@@ -68,6 +68,8 @@ If nobody is offering what you need, post a WANTED and let it find you.
    characters, and the screen says so before you move on.
 3. Enter your postcode. As with an OFFER, Freegle works out your local community for you. If
    the community is closed, a note says so and you cannot post until you change the postcode.
+   The last step says why too if the post button is off, for example because your saved
+   postcode no longer works or your account is deleted.
 4. Confirm your email if you are not logged in, then click **Freegle it!**
 
 A WANTED has no delivery or deadline step. People who have the item can reply to you.

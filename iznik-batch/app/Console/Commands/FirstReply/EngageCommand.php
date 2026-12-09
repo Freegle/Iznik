@@ -6,6 +6,7 @@ use App\Services\FirstReply\EngagementService;
 use App\Services\FirstReply\Rollout;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * firstreply:engage - Freegle talks to people whose posts nobody has answered.
@@ -16,6 +17,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'firstreply:engage')]
 class EngageCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'First Reply: Engage';
+
+    const CRON_TAB_CATEGORY = 'Email — Chat';
+
     protected $signature = 'firstreply:engage
                             {--dry-run : Work out what would be sent without sending it}';
 

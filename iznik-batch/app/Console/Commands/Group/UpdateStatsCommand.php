@@ -6,10 +6,19 @@ use App\Services\GroupStatsService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'groups:update-stats')]
 class UpdateStatsCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Group Stats';
+
+    const CRON_TAB_CATEGORY = 'Groups & Chats';
+
+    const CRON_TAB_DESCRIPTION = 'Daily group stats: repost settings, polyindex, activity/funding, mod counts, stats_outcomes';
+
     protected $signature = 'groups:update-stats
                             {--dry-run : Show what would be updated without making changes}';
 

@@ -1665,6 +1665,41 @@ func TestDeleteSessionNeverDeletesAllWhenSeriesUnresolvable(t *testing.T) {
 	assert.Equal(t, int64(1), count(idOther), "other login must survive when current series is unresolvable")
 }
 
+// The web client sends its JWT and its Authorization2 token together. When the JWT names a session
+// that has already gone, signing out closes the session the Authorization2 token names, which is still
+// live, instead of deleting nothing and leaving that token valid on the server.
+func TestDeleteSessionWithStaleJWTSignsOutTheAuthorization2Session(t *testing.T) {
+	prefix := uniquePrefix("del_sess_stale")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	db := database.DBConn
+
+	mk := func(series uint64) uint64 {
+		db.Exec("INSERT INTO sessions (userid, series, token, date, lastactive) VALUES (?, ?, 1, NOW(), NOW())", userID, series)
+		var id uint64
+		db.Raw("SELECT id FROM sessions WHERE userid = ? ORDER BY id DESC LIMIT 1", userID).Scan(&id)
+		return id
+	}
+	gone := mk(userID*1000 + 5)
+	live := mk(userID*1000 + 6)
+	other := mk(userID*1000 + 7)
+	token := GetToken(userID, gone)
+	persistent := CreatePersistentToken(t, userID, live)
+	db.Exec("DELETE FROM sessions WHERE id = ?", gone)
+
+	req := httptest.NewRequest("DELETE", "/api/session?jwt="+token, nil)
+	req.Header.Set("Authorization2", persistent)
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	count := func(id uint64) int64 {
+		var n int64
+		db.Raw("SELECT COUNT(*) FROM sessions WHERE id = ?", id).Scan(&n)
+		return n
+	}
+	assert.Equal(t, int64(0), count(live), "the session the Authorization2 token names is signed out")
+	assert.Equal(t, int64(1), count(other), "another login is left alone")
+}
+
 // ---------------------------------------------------------------------------
 // POST /session - Forget
 // ---------------------------------------------------------------------------

@@ -36,6 +36,14 @@ type PersistentToken struct {
 func WhoAmI(c *fiber.Ctx) uint64 {
 	id, _, _ := GetJWTFromRequest(c)
 
+	// The auth middleware has found that the session in this JWT is gone, so the JWT is not good. The
+	// request is not then authenticated by its Authorization2 token instead: the web client sends both
+	// headers, the middleware answers 401 for the stale JWT whatever the handler did, and a write that
+	// ran as the Authorization2 member would be committed before that 401.
+	if id > 0 && c.Locals("sessionInvalid") != nil {
+		return 0
+	}
+
 	// If we don't manage to get a user from the JWT, which is fast, then try the old-style persistent token which
 	// is stored in the session table.
 	persistent := c.Get("Authorization2")
@@ -98,6 +106,10 @@ func GetJWTFromRequest(c *fiber.Ctx) (uint64, uint64, float64) {
 
 		token, err := jwt.Parse(string(tokenString), func(token *jwt.Token) (interface{}, error) {
 			key := os.Getenv("JWT_SECRET")
+			if key == "" {
+				// No secret is configured: a token signed with an empty key proves nothing.
+				return nil, errors.New("no JWT secret configured")
+			}
 			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 				return nil, errors.New("unexpected signing method")
 			}

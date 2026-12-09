@@ -1,6 +1,11 @@
 # Freegle Helper: Automated Reply Concierge
 
-**Status**: Design
+**Status (2026-12-09)**: Built. The backend control plane (#838, merged 2026-06-30), the
+send action (#838; its bulk-offer groundwork was first opened as #618, which was closed
+and carried into #838), the driver in `helper/`, the offerer's clearance page and the email
+outreach transport (all in #838, merged 2026-06-30; #928, merged 2026-07-02, fixed the outreach poller) are all on master. The design below is still the
+reference for the rules and the trial log. Not recorded here: whether any batch is running on
+the live site.
 **Created**: 2026-03-27
 
 ## The Problem
@@ -42,7 +47,9 @@ When the poller detects a change, the LLM:
 
 If the background poll times out (10 min max), it's restarted. The poll script is a simple bash/curl loop with no LLM dependencies — it just compares `chatcount:unseencount` against the last known state.
 
-**Message identity**: Messages are sent as the offerer. The Helper is invisible to the replier — they think they're talking to the person who posted the items. This means the tone must be natural and human, not robotic or formulaic. No "I'm a bot" disclosure.
+**Message identity**: Messages are sent as the offerer, in the offerer's name. The tone must be
+natural and human, not robotic or formulaic. As built, the first automatic message to each replier
+carries a short line saying some messages may come from an automated assistant.
 
 ## Batch Configuration
 
@@ -225,13 +232,24 @@ All available via existing APIs:
 
 ## What Needs Building
 
-### Phase 1: API Authentication
-- The Helper authenticates as the offerer via the API (Link key → JWT)
-- Messages sent as the offerer — invisible to the replier
-- Bot messages flagged via a separate mechanism (TBD) so the offerer can distinguish Helper-sent messages from their own in the UI
-- The Helper processes all chats for the offerer — no reliable way to scope to specific message IDs, so the Helper must use judgement to identify which chats relate to the current batch (by timing, item references, content)
+All three phases are built (see the status line). The text below is the original brief.
 
-### Phase 2: Claude Loop Agent
+### Phase 1: API Authentication (built)
+- The driver calls the Helper API with a JWT for the offerer's account (the caller must hold the Clearance permission and be the offerer or a moderator of the message)
+- Messages are sent as the offerer. The first automatic message to each replier ends with a line saying some messages may come from an automated assistant
+- Helper-sent messages are recorded in `helper_sent_messages`, which the clearance page uses to mark the repliers the Helper has messaged
+- The Helper processes all chats for the offerer — no reliable way to scope to specific message IDs, so the Helper must use judgement to identify which chats relate to the current batch (by timing, item references, content)
+- As built: the driver calls `GET /helper/:msgid` and `POST /helper` (`iznik-server-go/message/helper.go`), which
+  check that the caller holds the Clearance permission and is the offerer of that message or one of
+  its moderators (`helperAuthForMsg`).
+  Messages it sends are recorded in `helper_sent_messages`, and the first automatic message to a
+  replier carries a short line saying some messages may come from an automated assistant. So the
+  judgement point above is not needed.
+
+### Phase 2: Claude Loop Agent (built)
+- Built as `helper/` (`run-loop.sh`, `poll.sh`, `driver.sh`, `prompt.md`, `haversine.mjs`, and
+  Gmail variants for the email transport) and the skill `.claude/skills/freegle-helper-concierge`.
+  State is held in the `helper_*` tables (`iznik-batch/database/migrations/2026_06_20_000001_create_helper_batches_table.php`), not a JSON file.
 - A skill or loop command that:
   - Authenticates to the API as the offerer
   - Fetches all chats related to the bulk-posted message IDs
@@ -241,7 +259,11 @@ All available via existing APIs:
   - Maintains conversation state (which stage each replier is at)
 - State stored in a simple JSON file or in memory across loop iterations
 
-### Phase 3: Offerer Dashboard
+### Phase 3: Offerer Dashboard (built)
+- Built as `iznik-nuxt3/pages/clearance/[id].vue` with `ClearanceManager.vue`,
+  `ClearanceManageItem.vue`, `ClearanceCandidate.vue`, `HelperProposalCard.vue` and
+  `HelperStatusBar.vue`. It has a Paused, Approve or Automatic mode selector. In Approve mode
+  every outgoing message is held as an editable proposal, so the Helper does not send alone.
 - A view (could be a simple chat summary or a dedicated page) showing:
   - All items and their allocation status
   - Candidate rankings per item
@@ -464,7 +486,7 @@ From codebase analysis of nudge/renege/timeout patterns:
 
 ## Open Questions
 
-1. **Bot identity**: RESOLVED. Messages sent as the offerer (invisible). Bot messages flagged via a separate mechanism (not in the message itself — TBD how).
+1. **Bot identity**: RESOLVED. Messages are sent as the offerer. Helper-sent messages are recorded in `helper_sent_messages`, and the first automatic message to each replier carries a disclosure line.
 2. **Opt-in**: Opt-in per batch, activated when running bulk post command. RESOLVED.
 3. **Manual override**: Offerer sends message → 1-hour cooldown, then Helper resumes if consistent. RESOLVED (see transition table).
 4. **Multiple batches**: Each batch has its own `managed_message_ids` list. Helper scopes all operations to these IDs. RESOLVED.
@@ -510,49 +532,74 @@ From codebase analysis of nudge/renege/timeout patterns:
 - Replier F needs photos → ESCALATED.
 
 ### Design findings from production data analysis
-- Greenwich furniture clearance: 88 repliers, offerer replied to 40, post expired without outcome. Overwhelmed.
+- One furniture clearance: 88 repliers, offerer replied to 40, post expired without outcome. Overwhelmed.
 - Samsung TV: 87 repliers, offerer replied to 2, ghosted 85. No rejection messages sent.
 - Multi-item repeat collectors exist but are a different pattern (ongoing relationship, not bulk event).
 
-### Retrospective: Greenwich furniture clearance through the FSM
+### Retrospective: one furniture clearance through the FSM
 
-Played real conversations from a bulk furniture clearance (88 repliers) through the Helper algorithm. Key findings:
+Real chats from one bulk furniture clearance (88 repliers) were played through the Helper
+algorithm. Members are not named here, and their messages are described, not quoted.
 
-**1. The charity that got ghosted (MamaMia66)**
-A DV charity connector wrote a compelling reply: "We are helping to collect & redistribute household items to families fleeing Domestic Violence." Followed up within an hour. The offerer never replied — just sent a bulk Completed message 3 days later. Under the Helper FSM: this would be QUALIFIED immediately (charity, has driver, flexible timing). The Helper would have responded within minutes and this person would be near the top of the allocation list. Instead they got nothing.
+**1. The charity that heard nothing**
+Someone collecting for a charity that helps families in need replied with a clear case, and
+followed up within an hour. The offerer never replied, and sent a bulk Completed message three days
+later. Under the Helper FSM this reply would be QUALIFIED at once (charity, has a driver, flexible
+on time). The Helper would have answered within minutes and put them near the top of the list.
 
-**Lesson**: The Helper's biggest value isn't clever allocation — it's making sure good candidates don't fall through the cracks because the offerer is overwhelmed.
+**Lesson**: The Helper's biggest value is not clever allocation. It is making sure good candidates
+are not lost because the offerer is overwhelmed.
 
-**2. The "take everything" person who got ignored (jayes3)**
-"Happy to collect the majority of your items, got a big van. TV, speakers, sofa, dining table, fridge, garden furniture." Listed specific items, had transport. Never got a reply. Under the FSM: multi-item, has transport, would score very high. The offerer instead dealt with people one item at a time.
+**2. The replier who would take most of it, and was ignored**
+One replier offered to collect most of the items in one trip with a van, and listed them. They
+never got a reply. Under the FSM: several items, has transport, would score very high. The offerer
+dealt with people one item at a time.
 
-**Lesson**: The Helper should actively identify and prioritise bulk collectors — one person taking 6 items in a van is far more efficient than 6 people taking 1 item each.
+**Lesson**: The Helper should find the people who will take many items and put them first. One
+person taking six items in a van is far easier than six people taking one each.
 
-**3. The demanding replier (heraldomilan840128)**
-Sent 4 messages in 10 hours before getting a reply: "Please, I need you to answer me, so I know quickly what I should do." Then "I'll take it all, if he chooses me." Eventually got dining table + chairs, coffee table, TV stand. Collection involved car problems, delays, multiple updates. Conversation was 20+ messages.
+**3. The impatient replier**
+One replier sent four messages in ten hours before getting a reply, asking for a quick answer, and
+then offered to take everything. They were given several items in the end. Collection involved car
+trouble, delays and many updates, in a chat of more than 20 messages.
 
-Under the FSM: the initial demanding tone ("I need you to answer me") would not change their priority — the Helper responds to everyone equally. But the Helper would have responded quickly (preventing the chasing) and the high message volume wouldn't be a burden since it's automated.
+Under the FSM: the pressing tone would not change their priority, because the Helper answers
+everyone alike. But the Helper would have answered quickly, which removes the chasing, and a long
+chat is no burden to it.
 
-**Lesson**: Impatient repliers aren't bad candidates — they're often just anxious. Quick responses from the Helper prevent escalation. But multiple demanding messages before a response shouldn't boost their priority over someone who sent one polite message and waited.
+**Lesson**: Impatient repliers are not bad candidates. They are often anxious. Quick answers from
+the Helper stop it building up. Several pressing messages should not put someone ahead of a person
+who sent one polite message and waited.
 
-**4. The promise-then-revoke (pattie-09)**
-Offered the TV + stand + fan. Pattie arranged a van man. Then: "Apologies, tv is now gone! you can still have the TV stand and fan?" Pattie: "I'll pass." Offerer had given the TV to someone else in the meantime.
+**4. The promise that was taken back**
+A replier was offered three items and arranged a van. The offerer then said the main item had gone,
+and offered the other two. The replier declined. The offerer had given the main item to someone
+else in the meantime.
 
-Under the FSM: the Helper tracks item availability. If the TV is promised to someone, it's marked as allocated and wouldn't be offered to pattie in the first place. If the first person falls through, it goes to the next candidate. No double-promising.
+Under the FSM: the Helper tracks each item. An item promised to one person is marked as allocated
+and is not offered to another. If the first person drops out, it goes to the next candidate.
+Nothing is promised twice.
 
-**Lesson**: Item-level availability tracking prevents the most frustrating experience — being told you can have something, arranging transport, then being told it's gone.
+**Lesson**: Tracking each item stops the most frustrating case: being told you can have something,
+arranging transport, then being told it has gone.
 
-**5. The family pair (confidenceakahara + husband)**
-She asked for TV + coffee table. Negotiated timing (has a baby, can't come in the morning). Then revealed her husband had separately replied about the sound system and was already on his way. Offerer: "who's your husband?"
+**5. Two people from one household**
+One replier asked for two items and agreed a time. It then came out that their partner had replied
+separately about a third item and was already on the way, which confused the offerer.
 
-Under the FSM: the Helper wouldn't know they're related unless they mention it. But once they do, it should merge their interest — "your household wants TV, coffee table, and sound system. Can one of you collect all three?"
+Under the FSM: the Helper would not know they are related unless they say so. Once they do, it
+should join their interest into one collection.
 
-**Lesson**: Household members sometimes reply separately. The Helper should watch for this (same address, mentioned relationship) and consolidate where possible. Add to knowledge record: `related_to: userid or null`.
+**Lesson**: People in one household sometimes reply separately. The Helper should watch for this
+(same address, a stated relationship) and combine them where it can. Add to the knowledge record:
+`related_to: userid or null`.
 
-**6. The Chesterfield sofa scam**
-The sofa poster ("Rio Chesterfield Sofa", 55 repliers) replied to EVERY person with "Hi mate, just sold out to one of my friend." This wasn't freegling at all — they sold the items privately. 55 people got the same brush-off.
+**6. A post that was not freegling**
+On another post, with 55 repliers, the poster sent every replier the same line saying the item had
+been sold to a friend. The items had been sold privately.
 
-**Lesson**: Not directly relevant to the Helper (which operates on behalf of genuine offerers), but this pattern exists and the Helper should never send messages that sound like this.
+**Lesson**: Not directly about the Helper, which acts for real offerers. But the pattern exists,
+and the Helper must never send messages that read like this.
 
 ### Key rules derived from trial
 1. Answer factual questions from listing data immediately — don't make people wait.
@@ -572,7 +619,7 @@ The concierge shipped through PRs #838 and #928 as the `freegle-helper-concierge
 
 ### 8. Human prerequisites (block go-live, not the build)
 
-1. **Mailbox** `natalie-wagg@ilovefreegle.org` exists as a real licensed Workspace mailbox.
+1. **Mailbox**: the dedicated outreach mailbox exists as a real licensed Workspace mailbox (its address is kept out of this file).
 2. **Service account + domain-wide delegation**: SA created in a GCP project with the Gmail API
    enabled; in Admin Console grant its client ID the scopes
    `https://www.googleapis.com/auth/gmail.send,https://www.googleapis.com/auth/gmail.modify`.

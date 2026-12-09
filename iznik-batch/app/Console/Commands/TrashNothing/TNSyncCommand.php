@@ -16,10 +16,22 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'tn:sync')]
 class TNSyncCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'TrashNothing Sync';
+
+    const CRON_TAB_CATEGORY = 'Data';
+
+    // Each run is a loop that outlasts its one-minute schedule.
+    const CRON_TAB_MIN_INTERVAL = 2;
+
+    const CRON_TAB_DESCRIPTION = 'Syncs posts, members and chats with TrashNothing';
+
     use GracefulShutdown;
     use LogsBatchJob;
 

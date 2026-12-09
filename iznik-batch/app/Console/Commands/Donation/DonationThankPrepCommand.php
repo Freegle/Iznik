@@ -6,6 +6,7 @@ use App\Services\DonationThankPrepService;
 use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 /**
  * Daily thank-prep digest: a card-per-donation email aimed at the person
@@ -15,6 +16,14 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'mail:donations:thank-prep')]
 class DonationThankPrepCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Donation Thank-Prep';
+
+    const CRON_TAB_CATEGORY = 'Email — Engagement';
+
+    const CRON_TAB_DESCRIPTION = 'Prepares the coordinated daily donor-thanking digest';
+
     use LogsBatchJob;
 
     protected $signature = 'mail:donations:thank-prep

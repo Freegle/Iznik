@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Ux;
 
+use App\Console\Concerns\OnCronJobsTab;
 use App\Services\LokiService;
 use App\Services\Ux\UxRollupService;
 use Carbon\Carbon;
@@ -12,28 +13,32 @@ use Illuminate\Support\Facades\Schema;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
- * Mondays: mail the five week-on-week changes in step conversion, click friction and regret that are
- * least likely to be chance, from the ux_* rollup tables, so a person knows where to look and what
- * to look at. Nothing acts on it.
+ * Mondays: mail the five week-on-week changes in getting through a form, clicks that did nothing and
+ * second thoughts that are least likely to be chance, from the ux_* rollup tables, so a person knows
+ * where to look and what to look at. Nothing acts on it.
  *
- * The mail gives rates and relative changes, never counts. How many people came is set by things
+ * The mail is read by people who do not know the telemetry, so it is written in plain words: each
+ * change starts with Better, Worse or Mixed and where (which device), names pages and parts of pages
+ * as a member would, and gives last week before this week. No statistics words, code names or HTML
+ * tags reach it.
+ *
+ * The mail gives shares and relative changes, never counts. How many people came is set by things
  * outside the site (the weather, a news story, a scraper), so a count on its own says nothing about
- * the site; a rate, and how much each side of it moved, does.
+ * the site; a share does.
  *
- * - A rate is over people, not events: a person is counted once a day, by member id or else by
+ * - A share is over people, not events: a person is counted once a day, by member id or else by
  *   address (the people_* columns the rollup writes). A week rolled up before those columns existed
  *   is compared in events, and the mail says so.
- * - Each change says which side moved: the people finishing, or the people arriving. When only the
- *   arrivals at a funnel step moved, on some device, that is probably traffic and not the page. It
- *   is listed apart, in one line, and left out of the comparison.
- * - "People" are person-days: a person is counted once a day and the days are added up.
+ * - When only the arrivals at a form step moved, on some device, that is probably traffic and not the
+ *   page. It is listed apart, in one line, and left out of the comparison.
  * - Each change is compared device by device, only on devices with enough people in both weeks, and
  *   ranked by how unlikely it is to be chance (a two-proportion z score), which the mail does not
  *   print. A difference that small samples would throw up by chance (z under MIN_Z) is not listed.
- * - Telemetry that changed (health ratio outside 0.7 to 1.3) leads the mail, as a multiple of usual.
- * - For a click friction change, Loki says whether two people made most of the clicks and which
- *   elements the trouble clicks were on.
- * - Each change links to the place on the UX tab that shows it, for the same week.
+ *   The same test, per device, says which devices got better, which worse, and which did not change.
+ * - A click change that Loki says two people made most of is listed apart, not in the five.
+ * - Telemetry that changed (health ratio outside 0.7 to 1.3) leads the mail, by day.
+ * - A form step links to its funnel on the UX tab for the same week; the mail ends with a link to
+ *   the tab for the week.
  *
  * A table is only compared when BOTH weeks have a full seven rollup days.
  *
@@ -42,6 +47,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'ux:weekly-report')]
 class WeeklyReportCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'UX Weekly Report';
+
+    const CRON_TAB_CATEGORY = 'AI & Analytics';
+
     protected $signature = 'ux:weekly-report';
 
     protected $description = 'Mail the five clearest week-on-week UX changes to geeks@';
@@ -53,6 +64,9 @@ class WeeklyReportCommand extends Command
     private const MIN_DEVICE_EVENTS = 20;
 
     private const TOP = 5;
+
+    /** At most this many click changes are looked up in Loki, to find five not made by two people. */
+    private const MAX_LOOKUPS = 10;
 
     private const WEEK_DAYS = 7;
 
@@ -78,7 +92,8 @@ class WeeklyReportCommand extends Command
 
     /**
      * A change is listed only when its z score is at least this: about one chance in twenty of a
-     * difference this big when nothing changed. Below it the week's difference is noise.
+     * difference this big when nothing changed. Below it the week's difference is noise. A device
+     * under it is "no real change".
      */
     private const MIN_Z = 2.0;
 
@@ -87,9 +102,9 @@ class WeeklyReportCommand extends Command
 
     /** Rollup tables the changes come from, and what the mail calls them. */
     private const COMPARED = [
-        'ux_flow_daily' => 'Finishing a step',
-        'ux_component_daily' => 'Trouble clicking',
-        'ux_regret_daily' => 'Second thoughts',
+        'ux_flow_daily' => 'getting through forms',
+        'ux_component_daily' => 'clicks that did nothing',
+        'ux_regret_daily' => 'second thoughts',
     ];
 
     /** The columns that count people, per table: [base, hits]. */
@@ -105,29 +120,72 @@ class WeeklyReportCommand extends Command
         'login' => 'Signing in or joining', 'settings' => 'Settings',
     ];
 
-    /** Steps whose key does not say what the member sees. Any other step prints as its key. */
+    /** Steps whose name is not a page. A step that is a page takes its name from PAGE_TITLES. */
     private const STEP_TITLES = [
-        'login/signup' => 'the join form', 'login/signin' => 'the log in form', 'login/forgot' => 'forgotten password',
+        'login/signup' => 'the join form', 'login/signin' => 'the log in form',
+        'login/forgot' => 'the forgotten password form',
+        'chat_promise/choose' => 'choosing who to promise an item to',
+        'chat_outcome/choose' => 'saying what happened to a post',
+        'settings/settings' => 'saving settings',
     ];
 
-    /** The busiest pages, as staff call them. Any other page prints as its path. */
+    /** Pages, by route name, as a member would say them. Any other page prints as its path. */
     private const PAGE_TITLES = [
-        'index' => 'Home page', 'browse' => 'Browse', 'browse-term' => 'Browse', 'message-id' => 'A post',
-        'myposts' => 'My posts', 'chats' => 'Chats', 'chats-id' => 'A chat', 'give' => 'Give', 'find' => 'Ask',
-        'chitchat' => 'ChitChat', 'chitchat-id' => 'A ChitChat thread', 'settings' => 'Settings',
-        'explore' => 'Explore', 'help' => 'Help',
+        'index' => 'the Home page', 'browse' => 'Browse', 'browse-term' => 'Browse', 'message-id' => 'a post',
+        'myposts' => 'My posts', 'chats' => 'the list of chats', 'chats-id' => 'a chat',
+        'chitchat' => 'ChitChat', 'chitchat-id' => 'a ChitChat thread', 'settings' => 'Settings', 'help' => 'Help',
+        'give' => 'the first page of offering something', 'give-mobile' => 'the first page of offering something',
+        'give-mobile-photos' => 'the add photos page when offering something',
+        'give-mobile-details' => 'the describe it page when offering something',
+        'give-mobile-options' => 'the options page when offering something',
+        'give-options' => 'the options page when offering something',
+        'give-whereami' => 'the where are you page when offering something',
+        'give-mobile-whereami' => 'the where are you page when offering something',
+        'give-whoami' => 'the email address page when offering something',
+        'ask' => 'the first page of asking for something', 'ask-mobile' => 'the first page of asking for something',
+        'find' => 'the first page of asking for something',
+        'ask-mobile-photos' => 'the add photos page when asking for something',
+        'ask-mobile-details' => 'the describe it page when asking for something',
+        'ask-whereami' => 'the where are you page when asking for something',
+        'ask-mobile-whereami' => 'the where are you page when asking for something',
+        'ask-whoami' => 'the email address page when asking for something',
+        'explore' => 'Explore', 'explore-id' => 'a community page in Explore',
+        'explore-groupid-msgid' => 'a post opened from Explore', 'explore-join-id' => 'the join a community page',
+        'explore-region-region' => 'a region in Explore', 'explore-place-place' => 'a place in Explore',
+        'adsoff' => 'the turn off ads page', 'donate' => 'the donate page', 'jobs' => 'the jobs page',
+        'job-id' => 'a job advert', 'profile-id' => "a member's profile", 'post' => 'the post page',
+        'communityevent-id' => 'a community event', 'communityevents-groupid' => 'the community events page',
+        'volunteering-id' => 'a volunteering opportunity', 'volunteerings-groupid' => 'the volunteering page',
+        'forgot' => 'the forgotten password page', 'stories-groupid' => 'the stories page',
+    ];
+
+    /** Parts of a page, by component name. Any other component prints as its name in words. */
+    private const COMPONENT_TITLES = [
+        'PhotoUploader' => 'the photo box', 'ChatMessage' => 'chat messages', 'NavbarMobile' => 'the top menu',
+        'NavbarDesktop' => 'the top menu', 'MessageSummary' => 'a post in the list', 'ChatReplyPane' => 'the reply box',
+        'OurMessage' => 'a post', 'PostCard' => 'a post card',
+    ];
+
+    /** Components that are the page itself rather than a part of it. */
+    private const WHOLE_PAGE = ['', 'LayoutCommon'];
+
+    /** A device as the subject of a sentence, and after a preposition. */
+    private const DEVICES = [
+        'desktop' => ['computers', 'on computers'], 'mobile' => ['phone browsers', 'on phone browsers'],
+        'tablet' => ['tablets', 'on tablets'], 'app-ios' => ['the iPhone app', 'in the iPhone app'],
+        'app-android' => ['the Android app', 'in the Android app'],
     ];
 
     /** A regret signal as a sentence subject, and what it is a share of. */
     private const REGRET_TITLES = [
-        'withdrawn_24h' => ['Posts withdrawn within a day', 'posts'],
-        'duplicate_10m' => ['The same post made twice within ten minutes', 'posts'],
-        'promise_reneged' => ['Promises taken back', 'promises'],
-        'reply_after_taken' => ['Replies to a post already taken', 'replies'],
+        'withdrawn_24h' => ['posts withdrawn within a day', 'posts'],
+        'duplicate_10m' => ['the same post made twice within ten minutes', 'posts'],
+        'promise_reneged' => ['promises taken back', 'promises'],
+        'reply_after_taken' => ['replies to a post already taken', 'replies'],
     ];
 
     private const HEALTH_TITLES = [
-        'event:session_start' => 'visits starting', 'event:page_view' => 'page views', 'event:flow' => 'form step events',
+        'event:session_start' => 'visits', 'event:page_view' => 'pages opened', 'event:flow' => 'form steps',
         'event:interaction' => 'clicks', 'event:impressions' => 'things shown on screen',
     ];
 
@@ -195,21 +253,42 @@ class WeeklyReportCommand extends Command
         usort($traffic, fn ($a, $b) => abs(log($b[1]['base'])) <=> abs(log($a[1]['base'])));
         $changes = array_values(array_filter($changes, fn ($c) => $c['compared'] && abs($c['z']) >= self::MIN_Z));
         usort($changes, fn ($a, $b) => [abs($b['z']), abs($b['delta'])] <=> [abs($a['z']), abs($a['delta'])]);
-        $changes = array_slice($changes, 0, self::TOP);
-        foreach ($changes as &$c) {
-            if ($c['kind'] === 'friction') {
-                $c['detail'] = $this->frictionDetail($loki, $c['page'], $c['component'], $today);
+
+        // A click change that two people made is theirs, not everyone's: it is listed apart and the next
+        // change takes its place.
+        $top = [];
+        $fewPeople = [];
+        $lookups = 0;
+        $notLookedUp = 0;
+        foreach ($changes as $c) {
+            if (count($top) >= self::TOP) {
+                break;
             }
+            if ($c['kind'] === 'friction') {
+                if ($lookups >= self::MAX_LOOKUPS) {
+                    $notLookedUp++;
+
+                    continue;
+                }
+                $lookups++;
+                $c['detail'] = $this->frictionDetail($loki, $c['page'], $c['component'], $today);
+                if ($this->fewPeople($c['detail']) !== null) {
+                    $fewPeople[] = $c;
+
+                    continue;
+                }
+            }
+            $top[] = $c;
         }
-        unset($c);
 
         $to = config('freegle.ux.report_to') ?: config('freegle.geeks_addr', 'geeks@ilovefreegle.org');
-        $body = $this->compose($cur, $prev, $unhealthy, $this->sourceShifts($cur, $prev), $traffic, $changes, $notCompared, $inEvents);
-        Mail::raw($body, function ($message) use ($to, $cur) {
-            $message->to($to)->subject('UX weekly report: week ending '.$cur[1]);
+        $body = $this->compose($cur, $prev, $unhealthy, $this->sourceShifts($cur, $prev), $traffic, $top, $notCompared, $inEvents, $fewPeople, $notLookedUp);
+        $subject = 'UX weekly report: '.$this->dates($cur);
+        Mail::raw($body, function ($message) use ($to, $subject) {
+            $message->to($to)->subject($subject);
         });
 
-        $this->info(sprintf('UX report emailed: %d telemetry problem(s), %d change(s).', count($unhealthy), count($changes)));
+        $this->info(sprintf('UX report emailed: %d telemetry problem(s), %d change(s).', count($unhealthy), count($top)));
 
         return self::SUCCESS;
     }
@@ -267,6 +346,15 @@ class WeeklyReportCommand extends Command
         return $out;
     }
 
+    /** The two-proportion z score of $h of $n against $bh of $bn. */
+    private function z(float $h, float $n, float $bh, float $bn): float
+    {
+        $pooled = ($h + $bh) / ($n + $bn);
+        $se = sqrt(max(0.0, $pooled * (1 - $pooled) * (1 / $n + 1 / $bn)));
+
+        return $se > 0 ? ($h / $n - $bh / $bn) / $se : 0.0;
+    }
+
     /**
      * One change, compared device by device. $now and $before map a device to [base, hits]: the people
      * who arrived and the people who finished (or clicked, and had trouble). Only devices with
@@ -278,7 +366,7 @@ class WeeklyReportCommand extends Command
      * rule: a scraper does not click, and the same trouble among more clicks is a change in the rate.
      *
      * rateBefore is last week's rate at this week's mix of devices, so a shift between devices does not
-     * read as a change. z is the two-proportion z score of the two rates.
+     * read as a change. z is the two-proportion z score of the two rates; each device has its own.
      *
      * @return array{compared: bool, rateBefore: float, rateNow: float, base: float, hits: float, z: float, devices: array, traffic: array, new: array}
      */
@@ -318,7 +406,7 @@ class WeeklyReportCommand extends Command
             $hitsBefore += $bh;
             $expected += $n * ($bh / $bn);
             $devices[] = ['device' => (string) $device, 'rateNow' => $h / $n, 'rateBefore' => $bh / $bn,
-                'base' => $n / $bn, 'hits' => $bh > 0 ? $h / $bh : null];
+                'z' => $this->z($h, $n, $bh, $bn)];
         }
         $none = ['compared' => false, 'rateBefore' => 0.0, 'rateNow' => 0.0, 'base' => 1.0, 'hits' => null, 'z' => 0.0,
             'devices' => [], 'traffic' => $traffic, 'new' => $new];
@@ -372,6 +460,10 @@ class WeeklyReportCommand extends Command
         return $out;
     }
 
+    /**
+     * Each kind of change says what it measures ('measure'), what its base is in a sentence ('baseNoun':
+     * "4 times as many <base> this week") and whether a higher share is better ('higherIsBetter').
+     */
     private function conversionChanges(array $cur, array $prev, bool $people): array
     {
         // In events a step is completed once per visit, so the rate is over visits, not first visits.
@@ -387,9 +479,10 @@ class WeeklyReportCommand extends Command
 
             return [
                 'kind' => 'conversion',
-                'name' => (self::FLOW_TITLES[$flow] ?? $flow).', '.(self::STEP_TITLES[$key] ?? 'step "'.$step.'"'),
-                'rate' => $people ? 'of people who reached it finished it' : 'of visits to it finished it (events, not people)',
-                'hitsSide' => $people ? 'People finishing' : 'Completions', 'baseSide' => $people ? 'People arriving' : 'Visits',
+                'name' => $this->stepTitle($flow, $step),
+                'measure' => $people ? 'People who reached it and got past it' : 'Visits to it that got past it',
+                'baseNoun' => $people ? 'people reached it' : 'visits to it',
+                'higherIsBetter' => true,
                 'link' => ['ux_section' => 'funnels', 'ux_flow' => $flow, 'ux_step' => $step],
             ];
         }, true);
@@ -407,17 +500,17 @@ class WeeklyReportCommand extends Command
 
         return $this->changes($read($cur), $read($prev), function (string $key) use ($people) {
             [$page, $component] = explode(' / ', $key, 2);
-            $where = self::PAGE_TITLES[$page] ?? 'The /'.str_replace('-', '/', $page).' page';
+            $where = $this->pageTitle($page);
 
             return [
                 'kind' => 'friction',
-                'name' => $where.', '.($component !== '' ? $component : 'outside any named part'),
-                'rate' => $people
-                    ? 'of people who clicked it had trouble (a click that did nothing, was repeated, or was angry)'
-                    : 'of clicks on it were trouble (did nothing, repeated, or angry; events, not people)',
-                'hitsSide' => $people ? 'People having trouble' : 'Trouble clicks', 'baseSide' => $people ? 'People clicking' : 'Clicks',
+                'name' => in_array($component, self::WHOLE_PAGE, true) ? $where : $this->componentTitle($component).' on '.$where,
+                'measure' => $people
+                    ? 'People clicking there who had a click that did nothing or had to be repeated'
+                    : 'Clicks there that did nothing or had to be repeated',
+                'baseNoun' => $people ? 'people clicked there' : 'clicks there',
+                'higherIsBetter' => false,
                 'page' => $page, 'component' => $component,
-                'link' => ['ux_section' => 'pages', 'ux_open' => 'friction'],
             ];
         });
     }
@@ -437,11 +530,39 @@ class WeeklyReportCommand extends Command
             [$title, $of] = self::REGRET_TITLES[$key] ?? [$key, 'the base'];
 
             return [
-                'kind' => 'regret', 'name' => $title, 'rate' => 'of '.$of,
-                'hitsSide' => $title, 'baseSide' => ucfirst($of),
-                'link' => ['ux_section' => 'pages', 'ux_open' => 'regret'],
+                'kind' => 'regret', 'name' => $title, 'measure' => 'Share of all '.$of, 'baseNoun' => $of,
+                'higherIsBetter' => false,
             ];
         });
+    }
+
+    private function pageTitle(string $page): string
+    {
+        return self::PAGE_TITLES[$page] ?? 'the /'.str_replace('-', '/', $page).' page';
+    }
+
+    /** A component as words: PhotoUploader is "the photo box"; one with no plain name is "the volunteer opportunity part". */
+    private function componentTitle(string $component): string
+    {
+        if (isset(self::COMPONENT_TITLES[$component])) {
+            return self::COMPONENT_TITLES[$component];
+        }
+
+        return 'the '.strtolower(trim((string) preg_replace('/(?<=[a-z0-9])(?=[A-Z])/', ' ', $component))).' part';
+    }
+
+    /** A step is named by STEP_TITLES, else as the page it is, else as its flow and key. */
+    private function stepTitle(string $flow, string $step): string
+    {
+        return self::STEP_TITLES[$flow.'/'.$step]
+            ?? self::PAGE_TITLES[$step]
+            ?? lcfirst(self::FLOW_TITLES[$flow] ?? $flow).', the "'.$step.'" step';
+    }
+
+    /** [subject, after a preposition] for a device; one without a plain name is its key. */
+    private function device(string $device): array
+    {
+        return self::DEVICES[$device] ?? [$device, 'on '.$device];
     }
 
     /**
@@ -503,21 +624,64 @@ class WeeklyReportCommand extends Command
         ];
     }
 
-    /** An element as the mail names it: its tag and the first 40 characters of its label. */
+    /** "Two people made 85% of the clicks" when two people made FEW_PEOPLE_SHARE of them or more, else null. */
+    private function fewPeople(array $d): ?string
+    {
+        if ($d['people'] === self::TOO_MANY || $d['people'] === null || $d['topTwo'] === null || ! $d['total']
+            || $d['topTwo'] / $d['total'] < self::FEW_PEOPLE_SHARE) {
+            return null;
+        }
+
+        return sprintf('%s made %d%% of the clicks', $d['people'] <= 2 ? 'one or two people' : 'two people',
+            (int) round(100 * $d['topTwo'] / $d['total']));
+    }
+
+    /**
+     * An element as a member would point at it: 'the "Add Photos" button', 'the text "What should..."',
+     * 'a part of the page with no text'. A label is cut at 40 characters.
+     */
     private function element(array $labels): string
     {
         $label = trim((string) ($labels['label'] ?? ''));
         if (mb_strlen($label) > 40) {
             $label = mb_substr($label, 0, 40).'...';
         }
-        $tag = (string) ($labels['tag'] ?? '');
+        $tag = strtolower((string) ($labels['tag'] ?? ''));
+        if ($label === '') {
+            return match ($tag) {
+                'button' => 'a button with no text',
+                'a' => 'a link with no text',
+                'img', 'svg' => 'a picture',
+                default => 'a part of the page with no text',
+            };
+        }
 
-        return $label !== '' ? sprintf('%s "%s"', $tag ?: 'element', $label) : ($tag ?: 'element').' with no label';
+        return match ($tag) {
+            'button' => 'the "'.$label.'" button',
+            'a' => 'the "'.$label.'" link',
+            'img' => 'the picture "'.$label.'"',
+            'input', 'textarea', 'select' => 'the "'.$label.'" box',
+            default => 'the text "'.$label.'"',
+        };
     }
 
+    /** A share as a whole percent; under 1% keeps a decimal so it does not read as none. */
     private function pct(float $v): string
     {
-        return sprintf('%.1f%%', $v * 100);
+        $p = $v * 100;
+
+        return $p > 0 && $p < 1 ? sprintf('%.1f%%', $p) : sprintf('%d%%', (int) round($p));
+    }
+
+    /** "84% last week, 9% this week", with a decimal when whole percents would read the same. */
+    private function lastThis(float $before, float $now): string
+    {
+        [$a, $b] = [$this->pct($before), $this->pct($now)];
+        if ($a === $b) {
+            [$a, $b] = [sprintf('%.1f%%', $before * 100), sprintf('%.1f%%', $now * 100)];
+        }
+
+        return $a.' last week, '.$b.' this week';
     }
 
     /** A number without trailing zeros: 2, 2.5, 14. */
@@ -526,23 +690,47 @@ class WeeklyReportCommand extends Command
         return rtrim(rtrim(sprintf('%.1f', $v), '0'), '.');
     }
 
-    /**
-     * How much one side moved, as a ratio of this week to last, in words: "no change", "up 12%",
-     * "down 35%", "3.2 times as many". Null (nothing last week to compare with) reads "not comparable".
-     */
-    private function moved(?float $ratio): string
+    /** How much one side moved, as a ratio of this week to last: "4 times as many", "50% more", "55% fewer". */
+    private function howMany(float $ratio): string
     {
-        if ($ratio === null) {
-            return 'not comparable';
-        }
-        if (abs($ratio - 1) < self::NO_CHANGE) {
-            return 'no change';
-        }
         if ($ratio >= 2) {
             return $this->plain($ratio).' times as many';
         }
 
-        return sprintf('%s %d%%', $ratio > 1 ? 'up' : 'down', (int) round(abs($ratio - 1) * 100));
+        return sprintf('%d%% %s', (int) round(abs($ratio - 1) * 100), $ratio > 1 ? 'more' : 'fewer');
+    }
+
+    /** "4 times the usual number of clicks", "33% more clicks than usual", "60% fewer clicks than usual". */
+    private function againstUsual(float $ratio, string $what): string
+    {
+        if ($ratio <= 0) {
+            return 'no '.$what.' at all';
+        }
+        if ($ratio >= 2) {
+            return $this->plain($ratio).' times the usual number of '.$what;
+        }
+
+        return sprintf('%d%% %s %s than usual', (int) round(abs($ratio - 1) * 100), $ratio > 1 ? 'more' : 'fewer', $what);
+    }
+
+    /** "a", "a and b", "a, b and c". */
+    private function listOf(array $items): string
+    {
+        $items = array_values($items);
+        if (count($items) <= 1) {
+            return $items[0] ?? '';
+        }
+        $last = array_pop($items);
+
+        return implode(', ', $items).' and '.$last;
+    }
+
+    /** "30 Nov to 6 Dec 2026". */
+    private function dates(array $range): string
+    {
+        [$from, $to] = [Carbon::parse($range[0]), Carbon::parse($range[1])];
+
+        return $from->format($from->year === $to->year ? 'j M' : 'j M Y').' to '.$to->format('j M Y');
     }
 
     private function link(array $cur, array $params): string
@@ -560,105 +748,190 @@ class WeeklyReportCommand extends Command
         if (str_starts_with($metric, 'flow_start:')) {
             $flow = substr($metric, strlen('flow_start:'));
 
-            return '"'.(self::FLOW_TITLES[$flow] ?? $flow).'" started, against visits to its first page';
+            return '"'.(self::FLOW_TITLES[$flow] ?? $flow).'" starts per visit to its first page';
         }
 
         return $metric;
     }
 
-    private function compose(array $cur, array $prev, $unhealthy, array $shifts, array $traffic, array $changes, array $notCompared = [], array $inEvents = []): string
+    private function compose(array $cur, array $prev, $unhealthy, array $shifts, array $traffic, array $changes, array $notCompared = [], array $inEvents = [], array $fewPeople = [], int $notLookedUp = 0): string
     {
-        $body = sprintf("UX weekly report: %s to %s, against %s to %s.\n", $cur[0], $cur[1], $prev[0], $prev[1]);
-        $body .= "Rates and relative changes only. How many people came is set by things outside the site, so no counts are given.\n";
-        $body .= "A person is counted once a day, by member id or else by address.\n\n";
+        $body = sprintf("Where members had trouble using Freegle in the week %s, compared with the week %s.\n", $this->dates($cur), $this->dates($prev));
+        $body .= "Every figure is a share (such as how many clicks did nothing), so a busier or quieter week does not change it.\n\n";
 
-        if ($inEvents) {
-            $body .= "COUNTED IN EVENTS, NOT PEOPLE this week (a week was rolled up before people were counted): ".implode('; ', $inEvents).".\n"
-                ."  One person or one stuck page can move an event rate by themselves, so read those changes with care.\n\n";
-        }
-
-
+        $before = [];
         if (count($unhealthy)) {
-            $body .= "WHAT WE MEASURE CHANGED. Read this first: more or fewer events is not more or fewer people.\n";
+            $byDate = [];
             foreach ($unhealthy as $h) {
-                $body .= sprintf("  %s, %s: %s times the usual amount\n", $h->date, $this->healthTitle((string) $h->metric),
-                    rtrim(rtrim(sprintf('%.2f', (float) $h->ratio), '0'), '.'));
+                $byDate[(string) $h->date][] = $this->againstUsual((float) $h->ratio, $this->healthTitle((string) $h->metric));
+            }
+            foreach ($byDate as $date => $what) {
+                $before[] = sprintf('On %s the site recorded %s.', Carbon::parse($date)->format('j M'), $this->listOf($what));
+            }
+            $before[] = 'A jump like that is usually a new release, or a fault in what the site records, not a change in what members did. Treat changes on '
+                .(count($byDate) > 1 ? 'those days' : 'that day').' with care.';
+        }
+        foreach ($shifts as $s) {
+            $who = ucfirst($this->device($s['device'])[0]);
+            $before[] = $s['before'] < self::SOURCE_MIN / 10
+                ? $who.' started sending clicks this week, probably after a release.'
+                : ($s['now'] < self::SOURCE_MIN / 10
+                    ? $who.' stopped sending clicks this week, probably after a release or a fault.'
+                    : sprintf('%s sent %s clicks this week.', $who, $this->howMany($s['now'] / $s['before'])));
+        }
+        if ($shifts) {
+            $before[] = 'Each device is only compared with itself, so this does not affect the changes below.';
+        }
+        if ($inEvents) {
+            $before[] = ucfirst($this->listOf($inEvents)).' '.(count($inEvents) > 1 ? 'are' : 'is')
+                .' counted per visit or click this week, not per person, because the week before was saved before people were counted. One person trying again and again can move these figures.';
+        }
+        if ($before) {
+            $body .= "BEFORE YOU READ\n";
+            foreach ($before as $line) {
+                $body .= '- '.$line."\n";
             }
             $body .= "\n";
         }
 
-        if ($shifts) {
-            $body .= "WHO IS COUNTED CHANGED. Clicks by device, this week against the week before:\n";
-            foreach ($shifts as $s) {
-                $body .= sprintf("  %s: %s\n", $s['device'], $s['before'] < self::SOURCE_MIN / 10
-                    ? 'new this week (a release that started sending telemetry?)'
-                    : $this->moved($s['now'] / $s['before']));
+        $body .= "THE FIVE CLEAREST CHANGES, clearest first\n";
+        if (! $changes) {
+            $body .= "Nothing changed by more than chance would explain.\n";
+        }
+        foreach ($changes as $i => $c) {
+            $body .= "\n".$this->changeText($i + 1, $c, $cur);
+        }
+        if ($notLookedUp) {
+            $body .= sprintf("\n%d more click change%s could not be checked for one or two people, so %s not listed.\n",
+                $notLookedUp, $notLookedUp === 1 ? '' : 's', $notLookedUp === 1 ? 'it is' : 'they are');
+        }
+
+        if ($fewPeople) {
+            $body .= "\nLEFT OUT: ONE OR TWO PEOPLE MADE MOST OF THE CLICKS\n";
+            foreach ($fewPeople as $c) {
+                [$word, , $better, $worse] = $this->verdict($c);
+                $where = array_map(fn ($d) => $this->device($d['device'])[1], array_merge($better, $worse));
+                $body .= sprintf("- %s%s: %s, but %s.\n", ucfirst($c['name']), $where ? ', '.$this->listOf($where) : '',
+                    lcfirst($word), $this->fewPeople($c['detail']));
             }
-            $body .= "  The changes below compare each device with itself, so a device that came or went does not move them.\n\n";
         }
 
         if ($traffic) {
-            $body .= "PROBABLY TRAFFIC, NOT THE PAGE. The number arriving moved and the number finishing did not.\n"
-                ."That is usually a scraper or a campaign, not a change in the page. Left out of the changes below:\n";
+            $body .= "\nLEFT OUT: PROBABLY BOTS OR A MAILING, NOT THE PAGE\n";
             foreach (array_slice($traffic, 0, self::TRAFFIC_LINES) as [$c, $t]) {
-                $body .= sprintf("  %s%s: %s %s; %s %s.\n", $c['name'], $t['device'] !== '' ? ', '.$t['device'] : '',
-                    lcfirst($c['baseSide']), $this->moved($t['base']), lcfirst($c['hitsSide']), $this->moved($t['hits']));
+                $body .= sprintf("- %s%s: %s %s this week, but about the same number got past it.\n", ucfirst($c['name']),
+                    $t['device'] !== '' ? ' '.$this->device($t['device'])[1] : '', $this->howMany($t['base']), $c['baseNoun']);
             }
             if (count($traffic) > self::TRAFFIC_LINES) {
-                $body .= "  And others where the arrivals moved less.\n";
+                $body .= "- And others where the arrivals moved less.\n";
             }
-            $body .= "\n";
-        }
-
-        $body .= "FIVE CLEAREST CHANGES, the least likely to be chance first. Each compares a device with itself,\n"
-            ."and \"was\" is last week's rate at this week's mix of devices:\n";
-        if (! $changes) {
-            $body .= "  (nothing moved by more than chance)\n";
-        }
-        foreach ($changes as $i => $c) {
-            $body .= sprintf("\n  %d. %s: %s %s, was %s.\n", $i + 1, $c['name'], $this->pct($c['rateNow']), $c['rate'], $this->pct($c['rateBefore']));
-            $body .= sprintf("     %s: %s. %s: %s.\n", $c['hitsSide'], $this->moved($c['hits']), $c['baseSide'], $this->moved($c['base']));
-            if (count($c['devices']) > 1 || ($c['devices'][0]['device'] ?? '') !== '') {
-                foreach ($c['devices'] as $d) {
-                    $body .= sprintf("     %s: %s, was %s\n", $d['device'] ?: 'no device', $this->pct($d['rateNow']), $this->pct($d['rateBefore']));
-                }
-            }
-            foreach ($c['new'] as $device) {
-                $body .= sprintf("     %s: nothing the week before, so not compared\n", $device ?: 'no device');
-            }
-            if ($c['kind'] === 'friction') {
-                $body .= $this->frictionLines($c['detail']);
-            }
-            $body .= '     See it: '.$this->link($cur, $c['link'])."\n";
         }
 
         if ($notCompared) {
-            $body .= "\nNOT COMPARED (a week with fewer than ".self::WEEK_DAYS." rollup days is not set against another):\n";
+            $body .= "\nNOT COMPARED, because a week has fewer than ".self::WEEK_DAYS." days of figures\n";
             foreach ($notCompared as [$name, $now, $before]) {
-                $body .= sprintf("  %s: %d day(s) this week, %d the week before\n", $name, $now, $before);
+                $body .= sprintf("- %s: %d day%s this week, %d the week before.\n", ucfirst($name), $now, $now === 1 ? '' : 's', $before);
             }
         }
 
-        $body .= "\nThe UX sub-tab of ModTools SysAdmin: ".rtrim((string) config('freegle.sites.mod', 'https://modtools.org'), '/')."/sysadmin?tab=ux\n";
+        $body .= "\nMore on the UX tab in ModTools SysAdmin: ".$this->link($cur, [])."\n";
 
         return $body;
     }
 
-    private function frictionLines(array $d): string
+    /**
+     * Better, Worse or Mixed, and where. A device counts as changed when its own difference is unlikely
+     * to be chance; Mixed is some devices better and some worse. When the change is only clear with the
+     * devices added together, it is said for all of them.
+     *
+     * @return array{0: string, 1: string, 2: array, 3: array, 4: array} word, scope, better, worse, unchanged devices
+     */
+    private function verdict(array $c): array
     {
-        $out = '';
-        if ($d['people'] !== self::TOO_MANY && $d['people'] !== null && $d['topTwo'] !== null && $d['total']
-            && $d['topTwo'] / $d['total'] >= self::FEW_PEOPLE_SHARE) {
-            $out .= sprintf("     %s made %d%% of the clicks, so read this change as theirs.\n",
-                $d['people'] <= 2 ? 'One or two people' : 'Just two people', (int) round(100 * $d['topTwo'] / $d['total']));
+        $good = fn (float $delta) => $c['higherIsBetter'] ? $delta > 0 : $delta < 0;
+        $better = [];
+        $worse = [];
+        $same = [];
+        $named = array_values(array_filter($c['devices'], fn ($d) => $d['device'] !== ''));
+        foreach ($named as $d) {
+            if (abs($d['z']) < self::MIN_Z) {
+                $same[] = $d;
+            } elseif ($good($d['rateNow'] - $d['rateBefore'])) {
+                $better[] = $d;
+            } else {
+                $worse[] = $d;
+            }
         }
-        if ($d['elements']) {
-            $share = fn (int $n) => $d['trouble'] ? sprintf(' (%d%% of the trouble)', (int) round(100 * $n / $d['trouble'])) : '';
-            $out .= '     Trouble clicks were on: '.implode('; ', array_map(fn ($e) => $e[0].$share($e[1]), $d['elements'])).".\n";
-        } elseif ($d['elements'] === null) {
-            $out .= "     What the trouble clicks were on: the log store did not answer, so not known.\n";
+        if ($better && $worse) {
+            return ['Mixed', '', $better, $worse, $same];
+        }
+        // The devices that moved decide the word; only when none did on its own does the total.
+        $word = $better ? 'Better' : ($worse ? 'Worse' : ($good($c['rateNow'] - $c['rateBefore']) ? 'Better' : 'Worse'));
+        $moved = $better ?: $worse;
+        $scope = $moved && $same
+            ? ' '.$this->listOf(array_map(fn ($d) => $this->device($d['device'])[1], $moved))
+            : '';
+
+        return [$word, $scope, $better, $worse, $same];
+    }
+
+    private function changeText(int $n, array $c, array $cur): string
+    {
+        [$word, $scope, $better, $worse, $same] = $this->verdict($c);
+        $out = $word === 'Mixed'
+            ? sprintf("%d. Mixed: %s.\n", $n, $c['name'])
+            : sprintf("%d. %s%s: %s.\n", $n, $word, $scope, $c['name']);
+        $moved = array_merge($better, $worse);
+
+        if ($word === 'Mixed') {
+            $out .= '   '.$c['measure'].":\n";
+            $out .= sprintf("     All devices together: %s.\n", $this->lastThis($c['rateBefore'], $c['rateNow']));
+            foreach ($moved as $d) {
+                $out .= sprintf("     %s: %s (%s).\n", ucfirst($this->device($d['device'])[0]),
+                    $this->lastThis($d['rateBefore'], $d['rateNow']), in_array($d, $better, true) ? 'better' : 'worse');
+            }
+        } elseif (count($moved) === 1) {
+            $out .= sprintf("   %s, %s: %s.\n", $c['measure'], $this->device($moved[0]['device'])[1],
+                $this->lastThis($moved[0]['rateBefore'], $moved[0]['rateNow']));
+        } elseif ($moved) {
+            $out .= '   '.$c['measure'].":\n";
+            foreach ($moved as $d) {
+                $out .= sprintf("     %s: %s.\n", ucfirst($this->device($d['device'])[0]), $this->lastThis($d['rateBefore'], $d['rateNow']));
+            }
+        } else {
+            $out .= sprintf("   %s: %s%s.\n", $c['measure'], $this->lastThis($c['rateBefore'], $c['rateNow']),
+                count(array_filter($c['devices'], fn ($d) => $d['device'] !== '')) > 1 ? ', all devices together' : '');
+        }
+        if ($moved && $same) {
+            $out .= '   No real change '.$this->listOf(array_map(fn ($d) => $this->device($d['device'])[1], $same)).".\n";
+        }
+        foreach ($c['new'] as $device) {
+            $out .= sprintf("   Not compared %s: nothing came from it the week before.\n", $this->device($device)[1]);
+        }
+        if (abs($c['base'] - 1) >= self::TRAFFIC_FACTOR - 1 || $c['base'] <= 1 / self::TRAFFIC_FACTOR) {
+            $out .= sprintf("   %s %s this week.\n", ucfirst($this->howMany($c['base'])), $c['baseNoun']);
+        }
+        if ($c['kind'] === 'friction') {
+            $out .= $this->elementLine($c['detail']);
+        }
+        if (isset($c['link'])) {
+            $out .= '   See it: '.$this->link($cur, $c['link'])."\n";
         }
 
         return $out;
+    }
+
+    private function elementLine(array $d): string
+    {
+        if ($d['elements']) {
+            $share = fn (int $n) => $d['trouble'] ? sprintf(' (%d%%)', (int) round(100 * $n / $d['trouble'])) : '';
+
+            return '   The problem clicks were mostly on: '.implode('; ', array_map(fn ($e) => $e[0].$share($e[1]), $d['elements'])).".\n";
+        }
+        if ($d['elements'] === null) {
+            return "   Where the problem clicks were is not known: the log store did not answer.\n";
+        }
+
+        return '';
     }
 }

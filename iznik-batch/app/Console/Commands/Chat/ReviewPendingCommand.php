@@ -6,10 +6,19 @@ use App\Services\ChatReviewPendingService;
 use App\Traits\LogsBatchJob;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
+use App\Console\Concerns\OnCronJobsTab;
 
 #[AsCommand(name: 'chats:review-pending')]
 class ReviewPendingCommand extends Command
 {
+    use OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Chat Review Chase';
+
+    const CRON_TAB_CATEGORY = 'Groups & Chats';
+
+    const CRON_TAB_DESCRIPTION = 'Auto-rejects stuck user-to-mod chat reviews and notifies mods of the backlog';
+
     use LogsBatchJob;
 
     protected $signature = 'chats:review-pending
