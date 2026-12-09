@@ -3408,13 +3408,21 @@ func patchChangesContent(db *gorm.DB, req patchMessageRequest) bool {
 		return true
 	}
 	if req.Location != nil && *req.Location != "" {
-		var locID uint64
-		db.Table("locations").Select("id").Where("name = ?", *req.Location).Limit(1).Scan(&locID)
-		// With no stored location the form shows the postcode nearest the stored coordinates.
-		shownFromCoords := stored.Locationid == nil && stored.Lat != nil && stored.Lng != nil &&
-			*req.Location == location.ClosestPostcode(float32(*stored.Lat), float32(*stored.Lng)).Name
-		if !shownFromCoords && (locID == 0 || stored.Locationid == nil || locID != *stored.Locationid) {
-			return true
+		// The form shows the stored location's own name, so that is compared first: several locations can
+		// share a name, and a lookup by name need not return the stored one.
+		var storedName string
+		if stored.Locationid != nil {
+			db.Table("locations").Select("name").Where("id = ?", *stored.Locationid).Scan(&storedName)
+		}
+		if storedName == "" || *req.Location != storedName {
+			var locID uint64
+			db.Table("locations").Select("id").Where("name = ?", *req.Location).Limit(1).Scan(&locID)
+			// With no stored location the form shows the postcode nearest the stored coordinates.
+			shownFromCoords := stored.Locationid == nil && stored.Lat != nil && stored.Lng != nil &&
+				*req.Location == location.ClosestPostcode(float32(*stored.Lat), float32(*stored.Lng)).Name
+			if !shownFromCoords && (locID == 0 || stored.Locationid == nil || locID != *stored.Locationid) {
+				return true
+			}
 		}
 	}
 
