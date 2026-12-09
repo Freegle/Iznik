@@ -177,7 +177,10 @@ describe('ModSupportForumReply', () => {
     expect(w.emitted('decided')).toHaveLength(1)
     // No longer editable or sendable.
     expect(w.find('.spin[data-label="Send"]').exists()).toBe(false)
-    expect(w.find('[data-testid="forumreply-readonly"]').exists()).toBe(true)
+    const foot = w.find('[data-testid="forumreply-readonly"]')
+    expect(foot.exists()).toBe(true)
+    // The link to the reply is in the notice, so the footer does not show it a second time.
+    expect(foot.find('a').exists()).toBe(false)
   })
 
   it('offers View topic and Send anyway when new posts arrived, and sends with force', async () => {
