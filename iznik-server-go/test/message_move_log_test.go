@@ -134,3 +134,32 @@ func TestMoveAppearsInMessagesLogOfBothCommunities(t *testing.T) {
 		assert.True(t, strings.HasPrefix(toTexts[0], "Moved to "), toTexts[0])
 	}
 }
+
+// An admin who asks for the Messages log with no community chosen is served the Moved rows, which belong to
+// communities, and not the ordinary edit a member makes, which is logged against none.
+func TestMessagesLogWithNoCommunityListsAMoveAndNotAMembersEdit(t *testing.T) {
+	f := newHomeLockFixture(t, "move_log_all")
+	target := addModCommunity(t, "move_log_all_target")
+	CreateTestMembership(t, f.modHome, target.gid, utils.ROLE_MODERATOR)
+	db := database.DBConn
+
+	var posterID uint64
+	db.Raw("SELECT fromuser FROM messages WHERE id = ?", f.msgID).Scan(&posterID)
+	db.Exec("INSERT INTO logs (timestamp, type, subtype, groupid, user, byuser, msgid, text) VALUES (NOW(), 'Message', 'Edit', 0, ?, ?, ?, 'Message edited')",
+		posterID, posterID, f.msgID)
+
+	status, body := postModAction(t, f.tokHome, f.msgID, "Move", target.gid)
+	require.Equal(t, 200, status, body)
+
+	adminID := CreateTestUser(t, uniquePrefix("move_log_all_admin"), utils.SYSTEMROLE_ADMIN)
+	texts := moveLogTexts(t, getToken(t, adminID), 0, f.msgID)
+
+	moved := 0
+	for _, text := range texts {
+		assert.NotEqual(t, "Message edited", text, "a member's edit belongs to no community")
+		if strings.HasPrefix(text, "Moved ") {
+			moved++
+		}
+	}
+	assert.Equal(t, 2, moved, "both Moved rows are listed")
+}
