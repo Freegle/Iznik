@@ -13,7 +13,6 @@ import (
 	"io"
 	"log"
 	"os"
-	"runtime/debug"
 	"time"
 	"unsafe"
 )
@@ -221,11 +220,10 @@ func LoadReachSnapshot(path string) (*Graph, *Overlay, error) {
 	g.Grid = buildGrid(g.Nodes)
 	g.DriveSnappable = computeDriveSnappable(g)
 	// Keep chain table entries only for the nodes the drive graph uses.
+	tc := time.Now()
 	ov.compactChains(endB, offA, offB, g.DriveSnappable)
+	log.Printf("reach: chain tables compacted in %v", time.Since(tc).Round(time.Millisecond))
 	endB, offA, offB = nil, nil, nil
-	// The full tables were about 455MB; hand their pages back now rather than
-	// leaving them in the heap's free list.
-	debug.FreeOSMemory()
 	log.Printf("reach: snapshot loaded from %s in %v (%d nodes, %d overlay junctions)",
 		path, time.Since(start).Round(time.Millisecond), n, ov.NodeCount())
 	return g, ov, nil
