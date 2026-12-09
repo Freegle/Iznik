@@ -220,16 +220,19 @@ class RippleReplyService
     }
 
     /**
-     * Hold the photos that arrived in the same email as the held reply $replyRowId. Each photo is its own chat
+     * Hold the photos that go with the held reply (from the same email, or sent after it in the app) $replyRowId. Each photo is its own chat
      * message, so it gets its own row, with the reply's hold time and due time: the delay is worked out from
      * created_at, so a photo held a moment later would otherwise come off hold in a later pass than its reply.
      * The photo rows are not counted as replies (see isPhotoRow).
+     * The reply row is read on the write host: hold() wrote it a moment ago.
      *
      * @param int[] $photoChatMsgIds
      */
     public function holdPhotos(int $replyRowId, array $photoChatMsgIds): void
     {
-        $reply = DB::table('rippling_held_replies')->where('id', $replyRowId)->first();
+        $reply = DB::table('rippling_held_replies')
+            ->useWritePdo()
+            ->where('id', $replyRowId)->first();
         if ($reply === null) {
             return;
         }
