@@ -799,6 +799,41 @@ class DailyPostsPushTest extends TestCase
     // Helpers
     // -------------------------------------------------------------------------
 
+    public function test_the_push_window_skips_ahead_when_the_member_is_backlogged(): void
+    {
+        $cap   = UnifiedDigestService::DIGEST_LOAD_CAP;
+        $user  = $this->createTestUser();
+        $other = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group, [
+            'emailfrequency' => Membership::EMAIL_FREQUENCY_DAILY,
+        ]);
+
+        // The push shares loadPostsForUser() with the email: a cursor days behind and more than
+        // the load cap of posts after it must still reach today's post.
+        for ($i = 1; $i <= $cap + 1; $i++) {
+            $this->createTestMessage($other, $group, [
+                'subject' => "OFFER: PushBacklog{$i} (London)",
+                'arrival' => now()->subDays(4)->addSeconds($i),
+            ]);
+        }
+        $today = $this->createTestMessage($other, $group, [
+            'subject' => 'OFFER: Push today (London)',
+            'arrival' => now()->subHours(2),
+        ]);
+
+        $tracker = UserDigest::create([
+            'userid'      => $user->id,
+            'mode'        => 'push',
+            'lastmsgdate' => now()->subDays(5),
+        ]);
+
+        $loaded = $this->digestService->loadPostsForUser($user, $tracker, UnifiedDigestService::MODE_DAILY);
+
+        $this->assertContains((int) $today->id, $loaded['posts']->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $this->assertSame((int) $today->id, (int) $loaded['examined']['id']);
+    }
+
     /**
      * Create an approved message (messages + messages_groups).
      */
