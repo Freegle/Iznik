@@ -1230,6 +1230,9 @@ What we found with them, the same evening:
   holds the TN id and the feed gives no Freegle id. So the cutover would lose messages the email
   path delivers today, unless TN fills these fields or those accounts are stamped first
   (`tn:backfill-user-ids`). Decision 1 sized this at about 4 a day; this one sender was 19.
+  On yesterday (7 to 9 December, 04:00 to 04:00): 21 of 6,031 TN chat emails (0.35%) came from an
+  account with no `tnuserid`, 3 accounts in all. The backfill may not reach them: it stamps an account
+  only when TN's user-changes feed names its Freegle id, and TN's chat feed does not have it for these.
 - **No unredacted record in a week of feed** (19,882 records, 1 to 8 December): neither test
   account sent any chat in that time. The format of `content` (collection times, photo links) and
   `photos` is still unseen.
