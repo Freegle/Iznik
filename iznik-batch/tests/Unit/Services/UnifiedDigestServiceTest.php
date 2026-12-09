@@ -3353,7 +3353,10 @@ class UnifiedDigestServiceTest extends TestCase
 
         // Created first, so it is reached first. An approved Offer with no subject near this member
         // makes building their digest throw a TypeError, which is an Error and not an Exception.
-        $broken = $this->createTestUser(['settings' => ['simplemail' => User::SIMPLE_MAIL_BASIC], 'lastaccess' => now()]);
+        $broken = $this->createTestUser([
+            'settings' => ['simplemail' => User::SIMPLE_MAIL_BASIC, 'mylocation' => ['lat' => 51.51, 'lng' => -0.12]],
+            'lastaccess' => now(),
+        ]);
         $this->createTestMessage($poster, ['subject' => null, 'lat' => 51.51, 'lng' => -0.12, 'arrival' => now()->subHours(1)]);
 
         // Far from the broken member, so only this member gets the good post.
