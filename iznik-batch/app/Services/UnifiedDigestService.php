@@ -93,11 +93,21 @@ class UnifiedDigestService
      * groups) blows the PHP memory_limit — the run then dies part-way, so higher-id members
      * are never reached, their cursor stays stale, and the next run's window is even bigger
      * (self-amplifying). Capping the LOAD bounds per-member memory regardless of backlog:
-     * updateDigestTracker() advances the cursor past exactly what was loaded (oldest-first),
-     * so a backlogged member drains this many posts per run until caught up. Kept well above
+     * updateDigestTracker() advances the cursor past exactly what was loaded. Kept well above
      * the render cap so scoring/dedup still choose from a large pool for normal daily volume.
+     * A window that fills it while the cursor is more than DIGEST_SKIP_AHEAD_HOURS old is not
+     * drained oldest-first: see loadPostsForUser().
      */
     public const DIGEST_LOAD_CAP = 500;
+
+    /**
+     * How far back a backlogged member's window starts. A member in many busy communities can
+     * get more than DIGEST_LOAD_CAP rows a day, so draining oldest-first never catches up and
+     * each digest is built from older and older posts. When the window from the cursor fills
+     * the cap and the cursor is older than this, the window is the newest DIGEST_LOAD_CAP rows
+     * of the last this-many hours instead, and the cursor moves to the newest of them.
+     */
+    public const DIGEST_SKIP_AHEAD_HOURS = 24;
 
     /**
      * How long a post the cap left out keeps being offered again (users_digests.carryover).
@@ -2642,14 +2652,34 @@ class UnifiedDigestService
             $window->where('messages_groups.arrival', '>=', now()->subDay());
         }
 
-        // Bound the load (see DIGEST_LOAD_CAP): oldest-first + this limit means a member who
-        // is far behind drains their backlog in DIGEST_LOAD_CAP-sized batches across successive
-        // runs (updateDigestTracker advances the cursor past exactly what is returned here)
-        // instead of loading days of posts at once and exhausting memory. Normal daily volume
+        // Bound the load (see DIGEST_LOAD_CAP): oldest-first + this limit means a member whose
+        // cursor is under DIGEST_SKIP_AHEAD_HOURS old drains in DIGEST_LOAD_CAP-sized batches
+        // (updateDigestTracker advances the cursor past exactly what is returned here) instead
+        // of loading days of posts at once and exhausting memory. An older cursor skips ahead, below. Normal daily volume
         // is well under the cap, so steady-state digests are unchanged. The cap counts the rows
         // the reach gate holds back as well as the ones it passes, because both are examined and
         // both are moved past.
         $posts = $window->limit(self::DIGEST_LOAD_CAP)->get();
+
+        // Backlogged: the window from the cursor filled the cap and the cursor is more than
+        // DIGEST_SKIP_AHEAD_HOURS old. Reading on from the cursor would offer days-old posts and
+        // leave the cursor still behind, so skip ahead: take the newest rows of the last
+        // DIGEST_SKIP_AHEAD_HOURS instead. The rows skipped are older than a day and are not
+        // offered. The cursor still only moves forward (updateDigestTracker). A member whose
+        // window is under the cap, or whose cursor is recent, reads exactly as before, and the
+        // immediate mode keeps its own group cursors and is not touched.
+        if ($mode !== self::MODE_IMMEDIATE
+            && $tracker->lastmsgdate
+            && $posts->count() >= self::DIGEST_LOAD_CAP
+            && $tracker->lastmsgdate < now()->subHours(self::DIGEST_SKIP_AHEAD_HOURS)) {
+            $posts = $armFor()
+                ->where('messages_groups.arrival', '>=', now()->subHours(self::DIGEST_SKIP_AHEAD_HOURS))
+                ->reorder('messages_groups.arrival', 'desc')
+                ->limit(self::DIGEST_LOAD_CAP)
+                ->get()
+                ->reverse()
+                ->values();
+        }
 
         // Loading the carried posts is NOT showing them first: newPostsFirst() sinks them below
         // the new posts before the cap is applied, so they only take the room the cap leaves.
