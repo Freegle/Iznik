@@ -296,12 +296,18 @@ func TestPatchMessagePartnerEditNotRefusedForModeratedMember(t *testing.T) {
 	assert.Equal(t, "Changed by caller", subject)
 }
 
-// Adding a partner parameter that is not a real key to an ordinary member's call buys nothing.
-func TestPatchMessageMadeUpPartnerParameterStillRefusedForModeratedMember(t *testing.T) {
+// A partner parameter that is not a real key is refused as an invalid key before the rule is reached, so it cannot be
+// used to skip the rule. The rule's own exemption is tested by the real partner call above.
+func TestPatchMessageMadeUpPartnerParameterIsRefusedAsAnInvalidKey(t *testing.T) {
 	db := database.DBConn
 	msgID, token, _, _, _ := partnerEditFixture(t, "allowedits_fakepartner")
 
-	assert.Equal(t, 403, patchSubject(t, "/api/message?jwt="+token+"&partner=not-a-real-key", msgID))
+	body, _ := json.Marshal(map[string]interface{}{"id": msgID, "subject": "Changed by caller"})
+	req := httptest.NewRequest("PATCH", "/api/message?jwt="+token+"&partner=not-a-real-key", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req, -1)
+	assert.Equal(t, 403, resp.StatusCode)
+	assert.Contains(t, string(rsp(resp)), "Invalid partner key")
 
 	var subject string
 	db.Raw("SELECT subject FROM messages WHERE id = ?", msgID).Scan(&subject)
