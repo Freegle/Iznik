@@ -21,10 +21,14 @@
       <p>You can report from inside the Freegle app or on the website.</p>
       <ul>
         <li>
-          In a chat, use <strong>Report</strong>. This reports the whole chat to
-          our volunteers.
+          In a chat, use <strong>Report</strong>. On a phone, tap the other
+          person's picture at the top of the chat to find it. This reports the
+          whole chat to our volunteers.
         </li>
-        <li>On a post, use <strong>Report this post</strong>.</li>
+        <li>
+          On a post, use the flag button. It opens a form called
+          <strong>Report this post</strong>.
+        </li>
         <li>
           On ChitChat, open the menu on a thread and choose
           <strong>Report this thread or one of its replies</strong>.

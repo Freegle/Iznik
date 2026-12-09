@@ -136,24 +136,63 @@ describe('pages/child-safety.vue', () => {
   })
 
   describe('the ways to report that it names', () => {
-    // Each of these is a button a member is told to press. The page is only
-    // true while the app still has a button with that name, so read the name
-    // from the component that draws it.
+    // Each of these is something a member is told to press. The page is only
+    // true while the app still shows it under that name, so read the name from
+    // the component that draws it, and check that component is still on a
+    // page. Two components that look like the obvious place to read from
+    // (ChatHeader.vue, MessageActions.vue) are not used anywhere.
     it.each([
-      ['Report this post', 'components/MessageActions.vue'],
-      ['Report this thread or one of its replies', 'components/NewsThread.vue'],
-      ['Contact volunteers', 'components/HelpChatFlow.vue'],
-      ['Help using Freegle', 'components/HelpChatFlow.vue'],
-    ])('"%s" is still what %s calls it', (label, file) => {
+      [
+        'Report this thread or one of its replies',
+        'components/NewsThread.vue',
+        'pages/chitchat/[[id]].vue',
+      ],
+      ['Contact volunteers', 'components/HelpChatFlow.vue', 'pages/help.vue'],
+      ['Help using Freegle', 'components/HelpChatFlow.vue', 'pages/help.vue'],
+      [
+        'Report this post',
+        'components/MessageReportModal.vue',
+        'components/MessageExpanded.vue',
+      ],
+    ])('"%s" is what %s shows, and %s uses it', (label, file, usedBy) => {
       expect(words(createWrapper().text())).toContain(label)
       expect(words(source(file))).toContain(label)
+      expect(source(usedBy)).toContain('<' + path.basename(file, '.vue'))
     })
 
-    it('a chat still has a Report button that goes to the volunteers', () => {
-      expect(words(createWrapper().text())).toContain('In a chat, use Report.')
-      expect(source('components/ChatHeader.vue')).toContain(
-        'Report this chat to the volunteers'
+    it('a post has a flag button that opens the report form', () => {
+      expect(words(createWrapper().text())).toContain(
+        'On a post, use the flag button. It opens a form called Report this post.'
       )
+      const post = words(source('components/MessageExpanded.vue'))
+      // The button that carries that title is the one with the flag on it,
+      // whatever order its attributes are written in.
+      expect(post).toMatch(
+        /<button[^>]*title="Report this post"[^>]*>(?:(?!<\/button>).)*icon="flag"/
+      )
+      expect(source('components/OurMessage.vue')).toContain('<MessageExpanded')
+    })
+
+    it('a chat has Report on a wide screen and behind the picture on a phone', () => {
+      const text = words(createWrapper().text())
+      expect(text).toContain('In a chat, use Report.')
+      expect(text).toContain(
+        "On a phone, tap the other person's picture at the top of the chat to find it."
+      )
+
+      // Wide screens: a button in the chat pane.
+      expect(words(source('components/ChatPane.vue'))).toMatch(
+        /@click="showreport\(\)" > Report </
+      )
+      // Phones: the picture opens a card, and Report is on the card.
+      const phone = words(source('components/ChatMobileNavbar.vue'))
+      expect(phone).toMatch(/id="other-user-group"[^>]*> <ProfileImage/)
+      expect(phone).toContain('target="other-user-group"')
+      expect(phone).toContain('<span>Report</span>')
+
+      const chats = source('pages/chats/[[id]].vue')
+      expect(chats).toContain('<ChatPane')
+      expect(chats).toContain('<ChatMobileNavbar')
     })
   })
 
