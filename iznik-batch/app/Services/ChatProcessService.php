@@ -311,12 +311,11 @@ class ChatProcessService
         $chattype = $message->chattype;
         $platform = (bool) $message->platform;
 
-        // A reply to a post is refused when the sender is banned from every community the post is on
-        // (isBannedFromEveryGroupOfPost): a ban removes the membership, so the memberships the two people share
-        // cannot show it. Any other message to a person is refused when the sender is banned on every community
-        // they share with that person (isBannedInCommonGroups). Being banned from one community of a post that is
-        // on another does not refuse a reply, and a community the post rippled into counts as one of its
-        // communities only for the reply rule.
+        // A reply to a post is refused when the sender is banned from a community the post is on and belongs to none
+        // of its other communities that has not banned them (isReplyRefusedByBan). A ban removes the membership, so
+        // the memberships the two people share cannot show it. Any other message to a person is refused when the
+        // sender is banned on every community they share with that person (isBannedInCommonGroups). A community the
+        // post rippled into counts as one of its communities for the reply rule only.
 
         // A message that arrived already held (IncomingMailService flags spam, content and
         // hold-chain hits on the way in) stays held with its reason. The checks below can add a
@@ -360,7 +359,7 @@ class ChatProcessService
             $otherId = $message->user1 == $userid ? $message->user2 : $message->user1;
 
             $bannedInCommon = $message->type === ChatMessage::TYPE_INTERESTED && $message->refmsgid
-                ? $this->isBannedFromEveryGroupOfPost($userid, (int) $message->refmsgid)
+                ? $this->isReplyRefusedByBan($userid, (int) $message->refmsgid)
                 : $this->isBannedInCommonGroups($userid, $otherId);
 
             if ($bannedInCommon) {
@@ -593,11 +592,12 @@ class ChatProcessService
     }
 
     /**
-     * A reply to a post is refused only when the post is on at least one community and the replier is
-     * banned from every one of them. A ban removes the membership, so this reads the post's communities,
-     * not the memberships the two people share. The Go API applies the same rule to an in-app reply.
+     * A reply to a post is refused when the replier is banned from at least one community the post is live on and is
+     * not an Approved member of any other live community of the post that has not banned them. A post with no live
+     * copy is not refused. A ban removes the membership, so this reads the post's communities, not the memberships
+     * the two people share. The Go API applies the same rule to an in-app reply.
      */
-    private function isBannedFromEveryGroupOfPost(int $userId, int $msgid): bool
+    private function isReplyRefusedByBan(int $userId, int $msgid): bool
     {
         $groups = DB::table('messages_groups')
             ->where('msgid', $msgid)
@@ -615,7 +615,16 @@ class ChatProcessService
             ->distinct()
             ->pluck('groupid');
 
-        return $banned->count() >= $groups->count();
+        if ($banned->isEmpty()) {
+            return false;
+        }
+
+        return !DB::table('memberships')
+            ->where('userid', $userId)
+            ->where('collection', 'Approved')
+            ->whereIn('groupid', $groups)
+            ->whereNotIn('groupid', $banned)
+            ->exists();
     }
 
     /**
