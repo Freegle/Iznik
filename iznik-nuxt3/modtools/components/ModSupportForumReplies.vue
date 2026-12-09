@@ -102,7 +102,11 @@ const cansend = ref(false)
 const helper = ref(null)
 const pending = ref(null)
 
-const lastLap = computed(() => helper.value?.lastlap || null)
+// When the API last heard from the helper, by the API's own clock. The helper's own
+// time is the fallback for a record made before the API stamped it.
+const lastLap = computed(
+  () => helper.value?.received || helper.value?.lastlap || null
+)
 
 const helperStale = computed(() => {
   if (!lastLap.value) return true
