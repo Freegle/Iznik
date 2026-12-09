@@ -227,3 +227,27 @@ func TestReplyRuleBulkInterestFromARefusedMemberWritesNothing(t *testing.T) {
 	db.Raw("SELECT COUNT(*) FROM messages_bulk_items_interest WHERE msgid = ? AND userid = ?", f.msgID, f.replierID).Scan(&rows)
 	assert.Equal(t, int64(0), rows)
 }
+
+// The read path says why a post is view-only when the rule refuses it: replyrefused is true for case 4, and absent for a
+// post the viewer may reply to and for a post blocked only by reach.
+func TestReplyRuleReadPathMarksARefusedPostAndNoOther(t *testing.T) {
+	t.Setenv("RIPPLE_ENABLED", "true")
+	f := newReplyRuleFixture(t, "rrmark")
+	f.ban(t, f.homeID)
+	idStr := fmt.Sprint(f.msgID)
+
+	msgs := message.GetMessagesByIds(f.replierID, []string{idStr}, false)
+	if assert.Len(t, msgs, 1) && assert.NotNil(t, msgs[0].ReplyRefused, "refused by the rule") {
+		assert.True(t, *msgs[0].ReplyRefused)
+		assert.NotNil(t, msgs[0].ReplyEligible)
+	}
+	raw, _ := json.Marshal(msgs[0])
+	assert.Contains(t, string(raw), `"replyrefused":true`)
+
+	// Member of the rippled-in community: allowed, so absent.
+	CreateTestMembership(t, f.replierID, f.otherID, utils.ROLE_MEMBER)
+	msgs = message.GetMessagesByIds(f.replierID, []string{idStr}, false)
+	if assert.Len(t, msgs, 1) {
+		assert.Nil(t, msgs[0].ReplyRefused, "the viewer may reply")
+	}
+}

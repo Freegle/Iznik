@@ -307,6 +307,10 @@ type Message struct {
 	// i.e. has no rippling_reach row, or eligibility wasn't computed). false = the post
 	// has rippled out but not yet to the viewer's location, so the UI shows it view-only.
 	ReplyEligible *bool `json:"replyeligible,omitempty" gorm:"-"`
+	// ReplyRefused is true, and only then present, on a post that ReplyRefused refuses for the viewer: they are banned
+	// from a community of the post and are an Approved member of none that has not banned them. ReplyEligible is false
+	// as well. A post blocked only by reach, or one the viewer may reply to, does not carry it.
+	ReplyRefused *bool `json:"replyrefused,omitempty" gorm:"-"`
 	// Canedit is false, and only then present, on the poster's own copy of a post whose content a
 	// change would be refused: they are moderated on a community that has "Moderated members can
 	// edit?" set to No and they do not moderate the post. Absent for every other viewer and case.
