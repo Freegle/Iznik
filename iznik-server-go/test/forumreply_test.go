@@ -188,6 +188,13 @@ func (f *fakeForumHelper) editTopic(id uint64, fn func(tp *fakeTopic)) {
 	fn(f.topics[id])
 }
 
+// dropTopic makes the fake forget a topic, so a check of it answers 404.
+func (f *fakeForumHelper) dropTopic(id uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.topics, id)
+}
+
 // setPosts replaces the posts the fake shows in a topic.
 func (f *fakeForumHelper) setPosts(id uint64, posts []fakePost) {
 	f.editTopic(id, func(tp *fakeTopic) { tp.posts = posts })
@@ -1005,7 +1012,7 @@ func TestForumReplySendWhenTheTopicCannotBeChecked(t *testing.T) {
 	assert.Zero(t, s.f.postedCount())
 
 	// An unknown topic (404) is a failed check too.
-	delete(s.f.topics, s.topic)
+	s.f.dropTopic(s.topic)
 	s.f.failTopic(false)
 	_, body, _ = s.send(t, nil)
 	assert.Equal(t, "unchecked", body["reason"])
