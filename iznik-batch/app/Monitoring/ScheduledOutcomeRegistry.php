@@ -227,20 +227,38 @@ class ScheduledOutcomeRegistry
             // handful of posts can never be embedded (about 0.8% of live posts at the last
             // count), and once they age past it they stop counting, so they cannot hold the
             // check red forever.
+            //
+            // An edit drops the post's embedding so that it is made again from the new text, and
+            // the post waits from the edit, not from when it arrived. On 7 Dec 2026 a moderator
+            // edited ten posts that had arrived five hours earlier, and they counted as ten posts
+            // passed over for five hours until the next run embedded them (Sentry BATCH-9Z). A
+            // moderator approving or reverting a member's edit drops it too, and stamps only
+            // messages_edits. An edited post counts within the lookback from its edit as well.
             (new BacklogCheck(
                 'embeddings:generate',
                 'messages_spatial as ms',
                 'ms.arrival',
                 (int) config('freegle.monitoring.embeddings_lag_max_age_minutes', 30),
-                fn ($q) => $q
+                fn ($q, CarbonInterface $cutoff) => $q
                     ->leftJoin('messages_embeddings as me', 'me.msgid', '=', 'ms.msgid')
+                    ->join('messages as m', 'm.id', '=', 'ms.msgid')
+                    ->where(fn ($w) => $w->whereNull('m.editedat')->orWhere('m.editedat', '<', $cutoff))
+                    ->whereNotExists(fn ($e) => $e->from('messages_edits as med')
+                        ->whereColumn('med.msgid', 'ms.msgid')
+                        ->where(fn ($w) => $w->where('med.approvedat', '>=', $cutoff)->orWhere('med.revertedat', '>=', $cutoff)))
                     ->whereNull('me.msgid')
                     ->where('ms.successful', 0)
                     ->where('ms.promised', 0)
-                    ->where('ms.arrival', '>=', Carbon::now()->subHours(
-                        (int) config('freegle.monitoring.embeddings_lag_lookback_hours', 6)
-                    )),
+                    ->where(function ($w) {
+                        $horizon = Carbon::now()->subHours((int) config('freegle.monitoring.embeddings_lag_lookback_hours', 6));
+                        $w->where('ms.arrival', '>=', $horizon)
+                            ->orWhere('m.editedat', '>=', $horizon)
+                            ->orWhereExists(fn ($e) => $e->from('messages_edits as meh')
+                                ->whereColumn('meh.msgid', 'ms.msgid')
+                                ->where(fn ($a) => $a->where('meh.approvedat', '>=', $horizon)->orWhere('meh.revertedat', '>=', $horizon)));
+                    }),
                 (int) config('freegle.monitoring.embeddings_lag_threshold', 5),
+                key: 'msgid',
             ))
                 ->describedAs('New live posts getting embedded for vector search')
                 ->inCategory('cursor-staleness'),
@@ -336,6 +354,7 @@ class ScheduledOutcomeRegistry
                 (int) config('freegle.monitoring.ripple_backlog_max_age_minutes', 1440),
                 fn ($q) => $q->where('status', 'expanding'),
                 (int) config('freegle.monitoring.ripple_backlog_threshold', 50),
+                key: 'msgid',
             ))
                 ->describedAs('Ripple expansion backlog not silently rotting')
                 ->inCategory('cursor-staleness')
@@ -364,6 +383,7 @@ class ScheduledOutcomeRegistry
                     ->whereNull('m.deleted')
                     ->whereNotNull('m.fromuser')
                     ->whereNull('u.deleted'),
+                key: 'msgid',
             ))
                 ->describedAs('Content-check moderation queue not backing up')
                 ->inCategory('cursor-staleness'),

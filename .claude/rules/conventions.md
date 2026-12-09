@@ -196,6 +196,14 @@ the item list itself: display, per-item photos, the digest's count and the per-i
 written the old way gives a split post the clearance behaviour, with no error, and only once the
 splitter is switched on. See `docs/developers/reference/auto-split.md`.
 
+## Members who joined with Google or Facebook sign in with that button
+
+An account with a Google or Facebook login and no Freegle password is not sent a login link
+from Forgot password. The server answers `socialSignin` with the `providers`, and the page
+tells the member which button to use. Do not "fix" this by sending them the link, and do not
+point them at Forgot password from anywhere else (the "Google sign in isn't loading" tip once
+did, which sent them round in a circle). Decided by Edward, 2026-12-08.
+
 ## See also
 
 - `docs/developers/reference/coding-standards.md` - the rest of the coding rules.
