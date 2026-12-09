@@ -352,7 +352,7 @@ class ChatMessageIngestionServiceTest extends TestCase
     }
 
     /** In the shape of the first record TN sent whole, 9 December 2026. */
-    public function test_photos_are_stored_as_links_after_the_text_as_the_email_path_stores_them(): void
+    public function test_photos_are_stored_as_links_after_the_text(): void
     {
         $recipient = $this->createTestUser();
         $member = $this->tnUser();
@@ -369,6 +369,32 @@ class ChatMessageIngestionServiceTest extends TestCase
         // A photo with nothing written is still a message.
         $alone = $this->service->plan($this->record(['content' => '', 'subject' => null, 'photos' => ["$url.1200x785.jpg"]] + $fields));
         $this->assertSame("$url.1200x785.jpg", $alone->text);
+    }
+
+    /** In the shape of TN's record 58629582, 9 December 2026. */
+    public function test_a_chat_reply_of_photos_alone_is_written_as_a_link_to_each(): void
+    {
+        $poster = $this->createTestUser();
+        $member = $this->tnUser();
+        $chat = $this->createTestChatRoom($poster, $member);
+        DB::table('spam_whitelist_links')->updateOrInsert(['domain' => 'trashnothing.com'], ['count' => 3]);
+        $photos = [
+            'https://trashnothing.com/img/2026-12-09/AbCdEfG-hIjKlMn-azul.1200x785.jpg',
+            'https://trashnothing.com/img/2026-12-09/4OpQrSt-uVwXyZa-SunriseMeadows.1200x800.jpg',
+        ];
+
+        $plan = $this->service->apply($this->service->plan($this->record([
+            'from_tn_user_id' => $member->tnuserid, 'from_fd_user_id' => $member->id, 'to_fd_user_id' => $poster->id,
+            'to_email' => $this->notify($chat->id, $member->id), 'subject' => 'TN test (Town AB1)',
+            'content' => '', 'photos' => $photos, 'fd_message_id' => null,
+        ])));
+
+        $this->assertSame(ChatIngestPlan::RESULT_WRITTEN, $plan->result);
+        $message = ChatMessage::where('chatid', $chat->id)->sole();
+        // A reply in a chat has no subject in front, unlike a message to a member about no post.
+        $this->assertSame(implode("\n", $photos), $message->message);
+        $this->assertSame(ChatMessage::TYPE_DEFAULT, $message->type);
+        $this->assertSame(0, (int) $message->reviewrequired);
     }
 
     public function test_the_review_check_reads_the_photo_links(): void
