@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-03
+last_reviewed: 2026-12-09
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Support/EnvSetting.php
@@ -20,6 +20,9 @@ covers:
   - iznik-server-go/test/message_agreement_test.go
   - iznik-nuxt3/eslint.config.mjs
   - iznik-batch/app/Services/Ux/UxExperimentService.php
+  - iznik-batch/app/Console/Commands/Discourse/PurgeSuggestionsCommand.php
+  - iznik-server-go/forumreply/forumreply.go
+  - discourse-frontline/src/config.mjs
 ---
 
 # Deployment switches
@@ -62,6 +65,14 @@ variables like every other Freegle setting.
 | `google.ads_enabled` | `GOOGLE_ADS_CHECK_ENABLED` | `true` | Off, the weekly `google:ads-check` is not scheduled. See [google-housekeeping.md](google-housekeeping.md). |
 | `image_store.enabled` | `IMAGE_STORE_ENABLED` | `false` | On, `images:push-spool` runs every minute, moving completed tusd uploads from the local spool to the `images` S3 disk. Off, uploads stay in the spool and are served from there, which is how a deployment without a bucket runs. Turn on only after `images:object-store-check` passes; see [the runbook](../../ops/runbooks/images-to-object-storage.md). |
 | `azure_archive.enabled` | `AZURE_ARCHIVE_ENABLED` | `false` | On, `azure-archive:copy` runs every 15 minutes, copying V1's archived images from Azure into the images bucket, but only as far as the free Azure egress allows, which it reads from Azure with the `AZURE_ARCHIVE_TENANT_ID` app. Freegle-only: a deployment has no Azure archive and leaves it off. The hourly `azure-archive:status --report` runs whenever that app is set up, copy or no copy. See [the runbook](../../ops/runbooks/azure-archive-migration.md). |
+| `forum_helper.retention_days` | `FORUM_HELPER_RETENTION_DAYS` | `31` | How many days `discourse:purge-suggestions` keeps rows in `forum_reply_suggestions`. Less than one is treated as one, so a typo cannot empty the table. See [discourse-frontline.md](discourse-frontline.md). |
+| Go API: `FORUM_HELPER_KEY` | `FORUM_HELPER_KEY` | blank | The shared secret the forum helper service presents in `X-Forum-Helper-Key` to deposit suggestions. Blank, the four keyed `/forumreply` routes admit nobody. A deployment with no forum leaves it blank. |
+| Go API: forum access | `DISCOURSE_API`, `DISCOURSE_APIKEY`, `DISCOURSE_HELPER_APIKEY`, `DISCOURSE_HELPER_USERNAME` | blank | The forum's address, an admin key used to ask whether a forum writer is on the support team, and the key and username of the account Send posts as. Any of the last three or the address blank, Send answers "not set up" and posts nothing. |
+| Go API: `FORUM_HELPER_TEAMS` | `FORUM_HELPER_TEAMS` | `Support,Geeks` | Comma-separated names of Freegle teams whose members count as "support or Geeks", so a suggestion for them never points at the support mailbox. |
+| Go API: support mailbox | `FREEGLE_SUPPORT_ADDR` | `support@ilovefreegle.org` | The one address a forum reply may name. The batch config shares the same variable. |
+| Forum helper service | `FRONTLINE_MODE` | `off` in compose | `suggest` drafts replies; `off` does nothing, so starting the `forum-helper` profile alone is harmless. Every other `FRONTLINE_*` and `DISCOURSE_URL` setting is listed in [`discourse-frontline/README.md`](../../../discourse-frontline/README.md). |
+| Forum helper service | `FRONTLINE_API_URL`, `FRONTLINE_DISCOURSE_KEY`, `FRONTLINE_BOT_USERNAME` | the live API, blank, blank | Where suggestions go, the read-only forum key, and the helper account whose own posts are never read as questions. The service takes the API key from `FORUM_HELPER_KEY`. |
+| Forum helper service | `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `CLAUDE_BROKER_URL` | blank, blank, the Anthropic API | The model login, as for the AI Support Helper. The token wins when both are set. `CLAUDE_BROKER_URL` points the service at the claude-broker gateway. |
 | `browse_window.grow_from` | `BROWSE_WINDOW_GROW_FROM` | `2026-12-09` | The day the Browse window starts growing from 31 days to 90, one day a day, so posts that had already left Browse do not come back at once. Before it the window is 31 days. Set it to the deploy date if that is later. Anything that is not a valid `YYYY-MM-DD` keeps 31 days. A new deployment has no old posts and can set any past date. |
 | `backup.drain.enabled` | `BACKUP_DRAIN_ENABLED` | `false` | Holds batch work off while the nightly database backup runs. Off ships as a no-op. See below. |
 | `backup.drain.start` | `BACKUP_DRAIN_START` | `03:50` | When the hold starts, `HH:MM` in the app timezone. Anything that is not a valid `HH:MM` leaves the drain off rather than holding the schedule back for ever. |
