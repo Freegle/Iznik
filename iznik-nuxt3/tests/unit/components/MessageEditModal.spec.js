@@ -733,4 +733,33 @@ describe('MessageEditModal', () => {
       })
     })
   })
+  describe('a save the server refuses', () => {
+    it('tells the parent and does not throw on a 403', async () => {
+      const onRefused = vi.fn()
+      mockMessageStore.patch.mockRejectedValueOnce({
+        response: { status: 403 },
+      })
+      const wrapper = createWrapper({ onRefused })
+      await expect(wrapper.vm.save(vi.fn())).resolves.toBeUndefined()
+      expect(onRefused).toHaveBeenCalledTimes(1)
+    })
+
+    it('still closes the form before the save', async () => {
+      const wrapper = createWrapper({ onRefused: vi.fn() })
+      mockMessageStore.patch.mockRejectedValueOnce({
+        response: { status: 403 },
+      })
+      await wrapper.vm.save(vi.fn())
+      expect(wrapper.emitted('hidden')).toBeTruthy()
+    })
+
+    it('rethrows any other error', async () => {
+      const onRefused = vi.fn()
+      const err = { response: { status: 500 } }
+      mockMessageStore.patch.mockRejectedValueOnce(err)
+      const wrapper = createWrapper({ onRefused })
+      await expect(wrapper.vm.save(vi.fn())).rejects.toBe(err)
+      expect(onRefused).not.toHaveBeenCalled()
+    })
+  })
 })
