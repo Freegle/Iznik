@@ -26,6 +26,12 @@
 
           <NoticeMessage v-if="hasClearance && editLocked" variant="warning">
             Your community doesn't let you change the items of this clearance.
+            <NuxtLink
+              :to="'/clearance/' + editId"
+              class="d-block mt-2"
+              data-testid="back-to-clearance"
+              >Back to your clearance</NuxtLink
+            >
           </NoticeMessage>
           <template v-else-if="hasClearance">
             <!-- Where (postcode) first: it picks the community. Not shown when
@@ -357,6 +363,7 @@ function stripSubjectPrefix(s) {
 
 // Load an existing clearance into the form for editing.
 async function loadForEdit(id) {
+  editLocked.value = false
   const m = (await messageStore.fetch(id, true)) || messageStore.byId(id)
   if (!m) return
   editLocked.value = m.canedit === false
