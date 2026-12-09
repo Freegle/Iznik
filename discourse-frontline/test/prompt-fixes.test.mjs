@@ -90,3 +90,9 @@ test('a discarded reply is shown in its own block, before the post to consider',
   const none = buildUserMessage({ post, category: 'Tech & ModTools', authorInsider: false, thread: [], supportAddress: 'support@ilovefreegle.org', now: new Date('2026-12-09T12:00:00Z') })
   assert.doesNotMatch(none, /discarded/)
 })
+
+test('the prompt keeps replies short, corrections gentle, and does not read silence in the code as permission', () => {
+  assert.match(SYSTEM, /Aim for under 60 words\. Over 80 is too long/)
+  assert.match(SYSTEM, /say what you found, gently\. Do not tell them they are wrong\./)
+  assert.match(SYSTEM, /Finding nothing in the code that stops something does not show that it can be done/)
+})
