@@ -42,7 +42,7 @@ class ReleaseRepliesCommand extends Command
     protected $signature = 'ripple:release-replies
                             {--dry-run : Report without releasing}
                             {--release-open : Release ALL still-held replies for posts that are still open (not taken/withdrawn), regardless of reach coverage}
-                            {--since-hours= : With --release-open, restrict the backfill to held replies whose reply was written within this many hours (row-level; open posts only)}';
+                            {--since-hours= : With --release-open, restrict the backfill to held replies held within this many hours (row-level; open posts only)}';
 
     protected $description = 'Release/expire held external replies (#3) as posts ripple out';
 
@@ -156,7 +156,7 @@ class ReleaseRepliesCommand extends Command
     }
 
     /**
-     * Release recent held replies (reply written within $sinceHours) for posts still open,
+     * Release recent held replies (held within $sinceHours) for posts still open,
      * one row at a time. Gone posts are left for the normal (per-post) release path.
      */
     private function backfillRecentOpen(RippleReplyService $svc, int $sinceHours, bool $dryRun): int
@@ -164,12 +164,13 @@ class ReleaseRepliesCommand extends Command
         $rows = DB::table('rippling_held_replies as h')
             ->join('chat_messages as cm', 'cm.id', '=', 'h.chatmsgid')
             ->where('h.status', 'held')
-            ->where('cm.date', '>=', now()->subHours($sinceHours))
+            ->where('h.created_at', '>=', now()->subHours($sinceHours))
             ->orderBy('h.id')
             ->get(['h.id', 'h.msgid', 'cm.type']);
 
         $released = 0;
         $skippedGone = 0;
+        $replies = $rows->where('type', '<>', 'Image')->count();
 
         foreach ($rows as $row) {
             if ($this->postIsGone((int) $row->msgid)) {
@@ -186,7 +187,7 @@ class ReleaseRepliesCommand extends Command
         }
 
         $prefix = $dryRun ? '[DRY RUN] ' : '';
-        $this->info("{$prefix}Recent held replies (≤{$sinceHours}h): {$rows->count()}, " .
+        $this->info("{$prefix}Recent held replies (≤{$sinceHours}h): {$replies}, " .
             ($dryRun ? 'would release' : 'released') . " {$released}, skipped (post gone) {$skippedGone}");
 
         if (! $dryRun) {
