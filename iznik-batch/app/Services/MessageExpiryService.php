@@ -292,9 +292,9 @@ WHERE live.collection = 'Approved'
       EXISTS (
         SELECT 1 FROM messages_outcomes mo
         WHERE mo.msgid = m.id AND mo.outcome = ?
-        -- An Expired outcome written within the last day is the deadline pass's, and the Extend
-        -- link in its email works by removing it, so it is left in place until it is a day old.
-        AND mo.timestamp < DATE_SUB(NOW(), INTERVAL 1 DAY)
+        -- An Expired outcome is left in place until the day it was written is over, because the
+        -- Extend link in the deadline email works by removing it.
+        AND mo.timestamp < DATE_SUB(CURDATE(), INTERVAL ? DAY)
       )
       AND NOT EXISTS (
         SELECT 1 FROM messages_outcomes mo3
@@ -339,6 +339,7 @@ SQL;
         return collect(DB::select($sql, [
             self::AGE_EXPIRY_LOOKBACK_DAYS,
             MessageOutcome::OUTCOME_EXPIRED,
+            self::EXPIRED_GRACE_DAYS - 1,
             MessageOutcome::OUTCOME_EXPIRED,
             self::AGE_EXPIRY_BATCH,
         ]))->pluck('msgid');
