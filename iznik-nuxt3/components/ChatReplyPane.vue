@@ -147,10 +147,7 @@
         </NoticeMessage>
       </div>
 
-      <!-- Rippling-out reply hold (#5): the reach hasn't reached this viewer yet. We no longer
-           hide the composer — the reply is accepted and HELD, then delivered when the post
-           ripples to them (the server records a rippling_held_replies row). Tell them what
-           will happen so the send isn't a surprise. -->
+      <!-- A ban refuses the reply for good. -->
       <NoticeMessage
         v-if="replyRefused && !me?.deleted"
         variant="info"
@@ -160,6 +157,10 @@
         You can't reply to this post.
       </NoticeMessage>
 
+      <!-- Rippling-out reply hold (#5): the reach hasn't reached this viewer yet. We no longer
+           hide the composer — the reply is accepted and HELD, then delivered when the post
+           ripples to them (the server records a rippling_held_replies row). Tell them what
+           will happen so the send isn't a surprise. -->
       <NoticeMessage
         v-if="reachBlocked && !me?.deleted"
         variant="info"
