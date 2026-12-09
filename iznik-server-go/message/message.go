@@ -3478,7 +3478,8 @@ func itemFromSubject(subject string) string {
 var subjectItemRegexp = regexp.MustCompile(`(?i)^(?:offer|wanted):\s*(.+?)(?:\s*\(.*\))?\s*$`)
 
 // postIsLive reports whether the post is not deleted and still has an undeleted copy on a
-// community it was posted to (any collection, so a post waiting in Pending counts).
+// community it was posted to. Any collection counts: a post waiting in Pending is live, and so is a
+// copy in Rejected, since the poster can edit it and send it again.
 func postIsLive(db *gorm.DB, msgid uint64) bool {
 	var n int64
 	db.Table("messages_groups mg").
