@@ -1767,7 +1767,9 @@ Schedule::command('integrations:sync-repaircafewales')
 // V1: cron/messages_expired.php (was hourly; daily is sufficient since deadline < CURDATE() only changes daily).
 // Fixed: clears messages_outcomes_intended before creating outcome (matches V1 mark()).
 // The age pass mirrors V1 Message::processExpiry(): it withdraws a post that has aged past its community's
-// threshold, or whose Expired outcome was written on an earlier day (the Extend link needs it to stay today).
+// threshold, or whose Expired outcome was written on an earlier day, so
+// an Expired outcome is left until the first run after midnight on the day it was written: with the nightly run
+// a member has about a day to use the Extend link.
 Schedule::command('messages:process-expired --spatial')
     ->dailyAt('03:00')
     ->withoutOverlapping(360)
