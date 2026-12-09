@@ -130,7 +130,8 @@ class ChatProcessServiceTest extends TestCase
 
         $updated = DB::table('chat_messages')->where('id', $msg->id)->first();
         $this->assertEquals(0, $updated->processingsuccessful, 'banned from every community of the post, so refused');
-        $this->assertEquals(ChatMessage::PROCESSFAIL_BANNED_IN_COMMON, $updated->processingfailreason);
+        $this->assertEquals('BannedFromPost', $updated->processingfailreason,
+            'a refused reply carries its own reason');
     }
 
     /**
@@ -313,6 +314,35 @@ class ChatProcessServiceTest extends TestCase
     public function test_reply_rule_membership_in_a_community_that_banned_them_does_not_count(): void
     {
         $this->assertFalse($this->replyIsDelivered([['ban' => true, 'member' => true], []]));
+    }
+
+    public function test_a_reply_refused_through_a_rippled_copy_is_stored_with_its_own_reason(): void
+    {
+        $poster = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+
+        $home = $this->createTestGroup();
+        $other = $this->createTestGroup();
+        $message = $this->createTestMessage($poster, $home);
+        DB::table('messages_groups')->insert([
+            'msgid' => $message->id, 'groupid' => $other->id, 'collection' => 'Approved',
+            'arrival' => now(), 'deleted' => 0, 'rippled_in' => 1,
+        ]);
+        DB::table('users_banned')->insert([
+            'userid' => $replier->id, 'groupid' => $home->id, 'byuser' => $poster->id,
+        ]);
+
+        $msg = $this->createTestChatMessage($room, $replier, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+            'platform' => 1, 'refmsgid' => $message->id, 'type' => ChatMessage::TYPE_INTERESTED,
+        ]);
+
+        $this->service->processIncoming();
+
+        $updated = DB::table('chat_messages')->where('id', $msg->id)->first();
+        $this->assertEquals(0, $updated->processingsuccessful);
+        $this->assertSame('BannedFromPost', $updated->processingfailreason);
     }
 
     /**
