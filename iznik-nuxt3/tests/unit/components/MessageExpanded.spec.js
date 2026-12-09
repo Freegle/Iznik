@@ -812,6 +812,37 @@ describe('MessageExpanded', () => {
       })
     })
 
+    // A ban refuses the reply for good: no go-ahead notice, no reply button, one plain notice.
+    describe('reply refused (banned)', () => {
+      it('shows one plain notice and no reply button or go-ahead text', async () => {
+        mockFromme.value = false
+        mockMessage.value.replyeligible = false
+        mockMessage.value.replyrefused = true
+        const wrapper = await createWrapper({ replyable: true })
+
+        const text = wrapper.text().replace(/\s+/g, ' ')
+        expect(wrapper.find('[data-testid="reply-refused"]').exists()).toBe(
+          true
+        )
+        expect(text).toContain("You can't reply to this post.")
+        expect(text).not.toContain('go ahead and reply')
+        expect(text).not.toContain("hasn't reached your area yet")
+        expect(wrapper.find('.reply-button').exists()).toBe(false)
+      })
+
+      it('keeps the reach notice and the button when only the reach blocks', async () => {
+        mockFromme.value = false
+        mockMessage.value.replyeligible = false
+        const wrapper = await createWrapper({ replyable: true })
+
+        expect(wrapper.find('[data-testid="reply-refused"]').exists()).toBe(
+          false
+        )
+        expect(wrapper.text()).toContain('go ahead and reply')
+        expect(wrapper.find('.reply-button').exists()).toBe(true)
+      })
+    })
+
     it('hides reply button when not replyable', async () => {
       const wrapper = await createWrapper({ replyable: false })
       expect(wrapper.find('.reply-button').exists()).toBe(false)
