@@ -59,9 +59,9 @@ final class TnChatMessage
         // When TN sent it to Freegle. Stored as chat_messages_tn.tndate, never as the message's date.
         public readonly ?string $date,
         public readonly int $tnUserId,
-        // Our id for the sender, when TN has it.
+        // Our id for the sender, when TN has it. Null once they remove their TN account.
         public readonly ?int $fdUserId,
-        // The sender's TN username: the From name the spam check reads.
+        // The sender's TN username: the From name the spam check reads. Null once they remove their account.
         public readonly ?string $tnUsername,
         // The Freegle member written to, as TN knows them: a check on what the address gives.
         public readonly ?int $toFdUserId,
@@ -140,6 +140,15 @@ final class TnChatMessage
     {
         return new self($this->id, $this->date, $this->tnUserId, $this->fdUserId, $this->tnUsername, $this->toFdUserId,
             $subject, $text, [], $this->fdMsgid, $this->toEmail);
+    }
+
+    /**
+     * Whether the sender has removed their TN account: TN then has neither their username nor our id
+     * for them (Andrew, 9 December 2026). A member TN merely has no Freegle id for keeps a username.
+     */
+    public function senderLeftTn(): bool
+    {
+        return $this->fdUserId === null && $this->tnUsername === null;
     }
 
     /** Whether TN withheld the text or the subject: either is the marker and nothing else. */

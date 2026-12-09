@@ -197,8 +197,10 @@ class ChatMessageSyncer
             DeliberateSkips::record($key, (string) $plan->reason());
 
             // Decision 1 of the plan: a sender the TN id cannot place is skipped and reported, so a
-            // person can split the shared account or stamp the member's own.
-            if (in_array($plan->reason(), [ChatMessageIngestionService::REASON_SENDER_NOT_IN_CHAT, ChatMessageIngestionService::REASON_SENDER_UNKNOWN], true)) {
+            // person can split the shared account or stamp the member's own. Nobody can do anything for
+            // a sender who has left TN, and reporting one would use up the day's report.
+            if ($plan->reason() === ChatMessageIngestionService::REASON_SENDER_NOT_IN_CHAT
+                || ($plan->reason() === ChatMessageIngestionService::REASON_SENDER_UNKNOWN && !$record->senderLeftTn())) {
                 $this->reportOncePerDay($plan);
             }
         }

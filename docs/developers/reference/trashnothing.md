@@ -930,10 +930,15 @@ it. It reads and never writes. On purpose it differs in three ways:
 
 - The sender is the account holding the TN user id (`TnMemberMatch`), never one found by address.
   A record from an id no account holds is skipped (`tn-sender-unknown`), and so is one whose sender
-  is not in the chat TN names (`tn-sender-not-in-chat`). Each reason is reported to Sentry once a day.
+  is not in the chat TN names (`tn-sender-not-in-chat`). Each reason is reported to Sentry once a day,
+  except for a sender who has left TN.
   A sender not in the chat is usually on an account two members share, which `tn:split-shared-account`
-  fixes. A sender no account holds is often a member whose account the email path made from their
-  address and nothing stamped with the TN id; TN then names no Freegle id for them either.
+  fixes. A sender no account holds is a member whose account the email path made from their address
+  and nothing stamped with the TN id, or one who has removed their TN account: TN then has neither
+  their username nor our id for them, even on messages they sent before, and `User::forget()` has
+  cleared their `tnuserid`. `tn:sync` reads a message within seconds, so it meets only what TN sends
+  for a member after they go, such as a delayed "no longer interested". A check that reads the feed
+  later finds more.
 - The post comes from `fd_message_id`, with no fuzzy subject match.
 - No address is attached to the sender's account.
 
