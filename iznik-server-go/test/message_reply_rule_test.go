@@ -251,3 +251,56 @@ func TestReplyRuleReadPathMarksARefusedPostAndNoOther(t *testing.T) {
 		assert.Nil(t, msgs[0].ReplyRefused, "the viewer may reply")
 	}
 }
+
+// postBulkInterestAs posts a BulkInterest for one item as callerID, optionally on behalf of another member.
+func postBulkInterestAs(t *testing.T, callerID, msgID, itemID uint64, qty int, onBehalfOf *uint64) int {
+	t.Helper()
+	payload := map[string]interface{}{
+		"action":       "BulkInterest",
+		"id":           msgID,
+		"bulkinterest": []map[string]interface{}{{"bulkitemid": itemID, "quantity": qty}},
+	}
+	if onBehalfOf != nil {
+		payload["interestuserid"] = *onBehalfOf
+	}
+	body, _ := json.Marshal(payload)
+	req := httptest.NewRequest("POST", "/api/message?jwt="+getToken(t, callerID), bytes.NewBuffer(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req, 10000)
+	require.NoError(t, err)
+	return resp.StatusCode
+}
+
+// The rule refuses a member registering their own interest, not a withdrawal: a member banned after replying can still
+// take their interest back.
+func TestReplyRuleBulkInterestWithdrawalByARefusedMemberIsAllowed(t *testing.T) {
+	db := database.DBConn
+	f := newReplyRuleFixture(t, "rrwithdraw")
+	chairID := addBulkItem(t, f.msgID, "Chair", 14, "Used")
+	db.Exec("INSERT INTO messages_bulk_items_interest (bulkitemid, msgid, userid, quantity, state) VALUES (?, ?, ?, 2, 'Interested')",
+		chairID, f.msgID, f.replierID)
+	f.ban(t, f.homeID)
+
+	assert.Equal(t, fiber.StatusOK, postBulkInterestAs(t, f.replierID, f.msgID, chairID, 0, nil))
+
+	var state string
+	var qty int
+	db.Raw("SELECT state, quantity FROM messages_bulk_items_interest WHERE bulkitemid = ? AND userid = ?", chairID, f.replierID).
+		Row().Scan(&state, &qty)
+	assert.Equal(t, "Withdrawn", state)
+	assert.Equal(t, 0, qty)
+}
+
+// A giver recording interest for a member the rule now refuses is not refused: the rule covers the member replying.
+func TestReplyRuleBulkInterestRecordedByTheGiverForARefusedMemberIsAllowed(t *testing.T) {
+	db := database.DBConn
+	f := newReplyRuleFixture(t, "rrgiver")
+	chairID := addBulkItem(t, f.msgID, "Chair", 14, "Used")
+	f.ban(t, f.homeID)
+
+	assert.Equal(t, fiber.StatusOK, postBulkInterestAs(t, f.posterID, f.msgID, chairID, 2, &f.replierID))
+
+	var rows int64
+	db.Raw("SELECT COUNT(*) FROM messages_bulk_items_interest WHERE msgid = ? AND userid = ?", f.msgID, f.replierID).Scan(&rows)
+	assert.Equal(t, int64(1), rows)
+}
