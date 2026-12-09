@@ -41,7 +41,7 @@ withheld record takes its subject and text from its own email and everything els
 one open question is the cutover itself:** a withheld record has nothing to write, so the API path
 can only replace email if TN serves our production sync the text (7.1, "Still to ask").
 
-**9 December: the first record seen whole** (7.1, "The first record seen whole"), from a TN test
+**9 December: the first record seen whole** (7.1, "The first records seen whole"), from a TN test
 account to ours, with a photo. **TN leaves the photo out of `content` and gives its address in
 `photos`**, so the API path now lists the photos' own links after the text (`TnChatMessage::body()`), in
 place of the email's one link to a page on TN (decision 10).
@@ -1196,7 +1196,7 @@ Read with the partner key from the dev environment, over the day to 18:45 UTC, a
 - **`to_fd_user_id` agrees with the uid in the address** on all 45 direct mails in an hour.
 - **Subject and content are `[redacted-for-privacy]`** on every record, on the list and on the
   single record. The response carries no header about it.
-- **`photos` is null** on all of them (but see "The first record seen whole", below).
+- **`photos` is null** on all of them (but see "The first records seen whole", below).
 - **`GET /chat-messages/{id}`** now answers 200 with the same fields as the list.
 - **Volume.** 2,931 in the day, against the 2,729 a day the email path handled in Q1. Busiest hours
   about 200, at 17:00 to 20:00 UTC.
@@ -1269,7 +1269,7 @@ What we found with them, the same evening:
 So a skipped sender who has left TN no longer goes to Sentry (`TnChatMessage::senderLeftTn()`): there
 is nothing to do about one, and it would use up the day's report of one a person can fix.
 
-#### The first record seen whole (9 December)
+#### The first records seen whole (9 December)
 
 58627701, from a TN test account to our test account at 19:30:55 UTC, given whole on the list and by id:
 
@@ -1295,7 +1295,10 @@ is nothing to do about one, and it would use up the day's report of one a person
 - **TN seems to withhold `photos` with the text.** Of 5,026 records on 8 and 9 December, this is the
   only one with any. At Q9's 1% about 50 should have some. So the text Andrew is asked to serve to
   batch-prod has to come with `photos`.
-- **It is a row 3 message:** to a member, naming no post. The email path may still have tied it to
+- **A second with photos, 58629582** (22:24:59 UTC), is a reply in the chat: `to_email` is a notify
+  address, `content` is an empty string and `photos` has two addresses. It is stored as the two links,
+  one a line, and nothing else. TN keeps a record with nothing written, as it sends a mail for one.
+- **58627701 is a row 3 message:** to a member, naming no post. The email path may still have tied it to
   one by its fuzzy subject match, which the API path leaves out (3.2). It would then be an `Interested`
   message there and a `Default` one with the subject in front here. What was stored for 58627701 shows which.
 
@@ -1330,9 +1333,9 @@ is nothing to do about one, and it would use up the day's report of one a person
 - ~~**Why `from_fd_user_id` and `from_tn_username` are empty**~~, and whether 58592041 was emailed:
   answered 9 December (above).
 - ~~**Dates in the id log**~~: not needed. Each id's date is in the feed.
-- **Test traffic.** One message to a member and one with a photo have come (9 December, above). Still
-  wanted, from a TN test account to our test account: a reply to a post, a reply in the chat, one with
-  several photos, a photo with nothing written, a long one and one to the volunteers.
+- **Test traffic.** Messages to a member, a reply in the chat, and photos with and without text have
+  come (9 December, above). Still wanted, from a TN test account to our test account: a reply to a
+  post, a long one, one to the volunteers and a report.
 - **A sample covering each kind of address**, a report and a long one, once
   `to_email` is in, to check `TnChatAddress` against what TN really sends.
 - **Is `content` the text part of the email TN sends today?** Including "Possible collection times:"
