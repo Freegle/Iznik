@@ -3295,7 +3295,14 @@ class UnifiedDigestServiceTest extends TestCase
         $member->lastaccess = now()->subDays(120);
         $member->save();
 
-        $this->assertSame(1, $this->service->mailNewlyReachedForPost($message->id));
+        $sent = $this->service->mailNewlyReachedForPost($message->id);
+        // Name who was mailed when this fails, so a stray recipient is identified from the CI log.
+        $this->assertSame(1, $sent, json_encode([
+            'member' => $member->id,
+            'poster' => (int) $message->fromuser,
+            'mailed' => DB::table('rippling_reach_notified')->where('msgid', $message->id)->pluck('userid')->all(),
+            'poster_row' => DB::table('users')->where('id', $message->fromuser)->first(['settings', 'lastlocation', 'added', 'emailfrequency']),
+        ]));
     }
 
     public function test_reach_mail_skips_a_member_with_a_bouncing_address(): void
