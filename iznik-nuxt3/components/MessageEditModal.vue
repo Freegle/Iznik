@@ -210,6 +210,13 @@ const props = defineProps({
     type: Number,
     required: true,
   },
+  // Called when the server refuses the save. The form has already closed, so
+  // an emitted event would no longer reach the parent.
+  onRefused: {
+    type: Function,
+    required: false,
+    default: null,
+  },
 })
 
 const emit = defineEmits(['hidden'])
@@ -366,7 +373,17 @@ async function save(finishSpinner) {
     // We can't rely on hide()'s async b-modal transition completing in time.
     finishSpinner()
     emit('hidden')
-    await messageStore.patch(params)
+    try {
+      await messageStore.patch(params)
+    } catch (e) {
+      // A 403 is the community's refusal to let this member change the post's
+      // content. Anything else is a real error and goes on to the global handler.
+      if (e?.response?.status !== 403) {
+        throw e
+      }
+
+      props.onRefused?.()
+    }
   }
 }
 
