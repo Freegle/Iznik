@@ -795,8 +795,20 @@ class StatsGenerationServiceTest extends TestCase
 
         return array_values(array_filter(
             array_map(fn ($q) => $q['query'], $log),
-            fn ($sql) => str_contains($sql, '`i`.`name` = `bi`.`name`')
+            fn ($sql) => str_contains($sql, $this->onPostgres() ? '"i"."name" = ' : '`i`.`name` = `bi`.`name`')
         ));
+    }
+
+    /**
+     * The join each engine must be sent. MySQL: the bulk item's name forced to the collation of items.name.
+     * PostgreSQL: the bulk item's name cast to citext, the type of items.name, so the two compare without
+     * regard to case as they do on MySQL and the index on items.name can be used.
+     */
+    private function itemNameJoin(): string
+    {
+        return $this->onPostgres()
+            ? '"i"."name" = CAST("bi"."name" AS citext)'
+            : '`i`.`name` = `bi`.`name` COLLATE utf8mb4_unicode_ci';
     }
 
     public function test_bulk_item_name_join_forces_unicode_collation_in_daily_context(): void
@@ -819,11 +831,7 @@ class StatsGenerationServiceTest extends TestCase
 
         $this->assertNotEmpty($joins, 'Expected the daily context to run the items-by-name join');
         foreach ($joins as $sql) {
-            $this->assertStringContainsString(
-                '`i`.`name` = `bi`.`name` COLLATE utf8mb4_unicode_ci',
-                $sql,
-                'items-by-name join must force utf8mb4_unicode_ci to match items.name'
-            );
+            $this->assertStringContainsString($this->itemNameJoin(), $sql, 'items-by-name join must compare the two names the way items.name is compared');
         }
     }
 
@@ -849,11 +857,7 @@ class StatsGenerationServiceTest extends TestCase
 
         $this->assertNotEmpty($joins, 'Expected weight regeneration to run the items-by-name join');
         foreach ($joins as $sql) {
-            $this->assertStringContainsString(
-                '`i`.`name` = `bi`.`name` COLLATE utf8mb4_unicode_ci',
-                $sql,
-                'items-by-name join must force utf8mb4_unicode_ci to match items.name'
-            );
+            $this->assertStringContainsString($this->itemNameJoin(), $sql, 'items-by-name join must compare the two names the way items.name is compared');
         }
     }
 
@@ -864,10 +868,16 @@ class StatsGenerationServiceTest extends TestCase
      */
     public function test_every_generated_type_is_a_legal_stats_type_value(): void
     {
-        $column = DB::selectOne(
-            "SELECT COLUMN_TYPE AS t FROM information_schema.COLUMNS
-             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stats' AND COLUMN_NAME = 'type'"
-        );
+        // The legal values are the ENUM on MySQL and the CHECK constraint that replaces it on PostgreSQL.
+        $column = DB::connection()->getDriverName() === 'pgsql'
+            ? DB::selectOne(
+                "SELECT pg_get_constraintdef(oid) AS t FROM pg_constraint
+                 WHERE conrelid = 'stats'::regclass AND conname = 'stats_type_check'"
+            )
+            : DB::selectOne(
+                "SELECT COLUMN_TYPE AS t FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stats' AND COLUMN_NAME = 'type'"
+            );
         preg_match_all("/'([^']+)'/", $column->t, $m);
         $allowed = $m[1];
 

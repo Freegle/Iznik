@@ -563,7 +563,7 @@ class GroupPostIngestionServiceTest extends TestCase
             'fromuser'  => $user->id,
             'subject'   => 'OFFER: Already ingested',
             'textbody'  => 'body',
-            'source'    => 'TN-API',
+            'source'    => Message::SOURCE_EMAIL,
             'tnpostid'  => $postId,
             'date'      => now(),
         ]);
@@ -1471,7 +1471,7 @@ class GroupPostIngestionServiceTest extends TestCase
             'fromuser' => $user->id,
             'subject' => 'OFFER: Already ingested',
             'textbody' => 'body',
-            'source' => 'TN-API',
+            'source'    => Message::SOURCE_EMAIL,
             'tnpostid' => $postId,
             'date' => now(),
         ]);
@@ -1599,7 +1599,7 @@ class GroupPostIngestionServiceTest extends TestCase
             'fromuser' => $user->id,
             'subject' => 'OFFER: Electric sander',
             'textbody' => 'body',
-            'source' => 'TN-API',
+            'source'    => Message::SOURCE_EMAIL,
             'tnpostid' => 'tn-ctx-orig-'.uniqid(),
             'date' => now()->subDays(2),
             'lat' => 55.9533,
@@ -1971,7 +1971,7 @@ class GroupPostIngestionServiceTest extends TestCase
 
         // The log insert fails: nothing of the join may be left behind.
         DB::listen(function ($query) {
-            if (str_starts_with($query->sql, 'insert into `logs`')
+            if (preg_match('/^insert into [`"]logs[`"]/', $query->sql) === 1
                 && in_array(GroupPostIngestionService::JOIN_LOG_UNADDRESSED, $query->bindings, true)) {
                 throw new \RuntimeException('log insert failed');
             }

@@ -2,6 +2,9 @@
 
 namespace App\Services\Ripple;
 
+use App\Database\Expressions\Greatest;
+use App\Database\Expressions\InsertedValue;
+use App\Database\Sql;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -34,12 +37,14 @@ class ReachMemberQueueService
         // A join never replaces another reason: the drain records a move, a return or a
         // switch to immediate mail against the member, and a join needs nothing recorded.
         // The time only moves forward. iznik-server-go's reachqueue writes the same rule.
-        // keep-raw: an upsert cannot make its update depend on the row's present values.
+        $table = 'rippling_reach_member_pending';
+        $newReason = Sql::render(new InsertedValue('reason'));
         DB::statement(
-            "INSERT INTO rippling_reach_member_pending (userid, reason, added) VALUES (?, ?, ?)
-             ON DUPLICATE KEY UPDATE
-                 reason = IF(VALUES(reason) = 'joined', reason, VALUES(reason)),
-                 added = GREATEST(added, VALUES(added))",
+            "INSERT INTO {$table} (userid, reason, added) VALUES (?, ?, ?) ".
+            Sql::onDuplicateKeyUpdate(['userid'], [], [
+                "reason = CASE WHEN {$newReason} = 'joined' THEN {$table}.reason ELSE {$newReason} END",
+                'added = '.Sql::render(new Greatest("{$table}.added", new InsertedValue('added'))),
+            ]),
             [$userid, $reason, $at ?? now()]
         );
     }

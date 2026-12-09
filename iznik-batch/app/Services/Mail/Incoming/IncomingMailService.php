@@ -19,6 +19,7 @@ use App\Services\ItemService;
 use App\Services\Ripple\RippleReplyService;
 use App\Services\SpatialQueryService;
 use App\Services\UnsubscribeService;
+use App\Support\Savepoint;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -3330,10 +3331,9 @@ class IncomingMailService
 
             // INSERT IGNORE: a redelivery of the same email for the same group must be a
             // no-op, not an error. (msgid, groupid) is unique on messages_groups.
-            DB::statement(
-                'INSERT IGNORE INTO messages_groups (msgid, groupid, msgtype, collection, arrival) VALUES (?, ?, ?, ?, ?)',
-                [$msgid, $group->id, $type, $collection, now()]
-            );
+            DB::table('messages_groups')->insertOrIgnore([
+                'msgid' => $msgid, 'groupid' => $group->id, 'msgtype' => $type, 'collection' => $collection, 'arrival' => now(),
+            ]);
 
             $messageId = ($email->messageId ?? (microtime(true).'@'.config('freegle.mail.user_domain', 'users.ilovefreegle.org'))).'-'.$group->id;
 
@@ -3456,8 +3456,11 @@ class IncomingMailService
         }
 
         try {
-            $user->tnuserid = $tnUserId;
-            $user->save();
+            // Under a savepoint: PostgreSQL ends the transaction a refused statement is in.
+            Savepoint::around(function () use ($user, $tnUserId) {
+                $user->tnuserid = $tnUserId;
+                $user->save();
+            });
         } catch (UniqueConstraintViolationException) {
             $user->tnuserid = null;
             Log::warning('TN user id on a Subscribe mail is held by another account', [

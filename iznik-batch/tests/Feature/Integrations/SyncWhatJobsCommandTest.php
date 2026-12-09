@@ -37,7 +37,7 @@ class SyncWhatJobsCommandTest extends TestCase
             }
             public function sync(bool $dryRun = false): array
             {
-                $srid = config('freegle.srid', 3857);
+                $srid = config('freegle.srid', config('freegle.srid'));
                 $geocodeCache = [];
                 // Match production sync(): feed1 → format 1, feed2 → format 2.
                 // parseFeed is now a generator; stream both feeds through
@@ -298,7 +298,7 @@ class SyncWhatJobsCommandTest extends TestCase
         $this->assertTrue($result['dry_run']);
         $this->assertEquals(0, $result['inserted']);
         $this->assertFalse(
-            DB::select("SHOW TABLES LIKE 'jobs_new'") !== [],
+            \Illuminate\Support\Facades\Schema::hasTable('jobs_new'),
             'jobs_new should not exist after dry-run'
         );
     }
@@ -340,7 +340,7 @@ class SyncWhatJobsCommandTest extends TestCase
     public function test_sync_refuses_to_swap_when_zero_jobs_parsed(): void
     {
         // Pre-seed the live jobs table with rows that must not be wiped.
-        $srid = config('freegle.srid', 3857);
+        $srid = config('freegle.srid', config('freegle.srid'));
         $geom = WhatJobsService::boxPoly(53.8, -1.55, 53.9, -1.45);
         $before = DB::table('jobs')->count();
         for ($i = 0; $i < 5; $i++) {
@@ -380,7 +380,7 @@ class SyncWhatJobsCommandTest extends TestCase
     {
         // A failed download or a feed that parses to almost nothing must not replace the table.
         config(['freegle.whatjobs.min_swap_jobs' => 5]);
-        $srid = config('freegle.srid', 3857);
+        $srid = config('freegle.srid');
         $geom = WhatJobsService::boxPoly(53.8, -1.55, 53.9, -1.45);
         $before = DB::table('jobs')->count();
         $this->seedLiveJobs('guard-drop', 10, $geom, $srid);

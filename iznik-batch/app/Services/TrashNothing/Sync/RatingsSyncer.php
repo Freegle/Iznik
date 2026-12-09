@@ -4,6 +4,7 @@ namespace App\Services\TrashNothing\Sync;
 
 use App\Models\Rating;
 use App\Services\LokiService;
+use App\Support\Savepoint;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -67,41 +68,44 @@ class RatingsSyncer
                 }
 
                 try {
-                    // Only an absent/null rating means "deleted" — a falsy but
-                    // present value is a real rating, not a deletion.
-                    if (($rating['rating'] ?? null) !== null) {
-                        $ratingModel = Rating::firstOrNew(['tn_rating_id' => $rating['rating_id']]);
-                        $isNew = !$ratingModel->exists;
-                        if ($isNew) {
-                            $ratingModel->ratee   = $rateeId;
-                            $ratingModel->visible = 1;
-                        }
-                        $ratingModel->rating    = $rating['rating'];
-                        $ratingModel->timestamp = $ratingDate;
-                        Log::info('TN-SYNC-TRACE [WRITE] table=ratings op=upsert where=tn_rating_id=' . $rating['rating_id'] . ' set=ratee=' . $rateeId . ',rating=' . $rating['rating'] . ',timestamp=' . ($ratingDate ?? 'null') . ',visible=1');
-                        if (!$this->dryRun) {
-                            $ratingModel->save();
-                        }
-                        $this->loki->logEvent('tn-sync', 'rating-upsert', [
-                            'action'       => $isNew ? 'insert' : 'update',
-                            'tn_rating_id' => $rating['rating_id'],
-                            'user_id'      => $rateeId,
-                        ]);
-                    } else {
-                        // By TN's id alone, which is unique: a rating filed before a split stays
-                        // on the account it was filed on, which may not be the one resolved now.
-                        Log::info('TN-SYNC-TRACE [WRITE] table=ratings op=delete where=tn_rating_id=' . $rating['rating_id']);
-                        $existing = Rating::where('tn_rating_id', $rating['rating_id'])->first();
-                        if ($existing) {
-                            if (!$this->dryRun) {
-                                $existing->delete();
+                    // A failed write must not spoil an outer transaction: PostgreSQL aborts it without a savepoint.
+                    Savepoint::around(function () use ($rating, $ratingDate, $rateeId) {
+                        // Only an absent/null rating means "deleted" — a falsy but
+                        // present value is a real rating, not a deletion.
+                        if (($rating['rating'] ?? null) !== null) {
+                            $ratingModel = Rating::firstOrNew(['tn_rating_id' => $rating['rating_id']]);
+                            $isNew = !$ratingModel->exists;
+                            if ($isNew) {
+                                $ratingModel->ratee   = $rateeId;
+                                $ratingModel->visible = 1;
                             }
-                            $this->loki->logEvent('tn-sync', 'rating-delete', [
+                            $ratingModel->rating    = $rating['rating'];
+                            $ratingModel->timestamp = $ratingDate;
+                            Log::info('TN-SYNC-TRACE [WRITE] table=ratings op=upsert where=tn_rating_id=' . $rating['rating_id'] . ' set=ratee=' . $rateeId . ',rating=' . $rating['rating'] . ',timestamp=' . ($ratingDate ?? 'null') . ',visible=1');
+                            if (!$this->dryRun) {
+                                $ratingModel->save();
+                            }
+                            $this->loki->logEvent('tn-sync', 'rating-upsert', [
+                                'action'       => $isNew ? 'insert' : 'update',
                                 'tn_rating_id' => $rating['rating_id'],
-                                'user_id'      => (int) $existing->ratee,
+                                'user_id'      => $rateeId,
                             ]);
+                        } else {
+                            // By TN's id alone, which is unique: a rating filed before a split stays
+                            // on the account it was filed on, which may not be the one resolved now.
+                            Log::info('TN-SYNC-TRACE [WRITE] table=ratings op=delete where=tn_rating_id=' . $rating['rating_id']);
+                            $existing = Rating::where('tn_rating_id', $rating['rating_id'])->first();
+                            if ($existing) {
+                                if (!$this->dryRun) {
+                                    $existing->delete();
+                                }
+                                $this->loki->logEvent('tn-sync', 'rating-delete', [
+                                    'tn_rating_id' => $rating['rating_id'],
+                                    'user_id'      => (int) $existing->ratee,
+                                ]);
+                            }
                         }
-                    }
+                    });
                 } catch (\Exception $e) {
                     Log::info('TN-SYNC-TRACE [RATING] id=' . ($rating['rating_id'] ?? 'null') . ' ratee=' . $rateeId . ' rating=' . ($rating['rating'] ?? 'null') . ' action=error');
                     Log::error('TN sync: ratings sync failed', [
