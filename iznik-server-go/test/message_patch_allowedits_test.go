@@ -163,3 +163,34 @@ func TestPatchMessageRefusesModeratedMemberChangingTextInFullEditForm(t *testing
 	assert.Equal(t, "original text", text, "the text is unchanged")
 	assert.Equal(t, "", deadline, "and nothing else was written")
 }
+
+// Only communities the post was posted to are asked. A copy that rippled in to a neighbour has
+// no posting status for the poster there, so it never counts, whatever the neighbour's setting.
+func TestPatchMessageAllowedOnHomeCommunityWhenRippledInCommunityIsStricter(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("allowedits_rippled")
+
+	groupID := CreateTestGroup(t, prefix)
+	neighbour := CreateTestGroup(t, prefix+"_nb")
+	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
+	_, ownerToken := CreateTestSession(t, ownerID)
+	db.Exec("UPDATE memberships SET ourPostingStatus = 'DEFAULT' WHERE userid = ? AND groupid = ?", ownerID, groupID)
+	db.Exec("UPDATE `groups` SET settings = JSON_OBJECT('allowedits', JSON_OBJECT('moderated', 1, 'group', 1)) WHERE id = ?", groupID)
+	db.Exec("UPDATE `groups` SET settings = JSON_OBJECT('allowedits', JSON_OBJECT('moderated', 0, 'group', 1)) WHERE id = ?", neighbour)
+
+	msgID := CreateTestMessage(t, ownerID, groupID, "OFFER: Shelf "+prefix, 55.0, -1.0)
+	db.Exec("UPDATE messages SET textbody = 'original text' WHERE id = ?", msgID)
+	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, autoreposts, rippled_in) "+
+		"VALUES (?, ?, NOW() + INTERVAL 1 HOUR, 'Approved', 0, 1)", msgID, neighbour)
+
+	body := fmt.Sprintf(`{"id":%d,"textbody":"edited text"}`, msgID)
+	req := httptest.NewRequest("PATCH", "/api/message?jwt="+ownerToken, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, 200, resp.StatusCode, "the community the post was posted to allows the edit")
+
+	var text string
+	db.Raw("SELECT textbody FROM messages WHERE id = ?", msgID).Scan(&text)
+	assert.Equal(t, "edited text", text)
+}
