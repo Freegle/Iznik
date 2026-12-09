@@ -68,10 +68,11 @@ URL we publish has no trailing slash; keep the files matching.
 `/disclaimer`, `/help`, `/about` and `/security` wrap their whole body in `<client-only>`,
 because Bootstrap components are not safe to render on the server. A fetch that runs no
 script gets a title and nothing else. A page that has to be read without a browser is
-written in plain HTML and given a route rule so that it is rendered on the server: the
-comparison pages (`/compare/**`), and the child safety standards (`/child-safety`), which
-Google Play fetches when it reviews the apps (see
-[mobile-app.md](mobile-app.md#google-play-policy-declarations)).
+written in plain HTML, so the server renders its words, and given an `isr` route rule in the
+`/**` form so the result is cached: the comparison pages (`/compare/**`), and the child safety
+standards (`/child-safety/**`), which Google Play fetches when it reviews the apps (see
+[mobile-app.md](mobile-app.md#google-play-policy-declarations)). An `isr` rule on a page's exact
+path fails the Netlify build; `.claude/rules/frontend-traps.md` says why.
 
 The post sitemap routes have no `.xml` extension because a Nitro route parameter
 has to be a whole path segment. `/sitemap-posts-:chunk.xml` does not match

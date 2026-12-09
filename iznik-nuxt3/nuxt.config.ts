@@ -278,7 +278,12 @@ export default defineNuxtConfig({
     // it reviews the apps, so the words have to be in the HTML the server sends:
     // rendered on the server and cached like the comparison pages, not drawn in
     // the browser like the other policy pages.
-    '/child-safety': { isr: true },
+    //
+    // The /** is needed although there is one page. An isr page links to its data
+    // file, /child-safety/_payload.js, and the Netlify build fetches that link. A
+    // rule on the exact path does not cover it, the fetch answers 404 and the
+    // whole build fails (tests/unit/config/routeRules.spec.js).
+    '/child-safety/**': { isr: true },
 
     // Sitemaps. The post list turns over as fast as the board does, so it gets the
     // same short window as the posts themselves; the community list barely moves.
