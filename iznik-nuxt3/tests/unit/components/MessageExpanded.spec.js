@@ -409,7 +409,9 @@ describe('MessageExpanded', () => {
             emits: ['hidden'],
           },
           BulkItemsInterest: {
-            template: '<div class="bulk-items-interest" />',
+            template:
+              '<div class="bulk-items-interest" :data-readonly="String(readonly)" />',
+            props: ['readonly'],
           },
           MessageItemList: {
             template: '<div class="message-item-list" />',
@@ -1642,6 +1644,29 @@ describe('MessageExpanded', () => {
       expect(wrapper.find('.bulk-items-interest').exists()).toBe(true)
       expect(wrapper.find('.message-item-list').exists()).toBe(false)
       expect(wrapper.find('.reply-button').text()).toBe('Register interest')
+    })
+
+    it('lists the items of a clearance without pick controls for a member who cannot reply', async () => {
+      mockFromme.value = false
+      mockMessage.value.bulkcount = 2
+      mockMessage.value.bulkitems = items
+      mockMessage.value.replyeligible = false
+      mockMessage.value.replyrefused = true
+      const wrapper = await createWrapper({ replyable: true })
+      expect(wrapper.find('.bulk-items-interest').exists()).toBe(true)
+      expect(
+        wrapper.find('.bulk-items-interest').attributes('data-readonly')
+      ).toBe('true')
+    })
+
+    it('offers the pick controls of a clearance to a member who can reply', async () => {
+      mockFromme.value = false
+      mockMessage.value.bulkcount = 2
+      mockMessage.value.bulkitems = items
+      const wrapper = await createWrapper({ replyable: true })
+      expect(
+        wrapper.find('.bulk-items-interest').attributes('data-readonly')
+      ).toBe('false')
     })
 
     it('shows an automatically split post as a list and replies to it as usual', async () => {
