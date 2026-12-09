@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -219,4 +220,22 @@ func TestBulkCompletionTakenCarriesTheMarkAndIsNotFeedback(t *testing.T) {
 			assert.NotEqual(t, float64(msgID), m["id"], "the Happiness list leaves the post out")
 		}
 	}
+}
+
+// Completion and put-back decide from availablenow. A read outside a transaction goes to the
+// read replica in production, which can answer with the value from before the write, and an
+// unlocked read lets a completion and a put-back of one post overlap. The test database has no
+// replica, so a call cannot show the difference: this reads the source and fails if the read
+// of availablenow is not made on the transaction's connection with a lock on the post.
+func TestBulkOutcomeReadsAvailableNowInsideTheTransactionWithALock(t *testing.T) {
+	body := uxFunctionBody(t, "../message/bulkEdit.go", "recordBulkOutcomeIfComplete")
+	txStart := strings.Index(body, "db.Transaction(")
+	read := strings.Index(body, `Select("availablenow")`)
+	require.GreaterOrEqual(t, txStart, 0, "the transaction was not found")
+	require.GreaterOrEqual(t, read, 0, "the read of availablenow was not found")
+	assert.Less(t, txStart, read, "the read of availablenow comes after the transaction starts")
+
+	line := body[strings.LastIndex(body[:read], "\n")+1 : read+strings.Index(body[read:], "\n")]
+	assert.Contains(t, line, "tx.", "the read is made on the transaction")
+	assert.Contains(t, line, "clause.Locking", "the read locks the post's row")
 }
