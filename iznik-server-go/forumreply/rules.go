@@ -235,10 +235,15 @@ func hasMention(text string) bool {
 // is the label of a markdown link, never markup.
 func hasForumMarkup(text string) bool {
 	for _, loc := range bracketRe.FindAllStringIndex(text, -1) {
+		content := text[loc[0]+1 : loc[1]-1]
+		// A closing tag is markup wherever it stands, even before "(": the forum shows no tag without
+		// its closing tag, so refusing every one of them leaves nothing that can take effect.
+		if strings.HasPrefix(content, "/") && bbBareRe.MatchString(content) {
+			return true
+		}
 		if loc[1] < len(text) && text[loc[1]] == '(' {
 			continue
 		}
-		content := text[loc[0]+1 : loc[1]-1]
 		if bbBareRe.MatchString(content) || bbValueRe.MatchString(content) || bbAttributeRe.MatchString(content) {
 			return true
 		}

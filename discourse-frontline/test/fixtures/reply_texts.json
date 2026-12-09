@@ -661,6 +661,18 @@
       "text": "visit café.com today",
       "authorTeam": false,
       "ok": false
+    },
+    {
+      "name": "a closing tag before a link target",
+      "text": "[b ]bold[/b](https://www.ilovefreegle.org/help)",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "an opening tag with a space and no closing tag",
+      "text": "[quote ]words with no closing tag",
+      "authorTeam": false,
+      "ok": true
     }
   ]
 }

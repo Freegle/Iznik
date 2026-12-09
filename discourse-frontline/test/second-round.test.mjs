@@ -283,3 +283,12 @@ test('only ASCII letters are folded when a top-level name or our own domain is m
   assert.equal(check('visit cafe\u0301.com today').drop, 'link-not-allowed')
   assert.equal(check('You could email SUPPORT@ILOVEFREEGLE.ORG about it.', true).drop, 'support-to-insider')
 })
+
+test('a closing forum tag is markup even before a link target', () => {
+  const cfg = { supportAddress: 'support@ilovefreegle.org', linkHosts: ['www.ilovefreegle.org'] }
+  const check = (text) => checkDraft({ text, post: { text: 'x' }, cfg })
+  assert.equal(check('[b ]bold[/b](https://www.ilovefreegle.org/help)').drop, 'bbcode')
+  assert.equal(check('[/quote](https://www.ilovefreegle.org/help)').drop, 'bbcode')
+  assert.equal(check('[quote ]words with no closing tag').ok, true)
+  assert.equal(check('The [Code of conduct](https://www.ilovefreegle.org/help) covers this.').ok, true)
+})
