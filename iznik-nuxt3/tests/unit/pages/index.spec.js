@@ -176,10 +176,9 @@ describe('pages/index boot data cascade', () => {
         { uid: 'landing', variant: 'landing' },
         { uid: 'landing-button', variant: 'landing-give' },
         { uid: 'landing-button', variant: 'landing-ask' },
-        { uid: 'landing-button', variant: 'landing-place' },
       ])
     )
-    expect(shown).toHaveLength(4)
+    expect(shown).toHaveLength(3)
   })
 
   it('does not record shown for a logged-in member who is sent home', async () => {

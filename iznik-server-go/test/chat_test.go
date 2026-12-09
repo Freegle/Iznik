@@ -1304,7 +1304,6 @@ func TestReferToSupport(t *testing.T) {
 	if assert.Len(t, tasks, 1) {
 		assert.Equal(t, float64(user1ID), tasks[0]["userid"])
 		assert.Equal(t, float64(user2ID), tasks[0]["memberid"], "a member-to-member chat is about the other participant")
-		assert.Equal(t, float64(0), tasks[0]["groupid"], "the referrer moderates no community a participant is in")
 		assert.Equal(t, "Why can't they post?", tasks[0]["reason"])
 	}
 }

@@ -567,7 +567,10 @@ export const useComposeStore = defineStore('compose', {
     },
     setPostcode(postcode) {
       console.log('Set postcode', postcode?.name)
-      if (postcode) {
+      if (!postcode) {
+        // Cleared by the member.
+        this.postcode = null
+      } else {
         this.postcode = { ...postcode }
       }
     },

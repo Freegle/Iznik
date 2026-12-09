@@ -117,22 +117,10 @@ describe('compose store', () => {
       logSpy.mockRestore()
     })
 
-    it('does nothing when passed a falsy postcode', () => {
-      const store = useComposeStore()
-      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
-      store.setPostcode(null)
-      expect(store.postcode).toBeNull()
-      logSpy.mockRestore()
-    })
-
     it('empties the stored postcode when it is cleared', () => {
       const store = useComposeStore()
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
-      store.setPostcode({
-        id: 1,
-        name: 'AB1 2CD',
-        groupsnear: [{ id: 5, nameshort: 'Test', namedisplay: 'Test Freegle' }],
-      })
+      store.setPostcode({ id: 1, name: 'AB1 2CD' })
       expect(store.postcodeValid).toBeTruthy()
 
       store.setPostcode(null)

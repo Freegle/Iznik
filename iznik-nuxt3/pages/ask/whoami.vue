@@ -161,8 +161,6 @@ const emailBelongsToSomeoneElse = ref(false)
 const {
   messageValid,
   postcodeValid,
-  noGroups,
-  closed,
   loggedIn,
   emailIsntOurs,
   submitting,
@@ -177,8 +175,6 @@ const canPost = makeCanSubmit({
   emailValid,
   emailBelongsToSomeoneElse,
   postcodeValid,
-  closed,
-  noGroups,
   requirePostcode: true,
 })
 
@@ -196,12 +192,6 @@ const blockedReason = computed(() => {
   }
   if (!postcodeValid.value) {
     return 'Please go back and enter your postcode.'
-  }
-  if (closed.value) {
-    return "Sorry, the community near your postcode is closed, so you can't post to it. Please go back and check your postcode."
-  }
-  if (noGroups.value) {
-    return "Sorry, there's no community near your postcode. Please go back and check it."
   }
   return null
 })

@@ -194,8 +194,6 @@ const blockedLabel = computed(() => {
   if (deleted.value) return "Can't post yet"
   if (!messageValid.value) return 'Add your item first'
   if (!postcodeValid.value) return 'Enter postcode to continue'
-  if (closed.value) return 'Community is closed'
-  if (noGroups.value) return 'No community nearby'
   return 'Enter email to continue'
 })
 

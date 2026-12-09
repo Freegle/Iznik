@@ -60,8 +60,6 @@ vi.mock('~/composables/useCompose', async () => {
     setup: async () => ({
       messageValid: ref(true),
       postcodeValid: ref(state.postcodeValid),
-      noGroups: ref(state.noGroups),
-      closed: ref(state.closed),
       loggedIn: ref(true),
       emailIsntOurs: ref(false),
       submitting: ref(false),
@@ -104,8 +102,6 @@ async function mountPage() {
 describe('give/whoami: the post button', () => {
   beforeEach(() => {
     state.postcodeValid = true
-    state.noGroups = false
-    state.closed = false
     state.deleted = false
   })
 
@@ -121,32 +117,6 @@ describe('give/whoami: the post button', () => {
     const wrapper = await mountPage()
 
     expect(wrapper.find('.next-btn').attributes('disabled')).toBeDefined()
-  })
-
-  it('is disabled when the community is closed', async () => {
-    state.closed = true
-
-    const wrapper = await mountPage()
-
-    expect(wrapper.find('.next-btn').attributes('disabled')).toBeDefined()
-  })
-
-  it('is disabled when there is no community nearby', async () => {
-    state.noGroups = true
-
-    const wrapper = await mountPage()
-
-    expect(wrapper.find('.next-btn').attributes('disabled')).toBeDefined()
-  })
-
-  it('says why it is disabled when the community is closed', async () => {
-    state.closed = true
-
-    const wrapper = await mountPage()
-
-    expect(wrapper.text()).toContain(
-      'the community near your postcode is closed'
-    )
   })
 
   it('says why it is disabled when there is no valid postcode', async () => {
