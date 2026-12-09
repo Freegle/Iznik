@@ -118,8 +118,8 @@ final class TnChatMessage
     }
 
     /**
-     * The text as TN's email gives it: what the member wrote, then a link to each photo. The email
-     * path stores a photo as the link TN puts in the text (plan, Q9), and so does this one.
+     * The text to store: what the member wrote, then a link to each photo, one a line. TN's email
+     * has one link instead, to a page on TN with all of them, which the feed does not give.
      */
     public function body(): string
     {
@@ -134,7 +134,7 @@ final class TnChatMessage
 
     /**
      * The same record with its email's subject and text, and the address read again with the subject.
-     * No photos, because the email's text already has the links to them.
+     * No photos, because the email's text already has its link to them.
      */
     public function withSubjectAndText(?string $subject, string $text): self
     {

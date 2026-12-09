@@ -257,6 +257,7 @@ class TNChatParityCheckCommand extends Command
             'drops_agree' => ['Drops per reason that agree', false],
             'drops_explained' => ['Drops only one path makes, not compared', false],
             'explained' => ['Explained: the TN id rule (3.1), or a change to the email path\'s row since it was written', false],
+            'photo_links' => ['Photos: the email links to a page of them on TN, the record to each one', false],
             'email_extra_text' => ['The email had more text than the record', false],
             'unverifiable' => ['Could not be compared', false],
             'shared_message_id' => ['Mails sharing a Message-ID, so one raw copy is linked to several chat messages', false],

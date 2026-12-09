@@ -238,7 +238,10 @@ class ChatParityChecker
         $differences = $this->differences($row, $api, $plan);
 
         $textDiff = array_search('text', $differences, true);
-        if ($textDiff !== false && $this->emailHasExtraText($row['message'], $apiText)) {
+        if ($textDiff !== false && $this->differsOnlyInPhotoLinks($row['message'], $apiText, $record->photos)) {
+            unset($differences[$textDiff]);
+            $report->note('photo_links', $ids);
+        } elseif ($textDiff !== false && $this->emailHasExtraText($row['message'], $apiText)) {
             unset($differences[$textDiff]);
             $report->note('email_extra_text', $ids);
         }
@@ -502,6 +505,27 @@ class ChatParityChecker
             'review_required' => $row['review_required'],
             'report_reason' => $row['report_reason'],
         ];
+    }
+
+    /**
+     * The same text, then the API path's link to each photo against what the email ends with, one
+     * "Photos:" link to a page on TN with all of them. An accepted difference (plan, decision 10).
+     *
+     * @param  list<string>  $photos
+     */
+    private function differsOnlyInPhotoLinks(string $emailText, string $apiText, array $photos): bool
+    {
+        $links = implode("\n", $photos);
+        $api = ChatIngestPlan::normaliseText($apiText);
+        if ($photos === [] || !str_ends_with($api, $links)) {
+            return false;
+        }
+
+        $written = rtrim(substr($api, 0, -strlen($links)));
+        $email = ChatIngestPlan::normaliseText($emailText);
+
+        return str_starts_with($email, $written)
+            && preg_match('#^\s*Photos: https?://(www\.)?trashnothing\.com/pics/\S+$#', substr($email, strlen($written))) === 1;
     }
 
     /** The email had more text than the API: reported apart, because it is not lost text. */
