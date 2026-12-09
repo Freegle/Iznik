@@ -93,3 +93,16 @@ func TestClipReachForRejectedGroupKeepsRowWhenHomeCopyIsPending(t *testing.T) {
 	require.Equal(t, int64(1), reachRowCount(mid), "a Pending home copy is still a live post")
 	assert.Equal(t, 1, rejectedRecorded(mid, rejecting), "and the rejecting community stays recorded")
 }
+
+// A home copy in the Rejected collection that is not deleted counts as live, since the poster can edit and resend
+// it, so the reach row and the rejecting community stay recorded.
+func TestClipReachForRejectedGroupKeepsRowWhenHomeCopyIsInTheRejectedCollection(t *testing.T) {
+	db := database.DBConn
+	mid, rejecting, _ := clipEmptyFixture(t, "clipempty_rejected")
+	db.Exec("UPDATE messages_groups SET collection = 'Rejected' WHERE msgid = ? AND rippled_in = 0", mid)
+
+	message.ClipReachForRejectedGroup(db, mid, rejecting)
+
+	require.Equal(t, int64(1), reachRowCount(mid), "a Rejected home copy that is not deleted is a live post")
+	assert.Equal(t, 1, rejectedRecorded(mid, rejecting), "and the rejecting community stays recorded")
+}
