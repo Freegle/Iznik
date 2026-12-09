@@ -372,18 +372,18 @@ func reachNodeDebugRun(lat, lng, minutes float64, target NodeID, engine *ReachEn
 		fmt.Printf("  junction oi=%d leaf=%d originArr=%v\n", oi, engine.Part.LeafAt(oi), lbl.OriginArr[oi])
 		fmt.Printf("  junctionArrival=%.3f seedArrival(stored path)=%.3f\n", engine.junctionArrival(lbl, target), engine.seedArrival(lbl, target))
 	} else {
-		a, b := ov.ChainA(target), ov.ChainEndB[target]
-		fmt.Printf("  chain node: endA=%d offA=%.3f endB=%d offB=%.3f\n", a, offOf(ov.OffFromA[target]), b, offOf(ov.OffFromB[target]))
+		a, b := ov.ChainA(target), ov.ChainB(target)
+		fmt.Printf("  chain node: endA=%d offA=%.3f endB=%d offB=%.3f\n", a, offOf(ov.OffRawA(target)), b, offOf(ov.OffRawB(target)))
 		if a != 0 {
-			fmt.Printf("  arr(endA)=%.3f (+offA=%.3f) trueA=%.3f\n", engine.junctionArrival(lbl, a), engine.junctionArrival(lbl, a)+offOf(ov.OffFromA[target]), dist[a])
+			fmt.Printf("  arr(endA)=%.3f (+offA=%.3f) trueA=%.3f\n", engine.junctionArrival(lbl, a), engine.junctionArrival(lbl, a)+offOf(ov.OffRawA(target)), dist[a])
 		}
 		if b != 0 {
-			fmt.Printf("  arr(endB)=%.3f (+offB=%.3f) trueB=%.3f\n", engine.junctionArrival(lbl, b), engine.junctionArrival(lbl, b)+offOf(ov.OffFromB[target]), dist[b])
+			fmt.Printf("  arr(endB)=%.3f (+offB=%.3f) trueB=%.3f\n", engine.junctionArrival(lbl, b), engine.junctionArrival(lbl, b)+offOf(ov.OffRawB(target)), dist[b])
 		}
 		if o := lbl.originChain; o != 0 {
 			fmt.Printf("  originChain=%d sameChain=%v oA=%.3f vA=%.3f oB=%.3f vB=%.3f\n", o,
-				ov.ChainA(o) == ov.ChainA(target) && ov.ChainEndB[o] == ov.ChainEndB[target],
-				offOf(ov.OffFromA[o]), offOf(ov.OffFromA[target]), offOf(ov.OffFromB[o]), offOf(ov.OffFromB[target]))
+				ov.ChainA(o) == ov.ChainA(target) && ov.ChainB(o) == ov.ChainB(target),
+				offOf(ov.OffRawA(o)), offOf(ov.OffRawA(target)), offOf(ov.OffRawB(o)), offOf(ov.OffRawB(target)))
 		}
 	}
 	fmt.Printf("  engine live=%.3f\n", engine.ArrivalAtBaseNode(lbl, target))
@@ -404,7 +404,7 @@ func reachNodeDebugRun(lat, lng, minutes float64, target NodeID, engine *ReachEn
 	}
 	for i := start; i >= 0; i-- {
 		v := path[i]
-		fmt.Printf("    base=%d oi=%d chainA/B=%d/%d true=%.3f\n", v, ov.IdxOf(v), ov.ChainA(v), ov.ChainEndB[v], dist[v])
+		fmt.Printf("    base=%d oi=%d chainA/B=%d/%d true=%.3f\n", v, ov.IdxOf(v), ov.ChainA(v), ov.ChainB(v), dist[v])
 	}
 }
 

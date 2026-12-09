@@ -798,7 +798,7 @@ func (e *ReachEngine) ArrivalAtBaseNodeM(lbl *ReachLabels, v NodeID) (float32, f
 			}
 		}
 	}
-	if b, offB, okB := e.Ov.ChainEndB[v], float32(0), false; func() bool { offB, okB = e.Ov.OffB(v); return b != 0 && okB }() {
+	if b, offB, okB := e.Ov.ChainB(v), float32(0), false; func() bool { offB, okB = e.Ov.OffB(v); return b != 0 && okB }() {
 		if jb, jm := e.junctionArrivalM(lbl, b); jb+offB < best {
 			best = jb + offB
 			bestM = f32Inf
@@ -814,7 +814,7 @@ func (e *ReachEngine) ArrivalAtBaseNodeM(lbl *ReachLabels, v NodeID) (float32, f
 	// join the same junction pair (found by the UK sweep: a circular lane in
 	// Aberdeenshire) — so walk the origin's actual chain to confirm v is on
 	// it and price the hop-exact departure cost.
-	if o := lbl.originChain; o != 0 && e.Ov.ChainA(o) == e.Ov.ChainA(v) && e.Ov.ChainEndB[o] == e.Ov.ChainEndB[v] {
+	if o := lbl.originChain; o != 0 && e.Ov.ChainA(o) == e.Ov.ChainA(v) && e.Ov.ChainB(o) == e.Ov.ChainB(v) {
 		if c, cm := sameChainDepartCostM(e.G, e.Ov, o, v); c >= 0 && lbl.seedBase+c < best {
 			best = lbl.seedBase + c
 			bestM = cm

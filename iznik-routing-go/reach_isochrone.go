@@ -76,39 +76,7 @@ func (e *ReachEngine) ReachedNodes(lbl *ReachLabels, limit float32) map[NodeID]f
 		}
 	}
 
-	// Chain interiors: every absorbed node's arrival is its best reachable
-	// end-junction arrival plus the contraction's stored end→node offset.
-	// One linear pass, no search.
-	for vi := 1; vi < len(e.Ov.Ref); vi++ {
-		v := NodeID(vi)
-		a := e.Ov.ChainA(v)
-		if a == 0 {
-			continue
-		}
-		best := f32Inf
-		if offA, okA := e.Ov.OffA(NodeID(v)); okA {
-			if ja, ok := out[a]; ok {
-				if c := ja + offA; c < best {
-					best = c
-				}
-			}
-		}
-		if b := e.Ov.ChainEndB[v]; b != 0 {
-			if offB, okB := e.Ov.OffB(NodeID(v)); okB {
-				if jb, ok := out[b]; ok {
-					if c := jb + offB; c < best {
-						best = c
-					}
-				}
-			}
-		}
-		if best <= limit {
-			id := NodeID(v)
-			if cur, ok := out[id]; !ok || best < cur {
-				out[id] = best
-			}
-		}
-	}
+	e.Ov.expandChains(out, limit)
 
 	// A mid-chain ORIGIN reaches its own chain segment directly (before any
 	// junction): the flat search seeds there, so must we.
@@ -117,6 +85,47 @@ func (e *ReachEngine) ReachedNodes(lbl *ReachLabels, limit float32) map[NodeID]f
 	}
 
 	return out
+}
+
+// expandChains adds every chain node's arrival to out, given the junction
+// arrivals already in it.
+func (ov *Overlay) expandChains(out map[NodeID]float32, limit float32) {
+	// Chain interiors: every absorbed node's arrival is its best reachable
+	// end-junction arrival plus the contraction's stored end→node offset.
+	// One linear pass, no search.
+	// The chain tables hold only the nodes the drive graph uses, in node order,
+	// so the pass walks them in step with Ref.
+	k := 0
+	for vi := 1; vi < len(ov.Ref); vi++ {
+		r := ov.Ref[vi]
+		if r&refAbsorbed == 0 || r == refDropped {
+			continue
+		}
+		v := NodeID(vi)
+		a := NodeID(r &^ refAbsorbed)
+		rawA, rawB, b := ov.offA[k], ov.offB[k], ov.chainB[k]
+		k++
+		best := f32Inf
+		if rawA != offUnusable {
+			if ja, ok := out[a]; ok {
+				if c := ja + float32(rawA)/10; c < best {
+					best = c
+				}
+			}
+		}
+		if b != 0 && rawB != offUnusable {
+			if jb, ok := out[b]; ok {
+				if c := jb + float32(rawB)/10; c < best {
+					best = c
+				}
+			}
+		}
+		if best <= limit {
+			if cur, ok := out[v]; !ok || best < cur {
+				out[v] = best
+			}
+		}
+	}
 }
 
 // refineOriginChain overlays the direct along-chain arrivals from a mid-chain

@@ -50,6 +50,29 @@ func writeSlice[T any](w io.Writer, s []T) error {
 	return err
 }
 
+// writeChainTable writes one per-node chain table in the snapshot layout: a
+// length of len(ov.Ref) and one value per base node, without building the whole
+// array in memory.
+func writeChainTable[T any](w io.Writer, ov *Overlay, get func(NodeID) T) error {
+	n := len(ov.Ref)
+	if err := binary.Write(w, binary.LittleEndian, uint64(n)); err != nil {
+		return err
+	}
+	const chunk = 1 << 16
+	buf := make([]T, 0, chunk)
+	for v := 0; v < n; v++ {
+		buf = append(buf, get(NodeID(v)))
+		if len(buf) == chunk || v == n-1 {
+			sz := int(unsafe.Sizeof(buf[0]))
+			if _, err := w.Write(unsafe.Slice((*byte)(unsafe.Pointer(&buf[0])), len(buf)*sz)); err != nil {
+				return err
+			}
+			buf = buf[:0]
+		}
+	}
+	return nil
+}
+
 func readSlice[T any](r io.Reader) ([]T, error) {
 	var t T
 	sz := int(unsafe.Sizeof(t))
@@ -106,13 +129,16 @@ func SaveReachSnapshot(path string, g *Graph, ov *Overlay) error {
 	if err := writeSlice(w, ov.Edges); err != nil {
 		return err
 	}
-	if err := writeSlice(w, ov.ChainEndB); err != nil {
+	// The file keeps the version 2 layout: one chain table entry per base
+	// node, with the dropped ones written as empty. The compact tables are
+	// derived again at load.
+	if err := writeChainTable(w, ov, func(v NodeID) NodeID { return ov.ChainB(v) }); err != nil {
 		return err
 	}
-	if err := writeSlice(w, ov.OffFromA); err != nil {
+	if err := writeChainTable(w, ov, ov.OffRawA); err != nil {
 		return err
 	}
-	if err := writeSlice(w, ov.OffFromB); err != nil {
+	if err := writeChainTable(w, ov, ov.OffRawB); err != nil {
 		return err
 	}
 	if err := w.Flush(); err != nil {
@@ -174,13 +200,16 @@ func LoadReachSnapshot(path string) (*Graph, *Overlay, error) {
 	if ov.Edges, err = readSlice[OverlayEdge](r); err != nil {
 		return nil, nil, err
 	}
-	if ov.ChainEndB, err = readSlice[NodeID](r); err != nil {
+	endB, err := readSlice[NodeID](r)
+	if err != nil {
 		return nil, nil, err
 	}
-	if ov.OffFromA, err = readSlice[uint16](r); err != nil {
+	offA, err := readSlice[uint16](r)
+	if err != nil {
 		return nil, nil, err
 	}
-	if ov.OffFromB, err = readSlice[uint16](r); err != nil {
+	offB, err := readSlice[uint16](r)
+	if err != nil {
 		return nil, nil, err
 	}
 
@@ -190,6 +219,11 @@ func LoadReachSnapshot(path string) (*Graph, *Overlay, error) {
 	n := g.NodeCount()
 	g.Grid = buildGrid(g.Nodes)
 	g.DriveSnappable = computeDriveSnappable(g)
+	// Keep chain table entries only for the nodes the drive graph uses.
+	tc := time.Now()
+	ov.compactChains(endB, offA, offB, g.DriveSnappable)
+	log.Printf("reach: chain tables compacted in %v", time.Since(tc).Round(time.Millisecond))
+	endB, offA, offB = nil, nil, nil
 	log.Printf("reach: snapshot loaded from %s in %v (%d nodes, %d overlay junctions)",
 		path, time.Since(start).Round(time.Millisecond), n, ov.NodeCount())
 	return g, ov, nil

@@ -111,7 +111,7 @@ func TestOverlayContractsTwoWayChain(t *testing.T) {
 		t.Fatal("C has no chain entry")
 	}
 	// Ends may be recorded either way round depending on which walk claimed.
-	endA, endB := ov.ChainA(c), ov.ChainEndB[c]
+	endA, endB := ov.ChainA(c), ov.ChainB(c)
 	offA, okA := ov.OffA(c)
 	offB, okB := ov.OffB(c)
 	if !okA || !okB {
@@ -386,7 +386,7 @@ func compareOverlayVsBase(t *testing.T, g *Graph, ov *Overlay, lat, lng float64,
 				}
 			}
 		}
-		if b := ov.ChainEndB[id]; b != 0 {
+		if b := ov.ChainB(id); b != 0 {
 			if off, okOff := ov.OffB(id); okOff {
 				if bv, ok := over[ov.IdxOf(b)]; ok && bv+off < got {
 					got = bv + off
@@ -399,7 +399,7 @@ func compareOverlayVsBase(t *testing.T, g *Graph, ov *Overlay, lat, lng float64,
 		// first, so the end must have been reached at a smaller cost.
 		if math.Abs(float64(got-want)) > 1e-2 {
 			t.Fatalf("absorbed node base=%d arrival mismatch: reconstructed %.4f vs base %.4f (ends %d/%d off %.3f/%.3f)",
-				id, got, want, ov.ChainA(id), ov.ChainEndB[id], offOf(ov.OffFromA[id]), offOf(ov.OffFromB[id]))
+				id, got, want, ov.ChainA(id), ov.ChainB(id), offOf(ov.OffRawA(id)), offOf(ov.OffRawB(id)))
 		}
 		checkedC++
 	}
