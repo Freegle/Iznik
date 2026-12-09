@@ -174,3 +174,49 @@ func TestBulkEditThatPutsNothingBackKeepsTheCompletionTaken(t *testing.T) {
 	db.Raw("SELECT available FROM messages_bulk_items WHERE id = ?", deskID).Scan(&available)
 	assert.Equal(t, 0, available, "the Desk is still gone")
 }
+
+// The Taken that completing a clearance adds carries the same mark the expiry jobs write,
+// spelled as the feedback column and the happiness lists spell it, so it is never counted or
+// shown as a member's words.
+func TestBulkCompletionTakenCarriesTheMarkAndIsNotFeedback(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("bmk")
+	groupID := CreateTestGroup(t, prefix)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	_, modToken := CreateTestSession(t, modID)
+	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
+
+	msgID := CreateTestMessage(t, ownerID, groupID, prefix+" Clearance", 55.95, -3.18)
+	deskID := addBulkItem(t, msgID, "Desk", 1, "Good")
+	db.Exec("UPDATE messages SET availablenow = 1 WHERE id = ?", msgID)
+	edit := fmt.Sprintf("edittok_%s_0123456789abcdef", prefix)
+	setEditToken(t, msgID, edit)
+	res := postUpdate(t, edit, map[string]interface{}{"itemid": deskID, "available": false})
+	require.Equal(t, 200, res.StatusCode)
+
+	var row struct {
+		Comments *string
+		Feedback int
+	}
+	db.Raw("SELECT comments, feedback FROM messages_outcomes WHERE msgid = ? AND outcome = ?", msgID, utils.OUTCOME_TAKEN).Scan(&row)
+	require.NotNil(t, row.Comments)
+	assert.Equal(t, "Auto-Expired", *row.Comments, "the mark is spelled as the happiness lists spell it")
+	assert.Equal(t, 0, row.Feedback, "the mark is not feedback")
+
+	work := getSessionWork(t, modToken)
+	assert.Equal(t, float64(0), work["happiness"].(float64), "the moderator's happiness count leaves the mark out")
+
+	url := fmt.Sprintf("/api/memberships?groupid=%d&collection=Happiness&jwt=%s", groupID, modToken)
+	resp, err := getApp().Test(httptest.NewRequest("GET", url, nil), -1)
+	require.NoError(t, err)
+	require.Equal(t, 200, resp.StatusCode)
+	results, _ := parseHappinessResponse(t, resp)
+	for _, r := range results {
+		m, _ := r["message"].(map[string]interface{})
+		if m != nil {
+			assert.NotEqual(t, float64(msgID), m["id"], "the Happiness list leaves the post out")
+		}
+	}
+}
