@@ -3329,6 +3329,10 @@ func patchChangesContent(db *gorm.DB, req patchMessageRequest) bool {
 		db.Table("items i").Select("i.name").
 			Joins("INNER JOIN messages_items mi ON mi.itemid = i.id").
 			Where("mi.msgid = ?", req.ID).Limit(1).Scan(&itemName)
+		// With no item row the form shows the item parsed from the subject.
+		if itemName == "" {
+			itemName = itemFromSubject(stored.Subject)
+		}
 		if *req.Item != itemName {
 			return true
 		}
@@ -3340,7 +3344,10 @@ func patchChangesContent(db *gorm.DB, req patchMessageRequest) bool {
 	if req.Location != nil && *req.Location != "" {
 		var locID uint64
 		db.Table("locations").Select("id").Where("name = ?", *req.Location).Limit(1).Scan(&locID)
-		if locID == 0 || stored.Locationid == nil || locID != *stored.Locationid {
+		// With no stored location the form shows the postcode nearest the stored coordinates.
+		shownFromCoords := stored.Locationid == nil && stored.Lat != nil && stored.Lng != nil &&
+			*req.Location == location.ClosestPostcode(float32(*stored.Lat), float32(*stored.Lng)).Name
+		if !shownFromCoords && (locID == 0 || stored.Locationid == nil || locID != *stored.Locationid) {
 			return true
 		}
 	}
@@ -3355,8 +3362,16 @@ func patchChangesContent(db *gorm.DB, req patchMessageRequest) bool {
 	if req.Attachments != nil {
 		var attIDs []uint64
 		db.Table("messages_attachments").Where("msgid = ?", req.ID).Pluck("id", &attIDs)
+		// The read leaves out an auto-split post's crops, so the form never lists them.
+		crops := map[uint64]bool{}
+		for _, id := range cropAttachmentIDs(db, req.ID) {
+			crops[id] = true
+		}
 		have := map[uint64]bool{}
 		for _, id := range attIDs {
+			if crops[id] {
+				continue
+			}
 			have[id] = true
 		}
 		sent := map[uint64]bool{}
@@ -3375,6 +3390,18 @@ func patchChangesContent(db *gorm.DB, req patchMessageRequest) bool {
 
 	return false
 }
+
+// itemFromSubject is the item name in a subject such as "OFFER: Kettle (Somewhere)", the way the
+// edit form takes it when a post has no item row.
+func itemFromSubject(subject string) string {
+	m := subjectItemRegexp.FindStringSubmatch(subject)
+	if m == nil {
+		return ""
+	}
+	return strings.TrimSpace(m[1])
+}
+
+var subjectItemRegexp = regexp.MustCompile(`(?i)^(?:offer|wanted):\s*(.+?)(?:\s*\(.*\))?\s*$`)
 
 // postIsLive reports whether the post is not deleted and still has an undeleted copy on a
 // community it was posted to (any collection, so a post waiting in Pending counts).
