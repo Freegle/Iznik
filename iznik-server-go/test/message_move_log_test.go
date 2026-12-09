@@ -1,6 +1,10 @@
 package test
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -80,4 +84,53 @@ func TestMoveLogSkipsDeletedCopy(t *testing.T) {
 	}
 	assert.Equal(t, int64(1), count(f.recv), "the live rippled-in copy's community is told")
 	assert.Equal(t, int64(0), count(gone.gid), "the community whose copy was deleted is not")
+}
+
+// moveLogTexts is the text of every Message/Edit row for the post in the community's Messages
+// log (logtype=messages), as the community's moderator is served it.
+func moveLogTexts(t *testing.T, token string, gid, msgID uint64) []string {
+	req := httptest.NewRequest("GET", fmt.Sprintf("/api/modtools/logs?logtype=messages&groupid=%d&jwt=%s", gid, token), nil)
+	resp, err := getApp().Test(req)
+	require.NoError(t, err)
+	require.Equal(t, 200, resp.StatusCode)
+
+	var result map[string]interface{}
+	require.NoError(t, json.Unmarshal(rsp(resp), &result))
+	var texts []string
+	logs, _ := result["logs"].([]interface{})
+	for _, entry := range logs {
+		e, _ := entry.(map[string]interface{})
+		id, _ := e["msgid"].(float64)
+		if e["type"] == "Message" && e["subtype"] == "Edit" && uint64(id) == msgID {
+			text, _ := e["text"].(string)
+			texts = append(texts, text)
+		}
+	}
+	return texts
+}
+
+// A moderator reads the move in the Messages log of the community it left and of the one it went
+// to. An ordinary edit by the poster is logged with no community and stays out of those lists.
+func TestMoveAppearsInMessagesLogOfBothCommunities(t *testing.T) {
+	f := newHomeLockFixture(t, "move_log_view")
+	target := addModCommunity(t, "move_log_view_target")
+	CreateTestMembership(t, f.modHome, target.gid, utils.ROLE_MODERATOR)
+	db := database.DBConn
+
+	var posterID uint64
+	db.Raw("SELECT fromuser FROM messages WHERE id = ?", f.msgID).Scan(&posterID)
+	db.Exec("INSERT INTO logs (timestamp, type, subtype, groupid, user, byuser, msgid, text) VALUES (NOW(), 'Message', 'Edit', 0, ?, ?, ?, 'Message edited')",
+		posterID, posterID, f.msgID)
+
+	status, body := postModAction(t, f.tokHome, f.msgID, "Move", target.gid)
+	require.Equal(t, 200, status, body)
+
+	fromTexts := moveLogTexts(t, f.tokHome, f.home, f.msgID)
+	if assert.Len(t, fromTexts, 1, "only the move is in the community it left") {
+		assert.True(t, strings.HasPrefix(fromTexts[0], "Moved from "), fromTexts[0])
+	}
+	toTexts := moveLogTexts(t, f.tokHome, target.gid, f.msgID)
+	if assert.Len(t, toTexts, 1, "and in the one it went to") {
+		assert.True(t, strings.HasPrefix(toTexts[0], "Moved to "), toTexts[0])
+	}
 }
