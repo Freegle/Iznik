@@ -18,7 +18,6 @@ test('a private message or a category nobody may read is not stored at all', () 
 test('the helper\'s own posts, system posts and small actions are context', () => {
   assert.deepEqual(run('Thanks for asking.', { author: 'Helper' }), { store: true, look: false, why: 'own' })
   assert.equal(run('Welcome!', { author: 'discobot' }).why, 'system')
-  assert.equal(run('closed', { postType: 3 }).why, 'not-a-regular-post')
   assert.equal(run('   ').why, 'empty')
 })
 
@@ -47,8 +46,9 @@ test('three words or fewer that name a problem are looked at', () => {
   assert.deepEqual(run('app keeps crashing'), { store: true, look: true })
 })
 
-test('a picture with no words is looked at', () => {
-  assert.deepEqual(run('', { hasImage: true }), { store: true, look: true })
+test('a picture with no words is context and is not looked at', () => {
+  assert.deepEqual(run('', { hasImage: true }), { store: true, look: false, why: 'empty' })
+  assert.deepEqual(run('Here is the screenshot of the error.', { hasImage: true }), { store: true, look: true })
 })
 
 test('a real question goes through', () => {

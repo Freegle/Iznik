@@ -8,7 +8,7 @@ import { wordCount } from './text.mjs'
 
 const THANKS = /\b(thanks?|thank you|thx|ta|cheers|great|brilliant|perfect|lovely|super|fab|wonderful|excellent|good to know|noted|understood|will do|ok(?:ay)?)\b/i
 // A short post with any of these in it is saying something, however politely.
-const NOT_JUST_THANKS = /\?|n't\b|\b(but|still|not|cannot|again|however|although|though|except|only|problem|issue|broken|wrong|missing|slow|error|fail|how|why|when|where|could|can you|please)\b/i
+const NOT_JUST_THANKS = /\?|n't\b|\b(but|still|not|cannot|again|however|although|though|except|only|problem|issue|broken|wrong|missing|slow|error|fail|how|why|when|where|could|can you|please|can i|could i|also|ask|wondering|any idea|anyone|need|want)\b/i
 
 // Words a report of something broken tends to use. A post with one of these is never
 // settled as a thank-you or as too short to read.
@@ -31,14 +31,19 @@ export function prefilter(post, cfg, { allowed, helperInTopic = false } = {}) {
   if (cfg.skipCategories.includes(post.categoryId)) return { store: false, why: 'category-never-read' }
   if (!allowed?.has(post.categoryId)) return { store: false, why: 'category-not-allowed' }
 
+  // Only regular posts are ever kept. A whisper, a small action ("closed the topic") or a post
+  // the forum has hidden or deleted is not the community's to read, whatever category it is in.
+  if (post.postType !== 1) return { store: false, why: 'not-a-regular-post' }
+  if (post.hidden) return { store: false, why: 'hidden' }
+
   const author = (post.author ?? '').toLowerCase()
-  if (post.postType !== 1) return { store: true, look: false, why: 'not-a-regular-post' }
   if (cfg.botUsername && author === cfg.botUsername) return { store: true, look: false, why: 'own' }
   if (author === 'system' || author === 'discobot') return { store: true, look: false, why: 'system' }
 
   const text = post.text ?? ''
   const words = wordCount(text)
-  if (words === 0 && !post.hasImage) return { store: true, look: false, why: 'empty' }
+  // A picture with no words has nothing to quote and the model cannot see it.
+  if (words === 0) return { store: true, look: false, why: 'empty' }
 
   // Once the helper has spoken in a topic, even a short reply may answer its question.
   if (!helperInTopic) {

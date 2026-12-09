@@ -12,6 +12,7 @@
 
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { createPipeline, storePost } from '../src/pipeline.mjs'
+import { prefilter } from '../src/prefilter.mjs'
 import { rawToParts } from '../src/text.mjs'
 import { getKv, setKv } from '../src/db.mjs'
 
@@ -33,6 +34,7 @@ export function archivePost(r, userId = null) {
     archetype: 'regular',
     text: parts.text,
     hasImage: parts.hasImage,
+    hidden: Boolean(r.hidden),
     quotes: parts.quotes,
   }
 }
@@ -45,12 +47,17 @@ export function archiveForum(rows, clock, categories) {
     return ids.get(name)
   }
   const visible = () => rows.filter((r) => Date.parse(r.at) <= clock().getTime())
-  const named = new Map((categories ?? []).map((c) => [c.id, c.name]))
-  const cats = [...new Set(rows.map((r) => r.cat).filter((c) => c != null))].map((id) => ({ id, name: named.get(id) ?? `Category ${id}`, slug: `c${id}`, restricted: false }))
+  const named = new Map((categories ?? []).map((c) => [c.id, c]))
+  const cats = [...new Set(rows.map((r) => r.cat).filter((c) => c != null))].map((id) => ({ id, name: named.get(id)?.name ?? `Category ${id}`, slug: `c${id}`, restricted: Boolean(named.get(id)?.restricted) }))
   return {
     postsAfter: async (afterId) => visible().filter((r) => r.id > afterId).sort((a, b) => a.id - b.id).map((r) => archivePost(r, idOf(r.user))),
+    postsSince: async (iso) => visible().filter((r) => Date.parse(r.at) >= Date.parse(iso)).sort((a, b) => a.id - b.id).map((r) => archivePost(r, idOf(r.user))),
     latestPostId: async () => Math.max(0, ...visible().map((r) => r.id)),
-    post: async (id) => archivePost(rows.find((r) => r.id === id)),
+    post: async (id) => {
+      const r = rows.find((x) => x.id === id)
+      if (!r) throw Object.assign(new Error(`post ${id} is not in the archive`), { status: 404 })
+      return archivePost(r)
+    },
     categories: async () => cats,
     topic: async () => null,
     search: async () => [],
@@ -79,15 +86,16 @@ const DECIDED = "disposition IN ('none', 'suggested', 'capped', 'error') OR disp
  * @param from     a date: archive rows before it are stored as context and not looked at
  * @param shard    `{index, of}`: look only at topics whose id leaves that remainder, so several
  *                 processes can share one archive; every post is still stored as context
- * @param categories  the forum's categories as `[{id, name}]`, for their names
+ * @param categories  the forum's categories as `[{id, name, restricted?}]`: their names, and which are restricted
+ *                 (a restricted category's rows are never stored)
  */
 export async function replay({ db, cfg, model, file, rows: given, seed: givenSeed = [], outFile, log = () => {}, categories, from = null, shard = null }) {
   const all = (given ?? (file ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : null))
   if (!all) throw new Error('replay needs the path of a posts archive')
   all.sort((a, b) => a.id - b.id)
   const fromMs = from ? Date.parse(from) : null
-  const rows = fromMs ? all.filter((r) => Date.parse(r.at) >= fromMs) : all
-  const seed = fromMs ? [...givenSeed, ...all.filter((r) => Date.parse(r.at) < fromMs)] : givenSeed
+  const rows = (fromMs ? all.filter((r) => Date.parse(r.at) >= fromMs) : all).filter((r) => r.cat != null)
+  const seed = (fromMs ? [...givenSeed, ...all.filter((r) => Date.parse(r.at) < fromMs)] : givenSeed).filter((r) => r.cat != null)
   const only = shard ? (post) => post.topicId % shard.of === shard.index : null
   prepareStore(db)
   if (outFile) writeFileSync(outFile, '')
@@ -107,7 +115,14 @@ export async function replay({ db, cfg, model, file, rows: given, seed: givenSee
     },
   })
 
-  for (const r of seed) storePost(db, archivePost(r), runCfg.botUsername && r.user.toLowerCase() === runCfg.botUsername ? 'own' : 'context')
+  // Seed rows face the same rules as any other post: a restricted category, a whisper or a hidden
+  // post is not kept. Rows with no category were dropped above, so what is left has a category.
+  const readable = new Set((await forum.categories()).filter((c) => !c.restricted && !runCfg.skipCategories.includes(c.id)).map((c) => c.id))
+  for (const r of seed) {
+    const post = archivePost(r)
+    const rule = prefilter(post, runCfg, { allowed: readable })
+    if (rule.store) storePost(db, post, rule.why === 'own' ? 'own' : 'context')
+  }
   setKv(db, 'cursor', rows[0] ? rows[0].id - 1 : 0)
 
   const reported = new Set()

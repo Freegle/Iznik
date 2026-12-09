@@ -11,15 +11,18 @@ const SUPPORT = 'support@ilovefreegle.org'
 // The usual shape of a test: a started store, then posts arriving and the clock moving on.
 async function settled(h, minutes) {
   h.at(minutes)
-  return h.pipeline.lap()
+  const r = await h.pipeline.lap()
+  assert.equal(h.model.overruns, 0, 'the model was called more often than the test scripted')
+  return r
 }
 
-test('the first lap only marks where to start, and reads nothing', async () => {
+test('the first lap keeps the last month as context, looks at none of it, and starts the cursor at the newest post', async () => {
   const h = harness({ posts: [post(1), post(2)] })
   const r = await h.pipeline.lap()
   assert.equal(r.first, true)
   assert.equal(h.cursor(), 1002)
-  assert.equal(h.db.prepare('SELECT COUNT(*) AS n FROM post').get().n, 0)
+  assert.equal(h.db.prepare("SELECT COUNT(*) AS n FROM post WHERE disposition = 'context'").get().n, 2)
+  assert.equal(h.db.prepare("SELECT COUNT(*) AS n FROM post WHERE disposition = 'waiting'").get().n, 0)
   assert.equal(h.model.calls.length, 0)
 })
 

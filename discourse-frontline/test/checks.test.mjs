@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { assertFixtureMatchesGoCopy } from './helpers.mjs'
 import { checkDraft, normalise, readability, quoteFor, allowedUrl, MAX_REPLY_CHARS } from '../src/checks.mjs'
 
 const fixture = JSON.parse(fs.readFileSync(new URL('./fixtures/reply_texts.json', import.meta.url), 'utf8'))
@@ -21,10 +22,15 @@ for (const c of fixture.cases) {
   })
 }
 
-test('the shared file matches the Go copy when both are present', () => {
-  const go = new URL('../../iznik-server-go/forumreply/testdata/reply_texts.json', import.meta.url)
-  if (!fs.existsSync(go)) return
-  assert.equal(fs.readFileSync(go, 'utf8'), fs.readFileSync(new URL('./fixtures/reply_texts.json', import.meta.url), 'utf8'))
+test('the shared file matches the Go copy (CI fails if the copy is missing)', () => {
+  assertFixtureMatchesGoCopy(new URL('./fixtures/reply_texts.json', import.meta.url).pathname, new URL('../../iznik-server-go/forumreply/testdata/reply_texts.json', import.meta.url).pathname)
+})
+
+test('a missing Go copy fails when CI is set and passes quietly otherwise', () => {
+  const missing = new URL('./fixtures/no-such-copy.json', import.meta.url).pathname
+  const ours = new URL('./fixtures/reply_texts.json', import.meta.url).pathname
+  assert.throws(() => assertFixtureMatchesGoCopy(ours, missing, { CI: 'true' }), /Go copy/)
+  assert.doesNotThrow(() => assertFixtureMatchesGoCopy(ours, missing, {}))
 })
 
 const drop = (text, over = {}) => checkDraft({ text, post, cfg, ...over })

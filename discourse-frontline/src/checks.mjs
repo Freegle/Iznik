@@ -15,24 +15,56 @@ export const MAX_REPLY_CHARS = 1500
 export const MAX_GRADE = 11
 export const MAX_SENTENCE_WORDS = 30
 
-const BBCODE = /\[\/?(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)\b[^\]]*\]/i
-const SCHEME = /\b(javascript|data|vbscript|file|mailto):/i
-const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>[\]"']+/gi
-const WWW_RE = /\bwww\.[^\s<>[\]"']+/gi
-const MD_TARGET = /\]\(\s*([^)\s]*)/g
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
-const MENTION = /(^|[^A-Za-z0-9._%+-])@[A-Za-z0-9_]/
-const PHONE = /(?:\+44[\s-]?|\b0)\d(?:[\s-]?\d){8,10}\b/
-const SUPPORT_PHRASE = [/\b(e-?mail|contact|write to|get in touch with|ask)\s+(the\s+)?support\b/i, /\bsupport\s+(mailbox|team)\b/i]
-const OWN_DOMAIN = 'ilovefreegle.org'
+const BBCODE = /\[\/?(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)\b[^\]]*\]/iu
+const REF_DEFINITION = /^[ \t]{0,3}\[[^\]\n]+\]:[ \t]/mu
+const REF_USE = /\]\[[^\]\n]*\]/u
+const SCHEME = /\b(javascript|data|vbscript|file|mailto):/iu
+const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>[\]"']+/giu
+const WWW_RE = /\bwww\.[^\s<>[\]"']+/giu
+const MD_TARGET = /\]\(\s*([^)\s]*)/gu
+const PROTOCOL_RELATIVE = /(^|[\s(])\/\/[A-Za-z0-9]/u
+// A bare domain is what the forum would turn into a link. The lookahead keeps "post.Then" from counting.
+const BARE_DOMAIN = /(^|[^A-Za-z0-9@._%+/:-])((?:[a-z0-9][a-z0-9-]*\.)+(?:com|net|org|io|onion|co|tv|ru|cn|us|uk|me|de|fr|fi|gov))(?![A-Za-z0-9-])(\/[^\s<>[\]"']*)?/giu
+const EMAIL_SHAPE = /^[^@]+@[^@]+\.[^@.]{2,}$/u
+const EDGE_PUNCTUATION = /^[<>()[\]"',;:.!?]+|[<>()[\]"',;:.!?]+$/gu
+const MENTION = /@[\p{L}\p{Nd}_]/u
+const PHONE = /(?:\+44[\t\n\f\r ()-]*|\b0)\d(?:[\t\n\f\r ()-]*\d){8,10}\b/u
+const SUPPORT_PHRASES = [
+  /\b(e-?mail|mail|contact|write to|get in touch with|ask|message|tell|drop|forward (?:it|this|that|them) to|pass (?:it|this|that|them) (?:on )?to|send (?:it|this|that|them|the details|details) to|raise (?:it|this|that) with|report (?:it|this|that) to|refer (?:it|this|that) to)\s+(?:the\s+)?support\b/iu,
+  /\bsupport\s+(mailbox|team|address|inbox|email|e-mail|line|desk|volunteers)\b/iu,
+  /\bsupport\s+at\s+ilovefreegle\b/iu,
+]
+const OWN_ADDRESS_END = '@ilovefreegle.org'
 
-const PROMISES = [/\bI['’]?ll let you know\b/i, /\bwill be fixed\b/i, /\bget back to you\b/i, /\bI['’]?ll (come|get) back\b/i, /\bwe['’]?ll (fix|look into|get back)\b/i]
+const PROMISES = [
+  /\bI['’]?ll let you know\b/i,
+  /\bwill be fixed\b/i,
+  /\bget back to you\b/i,
+  /\bI['’]?ll (come|get) back\b/i,
+  /\bwe['’]?ll (fix|look into|get back)\b/i,
+  /\b(someone|a developer|the team|we)(?:\s+will|\s*['’]ll)\s+(look|fix|sort|pick|get)/i,
+]
+const FILE_NAME = /\b[\w./[\]-]+\.(vue|js|mjs|ts|php|go|json)\b/
+const LONG_NUMBER = /\b\d{5,}\b/
 const STOCK = ['I hope this helps', 'I understand your frustration', 'rest assured', 'please be advised', 'thanks for your patience']
 
-/** Dashes used as punctuation become commas; trailing spaces and runs of blank lines go. */
+// Zero-width characters go; every other space but a line break and a tab becomes a plain space.
+const INVISIBLE = /[​‌‍⁠﻿­]/g
+const ODD_SPACE = /[   -   　\u0085\u000B\u000C]/g
+
+/**
+ * The text as it is stored and posted: line endings are plain, invisible characters are gone,
+ * odd spaces are plain spaces and the ends are trimmed. Dashes used as punctuation become
+ * commas (or a list dash at the start of a line), trailing spaces go and runs of blank lines
+ * shrink. Go's NormaliseReplyText does the first four steps and the same checks follow.
+ */
 export function normalise(text) {
   return String(text ?? '')
-    .replace(/\s*[–—]\s*/g, ', ')
+    .replace(/\r\n?/g, '\n')
+    .replace(INVISIBLE, '')
+    .replace(ODD_SPACE, ' ')
+    .replace(/^([ \t]*)[–—][ \t]+/gm, '$1- ')
+    .replace(/[ \t]*[–—][ \t]*/g, ', ')
     .replace(/[ \t]+$/gm, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
@@ -58,21 +90,30 @@ export function quoteFor(post) {
   return safeQuote(post?.text ?? '')
 }
 
-/** A link a reply may carry: http or https, no user name, a listed host, GitHub only under /Freegle/. */
+const URL_SHAPE = /^https?:\/\/[a-z0-9.-]+(?:[/?#]|$)/iu
+
+/**
+ * A link a reply may carry. The text must be http or https with exactly two slashes and a plain
+ * host (no port, no user name), the host must be on the list and must not end in a dot, and
+ * github.com is further limited to /Freegle/ with no climbing out by "..", "." or an encoded
+ * slash, dot or backslash. Judged on the text as written, not on a parsed and tidied copy.
+ */
 export function allowedUrl(raw, linkHosts) {
+  if (typeof raw !== 'string' || !URL_SHAPE.test(raw) || raw.includes('\\')) return false
   let u
   try {
     u = new URL(raw)
   } catch {
     return false
   }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') return false
-  if (u.username || u.password) return false
-  // A port names a different service on the same machine, which nobody has vouched for.
-  if (u.port) return false
   const host = u.hostname.toLowerCase()
-  if (!linkHosts.map((h) => h.toLowerCase().replace(/:\d+$/, '')).includes(host)) return false
-  return host !== 'github.com' || u.pathname.startsWith('/Freegle/')
+  if (host.endsWith('.')) return false
+  if (!linkHosts.map((h) => h.toLowerCase()).includes(host)) return false
+  if (host !== 'github.com') return true
+  const path = raw.replace(/^https?:\/\/[^/?#]*/iu, '').split(/[?#]/)[0]
+  if (!path.startsWith('/Freegle/')) return false
+  if (/%2e|%2f|%5c/i.test(path)) return false
+  return !path.split('/').some((seg) => seg === '.' || seg === '..')
 }
 
 const trimUrl = (s) => s.replace(/[.,;:!?)]+$/, '')
@@ -85,21 +126,29 @@ export function hardFailure(text, { authorInsider = false, cfg }) {
   if (/<[A-Za-z/!]/.test(text)) return 'html'
   if (BBCODE.test(text)) return 'bbcode'
   if (text.includes('![')) return 'image'
-  for (const m of text.matchAll(MD_TARGET)) {
-    if (!/^https?:\/\//i.test(m[1]) || !allowedUrl(trimUrl(m[1]), cfg.linkHosts)) return 'link-not-allowed'
-  }
+  if (REF_DEFINITION.test(text) || REF_USE.test(text)) return 'reference-link'
+  for (const m of text.matchAll(MD_TARGET)) if (!allowedUrl(m[1], cfg.linkHosts)) return 'link-not-allowed'
   if (SCHEME.test(text)) return 'bad-scheme'
   for (const m of text.matchAll(URL_RE)) if (!allowedUrl(trimUrl(m[0]), cfg.linkHosts)) return 'link-not-allowed'
   for (const m of text.matchAll(WWW_RE)) if (!allowedUrl(`https://${trimUrl(m[0])}`, cfg.linkHosts)) return 'link-not-allowed'
-  for (const m of text.matchAll(EMAIL)) {
-    const domain = m[0].slice(m[0].lastIndexOf('@') + 1).toLowerCase()
-    if (domain !== OWN_DOMAIN) return 'email-address'
+  if (PROTOCOL_RELATIVE.test(text)) return 'link-not-allowed'
+  for (const m of text.matchAll(BARE_DOMAIN)) if (!allowedUrl(`https://${trimUrl(m[2] + (m[3] ?? ''))}`, cfg.linkHosts)) return 'link-not-allowed'
+
+  // Addresses: any token that looks like one must be ours. The ones that are ours are blanked
+  // before the @name check, so that a mailbox address is not read as a mention.
+  let rest = text
+  for (const token of text.split(/[\t\n\f\r ]+/)) {
+    if (!token.includes('@')) continue
+    const bare = token.replace(EDGE_PUNCTUATION, '')
+    if (!EMAIL_SHAPE.test(bare)) continue
+    if (!bare.toLowerCase().endsWith(OWN_ADDRESS_END)) return 'email-address'
+    rest = rest.split(bare).join(' ')
   }
-  if (MENTION.test(text)) return 'mention'
+  if (MENTION.test(rest)) return 'mention'
   if (PHONE.test(text)) return 'phone-number'
   if (authorInsider) {
     if (cfg.supportAddress && text.toLowerCase().includes(cfg.supportAddress.toLowerCase())) return 'support-to-insider'
-    if (SUPPORT_PHRASE.some((p) => p.test(text))) return 'support-to-insider'
+    if (SUPPORT_PHRASES.some((p) => p.test(text))) return 'support-to-insider'
   }
   return null
 }
@@ -138,6 +187,8 @@ function pageExists(url, cfg) {
 }
 
 /** Notes for the reviewer. None of these stops a draft. */
+const MAX_WORDS = 90
+
 export function softWarnings(text, { seen = new Set(), cfg }) {
   const warnings = []
   const links = new Set()
@@ -147,7 +198,12 @@ export function softWarnings(text, { seen = new Set(), cfg }) {
   }
   const { grade, longest } = readability(text)
   if (grade > MAX_GRADE || longest > MAX_SENTENCE_WORDS) warnings.push('Long or hard to read')
+  // A reply here is two to four sentences. Much more than that is a lecture.
+  const words = (text.match(/\S+/g) ?? []).length
+  if (words > MAX_WORDS) warnings.push(`Long: ${words} words`)
   if (PROMISES.some((p) => p.test(text))) warnings.push('Promises something')
+  if (FILE_NAME.test(text)) warnings.push('Names a file')
+  if (LONG_NUMBER.test(text)) warnings.push('Contains a long number')
   const lower = text.toLowerCase()
   for (const phrase of STOCK) if (lower.includes(phrase.toLowerCase())) warnings.push(`Stock phrase: ${phrase}`)
   return warnings

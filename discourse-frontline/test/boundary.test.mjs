@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { loadConfig } from '../src/config.mjs'
 import { NEVER, agentEnv } from '../src/llm/agent.mjs'
 import { buildTools } from '../src/tools.mjs'
+import { assertFixtureMatchesGoCopy } from './helpers.mjs'
 
 const root = new URL('..', import.meta.url).pathname
 const walk = (dir) => readdirSync(dir).flatMap((n) => {
@@ -101,8 +102,6 @@ test('the default mode is to suggest, and an unknown mode is refused', () => {
 
 test('the shared text-rule fixture is byte for byte the one the Go API tests against', () => {
   const ours = join(root, 'test/fixtures/reply_texts.json')
-  const theirs = join(root, '../iznik-server-go/forumreply/testdata/reply_texts.json')
   assert.ok(existsSync(ours))
-  if (!existsSync(theirs)) return // Skipped: the Go copy is not in this checkout.
-  assert.ok(readFileSync(ours).equals(readFileSync(theirs)), 'test/fixtures/reply_texts.json differs from the Go copy')
+  assertFixtureMatchesGoCopy(ours, join(root, '../iznik-server-go/forumreply/testdata/reply_texts.json'))
 })

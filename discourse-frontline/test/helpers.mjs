@@ -1,7 +1,8 @@
 // Stand-ins for the forum, the model and the Freegle API, and a harness that wires them to
 // the real pipeline on a clock the test controls.
 
-import { mkdtempSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadConfig } from '../src/config.mjs'
@@ -24,6 +25,8 @@ export function testConfig(over = {}) {
     FRONTLINE_BOT_USERNAME: 'helper',
     FRONTLINE_STATE_DIR: mkdtempSync(join(tmpdir(), 'frontline-')),
     FRONTLINE_SKIP_CATEGORIES: '9',
+    // The tests move the clock in minutes; the default is an hour.
+    FRONTLINE_SETTLE_MINUTES: '10',
     ...(over.env ?? {}),
   }
   const { env: _env, ...rest } = over
@@ -44,6 +47,7 @@ export function post(n, over = {}) {
     userId: 77,
     forumStaff: false,
     postType: 1,
+    hidden: false,
     topicTitle: 'Approve spinner',
     categoryId: 5,
     archetype: 'regular',
@@ -58,6 +62,8 @@ export function post(n, over = {}) {
 export function form(over = {}) {
   return {
     reply: 'Sorry about that. Which community was it on, and has it happened every time since this morning?',
+    answers: null,
+    keep_waiting: false,
     kind: 'question',
     notes: 'The report does not say which community or since when.',
     sources: [],
@@ -66,14 +72,15 @@ export function form(over = {}) {
   }
 }
 
-export const NO_REPLY = { reply: null, kind: 'none', notes: 'People are chatting.', sources: [], confidence: 'high' }
+export const NO_REPLY = { reply: null, answers: null, keep_waiting: false, kind: 'none', notes: 'People are chatting.', sources: [], confidence: 'high' }
 
 /** A forum holding a list of posts that a test can add to. Counts the calls it gets. */
 export function fakeForum({ posts = [], categories = CATEGORIES, topics = {}, searchHits = [] } = {}) {
-  const calls = { postsAfter: 0, topic: [], search: [], categories: 0 }
+  const calls = { postsAfter: 0, topic: [], post: [], postsSince: [], search: [], categories: 0 }
   const forum = {
     calls,
     posts,
+    topics,
     categoryList: categories,
     failNext: null,
     add(...p) {
@@ -96,9 +103,35 @@ export function fakeForum({ posts = [], categories = CATEGORIES, topics = {}, se
       if (forum.categoryError) throw forum.categoryError
       return forum.categoryList
     },
+    // A topic given by the test is served as it is (null for a topic that is gone). Any other topic
+    // is made from the posts the forum holds, as the real forum would show it.
     async topic(id) {
       calls.topic.push(id)
-      return topics[id] ?? null
+      if (forum.topicError) throw forum.topicError
+      if (id in topics) return topics[id]
+      const mine = posts.filter((p) => p.topicId === id)
+      if (!mine.length) return null
+      return {
+        topicId: id,
+        title: mine[0].topicTitle,
+        categoryId: mine[0].categoryId,
+        archetype: 'regular',
+        closed: false,
+        archived: false,
+        highestPostNumber: Math.max(...mine.map((p) => p.postNumber)),
+        posts: mine.filter((p) => p.postType === 1 && !p.hidden).sort((a, b) => a.postNumber - b.postNumber),
+        removedPostIds: mine.filter((p) => p.hidden).map((p) => p.postId),
+      }
+    },
+    async post(id) {
+      calls.post.push(id)
+      const p = posts.find((x) => x.postId === id)
+      if (!p) throw Object.assign(new Error(`/posts/${id}.json: HTTP 404`), { status: 404 })
+      return p
+    },
+    async postsSince(iso, opts) {
+      calls.postsSince.push({ iso, opts })
+      return posts.filter((p) => Date.parse(p.createdAt) >= Date.parse(iso)).sort((a, b) => a.postId - b.postId)
     },
     async search(q) {
       calls.search.push(q)
@@ -117,10 +150,15 @@ export function fakeModel(script = []) {
   const model = {
     calls,
     script,
+    // How many calls came after the script had run out. A test asserts it is zero.
+    overruns: 0,
     async draft(args) {
       calls.push(args)
       const next = script.shift()
-      if (next === undefined) throw new Error('the model was called more often than the test expected')
+      if (next === undefined) {
+        model.overruns++
+        throw new Error('the model was called more often than the test expected')
+      }
       if (next instanceof Error) throw next
       const f = typeof next === 'function' ? await next(args) : next
       return { form: f, usage: { model: 'fake', input: 100, cacheRead: 900, cacheWrite: 0, output: 50 }, turns: 2 }
@@ -186,4 +224,16 @@ export function harness({ posts = [], script = [], cfg = testConfig(), forum = f
     disposition: (postId) => db.prepare('SELECT disposition FROM post WHERE post_id = ?').get(postId)?.disposition ?? null,
     suggestions: () => db.prepare('SELECT * FROM suggestion ORDER BY id').all(),
   }
+}
+
+/**
+ * The shared text-rule fixture must be byte for byte the Go copy. When the Go copy is not checked
+ * out this passes quietly, except in CI (`env.CI` set), where its absence is a failure.
+ */
+export function assertFixtureMatchesGoCopy(ours, theirs, env = process.env) {
+  if (!existsSync(theirs)) {
+    assert.ok(!env.CI, 'CI is set and the Go copy of the shared fixture is missing')
+    return
+  }
+  assert.ok(readFileSync(ours).equals(readFileSync(theirs)), 'test/fixtures/reply_texts.json differs from the Go copy')
 }
