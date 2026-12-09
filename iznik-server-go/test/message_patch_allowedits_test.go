@@ -8,8 +8,10 @@ import (
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/location"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // ModTools says that when "Moderated members can edit?" is No, moderated members cannot edit.
@@ -193,4 +195,50 @@ func TestPatchMessageAllowedOnHomeCommunityWhenRippledInCommunityIsStricter(t *t
 	var text string
 	db.Raw("SELECT textbody FROM messages WHERE id = ?", msgID).Scan(&text)
 	assert.Equal(t, "edited text", text)
+}
+
+// An auto-split post keeps a crop row per item beside its photos. The edit form lists only the
+// photos the member sees, so an unchanged form is not a change of photos.
+func TestPatchMessageFullFormOnSplitPostWithCropIsNotAChange(t *testing.T) {
+	db := database.DBConn
+	msgID, token, form := editFormFixture(t, "allowedits_crop")
+	db.Exec("INSERT INTO messages_attachments (msgid, externaluid, externalmods) VALUES (?, ?, ?)",
+		msgID, "freegletusd-"+uniquePrefix("photo"), "{}")
+	var photoID uint64
+	db.Raw("SELECT id FROM messages_attachments WHERE msgid = ? ORDER BY id DESC LIMIT 1", msgID).Scan(&photoID)
+	db.Exec("INSERT INTO messages_attachments (msgid, externaluid, externalmods) VALUES (?, ?, ?)",
+		msgID, "freegletusd-"+uniquePrefix("crop"), `{"cx":10,"cy":20,"cw":300,"ch":200,"fw":800,"fh":600,"precrop":true}`)
+	form["attachments"] = []uint64{photoID}
+
+	assert.Equal(t, 200, patchForm(t, token, form), "the crop row is not one of the member's photos")
+}
+
+// A post with no stored location id shows the postcode nearest its coordinates, and the form
+// sends that name back. The name the member was shown is not a change of location.
+func TestPatchMessageFullFormWithPostcodeFromCoordinatesIsNotAChange(t *testing.T) {
+	db := database.DBConn
+	msgID, token, form := editFormFixture(t, "allowedits_coordloc")
+
+	var lat, lng float64
+	db.Raw("SELECT l.lat, l.lng FROM messages m JOIN locations l ON l.id = m.locationid WHERE m.id = ?", msgID).Row().Scan(&lat, &lng)
+	db.Exec("UPDATE messages SET locationid = NULL, lat = ?, lng = ? WHERE id = ?", lat, lng, msgID)
+	shown := location.ClosestPostcode(float32(lat), float32(lng))
+	require.NotEmpty(t, shown.Name, "the postcode index must answer for the stored coordinates")
+	form["location"] = shown.Name
+	form["lat"] = lat
+	form["lng"] = lng
+
+	assert.Equal(t, 200, patchForm(t, token, form), "the postcode shown is not a change")
+}
+
+// A post with no item row shows the item parsed from its subject, and the form sends that back.
+func TestPatchMessageFullFormWithItemFromSubjectIsNotAChange(t *testing.T) {
+	db := database.DBConn
+	msgID, token, form := editFormFixture(t, "allowedits_subjitem")
+	db.Exec("DELETE FROM messages_items WHERE msgid = ?", msgID)
+	var subject string
+	db.Raw("SELECT subject FROM messages WHERE id = ?", msgID).Scan(&subject)
+	form["item"] = strings.TrimSuffix(strings.TrimPrefix(subject, "OFFER: "), " (Somewhere)")
+
+	assert.Equal(t, 200, patchForm(t, token, form), "the item parsed from the subject is not a change")
 }
