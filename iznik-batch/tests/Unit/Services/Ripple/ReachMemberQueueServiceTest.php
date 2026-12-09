@@ -83,9 +83,10 @@ class ReachMemberQueueServiceTest extends TestCase
         ReachMemberQueueService::enqueue($user->id, ReachMemberQueueService::REASON_FREQUENCY, $now);
         ReachMemberQueueService::enqueue($user->id, ReachMemberQueueService::REASON_MOVED, $now->copy()->subHours(6));
 
+        // PostgreSQL returns the zone with the time, so the two are compared as instants.
         $this->assertSame(
-            $now->toDateTimeString(),
-            DB::table('rippling_reach_member_pending')->where('userid', $user->id)->value('added')
+            $now->timestamp,
+            \Illuminate\Support\Carbon::parse(DB::table('rippling_reach_member_pending')->where('userid', $user->id)->value('added'))->timestamp
         );
     }
 }
