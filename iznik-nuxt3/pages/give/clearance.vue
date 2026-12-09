@@ -363,7 +363,6 @@ function stripSubjectPrefix(s) {
 
 // Load an existing clearance into the form for editing.
 async function loadForEdit(id) {
-  editLocked.value = false
   const m = (await messageStore.fetch(id, true)) || messageStore.byId(id)
   if (!m) return
   editLocked.value = m.canedit === false

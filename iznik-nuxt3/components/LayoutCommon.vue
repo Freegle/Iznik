@@ -423,9 +423,10 @@ onMounted(async () => {
           ? await replyToPost(replyToPostChatButton.value)
           : null
       } catch (e) {
-        // A reply refused for a ban is cleared so it is not sent again; the rest of the start-up goes on.
+        // A reply refused for a ban is dropped so it is not sent again, and the rest of the
+        // start-up goes on. A draft the member has for another post is kept.
         if (!isReplyRefusedError(e)) throw e
-        useReplyStore().clearReply()
+        useReplyStore().clearStoredReply()
       }
       if (replyResult) {
         replySent()
