@@ -8,6 +8,8 @@ test('the defaults are a suggesting service with no API configured', () => {
   assert.equal(cfg.model, 'claude-opus-5-5')
   assert.equal(cfg.apiBase, '')
   assert.equal(cfg.retentionDays, 31)
+  // An hour of quiet before a thread is looked at.
+  assert.equal(cfg.settleMinutes, 60)
   assert.equal(cfg.supportAddress, 'support@ilovefreegle.org')
   assert.equal(cfg.codeDir, 'state/code')
   assert.deepEqual(cfg.docsDirs, ['state/code/docs/members', 'state/code/docs/moderators'])

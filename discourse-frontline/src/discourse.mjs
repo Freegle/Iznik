@@ -26,6 +26,8 @@ export function normalisePost(p) {
     userId: p.user_id ?? null,
     forumStaff: Boolean(p.staff || p.admin || p.moderator),
     postType: p.post_type ?? 1,
+    // Marked hidden by the forum, or deleted by a moderator or by its author.
+    hidden: Boolean(p.hidden || p.deleted_at || p.user_deleted),
     topicTitle: p.topic_title ?? p.topic?.title ?? null,
     categoryId: p.category_id ?? null,
     archetype: p.archetype ?? null,
@@ -86,6 +88,27 @@ export function createDiscourse(cfg, { fetchFn = fetch, sleep = (ms) => new Prom
       return out.sort((a, b) => a.postId - b.postId)
     },
 
+    /**
+     * Posts made at or after `iso`, oldest first. The forum lists newest first, so this walks
+     * back until a page is wholly older, and gives up after `maxPages` pages (a month of a
+     * busy forum is well inside the default).
+     */
+    async postsSince(iso, { maxPages = 100 } = {}) {
+      const since = Date.parse(iso)
+      const out = []
+      let before = null
+      for (let page = 0; page < maxPages; page++) {
+        const data = await request(`/posts.json${before ? `?before=${before}` : ''}`)
+        const posts = data.latest_posts ?? []
+        if (posts.length === 0) break
+        for (const p of posts) if (Date.parse(p.created_at) >= since) out.push(normalisePost(p))
+        if (posts.every((p) => Date.parse(p.created_at) < since)) break
+        before = Math.min(...posts.map((p) => p.id))
+        await sleep(500)
+      }
+      return out.sort((a, b) => a.postId - b.postId)
+    },
+
     async latestPostId() {
       const data = await request('/posts.json')
       return Math.max(0, ...(data.latest_posts ?? []).map((p) => p.id))
@@ -110,7 +133,9 @@ export function createDiscourse(cfg, { fetchFn = fetch, sleep = (ms) => new Prom
 
     /**
      * A topic with its first 20 posts and, when it is longer, its last 20, merged by
-     * post number. null when the forum has no such topic or will not show it.
+     * post number. Only regular posts are returned: a whisper, a small action and a hidden or
+     * deleted post are left out, and the ids of the hidden and deleted ones come back in
+     * `removedPostIds`. null when the forum has no such topic or will not show it.
      */
     async topic(id) {
       if (!Number.isSafeInteger(id) || id <= 0) throw new DiscourseError('topic id must be a positive integer', 0)
@@ -122,9 +147,12 @@ export function createDiscourse(cfg, { fetchFn = fetch, sleep = (ms) => new Prom
         throw e
       }
       const byNumber = new Map()
+      const removed = new Set()
       const take = (data) => {
         for (const p of data.post_stream?.posts ?? []) {
-          byNumber.set(p.post_number, normalisePost({ ...p, topic_id: p.topic_id ?? id, topic_title: data.title, category_id: data.category_id, archetype: data.archetype }))
+          const post = normalisePost({ ...p, topic_id: p.topic_id ?? id, topic_title: data.title, category_id: data.category_id, archetype: data.archetype })
+          if (post.postType === 1 && !post.hidden) byNumber.set(p.post_number, post)
+          else if (post.hidden) removed.add(post.postId)
         }
       }
       take(first)
@@ -140,6 +168,7 @@ export function createDiscourse(cfg, { fetchFn = fetch, sleep = (ms) => new Prom
         archived: Boolean(first.archived),
         highestPostNumber: total,
         posts: [...byNumber.values()].sort((a, b) => a.postNumber - b.postNumber),
+        removedPostIds: [...removed],
       }
     },
 

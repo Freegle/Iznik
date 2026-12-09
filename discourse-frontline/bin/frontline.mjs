@@ -12,6 +12,7 @@ import { ingestDocs, ingestWiki, searchKb } from '../src/kb/index.mjs'
 import { syncCode } from '../src/kb/code.mjs'
 import { createModel } from '../src/llm/agent.mjs'
 import { createPipeline, refreshCategories } from '../src/pipeline.mjs'
+import { runLoop } from '../src/run-loop.mjs'
 import { runEval } from '../eval/run.mjs'
 import { replay } from '../eval/replay.mjs'
 
@@ -22,7 +23,6 @@ const out = (o) => console.log(typeof o === 'string' ? o : JSON.stringify(o, nul
 const log = (l) => console.error(JSON.stringify({ at: new Date().toISOString(), ...l }))
 
 const SYNC_SOURCES = ['code', 'docs', 'wiki', 'categories']
-const SIX_HOURS = 6 * 3600 * 1000
 
 /** Bring the named sources up to date. A source that fails is reported and does not stop the others. */
 async function syncSources(d, config, which) {
@@ -55,38 +55,11 @@ const commands = {
     if (result.stopped) process.exitCode = 2
   },
 
-  /** Sync now and every six hours, and lap every lapSeconds until told to stop. */
+  /** Sync now and every six hours, and lap every lapSeconds until told to stop. Mode off does neither. */
   async run() {
     const d = db()
     const pipeline = createPipeline({ db: d, cfg, discourse: createDiscourse(cfg), sink: createSink(cfg), model: createModel(cfg), log })
-    let stopping = false
-    let wake = () => {}
-    process.on('SIGTERM', () => {
-      stopping = true
-      wake()
-    })
-    let lastSync = 0
-    log({ event: 'started', mode: cfg.mode, model: cfg.model })
-    while (!stopping) {
-      if (Date.now() - lastSync >= SIX_HOURS) {
-        lastSync = Date.now()
-        log({ event: 'synced', ...(await syncSources(d, cfg, SYNC_SOURCES)) })
-      }
-      try {
-        const { drafts, ...result } = await pipeline.lap()
-        log({ event: 'lap', ...result })
-      } catch (e) {
-        log({ event: 'lap-failed', error: e.message })
-      }
-      await new Promise((resolve) => {
-        const timer = setTimeout(resolve, cfg.lapSeconds * 1000)
-        wake = () => {
-          clearTimeout(timer)
-          resolve()
-        }
-      })
-    }
-    log({ event: 'stopped' })
+    await runLoop({ cfg, pipeline, sync: () => syncSources(d, cfg, SYNC_SOURCES), log })
   },
 
   /** Bring the code tree, the docs index, the wiki index and the category list up to date: sync [code|docs|wiki|categories]. */

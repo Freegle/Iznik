@@ -20,11 +20,16 @@ export class ModelUnavailable extends Error {
   }
 }
 
-/** This post's run went wrong: it counts as an attempt. */
+/**
+ * This post's run went wrong: it counts as an attempt. When the run reported what it used,
+ * `usage` and `turns` say so, and the tokens count towards the day's limit all the same.
+ */
 export class ModelFailed extends Error {
-  constructor(message) {
+  constructor(message, { usage = null, turns = null } = {}) {
     super(message)
     this.name = 'ModelFailed'
+    this.usage = usage
+    this.turns = turns
   }
 }
 
@@ -116,9 +121,9 @@ export function confineReadsHook(dir) {
 const UNAVAILABLE =
   /\b(401|403|429|5\d\d)\b|authenticat|unauthori|invalid api key|login|credit|billing|quota|usage limit|rate.?limit|overload|server_error|unavailable|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|fetch failed|network|socket|timed? ?out/i
 
-function failure(text) {
+function failure(text, spent) {
   const s = String(text || 'the run failed').slice(0, 300)
-  return UNAVAILABLE.test(s) ? new ModelUnavailable(s) : new ModelFailed(s)
+  return UNAVAILABLE.test(s) ? new ModelUnavailable(s) : new ModelFailed(s, spent)
 }
 
 // Tokens used, summed over every model the run called.
@@ -230,18 +235,19 @@ export function createModel(cfg, deps = {}) {
 
     if (!result) throw assistantError ? failure(assistantError) : new ModelFailed('the run ended without a result')
     const usage = usageOf(result, cfg.model)
+    const spent = { usage, turns: result.num_turns || 0 }
     if (result.subtype !== 'success') {
       const why = (result.errors ?? []).map((e) => e?.message ?? String(e)).join('; ') || assistantError
       // Running out of turns or budget is this post's trouble; the rest is read for what it says.
       if (result.subtype === 'error_max_turns' || result.subtype === 'error_max_budget_usd' || result.subtype === 'error_max_structured_output_retries') {
-        throw new ModelFailed(result.subtype)
+        throw new ModelFailed(result.subtype, spent)
       }
-      throw failure(`${result.subtype}: ${why}`)
+      throw failure(`${result.subtype}: ${why}`, spent)
     }
-    if (result.is_error) throw failure(result.result || assistantError)
+    if (result.is_error) throw failure(result.result || assistantError, spent)
     const form = result.structured_output
-    if (!form || typeof form !== 'object') throw new ModelFailed('no structured answer')
-    return { form, usage, turns: result.num_turns || 0 }
+    if (!form || typeof form !== 'object') throw new ModelFailed('no structured answer', spent)
+    return { form, usage, turns: spent.turns }
   }
 
   return { draft }

@@ -55,8 +55,11 @@ CREATE TABLE IF NOT EXISTS suggestion (
   sources TEXT NOT NULL DEFAULT '[]',
   warnings TEXT NOT NULL DEFAULT '[]',
   payload TEXT NOT NULL,
-  -- held | deposited | withdrawn | replaced
+  -- held (not at Freegle yet) | deposited | closing (to be withdrawn, the API could not be
+  -- reached) | withdrawn | replaced | refused (the API will never take it)
   state TEXT NOT NULL,
+  -- Why it is closing or refused.
+  reason TEXT,
   remote_id INTEGER,
   remote_state TEXT,
   created_at TEXT NOT NULL
@@ -100,6 +103,8 @@ export function openDb(path) {
     throw new Error(`${path} was made by an earlier version of this service and is not migrated: point FRONTLINE_STATE_DIR at a new, empty directory`)
   }
   db.exec(SCHEMA)
+  // A store made before suggestions carried a reason gets the column.
+  if (!db.prepare('PRAGMA table_info(suggestion)').all().some((c) => c.name === 'reason')) db.exec('ALTER TABLE suggestion ADD COLUMN reason TEXT')
   return db
 }
 

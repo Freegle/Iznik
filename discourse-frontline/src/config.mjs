@@ -65,7 +65,9 @@ export function loadConfig(env = process.env) {
     codePaths: list(env.FRONTLINE_CODE_PATHS || 'iznik-nuxt3,iznik-server-go,iznik-batch,docs/members,docs/moderators,docs/developers'),
     retentionDays: int(env.FRONTLINE_RETENTION_DAYS, 31),
     // A thread is looked at once its newest post is this old, so a burst of replies is read as one.
-    settleMinutes: int(env.FRONTLINE_SETTLE_MINUTES, 10),
+    // Half of first posts get an answer from another volunteer within 45 minutes, so the helper waits
+    // for an hour of quiet before it looks.
+    settleMinutes: int(env.FRONTLINE_SETTLE_MINUTES, 60),
     // Unread posts older than this are kept as context and not answered.
     freshHours: int(env.FRONTLINE_FRESH_HOURS, 48),
     lapSeconds: int(env.FRONTLINE_LAP_SECONDS, 300),
