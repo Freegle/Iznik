@@ -16,7 +16,17 @@ trait WritesTnChatArchive
 {
     private ?string $chatArchiveDir = null;
 
-    /** A TN member's reply to a notify- address, carrying TN's log id, and the feed's id when given. */
+    /** The feed's id for the message TN mailed under this log id, unless a test gives its own. */
+    private static function feedId(string $logId): string
+    {
+        return ctype_digit($logId) ? $logId : sprintf('%u', crc32($logId));
+    }
+
+    /**
+     * A TN member's reply to a notify- address, carrying TN's log id and the feed's id.
+     *
+     * @param  string|null  $tnChatMessageId  Null for the log id's own (feedId()), '' for mail with none.
+     */
     private function tnChatReply(int $chatId, int $userId, ?int $tnUserId, string $logId, string $text, string $from = 'member-g1@user.trashnothing.com', ?string $tnChatMessageId = null): string
     {
         return implode("\r\n", array_filter([
@@ -27,7 +37,7 @@ trait WritesTnChatArchive
             'Date: Tue, 17 Nov 2026 10:30:00 +0000',
             'X-Trash-Nothing-Log-Id: ' . $logId,
             $tnUserId !== null ? 'X-Trash-Nothing-User-Id: ' . $tnUserId : null,
-            $tnChatMessageId !== null ? 'X-trash-nothing-Message-ID: ' . $tnChatMessageId : null,
+            $tnChatMessageId !== '' ? 'X-trash-nothing-Message-ID: ' . ($tnChatMessageId ?? self::feedId($logId)) : null,
         ])) . "\r\n\r\n" . $text . "\r\n";
     }
 

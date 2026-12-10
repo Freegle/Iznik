@@ -126,13 +126,12 @@ class TNChatParityCheckCommandTest extends TestCase
     private function record(string $logId, array $fields = []): array
     {
         return array_merge([
-            'tn_chat_message_id' => $logId,
+            'tn_chat_message_id' => self::feedId($logId),
             'date' => '2026-11-17T10:29:58',
             'from_tn_user_id' => $this->member->tnuserid,
             'to_email' => "notify-{$this->chat->id}-{$this->member->id}@" . config('freegle.mail.user_domain'),
             'content' => 'See you at six.',
             'from_tn_username' => 'Member',
-            // The subject match pairs the record with the mail on this (plan 5.2).
             'subject' => 'Re: OFFER: Bookcase (Town)',
         ], $fields);
     }
@@ -364,7 +363,7 @@ class TNChatParityCheckCommandTest extends TestCase
 
         $this->check()
             ->expectsOutputToContain('[note] TN\'s to_fd_user_id is not the member the address gives, which wins (3.2): 1')
-            ->expectsOutputToContain('"tn_message_id":"' . $differs . '"')
+            ->expectsOutputToContain('"tn_message_id":"' . self::feedId($differs) . '"')
             ->assertExitCode(0);
     }
 
@@ -454,16 +453,6 @@ class TNChatParityCheckCommandTest extends TestCase
             ->assertExitCode(0);
     }
 
-    public function test_an_email_two_records_fit_equally_is_not_guessed_and_fails_coverage(): void
-    {
-        $logId = (string) Str::uuid();
-        $this->emailPathWrote($logId, 'See you at six.');
-        // The mail arrived at 10:30:00; one record two seconds before, one two seconds after.
-        $this->feed([$this->record($logId), $this->record((string) Str::uuid(), ['date' => '2026-11-17T10:30:02'])]);
-
-        $this->check()->expectsOutputToContain('"why":"several-records-fit"')->assertExitCode(1);
-    }
-
     public function test_a_window_with_no_chat_mail_fails_and_says_what_the_database_keeps(): void
     {
         $this->emailPathWrote((string) Str::uuid(), 'See you at six.');
@@ -477,10 +466,10 @@ class TNChatParityCheckCommandTest extends TestCase
             ->assertExitCode(1);
     }
 
-    public function test_the_feeds_id_in_the_mail_pairs_where_the_subject_cannot(): void
+    public function test_the_feeds_id_in_the_mail_pairs_it(): void
     {
         $this->emailPathWrote((string) Str::uuid(), 'See you at six.', tnChatMessageId: '58600001');
-        // By subject both fit equally; the header names one.
+        // Both have its subject and are as near in time; the header names one.
         $this->feed([$this->record('58600001'), $this->record('58600002', ['date' => '2026-11-17T10:30:02'])]);
 
         $this->check()->expectsOutputToContain('[ok]   Layer 1, emails with no feed record: 0')->assertExitCode(0);
@@ -497,15 +486,14 @@ class TNChatParityCheckCommandTest extends TestCase
             ->assertExitCode(0);
     }
 
-    public function test_a_withheld_record_whose_email_has_no_header_cannot_be_paired(): void
+    public function test_an_email_that_names_no_feed_record_stays_on_email_and_is_not_a_miss(): void
     {
         $this->emailPathWrote($logId = (string) Str::uuid(), 'See you at six.');
-        $this->feed([$this->record($logId, ['subject' => TnChatMessage::REDACTED, 'content' => TnChatMessage::REDACTED])]);
+        // As TN's reports of posts, which the feed never carries.
+        $this->emailPathWrote((string) Str::uuid(), 'Seen in the feed? No.', tnChatMessageId: '');
+        $this->feed([$this->record($logId)]);
 
-        $this->check()
-            ->expectsOutputToContain('1 records; 0 took them from their email')
-            ->expectsOutputToContain('[FAIL] Layer 1, emails with no feed record: 1')
-            ->assertExitCode(1);
+        $this->check()->expectsOutputToContain('[ok]   Layer 1, emails with no feed record: 0')->assertExitCode(0);
     }
 
     public function test_an_email_whose_header_names_a_record_tn_lacks_is_not_paired_by_subject(): void
@@ -566,7 +554,7 @@ class TNChatParityCheckCommandTest extends TestCase
             ->assertExitCode(0);
 
         $this->assertSame(2, DB::table('chat_messages')->where('chatid', $this->chat->id)->count());
-        $this->assertTrue(DB::table('chat_messages_tn')->where('tnmessageid', $logId)->exists());
+        $this->assertTrue(DB::table('chat_messages_tn')->where('tnmessageid', self::feedId($logId))->exists());
     }
 
     public function test_a_feed_built_from_the_email_needs_no_tn_and_agrees_with_the_email_path(): void
@@ -619,7 +607,7 @@ class TNChatParityCheckCommandTest extends TestCase
 
         $this->check('db', ['--apply' => true])
             ->expectsOutputToContain('Applied: 0 written of 1 records')
-            ->expectsOutputToContain('  not written: {"log_id":"' . $logId . '","tn_message_id":"' . $logId . '","kind":"chat_reply","planned":"skipped","result":"skipped","reason":"tn-sender-unknown","email_chat_message_id":' . $chatMessageId . '}')
+            ->expectsOutputToContain('  not written: {"log_id":"' . $logId . '","tn_message_id":"' . self::feedId($logId) . '","kind":"chat_reply","planned":"skipped","result":"skipped","reason":"tn-sender-unknown","email_chat_message_id":' . $chatMessageId . '}')
             ->assertExitCode(0);
     }
 

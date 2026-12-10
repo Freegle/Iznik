@@ -62,7 +62,7 @@ class TNVerifyChatCoverageCommandTest extends TestCase
         Http::fake(['*/chat-messages*' => Http::response(['messages' => $records], 200)]);
     }
 
-    /** TN's record for an emailed reply, as the subject match pairs it with the mail. */
+    /** TN's record for an emailed reply: the mail names it when both have the same id. */
     private function record(int $id, string $date = '2026-11-17T10:30:00'): array
     {
         return [
@@ -83,8 +83,8 @@ class TNVerifyChatCoverageCommandTest extends TestCase
 
     public function test_written_and_decided_messages_are_covered(): void
     {
-        $this->emailed((string) Str::uuid(), '2026-11-17 10:30:00');
-        $this->emailed((string) Str::uuid(), '2026-11-17 10:40:00');
+        $this->emailed((string) Str::uuid(), '2026-11-17 10:30:00', '1001');
+        $this->emailed((string) Str::uuid(), '2026-11-17 10:40:00', '1002');
         $this->feedHas([$this->record(1001), $this->record(1002, '2026-11-17T10:40:00')]);
         ChatMessageTn::create(['chatmsgid' => $this->createTestChatMessage($this->chat, $this->member)->id, 'tnmessageid' => '1001']);
         DeliberateSkips::record(ChatMessageSyncer::SKIP_KEY_PREFIX . '1002', 'tn-sender-unknown');
@@ -106,14 +106,14 @@ class TNVerifyChatCoverageCommandTest extends TestCase
             ->assertExitCode(1);
     }
 
-    public function test_a_miss_two_records_fit_equally_says_so(): void
+    public function test_mail_that_names_no_feed_record_is_left_to_email(): void
     {
-        $this->emailed((string) Str::uuid(), '2026-11-17 10:30:00');
-        $this->feedHas([$this->record(1001, '2026-11-17T10:29:58'), $this->record(1002, '2026-11-17T10:30:02')]);
+        $this->emailed((string) Str::uuid(), tnChatMessageId: '');
+        Http::preventStrayRequests();
 
         $this->artisan('tn:verify-chat-coverage', self::WINDOW)
-            ->expectsOutputToContain('"tn":"several-records-fit"')
-            ->assertExitCode(1);
+            ->expectsOutputToContain('"emails":0')
+            ->assertExitCode(0);
     }
 
     public function test_an_unreadable_feed_fails_the_run(): void
@@ -157,7 +157,7 @@ class TNVerifyChatCoverageCommandTest extends TestCase
     public function test_a_miss_tn_has_is_reported_and_left_unless_auto_ingest_is_asked_for(): void
     {
         $at = now()->subHour()->startOfSecond();
-        $this->emailed((string) Str::uuid(), $at->utc()->format('Y-m-d H:i:s'));
+        $this->emailed((string) Str::uuid(), $at->utc()->format('Y-m-d H:i:s'), '1001');
         $this->feedHas([$this->record(1001, $at->utc()->format('Y-m-d\TH:i:s'))]);
 
         $this->artisan('tn:verify-chat-coverage', $this->around($at))->expectsOutputToContain('"tn":"found"')->assertExitCode(1);
@@ -171,7 +171,7 @@ class TNVerifyChatCoverageCommandTest extends TestCase
 
     public function test_backfill_refuses_a_message_too_old_and_a_run_with_too_many(): void
     {
-        $this->emailed((string) Str::uuid());
+        $this->emailed((string) Str::uuid(), tnChatMessageId: '1001');
         $this->feedHas([$this->record(1001)]);
 
         $this->artisan('tn:verify-chat-coverage', self::WINDOW + ['--auto-ingest' => true])

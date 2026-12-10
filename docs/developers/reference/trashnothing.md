@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-10
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
@@ -990,7 +990,11 @@ feed carries, by kind: From at `user.trashnothing.com` with a TN envelope, and a
 would hand to one of the three handlers, in `route()`'s own phase order. Bounces, read receipts,
 auto-replies and the command addresses are left to the email path. TN puts no secret on reply
 mail, so the gate goes by the sender's domain: a Freegle member's mail never comes from a TN
-address, so it can never be skipped by mistake.
+address, so it can never be skipped by mistake. The mail must also carry
+`X-trash-nothing-Message-ID`, which names its record in the feed. TN mails some chat that is never in
+the feed, with no such header: reports of posts (the feed has reports of members only), and
+automated messages it sends from a member's address, such as how to reply on Freegle. That mail
+stays on email for good, because nothing else would write it.
 
 **Comparing.** `tn:chat-parity-check` compares what the email path wrote with what `plan()` would
 write. Each email is paired with its record by `HeaderChatEmailMatcher`: TN's chat mail carries the

@@ -135,7 +135,7 @@ class TnEmailRoutingGate
 
     /**
      * Which row of the chat plan's section 1 a TN member's email is, as a TnChatMessage kind, or
-     * null when it is not one the feed carries. Both conditions must hold:
+     * null when it is not one the feed carries. All three conditions must hold:
      *
      *   - It comes from a TN member: From at user.trashnothing.com, and a TN envelope as
      *     isFromTrashNothing() reads it. TN's own notices (row 9) come from noreply@trashnothing.com
@@ -144,8 +144,17 @@ class TnEmailRoutingGate
      *   - route() would hand it to a handler the feed covers, in route()'s own phase order, and
      *     that handler would write it. Bounces, read receipts and auto-replies are left to the
      *     email path, which drops or handles them before writing anything.
+     *   - It names the feed's record of it, in X-trash-nothing-Message-ID. TN mails some chat that
+     *     the feed never carries (reports of posts, its own automated messages), and that mail has
+     *     no such header, so skipping it would lose a message nothing else writes.
      */
     public function trashNothingChatKind(ParsedEmail $email): ?string
+    {
+        return ChatEmailInventory::tnChatMessageId($email) !== null ? $this->chatKindByRoute($email) : null;
+    }
+
+    /** The first two conditions of trashNothingChatKind(): a TN member's chat mail, by its sender and address. */
+    private function chatKindByRoute(ParsedEmail $email): ?string
     {
         if (! $this->isFromTrashNothingMember($email)) {
             return null;
