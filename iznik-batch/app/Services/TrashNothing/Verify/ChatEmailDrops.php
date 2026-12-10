@@ -29,15 +29,19 @@ class ChatEmailDrops
 
     /**
      * @return array<string, int>|null  Drops per routing_reason, or null when Loki could not be
-     *                                  read in full, which is not the same as none.
+     *                                  read in full, or holds no routed mail at all in the window
+     *                                  (yesterday's has none), which is not the same as no drops.
      */
     public function fromLoki(CarbonImmutable $from, CarbonImmutable $to): ?array
     {
-        $logql = '{source="' . LokiService::SOURCE_INCOMING_MAIL . '", type="routed", subtype="' . RoutingResult::DROPPED->value . '"}'
-            . ' |= "' . self::TN_MEMBER_DOMAIN . '"';
+        $routed = 'source="' . LokiService::SOURCE_INCOMING_MAIL . '", type="routed"';
+        $logql = '{' . $routed . ', subtype="' . RoutingResult::DROPPED->value . '"} |= "' . self::TN_MEMBER_DOMAIN . '"';
 
         $lines = $this->loki->queryRange($logql, Carbon::instance($from), Carbon::instance($to), self::LINE_LIMIT);
         if ($lines === null || count($lines) >= self::LINE_LIMIT) {
+            return null;
+        }
+        if ($lines === [] && ! $this->loki->queryRange('{' . $routed . '}', Carbon::instance($from), Carbon::instance($to), 1)) {
             return null;
         }
 

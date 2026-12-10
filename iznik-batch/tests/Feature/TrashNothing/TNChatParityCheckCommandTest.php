@@ -41,18 +41,30 @@ class TNChatParityCheckCommandTest extends TestCase
         $this->member = $this->createTestUser(['tnuserid' => random_int(50_000_000, 99_999_999)]);
         $this->chat = $this->createTestChatRoom($this->poster, $this->member);
 
-        // The database side reads the email path's drops from Loki: none, unless a test says.
+        // The database side reads the email path's drops from Loki: none, unless a test says. Asked
+        // for any routed mail at all, it has one entry unless a test says it is empty.
         config(['freegle.loki.query_url' => self::LOKI]);
-        Http::fake([self::LOKI . '/*' => fn () => Http::response(['status' => 'success', 'data' => ['result' => [[
-            'stream' => ['source' => 'incoming_mail'],
-            'values' => array_map(fn (array $l, int $i) => [(string) (1_763_375_400_000_000_000 + $i), json_encode($l)], $this->lokiDrops, array_keys($this->lokiDrops)),
-        ]]]])]);
+        Http::fake([self::LOKI . '/*' => function (Request $r) {
+            $lines = match (true) {
+                $this->lokiEmpty => [],
+                str_contains((string) $r['query'], 'subtype="Dropped"') => $this->lokiDrops,
+                default => [['routing_outcome' => 'ToUser']],
+            };
+
+            return Http::response(['status' => 'success', 'data' => ['result' => [[
+                'stream' => ['source' => 'incoming_mail'],
+                'values' => array_map(fn (array $l, int $i) => [(string) (1_763_375_400_000_000_000 + $i), json_encode($l)], $lines, array_keys($lines)),
+            ]]]]);
+        }]);
     }
 
     private const LOKI = 'http://loki.example.invalid:3100';
 
     /** The email path's routed Loki entries for the mail it dropped in the window. */
     private array $lokiDrops = [];
+
+    /** As yesterday's Loki, which has no mail entries at all. */
+    private bool $lokiEmpty = false;
 
     /** A drop the email path logged for a TN member's mail to a chat that does not exist. */
     private function emailPathDroppedNoChat(): void
@@ -500,6 +512,20 @@ class TNChatParityCheckCommandTest extends TestCase
         config(['freegle.loki.query_url' => null]);
 
         $this->check()->expectsOutputToContain('could not be read from Loki in full')->assertExitCode(1);
+    }
+
+    public function test_a_loki_with_no_mail_in_it_is_not_a_pass_and_the_rest_is_still_compared(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathWrote($logId, 'See you at six.');
+        $this->feed([$this->record($logId)]);
+        $this->lokiEmpty = true;
+
+        $this->check()
+            ->expectsOutputToContain('[ok]   Layer 4, both wrote but differ: 0')
+            ->expectsOutputToContain('or it has no mail for this window, so they were not compared')
+            ->doesntExpectOutputToContain('Layer 3, drops per reason')
+            ->assertExitCode(1);
     }
 
     public function test_a_feed_built_from_the_email_compares_no_drops(): void

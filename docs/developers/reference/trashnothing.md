@@ -1021,7 +1021,8 @@ so there the email path's drops are read from its routed Loki entries (`ChatEmai
 member's own address to one `TnChatAddress` reads as chat) and compared, as counts per reason, with
 what `plan()` drops among the records with no email. A count that differs fails the run, apart from
 reasons only the API path gives (`tn-*`, `duplicate`) and auto-replies, which the gate leaves to
-email; an unreadable Loki fails it too. `--apply` there writes the API rows
+email; a Loki that cannot be read, or has no mail at all in the window (yesterday's has none), fails
+it too, after the rest is compared. `--apply` there writes the API rows
 for real to compare them (refused unless `FREEGLE_TN_PARITY_ALLOW_WRITES` is set). `--feed=email`
 builds, from each email, the record TN's feed should give for it (`SyntheticChatFeed`), so our side can
 be tested on real mail before TN serves the feed. It prints ids,

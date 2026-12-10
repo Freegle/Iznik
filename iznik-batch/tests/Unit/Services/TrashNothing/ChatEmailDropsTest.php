@@ -51,6 +51,23 @@ class ChatEmailDropsTest extends TestCase
         $this->assertNull($this->drops()->fromLoki(CarbonImmutable::now()->subHour(), CarbonImmutable::now()));
     }
 
+    public function test_a_loki_with_no_routed_mail_is_not_zero_drops(): void
+    {
+        $this->fakeLoki([]);
+
+        $this->assertNull($this->drops()->fromLoki(CarbonImmutable::now()->subHour(), CarbonImmutable::now()));
+    }
+
+    public function test_routed_mail_with_no_drops_is_zero_drops(): void
+    {
+        Http::fake([self::LOKI . '/*' => fn (Request $r) => Http::response(['status' => 'success', 'data' => ['result' => str_contains((string) $r['query'], 'subtype="Dropped"') ? [] : [[
+            'stream' => ['source' => 'incoming_mail'],
+            'values' => [['1763370000000000000', json_encode(['routing_outcome' => 'ToUser'])]],
+        ]]]])]);
+
+        $this->assertSame([], $this->drops()->fromLoki(CarbonImmutable::now()->subHour(), CarbonImmutable::now()));
+    }
+
     public function test_a_window_with_more_lines_than_one_query_returns_is_not_counted(): void
     {
         $line = $this->line('jo-g12@user.trashnothing.com', 'notify-1234-567@users.ilovefreegle.org', 'Reply to non-existent chat');
