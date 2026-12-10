@@ -338,6 +338,65 @@ class TNChatParityCheckCommandTest extends TestCase
             ->assertExitCode(0);
     }
 
+    /** TN's mail to a member that names no post, which the email path tied to one by its subject. */
+    private function emailPathFoundThePostBySubject(string $logId, string $text, array $chatMessage = []): int
+    {
+        $post = $this->createTestMessage($this->poster, $this->createTestGroup());
+        $id = $this->emailPathWrote($logId, $text, $chatMessage + ['type' => 'Interested', 'refmsgid' => $post->id]);
+        DB::table('messages')->where('messageid', $logId . '@m2.trashnothing.com')->update(['envelopeto' => $this->posterAddress()]);
+
+        return $id;
+    }
+
+    private function posterAddress(): string
+    {
+        return "poster-{$this->poster->id}@" . config('freegle.mail.user_domain');
+    }
+
+    public function test_a_post_only_the_email_path_found_by_subject_is_explained(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathFoundThePostBySubject($logId, 'See you at six.');
+        $this->feed([$this->record($logId, ['to_email' => $this->posterAddress()])]);
+
+        $this->check()
+            ->expectsOutputToContain('"reason":"post-found-by-subject"')
+            ->expectsOutputToContain('[ok]   Layer 4, both wrote but differ: 0')
+            ->assertExitCode(0);
+    }
+
+    public function test_a_post_found_by_subject_does_not_excuse_different_text(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathFoundThePostBySubject($logId, 'See you at six.');
+        $this->feed([$this->record($logId, ['to_email' => $this->posterAddress(), 'content' => 'Something else entirely.'])]);
+
+        $this->check()->expectsOutputToContain('"fields":["text"]')->assertExitCode(1);
+    }
+
+    public function test_a_photo_in_a_message_whose_post_was_found_by_subject_is_still_listed_as_one(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathFoundThePostBySubject($logId, "See you at six.\r\n\r\nPhotos: https://trashnothing.com/pics/2vwPHsx");
+        $this->feed([$this->record($logId, ['to_email' => $this->posterAddress(), 'photos' => self::PHOTOS])]);
+        $this->trustTnLinks();
+
+        $this->check()
+            ->expectsOutputToContain('"reason":"post-found-by-subject"')
+            ->expectsOutputToContain('[note] Photos: the email links to a page of them on TN, the record to each one: 1')
+            ->assertExitCode(0);
+    }
+
+    public function test_a_post_the_email_path_found_for_a_message_that_names_its_own_is_not_excused(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathFoundThePostBySubject($logId, 'See you at six.');
+        $named = $this->createTestMessage($this->poster, $this->createTestGroup());
+        $this->feed([$this->record($logId, ['to_email' => $this->posterAddress(), 'fd_message_id' => $named->id])]);
+
+        $this->check()->expectsOutputToContain('"fields":["refmsgid"]')->assertExitCode(1);
+    }
+
     public function test_a_sender_the_tn_id_rule_skips_is_explained_not_failed(): void
     {
         $logId = (string) Str::uuid();
@@ -346,7 +405,7 @@ class TNChatParityCheckCommandTest extends TestCase
         $this->mailNamesTnId($logId, $this->member->tnuserid + 1);
         $this->feed([$this->record($logId, ['from_tn_user_id' => $this->member->tnuserid + 1])]);
 
-        $this->check()->expectsOutputToContain('[note] Explained: the TN id rule (3.1), or a change to the email path\'s row since it was written: 1')->assertExitCode(0);
+        $this->check()->expectsOutputToContain('[note] Explained: the TN id rule (3.1), a post found by subject (3.2), or a change to the email path\'s row since it was written: 1')->assertExitCode(0);
     }
 
     public function test_a_to_fd_user_id_that_is_not_the_member_the_address_gives_is_listed_not_failed(): void
@@ -592,7 +651,7 @@ class TNChatParityCheckCommandTest extends TestCase
         ]);
 
         $this->check('db', ['--feed' => 'email'])
-            ->expectsOutputToContain('[note] Explained: the TN id rule (3.1), or a change to the email path\'s row since it was written: 1')
+            ->expectsOutputToContain('[note] Explained: the TN id rule (3.1), a post found by subject (3.2), or a change to the email path\'s row since it was written: 1')
             ->assertExitCode(0);
     }
 

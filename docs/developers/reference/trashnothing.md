@@ -1011,7 +1011,9 @@ allowed when its reason is one `chats:process-incoming` writes, since processing
 never clear one. Differences the TN id rule explains are listed apart, and so are changes to the email
 path's row after it was written: a hold a moderator has since approved or rejected (`reviewedby`), and
 text cleared when the sender was forgotten. So is a message with photos, where the email has one link
-to TN's page of them and the record a link to each (`photo_links`). A `to_fd_user_id` that is not the member the address
+to TN's page of them and the record a link to each (`photo_links`). So is a message that names no post,
+which the email path tied to one by its subject (`post-found-by-subject`): the type, the post and the
+subject in front then differ, and any other difference still fails. A `to_fd_user_id` that is not the member the address
 gives is listed too; the address wins. On batch-prod it reads the
 incoming archive (`--email-side=archive`); on yesterday it reads the raw mail kept beside each chat
 message (`--email-side=db`), which lasts about two days. That keeps only mail that made a message,

@@ -2,6 +2,7 @@
 
 namespace App\Services\TrashNothing\Verify;
 
+use App\Models\ChatMessage;
 use App\Models\ChatMessageTn;
 use App\Models\ChatRoom;
 use App\Services\Mail\Incoming\RoutingResult;
@@ -234,6 +235,18 @@ class ChatParityChecker
         $api = $apiRow ?? $plan->comparable();
         $apiText = $apiRow['text'] ?? $plan->text;
         $differences = $this->differences($row, $api, $plan);
+
+        // The email path tied a message that names no post to one by its subject, which the API path
+        // does not do (plan 3.2). So there it is about that post, and here it has the subject in front.
+        if ($record->kind === TnChatMessage::KIND_USER_MESSAGE && $api['type'] === ChatMessage::TYPE_DEFAULT
+            && $row['type'] === ChatMessage::TYPE_INTERESTED && $row['refmsgid'] !== null) {
+            $differences = array_diff($differences, ['type', 'refmsgid']);
+            $apiText = $this->withoutSubject($apiText, $record->subject);
+            if (ChatIngestPlan::textHash($apiText) === ChatIngestPlan::textHash($row['message'])) {
+                $differences = array_diff($differences, ['text']);
+            }
+            $report->note('explained', $ids + ['reason' => 'post-found-by-subject', 'refmsgid' => $row['refmsgid']]);
+        }
 
         $textDiff = array_search('text', $differences, true);
         if ($textDiff !== false && $this->differsOnlyInPhotoLinks($row['message'], $apiText, $record->photos)) {
@@ -524,6 +537,15 @@ class ChatParityChecker
 
         return str_starts_with($email, $written)
             && preg_match('#^\s*Photos: https?://(www\.)?trashnothing\.com/pics/\S+$#', substr($email, strlen($written))) === 1;
+    }
+
+    /** The text without the subject the API path puts in front of a message about no post. */
+    private function withoutSubject(string $text, ?string $subject): string
+    {
+        $text = ChatIngestPlan::normaliseText($text);
+        $subject = ChatIngestPlan::normaliseText((string) $subject);
+
+        return $subject !== '' && str_starts_with($text, $subject . "\n") ? ltrim(substr($text, strlen($subject)), "\n") : $text;
     }
 
     /** The email had more text than the API: reported apart, because it is not lost text. */

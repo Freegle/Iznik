@@ -256,7 +256,7 @@ class TNChatParityCheckCommand extends Command
             'drops' => ['Layer 3, drops per reason that differ: the email path\'s from Loki, the API path\'s for records with no email', true],
             'drops_agree' => ['Drops per reason that agree', false],
             'drops_explained' => ['Drops only one path makes, not compared', false],
-            'explained' => ['Explained: the TN id rule (3.1), or a change to the email path\'s row since it was written', false],
+            'explained' => ['Explained: the TN id rule (3.1), a post found by subject (3.2), or a change to the email path\'s row since it was written', false],
             'photo_links' => ['Photos: the email links to a page of them on TN, the record to each one', false],
             'email_extra_text' => ['The email had more text than the record', false],
             'unverifiable' => ['Could not be compared', false],
