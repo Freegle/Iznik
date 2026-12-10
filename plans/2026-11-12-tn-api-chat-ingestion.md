@@ -53,8 +53,8 @@ we are ready to deploy.
 
 **10 December: TN no longer withholds the text**, and two days of it have been compared on yesterday
 (7.1, "What the unredacted feed shows"). 5,378 of 5,392 TN chat emails agree with their records. **Four
-changes are needed before the cutover** (section 6, "To change before the cutover"). The first blocks
-it: some TN chat mail is never in the feed, and the gate would stop routing it.
+changes were needed before the cutover, and are made** (section 6, "Changed before the cutover"). The
+first blocked it: some TN chat mail is never in the feed, and the gate would have stopped routing it.
 
 ---
 
@@ -620,7 +620,7 @@ the email path, and the parity job lists the case.
 Fuzzy subject matching goes (row 3 keeps the subject in the body when there is no post). Q1 found
 one row 3 message in about two days against 1,788 that named a post, so dropping the match costs
 almost nothing. On 8 to 10 December it was five in two days, and the email path tied two of them to a
-post by subject. The parity check has to accept that (section 6, change 4).
+post by subject. The parity check accepts that (section 6, change 4).
 
 ### 3.3 No address is attached to the account
 
@@ -634,7 +634,7 @@ same record arrives more than once. A new table, `chat_messages_tn`:
 | column | |
 |---|---|
 | `id` | surrogate key (conventions: every table gets one) |
-| `chatmsgid` | FK to `chat_messages.id`: the message written for the record. Built as cascade delete; to become nullable and set null (section 6, change 2), so the row outlives the message |
+| `chatmsgid` | FK to `chat_messages.id`: the message written for the record. Nullable, and set null on delete (section 6, change 2), so the row outlives the message |
 | `tnmessageid` | TN's `tn_chat_message_id`, **unique**. The coverage check joins it to whatever TN adds to its chat mail (5.2, 5.4) |
 | `tndate` | TN's date for the message |
 | `created` | |
@@ -734,8 +734,7 @@ email path replayed at all.
     `ParsedEmail::isFromTrashNothing()` reads it.
   - It goes to an address `route()` would hand to one of the handlers the feed covers. This mirrors
     `route()`'s phase order, as `claimedByAnEarlierPhase()` does.
-  - It carries `X-trash-nothing-Message-ID`, so the feed has a record of it. **Not built yet**
-    (section 6, change 1).
+  - It carries `X-trash-nothing-Message-ID`, so the feed has a record of it (section 6, change 1).
 
   It must not take what those handlers drop or treat differently before writing anything: bounces,
   read receipts and auto-replies. Gate each row of section 1 separately, so a kind of message the
@@ -790,8 +789,8 @@ carry it today.
 
 **Decided, 8 December: `X-trash-nothing-Message-ID`.** Andrew added the header to TN's chat mail,
 equal to the record's `tn_chat_message_id`. `ChatEmailInventory` reads it, and `HeaderChatEmailMatcher`
-joins on it, falling back to the subject match below for mail sent before it. The paragraphs below
-are the history of the choice.
+joins on it. The subject match below, its fallback for mail sent before the header, has been removed
+(section 6, change 1). The paragraphs below are the history of the choice.
 
 **Was undecided: what TN's chat emails will carry to match them to API records.** The plan first
 assumed `X-Trash-Nothing-Log-Id` could be that key. It cannot: the header is not a correct match
@@ -1074,44 +1073,48 @@ moderator-visible effect (no "original email" in chat review for TN messages), a
 [tn-api-post-ingestion.md](tn-api-post-ingestion.md) section E that "the TN API exposes no chat
 messages endpoint", which will no longer be true.
 
-### To change before the cutover (10 December)
+### Changed before the cutover (10 December)
 
-From the run on yesterday (7.1, "What the unredacted feed shows").
+From the run on yesterday (7.1, "What the unredacted feed shows"). All made on `tn-chat-api`, and none
+run on yesterday again yet.
 
 1. **The gate leaves mail with no `X-trash-nothing-Message-ID` to the email path. This blocks the
-   cutover.** That mail has no feed record, so the gate as built would stop routing messages nothing
+   cutover.** That mail has no feed record, so the gate would have stopped routing messages nothing
    else writes: 7 in two days, 5 of them reports.
-   - In `TnEmailRoutingGate::trashNothingChatKind()`, return null when the header is missing. The
+   - `TnEmailRoutingGate::trashNothingChatKind()` returns null when the header is missing. The
      parity and coverage checks find their mail with the same function, so their misses go too.
-   - If TN ever drops the header, chat would be written twice rather than lost. So give such mail its
-     own reason in `tn:chat-gate-check`, and have `tn:verify-chat-coverage` count and print it.
-   - Tests: each row of section 1 with the header and without, and a post report staying on email.
-     `TnEmailRoutingGateTest` builds its mail without the header today.
-   - `SubjectChatEmailMatcher` is then never reached, and can go.
+   - If TN ever drops the header, chat would be written twice rather than lost. So such mail has its
+     own reason in `tn:chat-gate-check` (`no-feed-record`), and `tn:verify-chat-coverage` counts and
+     prints it. Neither raises an alert.
+   - `SubjectChatEmailMatcher` is gone, as no mail reaches it.
 2. **A `chat_messages_tn` row must outlive its chat message.** `cleanup:chat-duplicates` runs every two
-   hours and deletes a repeat of the message before it, and the cascade takes the `chat_messages_tn`
-   row as well. The coverage check would then report that message missing, and with auto-ingest on
-   would write it again.
-   - Make `chatmsgid` nullable with `ON DELETE SET NULL`, in `2026_11_19_000001` and its
+   hours and deletes a repeat of the message before it, and the cascade took the `chat_messages_tn`
+   row as well. The coverage check would then have reported that message missing, and with auto-ingest
+   on would have written it again.
+   - `chatmsgid` is nullable with `ON DELETE SET NULL`, in `2026_11_19_000001` and its
      `_migration.sql`. The 10 December snapshot shows production does not have the table yet, so the
-     migration can be edited in place. A dev database that has it needs it dropped first.
-   - Test: delete the chat message, then check that the row stays and the coverage check counts it
-     as covered.
+     migration was edited in place. A dev database that has the old table needs it dropped first.
+   - The parity check lists a record whose written message has since been deleted as not comparable
+     (`api-row-gone`).
 3. **A record with no `to_email` is reported, not noted as decided.** `ChatMessageSyncer::writePlan()`
-   notes `tn-no-address` in `DeliberateSkips`, so the coverage check passes over a message nobody got.
-   - Leave it out of the notes, as `tn-redacted` is, and send it to Sentry once a day with the other
+   noted `tn-no-address` in `DeliberateSkips`, so the coverage check passed over a message nobody got.
+   - It is left out of the notes, as `tn-redacted` is, and goes to Sentry once a day with the other
      reported skips. With no note, a re-read window logs it again, which is acceptable for something
      this rare.
+   - The coverage check's backfill leaves such a message missing (`no-address`), not decided.
 4. **The parity check accepts a post the email path found by subject (3.2).** When the record is a
-   `user_message` and the email path's row is `Interested` with a `refmsgid`, list the type, the post
-   and the subject in front as explained. Any other difference still fails. Without this, layer 4 fails
-   about once a day and the fourteen clean days never finish.
+   `user_message` and the email path's row is `Interested` with a `refmsgid`, the type, the post
+   and the subject in front are listed as explained (`post-found-by-subject`). Any other difference
+   still fails. Without this, layer 4 failed about once a day and the fourteen clean days would never
+   have finished.
 
-Smaller, and not blocking:
+Smaller, and made too:
 
-- `ChatEmailDrops` reads an empty Loki as no drops, so the drop comparison passes on yesterday, whose
-  Loki has no mail entries. It should return null when the window has no routed entries at all.
-- The comment on `read_chat_feed` in `config/freegle.php` still says records carry no `to_email`.
+- `ChatEmailDrops` read an empty Loki as no drops, so the drop comparison passed on yesterday, whose
+  Loki has no mail entries. It now returns null when the window has no routed entries at all. The rest is
+  still compared, but **the run fails**, so on yesterday `--email-side=db` with TN's feed always exits 1:
+  read its layers, not its exit code.
+- The comment on `read_chat_feed` in `config/freegle.php`, which still said records carry no `to_email`.
 
 ### Deployment order on production
 
@@ -1120,7 +1123,7 @@ deploy with every flag off, and the phases then become flag changes. Nothing wri
 from the feed until step 6. Everything runs on batch-prod, which also routes inbound mail
 (`BATCH_URL`), so the gate and the syncer read the same flags.
 
-1. **Before merging**, make the four changes above. Then, on yesterday (one-off container, 5.7):
+1. **Before merging**, on yesterday (one-off container, 5.7), with the four changes above:
    - `tn:chat-parity-check --email-side=db --feed=email` over a few snapshot days. Done for 17, 23
      and 24 November, clean.
    - `tn:chat-gate-check --source=db` over several snapshots: it must match exactly the TN chat
@@ -1521,8 +1524,7 @@ Not run: the archive side, which needs batch-prod.
    to email. TN must keep sending them by email after chat messages stop (7.2). The same goes for reports of
    posts (row 5) and TN's automated messages (row 10), found on 10 December.
 8. **Resolved: the correlation key (5.2).** TN's chat mail carries `X-trash-nothing-Message-ID`,
-   equal to `tn_chat_message_id`, from 8 December. The checks join on it, with the subject match for
-   older mail. The parallel run's fourteen days start from mail that carries it.
+   equal to `tn_chat_message_id`, from 8 December. The checks join on it. The parallel run's fourteen days start from mail that carries it.
 9. **Decided 9 December: kind and target from the address TN mailed (3.2).** TN will not add a
    kind. It sends our ids for the sender, the recipient and the post, but has no chat or community
    id, so those come from the address. Parse `to_email` with the
