@@ -913,8 +913,9 @@ has none), `from_tn_username`, `to_fd_user_id`, `subject`, `content`, `photos` a
 `to_email`, the address it mailed, and `TnChatAddress` reads that as `route()` reads an
 envelope-to: a `notify-` address is a reply in that chat, `{community}-volunteers@` is mail to the
 volunteers (a report when the subject starts `Reporting `), and a member's `*-{uid}@` address is a
-direct message, about a post when `fd_message_id` names one. About one record a day has no
-`to_email` and is skipped as `tn-no-address`; an address no chat handler takes, such as `noreply@`, is skipped as
+direct message, about a post when `fd_message_id` names one. A record has no `to_email` when the
+member written to has had their Freegle account merged. It is skipped as `tn-no-address`, and, since
+nobody gets it, reported to Sentry once a day and never noted as decided; an address no chat handler takes, such as `noreply@`, is skipped as
 `tn-address-not-carried`.
 
 **Reading and deciding.** `ChatMessageSyncer` reads the feed in `tn:sync` with the partner key, a
@@ -1035,8 +1036,9 @@ kind has a `chat_messages_tn` row for the record it pairs with, or was skipped o
 `DeliberateSkips` under `chat:` with TN's id and the reason). It reads the feed for the window and
 pairs each email by header. Mail that names no feed record stays on
 email and is only counted (`no_feed_record`). A miss fails the run, because the email
-path no longer delivers it: `absent` when TN has no record of it, `found` when TN has the record and it was never written, and
-`text-withheld` when `--auto-ingest` could not write it because TN withheld its text. `--auto-ingest` (or `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST`) writes a miss
+path no longer delivers it: `absent` when TN has no record of it, `found` when TN has the record and it
+was never written, and when `--auto-ingest` could not write it, `text-withheld` if TN withheld its
+text or `no-address` if TN gave none. `--auto-ingest` (or `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST`) writes a miss
 TN still has, through the same path as the sync, but none at all above
 `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST_MAX` in one run, and none TN dates more than
 `FREEGLE_TN_VERIFY_CHAT_MAX_AGE_HOURS` back.

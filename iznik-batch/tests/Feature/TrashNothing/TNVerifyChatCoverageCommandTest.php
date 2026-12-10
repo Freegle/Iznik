@@ -175,6 +175,21 @@ class TNVerifyChatCoverageCommandTest extends TestCase
         $this->assertNull(DeliberateSkips::reasonFor(ChatMessageSyncer::SKIP_KEY_PREFIX . '1001'), 'Withheld is not a decision.');
     }
 
+    public function test_a_miss_tn_gives_no_address_for_stays_missing(): void
+    {
+        $at = now()->subHour()->startOfSecond();
+        $this->emailed((string) Str::uuid(), $at->utc()->format('Y-m-d H:i:s'), '1001');
+        $this->feedHas([['to_email' => null] + $this->record(1001, $at->utc()->format('Y-m-d\TH:i:s'))]);
+
+        // As the sync left it: skipped, with no note.
+        $this->artisan('tn:verify-chat-coverage', $this->around($at))->expectsOutputToContain('"tn":"found"')->assertExitCode(1);
+
+        $this->artisan('tn:verify-chat-coverage', $this->around($at) + ['--auto-ingest' => true])
+            ->expectsOutputToContain('"tn":"no-address"')
+            ->assertExitCode(1);
+        $this->assertNull(DeliberateSkips::reasonFor(ChatMessageSyncer::SKIP_KEY_PREFIX . '1001'));
+    }
+
     public function test_a_miss_tn_has_is_reported_and_left_unless_auto_ingest_is_asked_for(): void
     {
         $at = now()->subHour()->startOfSecond();
