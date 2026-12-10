@@ -469,8 +469,8 @@ return [
 
         // Read TN's chat-messages feed in tn:sync (plans/2026-11-12-tn-api-chat-ingestion.md).
         // Read-only: each record is planned and traced, and nothing is written, because the
-        // email path still writes these messages. TN serves the endpoint, but its records do not
-        // yet carry to_email, without which each is skipped as tn-no-address: off until they do.
+        // email path still writes these messages. Also runs tn:chat-parity-check hourly. Off until
+        // the parallel run starts.
         'read_chat_feed' => EnvSetting::env('FREEGLE_TN_READ_CHAT_FEED', false),
 
         // CUTOVER SWITCH for TN members' chat messages, separate from the posts one so the two
