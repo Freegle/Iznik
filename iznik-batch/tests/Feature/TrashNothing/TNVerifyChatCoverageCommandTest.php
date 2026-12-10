@@ -112,7 +112,8 @@ class TNVerifyChatCoverageCommandTest extends TestCase
         Http::preventStrayRequests();
 
         $this->artisan('tn:verify-chat-coverage', self::WINDOW)
-            ->expectsOutputToContain('"emails":0')
+            ->expectsOutputToContain('left to email, naming no feed record: 1')
+            ->expectsOutputToContain('"emails":0,"covered":0,"decided":0,"not_moved":0,"no_feed_record":1,"missing":0')
             ->assertExitCode(0);
     }
 

@@ -1034,7 +1034,8 @@ chat the gate leaves to email, with why. Mail that names no feed record is count
 **After the cutover.** `tn:verify-chat-coverage` checks that every archived TN chat email of a moved
 kind has a `chat_messages_tn` row for the record it pairs with, or was skipped on purpose (noted in
 `DeliberateSkips` under `chat:` with TN's id and the reason). It reads the feed for the window and
-pairs each email by header, or by subject for older mail. A miss fails the run, because the email
+pairs each email by header, or by subject for older mail. Mail that names no feed record stays on
+email and is only counted (`no_feed_record`). A miss fails the run, because the email
 path no longer delivers it: `absent` when no record fits, `several-records-fit` when the subject
 match cannot settle it, `found` when TN has the record and it was never written, and
 `text-withheld` when `--auto-ingest` could not write it because TN withheld its text. `--auto-ingest` (or `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST`) writes a miss

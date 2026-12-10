@@ -49,7 +49,7 @@ class ChatEmailInventory
     public function fromArchive(CarbonImmutable $from, CarbonImmutable $to, bool $synthesize = false): array
     {
         $entries = [];
-        $stats = ['archive_present' => $this->archive->exists(), 'files_scanned' => 0, 'files_unreadable' => 0, 'no_log_id' => 0, 'duplicates' => 0];
+        $stats = ['archive_present' => $this->archive->exists(), 'files_scanned' => 0, 'files_unreadable' => 0, 'no_feed_record' => 0, 'no_log_id' => 0, 'duplicates' => 0];
 
         if (! $stats['archive_present']) {
             Log::warning('TN chat parity: incoming archive directory missing', ['dir' => $this->archive->directory()]);
@@ -87,7 +87,7 @@ class ChatEmailInventory
     public function fromDatabase(CarbonImmutable $from, CarbonImmutable $to, bool $synthesize = false): array
     {
         $entries = [];
-        $stats = ['rows' => 0, 'no_log_id' => 0, 'duplicates' => 0];
+        $stats = ['rows' => 0, 'no_feed_record' => 0, 'no_log_id' => 0, 'duplicates' => 0];
         $lastMsgId = null;
 
         DB::table('messages as m')
@@ -220,6 +220,10 @@ class ChatEmailInventory
     {
         $kind = $this->gate->trashNothingChatKind($email);
         if ($kind === null) {
+            if ($this->gate->isChatWithoutFeedRecord($email)) {
+                $stats['no_feed_record']++;
+            }
+
             return;
         }
 
