@@ -153,6 +153,16 @@ class TnEmailRoutingGate
         return ChatEmailInventory::tnChatMessageId($email) !== null ? $this->chatKindByRoute($email) : null;
     }
 
+    /**
+     * Chat mail trashNothingChatKind() leaves to the email path only because it names no feed record.
+     * About three a day are expected. Many more mean TN has stopped sending the header, and then the
+     * sync and the email path are both writing every message.
+     */
+    public function isChatWithoutFeedRecord(ParsedEmail $email): bool
+    {
+        return ChatEmailInventory::tnChatMessageId($email) === null && $this->chatKindByRoute($email) !== null;
+    }
+
     /** The first two conditions of trashNothingChatKind(): a TN member's chat mail, by its sender and address. */
     private function chatKindByRoute(ParsedEmail $email): ?string
     {

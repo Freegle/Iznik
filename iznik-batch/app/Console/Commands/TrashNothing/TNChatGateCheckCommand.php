@@ -175,11 +175,11 @@ class TNChatGateCheckCommand extends Command
             }
         } elseif ($madeChat) {
             // TN chat the gate leaves on email: auto-replies, TN's notices, a member writing from
-            // an address not at user.trashnothing.com.
-            $why = $memberMail ? 'tn-member' : 'not-a-member-address';
-            $this->bump('left_to_email', $why);
+            // an address not at user.trashnothing.com, mail that names no feed record.
+            $noRecord = $gate->isChatWithoutFeedRecord($email);
+            $this->bump('left_to_email', $noRecord ? 'no-feed-record' : ($memberMail ? 'tn-member' : 'not-a-member-address'));
             if ($memberMail) {
-                $this->listed['left_to_email'][] = $ids + ['why' => $this->leftWhy($email)];
+                $this->listed['left_to_email'][] = $ids + ['why' => $noRecord ? 'names no feed record' : $this->leftWhy($email)];
             }
         } else {
             $this->bump('other', $post ? 'tn_group_post' : 'not_chat');
