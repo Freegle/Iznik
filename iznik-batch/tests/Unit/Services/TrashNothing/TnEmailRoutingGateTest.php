@@ -190,9 +190,13 @@ class TnEmailRoutingGateTest extends TestCase
         return $localPart . '@' . config('freegle.mail.user_domain');
     }
 
-    /** @param array<string, string> $headers */
+    private const FEED_ID = 'X-trash-nothing-Message-ID';
+
+    /** @param array<string, string|null> $headers  A null leaves the header out, the feed's id included. */
     private function chatMail(string $envelopeTo, array $headers = [], array $overrides = []): \App\Services\Mail\Incoming\ParsedEmail
     {
+        $headers = array_filter($headers + [self::FEED_ID => '58600001'], fn ($value) => $value !== null);
+
         return $this->parse($envelopeTo, $headers, $overrides + [
             'subject' => 'Re: OFFER: Bookshelf (Camden)',
             'from' => 'Replier <replier-g123@user.trashnothing.com>',
@@ -212,6 +216,33 @@ class TnEmailRoutingGateTest extends TestCase
         $this->assertTrue($gate->isTrashNothingChatMessage($this->chatMail($this->userAddress('notify-123-456'))));
     }
 
+    public function test_chat_gate_leaves_mail_that_names_no_feed_record_to_email(): void
+    {
+        $gate = $this->gate();
+
+        foreach ([null, '', 'not-an-id'] as $id) {
+            $this->assertNull($gate->trashNothingChatKind($this->chatMail($this->userAddress('notify-123-456'), [self::FEED_ID => $id])));
+            $this->assertNull($gate->trashNothingChatKind($this->chatMail($this->userAddress('poster-456'), ['X-FD-MsgId' => '123456789', self::FEED_ID => $id])));
+            $this->assertNull($gate->trashNothingChatKind($this->chatMail($this->userAddress('poster-456'), [self::FEED_ID => $id])));
+            $this->assertNull($gate->trashNothingChatKind($this->chatMail($this->groupAddress('camdengroup-volunteers'), [self::FEED_ID => $id], ['subject' => 'A question'])));
+            $this->assertNull($gate->trashNothingChatKind($this->chatMail($this->groupAddress('camdengroup-volunteers'), [self::FEED_ID => $id], ['subject' => 'Reporting member "x"'])));
+        }
+    }
+
+    public function test_a_report_of_a_post_stays_on_email_after_the_cutover(): void
+    {
+        config(['freegle.trashnothing.ingest_chat_via_api' => true]);
+
+        // TN's feed carries reports of members only, and its mail about a post has no feed id.
+        foreach (['Reporting post "x"', 'Reporting spam post "x"', 'Reporting illegal post "x"'] as $subject) {
+            $report = $this->chatMail($this->groupAddress('camdengroup-volunteers'), [self::FEED_ID => null], ['subject' => $subject]);
+            $this->assertFalse($this->gate()->shouldSkipRouting($report), $subject);
+        }
+
+        $member = $this->chatMail($this->groupAddress('camdengroup-volunteers'), [], ['subject' => 'Reporting member "x"']);
+        $this->assertTrue($this->gate()->shouldSkipRouting($member));
+    }
+
     public function test_chat_gate_ignores_mail_not_from_a_tn_member(): void
     {
         $gate = $this->gate();
@@ -220,7 +251,7 @@ class TnEmailRoutingGateTest extends TestCase
         $member = $this->chatMail($this->userAddress('notify-123-456'), [], ['from' => 'M <member@example.com>', 'envelopeFrom' => 'member@example.com']);
         $this->assertNull($gate->trashNothingChatKind($member));
 
-        // TN's own notice to volunteers (row 9) stays on email until the feed carries it.
+        // TN's own notice to volunteers (row 9) stays on email: the feed never carries it.
         $notice = $this->chatMail($this->groupAddress('camdengroup-volunteers'), [], ['from' => 'Trash Nothing <noreply@trashnothing.com>', 'envelopeFrom' => 'noreply@trashnothing.com']);
         $this->assertNull($gate->trashNothingChatKind($notice));
 
