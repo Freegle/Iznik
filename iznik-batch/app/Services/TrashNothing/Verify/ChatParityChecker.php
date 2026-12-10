@@ -196,6 +196,11 @@ class ChatParityChecker
             return;
         }
         $apiRow = $this->writtenRow($plan);
+        if ($plan->result === ChatIngestPlan::RESULT_DUPLICATE && $apiRow === null) {
+            $report->note('unverifiable', ['log_id' => $logId, 'tn_message_id' => $record->id, 'kind' => $record->kind, 'why' => 'api-row-gone']);
+
+            return;
+        }
         $apiWrites = $plan->writes() || $apiRow !== null;
         $ids = ['log_id' => $logId, 'tn_message_id' => $record->id, 'kind' => $record->kind, 'chat_message_id' => $row['id'] ?? null];
         $this->noteRecipientDisagreement($report, $ids, $record, $plan);
