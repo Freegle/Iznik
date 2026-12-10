@@ -12,10 +12,10 @@ use Carbon\CarbonImmutable;
 
 /**
  * Compares what the email path made of TN's chat mail with what the API path would make of the
- * feed records for the same messages, joined by a ChatEmailMatcher (plan 5.2). The layers of
+ * feed records for the same messages, joined by HeaderChatEmailMatcher (plan 5.2). The layers of
  * plans/2026-11-12-tn-api-chat-ingestion.md, 5.3:
  *
- *   1. coverage: every email has a record (fails), and an email the match cannot settle says so;
+ *   1. coverage: every email has a record (fails);
  *   2. extras: records with no email, by kind (reported);
  *   3. outcome: both made a message, or neither did (fails), apart from what 3.1 explains;
  *   4. content: where both made one, the same chat, sender, type, post, text and hold (fails).
@@ -64,12 +64,7 @@ class ChatParityChecker
         'Referenced known spammer', 'Greetings spam',
     ];
 
-    private readonly ChatEmailMatcher $matcher;
-
-    public function __construct(private readonly ChatMessageIngestionService $ingestion, ?ChatEmailMatcher $matcher = null)
-    {
-        $this->matcher = $matcher ?? new HeaderChatEmailMatcher;
-    }
+    public function __construct(private readonly ChatMessageIngestionService $ingestion) {}
 
     /**
      * @param  array<string, array>  $emails  From ChatEmailInventory, keyed by the email's own id.
@@ -83,8 +78,7 @@ class ChatParityChecker
     public function check(array $emails, array $records, array $window, ?array $emailDrops = null): ChatParityReport
     {
         $report = new ChatParityReport;
-        ['pairs' => $pairs, 'ambiguous' => $ambiguous] = $this->matcher->pair($emails, $records);
-        $ambiguous = array_flip($ambiguous);
+        $pairs = (new HeaderChatEmailMatcher)->pair($emails, $records);
         $unpaired = [];
         foreach ($records as $record) {
             $unpaired[$record->id] = $record;
@@ -96,8 +90,7 @@ class ChatParityChecker
             $record = $pairs[$logId] ?? null;
 
             if ($record === null) {
-                $report->fail('coverage', ['log_id' => $logId, 'kind' => $email['kind'], 'email_outcome' => $email['outcome'],
-                    'why' => isset($ambiguous[$logId]) ? 'several-records-fit' : 'no-record']);
+                $report->fail('coverage', ['log_id' => $logId, 'kind' => $email['kind'], 'email_outcome' => $email['outcome'], 'why' => 'no-record']);
                 continue;
             }
 

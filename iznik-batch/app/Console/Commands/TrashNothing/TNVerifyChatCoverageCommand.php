@@ -27,9 +27,8 @@ use Symfony\Component\Console\Attribute\AsCommand;
  * plans/2026-11-12-tn-api-chat-ingestion.md 5.4.
  *
  * The feed is read for the window and each email paired with its record by the feed's id in the
- * mail's X-Trash-Nothing-Message-ID header, or for older mail by subject (HeaderChatEmailMatcher,
- * 5.2). An email with no record is a miss TN does not have, or one the subject match could not
- * settle. With --auto-ingest, a miss whose record TN has is written through the same plan() and
+ * mail's X-Trash-Nothing-Message-ID header (HeaderChatEmailMatcher, 5.2). An email with no record is
+ * a miss TN does not have. With --auto-ingest, a miss whose record TN has is written through the same plan() and
  * apply() as the sync, behind three rails: a cap on how many in one run (above it, none are written
  * and Sentry hears), an age limit, and an alert for one still missing after.
  */
@@ -93,7 +92,6 @@ class TNVerifyChatCoverageCommand extends Command
             write: true,
         );
         $pairs = [];
-        $ambiguous = [];
         if ($moved !== []) {
             $records = $syncer->records(
                 $from->subMinutes(self::FEED_SLOP_MINUTES)->toIso8601ZuluString(),
@@ -105,16 +103,14 @@ class TNVerifyChatCoverageCommand extends Command
 
                 return Command::FAILURE;
             }
-            ['pairs' => $pairs, 'ambiguous' => $ambiguous] = (new HeaderChatEmailMatcher)->pair($moved, $records);
-            $ambiguous = array_flip($ambiguous);
+            $pairs = (new HeaderChatEmailMatcher)->pair($moved, $records);
         }
 
         $classified = [];
         foreach ($moved as $logId => $entry) {
             $record = $pairs[$logId] ?? null;
             if ($record === null) {
-                $status = isset($ambiguous[$logId]) ? 'several-records-fit' : 'absent';
-                $classified[$logId] = ['entry' => $entry, 'status' => $status, 'record' => null];
+                $classified[$logId] = ['entry' => $entry, 'status' => 'absent', 'record' => null];
                 continue;
             }
 

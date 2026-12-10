@@ -7,70 +7,65 @@ use App\Services\TrashNothing\Verify\HeaderChatEmailMatcher;
 use Tests\TestCase;
 
 /**
- * The exact join of section 5.2: the feed's id, which TN's chat mail carries in its
- * X-Trash-Nothing-Message-ID header, with the subject match for mail from before it.
+ * The join of section 5.2: the feed's id, which TN's chat mail carries in its
+ * X-Trash-Nothing-Message-ID header.
  */
 class HeaderChatEmailMatcherTest extends TestCase
 {
-    private const TO = 'notify-1-2@users.ilovefreegle.org';
-
-    private function email(string $at, ?string $tnChatMessageId, string $subject = 'Re: OFFER: Sofa (Town)'): array
+    private function email(string $tnChatMessageId): array
     {
-        return ['subject' => $subject, 'tn_user_id' => 9001, 'envelope_to' => self::TO, 'timestamp' => $at, 'tn_chat_message_id' => $tnChatMessageId];
+        return ['tn_chat_message_id' => $tnChatMessageId];
     }
 
-    private function record(int $id, string $date, string $subject = 'Re: OFFER: Sofa (Town)'): TnChatMessage
+    private function record(int $id, string $subject = 'Re: OFFER: Sofa (Town)'): TnChatMessage
     {
         return TnChatMessage::fromArray([
-            'tn_chat_message_id' => $id, 'date' => $date, 'from_tn_user_id' => 9001,
-            'subject' => $subject, 'content' => 'x', 'to_email' => self::TO,
+            'tn_chat_message_id' => $id, 'date' => '2026-11-30T15:00:00', 'from_tn_user_id' => 9001,
+            'subject' => $subject, 'content' => 'x', 'to_email' => 'notify-1-2@users.ilovefreegle.org',
         ]);
     }
 
-    private function pairedIds(array $result): array
+    /** @param array<string, TnChatMessage> $pairs */
+    private function pairedIds(array $pairs): array
     {
-        $ids = array_map(fn (TnChatMessage $r) => $r->id, $result['pairs']);
+        $ids = array_map(fn (TnChatMessage $r) => $r->id, $pairs);
         ksort($ids);
 
         return $ids;
     }
 
-    public function test_the_header_pairs_whatever_the_subject_and_time_say(): void
+    public function test_the_header_pairs_a_record_tn_withheld(): void
     {
         $result = (new HeaderChatEmailMatcher)->pair([
-            'a' => $this->email('2026-11-30T15:00:00Z', '2'),
+            'a' => $this->email('2'),
         ], [
-            $this->record(1, '2026-11-30T15:00:00'),
-            // Withheld, and an hour off: the id is all that is compared.
-            $this->record(2, '2026-11-30T16:00:00', TnChatMessage::REDACTED),
+            $this->record(1),
+            $this->record(2, TnChatMessage::REDACTED),
         ]);
 
         $this->assertSame(['a' => '2'], $this->pairedIds($result));
-        $this->assertSame([], $result['ambiguous']);
     }
 
-    public function test_an_id_the_feed_lacks_is_left_unpaired_and_not_matched_by_subject(): void
+    public function test_an_id_the_feed_lacks_is_left_unpaired(): void
     {
         $result = (new HeaderChatEmailMatcher)->pair([
-            'a' => $this->email('2026-11-30T15:00:00Z', '7'),
+            'a' => $this->email('7'),
         ], [
-            $this->record(1, '2026-11-30T15:00:00'),
+            $this->record(1),
         ]);
 
-        $this->assertSame([], $result['pairs']);
+        $this->assertSame([], $result);
     }
 
-    public function test_mail_without_the_header_falls_back_to_the_subject_over_the_records_left(): void
+    public function test_a_record_pairs_with_one_email_only(): void
     {
         $result = (new HeaderChatEmailMatcher)->pair([
-            'keyed' => $this->email('2026-11-30T15:00:00Z', '1'),
-            'old' => $this->email('2026-11-30T15:00:01Z', null),
+            'a' => $this->email('1'),
+            'b' => $this->email('1'),
         ], [
-            // The nearer by time is taken by the header, so the subject match gets the other.
-            $this->record(1, '2026-11-30T15:00:01'),
-            $this->record(2, '2026-11-30T15:00:05'),
+            $this->record(1),
         ]);
 
-        $this->assertSame(['keyed' => '1', 'old' => '2'], $this->pairedIds($result));
+        $this->assertSame(['a' => '1'], $this->pairedIds($result));
     }
 }
