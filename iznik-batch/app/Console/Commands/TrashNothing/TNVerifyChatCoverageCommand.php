@@ -21,7 +21,9 @@ use Symfony\Component\Console\Attribute\AsCommand;
  * After the chat cutover: every TN member's chat email the incoming archive kept, of a kind the
  * cutover moved, must have been written from TN's chat-messages feed (a chat_messages_tn row for
  * the record it pairs with) or decided on purpose (a note in DeliberateSkips). The email path no
- * longer routes that mail, so a miss is a message nobody received. See
+ * longer routes that mail, so a miss is a message nobody received. Mail that names no feed record
+ * stays on email and is only counted: if TN stopped sending the header, all of it would be, and the
+ * sync and the email path would both write every message. See
  * plans/2026-11-12-tn-api-chat-ingestion.md 5.4.
  *
  * The feed is read for the window and each email paired with its record by the feed's id in the
@@ -71,12 +73,16 @@ class TNVerifyChatCoverageCommand extends Command
         }
 
         $kinds = ChatMessageSyncer::cutOverKinds();
-        $counts = ['emails' => 0, 'covered' => 0, 'decided' => 0, 'not_moved' => 0, 'missing' => 0, 'backfilled' => 0];
+        $counts = ['emails' => 0, 'covered' => 0, 'decided' => 0, 'not_moved' => 0, 'no_feed_record' => 0, 'missing' => 0, 'backfilled' => 0];
 
         // Not moved: the email path still writes these.
         $moved = array_filter($emails['entries'], fn ($entry) => in_array($entry['kind'], $kinds, true));
         $counts['emails'] = count($emails['entries']);
         $counts['not_moved'] = $counts['emails'] - count($moved);
+        $counts['no_feed_record'] = $emails['stats']['no_feed_record'];
+        if ($counts['no_feed_record'] > 0) {
+            $this->line("  left to email, naming no feed record: {$counts['no_feed_record']}");
+        }
 
         $syncer = new ChatMessageSyncer(
             dryRun: false,
