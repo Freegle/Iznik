@@ -126,13 +126,10 @@ class TNChatParityCheckCommand extends Command
         // The database keeps only mail that made a message, so the email path's drops come from its
         // routed Loki entries (plan 5.6). A feed built from the email has a record only for that mail.
         $emailDrops = null;
+        $dropsUnread = false;
         if ($side === 'db' && !$synthesize) {
             $emailDrops = $drops->fromLoki($from, $to);
-            if ($emailDrops === null) {
-                $this->error('The email path\'s drops could not be read from Loki in full, so they cannot be compared.');
-
-                return Command::FAILURE;
-            }
+            $dropsUnread = $emailDrops === null;
         }
 
         if ($this->option('apply')) {
@@ -152,16 +149,23 @@ class TNChatParityCheckCommand extends Command
             return Command::FAILURE;
         }
 
-        $loki->logBatchJob('tn:chat-parity-check', $report->failed() ? 'failed' : 'completed', $report->summary() + [
+        // The rest is compared all the same, but a run that did not compare the drops is not a pass.
+        if ($dropsUnread) {
+            $this->error('The email path\'s drops could not be read from Loki in full, or it has no mail for this window, so they were not compared.');
+        }
+        $failed = $report->failed() || $dropsUnread;
+
+        $loki->logBatchJob('tn:chat-parity-check', $failed ? 'failed' : 'completed', $report->summary() + [
             'email_side' => $side,
             'feed' => $feed,
             'text_withheld' => $withheld,
             'text_from_email' => $textFromEmail,
+            'drops_unread' => $dropsUnread,
             'date_min' => $from->toIso8601ZuluString(),
             'date_max' => $to->toIso8601ZuluString(),
         ]);
 
-        return $report->failed() ? Command::FAILURE : Command::SUCCESS;
+        return $failed ? Command::FAILURE : Command::SUCCESS;
     }
 
     /**
