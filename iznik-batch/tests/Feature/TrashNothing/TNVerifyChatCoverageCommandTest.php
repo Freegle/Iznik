@@ -96,6 +96,26 @@ class TNVerifyChatCoverageCommandTest extends TestCase
         Http::assertSent(fn (Request $r) => str_contains($r->url(), '/chat-messages?') && $r['key'] === 'partner-key');
     }
 
+    public function test_a_message_deleted_since_it_was_written_is_still_covered_and_not_written_again(): void
+    {
+        $at = now()->subHour()->startOfSecond();
+        $this->emailed((string) Str::uuid(), $at->utc()->format('Y-m-d H:i:s'), '1001');
+        $this->feedHas([$this->record(1001, $at->utc()->format('Y-m-d\TH:i:s'))]);
+        $message = $this->createTestChatMessage($this->chat, $this->member);
+        ChatMessageTn::create(['chatmsgid' => $message->id, 'tnmessageid' => '1001']);
+
+        // As cleanup:chat-duplicates does to a repeat of the message before it.
+        ChatMessage::where('id', $message->id)->delete();
+
+        $row = ChatMessageTn::where('tnmessageid', '1001')->first();
+        $this->assertNotNull($row, 'The row outlives its message.');
+        $this->assertNull($row->chatmsgid);
+        $this->artisan('tn:verify-chat-coverage', $this->around($at) + ['--auto-ingest' => true])
+            ->expectsOutputToContain('"covered":1')
+            ->assertExitCode(0);
+        $this->assertSame(0, ChatMessage::where('chatid', $this->chat->id)->count());
+    }
+
     public function test_a_miss_tn_does_not_have_fails_the_run(): void
     {
         $this->emailed((string) Str::uuid());

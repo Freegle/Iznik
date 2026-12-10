@@ -962,7 +962,8 @@ was decided about it.
 **Writing.** `ChatMessageIngestionService::apply()` writes the chat if there is none yet, then the
 chat message and its `chat_messages_tn` row in one transaction. That row records which message
 each feed record became, by `tn_chat_message_id`; its unique key makes re-reading a window
-harmless. The message is dated when it is written,
+harmless. The row outlives its message: when the message is deleted, as `cleanup:chat-duplicates` does
+to a repeat of the one before it, `chatmsgid` becomes null and the record still counts as written. The message is dated when it is written,
 not when TN sent it, so a late one is still mailed to the Freegle member. Then, as the email path
 does: the sender's `lastaccess` for a chat reply or mail to volunteers, the rippling hold for a
 reply to a post, and the chat notification marked replied, with `replied_via = 'tn_api'`.

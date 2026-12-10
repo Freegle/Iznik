@@ -557,6 +557,18 @@ class TNChatParityCheckCommandTest extends TestCase
         $this->assertTrue(DB::table('chat_messages_tn')->where('tnmessageid', self::feedId($logId))->exists());
     }
 
+    public function test_an_api_row_deleted_since_it_was_written_is_not_compared(): void
+    {
+        $logId = (string) Str::uuid();
+        $this->emailPathWrote($logId, 'See you at six.');
+        $apiRow = $this->createTestChatMessage($this->chat, $this->member);
+        DB::table('chat_messages_tn')->insert(['chatmsgid' => $apiRow->id, 'tnmessageid' => self::feedId($logId)]);
+        $apiRow->delete();
+        $this->feed([$this->record($logId)]);
+
+        $this->check()->expectsOutputToContain('"why":"api-row-gone"')->assertExitCode(0);
+    }
+
     public function test_a_feed_built_from_the_email_needs_no_tn_and_agrees_with_the_email_path(): void
     {
         Http::preventStrayRequests();

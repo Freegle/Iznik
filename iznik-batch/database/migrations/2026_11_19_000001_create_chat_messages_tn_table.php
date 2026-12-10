@@ -23,9 +23,10 @@ return new class extends Migration
 
         Schema::create('chat_messages_tn', function (Blueprint $table) {
             $table->bigIncrements('id');
-            // The message written for the record.
-            $table->unsignedBigInteger('chatmsgid');
-            // TN's id for the message: the X-Trash-Nothing-Log-Id of the email TN sends for it.
+            // The message written for the record. Null once that has been deleted, as
+            // cleanup:chat-duplicates does: the row stays, so the record is not written again.
+            $table->unsignedBigInteger('chatmsgid')->nullable();
+            // TN's id for the message: the X-trash-nothing-Message-ID of the email TN sends for it.
             $table->string('tnmessageid', 64);
             // TN's date for the message. chat_messages.date is the time of ingestion instead.
             $table->timestamp('tndate')->nullable();
@@ -34,7 +35,7 @@ return new class extends Migration
             $table->unique('tnmessageid', 'chat_messages_tn_tnmessageid');
             $table->index('chatmsgid', 'chat_messages_tn_chatmsgid');
             $table->foreign('chatmsgid', 'chat_messages_tn_chatmsgid_fk')
-                ->references('id')->on('chat_messages')->onDelete('cascade');
+                ->references('id')->on('chat_messages')->onDelete('set null');
         });
     }
 

@@ -7,7 +7,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * Which chat message a TrashNothing chat-messages feed record became, keyed by TN's id for the
- * record. See ChatMessageIngestionService.
+ * record. The row outlives its chat message, with no chatmsgid, so a record whose message was deleted
+ * (a repeat that cleanup:chat-duplicates took) is neither missing nor written again. See
+ * ChatMessageIngestionService.
  */
 class ChatMessageTn extends Model
 {
