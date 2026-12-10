@@ -496,7 +496,7 @@ class TNChatParityCheckCommandTest extends TestCase
         $this->check()->expectsOutputToContain('[ok]   Layer 1, emails with no feed record: 0')->assertExitCode(0);
     }
 
-    public function test_an_email_whose_header_names_a_record_tn_lacks_is_not_paired_by_subject(): void
+    public function test_an_email_whose_header_names_a_record_tn_lacks_fails_coverage(): void
     {
         $this->emailPathWrote((string) Str::uuid(), 'See you at six.', tnChatMessageId: '58600001');
         $this->feed([$this->record('58600009')]);

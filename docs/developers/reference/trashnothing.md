@@ -999,10 +999,8 @@ stays on email for good, because nothing else would write it.
 **Comparing.** `tn:chat-parity-check` compares what the email path wrote with what `plan()` would
 write. Each email is paired with its record by `HeaderChatEmailMatcher`: TN's chat mail carries the
 feed's `tn_chat_message_id` in `X-Trash-Nothing-Message-ID` (`X-Trash-Nothing-Log-Id` is not that
-key), and an email naming an id the feed lacks has no record. Mail from before TN added the header
-falls back to `SubjectChatEmailMatcher`: the same subject, sender TN id and address, within ten
-minutes, the nearest winning, and an email two records fit equally left unpaired
-(`several-records-fit`) rather than guessed. A record whose text TN withheld takes its subject and
+key), and an email naming an id the feed lacks has no record. Mail that names none is not compared: it
+stays on email. A record whose text TN withheld takes its subject and
 text from the email paired by header (`SyntheticChatFeed::fillWithheld`), so everything else is
 still compared; the run says how many, and their text is the email's, not TN's. Then: every email
 has a record, both paths write or neither does, and where
@@ -1034,10 +1032,9 @@ chat the gate leaves to email, with why. Mail that names no feed record is count
 **After the cutover.** `tn:verify-chat-coverage` checks that every archived TN chat email of a moved
 kind has a `chat_messages_tn` row for the record it pairs with, or was skipped on purpose (noted in
 `DeliberateSkips` under `chat:` with TN's id and the reason). It reads the feed for the window and
-pairs each email by header, or by subject for older mail. Mail that names no feed record stays on
+pairs each email by header. Mail that names no feed record stays on
 email and is only counted (`no_feed_record`). A miss fails the run, because the email
-path no longer delivers it: `absent` when no record fits, `several-records-fit` when the subject
-match cannot settle it, `found` when TN has the record and it was never written, and
+path no longer delivers it: `absent` when TN has no record of it, `found` when TN has the record and it was never written, and
 `text-withheld` when `--auto-ingest` could not write it because TN withheld its text. `--auto-ingest` (or `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST`) writes a miss
 TN still has, through the same path as the sync, but none at all above
 `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST_MAX` in one run, and none TN dates more than

@@ -32,8 +32,8 @@ class ChatEmailInventory
     public const HEADER_LOG_ID = 'x-trash-nothing-log-id';
 
     /**
-     * The feed's tn_chat_message_id for the message, on TN's chat mail from December 2026: the
-     * exact key between an email and its record (HeaderChatEmailMatcher).
+     * The feed's tn_chat_message_id for the message, on the TN chat mail the feed carries: the
+     * key between an email and its record (HeaderChatEmailMatcher).
      */
     public const HEADER_TN_CHAT_MESSAGE_ID = 'x-trash-nothing-message-id';
 
@@ -49,7 +49,7 @@ class ChatEmailInventory
     public function fromArchive(CarbonImmutable $from, CarbonImmutable $to, bool $synthesize = false): array
     {
         $entries = [];
-        $stats = ['archive_present' => $this->archive->exists(), 'files_scanned' => 0, 'files_unreadable' => 0, 'no_feed_record' => 0, 'no_log_id' => 0, 'duplicates' => 0];
+        $stats = ['archive_present' => $this->archive->exists(), 'files_scanned' => 0, 'files_unreadable' => 0, 'no_feed_record' => 0, 'duplicates' => 0];
 
         if (! $stats['archive_present']) {
             Log::warning('TN chat parity: incoming archive directory missing', ['dir' => $this->archive->directory()]);
@@ -87,7 +87,7 @@ class ChatEmailInventory
     public function fromDatabase(CarbonImmutable $from, CarbonImmutable $to, bool $synthesize = false): array
     {
         $entries = [];
-        $stats = ['rows' => 0, 'no_feed_record' => 0, 'no_log_id' => 0, 'duplicates' => 0];
+        $stats = ['rows' => 0, 'no_feed_record' => 0, 'duplicates' => 0];
         $lastMsgId = null;
 
         DB::table('messages as m')
@@ -227,17 +227,12 @@ class ChatEmailInventory
             return;
         }
 
-        // Keyed by TN's log id, or the feed's id for mail without one. Mail with neither cannot be
-        // told apart from another copy, so it is counted and left out.
+        // Keyed by TN's log id, or the feed's id for mail without one. The gate takes no mail
+        // without the feed's id.
         $tnChatMessageId = self::tnChatMessageId($email);
         $logId = trim((string) $email->getHeader(self::HEADER_LOG_ID));
-        if ($logId === '' && $tnChatMessageId !== null) {
-            $logId = 'tn-chat-' . $tnChatMessageId;
-        }
         if ($logId === '') {
-            $stats['no_log_id']++;
-
-            return;
+            $logId = 'tn-chat-' . $tnChatMessageId;
         }
 
         if (isset($entries[$logId])) {
@@ -250,13 +245,9 @@ class ChatEmailInventory
         $entries[$logId] = [
             'log_id' => $logId,
             'message_id' => $email->messageId,
-            // What HeaderChatEmailMatcher pairs the email with its feed record on, when the mail has it.
+            // What HeaderChatEmailMatcher pairs the email with its feed record on.
             'tn_chat_message_id' => $tnChatMessageId,
             'kind' => $kind,
-            // What the subject match pairs the email with its feed record on (SubjectChatEmailMatcher).
-            'subject' => $email->subject,
-            'tn_user_id' => $email->getTrashNothingUserId(),
-            'envelope_to' => $email->envelopeTo,
             'timestamp' => $timestamp->format('Y-m-d\TH:i:s\Z'),
             'outcome' => $outcome,
             'chat_message' => $linked[0] ?? null,

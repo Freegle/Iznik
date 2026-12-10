@@ -175,7 +175,7 @@ class TNChatParityCheckCommand extends Command
     {
         $ingestion = new ChatMessageIngestionService;
         $emailFor = [];
-        foreach ((new HeaderChatEmailMatcher)->pair($emails, $records)['pairs'] as $logId => $record) {
+        foreach ((new HeaderChatEmailMatcher)->pair($emails, $records) as $logId => $record) {
             $emailFor[$record->id] = (string) $logId;
         }
         $written = 0;
