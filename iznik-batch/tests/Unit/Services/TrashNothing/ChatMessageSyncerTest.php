@@ -177,6 +177,32 @@ class ChatMessageSyncerTest extends TestCase
         )->once();
     }
 
+    public function test_a_record_with_no_address_is_reported_and_not_noted_as_decided(): void
+    {
+        $this->enableLokiCapture();
+        Http::fake(['*/chat-messages*' => Http::response(['messages' => [
+            $this->row('5001', '2026-11-17T10:00:00'),
+            $this->row('5002', '2026-11-17T10:00:01'),
+        ]], 200)]);
+        \Illuminate\Support\Facades\Cache::forget('tn-chat:reported:tn-no-address:' . now()->format('Y-m-d'));
+        \Illuminate\Support\Facades\Log::spy();
+
+        $syncer = new ChatMessageSyncer(false, false, 'k', 'https://tn.example.invalid/fd/api', app(LokiService::class), write: true);
+        $syncer->sync('2026-11-17T09:00:00Z', '2026-11-17T11:00:00Z');
+
+        // Nobody got either, so the coverage check must not read one as decided.
+        $this->assertNull(\App\Services\TrashNothing\Ingestion\DeliberateSkips::reasonFor('chat:5001'));
+        $this->assertNull(\App\Services\TrashNothing\Ingestion\DeliberateSkips::reasonFor('chat:5002'));
+        $this->assertFalse($syncer->fetchFailed(), 'The sync goes on past it.');
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->withArgs(fn ($message) => str_contains($message, 'TN gave no address for message 5001'))->once();
+        \Illuminate\Support\Facades\Log::shouldNotHaveReceived('warning', [\Mockery::on(fn ($message) => str_contains($message, 'message 5002')), \Mockery::any()]);
+        $entries = $this->routedEntries();
+        $this->assertCount(2, $entries);
+        $this->assertSame('tn-no-address', $entries[0]['message']['routing_reason']);
+
+        $this->tearDownLokiCapture();
+    }
+
     /** TN has no username or Freegle id for a member who has removed their account. */
     public function test_a_sender_who_has_left_tn_does_not_use_up_the_days_report(): void
     {

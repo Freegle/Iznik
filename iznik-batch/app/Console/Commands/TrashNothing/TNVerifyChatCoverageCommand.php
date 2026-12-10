@@ -192,6 +192,9 @@ class TNVerifyChatCoverageCommand extends Command
             } elseif ($plan->reason() === ChatMessageIngestionService::REASON_REDACTED) {
                 // TN withheld the text, so there is nothing to write: still missing, not decided.
                 $classified[$logId]['status'] = 'text-withheld';
+            } elseif ($plan->reason() === ChatMessageIngestionService::REASON_NO_ADDRESS) {
+                // TN does not say who it was to, so nobody got it: still missing, not decided.
+                $classified[$logId]['status'] = 'no-address';
             } elseif (in_array($plan->result, [ChatIngestPlan::RESULT_SKIPPED, ChatIngestPlan::RESULT_DROPPED], true)) {
                 // Decided now, as the sync would have: noted, and listed as decided next run.
                 $counts['decided']++;

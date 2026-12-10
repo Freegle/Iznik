@@ -187,6 +187,15 @@ class ChatMessageSyncer
             return $plan;
         }
 
+        // Nor is one with no address, which is a message nobody gets: it is reported instead. With no
+        // note, a window read again logs it again, which is acceptable for something this rare.
+        if ($plan->reason() === ChatMessageIngestionService::REASON_NO_ADDRESS) {
+            $this->reportOncePerDay($plan);
+            $this->logRouted($plan);
+
+            return $plan;
+        }
+
         // A record not written is noted with why, for tn:verify-chat-coverage, and the note keeps a
         // window read again from logging it twice: a written one is kept from that by its row.
         if (!$plan->writes()) {
@@ -237,10 +246,11 @@ class ChatMessageSyncer
     }
 
     /**
-     * Sentry hears once a day, per reason, of a sender the TN id cannot place (decision 1). One not in
-     * the chat TN names is most likely on an account two members share, which a person can split with
-     * tn:split-shared-account. One no account holds is often a member whose account the email path
-     * made from their address and nothing stamped with the TN id.
+     * Sentry hears once a day, per reason, of a sender the TN id cannot place (decision 1), and of a
+     * record with no address. A sender not in the chat TN names is most likely on an account two
+     * members share, which a person can split with tn:split-shared-account. One no account holds is
+     * often a member whose account the email path made from their address and nothing stamped with the
+     * TN id. TN leaves the address out when the member written to has had their account merged.
      */
     private function reportOncePerDay(ChatIngestPlan $plan): void
     {
@@ -249,13 +259,16 @@ class ChatMessageSyncer
             return;
         }
 
-        $message = $reason === ChatMessageIngestionService::REASON_SENDER_UNKNOWN
-            ? "TN chat message skipped ({$reason}): no account holds TN user " . ($plan->record->tnUserId ?: '?')
+        $message = "TN chat message skipped ({$reason}): " . match ($reason) {
+            ChatMessageIngestionService::REASON_SENDER_UNKNOWN => 'no account holds TN user ' . ($plan->record->tnUserId ?: '?')
                 . ($plan->record->fdUserId !== null
                     ? ', and Freegle user ' . $plan->record->fdUserId . ' that TN names holds another TN id or is gone: look for a shared account to split'
-                    : ', and TN names no Freegle user: look for the member\'s account to stamp')
-            : "TN chat message skipped ({$reason}): user " . ($plan->context['user_id'] ?? '?')
-                . ' is not in chat ' . ($plan->context['chat_id'] ?? '?') . ', look for a shared account to split';
+                    : ', and TN names no Freegle user: look for the member\'s account to stamp'),
+            ChatMessageIngestionService::REASON_NO_ADDRESS => 'TN gave no address for message ' . $plan->record->id
+                . ', so nobody got it: ask TN who it was to',
+            default => 'user ' . ($plan->context['user_id'] ?? '?') . ' is not in chat ' . ($plan->context['chat_id'] ?? '?')
+                . ', look for a shared account to split',
+        };
         Log::warning($message, ['tn_message_id' => $plan->record->id]);
         if (function_exists('\Sentry\captureMessage')) {
             \Sentry\captureMessage($message);
