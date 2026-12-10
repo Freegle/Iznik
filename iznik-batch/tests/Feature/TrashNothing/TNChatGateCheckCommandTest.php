@@ -57,9 +57,9 @@ class TNChatGateCheckCommandTest extends TestCase
         return $id;
     }
 
-    private function reply(string $text = 'See you then.'): string
+    private function reply(string $text = 'See you then.', ?string $tnChatMessageId = null): string
     {
-        return $this->tnChatReply($this->chat->id, $this->member->id, $this->member->tnuserid, (string) Str::uuid(), $text);
+        return $this->tnChatReply($this->chat->id, $this->member->id, $this->member->tnuserid, (string) Str::uuid(), $text, tnChatMessageId: $tnChatMessageId);
     }
 
     public function test_tn_chat_is_matched_and_a_tn_group_post_is_not(): void
@@ -104,6 +104,16 @@ class TNChatGateCheckCommandTest extends TestCase
 
         $this->artisan('tn:chat-gate-check', self::WINDOW)
             ->expectsOutputToContain('{"message_id":' . $id . ',"why":"auto-reply pattern"}')
+            ->assertExitCode(0);
+    }
+
+    public function test_chat_that_names_no_feed_record_is_left_to_email_under_its_own_reason(): void
+    {
+        $id = $this->stored($this->reply(tnChatMessageId: ''), $this->notifyAddress($this->chat->id, $this->member->id), true);
+
+        $this->artisan('tn:chat-gate-check', self::WINDOW)
+            ->expectsOutputToContain('no-feed-record')
+            ->expectsOutputToContain('{"message_id":' . $id . ',"why":"names no feed record"}')
             ->assertExitCode(0);
     }
 
