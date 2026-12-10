@@ -51,6 +51,11 @@ Senders the feed does not name have removed their TN accounts, and the id log wa
 kind of mail, now fixed. What is left before the cutover is the unredacted text, to be asked for when
 we are ready to deploy.
 
+**10 December: TN no longer withholds the text**, and two days of it have been compared on yesterday
+(7.1, "What the unredacted feed shows"). 5,378 of 5,392 TN chat emails agree with their records. **Four
+changes are needed before the cutover** (section 6, "To change before the cutover"). The first blocks
+it: some TN chat mail is never in the feed, and the gate would stop routing it.
+
 ---
 
 ## 1. What TN sends us by email today
@@ -64,11 +69,12 @@ picks it up depends only on the address TN sends it to.
 | 2 | First reply to a Freegle member's post | The poster's address `*-{uid}@users.ilovefreegle.org`, with an `X-FD-MsgId` header naming the post | `handleDirectMail` (:3619), Phase 6 | Finds or creates the User2User chat, writes an `Interested` message with `refmsgid`, applies the rippling reply hold (`holdReplyIfOutsideReach`, source `tn`) |
 | 3 | Wrote to a Freegle member, not about a post | Same address, no `X-FD-MsgId` | `handleDirectMail` | `findRefMessage` (:3748) tries a fuzzy subject match on the recipient's posts from the last 90 days; failing that, a `Default` message with the subject put in front of the body |
 | 4 | Wrote to a community's volunteers | `{nameshort}-volunteers@groups.ilovefreegle.org` | `handleVolunteersMessage` (:2529), Phase 4 | A message in the member's User2Mod chat with that community |
-| 5 | Reported a member or a post | Same as 4, subject `Reporting member "…"` / `Reporting …` | `handleVolunteersMessage` | As 4, but quoted text is kept because the body carries TN's conversation transcript |
+| 5 | Reported a member or a post | Same as 4, subject `Reporting member "…"` / `Reporting …` | `handleVolunteersMessage` | As 4, but quoted text is kept because the body carries TN's conversation transcript. The feed carries reports of members only, so reports of posts stay on email for good (7.1, 10 December) |
 | 6 | TN sent an automated response on the poster's behalf | Arrives as 1 or 2 | As 1 or 2 | Usually dropped. TN's note `[Note: This is an automated response from trashnothing.com on behalf of the post author]` matches the `Automated response` body pattern in `ParsedEmail::isAutoReply()`, which is tested on the raw text before any stripping. As 2, `route()` drops it (:155). As 1, `handleChatNotificationReply` drops it when the chat had a message in the last 5 hours (:1954). Only an older row 1 chat keeps it, and there `StripQuotedService` removes the note. Q2 and Q9 found none in two days |
 | 7 | Replied to a digest | `replyto-{msgid}-{uid}@…` | `handleReplyToAddress` (:1624) | Only the digest sets this Reply-To, and digests skip TN members. Q1 found none, so the feed does not need it |
 | 8 | Replied to our notification's From instead of its Reply-To | `noreply@ilovefreegle.org` | `handleDigestReply` | Nothing: the member gets the "we can't tell which post" auto-reply and the message is lost. #790 tried to recover these and was closed. The feed gives only the address TN mailed (3.2), so the API path cannot name the chat either and drops these the same way. `to_fd_user_id` might find the User2User chat; that would be an improvement on both paths, not parity |
 | 9 | Nobody: TN itself sent a notice to a community's volunteers | `{nameshort}-volunteers@groups.ilovefreegle.org`, From `noreply@trashnothing.com`, signed with TN's secret | `handleVolunteersMessage` | A message in a User2Mod chat from TN's own account on Freegle: the account holding `noreply@trashnothing.com`, named for Trash Nothing, made from that address in December 2020 and holding a TN user id. It has 34 User2Mod chats and has sent 23,818 messages since June 2021 (Q12, Q12b). A notice makes no chat message at TN, so the feed never carries it (Andrew, 2 December). These stay on email for good |
+| 10 | Nobody: TN sent an automated message from a member's address, such as how to reply on Freegle, marked `[This is an automated message]` | As 1 | `handleChatNotificationReply` | A `Default` message in that chat, from that member. About one a day. Not in the feed, so these stay on email for good (7.1, 10 December) |
 
 ### Results so far
 
@@ -613,7 +619,8 @@ the email path, and the parity job lists the case.
 
 Fuzzy subject matching goes (row 3 keeps the subject in the body when there is no post). Q1 found
 one row 3 message in about two days against 1,788 that named a post, so dropping the match costs
-almost nothing.
+almost nothing. On 8 to 10 December it was five in two days, and the email path tied two of them to a
+post by subject. The parity check has to accept that (section 6, change 4).
 
 ### 3.3 No address is attached to the account
 
@@ -627,7 +634,7 @@ same record arrives more than once. A new table, `chat_messages_tn`:
 | column | |
 |---|---|
 | `id` | surrogate key (conventions: every table gets one) |
-| `chatmsgid` | FK to `chat_messages.id`, cascade delete: the message written for the record |
+| `chatmsgid` | FK to `chat_messages.id`: the message written for the record. Built as cascade delete; to become nullable and set null (section 6, change 2), so the row outlives the message |
 | `tnmessageid` | TN's `tn_chat_message_id`, **unique**. The coverage check joins it to whatever TN adds to its chat mail (5.2, 5.4) |
 | `tndate` | TN's date for the message |
 | `created` | |
@@ -722,11 +729,13 @@ email path replayed at all.
   - schedules `tn:verify-chat-coverage` (5.4) and makes the `tn:sync (chat)` scheduled-outcome check
     live.
 - **The gate predicate must stay narrow.** A new `isTrashNothingChatMessage()` beside
-  `isTrashNothingGroupPost()` matches mail that meets both conditions:
+  `isTrashNothingGroupPost()` matches mail that meets all three conditions:
   - It comes from a TN sender: From at `user.trashnothing.com`, envelope-from at TN's domain as
     `ParsedEmail::isFromTrashNothing()` reads it.
   - It goes to an address `route()` would hand to one of the handlers the feed covers. This mirrors
     `route()`'s phase order, as `claimedByAnEarlierPhase()` does.
+  - It carries `X-trash-nothing-Message-ID`, so the feed has a record of it. **Not built yet**
+    (section 6, change 1).
 
   It must not take what those handlers drop or treat differently before writing anything: bounces,
   read receipts and auto-replies. Gate each row of section 1 separately, so a kind of message the
@@ -1065,6 +1074,45 @@ moderator-visible effect (no "original email" in chat review for TN messages), a
 [tn-api-post-ingestion.md](tn-api-post-ingestion.md) section E that "the TN API exposes no chat
 messages endpoint", which will no longer be true.
 
+### To change before the cutover (10 December)
+
+From the run on yesterday (7.1, "What the unredacted feed shows").
+
+1. **The gate leaves mail with no `X-trash-nothing-Message-ID` to the email path. This blocks the
+   cutover.** That mail has no feed record, so the gate as built would stop routing messages nothing
+   else writes: 7 in two days, 5 of them reports.
+   - In `TnEmailRoutingGate::trashNothingChatKind()`, return null when the header is missing. The
+     parity and coverage checks find their mail with the same function, so their misses go too.
+   - If TN ever drops the header, chat would be written twice rather than lost. So give such mail its
+     own reason in `tn:chat-gate-check`, and have `tn:verify-chat-coverage` count and print it.
+   - Tests: each row of section 1 with the header and without, and a post report staying on email.
+     `TnEmailRoutingGateTest` builds its mail without the header today.
+   - `SubjectChatEmailMatcher` is then never reached, and can go.
+2. **A `chat_messages_tn` row must outlive its chat message.** `cleanup:chat-duplicates` runs every two
+   hours and deletes a repeat of the message before it, and the cascade takes the `chat_messages_tn`
+   row as well. The coverage check would then report that message missing, and with auto-ingest on
+   would write it again.
+   - Make `chatmsgid` nullable with `ON DELETE SET NULL`, in `2026_11_19_000001` and its
+     `_migration.sql`. The 10 December snapshot shows production does not have the table yet, so the
+     migration can be edited in place. A dev database that has it needs it dropped first.
+   - Test: delete the chat message, then check that the row stays and the coverage check counts it
+     as covered.
+3. **A record with no `to_email` is reported, not noted as decided.** `ChatMessageSyncer::writePlan()`
+   notes `tn-no-address` in `DeliberateSkips`, so the coverage check passes over a message nobody got.
+   - Leave it out of the notes, as `tn-redacted` is, and send it to Sentry once a day with the other
+     reported skips. With no note, a re-read window logs it again, which is acceptable for something
+     this rare.
+4. **The parity check accepts a post the email path found by subject (3.2).** When the record is a
+   `user_message` and the email path's row is `Interested` with a `refmsgid`, list the type, the post
+   and the subject in front as explained. Any other difference still fails. Without this, layer 4 fails
+   about once a day and the fourteen clean days never finish.
+
+Smaller, and not blocking:
+
+- `ChatEmailDrops` reads an empty Loki as no drops, so the drop comparison passes on yesterday, whose
+  Loki has no mail entries. It should return null when the window has no routed entries at all.
+- The comment on `read_chat_feed` in `config/freegle.php` still says records carry no `to_email`.
+
 ### Deployment order on production
 
 The phase table plans two PRs, but phases 1 and 3 are built on one branch, so production takes one
@@ -1072,7 +1120,7 @@ deploy with every flag off, and the phases then become flag changes. Nothing wri
 from the feed until step 6. Everything runs on batch-prod, which also routes inbound mail
 (`BATCH_URL`), so the gate and the syncer read the same flags.
 
-1. **Before merging, on yesterday** (one-off container, 5.7):
+1. **Before merging**, make the four changes above. Then, on yesterday (one-off container, 5.7):
    - `tn:chat-parity-check --email-side=db --feed=email` over a few snapshot days. Done for 17, 23
      and 24 November, clean.
    - `tn:chat-gate-check --source=db` over several snapshots: it must match exactly the TN chat
@@ -1098,7 +1146,9 @@ from the feed until step 6. Everything runs on batch-prod, which also routes inb
 
 4. **Split the shared accounts**, any time before cutover. Repeat Q4c on a few more snapshots, then
    on production, for each account it lists, run `tn:split-shared-account {userid} {username}
-   {tnuserid}` once without and once with `--commit`.
+   {tnuserid}` once without and once with `--commit`. On 8 and 9 December three chat replies, on two
+   accounts, would have been skipped. One of those accounts holds no TN id, and the sender's is on
+   another account, so check that Q4c lists it. Two accounts of one member are not merged (conventions).
 5. **Parallel run.** TN's chat mail carries the key from 8 December (5.2) and the code reads the
    endpoint TN built. Check that `FREEGLE_TN_API_KEY` is on batch-prod,
    then turn on **`FREEGLE_TN_READ_CHAT_FEED`**. `tn:sync` then reads and plans each record and writes
@@ -1108,8 +1158,8 @@ from the feed until step 6. Everything runs on batch-prod, which also routes inb
    - Rehearse the cutover and the rollback on yesterday (5.6).
    - Wait for the cutover gate (5.3): fourteen clean days, every extra explained, and rows 4 and 5
      each seen clean.
-   - Last, ask Andrew for unredacted results and run the comparison on yesterday with TN's own text
-     (7.1). Go on to step 6 only if they will stay unredacted.
+   - ~~Last, ask Andrew for unredacted results and run the comparison on yesterday with TN's own
+     text~~: done 10 December (7.1). Go on to step 6 only if they will stay unredacted.
 6. **Cutover.** All kinds at once (decision 3). Turn on
    **`FREEGLE_TN_INGEST_CHAT_VIA_API`**. That flag:
    - lets `tn:sync` write;
@@ -1119,8 +1169,9 @@ from the feed until step 6. Everything runs on batch-prod, which also routes inb
    - makes the `tn:sync (chat)` scheduled-outcome check live.
 7. **Soak.** TN keeps emailing. Turn on `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST` once the misses it
    reports are understood. To roll back, turn `FREEGLE_TN_INGEST_CHAT_VIA_API` off (5.5).
-8. **After the soak**, ask TN to stop emailing chat messages. Rollback is no longer possible from
-   then on.
+8. **After the soak**, ask TN to stop emailing chat messages that are in the feed. It must go on emailing
+   the rest: reports of posts (row 5), its notices (row 9) and its automated messages (row 10).
+   Rollback is no longer possible from then on.
 
 ---
 
@@ -1302,6 +1353,51 @@ is nothing to do about one, and it would use up the day's report of one a person
   one by its fuzzy subject match, which the API path leaves out (3.2). It would then be an `Interested`
   message there and a `Default` one with the subject in front here. What was stored for 58627701 shows which.
 
+#### What the unredacted feed shows (10 December)
+
+Run on yesterday against the snapshot of 10 December, which ends at 04:06 UTC.
+
+**TN's feed against the email path**, 8 December 04:10 to 10 December 00:00, joined on the header: 5,392
+emails.
+
+| Result | Emails |
+|---|---|
+| Agree | 5,378 |
+| No feed record | 7 |
+| Sender skipped by the TN id rule, or has left TN since | 5 |
+| No `to_email` on the record | 1 |
+| Post found by subject on the email path only | 1 |
+
+- **No record is withheld**, in this window or back to 1 December.
+- **The header is exact.** Every one of the 5,452 emails carrying it, to 10 December 04:00, has a
+  record. All 7 without it have none.
+- **TN's feed leaves out reports of posts.** The 5 report emails have subjects starting "Reporting
+  post", "spam" or "illegal". All 11 reports in the feed, 1 to 7 December, are "Reporting member". This
+  probably explains the missing reports of 2 December.
+- **It leaves out TN's automated messages** (row 10): the other 2 emails.
+- **`to_email` is missing where the recipient's account has been merged.** All 17 records without one
+  since 1 December are to one member, whose account was merged on 8 December at 07:27. Most were sent
+  before that and lost it afterwards. 58609144 was sent five hours after, and TN's email of it was
+  delivered. Those records have no `to_fd_user_id` or `fd_message_id` either.
+- **Photos match.** 58 messages have photos in both. All 78 photo links open without a login.
+- **`content` is the text of TN's email**, collection times included.
+- **The feed keeps up with the sync.** Over 40 minutes, 83 new records each appeared within 5.3 seconds
+  of their `date`, inside the sync's 10 second overlap, and none changed afterwards.
+
+**The other checks:**
+
+- **The gate** matched no mail that is not chat.
+- **`--apply`**, 9 December 14:00 to 18:00: all 680 records written. Of the 625 emails, the only
+  differences were 2 reports and the post found by subject.
+- **Cutover rehearsal**, on the 1,968 records newer than the snapshot: 1,575 written at 176 ms each, oldest
+  first. Of the 392 not written, 389 are for chats or members newer than the snapshot. The other 3 are
+  from TN members no account here belongs to, to be looked at on a later snapshot.
+- **Rollback:** the same records read with the flag off wrote nothing. Read again with the flag on, they
+  wrote one more. That may be because the rehearsal's new chats took ids production has since given to
+  other chats, but it was not traced.
+
+Not run: the archive side, which needs batch-prod.
+
 #### Replies to Andrew's questions
 
 - **The log id header**. `X-Trash-Nothing-Log-Id` is not a correct key, so the question is still
@@ -1324,8 +1420,13 @@ is nothing to do about one, and it would use up the day's report of one a person
 #### Still to ask
 
 - ~~**`to_email`**~~: added by 8 December.
-- **The text for the production sync**, once we are ready to deploy ("Andrew's answers (9 December)",
-  above). Testing does not need it: pairing is by header, and the parity check takes a withheld
+- **Mail the feed leaves out** (10 December, above): will TN go on emailing reports of posts and its
+  automated messages for good? We need both to keep coming after chat messages stop.
+- **`to_email` after a merge**: can it stay as TN mailed it when the recipient's Freegle account has been
+  merged (58609144)?
+- **The text for the production sync**: unredacted on 10 December. Confirm it stays so. The rest of
+  this item is why it matters ("Andrew's answers (9 December)", above).
+  Testing does not need it: pairing is by header, and the parity check takes a withheld
   record's text from its email. **The cutover does**: a record without its text has nothing to write,
   and the API path would replace the email TN sends today, which carries that text. So TN has to serve
   it to `tn:sync` on batch-prod for good, with `photos`. Without that, chat stays on email.
@@ -1336,10 +1437,9 @@ is nothing to do about one, and it would use up the day's report of one a person
 - **Test traffic.** Messages to a member, a reply in the chat, and photos with and without text have
   come (9 December, above). Still wanted, from a TN test account to our test account: a reply to a
   post, a long one, one to the volunteers and a report.
-- **A sample covering each kind of address**, a report and a long one, once
-  `to_email` is in, to check `TnChatAddress` against what TN really sends.
-- **Is `content` the text part of the email TN sends today?** Including "Possible collection times:"
-  (on 90% of first replies). Photo links are not in it: they are in `photos`, and we put them back.
+- ~~**A sample covering each kind of address**~~: seen in real traffic, 1 to 10 December.
+- ~~**Is `content` the text part of the email TN sends today?**~~ Yes, "Possible collection times:"
+  included (10 December, above). Photo links are not in it: they are in `photos`, and we put them back.
 - **`date` must not change after the fact.** `/posts/all` filters on a `date` that moves when a post
   is edited or reposted, which pushed real posts out of every window (posts plan, section Q).
 - **The same set of messages TN emails us today, no more and no fewer**, and one record per email.
@@ -1401,7 +1501,9 @@ is nothing to do about one, and it would use up the day's report of one a person
 2. **Done: a separate cutover flag (4.3).** `FREEGLE_TN_INGEST_CHAT_VIA_API`, apart from
    `FREEGLE_TN_INGEST_POSTS_VIA_API`.
 3. **Decided 9 December: every kind switches at once (4.3).** `FREEGLE_TN_INGEST_CHAT_KINDS` stays,
-   already built, at its default of all five kinds, and is not set on production.
+   already built, at its default of all five kinds, and is not set on production. This covers what the
+   feed carries: mail with no `X-trash-nothing-Message-ID` stays on email whatever its kind (section 6,
+   change 1).
 4. **Decided 9 December: automated responses do exactly what the email path does (row 6).** It
    drops most of them:
    always on row 2, and on row 1 when the chat had a message in the last 5 hours. Only an older
@@ -1416,7 +1518,8 @@ is nothing to do about one, and it would use up the day's report of one a person
    fixed that on 12 November (c5f270ece5), and Q6 confirms it (end of section 2).
 7. **Resolved: TN's own notices to volunteers (row 9) stay on email.** A notice makes no chat
    message at TN, so the feed never carries one (Andrew, 2 December). The gate already leaves them
-   to email. TN must keep sending them by email after chat messages stop (7.2).
+   to email. TN must keep sending them by email after chat messages stop (7.2). The same goes for reports of
+   posts (row 5) and TN's automated messages (row 10), found on 10 December.
 8. **Resolved: the correlation key (5.2).** TN's chat mail carries `X-trash-nothing-Message-ID`,
    equal to `tn_chat_message_id`, from 8 December. The checks join on it, with the subject match for
    older mail. The parallel run's fourteen days start from mail that carries it.
