@@ -131,6 +131,23 @@ class TrashNothingRateLimiterTest extends TestCase
         }
     }
 
+    public function test_a_stored_hold_beyond_the_longest_back_off_is_capped(): void
+    {
+        // The file outlives the process that wrote it. A clock that stepped back, or a bad
+        // value, must not hold every TN call on the host for longer than any hold would be.
+        config(['freegle.trashnothing.max_back_off_seconds' => 900]);
+        $file = tempnam(sys_get_temp_dir(), 'tn-rate');
+
+        try {
+            file_put_contents($file, sprintf('%.6F %.6F', 0, microtime(true) + 86400));
+            $limiter = new TrashNothingRateLimiter(minIntervalUs: 1_000, stateFile: $file);
+
+            $this->assertLessThanOrEqual(microtime(true) + 901, $limiter->holdUntil());
+        } finally {
+            @unlink($file);
+        }
+    }
+
     public function test_only_a_429_holds_requests_back(): void
     {
         $limiter = new TrashNothingRateLimiter(minIntervalUs: 0);

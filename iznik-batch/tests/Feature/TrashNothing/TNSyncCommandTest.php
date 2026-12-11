@@ -1544,21 +1544,56 @@ class TNSyncCommandTest extends TestCase
      * A bound PostSyncer double: the command resolves one with makeWith(), and a closure
      * binding is honoured where an instance is not.
      */
-    private function bindPostSyncer(?string $postsMaxDate, ?string $stalledAt): void
+    private function bindPostSyncer(?string $postsMaxDate, ?string $stalledAt, bool $fetchFailed = false): void
     {
-        $this->app->bind(PostSyncer::class, fn () => new class($postsMaxDate, $stalledAt) extends PostSyncer {
-            public function __construct(private ?string $max, private ?string $stalled) {}
+        $this->app->bind(PostSyncer::class, fn () => new class($postsMaxDate, $stalledAt, $fetchFailed) extends PostSyncer {
+            public function __construct(private ?string $max, private ?string $stalled, private bool $failed) {}
 
             public function sync(string $from, string $to): array
             {
-                return [1, $this->max];
+                return [$this->failed ? 0 : 1, $this->max];
             }
 
             public function stalledAt(): ?string
             {
                 return $this->stalled;
             }
+
+            public function fetchFailed(): bool
+            {
+                return $this->failed;
+            }
         });
+    }
+
+    /**
+     * A posts page that could not be read - an API error, or the rate limiter holding every
+     * TN request after another process saw a 429 - leaves posts this run never saw. Ratings
+     * and user changes read fine and saw later dates, but storing their date would put those
+     * posts behind the cursor for good, and the email path no longer routes them.
+     */
+    public function test_the_stored_date_stays_when_the_posts_feed_could_not_be_read(): void
+    {
+        config(['freegle.trashnothing.ingest_posts_via_api' => true]);
+        file_put_contents($this->dateFile, '2026-03-20T10:00:00Z');
+        $user = $this->createTestUser();
+
+        Http::fake([
+            '*/ratings*' => Http::response([
+                'ratings' => [[
+                    'rating_id' => 'tn_r_postsheld_' . uniqid(),
+                    'ratee_fd_user_id' => $user->id,
+                    'rating' => 'Up',
+                    'date' => '2026-03-20T15:00:00Z',
+                ]],
+            ], 200),
+            '*/user-changes*' => Http::response(['changes' => []], 200),
+        ]);
+        $this->bindPostSyncer(null, null, true);
+
+        $this->artisan('tn:sync')->assertExitCode(0);
+
+        $this->assertSame('2026-03-20T10:00:00Z', trim(file_get_contents($this->dateFile)), 'posts not read: date held');
     }
 
     /**
