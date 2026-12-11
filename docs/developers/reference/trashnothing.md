@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-10
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
@@ -12,6 +12,7 @@ covers:
   - iznik-batch/app/Services/TrashNothing/Ingestion/**
   - iznik-batch/app/Services/TrashNothing/Sync/**
   - iznik-batch/app/Services/TrashNothing/SharedAccountSplitter.php
+  - iznik-batch/app/Models/ChatMessageTn.php
   - iznik-batch/app/Services/TnMembershipBackfillService.php
   - iznik-batch/app/Console/Commands/Membership/BackfillTnCommand.php
   - iznik-server-go/modmessaging/**
@@ -890,6 +891,167 @@ command fails only on those escalations, not on any miss at all.
 
 Design rationale and the live evidence behind each rule are in
 `plans/tn-api-post-ingestion.md` section S.
+
+### Chat messages via the API
+
+TN members' chat messages reach Freegle by email today: replies in a chat to our `notify-`
+address, first replies and other messages to a member's `*-{uid}@users.ilovefreegle.org` address,
+and mail and reports to `{community}-volunteers@`. TN serves a partner feed,
+`GET /fd/api/chat-messages`, to replace that mail. The plan, with the measurements behind it, is
+[`plans/2026-11-12-tn-api-chat-ingestion.md`](../../../plans/2026-11-12-tn-api-chat-ingestion.md).
+Messages Freegle sends to TN members stay on email.
+
+It follows the posts work: the email path stays frozen, the API path is added beside it, a parity
+check compares the two on real traffic, and one switch moves over.
+
+**The feed.** `?key=` (the partner key), `date_min`, `date_max` (UTC, no more than a day apart),
+`page` and `per_page` (at most 100). A page is `{"messages": [...]}`, newest first, and an empty
+one ends the window; a bad request is a 400 with a line of text. Each record (`TnChatMessage`) has
+`tn_chat_message_id`, `date`, `from_tn_user_id`, `from_fd_user_id` (`0` or `null` when TN
+has none), `from_tn_username`, `to_fd_user_id`, `subject`, `content`, `photos` and
+`fd_message_id`. TN keeps no kinds and no Freegle chat or community ids, so the record has
+`to_email`, the address it mailed, and `TnChatAddress` reads that as `route()` reads an
+envelope-to: a `notify-` address is a reply in that chat, `{community}-volunteers@` is mail to the
+volunteers (a report when the subject starts `Reporting `), and a member's `*-{uid}@` address is a
+direct message, about a post when `fd_message_id` names one. A record has no `to_email` when the
+member written to has had their Freegle account merged. It is skipped as `tn-no-address`, and, since
+nobody gets it, reported to Sentry once a day and never noted as decided; an address no chat handler takes, such as `noreply@`, is skipped as
+`tn-address-not-carried`.
+
+**Reading and deciding.** `ChatMessageSyncer` reads the feed in `tn:sync` with the partner key, a
+day at a time, and sorts each window by `(date, id)` before handling it.
+`ChatMessageIngestionService::plan()` decides each record as the email handler for the same mail
+would (`handleChatNotificationReply`, `handleDirectMail`, `handleVolunteersMessage` and
+`createChatMessageFromEmail`), with the same spam and review checks, the same "last message in this
+chat is held" rule, the email path's drop reasons, and its auto-reply drops: `content` and
+`subject` are tested with `ParsedEmail::isAutoReply()`, which catches TN's own "automated
+response" note, and a reply in a chat is dropped for it only when the chat had a message in the last
+five hours. The recipient of a direct message is found from the address as `findUserByEmail()` finds
+it. It reads and never writes. On purpose it differs in three ways:
+
+- The sender is the account holding the TN user id (`TnMemberMatch`), never one found by address.
+  A record from an id no account holds is skipped (`tn-sender-unknown`), and so is one whose sender
+  is not in the chat TN names (`tn-sender-not-in-chat`). Each reason is reported to Sentry once a day,
+  except for a sender who has left TN.
+  A sender not in the chat is usually on an account two members share, which `tn:split-shared-account`
+  fixes. A sender no account holds is a member whose account the email path made from their address
+  and nothing stamped with the TN id, or one who has removed their TN account: TN then has neither
+  their username nor our id for them, even on messages they sent before, and `User::forget()` has
+  cleared their `tnuserid`. `tn:sync` reads a message within seconds, so it meets only what TN sends
+  for a member after they go, such as a delayed "no longer interested". A check that reads the feed
+  later finds more.
+- The post comes from `fd_message_id`, with no fuzzy subject match.
+- No address is attached to the sender's account.
+
+Photos are links in the message's text. TN leaves them out of `content` and gives `photos`, an array
+of addresses that show each photo without a login (`null` when there are none), so
+`TnChatMessage::body()` puts them after the text, one a line, for the stored message and for the spam
+and review checks. TN's email ends instead with one link to a page on TN with
+all of them, `Photos: https://trashnothing.com/pics/…`. Anything that reads a record's text wants `body()`, not `text`: `text` alone loses
+the photo with no error.
+
+TN's own notices to volunteers, from `noreply@trashnothing.com`, make no chat message at TN, so
+the feed never carries them, and they stay on email.
+
+TN withholds a record's subject and text from our key, sending `[redacted-for-privacy]` in their
+place (`TnChatMessage::REDACTED`), for privacy: in December 2026 only TN's test accounts and our
+test account came through whole. Such a record is never written: reading only, it is skipped as
+`tn-redacted`; writing, `tn:sync` stops at it as at a page it cannot read, so the stored date stays
+before it, and Sentry hears once an hour. It is never noted in `DeliberateSkips`, because nothing
+was decided about it.
+
+**Writing.** `ChatMessageIngestionService::apply()` writes the chat if there is none yet, then the
+chat message and its `chat_messages_tn` row in one transaction. That row records which message
+each feed record became, by `tn_chat_message_id`; its unique key makes re-reading a window
+harmless. The row outlives its message: when the message is deleted, as `cleanup:chat-duplicates` does
+to a repeat of the one before it, `chatmsgid` becomes null and the record still counts as written. The message is dated when it is written,
+not when TN sent it, so a late one is still mailed to the Freegle member. Then, as the email path
+does: the sender's `lastaccess` for a chat reply or mail to volunteers, the rippling hold for a
+reply to a post, and the chat notification marked replied, with `replied_via = 'tn_api'`.
+
+**Moderators** see a TN member's message written this way like one written in the app: there is
+no "View original email" in chat review, because there is no email.
+
+**The switches.**
+
+- `FREEGLE_TN_READ_CHAT_FEED`: `tn:sync` reads the feed and only plans, tracing each record as
+  `TN-SYNC-TRACE [CHAT-PLAN]`. A page it cannot read does not hold the stored date, because the
+  email path still writes those messages. `tn:chat-parity-check` runs hourly.
+- `FREEGLE_TN_INGEST_CHAT_VIA_API`, the cutover, separate from the posts one. `tn:sync` writes,
+  with one routed Loki entry per record (`source="tn_api"`, as each email gets one with
+  `source="incoming_mail"`), and an unreadable page holds the stored date like any feed's.
+  `TnEmailRoutingGate` stops routing the same mail, which is still archived (outcome
+  `SkippedTnApi`). `tn:verify-chat-coverage` runs hourly, and the `tn:sync (chat)` scheduled-outcome
+  check is live.
+- `FREEGLE_TN_INGEST_CHAT_KINDS` lists the kinds the cutover moves (`chat_reply`, `post_reply`,
+  `user_message`, `volunteers`, `report`). Both halves read it, so a kind left out keeps arriving,
+  and being written, by email.
+
+**The gate.** `TnEmailRoutingGate::trashNothingChatKind()` says which mail is a TN member's chat the
+feed carries, by kind: From at `user.trashnothing.com` with a TN envelope, and an address `route()`
+would hand to one of the three handlers, in `route()`'s own phase order. Bounces, read receipts,
+auto-replies and the command addresses are left to the email path. TN puts no secret on reply
+mail, so the gate goes by the sender's domain: a Freegle member's mail never comes from a TN
+address, so it can never be skipped by mistake. The mail must also carry
+`X-trash-nothing-Message-ID`, which names its record in the feed. TN mails some chat that is never in
+the feed, with no such header: reports of posts (the feed has reports of members only), and
+automated messages it sends from a member's address, such as how to reply on Freegle. That mail
+stays on email for good, because nothing else would write it.
+
+**Comparing.** `tn:chat-parity-check` compares what the email path wrote with what `plan()` would
+write. Each email is paired with its record by `HeaderChatEmailMatcher`: TN's chat mail carries the
+feed's `tn_chat_message_id` in `X-Trash-Nothing-Message-ID` (`X-Trash-Nothing-Log-Id` is not that
+key), and an email naming an id the feed lacks has no record. Mail that names none is not compared: it
+stays on email. A record whose text TN withheld takes its subject and
+text from the email paired by header (`SyntheticChatFeed::fillWithheld`), so everything else is
+still compared; the run says how many, and their text is the email's, not TN's. Then: every email
+has a record, both paths write or neither does, and where
+both write, the same chat, sender, type, post, text and hold. A hold only the email row has is
+allowed when its reason is one `chats:process-incoming` writes, since processing can add a hold but
+never clear one. Differences the TN id rule explains are listed apart, and so are changes to the email
+path's row after it was written: a hold a moderator has since approved or rejected (`reviewedby`), and
+text cleared when the sender was forgotten. So is a message with photos, where the email has one link
+to TN's page of them and the record a link to each (`photo_links`). So is a message that names no post,
+which the email path tied to one by its subject (`post-found-by-subject`): the type, the post and the
+subject in front then differ, and any other difference still fails. A `to_fd_user_id` that is not the member the address
+gives is listed too; the address wins. On batch-prod it reads the
+incoming archive (`--email-side=archive`); on yesterday it reads the raw mail kept beside each chat
+message (`--email-side=db`), which lasts about two days. That keeps only mail that made a message,
+so there the email path's drops are read from its routed Loki entries (`ChatEmailDrops`: a TN
+member's own address to one `TnChatAddress` reads as chat) and compared, as counts per reason, with
+what `plan()` drops among the records with no email. A count that differs fails the run, apart from
+reasons only the API path gives (`tn-*`, `duplicate`) and auto-replies, which the gate leaves to
+email; a Loki that cannot be read, or has no mail at all in the window (yesterday's has none), fails
+it too, after the rest is compared. `--apply` there writes the API rows
+for real to compare them (refused unless `FREEGLE_TN_PARITY_ALLOW_WRITES` is set). `--feed=email`
+builds, from each email, the record TN's feed should give for it (`SyntheticChatFeed`), so our side can
+be tested on real mail before TN serves the feed. It prints ids,
+kinds and field names, never what anyone wrote. It does not yet compare the two paths' Loki entries.
+
+**Checking the gate.** `tn:chat-gate-check` runs the predicate over the real mail a snapshot keeps
+(`--source=db`, on yesterday) or the archive (`--source=archive`), and fails on any match the email path
+did not make a chat message of: that is a mail the cutover would stop routing. It also lists TN members'
+chat the gate leaves to email, with why. Mail that names no feed record is counted apart
+(`no-feed-record`): about three a day are expected, and many more mean TN has stopped sending the header.
+
+**After the cutover.** `tn:verify-chat-coverage` checks that every archived TN chat email of a moved
+kind has a `chat_messages_tn` row for the record it pairs with, or was skipped on purpose (noted in
+`DeliberateSkips` under `chat:` with TN's id and the reason). It reads the feed for the window and
+pairs each email by header. Mail that names no feed record stays on
+email and is only counted (`no_feed_record`). A miss fails the run, because the email
+path no longer delivers it: `absent` when TN has no record of it, `found` when TN has the record and it
+was never written, and when `--auto-ingest` could not write it, `text-withheld` if TN withheld its
+text or `no-address` if TN gave none. `--auto-ingest` (or `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST`) writes a miss
+TN still has, through the same path as the sync, but none at all above
+`FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST_MAX` in one run, and none TN dates more than
+`FREEGLE_TN_VERIFY_CHAT_MAX_AGE_HOURS` back.
+
+**Rolling back** is turning the cutover flag off: the email path routes TN chat mail again at once,
+which is why TN keeps emailing through the soak. A message the API wrote just before the switch and
+whose email arrives just after is delivered twice; the frozen email path cannot see
+`chat_messages_tn`, and that is accepted.
+
+
 ### Group Membership (Subscribe Mail)
 
 TN keeps its members' Freegle group list in step by emailing
@@ -938,8 +1100,18 @@ it is posted on TN. The command's own lock (`PreventsOverlapping`) keeps runs on
 that starts while another is going exits at once. The scheduler's `withoutOverlapping()` is not
 used for it, because under `FlockEventMutex` its lock is held by `schedule:run` for the whole
 minute and would skip every repeat. A run takes three to five seconds, mostly its three
-requests, which `TrashNothingRateLimiter` spaces 750ms apart; that is about a sixth of the two
-requests a second TN allows a key. TN can also call the "kick" API for an immediate run. Each
+requests (four once `FREEGLE_TN_READ_CHAT_FEED` reads the chat feed), which
+`TrashNothingRateLimiter` spaces 750ms apart; that is about a fifth of the two requests a second
+TN allows a key. The limiter keeps the time of the last request in a file under
+`storage/framework`, locked with `flock()`, so anything else using the key on the same host
+(`tn:chat-parity-check`, `tn:verify-chat-coverage`, `tn:backfill-user-ids`) waits its turn
+rather than adding to the rate. A 429 from either of TN's APIs holds every TN request on the host
+back for the response's `Retry-After`, or `FREEGLE_TN_BACK_OFF_SECONDS` (60) without one, and never
+longer than `FREEGLE_TN_MAX_BACK_OFF_SECONDS` (900). While held, nothing is sent: a feed read
+counts as a page that could not be read, so the stored date does not move, and a member lookup
+counts as a failure to ask. A connection TN drops (about one request in seventy on the chat feed,
+December 2026) is a page not read too, and the error is logged with the key taken out of the URL
+Guzzle quotes. TN can also call the "kick" API for an immediate run. Each
 run synchronizes:
 
 **A request covers one day at most.** `/ratings`, `/user-changes` and `/posts/all` answer 400 to a
