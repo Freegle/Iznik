@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-10
+last_reviewed: 2026-12-11
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
@@ -925,12 +925,15 @@ would (`handleChatNotificationReply`, `handleDirectMail`, `handleVolunteersMessa
 `createChatMessageFromEmail`), with the same spam and review checks, the same "last message in this
 chat is held" rule, the email path's drop reasons, and its auto-reply drops: `content` and
 `subject` are tested with `ParsedEmail::isAutoReply()`, which catches TN's own "automated
-response" note, and a reply in a chat is dropped for it only when the chat had a message in the last
-five hours. The recipient of a direct message is found from the address as `findUserByEmail()` finds
+response" note, and a reply in a chat is dropped for it when the chat had a message in the last
+five hours. In a quieter chat the email path writes such a reply, and the gate leaves every chat reply
+that reads as automated to it, so this path skips it (`tn-auto-reply-left-to-email`) rather than write
+it as well. The recipient of a direct message is found from the address as `findUserByEmail()` finds
 it. It reads and never writes. On purpose it differs in three ways:
 
 - The sender is the account holding the TN user id (`TnMemberMatch`), never one found by address.
-  A record from an id no account holds is skipped (`tn-sender-unknown`), and so is one whose sender
+  A record from an id no account holds is skipped (`tn-sender-unknown`), as is one with no TN id at
+  all, since the account TN names could then be another member's, and so is one whose sender
   is not in the chat TN names (`tn-sender-not-in-chat`). Each reason is reported to Sentry once a day,
   except for a sender who has left TN.
   A sender not in the chat is usually on an account two members share, which `tn:split-shared-account`
@@ -955,13 +958,21 @@ the feed never carries them, and they stay on email.
 
 TN withholds a record's subject and text from our key, sending `[redacted-for-privacy]` in their
 place (`TnChatMessage::REDACTED`), for privacy: in December 2026 only TN's test accounts and our
-test account came through whole. Such a record is never written: reading only, it is skipped as
-`tn-redacted`; writing, `tn:sync` stops at it as at a page it cannot read, so the stored date stays
-before it, and Sentry hears once an hour. It is never noted in `DeliberateSkips`, because nothing
-was decided about it.
+test account came through whole. Such a record is never written, and is skipped as `tn-redacted`.
+Writing, a withheld record of a kind the cutover moved is a message nobody gets: it is logged each
+time it is read, Sentry hears once an hour, and `tn:verify-chat-coverage` lists its email as missing
+(`text-withheld`). The sync goes on past it, because TN sends it the same each time and holding the
+stored date for it would hold every record after it too. It is never noted in `DeliberateSkips`,
+because nothing was decided about it.
 
 **Writing.** `ChatMessageIngestionService::apply()` writes the chat if there is none yet, then the
-chat message and its `chat_messages_tn` row in one transaction. That row records which message
+chat message and its `chat_messages_tn` row in one transaction. Before that, `ChatMessageSyncer` asks
+`writtenByEmail()` whether the email path already wrote the message: one of the sender's messages in
+the chat from the last two days, not written by this path, whose kept raw mail names the record in
+`X-trash-nothing-Message-ID`. If so it is a duplicate (`tn-written-by-email`) and nothing is written.
+The parity check's `--apply` does not ask, because it writes beside the email copy on purpose. A write
+that throws stops the window there, so the stored date stays before it and the next run tries again,
+up to the feed hold's limit. That row records which message
 each feed record became, by `tn_chat_message_id`; its unique key makes re-reading a window
 harmless. The row outlives its message: when the message is deleted, as `cleanup:chat-duplicates` does
 to a repeat of the one before it, `chatmsgid` becomes null and the record still counts as written. The message is dated when it is written,
@@ -981,11 +992,26 @@ no "View original email" in chat review, because there is no email.
   with one routed Loki entry per record (`source="tn_api"`, as each email gets one with
   `source="incoming_mail"`), and an unreadable page holds the stored date like any feed's.
   `TnEmailRoutingGate` stops routing the same mail, which is still archived (outcome
-  `SkippedTnApi`). `tn:verify-chat-coverage` runs hourly, and the `tn:sync (chat)` scheduled-outcome
+  `SkippedTnApi`). `tn:verify-chat-coverage` runs hourly, and expects a feed row only for archived mail with that
+  outcome: mail the email path routed, before the switch, is counted as `routed_by_email`, and the `tn:sync (chat)` scheduled-outcome
   check is live.
 - `FREEGLE_TN_INGEST_CHAT_KINDS` lists the kinds the cutover moves (`chat_reply`, `post_reply`,
   `user_message`, `volunteers`, `report`). Both halves read it, so a kind left out keeps arriving,
   and being written, by email.
+
+**Switching over and back.** `chat_messages_tn` knows only what the API path wrote, so each direction
+has a way to avoid writing a message twice.
+
+- **On.** The first sync after the flag is turned on reads again from the stored date, less the
+  overlap, and meets records whose mail the email path routed just before. `writtenByEmail()` finds
+  each of those and it is not written again. A record the read-only sync had already passed, whose
+  mail arrives after the switch, is skipped by the gate and never read again by the sync: the next
+  `tn:verify-chat-coverage` lists it as missing, and `--auto-ingest` writes it. Run that by hand
+  over the first hour after the switch if auto-ingest is not on.
+- **Back.** Turn the flag off. The gate routes TN chat mail again, except mail naming a record that
+  already has a `chat_messages_tn` row (`writtenFromFeed()`), which it still skips (`SkippedTnApi`).
+  The email path itself is not changed. Mail arriving in the seconds before the sync reads its record
+  can still be written by both; that is accepted.
 
 **The gate.** `TnEmailRoutingGate::trashNothingChatKind()` says which mail is a TN member's chat the
 feed carries, by kind: From at `user.trashnothing.com` with a TN envelope, and an address `route()`
