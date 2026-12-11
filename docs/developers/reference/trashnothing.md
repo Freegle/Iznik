@@ -1107,7 +1107,9 @@ TN allows a key. The limiter keeps the time of the last request in a file under
 (`tn:chat-parity-check`, `tn:verify-chat-coverage`, `tn:backfill-user-ids`) waits its turn
 rather than adding to the rate. A 429 from either of TN's APIs holds every TN request on the host
 back for the response's `Retry-After`, or `FREEGLE_TN_BACK_OFF_SECONDS` (60) without one, and never
-longer than `FREEGLE_TN_MAX_BACK_OFF_SECONDS` (900). While held, nothing is sent: a feed read
+longer than `FREEGLE_TN_MAX_BACK_OFF_SECONDS` (600). That is kept under the 15 minutes after which a
+held stored date is reported to Sentry, so one 429 never raises the alert; it takes TN refusing
+again after the hold. A hold read back from the file is capped the same way. While held, nothing is sent: a feed read
 counts as a page that could not be read, so the stored date does not move, and a member lookup
 counts as a failure to ask. A connection TN drops (about one request in seventy on the chat feed,
 December 2026) is a page not read too, and the error is logged with the key taken out of the URL
@@ -1195,8 +1197,9 @@ skipped: it is reported as having gone ahead on the account holding the id, with
 named left alone, and under its own daily key so that it cannot hide a real skip.
 
 **A feed that cannot be read holds the stored date, for an hour.** `tn:sync` stores one date for
-ratings, user changes and posts: the latest any of them saw. When a page of the ratings or the
-user changes feed fails (any answer that is not a 2xx), the syncer stops there and says so
+ratings, user changes and posts: the latest any of them saw. When a page of the ratings, user
+changes or posts feed fails (any answer that is not a 2xx, or the rate limiter holding every TN
+request after a 429 from any process on the host), the syncer stops there and says so
 (`fetchFailed()`), and the command leaves the stored date where it was, whatever the other feeds
 saw. The changes behind the failed page were not read, and the order of the feed is TN's, so
 nothing says how far it got. The next run reads the window again, and what the run did apply is
