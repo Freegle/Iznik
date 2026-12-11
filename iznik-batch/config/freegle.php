@@ -518,7 +518,7 @@ return [
         // the response's Retry-After, or back_off_seconds when it has none, and never longer than
         // max_back_off_seconds.
         'back_off_seconds' => (int) EnvSetting::env('FREEGLE_TN_BACK_OFF_SECONDS', 60),
-        'max_back_off_seconds' => (int) EnvSetting::env('FREEGLE_TN_MAX_BACK_OFF_SECONDS', 900),
+        'max_back_off_seconds' => (int) EnvSetting::env('FREEGLE_TN_MAX_BACK_OFF_SECONDS', 600),
 
         // Post-cutover coverage verification — tn:verify-email-coverage.
         // See plans/tn-api-post-ingestion.md section S.
