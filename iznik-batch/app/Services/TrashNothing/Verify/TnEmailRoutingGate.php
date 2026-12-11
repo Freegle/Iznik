@@ -2,6 +2,7 @@
 
 namespace App\Services\TrashNothing\Verify;
 
+use App\Models\ChatMessageTn;
 use App\Services\Mail\Incoming\ParsedEmail;
 use App\Services\TrashNothing\Ingestion\TnChatMessage;
 use App\Services\TrashNothing\Sync\ChatMessageSyncer;
@@ -80,6 +81,9 @@ class TnEmailRoutingGate
      * cutover, and either half alone is wrong — email-off with the API off drops the mail
      * entirely, API-on with email still routing double-writes it. The chat kinds come from the
      * same list ChatMessageSyncer writes (cutOverKinds()), for the same reason.
+     *
+     * Whatever the flag, a TN member's chat mail whose feed record the API path has already written is
+     * skipped too (writtenFromFeed()), so a rollback does not write those messages a second time.
      */
     public function shouldSkipRouting(ParsedEmail $email): bool
     {
@@ -87,13 +91,29 @@ class TnEmailRoutingGate
             return true;
         }
 
-        if (! config('freegle.trashnothing.ingest_chat_via_api', false)) {
+        $kind = $this->trashNothingChatKind($email);
+        if ($kind === null) {
             return false;
         }
 
-        $kind = $this->trashNothingChatKind($email);
+        if (config('freegle.trashnothing.ingest_chat_via_api', false) && in_array($kind, ChatMessageSyncer::cutOverKinds(), true)) {
+            return true;
+        }
 
-        return $kind !== null && in_array($kind, ChatMessageSyncer::cutOverKinds(), true);
+        return $this->writtenFromFeed($email);
+    }
+
+    /**
+     * Whether the API path has already written the message this mail is of. After a rollback, mail
+     * for a record the sync wrote before the switch arrives with the gate open again, and routing it
+     * would write the message twice. One indexed lookup, only for TN chat mail naming a feed record.
+     * A row whose message has since been deleted still counts: the message was written.
+     */
+    private function writtenFromFeed(ParsedEmail $email): bool
+    {
+        $id = ChatEmailInventory::tnChatMessageId($email);
+
+        return $id !== null && ChatMessageTn::where('tnmessageid', $id)->exists();
     }
 
     /**

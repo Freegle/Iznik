@@ -14,6 +14,7 @@ use App\Services\Mail\Incoming\SpamCheckService;
 use App\Services\Mail\Incoming\StripQuotedService;
 use App\Services\Ripple\RippleReplyService;
 use App\Services\TrashNothing\Sync\TnMemberMatch;
+use App\Services\TrashNothing\Verify\ChatEmailInventory;
 use App\Support\TransactionPolicy;
 use Carbon\Carbon;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -89,6 +90,15 @@ class ChatMessageIngestionService
     public const REASON_REDACTED = 'tn-redacted';
 
     public const REASON_DUPLICATE = 'duplicate';
+
+    /** A chat reply that reads as automated, in a chat quiet for five hours: the email path writes it. */
+    public const REASON_AUTO_REPLY_LEFT_TO_EMAIL = 'tn-auto-reply-left-to-email';
+
+    /** The email path already wrote this message, from the mail naming the record (around a switch of the flag). */
+    public const REASON_WRITTEN_BY_EMAIL = 'tn-written-by-email';
+
+    /** How far back to look for the email path's copy of a message. purge:messages keeps its raw mail about two days. */
+    private const EMAIL_COPY_LOOKBACK_DAYS = 2;
 
     /** The value trackEmailReply() records on the email path is 'email'. */
     public const REPLIED_VIA = 'tn_api';
@@ -181,8 +191,18 @@ class ChatMessageIngestionService
         }
 
         // Real auto-responders fire soon after our notification; a late reply is usually human.
-        if ($this->chatActiveRecently($chat, $asOf) && $this->isAutoReply($r)) {
-            return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_AUTO_REPLY_TO_CHAT);
+        if ($this->isAutoReply($r)) {
+            if ($this->chatActiveRecently($chat, $asOf)) {
+                return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_AUTO_REPLY_TO_CHAT);
+            }
+
+            // In a quiet chat the email path writes it. The gate leaves every chat reply that reads as
+            // automated to the email path (TnEmailRoutingGate::chatKindByRoute), so writing it here too
+            // would write it twice. The two paths must agree on who owns it, and the gate cannot ask
+            // the database how recent the chat is.
+            return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_SKIPPED, self::REASON_AUTO_REPLY_LEFT_TO_EMAIL, [
+                'chat_id' => $chat->id,
+            ]);
         }
 
         $sender = $this->sender($r);
@@ -497,6 +517,53 @@ class ChatMessageIngestionService
         return $plan->withWritten($chatId, $chatMessageId, $context);
     }
 
+    /**
+     * Whether the email path already wrote this message, from TN's mail of it. chat_messages_tn knows
+     * only what this path wrote, so without this the first sync after the flag is turned on writes again
+     * each record in its window whose mail was routed before. The email path keeps each chat email's raw
+     * mail beside the message it made (chat_messages_byemail), and TN's mail names the record in
+     * X-trash-nothing-Message-ID (ChatEmailInventory::tnChatMessageId), so the match is exact. Only the
+     * sender's recent messages in the chat that this path did not write are looked at.
+     *
+     * Read-only, and asked by ChatMessageSyncer before it applies a plan. Neither plan() nor apply()
+     * asks it: the parity check compares plan() with exactly this copy, and its --apply writes beside it.
+     */
+    public function writtenByEmail(ChatIngestPlan $plan): bool
+    {
+        if (!$plan->writes()) {
+            return false;
+        }
+
+        if ($plan->chatId === null) {
+            // A chat this path is about to make has no copy in it.
+            return false;
+        }
+
+        $raws = DB::table('chat_messages as cm')
+            ->join('chat_messages_byemail as cme', 'cme.chatmsgid', '=', 'cm.id')
+            ->join('messages as m', 'm.id', '=', 'cme.msgid')
+            ->leftJoin('chat_messages_tn as cmt', 'cmt.chatmsgid', '=', 'cm.id')
+            ->where('cm.chatid', $plan->chatId)
+            ->where('cm.userid', $plan->senderId)
+            ->where('cm.date', '>=', now()->subDays(self::EMAIL_COPY_LOOKBACK_DAYS))
+            ->whereNull('cmt.id')
+            ->orderByDesc('cm.id')
+            ->limit(50)
+            ->pluck('m.message');
+
+        $header = '/^' . preg_quote(ChatEmailInventory::HEADER_TN_CHAT_MESSAGE_ID, '/') . ':[ \t]*'
+            . preg_quote($plan->record->id, '/') . '[ \t]*$/mi';
+        foreach ($raws as $raw) {
+            // The headers only: a member could quote anything in the text.
+            $head = preg_split("/\r?\n\r?\n/", (string) $raw, 2)[0];
+            if (preg_match($header, str_replace("\r", '', $head))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** The chat to write into, made as the email handler would make it when there is none. */
     private function chatFor(ChatIngestPlan $plan): ?int
     {
@@ -690,9 +757,17 @@ class ChatMessageIngestionService
         return $address ?? ('noreply@' . config('freegle.mail.trashnothing_domain', 'trashnothing.com'));
     }
 
-    /** The account TN means (plan 3.1): the one holding the TN id, else the one TN names, unless it holds another. */
+    /**
+     * The account TN means (plan 3.1): the one holding the TN id, else the one TN names, unless it holds
+     * another. A record with no TN id has none to compare, so the account TN names could be another
+     * member's, and TnMemberMatch would give it anyway: no sender, then.
+     */
     private function sender(TnChatMessage $r): ?User
     {
+        if ($r->tnUserId === 0) {
+            return null;
+        }
+
         return TnMemberMatch::find($r->fdUserId ?? 0, $r->tnUserId)->account();
     }
 
