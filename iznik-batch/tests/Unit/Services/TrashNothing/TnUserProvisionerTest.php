@@ -632,6 +632,31 @@ class TnUserProvisionerTest extends TestCase
         $this->assertSame($tnId, (int) $user->fresh()->tnuserid);
     }
 
+    public function test_a_429_holds_the_next_lookups_back_as_failures_to_ask(): void
+    {
+        $tnId  = $this->tnId();
+        $other = $this->tnId();
+        $this->tnUsers[$tnId] = fn () => Http::response('Too Many Requests', 429, ['Retry-After' => '120']);
+        $this->tnUsers[$other] = [200, $this->tnUser($this->uniqueUsername('held'))];
+
+        $limiter = new TrashNothingRateLimiter(0);
+        $provisioner = new TnUserProvisioner(
+            dryRun: false,
+            localTesting: false,
+            publicApiKey: self::API_KEY,
+            loki: $this->loki,
+            rateLimiter: $limiter,
+        );
+
+        $this->assertNull($provisioner->resolveOrCreate($tnId));
+        $this->assertSame(TnUserProvisioner::REASON_LOOKUP_FAILED, $provisioner->lastFailureReason());
+        $this->assertEqualsWithDelta(microtime(true) + 120, $limiter->holdUntil(), 2);
+
+        $this->assertNull($provisioner->resolveOrCreate($other), 'Held back, so not asked.');
+        $this->assertSame(TnUserProvisioner::REASON_LOOKUP_FAILED, $provisioner->lastFailureReason());
+        $this->assertSame(0, $this->lookupsFor($other));
+    }
+
     /** A dry run must leave nothing behind for the next real run. */
     public function test_a_dry_run_remembers_nothing(): void
     {

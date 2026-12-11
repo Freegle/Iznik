@@ -9,6 +9,7 @@ use App\Services\LokiService;
 use App\Services\Mail\Incoming\RoutingResult;
 use App\Services\TrashNothing\Ingestion\GroupPostIngestionService;
 use App\Services\TrashNothing\Ingestion\TnUserProvisioner;
+use GuzzleHttp\ClientInterface;
 use Illuminate\Support\Facades\Log;
 use OpenAPI\Client\Api\PostsApi;
 use OpenAPI\Client\ApiException;
@@ -47,8 +48,8 @@ class PostSyncer
 
     private GroupPostIngestionService $ingestionService;
 
-    // Shared with RatingsSyncer and UserChangesSyncer — TN rate-limits per API
-    // key, and one tn:sync run calls all three endpoints with the same key.
+    // Shared with the other TN syncers — TN rate-limits per API key, and one
+    // tn:sync run calls up to four endpoints with the same key.
     private TrashNothingRateLimiter $rateLimiter;
 
     // Set only for the duration of ingestFetchedPost(), so a backfilled post's
@@ -78,6 +79,8 @@ class PostSyncer
         // Defaults to tests/fixtures/tn_sync.
         private ?string $fixtureDir = null,
         ?TrashNothingRateLimiter $rateLimiter = null,
+        // The HTTP client for TN's public API; tests pass one with canned answers.
+        private ?ClientInterface $httpClient = null,
     ) {
         $this->rateLimiter = $rateLimiter ?? app(TrashNothingRateLimiter::class);
         $this->ingestionService = new GroupPostIngestionService(
@@ -189,7 +192,17 @@ class PostSyncer
             return $this->fetchPageFromFixture($page);
         }
 
-        $this->throttle();
+        if (!$this->throttle()) {
+            Log::warning('TN sync: posts not read on page ' . $page . ': TN asked us to back off');
+            // As a failed page below: Loki must tell a held run from a window with no posts.
+            $this->loki->logBatchJob('tn:sync-posts', 'failed', [
+                'page'   => $page,
+                'status' => 'held',
+                'from'   => $from->format(self::ISO_UTC),
+                'to'     => $to->format(self::ISO_UTC),
+            ]);
+            return [null, false];
+        }
 
         try {
             $response = $api->getAllPosts(
@@ -200,6 +213,7 @@ class PostSyncer
                 page: $page,
             );
         } catch (ApiException $e) {
+            $this->rateLimiter->noteStatus((int) $e->getCode(), self::retryAfter($e->getResponseHeaders()));
             // The client's message quotes the request URL, key included.
             Log::error('TN sync: posts API failed on page ' . $page, [
                 'status' => $e->getCode(),
@@ -505,7 +519,10 @@ class PostSyncer
      */
     public function lookupPostById(string $postId): array
     {
-        $this->throttle();
+        if (!$this->throttle()) {
+            Log::warning('TN parity: single-post lookup not made: TN asked us to back off', ['post_id' => $postId]);
+            return ['status' => 'error', 'date' => null, 'outcome' => null, 'group_id' => null, 'lat' => null, 'lng' => null, 'post' => null];
+        }
 
         try {
             $post = $this->buildApiClient()->getPost($postId);
@@ -522,6 +539,7 @@ class PostSyncer
                 'post'     => $post,
             ];
         } catch (ApiException $e) {
+            $this->rateLimiter->noteStatus((int) $e->getCode(), self::retryAfter($e->getResponseHeaders()));
             if ($e->getCode() === 404) {
                 return ['status' => 'not_found', 'date' => null, 'outcome' => null, 'group_id' => null, 'lat' => null, 'lng' => null, 'post' => null];
             }
@@ -615,19 +633,38 @@ class PostSyncer
         return array_values(array_filter(array_map('intval', is_array($ids) ? $ids : [])));
     }
 
-    private function throttle(): void
+    /**
+     * @return bool false while TN has asked us to back off: send nothing
+     */
+    private function throttle(): bool
     {
-        $this->rateLimiter->await();
+        return $this->rateLimiter->await();
     }
 
     /**
-     * Strips the api_key value from anything about to be logged. Guzzle quotes
-     * the full request URL in its exception message, so without this a failed
-     * call writes the developer key into the batch log and Loki.
+     * The Retry-After header from the generated client's headers, whose names keep TN's case.
+     *
+     * @param array<string, string[]|string>|null $headers
+     */
+    private static function retryAfter(?array $headers): ?string
+    {
+        foreach ($headers ?? [] as $name => $values) {
+            if (strcasecmp((string) $name, 'Retry-After') === 0) {
+                return is_array($values) ? ($values[0] ?? null) : (string) $values;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Strips the key from anything about to be logged: api_key= on the posts API,
+     * key= on the /fd/api feeds. Guzzle quotes the full request URL in its exception
+     * message, so without this a failed call writes the key into the batch log and Loki.
      */
     public static function redactApiKey(string $text): string
     {
-        return preg_replace('/(api_key=)[^&\s`\'"]+/', '$1<redacted>', $text) ?? $text;
+        return preg_replace('/(\b(?:api_)?key=)[^&\s`\'"]+/', '$1<redacted>', $text) ?? $text;
     }
 
     private function buildApiClient(): PostsApi
@@ -635,6 +672,6 @@ class PostSyncer
         $config = Configuration::getDefaultConfiguration()
             ->setApiKey('api_key', $this->apiKey);
 
-        return new PostsApi(config: $config);
+        return new PostsApi(client: $this->httpClient, config: $config);
     }
 }
