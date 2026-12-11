@@ -292,6 +292,23 @@ class TnEmailRoutingGateTest extends TestCase
         $this->assertFalse($this->gate()->shouldSkipRouting($this->chatMail($this->userAddress('notify-123-456'))));
     }
 
+    /** After a rollback, mail for a record the sync wrote before the switch would write it again. */
+    public function test_mail_for_a_record_the_api_path_wrote_is_skipped_whatever_the_flag(): void
+    {
+        config(['freegle.trashnothing.ingest_chat_via_api' => false]);
+        $gate = $this->gate();
+        $mail = $this->chatMail($this->userAddress('notify-123-456'), [self::FEED_ID => '58600777']);
+
+        $this->assertFalse($gate->shouldSkipRouting($mail));
+
+        \App\Models\ChatMessageTn::create(['chatmsgid' => null, 'tnmessageid' => '58600777']);
+        $this->assertTrue($gate->shouldSkipRouting($mail), 'Written, even if the message has been deleted since.');
+
+        // Only TN chat mail naming that record: not a Freegle member's mail, nor mail naming another.
+        $this->assertFalse($gate->shouldSkipRouting($this->chatMail($this->userAddress('notify-123-456'), [self::FEED_ID => '58600778'])));
+        $this->assertFalse($gate->shouldSkipRouting($this->chatMail($this->userAddress('notify-123-456'), [self::FEED_ID => '58600777'], ['from' => 'M <m@example.com>', 'envelopeFrom' => 'm@example.com'])));
+    }
+
     public function test_chat_flag_on_skips_tn_chat_mail_of_the_kinds_moved_and_nothing_else(): void
     {
         config([
