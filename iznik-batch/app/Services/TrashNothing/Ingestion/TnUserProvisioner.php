@@ -346,7 +346,12 @@ class TnUserProvisioner
             return is_array($payload) ? $payload : $this->lookupFailed($tnUserId);
         }
 
-        ($this->rateLimiter ?? app(TrashNothingRateLimiter::class))->await();
+        $limiter = $this->rateLimiter ?? app(TrashNothingRateLimiter::class);
+        if (!$limiter->await()) {
+            // Not asked, as after a 429: a failure to ask, retried on the next run.
+            $this->trace($tnUserId, 'held');
+            return $this->lookupFailed($tnUserId);
+        }
 
         // The generated client has no getUser, but its host is this API's.
         $base = rtrim(Configuration::getDefaultConfiguration()->getHost(), '/');
@@ -368,6 +373,7 @@ class TnUserProvisioner
         // decoding. A Cloudflare challenge is a block, not an answer.
         $challenged = (bool) $response->header('cf-mitigated');
         $status     = $response->status();
+        $limiter->noteStatus($status, $response->header('Retry-After'));
 
         if ($status === 404 && !$challenged) {
             $this->trace($tnUserId, 'not-found');

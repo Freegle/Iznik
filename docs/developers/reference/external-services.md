@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-03
 owner: Freegle dev team
 covers:
   - .env.example
