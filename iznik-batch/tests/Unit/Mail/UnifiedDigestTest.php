@@ -1727,4 +1727,48 @@ class UnifiedDigestTest extends TestCase
         $this->assertStringNotContainsString('&#039;', $text);
         $this->assertStringNotContainsString('bike &amp;', $text, 'the ampersand in the item name is not escaped');
     }
+
+    private function squareCatchment($group, float $lat, float $lng, float $delta): void
+    {
+        $srid = (int) config('freegle.srid', 3857);
+        $w = $lng - $delta;
+        $e = $lng + $delta;
+        $s = $lat - $delta;
+        $n = $lat + $delta;
+        DB::statement(
+            'UPDATE `groups` SET polyindex = ST_GeomFromText(?, ?) WHERE id = ?',
+            ["POLYGON(($w $s, $e $s, $e $n, $w $n, $w $s))", $srid, $group->id]
+        );
+    }
+
+    public function test_byline_names_group_containing_the_post_not_a_membership(): void
+    {
+        // A post in a small local catchment rippled onto a big group the
+        // recipient belongs to: the byline must name the local group.
+        $user = $this->createTestUser();
+        $big = $this->createTestGroup();
+        $local = $this->createTestGroup();
+        $this->createMembership($user, $big);
+
+        $this->squareCatchment($big, 53.8, -3.0, 1.0);
+        $this->squareCatchment($local, 53.9, -2.7, 0.1);
+
+        $poster = $this->createTestUser();
+        $message = $this->createTestMessage($poster, $local, [
+            'lat' => 53.9,
+            'lng' => -2.7,
+        ]);
+
+        $mail = new UnifiedDigest($user, collect([
+            ['message' => $message, 'postedToGroups' => [$big->id, $local->id]],
+        ]), UnifiedDigestService::MODE_IMMEDIATE);
+
+        $m = new \ReflectionMethod($mail, 'groupContainingPost');
+        $m->setAccessible(true);
+        $this->assertSame($local->id, $m->invoke($mail, $message, [$big->id, $local->id]));
+
+        // Outside every polygon: null, so the caller falls back to membership.
+        $far = $this->createTestMessage($poster, $local, ['lat' => 10.0, 'lng' => 10.0]);
+        $this->assertNull($m->invoke($mail, $far, [$big->id, $local->id]));
+    }
 }

@@ -1001,6 +1001,43 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
     }
 
     /**
+     * Of the groups a cross-posted message reached, the one whose catchment
+     * contains the message's location (smallest area wins when several do).
+     * Null when there is only one group, the message has no location, or no
+     * group polygon contains it - the caller then falls back to membership.
+     *
+     * @param  array<int,int>  $groups
+     */
+    protected function groupContainingPost(Message $message, array $groups): ?int
+    {
+        $groups = array_values(array_unique(array_filter($groups)));
+        if (count($groups) < 2 || !$message->lat || !$message->lng) {
+            return null;
+        }
+
+        $srid = (int) config('freegle.srid');
+        $in = implode(',', array_fill(0, count($groups), '?'));
+
+        try {
+            $row = DB::selectOne(
+                "SELECT id FROM `groups`
+                  WHERE id IN ($in)
+                    AND polyindex IS NOT NULL
+                    AND ST_GeometryType(polyindex) <> 'POINT'
+                    AND ST_Contains(polyindex, ST_SRID(POINT(?, ?), ?))
+                  ORDER BY ST_Area(polyindex) ASC
+                  LIMIT 1",
+                [...$groups, (float) $message->lng, (float) $message->lat, $srid]
+            );
+        } catch (\Throwable $e) {
+            // Cosmetic byline: never let a spatial hiccup stop the digest.
+            return null;
+        }
+
+        return $row ? (int) $row->id : null;
+    }
+
+    /**
      * Build the full card field set for a single message.
      *
      * Shared by both the live post loop ({@see preparePosts()}) and the greyed
@@ -1028,11 +1065,17 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         // rather than an arbitrary first group.
         $groupName = null;
         $groupUrl = null;
-        $primaryGroupId = self::selectPreferredGroup(
-            $postedToGroups,
-            $this->user->memberships->pluck('groupid')->all(),
-            $this->immediatePriorityGroupIds()
-        );
+        // When the post reached several communities, the byline names the one
+        // the post is geographically in (smallest catchment containing it), not
+        // merely one the recipient joined: a member of Blackpool was told a post
+        // in Inglewhite PR3 was "on Blackpool Freegle" because it had rippled
+        // there. Membership only decides when the location can't.
+        $primaryGroupId = $this->groupContainingPost($message, $postedToGroups)
+            ?? self::selectPreferredGroup(
+                $postedToGroups,
+                $this->user->memberships->pluck('groupid')->all(),
+                $this->immediatePriorityGroupIds()
+            );
         if ($primaryGroupId && isset($this->groupLookup[$primaryGroupId])) {
             $g = $this->groupLookup[$primaryGroupId];
             $groupName = $g->namefull ?: $g->nameshort;
