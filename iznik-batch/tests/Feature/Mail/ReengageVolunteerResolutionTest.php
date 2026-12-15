@@ -79,9 +79,12 @@ class ReengageVolunteerResolutionTest extends TestCase
     }
 
     /** An eligible sign-off volunteer: active, shown, Moderator/Owner of the group. */
-    private function addModerator(int $groupId, string $firstname): void
+    private function addModerator(int $groupId, string $firstname, array $userAttrs = []): void
     {
-        $mod = $this->createTestUser(['firstname' => $firstname, 'fullname' => $firstname, 'lastaccess' => now()]);
+        $mod = $this->createTestUser(array_merge(
+            ['firstname' => $firstname, 'fullname' => $firstname, 'lastaccess' => now()],
+            $userAttrs
+        ));
         DB::table('memberships')->insert([
             'userid'     => $mod->id,
             'groupid'    => $groupId,
@@ -122,7 +125,7 @@ class ReengageVolunteerResolutionTest extends TestCase
         $this->assertNotNull($volunteer);
         $this->assertSame($home->id, $volunteer['groupid'], 'should sign off from the containing catchment, not the nearer centre');
         $this->assertSame('home', $volunteer['source']);
-        $this->assertSame('Home', $volunteer['name']);
+        $this->assertSame(['Home'], $volunteer['names']);
     }
 
     public function test_smallest_catchment_wins_when_several_contain_the_member(): void
@@ -292,5 +295,47 @@ class ReengageVolunteerResolutionTest extends TestCase
 
         $this->assertNotNull($volunteer);
         $this->assertSame($real->id, $volunteer['groupid'], 'a group TrashNothing placed them on must never sign off');
+    }
+
+    public function test_names_every_shown_active_volunteer_most_recently_active_first(): void
+    {
+        $group = $this->createGroupAt(51.45, -2.60);
+        $this->setCatchment(
+            $group->id,
+            'POLYGON((-2.75 51.35, -2.45 51.35, -2.45 51.55, -2.75 51.55, -2.75 51.35))'
+        );
+
+        $this->addModerator($group->id, 'Older', ['lastaccess' => now()->subDays(10)]);
+        $this->addModerator($group->id, 'Newer', ['lastaccess' => now()->subDay()]);
+        // Has turned off "Show me as a volunteer": must never be named.
+        $this->addModerator($group->id, 'Hidden', ['settings' => ['showmod' => false]]);
+        // Not been on Freegle for over a year.
+        $this->addModerator($group->id, 'Lapsed', ['lastaccess' => now()->subYears(2)]);
+
+        $member = $this->createMemberAt($group->id, 51.45, -2.60);
+
+        $volunteer = (new ReengageContentService())->resolveVolunteer($member);
+
+        $this->assertNotNull($volunteer);
+        $this->assertSame(['Newer', 'Older'], $volunteer['names']);
+    }
+
+    public function test_tip_content_signs_as_the_team_and_names_the_volunteers(): void
+    {
+        $group = $this->createGroupAt(51.45, -2.60);
+        $this->setCatchment(
+            $group->id,
+            'POLYGON((-2.75 51.35, -2.45 51.35, -2.45 51.55, -2.75 51.55, -2.75 51.35))'
+        );
+        $this->addModerator($group->id, 'Ann');
+
+        $member = $this->createMemberAt($group->id, 51.45, -2.60);
+
+        $content = (new ReengageContentService())->buildContent($member, 1);
+
+        $this->assertSame('Your local volunteer is Ann.', $content['volunteerLine']);
+        $this->assertSame($group->id, $content['volunteerGroupId']);
+        $this->assertSame('home', $content['volunteerSource']);
+        $this->assertArrayNotHasKey('volunteerName', $content);
     }
 }
