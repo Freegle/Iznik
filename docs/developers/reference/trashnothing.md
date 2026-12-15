@@ -616,7 +616,7 @@ moderated and would hold the poster's posts:
 Both write a `memberships_history` row with the same origin, in one transaction with the
 membership and the log. `memberships:process` sends no per-group welcome for a
 `tn_unaddressed` row and leaves those joins out of the "seen on many groups" check, as it does
-for a ripple join; birthday appeals, the re-engagement sign-off and the story feeds leave out
+for a ripple join; birthday appeals, the volunteers named in the onboarding tips and the story feeds leave out
 `implicit = 1` memberships. Freegle's own mailings, the Stories newsletter, the engage mails
 and Community News, leave out TrashNothing members altogether, whatever memberships they hold
 (`User::scopeNotTrashNothing`, `User::isTrashNothingAccount`). A moderator cannot add a
