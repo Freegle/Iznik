@@ -180,21 +180,23 @@
       </b-table-simple>
 
       <!-- Per sign-off community resolution -->
-      <h3 class="ms-2 mt-2">By sign-off community</h3>
+      <h3 class="ms-2 mt-2">By community named</h3>
       <p class="text-muted small ms-2">
-        Each tip is signed by a local volunteer from the member's
-        <strong>home community</strong> - the one whose catchment contains where
-        they live. <strong>Home</strong> means we found that community;
-        <strong>nearest</strong> means no catchment matched so we fell back to
-        the closest group centre; <strong>unknown</strong> means we had no
-        location to test; <strong>none</strong> means no eligible volunteer, so
-        the plain Freegle voice was used. A high <em>home</em> share is the goal
-        - and lets us see whether a genuine local sign-off engages better.
+        Each tip is signed by the Freegle team and names the local volunteers of
+        the member's <strong>home community</strong> - the one whose catchment
+        contains where they live. <strong>Home</strong> means we found that
+        community; <strong>nearest</strong> means no catchment matched so we
+        fell back to the closest group centre; <strong>unknown</strong> means we
+        had no location to test; <strong>none</strong> means no eligible
+        volunteer, so nobody was named. A high <em>home</em> share is the goal -
+        and lets us see whether naming genuinely local volunteers engages
+        better. Until 15 December 2026 the tips were signed in one volunteer's
+        name instead, so a period that spans that date mixes the two.
       </p>
       <b-table-simple hover responsive small class="mb-2">
         <b-thead>
           <b-tr>
-            <b-th>Sign-off</b-th>
+            <b-th>Community</b-th>
             <b-th>Sent</b-th>
             <b-th>Opened</b-th>
             <b-th>Clicked</b-th>
@@ -212,7 +214,7 @@
             <b-td>{{ pct(s.reengageRate) }}</b-td>
           </b-tr>
           <b-tr v-if="!bySource.length">
-            <b-td colspan="6" class="text-muted">No sign-off data.</b-td>
+            <b-td colspan="6" class="text-muted">No data yet.</b-td>
           </b-tr>
         </b-tbody>
       </b-table-simple>
