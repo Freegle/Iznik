@@ -1986,12 +1986,12 @@ type ReengageSegmentStat struct {
 	Reengaged int64  `json:"reengaged"`
 }
 
-// ReengageSourceStat breaks sends down by how the sign-off volunteer's community
-// was resolved: 'home' (the member's catchment contains where they live - what we
-// want), 'nearest' (no catchment matched, so nearest centre was used), 'unknown'
-// (no location to test) or 'none' (no eligible volunteer; plain Freegle voice).
-// It answers "are we actually signing off from the member's own community?" and
-// whether a genuine local sign-off engages better. Opens/clicks are joined, so
+// ReengageSourceStat breaks sends down by how the community whose volunteers the
+// tip names was resolved: 'home' (the member's catchment contains where they live -
+// what we want), 'nearest' (no catchment matched, so nearest centre was used),
+// 'unknown' (no location to test) or 'none' (no eligible volunteer; nobody named).
+// It answers "are we naming the volunteers of the member's own community?" and
+// whether naming genuinely local volunteers engages better. Opens/clicks are joined, so
 // this needs email_tracking.
 type ReengageSourceStat struct {
 	Source    string `json:"source"`
