@@ -2096,11 +2096,11 @@ func ReengageEffectiveness(c *fiber.Ctx) error {
 		Order("r.segment ASC").
 		Scan(&bySegment)
 
-	// Sends broken down by how the sign-off community was resolved. Rows
+	// Sends broken down by how the named volunteers' community was resolved. Rows
 	// predating this instrumentation have volunteer_source = NULL and are
 	// excluded here (still counted in the overall funnel). Opens/clicks are
-	// joined so a genuine home-group sign-off can be compared against nearest
-	// or no sign-off.
+	// joined so naming home-group volunteers can be compared against nearest
+	// or none named.
 	bySource := make([]ReengageSourceStat, 0)
 	db.Table("reengage r").
 		Select("r.volunteer_source AS source, COUNT(*) AS sent, SUM(CASE WHEN et.opened_at IS NOT NULL THEN 1 ELSE 0 END) AS opened, SUM(CASE WHEN et.clicked_at IS NOT NULL THEN 1 ELSE 0 END) AS clicked, SUM(CASE WHEN r.reengaged_at IS NOT NULL THEN 1 ELSE 0 END) AS reengaged").

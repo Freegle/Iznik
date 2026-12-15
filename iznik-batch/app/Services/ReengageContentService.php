@@ -59,7 +59,7 @@ class ReengageContentService
             'browseUrl'       => $user->loginLink('/browse', $src),
             'settingsUrl'     => $user->loginLink('/settings', $src),
             'unsubscribeUrl'  => $user->listUnsubscribeUrl(),
-            'volunteerLine'   => self::volunteerLine($volunteer['names'] ?? []),
+            'volunteerLine'   => self::volunteerLine($volunteer['names'] ?? [], $volunteer['group'] ?? null),
             // Not rendered - carried through so ReengageService can record HOW the
             // community whose volunteers are named was chosen (see the sysadmin
             // Sign-off tab). Scalars only: objects in Mailable view data segfault
@@ -92,7 +92,7 @@ class ReengageContentService
             'browseUrl'      => $userSite . '/browse',
             'settingsUrl'    => $userSite . '/settings',
             'unsubscribeUrl' => $userSite . '/unsubscribe',
-            'volunteerLine'  => self::volunteerLine(['Priya', 'Sam']),
+            'volunteerLine'  => self::volunteerLine(['Priya', 'Sam'], 'Edinburgh Freegle'),
         ];
 
         return array_merge($base, $this->tip($day, $base));
@@ -206,30 +206,34 @@ class ReengageContentService
     }
 
     /**
-     * The line naming the local volunteers under the team sign-off, worded as the
-     * birthday and admin mails word it: "Your local volunteer is Ann." / "Your
-     * local volunteers are Ann, Bob and Cat." A big team is cut to the first
+     * The line naming the local volunteers under the team sign-off, in the words
+     * the birthday and admin mails use, plus the community, because a tip comes
+     * from noreply and nothing else in it says where the names are from: "Your
+     * local volunteer at Bristol Freegle is Ann." / "Your local volunteers at
+     * Bristol Freegle are Ann, Bob and Cat." A big team is cut to the first
      * MAX_NAMED_VOLUNTEERS and then says "include", so it never claims to be the
      * whole list. Null when there is nobody to name.
      *
      * @param  string[]  $names
      */
-    public static function volunteerLine(array $names): ?string
+    public static function volunteerLine(array $names, ?string $group = null): ?string
     {
         $names = array_values(array_filter(array_map('trim', $names), fn ($n) => $n !== ''));
         if (! $names) {
             return null;
         }
 
+        $at = ($group !== null && trim($group) !== '') ? ' at ' . trim($group) : '';
+
         if (count($names) === 1) {
-            return 'Your local volunteer is ' . $names[0] . '.';
+            return 'Your local volunteer' . $at . ' is ' . $names[0] . '.';
         }
 
         $verb = count($names) > self::MAX_NAMED_VOLUNTEERS ? 'include' : 'are';
         $names = array_slice($names, 0, self::MAX_NAMED_VOLUNTEERS);
         $last = array_pop($names);
 
-        return 'Your local volunteers ' . $verb . ' ' . implode(', ', $names) . ' and ' . $last . '.';
+        return 'Your local volunteers' . $at . ' ' . $verb . ' ' . implode(', ', $names) . ' and ' . $last . '.';
     }
 
     /**
@@ -257,9 +261,11 @@ class ReengageContentService
      * convention. Centre distance stays only as the tiebreak for members whose
      * point falls in no catchment at all.
      *
-     * All eligible volunteers of the first community that has any are returned,
-     * most recently active first, so the line is stable from one day's tip to the
-     * next. Returns null when no community has one, and the line is left out.
+     * The eligible volunteers of the first community that has any are returned,
+     * most recently active first, one more than can be named so the line knows
+     * when to say "include". A volunteer with no name on the account is left out
+     * in the query, before the limit, for the same reason. Returns null when no
+     * community has one, and the line is left out.
      *
      * @return array{names: string[], group: string, groupid: int, source: string}|null
      */
@@ -325,6 +331,9 @@ class ReengageContentService
                     $q->whereJsonDoesntContainKey('users.settings->showmod')
                         ->orWhere('users.settings->showmod', true);
                 })
+                // keep-raw: COALESCE/NULLIF/TRIM over two columns has no
+                // builder equivalent.
+                ->whereRaw("COALESCE(NULLIF(TRIM(users.fullname), ''), NULLIF(TRIM(users.firstname), '')) IS NOT NULL")
                 ->orderByDesc('users.lastaccess')
                 ->orderBy('users.id')
                 ->limit(self::MAX_NAMED_VOLUNTEERS + 1)
@@ -333,9 +342,13 @@ class ReengageContentService
 
             $names = [];
             foreach ($mods as $mod) {
-                $display = trim((string) ($mod->fullname ?: $mod->firstname));
-                if ($display !== '') {
-                    $names[] = explode(' ', $display)[0];
+                $display = trim((string) $mod->fullname) !== '' ? (string) $mod->fullname : (string) $mod->firstname;
+                // Any run of white space ends the first name, not just a plain
+                // space, so a tab, line break or non-breaking space cannot carry
+                // the rest of the name into the mail.
+                $first = preg_split('/[\s\x{00A0}]+/u', trim($display), 2)[0] ?? '';
+                if ($first !== '') {
+                    $names[] = $first;
                 }
             }
 
