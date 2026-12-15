@@ -333,9 +333,57 @@ class ReengageVolunteerResolutionTest extends TestCase
 
         $content = (new ReengageContentService())->buildContent($member, 1);
 
-        $this->assertSame('Your local volunteer is Ann.', $content['volunteerLine']);
+        $this->assertSame(
+            'Your local volunteer at ' . ($group->namefull ?: $group->nameshort) . ' is Ann.',
+            $content['volunteerLine']
+        );
         $this->assertSame($group->id, $content['volunteerGroupId']);
         $this->assertSame('home', $content['volunteerSource']);
         $this->assertArrayNotHasKey('volunteerName', $content);
+    }
+
+    public function test_a_big_team_says_include_even_when_some_have_no_name(): void
+    {
+        $group = $this->createGroupAt(51.45, -2.60);
+        $this->setCatchment(
+            $group->id,
+            'POLYGON((-2.75 51.35, -2.45 51.35, -2.45 51.55, -2.75 51.55, -2.75 51.35))'
+        );
+
+        // The two most recently active have no name at all. They must not use up
+        // places in the list, or the line would say "are" over a partial list.
+        $this->addModerator($group->id, '', ['fullname' => null, 'firstname' => null, 'lastname' => null, 'lastaccess' => now()]);
+        $this->addModerator($group->id, '', ['fullname' => '  ', 'firstname' => null, 'lastname' => null, 'lastaccess' => now()]);
+        for ($i = 1; $i <= 8; $i++) {
+            $this->addModerator($group->id, "Mod{$i}", ['lastaccess' => now()->subDays($i)]);
+        }
+        // Deleted accounts are never named.
+        $this->addModerator($group->id, 'Gone', ['deleted' => now(), 'lastaccess' => now()]);
+
+        $member = $this->createMemberAt($group->id, 51.45, -2.60);
+
+        $content = (new ReengageContentService())->buildContent($member, 1);
+
+        $this->assertSame(
+            'Your local volunteers at ' . ($group->namefull ?: $group->nameshort)
+                . ' include Mod1, Mod2, Mod3, Mod4, Mod5, Mod6 and Mod7.',
+            $content['volunteerLine']
+        );
+    }
+
+    public function test_first_name_ends_at_any_white_space(): void
+    {
+        $group = $this->createGroupAt(51.45, -2.60);
+        $this->setCatchment(
+            $group->id,
+            'POLYGON((-2.75 51.35, -2.45 51.35, -2.45 51.55, -2.75 51.55, -2.75 51.35))'
+        );
+        $this->addModerator($group->id, 'Ann', ['fullname' => "Ann\tSmith"]);
+
+        $member = $this->createMemberAt($group->id, 51.45, -2.60);
+
+        $volunteer = (new ReengageContentService())->resolveVolunteer($member);
+
+        $this->assertSame(['Ann'], $volunteer['names']);
     }
 }

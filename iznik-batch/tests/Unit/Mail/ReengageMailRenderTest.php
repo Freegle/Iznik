@@ -91,7 +91,7 @@ class ReengageMailRenderTest extends TestCase
 
             foreach (['html' => $html, 'text' => $text] as $kind => $out) {
                 $this->assertStringContainsString('The Freegle team', $out, "day {$day} {$kind} sign-off");
-                $this->assertStringContainsString('Your local volunteers are Priya and Sam.', $out, "day {$day} {$kind} volunteers");
+                $this->assertStringContainsString('Your local volunteers at Edinburgh Freegle are Priya and Sam.', $out, "day {$day} {$kind} volunteers");
                 $this->assertStringNotContainsString('Your local Freegle volunteer', $out, "day {$day} {$kind} must not sign as a volunteer");
             }
         }
@@ -115,6 +115,19 @@ class ReengageMailRenderTest extends TestCase
         $this->assertSame('Your local volunteer is Ann.', ReengageContentService::volunteerLine(['Ann']));
         $this->assertSame('Your local volunteers are Ann and Bob.', ReengageContentService::volunteerLine(['Ann', 'Bob']));
         $this->assertSame('Your local volunteers are Ann, Bob and Cat.', ReengageContentService::volunteerLine(['Ann', 'Bob', 'Cat']));
+
+        // With the community, which the tip carries because nothing else in it
+        // says where the names are from.
+        $this->assertSame(
+            'Your local volunteer at Bristol Freegle is Ann.',
+            ReengageContentService::volunteerLine(['Ann'], 'Bristol Freegle')
+        );
+        $this->assertSame(
+            'Your local volunteers at Bristol Freegle are Ann and Bob.',
+            ReengageContentService::volunteerLine(['Ann', 'Bob'], 'Bristol Freegle')
+        );
+        $this->assertSame('Your local volunteer is Ann.', ReengageContentService::volunteerLine(['Ann'], '  '));
+        $this->assertNull(ReengageContentService::volunteerLine(['', '  '], 'Bristol Freegle'));
 
         // A big team is cut to the first seven, and then the line must not claim
         // to be the whole list.
@@ -156,6 +169,8 @@ class ReengageMailRenderTest extends TestCase
         $html = $mail->render();
 
         $this->assertStringContainsString('Offer something', $html);
+        $this->assertStringContainsString('The Freegle team', $html);
+        $this->assertStringContainsString('Your local volunteers at Edinburgh Freegle are Priya and Sam.', $html);
         $this->assertStringContainsString('<html', strtolower($html)); // compiled, not raw MJML
         $this->assertStringNotContainsString('<mjml>', strtolower($html));
     }
