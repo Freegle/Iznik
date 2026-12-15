@@ -1524,7 +1524,7 @@ one community in either direction (§4a), set only via `php artisan ripple:opt-o
   an ordinary member?" now read `rippled = 0 AND implicit = 0`, so a TrashNothing placement is
   not one: the established-member test (`rippling/attribution.go`, `metrics.go`, `analytics.go`,
   `ReplyAttributionBackfillService`), `PosterMessagingGroups`, the chat reach check in
-  `chat/chatmessage.go`, the story feeds, the birthday appeal, the re-engagement sign-off and the
+  `chat/chatmessage.go`, the story feeds, the birthday appeal, the volunteers named in the onboarding tips and the
   "seen on many groups" check. `rippled` itself is still written alongside `implicit` until it is retired.
 - `memberships.added_origin` (also on `memberships_history`) takes over the fixed half: how the
   row was created (`rippled` for a ripple join, `tn_unaddressed` for a TrashNothing placement,
