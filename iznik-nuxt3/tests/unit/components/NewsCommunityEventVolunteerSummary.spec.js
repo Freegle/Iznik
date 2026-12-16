@@ -87,7 +87,7 @@ describe('NewsCommunityEventVolunteerSummary', () => {
 
       expect(row.exists()).toBe(true)
       expect(row.text()).toContain('3 events')
-      expect(row.text()).toContain('2 volunteering')
+      expect(row.text()).toContain('2 volunteer roles')
     })
 
     it('links each count to its list', async () => {
@@ -97,16 +97,20 @@ describe('NewsCommunityEventVolunteerSummary', () => {
         '3 events'
       )
       expect(wrapper.find('[data-to="/volunteerings"]').text()).toBe(
-        '2 volunteering'
+        '2 volunteer roles'
       )
     })
 
-    it('says 1 event for one event', async () => {
+    it('says 1 event and 1 volunteer role for one of each', async () => {
       mockForUser.value = [1]
+      mockVolForUser.value = [4]
       const wrapper = await createWrapper()
 
       expect(wrapper.find('[data-to="/communityevents"]').text()).toBe(
         '1 event'
+      )
+      expect(wrapper.find('[data-to="/volunteerings"]').text()).toBe(
+        '1 volunteer role'
       )
     })
 

@@ -26,7 +26,7 @@
                posts are in view; on a large screen it is always open. -->
           <div v-if="!id" class="composer-section">
             <div
-              v-if="compact && !composerOpen"
+              v-if="!showFullComposer"
               class="composer-card composer-collapsed"
             >
               <button
@@ -158,8 +158,10 @@
             </div>
 
             <!-- Location filter -->
+            <!-- v-show, not v-if: the slider tidies up older distance
+                 settings when it mounts, which must still happen on a phone. -->
             <div
-              v-if="!compact || showDistance"
+              v-show="!compact || showDistance"
               id="chitchat-distance-section"
               class="filter-section"
             >
@@ -389,12 +391,32 @@ const giveAsk = ref(null)
 const composerTextarea = ref(null)
 
 // Phones and small tablets: the same sizes that get the events line instead of
-// the sidebars. Until the breakpoint is known this is false, which is the
-// layout that hides nothing.
-const compact = computed(() =>
-  ['xs', 'sm', 'md'].includes(miscStore.breakpoint)
-)
+// the sidebars. The breakpoint arrives a moment after the page draws, so until
+// then ask the browser directly; otherwise a phone would draw the large-screen
+// layout and then fold it up. 991.98px is where Bootstrap's lg starts.
+const compact = computed(() => {
+  const breakpoint = miscStore.breakpoint
+  if (breakpoint) {
+    return ['xs', 'sm', 'md'].includes(breakpoint)
+  }
+
+  return Boolean(
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(max-width: 991.98px)')?.matches
+  )
+})
 const composerOpen = ref(false)
+
+// The box stays open while it holds anything, so a tablet turned from
+// landscape to portrait does not hide typed text or drop a photo.
+const showFullComposer = computed(
+  () =>
+    !compact.value ||
+    composerOpen.value ||
+    Boolean(startThread.value?.trim()) ||
+    uploading.value ||
+    Boolean(imageid.value)
+)
 const showDistance = ref(false)
 
 function openComposer(withPhoto) {
