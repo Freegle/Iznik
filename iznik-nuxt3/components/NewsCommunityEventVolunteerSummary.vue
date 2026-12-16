@@ -25,7 +25,7 @@
       to="/volunteerings"
       class="summary-link"
     >
-      {{ volunteerOpportunities.length }} volunteering
+      {{ volunteeringLabel }}
     </NuxtLink>
   </div>
 </template>
@@ -47,6 +47,12 @@ const volunteerOpportunities = volunteeringStore.forUser
 
 const eventsLabel = computed(() =>
   communityEvents.length === 1 ? '1 event' : `${communityEvents.length} events`
+)
+
+const volunteeringLabel = computed(() =>
+  volunteerOpportunities.length === 1
+    ? '1 volunteer role'
+    : `${volunteerOpportunities.length} volunteer roles`
 )
 </script>
 <style scoped lang="scss">

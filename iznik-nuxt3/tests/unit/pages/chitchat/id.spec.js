@@ -12,6 +12,10 @@ vi.mock('~/components/NewsCommunityEventVolunteerSummary', () => ({
 vi.mock('~/components/VisibleWhen', () => ({
   default: { template: '<div><slot /></div>', props: ['at'] },
 }))
+// The slider has its own specs; here it only has to be there or not.
+vi.mock('~/components/DistanceSliderRow', () => ({
+  default: { template: '<div class="distance-slider-row" />', props: ['id'] },
+}))
 vi.mock('~/components/GlobalMessage', () => ({
   default: { template: '<div />' },
 }))
@@ -206,6 +210,7 @@ describe('chitchat/[[id]].vue loadMore', () => {
     mockChitChatMod.value = false
     Object.keys(mockMiscState).forEach((k) => delete mockMiscState[k])
     mockNewsfeedStore.feed = []
+    mockNewsfeedStore.count = 0
     routeState.params = {}
   })
 
@@ -530,12 +535,18 @@ describe('chitchat/[[id]].vue loadMore', () => {
       const chip = wrapper.find('.filter-chip--distance')
       expect(chip.text()).toContain('Anywhere')
       expect(chip.attributes('aria-expanded')).toBe('false')
-      expect(wrapper.find('.filter-section').exists()).toBe(false)
+      // Hidden, not removed: the slider tidies up older settings when it mounts.
+      expect(wrapper.find('.filter-section').exists()).toBe(true)
+      expect(wrapper.find('.filter-section').attributes('style')).toContain(
+        'display: none'
+      )
 
       await chip.trigger('click')
 
       expect(chip.attributes('aria-expanded')).toBe('true')
-      expect(wrapper.find('.filter-section').exists()).toBe(true)
+      expect(
+        wrapper.find('.filter-section').attributes('style') || ''
+      ).not.toContain('display: none')
     })
 
     it('names the chosen distance on the button', async () => {
@@ -603,7 +614,6 @@ describe('chitchat/[[id]].vue loadMore', () => {
 
       await chip.trigger('click')
       expect(mockNewsfeedStore.markAllRead).toHaveBeenCalled()
-      mockNewsfeedStore.count = 0
     })
 
     it('closes the post box again once the post is sent', async () => {
@@ -617,6 +627,60 @@ describe('chitchat/[[id]].vue loadMore', () => {
 
       expect(mockNewsfeedStore.send).toHaveBeenCalled()
       expect(wrapper.find('.composer-prompt').exists()).toBe(true)
+    })
+  })
+
+  describe('when the screen size changes or is not known yet', () => {
+    it('keeps typed text in view when a tablet turns to portrait', async () => {
+      mockMiscState.breakpoint = 'lg'
+      mountComponent()
+      await flushPromises()
+      wrapper.vm.startThread = 'Half-written post'
+
+      mockMiscState.breakpoint = 'md'
+      await flushPromises()
+
+      expect(wrapper.find('.composer-textarea').exists()).toBe(true)
+      expect(wrapper.find('.composer-prompt').exists()).toBe(false)
+    })
+
+    it('keeps a photo upload open when the screen narrows', async () => {
+      mockMiscState.breakpoint = 'lg'
+      mountComponent()
+      await flushPromises()
+      wrapper.vm.photoAdd()
+
+      mockMiscState.breakpoint = 'md'
+      await flushPromises()
+
+      expect(wrapper.find('.composer-textarea').exists()).toBe(true)
+    })
+
+    it('asks the browser for the width before the breakpoint is known', async () => {
+      const original = window.matchMedia
+      window.matchMedia = vi.fn(() => ({ matches: true }))
+      try {
+        mountComponent()
+        await flushPromises()
+
+        expect(wrapper.find('.composer-prompt').exists()).toBe(true)
+        expect(window.matchMedia).toHaveBeenCalledWith('(max-width: 991.98px)')
+      } finally {
+        window.matchMedia = original
+      }
+    })
+
+    it('draws the large-screen layout when neither is known', async () => {
+      const original = window.matchMedia
+      window.matchMedia = undefined
+      try {
+        mountComponent()
+        await flushPromises()
+
+        expect(wrapper.find('.composer-textarea').exists()).toBe(true)
+      } finally {
+        window.matchMedia = original
+      }
     })
   })
 
