@@ -22,7 +22,11 @@ vi.mock('~/components/NoticeMessage', () => ({
   },
 }))
 vi.mock('~/components/AutoHeightTextarea', () => ({
-  default: { template: '<textarea />', props: ['id', 'modelValue'] },
+  default: {
+    template: '<textarea class="composer-textarea" />',
+    props: ['id', 'modelValue'],
+    methods: { focus() {} },
+  },
 }))
 vi.mock('~/components/InfiniteLoading', () => ({
   default: {
@@ -60,6 +64,7 @@ const mockNewsfeedStore = {
   ensureSeenBaselineForThreadView: vi.fn(),
   startDelayedSeen: vi.fn(),
   markAllSeen: vi.fn(),
+  markAllRead: vi.fn().mockResolvedValue(undefined),
 }
 
 vi.mock('~/stores/newsfeed', () => ({
@@ -71,6 +76,9 @@ vi.mock('~/stores/newsfeed', () => ({
 // object here would leave the computed with nothing to track.
 const mockMiscState = reactive({})
 const mockMiscStore = {
+  get breakpoint() {
+    return mockMiscState.breakpoint
+  },
   get: vi.fn((key) => mockMiscState[key]),
   set: vi.fn(({ key, value }) => {
     mockMiscState[key] = value
@@ -477,6 +485,153 @@ describe('chitchat/[[id]].vue loadMore', () => {
 
       expect(mockNewsfeedStore.snapshotSeenBeforeVisit).toHaveBeenCalled()
       expect(mockNewsfeedStore.startDelayedSeen).toHaveBeenCalledWith(30000)
+    })
+  })
+
+  describe('on a phone', () => {
+    // On a phone the composer, the distance slider, the events card and "Mark
+    // all read" filled the first screen before any post. They shrink to one
+    // line each there, and open when tapped.
+    beforeEach(() => {
+      mockMiscState.breakpoint = 'xs'
+    })
+
+    it('shows the post box as one line until it is tapped', async () => {
+      mountComponent()
+      await flushPromises()
+
+      expect(wrapper.find('.composer-prompt').text()).toBe(
+        "What's on your mind?"
+      )
+      expect(wrapper.find('.composer-textarea').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain('Start a conversation')
+
+      await wrapper.find('.composer-prompt').trigger('click')
+
+      expect(wrapper.find('.composer-textarea').exists()).toBe(true)
+      expect(wrapper.find('.composer-prompt').exists()).toBe(false)
+      expect(wrapper.text()).toContain('Be kind, we may moderate')
+    })
+
+    it('opens the post box ready for a photo from the camera button', async () => {
+      mountComponent()
+      await flushPromises()
+
+      await wrapper.find('.composer-camera').trigger('click')
+
+      expect(wrapper.find('.composer-textarea').exists()).toBe(true)
+      expect(wrapper.vm.uploading).toBe(true)
+    })
+
+    it('shows the distance as a button that opens the slider', async () => {
+      mountComponent()
+      await flushPromises()
+
+      const chip = wrapper.find('.filter-chip--distance')
+      expect(chip.text()).toContain('Anywhere')
+      expect(chip.attributes('aria-expanded')).toBe('false')
+      expect(wrapper.find('.filter-section').exists()).toBe(false)
+
+      await chip.trigger('click')
+
+      expect(chip.attributes('aria-expanded')).toBe('true')
+      expect(wrapper.find('.filter-section').exists()).toBe(true)
+    })
+
+    it('names the chosen distance on the button', async () => {
+      mockMe.value = {
+        id: 1,
+        displayname: 'Test User',
+        settings: { newsfeedarea: 8046, newsfeedMinutes: 20 },
+      }
+      mountComponent()
+      await flushPromises()
+
+      expect(wrapper.find('.filter-chip--distance').text()).toContain(
+        'Up to 20 min away'
+      )
+    })
+
+    it('says Nearby for an older setting with no travel time', async () => {
+      mockMe.value = {
+        id: 1,
+        displayname: 'Test User',
+        settings: { newsfeedarea: 8046 },
+      }
+      mountComponent()
+      await flushPromises()
+
+      expect(wrapper.find('.filter-chip--distance').text()).toContain('Nearby')
+    })
+
+    it('offers the newsletter review as a button to a ChitChat moderator only', async () => {
+      mountComponent()
+      await flushPromises()
+      expect(wrapper.find('.filter-chip--newsletters').exists()).toBe(false)
+      wrapper.unmount()
+
+      mockChitChatMod.value = true
+      mockMe.value = {
+        id: 1,
+        displayname: 'Test User',
+        settings: { newsfeedarea: 8046 },
+      }
+      mountComponent()
+      await flushPromises()
+      vi.clearAllMocks()
+
+      const chip = wrapper.find('.filter-chip--newsletters')
+      expect(chip.attributes('aria-pressed')).toBe('false')
+      // The checkbox lives in the desktop layout only.
+      expect(wrapper.find('.filter-newsletters').exists()).toBe(false)
+
+      await chip.trigger('click')
+      await flushPromises()
+
+      expect(chip.attributes('aria-pressed')).toBe('true')
+      expect(mockNewsfeedStore.fetchFeed).toHaveBeenCalledWith(8046, true)
+    })
+
+    it('puts Mark all read in the button row', async () => {
+      mockNewsfeedStore.count = 8
+      mountComponent()
+      await flushPromises()
+
+      const chip = wrapper.find('.filter-chips .markallread-btn')
+      expect(chip.text()).toBe('Mark 8 read')
+      expect(wrapper.find('.markallread-row').exists()).toBe(false)
+
+      await chip.trigger('click')
+      expect(mockNewsfeedStore.markAllRead).toHaveBeenCalled()
+      mockNewsfeedStore.count = 0
+    })
+
+    it('closes the post box again once the post is sent', async () => {
+      mountComponent()
+      await flushPromises()
+      await wrapper.find('.composer-prompt').trigger('click')
+
+      wrapper.vm.startThread = 'Anyone know a good bike shop?'
+      await wrapper.vm.postIt()
+      await flushPromises()
+
+      expect(mockNewsfeedStore.send).toHaveBeenCalled()
+      expect(wrapper.find('.composer-prompt').exists()).toBe(true)
+    })
+  })
+
+  describe('on a large screen', () => {
+    it('keeps the full post box, slider and checkbox', async () => {
+      mockMiscState.breakpoint = 'lg'
+      mockChitChatMod.value = true
+      mountComponent()
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('Start a conversation')
+      expect(wrapper.find('.composer-textarea').exists()).toBe(true)
+      expect(wrapper.find('.filter-section').exists()).toBe(true)
+      expect(wrapper.find('.filter-newsletters').exists()).toBe(true)
+      expect(wrapper.find('.filter-chips').exists()).toBe(false)
     })
   })
 })
