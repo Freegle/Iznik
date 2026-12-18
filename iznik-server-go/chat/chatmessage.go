@@ -19,6 +19,7 @@ import (
 	"github.com/freegle/iznik-server-go/microvolunteering"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/modmessaging"
+	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/rippling"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
@@ -1184,11 +1185,11 @@ func CreateChatMessage(c *fiber.Ctx) error {
 		ensureRosterRow(db, id, myid)
 	}
 
-	// If anyone has closed this chat, reopen it so it reappears in their list.
-	// Blocked chats are left as-is.  Applies to User2User, User2Mod and Mod2Mod chats.
+	// The sender's own closed chat reopens so it reappears in their list. Everyone else's reopens when the message
+	// is delivered (the batch chat processor, or a moderator's approval): this message may yet be held for review,
+	// and a held message must not bring back a chat the recipient closed. Blocked chats are left as-is.
 	result := db.Table("chat_roster").
-		Where("chatid = ? AND status = ? AND EXISTS (SELECT 1 FROM chat_rooms WHERE id = ? AND chattype IN (?, ?, ?))",
-			id, utils.CHAT_STATUS_CLOSED, id, utils.CHAT_TYPE_USER2USER, utils.CHAT_TYPE_USER2MOD, utils.CHAT_TYPE_MOD2MOD).
+		Where("chatid = ? AND userid = ? AND status = ?", id, myid, utils.CHAT_STATUS_CLOSED).
 		Update("status", utils.CHAT_STATUS_OFFLINE)
 
 	if result.Error != nil {
@@ -2258,6 +2259,38 @@ func autoApproveModmails(db *gorm.DB, myid uint64, chatID uint64, afterMsgID uin
 		// state.
 		db.Table("chat_messages").Where("id = ?", id).
 			Updates(map[string]interface{}{"reviewrequired": gorm.Expr("0"), "reviewedby": myid})
+		deliverApproved(db, id)
+	}
+}
+
+// deliverApproved does what the batch chat processor does for a message that passes its checks, for one a moderator
+// has just approved: it queues the push, so the recipients hear of it as they are mailed, and reopens a chat they
+// had closed. A held message gets neither while it is held. A message the processor has not reached yet gets both
+// when it gets there.
+func deliverApproved(db *gorm.DB, msgID uint64) {
+	var processed int64
+	db.Clauses(dbresolver.Write).Table("chat_messages").
+		Where("id = ? AND processingrequired = 0 AND processingsuccessful = 1", msgID).Count(&processed)
+	if processed == 0 {
+		return
+	}
+
+	// A reply still held by rippling is not delivered by the approval: the batch reopens the chat when it releases it.
+	var rippleHeld int64
+	db.Clauses(dbresolver.Write).Table("rippling_held_replies").
+		Where("chatmsgid = ? AND status <> 'released'", msgID).Count(&rippleHeld)
+
+	var chatID uint64
+	db.Clauses(dbresolver.Write).Table("chat_messages").Select("chatid").Where("id = ?", msgID).Scan(&chatID)
+	if chatID > 0 && rippleHeld == 0 {
+		if result := db.Table("chat_roster").Where("chatid = ? AND status = ?", chatID, utils.CHAT_STATUS_CLOSED).
+			Update("status", utils.CHAT_STATUS_OFFLINE); result.Error != nil {
+			stdlog.Printf("Failed to reopen closed chat roster for chat %d: %v", chatID, result.Error)
+		}
+	}
+
+	if err := queue.QueueTask(queue.TaskPushNotifyChatMessage, map[string]interface{}{"message_id": msgID}); err != nil {
+		stdlog.Printf("Failed to queue push for approved chat message %d: %v", msgID, err)
 	}
 }
 
@@ -2351,6 +2384,8 @@ func approveChatMessage(c *fiber.Ctx, db *gorm.DB, myid uint64, msgID uint64, ap
 	// releaseChatMessage (91271beda4fa): a half-converted group renumbers the
 	// survivors' site IDs, so gate (h) refuses the split state.
 	db.Table("chat_messages_held").Where("msgid = ?", msgID).Delete(nil)
+
+	deliverApproved(db, msgID)
 
 	// Whitelist the message text so similar messages aren't flagged again
 	//.

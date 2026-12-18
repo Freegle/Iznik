@@ -474,18 +474,24 @@ class ChatProcessService
         // Update the sender's roster position.
         $this->updateSenderRoster($id, $chatid, $userid, $platform);
 
-        // Reopen any CLOSED roster entries for this chat (not BLOCKED). A nudge is recorded as a message but does
-        // not reopen a chat the other person closed: it reopens only the nudger's own entry.
-        DB::table('chat_roster')
-            ->where('chatid', $chatid)
-            ->where('status', ChatRoster::STATUS_CLOSED)
-            ->when($message->type === ChatMessage::TYPE_NUDGE, fn ($q) => $q->where('userid', $userid))
-            ->update(['status' => ChatRoster::STATUS_OFFLINE]);
-
         // V1 parity: ChatMessage::process() called notifyMembers() here when the
         // message wasn't held/banned (the spam/ban paths above early-return).
         // Hand off to a background task so we don't block this cron on FCM round-trips.
         if (!$review) {
+            // Reopen any CLOSED roster entries for this chat (not BLOCKED), now the message is delivered.
+            // A message held for review reopens nothing; the moderator's approval does it (chat/chatmessage.go
+            // deliverApproved). Nor does a reply held by rippling, or a photo held with it: the poster is shown
+            // nothing yet, and RippleReplyService::release reopens the chat when the reply is delivered.
+            // A nudge is recorded as a message but does not reopen a chat the other person closed: it reopens
+            // only the nudger's own entry.
+            if (!app(RippleReplyService::class)->isDeliveryHeld($id)) {
+                DB::table('chat_roster')
+                    ->where('chatid', $chatid)
+                    ->where('status', ChatRoster::STATUS_CLOSED)
+                    ->when($message->type === ChatMessage::TYPE_NUDGE, fn ($q) => $q->where('userid', $userid))
+                    ->update(['status' => ChatRoster::STATUS_OFFLINE]);
+            }
+
             BackgroundTask::create([
                 'task_type' => BackgroundTask::TASK_PUSH_NOTIFY_CHAT_MESSAGE,
                 'data' => ['message_id' => $id],
