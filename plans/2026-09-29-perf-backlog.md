@@ -1,5 +1,10 @@
 # Performance backlog: what the 2026 measurement rounds found and have not yet fixed
 
+Status (2026-12-09): re-checked against the code on 2026-12-09; shares last measured 2026-10-03.
+Both decisions are made and built (2026-10-08), and part of D1 and part of H2 have shipped (see
+"Already done"). Every other row below is still open in the code. The rows that can be fixed in
+code are now the candidate `plans/token-burn/perf-backlog-sweep.md`.
+
 One list, replacing eight plans written between June and September 2026. Everything below was
 checked against master on 2026-09-29 and re-measured over the 24-hour production watch of
 2026-10-02 14:28 to 2026-10-03 14:28 UTC ("10-02/03" below; the whole-run synthesis is the final
@@ -37,44 +42,31 @@ re-measure before sizing work against them.
   bootstrap 0.50), routing container 0.37, spatial-knn 0.33, system.slice 0.37, delivery 0.13,
   wiki 0.13. Peak 10.35 of 12 at 06:02; 06:00-08:00 is 14.7 core-hours.
 
-## Decisions needed first
+## Decisions made first (both done 2026-10-08)
 
-These are blocked on a choice, not on effort.
-
-1. **Two indexes, run by hand on prod.** Carried since 09-02.
-   - `users (deleted, lastaccess)`: the active-user and daily-digest scans. 8-22% of db2 on
-     09-02, 1.9% on 09-17 once the digest fix displaced it. 10-02/03: the active-user scan 2.0%
-     of db2 threads over 24 h (0.04 thr, max 6 s, 1.6-2.5% by window). The daily-digest scan
-     (`streamDailyOverdueFirst`, `users` LEFT JOIN `users_digests` with the six-month `lastaccess`
-     range, two phases) 5.6% of db2 threads over 24 h and 28.1% for 07:00-11:00 (0.59 thr, ~9,100
-     thread-s, 99% executing, max 7 s), because every post-send tick re-runs it (D8). Fix D8
-     before sizing the index. PR #1558 already got the active-user scan from 6.59 s to 1.55 s
-     without it.
-   - `jobs (cpc)`: a 3.9 s query scanning 1,072,047 rows, about 49,000 s on each of db2 and db3
-     over the measured period. 10-02/03: db2 361 calls, 3,143 s (8.7 s/call); db3 537 calls,
-     3,496 s (6.5 s/call); 1,541,094 rows examined per call, 100% no index; 5.3-6.1 s/call
-     overnight, 7-22 s by day; ~6,900 s/day across the two nodes. The issuer is the spatial
-     server's five-minute jobs delta check (`iznik-spatial-go/dataset_jobs.go:252`, one per
-     process: db2 local; db3 local plus the FD host's spatial-knn).
-2. **`purge:chats` spam purge** (`PurgeService::purgeSpamChatMessages`, daily 02:00). Scans
-   20.5 M `chat_messages` rows to delete a handful, holding a transaction open, which under Galera
-   is a certification risk. `reviewrejected` has no index. 10-02/03: it ran on db3, the node
-   serving 90% of apiv2 threads, not db2: first chunk 02:00:33-02:05:30, 297 s; the loop's second
-   pass 02:05:34-02:09:30, 249 s, deleting nothing; 546 s, 98% "updating". The empty-rooms select
-   (`chat_rooms LEFT JOIN chat_messages … IS NULL`) ran 46 s on db2 at 02:09. Options:
-   - Index `chat_messages (reviewrejected, date)`. A full rebuild of a 40.9 M-row, 5.9 GB
-     compressed table on a Galera node (no INSTANT ADD).
-   - A watermark that persists across runs, like `ripple_leave_check_last_log_id`. The real fix,
-     but a message rejected after the watermark has passed its id would never be purged. Safe
-     only if review always happens well inside the seven-day cutoff.
-   - Needs no decision and can be done now: stop the `while ($deleted > 0)` loop when a chunk
-     comes back short. Removes the 249 s second pass on any day the first chunk is not exactly full.
+1. **Two indexes.**
+   - `users (deleted, lastaccess)`: decided not to add it, and the migration was removed
+     (`dfaebe40eb`). The active-user scan that wanted it is the exhort scan; it now runs every five
+     minutes over a six-minute window (`routes/console.php`, `NotificationExhortService.php`)
+     instead of every minute, and no index on `lastaccess` exists. The daily-digest scan is still
+     driven by D8, which is open.
+   - `jobs (visible, cpc)`: decided and built. The index is added to the empty replacement table
+     in `WhatJobsService::prepareTempTable`, so the next jobs swap puts it on the live table with
+     no ALTER under Galera. The migration
+     `iznik-batch/database/migrations/2026_10_08_000002_add_jobs_visible_cpc_index.php` acts only
+     on a small table (fresh databases). Whether the live table has the index is not checked here.
+2. **`purge:chats` spam purge**: decided and built (`e5e1d9d971`,
+   `PurgeService::purgeSpamChatMessages`). A watermark persists between runs
+   (`purge_chats_spam_last_id` in `config`, held seven days behind the purge cutoff), each chunk
+   deletes in its own short transaction, the loop stops on a short chunk, and a second pass takes
+   the rejected messages of known spammers by their `userid` index. There is no
+   `reviewrejected` index. Whether the live run is now short is not checked here.
 
 ## Database: code changes, no decision needed
 
 | # | What | Where | Measured | 10-02/03 |
 |---|---|---|---|---|
-| D1 | ModTools feedback count asked twice; fold into one query. The two also disagree: `groupWork` has `AND mo.comments != ''`, `session` does not, though the comment says they must match. The same two sites run the `users_related` count pair at identical call counts; fold those in | `iznik-server-go/session/session.go` (~1500), `group/groupWork.go` (~357) | 5.3% of db3; 2.63 M executions at 122 ms | db3 63,235 calls, 10,978 s = 2.9% (179 and 168 ms; 47,523 and 44,880 rows/call; 226 ms and 6.3% in the 11:28-13:28 window under the lock-wait load); `users_related` pair 1,985 s (0.5%); db2 3,030 + 1,193 s of visible time |
+| D1 | ModTools feedback count asked twice; fold into one query. (Both sites now read the indexed `feedback` column and no longer disagree: see "Already done"; the fold is still open.) The same two sites run the `users_related` count pair at identical call counts; fold those in | `iznik-server-go/session/session.go` (~1500), `group/groupWork.go` (~357) | 5.3% of db3; 2.63 M executions at 122 ms | db3 63,235 calls, 10,978 s = 2.9% (179 and 168 ms; 47,523 and 44,880 rows/call; 226 ms and 6.3% in the 11:28-13:28 window under the lock-wait load); `users_related` pair 1,985 s (0.5%); db2 3,030 + 1,193 s of visible time |
 | D2 | Admin group-list stats: three parallel 31-day aggregates on every load. Cache, or roll into the nightly stats | `iznik-server-go/group/group.go` (~584-605) | 25 s page load; the `logs` one scans 2.2 M rows | 7 page loads; the `logs` COUNT GROUP BY groupid 22 s per call at 00:10 (2,606,057 rows), 43-53 s at 07:14-09:47, two or three in parallel per load; 11 statements of 10 s or more, 452 s, all on db3. 45-55 s per page by day |
 | D3 | Embedding search group lookup: the `IN` list is large enough that the `msgid` index stops paying. Batch it, or push the collection/deleted filter into the embedding store | `iznik-server-go/embedding/store.go` (~156) | ~1% of each node; 195,390 rows per call, 1.6-1.9 s | db2 1,170 calls, 2,284 s (1,952 ms; 202,977 rows examined and 198,546 sent per call; 4.6% of db2's visible time, 1.4% of threads); db3 919 calls, 1,486 s (1,617 ms; 0.4%). The list grows through the day, 185 k rows at 14:28 to 242 k at 06:28. Companion candidate select (`messages_embeddings` x `messages_spatial`, no index) db2 860 calls, 406 s |
 | D4 | Reach-mail recipient query: joins every Immediate member of the group, then `ST_Contains` per member plus two `NOT EXISTS` ledger checks. Profile the clauses before rewriting; do not guess | `iznik-batch/app/Services/UnifiedDigestService.php` (~1119) | 12 s max, ~4.8% of db2 (09-18) | 3.3% of db2 threads over 24 h (0.06 thr), max 12 s, 17 sightings of 10-14 s; 20.1% (0.32 thr, ~1,155 thread-s) in the 05:00 reach catch-up hour, 0.4% overnight |
@@ -165,7 +157,7 @@ biggest levers:
 | # | What | Measured | 10-02/03 |
 |---|---|---|---|
 | H1 | **Chat mailers** (`mail:chat:user2user`, `user2mod`, `mod2mod`) re-evaluate everything unmailed every second. Remember the ids already decided within a run and query only newer ones; mark messages that need no mail so they leave the candidate set; iterate every 5-10 s when the last pass sent nothing | 0.25-0.5 cores | 16,433 s = 0.19 cores: user2user 1,394 runs at 8.3 s (10.7-13.7 s by day, 1.6-4.3 s at night, so the cost scales with the unmailed candidates), user2mod 3.1 s/run, mod2mod 0.42 s/run |
-| H2 | **Process birth**: 123,069 artisan bootstraps a day (85.6/min) with no opcode cache. First `opcache.enable_cli=1`, `opcache.file_cache=/tmp/opcache` (tmpfs), `file_cache_only=1`, timestamps validated (never with pcov on: 2.4 s bootstraps in testing); set `COLUMNS` and `LINES` so Symfony Console stops forking `stty -a` twice per bootstrap. Then turn the every-minute loops (`ripple:expand`, the queue and mail senders, the twelve digest shards) into long-lived workers, with the backup drain check in their loop | 0.32 → 0.18 s per bootstrap, ~0.2 cores; the workers ~0.2 more | floor 0.352 s per bootstrap-and-exit; floor x exits = 43,320 s = 0.50 cores of pure bootstrap, 0.46-0.57 in every window including the backup drain; artisan exits 120,696 CPU-s = 1.40 of batch-prod's 1.58 cores. The 25 every-minute commands 34,881 exits, 30,349 s (0.35 cores, floor 12,278 s). `stty -a` 237,082 exits |
+| H2 | **Process birth**: 123,069 artisan bootstraps a day (85.6/min). The CLI opcode cache is done (see "Already done"); what is open: set `COLUMNS` and `LINES` so Symfony Console stops forking `stty -a` twice per bootstrap. Then turn the every-minute loops (`ripple:expand`, the queue and mail senders, the twelve digest shards) into long-lived workers, with the backup drain check in their loop | 0.32 → 0.18 s per bootstrap, ~0.2 cores; the workers ~0.2 more | floor 0.352 s per bootstrap-and-exit; floor x exits = 43,320 s = 0.50 cores of pure bootstrap, 0.46-0.57 in every window including the backup drain; artisan exits 120,696 CPU-s = 1.40 of batch-prod's 1.58 cores. The 25 every-minute commands 34,881 exits, 30,349 s (0.35 cores, floor 12,278 s). `stty -a` 237,082 exits |
 | H3 | **Twelve digest shards poll and find nothing 99.8% of the time.** One cheap "anything approved or advanced since my last run?" query before bootstrapping; better, event-driven immediate and reach digests | 0.4 cores, ~17,000 db2 queries a minute | immediate 11,152 runs, 21,328 s (1.91 s/run in every hour) + reach 5,579 runs, 12,207 s (3,578 s of it the 05:24-06:18 catch-up; 0.3-2.3 s/run otherwise) = 0.39 cores. On db2 the shard candidate select (`messages` x `messages_groups` NOT EXISTS) is the #1-2 shape by thread share in every window, 6.8% over 24 h (0.13 thr), with its `mg.arrival` companions 3.2 + 1.6% and the `email_tracking` count 1.8%: 13.4% of db2 thread time, cheap statements issued often (32% "statistics", 24% "Opening tables") |
 | H4 | **The routing container does per-member work that should be per-post.** Catchment is O(graph), not O(reached); metrics run a Dijkstra per member instead of reading the post's stored label; `ripple-schedule` still calls the flat `Isochrone` (`iznik-routing-go/ripple.go:99`) where `engineOrFlatIsochrone` gives the same contract | ~0.5 cores all day | routing container 0.37 cores over 24 h (0.43-0.53 by day, 1.43 in the 06:00 hour, 0.003-0.02 for 23:00-05:59). Not in the item: the on-node routing process on db3, 0.72 cores over 24 h (0.52-0.69 by afternoon, 0.92-1.02 for 03:00-05:59 under D9, 1.27-1.61 in the digest hours), and the on-node spatial 0.44; they issue the `rippling_reach` label reads (1.5% of db3 threads, 1.6% of db2) |
 | H5 | **The daily digest and the push job compute the same selection for the same members.** Let the push job reuse the email's; longer term, build the digest per post, not per member (caching the Blade render and routing calls, not MJML, which is under 0.2% of samples) | 06:00-08:00 is 9 core-hours; the push job runs 3h20m | 06:00-08:00 is 14.7 core-hours (batch-prod 8.5, spatial-knn 2.6, routing container 2.1); the 8 daily shards 05:59:50-07:35, 2,276-2,374 s CPU each (18,725 s, 5.2 core-hours, 0.41 cores each); `push:daily-posts` 06:30-09:55, 12,303 s wall, 2,054 s CPU. On db2 the shards' post fetch (`getPostsForUser`) is 28.8% of threads (0.59 thr) in 06:00-07:08; on db3 the block is 6.7 then 16.2 mean active threads, 70% of them tracking-row waits |
@@ -207,6 +199,19 @@ backups.
 
 ## Already done, do not redo
 
+- `purge:chats` spam purge: watermark kept between runs, loop stops on a short chunk, spammers'
+  rejected messages taken by their `userid` index (`e5e1d9d971`, 2026-10-08).
+- `jobs (visible, cpc)` index, added to the replacement table in the WhatJobs swap (`e5e1d9d971`,
+  `dfaebe40eb`, 2026-10-08). The `users (deleted, lastaccess)` index was decided against and the
+  exhort scan was made less frequent instead (`dfaebe40eb`).
+- D1, the count and the mismatch: the ModTools feedback badge in `session.go` and `groupWork.go`
+  counts from the indexed generated column `messages_outcomes.feedback`, and the two sites now
+  agree (`00f263d132`, 2026-10-09). The two calls are not folded into one, and the `users_related`
+  pair is untouched.
+- H2, the CLI opcode cache: on in the batch image with a file cache, optimiser off for pcov
+  (`iznik-batch/docker/php-cli-opcache.ini`; `c72ff6c6d1`, `2688e2ab6a`, 2026-10-10). The effect on
+  bootstrap time has not been measured on production. `COLUMNS`/`LINES` and long-lived workers
+  are not done.
 - Reach cost redesign, stage 2: stored labels are the membership record, grids retired.
 - Batch host cgroup slices (`interactive.slice`, `batch.slice`,
   `docker-compose.override.batchprod.yml`).
