@@ -168,6 +168,9 @@ class GroupPostIngestionService
      */
     private array $lastRoutingContext = [];
 
+    /** True when the last createMessage() failed, as opposed to finding the post already saved. */
+    private bool $createFailed = false;
+
     public function __construct(
         private readonly bool $dryRun,
         private readonly LokiService $loki,
@@ -210,13 +213,15 @@ class GroupPostIngestionService
      * both paths' Loki entries use the same subtype values.
      *
      * 'crosspost'/'duplicate'/'skipped' all collapse to Dropped: none of them
-     * creates a message, and the routing_reason distinguishes them.
+     * creates a message, and the routing_reason distinguishes them. 'failed', a post that
+     * should have been saved and was not, is the email path's temporary failure.
      */
     public static function outcomeFor(string $result): RoutingResult
     {
         return match ($result) {
             'approved' => RoutingResult::APPROVED,
             'pending' => RoutingResult::PENDING,
+            'failed' => RoutingResult::FAILURE,
             default => RoutingResult::DROPPED,
         };
     }
@@ -227,7 +232,7 @@ class GroupPostIngestionService
      * @param  mixed  $post  OpenAPI Post object or fixture array
      * @param  Group  $group  Resolved Freegle group
      * @param  bool  $modMessagingAllowed  Whether mods on $group may message this poster directly
-     * @return string  'approved'|'pending'|'duplicate'|'crosspost'|'dropped'|'skipped'
+     * @return string  'approved'|'pending'|'duplicate'|'crosspost'|'dropped'|'skipped'|'failed'
      */
     public function ingest(mixed $post, Group $group, bool $modMessagingAllowed = true): string
     {
@@ -392,6 +397,15 @@ class GroupPostIngestionService
             'user_id'    => $user->id,
         ];
 
+        // A member blocked from posting is refused whatever the post looks like, as the website
+        // and the email path refuse them. Checked before the unmapped and worry-word routes, which
+        // would otherwise send the post to the moderators' pending queue.
+        if ($membership !== null && strcasecmp((string) $membership->ourPostingStatus, 'PROHIBITED') === 0) {
+            Log::info('TN-SYNC-TRACE [POST-SKIP] reason=prohibited tnpostid=' . $postId . ' user_id=' . $user->id);
+
+            return 'dropped';
+        }
+
         // Determine posting status, applying the same override hierarchy as the email path.
         $postingStatus = $membership === null ? 'DEFAULT' : ($membership->ourPostingStatus ?: 'MODERATED');
 
@@ -453,18 +467,12 @@ class GroupPostIngestionService
         $messageId = $this->createMessage($user, $group, $subject, $content, $lat, $lng, $date, $postId, $photos, $modMessagingAllowed);
 
         if ($messageId === null) {
-            // The email path's equivalent (case 10: a duplicate messageid, or an
-            // exception after the row was created) still reports its
-            // pre-computed Approved/Pending outcome and merely omits message_id.
-            // This path genuinely returns 'skipped' instead, so reporting
-            // Approved/Pending here would misstate what happened. The divergence
-            // is real and expected — logged as Dropped with an explicit reason
-            // so a comparison can account for it rather than trip over it.
-            // dropped() would REPLACE the group/user context set above, which
-            // the email path keeps in this branch, so set the reason directly.
+            // A post that was already saved is a repeat, and drops. A post that could not be
+            // saved is a failure, as on the email path (RoutingResult::FAILURE there).
+            // dropped() would REPLACE the group/user context set above, so set the reason directly.
             $this->lastRoutingContext['routing_reason'] = self::REASON_MESSAGE_CREATE_FAILED;
 
-            return 'skipped';
+            return $this->createFailed ? 'failed' : 'skipped';
         }
 
         // Mirrors IncomingMailService::handleGroupPost(), which appends the
@@ -735,6 +743,10 @@ class GroupPostIngestionService
         array $photos,
         bool $modMessagingAllowed,
     ): ?int {
+        $this->createFailed = false;
+        // Set once the row is written, so a later failure can take it back.
+        $message = null;
+
         try {
             $type = Message::determineType($subject);
 
@@ -843,11 +855,11 @@ class GroupPostIngestionService
                 'locationid' => $locationId,
             ]));
 
-            $message = null;
             if (!$this->dryRun) {
                 $message = Message::create($msgData);
                 if (!$message || !$message->id) {
                     Log::error('TN post ingestion: failed to create message record');
+                    $this->createFailed = true;
                     return null;
                 }
             }
@@ -918,6 +930,8 @@ class GroupPostIngestionService
             return $this->dryRun ? -1 : $messageId;
 
         } catch (\Exception $e) {
+            $this->abandonHalfMadeMessage($message, $postId);
+
             if (str_contains($e->getMessage(), 'Duplicate entry')) {
                 Log::info('TN post ingestion: duplicate messageid, skipping', ['tnpostid' => $postId]);
                 return null;
@@ -927,8 +941,36 @@ class GroupPostIngestionService
                 'tnpostid' => $postId,
                 'error'    => $e->getMessage(),
             ]);
+            $this->createFailed = true;
 
             return null;
+        }
+    }
+
+    /**
+     * createMessage() has no transaction. A row written before a later step failed would keep the
+     * post id, so every later run would call the post a duplicate and the coverage check would
+     * count it as ingested. It is soft-deleted and gives up the id, so a
+     * later run can create the post again.
+     */
+    private function abandonHalfMadeMessage(?Message $message, string $postId): void
+    {
+        if ($message === null || !$message->id) {
+            return;
+        }
+
+        try {
+            DB::table('messages')->where('id', $message->id)->update([
+                'deleted'   => now(),
+                'tnpostid'  => null,
+                'messageid' => null,
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('TN post ingestion: could not take back a half-made message', [
+                'tnpostid' => $postId,
+                'msgid'    => $message->id,
+                'error'    => $e->getMessage(),
+            ]);
         }
     }
 

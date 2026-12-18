@@ -55,6 +55,11 @@ vi.mock('~/composables/useMe', () => ({
   }),
 }))
 
+const mockReplyStore = { clearReply: vi.fn(), clearStoredReply: vi.fn() }
+vi.mock('~/stores/reply', () => ({
+  useReplyStore: () => mockReplyStore,
+}))
+
 const mockReplyToSend = ref(null)
 const mockReplyToUser = ref(null)
 const mockReplyToPost = vi.fn().mockResolvedValue(null)
@@ -394,6 +399,54 @@ describe('LayoutCommon', () => {
       expect(mockReplyToPost).toHaveBeenCalled()
       // A truthy reply result triggers replySent(), which opens the modal.
       expect(wrapper.find('.interested-modal').exists()).toBe(true)
+    })
+
+    it('clears the stored reply and finishes starting up when the send is refused for a ban', async () => {
+      mockReplyToSend.value = { replyMsgId: 555 }
+      mockReplyToUser.value = 777
+      mockReplyToPost.mockRejectedValue(
+        Object.assign(new Error('Request failed'), {
+          status: 403,
+          response: {
+            status: 403,
+            data: { error: 403, message: 'User banned from group' },
+          },
+        })
+      )
+      const addListener = vi.spyOn(document, 'addEventListener')
+      const wrapper = createWrapper()
+      await flushPromises()
+      // Only the reply that was refused goes: a draft for another post is kept.
+      expect(mockReplyStore.clearStoredReply).toHaveBeenCalledTimes(1)
+      expect(mockReplyStore.clearReply).not.toHaveBeenCalled()
+      expect(wrapper.find('.interested-modal').exists()).toBe(false)
+      expect(addListener.mock.calls.map((c) => c[0])).toContain(
+        'visibilitychange'
+      )
+      addListener.mockRestore()
+    })
+
+    it('keeps the stored reply and still fails for any other error', async () => {
+      mockReplyToSend.value = { replyMsgId: 555 }
+      mockReplyToUser.value = 777
+      mockReplyToPost.mockRejectedValue(
+        Object.assign(new Error('Server error'), {
+          status: 500,
+          response: { status: 500, data: { message: 'Boom' } },
+        })
+      )
+      const errors = []
+      mount(LayoutCommon, {
+        slots: { default: '<div class="page-slot-content">content</div>' },
+        global: {
+          stubs: globalStubs,
+          config: { errorHandler: (e) => errors.push(e) },
+        },
+      })
+      await flushPromises()
+      expect(mockReplyStore.clearReply).not.toHaveBeenCalled()
+      expect(mockReplyStore.clearStoredReply).not.toHaveBeenCalled()
+      expect(errors.map((e) => e.message)).toContain('Server error')
     })
 
     it('does not open the interested-modal when the reply send fails', async () => {

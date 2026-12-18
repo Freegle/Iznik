@@ -1,18 +1,18 @@
 <template>
   <div class="container p-0 mb-1 me-2" :class="{ primary }">
-    <span @touchstart="rotateLeft" @click="rotateLeft">
+    <span v-if="!locked" @touchstart="rotateLeft" @click="rotateLeft">
       <div label="Rotate left" class="topleft clickme" title="Rotate left">
         <v-icon icon="circle" size="2x" />
         <v-icon icon="reply" class="image__icon" />
       </div>
     </span>
-    <span @touchstart="rotateRight" @click="rotateRight">
+    <span v-if="!locked" @touchstart="rotateRight" @click="rotateRight">
       <div label="Rotate right" class="topright clickme" title="Rotate right">
         <v-icon icon="circle" size="2x" />
         <v-icon icon="reply" class="image__icon" flip="horizontal" />
       </div>
     </span>
-    <span @touchstart="remove" @click="remove">
+    <span v-if="!locked" @touchstart="remove" @click="remove">
       <div
         label="Remove this photo"
         class="bottomright clickme"
@@ -103,6 +103,12 @@ const props = defineProps({
     type: Object,
     required: false,
     default: () => {},
+  },
+  // A locked photo shows no rotate or remove control.
+  locked: {
+    type: Boolean,
+    required: false,
+    default: false,
   },
   showAiBadge: {
     type: Boolean,

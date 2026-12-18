@@ -630,3 +630,105 @@ func TestDeliveryUrlCarriesTheCrop(t *testing.T) {
 	assert.False(t, misc.IsCrop(``))
 	assert.True(t, misc.IsCrop(cropMods))
 }
+
+// The toggle puts an item back as well as taking it away. Taking the last item away records the
+// Taken that completion adds; putting it back takes that Taken back and opens the offer again.
+func TestBulkItemAvailableOnAClearancePutBackTakesBackTheCompletionTaken(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("as_avail_back")
+	groupID := CreateTestGroup(t, prefix)
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
+	msgID := CreateTestMessage(t, userID, groupID, prefix+" clearance", 52.5, -1.8)
+	itemID := addBulkItem(t, msgID, "Desk", 1, "Good")
+	db.Exec("UPDATE messages SET availablenow = 1 WHERE id = ?", msgID)
+	token := getToken(t, userID)
+
+	status, _ := splitAction(t, token, map[string]interface{}{"id": msgID, "action": "BulkItemAvailable", "bulkitemid": itemID, "available": false})
+	require.Equal(t, 200, status)
+	var outcomes []string
+	db.Raw("SELECT outcome FROM messages_outcomes WHERE msgid = ?", msgID).Scan(&outcomes)
+	require.Equal(t, []string{utils.OUTCOME_TAKEN}, outcomes)
+
+	status, out := splitAction(t, token, map[string]interface{}{"id": msgID, "action": "BulkItemAvailable", "bulkitemid": itemID, "available": true})
+	require.Equal(t, 200, status, out)
+	assert.Equal(t, float64(1), out["availablenow"])
+	outcomes = nil
+	db.Raw("SELECT outcome FROM messages_outcomes WHERE msgid = ?", msgID).Scan(&outcomes)
+	assert.Empty(t, outcomes, "the Taken that completion added is taken back")
+}
+
+// A Taken with no mark was recorded by the owner. The toggle's put-back leaves it.
+func TestBulkItemAvailablePutBackKeepsATakenWithNoMark(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("as_avail_keep")
+	groupID := CreateTestGroup(t, prefix)
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
+	msgID := CreateTestMessage(t, userID, groupID, prefix+" clearance", 52.5, -1.8)
+	itemID := addBulkItem(t, msgID, "Desk", 1, "Good")
+	db.Exec("UPDATE messages_bulk_items SET available = 0 WHERE id = ?", itemID)
+	db.Exec("UPDATE messages SET availablenow = 0 WHERE id = ?", msgID)
+	db.Exec("INSERT INTO messages_outcomes (msgid, outcome) VALUES (?, ?)", msgID, utils.OUTCOME_TAKEN)
+
+	status, out := splitAction(t, getToken(t, userID), map[string]interface{}{"id": msgID, "action": "BulkItemAvailable", "bulkitemid": itemID, "available": true})
+	require.Equal(t, 200, status, out)
+	assert.Equal(t, float64(1), out["availablenow"], "the put-back took effect")
+
+	var taken int64
+	db.Raw("SELECT COUNT(*) FROM messages_outcomes WHERE msgid = ? AND outcome = ?", msgID, utils.OUTCOME_TAKEN).Scan(&taken)
+	assert.Equal(t, int64(1), taken, "the owner's Taken stays")
+}
+
+// A split post marked Taken through an update link carries the mark. The toggle's put-back that
+// leaves items available takes that Taken back, as the update page does.
+func TestBulkItemAvailablePutBackOnASplitTakesBackAMarkedTaken(t *testing.T) {
+	db := database.DBConn
+	f := newSplitFixture(t, uniquePrefix("as_avail_split"))
+
+	status, out := splitAction(t, f.token, map[string]interface{}{"id": f.msgID, "action": "BulkItemAvailable", "bulkitemid": f.sofaID, "available": false})
+	require.Equal(t, 200, status, out)
+	db.Exec("INSERT INTO messages_outcomes (msgid, outcome, comments) VALUES (?, ?, 'Auto-Expired')", f.msgID, utils.OUTCOME_TAKEN)
+
+	status, out = splitAction(t, f.token, map[string]interface{}{"id": f.msgID, "action": "BulkItemAvailable", "bulkitemid": f.sofaID, "available": true})
+	require.Equal(t, 200, status, out)
+	assert.Equal(t, float64(2), out["availablenow"])
+
+	var outcomes int64
+	db.Table("messages_outcomes").Where("msgid = ?", f.msgID).Count(&outcomes)
+	assert.Zero(t, outcomes, "the marked Taken is taken back")
+}
+
+// splitEditWithATaken saves an item edit on a split post that has a Taken outcome with the given comment and an item
+// on offer, and returns how many Taken rows the post has afterwards.
+func splitEditWithATaken(t *testing.T, prefix string, comment interface{}) int64 {
+	t.Helper()
+	db := database.DBConn
+	f := newSplitFixture(t, uniquePrefix(prefix))
+	db.Exec("UPDATE messages_bulk_items SET available = 0 WHERE id = ?", f.sofaID)
+	db.Exec("INSERT INTO messages_outcomes (msgid, outcome, comments) VALUES (?, ?, ?)", f.msgID, utils.OUTCOME_TAKEN, comment)
+
+	status, body := splitPatch(t, f.token, map[string]interface{}{
+		"id":        f.msgID,
+		"bulkitems": []map[string]interface{}{{"id": f.sofaID, "quantity": 1}, {"id": f.bedID, "quantity": 2}},
+	})
+	require.Equal(t, 200, status, body)
+
+	var availablenow int
+	db.Table("messages").Select("availablenow").Where("id = ?", f.msgID).Scan(&availablenow)
+	require.Equal(t, 2, availablenow, "an item is on offer after the edit")
+
+	var taken int64
+	db.Table("messages_outcomes").Where("msgid = ? AND outcome = ?", f.msgID, utils.OUTCOME_TAKEN).Count(&taken)
+	return taken
+}
+
+// An item edit on a split post that leaves an item on offer takes back the Taken that completion marked.
+func TestSplitItemEditTakesBackAMarkedTakenWhenAnItemIsOnOffer(t *testing.T) {
+	assert.Zero(t, splitEditWithATaken(t, "as_edit_marked", "Auto-Expired"))
+}
+
+// A Taken the owner recorded carries no mark and stays.
+func TestSplitItemEditKeepsAnUnmarkedTaken(t *testing.T) {
+	assert.Equal(t, int64(1), splitEditWithATaken(t, "as_edit_unmarked", nil))
+}

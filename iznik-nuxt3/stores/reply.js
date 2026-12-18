@@ -62,6 +62,19 @@ export const useReplyStore = defineStore('reply', {
       this.isNewUser = false
       this.clearDraft()
     },
+    // Drop a reply that is waiting to be sent and will not be. Its own draft goes with it; a
+    // draft for another post stays.
+    clearStoredReply() {
+      const msgId = this.replyMsgId
+      this.replyMsgId = null
+      this.replyMessage = null
+      this.replyingAt = null
+      this.replySource = null
+      this.replyImage = null
+      if (msgId && this.draftMsgId === msgId) {
+        this.clearDraft()
+      }
+    },
     // Save state machine state for resume
     saveMachineState(state, isNewUser = false) {
       this.machineState = state
