@@ -75,3 +75,27 @@ func TestRejectChatMessageDoesNotReopenAClosedChat(t *testing.T) {
 	db.Raw("SELECT status FROM chat_roster WHERE chatid = ? AND userid = ?", chatID, userID).Scan(&status)
 	assert.Equal(t, utils.CHAT_STATUS_CLOSED, status, "a rejected message delivers nothing, so the chat stays closed")
 }
+
+// Approving a reply that rippling still holds delivers nothing to the poster, so a chat the poster closed stays
+// closed until the batch releases the reply.
+func TestApproveChatMessageHeldByRipplingDoesNotReopenAClosedChat(t *testing.T) {
+	_, userID, groupID, chatID, msgID, modToken := setupModerationData(t)
+	db := database.DBConn
+	postID := CreateTestMessage(t, userID, groupID, "OFFER: ripple held approve test", 51.5, -0.1)
+
+	db.Exec("INSERT INTO chat_roster (chatid, userid, status, date) VALUES (?, ?, ?, NOW()) "+
+		"ON DUPLICATE KEY UPDATE status = VALUES(status)", chatID, userID, utils.CHAT_STATUS_CLOSED)
+	db.Exec("INSERT INTO rippling_held_replies (chatid, chatmsgid, msgid, replieruserid, status) "+
+		"VALUES (?, ?, ?, ?, 'held')", chatID, msgID, postID, userID)
+	defer db.Exec("DELETE FROM rippling_held_replies WHERE chatmsgid = ?", msgID)
+
+	resp := postChatmessages(t, "/api/chatmessages", map[string]interface{}{
+		"id":     msgID,
+		"action": "Approve",
+	}, modToken)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	var status string
+	db.Raw("SELECT status FROM chat_roster WHERE chatid = ? AND userid = ?", chatID, userID).Scan(&status)
+	assert.Equal(t, utils.CHAT_STATUS_CLOSED, status)
+}
