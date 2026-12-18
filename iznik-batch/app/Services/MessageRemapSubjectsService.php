@@ -25,6 +25,10 @@ class MessageRemapSubjectsService
             ->where('locations.timestamp', '>=', $locationChangeCutoff)
             ->where('messages.arrival', '>=', '2021-12-21')
             ->where('messages.arrival', '>=', $earliestMessage)
+            // A Trash Nothing post, by the API or by email, keeps the place its member typed
+            // (Trash Nothing asked us not to change it), so it never gets a bracket rebuilt from
+            // our location names.
+            ->whereNull('messages.tnpostid')
             ->select(
                 'messages.id',
                 'messages.subject',
