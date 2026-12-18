@@ -681,6 +681,19 @@ class PushNotificationService
     }
 
     /**
+     * Whether a moderator's membership settings leave push on: the same rule as notifyGroupMods,
+     * where a missing pushnotify setting means yes.
+     */
+    private function wantsPush(?string $settingsJson): bool
+    {
+        $settings = $settingsJson ? json_decode($settingsJson, true) : null;
+
+        return ! is_array($settings)
+            || ! array_key_exists('pushnotify', $settings)
+            || (bool) $settings['pushnotify'];
+    }
+
+    /**
      * Determine if a moderator is active for a group based on membership settings JSON.
      *
      * Mirrors session.go isActiveModForGroup: defaults to active unless explicitly
@@ -1285,8 +1298,9 @@ class PushNotificationService
     }
 
     /**
-     * Return user IDs of active moderators/owners for a group. "Active" mirrors
-     * V1: a mod whose membership settings.active is not explicitly false.
+     * Return user IDs of active moderators/owners for a group who have not switched push off for it.
+     * "Active" mirrors V1: a mod whose membership settings.active is not explicitly false. Push is
+     * on unless settings.pushnotify is present and false, the rule notifyGroupMods applies.
      */
     private function getActiveGroupMods(int $groupId): array
     {
@@ -1300,7 +1314,7 @@ class PushNotificationService
 
         $active = [];
         foreach ($rows as $row) {
-            if ($this->isActiveMod($row->settings)) {
+            if ($this->isActiveMod($row->settings) && $this->wantsPush($row->settings)) {
                 $active[] = (int) $row->userid;
             }
         }

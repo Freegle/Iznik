@@ -2,7 +2,9 @@
 
 namespace App\Services\Ripple;
 
+use App\Models\BackgroundTask;
 use App\Models\ChatMessage;
+use App\Models\ChatRoster;
 use App\Services\FirstReply\MaxReachService;
 use App\Services\FirstReply\Metrics;
 use App\Services\FirstReply\Rollout;
@@ -687,6 +689,37 @@ class RippleReplyService
             'WHERE cr.id = rhr.chatid',
             [$ripplingRowId]
         );
+
+        // The push queued when the reply was processed was dropped while it was held (see
+        // PushNotificationService::notifyChatMessage), so the poster is pushed now. A reply the chat processor
+        // has not reached yet is pushed by the processor when it gets there, and one held for review is not
+        // pushed until a moderator approves it.
+        $held = DB::table('rippling_held_replies as rhr')
+            ->join('chat_messages as cm', 'cm.id', '=', 'rhr.chatmsgid')
+            ->where('rhr.id', $ripplingRowId)
+            ->where('cm.processingrequired', 0)
+            ->where('cm.processingsuccessful', 1)
+            ->where('cm.reviewrequired', 0)
+            ->where('cm.reviewrejected', 0)
+            ->first(['rhr.chatmsgid', 'rhr.chatid', 'cm.type']);
+        if ($held) {
+            // A chat the poster had closed reopens now, when the reply is delivered, not while it was held
+            // (ChatProcessService leaves it closed). A photo released on its own does not reopen it; the
+            // reply's release does.
+            if ($held->type !== ChatMessage::TYPE_IMAGE) {
+                DB::table('chat_roster')
+                    ->where('chatid', $held->chatid)
+                    ->where('status', ChatRoster::STATUS_CLOSED)
+                    ->update(['status' => ChatRoster::STATUS_OFFLINE]);
+            }
+
+            BackgroundTask::create([
+                'task_type' => BackgroundTask::TASK_PUSH_NOTIFY_CHAT_MESSAGE,
+                'data' => ['message_id' => (int) $held->chatmsgid],
+                'created_at' => now(),
+                'attempts' => 0,
+            ]);
+        }
 
         $chatmsgid = (int) DB::table('rippling_held_replies')->where('id', $ripplingRowId)->value('chatmsgid');
         if (! $this->isPhotoRow($chatmsgid)) {
