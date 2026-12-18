@@ -1363,9 +1363,11 @@ class UnifiedDigestService
             // 'expanding', and the pass that follows mails whoever the reach then covers and
             // rippling_reach_notified has not recorded.
             //
-            // Withdrawn joins Taken/Received: all three mean the post is gone, and a member
-            // newly inside the reach of a withdrawn post has nothing to reply to.
+            // Taken, Received, Withdrawn and Expired all mean the post is closed, and a member
+            // newly inside the reach of a closed post has nothing to reply to.
             //
+            // A TrashNothing member (tnuserid set) is a partner's member and gets no reach mail,
+            // as they get no daily digest.
             // keep-raw: spatial predicates (ST_Contains, ST_SRID, ST_GeomFromText) and the
             // JSON_EXTRACT point resolution have no query-builder equivalent.
             $recipientRows = collect(DB::select(
@@ -1382,8 +1384,9 @@ class UnifiedDigestService
                    AND mr.status <> 'held'
                    AND NOT EXISTS (
                          SELECT 1 FROM messages_outcomes mo
-                         WHERE mo.msgid = mg.msgid AND mo.outcome IN ('Taken', 'Received', 'Withdrawn')
+                         WHERE mo.msgid = mg.msgid AND mo.outcome IN ('Taken', 'Received', 'Withdrawn', 'Expired')
                        )
+                   AND u.tnuserid IS NULL
                    AND u.deleted IS NULL AND (u.lastaccess IS NULL OR u.lastaccess > ?)
                    AND u.bouncing = 0
                    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(u.settings, '$.simplemail')), '') <> 'None'$onlySql
