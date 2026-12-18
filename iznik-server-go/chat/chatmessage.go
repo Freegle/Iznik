@@ -2265,9 +2265,14 @@ func deliverApproved(db *gorm.DB, msgID uint64) {
 		return
 	}
 
+	// A reply still held by rippling is not delivered by the approval: the batch reopens the chat when it releases it.
+	var rippleHeld int64
+	db.Clauses(dbresolver.Write).Table("rippling_held_replies").
+		Where("chatmsgid = ? AND status <> 'released'", msgID).Count(&rippleHeld)
+
 	var chatID uint64
 	db.Clauses(dbresolver.Write).Table("chat_messages").Select("chatid").Where("id = ?", msgID).Scan(&chatID)
-	if chatID > 0 {
+	if chatID > 0 && rippleHeld == 0 {
 		if result := db.Table("chat_roster").Where("chatid = ? AND status = ?", chatID, utils.CHAT_STATUS_CLOSED).
 			Update("status", utils.CHAT_STATUS_OFFLINE); result.Error != nil {
 			stdlog.Printf("Failed to reopen closed chat roster for chat %d: %v", chatID, result.Error)

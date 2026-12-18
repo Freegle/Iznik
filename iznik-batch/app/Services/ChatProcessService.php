@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\BackgroundTask;
 use App\Models\ChatMessage;
+use App\Services\Ripple\RippleReplyService;
 use App\Models\ChatRoom;
 use App\Models\ChatRoster;
 use App\Services\ContentCheckService;
@@ -464,12 +465,15 @@ class ChatProcessService
         // Hand off to a background task so we don't block this cron on FCM round-trips.
         if (!$review) {
             // Reopen any CLOSED roster entries for this chat (not BLOCKED), now the message is delivered.
-            // A held message reopens nothing; the moderator's approval does it (chat/chatmessage.go
-            // deliverApproved).
-            DB::table('chat_roster')
-                ->where('chatid', $chatid)
-                ->where('status', ChatRoster::STATUS_CLOSED)
-                ->update(['status' => ChatRoster::STATUS_OFFLINE]);
+            // A message held for review reopens nothing; the moderator's approval does it (chat/chatmessage.go
+            // deliverApproved). Nor does a reply held by rippling: the poster is shown nothing yet, and
+            // RippleReplyService::release reopens the chat when it is delivered.
+            if (!app(RippleReplyService::class)->isDeliveryHeld($id)) {
+                DB::table('chat_roster')
+                    ->where('chatid', $chatid)
+                    ->where('status', ChatRoster::STATUS_CLOSED)
+                    ->update(['status' => ChatRoster::STATUS_OFFLINE]);
+            }
 
             BackgroundTask::create([
                 'task_type' => BackgroundTask::TASK_PUSH_NOTIFY_CHAT_MESSAGE,
