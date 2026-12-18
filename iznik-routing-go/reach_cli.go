@@ -239,7 +239,7 @@ func reachNodeDebugCmd(args []string) {
 func reachGraphMemCmd() {
 	g, ov := reachLoadOrBuild()
 	ov.BaseNode, ov.Ref, ov.EdgeStart, ov.Edges = nil, nil, nil, nil
-	ov.ChainEndB, ov.OffFromA, ov.OffFromB = nil, nil, nil
+	ov.chainB, ov.offA, ov.offB, ov.keptBits, ov.keptCount = nil, nil, nil, nil, nil
 	var ms runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&ms)
