@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-13
+last_reviewed: 2026-12-09
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/messages/**
@@ -268,6 +268,16 @@ outstanding boxes are outlined in red, and the message tells you what is left to
 
 Members can suggest edits to their own posts. **Messages > Edits** (`/messages/edits`)
 shows these with an old-to-new difference, and you **Accept Edit** or **Reject Edit**.
+
+Whether moderated members can edit is the community setting **Moderated members can edit?**
+(Settings > Community > Features for Members). A community that has never set it counts as
+**Yes**.
+
+- **Yes**: a moderated member can edit their own post. The edit goes live at once and
+  appears in **Messages > Edits** for you to review afterwards.
+- **No**: a moderated member cannot change the words, photos or place of a live post.
+  They are not offered Edit, and a change that reaches the server is refused. They can
+  still change the deadline and the number left.
 
 ## Approved posts
 
