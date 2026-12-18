@@ -402,8 +402,8 @@ class PostSyncer
             // post lost to an exception leaves no trace in the routed stream at
             // all. Reproducing that would mean silently losing posts here too,
             // which is the opposite of what this stream is for. RoutingResult::
-            // FAILURE is the email path's own value for "routing failed", so the
-            // vocabulary still lines up even though the email path never emits it.
+            // FAILURE is the email path's own value for a post that could not be saved,
+            // which ingest() now reports as well, so the vocabulary lines up.
             $this->logRoutedPost($postId, $tnUserId, $subject, $group, RoutingResult::FAILURE, [
                 'routing_reason' => self::REASON_INGESTION_EXCEPTION,
             ]);

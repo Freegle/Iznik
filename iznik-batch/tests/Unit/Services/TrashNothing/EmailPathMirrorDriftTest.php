@@ -67,7 +67,16 @@ class EmailPathMirrorDriftTest extends TestCase
         // Re-pinned on 25 September: the approval update now skips a copy marked
         // messages_groups.needs_moderator, which only a moderator's Approve clears.
         // The API mirror's approval update carries the same guard.
-        'handleGroupPost'         => 'ed0b06f9e8de0f7c0ab41532b2b521bbed8e2bb63bebcc24b966df9674db9e31',
+        //
+        // Re-pinned for the deep review of incoming mail. Two edits, step 1 done for each:
+        //
+        //  - A member blocked from posting (PROHIBITED) is dropped before the spam, unmapped and
+        //    worry-word routes. The API path has the same fix, in the same place.
+        //  - A post that left no message behind is no longer reported as Pending or IncomingSpam:
+        //    an error when saving failed, a drop when the mail had already been saved. The API
+        //    path keeps its own outcome for this (see the messageId null branch in ingest()), which
+        //    tn:parity-check compares; it is left alone until that comparison is reviewed.
+        'handleGroupPost'         => '4e4324952c05901a35bb7e0b1746dc7ff0f6ef4ce807d8c6d070c09b7c2dd68f',
         // Re-pinned on 21 September: createGroupPostMessage now checks that the
         // location id the spatial index hands back still exists in `locations`
         // before writing it to users.lastlocation, and ingests without a location
@@ -78,13 +87,24 @@ class EmailPathMirrorDriftTest extends TestCase
         // Re-pinned on 1 October: a TN member's lastlocation is only filled in by a
         // post when it is empty, because TN is the master for it. The API mirror makes
         // the same check.
-        'createGroupPostMessage'  => '2e541f310c4733ee124793d71b07d99cebc20be4adfde5dcf04fb6da3d6073bf',
+        //
+        // Re-pinned for the deep review of incoming mail: the method now records that saving
+        // failed, so handleGroupPost can tell a failure from a repeat delivery. The API path
+        // reports a failed save through its own return value, so nothing is mirrored.
+        //
+        // Re-pinned for the decisions on incoming mail: the writes moved into writeGroupPost, run in
+        // one transaction that createGroupPostMessage opens, and a transient database error is
+        // thrown on. The API path writes row by row and does not mirror this; TrashNothing posts
+        // arrive through the API now, and the email path for them is not kept in step.
+        'createGroupPostMessage'  => '4df9c65810c7937ad8b621b963a880fdbc214c5dcd5b3e2d3b6042e921867270',
+        // The body of createGroupPostMessage, which holds the message, group, history and log writes.
+        'writeGroupPost'          => '21bd6517ef8b590df9a801ea6e8c2eda94e1d4abd484833883243eb5f4d698d8',
 
         // TN chat messages: mirrored in ChatMessageIngestionService (and the gate's predicate), per
         // plans/2026-11-12-tn-api-chat-ingestion.md 4.3. Pinned when the mirror was written.
         'handleChatNotificationReply' => '5ee34591ca68e1c9e4198be6e95f7a1fd925db4193a2ee975f61e9dd496381df',
-        'handleDirectMail'            => '9706b32ca1635c4c6f541431a5f2aa0794ce7520dcc32fbbb048ca3b2581f508',
-        'handleVolunteersMessage'     => 'b0f2d2fa61b4c49040aa4f2d415d1955bca66edc200119859d9faee7e7e819ed',
+        'handleDirectMail'            => '3d86759d18d1b440d6d8c7b7c10143a54760315b9fcb9188c517246bbbc47974',
+        'handleVolunteersMessage'     => '1eb6598d396f58b2a1d9cdc2ca5b12ae0d574d36fda43ef79a307b471067a7f5',
         //
         // Re-pinned on 3 December for master's e3fee86219: an email delivered twice with one
         // Message-ID is made into one chat message, not two. The API path needs no change: it is
@@ -108,7 +128,13 @@ class EmailPathMirrorDriftTest extends TestCase
         // How the chat feed's to_email is read: route()'s phase order (TnChatAddress), the recipient
         // a member address names, and the community a volunteers address names.
         'route'                       => '5b0d0e5b57683a6a5bfbf4eed303afd91f0cea3f9165f90519a1f466685658b0',
-        'findUserByEmail'             => '55e40efc7cbca552f4486dcb9ed5fed2fb1b896455ed21a40afb2f3cbc8de28c',
+        //
+        // handleDirectMail, handleVolunteersMessage and findUserByEmail were re-pinned for the decisions
+        // on incoming mail, with step 1 done: a sender's From is never read as an id address, and mail to
+        // the volunteers from a stranger that is not spam makes an account and opens the chat. The chat
+        // API path takes the recipient from the address's id (that is still read) and the sender from
+        // TN's own member, so neither change applies there.
+        'findUserByEmail'             => '05aec41d6c4d77dec6cfa9d2a9615702c7b6e5ec3135bef0171a36d8403eef33',
         'findGroup'                   => '6ec3a24af58f6435baa995d5058778bfad872dab7a0dc4bfce37526aaf192b54',
     ];
 
@@ -121,7 +147,7 @@ class EmailPathMirrorDriftTest extends TestCase
     private static function mirrorOf(string $method): string
     {
         return match (true) {
-            in_array($method, ['handleGroupPost', 'createGroupPostMessage'], true) => GroupPostIngestionService::class,
+            in_array($method, ['handleGroupPost', 'createGroupPostMessage', 'writeGroupPost'], true) => GroupPostIngestionService::class,
             $method === 'route' => TnChatAddress::class,
             default => ChatMessageIngestionService::class,
         };
