@@ -221,6 +221,28 @@ class TNVerifyChatCoverageCommandTest extends TestCase
         $this->assertFalse(ChatMessageTn::where('tnmessageid', '1001')->exists());
     }
 
+    /**
+     * Mail routed before the flag was turned on is in the window for a while after it. The email path
+     * wrote it, so it is not the feed's to write, and backfilling it would deliver it twice.
+     */
+    public function test_mail_the_email_path_routed_is_not_expected_from_the_feed(): void
+    {
+        $at = now()->subHour()->startOfSecond();
+        $this->archiveChatMail(
+            $this->tnChatReply($this->chat->id, $this->member->id, $this->member->tnuserid, (string) Str::uuid(), 'See you then.', tnChatMessageId: '1001'),
+            $this->notifyAddress($this->chat->id, $this->member->id),
+            'ToUser',
+            $at->utc()->format('Y-m-d H:i:s'),
+        );
+        $this->feedHas([$this->record(1001, $at->utc()->format('Y-m-d\TH:i:s'))]);
+
+        $this->artisan('tn:verify-chat-coverage', $this->around($at) + ['--auto-ingest' => true])
+            ->expectsOutputToContain('"missing":0,"backfilled":0,"routed_by_email":1')
+            ->assertExitCode(0);
+        $this->assertFalse(ChatMessageTn::where('tnmessageid', '1001')->exists());
+        $this->assertSame(0, ChatMessage::where('chatid', $this->chat->id)->count());
+    }
+
     public function test_a_kind_not_moved_is_left_to_email(): void
     {
         config(['freegle.trashnothing.ingest_chat_kinds' => 'post_reply']);

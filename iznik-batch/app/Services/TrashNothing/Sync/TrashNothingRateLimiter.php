@@ -35,7 +35,7 @@ class TrashNothingRateLimiter
     public const DEFAULT_BACK_OFF_SECONDS = 60;
 
     /** The longest hold a Retry-After can ask for, so a bad header cannot stop the sync for good. */
-    public const DEFAULT_MAX_BACK_OFF_SECONDS = 900;
+    public const DEFAULT_MAX_BACK_OFF_SECONDS = 600;
 
     private float $lastRequestTime = 0.0;
 
@@ -168,7 +168,11 @@ class TrashNothingRateLimiter
         try {
             $parts = preg_split('/\s+/', trim((string) stream_get_contents($fp)));
             $last = max((float) ($parts[0] ?? 0), $this->lastRequestTime);
-            $notBefore = max((float) ($parts[1] ?? 0), $this->notBefore);
+            // The cap is applied when a hold is written, but the file outlives this process: a
+            // clock that stepped back, or a bad value, must not hold every TN call on the host
+            // past the longest hold this limiter would ever set.
+            $longest = microtime(true) + (int) config('freegle.trashnothing.max_back_off_seconds', self::DEFAULT_MAX_BACK_OFF_SECONDS);
+            $notBefore = min(max((float) ($parts[1] ?? 0), $this->notBefore), $longest);
 
             $next = $step($last, $notBefore);
             if ($next !== null) {
