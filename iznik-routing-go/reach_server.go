@@ -93,6 +93,26 @@ func decodeLabelsAnyBuild(b []byte) (*ReachLabels, *ReachEngine, error) {
 	return nil, nil, err
 }
 
+// viewLabelsAnyBuild is decodeLabelsAnyBuild for the evaluation cache: it keeps
+// the stored blob and reads it in place (ViewLabels), so the cache does not hold
+// the dense decoded arrays.
+func viewLabelsAnyBuild(b []byte) (*ReachLabels, *ReachEngine, error) {
+	live := reachEngine()
+	if live == nil {
+		return nil, nil, fmt.Errorf("reach engine not configured")
+	}
+	lbl, err := live.ViewLabels(b)
+	if err == nil {
+		return lbl, live, nil
+	}
+	if prev := reachPrevEngine(); prev != nil {
+		if lbl, perr := prev.ViewLabels(b); perr == nil {
+			return lbl, prev, nil
+		}
+	}
+	return nil, nil, err
+}
+
 // loadReachEngineFromDir loads (or derives) the full artifact set, including
 // the leaf-tables attach/self-heal. loadReachEngineCore is the same minus the
 // leaf-tables step, for the CLI's explicit synchronous build.
