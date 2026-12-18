@@ -83,22 +83,6 @@ class ChatMessageSyncer
         $maxDate = null;
 
         foreach ($this->records($from, $to) as $record) {
-            // Once the API path writes, the email path no longer routes this mail, so a record TN
-            // withheld the text of would be a message nobody gets. Stop as at a page that could not
-            // be read: the stored date stays before it and the next run reads it again.
-            if ($this->write && $record->isRedacted()) {
-                $this->fetchFailed = true;
-                $this->results['redacted'] = ($this->results['redacted'] ?? 0) + 1;
-                $this->reportRedacted($record);
-                break;
-            }
-
-            $count++;
-
-            if ($record->date !== null && (!$maxDate || strtotime($record->date) > strtotime($maxDate))) {
-                $maxDate = $record->date;
-            }
-
             try {
                 $plan = $this->ingestion->plan($record);
                 if ($this->write) {
@@ -112,6 +96,20 @@ class ChatMessageSyncer
                 if (function_exists('\Sentry\captureException')) {
                     \Sentry\captureException($e);
                 }
+
+                // Once this path writes, nothing else will write the message. Stop as at a page that
+                // could not be read, so the stored date stays before it and the next run tries again.
+                if ($this->write) {
+                    $this->fetchFailed = true;
+                    break;
+                }
+            }
+
+            // Only past a record that is dealt with, so the stored date never passes one that is not.
+            $count++;
+
+            if ($record->date !== null && (!$maxDate || strtotime($record->date) > strtotime($maxDate))) {
+                $maxDate = $record->date;
             }
         }
 
@@ -178,12 +176,28 @@ class ChatMessageSyncer
         if ($plan->writes() && !in_array($record->kind, self::cutOverKinds(), true)) {
             // The email path still routes this kind, so writing it here too would write it twice.
             $plan = $plan->withResult(ChatIngestPlan::RESULT_SKIPPED, self::REASON_NOT_CUT_OVER);
+        } elseif ($plan->writes() && $this->ingestion->writtenByEmail($plan)) {
+            // Mail routed before the flag was turned on, for a record this window reads again.
+            $plan = $plan->withResult(ChatIngestPlan::RESULT_DUPLICATE, ChatMessageIngestionService::REASON_WRITTEN_BY_EMAIL);
         } else {
             $plan = $this->ingestion->apply($plan);
         }
 
+        if ($plan->result === ChatIngestPlan::RESULT_DUPLICATE) {
+            return $plan;
+        }
+
         // A record TN withheld the text of is nothing decided: noted, it would read as decided for good.
-        if ($plan->result === ChatIngestPlan::RESULT_DUPLICATE || $plan->reason() === ChatMessageIngestionService::REASON_REDACTED) {
+        // Of a kind the email path still writes, it loses nothing. Of a moved kind, nobody gets it, so it
+        // is reported, and tn:verify-chat-coverage lists its email as missing. The records after it are
+        // still written: holding the sync for it would hold them too, and TN sends it the same each time.
+        if ($plan->reason() === ChatMessageIngestionService::REASON_REDACTED) {
+            if (in_array($record->kind, self::cutOverKinds(), true)) {
+                $this->results['redacted'] = ($this->results['redacted'] ?? 0) + 1;
+                $this->reportRedacted($record);
+                $this->logRouted($plan);
+            }
+
             return $plan;
         }
 
@@ -275,10 +289,10 @@ class ChatMessageSyncer
         }
     }
 
-    /** Logged every time, and Sentry hears once an hour: the chat sync is stopped until TN sends the text. */
+    /** Logged every time, and Sentry hears once an hour: a message nobody gets until TN sends the text. */
     private function reportRedacted(TnChatMessage $record): void
     {
-        $message = 'TN chat sync stopped: TN withheld the text of a chat message, so it cannot be written';
+        $message = 'TN chat message skipped: TN withheld its text, so it cannot be written and nobody gets it';
         Log::error($message, ['tn_message_id' => $record->id]);
         if (Cache::add('tn-chat:reported:redacted:' . now()->format('Y-m-d-H'), true, now()->addHour())
             && function_exists('\Sentry\captureMessage')) {

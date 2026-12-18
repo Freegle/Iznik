@@ -151,6 +151,23 @@ class ChatMessageIngestionServiceTest extends TestCase
         $this->assertSame($member->id, $plan->senderId);
     }
 
+    /** With no TN id to compare, the account TN names could be another member's that shares it. */
+    public function test_chat_reply_with_no_tn_id_is_skipped_not_filed_on_the_named_account(): void
+    {
+        $poster = $this->createTestUser();
+        $shared = $this->tnUser();
+        $chat = $this->createTestChatRoom($poster, $shared);
+
+        foreach ([0, null] as $tnId) {
+            $plan = $this->service->plan($this->record([
+                'from_tn_user_id' => $tnId, 'from_fd_user_id' => $shared->id, 'to_email' => $this->notify($chat->id),
+            ]));
+
+            $this->assertSame(ChatIngestPlan::RESULT_SKIPPED, $plan->result);
+            $this->assertSame('tn-sender-unknown', $plan->reason());
+        }
+    }
+
     public function test_chat_reply_from_someone_not_in_the_chat_is_skipped(): void
     {
         $chat = $this->createTestChatRoom($this->createTestUser(), $this->createTestUser());
@@ -203,7 +220,7 @@ class ChatMessageIngestionServiceTest extends TestCase
 
     private const TN_AUTOMATED = "I will be away until Friday.\n\n[Note: This is an automated response from trashnothing.com on behalf of the post author]";
 
-    public function test_an_automated_response_in_a_recently_active_chat_is_dropped_and_in_an_older_one_kept(): void
+    public function test_an_automated_response_in_a_recently_active_chat_is_dropped_and_in_an_older_one_left_to_email(): void
     {
         $poster = $this->createTestUser();
         $member = $this->tnUser();
@@ -217,9 +234,12 @@ class ChatMessageIngestionServiceTest extends TestCase
         $this->assertSame(ChatIngestPlan::RESULT_DROPPED, $recent->result);
         $this->assertSame('Auto-reply to chat notification', $recent->reason());
 
-        // A late reply is usually a person's, so the email path keeps it.
+        // A late reply is usually a person's, so the email path keeps it. The gate leaves every reply
+        // that reads as automated to the email path, so this path must not write it as well.
         $chat->update(['latestmessage' => now()->subHours(6)]);
-        $this->assertSame(ChatIngestPlan::RESULT_WRITE, $this->service->plan($record)->result);
+        $quiet = $this->service->plan($record);
+        $this->assertSame(ChatIngestPlan::RESULT_SKIPPED, $quiet->result);
+        $this->assertSame(ChatMessageIngestionService::REASON_AUTO_REPLY_LEFT_TO_EMAIL, $quiet->reason());
     }
 
     public function test_an_automated_response_is_judged_as_of_when_the_email_copy_arrived(): void
@@ -235,7 +255,7 @@ class ChatMessageIngestionServiceTest extends TestCase
         ]);
 
         $this->assertSame('Auto-reply to chat notification', $this->service->plan($record, $copy->id)->reason());
-        $this->assertSame(ChatIngestPlan::RESULT_WRITE, $this->service->plan($record)->result);
+        $this->assertSame(ChatMessageIngestionService::REASON_AUTO_REPLY_LEFT_TO_EMAIL, $this->service->plan($record)->reason());
     }
 
     public function test_an_automated_response_to_a_member_or_the_volunteers_is_dropped_as_route_drops_it(): void
@@ -662,6 +682,60 @@ class ChatMessageIngestionServiceTest extends TestCase
         $this->assertSame(ChatIngestPlan::RESULT_DUPLICATE, $this->service->apply($second)->result);
         $this->assertSame(ChatIngestPlan::RESULT_DUPLICATE, $this->service->plan($record)->result);
         $this->assertSame(1, ChatMessage::where('chatid', $chat->id)->count());
+    }
+
+    /** The raw mail the email path keeps beside the chat message it made from it. */
+    private function emailPathWrote(ChatRoom $chat, User $sender, string $headerLine): int
+    {
+        $message = $this->createTestChatMessage($chat, $sender, ['message' => 'Yes please.', 'platform' => 0, 'date' => now()]);
+        $rawId = DB::table('messages')->insertGetId([
+            'arrival' => now(), 'date' => now(), 'source' => 'Email',
+            'message' => "From: Member <member-g1@user.trashnothing.com>\r\nSubject: Re: OFFER: Bookcase (Town)\r\n"
+                . $headerLine . "\r\n\r\nYes please.\r\n",
+            'fromuser' => $sender->id, 'fromaddr' => 'member-g1@user.trashnothing.com',
+            'envelopefrom' => 'member-g1@user.trashnothing.com', 'envelopeto' => $this->notify($chat->id),
+            'messageid' => uniqid('tn-', true) . '@m2.trashnothing.com', 'subject' => 'Re: OFFER: Bookcase (Town)',
+        ]);
+        DB::table('chat_messages_byemail')->insert(['chatmsgid' => $message->id, 'msgid' => $rawId]);
+
+        return $message->id;
+    }
+
+    public function test_a_message_the_email_path_wrote_from_the_mail_naming_the_record_is_found(): void
+    {
+        $poster = $this->createTestUser();
+        $member = $this->tnUser();
+        $chat = $this->createTestChatRoom($poster, $member);
+        $record = $this->record(['tn_chat_message_id' => 58600123, 'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->notify($chat->id)]);
+        $plan = $this->service->plan($record);
+
+        $this->assertFalse($this->service->writtenByEmail($plan), 'Nothing written yet.');
+
+        // A mail naming another record, one quoting this one's header in its text, and a message with
+        // no mail kept, are not it.
+        $this->emailPathWrote($chat, $member, 'X-trash-nothing-Message-ID: 586001234');
+        $this->emailPathWrote($chat, $member, "X-Other: 1\r\n\r\nX-trash-nothing-Message-ID: 58600123");
+        $this->createTestChatMessage($chat, $member);
+        $this->assertFalse($this->service->writtenByEmail($plan));
+
+        $this->emailPathWrote($chat, $member, 'X-Trash-Nothing-Message-ID: 58600123');
+        $this->assertTrue($this->service->writtenByEmail($plan));
+        $this->assertSame(ChatIngestPlan::RESULT_WRITE, $this->service->plan($record)->result, 'plan() does not ask: the parity check compares with that copy.');
+    }
+
+    public function test_a_copy_this_path_wrote_or_another_sender_wrote_is_not_the_email_paths(): void
+    {
+        $poster = $this->createTestUser();
+        $member = $this->tnUser();
+        $chat = $this->createTestChatRoom($poster, $member);
+        $plan = $this->service->plan($this->record(['tn_chat_message_id' => 58600124, 'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->notify($chat->id)]));
+
+        $this->emailPathWrote($chat, $poster, 'X-trash-nothing-Message-ID: 58600124');
+        $this->assertFalse($this->service->writtenByEmail($plan));
+
+        $mine = $this->emailPathWrote($chat, $member, 'X-trash-nothing-Message-ID: 58600124');
+        ChatMessageTn::create(['chatmsgid' => $mine, 'tnmessageid' => '58600999']);
+        $this->assertFalse($this->service->writtenByEmail($plan));
     }
 
     public function test_apply_in_a_dry_run_and_on_a_plan_that_writes_nothing_writes_nothing(): void
