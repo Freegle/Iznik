@@ -82,6 +82,9 @@ class CronTabRegistry
             $byCommand[strtok($line, ' ')][] = $event;
         }
 
+        // Every command's runs are checked together, which is much quicker than one at a time.
+        $timings = $this->timings($byCommand, $from);
+
         $entries = [];
         foreach ($byCommand as $name => $events) {
             $command = $commands[$name] ?? null;
@@ -98,7 +101,7 @@ class CronTabRegistry
                     'min_interval' => null,
                 ];
             }
-            [$interval, $active, $partial] = $this->timing($events, $from);
+            [$interval, $active, $partial] = $timings[$name];
             $entries[] = [
                 'command' => $name,
                 'name' => $tab['name'],
@@ -144,6 +147,69 @@ class CronTabRegistry
      */
     public function timing(array $events, CarbonImmutable $from): array
     {
+        return $this->timings([$events], $from)[0];
+    }
+
+    /**
+     * timing() for several commands at once.
+     *
+     * @param  array<array-key, list<Event>>  $byCommand
+     * @return array<array-key, array{0: int, 1: bool, 2: bool}>
+     */
+    private function timings(array $byCommand, CarbonImmutable $from): array
+    {
+        $sampled = array_map(fn (array $events) => $this->sample($events, $from), $byCommand);
+
+        // Which commands' events are due at each time. Carbon::setTestNow() is far slower than
+        // checking an event's conditions, so the clock is set once for each time rather than once
+        // for each run.
+        $due = [];
+        foreach ($sampled as $name => $runs) {
+            foreach ($runs as $i => $times) {
+                foreach ($times as $at) {
+                    $due[$at][] = [$name, $i];
+                }
+            }
+        }
+
+        $passing = [];
+        $all = [];
+        $skipped = [];
+        $previous = Carbon::getTestNow();
+        try {
+            foreach ($due as $at => $events) {
+                Carbon::setTestNow(Carbon::createFromTimestamp($at));
+                foreach ($events as [$name, $i]) {
+                    $all[$name][] = $at;
+                    if ($this->passes($byCommand[$name][$i], $at)) {
+                        $passing[$name][] = $at;
+                    } else {
+                        $skipped[$name] = true;
+                    }
+                }
+            }
+        } finally {
+            Carbon::setTestNow($previous);
+        }
+
+        $timings = [];
+        foreach (array_keys($byCommand) as $name) {
+            $active = isset($passing[$name]);
+            $gap = $this->longestGap($active ? $passing[$name] : $all[$name] ?? []);
+            $timings[$name] = [$gap, $active, $active && isset($skipped[$name])];
+        }
+
+        return $timings;
+    }
+
+    /**
+     * Each event's run times, as far as all of one command's events were sampled.
+     *
+     * @param  list<Event>  $events
+     * @return list<list<int>>
+     */
+    private function sample(array $events, CarbonImmutable $from): array
+    {
         // Every schedule of the command is sampled over the same span, and runs are counted
         // only up to where all of them were sampled, so a sparse schedule's tail cannot read as
         // a long gap in a busy one.
@@ -155,27 +221,7 @@ class CronTabRegistry
         }
         $cutoff = min(array_map(fn ($s) => $s[1], $sampled));
 
-        $passing = [];
-        $all = [];
-        $skipped = false;
-        foreach ($events as $i => $event) {
-            foreach ($sampled[$i][0] as $at) {
-                if ($at > $cutoff) {
-                    break;
-                }
-                $all[] = $at;
-                if ($this->passes($event, $at)) {
-                    $passing[] = $at;
-                } else {
-                    $skipped = true;
-                }
-            }
-        }
-
-        $active = $passing !== [];
-        $gap = $this->longestGap($active ? $passing : $all);
-
-        return [$gap, $active, $active && $skipped];
+        return array_map(fn ($s) => array_values(array_filter($s[0], fn (int $at) => $at <= $cutoff)), $sampled);
     }
 
     /**
@@ -215,13 +261,13 @@ class CronTabRegistry
      * - ->withoutOverlapping() adds a skip for while the job's lock is held; a long-running job
      *   holds it most of the time, which would read as never running. So the check runs with a
      *   lock that is never held, and the event's own is put back after.
+     *
+     * The caller has set the clock to $at.
      */
     private function passes(Event $event, int $at): bool
     {
-        $previous = Carbon::getTestNow();
         $mutex = $event->mutex;
         $event->mutex = new NeverHeldEventMutex;
-        Carbon::setTestNow(Carbon::createFromTimestamp($at));
         try {
             foreach ($this->conditions($event, 'filters') as $callback) {
                 if (! ($this->timeWindowAt($callback, $event, $at) ?? $this->app->call($callback))) {
@@ -238,7 +284,6 @@ class CronTabRegistry
         } catch (\Throwable) {
             return true; // A condition that cannot be checked here is not a reason to hide the job.
         } finally {
-            Carbon::setTestNow($previous);
             $event->mutex = $mutex;
         }
     }

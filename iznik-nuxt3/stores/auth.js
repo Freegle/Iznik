@@ -16,6 +16,7 @@ import {
   noteSettingsSave,
 } from '~/composables/useSettingsTelemetry'
 import { useComposeStore } from '~/stores/compose'
+import { useChatDraftStore } from '~/stores/chatdraft'
 import { useGroupStore } from '~/stores/group'
 import api from '~/api'
 import { useMobileStore } from '@/stores/mobile'
@@ -346,6 +347,9 @@ export const useAuthStore = defineStore('auth', {
       // out, and the compose store is persisted separately, so it would otherwise
       // survive and auto-fire on the NEXT person's login on this device.
       useComposeStore().clearPendingSubmit()
+
+      // Unsent chat text is persisted by chat id, which the next person to sign in here could share.
+      useChatDraftStore().clearAll()
 
       // Restore normal request handling now that logout is complete.
       exitLogoutMode()

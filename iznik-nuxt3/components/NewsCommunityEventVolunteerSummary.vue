@@ -1,133 +1,87 @@
 <template>
+  <!-- One line: a phone screen has no room for a card listing titles above the
+       first post. Each count links to its own list. -->
   <div
     v-if="communityEvents.length || volunteerOpportunities.length"
-    class="summary-card"
+    class="summary-line"
   >
-    <div class="summary-header">
-      <v-icon icon="calendar-alt" class="header-icon" />
-      <span v-if="communityEvents?.length">Community Events</span>
-      <span v-if="communityEvents?.length && volunteerOpportunities?.length">
-        &amp;
-      </span>
-      <span v-if="volunteerOpportunities?.length">Volunteer Opportunities</span>
-    </div>
-    <div v-if="communityEvents.length > 0" class="summary-row">
-      <NuxtLink to="/communityevents" class="summary-title">
-        {{ eventTitle }}
-      </NuxtLink>
-      <NuxtLink
-        v-if="communityEvents.length > 1"
-        to="/communityevents"
-        class="summary-count"
-      >
-        +{{ communityEvents.length - 1 }} more
-      </NuxtLink>
-    </div>
-    <div v-if="volunteerOpportunities.length > 0" class="summary-row">
-      <NuxtLink to="/volunteerings" class="summary-title">
-        {{ volopTitle }}
-      </NuxtLink>
-      <NuxtLink
-        v-if="volunteerOpportunities.length > 1"
-        to="/volunteerings"
-        class="summary-count"
-      >
-        +{{ volunteerOpportunities.length - 1 }} more
-      </NuxtLink>
-    </div>
+    <v-icon icon="calendar-alt" class="summary-icon" />
+    <NuxtLink
+      v-if="communityEvents.length"
+      to="/communityevents"
+      class="summary-link"
+    >
+      {{ eventsLabel }}
+    </NuxtLink>
+    <span
+      v-if="communityEvents.length && volunteerOpportunities.length"
+      class="summary-sep"
+      aria-hidden="true"
+    >
+      ·
+    </span>
+    <NuxtLink
+      v-if="volunteerOpportunities.length"
+      to="/volunteerings"
+      class="summary-link"
+    >
+      {{ volunteeringLabel }}
+    </NuxtLink>
   </div>
 </template>
 <script setup>
+import { computed } from 'vue'
 import { useCommunityEventStore } from '~/stores/communityevent'
 import { useVolunteeringStore } from '~/stores/volunteering'
 
 const communityEventStore = useCommunityEventStore()
 const volunteeringStore = useVolunteeringStore()
 
-const promises = []
-
-promises.push(communityEventStore.fetchList())
-promises.push(volunteeringStore.fetchList())
-
-await Promise.all(promises)
+await Promise.all([
+  communityEventStore.fetchList(),
+  volunteeringStore.fetchList(),
+])
 
 const communityEvents = communityEventStore.forUser
 const volunteerOpportunities = volunteeringStore.forUser
 
-const eventTitle = ref(null)
+const eventsLabel = computed(() =>
+  communityEvents.length === 1 ? '1 event' : `${communityEvents.length} events`
+)
 
-if (communityEvents.length > 0) {
-  communityEventStore.fetch(communityEvents[0]).then((firstEvent) => {
-    if (firstEvent) {
-      eventTitle.value = firstEvent.title
-    }
-  })
-}
-
-const volopTitle = ref(null)
-
-if (volunteerOpportunities.length > 0) {
-  volunteeringStore.fetch(volunteerOpportunities[0]).then((firstOp) => {
-    if (firstOp) {
-      volopTitle.value = firstOp.title
-    }
-  })
-}
+const volunteeringLabel = computed(() =>
+  volunteerOpportunities.length === 1
+    ? '1 volunteer role'
+    : `${volunteerOpportunities.length} volunteer roles`
+)
 </script>
 <style scoped lang="scss">
-@import 'assets/css/_color-vars.scss';
-
-.summary-card {
-  background: white;
-  padding: 0.75rem;
-  box-shadow: var(--shadow-sm);
-}
-
-.summary-header {
+.summary-line {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
-  font-size: 0.8rem;
-  color: var(--color-gray-600);
-  margin-bottom: 0.5rem;
-  font-weight: 500;
-
-  .header-icon {
-    color: var(--color-link);
-  }
-}
-
-.summary-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.25rem 0;
-}
-
-.summary-title {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--color-link);
+  background: white;
+  padding: 0.5rem 0.75rem;
+  box-shadow: var(--shadow-sm);
   font-size: 0.9rem;
-  text-decoration: none;
+}
 
-  &:hover {
+.summary-icon {
+  color: var(--color-link);
+}
+
+.summary-link {
+  color: var(--color-link);
+  text-decoration: none;
+  white-space: nowrap;
+
+  &:hover,
+  &:focus-visible {
     text-decoration: underline;
   }
 }
 
-.summary-count {
-  flex-shrink: 0;
-  color: $color-success;
-  font-size: 0.85rem;
-  text-decoration: none;
-
-  &:hover {
-    text-decoration: underline;
-  }
+.summary-sep {
+  color: var(--color-gray-500);
 }
 </style>
