@@ -1,0 +1,43 @@
+{
+  "messages": [
+    {
+      "tn_chat_message_id": 90000003,
+      "date": "2026-11-17T10:02:00",
+      "from_tn_user_id": 9100001,
+      "from_fd_user_id": null,
+      "from_tn_username": "fixturemember",
+      "to_fd_user_id": null,
+      "subject": "A question for the volunteers",
+      "content": "How do I change my community?",
+      "photos": null,
+      "fd_message_id": null,
+      "to_email": "FreeglePlayground-volunteers@groups.ilovefreegle.org"
+    },
+    {
+      "tn_chat_message_id": 90000002,
+      "date": "2026-11-17T10:01:00",
+      "from_tn_user_id": 9100001,
+      "from_fd_user_id": null,
+      "from_tn_username": "fixturemember",
+      "to_fd_user_id": 1,
+      "subject": "Re: OFFER: Bookcase (Town)",
+      "content": "Is this still available?\n\nPossible collection times:\nWeekday evenings",
+      "photos": null,
+      "fd_message_id": 1,
+      "to_email": "poster-1@users.ilovefreegle.org"
+    },
+    {
+      "tn_chat_message_id": 90000001,
+      "date": "2026-11-17T10:00:05",
+      "from_tn_user_id": 9100001,
+      "from_fd_user_id": null,
+      "from_tn_username": "fixturemember",
+      "to_fd_user_id": 1,
+      "subject": "Re: OFFER: Bookcase (Town)",
+      "content": "Yes, I can collect tomorrow.",
+      "photos": null,
+      "fd_message_id": 1,
+      "to_email": "notify-1-2@users.ilovefreegle.org"
+    }
+  ]
+}
