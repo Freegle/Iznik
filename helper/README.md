@@ -1,8 +1,9 @@
 # Freegle Helper driver
 
 The AI concierge that manages replies to a bulk offer ("clearance") on the
-offerer's behalf. Design: `plans/active/freegle-helper-concierge.md`. Backend +
-schema + page: `plans/active/freegle-helper-implementation.md`.
+offerer's behalf. Design: `plans/active/freegle-helper-concierge.md`. The backend,
+schema and page were built in #838 (`iznik-server-go/message/helper.go`,
+`iznik-nuxt3/components/ClearanceManager.vue`).
 
 It runs on a Claude Code **subscription** (not a metered API key): the loop unsets
 `ANTHROPIC_API_KEY` before invoking `claude`, mirroring monitor-fsm.
