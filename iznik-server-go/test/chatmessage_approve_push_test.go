@@ -3,6 +3,8 @@ package test
 import (
 	"testing"
 
+	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -34,4 +36,42 @@ func TestRejectChatMessageDoesNotQueueAPush(t *testing.T) {
 	assert.Equal(t, 200, resp.StatusCode)
 
 	assert.Equal(t, int64(0), pushesQueuedFor(msgID))
+}
+
+// A held message must not reopen a chat the recipient had closed: nothing has been delivered yet. Approving it
+// delivers it, so the chat reopens then. Rejecting it reopens nothing.
+func TestApproveChatMessageReopensAClosedChat(t *testing.T) {
+	_, userID, _, chatID, msgID, modToken := setupModerationData(t)
+	db := database.DBConn
+
+	db.Exec("INSERT INTO chat_roster (chatid, userid, status, date) VALUES (?, ?, ?, NOW()) "+
+		"ON DUPLICATE KEY UPDATE status = VALUES(status)", chatID, userID, utils.CHAT_STATUS_CLOSED)
+
+	resp := postChatmessages(t, "/api/chatmessages", map[string]interface{}{
+		"id":     msgID,
+		"action": "Approve",
+	}, modToken)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	var status string
+	db.Raw("SELECT status FROM chat_roster WHERE chatid = ? AND userid = ?", chatID, userID).Scan(&status)
+	assert.Equal(t, utils.CHAT_STATUS_OFFLINE, status, "approving the message reopens the closed chat")
+}
+
+func TestRejectChatMessageDoesNotReopenAClosedChat(t *testing.T) {
+	_, userID, _, chatID, msgID, modToken := setupModerationData(t)
+	db := database.DBConn
+
+	db.Exec("INSERT INTO chat_roster (chatid, userid, status, date) VALUES (?, ?, ?, NOW()) "+
+		"ON DUPLICATE KEY UPDATE status = VALUES(status)", chatID, userID, utils.CHAT_STATUS_CLOSED)
+
+	resp := postChatmessages(t, "/api/chatmessages", map[string]interface{}{
+		"id":     msgID,
+		"action": "Reject",
+	}, modToken)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	var status string
+	db.Raw("SELECT status FROM chat_roster WHERE chatid = ? AND userid = ?", chatID, userID).Scan(&status)
+	assert.Equal(t, utils.CHAT_STATUS_CLOSED, status, "a rejected message delivers nothing, so the chat stays closed")
 }
