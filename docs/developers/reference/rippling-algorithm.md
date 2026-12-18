@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-18
 covers:
   - iznik-batch/app/Services/Ripple/**
   - iznik-batch/tests/Unit/Services/Ripple/ResumedReachTest.php
@@ -1357,6 +1357,11 @@ Releases are counted by reason - `released_covered`, `released_delayed`, `releas
 `released_backfill` - in `rippling_event_metrics`. Without the split, the delay would be
 invisible: every release looks the same in a single counter, so there would be no way to tell
 whether the new exit is doing anything.
+
+A release also queues the chat push for the reply (`push_notify_chat_message`). The push queued when the
+reply was processed was dropped while it was held, so without this the poster was emailed but not pushed.
+It also reopens a chat the poster had closed: while the reply is held the chat stays closed, because there is
+nothing new to show, and a hold that is dropped reopens nothing.
 
 ### 7b. Relevance ranking (browse feed AND digest - same engine)
 

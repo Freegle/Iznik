@@ -1189,6 +1189,43 @@ class PushNotificationServiceTest extends TestCase
             'Inactive mods (settings.active=0) must not receive MT push (V1 parity)');
     }
 
+    public function test_u2m_excludes_mods_who_switched_push_off_for_the_group(): void
+    {
+        $member = $this->createTestUser();
+        $pushMod = $this->createTestUser();
+        $defaultMod = $this->createTestUser();
+        $offMod = $this->createTestUser();
+        $group = $this->createTestGroup();
+
+        $this->createMembership($member, $group);
+        $this->createMembership($pushMod, $group, [
+            'role' => Membership::ROLE_MODERATOR,
+            'settings' => ['pushnotify' => 1],
+        ]);
+        // No pushnotify setting at all means push is on, as for the post pushes.
+        $this->createMembership($defaultMod, $group, [
+            'role' => Membership::ROLE_MODERATOR,
+            'settings' => ['active' => 1],
+        ]);
+        $this->createMembership($offMod, $group, [
+            'role' => Membership::ROLE_MODERATOR,
+            'settings' => ['pushnotify' => 0],
+        ]);
+
+        $room = ChatRoom::create([
+            'chattype' => ChatRoom::TYPE_USER2MOD,
+            'user1' => $member->id,
+            'groupid' => $group->id,
+            'created' => now(),
+        ]);
+        $msg = $this->createTestChatMessage($room, $member);
+
+        $result = $this->service->getChatMessageRecipients($msg->id);
+
+        $this->assertEqualsCanonicalizing([$pushMod->id, $defaultMod->id], $result['mt'],
+            'A moderator who turned push off for the group must not get chat pushes, as for post pushes');
+    }
+
     public function test_recipient_who_blocked_chat_is_excluded(): void
     {
         // V1 notifyIndividualMessages filter: chat_roster.status = 'Blocked'
