@@ -65,7 +65,7 @@ Commands, in `app/Console/Commands/TrashNothing/`:
   API post should have behind it.
 - `TNReplayEmailsCommand.php`: `tn:replay-emails`, an ad hoc replay of TN post emails through the email
   path, for parity runs.
-- `TNBackfillPostSendersCommand.php`, `TNBackfillUserIdsCommand.php`, `TNRewriteSubjectsCommand.php` and
+- `TNBackfillPostSendersCommand.php`, `TNBackfillUserIdsCommand.php` and
   `TNSplitSharedAccountCommand.php`: backfills and repairs. Each reports only, unless told to write.
 
 Services, in `app/Services/TrashNothing/`:
