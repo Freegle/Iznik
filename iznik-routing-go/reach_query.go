@@ -57,6 +57,12 @@ type ReachLabels struct {
 	BoundaryDist map[uint32]float32
 	// Phase timings for the gate measurements.
 	LocalMs, BoundaryMs, LabelMs float64
+	// blob: the stored FRL2 bytes behind a view (ViewLabels). Reached, Seeds and
+	// OriginArr are empty then; junctionArrivalM reads the blob in place.
+	blob []byte
+	// blobOffs: start offset of each region in blob, ascending by leaf; nil when
+	// the blob has to be scanned.
+	blobOffs []uint16
 }
 
 // chainDepartOffsets walks from an absorbed chain node v to both chain ends
@@ -739,6 +745,9 @@ func (e *ReachEngine) junctionArrivalM(lbl *ReachLabels, j NodeID) (float32, flo
 	leaf := e.Part.LeafAt(oi)
 	if leaf < 0 {
 		return best, bestM
+	}
+	if lbl.blob != nil {
+		return e.blobJunctionArrival(lbl, leaf, oi, best, bestM)
 	}
 	rl, ok := lbl.Reached[leaf]
 	if !ok {
