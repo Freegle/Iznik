@@ -152,7 +152,9 @@ community statistics and so you always have a record of what you gave or receive
 
 - **ChitChat** (`/chitchat`): a community discussion feed, separate from OFFER and WANTED
   posts. Chat about local goings-on, ask for recommendations, and so on. If a ChitChat
-  post looks like an item request, Freegle nudges you to use Give or Ask instead.
+  post looks like an item request, Freegle nudges you to use Give or Ask instead. On a
+  phone, the post box is one line until you tap it, and the distance button above the
+  posts opens the slider that sets how far away posts can be.
 - **Stories** (`/stories`): share why you freegle and the difference it has made,
   with a photo if you can. Stories with a photo are the ones Freegle can share to
   get more people freegling, and good stories may feature in a community newsletter.
