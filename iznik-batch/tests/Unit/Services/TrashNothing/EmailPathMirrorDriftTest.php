@@ -90,13 +90,17 @@ class EmailPathMirrorDriftTest extends TestCase
         // Message-ID is made into one chat message, not two. The API path needs no change: it is
         // idempotent on TN's chat message id (chat_messages_tn, "reason=duplicate", plan 3.4), so a
         // record read twice is written once.
-        'createChatMessageFromEmail'  => '8ecded5315807230389e7a2d31fc150b863fc848b18729ff5915eb915ce44bad',
+        //
+        // Re-pinned on 18 December for #2143: photos sent in the same email as a held reply are held
+        // with it (RippleReplyService::holdPhotos). The API path needs no change: TN chat records
+        // carry no photos that become separate chat messages.
+        'createChatMessageFromEmail'  => '44d9d95e7cf969b6dec4b5ac5bf9b815f1294de4b98af55439eff36b4af8f72f',
         'findRefMessage'              => 'e68355ad9a5e3313b6959bc01328f2c7bbe87fb3d414a81149dc021fafdc324e',
         'chatIsClosedToModerator'     => '8e633855b20b4c66171948de6398a2375bdb0a2dbd0f21d93f01be3fc1a105ab',
         'isUserInChat'                => 'a8cbc4861a373eee9a65bac460f9da100901337ca43356e539d0491980d3ea31',
         'trackEmailReply'             => 'c24176b0a0690f4d89fb706e7aa59f1caeb62d74a6597e6ed1d8d6024a67c687',
         'getOrCreateUserChat'         => '7170eaec0a5f8bb8c83e420103cf4b0126e45c88bdabdb5c1cac36a411b08aec',
-        'holdReplyIfOutsideReach'     => 'f1f3f0f0d4321d018a982f0946faf6a7c602ee4dd6bc0b0e0c795c5591443807',
+        'holdReplyIfOutsideReach'     => 'f62c99a04fe46f31a82a9cf834be1558342addf8abdae5d459cdce67685101d7',
         'resolveReplierLatLng'        => '8b1792afdd9d9039e361a739878b57df5006f190f31c321e991976c54e1b9f43',
         'mapReportReason'             => '795492c5a676e27ee88127b1011d293dd3db48fc547315b692e49008045b6f1b',
         'isKnownSpammer'              => '03748f5a653ed3e37a1d0f2a66fc09babf4f7513a9e3d1b354a548c6f124d313',
