@@ -68,6 +68,11 @@ class PostSyncer
     // day window the post was in. Null when the run got through every post.
     private ?string $stalledAt = null;
 
+    // Set by sync() when a page of /posts/all could not be read: an API error, or the rate
+    // limiter holding every TN request after a 429 from any process. The posts in that window
+    // were never seen, so the command must not store a date past them.
+    private bool $fetchFailed = false;
+
     public function __construct(
         private bool $dryRun,
         private bool $localTesting,
@@ -109,6 +114,7 @@ class PostSyncer
 
         $this->missingConsentFieldReported = false;
         $this->stalledAt = null;
+        $this->fetchFailed = false;
 
         // /posts/all requires date_max within 1 day of date_min, so walk day-by-day.
         $cursor = new \DateTime($from, new \DateTimeZone('UTC'));
@@ -122,7 +128,8 @@ class PostSyncer
             do {
                 [$posts, $hasMore] = $this->fetchPage($api, $page, $cursor, $windowEnd);
                 if ($posts === null) {
-                    break 2; // API error — abort entire sync
+                    $this->fetchFailed = true;
+                    break 2; // API error or held — abort entire sync
                 }
 
                 Log::info('TN-SYNC-TRACE [POSTS-PAGE] page=' . $page . ' count=' . count($posts));
@@ -178,6 +185,15 @@ class PostSyncer
      * if it got through every post. The stored sync date must not go past it, whatever
      * the other syncers saw: a later run has to fetch that window again.
      */
+    /**
+     * Whether the last sync() stopped at a page of /posts/all it could not read. The command
+     * then holds the stored date, as it does for ratings and user changes.
+     */
+    public function fetchFailed(): bool
+    {
+        return $this->fetchFailed;
+    }
+
     public function stalledAt(): ?string
     {
         return $this->stalledAt;
