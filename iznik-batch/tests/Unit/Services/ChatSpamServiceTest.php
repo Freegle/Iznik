@@ -218,14 +218,16 @@ class ChatSpamServiceTest extends TestCase
         $user = $this->createTestUser();
         $other = $this->createTestUser();
         $room = $this->createTestChatRoom($user, $other);
+        $mod = $this->createTestUser();
 
-        // 6 rejected messages
+        // 6 messages rejected by a moderator
         for ($i = 0; $i < 6; $i++) {
             $this->createTestChatMessage($room, $user, [
                 'date'                => now()->subDays(5),
                 'reviewrequired'      => 0,
                 'processingsuccessful' => 0,
                 'reviewrejected'      => 1,
+                'reviewedby'          => $mod->id,
             ]);
         }
 
@@ -350,5 +352,79 @@ class ChatSpamServiceTest extends TestCase
         $refreshed = $pending->fresh();
         $this->assertEquals(1, $refreshed->reviewrequired);
         $this->assertEquals(0, $refreshed->reviewrejected);
+    }
+
+    public function test_auto_mark_spam_ignores_rejections_nobody_reviewed(): void
+    {
+        $user = $this->createTestUser();
+        $other = $this->createTestUser();
+        $room = $this->createTestChatRoom($user, $other);
+
+        // Block keyword drops and earlier automatic rejections have no reviewer.
+        for ($i = 0; $i < 6; $i++) {
+            $this->createTestChatMessage($room, $user, [
+                'date'                => now()->subDays(5),
+                'reviewrequired'      => 0,
+                'processingsuccessful' => 0,
+                'reviewrejected'      => 1,
+                'reviewedby'          => null,
+            ]);
+        }
+
+        $pending = $this->createTestChatMessage($room, $user, [
+            'date'                => now()->subDays(1),
+            'reviewrequired'      => 1,
+            'processingrequired'  => 1,
+            'processingsuccessful' => 0,
+            'reviewrejected'      => 0,
+        ]);
+
+        $this->assertEquals(0, $this->service->autoMarkSpam());
+        $this->assertEquals(1, $pending->fresh()->reviewrequired);
+        $this->assertEquals(0, $pending->fresh()->reviewrejected);
+    }
+
+    public function test_auto_mark_spam_ignores_rejections_by_the_system_reviewer(): void
+    {
+        $user = $this->createTestUser();
+        $other = $this->createTestUser();
+        $room = $this->createTestChatRoom($user, $other);
+        $system = $this->createTestUser();
+
+        $email = 'modtools@modtools.org';
+        $existing = DB::table('users_emails')->where('email', $email)->value('userid');
+        if ($existing) {
+            $systemId = (int) $existing;
+        } else {
+            $systemId = $system->id;
+            DB::table('users_emails')->insert([
+                'userid'    => $systemId,
+                'email'     => $email,
+                'canon'     => 'modtools@modtools.org',
+                'preferred' => 0,
+            ]);
+        }
+
+        // Stale reviews are rejected automatically in the system moderator's name.
+        for ($i = 0; $i < 6; $i++) {
+            $this->createTestChatMessage($room, $user, [
+                'date'                => now()->subDays(5),
+                'reviewrequired'      => 0,
+                'processingsuccessful' => 0,
+                'reviewrejected'      => 1,
+                'reviewedby'          => $systemId,
+            ]);
+        }
+
+        $pending = $this->createTestChatMessage($room, $user, [
+            'date'                => now()->subDays(1),
+            'reviewrequired'      => 1,
+            'processingrequired'  => 1,
+            'processingsuccessful' => 0,
+            'reviewrejected'      => 0,
+        ]);
+
+        $this->assertEquals(0, $this->service->autoMarkSpam());
+        $this->assertEquals(1, $pending->fresh()->reviewrequired);
     }
 }

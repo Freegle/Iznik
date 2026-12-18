@@ -216,6 +216,121 @@ class RippleReplyServiceTest extends TestCase
         $this->assertFalse($this->service()->isDeliveryHeld($cmid));
     }
 
+    public function test_a_released_reply_is_pushed_to_the_poster(): void
+    {
+        $msgid = $this->seedReachedPost();
+        [$rowId, $cmid] = $this->seedHeldReply($msgid, self::INSIDE);
+
+        // The push queued when the reply was processed was dropped while it was held, so release must queue it again.
+        $this->service()->releaseCovered($msgid);
+
+        $queued = DB::table('background_tasks')
+            ->where('task_type', 'push_notify_chat_message')
+            ->get()
+            ->filter(fn ($task) => (int) (json_decode($task->data, true)['message_id'] ?? 0) === $cmid);
+        $this->assertCount(1, $queued);
+    }
+
+    public function test_a_released_reply_the_chat_processor_has_not_reached_is_left_to_the_processor(): void
+    {
+        $msgid = $this->seedReachedPost();
+        [$rowId, $cmid] = $this->seedHeldReply($msgid, self::INSIDE);
+        DB::table('chat_messages')->where('id', $cmid)->update(['processingrequired' => 1]);
+
+        $this->service()->releaseCovered($msgid);
+
+        // The processor queues the push itself when it gets to the message, so a second one here would push twice.
+        $queued = DB::table('background_tasks')
+            ->where('task_type', 'push_notify_chat_message')
+            ->get()
+            ->filter(fn ($task) => (int) (json_decode($task->data, true)['message_id'] ?? 0) === $cmid);
+        $this->assertCount(0, $queued);
+    }
+
+    /** A held reply with the poster's chat closed: [row id, chat message id, poster id, chat id]. */
+    private function seedHeldReplyInClosedChat(int $msgid, array $latLng, bool $processed): array
+    {
+        [$rowId, $cmid] = $this->seedHeldReply($msgid, $latLng);
+        $chatid = (int) DB::table('chat_messages')->where('id', $cmid)->value('chatid');
+        $poster = (int) DB::table('chat_rooms')->where('id', $chatid)->value('user2');
+        DB::table('chat_messages')->where('id', $cmid)->update([
+            'processingrequired' => $processed ? 0 : 1,
+            'processingsuccessful' => $processed ? 1 : 0,
+        ]);
+        DB::table('chat_roster')->updateOrInsert(
+            ['chatid' => $chatid, 'userid' => $poster],
+            ['status' => 'Closed', 'lastmsgseen' => null, 'lastmsgemailed' => null]
+        );
+
+        return [$rowId, $cmid, $poster, $chatid];
+    }
+
+    private function rosterStatus(int $chatid, int $userid): ?string
+    {
+        return DB::table('chat_roster')->where('chatid', $chatid)->where('userid', $userid)->value('status');
+    }
+
+    public function test_a_reply_with_photos_reopens_the_posters_closed_chat_when_it_is_released(): void
+    {
+        $msgid = $this->seedReachedPost();
+        $this->seedHeldReplyWithTwoPhotos($msgid, self::INSIDE);
+        $chatid = (int) DB::table('rippling_held_replies')->where('msgid', $msgid)->value('chatid');
+        $poster = (int) DB::table('chat_rooms')->where('id', $chatid)->value('user2');
+        DB::table('chat_roster')->updateOrInsert(
+            ['chatid' => $chatid, 'userid' => $poster],
+            ['status' => 'Closed', 'lastmsgseen' => null, 'lastmsgemailed' => null]
+        );
+
+        $this->assertSame('Closed', $this->rosterStatus($chatid, $poster), 'closed while the reply and its photos are held');
+
+        $this->service()->releaseCovered($msgid);
+
+        $this->assertSame('Offline', $this->rosterStatus($chatid, $poster));
+    }
+
+    public function test_a_reply_held_by_rippling_does_not_reopen_the_posters_closed_chat(): void
+    {
+        $msgid = $this->seedReachedPost();
+        [, , $poster, $chatid] = $this->seedHeldReplyInClosedChat($msgid, self::OUTSIDE, false);
+
+        (new \App\Services\ChatProcessService())->processIncoming();
+
+        $this->assertSame('Closed', $this->rosterStatus($chatid, $poster));
+    }
+
+    public function test_a_released_reply_reopens_the_posters_closed_chat(): void
+    {
+        $msgid = $this->seedReachedPost();
+        [, , $poster, $chatid] = $this->seedHeldReplyInClosedChat($msgid, self::INSIDE, true);
+
+        $this->service()->releaseCovered($msgid);
+
+        $this->assertSame('Offline', $this->rosterStatus($chatid, $poster));
+    }
+
+    public function test_a_dropped_reply_does_not_reopen_the_posters_closed_chat(): void
+    {
+        $msgid = $this->seedReachedPost();
+        [, , $poster, $chatid] = $this->seedHeldReplyInClosedChat($msgid, self::OUTSIDE, true);
+
+        $this->service()->markGone($msgid);
+
+        $this->assertSame('Closed', $this->rosterStatus($chatid, $poster));
+    }
+
+    public function test_a_reply_still_held_is_not_pushed(): void
+    {
+        $msgid = $this->seedReachedPost();
+        [$rowId, $cmid] = $this->seedHeldReply($msgid, self::OUTSIDE);
+
+        $this->service()->releaseCovered($msgid);
+
+        $this->assertSame(0, DB::table('background_tasks')
+            ->where('task_type', 'push_notify_chat_message')
+            ->where('data', 'like', '%"message_id":' . $cmid . '%')
+            ->count());
+    }
+
     public function test_release_covered_keeps_replies_still_outside_held(): void
     {
         $msgid = $this->seedReachedPost();

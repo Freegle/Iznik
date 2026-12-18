@@ -3949,9 +3949,9 @@ func TestUnseenCountExcludesOldMessages(t *testing.T) {
 }
 
 func TestCreateChatMessageReopensClosedChat(t *testing.T) {
-	// V1 parity: when a message is sent to a chat where the other user has
-	// status=Closed in chat_roster, the status should be reopened to Offline.
-	// Blocked status should NOT be changed.
+	// The sender's own closed chat reopens at once, so their message shows in their list. The recipient's
+	// closed chat reopens when the message is delivered (the batch chat processor, or a moderator's approval),
+	// not when it is written: a held message must not reopen it.
 	prefix := uniquePrefix("chatreopn")
 	db := database.DBConn
 
@@ -3962,17 +3962,20 @@ func TestCreateChatMessageReopensClosedChat(t *testing.T) {
 	// Create a User2User chat.
 	chatID := CreateTestChatRoom(t, user1ID, &user2ID, nil, "User2User")
 
-	// User2 closes the chat.
+	// User2 closes the chat, and so does the sender, User1.
 	db.Exec("INSERT INTO chat_roster (chatid, userid, status, date) VALUES (?, ?, ?, NOW()) "+
 		"ON DUPLICATE KEY UPDATE status = VALUES(status)",
 		chatID, user2ID, utils.CHAT_STATUS_CLOSED)
+	db.Exec("INSERT INTO chat_roster (chatid, userid, status, date) VALUES (?, ?, ?, NOW()) "+
+		"ON DUPLICATE KEY UPDATE status = VALUES(status)",
+		chatID, user1ID, utils.CHAT_STATUS_CLOSED)
 
 	// Verify it's closed.
 	var statusBefore string
 	db.Raw("SELECT status FROM chat_roster WHERE chatid = ? AND userid = ?", chatID, user2ID).Scan(&statusBefore)
 	assert.Equal(t, utils.CHAT_STATUS_CLOSED, statusBefore)
 
-	// User1 sends a message — should reopen user2's closed roster entry.
+	// User1 sends a message.
 	var payload chat.ChatMessage
 	payload.Message = "Hello, are you there?"
 	s, _ := json2.Marshal(payload)
@@ -3981,10 +3984,15 @@ func TestCreateChatMessageReopensClosedChat(t *testing.T) {
 	resp, _ := getApp().Test(request)
 	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
 
-	// User2's roster status should now be Offline (reopened), not Closed.
+	// User2 has been sent nothing yet: the message is waiting to be processed.
 	var statusAfter string
 	db.Raw("SELECT status FROM chat_roster WHERE chatid = ? AND userid = ?", chatID, user2ID).Scan(&statusAfter)
-	assert.Equal(t, utils.CHAT_STATUS_OFFLINE, statusAfter, "Closed chat should be reopened to Offline when a message is sent")
+	assert.Equal(t, utils.CHAT_STATUS_CLOSED, statusAfter, "The recipient's closed chat waits for delivery before it reopens")
+
+	// The sender's own chat reopens.
+	var senderStatus string
+	db.Raw("SELECT status FROM chat_roster WHERE chatid = ? AND userid = ?", chatID, user1ID).Scan(&senderStatus)
+	assert.Equal(t, utils.CHAT_STATUS_OFFLINE, senderStatus, "The sender's closed chat reopens when they write")
 
 	// Clean up.
 	db.Exec("DELETE FROM chat_messages WHERE chatid = ?", chatID)
@@ -4030,7 +4038,7 @@ func TestCreateChatMessageDoesNotReopenBlockedChat(t *testing.T) {
 }
 
 func TestCreateChatMessageReopensClosedUser2ModChat(t *testing.T) {
-	// Same reopen behavior should apply to User2Mod chats.
+	// Same rule for User2Mod chats: the recipient's chat reopens on delivery, not when the message is written.
 	prefix := uniquePrefix("chatreomod")
 	db := database.DBConn
 
@@ -4049,7 +4057,7 @@ func TestCreateChatMessageReopensClosedUser2ModChat(t *testing.T) {
 		"ON DUPLICATE KEY UPDATE status = VALUES(status)",
 		chatID, userID, utils.CHAT_STATUS_CLOSED)
 
-	// Mod sends a message — should reopen user's closed roster entry.
+	// Mod sends a message.
 	var payload chat.ChatMessage
 	payload.Message = "Following up on your query"
 	s, _ := json2.Marshal(payload)
@@ -4058,10 +4066,10 @@ func TestCreateChatMessageReopensClosedUser2ModChat(t *testing.T) {
 	resp, _ := getApp().Test(request)
 	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
 
-	// User's roster status should now be Offline (reopened).
+	// The member's chat stays closed until the message is delivered.
 	var statusAfter string
 	db.Raw("SELECT status FROM chat_roster WHERE chatid = ? AND userid = ?", chatID, userID).Scan(&statusAfter)
-	assert.Equal(t, utils.CHAT_STATUS_OFFLINE, statusAfter, "Closed User2Mod chat should be reopened to Offline")
+	assert.Equal(t, utils.CHAT_STATUS_CLOSED, statusAfter, "Closed User2Mod chat waits for delivery before it reopens")
 
 	// Clean up.
 	db.Exec("DELETE FROM chat_messages WHERE chatid = ?", chatID)

@@ -251,6 +251,11 @@ func ClickCompact(c *fiber.Ctx) error {
 		return sendDestination(c, "/")
 	}
 
+	// A HEAD is a link checker or a mail scanner probing the link, never a person (see Click).
+	if c.Method() == fiber.MethodHead {
+		return sendDestination(c, destinationURL)
+	}
+
 	db := database.DBConn
 
 	tracking, found := findTrackingByRef(ref)
@@ -342,7 +347,10 @@ func ImageCompact(c *fiber.Ctx) error {
 	// writing each one meant a foreign-key insert plus a parent-row UPDATE per image, all queued on
 	// the one tracking row's lock. The nightly mail:tracking:fold stamps opened_at, keeps the
 	// deepest scroll estimate (max, never decreasing) and inserts the per-load row.
-	RecordImageLoad(ref, position, c.QueryInt("s", -1))
+	// A HEAD is a probe, not a person loading the image (see Image).
+	if c.Method() != fiber.MethodHead {
+		RecordImageLoad(ref, position, c.QueryInt("s", -1))
+	}
 
 	return c.Redirect(imageURL)
 }

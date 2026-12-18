@@ -113,9 +113,11 @@ class ChatSpamService
     /**
      * Auto-mark pending review messages from probable spammers as rejected.
      *
-     * Users with >5 rejected chat messages in the last 31 days, who have never had a
+     * Users with >5 chat messages rejected by a moderator in the last 31 days, who have never had a
      * message approved, and who are not moderators, are considered probable spammers.
      * Any of their messages still held for review are automatically rejected.
+     * Only a moderator's rejections count: block keyword drops, the stale review clean-up and this
+     * check's own earlier rejections have no human reviewer, so they cannot lock a member out.
      *
      * @return int Number of messages auto-marked as spam.
      */
@@ -132,12 +134,16 @@ class ChatSpamService
              INNER JOIN users ON users.id = chat_messages.userid
              WHERE chat_messages.date >= ?
                AND reviewrejected = 1
+               AND chat_messages.reviewedby IS NOT NULL
+               AND chat_messages.reviewedby NOT IN (
+                   SELECT userid FROM users_emails WHERE email = ? AND userid IS NOT NULL
+               )
                AND (spam_users.collection IS NULL OR spam_users.collection != 'Whitelisted')
                AND users.systemrole = ?
              GROUP BY chat_messages.userid
              HAVING count > ?
              ORDER BY count DESC",
-            [$start, User::SYSTEMROLE_USER, self::AUTO_MARK_THRESHOLD]
+            [$start, ChatReviewPendingService::SYSTEM_MOD_EMAIL, User::SYSTEMROLE_USER, self::AUTO_MARK_THRESHOLD]
         );
 
         $count = 0;

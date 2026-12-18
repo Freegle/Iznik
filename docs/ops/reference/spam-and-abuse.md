@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-12
+last_reviewed: 2026-12-18
 owner: Freegle ops
 covers:
   - conf/postfix
@@ -213,7 +213,11 @@ counts per keyword and sample ids without changing anything. Matching goes throu
 
 ## Chat spam and cleanup
 
-- **`ChatSpamService`** - `autoMarkSpam()` flags chat spam automatically;
+- **`ChatSpamService`** - `autoMarkSpam()` flags chat spam automatically: a member with more than
+  five chat messages a moderator rejected in 31 days, and none approved, has the messages still
+  held for them rejected. Only a moderator's rejections count; block keyword drops, the stale
+  review clean-up and this check's own rejections have no human reviewer, so they cannot lock a
+  member out by themselves;
   `warnInnocentUsers()` emails members who were messaged by an account later found to be
   a spammer. That second half matters: the damage from chat spam is done at the moment it
   is read, so telling the recipient is part of the fix.

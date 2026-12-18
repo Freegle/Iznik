@@ -917,6 +917,36 @@ class ChatProcessServiceTest extends TestCase
         $this->assertEquals(ChatRoster::STATUS_OFFLINE, $roster->status);
     }
 
+    public function test_closed_chat_stays_closed_while_the_message_is_held(): void
+    {
+        $sender = $this->createTestUser(['chatmodstatus' => 'Fully']);
+        $recipient = $this->createTestUser();
+        $room = $this->createTestChatRoom($sender, $recipient);
+
+        DB::table('chat_roster')->insert([
+            'chatid' => $room->id,
+            'userid' => $recipient->id,
+            'status' => ChatRoster::STATUS_CLOSED,
+            'lastmsgseen' => null,
+            'lastmsgemailed' => null,
+        ]);
+
+        $msg = $this->createTestChatMessage($room, $sender, [
+            'processingrequired' => 1,
+            'processingsuccessful' => 0,
+            'platform' => 1,
+        ]);
+
+        $this->service->processIncoming();
+
+        $this->assertEquals(1, DB::table('chat_messages')->where('id', $msg->id)->value('reviewrequired'));
+        $this->assertEquals(
+            ChatRoster::STATUS_CLOSED,
+            DB::table('chat_roster')->where('chatid', $room->id)->where('userid', $recipient->id)->value('status'),
+            'a held message must not reopen a chat the recipient closed'
+        );
+    }
+
     public function test_nudge_does_not_reopen_a_chat_the_other_person_closed(): void
     {
         $user1 = $this->createTestUser();
