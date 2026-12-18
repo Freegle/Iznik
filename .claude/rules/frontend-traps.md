@@ -309,6 +309,16 @@ request goes red. Read that check before merging a change to `routeRules`.
 `tests/unit/config/routeRules.spec.js` fails an exact-path `isr` rule for a page. Server routes
 such as `/sitemap.xml` have no data file and are not affected.
 
+## A plain button ignores a scoped border-radius
+
+`assets/css/global.scss` rounds every button that has no `btn` in its class with
+`button:not(.input-group button):not([class*="btn"])`. The `:not()` arguments count towards
+specificity, so that selector is (0,2,2) and beats a scoped single-class rule such as
+`.composer-prompt[data-v-x]` (0,2,0). A pill or round button styled that way renders with the
+global 6px corners, with no warning. Nest the rule under its parent (`.row .chip`, which is
+(0,3,0) once scoped) or give the button a class containing `btn`. Check the computed
+`border-radius` in a browser; a unit test cannot see it.
+
 ## See also
 
 - `docs/developers/` for how the feeds and stores are meant to work.
