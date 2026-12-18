@@ -209,19 +209,28 @@ class TnUserProvisioner
         $username = trim((string) ($tnUser['username'] ?? ''));
         $email    = $username === '' ? '' : User::tnEmailForUsername($username);
         if ($username === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $this->clearFailureClock($tnUserId);
             $this->trace($tnUserId, 'no-usable-username');
             return $this->failFinal($tnUserId, self::REASON_NOT_FOUND);
         }
 
         try {
-            return $this->provision($tnUserId, $username, $email, $tnUser);
+            $user = $this->provision($tnUserId, $username, $email, $tnUser);
         } catch (QueryException $e) {
             if (($e->errorInfo[1] ?? null) !== self::DUPLICATE_KEY) {
                 throw $e;
             }
 
-            return $this->afterLostRace($tnUserId, $e);
+            $user = $this->afterLostRace($tnUserId, $e);
         }
+
+        // Only a poster who now has an account is past the failures: TN answering and Freegle
+        // then failing to write (a lost race with no winner) is still a failed lookup.
+        if ($user !== null) {
+            $this->clearFailureClock($tnUserId);
+        }
+
+        return $user;
     }
 
     /**
@@ -407,8 +416,6 @@ class TnUserProvisioner
 
             return $this->lookupFailed($tnUserId);
         }
-
-        $this->clearFailureClock($tnUserId);
 
         return $payload;
     }
