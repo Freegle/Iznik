@@ -337,8 +337,9 @@ func GetGroup(c *fiber.Ctx) error {
 			}
 		}
 
-		// Strip modtools-only fields when not requested via modtools flag.
-		if c.Query("modtools") != "true" {
+		// The welcome mail is for moderators of this community only. The modtools flag is
+		// client-supplied, so it is not consulted.
+		if myid == 0 || !auth.IsModOfGroup(myid, id) {
 			group.Welcomemail = ""
 		}
 
@@ -381,7 +382,6 @@ func getMultipleGroups(c *fiber.Ctx, idParam string) error {
 
 	db := database.DBConn
 	myid := user.WhoAmI(c)
-	modtools := c.Query("modtools") == "true"
 
 	type result struct {
 		idx   int
@@ -442,7 +442,7 @@ func getMultipleGroups(c *fiber.Ctx, idParam string) error {
 				}
 			}
 
-			if !modtools {
+			if myid == 0 || !auth.IsModOfGroup(myid, gid) {
 				g.Welcomemail = ""
 			}
 
