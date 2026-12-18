@@ -264,10 +264,16 @@ func reachRetryLoop(dir string) {
 		eng, err := loadReachEngineFromDir(dir)
 		if err != nil {
 			log.Printf("reach: retry: still cannot load from %s (%v); next attempt in %v", dir, err, delay)
+			releaseBootMemory()
 		} else if reachPublish(eng, "on retry") {
 			log.Printf("reach: retry SUCCEEDED - engine now live (%d regions, partition %d)",
 				len(eng.Part.LeafNodes), eng.partFP)
+			eng = nil
+			releaseBootMemory()
 			return
+		} else {
+			eng = nil
+			releaseBootMemory()
 		}
 		if delay < max {
 			if delay *= 2; delay > max {
