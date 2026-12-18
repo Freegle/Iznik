@@ -188,6 +188,10 @@ func LoadReachSnapshot(path string) (*Graph, *Overlay, error) {
 	if g.Edges, err = readSlice[Edge](r); err != nil {
 		return nil, nil, err
 	}
+	// The drive-snappable set needs only the nodes and base edges, so it is
+	// built before the overlay arrays are read: its scratch is garbage by then
+	// and does not sit beside them.
+	g.DriveSnappable = computeDriveSnappable(g)
 	if ov.BaseNode, err = readSlice[NodeID](r); err != nil {
 		return nil, nil, err
 	}
@@ -213,12 +217,11 @@ func LoadReachSnapshot(path string) (*Graph, *Overlay, error) {
 		return nil, nil, err
 	}
 
-	// Rebuild what is derived rather than storing it: the grid, and the
+	// Rebuild what is derived rather than storing it: the grid, and (above) the
 	// drive-snappable set (a pure function of the drive edges, computed by the
 	// same code the build uses, so the two cannot drift).
 	n := g.NodeCount()
 	g.Grid = buildGrid(g.Nodes)
-	g.DriveSnappable = computeDriveSnappable(g)
 	// Keep chain table entries only for the nodes the drive graph uses.
 	tc := time.Now()
 	ov.compactChains(endB, offA, offB, g.DriveSnappable)
