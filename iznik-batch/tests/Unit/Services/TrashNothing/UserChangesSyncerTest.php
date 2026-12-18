@@ -583,6 +583,26 @@ class UserChangesSyncerTest extends TestCase
         $this->assertSame(60, (int) UserReplyTime::where('userid', $user->id)->value('replytime'));
     }
 
+    /**
+     * A change row with no date cannot be ordered and must not stop the rest of the feed, or
+     * move the date the run reports: the same guard the ratings feed has.
+     */
+    public function test_a_change_with_no_date_does_not_stop_the_feed_or_move_the_date(): void
+    {
+        $user = $this->tnUser('Pat', [[$this->username('pat') . self::TN_DOMAIN, 1]]);
+        $this->changes = [
+            ['fd_user_id' => $user->id, 'about_me' => 'No date on this one'],
+            ['fd_user_id' => $user->id, 'about_me' => 'This one has a date', 'date' => '2026-10-01T10:05:00'],
+        ];
+
+        [$count, $maxDate] = (new UserChangesSyncer(false, false, 'test-key', self::API_BASE, $this->loki, new TrashNothingRateLimiter(0)))
+            ->sync('2026-10-01T09:00:00Z', '2026-10-01T11:00:00Z');
+
+        $this->assertSame(2, $count);
+        $this->assertSame('2026-10-01T10:05:00', $maxDate);
+        $this->assertSame('This one has a date', UserAboutMe::where('userid', $user->id)->value('text'));
+    }
+
     public function test_dry_run_rename_writes_nothing(): void
     {
         $old = $this->username('old.name');
