@@ -2278,6 +2278,8 @@ func PatchSession(c *fiber.Ctx) error {
 			db.Table("users_logins").
 				Where("userid = ? AND type = ? AND (uid IS NULL OR uid <> ?)", myid, utils.LOGIN_TYPE_NATIVE, uid).
 				Delete(nil)
+
+			endOtherSessions(c, myid)
 		}()
 	}
 
@@ -2391,6 +2393,64 @@ func logLogout(c *fiber.Ctx, myid uint64, sessionId uint64, series uint64) {
 	})
 }
 
+// endOtherSessions signs the member out everywhere except the login series the request is using,
+// so a changed password stops working for anyone who held the old one. The sign-in link key is left
+// alone: it is in every mail already sent. If the current session cannot be identified nothing is
+// ended, since guessing could sign the member out of the device they are using.
+func endOtherSessions(c *fiber.Ctx, myid uint64) {
+	db := database.DBConn
+	sessionId := currentSessionID(c, myid)
+
+	if sessionId == 0 {
+		return
+	}
+
+	var series uint64
+	db.Table("sessions").Select("series").Where("id = ? AND userid = ?", sessionId, myid).Scan(&series)
+
+	if series > 0 {
+		db.Table("sessions").Where("userid = ? AND (series IS NULL OR series <> ?)", myid, series).Delete(nil)
+	} else {
+		db.Table("sessions").Where("userid = ? AND id <> ?", myid, sessionId).Delete(nil)
+	}
+}
+
+// currentSessionID returns the id of the sessions row the request is using, or 0 if it cannot be
+// identified. The server-verified JWT is preferred; the persistent token is the fallback. The row
+// must belong to the member.
+func currentSessionID(c *fiber.Ctx, myid uint64) uint64 {
+	db := database.DBConn
+	var sessionId uint64
+
+	// Prefer the JWT (server-verified). It carries the session row id.
+	if _, sid, _ := user.GetJWTFromRequest(c); sid > 0 {
+		sessionId = sid
+	}
+
+	// A JWT whose session has already gone names nothing to sign out. The web client sends the
+	// Authorization2 token too, and that may name a session that is still live: sign that one out
+	// rather than leave it valid on the server.
+	if sessionId > 0 {
+		var live int64
+		db.Table("sessions").Where("id = ? AND userid = ?", sessionId, myid).Count(&live)
+		if live == 0 {
+			sessionId = 0
+		}
+	}
+
+	// Fall back to the persistent token's id (NOT its series).
+	if sessionId == 0 {
+		if persistent := c.Get("Authorization2"); persistent != "" {
+			var pt auth.PersistentToken
+			if json.Unmarshal([]byte(persistent), &pt) == nil {
+				sessionId = pt.ID
+			}
+		}
+	}
+
+	return sessionId
+}
+
 // DeleteSession logs the user out by destroying their session.
 //
 // @Summary Logout
@@ -2421,33 +2481,7 @@ func DeleteSession(c *fiber.Ctx) error {
 		// into a "delete everything" fallback — the actual cause of #9748 still
 		// failing. The session row id, by contrast, is a small stable integer
 		// that survives a JSON round-trip through the browser intact.
-		var sessionId uint64
-
-		// Prefer the JWT (server-verified). It carries the session row id.
-		if _, sid, _ := user.GetJWTFromRequest(c); sid > 0 {
-			sessionId = sid
-		}
-
-		// A JWT whose session has already gone names nothing to sign out. The web client sends the
-		// Authorization2 token too, and that may name a session that is still live: sign that one out
-		// rather than leave it valid on the server.
-		if sessionId > 0 {
-			var live int64
-			db.Table("sessions").Where("id = ? AND userid = ?", sessionId, myid).Count(&live)
-			if live == 0 {
-				sessionId = 0
-			}
-		}
-
-		// Fall back to the persistent token's id (NOT its series).
-		if sessionId == 0 {
-			if persistent := c.Get("Authorization2"); persistent != "" {
-				var pt auth.PersistentToken
-				if json.Unmarshal([]byte(persistent), &pt) == nil {
-					sessionId = pt.ID
-				}
-			}
-		}
+		sessionId := currentSessionID(c, myid)
 
 		var series uint64
 		if sessionId > 0 {
