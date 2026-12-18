@@ -1,5 +1,27 @@
 # Membership `implicit` flag and `added_origin` enum
 
+Status (2026-12-09): Phases 0 to 4 are built and merged: #1935 (merged 2026-10-30), then the
+TrashNothing ingestion fixes in #1976 (merged 2026-11-03). Phases 5 to 7 are open and tracked by
+#1947 (drop the old columns) and #1948 (retire the backfill commands). Nothing has been dropped.
+`rippled` is still written beside `implicit`, and still used as a column in 21 non-test files of
+`iznik-server-go` and `iznik-batch/app` (counted with `git grep -l -E
+"\brippled\s*(=|<>|!=)|\.rippled\b|\.Rippled\b" -- iznik-server-go iznik-batch/app ':!*_test.go'`).
+The Phase 5 readers still ask `rippled`, or `rippled = 0 AND implicit = 0`. No frontend file reads
+`implicit` or `added_origin`. Two points in this plan are open because of what was built:
+
+- **Contact.** #1976 decides contact per community, and restricts TrashNothing members only
+  (`ModsMayContact` in [modmessaging.go](../iznik-server-go/modmessaging/modmessaging.go)). A ripple
+  member who is not a TrashNothing member can be contacted, and the
+  [moderators' guide](../docs/moderators/managing-members.md) says so. The Phase 0 decision of
+  2026-10-28, that no implicit member can be contacted, was not built. The repository records no
+  later decision about it.
+- **`mod_messaging_allowed`.** `PostIsUnaddressed` in the same package still reads it. The "Post
+  ownership" reader switch in Phase 5 was superseded on 2026-11-08, so Phase 7's drop of the column
+  needs another source for that read. This plan does not name one.
+
+Whether the three backfills ran with `--send` on production, and whether the re-run of the implicit
+copy prints 0, cannot be seen from the repository. #1947 and #1948 both wait on that.
+
 Replace `memberships.rippled` with two columns, and move TrashNothing "didn't opt in" from posts to
 memberships:
 
@@ -7,15 +29,15 @@ memberships:
   community. Changes over time: it clears to 0 when they join, move into the area, or engage.
 - **`added_origin`** (enum): how the membership row was created. Never changes after insert.
 
-Today `rippled` does both jobs: it says how the row was created, and it is cleared when the
-membership becomes ordinary. TN posters who didn't opt in have no membership at all; the
-restriction on them is worked out from `messages_groups.mod_messaging_allowed` on their posts.
+Before #1935, `rippled` did both jobs: it said how the row was created, and it was cleared when
+the membership became ordinary. TN posters who didn't opt in had no membership at all; the
+restriction on them was worked out from `messages_groups.mod_messaging_allowed` on their posts.
 
 The steps are in the order they need to happen. Phases 0 to 4 and TN ingestion's membership
-writes are the current branch; Phases 5 to 7 (switch the reads, drop the obsolete columns and the
-backfill commands) are the next PR. The TN API ingestion fixes needed before it goes live are in
-[2026-10-29-tn-api-ingestion-fixes.md](2026-10-29-tn-api-ingestion-fixes.md), a separate
-PR after that.
+writes shipped in #1935. Phases 5 to 7 (switch the reads, drop the obsolete columns and the
+backfill commands) are open: #1947 and #1948. The TN API ingestion fixes needed before it goes
+live are in [2026-10-29-tn-api-ingestion-fixes.md](2026-10-29-tn-api-ingestion-fixes.md), and
+#1976 built them.
 
 ---
 
@@ -51,6 +73,9 @@ PR after that.
   mail, member standard messages and the ModTools buttons. Replies about the post itself already
   stay with its home community (`PosterMessagingGroups`). Check the held-chat case from 10283
   when doing it, since that was why the restriction was lifted.
+  **As built (2026-12-09):** #1976 restricts TrashNothing members only. A ripple member who is not
+  a TrashNothing member can be contacted, and no later decision about ripple members is recorded in
+  the repository. See the status line.
 - [x] **Contact is decided per group, not per person.** Decided 2026-10-22. Today
   `UsersUnaddressedOnly` lets moderators of every group contact a TN poster if any one of
   their posts was addressed (the "mixed poster" rule). That rule was a bug: whether a group's
@@ -370,7 +395,8 @@ refuses rather than rebuilds if INSTANT is ever unavailable.
 and its [`_migration.sql`](../iznik-batch/database/migrations/2026_10_28_000001_add_implicit_to_memberships_migration.sql).
 
 - [x] `memberships.implicit TINYINT(1) NOT NULL DEFAULT 0`, after `rippled`.
-- [x] Copy existing values, in chunks of 10,000 ids: `implicit = 1` where `rippled = 1`, and
+- [x] Copy existing values, in chunks of 10,000 rows (ids are sparse, so id ranges would mostly be
+  empty), one statement for both directions: `implicit = 1` where `rippled = 1`, and
   `implicit = 0` where `rippled = 0` and the row is not a TN placement.
   - **The copy drifts until Phase 3 ships**, because ripple joins and clears write `rippled`
     alone until then. So it syncs in both directions and can be run again: **re-run the
@@ -414,10 +440,10 @@ run after 2a's SQL (the column goes after `implicit`).
   and selects as `implicit` (`'unknown'` on the Banned list). **Run the SQL before deploying this Go
   API**, or the member lists fail on the missing column.
 - [x] `user.MembershipTable` is what `AddMembership` inserts, so its `AddedOrigin` has
-  `gorm:"default:unknown"`: an unset field would otherwise send `''`, which the ENUM refuses in
-  strict mode. The Go test database is not strict, so a test reading the stored value back is
-  what catches it (`TestAddMembershipLeavesAddedOriginOnTheColumnDefault`, shown red without the
-  tag).
+  `gorm:"default:unknown"`: an unset field would otherwise send `''`. Neither production nor the
+  Go test database is in strict mode, so MySQL would store an empty string with no error. A test
+  reading the stored value back is what catches it
+  (`TestMembershipStructsWithNoOriginStoreUnknown`).
 - [x] `MembershipHistory` (Go) is not changed: nothing reads it, and Phase 3 adds the field when
   it writes it.
 
@@ -427,14 +453,14 @@ run after 2a's SQL (the column goes after `implicit`).
 
 From here on `rippled` and `implicit` are written together, so either can be read.
 
-**3a, the `implicit` writes, done 2026-10-28** (uncommitted): every write of `memberships.rippled`
-now writes `implicit` too, and TN ingestion writes it for unaddressed posts. `added_origin`,
-history rows and join logs for the new TN rows are 3b.
+**3a, the `implicit` writes, done 2026-10-28** (merged in #1935): every write of
+`memberships.rippled` now writes `implicit` too, and TN ingestion writes it for unaddressed posts.
+`added_origin`, history rows and join logs for the new TN rows are 3b.
 
-**3b, the `added_origin` writes, done 2026-10-28** (uncommitted): every insert into `memberships`
+**3b, the `added_origin` writes, done 2026-10-28** (merged in #1935): every insert into `memberships`
 and `memberships_history` sets `added_origin` through `addedorigin.ForInsert` (Go, new package
-`iznik-server-go/addedorigin`) or `Membership::addedOriginForInsert` (batch). Both merges take the
-older row's origin and the lower `implicit`. Not done in 3b: history rows and join logs at the
+`iznik-server-go/addedorigin`) or `Membership::addedOriginForInsert` (batch). Both merges follow
+the one rule in the account merge item below. Not done in 3b: history rows and join logs at the
 sites that write none today, and the TN addressed insert (below).
 
 - [x] ExpandService ripple join: `implicit = 1`, `added_origin = 'rippled'`; history row
@@ -448,11 +474,13 @@ sites that write none today, and the TN addressed insert (below).
 - [x] Mail settings: TN ingestion starts with mail off (changed 2026-10-28). The ripple join
   keeps its inline rule in ExpandService; its `ORDER BY rippled ASC` fallback moves to
   `implicit` with the other readers in Phase 5.
-- [x] Account merge takes the lower `implicit` of the two rows (Phase 1 point 3), and `rippled`
-  the same way. `added_origin` follows the older row, whose `added` is kept; a tie keeps the
-  survivor's. Go `MergeUsersTx` does it in its own UPDATE...JOIN before the `added` one, since
-  MySQL does not promise the order of a multi-table UPDATE's assignments. Batch `User::merge`
-  does it on the model. No "became ordinary" log is written when a merge lowers `implicit`.
+- [x] Account merge gives the merged row a state the writers also make (Phase 1 point 3). An
+  ordinary row on either side makes it ordinary, with the older row's origin. If both are implicit
+  and either is a TN placement, it is a placement. Two ripple joins keep the older row's origin and
+  `rippled` together. The older `added` is kept. Go `MergedMembershipFlags`
+  ([user.go:4244](../iznik-server-go/user/user.go#L4244)) and batch `User::mergedMembershipFlags`
+  hold the rule, and both read the two rows before the `added` date changes. When one side was
+  placed and the other chose the community, the merge writes the "became ordinary" log.
 - [x] Join endpoint ([membership.go:1553](../iznik-server-go/membership/membership.go#L1553)):
   accepts `origin` and sets `added_origin` on the membership and history row (`joinOrigin`).
   **Changed from the plan:** the client may send `manual`, `posted`, `replied` or `signup`, not
@@ -462,7 +490,10 @@ sites that write none today, and the TN addressed insert (below).
   reported). The frontend `joinGroup(userid, groupid, origin)` now takes the origin and still
   sends `manual` for an old API: `GroupHeader` and `explore/join` send `manual`, the reply
   flow `replied`. The ModTools Add Member flow sends none and is a moderator add. The
-  `Group/Joined` log text is unchanged (`Manual`, `Auto` or none), since ModLog reads it.
+  `Group/Joined` log text is unchanged (`Manual`, `Auto` or none), since ModLog reads it. When a
+  member's own request gives an origin, the text follows it (`manual` is `Manual`, anything else
+  `Auto`). A moderator cannot add a TrashNothing account at all: the server refuses with 403
+  ([membership.go:1437](../iznik-server-go/membership/membership.go#L1437)).
 - [x] **`PutUser` takes an `origin` parameter** ([user.go:2182](../iznik-server-go/user/user.go#L2182)).
   Add `Origin string \`json:"origin"\`` to `UserPutRequest`
   ([user.go:2142](../iznik-server-go/user/user.go#L2142)). When the request also has a `groupid`,
@@ -512,12 +543,12 @@ sites that write none today, and the TN addressed insert (below).
     recorder as `sentry`.
 - [x] **TN post ingestion via the API makes the poster a member of the post's origin group.**
   The origin group is the one ingestion works out from the post's own location
-  (`Location::groupsNear()`), the group the post's `rippled_in = 0` row goes on. Today ingestion
-  deliberately creates no membership
-  ([GroupPostIngestionService.php:265](../iznik-batch/app/Services/TrashNothing/Ingestion/GroupPostIngestionService.php#L265)).
-  From now on it must, whether or not the poster consented, so every TN post has a membership
-  behind it. In the same transaction as the post:
-  - **3c status, done 2026-10-28** (uncommitted). `recordMembership` (renamed from
+  (`Location::groupsNear()`), the group the post's `rippled_in = 0` row goes on. (Since
+  2026-11-08 a post that names a community goes on it, wherever the post is, and only a post that
+  names none is placed by location: see `.claude/rules/conventions.md`.) Before #1935 ingestion
+  deliberately created no membership. From then on it does, whether or not the poster consented,
+  so every TN post has a membership behind it. In the same transaction as the post:
+  - **3c status, done 2026-10-28** (merged in #1935). `recordMembership` (renamed from
     `recordImplicitMembership`) still runs after routing and outside the post's transaction, as
     3a decided; the new membership, its history row and its join log are written by
     `insertMembership` in one transaction of their own. Unaddressed: `tn_unaddressed`,
@@ -533,8 +564,8 @@ sites that write none today, and the TN addressed insert (below).
     The missing-field report is `PostSyncer::reportMissingConsentField`, once per `sync()`.
     **With this, TN ingestion no longer needs to wait for the Phase 5 readers** (production
     sequence row 5). It must still go live after the last run of 2a's sync (row 3), which would
-    clear every TN implicit row. Moderator contact for these members is still decided by
-    `messages_groups` until Phase 5.
+    clear every TN implicit row. Moderator contact for these members is decided from the
+    membership since #1976, not from `messages_groups`.
   - **3a status** (`recordImplicitMembership`, run after routing and not in a transaction:
     it logs a failure rather than throwing, so a failed write never leaves the post
     half-routed). Done: the unaddressed insert (`implicit = 1`, shared mail settings, no row for
@@ -593,19 +624,20 @@ idempotent, safe to re-run, with counts printed at the end.
 
 ### 4a. `added_origin` from logs - `memberships:backfill-origin`
 
-**Done 2026-10-28** (uncommitted): `memberships:backfill-origin`
+**Done 2026-10-28** (merged in #1935): `memberships:backfill-origin`
 ([BackfillOriginCommand.php](../iznik-batch/app/Console/Commands/Membership/BackfillOriginCommand.php),
 [MembershipOriginBackfillService.php](../iznik-batch/app/Services/MembershipOriginBackfillService.php)).
 Dry run unless `--send`; `--user`, `--chunk`. Three passes:
 - **Latest joins:** one keyset read of every Group/Joined log through `FORCE INDEX (type)`
-  (Q1's path, minutes), the latest id per pair kept in a temporary table on the write
-  connection. Plain reads, so no locks on `logs`; an `INSERT ... SELECT` would take shared locks
-  on every row it reads. Production has no `(user, groupid)` index on `logs`, and Q8 showed a
-  per-membership lookup through `logs.user` costs hours.
-- **Memberships:** chunks by id of rows still `unknown`, joined to that table and to the log by
-  primary key. `rippled = 1` → `rippled`, else the Phase 0 mapping. The post test is Q3's,
-  one `EXISTS` per ambiguous row (about 650,000). The UPDATE also requires `unknown`, so it never
-  overwrites a value the live code set.
+  (Q1's path, minutes), the latest id, text, actor and time per pair kept in a temporary table on
+  the write connection, so no log is read twice. Plain reads, so no locks on `logs`; an
+  `INSERT ... SELECT` would take shared locks on every row it reads. Production has no
+  `(user, groupid)` index on `logs`, and Q8 showed a per-membership lookup through `logs.user`
+  costs hours.
+- **Memberships:** chunks by id of rows still `unknown`, joined to that table. `rippled = 1` →
+  `rippled`, else the Phase 0 mapping. The post test is Q3's, asked once per chunk for all its
+  users, not once per row (about 650,000 ambiguous rows in all). The UPDATE also requires
+  `unknown`, so it never overwrites a value the live code set.
 - **History:** chunks by id; each chunk reads the join logs in its time window (split where
   rows are more than 10 minutes apart, so a row with an outlying date doesn't widen the read),
   and each row takes the nearest join for its pair within 60 seconds. `rippled = 1` → `rippled`.
@@ -622,7 +654,9 @@ Decisions to check:
   row with `rippled = 1` whose latest join isn't `Rippled`. None of these changes what is written.
 - `ripple:backfill-memberships` was rewritten, not retired: it now flags only when the `Rippled`
   log is the latest Group/Joined row for the pair (any later join, including "became ordinary",
-  skips it), and sets `added_origin = 'rippled'` along with the flag.
+  skips it), and sets `added_origin = 'rippled'` along with the flag. It touches only a row whose
+  origin is already `rippled` or still `unknown`, so a row made again by a command that writes no
+  join log keeps its origin.
 
 - [x] For each membership with `added_origin = 'unknown'`, take the **most recent** `Group/Joined`
   log for `(userid, groupid)`, ignoring `Ripple-created membership became ordinary:` rows, and
@@ -646,8 +680,8 @@ Decisions to check:
     (deployed 08:41 the same day): concurrent `ripple:expand` runs held locks on `logs`, and
     `INSERT INTO logs` failed with 1205 after the membership and history rows had been written.
     Two of the four users were never merged, so a merge doesn't explain them. Three memberships
-    no longer exist. The fourth (56596456) still has `rippled = 1` and maps to `rippled` by the
-    flag. Nothing to handle by hand.
+    no longer exist. The fourth still has `rippled = 1` and maps to `rippled` by the flag.
+    Nothing to handle by hand.
   - **Lesson for Phase 3:** the membership, history and log writes aren't atomic. Write
     `added_origin` on the membership row itself, so the backfill is the last time the origin has
     to be read back from the logs.
@@ -669,10 +703,7 @@ Decisions to check:
       finding each ripple join log under another account. The flag rule handles them. The same
       merge also strands non-ripple memberships without logs; those fall into `unknown`.
     - 1 membership with `rippled = 1` whose latest join was the member's own (NULL text).
-      **Q9 (2026-10-27): not the `ripple:backfill-memberships` misread.** The member (2274888)
-      joined and left group 21324 twice in 2018, and that 2018 join is the latest log on
-      their account. The current membership was added on 2026-08-22 at 12:20:02, the same
-      second as their log-less ripple membership of group 21541 in Q8. It is the same
+      **Q9 (2026-10-27): not the `ripple:backfill-memberships` misread.** The member joined and left one community twice in 2018, and that 2018 join is the latest log on their account. The current membership was added on 2026-08-22, the same second as their log-less ripple membership in Q8. It is the same
       email-verify merge pattern as above, so the flag is correct. Q13 checks it with the
       101.
   - **Rule:** `rippled = 1` now means `added_origin = 'rippled'` whatever the logs say, because
@@ -717,7 +748,8 @@ Decisions to check:
 
 ### 4b. TN memberships from posts - `memberships:backfill-tn`
 
-**Command written 2026-10-29** (uncommitted, **not run**: the Q12 hold below still stands):
+**Command written 2026-10-29** (merged in #1935; the Q12 hold below was lifted the same day, and
+whether it has run with `--send` on production cannot be seen from the repository):
 `memberships:backfill-tn`
 ([BackfillTnCommand.php](../iznik-batch/app/Console/Commands/Membership/BackfillTnCommand.php),
 [TnMembershipBackfillService.php](../iznik-batch/app/Services/TnMembershipBackfillService.php)).
@@ -734,10 +766,9 @@ counts by action, and the two Q6 counts. Decisions to check:
 - **An earlier addressed post does not skip a pair with no membership** (changed 2026-10-29,
   after the backup dry run). Consent lives on the membership. A poster who consented once and
   has no membership now has left since, so being placed back makes a new implicit row, as
-  ingestion does. The backup run had 3 such pairs (37512623 / 21257, 40979027 / 49861,
-  41679318 / 507531), whose posts would otherwise read as addressed after Phase 5. The next run
-  showed two of them were banned, not gone by choice (a ban deletes the row), so only
-  40979027 / 49861 is created; 37512623 / 21257 and 41679318 / 507531 are `skip: banned`.
+  ingestion does. The backup run had 3 such pairs, whose posts would otherwise read as addressed
+  after Phase 5. The next run showed two of them were banned, not gone by choice (a ban deletes
+  the row), so only one is created; the other two are `skip: banned`.
 - **Backup dry run, 2026-10-29, final rules:** 78 pairs from 106 rows. 16 create, 60 leave
   existing, 2 banned, no clears. 62 posters contactable today through the mixed-poster rule;
   per group, 13 pairs lose contact (9 creates, the 2 banned, the 2 ripple joins) and 9 gain it.
@@ -809,7 +840,7 @@ counts by action, and the two Q6 counts. Decisions to check:
     years old (2015 to 2025).
   - **What the backfill would do:** create implicit memberships for 15 pairs (22 rows), skip 50
     pairs that consented, and leave 13 existing memberships alone. Among those 13: one rippled
-    membership (44492943 / 21593) and one Rejected post.
+    membership and one Rejected post.
   - **Q12 (production, 2026-10-29):** unaddressed posts only from 2026-09-25 16:00 to
     2026-09-26 07:00 by `messages.arrival` (Q5's 19:38 end was `messages_groups.arrival`, which
     moves on approval). There are none in the week before or the 33 days after, against 600 to
@@ -839,8 +870,8 @@ counts by action, and the two Q6 counts. Decisions to check:
     the `tnuserid` guard skips nothing. One gap is left: a post handed to an account whose
     Freegle id equalled the poster's TN id also reads as linked, if that account is a TN user
     itself. Only 9 posts have a `fromuser` small enough to be a TN id. Of those, one is a
-    pair 4b would create a membership for (895374 / 506166); the rest already have a
-    membership and are left alone. **Q14b** checks whether any `fromuser` is another
+    pair 4b would create a membership for; the rest already have a membership and are left
+    alone. **Q14b** checks whether any `fromuser` is another
     account's `tnuserid`. If none is, the posters are right and 4b can run. **Q14c** lists any
     stubs that remain, with the ordinary memberships they were given, for the separate
     clean-up.
@@ -870,13 +901,22 @@ counts by action, and the two Q6 counts. Decisions to check:
 
 Go API first, then the batch jobs, then the frontend (see Deploy order).
 
+As of 2026-12-09: the items under "Contact per group" were built in #1976, and are ticked.
+Everything else here is open. "Post ownership" was superseded on 2026-11-08 and is not to be
+built.
+
 This phase also replaces every reader of `messages_groups.mod_messaging_allowed` and of
 `UserIsUnaddressedOnly` / `UsersUnaddressedOnly` with the membership, so that Phase 7 can drop the
-column and the functions. That removes the mixed-poster rule as a side effect. The TN-only
-behaviour changes are in [2026-10-29-tn-api-ingestion-fixes.md](2026-10-29-tn-api-ingestion-fixes.md),
-a separate PR after this work.
+column and the functions. That removes the mixed-poster rule as a side effect, and #1976 did that.
+The TN-only behaviour changes are in
+[2026-10-29-tn-api-ingestion-fixes.md](2026-10-29-tn-api-ingestion-fixes.md), and #1976 built
+them.
 
 ### `implicit` readers (replacing `rippled`)
+
+As of 2026-12-09: none of these reads `implicit` alone yet. The first two items and the held
+chats item belong to the ripple contact restriction, which was not built (see the status line at
+the top). #1976 built the TrashNothing contact rule instead, under "Contact per group" below.
 
 - [ ] Moderator chat: [chatroom.go:446](../iznik-server-go/chat/chatroom.go#L446) via
   `IsRippleOnlyMembership` → an `implicit` check.
@@ -926,19 +966,28 @@ a separate PR after this work.
 
 Contact keys on the membership of the group in question (Phase 0: per group, not per person).
 
-- [ ] Moderator chat: `UserIsUnaddressedOnly` at [chatroom.go:409](../iznik-server-go/chat/chatroom.go#L409).
-- [ ] Member mail and standard messages: the `UserIsUnaddressedOnly` call in
+- [x] Moderator chat: `UserIsUnaddressedOnly` at [chatroom.go:409](../iznik-server-go/chat/chatroom.go#L409).
+  Done in #1976: a new chat is gated by `modmessaging.MayContact` at
+  [chatroom.go:417](../iznik-server-go/chat/chatroom.go#L417).
+- [x] Member mail and standard messages: the `UserIsUnaddressedOnly` call in
   [membership.go](../iznik-server-go/membership/membership.go#L212), and the batch copy
   `userIsUnaddressedOnly` at [ProcessBackgroundTasksCommand.php:616](../iznik-batch/app/Console/Commands/Queue/ProcessBackgroundTasksCommand.php#L616).
-- [ ] Member list contact flag: [membership.go:837-842](../iznik-server-go/membership/membership.go#L837)
+  Done in #1976: `modmessaging.MayContact` at
+  [membership.go:213](../iznik-server-go/membership/membership.go#L213), and the batch copy is
+  `modsMayContact` at [ProcessBackgroundTasksCommand.php:630](../iznik-batch/app/Console/Commands/Queue/ProcessBackgroundTasksCommand.php#L630).
+- [x] Member list contact flag: [membership.go:837-842](../iznik-server-go/membership/membership.go#L837)
   is worked out from the membership row being listed (`implicit`), not from `UsersUnaddressedOnly`.
-- [ ] Remove the mixed-poster rule everywhere it is enforced or described: the "A mixed poster
+  Done in #1976: `MembershipAllowsContact` at
+  [membership.go:861](../iznik-server-go/membership/membership.go#L861).
+- [x] Remove the mixed-poster rule everywhere it is enforced or described: the "A mixed poster
   ... is deliberately NOT restricted" comments in [modmessaging.go](../iznik-server-go/modmessaging/modmessaging.go)
   and [ProcessBackgroundTasksCommand.php:613](../iznik-batch/app/Console/Commands/Queue/ProcessBackgroundTasksCommand.php#L613),
   the "Someone who has ALSO posted normally is a real member" comment at
   [chatroom.go:407](../iznik-server-go/chat/chatroom.go#L407), and any Go, Laravel or Vitest test
   that asserts a mixed poster can be contacted. Changing those tests is the decision being
   carried out; say so in the PR, and give the reason (Phase 0: per group, not per person).
+  Done in #1976: the comments, the functions and their batch copies are gone, and
+  `docs/developers/reference/trashnothing.md` says the rule is gone.
 
 ### Post ownership (replacing `mod_messaging_allowed`)
 
@@ -979,8 +1028,11 @@ membership on that group has `implicit = 1 AND added_origin = 'tn_unaddressed'`.
     ingestion stays off until then.
   - [ ] Before Phase 5 ships, check whether the 2 banned posters' posts from 4b are still live on
     the groups they are banned from, and take them off if so.
-  - [ ] A failed membership write also leaves a post with no membership. It is logged with
-    `Log::error` today; make sure it reaches Sentry.
+  - [x] A failed membership write also leaves a post with no membership. It is logged with
+    `Log::error` today; make sure it reaches Sentry. Done in #1935: `reportFailure`
+    ([GroupPostIngestionService.php:602](../iznik-batch/app/Services/TrashNothing/Ingestion/GroupPostIngestionService.php#L602))
+    sends it to Sentry, and the hourly `tn:reconcile-memberships` writes a membership a failed
+    write left missing.
 
 - [ ] [modmessaging.go](../iznik-server-go/modmessaging/modmessaging.go) and the batch copy at
   [ProcessBackgroundTasksCommand.php:596](../iznik-batch/app/Console/Commands/Queue/ProcessBackgroundTasksCommand.php#L596).
@@ -1030,6 +1082,8 @@ membership on that group has `implicit = 1 AND added_origin = 'tn_unaddressed'`.
   rippling created" to `implicit = 1`.
 - [x] TN members who never chose the group get no mail from it: the membership starts at
   0 / 0 / 0 (changed 2026-10-28; it used to copy the ripple rule). Say so in the PR description.
+  The Stories newsletter, the engage mails and Community News also leave out TrashNothing members,
+  whatever memberships they hold (`User::scopeNotTrashNothing`, added in #1935).
 
 The TN-only side effects (bans, TN's re-subscribe by mail) are in the
 [TN plan](2026-10-29-tn-api-ingestion-fixes.md).
@@ -1045,13 +1099,16 @@ The TN-only side effects (bans, TN's re-subscribe by mail) are in the
   drop it and its write in TN ingestion
   ([GroupPostIngestionService.php:569](../iznik-batch/app/Services/TrashNothing/Ingestion/GroupPostIngestionService.php#L569),
   [PostSyncer.php:259](../iznik-batch/app/Services/TrashNothing/Sync/PostSyncer.php#L259), the
-  `MessageGroup` model cast).
+  `MessageGroup` model cast). As of 2026-12-09 that grep finds readers: `PostIsUnaddressed` and the
+  batch still read the column, ModTools reads the JSON field of that name, and the reader switch
+  that would replace them was superseded (see the status line).
   - [ ] **Keep the record on the `Message/Received` log instead.** Ingestion writes that row at
     [GroupPostIngestionService.php:766](../iznik-batch/app/Services/TrashNothing/Ingestion/GroupPostIngestionService.php#L766)
     (`text` holds the messageid today). Add a `tn_unaddressed` field or similar, so we can still
     count how many more posts the API brings in than the email path did. Before the drop, copy
     every existing `mod_messaging_allowed = 0` row onto its post's `Received` log.
-- [ ] Remove `UsersUnaddressedOnly` / `UserIsUnaddressedOnly` and their batch copies.
+- [x] Remove `UsersUnaddressedOnly` / `UserIsUnaddressedOnly` and their batch copies. Done in
+  #1976: a search of `iznik-server-go` and `iznik-batch/app` finds neither name.
 - [ ] Remove the backfill commands, `memberships:backfill-origin` (4a) and `memberships:backfill-tn`
   (4b), with their tests, once they have run on production. Retire `ripple:backfill-memberships`
   too, if 4a hasn't already.
@@ -1076,6 +1133,11 @@ The TN-only side effects (bans, TN's re-subscribe by mail) are in the
   | 5 | Phase 7 code that no longer reads or writes the dropped columns, the `Received` log copy, then the drop-column SQL | A Go struct that still selects a dropped column fails every query |
   | 6 | The [TN plan](2026-10-29-tn-api-ingestion-fixes.md) | Its fixes have to be in before TN API ingestion goes live |
   | 7 | TN API ingestion back on | Has the 3c guards, so it no longer waits for the Phase 5 readers, but it waits for row 6. Doing 4b first means 4b's dry run reads exactly the 106 rows Q5 and Q14 checked, with no new posts mixed in |
+
+  Which of these steps have been done on production cannot be seen from the repository. The code
+  for rows 1 to 3 and 6 is merged (#1935, #1976). The switch for row 7,
+  `FREEGLE_TN_INGEST_POSTS_VIA_API`, defaults to off in `iznik-batch/.env.example`, and
+  production's setting is not in the repository.
 - **Tests.** For every reader changed, a test with a ripple implicit membership, a TN implicit
   membership, and the same membership after it has been cleared. Run the Go, Laravel, Vitest and
   Playwright suites through the status container. Update the orb if CI test configuration changes.
