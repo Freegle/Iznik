@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { defineComponent, h, KeepAlive, ref, nextTick } from 'vue'
 
 import { useDonationAskModal } from '~/composables/useDonationAskModal'
 
@@ -48,7 +50,10 @@ let outcomeHandler
 const mockBusOn = vi.fn((event, handler) => {
   if (event === 'outcome') outcomeHandler = handler
 })
-vi.stubGlobal('useNuxtApp', () => ({ $bus: { $on: mockBusOn } }))
+const mockBusOff = vi.fn()
+vi.stubGlobal('useNuxtApp', () => ({
+  $bus: { $on: mockBusOn, $off: mockBusOff },
+}))
 
 describe('useDonationAskModal', () => {
   beforeEach(() => {
@@ -60,6 +65,64 @@ describe('useDonationAskModal', () => {
     mockBanditShown.mockResolvedValue(undefined)
     window.localStorage.removeItem('rateappnotagain')
     outcomeHandler = undefined
+  })
+
+  describe('in a page', () => {
+    function mountKept() {
+      const Page = defineComponent({
+        name: 'AskingPage',
+        setup() {
+          useDonationAskModal()
+          return () => h('div')
+        },
+      })
+      const Other = defineComponent({
+        name: 'OtherPage',
+        render: () => h('div'),
+      })
+      const onPage = ref(true)
+      const wrapper = mount(
+        defineComponent({
+          render: () =>
+            h(KeepAlive, null, {
+              default: () => h(onPage.value ? Page : Other),
+            }),
+        })
+      )
+      return { wrapper, onPage }
+    }
+
+    it('does not answer while its page is kept off screen', async () => {
+      const { onPage } = mountKept()
+      onPage.value = false
+      await nextTick()
+
+      await outcomeHandler({ groupid: 1, outcome: 'Taken' })
+
+      expect(mockMiscSet).not.toHaveBeenCalled()
+      expect(mockBanditShown).not.toHaveBeenCalled()
+    })
+
+    it('answers again once its page is back on screen', async () => {
+      const { onPage } = mountKept()
+      onPage.value = false
+      await nextTick()
+      onPage.value = true
+      await nextTick()
+
+      await outcomeHandler({ groupid: 1, outcome: 'Taken' })
+
+      await vi.waitFor(() => expect(mockBanditShown).toHaveBeenCalled())
+    })
+
+    it('stops listening when its page goes away', () => {
+      const { wrapper } = mountKept()
+      const handler = outcomeHandler
+
+      wrapper.unmount()
+
+      expect(mockBusOff).toHaveBeenCalledWith('outcome', handler)
+    })
   })
 
   it('registers an outcome listener on the bus', () => {

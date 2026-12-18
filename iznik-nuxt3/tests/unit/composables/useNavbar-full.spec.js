@@ -343,6 +343,47 @@ describe('useNavbar() — computed properties and actions', () => {
       expect(mockRouterPush).toHaveBeenCalledWith('/chats')
     })
 
+    // Vue Router keeps the previous entry's path in history.state.back.
+    describe('from a chat opened from My Posts', () => {
+      afterEach(() => {
+        window.history.replaceState({}, '')
+      })
+
+      it('goes back to My Posts', async () => {
+        window.history.replaceState({ back: '/myposts' }, '')
+        mockCurrentRoutePath = '/chats/123'
+        const nav = await getNavbar()
+        nav.backButton()
+        expect(mockRouterBack).toHaveBeenCalled()
+        expect(mockRouterPush).not.toHaveBeenCalled()
+      })
+
+      it('goes back to My Posts when it had a query string', async () => {
+        window.history.replaceState({ back: '/myposts?x=1' }, '')
+        mockCurrentRoutePath = '/chats/123'
+        const nav = await getNavbar()
+        nav.backButton()
+        expect(mockRouterBack).toHaveBeenCalled()
+      })
+
+      it('still goes to the chat list from a chat opened anywhere else', async () => {
+        window.history.replaceState({ back: '/browse' }, '')
+        mockCurrentRoutePath = '/chats/123'
+        const nav = await getNavbar()
+        nav.backButton()
+        expect(mockRouterPush).toHaveBeenCalledWith('/chats')
+        expect(mockRouterBack).not.toHaveBeenCalled()
+      })
+
+      it('does not mistake a path that only starts with myposts', async () => {
+        window.history.replaceState({ back: '/mypostsold' }, '')
+        mockCurrentRoutePath = '/chats/123'
+        const nav = await getNavbar()
+        nav.backButton()
+        expect(mockRouterPush).toHaveBeenCalledWith('/chats')
+      })
+    })
+
     it('goes home from the chat list', async () => {
       mockCurrentRoutePath = '/chats'
       const nav = await getNavbar()

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { defineComponent, h, Suspense } from 'vue'
+import { defineComponent, h, Suspense, KeepAlive, ref, nextTick } from 'vue'
 import MyMessageReply from '~/components/MyMessageReply.vue'
 
 // Mock user store
@@ -109,9 +109,11 @@ describe('MyMessageReply', () => {
     mockPush.mockClear()
   })
 
-  // Helper to wrap async component in Suspense
-  async function createWrapper(props = {}) {
-    const TestWrapper = defineComponent({
+  // Helper to wrap async component in Suspense. Pass an onPage ref to put it
+  // under KeepAlive, as on My Posts: false parks it, true shows it again.
+  async function createWrapper(props = {}, onPage = null) {
+    const Reply = defineComponent({
+      name: 'ReplyHost',
       render() {
         return h(Suspense, null, {
           default: () =>
@@ -124,6 +126,19 @@ describe('MyMessageReply', () => {
         })
       },
     })
+    const Elsewhere = defineComponent({
+      name: 'ElsewherePage',
+      render: () => h('div'),
+    })
+    const TestWrapper = onPage
+      ? defineComponent({
+          render() {
+            return h(KeepAlive, null, {
+              default: () => h(onPage.value ? Reply : Elsewhere),
+            })
+          },
+        })
+      : Reply
 
     const wrapper = mount(TestWrapper, {
       global: {
@@ -446,6 +461,69 @@ describe('MyMessageReply', () => {
       // Chat button is inside chat bubble, click propagates
       await wrapper.find('.chat-btn').trigger('click')
       expect(mockPush).toHaveBeenCalled()
+    })
+  })
+
+  describe('coming back from the chat', () => {
+    async function leaveAndReturn(onPage) {
+      onPage.value = false
+      await nextTick()
+      onPage.value = true
+      await nextTick()
+    }
+
+    it('highlights the row the chat was opened from', async () => {
+      const onPage = ref(true)
+      const wrapper = await createWrapper({}, onPage)
+      await wrapper.find('.chat-bubble').trigger('click')
+
+      await leaveAndReturn(onPage)
+
+      expect(wrapper.find('.reply-mobile--returned').exists()).toBe(true)
+    })
+
+    it('stops highlighting when the fade ends', async () => {
+      const onPage = ref(true)
+      const wrapper = await createWrapper({}, onPage)
+      await wrapper.find('.chat-bubble').trigger('click')
+      await leaveAndReturn(onPage)
+
+      await wrapper.find('.reply-mobile').trigger('animationend')
+
+      expect(wrapper.find('.reply-mobile--returned').exists()).toBe(false)
+    })
+
+    it('does not highlight rows whose chat was not opened', async () => {
+      const onPage = ref(true)
+      const wrapper = await createWrapper({}, onPage)
+
+      await leaveAndReturn(onPage)
+
+      expect(wrapper.find('.reply-mobile--returned').exists()).toBe(false)
+    })
+
+    it('does not highlight when the navigation to the chat was stopped', async () => {
+      const onPage = ref(true)
+      const wrapper = await createWrapper({}, onPage)
+      mockPush.mockResolvedValueOnce({ type: 4 })
+      await wrapper.find('.chat-bubble').trigger('click')
+      await flushPromises()
+
+      await leaveAndReturn(onPage)
+
+      expect(wrapper.find('.reply-mobile--returned').exists()).toBe(false)
+    })
+
+    it('highlights only once per opening', async () => {
+      const onPage = ref(true)
+      const wrapper = await createWrapper({}, onPage)
+      await wrapper.find('.chat-bubble').trigger('click')
+      await leaveAndReturn(onPage)
+      await wrapper.find('.reply-mobile').trigger('animationend')
+
+      await leaveAndReturn(onPage)
+
+      expect(wrapper.find('.reply-mobile--returned').exists()).toBe(false)
     })
   })
 

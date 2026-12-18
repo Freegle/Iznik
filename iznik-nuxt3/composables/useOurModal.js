@@ -1,4 +1,5 @@
 import { ref, onMounted, onUnmounted, nextTick, useRouter } from '#imports'
+import { onActivated, onDeactivated } from 'vue'
 
 export function useOurModal(options = {}) {
   // autoShow (default true): show the modal as soon as it mounts. Most modals
@@ -31,7 +32,22 @@ export function useOurModal(options = {}) {
     isShown.value = false
   }
 
+  // On a page kept alive while the member is elsewhere (My Posts), this modal
+  // is not on screen, so it must not stop navigation between other pages.
+  let parked = false
+  onDeactivated(() => {
+    parked = true
+  })
+  onActivated(() => {
+    parked = false
+  })
+
   const unregisterNavigationGuard = useRouter().beforeEach((to, from, next) => {
+    if (parked) {
+      next()
+      return
+    }
+
     if (isShown.value) {
       console.log('GUARD NAV STOPPED')
     } else {
