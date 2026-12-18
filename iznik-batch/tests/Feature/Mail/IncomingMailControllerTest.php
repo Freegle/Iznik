@@ -42,7 +42,8 @@ class IncomingMailControllerTest extends TestCase
 
     public function test_a_transient_database_error_is_answered_503(): void
     {
-        $error = new \PDOException('SQLSTATE[40001]: Deadlock found', 40001);
+        $error = new \PDOException('SQLSTATE[40001]: Deadlock found');
+        (new \ReflectionProperty(\Exception::class, 'code'))->setValue($error, '40001');
         $error->errorInfo = ['40001', 1213, 'Deadlock found when trying to get lock'];
         $service = \Mockery::mock(IncomingMailService::class);
         $service->shouldReceive('route')->andThrow($error);

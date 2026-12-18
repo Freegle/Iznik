@@ -6638,9 +6638,12 @@ class IncomingMailServiceTest extends TestCase
 
     public function test_deadlock_and_lock_timeout_are_transient(): void
     {
-        $deadlock = new \PDOException('Deadlock found', 40001);
+        // A MySQL PDOException carries the SQLSTATE as its code, a string.
+        $deadlock = new \PDOException('Deadlock found');
+        (new \ReflectionProperty(\Exception::class, 'code'))->setValue($deadlock, '40001');
         $deadlock->errorInfo = ['40001', 1213, 'Deadlock found when trying to get lock'];
-        $timeout = new \PDOException('Lock wait timeout', 'HY000');
+        $timeout = new \PDOException('Lock wait timeout');
+        (new \ReflectionProperty(\Exception::class, 'code'))->setValue($timeout, 'HY000');
         $timeout->errorInfo = ['HY000', 1205, 'Lock wait timeout exceeded'];
 
         $this->assertTrue(IncomingMailService::isTransientDatabaseError($deadlock));
