@@ -744,6 +744,8 @@ class GroupPostIngestionService
         bool $modMessagingAllowed,
     ): ?int {
         $this->createFailed = false;
+        // Set once the row is written, so a later failure can take it back.
+        $message = null;
 
         try {
             $type = Message::determineType($subject);
@@ -853,7 +855,6 @@ class GroupPostIngestionService
                 'locationid' => $locationId,
             ]));
 
-            $message = null;
             if (!$this->dryRun) {
                 $message = Message::create($msgData);
                 if (!$message || !$message->id) {
@@ -929,6 +930,8 @@ class GroupPostIngestionService
             return $this->dryRun ? -1 : $messageId;
 
         } catch (\Exception $e) {
+            $this->abandonHalfMadeMessage($message, $postId);
+
             if (str_contains($e->getMessage(), 'Duplicate entry')) {
                 Log::info('TN post ingestion: duplicate messageid, skipping', ['tnpostid' => $postId]);
                 return null;
@@ -941,6 +944,33 @@ class GroupPostIngestionService
             $this->createFailed = true;
 
             return null;
+        }
+    }
+
+    /**
+     * createMessage() has no transaction. A row written before a later step failed would keep the
+     * post id, so every later run would call the post a duplicate and the coverage check would
+     * count it as ingested. It is soft-deleted and gives up the id, so a
+     * later run can create the post again.
+     */
+    private function abandonHalfMadeMessage(?Message $message, string $postId): void
+    {
+        if ($message === null || !$message->id) {
+            return;
+        }
+
+        try {
+            DB::table('messages')->where('id', $message->id)->update([
+                'deleted'   => now(),
+                'tnpostid'  => null,
+                'messageid' => null,
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('TN post ingestion: could not take back a half-made message', [
+                'tnpostid' => $postId,
+                'msgid'    => $message->id,
+                'error'    => $e->getMessage(),
+            ]);
         }
     }
 
