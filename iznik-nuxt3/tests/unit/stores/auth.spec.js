@@ -130,6 +130,12 @@ vi.mock('~/stores/compose', () => ({
   useComposeStore: () => mockCompose,
 }))
 
+const mockChatDraft = vi.hoisted(() => ({ clearAll: vi.fn() }))
+
+vi.mock('~/stores/chatdraft', () => ({
+  useChatDraftStore: () => mockChatDraft,
+}))
+
 const mockFetchBatch = vi.fn()
 vi.mock('~/stores/group', () => ({
   useGroupStore: () => ({ list: {}, fetchBatch: mockFetchBatch }),
@@ -550,6 +556,16 @@ describe('auth store', () => {
       await expect(store.logout()).rejects.toThrow('network down')
 
       expect(exitLogoutMode).toHaveBeenCalled()
+    })
+
+    it('drops unsent chat drafts, so the next person on this device cannot see them', async () => {
+      mockLogin.mockResolvedValue({ jwt: 'jwt', persistent: 'p' })
+      mockFetchv2.mockResolvedValue({ me: { id: 1 }, groups: [] })
+      await store.login({ email: 'a@b.com', password: 'x' })
+
+      await store.logout()
+
+      expect(mockChatDraft.clearAll).toHaveBeenCalledTimes(1)
     })
 
     it('clears the transferable session, so a device restore does not sign us back in', async () => {
