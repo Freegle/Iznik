@@ -6359,7 +6359,7 @@ class IncomingMailServiceTest extends TestCase
         $result = $service->route($this->parser->parse($email, $userEmail, $to));
 
         $this->assertFalse($result->isSaved(), "a failed save was reported as {$result->value}");
-        $this->assertEquals(RoutingResult::ERROR, $result);
+        $this->assertEquals(RoutingResult::FAILURE, $result);
     }
 
     /**
@@ -6416,5 +6416,237 @@ class IncomingMailServiceTest extends TestCase
         $result = $this->service->route($this->parser->parse($email, $replierEmail, $to));
 
         $this->assertEquals(RoutingResult::TO_USER, $result);
+    }
+
+    // ========================================
+    // Deep review round 2, decisions on incoming mail
+    // ========================================
+
+    private function volunteersMail(string $from, string $groupName): ParsedEmail
+    {
+        $to = "{$groupName}-volunteers@groups.ilovefreegle.org";
+        $email = $this->createMinimalEmail([
+            'From' => $from,
+            'To' => $to,
+            'Subject' => 'Is a mattress still wanted?',
+        ], 'Hello, I saw a notice and wondered if you could help.');
+
+        return $this->parser->parse($email, $from, $to);
+    }
+
+    /**
+     * A person we have no account for writes to the volunteers address. Mail that is not
+     * tagged as spam makes the account, as subscribe does, and opens the volunteers chat.
+     */
+    public function test_volunteers_mail_from_an_unknown_sender_creates_the_account_and_opens_the_chat(): void
+    {
+        $group = $this->createTestGroup();
+        $from = $this->uniqueEmail('stranger');
+
+        $result = $this->service->route($this->volunteersMail($from, $group->nameshort));
+
+        $this->assertEquals(RoutingResult::TO_VOLUNTEERS, $result);
+
+        $userId = DB::table('users_emails')->where('email', $from)->value('userid');
+        $this->assertNotNull($userId, 'the sender should have an account now');
+        $this->assertSame(
+            1,
+            DB::table('users_emails')->where('userid', $userId)->where('preferred', 1)->count(),
+            'the address is the account\'s preferred address'
+        );
+        $this->assertNotNull(DB::table('users_emails')->where('email', $from)->value('canon'));
+
+        $chat = DB::table('chat_rooms')
+            ->where('chattype', 'User2Mod')
+            ->where('user1', $userId)
+            ->where('groupid', $group->id)
+            ->first();
+        $this->assertNotNull($chat, 'the volunteers chat should be open');
+        $this->assertTrue(
+            DB::table('chat_messages')->where('chatid', $chat->id)->where('userid', $userId)->exists(),
+            'the message is in the chat'
+        );
+    }
+
+    public function test_volunteers_mail_from_an_unknown_sender_tagged_as_spam_is_dropped(): void
+    {
+        $spamCheck = \Mockery::mock(\App\Services\Mail\Incoming\SpamCheckService::class)->makePartial();
+        $spamCheck->shouldReceive('checkSpamAssassin')->andReturn([15.5, true]);
+        $spamCheck->shouldReceive('checkMessage')->andReturn(null);
+        $service = new IncomingMailService(spamCheck: $spamCheck);
+
+        $group = $this->createTestGroup();
+        $from = $this->uniqueEmail('spammer');
+
+        $result = $service->route($this->volunteersMail($from, $group->nameshort));
+
+        $this->assertEquals(RoutingResult::DROPPED, $result);
+        $this->assertFalse(DB::table('users_emails')->where('email', $from)->exists(), 'no account for spam');
+    }
+
+    public function test_volunteers_mail_from_one_of_our_own_id_addresses_does_not_make_an_account(): void
+    {
+        $group = $this->createTestGroup();
+        $from = 'name-987654321@users.ilovefreegle.org';
+
+        $result = $this->service->route($this->volunteersMail($from, $group->nameshort));
+
+        $this->assertEquals(RoutingResult::DROPPED, $result);
+        $this->assertFalse(DB::table('users_emails')->where('email', $from)->exists());
+    }
+
+    /**
+     * A From of the form name-<id>@users... names no one: the id in it is guessable and a
+     * sender can write any From.
+     */
+    public function test_a_forged_id_address_is_not_taken_as_that_member_for_volunteers_mail(): void
+    {
+        $group = $this->createTestGroup();
+        $member = $this->createTestUser(['email_preferred' => $this->uniqueEmail('victim')]);
+        $this->createMembership($member, $group);
+        $forged = "forged-{$member->id}@users.ilovefreegle.org";
+
+        $result = $this->service->route($this->volunteersMail($forged, $group->nameshort));
+
+        $this->assertEquals(RoutingResult::DROPPED, $result);
+        $this->assertFalse(
+            DB::table('chat_messages')->where('userid', $member->id)->exists(),
+            'nothing is said in the member\'s name'
+        );
+    }
+
+    public function test_a_forged_id_address_is_not_taken_as_that_member_for_a_group_post(): void
+    {
+        [$member, $group] = $this->createPostableUser();
+        $to = $group->nameshort.'@groups.ilovefreegle.org';
+        $forged = "forged-{$member->id}@users.ilovefreegle.org";
+
+        $email = $this->createMinimalEmail([
+            'From' => $forged,
+            'To' => $to,
+            'Subject' => 'OFFER: Something (London)',
+        ], 'Normal message body.');
+
+        $result = $this->service->route($this->parser->parse($email, $forged, $to));
+
+        $this->assertEquals(RoutingResult::DROPPED, $result);
+        $this->assertFalse(DB::table('messages')->where('fromuser', $member->id)->exists());
+    }
+
+    public function test_a_forged_id_address_is_not_taken_as_that_member_for_direct_mail(): void
+    {
+        $recipient = $this->createTestUser(['email_preferred' => $this->uniqueEmail('recipient')]);
+        $victim = $this->createTestUser(['email_preferred' => $this->uniqueEmail('victim')]);
+        $to = "someone-{$recipient->id}@users.ilovefreegle.org";
+        $forged = "forged-{$victim->id}@users.ilovefreegle.org";
+
+        $email = $this->createMinimalEmail([
+            'From' => $forged,
+            'To' => $to,
+            'Subject' => 'Hello',
+        ], 'A message.');
+
+        $result = $this->service->route($this->parser->parse($email, $forged, $to));
+
+        $this->assertEquals(RoutingResult::DROPPED, $result);
+        $this->assertFalse(DB::table('chat_messages')->where('userid', $victim->id)->exists());
+    }
+
+    /** An id in the To address still names the recipient: that is how members are mailed. */
+    public function test_an_id_address_still_names_the_recipient_of_direct_mail(): void
+    {
+        $recipient = $this->createTestUser(['email_preferred' => $this->uniqueEmail('recipient')]);
+        $sender = $this->createTestUser(['email_preferred' => $this->uniqueEmail('sender')]);
+        $senderEmail = $sender->emails->first()->email;
+        $to = "someone-{$recipient->id}@users.ilovefreegle.org";
+
+        $email = $this->createMinimalEmail([
+            'From' => $senderEmail,
+            'To' => $to,
+            'Subject' => 'Hello',
+        ], 'A message.');
+
+        $result = $this->service->route($this->parser->parse($email, $senderEmail, $to));
+
+        $this->assertEquals(RoutingResult::TO_USER, $result);
+    }
+
+    private function postFailingToSave(\Throwable $failure): array
+    {
+        $items = $this->createMock(\App\Services\ItemService::class);
+        $items->method('recordFromSubject')->willThrowException($failure);
+        $service = new IncomingMailService(itemService: $items);
+
+        [$user, $group, $userEmail] = $this->createPostableUser();
+        $to = $group->nameshort.'@groups.ilovefreegle.org';
+        $email = $this->createMinimalEmail([
+            'From' => $userEmail,
+            'To' => $to,
+            'Subject' => 'OFFER: Something (London)',
+        ], 'Normal message body.');
+        $parsed = $this->parser->parse($email, $userEmail, $to);
+
+        return [$service, $parsed, $user];
+    }
+
+    /** A save that fails reports a temporary failure, so Postfix tries the mail again. */
+    public function test_a_group_post_that_fails_to_save_is_a_temporary_failure(): void
+    {
+        [$service, $parsed] = $this->postFailingToSave(new \RuntimeException('forced failure'));
+
+        $result = $service->route($parsed);
+
+        $this->assertEquals(RoutingResult::FAILURE, $result);
+        $this->assertSame(75, $result->getExitCode());
+    }
+
+    /**
+     * The writes are one transaction. The failure comes after the message row is written, and
+     * nothing of it may stay: the retry would meet the row's unique message id.
+     */
+    public function test_a_failed_group_post_leaves_nothing_behind_and_the_retry_saves_it(): void
+    {
+        [$service, $parsed, $user] = $this->postFailingToSave(new \RuntimeException('forced failure'));
+
+        $service->route($parsed);
+
+        $this->assertFalse(DB::table('messages')->where('fromuser', $user->id)->exists(), 'no half-written message');
+        $this->assertFalse(DB::table('messages_groups')->whereIn('msgid', function ($q) use ($user) {
+            $q->select('id')->from('messages')->where('fromuser', $user->id);
+        })->exists());
+
+        $retry = $this->service->route($parsed);
+
+        $this->assertEquals(RoutingResult::PENDING, $retry);
+        $this->assertSame(1, DB::table('messages')->where('fromuser', $user->id)->count());
+    }
+
+    /** A transient database error is thrown on, so the controller answers 503. */
+    public function test_a_transient_database_error_while_saving_a_group_post_is_thrown_on(): void
+    {
+        [$service, $parsed, $user] = $this->postFailingToSave(new \PDOException('MySQL server has gone away', 2006));
+
+        try {
+            $service->route($parsed);
+            $this->fail('the transient error should reach the caller');
+        } catch (\PDOException $e) {
+            $this->assertSame(2006, (int) $e->getCode());
+        }
+
+        $this->assertFalse(DB::table('messages')->where('fromuser', $user->id)->exists());
+    }
+
+    public function test_deadlock_and_lock_timeout_are_transient(): void
+    {
+        $deadlock = new \PDOException('Deadlock found', 40001);
+        $deadlock->errorInfo = ['40001', 1213, 'Deadlock found when trying to get lock'];
+        $timeout = new \PDOException('Lock wait timeout', 'HY000');
+        $timeout->errorInfo = ['HY000', 1205, 'Lock wait timeout exceeded'];
+
+        $this->assertTrue(IncomingMailService::isTransientDatabaseError($deadlock));
+        $this->assertTrue(IncomingMailService::isTransientDatabaseError($timeout));
+        $this->assertTrue(IncomingMailService::isTransientDatabaseError(new \PDOException('gone away', 2006)));
+        $this->assertFalse(IncomingMailService::isTransientDatabaseError(new \RuntimeException('forced failure')));
+        $this->assertFalse(IncomingMailService::isTransientDatabaseError(new \PDOException('Duplicate entry', 23000)));
     }
 }
