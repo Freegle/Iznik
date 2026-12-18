@@ -77,109 +77,82 @@ describe('NewsCommunityEventVolunteerSummary', () => {
     return wrapper
   }
 
+  // One line on the ChitChat page: how many of each, each count a link to its
+  // list. It used to be a card with the first title of each, which took a third
+  // of a phone screen before any post.
   describe('rendering', () => {
-    it('renders summary card when data exists', async () => {
+    it('shows the counts on one line', async () => {
       const wrapper = await createWrapper()
-      expect(wrapper.find('.summary-card').exists()).toBe(true)
+      const row = wrapper.find('.summary-line')
+
+      expect(row.exists()).toBe(true)
+      expect(row.text()).toContain('3 events')
+      expect(row.text()).toContain('2 volunteer roles')
     })
 
-    it('does not render when no events or opportunities', async () => {
+    it('links each count to its list', async () => {
+      const wrapper = await createWrapper()
+
+      expect(wrapper.find('[data-to="/communityevents"]').text()).toBe(
+        '3 events'
+      )
+      expect(wrapper.find('[data-to="/volunteerings"]').text()).toBe(
+        '2 volunteer roles'
+      )
+    })
+
+    it('says 1 event and 1 volunteer role for one of each', async () => {
+      mockForUser.value = [1]
+      mockVolForUser.value = [4]
+      const wrapper = await createWrapper()
+
+      expect(wrapper.find('[data-to="/communityevents"]').text()).toBe(
+        '1 event'
+      )
+      expect(wrapper.find('[data-to="/volunteerings"]').text()).toBe(
+        '1 volunteer role'
+      )
+    })
+
+    it('leaves out a kind there is none of', async () => {
+      mockVolForUser.value = []
+      const wrapper = await createWrapper()
+
+      expect(wrapper.text()).toContain('3 events')
+      expect(wrapper.find('[data-to="/volunteerings"]').exists()).toBe(false)
+      expect(wrapper.find('.summary-sep').exists()).toBe(false)
+    })
+
+    it('does not render when there are no events or opportunities', async () => {
       mockForUser.value = []
       mockVolForUser.value = []
       const wrapper = await createWrapper()
-      expect(wrapper.find('.summary-card').exists()).toBe(false)
+
+      expect(wrapper.find('.summary-line').exists()).toBe(false)
     })
 
-    it('shows calendar icon', async () => {
+    it('shows the calendar icon', async () => {
       const wrapper = await createWrapper()
+
       expect(wrapper.find('.v-icon[data-icon="calendar-alt"]').exists()).toBe(
         true
       )
     })
   })
 
-  describe('header text', () => {
-    it('shows Community Events when events exist', async () => {
-      mockVolForUser.value = []
-      const wrapper = await createWrapper()
-      expect(wrapper.text()).toContain('Community Events')
-    })
-
-    it('shows Volunteer Opportunities when opportunities exist', async () => {
-      mockForUser.value = []
-      const wrapper = await createWrapper()
-      expect(wrapper.text()).toContain('Volunteer Opportunities')
-    })
-
-    it('shows both with ampersand when both exist', async () => {
-      const wrapper = await createWrapper()
-      expect(wrapper.text()).toContain('Community Events')
-      expect(wrapper.text()).toContain('&')
-      expect(wrapper.text()).toContain('Volunteer Opportunities')
-    })
-  })
-
-  describe('community events row', () => {
-    it('renders link to /communityevents', async () => {
-      const wrapper = await createWrapper()
-      const link = wrapper.find('a[data-to="/communityevents"]')
-      expect(link.exists()).toBe(true)
-    })
-
-    it('shows +N more when multiple events', async () => {
-      mockForUser.value = [1, 2, 3]
-      const wrapper = await createWrapper()
-      expect(wrapper.text()).toContain('+2 more')
-    })
-
-    it('does not show +N more for single event', async () => {
-      mockForUser.value = [1]
-      const wrapper = await createWrapper()
-      expect(wrapper.text()).not.toContain('+0 more')
-    })
-  })
-
-  describe('volunteer opportunities row', () => {
-    it('renders link to the /volunteerings list', async () => {
-      const wrapper = await createWrapper()
-      const link = wrapper.find('a[data-to="/volunteerings"]')
-      expect(link.exists()).toBe(true)
-    })
-
-    it('shows +N more when multiple opportunities', async () => {
-      mockVolForUser.value = [4, 5]
-      const wrapper = await createWrapper()
-      expect(wrapper.text()).toContain('+1 more')
-    })
-  })
-
-  describe('data fetching', () => {
-    it('fetches community event list on mount', async () => {
+  describe('data', () => {
+    it('fetches both lists', async () => {
       await createWrapper()
+
       expect(mockCommunityEventStore.fetchList).toHaveBeenCalled()
-    })
-
-    it('fetches volunteering list on mount', async () => {
-      await createWrapper()
       expect(mockVolunteeringStore.fetchList).toHaveBeenCalled()
     })
 
-    it('fetches first event details when events exist', async () => {
-      mockForUser.value = [1, 2]
+    it('does not fetch the details of any one item', async () => {
       await createWrapper()
-      expect(mockCommunityEventStore.fetch).toHaveBeenCalledWith(1)
-    })
 
-    it('fetches first opportunity details when opportunities exist', async () => {
-      mockVolForUser.value = [4, 5]
-      await createWrapper()
-      expect(mockVolunteeringStore.fetch).toHaveBeenCalledWith(4)
-    })
-
-    it('does not fetch event details when no events', async () => {
-      mockForUser.value = []
-      await createWrapper()
       expect(mockCommunityEventStore.fetch).not.toHaveBeenCalled()
+      expect(mockVolunteeringStore.fetch).not.toHaveBeenCalled()
     })
   })
 })

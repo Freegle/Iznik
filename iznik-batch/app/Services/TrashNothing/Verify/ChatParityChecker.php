@@ -53,6 +53,7 @@ class ChatParityChecker
     private const LEFT_TO_EMAIL_REASONS = [
         ChatMessageIngestionService::REASON_AUTO_REPLY_TO_CHAT,
         ChatMessageIngestionService::REASON_AUTO_REPLY,
+        ChatMessageIngestionService::REASON_AUTO_REPLY_LEFT_TO_EMAIL,
     ];
 
     /**

@@ -281,6 +281,16 @@ silent ways to fail, and a unit test with one mounted copy catches neither:
   instead, and keep the request somewhere outside the component (a module-level ref) until the copy
   that opens it is the one on the new page.
 
+## A plain button ignores a scoped border-radius
+
+`assets/css/global.scss` rounds every button that has no `btn` in its class with
+`button:not(.input-group button):not([class*="btn"])`. The `:not()` arguments count towards
+specificity, so that selector is (0,2,2) and beats a scoped single-class rule such as
+`.composer-prompt[data-v-x]` (0,2,0). A pill or round button styled that way renders with the
+global 6px corners, with no warning. Nest the rule under its parent (`.row .chip`, which is
+(0,3,0) once scoped) or give the button a class containing `btn`. Check the computed
+`border-radius` in a browser; a unit test cannot see it.
+
 ## See also
 
 - `docs/developers/` for how the feeds and stores are meant to work.

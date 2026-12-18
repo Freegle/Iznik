@@ -775,6 +775,31 @@ describe('ModChatReview', () => {
     })
   })
 
+  describe('Post is on: long group lists are truncated', () => {
+    const groups = (n) =>
+      Array.from({ length: n }, (_, i) => ({
+        id: i + 1,
+        namedisplay: `G${i + 1}`,
+      }))
+
+    it('shows all names when there are few', () => {
+      const wrapper = mountComponent({ refmsggroups: groups(3) })
+      expect(wrapper.text()).toContain('G1, G2, G3')
+      expect(wrapper.text()).not.toContain('more')
+    })
+
+    it('truncates with "and N more" and expands on click', async () => {
+      const wrapper = mountComponent({ refmsggroups: groups(10) })
+      expect(wrapper.text()).toContain('G1, G2, G3')
+      expect(wrapper.text()).not.toContain('G4')
+      const link = wrapper.findAll('a').find((a) => a.text() === 'and 7 more')
+      expect(link).toBeTruthy()
+      await link.trigger('click')
+      expect(wrapper.text()).toContain('G10')
+      expect(wrapper.text()).toContain('show fewer')
+    })
+  })
+
   describe('User2Mod: To: position shows chatroom name', () => {
     beforeEach(() => {
       // Override byChatId to return a User2Mod chatroom with a name

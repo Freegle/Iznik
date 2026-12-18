@@ -56,6 +56,7 @@ class TNSyncCommand extends Command
     // The feeds whose failure holds the stored date, as the alert names them.
     private const FEED_RATINGS = 'ratings';
     private const FEED_USER_CHANGES = 'user changes';
+    private const FEED_POSTS = 'posts';
     private const FEED_CHAT_MESSAGES = 'chat messages';
 
     // A feed that cannot be read holds the stored date. Sentry hears once the hold has lasted
@@ -184,6 +185,12 @@ class TNSyncCommand extends Command
                     ]);
                     [$postsProcessed, $postsMaxDate] = $postSyncer->sync($from, $to);
                     $postsStalledAt = $postSyncer->stalledAt();
+                    // A page that could not be read (an error, or the limiter holding every TN
+                    // request after a 429 from any process) leaves posts this run never saw, so
+                    // the date ratings and user changes reached must not be stored past them.
+                    if ($postSyncer->fetchFailed()) {
+                        $failedFeeds[] = self::FEED_POSTS;
+                    }
                     if ($postsMaxDate && (!$maxChangeDate || $postsMaxDate > $maxChangeDate)) {
                         $maxChangeDate = $postsMaxDate;
                     }

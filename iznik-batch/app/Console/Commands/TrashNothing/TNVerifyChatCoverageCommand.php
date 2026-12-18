@@ -12,6 +12,7 @@ use App\Services\TrashNothing\Ingestion\TnChatMessage;
 use App\Services\TrashNothing\Sync\ChatMessageSyncer;
 use App\Services\TrashNothing\Verify\ChatEmailInventory;
 use App\Services\TrashNothing\Verify\HeaderChatEmailMatcher;
+use App\Services\TrashNothing\Verify\TnEmailRoutingGate;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -19,7 +20,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
  * After the chat cutover: every TN member's chat email the incoming archive kept, of a kind the
- * cutover moved, must have been written from TN's chat-messages feed (a chat_messages_tn row for
+ * cutover moved and that the gate kept from the email path (outcome SkippedTnApi), must have been written from TN's chat-messages feed (a chat_messages_tn row for
  * the record it pairs with) or decided on purpose (a note in DeliberateSkips). The email path no
  * longer routes that mail, so a miss is a message nobody received. Mail that names no feed record
  * stays on email and is only counted: if TN stopped sending the header, all of it would be, and the
@@ -72,12 +73,19 @@ class TNVerifyChatCoverageCommand extends Command
         }
 
         $kinds = ChatMessageSyncer::cutOverKinds();
-        $counts = ['emails' => 0, 'covered' => 0, 'decided' => 0, 'not_moved' => 0, 'no_feed_record' => 0, 'missing' => 0, 'backfilled' => 0];
+        $counts = ['emails' => 0, 'covered' => 0, 'decided' => 0, 'not_moved' => 0, 'no_feed_record' => 0, 'missing' => 0, 'backfilled' => 0, 'routed_by_email' => 0];
 
         // Not moved: the email path still writes these.
         $moved = array_filter($emails['entries'], fn ($entry) => in_array($entry['kind'], $kinds, true));
         $counts['emails'] = count($emails['entries']);
         $counts['not_moved'] = $counts['emails'] - count($moved);
+
+        // Only mail the gate kept from the email path is the feed's to write. The rest was routed: mail
+        // that arrived before the flag was turned on, within the window, and the email path wrote it.
+        // Expecting a row for it would read it as missing, and the backfill would deliver it twice.
+        $skipped = array_filter($moved, fn ($entry) => $entry['outcome'] === TnEmailRoutingGate::OUTCOME_SKIPPED);
+        $counts['routed_by_email'] = count($moved) - count($skipped);
+        $moved = $skipped;
         $counts['no_feed_record'] = $emails['stats']['no_feed_record'];
         if ($counts['no_feed_record'] > 0) {
             $this->line("  left to email, naming no feed record: {$counts['no_feed_record']}");

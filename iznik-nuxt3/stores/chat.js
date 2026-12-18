@@ -29,6 +29,28 @@ const DUP_WINDOW_MS = 15 * 1000
 // Counts fetchReviewChatsMT calls, so a load overtaken by a newer one can tell.
 let reviewFetchSeq = 0
 
+// Per chat: how many message fetches have started, and the newest one whose answer was kept. A
+// fetch that comes back after a newer one has been kept is older data and is not stored.
+const messageFetchStarted = {}
+const messageFetchKept = {}
+
+// The timer of the next chat poll. The layout starts a poll each time it is mounted, so a second
+// start must replace the pending timer rather than add a second loop.
+let chatPollTimer = null
+let moderatorCountTimer = null
+
+// The list answer carries the unread count and status, which change without the last message
+// changing: a chat read on another device, or one blocked here. Replace the stored entry when any
+// of them differs, and leave an identical one alone to avoid reactivity churn.
+function listEntryChanged(existing, listed) {
+  return (
+    !existing ||
+    existing.lastdate !== listed.lastdate ||
+    existing.unseen !== listed.unseen ||
+    existing.status !== listed.status
+  )
+}
+
 // The load of the next review page in progress, so a second request for it joins this one.
 let reviewMoreInFlight = null
 
@@ -126,10 +148,7 @@ export const useChatStore = defineStore('chat', {
         chatrooms.forEach((c) => {
           // If we already have the chat with this date then don't set it - this avoids reactivity causing a slew of
           // component updates for no good reason.
-          if (
-            !this.listByChatId[c.id] ||
-            this.listByChatId[c.id].lastdate !== c.lastdate
-          ) {
+          if (listEntryChanged(this.listByChatId[c.id], c)) {
             this.listByChatId[c.id] = c
           }
         })
@@ -191,7 +210,8 @@ export const useChatStore = defineStore('chat', {
 
       // Continuously check for updated chats. Would be nice if this was event driven instead but requires server work.
       // No need to clear the timeout. The try/catch ensures we always reach this point.
-      setTimeout(this.fetchLatestChatsMT, 30000)
+      if (moderatorCountTimer) clearTimeout(moderatorCountTimer)
+      moderatorCountTimer = setTimeout(this.fetchLatestChatsMT, 30000)
     },
     async fetchReviewChatsMT(id, params) {
       // The review page reloads whenever its count rises, so a second load can
@@ -334,10 +354,7 @@ export const useChatStore = defineStore('chat', {
       chats.forEach((c) => {
         // If we already have the chat with this date then don't set it - this avoids reactivity causing a slew of
         // component updates for no good reason.
-        if (
-          !this.listByChatId[c.id] ||
-          this.listByChatId[c.id].lastdate !== c.lastdate
-        ) {
+        if (listEntryChanged(this.listByChatId[c.id], c)) {
           this.listByChatId[c.id] = c
         }
       })
@@ -373,7 +390,16 @@ export const useChatStore = defineStore('chat', {
       let messages = []
       const miscStore = useMiscStore() // MT
       const params = miscStore.modtools ? { modtools: true } : {}
+      const started = (messageFetchStarted[id] =
+        (messageFetchStarted[id] || 0) + 1)
       messages = await api(this.config).chat.fetchMessages(id, params)
+
+      // A newer fetch of this chat has already been kept, so this answer is older than what we
+      // hold. Storing it would drop a message that has since arrived or been sent.
+      if (started < (messageFetchKept[id] || 0)) {
+        return dedupeRetriedChatMessages(messages)
+      }
+      messageFetchKept[id] = started
 
       // Drop retry-duplicate rows (see dedupeRetriedChatMessages) so a message
       // sent once over a flaky connection never shows twice.
@@ -421,6 +447,7 @@ export const useChatStore = defineStore('chat', {
 
       if (chat?.unseen > 0) {
         // Cheat and set the value in the store, which makes it look like it worked very rapidly.
+        const unseen = chat.unseen
         this.listByChatId[id].unseen = 0
 
         // Use lastmsg from the chat data. Fall back to the highest message
@@ -432,7 +459,16 @@ export const useChatStore = defineStore('chat', {
         }
 
         if (lastmsg) {
-          await api(this.config).chat.markRead(id, lastmsg, false)
+          try {
+            await api(this.config).chat.markRead(id, lastmsg, false)
+          } catch (e) {
+            // The server did not record the read, so the chat is still unread. Showing it as read
+            // would also stop the next focus retrying, which only runs for a chat with unread messages.
+            if (this.listByChatId[id]?.unseen === 0) {
+              this.listByChatId[id].unseen = unseen
+            }
+            throw e
+          }
         }
       }
     },
@@ -709,7 +745,8 @@ export const useChatStore = defineStore('chat', {
         }
       }
 
-      setTimeout(this.pollForChatUpdates, 30000)
+      if (chatPollTimer) clearTimeout(chatPollTimer)
+      chatPollTimer = setTimeout(this.pollForChatUpdates, 30000)
     },
     async rsvp(id, roomid, value) {
       await api(this.config).chat.rsvp(id, roomid, value)

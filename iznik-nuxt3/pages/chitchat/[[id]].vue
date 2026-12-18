@@ -22,16 +22,38 @@
             :chats="me.expectedchats"
           />
 
-          <!-- Mobile-optimized composer -->
+          <!-- On a phone the post box is one line until tapped, so the first
+               posts are in view; on a large screen it is always open. -->
           <div v-if="!id" class="composer-section">
-            <div class="composer-card">
-              <div class="composer-header">
+            <div
+              v-if="!showFullComposer"
+              class="composer-card composer-collapsed"
+            >
+              <button
+                type="button"
+                class="composer-prompt"
+                @click="openComposer(false)"
+              >
+                What's on your mind?
+              </button>
+              <button
+                type="button"
+                class="composer-camera"
+                aria-label="Post a photo"
+                @click="openComposer(true)"
+              >
+                <v-icon icon="camera" />
+              </button>
+            </div>
+            <div v-else class="composer-card">
+              <div v-if="!compact" class="composer-header">
                 <v-icon icon="comments" class="header-icon" />
                 <span class="header-title">Start a conversation</span>
               </div>
               <div class="composer-content">
                 <AutoHeightTextarea
                   id="startThread"
+                  ref="composerTextarea"
                   v-model="startThread"
                   rows="2"
                   max-rows="8"
@@ -98,8 +120,51 @@
               </div>
             </div>
 
+            <div v-if="compact" class="filter-chips">
+              <button
+                type="button"
+                class="filter-chip filter-chip--distance"
+                :aria-expanded="showDistance ? 'true' : 'false'"
+                aria-controls="chitchat-distance-section"
+                @click="showDistance = !showDistance"
+              >
+                <v-icon icon="map-marker-alt" class="filter-chip__icon" />
+                {{ distanceLabel }}
+                <v-icon
+                  :icon="showDistance ? 'chevron-up' : 'chevron-down'"
+                  class="filter-chip__caret"
+                />
+              </button>
+              <button
+                v-if="chitChatMod"
+                type="button"
+                class="filter-chip filter-chip--newsletters"
+                :class="{ 'filter-chip--on': allNewsletters }"
+                :aria-pressed="allNewsletters ? 'true' : 'false'"
+                @click="allNewsletters = !allNewsletters"
+              >
+                <v-icon icon="newspaper" class="filter-chip__icon" />
+                All newsletters
+              </button>
+              <button
+                v-if="unreadCount"
+                type="button"
+                class="markallread-btn ms-auto"
+                @click="markAllRead"
+              >
+                <v-icon icon="check-double" class="me-1" />Mark
+                {{ unreadCount }} read
+              </button>
+            </div>
+
             <!-- Location filter -->
-            <div class="filter-section">
+            <!-- v-show, not v-if: the slider tidies up older distance
+                 settings when it mounts, which must still happen on a phone. -->
+            <div
+              v-show="!compact || showDistance"
+              id="chitchat-distance-section"
+              class="filter-section"
+            >
               <div class="filter-row">
                 <DistanceSliderRow
                   id="chitchat-distance"
@@ -113,7 +178,7 @@
                      any one feed, so there is otherwise no way to review what is
                      going out nationally. -->
                 <b-form-checkbox
-                  v-if="chitChatMod"
+                  v-if="chitChatMod && !compact"
                   v-model="allNewsletters"
                   class="filter-newsletters"
                 >
@@ -130,7 +195,7 @@
 
           <!-- Only offered when there is something to clear, and only on the feed itself
                (not a single thread), where "all" has an obvious meaning. -->
-          <div v-if="!id && unreadCount" class="markallread-row">
+          <div v-if="!id && unreadCount && !compact" class="markallread-row">
             <button type="button" class="markallread-btn" @click="markAllRead">
               <v-icon icon="check-double" class="me-1" />
               Mark all {{ unreadCount }} read
@@ -212,6 +277,7 @@ import MessageListUpToDate from '~/components/MessageListUpToDate.vue'
 import { untwem } from '~/composables/useTwem'
 import { useRoute } from '#imports'
 import {
+  BROWSE_MINUTES_MAX,
   SYSTEMROLE_ADMIN,
   SYSTEMROLE_MODERATOR,
   SYSTEMROLE_SUPPORT,
@@ -322,6 +388,65 @@ const threadhead = ref(null)
 const loadingThread = ref(false)
 const infiniteId = ref(new Date().getTime())
 const giveAsk = ref(null)
+const composerTextarea = ref(null)
+
+// Phones and small tablets: the same sizes that get the events line instead of
+// the sidebars. The breakpoint arrives a moment after the page draws, so until
+// then ask the browser directly; otherwise a phone would draw the large-screen
+// layout and then fold it up. 991.98px is where Bootstrap's lg starts.
+const compact = computed(() => {
+  const breakpoint = miscStore.breakpoint
+  if (breakpoint) {
+    return ['xs', 'sm', 'md'].includes(breakpoint)
+  }
+
+  return Boolean(
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(max-width: 991.98px)')?.matches
+  )
+})
+const composerOpen = ref(false)
+
+// The box stays open while it holds anything, so a tablet turned from
+// landscape to portrait does not hide typed text or drop a photo.
+const showFullComposer = computed(
+  () =>
+    !compact.value ||
+    composerOpen.value ||
+    Boolean(startThread.value?.trim()) ||
+    uploading.value ||
+    Boolean(imageid.value)
+)
+const showDistance = ref(false)
+
+function openComposer(withPhoto) {
+  composerOpen.value = true
+
+  if (withPhoto) {
+    photoAdd()
+  } else {
+    nextTick(() => composerTextarea.value?.focus?.())
+  }
+}
+
+// What the distance button says. newsfeedarea is the radius the feed uses, 0
+// meaning anywhere; newsfeedMinutes is the travel time the slider saved it
+// from. An older setting has a radius and no travel time.
+const distanceLabel = computed(() => {
+  const settings = me.value?.settings
+  if (!settings?.newsfeedarea) {
+    return 'Anywhere'
+  }
+
+  const minutes = settings.newsfeedMinutes
+  if (typeof minutes === 'number' && minutes > 0) {
+    return minutes >= BROWSE_MINUTES_MAX
+      ? 'Anywhere'
+      : `Up to ${minutes} min away`
+  }
+
+  return 'Nearby'
+})
 
 // The travel-time slider (DistanceSliderRow axis="chitchat") owns writes: it
 // persists the minutes plus the derived crow radius into newsfeedarea, which
@@ -543,8 +668,13 @@ async function postIt() {
 
     await newsfeedStore.send(msg, null, null, imageid.value)
 
-    // Clear the textarea now it's sent.
+    // Clear the textarea now it's sent, and on a phone fold the box back to
+    // one line so the new post is in view.
     startThread.value = null
+    if (compact.value) {
+      composerOpen.value = false
+      uploading.value = false
+    }
 
     // And any image id
     imageid.value = null
@@ -876,7 +1006,82 @@ if (me.value) {
   }
 }
 
+// The one-line post box on a phone. The buttons are nested under their row on
+// purpose: global.scss rounds every plain button with a selector that outranks
+// a lone scoped class, so a single-class rule here loses its border-radius.
+.composer-collapsed {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.composer-collapsed .composer-prompt {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: white;
+  border: 1px solid $color-gray-4;
+  border-radius: 1.5rem;
+  padding: 0.5rem 0.875rem;
+  font-size: 1rem;
+  color: var(--color-gray-600);
+  cursor: text;
+}
+
+.composer-collapsed .composer-camera {
+  flex: 0 0 auto;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  border: none;
+  background: var(--color-gray-200);
+  color: var(--color-gray-900);
+}
+
 // Filter section
+.filter-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  background: white;
+  padding: 0.375rem 0.75rem;
+  box-shadow: var(--shadow-sm);
+  border-top: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+.filter-chips .filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  background: white;
+  border: 1px solid $color-gray-4;
+  border-radius: 1rem;
+  padding: 0.25rem 0.75rem;
+  font-size: 0.875rem;
+  color: $color-gray--darker;
+  white-space: nowrap;
+
+  &__icon {
+    color: $color-success;
+  }
+
+  &__caret {
+    font-size: 0.75rem;
+  }
+
+  &--on {
+    background: $color-success;
+    border-color: $color-success;
+    color: white;
+
+    .filter-chip__icon {
+      color: white;
+    }
+  }
+}
+
 .markallread-row {
   display: flex;
   justify-content: flex-end;

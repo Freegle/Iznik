@@ -1444,4 +1444,137 @@ describe('chat store', () => {
       expect(store.messages[7].map((m) => m.id)).toEqual([1])
     })
   })
+
+  describe('deep review: unread badge, stale fetches and poll loops', () => {
+    it('puts the unread count back when the server refuses the read, so the next focus retries', async () => {
+      const store = useChatStore()
+      store.config = {}
+      store.listByChatId[5] = { id: 5, unseen: 3, lastmsg: 100 }
+      mockMarkRead.mockRejectedValueOnce(new Error('refused'))
+
+      await expect(store.markRead(5)).rejects.toThrow('refused')
+
+      expect(store.listByChatId[5].unseen).toBe(3)
+
+      await store.markRead(5)
+
+      expect(mockMarkRead).toHaveBeenCalledTimes(2)
+      expect(store.listByChatId[5].unseen).toBe(0)
+    })
+
+    it('takes a changed unseen count from the list when the last message has not changed', async () => {
+      // Read on another device: the last message is the same, only the count moved.
+      const store = useChatStore()
+      store.config = {}
+      store.listByChatId[1] = {
+        id: 1,
+        lastdate: '2026-01-01',
+        unseen: 3,
+        status: 'Online',
+      }
+      mockListChats.mockResolvedValue([
+        { id: 1, lastdate: '2026-01-01', unseen: 0, status: 'Online' },
+      ])
+
+      await store.fetchChats()
+
+      expect(store.listByChatId[1].unseen).toBe(0)
+      expect(store.unreadCount).toBe(0)
+    })
+
+    it('stops counting a chat that has been blocked since it was last listed', async () => {
+      const store = useChatStore()
+      store.config = {}
+      store.listByChatId[1] = {
+        id: 1,
+        lastdate: '2026-01-01',
+        unseen: 2,
+        status: 'Online',
+      }
+      expect(store.unreadCount).toBe(2)
+      mockListChats.mockResolvedValue([
+        { id: 1, lastdate: '2026-01-01', unseen: 2, status: 'Blocked' },
+      ])
+
+      await store.fetchChats()
+
+      expect(store.listByChatId[1].status).toBe('Blocked')
+      expect(store.unreadCount).toBe(0)
+    })
+
+    it('does not let an older, slower message fetch overwrite a newer one', async () => {
+      const store = useChatStore()
+      store.config = {}
+      const first = {
+        id: 1,
+        userid: 8,
+        type: 'Default',
+        message: 'one',
+        date: '2026-07-15T10:00:00Z',
+      }
+      const second = {
+        id: 2,
+        userid: 9,
+        type: 'Default',
+        message: 'two',
+        date: '2026-07-15T10:05:00Z',
+      }
+      let resolveOlder
+      mockFetchMessages.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOlder = resolve
+          })
+      )
+      mockFetchMessages.mockResolvedValueOnce([first, second])
+
+      const older = store.fetchMessages(5)
+      await store.fetchMessages(5)
+      expect(store.messages[5].map((m) => m.id)).toEqual([1, 2])
+
+      resolveOlder([first])
+      await older
+
+      expect(store.messages[5].map((m) => m.id)).toEqual([1, 2])
+    })
+
+    it('runs one poll chain however many times the poll is started', async () => {
+      // The layout starts the poll each time it is mounted; each start must not add a loop.
+      vi.useFakeTimers()
+      const store = useChatStore()
+      store.config = {}
+      store.route = { path: '/', query: {} }
+      mockListChats.mockResolvedValue([])
+
+      await store.pollForChatUpdates()
+      await store.pollForChatUpdates()
+      await store.pollForChatUpdates()
+      mockListChats.mockClear()
+
+      await vi.advanceTimersByTimeAsync(30000)
+
+      expect(mockListChats).toHaveBeenCalledTimes(1)
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    })
+
+    it('runs one moderator count chain however many times it is started', async () => {
+      vi.useFakeTimers()
+      const store = useChatStore()
+      store.config = {}
+      store.currentCountMT = 0
+      mockUnseenCountMT.mockResolvedValue(0)
+
+      await store.fetchLatestChatsMT()
+      await store.fetchLatestChatsMT()
+      await store.fetchLatestChatsMT()
+      mockUnseenCountMT.mockClear()
+
+      await vi.advanceTimersByTimeAsync(30000)
+
+      expect(mockUnseenCountMT).toHaveBeenCalledTimes(1)
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    })
+  })
 })

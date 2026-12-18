@@ -246,3 +246,144 @@ func (e *ReachEngine) arrivalAtBaseNodeStored(lbl *ReachLabels, v NodeID) float3
 	}
 	return best
 }
+
+// ViewLabels validates a stored blob exactly as DecodeLabels does, but keeps
+// the bytes instead of building the dense per-leaf arrays. The returned labels
+// answer arrivals by reading the blob in place (blobJunctionArrival), so a
+// cached label costs its stored size, not the size of every entry in every
+// region it touches. The caller must not change b afterwards.
+func (e *ReachEngine) ViewLabels(b []byte) (*ReachLabels, error) {
+	if len(b) < 4+8+4+4+4+2 || string(b[:4]) != labelsMagic {
+		return nil, fmt.Errorf("bad labels magic")
+	}
+	p := 4
+	if fp := binary.LittleEndian.Uint64(b[p:]); fp != e.partFP {
+		return nil, fmt.Errorf("labels were computed against a different partition build (re-run ripple:backfill-reach-labels --all after a partition rebuild)")
+	}
+	p += 8
+	lbl := &ReachLabels{blob: b}
+	lbl.T = math.Float32frombits(binary.LittleEndian.Uint32(b[p:]))
+	lbl.originChain = NodeID(binary.LittleEndian.Uint32(b[p+4:]))
+	lbl.seedBase = math.Float32frombits(binary.LittleEndian.Uint32(b[p+8:]))
+	p += 12
+	nSeeds := int(binary.LittleEndian.Uint16(b[p:]))
+	p += 2
+	if p+nSeeds*8 > len(b) {
+		return nil, fmt.Errorf("truncated seeds")
+	}
+	p += nSeeds * 8
+	if p+4 > len(b) {
+		return nil, fmt.Errorf("truncated region count")
+	}
+	nRegions := int(binary.LittleEndian.Uint32(b[p:]))
+	p += 4
+	if nRegions > (len(b)-p)/7 {
+		return nil, fmt.Errorf("truncated region header")
+	}
+	// Region start offsets, for a binary search by leaf. The encoder writes
+	// regions in ascending leaf order, and so does every accepted blob. A blob
+	// too long for 16-bit offsets is read by scanning instead.
+	indexed := len(b) <= math.MaxUint16
+	var offs []uint16
+	if indexed {
+		offs = make([]uint16, 0, nRegions)
+	}
+	lastLeaf := int32(-1)
+	for r := 0; r < nRegions; r++ {
+		if p+7 > len(b) {
+			return nil, fmt.Errorf("truncated region header")
+		}
+		if indexed {
+			offs = append(offs, uint16(p))
+		}
+		leaf := int32(binary.LittleEndian.Uint32(b[p:]))
+		n := int(binary.LittleEndian.Uint16(b[p+5:]))
+		p += 7
+		if leaf < 0 || int(leaf) >= len(e.Part.LeafNodes) {
+			return nil, fmt.Errorf("label leaf %d out of range (artifact mismatch?)", leaf)
+		}
+		if leaf <= lastLeaf {
+			return nil, fmt.Errorf("label regions out of order or repeated at leaf %d", leaf)
+		}
+		lastLeaf = leaf
+		nEnt := len(e.RM.LeafEntries(leaf))
+		if p+n*6 > len(b) {
+			return nil, fmt.Errorf("truncated entries")
+		}
+		prevEi := -1
+		for i := 0; i < n; i++ {
+			ei := int(binary.LittleEndian.Uint16(b[p+i*6:]))
+			if ei >= nEnt {
+				return nil, fmt.Errorf("entry index out of range for leaf %d", leaf)
+			}
+			if ei <= prevEi {
+				return nil, fmt.Errorf("entries out of order or repeated for leaf %d", leaf)
+			}
+			prevEi = ei
+		}
+		p += n * 6
+	}
+	if indexed {
+		lbl.blobOffs = offs
+	}
+	return lbl, nil
+}
+
+// blobJunctionArrival is the stored-blob form of the region step of
+// junctionArrivalM: the best arrival at overlay index oi through the entries
+// the blob recorded for oi's leaf, starting from best/bestM. The blob was
+// checked by ViewLabels, so every offset below is in range.
+func (e *ReachEngine) blobJunctionArrival(lbl *ReachLabels, leaf int32, oi uint32, best, bestM float32) (float32, float32) {
+	b := lbl.blob
+	p := blobRegion(lbl, leaf)
+	if p < 0 {
+		return best, bestM
+	}
+	n := int(binary.LittleEndian.Uint16(b[p+5:]))
+	p += 7
+	t := e.tables.get(e, leaf)
+	li, in := t.localOf[oi]
+	if !in {
+		return best, bestM
+	}
+	for i := 0; i < n; i++ {
+		ei := int(binary.LittleEndian.Uint16(b[p+i*6:]))
+		arr := math.Float32frombits(binary.LittleEndian.Uint32(b[p+i*6+2:]))
+		if d := t.dist[ei][li]; d != f32Inf && arr+d < best {
+			best = arr + d
+			bestM = f32Inf
+		}
+	}
+	return best, bestM
+}
+
+// blobRegion returns the offset of leaf's region header in the blob, or -1.
+func blobRegion(lbl *ReachLabels, leaf int32) int {
+	b := lbl.blob
+	if offs := lbl.blobOffs; offs != nil {
+		lo, hi := 0, len(offs)
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if int32(binary.LittleEndian.Uint32(b[offs[mid]:])) < leaf {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		if lo < len(offs) && int32(binary.LittleEndian.Uint32(b[offs[lo]:])) == leaf {
+			return int(offs[lo])
+		}
+		return -1
+	}
+	p := 4 + 8 + 12
+	p += 2 + int(binary.LittleEndian.Uint16(b[p:]))*8
+	nRegions := int(binary.LittleEndian.Uint32(b[p:]))
+	p += 4
+	for r := 0; r < nRegions; r++ {
+		if int32(binary.LittleEndian.Uint32(b[p:])) == leaf {
+			return p
+		}
+		p += 7 + int(binary.LittleEndian.Uint16(b[p+5:]))*6
+	}
+	return -1
+}
