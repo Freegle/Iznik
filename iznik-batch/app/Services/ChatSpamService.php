@@ -136,7 +136,7 @@ class ChatSpamService
                AND reviewrejected = 1
                AND chat_messages.reviewedby IS NOT NULL
                AND chat_messages.reviewedby NOT IN (
-                   SELECT userid FROM users_emails WHERE email = ?
+                   SELECT userid FROM users_emails WHERE email = ? AND userid IS NOT NULL
                )
                AND (spam_users.collection IS NULL OR spam_users.collection != 'Whitelisted')
                AND users.systemrole = ?
