@@ -2635,7 +2635,8 @@ class IncomingMailService
         // dropped unconditionally before routing (matching legacy behavior).
 
         if ($user === null) {
-            // Spam from a stranger makes no account: 195 of a sample of 200 such mails were spam.
+            // Spam from a stranger makes no account: nearly all mail to the volunteers from an unknown
+            // sender is spam.
             if ($spamDetected) {
                 Log::info('Volunteers message from unknown user flagged as spam - dropping', [
                     'from' => $email->fromAddress,
