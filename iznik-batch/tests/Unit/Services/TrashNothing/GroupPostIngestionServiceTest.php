@@ -656,6 +656,40 @@ class GroupPostIngestionServiceTest extends TestCase
     }
 
     /**
+     * createMessage() has no transaction. A failure after the message row is written would leave
+     * a row that holds the post id with no history, so every later run would say "duplicate".
+     * The row is soft-deleted and gives up the id, so a later run can create the post again.
+     */
+    public function test_a_failure_after_the_message_is_written_leaves_the_post_to_be_created_again(): void
+    {
+        $locationId = $this->createTestLocation();
+        $user  = $this->createTnUser(['lastlocation' => $locationId]);
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group, ['ourPostingStatus' => 'DEFAULT']);
+        $postId = 'tn-half-' . uniqid();
+        $post   = $this->makePost(['post_id' => $postId, 'user_id' => $user->tnuserid]);
+
+        $failing = \Mockery::mock(ItemService::class);
+        $failing->shouldReceive('recordFromSubject')->andThrow(new \RuntimeException('step after the insert failed'));
+        $this->itemService = $failing;
+        $this->makeService(dryRun: false)->ingest($post, $group);
+
+        $this->assertNull(Message::where('tnpostid', $postId)->first(), 'the half-made row no longer holds the post id');
+        $left = DB::table('messages')->where('fromuser', $user->id)->get();
+        $this->assertCount(1, $left);
+        $this->assertNotNull($left[0]->deleted, 'and is soft-deleted');
+        $this->assertNull($left[0]->messageid);
+
+        $this->itemService = app(ItemService::class);
+        $this->makeService(dryRun: false)->ingest($post, $group);
+
+        $message = Message::where('tnpostid', $postId)->first();
+        $this->assertNotNull($message, 'the next run creates the post');
+        $this->assertNull($message->deleted);
+        $this->assertNotSame((int) $left[0]->id, (int) $message->id);
+    }
+
+    /**
      * The photos come with the post as attachments, so TN's link to them is not kept in
      * the text, as on the email path.
      */
@@ -1528,6 +1562,46 @@ class GroupPostIngestionServiceTest extends TestCase
         $this->assertSame($group->id, $context['group_id']);
         $this->assertSame($user->id, $context['user_id']);
         $this->assertArrayNotHasKey('message_id', $context);
+    }
+
+    public function test_prohibited_member_without_a_location_is_dropped_not_sent_to_pending(): void
+    {
+        // The unmapped-user route used to be tried before the posting status, so a member
+        // blocked from posting reached the moderators' pending queue.
+        $user = $this->createTnUser(['lastlocation' => null]);
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group, ['ourPostingStatus' => 'PROHIBITED']);
+
+        $post = $this->makePost(['post_id' => 'tn-prohibited-unmapped-'.uniqid(), 'user_id' => $user->tnuserid]);
+        $service = $this->makeService(dryRun: false);
+
+        $this->assertSame('dropped', $service->ingest($post, $group));
+        $this->assertFalse(DB::table('messages')->where('fromuser', $user->id)->exists());
+    }
+
+    /**
+     * A post that fails to save is a failure, not a drop. The email path reports a temporary
+     * failure for the same thing, so the routed stream says the same on both.
+     */
+    public function test_a_failed_save_is_reported_as_a_failure_not_a_drop(): void
+    {
+        $user = $this->createTnUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group);
+
+        $items = $this->createMock(ItemService::class);
+        $items->method('recordFromSubject')->willThrowException(new \RuntimeException('forced failure'));
+        $this->itemService = $items;
+
+        $post = $this->makePost(['post_id' => 'tn-save-failed-'.uniqid(), 'user_id' => $user->tnuserid]);
+        $service = $this->makeService(dryRun: false);
+
+        $this->assertSame('failed', $service->ingest($post, $group));
+        $this->assertSame(RoutingResult::FAILURE, GroupPostIngestionService::outcomeFor('failed'));
+        $this->assertSame(
+            GroupPostIngestionService::REASON_MESSAGE_CREATE_FAILED,
+            $service->getLastRoutingContext()['routing_reason'],
+        );
     }
 
     public function test_crosspost_sets_a_crosspost_reason_explaining_the_divergence(): void

@@ -311,6 +311,7 @@
               v-if="isBulk"
               :id="id"
               ref="bulkInterestRef"
+              :readonly="replyRefused"
               @can-register="bulkCanRegister = $event"
               @submitted="bulkSubmitted = $event"
               @had-interest="bulkHadInterest = $event"
@@ -423,6 +424,16 @@
               </div>
               <NoticeMessage
                 v-if="
+                  replyRefused && replyable && !replied && !message.successful
+                "
+                variant="info"
+                class="mb-2"
+                data-testid="reply-refused"
+              >
+                You can't reply to this post.
+              </NoticeMessage>
+              <NoticeMessage
+                v-if="
                   reachBlocked && replyable && !replied && !message.successful
                 "
                 variant="info"
@@ -479,7 +490,7 @@
                 </b-button>
                 <MessageInterested v-if="canMarkInterested" :id="message.id" />
                 <b-button
-                  v-if="!fromme"
+                  v-if="!fromme && !replyRefused"
                   variant="primary"
                   size="lg"
                   class="reply-button"
@@ -532,6 +543,14 @@
           <v-icon icon="handshake" />
           {{ message.promisedtoyou ? 'Promised to you' : 'Already promised' }}
         </div>
+        <NoticeMessage
+          v-if="replyRefused && replyable && !replied && !message.successful"
+          variant="info"
+          class="mb-2"
+          data-testid="reply-refused"
+        >
+          You can't reply to this post.
+        </NoticeMessage>
         <NoticeMessage
           v-if="reachBlocked && replyable && !replied && !message.successful"
           variant="info"
@@ -586,7 +605,7 @@
           </b-button>
           <MessageInterested v-if="canMarkInterested" :id="message.id" />
           <b-button
-            v-if="!fromme"
+            v-if="!fromme && !replyRefused"
             variant="primary"
             size="lg"
             class="reply-button"
@@ -825,13 +844,22 @@ const messageGroups = computed(() => {
 const stickyAdRendered = computed(() => miscStore.stickyAdRendered)
 
 // Reply-eligibility (#2): the API returns replyeligible === false when the post hasn't rippled
-// out to the viewer's area yet (or they're banned from every group it's on). We no longer block
-// replying — the reply is accepted and HELD server-side, then delivered when the post ripples to
-// them. reachBlocked now just drives an informational notice above the Reply button / composer
-// ("we'll pass it on when it reaches you"). Never set for the poster's own post; inert (false)
-// until the reach engine populates rippling_reach.
+// out to the viewer's area yet. The reply is accepted and HELD server-side, then delivered when
+// the post ripples to them, so reachBlocked only drives an informational notice above the Reply
+// button / composer ("we'll pass it on when it reaches you"). A reply refused for a ban also
+// arrives with replyeligible === false, and is told apart by replyrefused (see replyRefused).
+// Never set for the poster's own post; inert (false) until the reach engine populates
+// rippling_reach.
 const reachBlocked = computed(
-  () => message.value?.replyeligible === false && !fromme.value
+  () =>
+    message.value?.replyeligible === false &&
+    !message.value?.replyrefused &&
+    !fromme.value
+)
+
+// A ban refuses the reply for good. The page says so once and offers no reply.
+const replyRefused = computed(
+  () => message.value?.replyrefused === true && !fromme.value
 )
 
 // When the post is due to reach here, as a sentence. Null when the API sent no
@@ -870,11 +898,14 @@ const hideGeneratedBulkBody = computed(() => {
 // reply box — so the main reply button becomes "Register interest". These mirror
 // the BulkItemsInterest child's state (emitted up) so the button can reflect it.
 // The "I'm interested" mark is for a signed-in member looking at someone else's open, single-item post.
+// Marking a post brings a reminder to reply, so it is not offered on a post the member
+// cannot reply to.
 const canMarkInterested = computed(
   () =>
     loggedIn.value &&
     !fromme.value &&
     !isBulk.value &&
+    !replyRefused.value &&
     !message.value?.successful &&
     message.value?.id > 0
 )
