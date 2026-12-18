@@ -566,9 +566,10 @@ clock. After 5 minutes (`LOOKUP_WARN_AFTER_MINUTES`) Sentry hears of each of the
 sync reaches it, so a wedge is seen early. After 30 (`LOOKUP_GIVE_UP_AFTER_MINUTES`) their posts
 are skipped as `tn-user-lookup-gave-up`, Sentry hears again for each, and the window moves on.
 The limits are minutes, not runs, so they do not change with how often `tn:sync` runs. An
-answer, whatever it is, is not a failure: it does not start the clock and it clears one that
-is running, so a 404 poster ahead of a failing one cannot hide it, and a poster TN failed for
-and then answered for starts again from nothing. A dry run times nothing. A given-up post
+answer, whatever it is, is not a failure: it does not start the clock, so a 404 poster ahead of
+a failing one cannot hide it. An answer that settles the poster (an account, a 404 or a refusal)
+also clears a running clock, so a poster TN failed for and then answered for starts again from
+nothing. A dry run times nothing. A given-up post
 is still looked up if it is read again later, and ingested if TN answers by then. A rejected key
 is not timed.
 
