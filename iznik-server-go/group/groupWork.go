@@ -172,7 +172,8 @@ func GetGroupWork(c *fiber.Ctx) error {
 		mapMutex.Unlock()
 	}()
 
-	// --- Spam messages: only active groups ---
+	// --- Spam messages: only active groups, and only the last 30 days, as the review list and the
+	// total in session.go count them ---
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -184,7 +185,7 @@ func GetGroupWork(c *fiber.Ctx) error {
 			Select("mg.groupid, COUNT(*) as count").
 			Joins("INNER JOIN messages m ON m.id = mg.msgid").
 			Joins("INNER JOIN users u ON u.id = m.fromuser").
-			Where("mg.groupid IN ? AND mg.collection = ? AND mg.deleted = 0 AND m.deleted IS NULL AND u.deleted IS NULL",
+			Where("mg.groupid IN ? AND mg.collection = ? AND mg.deleted = 0 AND m.deleted IS NULL AND u.deleted IS NULL AND mg.arrival >= (NOW() - INTERVAL 30 DAY)",
 				activeGroupIDs, utils.COLLECTION_SPAM).
 			Group("mg.groupid").
 			Scan(&rows)

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-03
+last_reviewed: 2026-12-18
 owner: Freegle dev team
 covers:
   - .env.example
@@ -37,7 +37,7 @@ These are load-bearing. A failure here is visible to members within minutes.
 | **Netlify** | Hosts and deploys the two frontends (ilovefreegle.org, modtools.org) | The websites go down; the API and mail keep running |
 | **Our own servers** | Database cluster, API, batch, mail, spatial, routing | See [../../ops/production.md](../../ops/production.md) |
 | **Google OAuth** | "Sign in with Google", the most used sign-in route | Those members cannot sign in; email/password still works |
-| **Facebook and Apple sign-in** | The other two social sign-in routes (`LoginModal.vue`) | As above, per provider |
+| **Facebook and Apple sign-in** | The other two social sign-in routes (`LoginModal.vue`) | As above, per provider. When `APPLE_CLIENT_IDS` or `FACEBOOK_APP_ID` is set, the API refuses a token issued to another app |
 | **Stripe** | Card donations | Donations stop; ads stay on ([donations-and-gift-aid.md](donations-and-gift-aid.md)) |
 | **PayPal** | The other donation route | As above |
 | **Microsoft Azure Blob Storage** | Holds the photos V1 archived (rows with `archived = 1`) until they are copied into our object store, and serves the ones not yet copied through `images.ilovefreegle.org/archive` ([runbook](../../ops/runbooks/azure-archive-migration.md)) | Old photos not yet copied stop showing; nothing else is affected. The copy pauses itself, because it can no longer read Azure's figures |
@@ -102,7 +102,7 @@ something or that a route works.
 | **CircleCI** | Runs the test suites; auto-merges master to `production` on success |
 | **Coveralls** | Test coverage reporting (`COVERALLS_REPO_TOKEN`) |
 | **Sentry** | Error tracking, and the input to monitor-fsm |
-| **Google Play, Apple App Store** | Four app listings; see [mobile-app.md](mobile-app.md) |
+| **Google Play, Apple App Store** | Four app listings; see [mobile-app.md](mobile-app.md). Google Play fetches `/child-safety` on the member site when it reviews the apps |
 | **1Password** | Where the credentials for all of the above live |
 
 ## Partner organisations
