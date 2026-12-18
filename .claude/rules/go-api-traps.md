@@ -303,6 +303,17 @@ crop with `ro=90` comes back 300x200, not 200x300, and cropping a lamp's place i
 photo with `ro=90` shows bare wall, because turning has moved the lamp. Before changing
 `misc.Mods.Rotated` or the splitter's crop maths, measure it on the service again.
 
+## A `*gorm.DB` kept in a variable carries its Where clauses into the next query
+
+`w := db.Clauses(dbresolver.Write)` followed by `w.Table("a").Where(...).Count(...)` and then
+`w.Table("b").Where(...).Scan(...)` does not run two separate queries. The first chain is not
+started fresh from `w`, so its `Where` stays on the statement and the second query becomes
+`SELECT ... FROM b WHERE msgid = ? AND id = ?`. If the column is missing it is a logged
+`Error 1054` and an empty result, which reads as "nothing found"; if it exists, the query just
+filters on the wrong thing. `RehomeTNMessages` hit this. Start each query from `db` (or a
+function returning `db.Clauses(dbresolver.Write)`), or call `.Session(&gorm.Session{})` to get a
+fresh statement.
+
 ## See also
 
 - `.claude/rules/laravel-batch-traps.md` - JSON null casting, in-place foreign keys.

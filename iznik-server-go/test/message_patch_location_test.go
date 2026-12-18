@@ -92,14 +92,10 @@ func patchTnMessage(t *testing.T, tnpostid, key, prefix string, tnuserid uint64,
 	return resp
 }
 
-// TestPatchMessageByTnDerivesLocationIdFromLatLng is the AssertFlip regression test.
-// It drives applyPatchMessageCore end-to-end through
-// PATCH /message/tn/:tnpostid with a TN-shaped request (lat/lng only, no
-// locationid) and asserts BOTH the persisted messages.locationid and the
-// rebuilt subject line move to the new coordinates. On unpatched master this
-// fails: locationid stays at patchLocOldID and the subject is never rebuilt
-// (the rebuild condition never fires because req.Item/Type/Location/Locationid
-// are all nil for a coordinates-only PATCH).
+// TestPatchMessageByTnDerivesLocationIdFromLatLng drives applyPatchMessageCore end-to-end
+// through PATCH /message/tn/:tnpostid with a TN-shaped request (lat/lng only, no locationid)
+// and asserts the persisted messages.locationid moves to the new coordinates, while the
+// subject keeps the place the member typed.
 func TestPatchMessageByTnDerivesLocationIdFromLatLng(t *testing.T) {
 	prefix := uniquePrefix("patchloc_flip")
 	db := database.DBConn
@@ -121,10 +117,10 @@ func TestPatchMessageByTnDerivesLocationIdFromLatLng(t *testing.T) {
 
 	assert.Equal(t, patchLocNewID, got.Locationid,
 		"locationid should move to the postcode nearest the NEW lat/lng, not stay pinned to the original post's postcode")
-	assert.Contains(t, got.Subject, "Edinburgh EH3",
-		"subject should be rebuilt using the NEW location once locationid is re-derived")
-	assert.NotContains(t, got.Subject, "SA65",
-		"subject must not still show the stale original postcode")
+	// The place in a TN subject is the member's own words. Trash Nothing asked us not to
+	// change them, so moving the map point leaves the subject as it was.
+	assert.Contains(t, got.Subject, "(Edinburgh SA65)",
+		"a Trash Nothing edit must not rewrite the place the member typed")
 }
 
 // TestPatchMessageByTnRejectsZeroZeroSentinelForLocationDerivation guards

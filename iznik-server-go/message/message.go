@@ -4906,7 +4906,9 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 	// Reconstruct subject from type + item + location when item/type/location changed,
 	// but ONLY when the caller did not supply an explicit subject.  An explicit subject
 	// always wins — passing msgtype alongside a new subject must not silently clobber it.
-	if req.Subject == nil && (req.Item != nil || req.Type != nil || req.Location != nil || req.Locationid != nil) {
+	// Never for a partner (Trash Nothing) edit: the place in its subject is the member's own
+	// words, which Trash Nothing asked us not to change, so moving the map point leaves them.
+	if !fromPartner && req.Subject == nil && (req.Item != nil || req.Type != nil || req.Location != nil || req.Locationid != nil) {
 		var msgType string
 		var itemName *string
 		db.Table("messages").Select("type").Where("id = ?", req.ID).Scan(&msgType)
@@ -4943,6 +4945,19 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 			// Identical golden to
 			// a218fb801dd5 (JoinAndPostAs) and b53892a17f40 (PutMessageAs);
 			// converted together per gate (h).
+			db.Table("messages").Where("id = ?", req.ID).
+				Updates(map[string]interface{}{"subject": newSubject, "suggestedsubject": newSubject})
+		}
+	}
+
+	// A partner (Trash Nothing) edit keeps the member's words, but a change of type without a new
+	// subject still changes the keyword in front of them.
+	if fromPartner && req.Subject == nil && req.Type != nil {
+		var current string
+		db.Clauses(dbresolver.Write).Table("messages").Select("COALESCE(subject, '')").Where("id = ?", req.ID).Scan(&current)
+		if colon := strings.Index(current, ":"); colon > 0 {
+			keyword := getGroupKeyword(db, getPrimaryGroupForMessage(db, req.ID), *req.Type)
+			newSubject := keyword + ":" + current[colon+1:]
 			db.Table("messages").Where("id = ?", req.ID).
 				Updates(map[string]interface{}{"subject": newSubject, "suggestedsubject": newSubject})
 		}
@@ -5437,6 +5452,9 @@ func PatchMessageByTN(c *fiber.Ctx) error {
 		}
 	}
 
+	// Where each post was before this edit, so a move can tell a real change of location.
+	before := ReadTNPoints(db, msgIDs)
+
 	for _, msgID := range msgIDs {
 		req.ID = msgID
 		// A crossposted TN post's copies all belong to the same TN member, but
@@ -5479,6 +5497,11 @@ func PatchMessageByTN(c *fiber.Ctx) error {
 			}
 			return err
 		}
+	}
+
+	// An edit that moves the post into another community's area moves the post there.
+	if req.Lat != nil && req.Lng != nil {
+		RehomeTNMessages(db, msgIDs, before)
 	}
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }

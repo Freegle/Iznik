@@ -680,11 +680,12 @@ class GroupPostIngestionServiceTest extends TestCase
     }
 
     /**
-     * TN's title ends in the member's own words for where they are, which can be the
-     * whole postcode or a street. The subject gets the bracket every Freegle post
-     * gets instead, built from the postcode the coordinates resolve to.
+     * TN's title ends in the member's own words for where they are. Trash Nothing asked us
+     * not to change them: members choose the description more reliably than the map point,
+     * so a mismatch is for moderators to raise with the member, not for us to overwrite.
+     * The location is still mapped from the coordinates.
      */
-    public function test_subject_bracket_is_rebuilt_from_the_resolved_postcode(): void
+    public function test_member_location_text_is_kept_and_the_location_mapped_from_coordinates(): void
     {
         // Open sea, so no real postcode in the spatial index out-competes the sentinel.
         $postPcId = 99000302;
@@ -709,9 +710,9 @@ class GroupPostIngestionServiceTest extends TestCase
             $message = Message::where('tnpostid', $postId)->first();
             $this->assertNotNull($message);
             $this->assertEquals($postPcId, $message->locationid);
-            $this->assertSame('OFFER: Double bed Mattress (Sentinel Bay ZZ9)', $message->subject);
+            $this->assertSame('OFFER: Double bed Mattress (LE2 3HE)', $message->subject);
             $this->assertSame($message->subject, $message->suggestedsubject);
-            $this->assertStringContainsString('Subject: OFFER: Double bed Mattress (Sentinel Bay ZZ9)', $message->message, 'The synthesized mail carries the rebuilt subject too');
+            $this->assertStringContainsString('Subject: OFFER: Double bed Mattress (LE2 3HE)', $message->message, 'The synthesized mail carries the member\'s subject too');
             $this->assertTrue(
                 DB::table('messages_items')->join('items', 'items.id', '=', 'messages_items.itemid')
                     ->where('msgid', $message->id)->where('items.name', 'double bed mattress')->exists(),
@@ -723,10 +724,9 @@ class GroupPostIngestionServiceTest extends TestCase
     }
 
     /**
-     * A post that resolves to no location loses TN's bracket rather than keeping
-     * it: the member's own location text is the one thing that must not go out.
+     * A post that resolves to no location keeps the member's words as well.
      */
-    public function test_subject_bracket_is_dropped_when_no_location_resolves(): void
+    public function test_member_location_text_is_kept_when_no_location_resolves(): void
     {
         $user  = $this->createTnUser();
         $group = $this->createTestGroup();
@@ -741,7 +741,7 @@ class GroupPostIngestionServiceTest extends TestCase
         $message = Message::where('tnpostid', $postId)->first();
         $this->assertNotNull($message);
         $this->assertNull($message->locationid);
-        $this->assertSame('OFFER: Shoes and bags', $message->subject);
+        $this->assertSame('OFFER: Shoes and bags (Hilmorton road 101 cv22 5aj)', $message->subject);
     }
 
     /**
