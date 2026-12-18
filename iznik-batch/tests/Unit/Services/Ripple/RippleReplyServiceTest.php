@@ -432,4 +432,128 @@ class RippleReplyServiceTest extends TestCase
         $this->service()->markGone($msgid2);           // taken-gone
         $this->assertSame(1, $count('taken_gone'), 'taken-gone counted');
     }
+
+    private function seedHeldReplyWithTwoPhotos(int $msgid, array $latLng): void
+    {
+        [$id, $cmid] = $this->seedHeldReply($msgid, $latLng);
+        $row = DB::table('rippling_held_replies')->where('id', $id)->first();
+        $photoIds = [];
+        foreach ([1, 2] as $ignored) {
+            $photo = ChatMessage::create([
+                'chatid' => $row->chatid, 'userid' => $row->replieruserid, 'type' => ChatMessage::TYPE_IMAGE,
+                'date' => now(), 'platform' => 0, 'processingrequired' => 0, 'processingsuccessful' => 1,
+                'reviewrequired' => 0, 'reviewrejected' => 0, 'replyreceived' => 0,
+            ]);
+            $photoIds[] = $photo->id;
+        }
+        $this->service()->holdPhotos($id, $photoIds);
+    }
+
+    public function test_a_held_reply_with_two_photos_is_counted_once(): void
+    {
+        DB::table('rippling_event_metrics')->whereIn('event', ['held', 'released', 'released_maxed', 'taken_gone'])->delete();
+        $count = fn ($e) => (int) DB::table('rippling_event_metrics')
+            ->where('day', now()->toDateString())->where('event', $e)->value('count');
+
+        $msgid = $this->seedReachedPost();
+        $this->seedHeldReplyWithTwoPhotos($msgid, self::OUTSIDE);
+        $this->assertSame(3, DB::table('rippling_held_replies')->where('msgid', $msgid)->count(), 'a row for the reply and each photo');
+        $this->assertSame(1, $count('held'), 'one reply, one hold');
+
+        $this->assertSame(1, $this->service()->releaseAll($msgid), 'one reply released');
+        $this->assertSame(1, $count('released'));
+        $this->assertSame(1, $count('released_maxed'));
+        $this->assertSame(0, DB::table('rippling_held_replies')->where('msgid', $msgid)->where('status', 'held')->count(), 'the photos go with it');
+
+        $msgid2 = $this->seedReachedPost();
+        $this->seedHeldReplyWithTwoPhotos($msgid2, self::OUTSIDE);
+        $this->assertSame(1, $this->service()->markGone($msgid2), 'one reply dropped');
+        $this->assertSame(1, $count('taken_gone'));
+    }
+
+    public function test_covered_release_counts_a_reply_with_two_photos_once(): void
+    {
+        $msgid = $this->seedReachedPost();
+        $this->seedHeldReplyWithTwoPhotos($msgid, self::INSIDE);
+
+        $this->assertSame(1, $this->service()->releaseCovered($msgid), 'one reply released');
+        $this->assertSame(0, DB::table('rippling_held_replies')->where('msgid', $msgid)->where('status', 'held')->count(), 'its photos go with it');
+    }
+
+    public function test_covered_release_asks_the_reach_for_the_reply_and_releases_its_photos_with_it(): void
+    {
+        $msgid = $this->seedReachedPost();
+        $this->seedHeldReplyWithTwoPhotos($msgid, self::INSIDE);
+
+        $reach = new class extends ReachQueryService {
+            public int $calls = 0;
+
+            public function isWithinReach(int $msgid, float $lat, float $lng, ?string $band = null): bool
+            {
+                return ++$this->calls > 1;
+            }
+        };
+
+        // The first answer is no: the reply and its photos all stay held.
+        (new RippleReplyService($reach))->releaseCovered($msgid);
+        $states = DB::table('rippling_held_replies')->where('msgid', $msgid)->pluck('status')->unique()->values()->all();
+        $this->assertSame(['held'], $states, 'a no on the reply holds its photos');
+
+        // The next answer is yes: all three release in one pass.
+        (new RippleReplyService($reach))->releaseCovered($msgid);
+        $states = DB::table('rippling_held_replies')->where('msgid', $msgid)->pluck('status')->unique()->values()->all();
+        $this->assertSame(['released'], $states, 'a yes on the reply releases its photos');
+        $this->assertSame(2, $reach->calls, 'the reach is asked once per pass for the reply');
+    }
+
+    public function test_releasing_a_held_row_counts_a_reply_and_not_its_photo(): void
+    {
+        $msgid = $this->seedReachedPost();
+        [$replyRow] = $this->seedHeldReply($msgid, self::OUTSIDE);
+        $reply = DB::table('rippling_held_replies')->where('id', $replyRow)->first();
+        $photo = ChatMessage::create([
+            'chatid' => $reply->chatid, 'userid' => $reply->replieruserid, 'type' => ChatMessage::TYPE_IMAGE,
+            'date' => now(), 'platform' => 0, 'processingrequired' => 0, 'processingsuccessful' => 1,
+            'reviewrequired' => 0, 'reviewrejected' => 0, 'replyreceived' => 0,
+        ]);
+        $this->service()->holdPhotos($replyRow, [$photo->id]);
+        $photoRow = (int) DB::table('rippling_held_replies')->where('chatmsgid', $photo->id)->value('id');
+
+        $this->assertSame(0, $this->service()->releaseHeldRow($photoRow), 'a photo is not a reply');
+        $this->assertSame(1, $this->service()->releaseHeldRow($replyRow), 'a reply is');
+    }
+
+    public function test_marking_a_post_gone_tells_the_replier_once_per_chat(): void
+    {
+        $msgid = $this->seedReachedPost();
+        $this->seedHeldReplyWithTwoPhotos($msgid, self::OUTSIDE);
+        $chatid = (int) DB::table('rippling_held_replies')->where('msgid', $msgid)->value('chatid');
+
+        $this->service()->markGone($msgid);
+
+        $this->assertSame(1, DB::table('chat_messages')
+            ->where('chatid', $chatid)->where('type', ChatMessage::TYPE_SYSTEM)->count(), 'one notice for the chat');
+    }
+
+    public function test_a_held_photo_comes_off_hold_in_the_same_pass_as_its_reply(): void
+    {
+        config(['freegle.ripple.reply_delay.enabled' => true]);
+        $msgid = $this->seedReachedPost();
+        [$rowId, $cmid] = $this->seedHeldReply($msgid, self::OUTSIDE);
+
+        // The reply was held a day ago and is due. The photo is held now, in the same email, but takes the reply's
+        // hold time, so one pass releases both.
+        DB::table('rippling_held_replies')->where('id', $rowId)->update(['created_at' => now()->subDay(), 'dueat' => null]);
+        $reply = DB::table('chat_messages')->where('id', $cmid)->first();
+        $photo = ChatMessage::create([
+            'chatid' => $reply->chatid, 'userid' => $reply->userid, 'type' => ChatMessage::TYPE_IMAGE,
+            'date' => now(), 'platform' => 0, 'processingrequired' => 0, 'processingsuccessful' => 1,
+            'reviewrequired' => 0, 'reviewrejected' => 0, 'replyreceived' => 0,
+        ]);
+        $this->service()->holdPhotos($rowId, [$photo->id]);
+
+        $this->assertSame(1, $this->service()->releaseDue($msgid), 'one reply released');
+        $this->assertFalse($this->service()->isDeliveryHeld($cmid), 'the reply is released');
+        $this->assertFalse($this->service()->isDeliveryHeld($photo->id), 'the photo is released in the same pass');
+    }
 }

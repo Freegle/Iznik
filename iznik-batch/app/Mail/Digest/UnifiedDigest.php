@@ -10,6 +10,7 @@ use App\Mail\Traits\LoggableEmail;
 use App\Mail\Traits\AvatarResolver;
 use App\Mail\Traits\RoadDistances;
 use App\Mail\Traits\TrackableEmail;
+use App\Models\EmailTracking;
 use App\Models\Membership;
 use App\Models\Message;
 use App\Models\User;
@@ -78,7 +79,8 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         public string $mode,
         protected Collection $sponsors = new Collection(),
         protected Collection $completedPosts = new Collection(),
-        public ?string $matchReason = null
+        public ?string $matchReason = null,
+        ?int $existingTrackingId = null
     ) {
         parent::__construct();
 
@@ -115,32 +117,52 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
             $trackingGroupId = $this->preferredGroupForPost($this->posts->first());
         }
 
-        $this->initTracking(
-            $this->getEmailType(),
-            $this->user->email_preferred,
-            $userId,
-            $trackingGroupId,
-            $this->getSubject(),
-            [
-                'mode' => $this->mode,
-                'post_count' => $this->cappedPosts->count(),
-                // Ordered msgids of every post shown, position = array index.
-                // Matches the per-post link/image position labels ("post_{i}"
-                // / "image_{i}") so an OPEN with no click is still attributable
-                // across the posts shown (position-weighted), image-load
-                // positions map back to a msgid, and a post's "shown at
-                // position P in N digests" denominator is recoverable. Without
-                // this only the rare clicked post can be attributed.
-                'post_msgids' => $this->cappedPosts->map(fn ($p) => $p['message']->id)->values()->all(),
-                'digest_number' => $this->digestNumber,
-                'has_amp' => $this->ampForRecipient(),
-            ],
-            // The has_amp COLUMN (not just the metadata key above) is what the
-            // ModTools sysadmin AMP stats read. This 7th argument was previously
-            // omitted, so every digest recorded has_amp=0 even though AMP was
-            // delivered - the digest "showed no AMP" in the stats. Pass it.
-            $this->ampForRecipient()
-        );
+        $subject = $this->getSubject();
+        $hasAmp = $this->ampForRecipient();
+        $trackingMetadata = [
+            'mode' => $this->mode,
+            'post_count' => $this->cappedPosts->count(),
+            // Ordered msgids of every post shown, position = array index.
+            // Matches the per-post link/image position labels ("post_{i}"
+            // / "image_{i}") so an OPEN with no click is still attributable
+            // across the posts shown (position-weighted), image-load
+            // positions map back to a msgid, and a post's "shown at
+            // position P in N digests" denominator is recoverable. Without
+            // this only the rare clicked post can be attributed.
+            'post_msgids' => $this->cappedPosts->map(fn ($p) => $p['message']->id)->values()->all(),
+            'digest_number' => $this->digestNumber,
+            'has_amp' => $hasAmp,
+        ];
+
+        // A retry rebuilds a digest whose first send failed. It is still the one digest the member
+        // was sent, so it reuses that digest's tracking row rather than adding a second, and the row
+        // is brought up to date from the rebuilt digest: the posts may have changed since the first
+        // build, and the time is that of the attempt that is sent. With tracking switched off the digest
+        // carries none.
+        $this->tracking = $existingTrackingId !== null && config('freegle.mail.tracking_enabled', true)
+            ? EmailTracking::find($existingTrackingId)
+            : null;
+
+        if ($this->tracking !== null) {
+            $this->tracking->update([
+                'sent_at' => now(),
+                'subject' => $subject,
+                'metadata' => $trackingMetadata,
+                'has_amp' => $hasAmp,
+            ]);
+        } else {
+            $this->initTracking(
+                $this->getEmailType(),
+                $this->user->email_preferred,
+                $userId,
+                $trackingGroupId,
+                $subject,
+                $trackingMetadata,
+                // The has_amp COLUMN (not just the metadata key above) is what the
+                // ModTools sysadmin AMP stats read.
+                $hasAmp
+            );
+        }
 
         // Prepare posts with tracking URLs and decoded text.
         $this->preparedPosts = $this->preparePosts();
@@ -269,6 +291,7 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
     {
         return [
             'userid' => $this->user->id,
+            'trackingId' => $this->tracking?->id,
             'mode' => $this->mode,
             // Match mail keeps its reason, so a retry has the same subject and opening line.
             'matchReason' => $this->matchReason,
@@ -369,7 +392,8 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
             $mode,
             $sponsors,
             $completed,
-            $descriptor['matchReason'] ?? null
+            $descriptor['matchReason'] ?? null,
+            isset($descriptor['trackingId']) ? (int) $descriptor['trackingId'] : null
         );
     }
 

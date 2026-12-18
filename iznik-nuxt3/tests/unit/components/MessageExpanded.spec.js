@@ -409,7 +409,9 @@ describe('MessageExpanded', () => {
             emits: ['hidden'],
           },
           BulkItemsInterest: {
-            template: '<div class="bulk-items-interest" />',
+            template:
+              '<div class="bulk-items-interest" :data-readonly="String(readonly)" />',
+            props: ['readonly'],
           },
           MessageItemList: {
             template: '<div class="message-item-list" />',
@@ -809,6 +811,37 @@ describe('MessageExpanded', () => {
         const wrapper = await createWrapper({ replyable: true })
 
         expect(wrapper.text()).not.toContain("hasn't reached your area yet")
+      })
+    })
+
+    // A ban refuses the reply for good: no go-ahead notice, no reply button, one plain notice.
+    describe('reply refused (banned)', () => {
+      it('shows one plain notice and no reply button or go-ahead text', async () => {
+        mockFromme.value = false
+        mockMessage.value.replyeligible = false
+        mockMessage.value.replyrefused = true
+        const wrapper = await createWrapper({ replyable: true })
+
+        const text = wrapper.text().replace(/\s+/g, ' ')
+        expect(wrapper.find('[data-testid="reply-refused"]').exists()).toBe(
+          true
+        )
+        expect(text).toContain("You can't reply to this post.")
+        expect(text).not.toContain('go ahead and reply')
+        expect(text).not.toContain("hasn't reached your area yet")
+        expect(wrapper.find('.reply-button').exists()).toBe(false)
+      })
+
+      it('keeps the reach notice and the button when only the reach blocks', async () => {
+        mockFromme.value = false
+        mockMessage.value.replyeligible = false
+        const wrapper = await createWrapper({ replyable: true })
+
+        expect(wrapper.find('[data-testid="reply-refused"]').exists()).toBe(
+          false
+        )
+        expect(wrapper.text()).toContain('go ahead and reply')
+        expect(wrapper.find('.reply-button').exists()).toBe(true)
       })
     })
 
@@ -1482,6 +1515,19 @@ describe('MessageExpanded', () => {
       expect(marked(wrapper).exists()).toBe(false)
     })
 
+    it('shows no button on a post the member cannot reply to', async () => {
+      const wrapper = await interestedWrapper(
+        { arm: 'button', interested: false, eligible: true },
+        () => {
+          mockFromme.value = false
+          mockMessage.value.replyeligible = false
+          mockMessage.value.replyrefused = true
+        }
+      )
+      expect(button(wrapper).exists()).toBe(false)
+      expect(marked(wrapper).exists()).toBe(false)
+    })
+
     it('shows the marked state whatever the arm', async () => {
       const wrapper = await interestedWrapper({
         arm: '',
@@ -1598,6 +1644,29 @@ describe('MessageExpanded', () => {
       expect(wrapper.find('.bulk-items-interest').exists()).toBe(true)
       expect(wrapper.find('.message-item-list').exists()).toBe(false)
       expect(wrapper.find('.reply-button').text()).toBe('Register interest')
+    })
+
+    it('lists the items of a clearance without pick controls for a member who cannot reply', async () => {
+      mockFromme.value = false
+      mockMessage.value.bulkcount = 2
+      mockMessage.value.bulkitems = items
+      mockMessage.value.replyeligible = false
+      mockMessage.value.replyrefused = true
+      const wrapper = await createWrapper({ replyable: true })
+      expect(wrapper.find('.bulk-items-interest').exists()).toBe(true)
+      expect(
+        wrapper.find('.bulk-items-interest').attributes('data-readonly')
+      ).toBe('true')
+    })
+
+    it('offers the pick controls of a clearance to a member who can reply', async () => {
+      mockFromme.value = false
+      mockMessage.value.bulkcount = 2
+      mockMessage.value.bulkitems = items
+      const wrapper = await createWrapper({ replyable: true })
+      expect(
+        wrapper.find('.bulk-items-interest').attributes('data-readonly')
+      ).toBe('false')
     })
 
     it('shows an automatically split post as a list and replies to it as usual', async () => {

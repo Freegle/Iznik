@@ -9,6 +9,12 @@
   >
     <template #default>
       <div v-if="message.location || message.item" class="edit-form">
+        <NoticeMessage v-if="contentLocked" variant="info">
+          Your community doesn't let you change the words or photos of a post
+          once it's live. You can still change how many there are and the
+          deadline.
+        </NoticeMessage>
+
         <!-- Type and Location row - at top, space-between -->
         <div class="form-card form-card-row-spaced">
           <div class="form-field">
@@ -17,17 +23,20 @@
               :id="uniqueId"
               v-model="type"
               :options="typeOptions"
+              :disabled="contentLocked"
               class="form-select"
             />
           </div>
           <div class="form-field">
             <div class="form-label">Location</div>
-            <PostCode
-              :find="false"
-              :value="postcode?.name"
-              @selected="postcodeSelect"
-              @cleared="postcodeClear"
-            />
+            <fieldset :disabled="contentLocked" class="locked-group">
+              <PostCode
+                :find="false"
+                :value="postcode?.name"
+                @selected="postcodeSelect"
+                @cleared="postcodeClear"
+              />
+            </fieldset>
           </div>
         </div>
 
@@ -40,14 +49,16 @@
                 : "Tell other freeglers what you'd like"
             }}
           </div>
-          <PostItem
-            :id="id"
-            ref="item"
-            v-model:edititem="edititem"
-            :type="type"
-            edit
-            class="form-input"
-          />
+          <fieldset :disabled="contentLocked" class="locked-group">
+            <PostItem
+              :id="id"
+              ref="item"
+              v-model:edititem="edititem"
+              :type="type"
+              edit
+              class="form-input"
+            />
+          </fieldset>
         </div>
 
         <!-- Description -->
@@ -59,6 +70,7 @@
             id="edit-description"
             v-model="edittextbody"
             :placeholder="placeholder"
+            :disabled="contentLocked"
             class="form-textarea"
             rows="4"
             :state="triedToSave ? !isSaveButtonDisabled : null"
@@ -98,39 +110,43 @@
         <!-- Photo section - at the bottom, compact -->
         <div class="form-card photo-card">
           <div class="form-label">Photos</div>
-          <draggable
-            v-model="attachments"
-            class="photo-grid"
-            :item-key="(el) => `edit-photo-${el.id}`"
-            :animation="150"
-            ghost-class="ghost"
-            @start="dragging = true"
-            @end="dragging = false"
-          >
-            <template #item="{ element, index }">
-              <PostPhoto
-                :id="element.id"
-                :key="element.id"
-                :path="element.path"
-                :paththumb="element.paththumb"
-                :ouruid="element.ouruid"
-                :externalmods="element.externalmods"
-                class="photo-item"
-                @remove="removePhoto"
-                @click="viewPhoto(index)"
-              />
-            </template>
-            <template #footer>
-              <div v-if="!dragging" class="photo-add">
-                <OurUploader
-                  v-model="attachments"
-                  type="Message"
-                  multiple
-                  compact
+          <fieldset :disabled="contentLocked" class="locked-group">
+            <draggable
+              v-model="attachments"
+              class="photo-grid"
+              :item-key="(el) => `edit-photo-${el.id}`"
+              :animation="150"
+              :disabled="contentLocked"
+              ghost-class="ghost"
+              @start="dragging = true"
+              @end="dragging = false"
+            >
+              <template #item="{ element, index }">
+                <PostPhoto
+                  :id="element.id"
+                  :key="element.id"
+                  :path="element.path"
+                  :paththumb="element.paththumb"
+                  :ouruid="element.ouruid"
+                  :externalmods="element.externalmods"
+                  :locked="contentLocked"
+                  class="photo-item"
+                  @remove="removePhoto"
+                  @click="viewPhoto(index)"
                 />
-              </div>
-            </template>
-          </draggable>
+              </template>
+              <template #footer>
+                <div v-if="!dragging && !contentLocked" class="photo-add">
+                  <OurUploader
+                    v-model="attachments"
+                    type="Message"
+                    multiple
+                    compact
+                  />
+                </div>
+              </template>
+            </draggable>
+          </fieldset>
           <MessagePhotosModal
             v-if="viewingPhoto !== null"
             :attachments="attachments"
@@ -186,6 +202,7 @@ const OurUploader = defineAsyncComponent(
   () => import('~/components/OurUploader')
 )
 const PostItem = defineAsyncComponent(() => import('./PostItem'))
+const NoticeMessage = defineAsyncComponent(() => import('./NoticeMessage'))
 const MessagePhotosModal = defineAsyncComponent(
   () => import('./MessagePhotosModal')
 )
@@ -194,6 +211,13 @@ const props = defineProps({
   id: {
     type: Number,
     required: true,
+  },
+  // Called when the server refuses the save. The form has already closed, so
+  // an emitted event would no longer reach the parent.
+  onRefused: {
+    type: Function,
+    required: false,
+    default: null,
   },
 })
 
@@ -246,6 +270,9 @@ const defaultDeadline = new Date(
 const today = computed(() => {
   return new Date(Date.now()).toISOString().substring(0, 10)
 })
+
+// The server refuses a change to the words, photos or place of this post.
+const contentLocked = message.canedit === false
 
 const edittextbody = ref(textbody)
 const availablenow = ref(message.availablenow)
@@ -348,7 +375,17 @@ async function save(finishSpinner) {
     // We can't rely on hide()'s async b-modal transition completing in time.
     finishSpinner()
     emit('hidden')
-    await messageStore.patch(params)
+    try {
+      await messageStore.patch(params)
+    } catch (e) {
+      // A 403 is the community's refusal to let this member change the post's
+      // content. Anything else is a real error and goes on to the global handler.
+      if (e?.response?.status !== 403) {
+        throw e
+      }
+
+      props.onRefused?.()
+    }
   }
 }
 

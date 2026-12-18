@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-09
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/members/**
@@ -341,7 +341,9 @@ or ask another owner to.
 
 Removing or banning is a last resort. A friendly word usually solves the problem.
 
-A ban stops someone posting on your community and replying to posts there. It also withdraws
+A ban stops someone posting on your community and replying to posts there. If a post is also on
+another community that they belong to and are not banned from, for example one it rippled to, they
+can still reply to it. A ban also withdraws
 their open OFFERs and WANTEDs that were posted on your community, and takes them out of any
 neighbouring community they had rippled to but which hadn't approved them yet; one still
 waiting for your approval is deleted. A post that rippled in from a neighbour is left to that
