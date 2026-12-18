@@ -379,16 +379,27 @@ when reading any coverage report:
   asked us not to change it: members choose the description more reliably than the map point,
   so when the two disagree, moderators raise it with the member and the member edits the post
   on Trash Nothing. The location (`lat`, `lng`, `locationid`) is still mapped from the
-  coordinates. `messages:remap-subjects` leaves TN posts alone for the same reason, and
+  coordinates. `messages:remap-subjects` leaves TN posts (any with a `tnpostid`) alone for the same reason, and
   `ParityComparer` compares subjects without their bracket, because the email path carries the
   bracket TN wrote per group.
-- **An edit that moves a post into another community moves the post.** When TN edits a post's
-  coordinates (`PATCH /message/tn/:tnpostid`) to a point that `location.ClosestGroups` places
-  in a different community from the post's home, `message.RehomeTNMessages` withdraws it: every
-  copy is marked removed, the reach row and the browse index row are deleted. It then posts it
-  again on the new community as a Pending home copy, which the content check approves as it does
-  any TN post, and the reach starts again from there. The membership behind it is written by
-  `tn:reconcile-memberships`.
+- **A TN edit keeps the member's words too.** `applyPatchMessageCore` never rebuilds the subject
+  for a partner edit: an edit that only moves the map point updates `lat`, `lng` and
+  `locationid`, and leaves the subject. Trash Nothing sends the member's new subject when they
+  change the text.
+- **An edit that moves a post into another community moves the post.** When a TN edit
+  (`PATCH /message/tn/:tnpostid`) changes a post's coordinates from a point in its home
+  community to a point that `location.ClosestGroups` places in another, `message.RehomeTNMessages`
+  withdraws it and posts it again there. It does nothing when the coordinates did not change, when
+  the old point was not in the home community (so Go and the batch might disagree about it), when
+  the member chose the home community (its copy allows moderator messages), when a moderator is
+  holding the post, has sent it back or turned it away, when it has an outcome, when the member is
+  moderated on the old community or banned on the new one, or when the new community already
+  removed or turned away a copy. A move deletes the old home copy and the copies rippling made, so
+  the post can ripple back to them; copies a moderator removed keep their rows. It deletes the
+  reach and browse index rows, writes a Pending home copy on the new community (or makes a copy
+  already rippled there the home copy) for the content check, and gives the member the
+  `tn_unaddressed` membership ingestion would. When another post of the same TN post is already
+  live on the new community, the moved one is withdrawn instead.
 - **One TN post is one message.** The API path's idempotency guard
   (`GroupPostIngestionService::existingMessage()`) matches the TN post id on any
   group. A post can resolve to a different group on a later read (one on the line

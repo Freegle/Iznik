@@ -11,12 +11,12 @@ import (
 
 // --- PATCH /message/tn/:tnpostid moves a post whose new location is another community's ---
 //
-// A TN post is placed on the community whose area holds its coordinates, and ripples from
-// there. When the member then edits the location into another community's area (a post sent
-// with their old address and corrected a minute later, Discourse 10379), the post must be
-// withdrawn from where it is and posted again on the community that now holds it: the old
-// copies removed, a new home copy Pending for the content check, and the reach cleared so it
-// ripples afresh from the new home once approved.
+// A TN post the member did not address to a community is placed on the one whose area holds its
+// coordinates, and ripples from there. When the member then edits the location into another
+// community's area (a post sent with their old address and corrected a minute later, Discourse
+// 10379), the post is withdrawn and posted again on the community that now holds it. Anything a
+// moderator or the member decided stops the move, and so does an edit that does not really move
+// the post.
 //
 // The communities are boxes in open sea, so no other test data can contain these points. Each
 // test shifts them east by its own offset: groups from earlier tests in the run stay in the
@@ -63,130 +63,202 @@ func rehomeRows(msgID uint64) map[uint64]rehomeRow {
 	return out
 }
 
-// setupRehome makes a TN post at the old point, approved on its home community, rippled into a
-// neighbour, with a reach row and a spatial index row, plus a third community at the new point.
-func setupRehome(t *testing.T, prefix string, east float64) (msgID uint64, tnpostid, key string, tnuserid, home, rippled, newHome uint64) {
+type rehomeFixture struct {
+	msgID, tnuserid, owner, home, rippled, newHome uint64
+	tnpostid, key, prefix                          string
+	east                                           float64
+}
+
+// setupRehome makes a TN post at the old point, approved on the community it was placed on by
+// location (no consent to moderator messages, as ingestion writes it), rippled into a neighbour,
+// with a reach row and a browse index row, plus a third community at the new point.
+func setupRehome(t *testing.T, prefix string, east float64) rehomeFixture {
 	db := database.DBConn
-	msgID, tnpostid, key, tnuserid = setupTnPatchLocationMessage(t, prefix)
+	f := rehomeFixture{prefix: prefix, east: east}
+	f.msgID, f.tnpostid, f.key, f.tnuserid = setupTnPatchLocationMessage(t, prefix)
+	db.Raw("SELECT fromuser FROM messages WHERE id = ?", f.msgID).Scan(&f.owner)
 
-	home = createRehomeGroup(t, prefix+"_home", rehomeOldLat, rehomeOldLng+east)
-	rippled = createRehomeGroup(t, prefix+"_rip", rehomeOldLat+0.2, rehomeOldLng+east)
-	newHome = createRehomeGroup(t, prefix+"_new", rehomeNewLat, rehomeNewLng+east)
+	f.home = createRehomeGroup(t, prefix+"_home", rehomeOldLat, rehomeOldLng+east)
+	f.rippled = createRehomeGroup(t, prefix+"_rip", rehomeOldLat+0.2, rehomeOldLng+east)
+	f.newHome = createRehomeGroup(t, prefix+"_new", rehomeNewLat, rehomeNewLng+east)
 
-	db.Exec("DELETE FROM messages_groups WHERE msgid = ?", msgID)
-	db.Exec("UPDATE messages SET lat = ?, lng = ? WHERE id = ?", rehomeOldLat, rehomeOldLng+east, msgID)
-	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, rippled_in, msgtype) VALUES (?, ?, NOW(), 'Approved', 0, 'Offer')", msgID, home)
-	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, rippled_in, msgtype) VALUES (?, ?, NOW(), 'Approved', 1, 'Offer')", msgID, rippled)
+	db.Exec("DELETE FROM messages_groups WHERE msgid = ?", f.msgID)
+	db.Exec("UPDATE messages SET lat = ?, lng = ? WHERE id = ?", rehomeOldLat, rehomeOldLng+east, f.msgID)
+	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, rippled_in, mod_messaging_allowed, msgtype) VALUES (?, ?, NOW(), 'Approved', 0, 0, 'Offer')", f.msgID, f.home)
+	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, rippled_in, mod_messaging_allowed, msgtype) VALUES (?, ?, NOW(), 'Approved', 1, 0, 'Offer')", f.msgID, f.rippled)
 
-	db.Exec("DELETE FROM rippling_reach WHERE msgid = ?", msgID)
+	db.Exec("DELETE FROM rippling_reach WHERE msgid = ?", f.msgID)
 	if res := db.Exec(fmt.Sprintf("INSERT INTO rippling_reach (msgid, lat, lng, polygon_cells, outer_bound) VALUES (?, ?, ?, '', ST_Envelope(ST_GeomFromText(?, %d)))", utils.SRID),
-		msgID, rehomeOldLat, rehomeOldLng+east, rehomeBox(rehomeOldLat, rehomeOldLng+east)); res.Error != nil {
+		f.msgID, rehomeOldLat, rehomeOldLng+east, rehomeBox(rehomeOldLat, rehomeOldLng+east)); res.Error != nil {
 		t.Fatalf("could not seed reach: %v", res.Error)
 	}
 
-	db.Exec("DELETE FROM messages_spatial WHERE msgid = ?", msgID)
+	db.Exec("DELETE FROM messages_spatial WHERE msgid = ?", f.msgID)
 	db.Exec(fmt.Sprintf("INSERT INTO messages_spatial (msgid, point, successful, groupid, arrival, msgtype) VALUES (?, ST_GeomFromText(?, %d), 0, ?, NOW(), 'Offer')", utils.SRID),
-		msgID, fmt.Sprintf("POINT(%f %f)", rehomeOldLng+east, rehomeOldLat), home)
+		f.msgID, fmt.Sprintf("POINT(%f %f)", rehomeOldLng+east, rehomeOldLat), f.home)
 
-	return
+	t.Cleanup(func() { db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner") })
+	return f
+}
+
+// moveToNew sends the TN edit that puts the post in the new community's area.
+func moveToNew(t *testing.T, f rehomeFixture) {
+	resp := patchTnMessage(t, f.tnpostid, f.key, f.prefix, f.tnuserid, map[string]interface{}{
+		"lat": rehomeNewLat,
+		"lng": rehomeNewLng + f.east,
+	})
+	assert.Equal(t, 200, resp.StatusCode)
+}
+
+// assertNotMoved checks the post is still live on its home community and nowhere new.
+func assertNotMoved(t *testing.T, f rehomeFixture, why string) {
+	rows := rehomeRows(f.msgID)
+	if assert.Contains(t, rows, f.home, why) {
+		assert.Equal(t, 0, rows[f.home].Deleted, why)
+	}
+	assert.NotContains(t, rows, f.newHome, why)
 }
 
 func TestPatchMessageByTnMovesPostWhenLocationIsAnotherCommunitys(t *testing.T) {
-	prefix := uniquePrefix("tnrehome_move")
 	db := database.DBConn
-	msgID, tnpostid, key, tnuserid, home, rippled, newHome := setupRehome(t, prefix, 0)
-	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
+	f := setupRehome(t, uniquePrefix("tnrehome_move"), 0)
 
-	resp := patchTnMessage(t, tnpostid, key, prefix, tnuserid, map[string]interface{}{
-		"lat": rehomeNewLat,
-		"lng": rehomeNewLng,
-	})
-	assert.Equal(t, 200, resp.StatusCode)
+	moveToNew(t, f)
 
-	rows := rehomeRows(msgID)
-	assert.Equal(t, 1, rows[home].Deleted, "the old home copy is withdrawn")
-	assert.Equal(t, 1, rows[rippled].Deleted, "the copy rippled from the old home is withdrawn")
-	if assert.Contains(t, rows, newHome, "the post is posted again on the community that holds its new location") {
-		assert.Equal(t, 0, rows[newHome].Deleted)
-		assert.Equal(t, 0, rows[newHome].RippledIn, "it is the new home copy, not a rippled one")
-		assert.Equal(t, utils.COLLECTION_PENDING, rows[newHome].Collection, "it waits for the content check like any new post")
+	rows := rehomeRows(f.msgID)
+	assert.NotContains(t, rows, f.home, "the old home copy goes, so the post can ripple back there")
+	assert.NotContains(t, rows, f.rippled, "the copy rippled from the old home goes too")
+	if assert.Contains(t, rows, f.newHome, "the post is posted again on the community that holds its new location") {
+		assert.Equal(t, 0, rows[f.newHome].Deleted)
+		assert.Equal(t, 0, rows[f.newHome].RippledIn, "it is the new home copy, not a rippled one")
+		assert.Equal(t, utils.COLLECTION_PENDING, rows[f.newHome].Collection, "it waits for the content check like any new post")
 	}
 
-	var reach int64
-	db.Raw("SELECT COUNT(*) FROM rippling_reach WHERE msgid = ?", msgID).Scan(&reach)
+	var reach, spatial int64
+	db.Raw("SELECT COUNT(*) FROM rippling_reach WHERE msgid = ?", f.msgID).Scan(&reach)
 	assert.Equal(t, int64(0), reach, "the old reach goes, so it ripples afresh from the new home")
-
-	var spatial int64
-	db.Raw("SELECT COUNT(*) FROM messages_spatial WHERE msgid = ?", msgID).Scan(&spatial)
+	db.Raw("SELECT COUNT(*) FROM messages_spatial WHERE msgid = ?", f.msgID).Scan(&spatial)
 	assert.Equal(t, int64(0), spatial, "it leaves the browse index until approved on the new home")
+
+	type membership struct {
+		Implicit    int
+		AddedOrigin string `gorm:"column:added_origin"`
+	}
+	var m membership
+	db.Raw("SELECT implicit, added_origin FROM memberships WHERE userid = ? AND groupid = ?", f.owner, f.newHome).Scan(&m)
+	assert.Equal(t, 1, m.Implicit, "the member gets the membership ingestion writes for a community they did not choose")
+	assert.Equal(t, "tn_unaddressed", m.AddedOrigin)
 }
 
 func TestPatchMessageByTnLeavesPostWhenLocationStaysInItsCommunity(t *testing.T) {
-	prefix := uniquePrefix("tnrehome_stay")
-	db := database.DBConn
-	msgID, tnpostid, key, tnuserid, home, rippled, newHome := setupRehome(t, prefix, 1)
-	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
+	f := setupRehome(t, uniquePrefix("tnrehome_stay"), 1)
 
-	resp := patchTnMessage(t, tnpostid, key, prefix, tnuserid, map[string]interface{}{
+	resp := patchTnMessage(t, f.tnpostid, f.key, f.prefix, f.tnuserid, map[string]interface{}{
 		"lat": rehomeOldLat + 0.01,
-		"lng": rehomeOldLng + 1 + 0.01,
+		"lng": rehomeOldLng + f.east + 0.01,
 	})
 	assert.Equal(t, 200, resp.StatusCode)
 
-	rows := rehomeRows(msgID)
-	assert.Equal(t, 0, rows[home].Deleted, "a move within the home community changes nothing")
-	assert.Equal(t, utils.COLLECTION_APPROVED, rows[home].Collection)
-	assert.Equal(t, 0, rows[rippled].Deleted)
-	assert.NotContains(t, rows, newHome)
-
-	var reach int64
-	db.Raw("SELECT COUNT(*) FROM rippling_reach WHERE msgid = ?", msgID).Scan(&reach)
-	assert.Equal(t, int64(1), reach)
+	assertNotMoved(t, f, "a move within the home community changes nothing")
+	assert.Equal(t, 0, rehomeRows(f.msgID)[f.rippled].Deleted)
 }
 
 func TestPatchMessageByTnLeavesPostWhenEditHasNoNewLocation(t *testing.T) {
-	prefix := uniquePrefix("tnrehome_text")
-	db := database.DBConn
-	msgID, tnpostid, key, tnuserid, home, _, _ := setupRehome(t, prefix, 2)
-	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
+	f := setupRehome(t, uniquePrefix("tnrehome_text"), 2)
 
-	resp := patchTnMessage(t, tnpostid, key, prefix, tnuserid, map[string]interface{}{
+	resp := patchTnMessage(t, f.tnpostid, f.key, f.prefix, f.tnuserid, map[string]interface{}{
 		"textbody": "Now with a spare set of keys.",
 	})
 	assert.Equal(t, 200, resp.StatusCode)
 
-	rows := rehomeRows(msgID)
-	assert.Equal(t, 0, rows[home].Deleted)
-	assert.Equal(t, utils.COLLECTION_APPROVED, rows[home].Collection)
+	assertNotMoved(t, f, "an edit with no coordinates moves nothing")
+}
+
+func TestPatchMessageByTnLeavesPostWhenCoordinatesAreUnchanged(t *testing.T) {
+	// A post whose point already lies outside its community, for whatever reason: an edit that
+	// resends the same point must not move it.
+	db := database.DBConn
+	f := setupRehome(t, uniquePrefix("tnrehome_same"), 4)
+	db.Exec("UPDATE messages SET lat = ?, lng = ? WHERE id = ?", rehomeNewLat, rehomeNewLng+f.east, f.msgID)
+
+	moveToNew(t, f)
+
+	assertNotMoved(t, f, "resending the same point is not a move")
+}
+
+func TestPatchMessageByTnLeavesPostOnACommunityTheMemberChose(t *testing.T) {
+	// The member addressed the post to this community, so it stays there wherever the point is.
+	db := database.DBConn
+	f := setupRehome(t, uniquePrefix("tnrehome_chosen"), 5)
+	db.Exec("UPDATE messages_groups SET mod_messaging_allowed = 1 WHERE msgid = ? AND groupid = ?", f.msgID, f.home)
+
+	moveToNew(t, f)
+
+	assertNotMoved(t, f, "a community the member chose keeps the post")
+}
+
+func TestPatchMessageByTnLeavesPostAModeratorIsHolding(t *testing.T) {
+	db := database.DBConn
+	f := setupRehome(t, uniquePrefix("tnrehome_held"), 6)
+	db.Exec("UPDATE messages_groups SET heldby = ? WHERE msgid = ? AND groupid = ?", f.owner, f.msgID, f.home)
+
+	moveToNew(t, f)
+
+	assertNotMoved(t, f, "a held post stays with the moderator holding it")
+}
+
+func TestPatchMessageByTnLeavesPostWithAnOutcome(t *testing.T) {
+	db := database.DBConn
+	f := setupRehome(t, uniquePrefix("tnrehome_taken"), 7)
+	db.Exec("INSERT INTO messages_outcomes (msgid, outcome, timestamp) VALUES (?, 'Taken', NOW())", f.msgID)
+
+	moveToNew(t, f)
+
+	assertNotMoved(t, f, "a taken post is not brought back")
+}
+
+func TestPatchMessageByTnLeavesPostTheNewCommunityRemoved(t *testing.T) {
+	// The post had rippled into the new community and a moderator there removed it.
+	db := database.DBConn
+	f := setupRehome(t, uniquePrefix("tnrehome_removed"), 8)
+	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, rippled_in, deleted, msgtype) VALUES (?, ?, NOW(), 'Approved', 1, 1, 'Offer')", f.msgID, f.newHome)
+
+	moveToNew(t, f)
+
+	rows := rehomeRows(f.msgID)
+	assert.Equal(t, 0, rows[f.home].Deleted, "the post stays on its home community")
+	assert.Equal(t, 1, rows[f.newHome].Deleted, "the new community's removal stands")
+}
+
+func TestPatchMessageByTnLeavesPostOfAMemberBannedOnTheNewCommunity(t *testing.T) {
+	db := database.DBConn
+	f := setupRehome(t, uniquePrefix("tnrehome_banned"), 9)
+	db.Exec("INSERT INTO users_banned (userid, groupid, date) VALUES (?, ?, NOW())", f.owner, f.newHome)
+
+	moveToNew(t, f)
+
+	assertNotMoved(t, f, "a member banned on the new community does not get a post there")
 }
 
 func TestPatchMessageByTnPutsACrossPostOnTheNewCommunityOnce(t *testing.T) {
-	// The email path made one post per community a TN post was cross-posted to. When the
-	// location moves, only one of them may land on the new community.
-	prefix := uniquePrefix("tnrehome_cross")
+	// The email path made one post per community a TN post was sent to. A second post of the
+	// same TN post already lives on the new community, so the moved one is withdrawn rather than
+	// posted there again.
 	db := database.DBConn
-	msgID, tnpostid, key, tnuserid, _, rippled, newHome := setupRehome(t, prefix, 3)
-	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
+	f := setupRehome(t, uniquePrefix("tnrehome_cross"), 3)
 
-	// A second post of the same TN post, at home on the neighbouring community.
-	var owner uint64
-	db.Raw("SELECT fromuser FROM messages WHERE id = ?", msgID).Scan(&owner)
-	second := CreateTestMessage(t, owner, rippled, prefix+" cross-post", rehomeOldLat, rehomeOldLng+3)
-	db.Exec("UPDATE messages SET tnpostid = ? WHERE id = ?", tnpostid, second)
+	second := CreateTestMessage(t, f.owner, f.newHome, f.prefix+" cross-post", rehomeNewLat, rehomeNewLng+f.east)
+	db.Exec("UPDATE messages SET tnpostid = ? WHERE id = ?", f.tnpostid, second)
 	db.Exec("DELETE FROM messages_groups WHERE msgid = ?", second)
-	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, rippled_in, msgtype) VALUES (?, ?, NOW(), 'Approved', 0, 'Offer')", second, rippled)
+	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, rippled_in, mod_messaging_allowed, msgtype) VALUES (?, ?, NOW(), 'Approved', 0, 0, 'Offer')", second, f.newHome)
 
-	resp := patchTnMessage(t, tnpostid, key, prefix, tnuserid, map[string]interface{}{
-		"lat": rehomeNewLat,
-		"lng": rehomeNewLng + 3,
-	})
-	assert.Equal(t, 200, resp.StatusCode)
+	moveToNew(t, f)
 
 	var live int64
-	db.Raw("SELECT COUNT(*) FROM messages_groups WHERE msgid IN (?, ?) AND groupid = ? AND deleted = 0", msgID, second, newHome).Scan(&live)
-	assert.Equal(t, int64(1), live, "the new community gets the item once")
+	db.Raw("SELECT COUNT(*) FROM messages_groups WHERE msgid IN (?, ?) AND groupid = ? AND deleted = 0", f.msgID, second, f.newHome).Scan(&live)
+	assert.Equal(t, int64(1), live, "the new community has the item once")
 
-	var liveElsewhere int64
-	db.Raw("SELECT COUNT(*) FROM messages_groups WHERE msgid IN (?, ?) AND groupid <> ? AND deleted = 0", msgID, second, newHome).Scan(&liveElsewhere)
-	assert.Equal(t, int64(0), liveElsewhere, "every copy at the old place is withdrawn")
+	var liveFirst int64
+	db.Raw("SELECT COUNT(*) FROM messages_groups WHERE msgid = ? AND deleted = 0", f.msgID).Scan(&liveFirst)
+	assert.Equal(t, int64(0), liveFirst, "the moved post is withdrawn")
 }

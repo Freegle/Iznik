@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Services\TrashNothing\Ingestion\GroupPostIngestionService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -26,12 +25,10 @@ class MessageRemapSubjectsService
             ->where('locations.timestamp', '>=', $locationChangeCutoff)
             ->where('messages.arrival', '>=', '2021-12-21')
             ->where('messages.arrival', '>=', $earliestMessage)
-            // A Trash Nothing post keeps the place its member typed (Trash Nothing asked us not
-            // to change it), so it never gets a bracket rebuilt from our location names.
-            ->where(function ($q) {
-                $q->whereNull('messages.sourceheader')
-                    ->orWhere('messages.sourceheader', '!=', GroupPostIngestionService::SOURCEHEADER);
-            })
+            // A Trash Nothing post, by the API or by email, keeps the place its member typed
+            // (Trash Nothing asked us not to change it), so it never gets a bracket rebuilt from
+            // our location names.
+            ->whereNull('messages.tnpostid')
             ->select(
                 'messages.id',
                 'messages.subject',

@@ -4906,7 +4906,9 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 	// Reconstruct subject from type + item + location when item/type/location changed,
 	// but ONLY when the caller did not supply an explicit subject.  An explicit subject
 	// always wins — passing msgtype alongside a new subject must not silently clobber it.
-	if req.Subject == nil && (req.Item != nil || req.Type != nil || req.Location != nil || req.Locationid != nil) {
+	// Never for a partner (Trash Nothing) edit: the place in its subject is the member's own
+	// words, which Trash Nothing asked us not to change, so moving the map point leaves them.
+	if !fromPartner && req.Subject == nil && (req.Item != nil || req.Type != nil || req.Location != nil || req.Locationid != nil) {
 		var msgType string
 		var itemName *string
 		db.Table("messages").Select("type").Where("id = ?", req.ID).Scan(&msgType)
@@ -5437,6 +5439,9 @@ func PatchMessageByTN(c *fiber.Ctx) error {
 		}
 	}
 
+	// Where each post was before this edit, so a move can tell a real change of location.
+	before := ReadTNPoints(db, msgIDs)
+
 	for _, msgID := range msgIDs {
 		req.ID = msgID
 		// A crossposted TN post's copies all belong to the same TN member, but
@@ -5483,7 +5488,7 @@ func PatchMessageByTN(c *fiber.Ctx) error {
 
 	// An edit that moves the post into another community's area moves the post there.
 	if req.Lat != nil && req.Lng != nil {
-		RehomeTNMessages(db, msgIDs, *req.Lat, *req.Lng)
+		RehomeTNMessages(db, msgIDs, before, *req.Lat, *req.Lng)
 	}
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
