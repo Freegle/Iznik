@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-18
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
@@ -598,6 +598,12 @@ the winner's user. In dry-run nothing is written and each would-be write is a
 Expect API-side Pending against email-side Dropped for the same post when the poster is new.
 That is a deliberate difference, like the others above.
 
+A post that could not be saved is reported as `Failure` (a temporary failure) on both paths, not as
+Pending or Dropped. `ingest()` returns `failed` for it, with the reason `message-create-failed`. A
+post found already saved is `skipped` and counts as Dropped. On the email path a failed save is
+rolled back whole (the writes are one transaction) and answered 503 or exit code 75, so Postfix
+tries the mail again; the API path writes row by row and does not do that.
+
 ### Posts nobody chose: unaddressed TN posts
 
 TN's out-of-spec `freegle_group_ids` field lists the Freegle groups chosen for **this post**
@@ -1127,7 +1133,10 @@ Two things gate and record that join:
   and counts toward the "seen on many groups" check in `MembershipsProcessingService`.
 
 Removal is the mirror image: `<groupname>-unsubscribe@` drops the membership, except for
-moderators and owners.
+moderators and owners. The sender is found the same way as for a subscribe, through the canon
+fallback, so any alias of the member works. The leave is logged as `Group`/`Left`: the modlog
+shows it, and `tn:reconcile-memberships` reads that row to see that the member left and must not
+be put back.
 
 `membership:remove-banned` clears up any membership held by a member banned from that
 group, for the rows written before the gate existed.
@@ -1291,7 +1300,10 @@ empty: the post's coordinates are where the item is, not where the member is.
 When the sync moves `lastlocation` it writes a `User`/`PostcodeChange` log row with the
 postcode name, the same row a postcode change in Settings writes, so moderators see a TN
 member's moves in their logs. The nightly reach reconcile reads those rows and queues the
-member for reach mail; the digest code skips TN members, so nothing is sent to them.
+member for reach mail. Two mails leave TN members (`tnuserid` set) out: the daily digest and reach mail
+(a post reaching a member through rippling). Two do not check `tnuserid`: Immediate mail for a community
+the member belongs to (a new post is mailed on arrival, before its reach row exists), and the matched-post
+mail (first-reply match). Whether those two should leave TN members out is not decided.
 
 Each change row carries the member's *current* state, not the state at that row's
 `date`, so re-reading old rows from the feed cannot show what a past sync received;

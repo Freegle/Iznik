@@ -5,7 +5,7 @@ Hi {{ $recipientName ?? 'there' }},
 
 It looks like you tried to reply to a digest email. Digest emails contain multiple posts from your Freegle communities, so we can't tell which post you'd like to reply to.
 
-To reply to a specific post, please use the "Reply" button next to the post you're interested in. This will open a conversation with the person who posted it.
+To reply to a specific post, please use the "Reply" button next to the post you're interested in. This will open a chat with the person who posted it.
 
 Browse posts: {{ $browseUrl }}
 

@@ -6,9 +6,11 @@ use App\Models\BackgroundTask;
 use App\Models\ChatMessage;
 use App\Models\ChatRoom;
 use App\Models\ChatRoster;
+use App\Models\Membership;
 use App\Services\ContentCheckService;
 use App\Services\Lockdown\LockdownService;
 use App\Services\Lockdown\LockdownHoldsService;
+use App\Services\Ripple\RippleReplyService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -311,14 +313,11 @@ class ChatProcessService
         $chattype = $message->chattype;
         $platform = (bool) $message->platform;
 
-        // A ban is a fact about the sender's standing with the communities they share with
-        // the person they are writing to - see isBannedInCommonGroups below, which is the
-        // check that applies. It deliberately does NOT look at which communities the post
-        // reached: rippling puts a post on communities the poster never chose, so asking
-        // "is the sender banned anywhere this post landed?" threw away replies from members
-        // in good standing wherever they and the poster actually talk (one live example was
-        // 410m away, on the poster's own community, banned only on a community the post had
-        // rippled into and that neither of them was conversing on).
+        // A reply to a post is refused when the sender is banned from a community the post is on and belongs to none
+        // of its other communities that has not banned them (isReplyRefusedByBan). A ban removes the membership, so
+        // the memberships the two people share cannot show it. Any other message to a person is refused when the
+        // sender is banned on every community they share with that person (isBannedInCommonGroups). A community the
+        // post rippled into counts as one of its communities for the reply rule only.
 
         // A message that arrived already held (IncomingMailService flags spam, content and
         // hold-chain hits on the way in) stays held with its reason. The checks below can add a
@@ -361,10 +360,20 @@ class ChatProcessService
             // Check if sender is banned on all common groups with the other user.
             $otherId = $message->user1 == $userid ? $message->user2 : $message->user1;
 
-            $bannedInCommon = $this->isBannedInCommonGroups($userid, $otherId);
+            $isReply = $message->type === ChatMessage::TYPE_INTERESTED && $message->refmsgid;
+            $bannedInCommon = $isReply
+                ? $this->isReplyRefusedByBan($userid, (int) $message->refmsgid)
+                : $this->isBannedInCommonGroups($userid, $otherId);
 
             if ($bannedInCommon) {
-                $this->processFailed($id, ChatMessage::PROCESSFAIL_BANNED_IN_COMMON);
+                $this->processFailed($id, $isReply ? ChatMessage::PROCESSFAIL_BANNED_FROM_POST : ChatMessage::PROCESSFAIL_BANNED_IN_COMMON);
+                return true;
+            }
+
+            // A photo sent straight after a reply that was refused for a ban on the post is refused with it: it has
+            // no post of its own to check, and would otherwise reach the poster on its own.
+            if ($message->type === ChatMessage::TYPE_IMAGE && $this->followsRefusedReply($chatid, $userid, $id)) {
+                $this->processFailed($id, ChatMessage::PROCESSFAIL_BANNED_FROM_POST);
                 return true;
             }
 
@@ -445,6 +454,12 @@ class ChatProcessService
             }
         }
 
+        // A photo sent after a reply that is held by rippling is held with it, so it does not reach the poster ahead
+        // of the reply. A photo that arrived in the reply's email already has its row.
+        if ($chattype === ChatRoom::TYPE_USER2USER && $message->type === ChatMessage::TYPE_IMAGE) {
+            $this->holdPhotoWithHeldReply($id, $chatid, $userid);
+        }
+
         // Mark the message as processed.
         DB::table('chat_messages')
             ->where('id', $id)
@@ -459,10 +474,12 @@ class ChatProcessService
         // Update the sender's roster position.
         $this->updateSenderRoster($id, $chatid, $userid, $platform);
 
-        // Reopen any CLOSED roster entries for this chat (not BLOCKED).
+        // Reopen any CLOSED roster entries for this chat (not BLOCKED). A nudge is recorded as a message but does
+        // not reopen a chat the other person closed: it reopens only the nudger's own entry.
         DB::table('chat_roster')
             ->where('chatid', $chatid)
             ->where('status', ChatRoster::STATUS_CLOSED)
+            ->when($message->type === ChatMessage::TYPE_NUDGE, fn ($q) => $q->where('userid', $userid))
             ->update(['status' => ChatRoster::STATUS_OFFLINE]);
 
         // V1 parity: ChatMessage::process() called notifyMembers() here when the
@@ -588,6 +605,98 @@ class ChatProcessService
             ->where('kind', self::HOLD_KIND)
             ->where('refid', $refId)
             ->update(['outcome' => $outcome, 'releasedat' => now()]);
+    }
+
+    /**
+     * A reply to a post is refused when the replier is banned from at least one community the post is live on and is
+     * not an Approved member of any other live community of the post that has not banned them. A post with no live
+     * copy is not refused. A ban removes the membership, so this reads the post's communities, not the memberships
+     * the two people share. The Go API applies the same rule to an in-app reply.
+     */
+    private function isReplyRefusedByBan(int $userId, int $msgid): bool
+    {
+        $groups = DB::table('messages_groups')
+            ->where('msgid', $msgid)
+            ->where('deleted', 0)
+            ->distinct()
+            ->pluck('groupid');
+
+        if ($groups->isEmpty()) {
+            return false;
+        }
+
+        $banned = DB::table('users_banned')
+            ->where('userid', $userId)
+            ->whereIn('groupid', $groups)
+            ->distinct()
+            ->pluck('groupid');
+
+        if ($banned->isEmpty()) {
+            return false;
+        }
+
+        return !DB::table('memberships')
+            ->where('userid', $userId)
+            ->where('collection', Membership::COLLECTION_APPROVED)
+            ->whereIn('groupid', $groups)
+            ->whereNotIn('groupid', $banned)
+            ->exists();
+    }
+
+    /**
+     * The message a photo belongs to: the sender's latest message in the chat before the photo that is not itself a
+     * photo.
+     */
+    private function messageBeforePhoto(int $photoId, int $chatid, int $userid): ?object
+    {
+        return DB::table('chat_messages')
+            ->where('chatid', $chatid)
+            ->where('userid', $userid)
+            ->where('id', '<', $photoId)
+            ->where('type', '<>', ChatMessage::TYPE_IMAGE)
+            ->orderByDesc('id')
+            ->first(['id', 'type', 'refmsgid', 'processingfailreason']);
+    }
+
+    /**
+     * Give a photo a hold row when the reply it belongs to is held or taken-gone by rippling. The photo takes the
+     * reply's status, hold time and due time, as a photo that came in the same email does. A reply that is released,
+     * has no row, or is not a reply leaves the photo free.
+     */
+    private function holdPhotoWithHeldReply(int $photoId, int $chatid, int $userid): void
+    {
+        if (DB::table('rippling_held_replies')->where('chatmsgid', $photoId)->exists()) {
+            return;
+        }
+
+        $reply = $this->messageBeforePhoto($photoId, $chatid, $userid);
+        if ($reply === null) {
+            return;
+        }
+
+        $replyRowId = DB::table('rippling_held_replies')
+            ->where('chatmsgid', $reply->id)
+            ->whereIn('status', ['held', 'taken-gone'])
+            ->value('id');
+
+        if ($replyRowId !== null) {
+            app(RippleReplyService::class)->holdPhotos((int) $replyRowId, [$photoId]);
+        }
+    }
+
+    /**
+     * Does this photo belong to a reply that was refused for a ban on the post, and would a reply by the same member
+     * to that post still be refused now?
+     */
+    private function followsRefusedReply(int $chatid, int $userid, int $id): bool
+    {
+        $reply = $this->messageBeforePhoto($id, $chatid, $userid);
+
+        return $reply !== null
+            && $reply->type === ChatMessage::TYPE_INTERESTED
+            && $reply->refmsgid
+            && $reply->processingfailreason === ChatMessage::PROCESSFAIL_BANNED_FROM_POST
+            && $this->isReplyRefusedByBan($userid, (int) $reply->refmsgid);
     }
 
     /**

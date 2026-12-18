@@ -27,7 +27,7 @@ Suggested order, from the 2026-12-09 review:
 
 | # | Candidate | What it needs before it starts | PRs |
 |---|-----------|--------------------------------|-----|
-| 1 | [Deep review](deep-code-review.md), task 1: the 13 fixes decided on 2026-11-29 (#2101 items 22 to 24, 27 to 30, 32 to 37) and never built | Nothing. Each fix was decided on the issue | 1 |
+| 1 | [Deep review](deep-code-review.md), task 1: the 13 fixes decided on 2026-11-29 (#2101 items 22 to 24, 27 to 30, 32 to 37). In #2143 | Nothing. Each fix was decided on the issue | 1 |
 | 2 | [Every Go API route says who may call it](api-access-matrix.md) | 4 questions | 4 |
 | 3 | [What V1 did that V2 does not](v1-parity-audit.md) | 3 questions | 4 |
 | 4 | [Rehearse server maintenance and deploys](maintenance-rehearsal-rig.md) | 2 questions | 3 or 4 |
@@ -45,7 +45,7 @@ listed in #2131 to #2136.
 
 | Candidate | Status | Open questions | PRs | Parallel tracks | Last reviewed |
 |-----------|--------|----------------|-----|-----------------|---------------|
-| [Deep code review, every finding proved by a test](deep-code-review.md) | running (#2131 to #2136 open; round 3 task 1 can start) | 7 | 6 | 2 (A: 1, 2, 4, B: 3) | 2026-12-09 |
+| [Deep code review, every finding proved by a test](deep-code-review.md) | running (#2131 to #2136 open; round 3 task 1 is #2143) | 7 | 6 | 2 (A: 1, 2, 4, B: 3) | 2026-12-09 |
 | [Shrink the routing server's memory](routing-memory.md) | running (#2137 to #2140 open) | 5 | 8 (4 open) | 3 (A: 1, B: 2, 4-8, C: 3) | 2026-12-09 |
 | [Make the code run on PostgreSQL as well as MySQL](postgresql-migration.md) | running (#2053 open, conflicts with master) | 7 | 1, plus 1 for the benchmark | 3 (A: 1, B: 2, C: 3) | 2026-12-09 |
 | [A Discourse reply bot and suggested replies in ModTools](discourse-reply-bot.md) | running (draft #2049, being reworked) | 9 | 3 after #2049 | 3 (A: 1, B: 2, C: 3) | 2026-12-09 |

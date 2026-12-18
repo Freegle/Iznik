@@ -258,9 +258,10 @@ describe('ModSettingsGroup', () => {
           },
           ModGroupSetting: {
             template:
-              '<div class="mod-group-setting" :data-name="name" :data-groupid="groupid"></div>',
+              '<div class="mod-group-setting" :data-name="name" :data-groupid="groupid" :data-default="defaultValue" :data-description="description"></div>',
             props: [
               'groupid',
+              'defaultValue',
               'name',
               'label',
               'description',
@@ -451,6 +452,27 @@ describe('ModSettingsGroup', () => {
     ])('shows %s when condition met', (_, groupOverrides, expectedText) => {
       const wrapper = mountComponent({}, groupOverrides)
       expect(wrapper.text()).toContain(expectedText)
+    })
+  })
+
+  describe('moderated members can edit', () => {
+    it('shows Yes for a community that never stored it', () => {
+      const wrapper = mountComponent()
+      const setting = wrapper.find(
+        '.mod-group-setting[data-name="settings.allowedits.moderated"]'
+      )
+      expect(setting.exists()).toBe(true)
+      expect(setting.attributes('data-default')).toBe('true')
+    })
+
+    it('says a moderated member can still change the deadline and number left', () => {
+      const wrapper = mountComponent()
+      const setting = wrapper.find(
+        '.mod-group-setting[data-name="settings.allowedits.moderated"]'
+      )
+      expect(setting.attributes('data-description')).toContain(
+        'When this setting is No, moderated members cannot change the words or photos of their posts, but can still change the deadline and the number left.'
+      )
     })
   })
 

@@ -136,6 +136,10 @@
             Not delivered: the sender is banned on every community they and the
             recipient share, so this never reached them and never will.
           </span>
+          <span v-else-if="message.processingfailreason === 'BannedFromPost'">
+            Not delivered: the sender is banned from a community this post is
+            on, and belongs to no other community it is on.
+          </span>
           <span v-else-if="message.processingfailreason === 'Spammer'">
             Not delivered: the sender was flagged as a spammer when this was
             processed, so it never reached the recipient.

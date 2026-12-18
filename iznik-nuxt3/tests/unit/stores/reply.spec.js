@@ -135,4 +135,37 @@ describe('reply store', () => {
       expect(store.draftAt).toBeNull()
     })
   })
+
+  describe('clearStoredReply', () => {
+    it('drops the reply waiting to be sent and keeps a draft for another post', () => {
+      const store = useReplyStore()
+      store.replyMsgId = 42
+      store.replyMessage = 'Waiting to be sent'
+      store.replySource = 'page'
+      store.replyImage = 7
+      store.saveDraft({ msgId: 99, message: 'Draft for another post' })
+
+      store.clearStoredReply()
+
+      expect(store.replyMsgId).toBeNull()
+      expect(store.replyMessage).toBeNull()
+      expect(store.replySource).toBeNull()
+      expect(store.replyImage).toBeNull()
+      expect(store.draftMsgId).toBe(99)
+      expect(store.draftMessage).toBe('Draft for another post')
+    })
+
+    it('drops the draft too when it is for the same post', () => {
+      const store = useReplyStore()
+      store.replyMsgId = 42
+      store.replyMessage = 'Waiting to be sent'
+      store.saveDraft({ msgId: 42, message: 'Draft for the same post' })
+
+      store.clearStoredReply()
+
+      expect(store.replyMsgId).toBeNull()
+      expect(store.draftMsgId).toBeNull()
+      expect(store.draftMessage).toBeNull()
+    })
+  })
 })

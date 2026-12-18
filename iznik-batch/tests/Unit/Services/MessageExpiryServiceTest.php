@@ -23,6 +23,40 @@ class MessageExpiryServiceTest extends TestCase
         $this->service = new MessageExpiryService();
     }
 
+    public function test_deadline_expired_post_keeps_its_expired_outcome_so_the_extend_link_can_work(): void
+    {
+        Mail::fake();
+
+        $user = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group);
+
+        $message = $this->createTestMessage($user, $group);
+        $message->deadline = now()->subDays(1)->format('Y-m-d');
+        $message->save();
+
+        // The 03:00 schedule runs the deadline pass and then the age pass in one command.
+        $this->service->processDeadlineExpired();
+        $this->service->processExpiredFromSpatialIndex();
+
+        // The DeadlineReached email offers Extend, and extending only works by removing an
+        // Expired outcome, so it has to still be there.
+        $this->assertDatabaseHas('messages_outcomes', [
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_EXPIRED,
+            'comments' => null,
+        ]);
+        $this->assertEquals(
+            0,
+            (int) DB::table('messages_outcomes')->where('msgid', $message->id)->value('feedback'),
+            'the deadline pass writes no member words, so it is not counted or listed as feedback'
+        );
+        $this->assertDatabaseMissing('messages_outcomes', [
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_WITHDRAWN,
+        ]);
+    }
+
     public function test_process_deadline_expired_with_no_messages(): void
     {
         $stats = $this->service->processDeadlineExpired();
@@ -367,12 +401,12 @@ class MessageExpiryServiceTest extends TestCase
 
         $message = $this->createTestMessage($user, $group);
 
-        // Existing EXPIRED outcome (e.g. the deadline-expiry path ran earlier
-        // in the same scheduled batch).
+        // Existing EXPIRED outcome, written by the deadline-expiry path on an earlier day.
         MessageOutcome::create([
             'msgid' => $message->id,
             'outcome' => MessageOutcome::OUTCOME_EXPIRED,
-            'timestamp' => now()->subHour(),
+            // Written on an earlier day: the age pass leaves an Expired outcome written today alone so Extend can work.
+            'timestamp' => now()->subDays(2),
         ]);
 
         // Spatial index entry waiting for cleanup.
@@ -412,11 +446,10 @@ class MessageExpiryServiceTest extends TestCase
     }
 
     /**
-     * Regression: a message that hits the deadline-expiry path and then the
-     * spatial-index expiry path in the same scheduled run must end up with
-     * exactly one outcome row. Previously both paths inserted without
-     * deleting first, leaving duplicate (Expired + Withdrawn) rows that
-     * caused the Go API to 409 when the owner tried to mark the post Taken.
+     * Regression: a message that hits the deadline-expiry path and then, on a later day, the
+     * spatial-index expiry path must end up with exactly one outcome row. Duplicate
+     * (Expired + Withdrawn) rows would make the Go API answer 409 when the owner
+     * tried to mark the post Taken.
      */
     public function test_deadline_then_spatial_expiry_leaves_single_outcome(): void
     {
@@ -442,16 +475,25 @@ class MessageExpiryServiceTest extends TestCase
         $stats = $this->service->processDeadlineExpired();
         $this->assertEquals(1, $stats['processed']);
 
-        // Phase 2 — spatial-index expiry runs next; it finds the message via
-        // the "EXPIRED outcome exists" branch of getExpiredCandidates and must
-        // replace the Expired row rather than appending Withdrawn.
+        // Phase 2 — spatial-index expiry runs next. The Expired outcome is fresh, so it leaves the post
+        // alone: the deadline email offers Extend, which works by removing that outcome.
+        $count = $this->service->processExpiredFromSpatialIndex();
+        $this->assertEquals(0, $count);
+        $this->assertDatabaseHas('messages_outcomes', [
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_EXPIRED,
+        ]);
+
+        // A day later the age pass does withdraw it, replacing the Expired row rather than appending
+        // Withdrawn.
+        MessageOutcome::where('msgid', $message->id)->update(['timestamp' => now()->subDays(2)]);
         $count = $this->service->processExpiredFromSpatialIndex();
         $this->assertEquals(1, $count);
 
         $this->assertEquals(
             1,
             MessageOutcome::where('msgid', $message->id)->count(),
-            'a message hitting both expiry paths in one run must keep a single outcome row'
+            'a message hitting both expiry paths must keep a single outcome row'
         );
         $this->assertDatabaseHas('messages_outcomes', [
             'msgid' => $message->id,
@@ -951,7 +993,8 @@ class MessageExpiryServiceTest extends TestCase
             MessageOutcome::create([
                 'msgid' => $message->id,
                 'outcome' => MessageOutcome::OUTCOME_EXPIRED,
-                'timestamp' => now()->subHour(),
+                // Written on an earlier day: the age pass leaves an Expired outcome written today alone so Extend can work.
+                'timestamp' => now()->subDays(2),
             ]);
 
             DB::table('messages_spatial')->insert([
@@ -966,6 +1009,51 @@ class MessageExpiryServiceTest extends TestCase
         $this->assertEquals(100, $count);
     }
 
+    public function test_age_pass_leaves_an_expired_outcome_until_a_later_day(): void
+    {
+        $user = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group);
+
+        $message = $this->createTestMessage($user, $group);
+
+        // The last moment the grace covers: the very start of the oldest day it still protects.
+        MessageOutcome::create([
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_EXPIRED,
+            'timestamp' => today()->subDays(MessageExpiryService::EXPIRED_GRACE_DAYS - 1),
+        ]);
+
+        $this->assertEquals(0, $this->service->processExpiredFromSpatialIndex());
+        $this->assertDatabaseHas('messages_outcomes', [
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_EXPIRED,
+        ]);
+    }
+
+    public function test_age_pass_withdraws_an_expired_outcome_from_the_first_run_on_a_later_day(): void
+    {
+        $user = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group);
+
+        $message = $this->createTestMessage($user, $group);
+
+        // One second past the grace.
+        MessageOutcome::create([
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_EXPIRED,
+            'timestamp' => today()->subDays(MessageExpiryService::EXPIRED_GRACE_DAYS - 1)->subSecond(),
+        ]);
+
+        $this->assertEquals(1, $this->service->processExpiredFromSpatialIndex());
+        $this->assertDatabaseHas('messages_outcomes', [
+            'msgid' => $message->id,
+            'outcome' => MessageOutcome::OUTCOME_WITHDRAWN,
+            'comments' => 'Auto-expired',
+        ]);
+    }
+
     public function test_age_expiry_keeps_a_taken_outcome_that_sits_beside_an_expired_one(): void
     {
         $user = $this->createTestUser();
@@ -978,12 +1066,12 @@ class MessageExpiryServiceTest extends TestCase
         MessageOutcome::create([
             'msgid' => $message->id,
             'outcome' => MessageOutcome::OUTCOME_EXPIRED,
-            'timestamp' => now()->subHours(2),
+            'timestamp' => now()->subDays(3),
         ]);
         MessageOutcome::create([
             'msgid' => $message->id,
             'outcome' => MessageOutcome::OUTCOME_TAKEN,
-            'timestamp' => now()->subHour(),
+            'timestamp' => now()->subDays(2),
         ]);
 
         $this->service->processExpiredFromSpatialIndex();

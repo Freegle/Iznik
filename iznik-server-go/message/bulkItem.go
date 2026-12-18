@@ -228,6 +228,12 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 		picked = append(picked, selected{bulkitemid: in.Bulkitemid, name: itemName, qty: qty, cancollect: in.Cancollect})
 	}
 
+	// A member registering their own interest is replying, so the reply rule applies and a refused member writes no
+	// interest row. A withdrawal and a giver recording interest for someone else are not replies.
+	if len(picked) > 0 && target == myid && ReplyRefused(db, target, req.ID) {
+		return fiber.NewError(fiber.StatusForbidden, "User banned from group")
+	}
+
 	// Withdraw interest (keep the row for history). No chat room needed.
 	for _, id := range withdraw {
 		db.Table("messages_bulk_items_interest").Where("bulkitemid = ? AND userid = ?", id, target).

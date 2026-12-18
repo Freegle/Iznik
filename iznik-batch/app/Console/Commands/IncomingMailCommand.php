@@ -156,6 +156,10 @@ class IncomingMailCommand extends Command
      */
     private function isTransientError(\Throwable $e): bool
     {
+        if (\App\Services\Mail\Incoming\IncomingMailService::isTransientDatabaseError($e)) {
+            return true;
+        }
+
         $message = strtolower($e->getMessage());
 
         // Database connection errors

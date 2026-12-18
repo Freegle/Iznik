@@ -1564,6 +1564,46 @@ class GroupPostIngestionServiceTest extends TestCase
         $this->assertArrayNotHasKey('message_id', $context);
     }
 
+    public function test_prohibited_member_without_a_location_is_dropped_not_sent_to_pending(): void
+    {
+        // The unmapped-user route used to be tried before the posting status, so a member
+        // blocked from posting reached the moderators' pending queue.
+        $user = $this->createTnUser(['lastlocation' => null]);
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group, ['ourPostingStatus' => 'PROHIBITED']);
+
+        $post = $this->makePost(['post_id' => 'tn-prohibited-unmapped-'.uniqid(), 'user_id' => $user->tnuserid]);
+        $service = $this->makeService(dryRun: false);
+
+        $this->assertSame('dropped', $service->ingest($post, $group));
+        $this->assertFalse(DB::table('messages')->where('fromuser', $user->id)->exists());
+    }
+
+    /**
+     * A post that fails to save is a failure, not a drop. The email path reports a temporary
+     * failure for the same thing, so the routed stream says the same on both.
+     */
+    public function test_a_failed_save_is_reported_as_a_failure_not_a_drop(): void
+    {
+        $user = $this->createTnUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group);
+
+        $items = $this->createMock(ItemService::class);
+        $items->method('recordFromSubject')->willThrowException(new \RuntimeException('forced failure'));
+        $this->itemService = $items;
+
+        $post = $this->makePost(['post_id' => 'tn-save-failed-'.uniqid(), 'user_id' => $user->tnuserid]);
+        $service = $this->makeService(dryRun: false);
+
+        $this->assertSame('failed', $service->ingest($post, $group));
+        $this->assertSame(RoutingResult::FAILURE, GroupPostIngestionService::outcomeFor('failed'));
+        $this->assertSame(
+            GroupPostIngestionService::REASON_MESSAGE_CREATE_FAILED,
+            $service->getLastRoutingContext()['routing_reason'],
+        );
+    }
+
     public function test_crosspost_sets_a_crosspost_reason_explaining_the_divergence(): void
     {
         // A TN per-group COPY is discarded (Freegle ripples instead), whereas

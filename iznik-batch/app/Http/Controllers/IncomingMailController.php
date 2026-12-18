@@ -6,6 +6,7 @@ use App\Services\LokiService;
 use App\Services\Mail\Incoming\IncomingArchiveService;
 use App\Services\Mail\Incoming\IncomingMailService;
 use App\Services\Mail\Incoming\MailParserService;
+use App\Services\Mail\Incoming\RoutingResult;
 use App\Services\TrashNothing\Verify\TnEmailRoutingGate;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -92,6 +93,12 @@ class IncomingMailController extends Controller
                 $this->mailService->getLastRoutingContext(),
             );
 
+            // A save that failed is a temporary failure: answer 503 so Postfix keeps the mail
+            // and tries again. The archive and the dashboard have the outcome above.
+            if ($result === RoutingResult::FAILURE) {
+                return response('Temporary failure', 503);
+            }
+
             return response('OK', 200);
 
         } catch (\PDOException $e) {
@@ -103,7 +110,7 @@ class IncomingMailController extends Controller
                 'code' => $e->getCode(),
             ]);
 
-            if ($this->isTransientDatabaseError($e)) {
+            if (IncomingMailService::isTransientDatabaseError($e)) {
                 return response('Database temporarily unavailable', 503);
             }
 
@@ -122,22 +129,5 @@ class IncomingMailController extends Controller
             // Return 200 to prevent infinite retries for permanent errors
             return response('OK', 200);
         }
-    }
-
-    /**
-     * Check if a PDO exception is transient (worth retrying).
-     */
-    private function isTransientDatabaseError(\PDOException $e): bool
-    {
-        $transientCodes = [
-            2002, // Connection refused
-            2003, // Can't connect to MySQL server
-            2006, // MySQL server has gone away
-            1040, // Too many connections
-            1205, // Lock wait timeout
-            1213, // Deadlock found
-        ];
-
-        return in_array((int) $e->getCode(), $transientCodes, true);
     }
 }

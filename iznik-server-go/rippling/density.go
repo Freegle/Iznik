@@ -133,9 +133,11 @@ func Density(c *fiber.Ctx) error {
 			"SUM(EXISTS (SELECT 1 FROM messages_outcomes mo "+
 			"            WHERE mo.msgid = rr.msgid AND mo.outcome IN ('Taken', 'Received'))) AS taken, "+
 			"COALESCE(SUM((SELECT COUNT(*) FROM rippling_held_replies h "+
-			"              WHERE h.msgid = rr.msgid)), 0) AS held, "+
+			"              WHERE h.msgid = rr.msgid "+
+			"              AND NOT EXISTS (SELECT 1 FROM chat_messages cp WHERE cp.id = h.chatmsgid AND cp.type = 'Image'))), 0) AS held, "+
 			"COALESCE(SUM((SELECT COUNT(*) FROM rippling_held_replies h "+
-			"              WHERE h.msgid = rr.msgid AND h.status = 'released')), 0) AS released").
+			"              WHERE h.msgid = rr.msgid AND h.status = 'released' "+
+			"              AND NOT EXISTS (SELECT 1 FROM chat_messages cp WHERE cp.id = h.chatmsgid AND cp.type = 'Image'))), 0) AS released").
 		Where("rr.created_at BETWEEN ? AND ?", startStr, endStr).
 		Group("band").
 		Order("posts DESC").

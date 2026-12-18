@@ -67,4 +67,26 @@ class DigestReplyNoticeTest extends TestCase
             'DigestReplyNotice preheader must contain the static reply instructions'
         );
     }
+
+    /**
+     * Freegle calls a message thread between two members a chat, in every member-facing text.
+     */
+    public function test_member_copy_says_chat_not_conversation(): void
+    {
+        $data = [
+            'recipientName'     => 'Test User',
+            'recipientEmail'    => 'test@example.com',
+            'browseUrl'         => 'https://example.com/browse',
+            'settingsUrl'       => 'https://example.com/settings',
+            'trackingPixelHtml' => '',
+        ];
+
+        foreach ([
+            view('emails.mjml.digest.reply-notice', $data)->render(),
+            view('emails.text.digest.reply-notice', $data)->render(),
+            view('emails.bounce-auto-reply-text')->render(),
+        ] as $copy) {
+            $this->assertStringNotContainsStringIgnoringCase('conversation', $copy);
+        }
+    }
 }

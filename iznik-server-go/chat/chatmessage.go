@@ -15,6 +15,7 @@ import (
 	"github.com/freegle/iznik-server-go/firstreply"
 	"github.com/freegle/iznik-server-go/lockdown"
 	"github.com/freegle/iznik-server-go/log"
+	"github.com/freegle/iznik-server-go/message"
 	"github.com/freegle/iznik-server-go/microvolunteering"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/modmessaging"
@@ -846,6 +847,11 @@ func CreateChatMessage(c *fiber.Ctx) error {
 			return c.JSON(ret)
 		}
 
+		// A reply is refused by the rule in message.ReplyRefused.
+		if roomType == utils.CHAT_TYPE_USER2USER && message.ReplyRefused(db, myid, *payload.Refmsgid) {
+			return fiber.NewError(fiber.StatusForbidden, "User banned from group")
+		}
+
 		if roomType == utils.CHAT_TYPE_USER2USER {
 			latlng := user.GetLatLng(myid)
 			if latlng.Lat != 0 || latlng.Lng != 0 {
@@ -1229,7 +1235,8 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 		}
 	}
 
-	// Find the user who sent the message we are replying to.
+	// Find the user who sent the message we are replying to, and the post's home community: the live copy that did not
+	// ripple in, or a live rippled-in copy when there is none. The replier joins that one.
 	type msgInfo struct {
 		Fromuser uint64
 		Groupid  uint64
@@ -1241,23 +1248,26 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 		Select("fromuser, groupid").
 		Joins("INNER JOIN messages_groups ON messages_groups.msgid = messages.id").
 		Joins("INNER JOIN users ON users.id = messages.fromuser").
-		Where("messages.id = ? AND messages.deleted IS NULL AND users.deleted IS NULL", payload.Refmsgid).
+		Where("messages.id = ? AND messages.deleted IS NULL AND users.deleted IS NULL AND messages_groups.deleted = 0", payload.Refmsgid).
+		Order("messages_groups.rippled_in, messages_groups.groupid").
+		Limit(1).
 		Scan(&m)
 
 	if m.Fromuser == 0 {
 		return fiber.NewError(fiber.StatusNotFound, "Invalid message id "+strconv.FormatUint(*payload.Refmsgid, 10))
 	}
 
-	// Find any groups in users_banned for this user and group.  If we find one, we can't reply.
-	var banned uint64
-	db.Table("users_banned").Select("userid").Where("userid = ? AND groupid = ?", myid, m.Groupid).Scan(&banned)
-
-	if banned > 0 {
+	// The same rule as an in-app reply.
+	if message.ReplyRefused(db, myid, *payload.Refmsgid) {
 		return fiber.NewError(fiber.StatusForbidden, "User banned from group")
 	}
 
-	// Ensure we're a member of the group.  This may fail if we're banned.
-	if !user.AddMembership(myid, m.Groupid, utils.ROLE_MEMBER, utils.COLLECTION_APPROVED, utils.FREQUENCY_NEVER, 0, 0, "LoveJunk user joining to reply", addedorigin.Replied) {
+	// Join the community the post is on, unless they are banned from it: they are replying through another community
+	// of the post, and a ban is never undone by a reply.
+	var bannedHere int64
+	db.Table("users_banned").Where("userid = ? AND groupid = ?", myid, m.Groupid).Count(&bannedHere)
+
+	if bannedHere == 0 && !user.AddMembership(myid, m.Groupid, utils.ROLE_MEMBER, utils.COLLECTION_APPROVED, utils.FREQUENCY_NEVER, 0, 0, "LoveJunk user joining to reply", addedorigin.Replied) {
 		return fiber.NewError(fiber.StatusForbidden, "Failed to join relevant group")
 	}
 
@@ -2401,7 +2411,8 @@ func rejectChatMessage(c *fiber.Ctx, db *gorm.DB, myid uint64, msgID uint64) err
 	// Auto-approve any ModMail messages after this one
 	autoApproveModmails(db, myid, msg.Chatid, msgID)
 
-	// Find and reject all identical pending messages from last 24 hours (spam flood prevention).
+	// Find and reject all identical pending messages from the same sender in the last 24 hours (spam
+	// flood prevention). Another member's identical text is not a repeat and stays pending.
 	// Only a message with text has an identity to match on: an image-only message has empty text, which
 	// every other image-only message shares. A twin another moderator is holding is theirs to decide, so
 	// it is left pending and held, and so is a twin outside the queue this moderator may act on.
@@ -2414,7 +2425,7 @@ func rejectChatMessage(c *fiber.Ctx, db *gorm.DB, myid uint64, msgID uint64) err
 	if msg.Message != "" {
 		cutoff := time.Now().Add(-24 * time.Hour).Format("2006-01-02 15:04:05")
 		db.Table("chat_messages").Select("id, chatid, userid").
-			Where("date >= ? AND reviewrequired = 1 AND message = ? AND id != ?", cutoff, msg.Message, msgID).
+			Where("date >= ? AND reviewrequired = 1 AND message = ? AND userid = ? AND id != ?", cutoff, msg.Message, msg.Userid, msgID).
 			Where("id NOT IN (SELECT msgid FROM chat_messages_held WHERE userid != ?)", myid).
 			Scan(&dups)
 	}

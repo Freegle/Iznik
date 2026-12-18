@@ -334,10 +334,12 @@ func TestLockdownRefusesDeleteSpammer(t *testing.T) {
 }
 
 func TestLockdownDoesNotRefusePostSpammerReport(t *testing.T) {
-	// POST /spammers (reporting as PendingAdd) stays allowed for anyone even while
+	// POST /spammers (reporting as PendingAdd) stays allowed for a moderator even while
 	// mods is held - only the confirm/reject/delete actions are refused.
 	prefix := uniquePrefix("ld_SpamPost")
-	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	groupID := CreateTestGroup(t, prefix)
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_MODERATOR)
+	CreateTestMembership(t, userID, groupID, utils.ROLE_MODERATOR)
 	_, token := CreateTestSession(t, userID)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
 

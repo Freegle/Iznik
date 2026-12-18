@@ -547,7 +547,7 @@ func Analytics(c *fiber.Ctx) error {
 				") THEN 1 ELSE 0 END), 0) AS additional").
 			Joins("JOIN rippling_reach rr ON rr.msgid = hr.msgid AND rr.total_freeglers > 0"+stratumSQL).
 			Joins("JOIN messages m ON m.id = hr.msgid AND m.type = 'Offer'").
-			Where("hr.created_at >= ? AND hr.created_at < ? AND EXISTS(SELECT 1 FROM messages_groups mgr WHERE mgr.msgid = hr.msgid AND mgr.rippled_in = 1 AND mgr.deleted = 0)", start, end).
+			Where("hr.created_at >= ? AND hr.created_at < ? AND EXISTS(SELECT 1 FROM messages_groups mgr WHERE mgr.msgid = hr.msgid AND mgr.rippled_in = 1 AND mgr.deleted = 0) AND NOT EXISTS(SELECT 1 FROM chat_messages cp WHERE cp.id = hr.chatmsgid AND cp.type = 'Image')", start, end).
 			Row()
 		// Read the two aggregates positionally. Scan() into a struct silently left
 		// both at zero here — the aggregates carry no model to map onto — and a

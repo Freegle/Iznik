@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-09
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/give/**
@@ -112,7 +112,9 @@ From My Posts, or from the post itself, you can:
 - **Promise** the item to a particular person, so others know it is spoken for. If it
   falls through, you can undo this ("renege") and offer it to someone else.
   The reminder emails about your post have a Mark as Promised button for offers, which opens the Promise window for you.
-- **Edit** the post if you got a detail wrong.
+- **Edit** the post if you got a detail wrong. Some communities do not let a member who is
+  moderated there change the words or photos of a live post. Edit is then not offered, and
+  the number left and the deadline can still be changed from the deadline email.
 - **Edit and resend** to freshen it up.
 - **Repost** to bump it back to the top.
 

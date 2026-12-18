@@ -165,8 +165,8 @@ func (cs *DecodedCellSet) Contains(lng, lat float64) bool {
 
 // SetCellCount is the number of cells this grid covers - used by callers of
 // Subtract to tell "shrank" from "emptied entirely" (the wholly-within-the-
-// rejected-group case, which drops the reach row rather than storing an
-// empty grid - the same distinction ST_Difference callers made before).
+// rejected-group case: the reach row stays with an empty grid while the post is
+// live, and is deleted once it is not).
 func (cs *DecodedCellSet) SetCellCount() int {
 	n := 0
 	for _, b := range cs.bits {

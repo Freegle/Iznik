@@ -842,6 +842,19 @@ describe('ChatReplyPane', () => {
       expect(wrapper.text()).toContain('go ahead and reply')
     })
 
+    it('offers no composer and shows one plain notice when the reply is refused for a ban', async () => {
+      mockMessageStore.byId.mockReturnValue({
+        ...mockMessage,
+        replyeligible: false,
+        replyrefused: true,
+      })
+      const wrapper = await createWrapper()
+      const text = wrapper.text().replace(/\s+/g, ' ')
+      expect(wrapper.find('.reply-card__composer').exists()).toBe(false)
+      expect(text).toContain("You can't reply to this post.")
+      expect(text).not.toContain('go ahead and reply')
+    })
+
     it('shows the composer without the hold notice when replyeligible is not false', async () => {
       const wrapper = await createWrapper()
       expect(wrapper.find('.reply-card__composer').exists()).toBe(true)

@@ -87,8 +87,8 @@ func TestCreateChatMessage_ReplyJoinsGroup(t *testing.T) {
 }
 
 // TestCreateChatMessage_ReplyRespectsBan verifies the join enforcement does not resurrect a banned
-// user's membership. A refmsgid reply from someone banned from the group is still accepted as a chat
-// message, but must NOT (re)join them - AddMembership refuses banned users.
+// user's membership. A refmsgid reply that the reply rule refuses (see message.ReplyRefused) is refused,
+// and must NOT (re)join the replier.
 func TestCreateChatMessage_ReplyRespectsBan(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("replybanned")
@@ -103,8 +103,8 @@ func TestCreateChatMessage_ReplyRespectsBan(t *testing.T) {
 		bannedID, groupID, posterID)
 	defer db.Exec("DELETE FROM users_banned WHERE userid = ? AND groupid = ?", bannedID, groupID)
 
-	assert.Equal(t, fiber.StatusOK, postInterestedReply(t, bannedID, posterID, msgID, ""),
-		"the reply itself is still accepted")
+	assert.Equal(t, fiber.StatusForbidden, postInterestedReply(t, bannedID, posterID, msgID, ""),
+		"a reply from someone banned from every community of the post is refused")
 
 	var cnt int
 	db.Raw("SELECT COUNT(*) FROM memberships WHERE userid = ? AND groupid = ?", bannedID, groupID).Scan(&cnt)

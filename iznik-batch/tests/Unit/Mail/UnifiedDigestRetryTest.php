@@ -252,4 +252,72 @@ class UnifiedDigestRetryTest extends TestCase
 
         return [$digest, $recipient, $group, $message];
     }
+
+    public function test_rebuilding_a_digest_for_a_retry_does_not_add_a_second_tracking_row(): void
+    {
+        [$digest, $recipient] = $this->makeDigestWithContext();
+
+        $rows = fn () => \Illuminate\Support\Facades\DB::table('email_tracking')->where('userid', $recipient->id)->count();
+        $this->assertSame(1, $rows(), 'one digest, one tracking row');
+
+        // The first send failed and the durable retry rebuilds it: still one digest for the member,
+        // so still one row.
+        UnifiedDigest::rebuildFromDescriptor($digest->mailDescriptor());
+
+        $this->assertSame(1, $rows(), 'a retried digest must not count as a second digest shown');
+    }
+
+    public function test_a_retried_digest_brings_its_tracking_row_up_to_date(): void
+    {
+        $poster = $this->createTestUser();
+        $recipient = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($recipient, $group);
+        $kept = $this->createTestMessage($poster, $group);
+        $gone = $this->createTestMessage($poster, $group);
+
+        $digest = new UnifiedDigest(
+            $recipient,
+            collect([
+                ['message' => $kept, 'postedToGroups' => [$group->id]],
+                ['message' => $gone, 'postedToGroups' => [$group->id]],
+            ]),
+            UnifiedDigestService::MODE_IMMEDIATE,
+            collect()
+        );
+        $firstId = $digest->getTracking()->id;
+        $this->assertSame([$kept->id, $gone->id], $digest->getTracking()->metadata['post_msgids']);
+
+        // The first attempt was a while ago, and one of its posts has gone since.
+        \Illuminate\Support\Facades\DB::table('email_tracking')->where('id', $firstId)
+            ->update(['sent_at' => now()->subHours(20)]);
+        \Illuminate\Support\Facades\DB::table('messages_groups')->where('msgid', $gone->id)->delete();
+        \Illuminate\Support\Facades\DB::table('messages')->where('id', $gone->id)->delete();
+
+        $rebuilt = UnifiedDigest::rebuildFromDescriptor($digest->mailDescriptor());
+
+        $rows = \Illuminate\Support\Facades\DB::table('email_tracking')->where('userid', $recipient->id)->get();
+        $this->assertCount(1, $rows, 'still one tracking row');
+        $this->assertSame($firstId, $rebuilt->getTracking()->id, 'the rebuilt digest carries the first one\'s tracking row');
+        $this->assertSame(
+            [$kept->id],
+            json_decode($rows->first()->metadata, true)['post_msgids'],
+            'the row lists the posts in the mail that is sent'
+        );
+        $this->assertTrue(
+            \Illuminate\Support\Carbon::parse($rows->first()->sent_at)->gt(now()->subMinutes(5)),
+            'the row carries the time of the attempt that is sent'
+        );
+    }
+
+    public function test_a_retried_digest_carries_no_tracking_when_tracking_is_switched_off(): void
+    {
+        [$digest] = $this->makeDigestWithContext();
+        $this->assertNotNull($digest->getTracking());
+
+        config(['freegle.mail.tracking_enabled' => false]);
+        $rebuilt = UnifiedDigest::rebuildFromDescriptor($digest->mailDescriptor());
+
+        $this->assertNull($rebuilt->getTracking());
+    }
 }
