@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-03
+last_reviewed: 2026-12-09
 owner: Freegle dev team
 covers:
   - docs/ops/reference/circleci.md
@@ -84,7 +84,8 @@ not wait for them, because they do not exercise ModTools. The same job runs alon
 any branch, with the `run_app_emulator_test` pipeline parameter. A daily schedule runs
 `check-apple-agreements` with the `run_apple_agreement_check` parameter: it fails when Apple
 is waiting for the Account Holder to accept an agreement, which otherwise stops the iOS
-build. Detail is in
+build. Google Play can also refuse a build over a declaration in the Play Console while every
+one of these jobs passes. Detail is in
 [./reference/circleci.md](./reference/circleci.md) and [../developers/reference/mobile-app.md](../developers/reference/mobile-app.md).
 
 ## CI runner

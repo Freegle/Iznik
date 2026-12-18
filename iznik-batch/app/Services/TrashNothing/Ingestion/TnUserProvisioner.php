@@ -117,7 +117,7 @@ class TnUserProvisioner
      */
     public const LOOKUP_GIVE_UP_AFTER_MINUTES = 30;
 
-    private const FIRST_FAILED_KEY_PREFIX = 'tn-user-lookup:first-failed-at:';
+    private const FIRST_FAILED_KEY_PREFIX = 'tn-user-lookup:poster-first-failed-at:';
 
     private const WARNED_KEY_PREFIX = 'tn-user-lookup:warned:';
 
@@ -209,19 +209,28 @@ class TnUserProvisioner
         $username = trim((string) ($tnUser['username'] ?? ''));
         $email    = $username === '' ? '' : User::tnEmailForUsername($username);
         if ($username === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $this->clearFailureClock($tnUserId);
             $this->trace($tnUserId, 'no-usable-username');
             return $this->failFinal($tnUserId, self::REASON_NOT_FOUND);
         }
 
         try {
-            return $this->provision($tnUserId, $username, $email, $tnUser);
+            $user = $this->provision($tnUserId, $username, $email, $tnUser);
         } catch (QueryException $e) {
             if (($e->errorInfo[1] ?? null) !== self::DUPLICATE_KEY) {
                 throw $e;
             }
 
-            return $this->afterLostRace($tnUserId, $e);
+            $user = $this->afterLostRace($tnUserId, $e);
         }
+
+        // Only a poster who now has an account is past the failures: TN answering and Freegle
+        // then failing to write (a lost race with no winner) is still a failed lookup.
+        if ($user !== null) {
+            $this->clearFailureClock($tnUserId);
+        }
+
+        return $user;
     }
 
     /**
@@ -376,11 +385,14 @@ class TnUserProvisioner
         $limiter->noteStatus($status, $response->header('Retry-After'));
 
         if ($status === 404 && !$challenged) {
+            $this->clearFailureClock($tnUserId);
             $this->trace($tnUserId, 'not-found');
             return $this->failFinal($tnUserId, self::REASON_NOT_FOUND);
         }
 
         if (!$challenged && $status >= 400 && $status < 500 && !in_array($status, self::TRANSIENT_CLIENT_ERRORS, true)) {
+            $this->clearFailureClock($tnUserId);
+
             return $this->lookupRefused($tnUserId, $response);
         }
 
@@ -409,6 +421,17 @@ class TnUserProvisioner
     }
 
     /**
+     * TN answered about this poster, so what went before was a blip and the next failure starts
+     * the clock again. Not in a dry run, which keeps nothing.
+     */
+    private function clearFailureClock(int $tnUserId): void
+    {
+        if (!$this->dryRun && !$this->localTesting) {
+            Cache::forget(self::FIRST_FAILED_KEY_PREFIX . $tnUserId);
+        }
+    }
+
+    /**
      * TN answered with a client error about this poster that a retry would not change. Logged
      * every time; Sentry hears of each status once a day, enough to learn that TN says it
      * without a burst of reports when a run meets several.
@@ -433,21 +456,23 @@ class TnUserProvisioner
     }
 
     /**
-     * TN could not be asked about this poster. Timed against the post from its first failed
-     * lookup, because the post sync stops at it and asks again next run, and a poster that
-     * always fails would otherwise hold up every post behind it for ever.
+     * TN could not be asked about this poster. Timed against the poster from their first failed
+     * lookup, because the post sync stops at each of their posts and asks again next run, and a
+     * poster that always fails would otherwise hold up every post behind them for ever. An
+     * answer from TN, of any kind, stops the clock.
      *
-     * Sentry hears of it once the post has waited LOOKUP_WARN_AFTER_MINUTES, so a wedge is
-     * seen while it is still short. After LOOKUP_GIVE_UP_AFTER_MINUTES the post is given up
-     * (REASON_LOOKUP_GAVE_UP): skipped, and Sentry hears of that too. After that every further
-     * failure is a give-up with no new report, and a lookup that works still ingests the post.
+     * Sentry hears of it for each post once the poster has waited LOOKUP_WARN_AFTER_MINUTES, so a
+     * wedge is seen while it is still short. After LOOKUP_GIVE_UP_AFTER_MINUTES the poster's posts
+     * are given up (REASON_LOOKUP_GAVE_UP): skipped, and Sentry hears of that for each post too.
+     * After that every further failure is a give-up with no new report, and a lookup that works
+     * still ingests the post.
      *
      * Nothing is timed without a post, or in a dry run, which must not change what the next
      * real run sees.
      */
     private function lookupFailed(int $tnUserId): null
     {
-        $minutes = $this->minutesSinceFirstFailedLookup();
+        $minutes = $this->minutesSinceFirstFailedLookup($tnUserId);
 
         if ($minutes !== null && $minutes >= self::LOOKUP_GIVE_UP_AFTER_MINUTES) {
             if ($this->firstTimeFor(self::GAVE_UP_REPORTED_KEY_PREFIX)) {
@@ -469,16 +494,16 @@ class TnUserProvisioner
     }
 
     /**
-     * Whole minutes since this post's poster first failed a lookup. A first failure starts the
-     * clock and answers 0. Null when nothing is timed: no post, or a dry run.
+     * Whole minutes since this poster first failed a lookup, without an answer since. A first
+     * failure starts the clock and answers 0. Null when nothing is timed: no post, or a dry run.
      */
-    private function minutesSinceFirstFailedLookup(): ?int
+    private function minutesSinceFirstFailedLookup(int $tnUserId): ?int
     {
         if ($this->tnPostId === null || $this->dryRun) {
             return null;
         }
 
-        $key = self::FIRST_FAILED_KEY_PREFIX . $this->tnPostId;
+        $key = self::FIRST_FAILED_KEY_PREFIX . $tnUserId;
         $now = now()->getTimestamp();
         Cache::add($key, $now, now()->addHours(self::FAILED_TTL_HOURS));
         $since = Cache::get($key);

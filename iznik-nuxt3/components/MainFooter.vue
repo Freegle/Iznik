@@ -64,6 +64,14 @@
         Privacy
       </nuxt-link>
       <span class="nav-divider">·</span>
+      <nuxt-link
+        no-prefetch
+        to="/child-safety"
+        class="nav-link test-footer-child-safety"
+      >
+        Child safety
+      </nuxt-link>
+      <span class="nav-divider">·</span>
       <nuxt-link no-prefetch to="/donate" class="nav-link test-footer-donate">
         Donate
       </nuxt-link>

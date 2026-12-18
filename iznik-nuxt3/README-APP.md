@@ -762,6 +762,18 @@ Production builds are fully automated via CircleCI. Local builds are useful for 
 
 **Download artifacts**: https://app.circleci.com/pipelines/github/Freegle/iznik-nuxt3?branch=production
 
+### Google Play policy declarations
+
+Google Play can reject a build because of a declaration in the Play Console, with nothing
+wrong in the code. The upload job still passes, because Google reviews the build afterwards.
+
+- **Child safety standards.** The declaration gives Google the address of our published
+  standards, `https://www.ilovefreegle.org/child-safety` (`pages/child-safety.vue`), and a
+  contact address. Do not rename or remove that page without changing the declaration first.
+  In December 2026 the declaration had never been made, and Google rejected a Freegle build.
+- Where the declaration is, what Google needs the page to say, and how to resubmit are in
+  [`docs/developers/reference/mobile-app.md`](../docs/developers/reference/mobile-app.md#google-play-policy-declarations).
+
 ### Local Development
 
 ```bash

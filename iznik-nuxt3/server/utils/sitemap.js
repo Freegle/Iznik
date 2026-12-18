@@ -26,6 +26,7 @@ export function staticLinks() {
     { url: '/disclaimer', changefreq: 'monthly', priority: 0.1 },
     { url: '/terms', changefreq: 'monthly', priority: 0.1 },
     { url: '/privacy', changefreq: 'monthly', priority: 0.1 },
+    { url: '/child-safety', changefreq: 'monthly', priority: 0.1 },
     { url: '/forgot', changefreq: 'monthly', priority: 0.1 },
     { url: '/giftaid', changefreq: 'monthly', priority: 0.1 },
     { url: '/stories/summary', changefreq: 'weekly', priority: 0.1 },

@@ -263,7 +263,7 @@ func TestGetGroup_SingleIdStillReturnsObject(t *testing.T) {
 	assert.Equal(t, groupID, grp.ID)
 }
 
-func TestGetGroup_WelcomemailModtoolsOnly(t *testing.T) {
+func TestGetGroup_WelcomemailModeratorsOnly(t *testing.T) {
 	prefix := uniquePrefix("grpwelcome")
 	db := database.DBConn
 	groupID := CreateTestGroup(t, prefix)
@@ -274,21 +274,22 @@ func TestGetGroup_WelcomemailModtoolsOnly(t *testing.T) {
 	// Set a welcomemail on the group.
 	db.Exec("UPDATE `groups` SET welcomemail = 'Welcome to our group!' WHERE id = ?", groupID)
 
-	// Without modtools flag: welcomemail should be empty.
+	// A moderator gets it, whatever the flag says.
 	resp, _ := getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/group/%d?jwt=%s", groupID, modToken), nil))
 	assert.Equal(t, 200, resp.StatusCode)
 	var grp map[string]interface{}
 	json2.Unmarshal(rsp(resp), &grp)
-	assert.Empty(t, grp["welcomemail"], "welcomemail should be empty without modtools flag")
+	assert.Equal(t, "Welcome to our group!", grp["welcomemail"], "welcomemail should be returned to a moderator")
 
-	// With modtools=true: welcomemail should be returned.
-	resp, _ = getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/group/%d?modtools=true&jwt=%s", groupID, modToken), nil))
+	// Anonymous, with the flag: empty.
+	resp, _ = getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/group/%d?modtools=true", groupID), nil))
 	assert.Equal(t, 200, resp.StatusCode)
+	grp = map[string]interface{}{}
 	json2.Unmarshal(rsp(resp), &grp)
-	assert.Equal(t, "Welcome to our group!", grp["welcomemail"], "welcomemail should be returned with modtools=true")
+	assert.Empty(t, grp["welcomemail"], "welcomemail should be empty for a visitor, even with modtools=true")
 }
 
-func TestGetGroup_BatchWelcomemailModtoolsOnly(t *testing.T) {
+func TestGetGroup_BatchWelcomemailModeratorsOnly(t *testing.T) {
 	prefix := uniquePrefix("grpbchwelc")
 	db := database.DBConn
 	groupID := CreateTestGroup(t, prefix)
@@ -298,18 +299,19 @@ func TestGetGroup_BatchWelcomemailModtoolsOnly(t *testing.T) {
 
 	db.Exec("UPDATE `groups` SET welcomemail = 'Batch welcome!' WHERE id = ?", groupID)
 
-	// Batch endpoint without modtools: welcomemail should be absent.
+	// A moderator gets it, whatever the flag says.
 	resp, _ := getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/group/%d?jwt=%s", groupID, modToken), nil))
 	assert.Equal(t, 200, resp.StatusCode)
 	var grp map[string]interface{}
 	json2.Unmarshal(rsp(resp), &grp)
-	assert.Empty(t, grp["welcomemail"], "batch: welcomemail should be absent without modtools=true")
+	assert.Equal(t, "Batch welcome!", grp["welcomemail"], "welcomemail should be returned to a moderator")
 
-	// Batch endpoint with modtools=true: welcomemail should be present.
-	resp, _ = getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/group/%d?modtools=true&jwt=%s", groupID, modToken), nil))
+	// Anonymous, with the flag: empty.
+	resp, _ = getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/group/%d?modtools=true", groupID), nil))
 	assert.Equal(t, 200, resp.StatusCode)
+	grp = map[string]interface{}{}
 	json2.Unmarshal(rsp(resp), &grp)
-	assert.Equal(t, "Batch welcome!", grp["welcomemail"], "batch: welcomemail should be returned with modtools=true")
+	assert.Empty(t, grp["welcomemail"], "welcomemail should be empty for a visitor, even with modtools=true")
 }
 
 func TestListGroups_V2Path(t *testing.T) {

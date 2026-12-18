@@ -656,6 +656,40 @@ class GroupPostIngestionServiceTest extends TestCase
     }
 
     /**
+     * createMessage() has no transaction. A failure after the message row is written would leave
+     * a row that holds the post id with no history, so every later run would say "duplicate".
+     * The row is soft-deleted and gives up the id, so a later run can create the post again.
+     */
+    public function test_a_failure_after_the_message_is_written_leaves_the_post_to_be_created_again(): void
+    {
+        $locationId = $this->createTestLocation();
+        $user  = $this->createTnUser(['lastlocation' => $locationId]);
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group, ['ourPostingStatus' => 'DEFAULT']);
+        $postId = 'tn-half-' . uniqid();
+        $post   = $this->makePost(['post_id' => $postId, 'user_id' => $user->tnuserid]);
+
+        $failing = \Mockery::mock(ItemService::class);
+        $failing->shouldReceive('recordFromSubject')->andThrow(new \RuntimeException('step after the insert failed'));
+        $this->itemService = $failing;
+        $this->makeService(dryRun: false)->ingest($post, $group);
+
+        $this->assertNull(Message::where('tnpostid', $postId)->first(), 'the half-made row no longer holds the post id');
+        $left = DB::table('messages')->where('fromuser', $user->id)->get();
+        $this->assertCount(1, $left);
+        $this->assertNotNull($left[0]->deleted, 'and is soft-deleted');
+        $this->assertNull($left[0]->messageid);
+
+        $this->itemService = app(ItemService::class);
+        $this->makeService(dryRun: false)->ingest($post, $group);
+
+        $message = Message::where('tnpostid', $postId)->first();
+        $this->assertNotNull($message, 'the next run creates the post');
+        $this->assertNull($message->deleted);
+        $this->assertNotSame((int) $left[0]->id, (int) $message->id);
+    }
+
+    /**
      * The photos come with the post as attachments, so TN's link to them is not kept in
      * the text, as on the email path.
      */

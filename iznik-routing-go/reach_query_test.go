@@ -33,7 +33,7 @@ func TestReachQueryExactnessBristol(t *testing.T) {
 
 	// Add a chain-node origin: find an absorbed node with a drive chain.
 	for v := NodeID(1); v <= NodeID(g.NodeCount()); v++ {
-		if eng.Ov.IdxOf(v) == 0 && eng.Ov.ChainA(v) != 0 && eng.Ov.OffFromA[v] > 0 && eng.Ov.OffFromB[v] > 0 {
+		if eng.Ov.IdxOf(v) == 0 && eng.Ov.ChainA(v) != 0 && eng.Ov.OffRawA(v) > 0 && eng.Ov.OffRawB(v) > 0 {
 			nd := g.Nodes[v]
 			// Only use it if snapping from its own coords lands on it.
 			if nearestDriveNode(g, float64(nd.Lat), float64(nd.Lng)) == v {
@@ -137,13 +137,13 @@ func TestReachMetresBristol(t *testing.T) {
 					_, hasOA := lbl.OriginArr[oi]
 					t.Logf("noMet junction id=%d leaf=%d label=%v entryMet=%v originArr=%v secs=%.1f", id, leaf, rl != nil, rl != nil && rl.EntryMet != nil, hasOA, want)
 				} else {
-					a, b := eng.Ov.ChainA(id), eng.Ov.ChainEndB[id]
+					a, b := eng.Ov.ChainA(id), eng.Ov.ChainB(id)
 					ja, jma := eng.junctionArrivalM(lbl, a)
 					jb, jmb := eng.junctionArrivalM(lbl, b)
 					cma := chainMetresFromEnd(g, eng.Ov, a, id)
 					cmb := chainMetresFromEnd(g, eng.Ov, b, id)
 					t.Logf("noMet chain id=%d ends %d/%d endArr %.1f/%.1f endMet %.0f/%.0f chainMet %.0f/%.0f offs %.1f/%.1f secs=%.1f",
-						id, a, b, ja, jb, jma, jmb, cma, cmb, offOf(eng.Ov.OffFromA[id]), offOf(eng.Ov.OffFromB[id]), want)
+						id, a, b, ja, jb, jma, jmb, cma, cmb, offOf(eng.Ov.OffRawA(id)), offOf(eng.Ov.OffRawB(id)), want)
 				}
 			}
 			continue

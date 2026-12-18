@@ -30,13 +30,15 @@ func getGoogleTokenInfoURL() string {
 
 // googleTokenInfoResponse represents the response from Google's tokeninfo endpoint.
 type googleTokenInfoResponse struct {
-	Sub        string `json:"sub"`
-	Email      string `json:"email"`
-	GivenName  string `json:"given_name"`
-	FamilyName string `json:"family_name"`
-	Name       string `json:"name"`
-	Aud        string `json:"aud"`
-	Picture    string `json:"picture"`
+	Sub   string `json:"sub"`
+	Email string `json:"email"`
+	// Google sends "true" or "false" as a string; some versions send a boolean.
+	EmailVerified interface{} `json:"email_verified"`
+	GivenName     string      `json:"given_name"`
+	FamilyName    string      `json:"family_name"`
+	Name          string      `json:"name"`
+	Aud           string      `json:"aud"`
+	Picture       string      `json:"picture"`
 }
 
 // handleGoogleLogin verifies a Google ID token and logs the user in.
@@ -102,11 +104,18 @@ func handleGoogleLogin(c *fiber.Ctx, jwtToken string) error {
 		})
 	}
 
+	// An address Google has not verified proves nothing about who holds it, so it must not be
+	// matched to an existing account.
+	email := tokenInfo.Email
+	if emailUnverified(tokenInfo.EmailVerified) {
+		email = ""
+	}
+
 	// Find or create the user.
 	userID, err := socialMatchOrCreate(
 		utils.LOGIN_TYPE_GOOGLE,
 		tokenInfo.Sub,
-		tokenInfo.Email,
+		email,
 		tokenInfo.GivenName,
 		tokenInfo.FamilyName,
 		tokenInfo.Name,

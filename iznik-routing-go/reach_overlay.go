@@ -22,6 +22,7 @@ package main
 import (
 	"log"
 	"math"
+	"math/bits"
 	"sort"
 	"time"
 )
@@ -87,14 +88,18 @@ type Overlay struct {
 	// CSR over overlay indices.
 	EdgeStart []int32
 	Edges     []OverlayEdge
-	// ChainEndB, OffFromA and OffFromB are indexed by base NodeID and are
-	// meaningful only for absorbed chain nodes: the junction at the far end of
-	// the chain, and the DRIVE seconds from each end to the node measured along
-	// the chain direction end->node (offUnusable if that direction is oneway
-	// against you).
-	ChainEndB []NodeID
-	OffFromA  []uint16
-	OffFromB  []uint16
+	// The chain tables are kept only for the absorbed nodes the drive graph
+	// uses (see chainKept), in rank order of the keptBits set: for the k-th
+	// kept node, chainB[k] is the junction at the far end of its chain, and
+	// offA[k] and offB[k] are the DRIVE seconds from each end to the node
+	// measured along the chain direction end->node (offUnusable if that
+	// direction is oneway against you). Read through ChainB, OffA, OffB and
+	// the rank-free walk in ReachedNodes.
+	chainB    []NodeID
+	offA      []uint16
+	offB      []uint16
+	keptBits  []uint64
+	keptCount []uint32 // keptCount[w] = kept nodes in words before w
 }
 
 // refAbsorbed is the high bit marking an absorbed chain node in Ref. Both
@@ -145,10 +150,51 @@ const offUnusable uint16 = 65535
 // max over the UK graph is 961.20s, so this has 6.8x headroom.
 const maxOffDeciseconds = 65534.0
 
+// refDropped marks an absorbed node whose chain table entry was dropped: its
+// chain end A reads as 0, exactly like a node that is not on a chain.
+const refDropped = refAbsorbed
+
+// rank returns the position of v in the compact chain tables, and whether v
+// has an entry at all.
+func (ov *Overlay) rank(v NodeID) (int, bool) {
+	w := uint(v) >> 6
+	bit := uint64(1) << (uint(v) & 63)
+	if int(w) >= len(ov.keptBits) || ov.keptBits[w]&bit == 0 {
+		return 0, false
+	}
+	return int(ov.keptCount[w]) + bits.OnesCount64(ov.keptBits[w]&(bit-1)), true
+}
+
+// ChainB returns the base NodeID of chain end B for an absorbed node the drive
+// graph uses, or 0 otherwise.
+func (ov *Overlay) ChainB(v NodeID) NodeID {
+	if k, ok := ov.rank(v); ok {
+		return ov.chainB[k]
+	}
+	return 0
+}
+
+// OffRawA is the stored chain offset from end A in deciseconds, or
+// offUnusable when the node has no chain table entry.
+func (ov *Overlay) OffRawA(v NodeID) uint16 {
+	if k, ok := ov.rank(v); ok {
+		return ov.offA[k]
+	}
+	return offUnusable
+}
+
+// OffRawB is OffRawA for the other chain end.
+func (ov *Overlay) OffRawB(v NodeID) uint16 {
+	if k, ok := ov.rank(v); ok {
+		return ov.offB[k]
+	}
+	return offUnusable
+}
+
 // OffA returns the drive seconds from chain end A to absorbed node v, and
 // whether that direction is drivable at all.
 func (ov *Overlay) OffA(v NodeID) (float32, bool) {
-	o := ov.OffFromA[v]
+	o := ov.OffRawA(v)
 	if o == offUnusable {
 		return 0, false
 	}
@@ -157,12 +203,69 @@ func (ov *Overlay) OffA(v NodeID) (float32, bool) {
 
 // OffB is OffA for the other chain end.
 func (ov *Overlay) OffB(v NodeID) (float32, bool) {
-	o := ov.OffFromB[v]
+	o := ov.OffRawB(v)
 	if o == offUnusable {
 		return 0, false
 	}
 	return float32(o) / 10, true
 }
+
+// chainKept reports whether an absorbed node keeps a chain table entry: it
+// has a usable offset from at least one end, or it is drive-snappable (so any
+// lookup that starts from a snapped point finds exactly what it found before).
+// Every other absorbed node is off the drive graph and answers as if it were
+// not on a chain.
+func chainKept(offA, offB uint16, snappable *Bitset, v NodeID) bool {
+	if offA != offUnusable || offB != offUnusable {
+		return true
+	}
+	return snappable == nil || snappable.Get(int(v))
+}
+
+// compactChains moves the full per-node chain tables into the compact ones and
+// marks the dropped absorbed nodes in Ref. The full tables can be freed after.
+func (ov *Overlay) compactChains(endB []NodeID, offA, offB []uint16, snappable *Bitset) {
+	n := len(ov.Ref)
+	words := (n + 63) / 64
+	ov.keptBits = make([]uint64, words)
+	ov.keptCount = make([]uint32, words)
+	kept, absorbed, snapOnly := 0, 0, 0
+	for v := 0; v < n; v++ {
+		r := ov.Ref[v]
+		if r&refAbsorbed == 0 {
+			continue
+		}
+		absorbed++
+		if r == refDropped || !chainKept(offA[v], offB[v], snappable, NodeID(v)) {
+			ov.Ref[v] = refDropped
+			continue
+		}
+		if offA[v] == offUnusable && offB[v] == offUnusable {
+			snapOnly++
+		}
+		ov.keptBits[v>>6] |= 1 << uint(v&63)
+		kept++
+	}
+	log.Printf("reach: chain tables keep %d of %d absorbed nodes (%d of them only because they are drive-snappable)", kept, absorbed, snapOnly)
+	run := uint32(0)
+	for w := range ov.keptBits {
+		ov.keptCount[w] = run
+		run += uint32(bits.OnesCount64(ov.keptBits[w]))
+	}
+	ov.chainB = make([]NodeID, 0, kept)
+	ov.offA = make([]uint16, 0, kept)
+	ov.offB = make([]uint16, 0, kept)
+	for v := 0; v < n; v++ {
+		if ov.keptBits[v>>6]&(1<<uint(v&63)) != 0 {
+			ov.chainB = append(ov.chainB, endB[v])
+			ov.offA = append(ov.offA, offA[v])
+			ov.offB = append(ov.offB, offB[v])
+		}
+	}
+}
+
+// ChainTableLen is the number of chain nodes with a table entry.
+func (ov *Overlay) ChainTableLen() int { return len(ov.chainB) }
 
 // quantOff encodes a chain offset in deciseconds, or offUnusable for a
 // direction that is not drivable.
@@ -290,6 +393,16 @@ func (ni *nbInfo) contractible() bool {
 
 // BuildOverlay contracts g into its junction-only overlay.
 func BuildOverlay(g *Graph) *Overlay {
+	ov, endB, offA, offB := buildOverlayFull(g)
+	ov.compactChains(endB, offA, offB, g.DriveSnappable)
+	log.Printf("reach: overlay built: %d junctions / %d chain edges, %d chain table entries (base %d nodes / %d edges)",
+		ov.NodeCount(), len(ov.Edges), ov.ChainTableLen(), g.NodeCount(), len(g.Edges))
+	return ov
+}
+
+// buildOverlayFull contracts g and returns the overlay with the per-node chain
+// tables in full (one entry per base node, indexed by NodeID), not yet compacted.
+func buildOverlayFull(g *Graph) (*Overlay, []NodeID, []uint16, []uint16) {
 	n := g.NodeCount()
 	start := time.Now()
 
@@ -321,12 +434,10 @@ func BuildOverlay(g *Graph) *Overlay {
 	}
 	info = nil
 
-	ov := &Overlay{
-		Ref:       make([]uint32, n+1),
-		ChainEndB: make([]NodeID, n+1),
-		OffFromA:  make([]uint16, n+1),
-		OffFromB:  make([]uint16, n+1),
-	}
+	ov := &Overlay{Ref: make([]uint32, n+1)}
+	endB := make([]NodeID, n+1)
+	offA := make([]uint16, n+1)
+	offB := make([]uint16, n+1)
 	ov.BaseNode = append(ov.BaseNode, 0) // sentinel
 
 	assignJunction := func(v NodeID) uint32 {
@@ -442,8 +553,8 @@ func BuildOverlay(g *Graph) *Overlay {
 				fsec += e.DriveQuant()
 			}
 			ov.setChainA(v, a)
-			ov.ChainEndB[v] = b
-			ov.OffFromA[v] = quantOff(fsec, fok, a, v)
+			endB[v] = b
+			offA[v] = quantOff(fsec, fok, a, v)
 			prevN = v
 		}
 		// Backward offsets: seconds b→v along the reverse direction, if it exists.
@@ -459,7 +570,7 @@ func BuildOverlay(g *Graph) *Overlay {
 			if bok {
 				bsec += e.DriveQuant()
 			}
-			ov.OffFromB[v] = quantOff(bsec, bok, b, v)
+			offB[v] = quantOff(bsec, bok, b, v)
 			prevN = v
 		}
 	}
@@ -533,7 +644,6 @@ func BuildOverlay(g *Graph) *Overlay {
 	}
 	ov.EdgeStart[on+1] = int32(len(ov.Edges))
 
-	log.Printf("reach: overlay built in %v: %d junctions / %d chain edges (base %d nodes / %d edges)",
-		time.Since(start).Round(time.Millisecond), on, len(ov.Edges), n, len(g.Edges))
-	return ov
+	log.Printf("reach: overlay contracted in %v", time.Since(start).Round(time.Millisecond))
+	return ov, endB, offA, offB
 }

@@ -230,14 +230,14 @@ func (e *ReachEngine) arrivalAtBaseNodeStored(lbl *ReachLabels, v NodeID) float3
 			}
 		}
 	}
-	if b := e.Ov.ChainEndB[v]; b != 0 {
+	if b := e.Ov.ChainB(v); b != 0 {
 		if offB, ok := e.Ov.OffB(v); ok {
 			if jb := junction(b); jb+offB < best {
 				best = jb + offB
 			}
 		}
 	}
-	if o := lbl.originChain; o != 0 && e.Ov.ChainA(o) == e.Ov.ChainA(v) && e.Ov.ChainEndB[o] == e.Ov.ChainEndB[v] {
+	if o := lbl.originChain; o != 0 && e.Ov.ChainA(o) == e.Ov.ChainA(v) && e.Ov.ChainB(o) == e.Ov.ChainB(v) {
 		// Walk-verified: see sameChainDepartCost — end-pair equality alone
 		// wrongly matches parallel chains between the same junctions.
 		if c := sameChainDepartCost(e.G, e.Ov, o, v); c >= 0 && lbl.seedBase+c < best {

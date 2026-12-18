@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-03
+last_reviewed: 2026-12-09
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Console/Commands/Data/FetchAppVersionsCommand.php
@@ -10,6 +10,8 @@ covers:
   - iznik-nuxt3/README-APP.md
   - iznik-nuxt3/android/app/build.gradle
   - iznik-nuxt3/tests/e2e/app
+  - iznik-nuxt3/pages/child-safety.vue
+  - iznik-nuxt3/tests/e2e/test-child-safety.spec.js
   - scripts/app-e2e
 ---
 
@@ -124,6 +126,33 @@ Two traps that have bitten before:
 
 App JavaScript is baked into the package at build time, so when a member reports an old
 bug, check the build date in the app rather than assuming they have the current code.
+
+### Google Play policy declarations
+
+Google Play can refuse a build because of what the Play Console holds, with nothing wrong in
+the code. The CI job that uploaded the build stays green, because Google reviews it
+afterwards. On 9 December 2026 a routine Freegle beta build was rejected under the Child
+Safety Standards policy: the declaration for it had never been filled in.
+
+- **The declaration** is the *Child safety standards* form in the app's App content. For an
+  app outside the Social and Dating categories it was not in the list there, so open it by its
+  own address: the app's App content address with `child-safety` in place of the last part.
+  It holds the address of our published standards, a contact address for Google, and two
+  statements: that members can report concerns in the app, and that we follow child safety
+  law and report to the authorities.
+- **The published standards** are `https://www.ilovefreegle.org/child-safety`
+  (`iznik-nuxt3/pages/child-safety.vue`). Google needs the page to load without signing in,
+  to say that child sexual abuse and exploitation (CSAE) is not allowed, and to name the app
+  and the developer as the store listing shows them: "Freegle" and "Freegle UK". Do not
+  rename or remove the page without changing the declaration first.
+- **The page is rendered on the server**, unlike the other policy pages, so that a fetch
+  without a browser gets the words. `tests/e2e/test-child-safety.spec.js` reads the reply
+  the server sends. `tests/unit/pages/child-safety.spec.js` checks that the buttons the
+  page tells members to press still exist in the app under those names.
+- **A rejection** shows under Policy status for the app, and Google emails the developer
+  account. After fixing it, send the changes for review from Publishing overview.
+- Declarations that have a deadline are listed in App content, in the tab for those that
+  need attention.
 
 ### The emulator gate
 
