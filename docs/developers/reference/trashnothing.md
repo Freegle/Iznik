@@ -373,19 +373,22 @@ when reading any coverage report:
   content difference, and `ParityComparer` canonicalizes it before comparing
   subjects — otherwise every such post fails parity twice (same-group content
   and Loki entry) and buries the real mismatches.
-- **The subject's location bracket is rebuilt.** TN's `title` ends in the member's
-  own words for where they are, in no fixed shape: a town, a street, or the whole
-  postcode ("(LE2 3HE)", "(Hilmorton road 101 cv22 5aj)"). The email path never saw
-  that, because TN rewrote the subject per group before sending ("(Stoneygate LE2)").
-  `GroupPostIngestionService::createMessage()` replaces the bracket with the one the
-  Go API gives every Freegle post, `Location::subjectArea()` on the post's resolved
-  postcode: the area name and the outward half, "(Stoneygate LE2)". A post that
-  resolves to no location loses the bracket rather than keeping the member's text.
-  `SubjectParser::withLocation()` does the replacement, and `ParityComparer`
-  compares subjects without their bracket for the same reason. `tn:rewrite-subjects`
-  (dry run unless `--apply`; `--since=<date>` to bound it) is the backfill for posts
-  ingested before this: it rebuilds `subject`, and `suggestedsubject` when the two
-  still agree, and leaves a subject that already has the right bracket alone.
+- **The subject keeps the member's own place text.** TN's `title` ends in the member's
+  own words for where they are, in no fixed shape: a town, a street, or the whole postcode
+  ("(LE2 3HE)", "(Hilmorton road 101 cv22 5aj)"). Ingestion keeps it as typed. Trash Nothing
+  asked us not to change it: members choose the description more reliably than the map point,
+  so when the two disagree, moderators raise it with the member and the member edits the post
+  on Trash Nothing. The location (`lat`, `lng`, `locationid`) is still mapped from the
+  coordinates. `messages:remap-subjects` leaves TN posts alone for the same reason, and
+  `ParityComparer` compares subjects without their bracket, because the email path carries the
+  bracket TN wrote per group.
+- **An edit that moves a post into another community moves the post.** When TN edits a post's
+  coordinates (`PATCH /message/tn/:tnpostid`) to a point that `location.ClosestGroups` places
+  in a different community from the post's home, `message.RehomeTNMessages` withdraws it: every
+  copy is marked removed, the reach row and the browse index row are deleted. It then posts it
+  again on the new community as a Pending home copy, which the content check approves as it does
+  any TN post, and the reach starts again from there. The membership behind it is written by
+  `tn:reconcile-memberships`.
 - **One TN post is one message.** The API path's idempotency guard
   (`GroupPostIngestionService::existingMessage()`) matches the TN post id on any
   group. A post can resolve to a different group on a later read (one on the line
