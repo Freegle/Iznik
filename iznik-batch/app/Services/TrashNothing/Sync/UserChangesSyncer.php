@@ -75,8 +75,11 @@ class UserChangesSyncer
             foreach ($changes as $change) {
                 $count++;
 
-                if (!$maxDate || $change['date'] > $maxDate) {
-                    $maxDate = $change['date'];
+                // A row without a date must not move the watermark, or stop the feed: it has
+                // no date to order it by, so it changes nothing that depends on one.
+                $date = $change['date'] ?? null;
+                if ($date !== null && (!$maxDate || $date > $maxDate)) {
+                    $maxDate = $date;
                 }
 
                 try {
@@ -115,19 +118,19 @@ class UserChangesSyncer
                     }
 
                     // isset() not !empty(): a reply time of 0 is legitimate.
-                    if (isset($change['reply_time'])) {
-                        if ($this->superseded(self::FIELD_REPLY_TIME, $user->id, $change['date'])) {
+                    if ($date !== null && isset($change['reply_time'])) {
+                        if ($this->superseded(self::FIELD_REPLY_TIME, $user->id, $date)) {
                             $this->traceSuperseded($user->id, self::FIELD_REPLY_TIME);
                         } else {
                             $replyTime = UserReplyTime::firstOrNew(['userid' => $user->id]);
                             $isNew = !$replyTime->exists;
                             $replyTime->replytime = $change['reply_time'];
-                            $replyTime->timestamp = $change['date'];
-                            Log::info('TN-SYNC-TRACE [WRITE] table=users_replytime op=replace where=userid=' . $user->id . ' set=replytime=' . $change['reply_time'] . ',timestamp=' . $change['date']);
+                            $replyTime->timestamp = $date;
+                            Log::info('TN-SYNC-TRACE [WRITE] table=users_replytime op=replace where=userid=' . $user->id . ' set=replytime=' . $change['reply_time'] . ',timestamp=' . $date);
                             if (!$this->dryRun) {
                                 $replyTime->save();
                             }
-                            $this->markApplied(self::FIELD_REPLY_TIME, $user->id, $change['date']);
+                            $this->markApplied(self::FIELD_REPLY_TIME, $user->id, $date);
                             $this->loki->logEvent('tn-sync', 'user-reply-time-upsert', [
                                 'action'  => $isNew ? 'insert' : 'update',
                                 'user_id' => $user->id,
@@ -136,20 +139,20 @@ class UserChangesSyncer
                     }
 
                     // isset() not !empty(): an empty string means the member cleared their bio.
-                    if (isset($change['about_me'])) {
-                        if ($this->superseded(self::FIELD_ABOUT_ME, $user->id, $change['date'])) {
+                    if ($date !== null && isset($change['about_me'])) {
+                        if ($this->superseded(self::FIELD_ABOUT_ME, $user->id, $date)) {
                             $this->traceSuperseded($user->id, self::FIELD_ABOUT_ME);
                         } else {
                             try {
                                 $aboutMe = UserAboutMe::firstOrNew(['userid' => $user->id]);
                                 $isNew = !$aboutMe->exists;
-                                $aboutMe->timestamp = $change['date'];
+                                $aboutMe->timestamp = $date;
                                 $aboutMe->text      = $change['about_me'];
-                                Log::info('TN-SYNC-TRACE [WRITE] table=users_aboutme op=replace where=userid=' . $user->id . ' set=timestamp=' . $change['date'] . ',text=len=' . strlen($change['about_me']));
+                                Log::info('TN-SYNC-TRACE [WRITE] table=users_aboutme op=replace where=userid=' . $user->id . ' set=timestamp=' . $date . ',text=len=' . strlen($change['about_me']));
                                 if (!$this->dryRun) {
                                     $aboutMe->save();
                                 }
-                                $this->markApplied(self::FIELD_ABOUT_ME, $user->id, $change['date']);
+                                $this->markApplied(self::FIELD_ABOUT_ME, $user->id, $date);
                                 $this->loki->logEvent('tn-sync', 'user-about-me-upsert', [
                                     'action'  => $isNew ? 'insert' : 'update',
                                     'user_id' => $user->id,
@@ -162,19 +165,19 @@ class UserChangesSyncer
                         }
                     }
 
-                    if (!empty($change['username'])) {
-                        if ($this->superseded(self::FIELD_USERNAME, $user->id, $change['date'])) {
+                    if ($date !== null && !empty($change['username'])) {
+                        if ($this->superseded(self::FIELD_USERNAME, $user->id, $date)) {
                             $this->traceSuperseded($user->id, self::FIELD_USERNAME);
                         } else {
                             $this->applyUsername($user, $change['username'], $tnId);
-                            $this->markApplied(self::FIELD_USERNAME, $user->id, $change['date']);
+                            $this->markApplied(self::FIELD_USERNAME, $user->id, $date);
                         }
                     }
 
                     $movedTo = NULL;
 
-                    $applyLocation = !empty($change['location']);
-                    if ($applyLocation && $this->superseded(self::FIELD_LOCATION, $user->id, $change['date'])) {
+                    $applyLocation = $date !== null && !empty($change['location']);
+                    if ($applyLocation && $this->superseded(self::FIELD_LOCATION, $user->id, $date)) {
                         $this->traceSuperseded($user->id, self::FIELD_LOCATION);
                         $applyLocation = false;
                     }
@@ -184,7 +187,7 @@ class UserChangesSyncer
                         $lng = $change['location']['longitude'] ?? null;
 
                         if ($lat !== null && $lng !== null) {
-                            $this->markApplied(self::FIELD_LOCATION, $user->id, $change['date']);
+                            $this->markApplied(self::FIELD_LOCATION, $user->id, $date);
                             $loc = Location::closestPostcode((float) $lat, (float) $lng);
 
                             if ($loc && $loc->id !== $user->lastlocation) {

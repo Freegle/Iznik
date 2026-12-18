@@ -406,6 +406,10 @@ when reading any coverage report:
   between two groups, or a member who changes the communities they chose), and the sync
   reads each post more than once, so a check scoped to the resolved group would place it
   twice.
+- **A post that fails part-way is taken back.** `createMessage()` has no transaction. If a step
+  after the `messages` insert fails, the row is soft-deleted and its `tnpostid` and `messageid`
+  cleared, as the email path does for a lost create race, so the next read creates the post
+  again and the guard above does not call it a duplicate.
 - **Deletion is final.** The same guard counts a *deleted*
   message as already ingested, unlike the email path's `findLiveTnMessage()`,
   which skips deleted ones. Deleting is a decision — a moderator, the member, or
@@ -556,13 +560,15 @@ lookup.
 
 The wait is bounded, because with API ingestion on the email path no longer routes TN posts, so
 one poster that always fails would otherwise stop every post behind it for ever.
-`TnUserProvisioner` times the failed lookups of each TN post id from the first one, in the cache
-(kept 24 hours; a lost race with no winner counts too). After 5 minutes
-(`LOOKUP_WARN_AFTER_MINUTES`) Sentry hears of the post, so a wedge is seen early. After 30
-(`LOOKUP_GIVE_UP_AFTER_MINUTES`) the post is skipped as `tn-user-lookup-gave-up`, Sentry hears
-again, and the window moves on. The limits are minutes, not runs, so they do not change with how
-often `tn:sync` runs. An answer, whatever it is, is not a failure and does not start the clock,
-so a 404 poster ahead of a failing one cannot hide it. A dry run times nothing. A given-up post
+`TnUserProvisioner` times the failed lookups of each TN poster from the first one, in the cache
+(kept 24 hours; a lost race with no winner counts too), so all of one poster's posts share a
+clock. After 5 minutes (`LOOKUP_WARN_AFTER_MINUTES`) Sentry hears of each of their posts as the
+sync reaches it, so a wedge is seen early. After 30 (`LOOKUP_GIVE_UP_AFTER_MINUTES`) their posts
+are skipped as `tn-user-lookup-gave-up`, Sentry hears again for each, and the window moves on.
+The limits are minutes, not runs, so they do not change with how often `tn:sync` runs. An
+answer, whatever it is, is not a failure: it does not start the clock and it clears one that
+is running, so a 404 poster ahead of a failing one cannot hide it, and a poster TN failed for
+and then answered for starts again from nothing. A dry run times nothing. A given-up post
 is still looked up if it is read again later, and ingested if TN answers by then. A rejected key
 is not timed.
 
@@ -1262,7 +1268,8 @@ username, location, about-me and reply time applied to each member is kept in th
 one window are applied once each and not again on every read, which would have flipped the
 member between the two, deleting and creating an address, or writing a `PostcodeChange` log row,
 each time. The same change coming round again is applied as before and finds nothing to change. A
-dry run keeps no date.
+dry run keeps no date. A change row with no `date` cannot be ordered: it moves no stored date,
+and its username, location, about-me and reply time are not applied, but the rest of the feed is read.
 
 **TN is the master for a TN member's location.** A change row's `location` sets
 `users.lastlocation` to the nearest postcode. `settings.mylocation` is read before
