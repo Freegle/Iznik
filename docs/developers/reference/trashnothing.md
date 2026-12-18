@@ -394,8 +394,8 @@ when reading any coverage report:
   the member chose the home community (its copy allows moderator messages), when a moderator is
   holding the post, has sent it back or turned it away, when it has an outcome, when the member is
   moderated on the old community or banned on the new one, or when the new community already
-  removed or turned away a copy. A move deletes the old home copy and the copies rippling made, so
-  the post can ripple back to them; copies a moderator removed keep their rows. It deletes the
+  removed or turned away a copy. A move deletes the old home copy and the rippled copies no moderator touched, so
+  the post can ripple back to them; any other copy is marked removed, which keeps it out. It deletes the
   reach and browse index rows, writes a Pending home copy on the new community (or makes a copy
   already rippled there the home copy) for the content check, and gives the member the
   `tn_unaddressed` membership ingestion would. When another post of the same TN post is already

@@ -226,7 +226,9 @@ func TestPatchMessageByTnLeavesPostTheNewCommunityRemoved(t *testing.T) {
 	moveToNew(t, f)
 
 	rows := rehomeRows(f.msgID)
-	assert.Equal(t, 0, rows[f.home].Deleted, "the post stays on its home community")
+	if assert.Contains(t, rows, f.home, "the post stays on its home community") {
+		assert.Equal(t, 0, rows[f.home].Deleted)
+	}
 	assert.Equal(t, 1, rows[f.newHome].Deleted, "the new community's removal stands")
 }
 
@@ -250,7 +252,8 @@ func TestPatchMessageByTnPutsACrossPostOnTheNewCommunityOnce(t *testing.T) {
 	second := CreateTestMessage(t, f.owner, f.newHome, f.prefix+" cross-post", rehomeNewLat, rehomeNewLng+f.east)
 	db.Exec("UPDATE messages SET tnpostid = ? WHERE id = ?", f.tnpostid, second)
 	db.Exec("DELETE FROM messages_groups WHERE msgid = ?", second)
-	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, rippled_in, mod_messaging_allowed, msgtype) VALUES (?, ?, NOW(), 'Approved', 0, 0, 'Offer')", second, f.newHome)
+	// An email-path post: its copy takes the column default, which allows moderator messages.
+	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, rippled_in, msgtype) VALUES (?, ?, NOW(), 'Approved', 0, 'Offer')", second, f.newHome)
 
 	moveToNew(t, f)
 
@@ -261,4 +264,70 @@ func TestPatchMessageByTnPutsACrossPostOnTheNewCommunityOnce(t *testing.T) {
 	var liveFirst int64
 	db.Raw("SELECT COUNT(*) FROM messages_groups WHERE msgid = ? AND deleted = 0", f.msgID).Scan(&liveFirst)
 	assert.Equal(t, int64(0), liveFirst, "the moved post is withdrawn")
+}
+
+func TestPatchMessageByTnMovesPostOntoACopyThatRippledThere(t *testing.T) {
+	// Correcting the address to the next town is when the post has most likely rippled there
+	// already. That copy becomes the home copy; the post must not be withdrawn.
+	db := database.DBConn
+	f := setupRehome(t, uniquePrefix("tnrehome_ripple"), 10)
+	// A rippled copy takes the column default for mod_messaging_allowed, as the ripple engine writes it.
+	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, rippled_in, msgtype) VALUES (?, ?, NOW(), 'Approved', 1, 'Offer')", f.msgID, f.newHome)
+
+	moveToNew(t, f)
+
+	rows := rehomeRows(f.msgID)
+	assert.NotContains(t, rows, f.home, "the old home copy goes")
+	if assert.Contains(t, rows, f.newHome) {
+		assert.Equal(t, 0, rows[f.newHome].Deleted, "the post is still live")
+		assert.Equal(t, 0, rows[f.newHome].RippledIn, "the rippled copy is now the home copy")
+		assert.Equal(t, utils.COLLECTION_APPROVED, rows[f.newHome].Collection, "it was already approved there")
+	}
+	var allowed int
+	db.Raw("SELECT mod_messaging_allowed FROM messages_groups WHERE msgid = ? AND groupid = ?", f.msgID, f.newHome).Scan(&allowed)
+	assert.Equal(t, 0, allowed, "a community the member did not choose has no consent to moderator messages")
+
+	var deleted *string
+	db.Raw("SELECT deleted FROM messages WHERE id = ?", f.msgID).Scan(&deleted)
+	assert.Nil(t, deleted, "the post itself is not withdrawn")
+}
+
+func TestPatchMessageByTnLeavesPostAModeratorSentBack(t *testing.T) {
+	db := database.DBConn
+	f := setupRehome(t, uniquePrefix("tnrehome_sentback"), 11)
+	db.Exec("UPDATE messages_groups SET collection = 'Pending', needs_moderator = 1 WHERE msgid = ? AND groupid = ?", f.msgID, f.home)
+
+	moveToNew(t, f)
+
+	assertNotMoved(t, f, "a post a moderator sent back waits for that moderator")
+}
+
+func TestPatchMessageByTnKeepsACopyAModeratorRejected(t *testing.T) {
+	// A receiving community turned the rippled copy away. After the move it must stay turned away.
+	db := database.DBConn
+	f := setupRehome(t, uniquePrefix("tnrehome_rejected"), 12)
+	db.Exec("UPDATE messages_groups SET collection = 'Rejected' WHERE msgid = ? AND groupid = ?", f.msgID, f.rippled)
+
+	moveToNew(t, f)
+
+	rows := rehomeRows(f.msgID)
+	assert.Contains(t, rows, f.newHome, "the post moves")
+	if assert.Contains(t, rows, f.rippled, "the copy a moderator turned away keeps its row, so the post cannot ripple back there") {
+		assert.Equal(t, 1, rows[f.rippled].Deleted, "and it leaves that community")
+	}
+}
+
+func TestPatchMessageByTnChangesTheKeywordButNotTheMembersWords(t *testing.T) {
+	db := database.DBConn
+	f := setupRehome(t, uniquePrefix("tnrehome_type"), 13)
+	db.Exec("UPDATE messages SET subject = 'OFFER: Box of picture frames (Pe22 9an)', type = 'Offer' WHERE id = ?", f.msgID)
+
+	resp := patchTnMessage(t, f.tnpostid, f.key, f.prefix, f.tnuserid, map[string]interface{}{
+		"type": "Wanted",
+	})
+	assert.Equal(t, 200, resp.StatusCode)
+
+	var subject string
+	db.Raw("SELECT subject FROM messages WHERE id = ?", f.msgID).Scan(&subject)
+	assert.Equal(t, "WANTED: Box of picture frames (Pe22 9an)", subject)
 }

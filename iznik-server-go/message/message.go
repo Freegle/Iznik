@@ -4950,6 +4950,19 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 		}
 	}
 
+	// A partner (Trash Nothing) edit keeps the member's words, but a change of type without a new
+	// subject still changes the keyword in front of them.
+	if fromPartner && req.Subject == nil && req.Type != nil {
+		var current string
+		db.Clauses(dbresolver.Write).Table("messages").Select("COALESCE(subject, '')").Where("id = ?", req.ID).Scan(&current)
+		if colon := strings.Index(current, ":"); colon > 0 {
+			keyword := getGroupKeyword(db, getPrimaryGroupForMessage(db, req.ID), *req.Type)
+			newSubject := keyword + ":" + current[colon+1:]
+			db.Table("messages").Where("id = ?", req.ID).
+				Updates(map[string]interface{}{"subject": newSubject, "suggestedsubject": newSubject})
+		}
+	}
+
 	// Issue 1: If the message OWNER edits a rejected message, move back to Pending for re-review.
 	// Mods editing a rejected message should NOT auto-resubmit it.
 	if fromuser == myid {
@@ -5488,7 +5501,7 @@ func PatchMessageByTN(c *fiber.Ctx) error {
 
 	// An edit that moves the post into another community's area moves the post there.
 	if req.Lat != nil && req.Lng != nil {
-		RehomeTNMessages(db, msgIDs, before, *req.Lat, *req.Lng)
+		RehomeTNMessages(db, msgIDs, before)
 	}
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
