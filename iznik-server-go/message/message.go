@@ -5480,6 +5480,11 @@ func PatchMessageByTN(c *fiber.Ctx) error {
 			return err
 		}
 	}
+
+	// An edit that moves the post into another community's area moves the post there.
+	if req.Lat != nil && req.Lng != nil {
+		RehomeTNMessages(db, msgIDs, *req.Lat, *req.Lng)
+	}
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
 
