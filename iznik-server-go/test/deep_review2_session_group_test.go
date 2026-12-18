@@ -350,3 +350,74 @@ func TestFacebookLoginRefusesAccessTokenForAnotherApp(t *testing.T) {
 		db.Exec("DELETE FROM users WHERE id = ?", userID)
 	}
 }
+
+// Setting a password from one login ends the member's other logins, so a stolen session does not
+// outlive the change. The login the change was made from keeps working.
+func TestPasswordChangeEndsOtherSessions(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("drpwsessions")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+
+	// A second login on another device has its own series.
+	db.Exec("INSERT INTO sessions (userid, series, token, date, lastactive) VALUES (?, ?, 1, NOW(), NOW())",
+		userID, userID+1000000)
+	var otherID uint64
+	db.Raw("SELECT id FROM sessions WHERE userid = ? AND series = ?", userID, userID+1000000).Scan(&otherID)
+	assert.Greater(t, otherID, uint64(0))
+
+	body, _ := json.Marshal(map[string]interface{}{"password": "brandnewpassword"})
+	req := httptest.NewRequest("PATCH", "/api/session?jwt="+token, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req, 5000)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	var other int64
+	db.Raw("SELECT COUNT(*) FROM sessions WHERE id = ?", otherID).Scan(&other)
+	assert.Equal(t, int64(0), other, "The other login must be ended")
+
+	resp, _ = getApp().Test(httptest.NewRequest("GET", "/api/session?jwt="+token, nil), 5000)
+	assert.Equal(t, 200, resp.StatusCode, "The login the change came from keeps working")
+
+	db.Exec("DELETE FROM users_logins WHERE userid = ?", userID)
+	db.Exec("DELETE FROM sessions WHERE userid = ?", userID)
+}
+
+// The welcome mail goes to a moderator of the community only. The modtools flag is chosen by the
+// client, so it must not reveal the mail to anyone else.
+func TestWelcomemailOnlyForModeratorsWhateverTheFlag(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("drwelcome")
+	groupID := CreateTestGroup(t, prefix)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	_, modToken := CreateTestSession(t, modID)
+	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, memberID, groupID, utils.ROLE_MEMBER)
+	_, memberToken := CreateTestSession(t, memberID)
+	db.Exec("UPDATE `groups` SET welcomemail = 'Welcome to our community' WHERE id = ?", groupID)
+
+	get := func(path string) map[string]interface{} {
+		resp, _ := getApp().Test(httptest.NewRequest("GET", path, nil), 5000)
+		assert.Equal(t, 200, resp.StatusCode)
+		var out interface{}
+		json.NewDecoder(resp.Body).Decode(&out)
+		if list, ok := out.([]interface{}); ok {
+			return list[0].(map[string]interface{})
+		}
+		return out.(map[string]interface{})
+	}
+
+	for _, single := range []bool{true, false} {
+		id := fmt.Sprint(groupID)
+		if !single {
+			id += "," + id
+		}
+		base := "/api/group/" + id
+
+		assert.Empty(t, get(base + "?modtools=true")["welcomemail"], "Anonymous with the flag")
+		assert.Empty(t, get(base + "?modtools=true&jwt=" + memberToken)["welcomemail"], "A member with the flag")
+		assert.Equal(t, "Welcome to our community", get(base + "?modtools=true&jwt=" + modToken)["welcomemail"], "A moderator with the flag")
+		assert.Equal(t, "Welcome to our community", get(base + "?jwt=" + modToken)["welcomemail"], "A moderator without the flag")
+	}
+}
