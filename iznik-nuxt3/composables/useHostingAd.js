@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { excludedRoute } from '~/composables/useAppInterstitial'
+import { excludedRoute } from '~/composables/useExcludedRoute'
 
 // Experiment krystal-hosting-ad: on arrival, a modal for a signed-in member whose email domain hosts a
 // WordPress site that is not on Krystal, linking to Freegle's affiliate link. The server decides, once
