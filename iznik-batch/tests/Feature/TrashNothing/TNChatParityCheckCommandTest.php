@@ -669,6 +669,9 @@ class TNChatParityCheckCommandTest extends TestCase
     public function test_a_feed_built_from_the_email_shows_the_tn_id_rule_on_a_shared_account(): void
     {
         Http::preventStrayRequests();
+        // A TN id no account holds is looked up on TN, even in a read-only run. TN has no such
+        // member here, so the sender stays unknown.
+        Http::fake(['*/users/*' => Http::response(null, 404)]);
         $logId = (string) Str::uuid();
         $this->emailPathWrote($logId, 'See you at six.');
         // The mail names a TN id no account holds, as on an account two members share.
@@ -698,7 +701,8 @@ class TNChatParityCheckCommandTest extends TestCase
         config(['freegle.trashnothing.parity_allow_writes' => true]);
         $logId = (string) Str::uuid();
         $chatMessageId = $this->emailPathWrote($logId, 'See you at six.');
-        // A TN id no account holds: the API path skips it (plan 3.1).
+        // A TN id no account holds, and TN has no such member: the API path skips it (plan 3.1).
+        Http::fake(['*/users/*' => Http::response(null, 404)]);
         $this->mailNamesTnId($logId, 1);
         $this->feed([$this->record($logId, ['from_tn_user_id' => 1])]);
 
