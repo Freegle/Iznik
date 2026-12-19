@@ -66,9 +66,11 @@ return [
         'chunk' => (int) EnvSetting::env('FREEGLE_INTERESTED_CHUNK', 200),
     ],
 
-    // The experiment familiar-poster: new posts from people a member has chatted with
-    // (messages:familiar-posts). docs/developers/reference/familiar-posts-email.md.
+    // New posts from people a member has chatted with (messages:familiar-posts).
+    // docs/developers/reference/familiar-posts-email.md.
     'familiar_posts' => [
+        // Off, the command sends nothing.
+        'enabled' => filter_var(EnvSetting::env('FREEGLE_FAMILIAR_POSTS_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
         // A chat counts when each of the two wrote in it within this many days.
         'lookback_days' => (int) EnvSetting::env('FREEGLE_FAMILIAR_POSTS_LOOKBACK_DAYS', 90),
         // At most this many members are told about one post, those chatted with most recently first.
@@ -2249,8 +2251,6 @@ return [
         'sources' => [
             'email_click' => \App\Services\Ux\Sources\EmailClickSource::class,
             'active_after' => \App\Services\Ux\Sources\ActiveAfterSource::class,
-            'interested_reply' => \App\Services\Ux\Sources\InterestedReplySource::class,
-            'familiar_reply' => \App\Services\Ux\Sources\FamiliarReplySource::class,
             'hosting_ad_click' => \App\Services\Ux\Sources\HostingAdClickSource::class,
         ],
     ],
