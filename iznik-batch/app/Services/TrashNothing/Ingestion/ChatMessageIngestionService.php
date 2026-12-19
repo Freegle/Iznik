@@ -8,12 +8,13 @@ use App\Models\ChatRoom;
 use App\Models\Group;
 use App\Models\User;
 use App\Models\UserEmail;
+use App\Services\LokiService;
 use App\Services\Mail\Incoming\ParsedEmail;
 use App\Services\Mail\Incoming\RoutingResult;
 use App\Services\Mail\Incoming\SpamCheckService;
 use App\Services\Mail\Incoming\StripQuotedService;
 use App\Services\Ripple\RippleReplyService;
-use App\Services\TrashNothing\Sync\TnMemberMatch;
+use App\Services\TrashNothing\Sync\TrashNothingRateLimiter;
 use App\Services\TrashNothing\Verify\ChatEmailInventory;
 use App\Support\TransactionPolicy;
 use Carbon\Carbon;
@@ -31,7 +32,9 @@ use Illuminate\Support\Facades\Log;
  * email methods so an edit to them forces a look at this one. Where this path follows a different
  * rule on purpose, the rule is named where it is applied (plan section 3):
  *
- *   - the sender is the account holding the TN user id, never one found by address;
+ *   - the sender is the account holding the TN user id, never one found by address or named by
+ *     TN's from_fd_user_id; when no account holds it, TN is asked and an account is made, as the
+ *     posts path does (TnUserProvisioner);
  *   - the post comes from TN's id for it, and there is no fuzzy subject match;
  *   - no address is attached to the sender's account.
  *
@@ -39,9 +42,11 @@ use Illuminate\Support\Facades\Log;
  * as the email path reads an envelope-to. TN's own notices to volunteers make no chat message at
  * TN, so the feed never carries them, and they stay on email.
  *
- * plan() decides and reads only; apply() writes. tn:chat-parity-check runs plan() against what the
- * email path wrote, so plan() must not write anything, and must give the same answer twice. Like
- * the posts service it never logs to Loki: its caller writes one routed entry per record.
+ * plan() decides; apply() writes the message. The one write plan() can make is the sender's account,
+ * when no account holds their TN id and TN says who they are, and only when the service is not a
+ * dry run: a dry run (tn:chat-parity-check, and the feed read before the cutover) still asks TN, and
+ * the plan says what it answered (context tn_lookup), but no account is made. Like the posts service
+ * it never logs to Loki: its caller writes one routed entry per record.
  */
 class ChatMessageIngestionService
 {
@@ -74,8 +79,31 @@ class ChatMessageIngestionService
 
     // API-only routing_reason values. Stable strings: the parity check and dashboards group on them.
 
-    /** No account holds the sender's TN user id, and none TN names may be used (plan 3.1). */
+    /**
+     * No account holds the sender's TN user id, and none could be made for it: the record has no TN
+     * id, or TN gave a final answer (no such member, or a lookup it refused for good;
+     * the context's tn_lookup says which). Decided: the sync notes it and moves on (plan 3.1).
+     */
     public const REASON_SENDER_UNKNOWN = 'tn-sender-unknown';
+
+    /**
+     * No account holds the sender's TN user id and TN could not be asked about them. Nothing is
+     * decided: the sync stops at the record and holds the stored date, so the next run asks again.
+     */
+    public const REASON_SENDER_LOOKUP_FAILED = 'tn-sender-lookup-failed';
+
+    /**
+     * No account holds the sender's TN user id and TN rejected the public API key, which says
+     * nothing about the sender. Not decided and not held, as on the posts path: the sync goes on,
+     * and tn:verify-chat-coverage lists the message as missing until the key works.
+     */
+    public const REASON_SENDER_LOOKUP_KEY_REJECTED = 'tn-sender-lookup-key-rejected';
+
+    /** tn_lookup in a plan's context: TN knows the sender and a dry run made no account for them. */
+    public const LOOKUP_WOULD_CREATE = 'would-create';
+
+    /** tn_lookup in a plan's context: TN knows the sender and an account was made for them. */
+    public const LOOKUP_CREATED = 'created';
 
     /** The account holding the sender's TN user id is not in the chat TN named (plan 3.1). */
     public const REASON_SENDER_NOT_IN_CHAT = 'tn-sender-not-in-chat';
@@ -128,13 +156,33 @@ class ChatMessageIngestionService
 
     private StripQuotedService $stripQuoted;
 
+    private TnUserProvisioner $userProvisioner;
+
+    /** What asking about the sender of the record being planned gave, for the plan's context. */
+    private ?string $senderLookup = null;
+
+    /**
+     * @param  TnUserProvisioner|null  $userProvisioner  Must be a dry run when this service is. Made
+     *                                                   to match when not given, with the rate
+     *                                                   limiter every TN caller shares.
+     */
     public function __construct(
         private readonly bool $dryRun = false,
         ?SpamCheckService $spamCheck = null,
         ?StripQuotedService $stripQuoted = null,
+        ?TnUserProvisioner $userProvisioner = null,
+        bool $localTesting = false,
     ) {
         $this->spamCheck = $spamCheck ?? app(SpamCheckService::class);
         $this->stripQuoted = $stripQuoted ?? new StripQuotedService;
+        $this->userProvisioner = $userProvisioner ?? new TnUserProvisioner(
+            dryRun: $dryRun,
+            localTesting: $localTesting,
+            // TN's public API, as the posts sync asks it: the partner key is refused there.
+            publicApiKey: (string) config('freegle.trashnothing.public_api_key', config('freegle.trashnothing.api_key', '')),
+            loki: app(LokiService::class),
+            rateLimiter: app(TrashNothingRateLimiter::class),
+        );
     }
 
     /**
@@ -146,6 +194,8 @@ class ChatMessageIngestionService
      */
     public function plan(TnChatMessage $record, ?int $asOfChatMessageId = null): ChatIngestPlan
     {
+        $this->senderLookup = null;
+
         if (ChatMessageTn::where('tnmessageid', $record->id)->exists()) {
             return ChatIngestPlan::notWritten($record, ChatIngestPlan::RESULT_DUPLICATE, self::REASON_DUPLICATE);
         }
@@ -211,12 +261,15 @@ class ChatMessageIngestionService
         }
 
         // The email path checks that the user its address names is in the chat. The sender is
-        // decided by TN id here instead, and it must be the one in the chat.
-        if (!$this->isUserInChat($sender->id, $chat)) {
-            return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_SKIPPED, self::REASON_SENDER_NOT_IN_CHAT, [
+        // decided by TN id here instead, and it must be the one in the chat. An account just made
+        // for them, or one a dry run would make, is in no chat yet. So is the account TN names when
+        // it holds no TN id: replies from such a member are skipped, and no account is linked or
+        // merged to let them through (.claude/rules/conventions.md).
+        if ($sender->id === null || !$this->isUserInChat($sender->id, $chat)) {
+            return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_SKIPPED, self::REASON_SENDER_NOT_IN_CHAT, $this->withLookup([
                 'user_id' => $sender->id,
                 'chat_id' => $chat->id,
-            ]);
+            ]));
         }
 
         // Never fires for a TN sender, who cannot be a moderator, but kept so the rule has one
@@ -269,7 +322,7 @@ class ChatMessageIngestionService
         // In the email path's order: route() drops a known spammer before Phase 6 reaches
         // handleDirectMail, which looks for the recipient before the sender.
         $sender = $this->sender($r);
-        if ($sender !== null && $this->isKnownSpammer($sender->id)) {
+        if ($sender?->id !== null && $this->isKnownSpammer($sender->id)) {
             return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_KNOWN_SPAMMER);
         }
 
@@ -286,7 +339,8 @@ class ChatMessageIngestionService
             return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_TO_SELF);
         }
 
-        $chat = $this->findUserChat($sender->id, $recipient->id);
+        // An account a dry run would make has no chat yet.
+        $chat = $sender->id !== null ? $this->findUserChat($sender->id, $recipient->id) : null;
 
         // #20 on the email path: the subject goes in front of a message not tied to a post.
         $prependSubject = ($refMsgId === null && !empty($r->subject)) ? $r->subject : null;
@@ -322,7 +376,7 @@ class ChatMessageIngestionService
         // In the email path's order: route() drops a known spammer before Phase 4 reaches
         // handleVolunteersMessage, which looks for the community before the sender.
         $sender = $this->sender($r);
-        if ($sender !== null && $this->isKnownSpammer($sender->id)) {
+        if ($sender?->id !== null && $this->isKnownSpammer($sender->id)) {
             return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_KNOWN_SPAMMER);
         }
 
@@ -340,7 +394,8 @@ class ChatMessageIngestionService
             return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_DELETED_SENDER);
         }
 
-        $chatId = DB::table('chat_rooms')
+        // An account a dry run would make has no chat yet (and where('user1', null) would match any).
+        $chatId = $sender->id === null ? null : DB::table('chat_rooms')
             ->where('user1', $sender->id)
             ->where('groupid', $group->id)
             ->where('chattype', ChatRoom::TYPE_USER2MOD)
@@ -418,7 +473,7 @@ class ChatMessageIngestionService
             record: $r,
             result: ChatIngestPlan::RESULT_WRITE,
             outcome: $outcome,
-            context: $context,
+            context: $this->withLookup($context),
             chatId: $chatId,
             chatType: $chatType,
             senderId: $sender->id,
@@ -747,7 +802,8 @@ class ChatMessageIngestionService
     private function tnAddress(User $sender): string
     {
         $suffix = '@user.' . config('freegle.mail.trashnothing_domain', 'trashnothing.com');
-        $address = DB::table('users_emails')
+        // An account a dry run would make has no addresses, and where('userid', null) would find others'.
+        $address = $sender->id === null ? null : DB::table('users_emails')
             ->where('userid', $sender->id)
             ->where('email', 'LIKE', '%' . $suffix)
             ->orderByDesc('preferred')
@@ -758,24 +814,62 @@ class ChatMessageIngestionService
     }
 
     /**
-     * The account TN means (plan 3.1): the one holding the TN id, else the one TN names, unless it holds
-     * another. A record with no TN id has none to compare, so the account TN names could be another
-     * member's, and TnMemberMatch would give it anyway: no sender, then.
+     * The account TN means (plan 3.1): the one holding the TN id, a deleted one included, so the
+     * handlers' own rules about a deleted sender still apply. Else TN is asked who the member is and
+     * an account is made for them, as for a poster (TnUserProvisioner); a dry run gets an unsaved one.
+     * The account TN names in from_fd_user_id is never used: only users.tnuserid says who a TN member
+     * is. A record with no TN id has no sender. Null with $this->senderLookup saying why.
      */
     private function sender(TnChatMessage $r): ?User
     {
+        $this->senderLookup = null;
+
         if ($r->tnUserId === 0) {
             return null;
         }
 
-        return TnMemberMatch::find($r->fdUserId ?? 0, $r->tnUserId)->account();
+        $holder = User::where('tnuserid', $r->tnUserId)->orderBy('id')->first();
+        if ($holder !== null) {
+            return $holder;
+        }
+
+        $user = $this->userProvisioner->resolveOrCreate($r->tnUserId);
+        if ($user === null) {
+            $this->senderLookup = $this->userProvisioner->lastFailureReason() ?? TnUserProvisioner::REASON_LOOKUP_FAILED;
+
+            return null;
+        }
+
+        if ($user->id === null) {
+            $this->senderLookup = self::LOOKUP_WOULD_CREATE;
+        } elseif ($user->wasRecentlyCreated) {
+            $this->senderLookup = self::LOOKUP_CREATED;
+        }
+
+        return $user;
     }
 
+    /** The context with what TN said about the sender, when it was asked. */
+    private function withLookup(array $context): array
+    {
+        return $this->senderLookup === null ? $context : $context + ['tn_lookup' => $this->senderLookup];
+    }
+
+    /**
+     * No sender. TN not answering decides nothing, so it has a reason of its own that the sync holds
+     * on (REASON_SENDER_LOOKUP_FAILED); a rejected key likewise says nothing about the sender.
+     */
     private function senderUnknown(TnChatMessage $r, array $extra = []): ChatIngestPlan
     {
-        return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_SKIPPED, self::REASON_SENDER_UNKNOWN, array_merge([
+        $reason = match ($this->senderLookup) {
+            TnUserProvisioner::REASON_LOOKUP_FAILED => self::REASON_SENDER_LOOKUP_FAILED,
+            TnUserProvisioner::REASON_LOOKUP_KEY_REJECTED => self::REASON_SENDER_LOOKUP_KEY_REJECTED,
+            default => self::REASON_SENDER_UNKNOWN,
+        };
+
+        return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_SKIPPED, $reason, $this->withLookup(array_merge([
             'tn_user_id' => $r->tnUserId ?: null,
-        ], $extra));
+        ], $extra)));
     }
 
     /**

@@ -131,7 +131,7 @@ class ChatMessageSyncerTest extends TestCase
         Http::fake(['*/chat-messages*' => Http::response(['messages' => [
             ['tn_chat_message_id' => 1001, 'date' => '2026-11-17T10:00:00', 'from_tn_user_id' => $member->tnuserid, 'to_email' => "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain'), 'content' => 'Thanks.'],
             ['tn_chat_message_id' => 1002, 'date' => '2026-11-17T10:00:01', 'from_tn_user_id' => 1, 'to_email' => "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain'), 'content' => 'Hello.'],
-        ]], 200)]);
+        ]], 200), '*/users/*' => Http::response('not found', 404)]);
 
         $syncer = new ChatMessageSyncer(false, false, 'k', 'https://tn.example.invalid/fd/api', app(LokiService::class), write: true);
         $syncer->sync('2026-11-17T09:00:00Z', '2026-11-17T11:00:00Z');
@@ -164,7 +164,7 @@ class ChatMessageSyncerTest extends TestCase
         Http::fake(['*/chat-messages*' => Http::response(['messages' => [
             ['tn_chat_message_id' => 4001, 'date' => '2026-11-17T10:00:00', 'from_tn_user_id' => $tnUserId, 'from_tn_username' => 'member', 'to_email' => $to, 'content' => 'Hello.'],
             ['tn_chat_message_id' => 4002, 'date' => '2026-11-17T10:00:01', 'from_tn_user_id' => $tnUserId, 'from_tn_username' => 'member', 'to_email' => $to, 'content' => 'Still there?'],
-        ]], 200)]);
+        ]], 200), '*/users/*' => Http::response('not found', 404)]);
         \Illuminate\Support\Facades\Cache::forget('tn-chat:reported:tn-sender-unknown:' . now()->format('Y-m-d'));
         \Illuminate\Support\Facades\Log::spy();
 
@@ -173,7 +173,68 @@ class ChatMessageSyncerTest extends TestCase
 
         $this->assertSame(0, \App\Models\ChatMessage::where('chatid', $chat->id)->count());
         \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->withArgs(
-            fn ($message) => str_contains($message, "no account holds TN user {$tnUserId}") && str_contains($message, 'account to stamp')
+            fn ($message) => str_contains($message, "no account holds TN user {$tnUserId}") && str_contains($message, 'tn-user-not-found')
+        )->once();
+        // TN answered, so it is decided: noted, and the date moves past it.
+        $this->assertFalse($syncer->fetchFailed());
+        $this->assertSame('tn-sender-unknown', \App\Services\TrashNothing\Ingestion\DeliberateSkips::reasonFor('chat:4001'));
+        $this->assertSame(0, \App\Models\User::where('tnuserid', $tnUserId)->count());
+    }
+
+    /** TN could not say who sent it: nothing is decided, so the window stops there and the date is held. */
+    public function test_a_sender_tn_cannot_be_asked_about_holds_the_date_and_stops_the_window(): void
+    {
+        $poster = $this->createTestUser();
+        $member = $this->createTestUser(['tnuserid' => random_int(50_000_000, 99_999_999)]);
+        $chat = $this->createTestChatRoom($poster, $member);
+        $to = "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain');
+        $down = random_int(900_000_000, 999_999_999);
+        Http::fake([
+            '*/chat-messages*' => Http::response(['messages' => [
+                ['tn_chat_message_id' => 6001, 'date' => '2026-11-17T10:00:00', 'from_tn_user_id' => $member->tnuserid, 'to_email' => $to, 'content' => 'Thanks.'],
+                ['tn_chat_message_id' => 6002, 'date' => '2026-11-17T10:00:01', 'from_tn_user_id' => $down, 'from_tn_username' => 'member', 'to_email' => $to, 'content' => 'Hello.'],
+                ['tn_chat_message_id' => 6003, 'date' => '2026-11-17T10:00:02', 'from_tn_user_id' => $member->tnuserid, 'to_email' => $to, 'content' => 'See you.'],
+            ]], 200),
+            '*/users/*' => Http::response('Service Unavailable', 503),
+        ]);
+
+        $syncer = new ChatMessageSyncer(false, false, 'k', 'https://tn.example.invalid/fd/api', app(LokiService::class), write: true);
+        [$count, $maxDate] = $syncer->sync('2026-11-17T09:00:00Z', '2026-11-17T11:00:00Z');
+
+        $this->assertTrue($syncer->fetchFailed());
+        $this->assertSame([1, '2026-11-17T10:00:00'], [$count, $maxDate]);
+        $this->assertSame(['written' => 1, 'held' => 1], $syncer->results());
+        $this->assertSame(['Thanks.'], \App\Models\ChatMessage::where('chatid', $chat->id)->pluck('message')->all());
+        $this->assertNull(\App\Services\TrashNothing\Ingestion\DeliberateSkips::reasonFor('chat:6002'));
+    }
+
+    /**
+     * Reading the feed before the cutover asks TN about a sender no account holds, to count the
+     * accounts the cutover would make, and makes none.
+     */
+    public function test_reading_only_asks_tn_about_a_sender_and_makes_no_account(): void
+    {
+        $poster = $this->createTestUser();
+        $tnUserId = random_int(900_000_000, 999_999_999);
+        Http::fake([
+            '*/chat-messages*' => Http::response(['messages' => [
+                ['tn_chat_message_id' => 6101, 'date' => '2026-11-17T10:00:00', 'from_tn_user_id' => $tnUserId, 'from_tn_username' => 'newchatter', 'to_email' => "member-{$poster->id}@" . config('freegle.mail.user_domain'), 'subject' => 'Hello', 'content' => 'Is it still there?'],
+            ]], 200),
+            '*/users/*' => Http::response(['user_id' => (string) $tnUserId, 'username' => 'newchatter' . random_int(1000, 9999), 'country' => 'GB'], 200),
+        ]);
+        $users = \Illuminate\Support\Facades\DB::table('users')->count();
+        \Illuminate\Support\Facades\Log::spy();
+
+        // As tn:sync builds it with only the read flag on: not a dry run, but not writing.
+        $syncer = $this->syncer();
+        $syncer->sync('2026-11-17T09:00:00Z', '2026-11-17T11:00:00Z');
+
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), "/users/{$tnUserId}"));
+        $this->assertSame($users, \Illuminate\Support\Facades\DB::table('users')->count());
+        $this->assertSame(0, \App\Models\User::where('tnuserid', $tnUserId)->count());
+        $this->assertSame(['write' => 1], $syncer->results());
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('info')->withArgs(
+            fn ($message) => str_contains($message, '[CHAT-PLAN] tn_message_id=6101') && str_contains($message, 'user_id=new') && str_contains($message, 'tn_lookup=would-create')
         )->once();
     }
 
@@ -215,7 +276,7 @@ class ChatMessageSyncerTest extends TestCase
         Http::fake(['*/chat-messages*' => Http::response(['messages' => [
             ['tn_chat_message_id' => 4101, 'date' => '2026-11-17T10:00:00', 'from_tn_user_id' => $left, 'from_fd_user_id' => null, 'from_tn_username' => null, 'to_email' => $to, 'content' => 'No longer interested.'],
             ['tn_chat_message_id' => 4102, 'date' => '2026-11-17T10:00:01', 'from_tn_user_id' => $unknown, 'from_tn_username' => 'member', 'to_email' => $to, 'content' => 'Hello.'],
-        ]], 200)]);
+        ]], 200), '*/users/*' => Http::response('not found', 404)]);
         \Illuminate\Support\Facades\Cache::forget('tn-chat:reported:tn-sender-unknown:' . now()->format('Y-m-d'));
         \Illuminate\Support\Facades\Log::spy();
 
