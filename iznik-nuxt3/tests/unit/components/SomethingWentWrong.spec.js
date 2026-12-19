@@ -214,9 +214,11 @@ describe('SomethingWentWrong', () => {
       expect(mockClearError).toHaveBeenCalled()
     })
 
-    it('stays in ModTools until the moderator closes it', async () => {
+    it('stays in ModTools until the moderator closes it, when the server said why', async () => {
       miscState.modtools = true
-      const wrapper = await raise({})
+      const wrapper = await raise({
+        serverMessage: 'Ask Support to merge these two.',
+      })
 
       vi.advanceTimersByTime(600000)
       await wrapper.vm.$nextTick()
@@ -226,6 +228,26 @@ describe('SomethingWentWrong', () => {
       await close.trigger('click')
       expect(wrapper.find('.notice-message').exists()).toBe(false)
       expect(mockClearError).toHaveBeenCalled()
+    })
+
+    it('still goes by itself in ModTools when the server gave no reason', async () => {
+      miscState.modtools = true
+      const wrapper = await raise({ serverMessage: null })
+
+      vi.advanceTimersByTime(10000)
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('.notice-message').exists()).toBe(false)
+    })
+
+    it('reloads from the offline notice', async () => {
+      offlineRef.value = true
+      const wrapper = await raise({})
+
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Reload')
+        .trigger('click')
+      expect(reloadSpy).toHaveBeenCalled()
     })
 
     it('gives a second error its own ten seconds', async () => {

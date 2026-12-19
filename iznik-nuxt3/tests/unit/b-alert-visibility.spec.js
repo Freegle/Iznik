@@ -29,10 +29,14 @@ describe('b-alert visibility', () => {
     for (const dir of SCAN) {
       for (const file of vueFiles(join(ROOT, dir))) {
         const text = readFileSync(file, 'utf8')
-        for (const m of text.matchAll(/<b-alert\b([^>]*)>/gs)) {
+        // Attribute values are skipped whole, so a '>' inside one (an arrow function) does
+        // not end the tag early.
+        for (const m of text.matchAll(
+          /<b-alert\b((?:[^>"']|"[^"]*"|'[^']*')*)>/g
+        )) {
           const attrs = m[1]
           if (
-            /(^|\s)show(?=\s|$)/.test(attrs) &&
+            /(^|\s)(:|v-bind:)?show(?=[\s=]|$)/.test(attrs) &&
             !/model-value|v-model/.test(attrs)
           ) {
             const line = text.slice(0, m.index).split('\n').length

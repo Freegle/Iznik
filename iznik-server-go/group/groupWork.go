@@ -406,19 +406,19 @@ func GetGroupWork(c *fiber.Ctx) error {
 		// fold two pairs that share an account into one.
 		mergeable := user.MergeableSidesSQL("u1", "u2")
 		mayMerge, mayMergeArgs := user.MayMergeSidesSQL(myid, "u1", "u2")
-		half := append([]interface{}{utils.SYSTEMROLE_USER, utils.SYSTEMROLE_USER, activeGroupIDs}, mayMergeArgs...)
+		half := append([]interface{}{utils.SYSTEMROLE_USER, activeGroupIDs}, mayMergeArgs...)
 		args := append(half, half...)
 		db.Table("(SELECT ur.id, m.groupid FROM users_related ur "+
 			"INNER JOIN memberships m ON m.userid = ur.user1 "+
 			"INNER JOIN users u1 ON ur.user1 = u1.id AND u1.deleted IS NULL AND u1.systemrole = ? "+
-			"INNER JOIN users u2 ON ur.user2 = u2.id AND u2.deleted IS NULL AND u2.systemrole = ? "+
+			"INNER JOIN users u2 ON ur.user2 = u2.id AND u2.deleted IS NULL "+
 			"WHERE ur.user1 < ur.user2 AND ur.notified = 0 AND m.groupid IN ? AND "+mergeable+" AND "+mayMerge+" "+
 			"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user1) > 0 "+
 			"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user2) > 0 "+
 			"UNION "+
 			"SELECT ur.id, m.groupid FROM users_related ur "+
 			"INNER JOIN memberships m ON m.userid = ur.user2 "+
-			"INNER JOIN users u1 ON ur.user1 = u1.id AND u1.deleted IS NULL AND u1.systemrole = ? "+
+			"INNER JOIN users u1 ON ur.user1 = u1.id AND u1.deleted IS NULL "+
 			"INNER JOIN users u2 ON ur.user2 = u2.id AND u2.deleted IS NULL AND u2.systemrole = ? "+
 			"WHERE ur.user1 < ur.user2 AND ur.notified = 0 AND m.groupid IN ? AND "+mergeable+" AND "+mayMerge+" "+
 			"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user1) > 0 "+

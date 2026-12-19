@@ -3340,10 +3340,17 @@ func MayMergeAccounts(myid, id1, id2 uint64) bool {
 	return IsModOfUser(myid, id1) && IsModOfUser(myid, id2)
 }
 
-// MsgMayNotMerge is the refusal when MayMergeAccounts says no. It says what the rule is and who can
-// help, because the moderator who sees it has no other way to find out (SR-45GNT).
-const MsgMayNotMerge = "You can only merge two accounts if each is on a community you moderate, and neither is a " +
-	"Support or Admin account. Ask Support to merge these two."
+// MayNotMergeMessage is the refusal when MayMergeAccounts says no. It says what the rule is and who can
+// help, because the person who sees it has no other way to find out (SR-45GNT). Support is only ever
+// refused because an Admin account is involved.
+func MayNotMergeMessage(myid uint64) string {
+	if auth.IsAdminOrSupport(myid) {
+		return "Only an Admin can merge an Admin account."
+	}
+
+	return "You can only merge two accounts if each is on a community you moderate, and neither is a " +
+		"Support or Admin account. Ask Support to merge these two."
+}
 
 // MayMergeSidesSQL is MayMergeAccounts as a SQL condition on the users rows aliased a and b, with its
 // bind arguments. A list that offers merges (Related Members, and the counts on its badges) uses it so
@@ -3444,7 +3451,7 @@ func handleMerge(c *fiber.Ctx, myid uint64, req UserPostRequest) error {
 	}
 
 	if !MayMergeAccounts(myid, uint64(req.ID1), uint64(req.ID2)) {
-		return fiber.NewError(fiber.StatusForbidden, MsgMayNotMerge)
+		return fiber.NewError(fiber.StatusForbidden, MayNotMergeMessage(myid))
 	}
 
 	// MergeUsersTx refuses a TrashNothing account, with another or with a Freegle account, whoever
