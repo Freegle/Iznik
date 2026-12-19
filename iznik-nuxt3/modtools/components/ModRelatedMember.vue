@@ -9,7 +9,7 @@
           <ModMember :membershipid="pair.user2" />
         </b-col>
       </b-row>
-      <b-alert variant="info" show class="mt-2 mb-0">
+      <b-alert variant="info" :model-value="true" class="mt-2 mb-0">
         <v-icon icon="info-circle" /> {{ whyRelated }}
       </b-alert>
       <div class="d-flex flex-wrap justify-content-start pills mt-2">
@@ -37,7 +37,12 @@
       </div>
     </b-card-body>
     <b-card-footer>
-      <b-alert v-if="heldError" variant="danger" show class="mb-2">
+      <b-alert
+        v-if="heldError"
+        variant="danger"
+        :model-value="true"
+        class="mb-2"
+      >
         {{ heldError }}
       </b-alert>
       <div class="mt-2">

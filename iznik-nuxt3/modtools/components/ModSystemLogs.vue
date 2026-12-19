@@ -20,7 +20,7 @@
     <b-alert
       v-if="error"
       variant="danger"
-      show
+      :model-value="true"
       dismissible
       @dismissed="clearError"
     >
