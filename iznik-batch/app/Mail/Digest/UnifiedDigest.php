@@ -531,17 +531,6 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
     }
 
     /**
-     * Whether AMP is genuinely usable by this digest's recipient - used to set
-     * the has_amp TRACKING flag.
-     *
-     * AMP is enabled AND the recipient's email provider actually supports AMP for
-     * Email. This matches ChatNotification's has_amp semantics so the column
-     * reflects AMP the recipient can actually engage with and the AMP-vs-HTML
-     * stats compare like with like. (The AMP part itself is still rendered for
-     * every recipient when AMP is enabled - see build() - so this only governs
-     * what we COUNT, not what we send.)
-     */
-    /**
      * The recipient's preferred address, looked up once per digest. User::email_preferred
      * queries users_emails on every read, and a digest reads it from the tracking row, the
      * AMP check, the To header and both footers.
@@ -556,6 +545,17 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         return $this->recipientEmail;
     }
 
+    /**
+     * Whether AMP is genuinely usable by this digest's recipient - used to set
+     * the has_amp TRACKING flag.
+     *
+     * AMP is enabled AND the recipient's email provider actually supports AMP for
+     * Email. This matches ChatNotification's has_amp semantics so the column
+     * reflects AMP the recipient can actually engage with and the AMP-vs-HTML
+     * stats compare like with like. (The AMP part itself is still rendered for
+     * every recipient when AMP is enabled - see build() - so this only governs
+     * what we COUNT, not what we send.)
+     */
     protected function ampForRecipient(): bool
     {
         return $this->isAmpEnabled()
