@@ -70,7 +70,6 @@ import {
 import { useUserStore } from '~/stores/user'
 import { useOurModal } from '~/composables/useOurModal'
 import { action } from '~/composables/useClientLog'
-import { experimentVariant } from '~/composables/useExperiment'
 import {
   ratingNudgePeople as people,
   recordSkipped,
@@ -101,16 +100,12 @@ let thanksTimer = null
 
 const userById = computed(() => (id) => userStore.byId(id))
 
-function details(extra = {}) {
-  return { ...extra, variant: experimentVariant() }
-}
-
 onMounted(() => {
   shownWith.value = people.value.length
   for (const p of people.value) {
     userStore.fetch(p.userid)
   }
-  action('rating_nudge_shown', details({ count: shownWith.value }))
+  action('rating_nudge_shown', { count: shownWith.value })
 })
 
 function finishedWith(userid) {
@@ -144,17 +139,18 @@ function rated(userid) {
 
 function skip(p) {
   recordSkipped(p.userid)
-  action('rating_nudge_skipped', details())
+  action('rating_nudge_skipped')
   finishedWith(p.userid)
 }
 
 function closeWith(how) {
   if (closing.value) return
   closing.value = true
-  action(
-    'rating_nudge_dismissed',
-    details({ how, shown: shownWith.value, rated: ratedCount.value })
-  )
+  action('rating_nudge_dismissed', {
+    how,
+    shown: shownWith.value,
+    rated: ratedCount.value,
+  })
   hide()
 }
 

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-19
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Console/Commands/Message/FamiliarPostsCommand.php
@@ -7,20 +7,20 @@ covers:
   - iznik-batch/app/Mail/Message/FamiliarPosts.php
   - iznik-batch/app/Mail/Traits/PostThumbnail.php
   - iznik-batch/resources/views/emails/mjml/message/familiar-posts.blade.php
-  - iznik-batch/app/Services/Ux/Sources/FamiliarReplySource.php
+  - iznik-batch/database/migrations/2026_12_19_000001_create_messages_familiar_notified_table.php
   - iznik-batch/tests/Feature/Message/FamiliarPostsCommandTest.php
-  - iznik-batch/tests/Feature/Ux/FamiliarReplySourceTest.php
 ---
 
 # New posts from people you have chatted with
 
-An email experiment, `familiar-poster`. The idea: a member may be more likely to reply to a post when they
-know the person who posted it. So when someone posts a new OFFER or WANTED, members who have chatted with
-them recently, and not badly, are told about it.
+When someone posts a new OFFER or WANTED, members who have chatted with them recently, and not badly, are
+told about it by email, because a member is more likely to reply to a post when they know the person who
+posted it.
 
-It is an experiment decided on the server, so it runs on the machinery in
-[UX experiments](ux-experiments.md#experiments-in-mail-push-and-the-server). Nothing is sent unless the
-experiment is running.
+That was the email experiment `familiar-poster`, which ran from 7 December 2026 and was adopted on 14
+December: 0.8% of the 5,463 members emailed replied to the post within 48 hours, against 0.5% of the 5,337 not
+emailed (probability 98%), and unsubscribes did not rise. The figures stay on its page in the Experiments
+section of the SysAdmin UX tab.
 
 ## Who is told
 
@@ -46,6 +46,7 @@ The limits are settings in `freegle.familiar_posts`, each with an environment va
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `enabled` | true | off, the command sends nothing |
 | `max_recipients_per_post` | 20 | members told about one post, those chatted with most recently first |
 | `max_posts_per_email` | 3 | posts in one email |
 | `min_gap_hours` | 24 | a member is reached at most once in this many hours |
@@ -53,19 +54,19 @@ The limits are settings in `freegle.familiar_posts`, each with an environment va
 | `lookback_days` | 90 | how recent the chat must be |
 | `window_hours` | 6 | a run never reads posts older than this |
 
-The member limits are counted from the exposures, which both arms write, so both arms are held to the same
-limits.
+The member limits are counted from `messages_familiar_notified`, one row per post a member was told about,
+with the time.
 
 ## The run
 
-`messages:familiar-posts`, hourly at 43 minutes past. It first asks `UxArm::serving('familiar-poster')` and
-stops if the experiment is not live. Otherwise it reads the posts since the last run (config row
-`familiar_posts_cursor`), groups them by member, and for each member:
+`messages:familiar-posts`, hourly at 43 minutes past, unless `enabled` is off. It reads the posts since the last
+run (config row `familiar_posts_cursor`), groups them by member, and for each member:
 
-- records a `post` exposure for each post (the subject is `messages.id`), in either arm;
-- in the `notify` arm, sends one `FamiliarPosts` email naming those posts.
+- writes a `messages_familiar_notified` row for each post, before the send; a post already recorded for that
+  member is left out, so nobody hears about the same post twice;
+- sends one `FamiliarPosts` email naming the posts that were new to them.
 
-A failed send takes its exposures back (`UxArm::retract`).
+A failed send takes its rows back.
 
 ## The email
 
@@ -76,27 +77,8 @@ the footer says how often it can come and links to the one-click opt-out that th
 (`relevantoff`, turning off relevant mail only). The footer is the usual one. It is in the relevant
 unsubscribe category.
 
-## How it is judged
+## Deploying
 
-`FamiliarReplySource` (`design.source` `familiar_reply`, window 48 hours). Each member is counted once, on
-their first exposure.
-
-- **Converted:** they replied to that post within 48 hours.
-- **Guardrail:** they clicked an unsubscribe link in any of our mail within 48 hours, margin 0.3 points. Any
-  mail, because control is sent none of these.
-
-## Starting it
-
-On the batch host, once this code is deployed and `ux_server_arms` is `1`:
-
-```
-php artisan ux:experiment create --name=familiar-poster --flow=reply \
-  --title="New posts from people you have chatted with" \
-  --hypothesis="Members reply more to a post when they know the person who posted it." \
-  --change="Members who chatted with a poster in the last 90 days, and not badly, get an email about the new post." \
-  --expected="More of them reply to the post within 48 hours." \
-  --pr=https://github.com/Freegle/Iznik/pull/1927 \
-  --arms='{"control":[0,49],"notify":[50,99]}' \
-  --design='{"channel":"email","type":"FamiliarPosts","source":"familiar_reply","window_hours":48,"intake_hours":120,"max_hours":168,"expected_points":2}'
-php artisan ux:experiment start familiar-poster
-```
+Run `iznik-batch/database/migrations/2026_12_19_000001_create_messages_familiar_notified_table_migration.sql` on
+production before the batch deploy. It creates the table and copies the last week of the experiment's
+notify-arm exposures into it, so the limits carry on across the change.

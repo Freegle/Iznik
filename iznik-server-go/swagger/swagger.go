@@ -3687,7 +3687,7 @@ type userResponse struct {
 //
 // Lists the freeglers the logged-in member handed an item over with in the last 14 days (either
 // direction) and has not rated, newest first, one entry per person, at most five. Used by the
-// rate-on-return experiment to ask on the next visit.
+// rating nudge (RatingNudge.vue) to ask on the next visit.
 //
 // security:
 // - BearerAuth: []

@@ -24,7 +24,7 @@ vi.mock('~/composables/useClientLog', () => ({
   action: (...args) => mockAction(...args),
 }))
 vi.mock('~/composables/useExperiment', () => ({
-  experimentVariant: () => 'rate-on-return:b',
+  experimentVariant: () => 'some-test:b',
 }))
 
 vi.mock('~/api', () => ({
@@ -391,7 +391,7 @@ describe('user store', () => {
       expect(mockAction).toHaveBeenCalledWith('user_rated', {
         rating: 'Down',
         source: 'rating_nudge',
-        variant: 'rate-on-return:b',
+        variant: 'some-test:b',
       })
     })
 

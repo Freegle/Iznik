@@ -34,11 +34,11 @@ the board readable when a popular item gets lots of replies. Say a little about 
 offers are not first come first served, and many people like to give to whoever will make
 good use of the item.
 
-Some people see an **I'm interested** button beside Reply while Freegle tests it. Tap it
-to save the post without writing anything yet. Saved posts are listed under **My Posts**, in
-**Posts you're interested in**, each with Reply and Remove. If you have not replied a day
-later and the item is still there, Freegle sends you one email to remind you. Saving a post
-does not tell the person offering anything: only a reply does.
+Beside Reply there is an **I'm interested** button. Tap it to save the post without writing
+anything yet. Saved posts are listed under **My Posts**, in **Posts you're interested in**,
+each with Reply and Remove. If you have not replied a day later and the item is still there,
+Freegle sends you one email to remind you. Saving a post does not tell the person offering
+anything: only a reply does.
 
 If a post has not quite reached your area yet (this can happen if you have widened your
 view beyond "Nearby"), you can still reply. Freegle holds your message for a while so that
