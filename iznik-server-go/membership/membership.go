@@ -986,21 +986,28 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 	// Table() passes its name argument through verbatim (no quoting) once it
 	// contains a space, so a parenthesized UNION subquery can be given as the
 	// "table name" with its own bind args in Table()'s variadic args.
-	// A pair with a TrashNothing account is left out: the merge would be refused, so the
-	// prompt only invites a moderator to try something that cannot work (Discourse 10238).
+	// A pair is only listed if this moderator may merge it. A pair with a TrashNothing account
+	// is left out because the merge would be refused (Discourse 10238), and so is a pair where
+	// one account is only on communities this moderator does not run (SR-45GNT): the list showed
+	// it because the other account was on one of theirs, and the merge then answered 403.
 	mergeable := user.MergeableSidesSQL("u1", "u2")
+	mayMerge, mayMergeArgs := user.MayMergeSidesSQL(myid, "u1", "u2")
+	half := func(roleArgs ...interface{}) []interface{} {
+		return append(append(roleArgs, modGroupIDs), mayMergeArgs...)
+	}
+	args := append(half(utils.SYSTEMROLE_USER), half(utils.SYSTEMROLE_USER)...)
 	db.Table("(SELECT users_related.id, user1, user2, reason FROM users_related "+
 		"INNER JOIN memberships ON users_related.user1 = memberships.userid "+
 		"INNER JOIN users u1 ON users_related.user1 = u1.id AND u1.deleted IS NULL AND u1.systemrole = ? "+
 		"INNER JOIN users u2 ON users_related.user2 = u2.id AND u2.deleted IS NULL "+
-		"WHERE user1 < user2 AND notified = 0 AND memberships.groupid IN ? AND "+mergeable+" "+
+		"WHERE user1 < user2 AND notified = 0 AND memberships.groupid IN ? AND "+mergeable+" AND "+mayMerge+" "+
 		"UNION "+
 		"SELECT users_related.id, user1, user2, reason FROM users_related "+
 		"INNER JOIN memberships ON users_related.user2 = memberships.userid "+
 		"INNER JOIN users u1 ON users_related.user1 = u1.id AND u1.deleted IS NULL "+
 		"INNER JOIN users u2 ON users_related.user2 = u2.id AND u2.deleted IS NULL AND u2.systemrole = ? "+
-		"WHERE user1 < user2 AND notified = 0 AND memberships.groupid IN ? AND "+mergeable+") t",
-		utils.SYSTEMROLE_USER, modGroupIDs, utils.SYSTEMROLE_USER, modGroupIDs).
+		"WHERE user1 < user2 AND notified = 0 AND memberships.groupid IN ? AND "+mergeable+" AND "+mayMerge+") t",
+		args...).
 		Select("DISTINCT id, user1, user2, reason").
 		Order("id DESC").
 		Limit(limit).

@@ -37,6 +37,9 @@
       </div>
     </b-card-body>
     <b-card-footer>
+      <b-alert v-if="heldError" variant="danger" show class="mb-2">
+        {{ heldError }}
+      </b-alert>
       <div class="mt-2">
         <b-button variant="secondary" @click="ask">
           Ask member what they want
@@ -52,6 +55,7 @@ import dayjs from 'dayjs'
 import { useMemberStore } from '~/stores/member'
 import { useUserStore } from '~/stores/user'
 import { getPreferredEmail } from '~/modtools/composables/usePreferredEmail'
+import { useHeldNotice } from '~/composables/useHeldNotice'
 
 const LONG_THRESHOLD = 4
 
@@ -66,6 +70,10 @@ const emit = defineEmits(['processed'])
 
 const memberStore = useMemberStore()
 const userStore = useUserStore()
+
+// If the server refuses (a merge this moderator may not make), say why on the card and leave
+// the pair where it is, rather than a generic error that only gives the status code.
+const { heldError, guardHold } = useHeldNotice()
 
 // The pair {id, user1, user2, reason} from the member store.
 const pair = computed(() => memberStore.get(props.memberid))
@@ -260,21 +268,25 @@ function updateWork() {
 }
 
 async function ask() {
-  await memberStore.askMerge(props.memberid, {
-    user1: pair.value.user1,
-    user2: pair.value.user2,
-  })
+  await guardHold(async () => {
+    await memberStore.askMerge(props.memberid, {
+      user1: pair.value.user1,
+      user2: pair.value.user2,
+    })
 
-  updateWork()
+    updateWork()
+  })
 }
 
 async function ignore() {
-  await memberStore.ignoreMerge(props.memberid, {
-    user1: pair.value.user1,
-    user2: pair.value.user2,
-  })
+  await guardHold(async () => {
+    await memberStore.ignoreMerge(props.memberid, {
+      user1: pair.value.user1,
+      user2: pair.value.user2,
+    })
 
-  updateWork()
+    updateWork()
+  })
 }
 </script>
 <style scoped>

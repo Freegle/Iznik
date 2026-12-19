@@ -74,8 +74,15 @@ export const useMiscStore = defineStore('misc', {
     },
     setErrorDetails(error) {
       this.somethingWentWrong = true
+      // The server often says why it refused, which tells the person what to do. The
+      // error's own message only gives the method, path and status code.
+      const serverMessage = error?.response?.data?.message
       this.errorDetails = {
         message: error?.message || 'Unknown error',
+        serverMessage:
+          typeof serverMessage === 'string' && serverMessage.trim()
+            ? serverMessage
+            : null,
         stack: error?.stack || null,
         timestamp: new Date().toISOString(),
         name: error?.name || 'Error',
