@@ -1,6 +1,5 @@
 ---
-last_reviewed: 2026-11-12
-last_reviewed: 2026-11-12
+last_reviewed: 2026-12-19
 owner: Freegle dev team
 covers:
   - iznik-server-go/user/merge.go
@@ -154,9 +153,12 @@ An account that is not a TrashNothing account can still hold a TrashNothing addr
 preferred one. Two accounts holding two different TrashNothing usernames may be two people, and a
 merge cannot be undone, so `MergeUsersTx` refuses that too.
 
-The Related Members list and its count leave out a pair with a TrashNothing account in it
+The Related Members list and its counts leave out a pair with a TrashNothing account in it
 (`MergeableSidesSQL`), and `users:detect-related` does not link one, since the merge would be
-refused.
+refused. They also leave out a pair the moderator may not merge (`MayMergeSidesSQL`, the SQL twin
+of `MayMergeAccounts`; a test keeps the two in step). Before that, a pair showed when either account
+was on one of the moderator's communities, and asking about it answered 403 (SR-45GNT). The refusal
+(`MsgMayNotMerge`) says what the rule is and that Support can do it.
 
 A member can set `canmerge` to false in their settings. If either account has, the merge is
 refused.

@@ -120,6 +120,34 @@ describe('misc store', () => {
       expect(store.errorDetails.timestamp).toBeTruthy()
     })
 
+    it('keeps the reason the server gave for an API error', () => {
+      const store = useMiscStore()
+      const err = new Error('API Error PUT /merge -> status: 403')
+      err.response = {
+        status: 403,
+        data: { message: 'Ask Support to merge these two.' },
+      }
+
+      store.setErrorDetails(err)
+
+      expect(store.errorDetails.serverMessage).toBe(
+        'Ask Support to merge these two.'
+      )
+      expect(store.errorDetails.message).toBe(
+        'API Error PUT /merge -> status: 403'
+      )
+    })
+
+    it('has no server reason when the response carries none', () => {
+      const store = useMiscStore()
+      const err = new Error('API Error GET /x -> status: 500')
+      err.response = { status: 500, data: { message: '  ' } }
+
+      store.setErrorDetails(err)
+
+      expect(store.errorDetails.serverMessage).toBeNull()
+    })
+
     it('handles null/undefined error gracefully', () => {
       const store = useMiscStore()
       store.setErrorDetails(null)

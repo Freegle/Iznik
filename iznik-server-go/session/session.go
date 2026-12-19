@@ -1611,25 +1611,29 @@ func GetSession(c *fiber.Ctx) error {
 				// Table() passes its name argument through verbatim (no quoting) once it
 				// contains a space, so a parenthesized UNION subquery can be given as the
 				// "table name" with its own bind args in Table()'s variadic args.
-				// Counted on the same terms as the Related Members list, which leaves out a
-				// pair with a TrashNothing account because the merge would be refused.
+				// Counted on the same terms as the Related Members list, which only lists a pair
+				// this moderator may merge. One row per pair: selecting user1 instead let the UNION
+				// fold two pairs that share an account into one.
 				mergeable := user.MergeableSidesSQL("u1", "u2")
-				db.Table("(SELECT ur.user1 FROM users_related ur "+
+				mayMerge, mayMergeArgs := user.MayMergeSidesSQL(myid, "u1", "u2")
+				half := append([]interface{}{utils.SYSTEMROLE_USER, utils.SYSTEMROLE_USER, activeGroupIDs}, mayMergeArgs...)
+				args := append(half, half...)
+				db.Table("(SELECT ur.id FROM users_related ur "+
 					"INNER JOIN memberships m ON m.userid = ur.user1 "+
 					"INNER JOIN users u1 ON ur.user1 = u1.id AND u1.deleted IS NULL AND u1.systemrole = ? "+
 					"INNER JOIN users u2 ON ur.user2 = u2.id AND u2.deleted IS NULL AND u2.systemrole = ? "+
-					"WHERE ur.user1 < ur.user2 AND ur.notified = 0 AND m.groupid IN ? AND "+mergeable+" "+
+					"WHERE ur.user1 < ur.user2 AND ur.notified = 0 AND m.groupid IN ? AND "+mergeable+" AND "+mayMerge+" "+
 					"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user1) > 0 "+
 					"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user2) > 0 "+
 					"UNION "+
-					"SELECT ur.user1 FROM users_related ur "+
+					"SELECT ur.id FROM users_related ur "+
 					"INNER JOIN memberships m ON m.userid = ur.user2 "+
 					"INNER JOIN users u1 ON ur.user1 = u1.id AND u1.deleted IS NULL AND u1.systemrole = ? "+
 					"INNER JOIN users u2 ON ur.user2 = u2.id AND u2.deleted IS NULL AND u2.systemrole = ? "+
-					"WHERE ur.user1 < ur.user2 AND ur.notified = 0 AND m.groupid IN ? AND "+mergeable+" "+
+					"WHERE ur.user1 < ur.user2 AND ur.notified = 0 AND m.groupid IN ? AND "+mergeable+" AND "+mayMerge+" "+
 					"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user1) > 0 "+
 					"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user2) > 0) t",
-					utils.SYSTEMROLE_USER, utils.SYSTEMROLE_USER, activeGroupIDs, utils.SYSTEMROLE_USER, utils.SYSTEMROLE_USER, activeGroupIDs).
+					args...).
 					Select("COUNT(*)").
 					Scan(&relatedmembers)
 			}
