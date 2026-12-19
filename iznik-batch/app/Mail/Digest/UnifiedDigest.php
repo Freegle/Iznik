@@ -59,6 +59,19 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
 
     protected int $digestNumber;
 
+    private ?string $recipientEmail = null;
+
+    private bool $recipientEmailResolved = false;
+
+    /**
+     * Bulk-item rows and their photos per message, filled by preloadBulkItems() with one query
+     * for every card. Keyed by the Message object, so a message shared by many recipients'
+     * digests in one pass is looked up once, and an entry goes when the message does.
+     *
+     * @var \WeakMap<Message, array{rows: array<int,object>, atts: array<int,object>}>|null
+     */
+    private static ?\WeakMap $bulkItemsByMessage = null;
+
     /**
      * $matchReason marks this as MATCH MAIL: the recipient has an open post of the
      * opposite type that matches, or a saved search that matches
@@ -153,7 +166,7 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         } else {
             $this->initTracking(
                 $this->getEmailType(),
-                $this->user->email_preferred,
+                $this->recipientEmail(),
                 $userId,
                 $trackingGroupId,
                 $subject,
@@ -163,6 +176,17 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
                 $hasAmp
             );
         }
+
+        // What every card reads from the database beyond the post itself, fetched for all the
+        // cards at once rather than once per card.
+        $cardMessages = $this->cappedPosts->map(fn ($p) => $p['message'])
+            ->merge($this->completedPosts->values())
+            ->filter(fn ($m) => $m instanceof Message)
+            ->values();
+        User::preloadProfileImages(
+            $cardMessages->map(fn ($m) => $m->relationLoaded('fromUser') ? $m->fromUser : null)
+        );
+        self::preloadBulkItems($cardMessages);
 
         // Prepare posts with tracking URLs and decoded text.
         $this->preparedPosts = $this->preparePosts();
@@ -517,10 +541,25 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
      * every recipient when AMP is enabled - see build() - so this only governs
      * what we COUNT, not what we send.)
      */
+    /**
+     * The recipient's preferred address, looked up once per digest. User::email_preferred
+     * queries users_emails on every read, and a digest reads it from the tracking row, the
+     * AMP check, the To header and both footers.
+     */
+    protected function recipientEmail(): ?string
+    {
+        if (!$this->recipientEmailResolved) {
+            $this->recipientEmail = $this->user->email_preferred;
+            $this->recipientEmailResolved = true;
+        }
+
+        return $this->recipientEmail;
+    }
+
     protected function ampForRecipient(): bool
     {
         return $this->isAmpEnabled()
-            && AmpEmailSupport::isSupported($this->user->email_preferred ?? '');
+            && AmpEmailSupport::isSupported($this->recipientEmail() ?? '');
     }
 
     /**
@@ -622,6 +661,7 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
 
         $result = $this->mjmlView('emails.mjml.digest.unified', array_merge([
             'user' => $this->user,
+            'recipientEmail' => $this->recipientEmail(),
             'posts' => $livePosts,
             'morePosts' => $liveMorePosts,
             'completedPosts' => $this->preparedCompletedPosts,
@@ -644,7 +684,7 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
             'digestGroups' => $digestGroups,
             'matchIntro' => $this->matchIntro(),
         ], $this->getTrackingData()), 'emails.text.digest.unified')
-            ->to($this->user->email_preferred)
+            ->to($this->recipientEmail())
             ->applyLogging('UnifiedDigest');
 
         // Attach the X-Freegle-* tracking headers and RFC 8058
@@ -722,6 +762,7 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
             // own action-xhr URL on the post (prepareAmpPosts).
             $this->renderAmpTemplate('emails.amp.digest.unified', [
                 'user' => $this->user,
+                'recipientEmail' => $this->recipientEmail(),
                 'posts' => $ampPosts,
                 'ampMorePosts' => $ampMorePosts,
                 'completedPosts' => $this->preparedCompletedPosts,
@@ -1344,15 +1385,14 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
      * digest. Returns [] for ordinary single-item posts. Each entry has a name,
      * quantity, human-readable condition and (where available) a thumbnail URL.
      */
-    protected function prepareBulkItems($message): array
+    protected function prepareBulkItems(Message $message): array
     {
-        $rows = \Illuminate\Support\Facades\DB::table('messages_bulk_items')
-            ->where('msgid', $message->id)
-            ->orderBy('position')
-            ->orderBy('id')
-            ->get(['id', 'name', 'quantity', 'condition', 'dimensions', 'photourl', 'description']);
+        // Normally already loaded with every other card by the constructor; this covers a
+        // message that was not.
+        self::preloadBulkItems(collect([$message]));
+        ['rows' => $rows, 'atts' => $atts] = self::$bulkItemsByMessage[$message];
 
-        if ($rows->isEmpty()) {
+        if ($rows === []) {
             return [];
         }
 
@@ -1360,11 +1400,6 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         // messages_bulk_item_attachments table (the bulk-offer feature adds no
         // column to the core messages_attachments table).
         $firstByItem = [];
-        $atts = \Illuminate\Support\Facades\DB::table('messages_attachments as ma')
-            ->join('messages_bulk_item_attachments as bia', 'bia.attachmentid', '=', 'ma.id')
-            ->where('ma.msgid', $message->id)
-            ->orderBy('ma.id')
-            ->get(['ma.id', 'bia.bulkitemid', 'ma.externaluid', 'ma.externalurl', 'ma.archived']);
         foreach ($atts as $a) {
             if (!isset($firstByItem[$a->bulkitemid])) {
                 $firstByItem[$a->bulkitemid] = $a;
@@ -1395,6 +1430,55 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         }
 
         return $items;
+    }
+
+    /**
+     * Load the bulk items of every message given, and their item photos, with one query each
+     * rather than two per card. The photo query runs only when some message has items.
+     * Messages already loaded are skipped.
+     *
+     * @param Collection<int, Message> $messages
+     */
+    private static function preloadBulkItems(Collection $messages): void
+    {
+        self::$bulkItemsByMessage ??= new \WeakMap();
+
+        $pending = $messages->filter(fn ($m) => !isset(self::$bulkItemsByMessage[$m]))->values();
+        if ($pending->isEmpty()) {
+            return;
+        }
+
+        $msgids = $pending->map(fn ($m) => (int) $m->id)->unique()->values()->all();
+
+        $rowsByMsg = [];
+        $rows = DB::table('messages_bulk_items')
+            ->whereIn('msgid', $msgids)
+            ->orderBy('position')
+            ->orderBy('id')
+            ->get(['id', 'msgid', 'name', 'quantity', 'condition', 'dimensions', 'photourl', 'description']);
+        foreach ($rows as $row) {
+            $rowsByMsg[(int) $row->msgid][] = $row;
+        }
+
+        $attsByMsg = [];
+        if ($rowsByMsg !== []) {
+            $atts = DB::table('messages_attachments as ma')
+                ->join('messages_bulk_item_attachments as bia', 'bia.attachmentid', '=', 'ma.id')
+                ->whereIn('ma.msgid', array_keys($rowsByMsg))
+                ->orderBy('ma.id')
+                ->get(['ma.id', 'ma.msgid', 'bia.bulkitemid', 'ma.externaluid', 'ma.externalurl', 'ma.archived']);
+            foreach ($atts as $a) {
+                $attsByMsg[(int) $a->msgid][] = $a;
+            }
+        }
+
+        foreach ($pending as $message) {
+            $id = (int) $message->id;
+            self::$bulkItemsByMessage[$message] = [
+                'rows' => $rowsByMsg[$id] ?? [],
+                'atts' => $attsByMsg[$id] ?? [],
+            ];
+        }
     }
 
     /**
