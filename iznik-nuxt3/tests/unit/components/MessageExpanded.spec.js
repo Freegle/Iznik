@@ -1491,9 +1491,8 @@ describe('MessageExpanded', () => {
     const button = (w) => w.find('[data-testid="interested-button"]')
     const marked = (w) => w.find('[data-testid="interested-marked"]')
 
-    it('shows the button in the arm button and asks once for the post', async () => {
+    it('shows the button to an eligible member and asks once for the post', async () => {
       const wrapper = await interestedWrapper({
-        arm: 'button',
         interested: false,
         eligible: true,
       })
@@ -1505,19 +1504,9 @@ describe('MessageExpanded', () => {
       expect(wrapper.find('.reply-button.primary').exists()).toBe(true)
     })
 
-    it('shows no button in the control arm', async () => {
-      const wrapper = await interestedWrapper({
-        arm: '',
-        interested: false,
-        eligible: true,
-      })
-      expect(button(wrapper).exists()).toBe(false)
-      expect(marked(wrapper).exists()).toBe(false)
-    })
-
     it('shows no button on a post the member cannot reply to', async () => {
       const wrapper = await interestedWrapper(
-        { arm: 'button', interested: false, eligible: true },
+        { interested: false, eligible: true },
         () => {
           mockFromme.value = false
           mockMessage.value.replyeligible = false
@@ -1528,9 +1517,8 @@ describe('MessageExpanded', () => {
       expect(marked(wrapper).exists()).toBe(false)
     })
 
-    it('shows the marked state whatever the arm', async () => {
+    it('shows the marked state once marked', async () => {
       const wrapper = await interestedWrapper({
-        arm: '',
         interested: true,
         eligible: true,
       })
@@ -1545,7 +1533,6 @@ describe('MessageExpanded', () => {
 
     it('marks on press, shows the note, and undoes', async () => {
       const wrapper = await interestedWrapper({
-        arm: 'button',
         interested: false,
         eligible: true,
       })
@@ -1569,7 +1556,7 @@ describe('MessageExpanded', () => {
 
     it('is hidden, and not even asked for, on your own post', async () => {
       const wrapper = await interestedWrapper(
-        { arm: 'button', interested: false, eligible: true },
+        { interested: false, eligible: true },
         () => {
           mockFromme.value = true
         }
@@ -1580,7 +1567,7 @@ describe('MessageExpanded', () => {
 
     it('is hidden, and not asked for, when signed out', async () => {
       const wrapper = await interestedWrapper(
-        { arm: 'button', interested: false, eligible: true },
+        { interested: false, eligible: true },
         () => {
           mockLoggedIn.value = false
         }
@@ -1591,7 +1578,7 @@ describe('MessageExpanded', () => {
 
     it('is hidden, and not asked for, once the post is taken', async () => {
       const wrapper = await interestedWrapper(
-        { arm: 'button', interested: false, eligible: true },
+        { interested: false, eligible: true },
         () => {
           mockMessage.value.successful = true
         }
@@ -1602,7 +1589,7 @@ describe('MessageExpanded', () => {
 
     it('is hidden, and not asked for, on a bulk post', async () => {
       const wrapper = await interestedWrapper(
-        { arm: 'button', interested: false, eligible: true },
+        { interested: false, eligible: true },
         () => {
           mockMessage.value.bulkcount = 3
         }
@@ -1613,7 +1600,6 @@ describe('MessageExpanded', () => {
 
     it('shows no button when the server says the post is not eligible', async () => {
       const wrapper = await interestedWrapper({
-        arm: 'button',
         interested: false,
         eligible: false,
       })

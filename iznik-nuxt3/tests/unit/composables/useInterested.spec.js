@@ -52,13 +52,9 @@ describe('useInterested', () => {
     vi.clearAllMocks()
   })
 
-  it('asks once on mount and offers the button in the arm button', async () => {
+  it('asks once on mount and offers the button to an eligible member', async () => {
     const id = ++nextId
-    mockState.mockResolvedValue({
-      arm: 'button',
-      interested: false,
-      eligible: true,
-    })
+    mockState.mockResolvedValue({ interested: false, eligible: true })
     const i = use(id)
     await flushPromises()
     expect(mockState).toHaveBeenCalledTimes(1)
@@ -69,11 +65,7 @@ describe('useInterested', () => {
 
   it('shares one request between two users of the same post', async () => {
     const id = ++nextId
-    mockState.mockResolvedValue({
-      arm: 'button',
-      interested: false,
-      eligible: true,
-    })
+    mockState.mockResolvedValue({ interested: false, eligible: true })
     const a = use(id)
     const b = use(id)
     await flushPromises()
@@ -82,26 +74,16 @@ describe('useInterested', () => {
     expect(b.showButton.value).toBe(true)
   })
 
-  it('offers no button in control or when not eligible', async () => {
-    const control = ++nextId
-    mockState.mockResolvedValue({ arm: '', interested: false, eligible: true })
-    const a = use(control)
-    await flushPromises()
-    expect(a.showButton.value).toBe(false)
-
+  it('offers no button when not eligible', async () => {
     const ineligible = ++nextId
-    mockState.mockResolvedValue({
-      arm: 'button',
-      interested: false,
-      eligible: false,
-    })
+    mockState.mockResolvedValue({ interested: false, eligible: false })
     const b = use(ineligible)
     await flushPromises()
     expect(b.showButton.value).toBe(false)
   })
 
-  it('shows the marked state whatever the arm', async () => {
-    mockState.mockResolvedValue({ arm: '', interested: true, eligible: true })
+  it('shows the marked state, not the button, once marked', async () => {
+    mockState.mockResolvedValue({ interested: true, eligible: true })
     const i = use(++nextId)
     await flushPromises()
     expect(i.interested.value).toBe(true)
@@ -119,11 +101,7 @@ describe('useInterested', () => {
 
   it('marks and undoes, logging only the post id', async () => {
     const id = ++nextId
-    mockState.mockResolvedValue({
-      arm: 'button',
-      interested: false,
-      eligible: true,
-    })
+    mockState.mockResolvedValue({ interested: false, eligible: true })
     const i = use(id)
     await flushPromises()
 
@@ -147,11 +125,7 @@ describe('useInterested', () => {
   })
 
   it('leaves the state alone when marking fails', async () => {
-    mockState.mockResolvedValue({
-      arm: 'button',
-      interested: false,
-      eligible: true,
-    })
+    mockState.mockResolvedValue({ interested: false, eligible: true })
     const i = use(++nextId)
     await flushPromises()
     mockSet.mockRejectedValue(new Error('400'))
@@ -171,7 +145,7 @@ describe('useInterested', () => {
 
   it('removes a mark from outside the post and keeps the state in step', async () => {
     const id = ++nextId
-    mockState.mockResolvedValue({ arm: '', interested: true, eligible: true })
+    mockState.mockResolvedValue({ interested: true, eligible: true })
     const i = use(id)
     await flushPromises()
     mockSet.mockResolvedValue({ interested: false })

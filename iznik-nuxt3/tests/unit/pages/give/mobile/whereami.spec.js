@@ -37,11 +37,6 @@ vi.mock('~/stores/misc', () => ({
 
 vi.mock('~/api', () => ({ default: () => ({}) }))
 
-vi.mock('~/composables/useFlowTelemetry', () => ({
-  FlowName: { GIVE: 'give', ASK: 'ask' },
-  flowArm: () => null,
-}))
-
 vi.mock('~/composables/useMe', async () => {
   const { computed } = await import('vue')
   return {
