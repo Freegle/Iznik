@@ -36,7 +36,8 @@ accounts may be merged. Logins, emails and memberships move across, which is why
 the system role is the limit.
 The same rules apply when a moderator offers a merge (`CreateMerge`, `PUT /api/merge`), because
 accepting the offer merges the accounts. `MayMergeAccounts` in `iznik-server-go/user/user.go`
-holds them for both paths.
+holds them for both paths. Any community moderator may offer a merge, whatever their own system
+role says; `MayMergeAccounts` decides which accounts.
 
 The `/merge` page sends the offer's `id` as a JSON string, because it comes from the link's query
 string. `PostMerge` reads `id`, `user1` and `user2` as `utils.FlexUint64`, so a string or a

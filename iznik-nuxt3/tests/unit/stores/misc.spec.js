@@ -138,10 +138,23 @@ describe('misc store', () => {
       )
     })
 
-    it('has no server reason when the response carries none', () => {
+    it('does not show the message from a server fault', () => {
       const store = useMiscStore()
       const err = new Error('API Error GET /x -> status: 500')
-      err.response = { status: 500, data: { message: '  ' } }
+      err.response = {
+        status: 500,
+        data: { message: 'Error 1213: Deadlock found' },
+      }
+
+      store.setErrorDetails(err)
+
+      expect(store.errorDetails.serverMessage).toBeNull()
+    })
+
+    it('has no server reason when the response carries none', () => {
+      const store = useMiscStore()
+      const err = new Error('API Error GET /x -> status: 403')
+      err.response = { status: 403, data: { message: '  ' } }
 
       store.setErrorDetails(err)
 

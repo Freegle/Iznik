@@ -40,11 +40,7 @@
             It looks like you're offline. Please reload when your network is
             back.
           </p>
-          <b-button
-            variant="primary"
-            class="mt-2"
-            @click="window.location.reload()"
-          >
+          <b-button variant="primary" class="mt-2" @click="reload">
             Reload
           </b-button>
         </div>
@@ -177,8 +173,9 @@ function hideError() {
   miscStore.clearError()
 }
 
-// On the main site the box goes after ERROR_SHOW_SECS. A moderator often needs to read it,
-// act on it or take a screenshot to report it, so in ModTools it stays until they close it.
+// The box goes after ERROR_SHOW_SECS. In ModTools, when the server said why it refused, it
+// stays until closed: the moderator needs to read it, act on it or take a screenshot to report
+// it. Other errors (a background poll that failed once, say) still go by themselves.
 watch(somethingWentWrong, (newVal) => {
   if (newVal) {
     showError.value = true
@@ -187,7 +184,7 @@ watch(somethingWentWrong, (newVal) => {
       clearTimeout(errorTimer.value)
       errorTimer.value = null
     }
-    if (!miscStore.modtools) {
+    if (!(miscStore.modtools && errorDetails.value?.serverMessage)) {
       errorTimer.value = setTimeout(hideError, ERROR_SHOW_SECS * 1000)
     }
   }

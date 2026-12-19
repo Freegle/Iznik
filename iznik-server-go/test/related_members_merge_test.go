@@ -114,12 +114,17 @@ func TestRelatedMembersOnlyListsPairsTheModeratorMayMerge(t *testing.T) {
 	onElsewhereOnly := member("elsewhere", elsewhere)
 	onModded := member("modded", modded)
 	alsoOnModded := member("modded2", modded)
+	// A moderator may merge an account with the Moderator system role, so its pair is listed, and
+	// the counts must agree.
+	modAccount := member("modaccount", modded)
+	db.Exec("UPDATE users SET systemrole = ? WHERE id = ?", utils.SYSTEMROLE_MODERATOR, modAccount)
 
-	// All three pairs share an account, so the counts must count pairs, not accounts.
+	// All the pairs share an account, so the counts must count pairs, not accounts.
 	cross1, cross2 := ordered(onBoth, onElsewhereOnly)
 	ours1, ours2 := ordered(onBoth, onModded)
 	also1, also2 := ordered(onBoth, alsoOnModded)
-	for _, p := range [][2]uint64{{cross1, cross2}, {ours1, ours2}, {also1, also2}} {
+	withMod1, withMod2 := ordered(onBoth, modAccount)
+	for _, p := range [][2]uint64{{cross1, cross2}, {ours1, ours2}, {also1, also2}, {withMod1, withMod2}} {
 		db.Exec("INSERT INTO users_related (user1, user2, notified) VALUES (?, ?, 0)", p[0], p[1])
 	}
 	t.Cleanup(func() { db.Exec("DELETE FROM users_related WHERE user1 = ? OR user2 = ?", onBoth, onBoth) })
@@ -141,10 +146,11 @@ func TestRelatedMembersOnlyListsPairsTheModeratorMayMerge(t *testing.T) {
 		assert.False(t, listed[[2]uint64{cross1, cross2}], "%s: one account is only on a community the moderator does not run", url)
 		assert.True(t, listed[[2]uint64{ours1, ours2}], "%s: both accounts are on the moderator's community", url)
 		assert.True(t, listed[[2]uint64{also1, also2}], "%s: and so are these", url)
+		assert.True(t, listed[[2]uint64{withMod1, withMod2}], "%s: a Moderator account the moderator may merge", url)
 	}
 
 	work := getSessionWork(t, modToken)
-	assert.Equal(t, float64(2), work["relatedmembers"].(float64), "each pair the moderator may merge is counted, and only those")
+	assert.Equal(t, float64(3), work["relatedmembers"].(float64), "each pair the moderator may merge is counted, and only those")
 
 	resp, _ := getApp().Test(httptest.NewRequest("GET", "/api/group/work?jwt="+modToken, nil))
 	assert.Equal(t, 200, resp.StatusCode)
@@ -156,7 +162,7 @@ func TestRelatedMembersOnlyListsPairsTheModeratorMayMerge(t *testing.T) {
 			counted = w.Relatedmembers
 		}
 	}
-	assert.EqualValues(t, 2, counted, "the community's count agrees with the list")
+	assert.EqualValues(t, 3, counted, "the community's count agrees with the list")
 
 	// The merge still refuses the hidden pair, and now says why.
 	body := fmt.Sprintf(`{"user1":%d,"user2":%d,"email":false}`, cross1, cross2)
@@ -165,4 +171,43 @@ func TestRelatedMembersOnlyListsPairsTheModeratorMayMerge(t *testing.T) {
 	resp, _ = getApp().Test(req)
 	assert.Equal(t, 403, resp.StatusCode)
 	assert.Contains(t, string(rsp(resp)), "Ask Support to merge these two")
+}
+
+// A community moderator whose system role was never raised to Moderator is still a moderator: the
+// list offers them the pair, so the offer must go through rather than answer 403.
+func TestCreateMergeByCommunityModeratorWithUserSystemRole(t *testing.T) {
+	prefix := uniquePrefix("mergeusermod")
+	groupID := CreateTestGroup(t, prefix)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, modID, groupID, utils.ROLE_OWNER)
+	_, token := CreateTestSession(t, modID)
+
+	a := CreateTestUser(t, prefix+"_a", utils.SYSTEMROLE_USER)
+	b := CreateTestUser(t, prefix+"_b", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, a, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, b, groupID, utils.ROLE_MEMBER)
+
+	body := fmt.Sprintf(`{"user1":%d,"user2":%d,"email":false}`, a, b)
+	req := httptest.NewRequest("PUT", "/api/merge?jwt="+token, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, 200, resp.StatusCode)
+}
+
+// Support is only refused when an Admin account is involved, so the refusal says that rather than
+// telling them to ask Support.
+func TestCreateMergeRefusalForSupportNamesTheAdminAccount(t *testing.T) {
+	prefix := uniquePrefix("mergesupportadmin")
+	supportID := CreateTestUser(t, prefix+"_support", utils.SYSTEMROLE_SUPPORT)
+	_, token := CreateTestSession(t, supportID)
+
+	member := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
+	admin := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_ADMIN)
+
+	body := fmt.Sprintf(`{"user1":%d,"user2":%d,"email":false}`, member, admin)
+	req := httptest.NewRequest("PUT", "/api/merge?jwt="+token, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, 403, resp.StatusCode)
+	assert.Contains(t, string(rsp(resp)), "Only an Admin can merge an Admin account")
 }

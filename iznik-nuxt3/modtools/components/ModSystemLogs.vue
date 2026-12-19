@@ -22,7 +22,7 @@
       variant="danger"
       :model-value="true"
       dismissible
-      @dismissed="clearError"
+      @closed="clearError"
     >
       {{ error }}
     </b-alert>
