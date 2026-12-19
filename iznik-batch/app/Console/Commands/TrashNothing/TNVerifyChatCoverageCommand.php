@@ -203,6 +203,10 @@ class TNVerifyChatCoverageCommand extends Command
             } elseif ($plan->reason() === ChatMessageIngestionService::REASON_NO_ADDRESS) {
                 // TN does not say who it was to, so nobody got it: still missing, not decided.
                 $classified[$logId]['status'] = 'no-address';
+            } elseif (ChatMessageSyncer::waitsForSenderLookup($plan)
+                || $plan->reason() === ChatMessageIngestionService::REASON_SENDER_LOOKUP_KEY_REJECTED) {
+                // TN could not be asked who sent it: still missing, not decided, and the next run asks again.
+                $classified[$logId]['status'] = 'sender-lookup-failed';
             } elseif (in_array($plan->result, [ChatIngestPlan::RESULT_SKIPPED, ChatIngestPlan::RESULT_DROPPED], true)) {
                 // Decided now, as the sync would have: noted, and listed as decided next run.
                 $counts['decided']++;

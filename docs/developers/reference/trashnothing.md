@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-18
+last_reviewed: 2026-12-19
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
@@ -956,20 +956,33 @@ response" note, and a reply in a chat is dropped for it when the chat had a mess
 five hours. In a quieter chat the email path writes such a reply, and the gate leaves every chat reply
 that reads as automated to it, so this path skips it (`tn-auto-reply-left-to-email`) rather than write
 it as well. The recipient of a direct message is found from the address as `findUserByEmail()` finds
-it. It reads and never writes. On purpose it differs in three ways:
+it. The only thing it can write is the sender's account, below. On purpose it differs in three ways:
 
-- The sender is the account holding the TN user id (`TnMemberMatch`), never one found by address.
-  A record from an id no account holds is skipped (`tn-sender-unknown`), as is one with no TN id at
-  all, since the account TN names could then be another member's, and so is one whose sender
-  is not in the chat TN names (`tn-sender-not-in-chat`). Each reason is reported to Sentry once a day,
-  except for a sender who has left TN.
-  A sender not in the chat is usually on an account two members share, which `tn:split-shared-account`
-  fixes. A sender no account holds is a member whose account the email path made from their address
-  and nothing stamped with the TN id, or one who has removed their TN account: TN then has neither
-  their username nor our id for them, even on messages they sent before, and `User::forget()` has
-  cleared their `tnuserid`. `tn:sync` reads a message within seconds, so it meets only what TN sends
-  for a member after they go, such as a delayed "no longer interested". A check that reads the feed
-  later finds more.
+- The sender is the account holding the TN user id, never one found by address, and never the
+  account TN names in `from_fd_user_id`. When no account holds the id, TN's public API is asked
+  who the member is and an account is made for them, as for a poster (`TnUserProvisioner`, with
+  the public key and the shared rate limiter). The plan's context says what TN answered
+  (`tn_lookup`: `created`, `would-create`, or the provisioner's failure reason).
+  - TN not knowing the member, or another final answer, skips the record as `tn-sender-unknown`,
+    and so does a record with no TN id at all.
+  - TN not being reachable decides nothing (`tn-sender-lookup-failed`): once writing, the sync stops
+    at the record and holds the stored date, as for a write that throws, so the next run asks again,
+    up to the feed hold's limit. `tn:verify-chat-coverage` leaves such a message missing
+    (`sender-lookup-failed`) rather than noting it as decided.
+  - A rejected public key (`tn-sender-lookup-key-rejected`) is not held, as on the posts path, and
+    is not noted as decided, so the coverage check lists the message as missing until the key works.
+  - A sender not in the chat TN names is skipped (`tn-sender-not-in-chat`). That is usually an
+    account two members share, which `tn:split-shared-account` fixes. It is also every reply from a
+    member whose only account was one the email path made from their address and nothing stamped:
+    the reply makes them a new account, which is in none of the old one's chats. That is accepted;
+    the two accounts are not linked or merged (see `.claude/rules/conventions.md`).
+
+  `tn-sender-unknown` and `tn-sender-not-in-chat` are reported to Sentry once a day, except for a
+  sender who has left TN. A member who has removed their TN account has neither a username nor our
+  id in TN's records, even on messages they sent before, and `User::forget()` has cleared their
+  `tnuserid`. `tn:sync` reads a message within seconds, so it meets only what TN sends for a member
+  after they go, such as a delayed "no longer interested". A check that reads the feed later finds
+  more.
 - The post comes from `fd_message_id`, with no fuzzy subject match.
 - No address is attached to the sender's account.
 
@@ -1014,7 +1027,9 @@ no "View original email" in chat review, because there is no email.
 
 - `FREEGLE_TN_READ_CHAT_FEED`: `tn:sync` reads the feed and only plans, tracing each record as
   `TN-SYNC-TRACE [CHAT-PLAN]`. A page it cannot read does not hold the stored date, because the
-  email path still writes those messages. `tn:chat-parity-check` runs hourly.
+  email path still writes those messages. `tn:chat-parity-check` runs hourly. Both write nothing,
+  not even a sender's account: they still ask TN about a sender no account holds, and the trace's
+  `tn_lookup` and the parity check's `sender_lookup` count say how many accounts the cutover would make.
 - `FREEGLE_TN_INGEST_CHAT_VIA_API`, the cutover, separate from the posts one. `tn:sync` writes,
   with one routed Loki entry per record (`source="tn_api"`, as each email gets one with
   `source="incoming_mail"`), and an unreadable page holds the stored date like any feed's.
@@ -1061,7 +1076,8 @@ still compared; the run says how many, and their text is the email's, not TN's. 
 has a record, both paths write or neither does, and where
 both write, the same chat, sender, type, post, text and hold. A hold only the email row has is
 allowed when its reason is one `chats:process-incoming` writes, since processing can add a hold but
-never clear one. Differences the TN id rule explains are listed apart, and so are changes to the email
+never clear one. Differences the TN id rule explains are listed apart, a sender whose account is made
+from TN's answer (`sender-account-made-from-tn`) among them, and so are changes to the email
 path's row after it was written: a hold a moderator has since approved or rejected (`reviewedby`), and
 text cleared when the sender was forgotten. So is a message with photos, where the email has one link
 to TN's page of them and the record a link to each (`photo_links`). So is a message that names no post,
