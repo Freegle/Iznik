@@ -358,6 +358,13 @@ build, not by bisecting the boundary.
   uncached stack build). The APK is built in its own job and the emulator job's stack drops
   the services the app never uses (`scripts/app-e2e/docker-compose.app-e2e.yml`); keep
   anything added to it inside that hour. `xlarge` is not in the plan.
+- **"Only -6 minutes left in the job's hour" on every shard** is a stack build that took
+  55 minutes instead of 20, not slow tests. The Android machine is not a Hetzner address, so
+  since the cache VM's firewall of 2026-12-06 it gets no answer from the Docker Hub mirror,
+  and Docker waited about two minutes on it per image (`load metadata for node:20-slim
+  120.9s`). The weekly promote failed on 9 and 16 Dec that way and no Freegle app release
+  went out. `start-docker-services` now adds the mirror only when it answers. The step log is
+  cut to its last 400 KB, so the image builds are not in it: compare the metadata times.
 - **On that machine a test takes 5 to 10 times as long as on a workstation** (deep links 28s
   against 3s), because the emulator renders in software on the cores the stack is using,
   and the stack takes about 30 minutes before the first test. One machine ran 16 of the 24
