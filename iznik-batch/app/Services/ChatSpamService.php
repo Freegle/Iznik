@@ -127,9 +127,14 @@ class ChatSpamService
 
         // keep-raw: an aliased COUNT(*) alongside the grouped userid column in
         // a multi-row SELECT list under GROUP BY has no builder form.
+        //
+        // FORCE INDEX (date): left to itself the optimiser ranges over the reviewedby index,
+        // which covers every message a moderator ever reviewed (about 515,000 rows), and only
+        // then applies the 31-day window. On production that took 11.3s every five minutes; the
+        // date index reads only the window (about 289,000 rows) and took 2.8s for the same rows.
         $users = DB::select(
             "SELECT DISTINCT chat_messages.userid, COUNT(*) AS count
-             FROM chat_messages
+             FROM chat_messages FORCE INDEX (date)
              LEFT JOIN spam_users ON spam_users.userid = chat_messages.userid
              INNER JOIN users ON users.id = chat_messages.userid
              WHERE chat_messages.date >= ?
