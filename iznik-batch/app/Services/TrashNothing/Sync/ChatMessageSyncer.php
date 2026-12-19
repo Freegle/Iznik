@@ -7,6 +7,7 @@ use App\Services\TrashNothing\Ingestion\ChatIngestPlan;
 use App\Services\TrashNothing\Ingestion\ChatMessageIngestionService;
 use App\Services\TrashNothing\Ingestion\DeliberateSkips;
 use App\Services\TrashNothing\Ingestion\TnChatMessage;
+use App\Services\TrashNothing\Ingestion\TnUserProvisioner;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
@@ -55,7 +56,29 @@ class ChatMessageSyncer
         // Write what the feed carries: the cutover (freegle.trashnothing.ingest_chat_via_api).
         private readonly bool $write = false,
     ) {
-        $this->ingestion = $ingestion ?? new ChatMessageIngestionService($dryRun);
+        // Reading only writes nothing, the sender's account included: planning asks TN about a sender
+        // no account holds, and only a service that writes makes the account.
+        $this->ingestion = $ingestion ?? new ChatMessageIngestionService(
+            dryRun: $dryRun || !$write,
+            userProvisioner: new TnUserProvisioner(
+                dryRun: $dryRun || !$write,
+                localTesting: $localTesting,
+                // TN's public API: the partner key in $apiKey is refused there.
+                publicApiKey: (string) config('freegle.trashnothing.public_api_key', config('freegle.trashnothing.api_key', '')),
+                loki: $loki,
+                rateLimiter: $rateLimiter ?? app(TrashNothingRateLimiter::class),
+            ),
+        );
+    }
+
+    /**
+     * Whether a plan is one nothing has been decided for because TN could not be asked who sent it.
+     * Once this path writes, nobody else will write the message, so the sync stops at it as at a page
+     * it could not read, and the stored date is held for the next run to ask again.
+     */
+    public static function waitsForSenderLookup(ChatIngestPlan $plan): bool
+    {
+        return $plan->reason() === ChatMessageIngestionService::REASON_SENDER_LOOKUP_FAILED;
     }
 
     /**
@@ -88,8 +111,22 @@ class ChatMessageSyncer
                 if ($this->write) {
                     $plan = $this->writePlan($plan);
                 }
-                $this->results[$plan->result] = ($this->results[$plan->result] ?? 0) + 1;
                 $this->trace($plan);
+
+                // TN could not say who sent it, so nothing is decided. Stop as for a failed write. The
+                // command's hold on the stored date gives up after FEED_HOLD_MAX_MINUTES, so a sender
+                // TN never answers for cannot hold the feed for ever.
+                if ($this->write && self::waitsForSenderLookup($plan)) {
+                    $this->results['held'] = ($this->results['held'] ?? 0) + 1;
+                    Log::warning('TN sync: chat message held, TN could not be asked who sent it', [
+                        'tn_message_id' => $record->id,
+                        'tn_user_id' => $record->tnUserId,
+                    ]);
+                    $this->fetchFailed = true;
+                    break;
+                }
+
+                $this->results[$plan->result] = ($this->results[$plan->result] ?? 0) + 1;
             } catch (\Throwable $e) {
                 $this->results['error'] = ($this->results['error'] ?? 0) + 1;
                 Log::error('TN sync: chat message failed', ['tn_message_id' => $record->id, 'error' => $e->getMessage()]);
@@ -172,6 +209,21 @@ class ChatMessageSyncer
     private function writePlan(ChatIngestPlan $plan): ChatIngestPlan
     {
         $record = $plan->record;
+
+        // Nothing decided: sync() stops here and the next run asks TN again, and the coverage check
+        // leaves it missing. Its routed entry is written once it is decided.
+        if (self::waitsForSenderLookup($plan)) {
+            return $plan;
+        }
+
+        // A rejected key says nothing about the sender and fails every lookup until it is fixed, so
+        // it is not held (as on the posts path) and not noted as decided: the coverage check lists
+        // the message as missing, and its backfill asks again. The provisioner tells Sentry of the key.
+        if ($plan->reason() === ChatMessageIngestionService::REASON_SENDER_LOOKUP_KEY_REJECTED) {
+            $this->logRouted($plan);
+
+            return $plan;
+        }
 
         if ($plan->writes() && !in_array($record->kind, self::cutOverKinds(), true)) {
             // The email path still routes this kind, so writing it here too would write it twice.
@@ -262,9 +314,11 @@ class ChatMessageSyncer
     /**
      * Sentry hears once a day, per reason, of a sender the TN id cannot place (decision 1), and of a
      * record with no address. A sender not in the chat TN names is most likely on an account two
-     * members share, which a person can split with tn:split-shared-account. One no account holds is
-     * often a member whose account the email path made from their address and nothing stamped with the
-     * TN id. TN leaves the address out when the member written to has had their account merged.
+     * members share, which a person can split with tn:split-shared-account, or a member whose only
+     * account is an old one the email path made from their address, which nothing stamped with the TN
+     * id: they now have a new account of their own, which is in none of the old one's chats. One no
+     * account holds and none could be made for is a member TN does not know, or a record with no TN
+     * id. TN leaves the address out when the member written to has had their account merged.
      */
     private function reportOncePerDay(ChatIngestPlan $plan): void
     {
@@ -274,10 +328,10 @@ class ChatMessageSyncer
         }
 
         $message = "TN chat message skipped ({$reason}): " . match ($reason) {
-            ChatMessageIngestionService::REASON_SENDER_UNKNOWN => 'no account holds TN user ' . ($plan->record->tnUserId ?: '?')
-                . ($plan->record->fdUserId !== null
-                    ? ', and Freegle user ' . $plan->record->fdUserId . ' that TN names holds another TN id or is gone: look for a shared account to split'
-                    : ', and TN names no Freegle user: look for the member\'s account to stamp'),
+            ChatMessageIngestionService::REASON_SENDER_UNKNOWN => $plan->record->tnUserId === 0
+                ? 'TN gave no TN user id for the sender, so nobody can be named as sending it: ask TN who sent it'
+                : 'no account holds TN user ' . $plan->record->tnUserId . ' and none could be made for them ('
+                    . ($plan->context['tn_lookup'] ?? '?') . '): ask TN who the member is',
             ChatMessageIngestionService::REASON_NO_ADDRESS => 'TN gave no address for message ' . $plan->record->id
                 . ', so nobody got it: ask TN who it was to',
             default => 'user ' . ($plan->context['user_id'] ?? '?') . ' is not in chat ' . ($plan->context['chat_id'] ?? '?')
@@ -308,12 +362,18 @@ class ChatMessageSyncer
 
         if ($plan->writes()) {
             $line .= ' chat_id=' . ($plan->chatId ?? 'new') . ' chat_type=' . $plan->chatType
-                . ' user_id=' . $plan->senderId . ' type=' . $plan->messageType
+                . ' user_id=' . ($plan->senderId ?? 'new') . ' type=' . $plan->messageType
                 . ' refmsgid=' . ($plan->refmsgid ?? 'null')
                 . ' review=' . ($plan->reviewRequired ? ($plan->reportReason ?? '1') : '0')
                 . ' text_hash=' . ChatIngestPlan::textHash($plan->text);
         } else {
             $line .= ' reason=' . $plan->reason();
+        }
+
+        // What TN said about a sender no account held: read-only runs count the accounts the cutover
+        // would make from these.
+        if (isset($plan->context['tn_lookup'])) {
+            $line .= ' tn_lookup=' . $plan->context['tn_lookup'];
         }
 
         Log::info($line);

@@ -190,6 +190,25 @@ class TNVerifyChatCoverageCommandTest extends TestCase
         $this->assertNull(DeliberateSkips::reasonFor(ChatMessageSyncer::SKIP_KEY_PREFIX . '1001'));
     }
 
+    /** A sender no account holds whom TN cannot be asked about: left for the next run, not decided. */
+    public function test_a_miss_whose_sender_tn_cannot_be_asked_about_stays_missing(): void
+    {
+        $at = now()->subHour()->startOfSecond();
+        $this->emailed((string) Str::uuid(), $at->utc()->format('Y-m-d H:i:s'), '1001');
+        $tnUserId = random_int(900_000_000, 999_999_999);
+        Http::fake([
+            '*/chat-messages*' => Http::response(['messages' => [['from_tn_user_id' => $tnUserId] + $this->record(1001, $at->utc()->format('Y-m-d\TH:i:s'))]], 200),
+            '*/users/*' => Http::response('Service Unavailable', 503),
+        ]);
+
+        $this->artisan('tn:verify-chat-coverage', $this->around($at) + ['--auto-ingest' => true])
+            ->expectsOutputToContain('"tn":"sender-lookup-failed"')
+            ->assertExitCode(1);
+        $this->assertFalse(ChatMessageTn::where('tnmessageid', '1001')->exists());
+        $this->assertNull(DeliberateSkips::reasonFor(ChatMessageSyncer::SKIP_KEY_PREFIX . '1001'), 'TN not answering is not a decision.');
+        $this->assertSame(0, User::where('tnuserid', $tnUserId)->count());
+    }
+
     public function test_a_miss_tn_has_is_reported_and_left_unless_auto_ingest_is_asked_for(): void
     {
         $at = now()->subHour()->startOfSecond();

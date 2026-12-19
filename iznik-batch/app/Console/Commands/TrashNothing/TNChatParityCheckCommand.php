@@ -266,6 +266,7 @@ class TNChatParityCheckCommand extends Command
             'unverifiable' => ['Could not be compared', false],
             'shared_message_id' => ['Mails sharing a Message-ID, so one raw copy is linked to several chat messages', false],
             'recipient_differs' => ['TN\'s to_fd_user_id is not the member the address gives, which wins (3.2)', false],
+            'sender_lookup' => ['Senders no account held, so TN was asked: would-create is an account the API path would make', false],
         ];
         if (!$dropsCompared) {
             unset($sections['drops']);

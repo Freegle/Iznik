@@ -34,12 +34,16 @@ class ChatParityChecker
     private const EXPLAINED_SKIPS = [
         ChatMessageIngestionService::REASON_SENDER_UNKNOWN,
         ChatMessageIngestionService::REASON_SENDER_NOT_IN_CHAT,
+        ChatMessageIngestionService::REASON_SENDER_LOOKUP_FAILED,
+        ChatMessageIngestionService::REASON_SENDER_LOOKUP_KEY_REJECTED,
     ];
 
     /** Reasons only the API path gives, so the email path's count of them is always none. */
     private const API_ONLY_REASONS = [
         ChatMessageIngestionService::REASON_SENDER_UNKNOWN,
         ChatMessageIngestionService::REASON_SENDER_NOT_IN_CHAT,
+        ChatMessageIngestionService::REASON_SENDER_LOOKUP_FAILED,
+        ChatMessageIngestionService::REASON_SENDER_LOOKUP_KEY_REJECTED,
         ChatMessageIngestionService::REASON_NO_ADDRESS,
         ChatMessageIngestionService::REASON_ADDRESS_NOT_CARRIED,
         ChatMessageIngestionService::REASON_REDACTED,
@@ -207,6 +211,12 @@ class ChatParityChecker
         $ids = ['log_id' => $logId, 'tn_message_id' => $record->id, 'kind' => $record->kind, 'chat_message_id' => $row['id'] ?? null];
         $this->noteRecipientDisagreement($report, $ids, $record, $plan);
 
+        // No account held the sender's TN id, so TN was asked: how many accounts the API path would
+        // make, how many members TN does not know, and how often TN could not be asked.
+        if (isset($plan->context['tn_lookup'])) {
+            $report->note('sender_lookup', $ids + ['tn_user_id' => $record->tnUserId, 'tn_lookup' => $plan->context['tn_lookup']]);
+        }
+
         if ($emailWrote !== $apiWrites) {
             if ($emailWrote && in_array($plan->reason(), self::EXPLAINED_SKIPS, true)) {
                 $report->note('explained', $ids + ['reason' => $plan->reason()]);
@@ -261,7 +271,17 @@ class ChatParityChecker
         // The email path found the sender by address and the API path by TN id, and the TN id is
         // on the account the API path chose (plan 3.1). The chat follows the sender, so it differs
         // too. Reported apart: each is a message the email path filed on the wrong account.
-        if (in_array('sender_id', $differences, true) && $this->senderIsTheTnIdHolder($row, $api, $record)) {
+        // No account held the TN id, so the API path makes one from TN's answer, where the email path
+        // filed it on the account its address found. A dry run's account has no id yet.
+        if (in_array('sender_id', $differences, true)
+            && in_array($plan->context['tn_lookup'] ?? null, [ChatMessageIngestionService::LOOKUP_WOULD_CREATE, ChatMessageIngestionService::LOOKUP_CREATED], true)) {
+            $differences = array_values(array_diff($differences, ['sender_id', 'chat_id']));
+            $report->note('explained', $ids + [
+                'reason' => 'sender-account-made-from-tn',
+                'email_sender' => $row['sender_id'],
+                'api_sender' => $api['sender_id'],
+            ]);
+        } elseif (in_array('sender_id', $differences, true) && $this->senderIsTheTnIdHolder($row, $api, $record)) {
             $differences = array_values(array_diff($differences, ['sender_id', 'chat_id']));
             $report->note('explained', $ids + [
                 'reason' => 'tn-id-on-another-account',

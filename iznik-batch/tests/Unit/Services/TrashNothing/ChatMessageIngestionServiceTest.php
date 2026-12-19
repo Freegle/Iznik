@@ -10,8 +10,13 @@ use App\Models\User;
 use App\Services\Mail\Incoming\RoutingResult;
 use App\Services\TrashNothing\Ingestion\ChatIngestPlan;
 use App\Services\TrashNothing\Ingestion\ChatMessageIngestionService;
+use App\Services\LokiService;
 use App\Services\TrashNothing\Ingestion\TnChatMessage;
+use App\Services\TrashNothing\Ingestion\TnUserProvisioner;
+use App\Services\TrashNothing\Sync\TrashNothingRateLimiter;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 /**
@@ -22,10 +27,55 @@ class ChatMessageIngestionServiceTest extends TestCase
 {
     private ChatMessageIngestionService $service;
 
+    /**
+     * TN's public API answer per TN user id, [status, body]; any other id is not found. ONE
+     * Http::fake reads this, because fakes merge and the first registered stub wins.
+     *
+     * @var array<int, array{int, mixed}>
+     */
+    private array $tnUsers = [];
+
     protected function setUp(): void
     {
         parent::setUp();
-        $this->service = new ChatMessageIngestionService;
+
+        Http::fake(function (Request $request) {
+            if (!preg_match('#/users/(\d+)#', $request->url(), $m)) {
+                return Http::response('not found', 404);
+            }
+            [$status, $body] = $this->tnUsers[(int) $m[1]] ?? [404, 'User does not exist.'];
+
+            return Http::response(is_array($body) ? json_encode($body) : $body, $status,
+                ['Content-Type' => is_array($body) ? 'application/json' : 'text/html']);
+        });
+
+        $this->service = $this->service();
+    }
+
+    /** The service, with a provisioner as the syncer makes it: a dry run when the service is one. */
+    private function service(bool $dryRun = false): ChatMessageIngestionService
+    {
+        return new ChatMessageIngestionService(dryRun: $dryRun, userProvisioner: new TnUserProvisioner(
+            dryRun: $dryRun,
+            localTesting: false,
+            publicApiKey: 'test-public-key',
+            loki: app(LokiService::class),
+            rateLimiter: new TrashNothingRateLimiter(0),
+        ));
+    }
+
+    /** A TN member no Freegle account holds, whom TN's public API knows. */
+    private function memberOnlyTnKnows(): array
+    {
+        $tnUserId = random_int(900_000_000, 999_999_999);
+        $username = 'chatter' . random_int(100000, 999999);
+        $this->tnUsers[$tnUserId] = [200, [
+            'user_id' => (string) $tnUserId, 'username' => $username, 'country' => 'GB', 'profile_image' => null,
+            'member_since' => '2020-01-01T00:00:00Z', 'firstname' => null, 'lastname' => null,
+            'reply_time' => null, 'feedback' => null, 'about_me' => null,
+        ]];
+
+        return [$tnUserId, $username];
     }
 
     private function tnUser(array $attributes = []): User
@@ -137,20 +187,105 @@ class ChatMessageIngestionServiceTest extends TestCase
         $this->assertSame('tn-sender-unknown', $plan->reason());
     }
 
-    public function test_chat_reply_uses_the_named_account_when_it_holds_no_tn_id(): void
+    /**
+     * The account TN names in from_fd_user_id is never the sender (conventions: only a TN user id says
+     * who a TN member is). TN is asked, the member gets an account of their own, and that account is
+     * in none of the old one's chats, so the reply is skipped. Nothing links the two.
+     */
+    public function test_chat_reply_never_uses_the_named_account_when_it_holds_no_tn_id(): void
     {
         $poster = $this->createTestUser();
         $member = $this->createTestUser();
         $chat = $this->createTestChatRoom($poster, $member);
+        [$tnUserId] = $this->memberOnlyTnKnows();
 
         $plan = $this->service->plan($this->record([
-            'from_tn_user_id' => 88_000_001, 'from_fd_user_id' => $member->id, 'to_email' => $this->notify($chat->id),
+            'from_tn_user_id' => $tnUserId, 'from_fd_user_id' => $member->id, 'to_email' => $this->notify($chat->id),
         ]));
 
-        $this->assertSame(ChatIngestPlan::RESULT_WRITE, $plan->result);
-        $this->assertSame($member->id, $plan->senderId);
+        $this->assertSame(ChatIngestPlan::RESULT_SKIPPED, $plan->result);
+        $this->assertSame('tn-sender-not-in-chat', $plan->reason());
+        $made = User::where('tnuserid', $tnUserId)->first();
+        $this->assertNotNull($made);
+        $this->assertNotSame($member->id, $made->id);
+        $this->assertSame($made->id, $plan->context['user_id']);
+        $this->assertSame('created', $plan->context['tn_lookup']);
+        $this->assertNull($member->fresh()->tnuserid);
     }
 
+    public function test_a_sender_no_account_holds_gets_an_account_from_tn_and_sends_the_message(): void
+    {
+        $poster = $this->createTestUser();
+        [$tnUserId, $username] = $this->memberOnlyTnKnows();
+
+        $plan = $this->service->plan($this->record([
+            'from_tn_user_id' => $tnUserId, 'to_email' => $this->member($poster->id), 'subject' => 'Hello',
+        ]));
+
+        $made = User::where('tnuserid', $tnUserId)->first();
+        $this->assertNotNull($made);
+        $this->assertSame(User::tnEmailForUsername($username), $made->emails()->value('email'));
+        $this->assertSame(ChatIngestPlan::RESULT_WRITE, $plan->result);
+        $this->assertSame($made->id, $plan->senderId);
+        $this->assertSame('created', $plan->context['tn_lookup']);
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), "/users/{$tnUserId}"));
+
+        // Asked again, the account holding the id is the sender and TN is not asked.
+        $again = $this->service->plan($this->record([
+            'from_tn_user_id' => $tnUserId, 'to_email' => $this->member($poster->id), 'subject' => 'Hello',
+        ]));
+        $this->assertSame($made->id, $again->senderId);
+        $this->assertArrayNotHasKey('tn_lookup', $again->context);
+        $this->assertSame(1, User::where('tnuserid', $tnUserId)->count());
+    }
+
+    /** Read-only (the feed before the cutover, the parity check): TN is asked, nothing is written. */
+    public function test_a_dry_run_asks_tn_about_the_sender_and_makes_no_account(): void
+    {
+        $group = $this->createTestGroup();
+        $poster = $this->createTestUser();
+        $chat = $this->createTestChatRoom($poster, $this->createTestUser());
+        [$tnUserId] = $this->memberOnlyTnKnows();
+        $dry = $this->service(dryRun: true);
+        $users = DB::table('users')->count();
+        $emails = DB::table('users_emails')->count();
+
+        $direct = $dry->plan($this->record(['from_tn_user_id' => $tnUserId, 'to_email' => $this->member($poster->id), 'subject' => 'Hello']));
+        $volunteers = $dry->plan($this->record(['from_tn_user_id' => $tnUserId, 'to_email' => $this->volunteers($group->id)]));
+        $reply = $dry->plan($this->record(['from_tn_user_id' => $tnUserId, 'to_email' => $this->notify($chat->id)]));
+
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), "/users/{$tnUserId}"));
+        $this->assertSame([$users, $emails], [DB::table('users')->count(), DB::table('users_emails')->count()]);
+        $this->assertSame(0, User::where('tnuserid', $tnUserId)->count());
+
+        // What it would do, with the account it would make.
+        foreach ([$direct, $volunteers] as $plan) {
+            $this->assertSame(ChatIngestPlan::RESULT_WRITE, $plan->result);
+            $this->assertNull($plan->senderId);
+            $this->assertNull($plan->chatId);
+            $this->assertSame('would-create', $plan->context['tn_lookup']);
+        }
+        $this->assertSame('tn-sender-not-in-chat', $reply->reason());
+        $this->assertSame('would-create', $reply->context['tn_lookup']);
+    }
+
+    public function test_tn_not_knowing_the_sender_is_final_and_tn_not_answering_is_not(): void
+    {
+        $poster = $this->createTestUser();
+        $unknown = random_int(900_000_000, 999_999_999);
+        $down = $unknown + 1;
+        $this->tnUsers[$down] = [503, 'Service Unavailable'];
+
+        $final = $this->service->plan($this->record(['from_tn_user_id' => $unknown, 'to_email' => $this->member($poster->id)]));
+        $transient = $this->service->plan($this->record(['from_tn_user_id' => $down, 'to_email' => $this->member($poster->id)]));
+
+        $this->assertSame(ChatIngestPlan::RESULT_SKIPPED, $final->result);
+        $this->assertSame('tn-sender-unknown', $final->reason());
+        $this->assertSame(TnUserProvisioner::REASON_NOT_FOUND, $final->context['tn_lookup']);
+        $this->assertSame('tn-sender-lookup-failed', $transient->reason());
+        $this->assertSame(TnUserProvisioner::REASON_LOOKUP_FAILED, $transient->context['tn_lookup']);
+        $this->assertSame(0, User::whereIn('tnuserid', [$unknown, $down])->count());
+    }
     /** With no TN id to compare, the account TN names could be another member's that shares it. */
     public function test_chat_reply_with_no_tn_id_is_skipped_not_filed_on_the_named_account(): void
     {
@@ -745,7 +880,7 @@ class ChatMessageIngestionServiceTest extends TestCase
         $chat = $this->createTestChatRoom($poster, $member);
         $record = $this->record(['from_tn_user_id' => $member->tnuserid, 'to_email' => $this->notify($chat->id)]);
 
-        $dry = new ChatMessageIngestionService(dryRun: true);
+        $dry = $this->service(dryRun: true);
         $this->assertSame(ChatIngestPlan::RESULT_WRITE, $dry->apply($dry->plan($record))->result);
 
         $dropped = $this->service->plan($this->record(['from_tn_user_id' => 1]));

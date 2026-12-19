@@ -82,6 +82,9 @@ final class ChatParityReport
             'email_extra_text' => count($this->notes('email_extra_text')),
             'unverifiable' => count($this->notes('unverifiable')),
             'shared_message_id' => count($this->notes('shared_message_id')),
+            // What TN said about senders no account held, by answer: would-create counts the accounts
+            // the cutover would make.
+            'sender_lookup' => array_count_values(array_column($this->notes('sender_lookup'), 'tn_lookup')),
         ];
     }
 }

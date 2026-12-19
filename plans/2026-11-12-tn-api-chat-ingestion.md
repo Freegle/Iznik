@@ -572,21 +572,25 @@ and explained by the parity job rather than counted as a mismatch.
 ### 3.1 The sender is decided by TN user id
 
 `.claude/rules/conventions.md`: only `users.tnuserid` says who a TN member is, the email
-integration breaks this deliberately, and "its replacement goes by TN user id". So the API path
-resolves the sender with `TnMemberMatch::find($fdUserId, $tnUserId)->account()`, the rule ratings
-and user changes already share: the account holding the TN id; else the account TN names, unless
-that holds a different TN id.
+integration breaks this deliberately, and "its replacement goes by TN user id". So the API path's
+sender is the account holding the TN id. When none holds it, TN's public API is asked who the
+member is and an account is made for them, exactly as the posts path does
+(`TnUserProvisioner::resolveOrCreate`). The account TN names in `from_fd_user_id` is never used:
+falling back to it, as `TnMemberMatch` does for ratings and user changes, would let something
+other than the TN id say who the member is. A read-only run asks TN but makes no account. TN not
+answering holds the sync; a final answer skips the record.
 
 - **Row 1:** the account found must be the one the chat is for. If it is not (TN's id is on a
   different account from the one the notify address named), skip with `tn-sender-not-in-chat` and
   report it once a day to Sentry, like a skipped removal. Never write the message as the named
   account. Q4 found 5 such replies in two days, from 3 accounts. In all 5, Q4b found that no
   account held the TN id, so they fall under the next case.
-- **No account at all:** skip with `tn-sender-unknown`, noted for the coverage check. Do not
-  provision a new user as the posts path does. A replier has always been joined through the partner
-  API first, which stamps their TN id, so an unknown id means an account we know only by address;
-  making a second account would split their chats from them. Q4b found 8 in two days, all from
-  accounts that hold another TN member's id (section 1, Results so far).
+- **No account at all:** provision one from TN's answer, as the posts path does. If TN does not
+  know the member, skip with `tn-sender-unknown`, noted for the coverage check. A member known only
+  by an old unstamped account gets a new account of their own, which is in none of the old one's
+  chats, so their replies there are skipped as `tn-sender-not-in-chat`. That is accepted: the two
+  accounts are never linked or merged. Q4b found 8 in two days, all from accounts that hold another
+  TN member's id (section 1, Results so far).
 
 The parity job reports every case where the email path's account and the API path's differ. That
 list is useful in itself: each entry is a message the email path filed on an account that does not
