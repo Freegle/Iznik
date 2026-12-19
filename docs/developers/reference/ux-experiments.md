@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-18
+last_reviewed: 2026-12-19
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/Ux/UxExperimentService.php
@@ -29,9 +29,6 @@ covers:
   - iznik-server-go/ux/serverarm.go
   - iznik-server-go/config/config.go
   - iznik-nuxt3/composables/useExperiment.js
-  - iznik-nuxt3/composables/useAppInterstitial.js
-  - iznik-nuxt3/components/AppInterstitial.vue
-  - iznik-nuxt3/tests/e2e/test-mobile-web-app-interstitial.spec.js
   - iznik-nuxt3/composables/useRatingNudge.js
   - iznik-nuxt3/components/RatingNudge.vue
   - iznik-nuxt3/components/RatingNudgeModal.vue
@@ -60,8 +57,6 @@ covers:
   - iznik-batch/tests/Feature/Ux/ActiveAfterSourceTest.php
   - iznik-batch/app/Mail/Digest/UnifiedDigest.php
   - iznik-batch/resources/views/emails/mjml/digest/unified.blade.php
-  - iznik-batch/tests/Feature/Ux/DigestSubjectExperimentTest.php
-  - iznik-batch/tests/Unit/Mail/UnifiedDigestSubjectExperimentTest.php
   - iznik-batch/tests/Feature/Ux/UxExposureRetentionTest.php
   - iznik-batch/tests/Feature/Ux/UxExposureErasureTest.php
   - iznik-batch/tests/Feature/Ux/UxExposureTableMissingTest.php
@@ -103,10 +98,8 @@ covers:
   - iznik-nuxt3/tests/unit/uxExperimentsBoundary.spec.js
   - iznik-nuxt3/pages/give/mobile/details.vue
   - iznik-nuxt3/pages/give/mobile/whereami.vue
-  - iznik-nuxt3/tests/unit/pages/give/mobile/skipOptions.spec.js
   - iznik-nuxt3/tests/e2e/test-modtools-sysadmin-ux-experiments.spec.js
   - iznik-server-go/message/interested.go
-  - iznik-batch/app/Services/Ux/Sources/InterestedReplySource.php
   - iznik-server-go/chat/replyconfirm.go
   - iznik-server-go/test/replyconfirmoffer_test.go
   - iznik-batch/app/Console/Commands/Message/InterestedChaseUpCommand.php
@@ -644,23 +637,6 @@ that has no switch, so members see no change. A refusal is an answer, not a faul
 command prints the reason and exits non-zero. A running experiment prints `ends <time>`; a stopped or
 decided one prints no end, because it has none ahead of it.
 
-### Starting several in turn
-
-Five experiments can run at once and one on a funnel, so a batch of drafts cannot all start together.
-`scripts/ux-experiment-queue.sh` starts them as places come free. It runs on the batch host every hour, ten
-minutes after the tick, and tries `ux:experiment start` for each name in its list that is still a draft, in
-the order of the list. `start` keeps its own rules, so a refusal (the cap, a busy funnel, too little traffic
-for the expected effect) is written to the log once and tried again the next hour.
-
-- It starts drafts only. It never restarts an experiment that has run, and never stops or creates one.
-- An experiment refused for too little traffic stays a draft until someone raises its expected effect or
-  removes it; the log names it.
-- The second experiment of a funnel waits while the first is running or adopted. An adopted change is served
-  to nine members in ten until its cleanup is recorded, so the second would be measured against that.
-- It removes its own cron file when every name in its list has left draft, or after the date in the script.
-- The log is `/var/log/ux-experiment-queue.log` on the batch host. Deleting `/etc/cron.d/ux-experiment-queue`
-  stops it; the experiments already started run on.
-
 ## Running one by hand from the tab
 
 The Experiments section of the SysAdmin UX tab does what the command does, through the three routes in
@@ -788,367 +764,56 @@ longer in the code.
 
 ## Experiments on the member site
 
-### Carry on, not Skip, on the Wanted photo step
+These ran for about a day each between 8 and 12 December 2026, started in turn as places came free. Their
+switches are gone from the code. The figures stay on each experiment's page in the Experiments section of the
+SysAdmin UX tab.
 
-`ask-photos-carry-on` tests whether an easier way past the photo step gets more Wanted posts finished. It ran
-first on the Offer flow (`give-photos-carry-on`, inconclusive, removed); this is the same change on `ask`.
+| Experiment | The change | Result | Now |
+|---|---|---|---|
+| `join-name-optional` | No "Your name" box on the Join pane | Inconclusive: 49% finished joining in both arms | Removed; the name box stays |
+| `give-skip-options-screen` | The phone Offer flow went from the details step straight to the location step | Inconclusive: 50% finished against 53%, and the arms were served unevenly (42% of starts against 49% expected) | Removed |
+| `ask-photos-carry-on` | An outlined "No photo? Carry on" button in place of Skip on the phone Wanted photo step | Reverted: 11.5% of submissions failed against none | Removed; Skip stays |
+| `outcome-taker-preselect` | The only promised person, or the only replier, already chosen in "Who took it" | Inconclusive: 83% finished against 81%, arms served unevenly (59% of starts against 50%) | Removed |
+| `reply-collect-chips` | Three buttons that fill the "When could you collect?" box | Inconclusive: 73% finished against 74% | Removed |
+| `mobile-web-app-interstitial` | A full-screen page offering the app on arrival from a phone browser | Reverted: 13% clicked a store button, but finishing a Wanted fell to 19% from 33% | Removed |
+| `ask-description-optional` | The item name stands as the description on the phone Wanted flow | Adopted: 28% finished against 22%, probability 88% | Kept, below |
+| `rate-on-return` | A modal on arrival asking the member to rate the people they handed over with | Adopted: far more ratings, no guardrail worse | Kept, below |
 
-- **Who.** A member on the phone version of the Wanted flow (`pages/ask/mobile/photos.vue`). In arm `b`, while no
-  photo is attached, an outlined **No photo? Carry on** button replaces the small grey Skip link under Add Photos.
-  It goes to the same details step. Control is the Skip link as it was.
-- **Not the desktop and tablet page.** `PostMessageTablet` shows photos and details side by side on one page. It has
-  no photo step to get past, so there is nothing for the button to do and the variant is not built there. The flow
-  events of `ask` count both versions together, and the arm is stamped on every one of them, so a member on the
-  desktop page is counted in arm `b` and sees control. That dilutes the effect towards zero: size the run for a smaller
-  gain than the phone page could show alone.
-- **Reading the arm.** The arm is read in the page's `onMounted`, never on the server, and only while no photo is
-  attached, because reading it counts the member as having seen the button. A member who arrives with a photo and
-  removes it is counted then, once. `PhotoUploader` takes the `carryOn` prop and draws the button.
-- **Photos.** `give_posted` (`useGivePhotoTelemetry`) reports the photo share for Offers only. This run does not
-  add a Wanted equivalent, so it cannot show whether fewer Wanted posts carry a photo. Wanted posts are less
-  dependent on a photo than Offers.
-- **Sizing.** There is nothing to size by hand for a web experiment. `ux:experiment start` takes the funnel's last
-  7 days of starts and finishes from `ux_flow_outcome_daily`, works out the chance one day would adopt a gain of
-  `expected_points`, stores it in `design.power` and refuses below `min_power` (0.30); the smallest gain a day can
-  show is stored as `mde_points`. See [the decision rule](#the-decision-rule-and-why-each-number). If it refuses,
-  the Wanted flow is too small for a day: raise `--expected-points` only if a bigger gain is believable, and
-  otherwise do not run it.
-- **Starting it.** After the PR is deployed and the manifest entry is live, on the batch host:
+### The item name as the Wanted description
 
-  ```bash
-  php artisan ux:experiment create --flow=ask --name=ask-photos-carry-on \
-    --title="Carry on, not Skip, on the Wanted photo step" \
-    --hypothesis="Skip is a small grey link that reads as giving up, so some members stop at the photo step instead of carrying on without a photo." \
-    --change="For half of members on the phone version of the Wanted flow, an outlined No photo? Carry on button replaces the small Skip link while no photo is attached. It goes to the same details step." \
-    --expected="More members finish posting a Wanted, by 3 points or more." \
-    --expected-points=3 --pr=https://github.com/Freegle/Iznik/pull/1854
-  php artisan ux:experiment start ask-photos-carry-on
-  ```
+On the phone Wanted flow the details step (`pages/ask/mobile/details.vue`) wants a description when there is no
+real photo (an AI picture does not count as one). If the description box is empty, or only a number, pressing
+Next sets the description to the item name and goes on to the location step. The box stays visible and optional.
 
-- **Cleanup.** Adopted: `PhotoUploader` always draws the button, the `carryOn` prop and the Skip link go, and the
-  arm read in `pages/ask/mobile/photos.vue` goes. The Offer step still has Skip, so the button then differs between
-  the two flows, which is why a decision to adopt should also say whether to try Offer again. Reverted,
-  inconclusive or stopped: the prop, the button, the arm read and the tests go, then
-  `ux:experiment close ask-photos-carry-on --cleanup-pr=<url>`.
+- **Short item names.** The compose store (`messageValid`) wants at least 3 characters of description when there
+  is no real photo, so an item name under 3 characters ("TV") still gets the prompt.
+- **Not the desktop and tablet page.** `PostMessageTablet` is one form with photos and details together, and its
+  rule is unchanged.
 
-### Tap an answer for when you could collect
+### Asking for ratings on the next visit
 
-`reply-collect-chips` tests whether tapping an answer is easier than typing one, so fewer members hit the empty-box
-error when they press Send on a reply to an Offer. Sending bounces off validation about one time in five on the phone
-site; an Offer has two required boxes, and the second ("When could you collect?") is free text.
-
-- **Who.** A member replying to an **Offer** (`components/ChatReplyPane.vue`). In arm `b`, three buttons sit under
-  the collect box: **This weekend**, **Weekday evenings** and **Any time**. A tap puts that text in the box and clears
-  the "please suggest" error; the box stays editable and the tapped button shows as selected only while the box still
-  holds exactly its text. Control is the box alone. A Wanted has no collect box, so it never asks for the arm.
-- **Reading the arm.** `flowArm(FlowName.REPLY, 'reply-collect-chips')`, once, when the pane first knows the post is
-  an Offer, so only members who could see the buttons are counted. The app build is always control.
-- **By hand.** Whether members use the buttons: the share of sent replies whose collect text equals a chip.
-- **Starting it.** After the PR is deployed and the manifest entry is live:
-
-  ```bash
-  php artisan ux:experiment create --flow=reply --name=reply-collect-chips \
-    --title="Tap an answer for when you could collect" \
-    --hypothesis="Tapping an answer is easier than typing one, so fewer members are stopped by the empty collection-time box when they press Send." \
-    --change="For half of members replying to an Offer on the website, three buttons under the When could you collect? box (This weekend, Weekday evenings, Any time) fill the box when tapped. The box stays editable." \
-    --expected="More members finish a reply, by 3 points or more." \
-    --expected-points=3 --pr=https://github.com/Freegle/Iznik/pull/1909
-  php artisan ux:experiment start reply-collect-chips
-  ```
-
-  The primary event is `flow_complete` per `flow_start` on flow `reply` (base rate about 75%); `validation_failed`
-  per start is the secondary.
-
-- **Cleanup.** Adopted: the buttons always show, and the arm read goes from `ChatReplyPane.vue`. Reverted,
-  inconclusive or stopped: the buttons, their styles, the arm read and the tests go, then
-  `ux:experiment close reply-collect-chips --cleanup-pr=<url>`.
-
-### Who took it, already chosen
-
-`outcome-taker-preselect` tests whether starting "Mark as TAKEN" with the obvious person chosen gets more posts
-marked. In the control, the "who took it" list starts on "-- Please choose --" and a member who presses Mark as
-TAKEN without choosing is stopped (`validation_failed`, field `taker`).
-
-- **Who.** A member marking an ordinary (not bulk) post as Taken in `components/OutcomeBy.vue`, inside the outcome
-  modal, when the post has no taker recorded yet and either exactly one person was promised it
-  (`message.promises`) or, with no promise, exactly one person replied. In arm `b` that person starts in the list
-  as a normal row with their name and the x button, the same row a manual pick makes. The member can remove them
-  and choose someone else, or add more.
-- **No guess.** Two or more promised people, two or more repliers with no promise, a bulk post, or a promised
-  person whose profile has not loaded: nobody is chosen and the list is as control. A wrong guess records the
-  wrong person as the taker, so the arm only guesses when the member's own actions point to one person.
-- **Reading the arm.** `flowArm(FlowName.CHAT_OUTCOME, 'outcome-taker-preselect')` is read in `onMounted`, never in
-  setup, so the server render and the first client render match (control). It is read only when there is a person
-  to choose, because reading it counts the member as having seen the change; members with nobody to choose are not
-  counted in either arm.
-- **Sizing.** The default judgment: finishing the `chat_outcome` flow, base rate about 81%. No `--primary-event`.
-- **Guardrail by hand.** The share of marked-taken posts where the taker was changed from the one chosen for them,
-  from `messages_by`. A high share means the guess is wrong and the arm should be reverted.
-- **Starting it.** After the PR is deployed and the manifest entry is live, on the batch host:
-
-  ```bash
-  php artisan ux:experiment create --flow=chat_outcome --name=outcome-taker-preselect \
-    --title="Who took it, already chosen" \
-    --hypothesis="Members fail the who-took-it check when marking a post as taken, even when they promised it to one person or only one person replied." \
-    --change="For half of members, when exactly one person was promised the post, or exactly one replied, that person starts chosen in the list, with an x to remove them." \
-    --expected="More members finish marking a post as taken, by 3 points or more." \
-    --expected-points=3 --pr=https://github.com/Freegle/Iznik/pull/1910
-  php artisan ux:experiment start outcome-taker-preselect
-  ```
-
-- **Cleanup.** Adopted: the preselection becomes the only behaviour, the arm read goes. Reverted, inconclusive or
-  stopped: `singleLikelyTaker`, the `onMounted` block and the tests go, then
-  `ux:experiment close outcome-taker-preselect --cleanup-pr=<url>`.
-
-### No options screen on the phone Offer flow
-
-`give-skip-options-screen` tests whether dropping a screen of two optional questions gets more phone Offers finished.
-
-- **Who.** A member on the phone version of the Offer flow (`pages/give/mobile/`). In arm `b`, Next on the details
-  step goes straight to the location step (`whereami`) instead of the options screen. Defaults stay as the compose
-  store has them (collection only, no deadline). Control is the options screen as it was.
-- **The way back.** In arm `b` the location step shows a **Delivery or a deadline?** link under the postcode box,
-  which opens the options screen; its Next already returns to the location step.
-- **Reading the arm.** On the details page the arm is read when Next is tapped with a valid item, so only members who
-  get that far are counted. On the location page it is read in `onMounted`, because the server render cannot know it.
-  Both reads are `flowArm(FlowName.GIVE, 'give-skip-options-screen')`. The flow router hook sees the step jump as a
-  normal step complete, so no new events are needed.
-- **Not the desktop and tablet page.** `PostMessageTablet` has no options screen to skip. The arm is stamped on every
-  `give` event, so a desktop member is counted in arm `b` and sees control, which dilutes the effect: size the run for
-  a smaller gain than the phone page could show alone.
-- **Reading the result.** Primary is `flow_complete` per `flow_start`, flow `give`; guardrail `login`. Read by hand
-  after the run: the share of `give_posted` events with a photo per arm, and the share of offers with a deadline or
-  delivery set per arm from `messages`. A drop in deadline use of more than a third is a reason not to adopt.
-- **Starting it.** After the PR is deployed and the manifest entry is live, on the batch host:
-
-  ```bash
-  php artisan ux:experiment create --flow=give --name=give-skip-options-screen \
-    --title="No options screen on the phone Offer flow" \
-    --hypothesis="A whole screen for two optional questions costs more than it earns: some phone members stall between what is it and where are you." \
-    --change="For half of members on the phone version of the Offer flow, Next on the details step goes straight to the location step. A Delivery or a deadline? link there opens the options screen." \
-    --expected="More members finish posting an Offer, by 3 points or more." \
-    --expected-points=3 --pr=https://github.com/Freegle/Iznik/pull/1908
-  php artisan ux:experiment start give-skip-options-screen
-  ```
-
-- **Cleanup.** Adopted: details always goes to `whereami`, the arm reads in both pages go, and the options screen stays
-  behind the link (or goes, if deadline use fell). Reverted, inconclusive or stopped: the two arm reads, the link and
-  the tests go, then `ux:experiment close give-skip-options-screen --cleanup-pr=<url>`.
-
-### An app page on arrival, on phones
-
-`mobile-web-app-interstitial` tests whether a full-screen page asking the member to install the app, shown on
-arrival from a phone browser, gets the app installed. The app gives members notifications of replies, which email
-does not.
-
-- **Who.** A first page view from a phone browser, in arm `b`. The arm is read in `onMounted` of
-  `AppInterstitial.vue` (mounted in `LayoutCommon`, outside the `d-none` block that holds the modals, because it is
-  drawn in place), and only when every rule in `composables/useAppInterstitial.js` says it could show. So a member
-  who would never see it is never counted, and the arm is read at most once per page view. The server never renders
-  it (the component is in `client-only`), so there is no flash and search engines see the page as it was.
-- **What counts as a phone.** The user agent says iPhone or iPod, or Android with `Mobile`, and the window is 767
-  pixels wide or less. Android tablets leave `Mobile` out and an iPad says iPad, so tablets are not shown it. Anyone
-  else on a phone-sized window (a Windows phone, a narrow desktop window) has no store to send to, so is left out.
-- **Never shown.** In the app (the mobile store's `isApp`), on ModTools, to crawlers (`bot`, `crawl`, `spider`,
-  `slurp`, `lighthouse`, `pagespeed`, `facebookexternalhit`, `preview`), on a link carrying a login key (`?k=`), and
-  on these pages and everything under them: `/unsubscribe`, `/forgot`, `/marketing-optout`, `/merge` and `/chats`
-  (reached from an email to finish something); `/give`, `/ask`, `/post`, `/donate`, `/donated` and `/giftaid` (partway
-  through posting, or back from a payment); `/privacy`, `/terms`, `/disclaimer`, `/mydata` and `/security` (legal);
-  and `/mobile` (already about the app). The list is `EXCLUDED` in the composable.
-- **Once, then 30 days.** The visit is recorded in `localStorage` (`freegle_app_interstitial_seen`) when the arm is
-  read, **in both arms**, so control is counted on the same schedule as the variant. With `localStorage` blocked it
-  falls back to `sessionStorage` (once a session), and with neither, to the page view. Every storage call is in a
-  `try`.
-- **Telemetry.** `app_interstitial_shown`, `app_store_click` and `app_interstitial_dismissed` (with `how`:
-  `continue` or `escape`), each an `action()` with `platform` and `variant: experimentVariant()`, so they can be
-  split by arm. Without `variant` the batch cannot count them.
-- **Measure.** `primary_event` is `app_store_click`, listed in `UxExperimentService::PRIMARY_EVENTS` and in
-  `primaryEvents` in `iznik-server-go/ux/experiments.go`. The engine reads an event **per start of the experiment's
-  funnel**, and arrival is not a funnel, so the rate is store clicks per start of `give`, not per member shown. It is
-  the right direction and the right comparison between arms, and not a conversion rate. Clicks on the store button
-  are all there is: whether the app was installed is not seen by the site.
-- **Guardrails.** `--touches=give,ask,reply` makes the share of members finishing each of those flows a guardrail,
-  read for every member in the arm. That is the engine's way of asking whether arrival hurt what members then did:
-  it cannot tell flows started in the same visit from other visits. The flow the experiment sits on is also one:
-  a change that gets store clicks but stops people finishing a Give is reverted.
-- **Sizing.** `start` takes the funnel's last 7 days from `ux_flow_outcome_daily`, but for an event the base rate has
-  to be given, because the rollup only knows how often the funnel is finished. There is no live figure for store
-  clicks before the page runs, so `0.05` per Give start below is an estimate: replace it from the first day's
-  `app_store_click` count over the Give starts of the same day (`GET /modtools/ux/experiments`, or the Loki
-  `app_store_click` action) before trusting the power check. If `start` refuses for power, raise `--expected-points`
-  only if a bigger effect is believable; otherwise do not run it.
-- **Starting it.** After the PR is deployed and the manifest entry is live, on the batch host. `give` is used here; if
-  another experiment is already running on it, use `ask` or `reply` and the same `--touches`.
-
-  ```bash
-  php artisan ux:experiment create --flow=give --name=mobile-web-app-interstitial \
-    --title="App page on arrival, on phones" \
-    --hypothesis="Members on a phone browser do not know the app sends a notification when someone replies, so a page that says so on arrival gets more of them to install it." \
-    --change="For half of members arriving from a phone browser, a full-screen page offers the Freegle app with a store button and a Continue to the website button. It shows once, then not for 30 days." \
-    --expected="More store button clicks per Give start, with no fewer members finishing a Give, Wanted or reply." \
-    --primary-event=app_store_click --base-rate=0.05 --expected-points=2 \
-    --touches=give,ask,reply --pr=https://github.com/Freegle/Iznik/pull/1865
-  php artisan ux:experiment start mobile-web-app-interstitial
-  ```
-
-- **Cleanup.** Adopted: the arm read in `useAppInterstitial.js` goes, so every eligible phone visit opens the page
-  (decide first whether to keep the 30-day gap, which then has no control to compare with), and the manifest entry
-  goes. Reverted, inconclusive or stopped: `AppInterstitial.vue`, `useAppInterstitial.js`, the `LayoutCommon` line,
-  their tests and the e2e spec go, the `app_store_click` entry stays in the two event lists for the next experiment,
-  then `ux:experiment close mobile-web-app-interstitial --cleanup-pr=<url>`.
-
-### Join without a name
-
-`join-name-optional` tests whether leaving the name box off the Join pane gets more people to finish joining.
-
-- **Who.** Anyone who sees the Join pane of the login modal (`components/LoginModal.vue`, the pane shown when the
-  browser has never logged in or the member chose Join), on the website only. In arm `b` the **Your name**
-  box is not drawn and the signup is sent with no `displayname`. Control is the four-field pane as it was. The
-  server already accepts an empty name (`PutUser`, `iznik-server-go/user/user.go`). It does not stay empty: the
-  first time the member is read, `InventName` makes one from the local part of their email address (tidied by
-  `TidyName`), or a generated name when that is unusable, stores it as `users.fullname` and sets
-  `users.inventedname`. "A freegler" is only the fallback when neither works. So other members see a name taken
-  from the joiner's email address.
-- **Asked later.** Givers choose a real name more often when several people reply (live data, 90 days to
-  2026-10-24: from the third reply on, 19% of real-name repliers were chosen against 14% of invented-name ones,
-  accounts over 30 days old). So an arm `b` signup sets `asknamelater` in the member's settings
-  (`composables/useAskName.js`), and the next time they send a reply or finish a post, `AskNameModal` asks
-  "What's your name?" once it has gone, so the ask never stops either from finishing. Save stores the
-  `displayname` and clears the flag; Not now keeps it, so the next post or reply asks again. Client log events
-  `ask_name_shown`, `ask_name_saved` and `ask_name_skipped` count it. Nobody but an arm `b` joiner has the flag.
-- **Not a sign-in.** `loginNative` takes "no name, an email and a password" on the Join pane for a sign-in typed
-  on the wrong pane and logs the member in. With the box hidden that is not the case, so the check is off in arm `b`.
-  Social sign-in is unchanged in both arms.
-- **Reading the arm.** The arm is read once per page view, after mount, when the modal is open on the Join pane,
-  because reading it counts the member as having seen the variant. In the app the arm is always control, as for
-  every web experiment, so the app keeps the four-field pane.
-- **Also check by hand.** The share of new accounts with `users.inventedname = 1` in each arm, and a sample of
-  those names, so moderators are not handed a flood of names made from email addresses. `users.fullname` is no
-  guide: it is filled with the invented name. And how often each arm's joiners are chosen (`messages_by` or
-  `messages_promises`) on Offers with three or more repliers, where a missing name has been seen to cost them.
-- **Starting it.** After the PR is deployed and the manifest entry is live, on the batch host:
-
-  ```bash
-  php artisan ux:experiment create --flow=login --name=join-name-optional \
-    --title="Join without a name" \
-    --hypothesis="The Join pane asks four things and the name is the only one a member does not need to join, so dropping it removes a place to stall." \
-    --change="For half of members, the Join pane has no Your name box. They join with an email and a password." \
-    --expected="More members who start logging in finish, by 5 points or more." \
-    --expected-points=5 --pr=https://github.com/Freegle/Iznik/pull/1906
-  php artisan ux:experiment start join-name-optional
-  ```
-
-- **Cleanup.** Adopted: the box and the `displayname` go from `LoginModal.vue`, with the `confused` check, and
-  the arm read goes; the ask-later prompt stays for every nameless signup. Reverted, inconclusive or stopped: the arm read, `nameHidden`, `useAskName`,
-  `AskNameModal` and the tests go (members still flagged are simply never asked), then
-  `ux:experiment close join-name-optional --cleanup-pr=<url>`.
-
-### The title as the description on the Wanted details step
-
-`ask-description-optional` tests whether letting the item name stand as the description gets more Wanted posts
-finished. On the phone Wanted flow the details step (`pages/ask/mobile/details.vue`) refuses to go on when
-there is no description and no real photo. Skipping the photo is the main way into that step, so a member
-skips one box and meets another.
-
-- **Who.** A member on the phone version of the Wanted flow with no real photo attached (an AI picture does
-  not count as one). In arm `b`, if the description box is empty (or only a number), pressing Next sets the
-  description to the item name and goes on to the location step. The description box stays visible and
-  optional, and nothing is added to the page. Control is the rule as it was: the red "describe" message.
-- **Short item names.** The compose store (`messageValid`) wants at least 3 characters of description when
-  there is no real photo, so an item name under 3 characters ("TV") still gets the prompt in arm `b`.
-- **Not the desktop and tablet page.** `PostMessageTablet` is one form with photos and details together and its
-  rule is unchanged. The flow events of `ask` count both versions, so a desktop member is counted in arm `b`
-  and sees control, which dilutes the effect. The numbers in the plan already allow for it (`expected_points` 3).
-- **Reading the arm.** The arm is read in `onMounted`, never on the server, and only while no real photo is
-  attached, because reading counts the member as under the rule. A member who arrives with a real photo and
-  removes it is counted then, once.
-- **One Wanted experiment at a time.** Both this and `ask-photos-carry-on` change the no-photo path, so this
-  one starts only after `ask-photos-carry-on` has been stopped.
-- **Measured.** The default for a funnel: finishing `ask` per start, so there is no `--primary-event` and no
-  `--base-rate`. The guardrails are the `ask` and `login` funnels. The quality check is the share of Wanted
-  posts whose body equals the item name in each arm, counted from `messages.textbody` over each arm's window.
-- **Starting it.** After the PR is deployed, the manifest entry is live and `ask-photos-carry-on` has stopped,
-  on the batch host:
-
-  ```bash
-  php artisan ux:experiment create --flow=ask --name=ask-description-optional \
-    --title="The title as the description on the Wanted details step" \
-    --hypothesis="Asking for a description after the member skipped the photo is a wall, and the title already describes a wanted post." \
-    --change="For half of members on the phone version of the Wanted flow with no real photo, pressing Next with the description empty uses the item name as the description and goes on, instead of asking for one." \
-    --expected="More members finish posting a Wanted, by 3 points or more." \
-    --expected-points=3 --touches=ask,login --pr=https://github.com/Freegle/Iznik/pull/1907
-  php artisan ux:experiment start ask-description-optional
-  ```
-
-- **Cleanup.** Adopted: delete the arm read and make the title the fallback for everyone, or drop the rule.
-  Reverted, inconclusive or stopped: the arm read, the `titleStands` branch and the tests go, then
-  `ux:experiment close ask-description-optional --cleanup-pr=<url>`.
-
-### Rating the people you dealt with, on the next visit
-
-`rate-on-return` tests whether asking a member, when they arrive, to rate the people they handed an item over
-with gets more ratings. Ratings are what tells a member whether the person offering them a sofa turns up; in the
-week to 11 October 2026 the poster rated the taker after 35% of handovers (the outcome modal asks them), and the
-taker rated the poster after 5% (nobody asks: the thumbs are in the chat header, on desktop only).
+Ratings are what tells a member whether the person offering them a sofa turns up, and before this the taker
+rated the poster after about 5% of handovers, because nothing asked them.
 
 - **Who the server names.** `GET /user/unrated` (`iznik-server-go/user/unrated.go`) lists the people the
   signed-in member handed over with in the last 14 days, from `messages_by` in either direction, newest first,
   one entry per person and at most five, with the post's item name and whether the member gave or received. A
   `ratings` row from the member to that person, including one whose rating was later taken back, drops them: a
   member who withdrew a rating is not asked again. Deleted users are left out.
-- **When it asks.** On arrival at a page, signed in, on the web, in arm `b`, when the page is not one of the
-  interstitial's excluded pages (mid-flow, legal, `/chats` reached from an email) and the member has not been
-  asked in the last 24 hours on this browser (`freegle_rating_nudge_last`), and no other modal is already open (the
-  microvolunteering ask, say: two modals on arrival would be the experiment measuring itself against a mess, so it
-  stands aside, in both arms, with no arm read and the day not used up). `RatingNudge.vue`, mounted in
-  `LayoutCommon`, fetches the list once per page view; only when there is somebody to rate is the arm read, and
-  the time of the visit recorded, **in both arms**, so a member with nobody to rate is counted in neither and
-  control runs on the same 24-hour clock as the variant. The rules are in `composables/useRatingNudge.js`.
+- **When it asks.** On arrival at a page, signed in, when the page is not mid-flow, legal, or `/chats` reached
+  from an email, the member has not been asked in the last 24 hours on this device (`freegle_rating_nudge_last`),
+  and no other modal is already open. `RatingNudge.vue`, mounted in `LayoutCommon`, fetches the list once per
+  page view. The rules are in `composables/useRatingNudge.js`.
 - **What it shows.** `RatingNudgeModal.vue`: "How did it go?", up to three people, each with their photo, name,
   "You gave them Sofa" or "They gave you Lamp", thumbs up ("Good"), thumbs down ("Not good", which opens the
-  existing reason modal `UserRatingsDownModal`) and Skip. Not now closes it; a tap on the backdrop does not. A
-  person rated or skipped leaves the list; when the list is empty it says Thanks for a second and a half, then closes. Skip is kept for
-  30 days on the browser (`freegle_rating_nudge_skipped`), which is longer than the server looks back, so it
+  reason modal `UserRatingsDownModal`) and Skip. Not now closes it; a tap on the backdrop does not. A person rated
+  or skipped leaves the list; when the list is empty it says Thanks for a second and a half, then closes. Skip is
+  kept for 30 days on the device (`freegle_rating_nudge_skipped`), longer than the server looks back, so it
   means "not for this handover".
 - **Telemetry.** `rating_nudge_shown` (`count`), `rating_nudge_skipped` and `rating_nudge_dismissed` (`how`:
-  `not_now`, `done` or `hidden` for Escape or a navigation; `shown`; `rated`), each with `variant`. The rating
-  itself is `user_rated` (`rating`, `source`), logged by `userStore.rate()` for **every** rating given anywhere
-  on the site, with `variant`, so the arms can be compared on all ratings and not only those from the modal.
-  Taking a rating back is not logged.
-- **Measure.** `primary_event` is `user_rated`, read per start of `chat_outcome`: ratings follow handovers, and
-  that funnel's starts are the nearest thing to a count of handovers the engine has. Finishing `chat_outcome`
-  is the guardrail, with `--touches=chat_outcome,reply,give` so a modal on arrival that puts people off
-  replying or posting is reverted. The read counts the whole site's ratings in each arm, which is the point:
-  the thumbs in the chat header and the outcome modal are still there in both arms.
-- **Sizing.** On 25 October 2026 the live site had about 330 ratings a day, 150 of them imported from
-  TrashNothing, so about 180 given on the site, against about 430 handovers and about 500 `chat_outcome`
-  starts a day. That makes the base rate about 0.4 ratings per start. The unrated pool is about 280 poster
-  sides and 410 taker sides a day; if a tenth of those shown rate, the rate rises by about 14 points, so
-  `--expected-points=10` is believable. Replace the base rate from the first day's `user_rated` count over
-  that day's `chat_outcome` starts before trusting the power check.
-- **Starting it.** The Go API must be deployed first: the frontend calls `GET /user/unrated` on every eligible
-  arrival, and an old API answers 404, which the composable treats as nobody to rate (no arm is read, nothing
-  is counted). Then, on the batch host:
-
-  ```bash
-  php artisan ux:experiment create --flow=chat_outcome --name=rate-on-return \
-    --title="Ask members to rate the people they dealt with, on their next visit" \
-    --hypothesis="Takers almost never rate the person who gave to them because nothing asks; a modal on the next visit naming the people they dealt with gets many more ratings." \
-    --change="For half of signed-in members arriving on the web with an unrated handover in the last 14 days, a modal lists up to three people with thumbs up, thumbs down and Skip. At most once a day." \
-    --expected="Far more ratings per outcome start, with members finishing outcomes, replies and posts as often." \
-    --primary-event=user_rated --base-rate=0.4 --expected-points=10 \
-    --touches=chat_outcome,reply,give --pr=https://github.com/Freegle/Iznik/pull/1921
-  php artisan ux:experiment start rate-on-return
-  ```
-
-- **Reading it by hand.** Beside the engine's read: the share of `user_rated` with `source=rating_nudge`, the
-  thumbs down share in each arm (a flood of thumbs down from people who were never going to rate is a reason
-  not to adopt), `rating_nudge_dismissed` by `how`, and `rating_nudge_skipped` per shown.
-- **Cleanup.** Adopted: the arm read in `useRatingNudge.js` goes and every eligible arrival asks, and the
-  manifest entry goes; `GET /user/unrated` and the `user_rated` event stay. Reverted, inconclusive or stopped:
-  `RatingNudge.vue`, `RatingNudgeModal.vue`, `useRatingNudge.js`, the `LayoutCommon` line, their tests and the
-  e2e spec go; `GET /user/unrated`, `userStore.fetchUnrated()` and the `user_rated` logging and event entries
-  stay for the next experiment; then `ux:experiment close rate-on-return --cleanup-pr=<url>`.
+  `not_now`, `done` or `hidden` for Escape or a navigation; `shown`; `rated`). Every rating given anywhere on the
+  site is `user_rated` (`rating`, `source`), logged by `userStore.rate()`; `source=rating_nudge` marks those from
+  the modal.
 
 ## Experiments in mail, push and the server
 
@@ -1159,7 +824,7 @@ all three agree. What changes is the counting. A flow event in Loki cannot be sp
 the counts come from the database.
 
 Nothing here changes until the config row `ux_server_arms` is `1` and someone starts an experiment. The batch
-switch list holds `familiar-poster` ([familiar-posts-email.md](familiar-posts-email.md)); the Go list holds `interested-button` and `krystal-hosting-ad`, described below.
+switch list is empty; the Go list holds `krystal-hosting-ad`, described below.
 
 **No experiment code in the app build.** An app release takes days to weeks, so a switch shipped in the app cannot be turned on or off quickly. Behaviour in the app that the server decides is fine: a push title, a push's timing or an email chosen on the server per member can be an experiment (`push-posts-title` was stopped on 2026-10-19 because this was misread as "no experiments that reach app members"). See `.claude/rules/conventions.md`.
 
@@ -1231,8 +896,8 @@ wrote the row, and `UxArm::retract` deletes the row of a member and subject, for
 | `chat`, `reply` | `chat_messages.id` |
 | `bell` | `users_notifications.id` |
 | `promise` | `messages_promises.id` |
-| `view` | `messages.id` |
-| `post` | `messages.id`: a new post the member was, or in control would have been, told about; or, in the rows `confirm-reply-post` left, the poster's own eligible offer |
+| `view` | `messages.id`: a post the member opened, in the rows `interested-button` left |
+| `post` | `messages.id`: in the rows `familiar-poster` left, a new post the member was, or in control would have been, told about; in the rows `confirm-reply-post` left, the poster's own eligible offer |
 | `hosting_ad` | `domain_hosting.id`: the member's email domain, when the hosting ad was, or in control would have been, shown |
 
 `detail` holds ids and numbers only. No text, address or copy is ever stored, and a value longer than its
@@ -1251,13 +916,12 @@ no row, so an experiment that changes both mail and the site is measured from it
 counts members per arm and stratum, and the engine does the rest as it does for Loki: the same
 probabilities, the same adopt, revert and inconclusive rules, the same holdout. `ExposureSource` does the
 counting in one grouped query over the cohort above; a subclass says what a conversion and a bad event
-are. Four ship.
+are. Three ship.
 
 | Source | Converted when, within the window of the exposure | Guardrail |
 |---|---|---|
 | `email_click` | the member clicked a link in the email, and it was not the unsubscribe link (that link also sets the click time) | clicking the unsubscribe link in the window, margin 0.3 points. That link opens the unsubscribe page, so it counts members who then do nothing, and a mail client's own Unsubscribe button is not seen (`unsubscribeUrl` in `UnifiedDigest.php`, the `unsubscribe` action of `Click` in `emailtracking.go`) |
 | `active_after` | the member has a `users_active` row in the hour of the exposure or inside the window. The site or app writes one when it loads the member's notifications, which it does when they have something unread or when they open the bell, so a member who visits with nothing unread is not counted, in either arm | turning the daily posts push off, for a push only, margin 0.3 points |
-| `familiar_reply` | the member replied to the post the exposure names (`familiar-poster`) | unsubscribing from any of our mail in the window, margin 0.3 points, because control is sent none of these |
 | `hosting_ad_click` | the member pressed the hosting ad's button within the window (`detail.clicked` on the exposure, written by `POST /user/hostingad`) | `not_back`, the share of members whose last access is not at least an hour after the exposure, margin 2 points |
 
 Opens are never used: they are folded in nightly, and image proxies open mail for people who never looked
@@ -1347,8 +1011,8 @@ is more than 30 days old unless `keep_until` is still ahead. It warns past 14 da
 day 14 lives about 35 days, so set `keep_until` when it is adopted. The scans read the code as the compiler
 does and are tested on sample source, and each test counts the files it read.
 
-A server experiment is listed in Go only: `interested-button` has an entry in `ux.ServerSwitches` and none in the batch
-list, because no batch code reads its arm, and `start` checks the batch list only for mail and push.
+A server experiment is listed in Go only: `krystal-hosting-ad` has an entry in `ux.ServerSwitches` and none in the
+batch list, because no batch code reads its arm, and `start` checks the batch list only for mail and push.
 
 ### The kill switch
 
@@ -1403,49 +1067,27 @@ SysAdmin UX tab.
 
 ### An I'm interested button
 
-`interested-button` tests whether a quick way to say "I'm interested" before writing a reply leads more members to
-reply. It is decided in Go, so the app build carries no switch.
+`interested-button` offered half of signed-in members on the website an **I'm interested** button beside Reply. It
+ran from 7 December 2026 and was adopted on 17 December: 29.2% of the 2,135 members offered it sent a reply within
+7 days, against 26.7% of the 2,091 not offered it (probability 97%), and handovers did not fall. The switch, its
+exposures and its counting code are gone, and every member who may mark a post gets the button, in the app from
+its next release.
+Its page in the Experiments section still shows how many members marked a post and replied
+(`ModSysAdminUxInterestedDetail`, from the stored result).
 
-- **Who.** A signed-in member on the website who opens an Offer or Wanted they could reply to: not their own, not
-  deleted, no outcome, still approved on a community, and neither member a TrashNothing account. Not a request from the
-  app. `GET /message/:id/interested` (`iznik-server-go/message/interested.go`) decides: it looks the arm up with
-  `ux.ExperimentArm` and writes a `view` exposure (subject `messages.id`) for both arms. In the arm `button` the post
-  shows an outlined **I'm interested** button beside Reply (`components/MessageInterested.vue`,
-  `composables/useInterested.js`). In `control` nothing changes.
-- **What a mark does.** `POST /message/:id/interested` writes a `messages_interested` row (one per member and post) and
-  the member sees "Saved. Find it in My Posts." with an Undo. My Posts lists open marks under **Posts you're interested
-  in** with Reply and Remove (`components/MyPostsInterested.vue`, from `GET /message/interested`). That list shows for
-  anyone with a mark, in the app too, so a stop does not hide what a member saved.
+- **Who.** A signed-in member who opens an Offer or Wanted they could reply to: not their own, not deleted, no
+  outcome, still approved on a community, and neither member a TrashNothing account. `GET /message/:id/interested`
+  (`iznik-server-go/message/interested.go`) answers `eligible` and `interested`. An eligible post shows an
+  outlined **I'm interested** button beside Reply (`components/MessageInterested.vue`,
+  `composables/useInterested.js`).
+- **What a mark does.** `POST /message/:id/interested` writes a `messages_interested` row (one per member and post)
+  and the member sees "Saved. Find it in My Posts." with an Undo. My Posts lists open marks under **Posts you're
+  interested in** with Reply and Remove (`components/MyPostsInterested.vue`, from `GET /message/interested`).
 - **The chase-up.** `messages:interested-chaseup` runs hourly. A mark at least 24 hours old and at most 7 days old,
   with no reply from the member to that post, on a post still open and not promised, is named in one email per member
   (`App\Mail\Message\InterestedChaseUp`, a Reply button per post opening the reply pane). Each mark is named once:
   `chasedat` is set when it is mailed, or skipped for a member who cannot be mailed. The hours are
   `freegle.interested.chaseup_after_hours` and `max_age_days`.
-- **Counted.** `interested_reply`: each member once, on their first `view`, once it is 7 days old. Converted: the member
-  sent a reply to any post within 7 days. The guardrail is `fewer_handovers`: the share of members not promised an
-  item or marked as taking one within the window, margin 2 points. The read's `interested` detail counts marks, members
-  who marked, marks followed by a reply to the same post (before and after the chase-up) and chase-ups sent. The
-  Experiments section shows them (`ModSysAdminUxInterestedDetail`).
-- **Starting it.** After the SQL below, the Go API and the batch are deployed, and `ux_server_arms` is `1`:
-
-  ```bash
-  php artisan ux:experiment create --flow=reply --name=interested-button \
-    --title="I'm interested before replying" \
-    --hypothesis="Writing a first reply is a big step, so some members who want an item leave without replying. A one-tap mark and a reminder bring more of them back to reply." \
-    --change="For half of signed-in members on the website, posts show an I'm interested button beside Reply. A mark is listed in My Posts and chased by email a day later while the post is still open." \
-    --expected="More members reply to a post within 7 days, by 1 point or more." \
-    --arms='{"control":[0,49],"button":[50,99]}' \
-    --design='{"channel":"server","source":"interested_reply","window_hours":168,"intake_hours":72,"max_hours":240,"slot":"server:interested-button","expected_points":1}' \
-    --pr=<this PR>
-  php artisan ux:experiment start interested-button
-  ```
-
-- **Cleanup.** Adopted: the arm call and the exposure go from `interested.go` (every eligible member gets the button),
-  the `ux.ServerSwitches` entry and `InterestedReplySource` go. Reverted, inconclusive or stopped: the button, the GET
-  route's arm, the source and the switch entry go. The table, My Posts list and chase-up can stay until no mark is
-  younger than 7 days, then go too.
-
-Production SQL, before deploying: `iznik-batch/database/migrations/2026_10_23_000001_create_messages_interested_table_migration.sql`.
 
 ### A hosting ad for members with a WordPress site
 
