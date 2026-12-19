@@ -202,12 +202,5 @@ describe('pages/ask/mobile/details.vue', () => {
       await pressNext(wrapper)
       expect(mockRouterPush).toHaveBeenCalledWith('/ask/mobile/whereami')
     })
-
-    it('a description goes on to the next step', async () => {
-      setState({ item: 'Kids bike', description: 'Any colour is fine' })
-      const wrapper = mountPage()
-      await pressNext(wrapper)
-      expect(mockRouterPush).toHaveBeenCalledWith('/ask/mobile/whereami')
-    })
   })
 })

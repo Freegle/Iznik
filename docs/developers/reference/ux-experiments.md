@@ -896,8 +896,8 @@ wrote the row, and `UxArm::retract` deletes the row of a member and subject, for
 | `chat`, `reply` | `chat_messages.id` |
 | `bell` | `users_notifications.id` |
 | `promise` | `messages_promises.id` |
-| `view` | `messages.id` |
-| `post` | `messages.id`: a new post the member was, or in control would have been, told about; or, in the rows `confirm-reply-post` left, the poster's own eligible offer |
+| `view` | `messages.id`: a post the member opened, in the rows `interested-button` left |
+| `post` | `messages.id`: in the rows `familiar-poster` left, a new post the member was, or in control would have been, told about; in the rows `confirm-reply-post` left, the poster's own eligible offer |
 | `hosting_ad` | `domain_hosting.id`: the member's email domain, when the hosting ad was, or in control would have been, shown |
 
 `detail` holds ids and numbers only. No text, address or copy is ever stored, and a value longer than its
@@ -1070,7 +1070,8 @@ SysAdmin UX tab.
 `interested-button` offered half of signed-in members on the website an **I'm interested** button beside Reply. It
 ran from 7 December 2026 and was adopted on 17 December: 29.2% of the 2,135 members offered it sent a reply within
 7 days, against 26.7% of the 2,091 not offered it (probability 97%), and handovers did not fall. The switch, its
-exposures and its counting code are gone, and every member who may mark a post gets the button, in the app too.
+exposures and its counting code are gone, and every member who may mark a post gets the button, in the app from
+its next release.
 Its page in the Experiments section still shows how many members marked a post and replied
 (`ModSysAdminUxInterestedDetail`, from the stored result).
 

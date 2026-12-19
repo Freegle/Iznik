@@ -280,19 +280,55 @@ class FamiliarPostsCommandTest extends TestCase
     public function test_a_failed_send_takes_its_posts_off_the_ledger(): void
     {
         $this->mock(EmailSpoolerService::class, function ($m) {
-            $m->shouldReceive('spool')->andThrow(new \RuntimeException('spool full'));
+            // once(): the send is tried, so an empty ledger below means it was taken back, not never written.
+            $m->shouldReceive('spool')->once()->andThrow(new \RuntimeException('spool full'));
         });
         $poster = $this->member();
         $this->chatted($poster, $this->member());
         $this->newPost($poster);
 
+        $failed = null;
         try {
             $this->artisan('messages:familiar-posts')->run();
         } catch (\RuntimeException $e) {
-            $this->assertSame('spool full', $e->getMessage());
+            $failed = $e->getMessage();
         }
 
+        $this->assertSame('spool full', $failed);
+
         $this->assertCount(0, $this->ledger());
+    }
+
+    public function test_ledger_rows_older_than_two_weeks_are_deleted(): void
+    {
+        $poster = $this->member();
+        $friend = $this->member();
+        $old = $this->newPost($poster, ['arrival' => now()->subDays(20)]);
+        $recent = $this->newPost($poster, ['arrival' => now()->subDays(3)]);
+        DB::table('messages_familiar_notified')->insert([
+            ['msgid' => $old->id, 'userid' => $friend->id, 'mailed_at' => now()->subDays(15)],
+            ['msgid' => $recent->id, 'userid' => $friend->id, 'mailed_at' => now()->subDays(3)],
+        ]);
+
+        $this->run_();
+
+        $this->assertSame([(int) $recent->id], $this->ledger()->pluck('msgid')->map(fn ($id) => (int) $id)->all());
+    }
+
+    public function test_a_dry_run_does_not_count_a_member_already_told_about_every_post(): void
+    {
+        $poster = $this->member();
+        $friend = $this->member();
+        $this->chatted($poster, $friend);
+        $post = $this->newPost($poster);
+        DB::table('messages_familiar_notified')->insert(['msgid' => $post->id, 'userid' => $friend->id, 'mailed_at' => now()->subDays(2)]);
+        $other = $this->member();
+        $this->chatted($poster, $other);
+
+        $this->artisan('messages:familiar-posts', ['--dry-run' => true])
+            ->doesntExpectOutputToContain("Would mail member {$friend->id} ")
+            ->expectsOutputToContain("Would mail member {$other->id} about {$post->id}")
+            ->assertExitCode(0);
     }
 
     public function test_a_dry_run_writes_and_sends_nothing(): void
