@@ -66,7 +66,8 @@ run (config row `familiar_posts_cursor`), groups them by member, and for each me
   member is left out, so nobody hears about the same post twice;
 - sends one `FamiliarPosts` email naming the posts that were new to them.
 
-A failed send takes its rows back.
+A failed send takes its rows back. Rows older than 14 days are deleted at the end of each run: the limits look back
+seven days and a run reads at most `window_hours`.
 
 ## The email
 
@@ -80,5 +81,6 @@ unsubscribe category.
 ## Deploying
 
 Run `iznik-batch/database/migrations/2026_12_19_000001_create_messages_familiar_notified_table_migration.sql` on
-production before the batch deploy. It creates the table and copies the last week of the experiment's
-notify-arm exposures into it, so the limits carry on across the change.
+production before the batch deploy, and again straight after it. It creates the table and copies the last week of
+the experiment's notify-arm exposures into it, so the limits carry on across the change; the second run picks up
+the emails the old code sent in between. Both statements are safe to run twice.

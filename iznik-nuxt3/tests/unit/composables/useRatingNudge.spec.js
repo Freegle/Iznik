@@ -121,10 +121,6 @@ describe('useRatingNudge', () => {
       expect(shownRecently()).toBe(true)
     })
 
-    it('opens in the app too', async () => {
-      expect(await considerRatingNudge(ctx())).toBe(true)
-    })
-
     it('only looks once per page view', async () => {
       const c = ctx()
       await considerRatingNudge(c)

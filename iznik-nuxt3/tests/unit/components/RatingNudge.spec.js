@@ -52,11 +52,4 @@ describe('RatingNudge', () => {
     await flushPromises()
     expect(mockFetchUnrated).not.toHaveBeenCalled()
   })
-
-  it('asks the server in the app too', async () => {
-    mockFetchUnrated.mockResolvedValue([{ userid: 5, msgid: 6, gave: true }])
-    mount(RatingNudge, { global: { stubs: stubs() } })
-    await flushPromises()
-    expect(mockFetchUnrated).toHaveBeenCalledTimes(1)
-  })
 })

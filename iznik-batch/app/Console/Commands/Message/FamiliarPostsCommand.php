@@ -45,6 +45,9 @@ class FamiliarPostsCommand extends Command
 
     public const LEDGER = 'messages_familiar_notified';
 
+    /** Ledger rows are needed for the seven-day limit and a run's window, so older ones are deleted. */
+    public const KEEP_DAYS = 14;
+
     public const CURSOR_KEY = 'familiar_posts_cursor';
 
     protected $signature = 'messages:familiar-posts
@@ -95,6 +98,7 @@ class FamiliarPostsCommand extends Command
 
             if (! $dryRun && ! $this->shouldStop()) {
                 DB::table('config')->updateOrInsert(['key' => self::CURSOR_KEY], ['value' => $now->format('Y-m-d H:i:s')]);
+                DB::table(self::LEDGER)->where('mailed_at', '<', $now->copy()->subDays(self::KEEP_DAYS)->format('Y-m-d H:i:s'))->delete();
             }
 
             $prefix = $dryRun ? 'Would ' : '';
@@ -150,8 +154,12 @@ class FamiliarPostsCommand extends Command
         }
 
         if ($dryRun) {
-            $totals['mailed']++;
-            $this->line("Would mail member $member about ".implode(', ', array_keys($posts)));
+            $already = DB::table(self::LEDGER)->where('userid', $member)->whereIn('msgid', array_keys($posts))->pluck('msgid')->map(fn ($id) => (int) $id)->all();
+            $new = array_diff(array_map('intval', array_keys($posts)), $already);
+            if ($new) {
+                $totals['mailed']++;
+                $this->line("Would mail member $member about ".implode(', ', $new));
+            }
 
             return;
         }
