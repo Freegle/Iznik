@@ -913,7 +913,7 @@
 
     {{-- Footer --}}
     <div class="footer">
-      <p class="footer-text">This email was sent with AMP to {{ $user->email_preferred }}</p>
+      <p class="footer-text">This email was sent with AMP to {{ $recipientEmail ?? $user->email_preferred }}</p>
       <p class="footer-links">
         <a href="{{ $settingsUrl }}">Change your email settings</a> &bull;
         <a href="{{ $unsubscribeUrl ?? $userSite . '/unsubscribe' }}">Unsubscribe</a>
