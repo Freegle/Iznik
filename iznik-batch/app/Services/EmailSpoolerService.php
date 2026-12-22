@@ -186,13 +186,14 @@ class EmailSpoolerService
             $email = $prebuilt ?? $this->captureBuiltMessage($mailable);
         } catch (\Throwable $e) {
             if ($this->isPermanentSmtpFailure($e->getMessage())) {
-                $recipient = $this->extractOffendingRecipient($e->getMessage(), $normalizedTo);
+                $recipient = app(SmtpFailureClassifier::class)
+                    ->offendingRecipient($e->getMessage(), array_column($normalizedTo, 'address'));
                 if ($recipient !== null) {
                     app(SmtpFailureClassifier::class)
                         ->recordPermanentBounce($recipient, $e->getMessage());
                 }
 
-                Log::warning('Skipped permanent-failure recipient while spooling and marked as bouncing', [
+                Log::warning('Skipped an email that can never be sent, while spooling', [
                     'mailable' => get_class($mailable),
                     'recipient' => $recipient,
                     'to' => array_column($normalizedTo, 'address'),
@@ -716,6 +717,7 @@ class EmailSpoolerService
             'invalid' => 0,
             'held_by_lockdown' => 0,
         ];
+        $stuck = null;
 
         // Strict priority: every URGENT message is taken before any HIGH, and so
         // on down. Bucketing is done on the FILENAME prefix alone - no file is
@@ -997,30 +999,25 @@ class EmailSpoolerService
                 }
 
                 // Transient failure - check if stuck.
-                $createdAt = \Carbon\Carbon::parse($data['created_at']);
-                // From the earlier time to the later: the other way round is negative, and is never 5.
-                $ageMinutes = (int) $createdAt->diffInMinutes(now());
+                // Counted from the first failure and not from when it was queued: an email can wait
+                // hours behind a digest and then meet one brief failure. (Carbon's diff is from the
+                // earlier time to the later; the other way round is negative.)
+                $data['first_failed_at'] ??= now()->toIso8601String();
+                $failingFor = (int) \Carbon\Carbon::parse($data['first_failed_at'])->diffInMinutes(now());
                 $lastAlertedAt = isset($data['last_alerted_at'])
                     ? \Carbon\Carbon::parse($data['last_alerted_at'])
                     : null;
 
                 // Alert if stuck for 5+ mins and haven't alerted in the last 5 mins.
-                if ($ageMinutes >= 5) {
-                    $shouldAlert = $lastAlertedAt === null
-                        || $lastAlertedAt->diffInMinutes(now()) >= 5;
-
-                    if ($shouldAlert) {
-                        $data['last_alerted_at'] = now()->toIso8601String();
-                        $stats['stuck_alerts']++;
-
-                        Log::error('Email stuck in spool for 5+ minutes - SMTP delivery issue', [
-                            'id' => $data['id'],
-                            'to' => array_column($data['to'], 'address'),
-                            'age_minutes' => $ageMinutes,
-                            'attempts' => $data['attempts'],
-                            'error' => $e->getMessage(),
-                        ]);
-                    }
+                if ($failingFor >= 5 && ($lastAlertedAt === null || $lastAlertedAt->diffInMinutes(now()) >= 5)) {
+                    $data['last_alerted_at'] = now()->toIso8601String();
+                    $stats['stuck_alerts']++;
+                    $stuck ??= [
+                        'id' => $data['id'],
+                        'failing_for_minutes' => $failingFor,
+                        'attempts' => $data['attempts'],
+                        'error' => $e->getMessage(),
+                    ];
                 }
 
                 // Move back to pending for retry.
@@ -1028,6 +1025,12 @@ class EmailSpoolerService
                 rename($sendingPath, $pendingPath);
                 $stats['retried']++;
             }
+        }
+
+        // One report for the pass, not one for each email: when the relay is down every email in the
+        // pass is stuck, for the same reason.
+        if ($stuck !== null) {
+            Log::error('Emails stuck in the spool for 5+ minutes - SMTP delivery issue', ['count' => $stats['stuck_alerts'], 'first' => $stuck]);
         }
 
         return $stats;
@@ -1159,6 +1162,7 @@ class EmailSpoolerService
         if ($data) {
             $data['attempts'] = 0;
             $data['last_error'] = null;
+            unset($data['first_failed_at'], $data['last_alerted_at']);
             file_put_contents($failedPath, json_encode($data, JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE));
         }
 
@@ -1176,6 +1180,7 @@ class EmailSpoolerService
             if ($data) {
                 $data['attempts'] = 0;
                 $data['last_error'] = null;
+                unset($data['first_failed_at'], $data['last_alerted_at']);
                 file_put_contents($file, json_encode($data, JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE));
                 rename($file, $this->pendingDir . '/' . basename($file));
                 $count++;
@@ -1203,32 +1208,22 @@ class EmailSpoolerService
      */
     protected function recordSmtpBounce(array $data, string $errorMessage): void
     {
-        $recipientEmail = $data['to'][0]['address'] ?? null;
+        $recipients = array_column([...$data['to'], ...($data['cc'] ?? []), ...($data['bcc'] ?? [])], 'address');
+        $recipientEmail = app(SmtpFailureClassifier::class)->offendingRecipient($errorMessage, $recipients);
         if ($recipientEmail === null) {
+            Log::error('An email could not be sent because of its sender or reply address', [
+                'id' => $data['id'],
+                'mailable_class' => $data['mailable_class'] ?? null,
+                'from' => $data['from'][0]['address'] ?? null,
+                'error' => $errorMessage,
+            ]);
+
             return;
         }
 
         $traceId = $data['headers']['X-Freegle-Trace-Id'] ?? null;
         app(SmtpFailureClassifier::class)
             ->recordPermanentBounce($recipientEmail, $errorMessage, $traceId);
-    }
-
-    /**
-     * Pick which recipient to flag as bouncing after a permanent build failure.
-     *
-     * Symfony's RfcComplianceException names the offending address in its
-     * message (e.g. Email "x" does not comply with addr-spec of RFC 2822).
-     * Prefer that exact address so one bad recipient in a multi-recipient send
-     * doesn't wrongly flag a valid co-recipient; fall back to the first
-     * recipient when the message doesn't name one.
-     */
-    protected function extractOffendingRecipient(string $errorMessage, array $normalizedTo): ?string
-    {
-        if (preg_match('/Email "([^"]+)"/', $errorMessage, $m)) {
-            return $m[1];
-        }
-
-        return $normalizedTo[0]['address'] ?? null;
     }
 
     /**

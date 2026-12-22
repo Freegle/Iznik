@@ -5,6 +5,9 @@ namespace App\Services\Mail;
 use App\Models\UserEmail;
 use App\Services\Mail\Incoming\BounceService;
 use Illuminate\Support\Facades\Log;
+use Symfony\Component\Mime\Address;
+use Symfony\Component\Mime\Encoder\IdnAddressEncoder;
+use Symfony\Component\Mime\Exception\ExceptionInterface;
 
 /**
  * Classifies SMTP / mailer exceptions and records permanent bounces.
@@ -54,8 +57,14 @@ class SmtpFailureClassifier
         // mail:engage — the address would never deliver, so mark bouncing
         // and skip instead of crashing the per-user loop.
         '/does not comply with addr-spec of RFC 2822/i',
-        // Symfony 7.4.1 and later refuse these themselves. Before, a domain that could not be
-        // converted was cut off ("foo@") and the relay refused it with a 5xx.
+        ...self::UNNAMED_ADDRESS_PATTERNS,
+    ];
+
+    /**
+     * Symfony refusing an address without saying which one. It may be the recipient's, or the From or
+     * Reply-To: a community's own contact address, say, on an email to every member of it.
+     */
+    private const UNNAMED_ADDRESS_PATTERNS = [
         '/cannot be converted to an ASCII representation/i',
         '/Email address contains control characters/i',
     ];
@@ -94,6 +103,47 @@ class SmtpFailureClassifier
             }
         }
         return false;
+    }
+
+    /**
+     * The recipient a permanent failure is about, or null when it is not about any of them. One
+     * permanent bounce stops all mail to a member, so this must never name a member whose own
+     * address is good.
+     *
+     * @param string[] $recipients the addresses the email was going to, the main one first
+     */
+    public function offendingRecipient(string $errorMessage, array $recipients): ?string
+    {
+        // Email "x" does not comply with addr-spec of RFC 2822.
+        if (preg_match('/Email "([^"]+)"/', $errorMessage, $m)) {
+            return $m[1];
+        }
+
+        foreach (self::UNNAMED_ADDRESS_PATTERNS as $pattern) {
+            if (preg_match($pattern, $errorMessage)) {
+                foreach ($recipients as $address) {
+                    if (! $this->canBeAddressed($address)) {
+                        return $address;
+                    }
+                }
+
+                return null;
+            }
+        }
+
+        // The relay's answer, which is about the recipient it was given.
+        return $recipients[0] ?? null;
+    }
+
+    private function canBeAddressed(string $address): bool
+    {
+        try {
+            (new IdnAddressEncoder())->encodeString((new Address($address))->getAddress());
+
+            return true;
+        } catch (ExceptionInterface) {
+            return false;
+        }
     }
 
     public function isTransient(string $errorMessage): bool

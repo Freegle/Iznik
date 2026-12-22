@@ -82,6 +82,20 @@ class SmtpFailureClassifierTest extends TestCase
         $this->fail('Symfony accepted the address');
     }
 
+    public function test_a_failure_is_put_down_to_the_recipient_only_when_it_is_theirs(): void
+    {
+        $good = 'member@example.com';
+        $bad = 'foo@ab--cä.com';
+        $noAscii = 'The domain "ab--cä.com" contains invalid characters and cannot be converted to an ASCII representation.';
+
+        $this->assertSame($bad, $this->classifier->offendingRecipient($noAscii, [$good, $bad]));
+        $this->assertNull($this->classifier->offendingRecipient($noAscii, [$good]), 'it was the sender\'s address');
+        $this->assertNull($this->classifier->offendingRecipient('Email address contains control characters.', [$good]));
+        $this->assertSame('x@', $this->classifier->offendingRecipient('Email "x@" does not comply with addr-spec of RFC 2822.', [$good]));
+        $this->assertSame($good, $this->classifier->offendingRecipient('550 5.1.1 User unknown', [$good, $bad]), 'the relay means the one it was given');
+        $this->assertNull($this->classifier->offendingRecipient('550 5.1.1 User unknown', []));
+    }
+
     public static function addressesThatCannotBeSentTo(): array
     {
         return [
