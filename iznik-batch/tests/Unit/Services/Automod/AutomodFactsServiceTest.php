@@ -84,7 +84,7 @@ class AutomodFactsServiceTest extends TestCase
 
         $this->assertTrue($facts['member_veto']);
         $this->assertTrue($facts['microvol_reject']);
-        $this->assertStringContainsString('microvolunteer', $facts['microvol_reject_detail']);
+        $this->assertStringContainsString('A member said no', $facts['microvol_reject_detail']);
     }
 
     public function test_does_not_veto_microvolunteering_approve(): void

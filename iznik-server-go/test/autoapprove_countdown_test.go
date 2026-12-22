@@ -1373,8 +1373,10 @@ func TestAutoapproveatDecisionMustBeStrictlyLater(t *testing.T) {
 	db.Exec("UPDATE memberships SET ourPostingStatus = NULL WHERE userid = ? AND groupid = ?", poster, groupID)
 	_, modToken := CreateTestSession(t, modID)
 
-	const checked = "2026-10-10 10:00:00"
-	const later = "2026-10-10 10:00:01"
+	// Recent times, on the database's clock: an approve over staleApproveHours old does not count.
+	var checked, later string
+	db.Raw("SELECT DATE_FORMAT(NOW() - INTERVAL 240 SECOND, '%Y-%m-%d %H:%i:%s')").Scan(&checked)
+	db.Raw("SELECT DATE_FORMAT(? + INTERVAL 1 SECOND, '%Y-%m-%d %H:%i:%s')", checked).Scan(&later)
 	msg := CreateTestMessage(t, poster, groupID, prefix+" strictly later", 52.0, -1.0)
 	db.Exec("UPDATE messages_groups SET collection='Pending', arrival=NOW() - INTERVAL 5 MINUTE, contentcheck_checked_at=?, contentcheck_reasons=NULL, autoapprove_hold_until=NULL WHERE msgid=?", checked, msg)
 	db.Exec("UPDATE messages SET editedat = NULL WHERE id = ?", msg)
