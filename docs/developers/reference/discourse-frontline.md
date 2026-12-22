@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - discourse-frontline/Dockerfile
@@ -75,8 +75,10 @@ The service holds no live data, so there is nothing for a hostile post to steal.
 
 The model works as an agent with read-only tools: `forum_search`, `forum_topic` and `kb_search`
 (`src/tools.mjs`), plus `Read`, `Grep` and `Glob` on the exported code tree. A hook in
-`src/llm/agent.mjs` confines reads to that tree and refuses `.git` and `.env` paths. The agent's
-child process gets a named list of environment variables, never the forum key or the API key.
+`src/llm/agent.mjs` confines reads to that tree and refuses `.git` and `.env` paths. The Agent SDK
+also attaches any file named as `@path` in what it is given, with no tool call for the hook to see.
+`agentEnv` switches that off, and `buildUserMessage` puts a space after each `@` in forum text. The
+agent's child process gets a named list of environment variables, never the forum key or the API key.
 `test/boundary.test.mjs` fails if the service gains a way to post to the forum, to reach a
 database, to call another Freegle route, or to start a program outside `src/kb/code.mjs`.
 

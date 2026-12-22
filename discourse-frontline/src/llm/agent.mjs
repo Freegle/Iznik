@@ -46,6 +46,9 @@ export function agentEnv(env = process.env) {
   // A token wins over an API key.
   if (out.CLAUDE_CODE_OAUTH_TOKEN) delete out.ANTHROPIC_API_KEY
   out.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1'
+  // Without this the CLI attaches any file a post names as "@path", before a tool runs and so without
+  // asking the hook below. prompt.mjs breaks up such names as well, in case a later version drops this.
+  out.CLAUDE_CODE_DISABLE_ATTACHMENTS = '1'
   out.CLAUDE_CODE_MAX_RETRIES = '2'
   return out
 }

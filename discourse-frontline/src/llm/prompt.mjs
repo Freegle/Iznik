@@ -131,6 +131,11 @@ export function ago(now, then) {
 // A forum name as it may be shown outside a marker block: the forum only allows these characters.
 const safeName = (s) => String(s ?? '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 60)
 
+// The Agent SDK attaches the file named by an "@path" in its input, before any tool runs, so the hook that
+// confines reads never sees it. A space after the @ stops that. An @ between a letter or digit and
+// another, as in an email address, is left alone: the SDK does not read that as a path.
+const breakAts = (s) => s.replace(/(?<![\w%+-])@(?=\S)|@(?=[^\w\s])/g, '@ ')
+
 /**
  * The part that changes with each post, in a fixed order: the date, the category and
  * title, a note on the writer, how often the helper has replied, the thread, related
@@ -138,12 +143,12 @@ const safeName = (s) => String(s ?? '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0,
  * itself last.
  *
  * Forum text goes between marker lines that carry a random tag made for this call, so a
- * post cannot contain its own closing marker.
+ * post cannot contain its own closing marker, and no "@path" in it can attach a file.
  */
 export function buildUserMessage(ctx) {
   const { post, category, authorInsider, thread = [], helperReplies = 0, related = [], recent = [], supportAddress, now, openSuggestion = null, discardedSuggestion = null } = ctx
   const tag = randomBytes(6).toString('hex')
-  const block = (name, body) => `<<${name} ${tag}>>\n${body}\n<<end ${name} ${tag}>>`
+  const block = (name, body) => `<<${name} ${tag}>>\n${breakAts(body)}\n<<end ${name} ${tag}>>`
   const parts = []
   parts.push(`Today is ${ISO_DAY(now ?? Date.now())}.`)
   parts.push(block('category and topic title', `${oneLine(category)}\n${clip(oneLine(post.topicTitle), 160)}`))

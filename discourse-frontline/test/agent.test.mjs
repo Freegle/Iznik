@@ -121,7 +121,7 @@ test('no model, no account or no quota is ModelUnavailable', async () => {
 
 test('the child process gets only what it needs, and a token wins over an API key', () => {
   const env = agentEnv({ PATH: '/bin', HOME: '/h', LANG: 'C', ANTHROPIC_API_KEY: 'k', CLAUDE_CODE_OAUTH_TOKEN: 't', DB_PASSWORD: 'x', FRONTLINE_API_KEY: 'y', DISCOURSE_API_KEY: 'z', EMPTY: '' })
-  assert.deepEqual(env, { PATH: '/bin', HOME: '/h', LANG: 'C', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_MAX_RETRIES: '2' })
+  assert.deepEqual(env, { PATH: '/bin', HOME: '/h', LANG: 'C', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_ATTACHMENTS: '1', CLAUDE_CODE_MAX_RETRIES: '2' })
   assert.equal(agentEnv({ ANTHROPIC_API_KEY: 'k' }).ANTHROPIC_API_KEY, 'k')
   assert.ok(NEVER.includes('Bash'))
 })

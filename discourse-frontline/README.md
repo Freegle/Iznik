@@ -29,8 +29,10 @@ it keeps a suggestion and again before a person's Send posts it.
 The model works as an agent with read-only tools: `forum_search`, `forum_topic` and `kb_search`
 (`src/tools.mjs`), and `Read`, `Grep` and `Glob` on the exported code tree. Every other built-in
 tool is absent and refused by name. A hook confines reads to the code tree and refuses `.git`
-and `.env` paths. The agent's child process gets a named list of environment variables, never
-the forum key or the API key. Text from a hostile post can make a draft wrong, and that is all
+and `.env` paths. The SDK would also attach any file that a post names as `@path`, without a tool
+call, so that is switched off in its environment and an `@` in forum text is followed by a space
+before the model is given it. The agent's child process gets a named list of environment variables,
+never the forum key or the API key. Text from a hostile post can make a draft wrong, and that is all
 it can do: `src/checks.mjs` tests the draft, the API tests it again, and a person reads it.
 
 Nothing is kept longer than 31 days, in this store or in the API's table.

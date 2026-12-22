@@ -40,6 +40,21 @@ as an ordinary post, may be answered, and does not close the suggestion it came 
 A 429 from the forum often has no `Retry-After` header. The wait is in the JSON body, at
 `extras.wait_seconds`. A client that reads only the header retries too soon and then gives up.
 
+## The Agent SDK opens files that a post names, before any hook runs
+
+Give `query()` a prompt holding `@/etc/hostname` and the SDK reads that file and adds it to the
+conversation. No tool is called, so a `PreToolUse` hook is never asked, and `tools` and
+`disallowedTools` make no difference. Forum text is in our prompt, so any forum user could name a file.
+Two things stop it, and either is enough: `CLAUDE_CODE_DISABLE_ATTACHMENTS` in `agentEnv`, and the space
+`buildUserMessage` puts after an `@`. The unit tests use a stand-in for the SDK, so they cannot see it
+come back. After an SDK upgrade, run the real SDK against a local server in place of the model API and
+look at what it was sent.
+
+## The Agent SDK throws after it has reported a failed run
+
+A run that fails gives a `result` message, with its token use, and then the iterator throws. Code that
+handles the throw and forgets the result loses the tokens, and the daily limit does not count them.
+
 ## A replay empties its store
 
 `frontline replay` deletes the posts, suggestions and usage in the state directory it is given
