@@ -634,6 +634,38 @@ class MicrovolunteeringNotifyServiceTest extends TestCase
         $this->assertStringNotContainsString('could go live', $row->text);
     }
 
+    /**
+     * The cron publishes only on an approve recorded in approve mode, and never a copy a
+     * moderator has sent back, so neither may be announced as about to go live.
+     */
+    public function test_a_shadow_approve_or_a_sent_back_post_keeps_the_plain_wording(): void
+    {
+        config(['freegle.autoapprove.enabled' => true, 'freegle.autoapprove.delay_minutes' => 20]);
+
+        foreach (['shadow decision' => ['shadow', 0], 'sent back' => ['approve', 1]] as $label => [$mode, $needsModerator]) {
+            $group    = $this->createGroup();
+            $reviewer = $this->createUser('Moderate');
+            $this->addMembership($reviewer, $group);
+            $auto = $this->createUser();
+            $this->addMembership($auto, $group);
+            DB::table('memberships')->where('userid', $auto)->where('groupid', $group)->update(['ourPostingStatus' => null]);
+            $autoMsg = $this->createMessage($group, $auto, 'Pending');
+            DB::table('messages_groups')->where('msgid', $autoMsg)
+                ->update(['arrival' => now()->subMinutes(5), 'needs_moderator' => $needsModerator]);
+            DB::table('messages_automod')->insert([
+                'msgid' => $autoMsg, 'groupid' => $group, 'mode' => $mode, 'chart_version' => '5',
+                'verdict' => 'approve', 'end_node' => 'APPROVE', 'reason' => null, 'path' => '[]',
+                'created' => now()->subMinutes(4),
+            ]);
+
+            (new MicrovolunteeringNotifyService())->notifyForMessages();
+
+            $row = DB::table('users_notifications')->where('touser', $reviewer)->where('type', 'Exhort')->first();
+            $this->assertNotNull($row, $label);
+            $this->assertStringNotContainsString('could go live', $row->text, $label);
+        }
+    }
+
     public function test_a_content_check_or_edit_in_the_same_second_as_the_decision_keeps_the_plain_wording(): void
     {
         config(['freegle.autoapprove.enabled' => true, 'freegle.autoapprove.delay_minutes' => 20]);

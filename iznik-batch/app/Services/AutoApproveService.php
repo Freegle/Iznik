@@ -208,7 +208,6 @@ class AutoApproveService
                 // and then batch-approved when the origin-approval log aged out, Discourse 9812/3).
                 $recentLogsChecked = false;
                 $recentLogs = false;
-                $approvedHere = 0;
 
                 foreach ($groupRows as $candidate) {
                     $isRippledIn = (int) ($candidate->rippled_in ?? 0) === 1;
@@ -240,7 +239,6 @@ class AutoApproveService
                             // Only a row the write changed is an approval: a hold bumped mid-run, or
                             // someone else approving first, leaves it Pending.
                             $stats['approved']++;
-                            $approvedHere++;
                         } else {
                             $stats['skipped']++;
                         }
@@ -253,7 +251,7 @@ class AutoApproveService
                 // has finished expanding (the ExpandService tick loop only revisits 'expanding'
                 // posts), so mail any now-reachable immediate members here too. Idempotent and a
                 // no-op for non-rippling posts (the reach gate + ledger in mailNewlyReachedForPost).
-                if (!$dryRun && $approvedHere > 0) {
+                if (!$dryRun) {
                     app(\App\Services\UnifiedDigestService::class)->mailNewlyReachedForPost((int) $msgid);
                 }
             } catch (\Exception $e) {

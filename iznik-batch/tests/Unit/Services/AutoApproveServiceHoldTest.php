@@ -132,6 +132,40 @@ class AutoApproveServiceHoldTest extends TestCase
         ]);
     }
 
+    /**
+     * With both community lists empty the sweep does what it always did, and that includes asking
+     * for the reach mail of every post it looked at. A post already live on one community can
+     * have members its reach has newly come to while another copy of it stays Pending.
+     */
+    public function test_the_sweep_asks_for_reach_mail_for_a_post_it_did_not_approve(): void
+    {
+        config([
+            'freegle.autoapprove.enabled' => '', 'freegle.autoapprove.trial_group_ids' => '',
+            'freegle.automod.shadow_group_ids' => '',
+        ]);
+        [$user, $group, $message] = $this->makeApprovable48h();
+        // A recent log on the post makes the sweep leave it alone.
+        DB::table('logs')->insert([
+            'timestamp' => now(), 'type' => 'Message', 'subtype' => 'Edit',
+            'msgid' => $message->id, 'user' => $user->id,
+        ]);
+        $asked = [];
+        $this->mock(\App\Services\UnifiedDigestService::class, function ($mock) use (&$asked) {
+            $mock->shouldReceive('mailNewlyReachedForPost')->andReturnUsing(function (int $msgid) use (&$asked) {
+                $asked[] = $msgid;
+
+                return 0;
+            });
+        });
+
+        $this->service->process();
+
+        $this->assertDatabaseHas('messages_groups', [
+            'msgid' => $message->id, 'groupid' => $group->id, 'collection' => MessageGroup::COLLECTION_PENDING,
+        ]);
+        $this->assertContains((int) $message->id, $asked);
+    }
+
     private function seedDecision(int $msgid, int $groupid, string $verdict, string $end): void
     {
         MessageAutomod::create([

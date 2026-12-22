@@ -382,19 +382,20 @@ func getPendingMessageChallenge(db *gorm.DB, userID uint64, groupIDs []uint64) *
 	// with anyway. Elsewhere nothing publishes by itself and the queue is oldest first as it
 	// always was.
 	order := "messages_groups.arrival ASC"
+	query := db.Table("messages_groups").
+		Select("messages_groups.msgid").
+		Joins("INNER JOIN messages ON messages.id = messages_groups.msgid").
+		Joins("INNER JOIN `groups` ON groups.id = messages_groups.groupid").
+		Joins("LEFT JOIN microactions ON microactions.msgid = messages_groups.msgid AND microactions.userid = ?", userID)
 	if trial := utils.AutoapproveTrialGroups(groupIDs); len(trial) > 0 {
 		ids := make([]string, len(trial))
 		for i, gid := range trial {
 			ids[i] = strconv.FormatUint(gid, 10)
 		}
+		query = query.Joins("LEFT JOIN memberships poster ON poster.userid = messages.fromuser AND poster.groupid = messages_groups.groupid")
 		order = "(poster.ourPostingStatus IS NULL AND messages_groups.groupid IN (" + strings.Join(ids, ",") + ")) DESC, " + order
 	}
-	err := db.Table("messages_groups").
-		Select("messages_groups.msgid").
-		Joins("INNER JOIN messages ON messages.id = messages_groups.msgid").
-		Joins("INNER JOIN `groups` ON groups.id = messages_groups.groupid").
-		Joins("LEFT JOIN microactions ON microactions.msgid = messages_groups.msgid AND microactions.userid = ?", userID).
-		Joins("LEFT JOIN memberships poster ON poster.userid = messages.fromuser AND poster.groupid = messages_groups.groupid").
+	err := query.
 		Where(pendingWhereSQL, groupIDs, userID, utils.COLLECTION_PENDING).
 		Order(order).Limit(1).Scan(&msg).Error
 

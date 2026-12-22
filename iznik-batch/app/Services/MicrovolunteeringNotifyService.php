@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\Membership;
-use App\Services\AutoApproveCleanService;
+use App\Models\MessageAutomod;
 use App\Services\Automod\AutomodMode;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -91,7 +91,8 @@ class MicrovolunteeringNotifyService
         $msgs = DB::select("
             SELECT messages.id, messages.fromuser, messages_groups.groupid, messages.subject, messages_groups.collection,
                    messages_groups.arrival, poster.ourPostingStatus AS posterstatus,
-                   ma.verdict AS automodverdict, ma.created AS automodcreated,
+                   messages_groups.needs_moderator,
+                   ma.verdict AS automodverdict, ma.mode AS automodmode, ma.created AS automodcreated,
                    messages.editedat AS editedat, messages_groups.contentcheck_checked_at AS checkedat
             FROM messages
             INNER JOIN messages_groups ON messages.id = messages_groups.msgid
@@ -132,7 +133,8 @@ class MicrovolunteeringNotifyService
         $stats['messages_considered'] = count($msgs);
 
         // Posts that will publish by themselves come first: a human look matters most
-        // while the auto-approve wait is still running. Each carries the minutes left.
+        // while the auto-approve wait is still running. Each carries the minutes left. The rest
+        // keep the order they were read in (usort is stable), and with no such post nothing moves.
         $minutesLeft = [];
         foreach ($msgs as $msg) {
             $left = $this->minutesUntilSelfPublish($msg);
@@ -143,7 +145,7 @@ class MicrovolunteeringNotifyService
         usort($msgs, function ($a, $b) use ($minutesLeft) {
             $la = $minutesLeft[$a->id] ?? PHP_INT_MAX;
             $lb = $minutesLeft[$b->id] ?? PHP_INT_MAX;
-            return $la <=> $lb ?: $a->id <=> $b->id;
+            return $la <=> $lb;
         });
 
         // Users who have already recorded a CheckMessage microaction for a message
@@ -215,11 +217,11 @@ class MicrovolunteeringNotifyService
     /**
      * Minutes until a pending post publishes by itself, or null when it will not: only a
      * post from a member with no posting status, on an approve-mode community, that
-     * automated review has approved (a current decision: later than any edit and than the
-     * latest content check) is on that path. A post the review held, or has not decided yet,
-     * waits for a moderator and gets the ordinary wording. The wait runs from the later of
-     * arrival and the decision, as AutoApproveCleanService counts it; the quality sample is
-     * not checked here, hence "could go live". Never below one minute.
+     * automated review has approved in approve mode (a current decision: later than any edit and
+     * than the latest content check) is on that path. A post the review held, or has not decided
+     * yet, or that a moderator sent back, waits for a moderator and gets the ordinary wording. The
+     * wait runs from the later of arrival and the decision, as AutoApproveCleanService counts it;
+     * the quality sample is not checked here, hence "could go live". Never below one minute.
      */
     private function minutesUntilSelfPublish(object $msg): ?int
     {
@@ -231,7 +233,10 @@ class MicrovolunteeringNotifyService
             return null;
         }
 
-        if (($msg->automodverdict ?? null) !== 'approve' || empty($msg->automodcreated)) {
+        if (($msg->automodverdict ?? null) !== MessageAutomod::VERDICT_APPROVE
+            || ($msg->automodmode ?? null) !== MessageAutomod::MODE_APPROVE
+            || empty($msg->automodcreated)
+            || (int) ($msg->needs_moderator ?? 0) === 1) {
             return null;
         }
 
