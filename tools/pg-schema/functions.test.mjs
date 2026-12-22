@@ -428,6 +428,7 @@ test('the aggregates this file defines can run in parallel, and loading the file
       WHERE p.pronamespace = 'public'::regnamespace AND p.proargtypes[0] IN ('boolean'::regtype, 'jsonb'::regtype) ORDER BY 1;`,
   ).trim().split('\n').map((l) => l.split('\t'))
   assert.deepEqual(out, [
+    ['max(boolean)', 's', 'int4larger', 'sql'],
     ['max(jsonb)', 's', 'iznik_jsonb_max_step', 'sql'],
     ['min(jsonb)', 's', 'iznik_jsonb_min_step', 'sql'],
     ['sum(boolean)', 's', 'int8pl', 'plpgsql'],

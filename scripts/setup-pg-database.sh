@@ -102,6 +102,11 @@ build() {
     return 1
   fi
   tables=$($PG_PSQL -d "$db" -X -q -At -c "SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace AND relname <> 'spatial_ref_sys'")
+  # psql succeeds when nothing reaches it, so a load that was cut off before it began looks like a good one.
+  if [ "${tables:-0}" = "0" ]; then
+    echo "PostgreSQL database ${db} has no tables after the baseline was loaded: FAILED"
+    return 1
+  fi
   echo "PostgreSQL database ${db} ready (${tables} tables)"
 }
 
