@@ -1168,7 +1168,9 @@ func TestAutoapproveatStopsForASendBackElsewhereAndAFinishedPost(t *testing.T) {
 	db.Exec("UPDATE messages_groups SET contentcheck_checked_at = NOW() - INTERVAL 8 HOUR WHERE msgid = ? AND groupid = ?", msg, trial)
 	db.Exec("UPDATE messages_automod SET created = NOW() - INTERVAL 7 HOUR WHERE msgid = ?", msg)
 	assert.Nil(t, getAutoapproveatField(t, msg, trial, modToken), "a stale approve is not a promise")
+	db.Exec("UPDATE messages_groups SET contentcheck_checked_at = NOW() - INTERVAL 4 MINUTE WHERE msgid = ? AND groupid = ?", msg, trial)
 	db.Exec("UPDATE messages_automod SET created = NOW() - INTERVAL 3 MINUTE WHERE msgid = ?", msg)
+	assert.NotNil(t, getAutoapproveatField(t, msg, trial, modToken), "decided again: the countdown shows")
 
 	for _, outcome := range []string{utils.OUTCOME_TAKEN, utils.OUTCOME_RECEIVED, utils.OUTCOME_WITHDRAWN, utils.OUTCOME_EXPIRED} {
 		db.Exec("DELETE FROM messages_outcomes WHERE msgid = ?", msg)

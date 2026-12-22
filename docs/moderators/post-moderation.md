@@ -148,8 +148,9 @@ ModTools looks as it did before post-moderation: no countdown on Pending, no Che
 or badge, no post-moderation help text, and no automated review line or its explanation.
 The one change you will see on every community is how the notices on a pending post are
 drawn (flagged words, no location, a bulk clearance and the like): they were made
-consistent, with the same colours for the same seriousness. Their wording and the buttons
-beside them are unchanged. Three effects reach a community that is not in the trial:
+consistent, with the same colours for the same seriousness, and the two notices about a
+missing location became one. Their wording and the buttons beside them are otherwise
+unchanged. Three effects reach a community that is not in the trial:
 
 - **Posts from participating communities can ripple in.** This is the substantive one.
   A post that auto-published on a trial community, with no human look, can spread to
