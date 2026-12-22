@@ -156,7 +156,7 @@ export const SETTINGS_INDEX = [
     sectionLabel: 'Features for Members',
     label: 'Expire posts',
     description:
-      'Posts will be considered as expired (i.e. no longer available) after the greater of this number of days and the maximum duration of autoreposts (i.e. max * repost time). Set to 0 to use the default of 30 days. Max 90 days.',
+      'Posts will be considered as expired (i.e. no longer available) after the greater of this number of days and the time autoreposts take to run out. Set to 0 to go by autoreposts alone. Max 90 days.',
   },
   {
     id: 'community-reposts',
