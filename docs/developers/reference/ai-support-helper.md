@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-18
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - claude-agent-sdk/support-agent.js

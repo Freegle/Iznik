@@ -153,6 +153,17 @@ class XeroCommandsTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_unmatched_lists_a_gift_in_another_currency_and_says_why(): void
+    {
+        $row = $this->unmatchedRow();
+        $row->update(['outcome' => XeroBankTransaction::FOREIGN_CURRENCY]);
+
+        // One expectation for the line: a line of output only ever satisfies one.
+        $this->artisan('xero:import-donations --unmatched')
+            ->expectsOutputToContain('not in pounds')
+            ->assertSuccessful();
+    }
+
     public function test_link_matches_by_hand(): void
     {
         $row = $this->unmatchedRow();
