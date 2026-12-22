@@ -19,6 +19,29 @@ class ChatSpamServiceTest extends TestCase
         $this->service = new ChatSpamService();
     }
 
+    /**
+     * The probable-spammer query forces chat_messages' date index: without it the optimiser
+     * ranges over every message ever reviewed. A hint names an index, so it fails outright if
+     * the index is renamed or dropped; this pins both the hint and the index.
+     */
+    public function test_auto_mark_spam_reads_chat_messages_by_its_date_index(): void
+    {
+        $indexes = collect(\Illuminate\Support\Facades\Schema::getIndexes('chat_messages'))->pluck('name');
+        $this->assertContains('date', $indexes, 'chat_messages must keep an index named date');
+
+        $sql = [];
+        DB::listen(function ($query) use (&$sql) {
+            $sql[] = $query->sql;
+        });
+
+        $this->service->autoMarkSpam(true);
+
+        $this->assertNotEmpty(
+            array_filter($sql, fn ($s) => str_contains($s, 'FROM chat_messages FORCE INDEX (date)')),
+            'the probable-spammer query should force the date index'
+        );
+    }
+
     // -------------------------------------------------------------------------
     // warnInnocentUsers
     // -------------------------------------------------------------------------
