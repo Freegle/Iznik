@@ -837,14 +837,14 @@
           <b-alert
             v-if="contextGroup?.collection === 'Pending'"
             variant="info"
-            show
+            :model-value="true"
           >
             <v-icon icon="info-circle" /> Post now in <em>Pending</em>.
           </b-alert>
           <b-alert
             v-if="contextGroup?.collection === 'Approved'"
             variant="info"
-            show
+            :model-value="true"
           >
             <v-icon icon="info-circle" /> Post now in <em>Approved</em>.
           </b-alert>

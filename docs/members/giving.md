@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-19
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/give/**
@@ -57,9 +57,6 @@ reply, you pick someone, and they collect. This guide walks through the whole th
 On a phone the steps are the same but split into photo, details, options and location
 screens. The photo screen has an **Add Photos** button. You do not need a photo to carry
 on: below the button is a small **Skip** link, which takes you to the details screen.
-After the details screen, some members (while a change is being tried) go straight to the
-location screen. They have a **Delivery or a deadline?** link under the postcode box, which
-opens the options screen. Everyone else sees the options screen first, as described above.
 
 Occasionally, when Freegle is dealing with a wave of spam, new posts are held back for a
 while before they appear. Yours is not lost: it goes through the usual checks once the
@@ -112,7 +109,9 @@ From My Posts, or from the post itself, you can:
 - **Promise** the item to a particular person, so others know it is spoken for. If it
   falls through, you can undo this ("renege") and offer it to someone else.
   The reminder emails about your post have a Mark as Promised button for offers, which opens the Promise window for you.
-- **Edit** the post if you got a detail wrong.
+- **Edit** the post if you got a detail wrong. Some communities do not let a member who is
+  moderated there change the words or photos of a live post. Edit is then not offered, and
+  the number left and the deadline can still be changed from the deadline email.
 - **Edit and resend** to freshen it up.
 - **Repost** to bump it back to the top.
 

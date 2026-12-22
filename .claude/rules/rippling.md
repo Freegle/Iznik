@@ -277,6 +277,12 @@ Opening the Pending queue holds every Pending copy it can show on the trial comm
 for at least ten more minutes (`autoapprove_hold_until`, extend-only), not just the page fetched, so
 nothing publishes under a moderator who has the queue open.
 
+## A count of held replies must leave out the photos
+
+Each photo sent with a held reply has its own `rippling_held_replies` row, on the reply's hold
+time, so a plain `COUNT(*)` counts a reply with two photos three times. No error, a plausible
+bigger number. A count of held replies leaves out rows whose chat message is of type Image.
+
 ## See also
 
 - `.claude/rules/tests-and-ci.md` - a reach row inserted in a test needs its bounding geometry.

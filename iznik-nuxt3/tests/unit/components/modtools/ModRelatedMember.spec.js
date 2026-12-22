@@ -497,6 +497,40 @@ describe('ModRelatedMember', () => {
     })
   })
 
+  describe('when the server refuses', () => {
+    function refusal(message) {
+      const e = new Error('API Error PUT /merge -> status: 403')
+      e.response = { status: 403, data: { message } }
+      return e
+    }
+
+    it('says why on the card and keeps the pair', async () => {
+      setupData()
+      mockMemberStore.askMerge.mockRejectedValue(
+        refusal('Ask Support to merge these two.')
+      )
+      const wrapper = mountComponent()
+      await wrapper.vm.ask()
+      await flushPromises()
+
+      const alert = wrapper
+        .findAll('.alert')
+        .find((a) => a.attributes('data-variant') === 'danger')
+      expect(alert.text()).toBe('Ask Support to merge these two.')
+      expect(wrapper.emitted('processed')).toBeFalsy()
+    })
+
+    it('lets any other failure through to the general error handling', async () => {
+      setupData()
+      const e = new Error('API Error PUT /merge -> status: 500')
+      e.response = { status: 500, data: {} }
+      mockMemberStore.askMerge.mockRejectedValue(e)
+      const wrapper = mountComponent()
+
+      await expect(wrapper.vm.ask()).rejects.toBe(e)
+    })
+  })
+
   describe('ignore method', () => {
     it('calls memberStore.ignoreMerge with correct params', async () => {
       const { pair } = setupData()

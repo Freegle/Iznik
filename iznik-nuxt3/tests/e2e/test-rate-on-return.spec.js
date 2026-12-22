@@ -1,20 +1,16 @@
 /**
- * Experiment rate-on-return: on arrival, a signed-in member in arm 'b' who handed an item over in the
- * last 14 days and has not rated the other person is asked to, in a modal; control sees nothing. Shown
- * at most once a day on a browser.
+ * On arrival, a signed-in member who handed an item over in the last 14 days and has not rated the
+ * other person is asked to, in a modal. Shown at most once a day.
  *
- * The arm is forced by serving the live config (GET /config/ux_experiments) ourselves and seeding the
- * copy the page keeps in localStorage (composables/useExperiment.js). Who to rate comes from
- * GET /user/unrated; the first part of the test serves that too, naming a real member (the one who
- * replied to the post), so the thumbs up goes to the real API. The last part lets the real endpoint
- * answer: this member handed nothing over, so nothing is asked.
+ * Who to rate comes from GET /user/unrated; the first part of the test serves that, naming a real
+ * member (the one who replied to the post), so the thumbs up goes to the real API. The last part
+ * lets the real endpoint answer: this member handed nothing over, so nothing is asked.
  */
 
 const { test, expect } = require('./fixtures')
 const { timeouts } = require('./config')
 const { loginViaHomepage, logoutIfLoggedIn } = require('./utils/user')
 
-const EXPERIMENT = 'rate-on-return'
 const PATH = '/browse'
 
 function cors(route) {
@@ -25,28 +21,15 @@ function cors(route) {
 }
 
 /**
- * Serve a live config in which every browser lands in `arm`, seed the stored copy to match, and
- * forget the day gate and any skips, so the arrival under test is a first one.
+ * Forget the day gate and any skips, so the arrival under test is a first one.
  */
-async function forceConfig(page, arm) {
-  const config = {}
-  if (arm) {
-    config[EXPERIMENT] = {
-      arms: { [arm]: [0, 99] },
-      until: Math.floor(Date.now() / 1000) + 3600,
-    }
-  }
-
-  // The init script runs on every document, so the day gate and the skips are cleared once per
-  // call (marked by `stamp`), not on every arrival: a later arrival must see the gate the first
-  // one set.
+async function resetGate(page) {
+  // The init script runs on every document, so the gate and the skips are cleared once per call
+  // (marked by `stamp`), not on every arrival: a later arrival must see the gate the first one set.
   const stamp = String(Date.now())
   await page.addInitScript(
-    ({ config, stamp }) => {
+    ({ stamp }) => {
       try {
-        Object.keys(localStorage)
-          .filter((k) => k.startsWith('freegle_ux_arm:'))
-          .forEach((k) => localStorage.removeItem(k))
         const marker = 'freegle_rate_on_return_test_' + stamp
         if (!localStorage.getItem(marker)) {
           localStorage.setItem(marker, '1')
@@ -54,27 +37,11 @@ async function forceConfig(page, arm) {
           localStorage.removeItem('freegle_rating_nudge_skipped')
           sessionStorage.removeItem('freegle_rating_nudge_last')
         }
-        localStorage.setItem(
-          'freegle_ux_experiments',
-          JSON.stringify({ fetchedAt: Date.now(), config })
-        )
       } catch {
-        // No storage: the route below still serves the config.
+        // No storage: nothing to clear.
       }
     },
-    { config, stamp }
-  )
-
-  await page.unroute('**/config/ux_experiments*')
-  await page.route('**/config/ux_experiments*', (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      headers: cors(route),
-      body: JSON.stringify([
-        { key: 'ux_experiments', value: JSON.stringify(config) },
-      ]),
-    })
+    { stamp }
   )
 }
 
@@ -101,8 +68,8 @@ async function arrive(page) {
   })
 }
 
-test.describe('rate-on-return', () => {
-  test('arm b is asked on arrival, a thumbs up reaches the server, and a day passes before the next ask', async ({
+test.describe('rating-nudge', () => {
+  test('a member is asked on arrival, a thumbs up reaches the server, and a day passes before the next ask', async ({
     page,
     testEmail,
     getTestEmail,
@@ -112,14 +79,14 @@ test.describe('rate-on-return', () => {
   }) => {
     test.setTimeout(timeouts.background * 4)
 
-    const uniqueItem = `rate-on-return-${Date.now()}-${Math.random()
+    const uniqueItem = `rating-nudge-${Date.now()}-${Math.random()
       .toString(36)
       .substr(2, 5)}`
 
     const result = await postMessage({
       type: 'OFFER',
       item: uniqueItem,
-      description: `rate-on-return test post at ${new Date().toISOString()}`,
+      description: `rating-nudge test post at ${new Date().toISOString()}`,
       email: testEmail,
     })
     expect(result.id).toBeTruthy()
@@ -174,8 +141,8 @@ test.describe('rate-on-return', () => {
     const takerId = Number(await ratings.getAttribute('data-debug-id'))
     expect(takerId).toBeGreaterThan(0)
 
-    // Arm b, and the server says this member gave the item to the taker.
-    await forceConfig(page, 'b')
+    // The server says this member gave the item to the taker.
+    await resetGate(page)
     await serveUnrated(page, [
       {
         userid: takerId,
@@ -227,15 +194,9 @@ test.describe('rate-on-return', () => {
     await page.waitForTimeout(3000)
     await expect(nudge(page)).toHaveCount(0)
 
-    // Control, on a first arrival, asks nothing.
-    await forceConfig(page, 'control')
-    await arrive(page)
-    await page.waitForTimeout(3000)
-    await expect(nudge(page)).toHaveCount(0)
-
-    // The real endpoint: this member handed nothing over, so arm b has nobody to ask about.
+    // The real endpoint: this member handed nothing over, so there is nobody to ask about.
     await page.unroute('**/user/unrated*')
-    await forceConfig(page, 'b')
+    await resetGate(page)
     const unrated = page.waitForResponse(
       (r) => r.url().includes('/user/unrated'),
       { timeout: timeouts.api.default }

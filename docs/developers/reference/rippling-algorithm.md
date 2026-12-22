@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-19
 covers:
   - iznik-batch/app/Services/Ripple/**
   - iznik-batch/tests/Unit/Services/Ripple/ResumedReachTest.php
@@ -1408,6 +1408,11 @@ Releases are counted by reason - `released_covered`, `released_delayed`, `releas
 invisible: every release looks the same in a single counter, so there would be no way to tell
 whether the new exit is doing anything.
 
+A release also queues the chat push for the reply (`push_notify_chat_message`). The push queued when the
+reply was processed was dropped while it was held, so without this the poster was emailed but not pushed.
+It also reopens a chat the poster had closed: while the reply is held the chat stays closed, because there is
+nothing new to show, and a hold that is dropped reopens nothing.
+
 ### 7b. Relevance ranking (browse feed AND digest - same engine)
 
 The browse/Nearby feed is **not** reverse-chronological. Both it and the unified digest order
@@ -1528,9 +1533,11 @@ one community in either direction (§4a), set only via `php artisan ripple:opt-o
   (§5: stamp while cap-paused, lifetime accumulator once resumed or settled). Bounds
   maintained in the same statements as the polygon writes; prod schema migrated via
   `ripple:migrate-reach-bounds-schema` (shadow copy + swap).
-- `rippling_held_replies` - one row per reply held for being outside the reach, with `dueat`
-  (§7a) and `releasedat`. Two similar names, one letter apart: `dueat` is when it becomes
-  due, `releasedat` is when it actually went.
+- `rippling_held_replies` - one row per reply held for being outside the reach, and one for
+  each photo sent with a held reply, which carries the reply's hold time so it is released or
+  dropped with it. Each row has `dueat` (§7a) and `releasedat`, two similar names one letter
+  apart: `dueat` is when it becomes due, `releasedat` is when it actually went. A count of held
+  replies leaves out rows whose chat message is an Image.
 - `messages_groups.rippled_in = 1` - marks a rippled-in copy (vs the origin membership).
   It is also how the post's **home groups** are identified, and they are a SET: `HomeGroups`
   (`iznik-server-go/message/message.go`) is every `rippled_in = 0` row, and
@@ -1580,7 +1587,7 @@ one community in either direction (§4a), set only via `php artisan ripple:opt-o
   an ordinary member?" now read `rippled = 0 AND implicit = 0`, so a TrashNothing placement is
   not one: the established-member test (`rippling/attribution.go`, `metrics.go`, `analytics.go`,
   `ReplyAttributionBackfillService`), `PosterMessagingGroups`, the chat reach check in
-  `chat/chatmessage.go`, the story feeds, the birthday appeal, the re-engagement sign-off and the
+  `chat/chatmessage.go`, the story feeds, the birthday appeal, the volunteers named in the onboarding tips and the
   "seen on many groups" check. `rippled` itself is still written alongside `implicit` until it is retired.
 - `memberships.added_origin` (also on `memberships_history`) takes over the fixed half: how the
   row was created (`rippled` for a ripple join, `tn_unaddressed` for a TrashNothing placement,
@@ -1760,6 +1767,9 @@ grids are already on the same lattice - no resampling, no reprojection, and no a
 for two implementations to disagree about. If anything about the cell path fails, the
 column is set NULL and the reader falls back; it is never left holding a stale grid,
 because a stale grid is *more* permissive than the polygon it disagrees with.
+A reach wholly inside the rejecting group, on a post that is still live, is kept as an empty grid
+with its `rejected_groups` rather than deleted, so the expander does not start a fresh reach that
+ripples back into the refusing community.
 
 **`outer_bound` and `inner_bound` survive the drop** - still GEOMETRY, still spatially
 indexed, still derived MySQL-side in the same statement that writes the reach. They are
@@ -1851,7 +1861,7 @@ Where each question is answered once the columns are gone:
 | Map overlay, reach and rings | `POST /v1/reach/vectorize` - the grid traced back to a boundary, at a display tolerance |
 | Sandwich bounds after a write or clip | Derived from the traced grid; fallback is the grid's header bbox |
 | Which groups a reach touches (clip, retraction, crosspost count) | `POST /v1/groups/intersecting` - grid-vs-grid `Intersects`/`Within` on the shared lattice |
-| The rejection clip | `Subtract` on two grids; the row is deleted when nothing is left |
+| The rejection clip | `Subtract` on two grids; when nothing is left the row stays with an empty grid while the post is live, and is deleted once it is not |
 
 **Tracing is the inverse valve, and lives in one place** for the same reason rasterising
 does. `cellset.ToMultiPolygonWKT` walks the grid's boundary edges, taking the left turn at

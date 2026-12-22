@@ -1,5 +1,12 @@
 # WhatJobs Billable Clicks Growth Plan
 
+Status (2026-12-09): Phase 1a (placement and page tags, #916) and Phase 3 (the follow-up modal, in
+`JobsFollowUpModal.vue`) are shipped. Phase 1b (impression table and beacons), Phase 1c (placement
+statistics page) and Phase 2 (card-style A/B test) are not started: there is no impressions table,
+no impression route and no statistics page in the code. Whether revenue-per-impression work is still
+wanted is an open question for Edward. The WhatJobs feed and click-monitor PRs (#2095, #2097, #2108,
+#2035) are not phases of this plan.
+
 ## 1. The Opportunity and the One Metric
 
 **Revenue-per-impression** (RPI) = SUM(cpc of clicked jobs) / COUNT(jobs shown and viewable) across all placements. This is the metric that connects ad-slot decisions to actual income.
@@ -83,7 +90,7 @@ Both columns are nullable, so old callers (email redirect, pre-deploy web) produ
 
 ---
 
-### Phase 1b - Impression logging (effort M)
+### Phase 1b - Impression logging (effort M) - NOT STARTED (2026-12-09)
 
 **What it does:** Records one row per (session, job, placement) when a job is actually viewable. Together with Phase 1a click data this gives RPI per slot. Metric moved: unlocks the primary metric (revenue-per-impression).
 
@@ -203,7 +210,7 @@ In the Go `/e/d/r/{tracking_id}` redirect handler: when `action='job_click'`, ex
 
 ---
 
-### Phase 1c - Placement performance dashboard (effort S)
+### Phase 1c - Placement performance dashboard (effort S) - NOT STARTED (2026-12-09)
 
 **What it does:** Makes the Phase 1a/1b data visible to the team without requiring raw SQL. Metric moved: enables data-driven slot decisions.
 
@@ -233,7 +240,7 @@ New file `modtools/components/ModSysAdminJobStats.vue`: date-range pickers (reus
 
 ---
 
-### Phase 2 - A/B test: job card presentation style (effort M)
+### Phase 2 - A/B test: job card presentation style (effort M) - NOT STARTED (2026-12-09)
 
 **Depends on:** Phase 1a (placement tags in Loki + logs_jobs) and Phase 1b (impressions table). Without these you cannot compute RPI per arm.
 
@@ -317,7 +324,7 @@ RPI per arm = `revenue / impression_count * 1000`.
 
 ---
 
-### Phase 3 - JobsFollowUpModal (effort M)
+### Phase 3 - JobsFollowUpModal (effort M) - SHIPPED (2026-07-01)
 
 **Depends on:** Phase 1 (attribution), Phase 2 (know which card style to use inside the modal).
 

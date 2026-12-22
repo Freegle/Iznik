@@ -1,6 +1,7 @@
 # Auto-split: how many posts are several items, and how well the splitter does
 
-Measured 2026-11-07 for `plans/token-burn/auto-split-multi-item-posts.md` (tasks 1 and 6).
+Measured 2026-11-07 for the auto-split build, which is described in
+`docs/developers/reference/auto-split.md`.
 Counts only: the posts were read from the live database (read only) and kept outside the
 repository.
 
