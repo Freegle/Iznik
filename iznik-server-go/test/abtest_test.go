@@ -243,10 +243,11 @@ func TestPostABTestActionWithPenceInScore(t *testing.T) {
 	uid := uniquePrefix("ab_pence")
 	t.Cleanup(func() { db.Exec("DELETE FROM abtest WHERE uid = ?", uid) })
 
+	// The pence round up or down at random, so each count so far has a lowest and a highest value.
 	for _, tc := range []struct {
-		score string
-		want  uint64
-	}{{"0.5", 1}, {"1.5", 3}, {"3", 6}} {
+		score         string
+		atLeast, most uint64
+	}{{"0.5", 0, 1}, {"1.5", 1, 3}, {"3", 4, 6}} {
 		body := `{"uid":"` + uid + `","variant":"v","action":true,"score":` + tc.score + `}`
 		req := httptest.NewRequest("POST", "/api/abtest", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -256,6 +257,7 @@ func TestPostABTestActionWithPenceInScore(t *testing.T) {
 
 		var action uint64
 		db.Raw("SELECT action FROM abtest WHERE uid = ? AND variant = 'v'", uid).Scan(&action)
-		assert.Equal(t, tc.want, action, "after score %s", tc.score)
+		assert.GreaterOrEqual(t, action, tc.atLeast, "after score %s", tc.score)
+		assert.LessOrEqual(t, action, tc.most, "after score %s", tc.score)
 	}
 }

@@ -445,17 +445,31 @@ func TestActionScore(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		score *float64
+		roll  float64
 		want  int
 	}{
-		{"none sent", nil, 1},
-		{"zero", f(0), 1},
-		{"negative", f(-3), 1},
-		{"50p", f(0.5), 1},
-		{"£1.50", f(1.5), 2},
-		{"£2.49", f(2.49), 2},
-		{"£10", f(10), 10},
-		{"nonsense", f(1e30), maxScore},
+		{"none sent", nil, 0, 1},
+		{"zero", f(0), 0, 1},
+		{"negative", f(-3), 0, 1},
+		{"50p, low roll", f(0.5), 0.49, 1},
+		{"50p, high roll", f(0.5), 0.5, 0},
+		{"£1.50, low roll", f(1.5), 0.49, 2},
+		{"£1.50, high roll", f(1.5), 0.5, 1},
+		{"whole pounds never round up", f(10), 0, 10},
+		{"nonsense", f(1e30), 0, maxScore},
 	} {
-		assert.Equal(t, tc.want, actionScore(tc.score), tc.name)
+		got := actionScore(tc.score, func() float64 { return tc.roll })
+		assert.Equal(t, tc.want, got, tc.name)
 	}
+}
+
+// Over many donations the count comes to the pounds given.
+func TestActionScoreIsFairToPence(t *testing.T) {
+	const donations = 1000
+	score := 1.5
+	total := 0
+	for i := 0; i < donations; i++ {
+		total += actionScore(&score, func() float64 { return float64(i) / donations })
+	}
+	assert.Equal(t, 1500, total)
 }
