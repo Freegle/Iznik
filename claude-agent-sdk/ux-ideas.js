@@ -24,6 +24,7 @@ const { parseModelJson: parseIdeasJson } = require('./ux-internal')
 const { FLOW_PATHS, IDEAS_SCHEMA, CATEGORIES, SOURCES, buildIdeasPrompt, clip } = require('./ux-ideas-prompt')
 const { deepenHistory } = require('./codebase')
 const { driverMode, billableCostUsd } = require('./auth')
+const { agentEnv, outsideCodebase } = require('./agent-options')
 
 const execFile = promisify(execFileCb)
 
@@ -495,13 +496,17 @@ function sourceOnlyGlob(glob) {
  * name a directory to search, so a search of the whole checkout is not possible by leaving it out.
  * A Grep over a directory must also be limited to source files, by a glob that ends in a source
  * extension or by type js, ts, vue or css, so it cannot return the lines of a non-source file.
+ * What passes those is then held to the support agent's own rule (outsideCodebase), which refuses a
+ * path the CLI would expand ("~", "$", "%") into one these checks cannot see.
  */
 function toolRefusal(toolName, input, codebaseDir = CODEBASE) {
   const i = input && typeof input === 'object' ? input : {}
   const hint = ' Only front-end source under iznik-nuxt3/' + READABLE_DIRS.join(', iznik-nuxt3/') + ' (and iznik-nuxt3/constants.js) may be read.'
 
+  const elsewhere = () => (outsideCodebase(toolName, i, codebaseDir) ? 'That path is not allowed.' + hint : '')
+
   if (toolName === 'Read') {
-    return readablePath(i.file_path, codebaseDir) ? '' : 'That file is not readable.' + hint
+    return readablePath(i.file_path, codebaseDir) ? elsewhere() : 'That file is not readable.' + hint
   }
   if (toolName === 'Grep' || toolName === 'Glob') {
     if (!readablePath(i.path, codebaseDir)) return 'Give a path inside the source directories.' + hint
@@ -513,7 +518,7 @@ function toolRefusal(toolName, input, codebaseDir = CODEBASE) {
     if (toolName === 'Glob' && (typeof i.pattern !== 'string' || i.pattern.includes('..') || i.pattern.startsWith('/'))) {
       return 'That pattern is not allowed.' + hint
     }
-    return ''
+    return elsewhere()
   }
   return 'That tool is not available.'
 }
@@ -564,6 +569,10 @@ async function runIdeasQuery({ prompt, codebaseDir = CODEBASE, queryImpl, timeou
     hooks: { PreToolUse: [{ matcher: 'Read|Grep|Glob', hooks: [guardToolUse(codebaseDir)] }] },
     additionalDirectories: [codebaseDir],
     cwd: codebaseDir,
+    // Only what the CLI needs to run and to reach Claude, as the support agent has: not this container's
+    // database password, forum and error tracker tokens or internal secret. The retries are the CLI's own
+    // number, not the support agent's two: nobody is waiting, and a failed run costs the funnel two days.
+    env: agentEnv({ ...process.env, CLAUDE_CODE_MAX_RETRIES: process.env.CLAUDE_CODE_MAX_RETRIES || '10' }),
     // Reading a flow and following its imports takes many lookups; 30 ran out before an answer.
     // The time limit above is what bounds a run.
     maxTurns: Number(process.env.UX_IDEAS_MAX_TURNS || 150),

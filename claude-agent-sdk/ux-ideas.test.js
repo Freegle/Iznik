@@ -429,6 +429,34 @@ test('generateIdeas assembles the brief and returns validated ideas from structu
   assert.equal(seen.options.outputFormat.schema, IDEAS_SCHEMA)
 })
 
+test('the model run is not given the secrets this container holds', async () => {
+  // The run reads text anybody can write and has file tools, so its process gets only what it needs to reach Claude.
+  const secrets = { UX_INTERNAL_SECRET: 'internal', DB_PASSWORD: 'db', DISCOURSE_API_KEY: 'forum' }
+  const saved = Object.fromEntries([...Object.keys(secrets), 'CLAUDE_CODE_MAX_RETRIES'].map((k) => [k, process.env[k]]))
+  Object.assign(process.env, secrets)
+  delete process.env.CLAUDE_CODE_MAX_RETRIES
+  try {
+    let seen
+    const queryImpl = async function* (arg) {
+      seen = arg
+      yield { type: 'result', subtype: 'success', result: '{}', total_cost_usd: 0 }
+    }
+    await runIdeasQuery({ prompt: 'x', codebaseDir: repo, queryImpl })
+
+    assert.ok(seen.options.env, 'an environment is given, so the whole one is not inherited')
+    assert.equal(seen.options.env.PATH, process.env.PATH)
+    for (const k of Object.keys(secrets)) assert.ok(!(k in seen.options.env), k)
+    // A volunteer waiting for the support agent wants a quick failure. A failed night here costs the funnel
+    // two days, so the run keeps the retries the CLI makes on its own.
+    assert.equal(seen.options.env.CLAUDE_CODE_MAX_RETRIES, '10')
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
+})
+
 test('generateIdeas falls back to parsing a fenced block when there is no structured output', async () => {
   const text = 'Thinking aloud.\n```json\n' + JSON.stringify({ problems: [goodProblem], journey: [], ideas: [goodIdea] }) + '\n```'
   const queryImpl = async function* () {
@@ -530,6 +558,14 @@ test('the model may read front-end source and nothing else in the checkout', asy
   assert.equal(toolRefusal('Glob', { pattern: '**/*.vue', path: 'iznik-nuxt3/components' }, root), '')
   assert.match(toolRefusal('Glob', { pattern: '../../**', path: 'iznik-nuxt3/components' }, root), /pattern/)
   assert.match(toolRefusal('Glob', { pattern: '/etc/*', path: 'iznik-nuxt3/components' }, root), /pattern/)
+  // The CLI expands "~" and shell-style variables before it reads, so a path that holds one can name a file
+  // these checks cannot see. The support agent refuses the same (agent-options.js).
+  for (const pattern of ['~/.claude/**', '~/*', '$HOME/**', '%USERPROFILE%/**']) {
+    assert.notEqual(toolRefusal('Glob', { pattern, path: 'iznik-nuxt3/components' }, root), '', pattern)
+  }
+  assert.notEqual(toolRefusal('Glob', { pattern: '*.vue', path: 'iznik-nuxt3/components/$X' }, root), '')
+  assert.notEqual(toolRefusal('Read', { file_path: 'iznik-nuxt3/components/$X.vue' }, root), '')
+  assert.notEqual(toolRefusal('Grep', { pattern: 'x', path: 'iznik-nuxt3/components/$X.vue' }, root), '')
   assert.match(toolRefusal('Bash', { command: 'cat .env' }, root), /not available/)
 
   const hook = guardToolUse(root)
