@@ -11,6 +11,9 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'promise:extract')]
 class ExtractPromiseDatasetCommand extends Command
 {
+    /** Rooms read at a time. No query is wider than this many ids, so none scans the live tables. */
+    private const ROOMS_PER_PAGE = 500;
+
     protected $signature = 'promise:extract {--since=} {--max-rooms=} {--window=8} {--tolerance=1} {--negatives-per-room=} {--out=storage/promise/dataset.csv}';
 
     protected $description = 'Extract promise dataset from chat rooms';
@@ -30,13 +33,23 @@ class ExtractPromiseDatasetCommand extends Command
             ? Carbon::parse($this->option('since'))
             : now()->subMonths(6);
 
-        $maxRooms = $this->option('max-rooms') ? (int)$this->option('max-rooms') : null;
+        $maxRooms = $this->option('max-rooms') !== null && $this->option('max-rooms') !== ''
+            ? (int)$this->option('max-rooms')
+            : null;
         $window = (int)$this->option('window');
         $tolerance = (int)$this->option('tolerance');
         $negativesPerRoom = $this->option('negatives-per-room') !== null && $this->option('negatives-per-room') !== ''
             ? (int)$this->option('negatives-per-room')
             : null;
-        $outFile = $this->option('out');
+        // A relative path is under iznik-batch wherever the command is run from, so the default is
+        // always the directory git ignores.
+        $outFile = str_starts_with($this->option('out'), '/') ? $this->option('out') : base_path($this->option('out'));
+
+        // Without this, --max-rooms=0 would read as "no limit".
+        if ($maxRooms !== null && $maxRooms < 1) {
+            $this->error('--max-rooms must be at least 1 when given');
+            return 1;
+        }
 
         if ($window < 1) {
             $this->error('--window must be at least 1');
@@ -59,23 +72,6 @@ class ExtractPromiseDatasetCommand extends Command
         if (!is_dir($outDir)) {
             mkdir($outDir, 0700, true);
         }
-
-        // Query User2User chat rooms.
-        // NB: do NOT use ORDER BY RAND() — it filesorts the entire filtered set and
-        // times out the live-DB tunnel on large windows. Use a cheap PK-ordered scan
-        // (most-recent first) and bound the sample with --since / --max-rooms.
-        $query = DB::table('chat_rooms')
-            ->where('chattype', 'User2User')
-            ->where('created', '>=', $since)
-            ->orderBy('id', 'desc');
-
-        if ($maxRooms) {
-            $query->limit($maxRooms);
-        }
-
-        $rooms = $query->get(['id', 'user1', 'user2', 'created']);
-
-        $this->info("Found {$rooms->count()} rooms to process");
 
         // Open CSV file. The dataset is member chat text: keep it readable by the batch user only.
         // The umask makes the file owner-only from the moment it is created, and is put back
@@ -100,105 +96,114 @@ class ExtractPromiseDatasetCommand extends Command
         $skipCount = 0;
         $multiPostSkipCount = 0;
 
-        foreach ($rooms as $room) {
-            // Get the messages the members actually saw, ordered by date. Deleted messages,
-            // messages rejected in review and messages still held for review are left out.
-            $messages = DB::table('chat_messages')
-                ->where('chatid', $room->id)
+        foreach ($this->roomPages($since, $maxRooms) as $rooms) {
+            // The messages both members saw. Left out: deleted, rejected in review, held for review, not
+            // yet processed or dropped by processing, and replies held until the post reaches the replier.
+            $messagesByRoom = DB::table('chat_messages')
+                ->whereIn('chatid', $rooms->pluck('id'))
                 ->where('deleted', 0)
                 ->where('reviewrejected', 0)
                 ->where('reviewrequired', 0)
+                ->where('processingsuccessful', 1)
+                ->whereNotExists(function ($held) {
+                    $held->from('rippling_held_replies as rhr')
+                        ->whereColumn('rhr.chatmsgid', 'chat_messages.id')
+                        ->where('rhr.status', '<>', 'released');
+                })
                 ->orderBy('date', 'asc')
                 ->orderBy('id', 'asc')
-                ->get(['userid', 'type', 'message', 'refmsgid']);
-
-            if ($messages->isEmpty()) {
-                $skipCount++;
-                continue;
-            }
-
-            // Determine post_type and roles
-            $postType = null;
-            $postOwnerId = null;
+                ->get(['chatid', 'userid', 'type', 'message', 'refmsgid'])
+                ->groupBy('chatid');
 
             // A User2User room is one per pair of members, so it can hold chats about
             // several posts. Roles and the promise belong to one post, so a room that
             // refers to more than one is skipped.
-            $refMsgIds = $messages
+            $postIdsByRoom = $messagesByRoom->map(fn($messages) => $messages
                 ->pluck('refmsgid')
                 ->filter(fn($id) => $id !== null)
-                ->unique();
+                ->unique()
+                ->values());
 
-            if ($refMsgIds->count() > 1) {
-                $multiPostSkipCount++;
-                $skipCount++;
-                continue;
-            }
+            $posts = DB::table('messages')
+                ->whereIn('id', $postIdsByRoom->filter(fn($ids) => $ids->count() === 1)->flatten()->unique())
+                ->get(['id', 'type', 'fromuser'])
+                ->keyBy('id');
 
-            if ($refMsgIds->isNotEmpty()) {
-                $post = DB::table('messages')
-                    ->where('id', $refMsgIds->first())
-                    ->first(['id', 'type', 'fromuser']);
+            foreach ($rooms as $room) {
+                $messages = $messagesByRoom->get($room->id);
 
-                if ($post) {
-                    $postType = $post->type; // 'Offer' or 'Wanted'
-                    $postOwnerId = (int)$post->fromuser;
+                if ($messages === null) {
+                    $skipCount++;
+                    continue;
                 }
-            }
 
-            if (!$postType || !$postOwnerId) {
-                $skipCount++;
-                continue;
-            }
+                $postIds = $postIdsByRoom->get($room->id);
 
-            // The post's owner must be one of the two members, or the roles would be wrong.
-            $user1 = (int)$room->user1;
-            $user2 = (int)$room->user2;
-
-            if ($postOwnerId !== $user1 && $postOwnerId !== $user2) {
-                $skipCount++;
-                continue;
-            }
-
-            // Determine GIVER and TAKER
-            // For Offer: owner is GIVER, other user is TAKER
-            // For Wanted: owner is TAKER, other user is GIVER
-            $otherUserId = ($user1 === $postOwnerId) ? $user2 : $user1;
-
-            $giverRole = $postType === 'Offer' ? $postOwnerId : $otherUserId;
-
-            // Map messages to role
-            $mappedMessages = [];
-            foreach ($messages as $msg) {
-                $role = (int)$msg->userid === $giverRole ? 'GIVER' : 'TAKER';
-                $mappedMessages[] = [
-                    'type' => $msg->type,
-                    'role' => $role,
-                    'text' => $msg->message ?? '',
-                ];
-            }
-
-            // Extract dataset rows
-            $rows = $this->extractor->extractRoom(
-                roomId: $room->id,
-                postType: $postType,
-                messages: $mappedMessages,
-                opts: [
-                    'window' => $window,
-                    'tolerance' => $tolerance,
-                    'negativesPerRoom' => $negativesPerRoom,
-                ]
-            );
-
-            foreach ($rows as $row) {
-                fputcsv($fp, $row, escape: '');
-                $totalRows++;
-                if ($row['label'] === 1) {
-                    $totalPositives++;
+                if ($postIds->count() > 1) {
+                    $multiPostSkipCount++;
+                    $skipCount++;
+                    continue;
                 }
-            }
 
-            $successCount++;
+                $post = $postIds->isEmpty() ? null : $posts->get($postIds->first());
+
+                if (!$post || !$post->type || !$post->fromuser) {
+                    $skipCount++;
+                    continue;
+                }
+
+                $postType = $post->type; // 'Offer' or 'Wanted'
+                $postOwnerId = (int)$post->fromuser;
+
+                // The post's owner must be one of the two members, or the roles would be wrong.
+                $user1 = (int)$room->user1;
+                $user2 = (int)$room->user2;
+
+                if ($postOwnerId !== $user1 && $postOwnerId !== $user2) {
+                    $skipCount++;
+                    continue;
+                }
+
+                // Determine GIVER and TAKER
+                // For Offer: owner is GIVER, other user is TAKER
+                // For Wanted: owner is TAKER, other user is GIVER
+                $otherUserId = ($user1 === $postOwnerId) ? $user2 : $user1;
+
+                $giverRole = $postType === 'Offer' ? $postOwnerId : $otherUserId;
+
+                // Map messages to role
+                $mappedMessages = [];
+                foreach ($messages as $msg) {
+                    $role = (int)$msg->userid === $giverRole ? 'GIVER' : 'TAKER';
+                    $mappedMessages[] = [
+                        'type' => $msg->type,
+                        'role' => $role,
+                        'text' => $msg->message ?? '',
+                    ];
+                }
+
+                // Extract dataset rows
+                $rows = $this->extractor->extractRoom(
+                    roomId: $room->id,
+                    postType: $postType,
+                    messages: $mappedMessages,
+                    opts: [
+                        'window' => $window,
+                        'tolerance' => $tolerance,
+                        'negativesPerRoom' => $negativesPerRoom,
+                    ]
+                );
+
+                foreach ($rows as $row) {
+                    fputcsv($fp, $row, escape: '');
+                    $totalRows++;
+                    if ($row['label'] === 1) {
+                        $totalPositives++;
+                    }
+                }
+
+                $successCount++;
+            }
         }
 
         fclose($fp);
@@ -215,5 +220,40 @@ class ExtractPromiseDatasetCommand extends Command
         $this->info("  Output: {$outFile}");
 
         return 0;
+    }
+
+    /**
+     * User2User rooms created since a date, newest first, a page at a time.
+     *
+     * chat_rooms has no index on created, so the date is not in the query: that would scan the table for
+     * the last page. Ids rise with created, so the rooms are read by id until a whole page is too old.
+     *
+     * @return \Generator<int, \Illuminate\Support\Collection>
+     */
+    private function roomPages(Carbon $since, ?int $maxRooms): \Generator
+    {
+        $sinceText = $since->format('Y-m-d H:i:s');
+        $beforeId = null;
+        $left = $maxRooms ?? PHP_INT_MAX;
+
+        while ($left > 0) {
+            $page = DB::table('chat_rooms')
+                ->where('chattype', 'User2User')
+                ->when($beforeId !== null, fn($query) => $query->where('id', '<', $beforeId))
+                ->orderBy('id', 'desc')
+                ->limit(self::ROOMS_PER_PAGE)
+                ->get(['id', 'user1', 'user2', 'created']);
+
+            $recent = $page->filter(fn($room) => $room->created >= $sinceText)->take($left);
+
+            if ($recent->isEmpty()) {
+                return;
+            }
+
+            $beforeId = $page->last()->id;
+            $left -= $recent->count();
+
+            yield $recent;
+        }
     }
 }

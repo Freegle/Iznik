@@ -28,6 +28,12 @@ class PromiseCommandOptionsTest extends TestCase
             ->assertExitCode(1);
     }
 
+    public function test_extract_rejects_zero_max_rooms_rather_than_reading_every_room(): void
+    {
+        $this->artisan('promise:extract', ['--max-rooms' => 0, '--out' => sys_get_temp_dir() . '/promise-opts/out.csv'])
+            ->assertExitCode(1);
+    }
+
     public function test_train_rejects_test_fraction_outside_zero_and_one(): void
     {
         foreach ([0, 1, 1.5, -0.2] as $fraction) {

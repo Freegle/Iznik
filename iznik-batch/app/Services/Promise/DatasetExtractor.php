@@ -61,11 +61,14 @@ class DatasetExtractor
         foreach ($messages as $msg) {
             if (in_array($msg['type'], $eventTypes, true)) {
                 if ($msg['type'] === 'Promised') {
-                    // Promise occurred after realTextIndex-1 (the last turn we processed)
-                    // Only set promise_turn if we've seen at least one real-text turn
-                    if ($realTextIndex > 0) {
-                        $promiseTurn = $realTextIndex - 1;
+                    // A promise before anyone wrote anything has no turn to point at. -1 means "no
+                    // promise", so the rows would be labelled 0 although all of them follow one.
+                    if ($realTextIndex === 0) {
+                        return [];
                     }
+
+                    // Promise occurred after realTextIndex-1 (the last turn we processed)
+                    $promiseTurn = $realTextIndex - 1;
                     break;
                 }
             } elseif (in_array($msg['type'], $realTextTypes, true)) {

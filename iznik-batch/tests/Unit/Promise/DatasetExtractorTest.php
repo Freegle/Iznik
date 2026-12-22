@@ -139,17 +139,8 @@ class DatasetExtractorTest extends TestCase
             opts: ['window' => 8, 'tolerance' => 0, 'negativesPerRoom' => null]
         );
 
-        // 4 real-text turns (0, 1, 2, 3), promise_turn = 2 (last turn before Promised)
-        // Rows with j < 2 should have label 0, rows with j >= 2 should have label 1
-        $beforePromise = collect($rows)->firstWhere('end_turn', '<', 2);
-        $atPromise = collect($rows)->firstWhere('end_turn', '>=', 2);
-
-        if ($beforePromise) {
-            $this->assertEquals(0, $beforePromise['label']);
-        }
-        if ($atPromise) {
-            $this->assertEquals(1, $atPromise['label']);
-        }
+        // 4 real-text turns (0, 1, 2, 3), promise_turn = 2 (last turn before Promised), which is dropped.
+        $this->assertSame([3 => 1, 1 => 0, 0 => 0], array_column($rows, 'label', 'end_turn'));
     }
 
     public function test_drop_within_tolerance()
@@ -235,6 +226,7 @@ class DatasetExtractorTest extends TestCase
         $turns = collect($rows)->pluck('end_turn')->sort()->values()->all();
         $this->assertSame([0, 2], $turns);
     }
+
     public function test_cap_below_one_is_refused()
     {
         $this->expectException(\InvalidArgumentException::class);
@@ -347,15 +339,23 @@ class DatasetExtractorTest extends TestCase
         );
 
         // promise_turn = 3 (last turn before Promised)
-        // Drop |j - 3| <= 1, i.e., j in [2, 3, 4]
-        // Keep j in [0, 1, 5]
-        $this->assertGreaterThan(0, count($rows));
+        // Turns 2 and 3 are dropped. Turn 4 is within the tolerance too, but the last turn is kept.
+        $this->assertSame([4 => 1, 1 => 0, 0 => 0], array_column($rows, 'label', 'end_turn'));
+    }
 
-        // Check for at least one positive and one negative
-        $positives = collect($rows)->filter(fn($r) => $r['label'] === 1);
-        $negatives = collect($rows)->filter(fn($r) => $r['label'] === 0);
+    public function test_a_promise_before_any_text_gives_no_rows()
+    {
+        $rows = $this->extractor->extractRoom(
+            roomId: 136,
+            postType: 'Offer',
+            messages: [
+                ['type' => 'Promised', 'role' => 'GIVER', 'text' => ''],
+                ['type' => 'Default', 'role' => 'GIVER', 'text' => 'Turn 0'],
+                ['type' => 'Default', 'role' => 'TAKER', 'text' => 'Turn 1'],
+            ],
+        );
 
-        $this->assertGreaterThan(0, $positives->count());
-        $this->assertGreaterThan(0, $negatives->count());
+        // Both turns follow the promise. Labelled 0, they would teach the opposite.
+        $this->assertSame([], $rows);
     }
 }
