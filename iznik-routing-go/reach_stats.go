@@ -96,7 +96,7 @@ func computeReachGraphStats(g *Graph, ov *Overlay) reachGraphStats {
 				continue
 			}
 			s.ChainNodes++
-			if ov.OffFromA[v] != offUnusable || ov.OffFromB[v] != offUnusable {
+			if ov.OffRawA(v) != offUnusable || ov.OffRawB(v) != offUnusable {
 				s.DriveChainNodes++
 			}
 		}
