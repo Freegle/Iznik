@@ -12,7 +12,7 @@ Where the work stands, for whoever picks it up next. The plan is
 | `feat/pg-port` | #2053, based on `feat/pg-dual-engine` | Open, not merged. The Go and Laravel conversion, combined. This file is on it. |
 | `feat/pg-port-go`, `feat/pg-port-laravel` | none | The two halves. Both are merged into `feat/pg-port`. Each was green in CI alone. |
 
-Orb 1.1.411 is pinned on these branches.
+Orb 1.1.422 is pinned on this branch. It holds master's orb, the PostgreSQL runs and the fix in #2163.
 
 ## Decisions Edward gave on 2026-11-13
 
