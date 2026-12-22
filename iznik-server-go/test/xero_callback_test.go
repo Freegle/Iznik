@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/freegle/iznik-server-go/xero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -182,4 +183,26 @@ func TestXeroCallback_LinkWorksOnce(t *testing.T) {
 	assert.Equal(t, 400, second)
 	assert.Contains(t, body, "used already")
 	assert.Equal(t, "first", savedXeroCallback(t)["code"])
+}
+
+// A gift from Xero matched to an account that is then merged away follows the member to the
+// account that is kept. Left behind it would name an account that no longer exists, and could
+// never be recorded as a donation.
+func TestMergeMovesXeroBankTransactions(t *testing.T) {
+	prefix := uniquePrefix("merge_xero")
+	db := database.DBConn
+	_, adminToken := mergeAdminSetup(t, prefix)
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
+	require.NoError(t, db.Table("xero_bank_transactions").Create(map[string]interface{}{
+		"xero_id": prefix, "payer_name": "A Donor", "amount": 10, "transaction_date": "2026-12-01",
+		"outcome": "matched", "userid": id1,
+	}).Error)
+	defer db.Exec("DELETE FROM xero_bank_transactions WHERE xero_id = ?", prefix)
+
+	mergeUsers(t, adminToken, id1, id2)
+
+	var userid uint64
+	db.Table("xero_bank_transactions").Select("userid").Where("xero_id = ?", prefix).Scan(&userid)
+	assert.Equal(t, id2, userid)
 }

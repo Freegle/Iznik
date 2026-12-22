@@ -3787,6 +3787,11 @@ func MergeUsersTx(db *gorm.DB, id1, id2, byuser uint64) error {
 	tx.Table("users_comments").Where("byuserid = ?", id1).Update("byuserid", id2)
 	tx.Clauses(clause.Update{Modifier: "IGNORE"}).Table("users_donations").Where("userid = ?", id1).Update("userid", id2)
 	tx.Table("giftaid_asks").Where("userid = ?", id1).Update("userid", id2)
+	// Bank gifts from Xero matched to id1, some still waiting to be recorded as donations. Later gifts
+	// from the same payer follow the member on these rows. Skipped until the table has been created.
+	if tx.Migrator().HasTable("xero_bank_transactions") {
+		tx.Table("xero_bank_transactions").Where("userid = ?", id1).Update("userid", id2)
+	}
 	tx.Clauses(clause.Update{Modifier: "IGNORE"}).Table("users_images").Where("userid = ?", id1).Update("userid", id2)
 	tx.Clauses(clause.Update{Modifier: "IGNORE"}).Table("users_invitations").Where("userid = ?", id1).Update("userid", id2)
 	tx.Clauses(clause.Update{Modifier: "IGNORE"}).Table("users_nearby").Where("userid = ?", id1).Update("userid", id2)
