@@ -515,21 +515,29 @@ class UxIdeasService
 
     /**
      * Take out of a report what a link can carry. A link in a Freegle email holds the member's
-     * persistent auto-login key in its query string (?u=<id>&k=<key>), and a volunteer may paste one
-     * into a post or an issue. The survey scrubber does not know that format, so this runs before it
-     * and does not rest on it. Every web address loses its query string and fragment, and a pair
-     * named like a credential is replaced wherever it is written, with or without an address. If the
-     * text cannot be read the whole of it is dropped, never passed on as it was.
+     * persistent auto-login key, in its query string (?u=<id>&k=<key>) or, for the unsubscribe link, in
+     * its path (/one-click-unsubscribe/<id>/<key>), and a volunteer may paste one into a post or an
+     * issue. The survey scrubber does not know those formats, so this runs before it and does not rest
+     * on it. Every web address loses its query string and fragment, the unsubscribe link loses what
+     * follows its name, a pair named like a credential is replaced wherever it is written, with or
+     * without an address, and so is any unbroken run of 24 or more letters and digits with a digit in
+     * it (a key is 32). If the text cannot be read the whole of it is dropped, never passed on as it was.
      */
     private static function withoutLinkKeys(string $text): string
     {
-        $text = preg_replace('~(https?://[^\s?#]+)[?#]\S*~i', '$1', $text);
-        if ($text === null) {
-            return '';
+        foreach ([
+            '~(https?://[^\s?#]+)[?#]\S*~i' => '$1',
+            '~(/one-click-unsubscribe)/\S*~i' => '$1',
+            '~(?<![A-Za-z0-9_])(?:u|k|key|jwt|token|auth|secret|password|pass|sig)=[^\s&;]*~i' => '[removed]',
+            '~(?<![A-Za-z0-9])(?=[A-Za-z]*[0-9])[A-Za-z0-9]{24,}(?![A-Za-z0-9])~' => '[removed]',
+        ] as $pattern => $with) {
+            $text = preg_replace($pattern, $with, $text);
+            if ($text === null) {
+                return '';
+            }
         }
-        $text = preg_replace('~(?<![A-Za-z0-9_])(?:u|k|key|jwt|token|auth|secret|password|pass|sig)=[^\s&;]*~i', '[removed]', $text);
 
-        return $text ?? '';
+        return $text;
     }
 
     /**

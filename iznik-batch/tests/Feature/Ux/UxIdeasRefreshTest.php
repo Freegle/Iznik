@@ -989,6 +989,27 @@ class UxIdeasRefreshTest extends TestCase
         $this->assertStringNotContainsString($key, json_encode($sent->data()), 'nor does the key reach the helper');
     }
 
+    public function test_a_key_in_the_path_of_a_link_or_on_its_own_is_taken_out_of_a_report(): void
+    {
+        config()->set('freegle.ux.ideas.github_repo', 'Freegle/Iznik');
+        // A made-up key in the form of a real one: 32 hexadecimal digits. The unsubscribe link in the footer of an
+        // email carries it in the path, after the member's number, and it signs in as that member.
+        $key = str_repeat('0fab', 8);
+        $this->routes = ['api.github.com/repos/Freegle/Iznik/issues' => [
+            ['number' => 7, 'title' => "https://www.ilovefreegle.org/one-click-unsubscribe/42913377/$key does nothing"],
+            ['number' => 8, 'title' => "www.ilovefreegle.org/one-click-unsubscribe/42913377/$key) is blank"],
+            ['number' => 9, 'title' => "Login with $key fails in ModSysAdminUxExperimentsBadge.vue"],
+        ]];
+
+        $reports = $this->service([], true, fn (string $text) => $text)->brief('give')['reports'];
+
+        $this->assertStringContainsString('Open issue #7: https://www.ilovefreegle.org/one-click-unsubscribe does nothing', $reports);
+        $this->assertStringContainsString('Open issue #8: www.ilovefreegle.org/one-click-unsubscribe is blank', $reports);
+        $this->assertStringContainsString('Open issue #9: Login with [removed] fails in ModSysAdminUxExperimentsBadge.vue', $reports, 'a long name with no digit is not a key');
+        $this->assertStringNotContainsString($key, $reports);
+        $this->assertStringNotContainsString('42913377', $reports);
+    }
+
     public function test_reports_are_empty_and_nothing_breaks_when_the_sources_fail(): void
     {
         config()->set('freegle.discourse.api_key', 'k');
