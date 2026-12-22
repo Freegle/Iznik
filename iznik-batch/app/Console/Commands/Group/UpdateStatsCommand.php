@@ -17,7 +17,7 @@ class UpdateStatsCommand extends Command
 
     const CRON_TAB_CATEGORY = 'Groups & Chats';
 
-    const CRON_TAB_DESCRIPTION = 'Daily group stats: repost settings, polyindex, activity/funding, mod counts, stats_outcomes';
+    const CRON_TAB_DESCRIPTION = 'Daily group stats: polyindex, activity/funding, mod counts, stats_outcomes';
 
     protected $signature = 'groups:update-stats
                             {--dry-run : Show what would be updated without making changes}';

@@ -369,11 +369,10 @@ So to answer the obvious question: a reposted item effectively **starts rippled*
 does not crawl outwards again from scratch each time.
 
 What the repost does do is lift the item back to the top of **that community's** browse
-list. Reposting runs per community, on each community's own repost interval, so a rippled
-item is kept fresh in each place independently. It does not bounce to the top everywhere
-at once: two communities with different repost settings will repost the same item at
-different times, and each one's copy is refreshed only when that community's own interval
-comes round.
+list. The wait between reposts is the same for every community, but it is counted from when
+the item arrived in each one, so a rippled item is kept fresh in each place independently.
+It does not bounce to the top everywhere at once: a community the item reached later
+reposts its copy later.
 
 The poster's mail is the exception to that. They still get one "Will Repost" reminder and
 one chase-up per cycle for the item as a whole, not one per community, as above.

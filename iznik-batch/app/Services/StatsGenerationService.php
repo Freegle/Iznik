@@ -28,8 +28,8 @@ use Illuminate\Support\Facades\Log;
  * row in `groups`, call Stats::generate($date) which REPLACEs one row per
  * stat-type into `stats(date, groupid, type, count|breakdown)`.
  *
- * V2's groups:update-stats only did the metadata maintenance (repost settings,
- * polyindex, funding, mod counts). The per-day per-type aggregation was never
+ * V2's groups:update-stats only did the metadata maintenance (polyindex,
+ * funding, mod counts). The per-day per-type aggregation was never
  * ported, so the table stopped updating after the V1 cutover (last row
  * 2026-05-07; cutover happened the same day).
  */

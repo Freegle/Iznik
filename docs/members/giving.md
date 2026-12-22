@@ -125,9 +125,9 @@ community it is on has reached that time, you can repost.
 
 ## How long your post shows
 
-Most communities repost your post for you a few times. After the last repost it stays on
-Browse for a time your community's settings decide, never more than 90 days. If it has not
-gone, use **Repost** in My Posts to put it back at the top.
+We repost your post for you up to 3 times. After the last repost it stays on Browse for a
+time your community's settings decide, never more than 90 days. If it has not gone, use
+**Repost** in My Posts to put it back at the top.
 
 Freegle is first come, not an auction. It is good manners to reply to everyone, even if
 just to say it has gone.

@@ -18,14 +18,14 @@ class AutoRepostCommand extends Command
 
     const CRON_TAB_CATEGORY = 'Messages — Lifecycle';
 
-    const CRON_TAB_DESCRIPTION = 'Reposts messages based on group repost settings';
+    const CRON_TAB_DESCRIPTION = 'Reposts messages that are due, on the system-wide repost settings';
 
     use GracefulShutdown;
 
     protected $signature = 'messages:auto-repost
                             {--dry-run : Show what would be reposted without actually reposting}';
 
-    protected $description = 'Auto-repost approved messages that are due for reposting based on group settings';
+    protected $description = 'Auto-repost approved messages that are due for reposting on the system-wide repost settings';
 
     public function handle(AutoRepostService $service): int
     {
