@@ -11,15 +11,6 @@ use PHPUnit\Framework\TestCase;
  * RuleBasedExtractor is deliberately pure/deterministic (no AI, no network -
  * see its class docstring: "the thing the replay test pins, so the pipeline
  * is testable without a network call"). Plain PHPUnit unit tests, no DB.
- *
- * Same latent autoload bug as documented on TemplateDrafterTest:
- * RuleBasedExtractor (and LlmExtractor) are declared in Extractor.php
- * alongside the `Extractor` interface, so Composer's PSR-4/classmap
- * autoloader never finds them (confirmed absent from
- * vendor/composer/autoload_classmap.php even with --optimize-autoloader).
- * Worked around here with an explicit require so the class's own logic can
- * still be exercised and covered; not fixed here per the no-production-code
- * rule for this PR.
  */
 class RuleBasedExtractorTest extends TestCase
 {
@@ -41,6 +32,7 @@ class RuleBasedExtractorTest extends TestCase
 
     protected function setUp(): void
     {
+        // RuleBasedExtractor is declared in Extractor.php, where the autoloader does not look for it.
         if (!class_exists(RuleBasedExtractor::class)) {
             require_once __DIR__ . '/../../../../app/Services/Concierge/Extractor.php';
         }
