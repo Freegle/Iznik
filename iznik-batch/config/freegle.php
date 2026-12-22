@@ -1848,8 +1848,9 @@ return [
         // Contacts whose payments are already recorded another way (PayPal and Stripe
         // payouts, PayPal Giving Fund), comma separated, matched without case.
         'excluded_contacts' => EnvSetting::env('XERO_EXCLUDED_CONTACTS', 'PayPal,Stripe,PayPal Giving Fund UK'),
-        // Off records what each transaction would become without touching users_donations.
-        'write_donations' => (bool) EnvSetting::env('XERO_WRITE_DONATIONS', false),
+        // Off records what each transaction would become without touching users_donations. Only 1
+        // and true turn it on: a bare (bool) cast would read the word "off" as true.
+        'write_donations' => EnvSetting::flag(EnvSetting::env('XERO_WRITE_DONATIONS', false)),
         // How far back the first run looks.
         'first_run_days' => (int) EnvSetting::env('XERO_FIRST_RUN_DAYS', 30),
         // A manually recorded bank transfer this close in date, same member and amount,
