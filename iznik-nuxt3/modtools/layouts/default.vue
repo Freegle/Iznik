@@ -426,8 +426,9 @@ watch(loggedIn, async (newVal, oldVal) => {
 
 // Lifecycle hooks and watches
 onMounted(async () => {
-  // Below the large breakpoint the menu covers half the page, so start it closed there.
-  if (sizer.value && getComputedStyle(sizer.value).display === 'none') {
+  // On a phone the menu covers half the page, so start it closed there. A tablet or a small
+  // window has room for both.
+  if (window.matchMedia?.('(max-width: 767.98px)').matches) {
     showMenu.value = false
   }
 

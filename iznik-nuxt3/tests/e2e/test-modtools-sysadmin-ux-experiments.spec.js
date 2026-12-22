@@ -859,9 +859,8 @@ test.describe('ModTools SysAdmin UX tab: Experiments', () => {
     expect(title.y).toBeGreaterThan(status.y + status.height - 2)
     expect(line.y).toBeGreaterThan(title.y + title.height - 2)
 
-    // The ModTools menu takes room at this width, so the page itself is wider than the screen in
-    // every section of the tab, Overview and Pages included. What matters here is the section: nothing
-    // in it, the open row's details too, reaches past the room it was given.
+    // What matters here is the section: nothing in it, the open row's details too, reaches past the
+    // room it was given. (The ModTools menu starts closed on a phone.)
     const fit = () =>
       section(page).evaluate((el) => {
         const room = el.getBoundingClientRect()

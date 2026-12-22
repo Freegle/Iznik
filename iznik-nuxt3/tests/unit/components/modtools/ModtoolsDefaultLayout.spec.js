@@ -425,25 +425,35 @@ describe('modtools default layout: lockdown banner', () => {
 })
 
 describe('modtools default layout: left menu on a phone', () => {
+  const realMatchMedia = window.matchMedia
+
   afterEach(() => {
     vi.restoreAllMocks()
+    window.matchMedia = realMatchMedia
     mockAuthStore.user = null
     mockAuthStore.loginStateKnown = false
   })
 
-  it('starts closed when the screen is narrower than the large breakpoint', async () => {
+  // jsdom has no layout, so answer the media query the way a window this wide would.
+  function windowWidth(width) {
+    window.matchMedia = (query) => ({
+      matches: width <= parseFloat(query.match(/max-width: ([\d.]+)px/)[1]),
+    })
+  }
+
+  it.each([
+    [390, false],
+    [800, true],
+  ])('at %i wide, open: %s', async (width, open) => {
+    windowWidth(width)
     mockAuthStore.user = { id: 1, displayname: 'Test Mod' }
     mockAuthStore.loginStateKnown = true
-    const real = window.getComputedStyle
-    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, ...rest) =>
-      el?.id === 'sizer' ? { display: 'none' } : real(el, ...rest)
-    )
 
     const wrapper = mountLayout()
     await flushPromises()
     await nextTick()
 
-    expect(wrapper.find('.leftmenu').exists()).toBe(false)
+    expect(wrapper.find('.leftmenu').exists()).toBe(open)
   })
 
   it('starts open on a large screen', async () => {
