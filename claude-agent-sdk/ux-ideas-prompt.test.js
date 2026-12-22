@@ -41,6 +41,7 @@ test('the prompt carries every piece of evidence and the rules the loop depends 
   assert.match(p, /Do not repeat anything in "Already tried"/)
   assert.match(p, /Do not propose what the recent history shows was just done/)
   assert.match(p, /An experiment must be frontend code only/)
+  assert.match(p, /An experiment runs on the website only, never in the iOS or Android app/)
   assert.match(p, /No idea may need a schema change/)
   assert.match(p, /Never suggest asking members why they left/)
   assert.match(p, /whole flow finishing, not one step/)

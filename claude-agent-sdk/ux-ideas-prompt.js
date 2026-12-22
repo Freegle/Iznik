@@ -282,6 +282,8 @@ function buildIdeasPrompt(brief) {
     '  the behaviour, and for a defect the file. "Improve the photos step" is not an idea.',
     '- An experiment must be frontend code only, so it can ship without a deploy of the API; a fix',
     '  may touch any layer. No idea may need a schema change.',
+    '- An experiment runs on the website only, never in the iOS or Android app, where every member keeps',
+    '  the old version. A change that only people using the app would see cannot be an experiment.',
     '- Never suggest asking members why they left, or any survey or prompt inside the flow.',
     '- Judge ideas on the whole flow finishing, not one step: a step fixed can push the loss later.',
     '- Do not break what members value (listed below if known).',
