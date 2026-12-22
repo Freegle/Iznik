@@ -3328,6 +3328,7 @@ func moderatedMembersMayNotEdit(db *gorm.DB, posterid uint64, msgids []uint64) m
 		Closed    string
 		Ps        *string
 	}
+	// keep-raw: community settings are JSON in a text column, read with the JSON functions both engines have.
 	db.Table("messages_groups mg").
 		Select("mg.msgid AS msgid, "+postingFlagsSelect+", ms.ourPostingStatus AS ps").
 		Joins("JOIN `groups` g ON g.id = mg.groupid").

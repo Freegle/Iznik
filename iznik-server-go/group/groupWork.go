@@ -181,6 +181,8 @@ func GetGroupWork(c *fiber.Ctx) error {
 			return
 		}
 		var rows []countRow
+		// keep-raw: a window on the database's own clock, as the review list has it; the translation layer spells the
+		// interval for PostgreSQL.
 		db.Table("messages_groups mg").
 			Select("mg.groupid, COUNT(*) as count").
 			Joins("INNER JOIN messages m ON m.id = mg.msgid").
