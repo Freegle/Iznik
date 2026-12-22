@@ -1544,21 +1544,56 @@ class TNSyncCommandTest extends TestCase
      * A bound PostSyncer double: the command resolves one with makeWith(), and a closure
      * binding is honoured where an instance is not.
      */
-    private function bindPostSyncer(?string $postsMaxDate, ?string $stalledAt): void
+    private function bindPostSyncer(?string $postsMaxDate, ?string $stalledAt, bool $fetchFailed = false): void
     {
-        $this->app->bind(PostSyncer::class, fn () => new class($postsMaxDate, $stalledAt) extends PostSyncer {
-            public function __construct(private ?string $max, private ?string $stalled) {}
+        $this->app->bind(PostSyncer::class, fn () => new class($postsMaxDate, $stalledAt, $fetchFailed) extends PostSyncer {
+            public function __construct(private ?string $max, private ?string $stalled, private bool $failed) {}
 
             public function sync(string $from, string $to): array
             {
-                return [1, $this->max];
+                return [$this->failed ? 0 : 1, $this->max];
             }
 
             public function stalledAt(): ?string
             {
                 return $this->stalled;
             }
+
+            public function fetchFailed(): bool
+            {
+                return $this->failed;
+            }
         });
+    }
+
+    /**
+     * A posts page that could not be read - an API error, or the rate limiter holding every
+     * TN request after another process saw a 429 - leaves posts this run never saw. Ratings
+     * and user changes read fine and saw later dates, but storing their date would put those
+     * posts behind the cursor for good, and the email path no longer routes them.
+     */
+    public function test_the_stored_date_stays_when_the_posts_feed_could_not_be_read(): void
+    {
+        config(['freegle.trashnothing.ingest_posts_via_api' => true]);
+        file_put_contents($this->dateFile, '2026-03-20T10:00:00Z');
+        $user = $this->createTestUser();
+
+        Http::fake([
+            '*/ratings*' => Http::response([
+                'ratings' => [[
+                    'rating_id' => 'tn_r_postsheld_' . uniqid(),
+                    'ratee_fd_user_id' => $user->id,
+                    'rating' => 'Up',
+                    'date' => '2026-03-20T15:00:00Z',
+                ]],
+            ], 200),
+            '*/user-changes*' => Http::response(['changes' => []], 200),
+        ]);
+        $this->bindPostSyncer(null, null, true);
+
+        $this->artisan('tn:sync')->assertExitCode(0);
+
+        $this->assertSame('2026-03-20T10:00:00Z', trim(file_get_contents($this->dateFile)), 'posts not read: date held');
     }
 
     /**
@@ -2435,6 +2470,123 @@ class TNSyncCommandTest extends TestCase
             return str_contains($request->url(), 'ratings')
                 && $request['date_max'] === $toDate;
         });
+    }
+
+    // =========================================================================
+    // Chat messages feed (plans/2026-11-12-tn-api-chat-ingestion.md)
+    // =========================================================================
+
+    public function test_chat_feed_is_not_read_while_its_flag_is_off(): void
+    {
+        $this->fakeEmptyTnFeeds();
+
+        $this->artisan('tn:sync', self::ONE_DAY_WINDOW)->assertExitCode(0);
+
+        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'chat-messages'));
+    }
+
+    public function test_chat_feed_is_read_with_the_partner_key_and_writes_nothing(): void
+    {
+        config(['freegle.trashnothing.read_chat_feed' => true]);
+        $poster = $this->createTestUser();
+        $member = $this->userWithTnId(99150001);
+        $chat = $this->createTestChatRoom($poster, $member);
+        $before = DB::table('chat_messages')->count();
+
+        Http::fake([
+            '*/ratings*' => Http::response(['ratings' => []], 200),
+            '*/user-changes*' => Http::response(['changes' => []], 200),
+            '*/chat-messages*' => Http::response(['messages' => [[
+                'tn_chat_message_id' => 91500011,
+                'date' => '2026-03-20T12:30:00',
+                'from_tn_user_id' => 99150001,
+                'to_email' => "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain'),
+                'content' => 'Thank you, see you then.',
+            ]]], 200),
+        ]);
+
+        $this->artisan('tn:sync', self::ONE_DAY_WINDOW)->assertExitCode(0);
+
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), '/chat-messages')
+            && $request['key'] === 'test-key');
+        $this->assertSame($before, DB::table('chat_messages')->count());
+        $this->assertSame(0, DB::table('chat_messages_tn')->where('tnmessageid', '91500011')->count());
+        // Its date counts towards the stored date like any feed's.
+        $this->assertSame('2026-03-20T12:30:00Z', trim(file_get_contents($this->dateFile)));
+    }
+
+    public function test_an_unreadable_chat_feed_does_not_hold_the_stored_date_while_read_only(): void
+    {
+        config(['freegle.trashnothing.read_chat_feed' => true]);
+
+        Http::fake([
+            '*/ratings*' => Http::response(['ratings' => []], 200),
+            '*/user-changes*' => Http::response(['changes' => [['fd_user_id' => null, 'date' => '2026-03-20T12:00:00Z']]], 200),
+            '*/chat-messages*' => Http::response(null, 500),
+        ]);
+
+        $this->artisan('tn:sync', self::ONE_DAY_WINDOW)->assertExitCode(0);
+
+        $this->assertSame('2026-03-20T12:00:00Z', trim(file_get_contents($this->dateFile)));
+    }
+
+    private function fakeChatFeed(array|int $records): void
+    {
+        Http::fake([
+            '*/ratings*' => Http::response(['ratings' => []], 200),
+            '*/user-changes*' => Http::response(['changes' => [['fd_user_id' => null, 'date' => '2026-03-20T12:00:00Z']]], 200),
+            '*/chat-messages*' => is_int($records) ? Http::response(null, $records) : Http::response(['messages' => $records], 200),
+        ]);
+    }
+
+    public function test_after_the_cutover_the_chat_feed_is_written(): void
+    {
+        config(['freegle.trashnothing.ingest_chat_via_api' => true]);
+        $poster = $this->createTestUser();
+        $member = $this->userWithTnId(99150002);
+        $chat = $this->createTestChatRoom($poster, $member);
+        $this->fakeChatFeed([[
+            'tn_chat_message_id' => 91500021, 'date' => '2026-03-20T12:30:00', 'from_tn_user_id' => 99150002,
+            'to_email' => "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain'), 'content' => 'On my way.',
+        ]]);
+
+        $this->artisan('tn:sync', self::ONE_DAY_WINDOW)->assertExitCode(0);
+
+        $chatMsgId = DB::table('chat_messages_tn')->where('tnmessageid', '91500021')->value('chatmsgid');
+        $this->assertNotNull($chatMsgId);
+        $this->assertSame('On my way.', DB::table('chat_messages')->where('id', $chatMsgId)->value('message'));
+        $this->assertSame('2026-03-20T12:30:00Z', trim(file_get_contents($this->dateFile)));
+
+        // Read again, as the next run's overlap does: still one message.
+        $this->artisan('tn:sync', self::ONE_DAY_WINDOW)->assertExitCode(0);
+        $this->assertSame(1, DB::table('chat_messages')->where('chatid', $chat->id)->count());
+    }
+
+    public function test_after_the_cutover_a_kind_not_yet_moved_is_left_to_email(): void
+    {
+        config(['freegle.trashnothing.ingest_chat_via_api' => true, 'freegle.trashnothing.ingest_chat_kinds' => 'post_reply']);
+        $poster = $this->createTestUser();
+        $member = $this->userWithTnId(99150003);
+        $chat = $this->createTestChatRoom($poster, $member);
+        $this->fakeChatFeed([[
+            'tn_chat_message_id' => 91500031, 'date' => '2026-03-20T12:30:00', 'from_tn_user_id' => 99150003,
+            'to_email' => "notify-{$chat->id}-{$member->id}@" . config('freegle.mail.user_domain'), 'content' => 'On my way.',
+        ]]);
+
+        $this->artisan('tn:sync', self::ONE_DAY_WINDOW)->assertExitCode(0);
+
+        $this->assertSame(0, DB::table('chat_messages')->where('chatid', $chat->id)->count());
+    }
+
+    public function test_after_the_cutover_an_unreadable_chat_feed_holds_the_stored_date(): void
+    {
+        config(['freegle.trashnothing.ingest_chat_via_api' => true]);
+        file_put_contents($this->dateFile, self::FEED_HOLD_STORED);
+        $this->fakeChatFeed(500);
+
+        $this->artisan('tn:sync')->assertExitCode(0);
+
+        $this->assertSame(self::FEED_HOLD_STORED, trim(file_get_contents($this->dateFile)));
     }
 
     // =========================================================================

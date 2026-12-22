@@ -545,8 +545,8 @@ class EmailApiParityTest extends TestCase
 
     public function test_a_rebuilt_location_bracket_is_not_a_mismatch(): void
     {
-        // The API path rebuilds the bracket from the resolved postcode; the email
-        // path keeps the one TN wrote per group. The item is the same post.
+        // The API path keeps the bracket the member typed; the email path keeps the
+        // one TN wrote per group. The item is the same post.
         $layers = (new ParityComparer())->computeLayers(
             $this->syntheticLines('email', 'incoming_mail', ['subject' => 'OFFER: Single mattress (Rosemount AB25)']),
             $this->syntheticLines('api', 'tn_api', ['subject' => 'OFFER: Single mattress (Stockethill AB15)']),

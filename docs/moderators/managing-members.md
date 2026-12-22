@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-08
+last_reviewed: 2026-12-19
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/members/**
@@ -139,6 +139,11 @@ phone. Nobody is blocked or flagged by appearing here. You can **ignore** the pa
 the member a friendly "let us know" email so **they** decide whether and how to merge their
 own accounts. Merging helps, because replies sent to an account somebody has stopped using
 are never read.
+
+You only see a pair you could merge yourself: both accounts must be on a community you
+moderate, though not necessarily the same one. A pair where one account is only on
+communities you do not run is left out, because the merge would be refused. Support can
+merge those. If a merge is refused anyway, the card says why.
 
 A shared postcode on its own is deliberately not enough to pair two accounts. A UK postcode
 covers around fifteen homes, so it would pair neighbours.
@@ -341,7 +346,9 @@ or ask another owner to.
 
 Removing or banning is a last resort. A friendly word usually solves the problem.
 
-A ban stops someone posting on your community and replying to posts there. It also withdraws
+A ban stops someone posting on your community and replying to posts there. If a post is also on
+another community that they belong to and are not banned from, for example one it rippled to, they
+can still reply to it. A ban also withdraws
 their open OFFERs and WANTEDs that were posted on your community, and takes them out of any
 neighbouring community they had rippled to but which hadn't approved them yet; one still
 waiting for your approval is deleted. A post that rippled in from a neighbour is left to that

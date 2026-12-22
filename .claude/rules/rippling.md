@@ -217,6 +217,12 @@ one of those is sent. Send one through `fpArg`, which sends the same bit pattern
 for every write and every comparison. A fingerprint written one way and compared the other way finds
 nothing and gives no error: the stored labels look absent and every post looks unreached.
 
+## A count of held replies must leave out the photos
+
+Each photo sent with a held reply has its own `rippling_held_replies` row, on the reply's hold
+time, so a plain `COUNT(*)` counts a reply with two photos three times. No error, a plausible
+bigger number. A count of held replies leaves out rows whose chat message is of type Image.
+
 ## See also
 
 - `.claude/rules/tests-and-ci.md` - a reach row inserted in a test needs its bounding geometry.

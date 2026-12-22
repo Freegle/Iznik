@@ -736,7 +736,7 @@ class UxExperimentSourceTest extends TestCase
         // The members counted are fewer than the members the experiment has reached so far, and the tab says
         // "Exposed" for those. A source added later is held to the same words.
         $sources = (array) config('freegle.ux.sources');
-        $this->assertGreaterThanOrEqual(3, count($sources), 'the two real sources and the fake one');
+        $this->assertGreaterThanOrEqual(4, count($sources), 'the three real sources and the fake one');
         foreach ($sources as $key => $class) {
             $words = app($class)->words((object) ['design' => json_encode(['channel' => 'email', 'window_hours' => 24])]);
 

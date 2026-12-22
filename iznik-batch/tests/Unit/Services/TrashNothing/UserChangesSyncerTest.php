@@ -3,6 +3,7 @@
 namespace Tests\Unit\Services\TrashNothing;
 
 use App\Models\User;
+use App\Models\UserAboutMe;
 use App\Models\UserEmail;
 use App\Models\UserReplyTime;
 use App\Services\LokiService;
@@ -530,6 +531,76 @@ class UserChangesSyncerTest extends TestCase
 
         $this->assertSame(['CD2 2BB'], $this->postcodeChangesOf($user));
         $this->assertSame(99000302, (int) $user->fresh()->lastlocation);
+    }
+
+    /**
+     * About-me and reply time are written over what the member has, like a username or a
+     * location, so an older change seen after a newer one must not undo it.
+     */
+    public function test_an_older_about_me_seen_after_a_newer_one_is_not_applied(): void
+    {
+        $user = $this->tnUser('Pat', [[$this->username('pat') . self::TN_DOMAIN, 1]]);
+
+        $this->syncChanges([
+            ['fd_user_id' => $user->id, 'about_me' => 'The newer text', 'date' => '2026-10-01T10:05:00'],
+            ['fd_user_id' => $user->id, 'about_me' => 'The older text', 'date' => '2026-10-01T10:00:00'],
+        ]);
+
+        $this->assertSame('The newer text', UserAboutMe::where('userid', $user->id)->value('text'));
+        $this->assertNotEmpty(array_filter($this->logged, fn ($m) => str_contains($m, 'action=superseded field=about_me')));
+    }
+
+    public function test_a_later_about_me_than_the_one_applied_is_applied(): void
+    {
+        $user = $this->tnUser('Pat', [[$this->username('pat') . self::TN_DOMAIN, 1]]);
+
+        $this->syncChanges([['fd_user_id' => $user->id, 'about_me' => 'The first text', 'date' => '2026-10-01T10:00:00']]);
+        $this->syncChanges([['fd_user_id' => $user->id, 'about_me' => 'The second text', 'date' => '2026-10-01T10:05:00']]);
+
+        $this->assertSame('The second text', UserAboutMe::where('userid', $user->id)->value('text'));
+    }
+
+    public function test_an_older_reply_time_seen_after_a_newer_one_is_not_applied(): void
+    {
+        $user = $this->tnUser('Pat', [[$this->username('pat') . self::TN_DOMAIN, 1]]);
+
+        $this->syncChanges([
+            ['fd_user_id' => $user->id, 'reply_time' => 60, 'date' => '2026-10-01T10:05:00'],
+            ['fd_user_id' => $user->id, 'reply_time' => 9000, 'date' => '2026-10-01T10:00:00'],
+        ]);
+
+        $this->assertSame(60, (int) UserReplyTime::where('userid', $user->id)->value('replytime'));
+        $this->assertNotEmpty(array_filter($this->logged, fn ($m) => str_contains($m, 'action=superseded field=reply_time')));
+    }
+
+    public function test_a_later_reply_time_than_the_one_applied_is_applied(): void
+    {
+        $user = $this->tnUser('Pat', [[$this->username('pat') . self::TN_DOMAIN, 1]]);
+
+        $this->syncChanges([['fd_user_id' => $user->id, 'reply_time' => 9000, 'date' => '2026-10-01T10:00:00']]);
+        $this->syncChanges([['fd_user_id' => $user->id, 'reply_time' => 60, 'date' => '2026-10-01T10:05:00']]);
+
+        $this->assertSame(60, (int) UserReplyTime::where('userid', $user->id)->value('replytime'));
+    }
+
+    /**
+     * A change row with no date cannot be ordered and must not stop the rest of the feed, or
+     * move the date the run reports: the same guard the ratings feed has.
+     */
+    public function test_a_change_with_no_date_does_not_stop_the_feed_or_move_the_date(): void
+    {
+        $user = $this->tnUser('Pat', [[$this->username('pat') . self::TN_DOMAIN, 1]]);
+        $this->changes = [
+            ['fd_user_id' => $user->id, 'about_me' => 'No date on this one'],
+            ['fd_user_id' => $user->id, 'about_me' => 'This one has a date', 'date' => '2026-10-01T10:05:00'],
+        ];
+
+        [$count, $maxDate] = (new UserChangesSyncer(false, false, 'test-key', self::API_BASE, $this->loki, new TrashNothingRateLimiter(0)))
+            ->sync('2026-10-01T09:00:00Z', '2026-10-01T11:00:00Z');
+
+        $this->assertSame(2, $count);
+        $this->assertSame('2026-10-01T10:05:00', $maxDate);
+        $this->assertSame('This one has a date', UserAboutMe::where('userid', $user->id)->value('text'));
     }
 
     public function test_dry_run_rename_writes_nothing(): void

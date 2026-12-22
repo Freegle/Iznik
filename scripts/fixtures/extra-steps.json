@@ -47,26 +47,9 @@
   ]
 },
 {
-  "op": "insert",
-  "table": "config",
-  "mode": "upsert",
-  "key": ["key"],
-  "update": ["value"],
-  "columns": ["key","value"],
-  "rows": [
-    ["ux_server_arms","1"]
-  ]
-},
-{
-  "op": "insert",
-  "table": "config",
-  "mode": "upsert",
-  "key": ["key"],
-  "update": ["value"],
-  "columns": ["key","value"],
-  "rows": [
-    ["ux_experiments","{\"interested-button\":{\"arms\":{\"button\":[0,99]},\"adopted\":true}}"]
-  ]
+  "op": "delete",
+  "table": "ux_experiments",
+  "where": {"name":"interested-button","title":"Fixture: offer the button to everyone"}
 },
 {
   "op": "delete",
@@ -74,14 +57,8 @@
   "where": {"name":"confirm-reply","title":"Fixture: ask every replier"}
 },
 {
-  "op": "insert",
-  "table": "ux_experiments",
-  "mode": "upsert",
-  "key": ["name"],
-  "update": ["arms","status","started_at","ends_at","decided_at","decision","result","design","updated_at"],
-  "columns": ["flow","name","title","hypothesis","change_description","expected","arms","status","started_at","ends_at","decided_at","decision","result","design","created_at","updated_at"],
-  "rows": [
-    ["reply","interested-button","Fixture: offer the button to everyone","Fixture for the Playwright case.","Everyone is offered the button.","Everyone is offered the button.","{\"control\":[1,0],\"button\":[0,99]}","running",{"now":0},{"now":{"days":14}},null,null,null,"{\"channel\":\"server\",\"source\":\"interested_reply\",\"window_hours\":168,\"intake_hours\":336,\"max_hours\":336,\"fixed_split\":true,\"slot\":\"server:interested-button\"}",{"now":0},{"now":0}]
-  ]
+  "op": "delete",
+  "table": "config",
+  "where": {"key":"ux_experiments","value":"{\"interested-button\":{\"arms\":{\"button\":[0,99]},\"adopted\":true}}"}
 }
 ]

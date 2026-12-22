@@ -54,16 +54,31 @@ test('every table holds the rows of its file, and a table a step writes to holds
   }
 })
 
-test('the steps ran: the plain moderator, the Freegle account, the car seat and the experiment rows', { skip }, () => {
+test('the steps ran: the plain moderator, the Freegle account and the car seat', { skip }, () => {
   assert.equal(psql(DB, `SELECT count(*) FROM users_emails WHERE email = 'plainmod@test.com'`), '1')
   assert.equal(psql(DB, `SELECT count(*) FROM users u JOIN users_emails ue ON ue.userid = u.id AND ue.email = 'plainmod@test.com' JOIN memberships m ON m.userid = u.id AND m.groupid = 1 JOIN users_logins l ON l.userid = u.id AND l.type = 'Native' AND l.uid = u.id::text WHERE u.systemrole = 'Moderator'`), '1')
   assert.equal(psql(DB, `SELECT count(*) FROM users WHERE id = 990001 AND fullname = 'Freegle'`), '1')
   assert.equal(psql(DB, `SELECT subject FROM messages WHERE id = 990101`), 'OFFER: Child car seat (EX1 1SR)')
   assert.equal(psql(DB, `SELECT count(*) FROM messages_groups WHERE msgid = 990101`), '1')
   assert.equal(psql(DB, `SELECT ST_SRID(point) FROM messages_spatial WHERE msgid = 990101`), '4326')
-  assert.equal(psql(DB, `SELECT value FROM config WHERE key = 'ux_server_arms'`), '1')
-  assert.equal(psql(DB, `SELECT status FROM ux_experiments WHERE name = 'interested-button'`), 'running')
-  assert.equal(psql(DB, `SELECT (ends_at - started_at)::text FROM ux_experiments WHERE name = 'interested-button'`), '14 days')
+})
+
+test('a load removes the fixture rows of the experiments that have ended, and no other', { skip }, () => {
+  const old = '{"interested-button":{"arms":{"button":[0,99]},"adopted":true}}'
+  const experiment = (name, title) => `('reply', '${name}', '${title}', 'h', 'c', 'e', '{}')`
+  const out = psql(
+    DB,
+    `BEGIN;
+INSERT INTO config (key, value) VALUES ('ux_experiments', '${old}'), ('ux_server_arms', '1');
+INSERT INTO ux_experiments (flow, name, title, hypothesis, change_description, expected, arms) VALUES
+  ${experiment('interested-button', 'Fixture: offer the button to everyone')}, ${experiment('confirm-reply', 'A real one')};
+${fixtureSql({ part: 'extra' })}
+SELECT 'config=' || string_agg(key, ',' ORDER BY key) FROM config;
+SELECT 'experiments=' || string_agg(name, ',' ORDER BY name) FROM ux_experiments;
+ROLLBACK;`
+  )
+  assert.match(out, /^config=ux_server_arms$/m)
+  assert.match(out, /^experiments=confirm-reply$/m)
 })
 
 test('the plain moderator is given the next free id, not a fixed one', { skip }, () => {
@@ -99,7 +114,7 @@ test('no loaded row points at a row that is not there', { skip }, () => {
 
 test('the identities are past the loaded ids, so a new row does not collide', { skip }, () => {
   assert.equal(psql(DB, `INSERT INTO users (firstname) VALUES ('fixtures-test') RETURNING id > 990001`).split('\n')[0], 't')
-  assert.equal(psql(DB, `INSERT INTO config (key, value) VALUES ('fixtures-test', 'x') RETURNING id > 2`).split('\n')[0], 't')
+  assert.equal(psql(DB, `INSERT INTO items (name) VALUES ('fixtures-test') RETURNING id > (SELECT max(id) FROM items)`).split('\n')[0], 't')
 })
 
 test('loading again changes nothing', { skip }, () => {
@@ -108,7 +123,6 @@ test('loading again changes nothing', { skip }, () => {
   const after = tableNames(fixturesDir).map((t) => `${t}=${count(t)}`)
   assert.deepEqual(after, before)
   assert.equal(psql(DB, `SELECT count(*) FROM users_emails WHERE email = 'plainmod@test.com'`), '1')
-  assert.equal(psql(DB, `SELECT count(*) FROM ux_experiments WHERE name = 'interested-button'`), '1')
 })
 
 test('a value the repairs do not cover stops the load, and says which', { skip }, () => {

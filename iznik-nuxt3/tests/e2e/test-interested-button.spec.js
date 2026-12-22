@@ -1,12 +1,9 @@
 /**
  * "I'm interested" button
  *
- * A signed-in member looking at someone else's offer gets an "I'm interested" button beside Reply when the
- * server puts them in the arm button of the experiment interested-button. scripts/fixtures/extra-steps.json
- * serves that arm to everyone. Pressing it saves the post, shows a one-line note, and the post then appears
- * under "Posts you're interested in" on My Posts, where Remove takes it off again. The API keeps its copy of
- * the experiment config rows for up to a minute, and a run resets the database as it starts, so this case
- * must not rely on being the very first request of a run.
+ * A signed-in member looking at someone else's offer on the website gets an "I'm interested" button beside
+ * Reply. Pressing it saves the post, shows a one-line note, and the post then appears under "Posts you're
+ * interested in" on My Posts, where Remove takes it off again.
  */
 
 const { test, expect } = require('./fixtures')
@@ -51,21 +48,7 @@ test.describe("I'm interested button", () => {
     await waitForNuxtHydration(page)
 
     // The button is offered beside Reply.
-    // The page asks the API once per load, and the API may still hold the pre-reset experiment rows for up to a
-    // minute (see the header), so reload until the answer carries the arm.
     const interested = page.locator('[data-testid="interested-button"]').first()
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (await interested.isVisible()) break
-      try {
-        await expect(interested).toBeVisible({
-          timeout: timeouts.ui.appearance,
-        })
-      } catch (e) {
-        await page.gotoAndVerify(`/message/${result.id}`)
-        await waitForAuthHydration(page)
-        await waitForNuxtHydration(page)
-      }
-    }
     await expect(interested).toBeVisible({ timeout: timeouts.ui.appearance })
     await expect(page.locator('.reply-button').first()).toBeVisible()
 

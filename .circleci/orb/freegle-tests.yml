@@ -542,27 +542,49 @@ commands:
             # through the local cache instead of hitting Docker Hub directly.
             # Without 5000 in registry-mirrors the runner VM IP hits Docker Hub's
             # anonymous pull rate limit (100/6h per IP) and docker-compose up fails.
-            NEEDS_DAEMON_UPDATE=false
-            grep -q "5002" /etc/docker/daemon.json 2>/dev/null || NEEDS_DAEMON_UPDATE=true
-            grep -q '"http://185.44.254.6:5000"' /etc/docker/daemon.json 2>/dev/null || NEEDS_DAEMON_UPDATE=true
-            if [ "$NEEDS_DAEMON_UPDATE" = "true" ]; then
-              echo "Updating Docker daemon.json for local registry mirrors..."
-              DAEMON_JSON=$(cat /etc/docker/daemon.json 2>/dev/null || echo '{}')
-              echo "$DAEMON_JSON" \
-                | jq '."insecure-registries" = (."insecure-registries" // [] | (. + ["185.44.254.6:5000", "185.44.254.6:5002"]) | unique) | ."registry-mirrors" = (."registry-mirrors" // [] | (. + ["http://185.44.254.6:5000"]) | unique)' \
-                | sudo tee /etc/docker/daemon.json > /dev/null \
-                && sudo systemctl reload docker 2>/dev/null \
-                && echo "Done — daemon config updated" \
-                || echo "⚠️  Could not update daemon.json (non-critical)"
-            fi
-            # The mirror may be in daemon.json (from VM provisioning) yet NOT loaded
-            # by the running dockerd (started before the config, or never reloaded),
-            # so pulls bypass the mirror and hit Docker Hub directly (toomanyrequests).
-            # Verify the RUNNING daemon has it; reload (then restart) if not.
-            if ! docker info 2>/dev/null | grep -q "185.44.254.6:5000"; then
-              echo "Mirror absent from running daemon — reloading docker to load registry-mirrors..."
-              sudo systemctl reload docker 2>/dev/null || sudo systemctl restart docker 2>/dev/null || true
-              sleep 3
+            #
+            # The cache VM's firewall admits only the Hetzner runner ranges, so a machine
+            # outside them (CircleCI's own Android machines for the app emulator job) gets no
+            # answer. Docker then waits about two minutes on the mirror for every image before
+            # falling back to Docker Hub, which pushed that job's stack build from 20 minutes
+            # to 55 and left no time in its hour for the tests. Use the mirror only when it
+            # answers, and take it out of a daemon that has it otherwise.
+            MIRROR_PROBE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://185.44.254.6:5000/v2/" || true)
+            if [ "$MIRROR_PROBE" = "000" ]; then
+              RUNNER_ADDR=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
+              echo "⚠️  Docker Hub mirror 185.44.254.6:5000 does not answer from this machine (${RUNNER_ADDR:-address unknown}); pulling from Docker Hub directly."
+              if grep -q "185.44.254.6" /etc/docker/daemon.json 2>/dev/null; then
+                jq 'del(."registry-mirrors"[]? | select(test("185\\.44\\.254\\.6"))) | del(."insecure-registries"[]? | select(test("185\\.44\\.254\\.6")))' /etc/docker/daemon.json \
+                  | sudo tee /etc/docker/daemon.json.new > /dev/null \
+                  && sudo mv /etc/docker/daemon.json.new /etc/docker/daemon.json \
+                  && { sudo systemctl reload docker 2>/dev/null || sudo systemctl restart docker 2>/dev/null || true; } \
+                  && sleep 3 \
+                  && echo "Removed the unreachable mirror from daemon.json" \
+                  || echo "⚠️  Could not remove the mirror from daemon.json"
+              fi
+            else
+              NEEDS_DAEMON_UPDATE=false
+              grep -q "5002" /etc/docker/daemon.json 2>/dev/null || NEEDS_DAEMON_UPDATE=true
+              grep -q '"http://185.44.254.6:5000"' /etc/docker/daemon.json 2>/dev/null || NEEDS_DAEMON_UPDATE=true
+              if [ "$NEEDS_DAEMON_UPDATE" = "true" ]; then
+                echo "Updating Docker daemon.json for local registry mirrors..."
+                DAEMON_JSON=$(cat /etc/docker/daemon.json 2>/dev/null || echo '{}')
+                echo "$DAEMON_JSON" \
+                  | jq '."insecure-registries" = (."insecure-registries" // [] | (. + ["185.44.254.6:5000", "185.44.254.6:5002"]) | unique) | ."registry-mirrors" = (."registry-mirrors" // [] | (. + ["http://185.44.254.6:5000"]) | unique)' \
+                  | sudo tee /etc/docker/daemon.json > /dev/null \
+                  && sudo systemctl reload docker 2>/dev/null \
+                  && echo "Done — daemon config updated" \
+                  || echo "⚠️  Could not update daemon.json (non-critical)"
+              fi
+              # The mirror may be in daemon.json (from VM provisioning) yet NOT loaded
+              # by the running dockerd (started before the config, or never reloaded),
+              # so pulls bypass the mirror and hit Docker Hub directly (toomanyrequests).
+              # Verify the RUNNING daemon has it; reload (then restart) if not.
+              if ! docker info 2>/dev/null | grep -q "185.44.254.6:5000"; then
+                echo "Mirror absent from running daemon — reloading docker to load registry-mirrors..."
+                sudo systemctl reload docker 2>/dev/null || sudo systemctl restart docker 2>/dev/null || true
+                sleep 3
+              fi
             fi
             echo "Registry mirrors in running daemon:"
             docker info 2>/dev/null | grep -A2 "Registry Mirrors" || echo "  (none reported)"
