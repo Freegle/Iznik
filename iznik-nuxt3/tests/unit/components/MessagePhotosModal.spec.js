@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { ref, nextTick } from 'vue'
+import { defineComponent, h, KeepAlive, ref, nextTick } from 'vue'
 import MessagePhotosModal from '~/components/MessagePhotosModal.vue'
 import { ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER } from '~/constants'
 
@@ -145,6 +145,36 @@ describe('MessagePhotosModal', () => {
       // emit target is the component instance created above.
       expect(mockModalHistory).toHaveBeenCalled()
     })
+  })
+
+  // It is drawn at the end of <body>, so parking the page leaves it there.
+  it('closes when the kept-alive page that opened it is left', async () => {
+    const onHidden = vi.fn()
+    const Page = defineComponent({
+      name: 'KeptPage',
+      render: () => h(MessagePhotosModal, { id: 1, onHidden }),
+    })
+    const Other = defineComponent({
+      name: 'OtherPage',
+      render: () => h('div'),
+    })
+    const onPage = ref(true)
+    mount(
+      defineComponent({
+        render: () =>
+          h(KeepAlive, null, {
+            default: () => h(onPage.value ? Page : Other),
+          }),
+      }),
+      { global: { stubs: globalStubs } }
+    )
+    await nextTick()
+    expect(onHidden).not.toHaveBeenCalled()
+
+    onPage.value = false
+    await nextTick()
+
+    expect(onHidden).toHaveBeenCalledTimes(1)
   })
 
   describe('rendering', () => {

@@ -193,14 +193,18 @@ describe('useOurModal', () => {
   })
 
   describe('on a page kept alive while the member is elsewhere', () => {
+    let hideSpy
+    let show
+
     function guard() {
       return mockBeforeEach.mock.calls[mockBeforeEach.mock.calls.length - 1][0]
     }
 
     function mountParkable() {
+      hideSpy = vi.fn()
       const StubModal = defineComponent({
         setup(_, { expose }) {
-          expose({ show: vi.fn(), hide: vi.fn() })
+          expose({ show: vi.fn(), hide: hideSpy })
           return () => h('div')
         },
       })
@@ -208,7 +212,9 @@ describe('useOurModal', () => {
         name: 'ParkablePage',
         components: { StubModal },
         setup() {
-          return { modal: useOurModal().modal }
+          const ours = useOurModal()
+          show = ours.show
+          return { modal: ours.modal }
         },
         template: '<StubModal ref="modal" />',
       })
@@ -241,13 +247,45 @@ describe('useOurModal', () => {
       expect(next).toHaveBeenCalledWith()
     })
 
-    it('guards again once the page is back on screen', async () => {
+    // The modal is drawn at the end of <body>, so parking the page leaves it there.
+    it('closes when the page is parked, so it does not sit over the next page', async () => {
+      const onPage = mountParkable()
+      await flushPromises()
+
+      // Message in a member's profile leaves with the modal still open.
+      const next = vi.fn()
+      guard()({ query: { noguard: true } }, {}, next)
+      expect(next).toHaveBeenCalledWith()
+      expect(hideSpy).not.toHaveBeenCalled()
+
+      onPage.value = false
+      await nextTick()
+
+      expect(hideSpy).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not stop the first navigation once the page is back on screen', async () => {
       const onPage = mountParkable()
       await flushPromises()
       onPage.value = false
       await nextTick()
       onPage.value = true
       await nextTick()
+
+      const next = vi.fn()
+      guard()({ query: {} }, {}, next)
+
+      expect(next).toHaveBeenCalledWith()
+    })
+
+    it('guards again when it is shown on the page that is back on screen', async () => {
+      const onPage = mountParkable()
+      await flushPromises()
+      onPage.value = false
+      await nextTick()
+      onPage.value = true
+      await nextTick()
+      show()
 
       const next = vi.fn()
       guard()({ query: {} }, {}, next)
