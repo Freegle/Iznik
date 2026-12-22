@@ -397,6 +397,34 @@ describe('ModSettingsGroup', () => {
       mockRepostSettings.value = { offer: 3, wanted: 7, max: 3, chaseups: 5 }
     })
 
+    it('never says a repost or a chase-up comes after 0 days, because 0 means off', async () => {
+      const wrapper = mountComponent()
+      const textFor = async (values) => {
+        mockRepostSettings.value = values
+        await wrapper.vm.$nextTick()
+        const text = wrapper.find('[data-testid="repost-settings-text"]').text()
+        expect(text).not.toContain('0 days')
+        return text
+      }
+
+      let text = await textFor({ offer: 0, wanted: 7, max: 3, chaseups: 5 })
+      expect(text).toContain('WANTEDs are reposted after 7 days, up to 3 times')
+      expect(text).toContain('OFFERs are not reposted')
+
+      text = await textFor({ offer: 3, wanted: 0, max: 3, chaseups: 5 })
+      expect(text).toContain('OFFERs are reposted after 3 days, up to 3 times')
+      expect(text).toContain('WANTEDs are not reposted')
+
+      text = await textFor({ offer: 0, wanted: 0, max: 3, chaseups: 5 })
+      expect(text).toContain('not reposted automatically')
+
+      text = await textFor({ offer: 3, wanted: 7, max: 3, chaseups: 0 })
+      expect(text).toContain('OFFERs are reposted after 3 days')
+      expect(text).not.toContain('we ask what is happening')
+
+      mockRepostSettings.value = { offer: 3, wanted: 7, max: 3, chaseups: 5 }
+    })
+
     it('asks for the settings when it mounts', () => {
       mountComponent()
       expect(mockLoadRepostSettings).toHaveBeenCalled()

@@ -807,13 +807,25 @@ const repostText = computed(() => {
   const r = repostSettings.value
   const days = (n) => (n === 1 ? '1 day' : `${n} days`)
 
-  if (!r.max) {
+  // 0 means off, for any of the four.
+  if (!r.max || (!r.offer && !r.wanted)) {
     return 'Reposting is the same for every community: posts are not reposted automatically.'
   }
 
   const times = r.max === 1 ? 'once' : `up to ${r.max} times`
+  let when = `OFFERs are reposted after ${days(r.offer)}, WANTEDs after ${days(r.wanted)}, ${times}`
 
-  return `Reposting is the same for every community: OFFERs are reposted after ${days(r.offer)}, WANTEDs after ${days(r.wanted)}, ${times}. We mail the member before each repost so that they can choose what happens. After that we ask what is happening with the item every ${days(r.chaseups)}.`
+  if (!r.offer) {
+    when = `WANTEDs are reposted after ${days(r.wanted)}, ${times}. OFFERs are not reposted`
+  } else if (!r.wanted) {
+    when = `OFFERs are reposted after ${days(r.offer)}, ${times}. WANTEDs are not reposted`
+  }
+
+  const chaseup = r.chaseups
+    ? ` After that we ask what is happening with the item every ${days(r.chaseups)}.`
+    : ''
+
+  return `Reposting is the same for every community: ${when}. We mail the member before each repost so that they can choose what happens.${chaseup}`
 })
 
 const quillModules = {
