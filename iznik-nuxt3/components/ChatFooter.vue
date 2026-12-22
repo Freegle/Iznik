@@ -863,6 +863,14 @@ const send = async (callback) => {
       // Encode up any emojis.
       msg = untwem(msg)
 
+      // Empty the box now rather than when the server answers: whatever is typed from here on is
+      // the next message, and clearing afterwards would wipe it. The draft goes too, so a reload
+      // mid-send does not bring back a message that was sent. A failed send puts the text back.
+      const typed = sendmessage.value
+      sendmessage.value = ''
+      if (draftSaveTimer) clearTimeout(draftSaveTimer)
+      chatDraftStore.clearDraft(props.id)
+
       // Send it. A failed send (e.g. a post that's since been purged -> 404) must not throw to the
       // global error.vue page: catch it, keep the typed text so they don't lose it, and show an
       // inline explanation instead. Note: a rippled post outside our reach no longer 403s — the
@@ -872,6 +880,11 @@ const send = async (callback) => {
         await chatStore.send(props.id, msg)
       } catch (e) {
         sending.value = false
+        sendmessage.value = sendmessage.value
+          ? typed + '\n' + sendmessage.value
+          : typed
+        // The member may have left the chat while it was sending; keep the text for when they return.
+        chatDraftStore.saveDraft(props.id, sendmessage.value)
         const status = e?.response?.status
         if (status === 403) {
           sendError.value =
@@ -891,11 +904,6 @@ const send = async (callback) => {
         }
         return
       }
-
-      // Clear the message now it's sent - and drop the saved draft so it can't be restored.
-      sendmessage.value = ''
-      if (draftSaveTimer) clearTimeout(draftSaveTimer)
-      chatDraftStore.clearDraft(props.id)
 
       await _updateAfterSend()
 

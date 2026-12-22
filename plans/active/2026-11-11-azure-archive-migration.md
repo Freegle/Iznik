@@ -1,7 +1,12 @@
 # Build: move the archived images off Azure inside the free egress
 
-Started 2026-11-11 from `plans/token-burn/azure-archive-migration.md`. Worktree
-`FreegleDocker-azure-archive`, branch `feature/azure-archive-migration`.
+Status (2026-12-09): All eight tasks are built and merged in #2031 (2026-11-11). Every switch is
+off by default (`AZURE_ARCHIVE_ENABLED`, and the serving address defaults to Azure). The rollout
+steps 1 to 6 in `docs/ops/runbooks/azure-archive-migration.md` wait on a read-only Azure app
+registration, which Edward creates. Nothing in the repository shows whether #2031 is deployed.
+
+Started 2026-11-11 from a brief from Edward (2026-10-28): beware the exfiltration cost, and look
+at the V1 PHP to see how the images were stored.
 
 ## Measured before building (2026-11-11, read-only)
 
@@ -38,6 +43,11 @@ Started 2026-11-11 from `plans/token-burn/azure-archive-migration.md`. Worktree
 - **Nothing is deleted from Azure until the end.**
 - **Destination is the existing images bucket under `archive/`**, same blob names, stored with the
   best lossless JPEG optimisation and the original kept where that is not smaller.
+- **The "leaving Azure" egress credit is not the route.** Microsoft credits the egress of a
+  customer who takes all its data off Azure and cancels every subscription (180 days for a UK
+  billing address). Edward chose pacing to the free 100 GB instead, so no support request is
+  needed and the account closes once the copy is done. Azure's physical export services charge
+  the same egress, so they save nothing.
 
 ## Decisions taken in the build (with the reason)
 
@@ -69,4 +79,4 @@ Started 2026-11-11 from `plans/token-burn/azure-archive-migration.md`. Worktree
 | 5 | Serving: frontend-nginx `/archive/` chain; Go and batch URL builders, thumbnails via delivery | ✅ |
 | 6 | End: sampled serving check (`check-serving`); deletion is the portal's, after the fallback is removed (no delete key needed); the one stored preview of ours refreshes itself | ✅ |
 | 7 | Runbook `docs/ops/runbooks/azure-archive-migration.md` with `covers:`, `.env.background.example` | ✅ |
-| 8 | Tests pass locally (Laravel, Go), one PR opened | 🔄 |
+| 8 | Tests pass locally (Laravel, Go), one PR opened (#2031, merged 2026-11-11) | ✅ |
