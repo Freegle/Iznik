@@ -422,8 +422,8 @@
                     Pending.
                   </p>
                   <p v-else>
-                    Held by <strong>{{ heldbyName }}</strong>. Please check with
-                    them before releasing it.
+                    Held by <strong>{{ heldbyName }}</strong
+                    >. Please check with them before releasing it.
                   </p>
                   <ModMessageButton
                     :messageid="message.id"
