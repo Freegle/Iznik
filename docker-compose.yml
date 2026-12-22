@@ -856,8 +856,8 @@ services:
       - MYSQL_PORT=3306
       - MYSQL_USER=root
       - MYSQL_PASSWORD=${MYSQL_PRODUCTION_ROOT_PASSWORD:-iznik}
-      # The second engine, for the parity harness's result tests (iznik-server-go/parity). The
-      # database defaults to iznik_go_test. Nothing in the API reads these yet.
+      # The second engine: read by the API when DB_ENGINE=postgres, and by the parity harness's result
+      # tests (iznik-server-go/parity), where the database defaults to iznik_go_test.
       - PGSQL_HOST=${PGSQL_HOST:-postgres}
       - PGSQL_PORT=${PGSQL_PORT:-5432}
       - PGSQL_USERNAME=${PGSQL_USERNAME:-root}

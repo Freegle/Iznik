@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-13
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - tools/pg-schema/*
@@ -60,13 +60,14 @@ the dev container, the schema baseline and its converter, the stored functions, 
 The `postgres` service in `docker-compose.yml` (profile `database`) runs `postgis/postgis:18-3.6`:
 PostgreSQL 18 with PostGIS 3.6. Database `iznik`, user `root`, host `postgres` on the compose network.
 The Laravel connection `pgsql` (`iznik-batch/config/database.php`) and the spike read `PGSQL_HOST`,
-`PGSQL_PORT`, `PGSQL_DATABASE`, `PGSQL_USERNAME` and `PGSQL_PASSWORD`; the Go API does not read them yet.
+`PGSQL_PORT`, `PGSQL_DATABASE`, `PGSQL_USERNAME` and `PGSQL_PASSWORD`, and so does the Go API
+when `DB_ENGINE=postgres`.
 Its data is not in memory and not on a named volume, so recreating the container empties it; the setup
 script rebuilds it.
 
 The CircleCI orb starts this service in both Phase 1 starts, and three compose services wait on it
 (`condition: service_healthy`, not required). CI therefore pulls and starts the PostgreSQL 18 image on every
-run. No CI job uses the database yet, and the MySQL path and its test results are unchanged.
+run, and runs both suites on it after their MySQL runs ([Both engines in CI](#both-engines-in-ci)).
 
 ## Building both engines
 
@@ -102,8 +103,7 @@ edited. The Laravel migrations stay the source of truth, and are not rewritten a
 PostgreSQL. The converter reads a `mysqldump --no-data` of the migrated schema, so the baseline can
 be rebuilt from the migrations at any time: change a migration, regenerate, commit the result.
 `--check` regenerates to a temporary file and fails if the committed baseline differs, which is how a
-stale baseline is found. No CI job runs it yet (see the end of this page), so run it before pushing a
-migration.
+stale baseline is found. CI runs it in the tooling run, so run it before pushing a migration.
 
 ```bash
 COMPOSE_PROJECT_NAME=freegle-<name> tools/pg-schema/regenerate.sh           # rewrite the baseline
@@ -123,7 +123,7 @@ baseline as already applied.
 
 ### What the converter translates
 
-Counts are for the baseline as generated on 2026-11-12 (297 tables).
+The baseline has 304 tables (2026-12-22).
 
 | MySQL | PostgreSQL | Why |
 |---|---|---|
@@ -191,6 +191,9 @@ wrong answer or an error the code has never seen.
 - **Sort order** of text follows the database collation, not MySQL's. `ENUM` columns sort by position in MySQL and
   alphabetically here, so any `ORDER BY` on an enum needs a look.
 - **`LAST_INSERT_ID()` and `res.LastInsertId()`** do not exist; use `RETURNING id`.
+- **Division.** MySQL's `/` keeps the fraction. PostgreSQL divides one whole number by another into a whole number,
+  with no error, and refuses to divide by zero where MySQL gives NULL. Write `AVG(...)`, or `100.0 * a / NULLIF(b, 0)`. The Go
+  layer below makes a division by `COUNT(...)` or `SUM(...)` keep its fraction.
 - **Data**, when it is loaded, may hold zero dates and values outside a `CHECK`. The migration tooling (`tools/pg-migrate`)
   lists them with `audit` and loads zero dates as NULL; it does not change an enum value.
 
@@ -775,9 +778,8 @@ are the orb command `start-pg-suite-tests`, which calls the status API like the 
 The routing and spatial services run their engine tests in their own suites, on both engines, with the
 requirement flags described above. The parity harness tests are part of the Go and Laravel suites.
 
-**The ratchet.** The code is not ported yet, so many tests fail on PostgreSQL. They are not skipped and the run
-is not allowed to fail. Each suite has a committed list of the tests known to fail there:
-`tools/pg-ratchet/known-failures/go.txt` and `laravel.txt`. The run fails when a test outside the list fails,
+**The ratchet.** Each suite has a committed list of the tests allowed to fail on PostgreSQL:
+`tools/pg-ratchet/known-failures/go.txt` and `laravel.txt`. Both are empty, so any failure fails the run. The run fails when a test outside the list fails,
 and when the suite produced no results. It prints the listed tests that now pass, so the list can shrink, and
 the listed names that were not in the run at all. Converting a site and removing its tests from the list belong in
 the same pull request.
@@ -862,7 +864,7 @@ It is in `iznik-server-go/database` and does nothing on MySQL.
   mechanical equivalent: backtick quoting, `IFNULL`, `IF()`, `INTERVAL n UNIT` and `DATE_ADD`/`DATE_SUB`,
   `CAST AS UNSIGNED`, `INSERT IGNORE`, `REPLACE INTO`, `ON DUPLICATE KEY UPDATE` (the conflict target is the
   unique index whose columns the INSERT names, read from `pg_catalog`), `UPDATE IGNORE`, multi-table `UPDATE`
-  and `DELETE` (inner joins), `UPDATE` and `DELETE` with `ORDER BY` or `LIMIT` (rows picked by `ctid`), `?` placeholders, `DROP TEMPORARY TABLE`, `RENAME TABLE`, `ST_GeometryType`, index hints, `GROUP_CONCAT`, `LIMIT a, b`, `REGEXP`, the spatial constructors
+  and `DELETE` (inner joins), `UPDATE` and `DELETE` with `ORDER BY` or `LIMIT` (rows picked by `ctid`), `?` placeholders, `DROP TEMPORARY TABLE`, `RENAME TABLE`, `ST_GeometryType`, index hints, `GROUP_CONCAT`, division by `COUNT` or `SUM`, `LIMIT a, b`, `REGEXP`, the spatial constructors
   (`POINT`, `LINESTRING`, `POLYGON`, `MBRIntersects`, `ST_SRID(g, n)`) and the mixed-case column names. It is
   pure, idempotent, and passes SQL that is already PostgreSQL through unchanged. `pgtranslate_test.go` is the
   table of cases.
@@ -886,8 +888,12 @@ It is in `iznik-server-go/database` and does nothing on MySQL.
   first enum member), which is what MySQL, run non-strict as production is, does for a column an INSERT leaves out.
 
 This is a bridge. A site that is rewritten to a builder chain or a per-dialect repository no longer needs it, and
-the test for that site is the proof. What the layer cannot translate is left to fail, and its tests stay in the
-ratchet list: see the end of this page.
+the test for that site is the proof. What the layer cannot translate is left to fail.
+
+**A failure can be silent.** Many handlers do not look at a query's error, so a statement PostgreSQL refuses gives a
+page of zeros with HTTP 200, and a test that expects 0 passes. Check the `Error` of a query in a test, or seed a row that makes
+the right answer something else. The database logger prints every refused statement, so the API's log on PostgreSQL
+is the place to look for one.
 
 ### The Go API's PostgreSQL connections
 
