@@ -122,9 +122,12 @@ const unavailable = computed(() => automod.value?.end === 'UNAVAILABLE')
 // look at the post, so that must not read like a hold either.
 const noReview = computed(() => automod.value?.end === 'GROUP_MODERATES_ALL')
 
+// Outcomes that end a post. The batch does not review a post that is over, or publish it.
+const FINISHED = ['Taken', 'Received', 'Withdrawn', 'Expired']
+
 // A Pending post on an automod community that the batch has not decided yet. The batch only
-// reviews a direct copy that nobody holds and nothing has flagged, so for any other Pending
-// copy no decision is coming and the card says nothing.
+// reviews a direct copy that nobody holds and nothing has flagged, of a post that is not
+// already over, so for any other Pending copy no decision is coming and the card says nothing.
 const waitingForDecision = computed(() => {
   const g = group.value
   if (!props.pending || automod.value || !g) return false
@@ -134,7 +137,8 @@ const waitingForDecision = computed(() => {
     !parseInt(g.rippled_in) &&
     !g.heldby &&
     !g.spamreason &&
-    !props.message?.spamreason
+    !props.message?.spamreason &&
+    !(props.message?.outcomes || []).some((o) => FINISHED.includes(o.outcome))
   )
 })
 
@@ -168,11 +172,11 @@ const lineText = computed(() => {
 
     if (a.verdict === 'approve') {
       // The promise is the countdown's. The API gives a copy no autoapproveat when it is
-      // held, was pulled back, was edited after the decision or the member's status has
-      // changed, and none of those publishes itself.
+      // held, was pulled back (here or on another community), was edited after the decision,
+      // the post is over or the member's status has changed, and none of those publishes itself.
       return group.value?.autoapproveat
         ? 'Automated review: will publish after the wait'
-        : 'Automated review approved this, but it is not counting down (held, pulled back or edited since)'
+        : 'Automated review approved this, but it is not counting down (held, pulled back, edited or finished since)'
     }
 
     return `Automated review: holding - ${a.reason}`

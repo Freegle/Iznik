@@ -826,6 +826,45 @@ class AutomodServiceTest extends TestCase
         Http::assertNothingSent();
     }
 
+    /**
+     * A post sent back on another community cannot publish here until that is settled, so asking
+     * the model about it again every six hours would only cost money. Once it is settled, an old
+     * approve is decided again before it may publish.
+     */
+    public function test_the_six_hour_rule_waits_for_a_post_sent_back_on_another_community(): void
+    {
+        config(['freegle.autoapprove.enabled' => true]);
+        [$user, $group, $message] = $this->makeCandidate(['mg' => ['contentcheck_checked_at' => now()->subHours(8)]]);
+        $this->seedRow($message->id, $group->id, ['created' => now()->subHours(7)]);
+        $elsewhere = $this->createTestGroup();
+        DB::table('messages_groups')->insert([
+            'msgid' => $message->id, 'groupid' => $elsewhere->id, 'collection' => MessageGroup::COLLECTION_PENDING,
+            'arrival' => now(), 'deleted' => 0, 'needs_moderator' => 1, 'heldby' => $this->createTestUser()->id,
+        ]);
+        $this->fakeReviewResponse($this->approveBody());
+
+        $this->assertSame(0, $this->service->process()['reviewed']);
+
+        DB::table('messages_groups')->where('msgid', $message->id)->where('groupid', $elsewhere->id)
+            ->update(['collection' => MessageGroup::COLLECTION_APPROVED, 'needs_moderator' => 0, 'heldby' => null]);
+
+        $this->assertSame(1, $this->service->process()['reviewed']);
+    }
+
+    /** The item has gone, or the deadline has passed: nothing will publish it, so nothing is asked. */
+    public function test_a_finished_post_is_not_reviewed(): void
+    {
+        config(['freegle.autoapprove.enabled' => true]);
+        Http::fake();
+        foreach (['Taken', 'Received', 'Withdrawn', 'Expired'] as $outcome) {
+            [$user, $group, $message] = $this->makeCandidate();
+            DB::table('messages_outcomes')->insert(['msgid' => $message->id, 'outcome' => $outcome]);
+        }
+
+        $this->assertSame(0, $this->service->process()['reviewed']);
+        Http::assertNothingSent();
+    }
+
     // One-second resolution: a decision in the same second as an edit or the content check may have
     // read the text before it, so it is decided again.
 

@@ -175,7 +175,7 @@ describe('ModAutomodLine', () => {
       )
       const wrapper = mountLine({ message, groupid: 7, pending: true })
       expect(wrapper.text()).toContain(
-        'Automated review approved this, but it is not counting down (held, pulled back or edited since)'
+        'Automated review approved this, but it is not counting down (held, pulled back, edited or finished since)'
       )
       expect(wrapper.text()).not.toContain('will publish after the wait')
     })
@@ -279,6 +279,7 @@ describe('ModAutomodLine', () => {
       ['a held copy', { heldby: 9 }, {}],
       ['a copy with its own spam reason', { spamreason: 'Pulled back' }, {}],
       ['a post with a spam reason', {}, { spamreason: 'Looks like spam' }],
+      ['a post already taken', {}, { outcomes: [{ outcome: 'Taken' }] }],
     ])('says nothing for %s', (name, group, message) => {
       const wrapper = mountLine({
         message: waiting(group, message),
@@ -286,6 +287,17 @@ describe('ModAutomodLine', () => {
         pending: true,
       })
       expect(wrapper.find('.automod-line').exists()).toBe(false)
+    })
+
+    it('still says so on a post with an outcome that does not end it', () => {
+      const wrapper = mountLine({
+        message: waiting({}, { outcomes: [{ outcome: 'Partial' }] }),
+        groupid: 7,
+        pending: true,
+      })
+      expect(wrapper.text()).toContain(
+        'Automated review: waiting for a decision'
+      )
     })
 
     it('does not offer a modal there is nothing to put in', () => {

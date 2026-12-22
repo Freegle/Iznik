@@ -106,8 +106,9 @@ func automodApproved(db *gorm.DB, msgid uint64, groupid uint64) *time.Time {
 //   - a rippled-in copy -> AutoApproveService's own path (arrival + rippled_in_pending_hours),
 //     unless the RECEIVING group's own rules are holding it, in which case nil - unchanged by
 //     the flowchart, since a rippled-in copy is never a flowchart candidate.
-//   - otherwise: nil unless the copy is not quality-sampled and not pulled back to
-//     needs_moderator, AND automodApproved says the chart's decision for this copy is a
+//   - otherwise: nil unless the copy is not quality-sampled, no copy of the post on any community
+//     is waiting for a moderator who sent it back (needs_moderator), the post is not over (Taken,
+//     Received, Withdrawn, Expired), AND automodApproved says the chart's decision for this copy is a
 //     current 'approve' - then the later of arrival and that decision, plus the site-wide
 //     delay. The cron (AutoApproveCleanService) waits the delay from the decision too, so a
 //     verdict that lands late never publishes a post with no window shown.
@@ -155,9 +156,18 @@ func computeAutoapproveat(db *gorm.DB, msgid uint64, groups []MessageGroup, myMo
 	var msgSpamreason bool
 	db.Table("messages").Select("spamreason IS NOT NULL").Where("id = ?", msgid).Scan(&msgSpamreason)
 
+	// A moderator of any community who sent the post back stops it going live anywhere by itself
+	// until a moderator approves it: the cron asks the same of every copy.
+	sentBack := false
+	for _, mg := range groups {
+		if mg.NeedsModerator {
+			sentBack = true
+		}
+	}
+
 	// Whether the item has a Taken or Received outcome: read once, and only if a rippled-in copy
-	// needs it.
-	var collected *bool
+	// needs it. And whether the post is over for any reason, for a copy of its own.
+	var collected, finished *bool
 
 	for _, i := range pendingIdx {
 		mg := &groups[i]
@@ -203,14 +213,25 @@ func computeAutoapproveat(db *gorm.DB, msgid uint64, groups []MessageGroup, myMo
 			continue
 		}
 
-		// A manual quality-check sample, or a copy pulled back to needs_moderator, is never
-		// on the auto-approve path regardless of what the flowchart decided.
-		if mg.QualitySample != 0 || mg.NeedsModerator {
+		// A manual quality-check sample, or a post a moderator sent back, is never on the
+		// auto-approve path regardless of what the flowchart decided.
+		if mg.QualitySample != 0 || sentBack {
 			continue
 		}
 
 		decided := automodApproved(db, msgid, mg.Groupid)
 		if decided == nil {
+			continue
+		}
+
+		if finished == nil {
+			var n int64
+			db.Table("messages_outcomes").Where("msgid = ? AND outcome IN ?", msgid,
+				[]string{utils.OUTCOME_TAKEN, utils.OUTCOME_RECEIVED, utils.OUTCOME_WITHDRAWN, utils.OUTCOME_EXPIRED}).Count(&n)
+			f := n > 0
+			finished = &f
+		}
+		if *finished {
 			continue
 		}
 

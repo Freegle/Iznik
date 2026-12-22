@@ -99,6 +99,9 @@ for named communities only):
   on any community blocks approval on all of them), or an outstanding membership review.
   These are the first questions on the flowchart. Those posts stay in Pending for a
   human, exactly as now.
+- It does **not** go live automatically either while a moderator of another community the
+  post is on has sent it back to Pending and nobody has approved it there since, or once
+  the member has marked it taken or received, or its deadline has passed.
 - Members you have explicitly set to **Moderated** or **Prohibited** are completely
   untouched - their posts always wait for you.
 - A configurable **quality sample** of otherwise-clean posts is held back in Pending
@@ -482,7 +485,7 @@ These are known and not fully solved:
   automated review - the 48-hour fallback, or the clock running out after a late review -
   says so: "Published without a moderator; automated review would have held: ...". A post
   the review has not reached yet says "Automated review: waiting for a decision". A post it
-  approved that is not counting down (held, pulled back, or edited since) says so, rather
+  approved that is not counting down (held, pulled back, edited or finished since) says so, rather
   than promising it will publish; an approved quality-check sample says it is held back for
   a moderator, and one the fallback published says that. A community that has moderators
   check every post is given no decision, and the line says "No automated review". If the

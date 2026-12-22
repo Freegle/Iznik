@@ -6,6 +6,7 @@ use App\Models\BackgroundTask;
 use App\Models\Message;
 use App\Models\MessageAutomod;
 use App\Models\MessageGroup;
+use App\Services\Automod\AutomodEligibility;
 use App\Services\Automod\AutomodFactsService;
 use App\Services\Automod\AutomodMode;
 use App\Services\Automod\AutomodService;
@@ -149,8 +150,13 @@ class AutoApproveCleanService
             ->whereNull('m.heldby')
             // A copy a moderator pulled back (Back to Pending, or Reject from the Check
             // queue) waits for a moderator's own Approve, which is the only thing that
-            // clears the flag: Release alone must not let the clock publish it again.
+            // clears the flag: Release alone must not let the clock publish it again. That
+            // holds for the whole post: one a moderator of another community has sent back
+            // does not go live here meanwhile.
             ->where('mg.needs_moderator', 0)
+            ->whereNotExists(fn ($q) => AutomodEligibility::sentBack($q, 'mg.msgid'))
+            // Nor one that is already over: Taken, Received, Withdrawn or past its deadline.
+            ->whereNotExists(fn ($q) => AutomodEligibility::finished($q, 'mg.msgid'))
             ->whereNull('mg.spamreason')
             ->whereNull('m.spamreason')
             // Never auto-approve a message that is in the Spam collection on ANY
@@ -282,9 +288,9 @@ class AutoApproveCleanService
     {
         $signal = $this->liveSignal($row);
         if ($signal !== null) {
-            // The chart's own facts include these signals, so deciding again will hold it. The
-            // spam case is not one of the chart's facts: leave that decision alone, or the
-            // chart would approve it again and this would loop.
+            // The chart's own facts include these signals, so deciding again will hold it. Spam
+            // and a send-back on another community are not among the chart's facts: leave that
+            // decision alone, or the chart would approve it again and this would loop.
             $withdrawn = ($signal['withdraw'] ?? true) ? $this->withdrawDecision($row) : false;
             $this->skipped($row, 'danger signal', [
                 'signal' => $signal['signal'],
@@ -354,10 +360,12 @@ class AutoApproveCleanService
      * The one atomic write. Lands only on a copy that is still, right now, an unheld Pending row
      * that nobody pulled back, past any hold, outside the quality sample, with no message-level
      * hold, spam reason or deletion, from a member who is not deleted and still has no posting
-     * status on the community, no microvolunteer reject and no open lockdown hold, and whose
-     * chart approve is current (see currentApprove). Everything the candidate select
-     * checked is checked again here, in the statement itself, so a change landing in the gap
-     * between the read and this write stands. Side effects follow only when the row changed.
+     * status on the community, no microvolunteer reject, no outcome that ends the post and no open
+     * lockdown hold, and whose chart approve is current (see currentApprove). What the candidate
+     * select checked is checked again here, in the statement itself, so a change landing in the
+     * gap between the read and this write stands. (The post's other copies, for spam or a
+     * moderator's send-back, are re-read just before by liveSignal: MySQL does not let an UPDATE
+     * ask about its own table.) Side effects follow only when the row changed.
      *
      * @return bool whether the row changed, i.e. the post is now published.
      */
@@ -404,6 +412,7 @@ class AutoApproveCleanService
                         ->where('mr.actiontype', 'CheckMessage')
                         ->where('mr.result', 'Reject');
                 })
+                ->whereNotExists(fn ($q) => AutomodEligibility::finished($q, 'mg.msgid'))
                 ->whereNotExists(fn ($q) => $this->openLockdownHold($q, 'mg'))
                 ->whereExists(fn ($q) => $this->currentApprove($q, 'mg'))
                 ->update([
@@ -501,9 +510,10 @@ class AutoApproveCleanService
 
     /**
      * What has changed about the post, the member or the community since the chart decided that
-     * should stop it going live: spam on any community's copy, or one of the chart's own member
-     * and community signals (a microvolunteer's reject, a moderator's note, a recent moderator
-     * action, a spammer mark, a membership review, the community set to moderate everything).
+     * should stop it going live: spam on any community's copy, a copy a moderator has sent back
+     * to Pending, or one of the chart's own member and community signals (a microvolunteer's
+     * reject, a moderator's note, a recent moderator action, a spammer mark, a membership review,
+     * the community set to moderate everything).
      *
      * @return array{signal: string, detail: ?string, withdraw?: bool}|null
      */
@@ -516,6 +526,17 @@ class AutoApproveCleanService
             ->exists();
         if ($spam) {
             return ['signal' => 'spam', 'detail' => 'The post is in Spam on a community', 'withdraw' => false];
+        }
+
+        // Not one of the chart's facts either, and not for ever: a moderator's Approve clears it
+        // and the wait here is over.
+        $sentBack = DB::table('messages_groups')
+            ->where('msgid', $row->msgid)
+            ->where('needs_moderator', 1)
+            ->where('deleted', 0)
+            ->exists();
+        if ($sentBack) {
+            return ['signal' => 'sent_back', 'detail' => 'A moderator has sent the post back to Pending', 'withdraw' => false];
         }
 
         return $this->facts()->liveVeto((int) $row->msgid, (int) $row->groupid);

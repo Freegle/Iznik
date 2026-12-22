@@ -41,9 +41,6 @@ class AutomodFactsService
     /** messages.type values that count as "no location" / "outside UK" candidates. */
     private const LOCATION_RELEVANT_TYPES = ['Offer', 'Wanted'];
 
-    /** Outcomes after which an earlier post is no longer open. */
-    private const FINISHED_OUTCOMES = ['Taken', 'Received', 'Withdrawn', 'Expired'];
-
     /** ContentCheckService::CHECK_* constants that map to the "spam_signal" fact. */
     private const SPAM_SIGNAL_CHECKS = [
         ContentCheckService::CHECK_BULK_MAIL,
@@ -199,7 +196,7 @@ class AutomodFactsService
             ->whereNotExists(function ($q) {
                 $q->select(DB::raw(1))->from('messages_outcomes as mo')
                     ->whereColumn('mo.msgid', 'm.id')
-                    ->whereIn('mo.outcome', self::FINISHED_OUTCOMES);
+                    ->whereIn('mo.outcome', AutomodEligibility::FINISHED_OUTCOMES);
             })
             ->orderByDesc('m.arrival')
             ->limit(10)
@@ -335,7 +332,7 @@ class AutomodFactsService
 
             $finished = DB::table('messages_outcomes')
                 ->where('msgid', $other->id)
-                ->whereIn('outcome', self::FINISHED_OUTCOMES)
+                ->whereIn('outcome', AutomodEligibility::FINISHED_OUTCOMES)
                 ->exists();
 
             if (!$finished) {

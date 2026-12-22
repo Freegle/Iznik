@@ -384,6 +384,55 @@ class AutoApproveCleanServiceTest extends TestCase
         $this->assertStillPending($message->id, $groupA->id);
     }
 
+    /**
+     * A post on two communities, one of them in the trial. A moderator of the other sends it back
+     * to Pending: had it been live here it would have come off here too, so it must not go live
+     * here meanwhile. Their Approve lets it carry on, on the decision it already had.
+     */
+    public function test_a_post_sent_back_on_another_community_waits_until_that_is_settled(): void
+    {
+        [$user, $groupA, $message] = $this->makeApprovable();
+        $groupB = $this->createTestGroup();
+        DB::table('messages_groups')->insert([
+            'msgid'           => $message->id,
+            'groupid'         => $groupB->id,
+            'collection'      => MessageGroup::COLLECTION_PENDING,
+            'arrival'         => now(),
+            'deleted'         => 0,
+            'needs_moderator' => 1,
+        ]);
+
+        $this->service->process();
+        $this->assertStillPending($message->id, $groupA->id);
+
+        // The candidate read can come a moment before the send-back, so it is asked again.
+        $this->approveSelectedRow($message, $groupA, $user);
+        $this->assertStillPending($message->id, $groupA->id);
+        $this->assertDatabaseHas('messages_automod', ['msgid' => $message->id, 'groupid' => $groupA->id, 'verdict' => MessageAutomod::VERDICT_APPROVE]);
+
+        DB::table('messages_groups')->where('msgid', $message->id)->where('groupid', $groupB->id)
+            ->update(['collection' => MessageGroup::COLLECTION_APPROVED, 'needs_moderator' => 0]);
+
+        $this->service->process();
+        $this->assertApproved($message->id, $groupA->id);
+    }
+
+    /** A post that is already over (the item has gone, or its deadline has passed) never goes live. */
+    public function test_a_finished_post_is_not_published(): void
+    {
+        foreach (['Taken', 'Received', 'Withdrawn', 'Expired'] as $outcome) {
+            [$user, $group, $message] = $this->makeApprovable();
+            DB::table('messages_outcomes')->insert(['msgid' => $message->id, 'outcome' => $outcome]);
+
+            $this->service->process();
+            $this->assertStillPending($message->id, $group->id);
+
+            // And one that finishes between the candidate read and the write.
+            $this->assertFalse($this->writeSelectedRow($message, $group, $user), $outcome);
+            $this->assertNothingPublished($message->id, $group->id, MessageGroup::COLLECTION_PENDING);
+        }
+    }
+
     // --- D3: quality-sample filter + dry-run stat placement ---
 
     public function test_already_quality_sampled_row_is_excluded_from_candidate_query(): void

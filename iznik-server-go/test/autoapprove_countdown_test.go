@@ -1132,6 +1132,45 @@ func TestAutoapproveatMirrorsTheCronsOtherConditions(t *testing.T) {
 	assert.Nil(t, getAutoapproveatField(t, msg, groupID, modToken), "the poster's account is deleted: the cron joins the poster, so it will not publish")
 }
 
+// Two more of the cron's conditions are about the post and not this copy: a moderator of another
+// community has sent it back and nobody has approved it since, or the post is already over.
+func TestAutoapproveatStopsForASendBackElsewhereAndAFinishedPost(t *testing.T) {
+	t.Setenv("FREEGLE_AUTOAPPROVE_ENABLED", "")
+	t.Setenv("FREEGLE_AUTOMOD_SHADOW_GROUPS", "")
+	prefix := uniquePrefix("aapostconds")
+	db := database.DBConn
+
+	trial := CreateTestGroup(t, prefix+"_trial")
+	outside := CreateTestGroup(t, prefix+"_outside")
+	t.Setenv("FREEGLE_AUTOAPPROVE_TRIAL_GROUPS", fmt.Sprintf("%d", trial))
+	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, poster, trial, utils.ROLE_MEMBER)
+	CreateTestMembership(t, modID, trial, utils.ROLE_MODERATOR)
+	db.Exec("UPDATE memberships SET ourPostingStatus = NULL WHERE userid = ? AND groupid = ?", poster, trial)
+	_, modToken := CreateTestSession(t, modID)
+
+	msg := CreateTestMessage(t, poster, trial, prefix+" cross-post", 52.0, -1.0)
+	db.Exec("UPDATE messages_groups SET collection='Pending', arrival=NOW() - INTERVAL 5 MINUTE, contentcheck_checked_at=NOW() - INTERVAL 4 MINUTE, contentcheck_reasons=NULL, autoapprove_hold_until=NULL WHERE msgid=?", msg)
+	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, autoreposts, rippled_in, needs_moderator) VALUES (?, ?, NOW() - INTERVAL 5 MINUTE, 'Pending', 0, 0, 1)", msg, outside)
+	insertAutomodRow(t, msg, trial, "approve", 3)
+	defer db.Exec("DELETE FROM messages_outcomes WHERE msgid=?", msg)
+	defer db.Exec("DELETE FROM messages_automod WHERE msgid=?", msg)
+	defer db.Exec("DELETE FROM messages_groups WHERE msgid=?", msg)
+	defer db.Exec("DELETE FROM messages WHERE id=?", msg)
+
+	assert.Nil(t, getAutoapproveatField(t, msg, trial, modToken), "sent back on another community: it will not publish here")
+
+	db.Exec("UPDATE messages_groups SET needs_moderator = 0 WHERE msgid = ? AND groupid = ?", msg, outside)
+	assert.NotNil(t, getAutoapproveatField(t, msg, trial, modToken), "settled there: the countdown shows")
+
+	for _, outcome := range []string{utils.OUTCOME_TAKEN, utils.OUTCOME_RECEIVED, utils.OUTCOME_WITHDRAWN, utils.OUTCOME_EXPIRED} {
+		db.Exec("DELETE FROM messages_outcomes WHERE msgid = ?", msg)
+		db.Exec("INSERT INTO messages_outcomes (msgid, outcome) VALUES (?, ?)", msg, outcome)
+		assert.Nil(t, getAutoapproveatField(t, msg, trial, modToken), outcome+": the post is over, so the cron skips it")
+	}
+}
+
 // A moderator clicking Approve on a copy the cron published moments earlier changes nothing,
 // so it must do nothing: no approval mail task for the poster-facing batch (which would write
 // a phantom Approved log against a copy that has no approver) and no second freebie alert.

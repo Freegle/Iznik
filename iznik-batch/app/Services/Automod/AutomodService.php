@@ -455,7 +455,8 @@ class AutomodService
      * - it was recorded in shadow mode and the community is now approve-only (a shadow decision
      *   was never a promise: the wait restarts from a decision made in approve mode);
      * - it is an approve that has sat Pending for hours without publishing and is not a quality
-     *   sample or a pulled-back copy (the facts it saw are old; see STALE_APPROVE_HOURS).
+     *   sample or a post a moderator sent back (the facts it saw are old; see
+     *   STALE_APPROVE_HOURS).
      *
      * @param int[]|null $eligibleGroupIds
      */
@@ -484,7 +485,7 @@ class AutomodService
                             ->where('ma.verdict', MessageAutomod::VERDICT_APPROVE)
                             ->where('ma.created', '<', now()->subHours(self::STALE_APPROVE_HOURS))
                             ->where('mg.quality_sample', 0)
-                            ->where('mg.needs_moderator', 0);
+                            ->whereNotExists(fn ($s) => AutomodEligibility::sentBack($s, 'mg.msgid'));
                     });
             });
     }
