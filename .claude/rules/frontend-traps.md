@@ -167,6 +167,11 @@ Three things make this worse than it sounds:
   dynamically, after `await loadLeaflet()`. This took the ModTools map down for every moderator in
   November 2026, and the component's unit test did not see it because it mounts a stand-in.
   `leaflet-single-instance.spec.js` now checks the order from the source.
+- **`<b-alert show>` never appears.** bootstrap-vue-next's `BAlert` shows only while its model value
+  is true; `show` is the bootstrap-vue 2 attribute and does nothing, with no warning. Use
+  `:model-value="true"` (or `v-model`) and control it with `v-if`. Unit tests stub `b-alert`, so they
+  pass either way. Eight alerts were hidden like this until December 2026, among them the Related
+  Members "why these two" note. `b-alert-visibility.spec.js` now checks the source.
 - **Lockfiles are not interchangeable between npm 10 and npm 11.** A lockfile written by one
   fails a clean install under the other.
 - **Capacitor's plugin allowlist overrides dependency scanning**, so adding a dependency is not
