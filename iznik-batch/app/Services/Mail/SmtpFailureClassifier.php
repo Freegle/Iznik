@@ -67,6 +67,7 @@ class SmtpFailureClassifier
     private const UNNAMED_ADDRESS_PATTERNS = [
         '/cannot be converted to an ASCII representation/i',
         '/Email address contains control characters/i',
+        '/Invalid addresses: non-ASCII characters/i',
     ];
 
     /**
@@ -114,9 +115,19 @@ class SmtpFailureClassifier
      */
     public function offendingRecipient(string $errorMessage, array $recipients): ?string
     {
-        // Email "x" does not comply with addr-spec of RFC 2822.
-        if (preg_match('/Email "([^"]+)"/', $errorMessage, $m)) {
+        // It names the address, which can have quotes in it. When that is the sender's, no member is found for it.
+        if (preg_match('/Email "(.+)" does not comply with addr-spec/is', $errorMessage, $m)) {
             return $m[1];
+        }
+
+        if (preg_match('/Invalid sender "/i', $errorMessage)) {
+            return null;
+        }
+
+        // Only the answer to RCPT TO is about the recipient, and only there does Symfony expect these codes.
+        // To MAIL FROM and to the message itself it expects 250 alone.
+        if (preg_match('~Expected response code "([\d/]+)"~', $errorMessage, $m) && $m[1] !== '250/251/252') {
+            return null;
         }
 
         foreach (self::UNNAMED_ADDRESS_PATTERNS as $pattern) {
@@ -131,7 +142,6 @@ class SmtpFailureClassifier
             }
         }
 
-        // The relay's answer, which is about the recipient it was given.
         return $recipients[0] ?? null;
     }
 
@@ -140,7 +150,8 @@ class SmtpFailureClassifier
         try {
             (new IdnAddressEncoder())->encodeString((new Address($address))->getAddress());
 
-            return true;
+            // The relay takes only ASCII before the @.
+            return ! preg_match('/[^\x00-\x7F].*@/', $address);
         } catch (ExceptionInterface) {
             return false;
         }

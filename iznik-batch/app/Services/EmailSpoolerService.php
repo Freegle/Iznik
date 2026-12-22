@@ -10,6 +10,7 @@ use App\Services\Mail\Incoming\BounceService;
 use App\Services\Mail\SmtpFailureClassifier;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailer;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Symfony\Component\Mailer\SentMessage;
@@ -718,6 +719,7 @@ class EmailSpoolerService
             'held_by_lockdown' => 0,
         ];
         $stuck = null;
+        $stuckCount = 0;
 
         // Strict priority: every URGENT message is taken before any HIGH, and so
         // on down. Bucketing is done on the FILENAME prefix alone - no file is
@@ -1004,14 +1006,8 @@ class EmailSpoolerService
                 // earlier time to the later; the other way round is negative.)
                 $data['first_failed_at'] ??= now()->toIso8601String();
                 $failingFor = (int) \Carbon\Carbon::parse($data['first_failed_at'])->diffInMinutes(now());
-                $lastAlertedAt = isset($data['last_alerted_at'])
-                    ? \Carbon\Carbon::parse($data['last_alerted_at'])
-                    : null;
-
-                // Alert if stuck for 5+ mins and haven't alerted in the last 5 mins.
-                if ($failingFor >= 5 && ($lastAlertedAt === null || $lastAlertedAt->diffInMinutes(now()) >= 5)) {
-                    $data['last_alerted_at'] = now()->toIso8601String();
-                    $stats['stuck_alerts']++;
+                if ($failingFor >= 5) {
+                    $stuckCount++;
                     $stuck ??= [
                         'id' => $data['id'],
                         'failing_for_minutes' => $failingFor,
@@ -1027,10 +1023,11 @@ class EmailSpoolerService
             }
         }
 
-        // One report for the pass, not one for each email: when the relay is down every email in the
-        // pass is stuck, for the same reason.
-        if ($stuck !== null) {
-            Log::error('Emails stuck in the spool for 5+ minutes - SMTP delivery issue', ['count' => $stats['stuck_alerts'], 'first' => $stuck]);
+        // One report every five minutes from all the workers, not one for each email: when the relay is
+        // down every email in a pass is stuck, for the same reason.
+        if ($stuck !== null && Cache::add('mail-spool:stuck-alert', true, now()->addMinutes(5))) {
+            $stats['stuck_alerts'] = $stuckCount;
+            Log::error('Emails stuck in the spool for 5+ minutes - SMTP delivery issue', ['count' => $stuckCount, 'first' => $stuck]);
         }
 
         return $stats;
@@ -1162,7 +1159,7 @@ class EmailSpoolerService
         if ($data) {
             $data['attempts'] = 0;
             $data['last_error'] = null;
-            unset($data['first_failed_at'], $data['last_alerted_at']);
+            unset($data['first_failed_at']);
             file_put_contents($failedPath, json_encode($data, JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE));
         }
 
@@ -1180,7 +1177,7 @@ class EmailSpoolerService
             if ($data) {
                 $data['attempts'] = 0;
                 $data['last_error'] = null;
-                unset($data['first_failed_at'], $data['last_alerted_at']);
+                unset($data['first_failed_at']);
                 file_put_contents($file, json_encode($data, JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE));
                 rename($file, $this->pendingDir . '/' . basename($file));
                 $count++;
@@ -1211,10 +1208,13 @@ class EmailSpoolerService
         $recipients = array_column([...$data['to'], ...($data['cc'] ?? []), ...($data['bcc'] ?? [])], 'address');
         $recipientEmail = app(SmtpFailureClassifier::class)->offendingRecipient($errorMessage, $recipients);
         if ($recipientEmail === null) {
-            Log::error('An email could not be sent because of its sender or reply address', [
+            // An error once a day for each sender: a bad community address is on an email to every member of it.
+            $from = $data['from'][0]['address'] ?? '';
+            $level = Cache::add('mail-spool:not-the-recipient:' . md5($from), true, now()->addDay()) ? 'error' : 'info';
+            Log::log($level, 'An email could not be sent, and not because of who it was to', [
                 'id' => $data['id'],
                 'mailable_class' => $data['mailable_class'] ?? null,
-                'from' => $data['from'][0]['address'] ?? null,
+                'from' => $from,
                 'error' => $errorMessage,
             ]);
 

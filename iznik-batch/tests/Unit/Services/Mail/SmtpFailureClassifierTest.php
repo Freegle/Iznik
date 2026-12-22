@@ -93,6 +93,17 @@ class SmtpFailureClassifierTest extends TestCase
         $this->assertNull($this->classifier->offendingRecipient('Email address contains control characters.', [$good]));
         $this->assertSame('x@', $this->classifier->offendingRecipient('Email "x@" does not comply with addr-spec of RFC 2822.', [$good]));
         $this->assertSame($good, $this->classifier->offendingRecipient('550 5.1.1 User unknown', [$good, $bad]), 'the relay means the one it was given');
+
+        $answer = fn (string $expected) => 'Expected response code "' . $expected . '" but got code "550", with message "550 5.7.1 No".';
+        $this->assertSame($good, $this->classifier->offendingRecipient($answer('250/251/252'), [$good]), 'RCPT TO');
+        $this->assertNull($this->classifier->offendingRecipient($answer('250'), [$good]), 'MAIL FROM, or the message itself');
+
+        $sender = '"Preston Freegle" <mods@example.com>';
+        $this->assertSame($sender, $this->classifier->offendingRecipient('Email "' . $sender . '" does not comply with addr-spec of RFC 2822.', [$good]), 'named, so not the recipient');
+        $this->assertNull($this->classifier->offendingRecipient('Invalid sender "jörg@example.com": non-ASCII characters not supported in local-part of email.', [$good]));
+        $localPart = 'Invalid addresses: non-ASCII characters not supported in local-part of email.';
+        $this->assertSame('jörg@example.com', $this->classifier->offendingRecipient($localPart, [$good, 'jörg@example.com']));
+        $this->assertNull($this->classifier->offendingRecipient($localPart, [$good]));
         $this->assertNull($this->classifier->offendingRecipient('550 5.1.1 User unknown', []));
     }
 
