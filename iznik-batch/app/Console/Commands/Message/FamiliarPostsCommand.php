@@ -7,7 +7,6 @@ use App\Models\Message;
 use App\Models\User;
 use App\Services\EmailSpoolerService;
 use App\Services\FamiliarPostsService;
-use App\Services\Ux\UxArm;
 use App\Traits\GracefulShutdown;
 use App\Traits\LogsBatchJob;
 use Carbon\Carbon;
@@ -18,17 +17,18 @@ use Symfony\Component\Console\Attribute\AsCommand;
 use App\Console\Concerns\OnCronJobsTab;
 
 /**
- * The experiment familiar-poster: tell a member about new posts from people they have recently
- * chatted with, without it going badly, in case knowing the poster makes them more likely to reply.
+ * Tell a member about new posts from people they have recently chatted with, without it going badly,
+ * because knowing the poster makes them more likely to reply (the experiment familiar-poster showed it).
  *
- * Hourly. It does nothing unless the experiment is serving arms. It reads the new posts since the last
- * run (config row familiar_posts_cursor, at most window_hours back) and, for each member who knows a
- * poster (FamiliarPostsService), records a `post` exposure for each post in both arms. Members in the
- * `notify` arm also get one email naming those posts, at most max_posts_per_email of them.
+ * Hourly, unless familiar_posts.enabled is off. It reads the new posts since the last run (config row
+ * familiar_posts_cursor, at most window_hours back) and, for each member who knows a poster
+ * (FamiliarPostsService), sends one email naming those posts, at most max_posts_per_email of them. Each post
+ * a member is told about is a row in messages_familiar_notified, written before the send, so nobody hears
+ * about the same post twice.
  *
  * Not too many: a member is reached at most once in min_gap_hours and on at most max_days_per_week of
- * the last seven days, counted from the exposures, so both arms are held to the same limits. A member
- * who is deleted, inactive, bouncing, on holiday or has our mail off is not reached at all.
+ * the last seven days, counted from messages_familiar_notified. A member who is deleted, inactive,
+ * bouncing, on holiday or has our mail off is not reached at all.
  *
  * docs/developers/reference/familiar-posts-email.md.
  */
@@ -43,23 +43,24 @@ class FamiliarPostsCommand extends Command
 
     use GracefulShutdown, LogsBatchJob;
 
-    public const EXPERIMENT = 'familiar-poster';
+    public const LEDGER = 'messages_familiar_notified';
 
-    public const ARM_NOTIFY = 'notify';
+    /** Ledger rows are needed for the seven-day limit and a run's window, so older ones are deleted. */
+    public const KEEP_DAYS = 14;
 
     public const CURSOR_KEY = 'familiar_posts_cursor';
 
     protected $signature = 'messages:familiar-posts
                             {--dry-run : List what would be sent without sending or writing anything}';
 
-    protected $description = 'Experiment familiar-poster: email members new posts from people they have chatted with';
+    protected $description = 'Email members new posts from people they have chatted with';
 
     public function handle(EmailSpoolerService $spooler, FamiliarPostsService $service): int
     {
         $this->registerShutdownHandlers();
 
-        if (! UxArm::serving(self::EXPERIMENT)) {
-            $this->info('The experiment '.self::EXPERIMENT.' is not running, so nothing to do.');
+        if (! config('freegle.familiar_posts.enabled', true)) {
+            $this->info('Familiar posts mail is switched off (FREEGLE_FAMILIAR_POSTS_ENABLED), so nothing to do.');
 
             return Command::SUCCESS;
         }
@@ -72,7 +73,7 @@ class FamiliarPostsCommand extends Command
         return $this->runWithLogging(function () use ($spooler, $service, $dryRun) {
             $now = Carbon::now('UTC');
             $from = $this->from($now);
-            $totals = ['posts' => 0, 'members' => 0, 'notify' => 0, 'control' => 0, 'capped' => 0, 'no_mail' => 0];
+            $totals = ['posts' => 0, 'members' => 0, 'mailed' => 0, 'capped' => 0, 'no_mail' => 0];
 
             $byMember = [];
             $maxPosts = max(1, (int) config('freegle.familiar_posts.max_posts_per_email', 3));
@@ -97,14 +98,14 @@ class FamiliarPostsCommand extends Command
 
             if (! $dryRun && ! $this->shouldStop()) {
                 DB::table('config')->updateOrInsert(['key' => self::CURSOR_KEY], ['value' => $now->format('Y-m-d H:i:s')]);
+                DB::table(self::LEDGER)->where('mailed_at', '<', $now->copy()->subDays(self::KEEP_DAYS)->format('Y-m-d H:i:s'))->delete();
             }
 
             $prefix = $dryRun ? 'Would ' : '';
             $this->table(['Operation', 'Count'], [
                 ['New posts read', number_format($totals['posts'])],
                 ['Members who know a poster', number_format($totals['members'])],
-                [$prefix.'Email (notify arm)', number_format($totals['notify'])],
-                [$prefix.'Count only (control arm)', number_format($totals['control'])],
+                [$prefix.'Email', number_format($totals['mailed'])],
                 ['Skipped, reached too recently', number_format($totals['capped'])],
                 ['Skipped, no mail wanted', number_format($totals['no_mail'])],
             ]);
@@ -129,19 +130,13 @@ class FamiliarPostsCommand extends Command
     }
 
     /**
-     * One member: check the limits and their mail settings, record the exposures in their arm, and mail
-     * the notify arm.
+     * One member: check the limits and their mail settings, record the posts in the ledger and mail them.
      *
      * @param  array<int, int>  $posts  post id => poster id
      * @param  array<string, int>  $totals
      */
     private function reach(int $member, array $posts, Carbon $now, EmailSpoolerService $spooler, bool $dryRun, array &$totals): void
     {
-        // A literal, so UxSwitchManifestTest can match the call to its entry in config/ux_switches.php.
-        $arm = UxArm::for($member, 'familiar-poster');
-        if ($arm === '') {
-            return;
-        }
         $totals['members']++;
 
         if ($this->tooSoon($member, $now)) {
@@ -158,54 +153,54 @@ class FamiliarPostsCommand extends Command
             return;
         }
 
-        $notify = $arm === self::ARM_NOTIFY;
-        $totals[$notify ? 'notify' : 'control']++;
         if ($dryRun) {
-            $this->line("Would reach member $member ($arm) about ".implode(', ', array_keys($posts)));
+            $already = DB::table(self::LEDGER)->where('userid', $member)->whereIn('msgid', array_keys($posts))->pluck('msgid')->map(fn ($id) => (int) $id)->all();
+            $new = array_diff(array_map('intval', array_keys($posts)), $already);
+            if ($new) {
+                $totals['mailed']++;
+                $this->line("Would mail member $member about ".implode(', ', $new));
+            }
 
             return;
         }
 
+        // Written before the send, like the matched-posts ledger: a post already recorded for this member is
+        // left out, so a rerun never mails it twice.
         $written = [];
-        foreach ($posts as $msgid => $poster) {
-            if (UxArm::expose($member, self::EXPERIMENT, $arm, 'post', (int) $msgid, null, ['poster' => (int) $poster])) {
+        $at = $now->format('Y-m-d H:i:s');
+        foreach (array_keys($posts) as $msgid) {
+            if (DB::table(self::LEDGER)->insertOrIgnore(['msgid' => (int) $msgid, 'userid' => $member, 'mailed_at' => $at])) {
                 $written[] = (int) $msgid;
             }
         }
-        if (! $notify || ! $written) {
+        if (! $written) {
             return;
         }
 
         $messages = Message::query()->whereIn('id', $written)->with(['attachments', 'fromUser'])->get()->all();
         try {
             $spooler->spool(new FamiliarPosts($user, $email, $messages));
+            $totals['mailed']++;
         } catch (\Throwable $e) {
-            foreach ($written as $msgid) {
-                UxArm::retract($member, self::EXPERIMENT, 'post', $msgid);
-            }
+            DB::table(self::LEDGER)->where('userid', $member)->whereIn('msgid', $written)->delete();
             throw $e;
         }
     }
 
-    /**
-     * Reached in the last min_gap_hours, or on max_days_per_week of the last seven days. Counted from the
-     * exposures, which both arms write, so the limits fall on both arms alike.
-     */
+    /** Reached in the last min_gap_hours, or on max_days_per_week of the last seven days. */
     private function tooSoon(int $member, Carbon $now): bool
     {
         $gap = max(1, (int) config('freegle.familiar_posts.min_gap_hours', 24));
         $perWeek = max(1, (int) config('freegle.familiar_posts.max_days_per_week', 2));
 
-        $rows = fn () => DB::table('ux_experiment_exposures')
-            ->where('experiment', self::EXPERIMENT)
-            ->where('userid', $member);
+        $rows = fn () => DB::table(self::LEDGER)->where('userid', $member);
 
-        if ($rows()->where('exposed_at', '>=', $now->copy()->subHours($gap)->format('Y-m-d H:i:s'))->exists()) {
+        if ($rows()->where('mailed_at', '>=', $now->copy()->subHours($gap)->format('Y-m-d H:i:s'))->exists()) {
             return true;
         }
 
-        $days = $rows()->where('exposed_at', '>=', $now->copy()->subDays(7)->format('Y-m-d H:i:s'))
-            ->pluck('exposed_at')
+        $days = $rows()->where('mailed_at', '>=', $now->copy()->subDays(7)->format('Y-m-d H:i:s'))
+            ->pluck('mailed_at')
             ->map(fn ($at) => substr((string) $at, 0, 10))
             ->unique()
             ->count();

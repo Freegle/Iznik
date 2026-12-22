@@ -100,14 +100,11 @@ loaded straight after it (by `setup-test-database.sh` and by the status containe
 database reset). Keep it idempotent: explicit ids and `INSERT IGNORE`, or `ON DUPLICATE KEY UPDATE`
 for a row that must be refreshed.
 
-The extra fixtures also offer a child car seat (990101), whose replies are always asked about, and switch
-`ux_server_arms` on and serve the arm `button` of the experiment `interested-button` to everyone. The config row
-`ux_experiments` makes that live at once, and a matching row in the `ux_experiments` table keeps it live,
-because the hourly `ux:experiments-tick` rebuilds the config row from the table and would otherwise empty it.
-`ux_experiments` is a public config key (every browser reads it at boot); `ux_server_arms` is not. They
-reach Playwright and the dev site. The PHP suite runs on `iznik_batch_test`, and the Go suite on
-`iznik_go_test`, a schema only clone that the status API makes afresh at the start of every run, locally
-and in CI alike. Neither has these rows, so a test that reads the arm writes its own.
+The extra fixtures also offer a child car seat (990101), whose replies are always asked about. They reach
+Playwright and the dev site. The PHP suite runs on `iznik_batch_test`, and the Go suite on `iznik_go_test`, a
+schema only clone that the status API makes afresh at the start of every run, locally and in CI alike. Neither
+has these rows, so a test that needs an experiment's arm writes its own `ux_experiments` and `ux_server_arms`
+config rows.
 
 Locally the database is in memory by default (`PERCONA_STORAGE=ram`), so it is empty
 after percona restarts, including after the idle-stack sweeper stops a worktree. Rerun
