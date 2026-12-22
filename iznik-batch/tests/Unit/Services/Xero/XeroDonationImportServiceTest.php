@@ -12,8 +12,8 @@ use App\Services\Xero\XeroOAuth;
 use Carbon\Carbon;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -521,6 +521,22 @@ class XeroDonationImportServiceTest extends TestCase
         ]);
     }
 
+    /** Exactly one problem was reported, it holds every one of $words, and it names nobody. */
+    private function assertOneReport(array $words, array $private = []): void
+    {
+        Exceptions::assertReportedCount(1);
+        Exceptions::assertReported(function (XeroException $e) use ($words, $private) {
+            foreach ($words as $word) {
+                $this->assertStringContainsString((string) $word, $e->getMessage());
+            }
+            foreach ([...$private, 'A Donor', 'FREEGLE GIFT'] as $secret) {
+                $this->assertStringNotContainsString($secret, $e->getMessage());
+            }
+
+            return true;
+        });
+    }
+
     public function test_a_caf_tag_added_after_recording_takes_the_gift_out_and_says_so(): void
     {
         config(['freegle.xero.write_donations' => true]);
@@ -531,13 +547,13 @@ class XeroDonationImportServiceTest extends TestCase
         $this->service()->import();
         $donationId = $this->row($t)->donationid;
 
-        Log::spy();
+        Exceptions::fake();
         $t['LineItems'][0]['Tracking'] = [['Name' => 'Source', 'Option' => 'CAF']];
         $this->pages = [[$t]];
         $this->service()->import();
 
         $this->assertSame(XeroBankTransaction::CAF, $this->row($t)->outcome);
-        Log::shouldHaveReceived('error')->withArgs(fn ($m) => str_contains($m, 'CAF'))->once();
+        $this->assertOneReport(['CAF', $t['BankTransactionID'], $donationId], [$email]);
         // Left for a person: it may already be in a Gift Aid claim.
         $this->assertTrue(UserDonation::whereKey($donationId)->exists());
     }
@@ -662,13 +678,13 @@ class XeroDonationImportServiceTest extends TestCase
         $this->service()->import();
         $donationId = $this->row($t)->donationid;
 
-        Log::spy();
+        Exceptions::fake();
         $t['LineItems'][0]['AccountCode'] = '400';
         $this->pages = [[$t]];
         $this->service()->import();
 
         $this->assertSame(XeroBankTransaction::NOT_DONATION, $this->row($t)->outcome);
-        Log::shouldHaveReceived('error')->once();
+        $this->assertOneReport(['not coded as a donation', $donationId], [$email]);
         $this->assertTrue(UserDonation::whereKey($donationId)->exists());
     }
 
@@ -868,5 +884,52 @@ class XeroDonationImportServiceTest extends TestCase
 
         $this->expectExceptionMessage('not in pounds');
         $this->service()->link($euros['BankTransactionID'], $user->id);
+    }
+
+    public function test_a_gift_linked_to_a_hand_entry_and_then_voided_is_reported(): void
+    {
+        $email = $this->donorEmail();
+        $user = $this->createTestUser(['email_preferred' => $email]);
+        $hand = $this->handEntry($user->id, $email, '2026-12-01 00:00:00', 10.00);
+        $t = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $this->pages = [[$t]];
+        $this->service()->import();
+        $this->assertSame(XeroBankTransaction::ALREADY_RECORDED, $this->row($t)->outcome);
+
+        Exceptions::fake();
+        $t['Status'] = 'DELETED';
+        $this->pages = [[$t]];
+        $this->service()->import(null, true);
+        Exceptions::assertNothingReported();
+
+        $this->service()->import();
+        $this->service()->import();
+
+        // Once, however often it is read again.
+        $this->assertOneReport(['voided in Xero', $hand->id], [$email]);
+    }
+
+    public function test_an_amount_or_date_changed_after_recording_is_reported_once(): void
+    {
+        config(['freegle.xero.write_donations' => true]);
+        $email = $this->donorEmail();
+        $this->createTestUser(['email_preferred' => $email]);
+        $t = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $this->pages = [[$t]];
+        $this->service()->import();
+        $donationId = $this->row($t)->donationid;
+
+        Exceptions::fake();
+        $this->service()->import();
+        Exceptions::assertNothingReported();
+
+        $t['LineItems'][0]['LineAmount'] = 100.00;
+        $t['Date'] = '/Date(' . (Carbon::parse('2026-11-30')->getTimestamp() * 1000) . '+0000)/';
+        $this->pages = [[$t]];
+        $this->service()->import();
+        $this->service()->import();
+
+        $this->assertOneReport(['amount, date', $donationId], [$email]);
+        $this->assertEquals(10.00, (float) UserDonation::find($donationId)->GrossAmount);
     }
 }

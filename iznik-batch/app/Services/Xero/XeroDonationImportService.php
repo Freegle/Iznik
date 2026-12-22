@@ -56,6 +56,8 @@ class XeroDonationImportService
     /** @var array<int, true> donations claimed by rows considered in this run, saved or not */
     private array $claimed = [];
 
+    private bool $dryRun = false;
+
     public function __construct(
         private readonly XeroClient $client,
         private readonly ConfigTableStore $config,
@@ -71,6 +73,7 @@ class XeroDonationImportService
     {
         $stats = ['skipped' => false, 'seen' => 0, 'donations' => 0, 'excluded' => 0, 'unreconciled' => 0, 'outcomes' => [], 'recorded' => 0];
         $this->claimed = [];
+        $this->dryRun = $dryRun;
 
         // A run asked to start later than the last run got to must not move the mark
         // past what it skipped.
@@ -191,7 +194,7 @@ class XeroDonationImportService
 
         $amount = $this->donationAmount($transaction);
         if ($amount <= 0) {
-            return $existing ? $this->dropOut($existing, XeroBankTransaction::NOT_DONATION, 'no longer coded as a donation') : null;
+            return $existing ? $this->dropOut($existing, XeroBankTransaction::NOT_DONATION, 'not coded as a donation') : null;
         }
 
         $contact = $transaction['Contact'] ?? [];
@@ -199,7 +202,7 @@ class XeroDonationImportService
         if ($this->isExcluded($contactName)) {
             $stats['excluded']++;
 
-            return $existing ? $this->dropOut($existing, XeroBankTransaction::NOT_DONATION, 'now from an excluded contact') : null;
+            return $existing ? $this->dropOut($existing, XeroBankTransaction::NOT_DONATION, 'from an excluded contact') : null;
         }
 
         // The treasurer could not say who it was from, so the contact on it is a
@@ -224,9 +227,7 @@ class XeroDonationImportService
         // recorded must still keep it out of a Gift Aid claim.
         if ($this->hasTag($transaction, (string) config('freegle.xero.caf_tag'))) {
             if (in_array($previousOutcome, self::HOLDS_DONATION, true)) {
-                Log::error('Xero gift tagged CAF after it was recorded; remove the donation by hand before Gift Aid is claimed on it', [
-                    'xero_id' => $xeroId, 'donationid' => $row->donationid,
-                ]);
+                $this->needsPerson($row, 'was recorded and is now tagged CAF');
             }
             $row->outcome = XeroBankTransaction::CAF;
             $row->userid = null;
@@ -247,10 +248,12 @@ class XeroDonationImportService
         // A row an earlier write has settled keeps its outcome; Xero re-sends it
         // when the treasurer edits something unrelated.
         if (in_array($previousOutcome, self::HOLDS_DONATION, true)) {
-            if ($row->isDirty('amount')) {
-                Log::warning('Xero transaction amount changed after it was recorded; check donation by hand', [
-                    'xero_id' => $xeroId, 'donationid' => $row->donationid,
-                ]);
+            $changed = array_keys(array_filter([
+                'amount' => $row->isDirty('amount'),
+                'date' => $row->isDirty('transaction_date'),
+            ]));
+            if ($changed !== []) {
+                $this->needsPerson($row, 'was recorded and has since changed in Xero (' . implode(', ', $changed) . ')');
             }
             $this->claim($row);
 
@@ -287,14 +290,24 @@ class XeroDonationImportService
             return null;
         }
 
-        if ($row->outcome === XeroBankTransaction::RECORDED) {
-            Log::error("Xero gift {$why} after it was recorded; check the donation by hand", [
-                'xero_id' => $row->xero_id, 'donationid' => $row->donationid,
-            ]);
+        if (in_array($row->outcome, self::HOLDS_DONATION, true)) {
+            $this->needsPerson($row, "was recorded and is now {$why}");
         }
         $row->outcome = $outcome;
 
         return $row;
+    }
+
+    /**
+     * Tell somebody that a donation no longer agrees with Xero. It is reported, which reaches
+     * Sentry as well as the log, because the run itself has not failed and nobody reads the log of
+     * a run that worked. Ids only: neither place should hold a donor's name or address.
+     */
+    private function needsPerson(XeroBankTransaction $row, string $what): void
+    {
+        if (! $this->dryRun) {
+            report(new XeroException("Xero gift {$row->xero_id} {$what}. Check donation {$row->donationid} by hand."));
+        }
     }
 
     /**
