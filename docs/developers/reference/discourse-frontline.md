@@ -177,7 +177,8 @@ ModTools calls `PATCH /forumreply` with the volunteer's text. The Go API, in ord
 4. Asks the forum about the topic, as the helper account. If it cannot tell, nothing is posted
    (a volunteer may send anyway on a first attempt, but never on an unconfirmed one). If the topic
    is closed or archived, nothing is posted. If newer posts have arrived since the suggestion was
-   made, nothing is posted and the volunteer is told how many. They can send anyway.
+   made, nothing is posted and the volunteer is told how many. They can send anyway, which covers
+   that many new posts and no more: if others have arrived meanwhile, they are told again.
 5. Claims the row with a single conditional update, `Pending` to `Sending`. Only one request wins.
 6. Posts to the forum as the helper account, quoting the post it answers, then marks the row
    `Sent` with the forum's post id. If the forum refuses with a 4xx, the row goes back to `Pending`

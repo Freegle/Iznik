@@ -12,12 +12,15 @@ export default class ForumReplyAPI extends BaseAPI {
     return this.$getv2('/forumreply', { count: 1 })
   }
 
-  send(id, text, force) {
+  // force sends although the topic could not be checked, or has newposts posts since the
+  // suggestion was written: the number the volunteer has been told about.
+  send(id, text, force, newposts) {
     return this.$patchv2('/forumreply', {
       id,
       action: 'Send',
       text,
       force: !!force,
+      newposts: newposts || 0,
     })
   }
 

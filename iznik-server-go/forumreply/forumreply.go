@@ -151,12 +151,15 @@ type ListResponse struct {
 	Helper      json.RawMessage    `json:"helper"`
 }
 
-// DecideRequest is the body of PATCH /forumreply.
+// DecideRequest is the body of PATCH /forumreply. Force sends although the topic could not be checked, or
+// although there are Newposts posts since the suggestion was written: the number the volunteer was told
+// before they pressed Send anyway. More than that and they are told again.
 type DecideRequest struct {
-	ID     uint64 `json:"id"`
-	Action string `json:"action"`
-	Text   string `json:"text"`
-	Force  bool   `json:"force"`
+	ID       uint64 `json:"id"`
+	Action   string `json:"action"`
+	Text     string `json:"text"`
+	Force    bool   `json:"force"`
+	Newposts uint64 `json:"newposts"`
 }
 
 // DepositRequest is the body of POST /forumreply.
@@ -661,8 +664,10 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 		if st.closed || st.archived {
 			return c.JSON(ok(fiber.Map{"sent": false, "reason": "closed"}))
 		}
-		if st.highest > row.Lastpostnumber && !req.Force {
-			return c.JSON(ok(fiber.Map{"sent": false, "reason": "overtaken", "newposts": st.highest - row.Lastpostnumber}))
+		if st.highest > row.Lastpostnumber {
+			if newposts := st.highest - row.Lastpostnumber; !req.Force || newposts > req.Newposts {
+				return c.JSON(ok(fiber.Map{"sent": false, "reason": "overtaken", "newposts": newposts}))
+			}
 		}
 	}
 

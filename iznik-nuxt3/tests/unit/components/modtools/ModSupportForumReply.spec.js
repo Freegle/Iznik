@@ -167,7 +167,7 @@ describe('ModSupportForumReply', () => {
     await w.find('textarea').setValue('My edited reply')
     await press(w, 'Send')
 
-    expect(mockSend).toHaveBeenCalledWith(1, 'My edited reply', false)
+    expect(mockSend).toHaveBeenCalledWith(1, 'My edited reply', false, 0)
     const res = w.find('[data-testid="forumreply-result"]')
     expect(res.text()).toContain('Sent')
     expect(res.find('a').attributes('href')).toBe(
@@ -197,9 +197,21 @@ describe('ModSupportForumReply', () => {
     expect(res.text()).toContain('View topic')
     finished('Send').toHaveBeenCalledWith(false)
 
+    // Another post arrived while the volunteer was reading, so the API asks again.
+    mockSend.mockResolvedValueOnce({
+      sent: false,
+      reason: 'overtaken',
+      newposts: 3,
+    })
+    await press(w, 'Send anyway')
+    expect(mockSend).toHaveBeenLastCalledWith(1, row.suggestion, true, 2)
+    expect(w.find('[data-testid="forumreply-result"]').text()).toContain(
+      '3 new posts since this was written.'
+    )
+
     mockSend.mockResolvedValueOnce({ sent: true, replyurl: 'https://x.test/1' })
     await press(w, 'Send anyway')
-    expect(mockSend).toHaveBeenLastCalledWith(1, row.suggestion, true)
+    expect(mockSend).toHaveBeenLastCalledWith(1, row.suggestion, true, 3)
     expect(w.find('[data-testid="forumreply-force"]').exists()).toBe(false)
   })
 
@@ -223,6 +235,8 @@ describe('ModSupportForumReply', () => {
     const res = w.find('[data-testid="forumreply-result"]')
     expect(res.text()).toContain('Could not check for new posts.')
     expect(res.find('[data-testid="forumreply-force"]').exists()).toBe(true)
+    await press(w, 'Send anyway')
+    expect(mockSend).toHaveBeenLastCalledWith(1, row.suggestion, true, 0)
   })
 
   it.each([

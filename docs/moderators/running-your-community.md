@@ -222,7 +222,8 @@ may have something wrong.
   it answers. It checks your text again first, so you cannot add a link, an email address other
   than the support one, an `@` mention or a phone number. It also checks that the topic is open
   and that nobody has posted in it since the suggestion was written. If they have, you are told
-  how many new posts there are, and you can look at the topic and use **Send anyway**.
+  how many new posts there are, and you can look at the topic and use **Send anyway**. If more
+  posts arrive while you are looking, you are told again.
 - **Discard** throws the suggestion away. Do this for anything that is wrong or not needed. The
   helper is told the next time it reads that topic, and does not offer the same thing again
   unless a later post needs something different.

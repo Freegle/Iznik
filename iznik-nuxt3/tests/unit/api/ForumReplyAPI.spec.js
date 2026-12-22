@@ -78,10 +78,10 @@ describe('ForumReplyAPI', () => {
     expect(ret.pending).toBe(4)
   })
 
-  it('sends with PATCH /forumreply, carrying the edited text and force', async () => {
+  it('sends with PATCH /forumreply, carrying the edited text, force and the new posts it covers', async () => {
     mockFetch.mockResolvedValue([200, { sent: true }])
 
-    await createApi().send(7, 'Edited reply', true)
+    await createApi().send(7, 'Edited reply', true, 2)
 
     expect(mockFetch.mock.calls[0][0]).toContain('/forumreply')
     const init = mockFetch.mock.calls[0][1]
@@ -91,6 +91,7 @@ describe('ForumReplyAPI', () => {
       action: 'Send',
       text: 'Edited reply',
       force: true,
+      newposts: 2,
     })
   })
 
@@ -99,7 +100,9 @@ describe('ForumReplyAPI', () => {
 
     await createApi().send(7, 'Reply')
 
-    expect(JSON.parse(mockFetch.mock.calls[0][1].body).force).toBe(false)
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body)
+    expect(body.force).toBe(false)
+    expect(body.newposts).toBe(0)
   })
 
   it('discards with PATCH /forumreply', async () => {

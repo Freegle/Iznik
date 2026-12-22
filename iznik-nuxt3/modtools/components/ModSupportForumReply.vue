@@ -291,7 +291,7 @@ function dealtWithElsewhere(e) {
   emit('decided', props.suggestion.id)
 }
 
-async function doSend(callback, force) {
+async function doSend(callback, force, newposts) {
   if (!canSendText.value) {
     result.value = {
       sent: false,
@@ -306,7 +306,8 @@ async function doSend(callback, force) {
     const ret = await apiInstance.forumreply.send(
       props.suggestion.id,
       text.value,
-      force
+      force,
+      newposts
     )
     result.value = ret || {
       sent: false,
@@ -340,11 +341,13 @@ async function doSend(callback, force) {
 }
 
 function send(callback) {
-  return doSend(callback, false)
+  return doSend(callback, false, 0)
 }
 
+// Send anyway covers only the new posts the notice counted. If more have arrived since, or the topic could
+// not be checked before and now can, the API says so and the notice is shown again.
 function forceSend(callback) {
-  return doSend(callback, true)
+  return doSend(callback, true, result.value?.newposts || 0)
 }
 
 async function discard(callback) {

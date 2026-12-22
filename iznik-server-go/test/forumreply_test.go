@@ -979,8 +979,15 @@ func TestForumReplySendChecksTheTopic(t *testing.T) {
 	assert.Zero(t, s.f.postedCount())
 	assert.Equal(t, "Pending", frRow(t, s.id)["status"])
 
-	// Force posts anyway.
-	_, body, raw := s.send(t, map[string]interface{}{"force": true})
+	// The volunteer says send anyway, but a third post has arrived while they read the first two.
+	s.f.editTopic(s.topic, func(tp *fakeTopic) { tp.highest = 6 })
+	_, body, _ = s.send(t, map[string]interface{}{"force": true, "newposts": 2})
+	assert.Equal(t, "overtaken", body["reason"])
+	assert.EqualValues(t, 3, body["newposts"])
+	assert.Zero(t, s.f.postedCount())
+
+	// Told of all three, they can send.
+	_, body, raw := s.send(t, map[string]interface{}{"force": true, "newposts": 3})
 	assert.Equal(t, true, body["sent"], raw)
 	assert.Equal(t, 1, s.f.postedCount())
 }
@@ -1016,6 +1023,14 @@ func TestForumReplySendWhenTheTopicCannotBeChecked(t *testing.T) {
 	s.f.failTopic(false)
 	_, body, _ = s.send(t, nil)
 	assert.Equal(t, "unchecked", body["reason"])
+
+	// The volunteer sends anyway without a check, but by now the topic can be read and has moved on. They
+	// have not been told that yet.
+	s.f.topic(s.topic, 4)
+	_, body, _ = s.send(t, map[string]interface{}{"force": true, "newposts": 0})
+	assert.Equal(t, "overtaken", body["reason"])
+	assert.EqualValues(t, 1, body["newposts"])
+	assert.Zero(t, s.f.postedCount())
 
 	// Force is the volunteer saying they know.
 	s.f.failTopic(true)
@@ -1338,7 +1353,7 @@ func TestForumReplySendOnlyOnePressWinsWithForce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			code, body, _ := s.send(t, map[string]interface{}{"force": true})
+			code, body, _ := s.send(t, map[string]interface{}{"force": true, "newposts": 2})
 			if code == 200 && body["sent"] == true {
 				atomic.AddInt64(&sentCount, 1)
 			}
