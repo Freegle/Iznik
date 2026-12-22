@@ -3,6 +3,7 @@
 namespace App\Services\Automod;
 
 use App\Models\Group;
+use App\Models\Membership;
 use App\Services\ContentCheckService;
 use App\Support\EnvSetting;
 use Carbon\Carbon;
@@ -209,7 +210,10 @@ class AutomodFactsService
         })->all();
     }
 
-    /** The posting status a moderator set on this community, or null for the auto-moderated tier. */
+    /**
+     * The member's posting status on this community, or what else keeps them out of the
+     * auto-moderated tier (no membership, or one that is not Approved); null for that tier.
+     */
     private function postingStatus(int $groupid, ?int $fromuser): ?string
     {
         if (!$fromuser) {
@@ -219,10 +223,15 @@ class AutomodFactsService
         $membership = DB::table('memberships')
             ->where('userid', $fromuser)
             ->where('groupid', $groupid)
-            ->first(['ourPostingStatus']);
+            ->first(['ourPostingStatus', 'collection']);
 
         if ($membership === null) {
             return 'No membership';
+        }
+
+        // An old ban is a membership in the Banned collection, with no posting status on it.
+        if ($membership->collection !== Membership::COLLECTION_APPROVED) {
+            return $membership->collection;
         }
 
         $status = $membership->ourPostingStatus;

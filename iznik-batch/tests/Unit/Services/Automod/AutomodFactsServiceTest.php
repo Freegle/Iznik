@@ -273,6 +273,20 @@ class AutomodFactsServiceTest extends TestCase
         $this->assertTrue($this->service->facts($message->id, $group->id)["member_moderated"]);
     }
 
+    /** A ban from before users_banned is a Banned membership with a blank status: not a member to publish for. */
+    public function test_a_banned_membership_is_not_the_auto_moderated_tier(): void
+    {
+        $user = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group, ["collection" => "Banned"]);
+        $message = $this->createTestMessage($user, $group);
+
+        $facts = $this->service->facts($message->id, $group->id);
+
+        $this->assertTrue($facts["member_moderated"]);
+        $this->assertSame("Banned", $facts["member_moderated_detail"]);
+    }
+
     public function test_other_open_posts_are_listed_for_the_duplicate_question(): void
     {
         [$user, $group, $message] = $this->makeFactsSubject(["message" => ["subject" => "OFFER: Brown sofa (Leeds)"]]);
