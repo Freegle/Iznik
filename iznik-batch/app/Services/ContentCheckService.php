@@ -163,15 +163,24 @@ class ContentCheckService
      */
     private function checkWithJudge(int $msgid, string $subject, string $textbody, ?string $itemName, ?string $msgtype): ?array
     {
-        $judgeSubject = new Subject(
+        return $this->judgeSubject(new Subject(
             kind: Subject::KIND_POST,
             title: $subject,
             body: $textbody,
             itemName: $itemName,
             postType: $msgtype,
             photos: $this->fetchPhotosForJudge($msgid),
-        );
+        ));
+    }
 
+    /**
+     * Ask the judge about any subject (a post, an event, a volunteering opportunity) and turn
+     * its verdict into one reason, as checkWithJudge() describes, or null when it is clean.
+     *
+     * @return array{check:string, category:string|null, action:string, detail:string}|null
+     */
+    public function judgeSubject(Subject $judgeSubject): ?array
+    {
         $judge = $this->judge ?? app(Judge::class);
         $verdict = $judge->judge($judgeSubject);
 
@@ -587,8 +596,8 @@ class ContentCheckService
 
             // Never auto-promote an Offer/Wanted we couldn't locate (NULL lat -
             // subject didn't geocode and no usable poster fallback): it would go
-            // live undiscoverable. Keep it in the mod queue so a moderator adds a
-            // postcode via the "add a postcode" prompt (Discourse #9865).
+            // live undiscoverable. It stays pending and the poster is asked for a
+            // postcode (askForPostcode); an edit that adds one is checked again here.
             $missingLocation = $row->lat === null
                             && in_array($row->msgtype, ['Offer', 'Wanted'], true);
 
@@ -711,6 +720,10 @@ class ContentCheckService
                 $stats['kept_pending']++;
             });
 
+            if ($missingLocation) {
+                $this->askForPostcode((int) $row->msgid, (int) $row->fromuser);
+            }
+
             Log::info("ContentCheck: kept pending message #{$row->msgid}", ['reasons' => $reasons]);
 
             return 'kept_pending';
@@ -719,6 +732,22 @@ class ContentCheckService
             $stats['errors']++;
 
             return 'error';
+        }
+    }
+
+    /**
+     * Tell the poster, once, that their post cannot go up until it has a place. If it still
+     * has none when AutoApproveService would approve it, it is taken down for that reason.
+     */
+    private function askForPostcode(int $msgid, int $fromuser): void
+    {
+        $subject = (string) DB::table('messages')->where('id', $msgid)->value('subject');
+        $text = "Your post \"{$subject}\" can't go up yet because we don't know where it is. "
+            ."Please edit it and add your postcode.";
+        $takedown = $this->takedownService ?? app(TakedownService::class);
+
+        if (!$takedown->alreadyTold($fromuser, $text)) {
+            $takedown->tell($fromuser, $text, $msgid);
         }
     }
 

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\FirstReply\FreegleUserService;
 use App\Mail\Chat\ChatNotification;
 use App\Mail\Traits\FeatureFlags;
 use App\Models\ChatMessage;
@@ -559,6 +560,12 @@ class ChatNotificationService
                     $memberRoster->isModerator = false;
                     $results->push($memberRoster);
                 }
+            }
+
+            // A message from Freegle itself (TakedownService::tell) is for the member alone.
+            // The volunteers did not write it and have nothing to answer.
+            if (app(FreegleUserService::class)->isSystemUser((int) $message->userid)) {
+                return $results;
             }
 
             // User2Mod: Get national moderators. ChatRoom::getOrCreateUser2Mod() seeds the

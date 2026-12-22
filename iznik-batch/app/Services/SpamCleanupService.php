@@ -46,9 +46,59 @@ class SpamCleanupService
             'notifications' => $this->deleteSpamNotifications($dryRun),
             'expected'      => $this->deleteSpamExpectedRecords($dryRun),
             'sessions'      => $this->deleteSpamSessions($dryRun),
+            'lapsed_reports' => $this->lapseUnconfirmedReports($dryRun),
         ];
 
         return $stats;
+    }
+
+    /** A moderator's spammer report that no second moderator confirms lapses after this. */
+    public const PENDING_ADD_LAPSE_DAYS = 7;
+
+    /**
+     * Remove spammer reports (PendingAdd) nobody confirmed within PENDING_ADD_LAPSE_DAYS, so a
+     * report alone cannot silence a member for ever. The member gets their ChitChat back, as
+     * when a moderator turns the report down (spammers.go liftPendingSuppression), and the
+     * lapse is logged against them.
+     *
+     * Chat messages the report stopped (processingfailreason Spammer) stay undelivered: they
+     * are up to a week old, and delivering them now would land a burst of stale messages on
+     * the people they were written to. The member can write again.
+     */
+    public function lapseUnconfirmedReports(bool $dryRun = false): int
+    {
+        $lapsed = DB::table('spam_users')
+            ->where('collection', 'PendingAdd')
+            ->where('added', '<', now()->subDays(self::PENDING_ADD_LAPSE_DAYS))
+            ->get(['id', 'userid', 'reason']);
+
+        if ($dryRun) {
+            return $lapsed->count();
+        }
+
+        foreach ($lapsed as $row) {
+            DB::transaction(function () use ($row) {
+                DB::table('spam_users')->where('id', $row->id)->where('collection', 'PendingAdd')->delete();
+
+                DB::table('users')
+                    ->where('id', $row->userid)
+                    ->where('newsfeedmodstatus', 'Suppressed')
+                    ->update(['newsfeedmodstatus' => 'Unmoderated']);
+
+                DB::table('logs')->insert([
+                    'user' => $row->userid,
+                    'type' => 'User',
+                    'subtype' => 'NotSpam',
+                    'text' => 'Spammer report lapsed: not confirmed within '.self::PENDING_ADD_LAPSE_DAYS.' days'
+                        .($row->reason ? " ({$row->reason})" : ''),
+                    'timestamp' => now(),
+                ]);
+            });
+
+            Log::info('Spammer report lapsed', ['userid' => $row->userid]);
+        }
+
+        return $lapsed->count();
     }
 
     /**

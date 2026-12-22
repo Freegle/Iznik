@@ -61,9 +61,8 @@ class ProcessBackgroundTasksCommandTest extends TestCase
 
         // Mock the push service - Firebase won't be configured in test.
         $mockPush = $this->mock(PushNotificationService::class);
-        $mockPush->shouldReceive('notifyGroupMods')
+        $mockPush->shouldReceive('notifyModerators')
             ->once()
-            ->with(0)
             ->andReturn(1);
 
         $this->artisan('queue:background-tasks', [
@@ -358,7 +357,7 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         ]);
 
         $mockPush = $this->mock(PushNotificationService::class);
-        $mockPush->shouldNotReceive('notifyGroupMods');
+        $mockPush->shouldNotReceive('notifyModerators');
 
         $this->artisan('queue:background-tasks', [
             '--max-iterations' => 1,
@@ -445,9 +444,8 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         ]);
 
         $mockPush = $this->mock(PushNotificationService::class);
-        $mockPush->shouldReceive('notifyGroupMods')
+        $mockPush->shouldReceive('notifyModerators')
             ->once()
-            ->with(0)
             ->andReturn(0);
 
         $this->artisan('queue:background-tasks', [
@@ -773,9 +771,8 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         ]);
 
         $mockPush = $this->mock(PushNotificationService::class);
-        $mockPush->shouldReceive('notifyGroupMods')
+        $mockPush->shouldReceive('notifyModerators')
             ->once()
-            ->with(0)
             ->andReturn(0);
 
         $this->artisan('queue:background-tasks', [
@@ -836,9 +833,8 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         ]);
 
         $mockPush = $this->mock(PushNotificationService::class);
-        $mockPush->shouldReceive('notifyGroupMods')
+        $mockPush->shouldReceive('notifyModerators')
             ->once()
-            ->with(0)
             ->andReturn(0);
 
         $this->artisan('queue:background-tasks', [
@@ -895,9 +891,8 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         ]);
 
         $mockPush = $this->mock(PushNotificationService::class);
-        $mockPush->shouldReceive('notifyGroupMods')
+        $mockPush->shouldReceive('notifyModerators')
             ->once()
-            ->with(0)
             ->andReturn(0);
 
         $this->artisan('queue:background-tasks', [
@@ -977,9 +972,8 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         ]);
 
         $mockPush = $this->mock(PushNotificationService::class);
-        $mockPush->shouldReceive('notifyGroupMods')
+        $mockPush->shouldReceive('notifyModerators')
             ->once()
-            ->with(0)
             ->andReturn(0);
 
         $this->artisan('queue:background-tasks', [
@@ -1728,7 +1722,7 @@ class ProcessBackgroundTasksCommandTest extends TestCase
             'created_at' => now(),
         ]);
 
-        $this->mock(PushNotificationService::class)->shouldReceive('notifyGroupMods')->andReturn(0);
+        $this->mock(PushNotificationService::class)->shouldReceive('notifyModerators')->andReturn(0);
 
         $this->artisan('queue:background-tasks', [
             '--max-iterations' => 1,
@@ -1828,7 +1822,7 @@ class ProcessBackgroundTasksCommandTest extends TestCase
             'created_at' => now(),
         ]);
 
-        $this->mock(PushNotificationService::class)->shouldReceive('notifyGroupMods')->andReturn(0);
+        $this->mock(PushNotificationService::class)->shouldReceive('notifyModerators')->andReturn(0);
 
         $this->artisan('queue:background-tasks', [
             '--max-iterations' => 1,
@@ -2353,7 +2347,7 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         ]);
 
         $mockPush = $this->mock(PushNotificationService::class);
-        $mockPush->shouldReceive('notifyGroupMods')->andReturn(0);
+        $mockPush->shouldReceive('notifyModerators')->andReturn(0);
 
         $this->artisan('queue:background-tasks', [
             '--max-iterations' => 1,
@@ -2492,7 +2486,7 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         ]);
 
         $mockPush = $this->mock(PushNotificationService::class);
-        $mockPush->shouldReceive('notifyGroupMods')->andReturn(0);
+        $mockPush->shouldReceive('notifyModerators')->andReturn(0);
 
         $this->artisan('queue:background-tasks', [
             '--max-iterations' => 1,
@@ -2555,7 +2549,7 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         ]);
 
         $mockPush = $this->mock(PushNotificationService::class);
-        $mockPush->shouldReceive('notifyGroupMods')->andReturn(0);
+        $mockPush->shouldReceive('notifyModerators')->andReturn(0);
 
         $this->artisan('queue:background-tasks', [
             '--max-iterations' => 1,
@@ -2625,7 +2619,7 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         ]);
 
         $mockPush = $this->mock(PushNotificationService::class);
-        $mockPush->shouldReceive('notifyGroupMods')->andReturn(0);
+        $mockPush->shouldReceive('notifyModerators')->andReturn(0);
 
         $this->artisan('queue:background-tasks', [
             '--max-iterations' => 1,
@@ -3313,7 +3307,7 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         ]);
 
         $mockPush = $this->mock(PushNotificationService::class);
-        $mockPush->shouldReceive('notifyGroupMods')->once()->with(0)->andReturn(0);
+        $mockPush->shouldReceive('notifyModerators')->once()->andReturn(0);
 
         $this->artisan('queue:background-tasks', [
             '--max-iterations' => 1,

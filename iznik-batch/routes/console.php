@@ -200,6 +200,15 @@ Schedule::command('reports:resolve')
     ->appendOutputTo(cronLog('reports:resolve'))
     ->runInBackground();
 
+// Events and volunteering opportunities: the same judge as posts decides each pending one.
+// Clean ones go live, rule-breaking ones are refused, flagged ones wait as a post does and
+// then go live. The submitter is told either way.
+Schedule::command('community:moderate-pending')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('community:moderate-pending'))
+    ->runInBackground();
+
 // Maintain rippling-out reach (rippling_reach) for active posts.
 // Computes per-post reach via the routing server and advances it over time per
 // the hazard schedule. Dark until browse/digest/reply-eligibility read it.
@@ -1352,7 +1361,8 @@ Schedule::command('stories:ask')
 // ADMIN EMAILS
 // =============================================================================
 
-// Delete admins left pending for more than 31 days.
+// Tell authors of admins that missed their sending window while pending, and delete
+// admins left pending for more than 31 days.
 Schedule::command('mail:admin:cleanup')
     ->dailyAt('03:10')
     ->withoutOverlapping(60)

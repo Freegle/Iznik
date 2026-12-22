@@ -4,6 +4,7 @@ namespace App\Monitoring;
 
 use App\Models\ChatMessage;
 use App\Models\Message;
+use App\Services\AutoApproveService;
 use App\Monitoring\Checks\BacklogCheck;
 use App\Monitoring\Checks\CallbackCheck;
 use App\Monitoring\Checks\FreshnessCheck;
@@ -304,6 +305,30 @@ class ScheduledOutcomeRegistry
                 key: 'id',
             ))
                 ->describedAs('Content-check moderation queue not backing up')
+                ->inCategory('cursor-staleness'),
+
+            // community:moderate-pending (every five minutes) decides every pending event and
+            // volunteering opportunity within AutoApproveService::PENDING_HOURS + 1 of it being
+            // flagged. One still pending well past that = the command is not running. An item
+            // edited after it went live comes back pending with its old added time, so a long
+            // wait on one of those can show here too; it clears when the item is decided.
+            (new BacklogCheck(
+                'community:moderate-pending events',
+                'communityevents',
+                'added',
+                (AutoApproveService::PENDING_HOURS + 4) * 60,
+                fn ($q) => $q->where('pending', 1)->where('deleted', 0)->whereNull('heldby'),
+            ))
+                ->describedAs('Pending events being decided')
+                ->inCategory('cursor-staleness'),
+            (new BacklogCheck(
+                'community:moderate-pending volunteering',
+                'volunteering',
+                'added',
+                (AutoApproveService::PENDING_HOURS + 4) * 60,
+                fn ($q) => $q->where('pending', 1)->where('deleted', 0)->where('expired', 0)->whereNull('heldby'),
+            ))
+                ->describedAs('Pending volunteering opportunities being decided')
                 ->inCategory('cursor-staleness'),
 
             // chats:process-incoming (every minute) clears processingrequired

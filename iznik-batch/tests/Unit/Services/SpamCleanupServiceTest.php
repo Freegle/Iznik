@@ -398,4 +398,38 @@ class SpamCleanupServiceTest extends TestCase
         $this->assertGreaterThanOrEqual(1, $stats['banned']);
         $this->assertGreaterThanOrEqual(1, $stats['messages']);
     }
+
+    public function test_an_unconfirmed_spammer_report_lapses_after_seven_days_and_is_logged(): void
+    {
+        $member = $this->createTestUser(['newsfeedmodstatus' => 'Suppressed']);
+        $mod = $this->createTestUser(['systemrole' => \App\Models\User::SYSTEMROLE_MODERATOR]);
+        $id = DB::table('spam_users')->insertGetId([
+            'userid' => $member->id,
+            'byuserid' => $mod->id,
+            'collection' => 'PendingAdd',
+            'reason' => 'Odd messages',
+            'added' => now()->subDays(SpamCleanupService::PENDING_ADD_LAPSE_DAYS + 1),
+        ]);
+
+        $stats = $this->service->removeSpamMembers();
+
+        $this->assertGreaterThanOrEqual(1, $stats['lapsed_reports']);
+        $this->assertFalse(DB::table('spam_users')->where('id', $id)->exists());
+        $this->assertSame('Unmoderated', DB::table('users')->where('id', $member->id)->value('newsfeedmodstatus'));
+        $this->assertTrue(DB::table('logs')->where('user', $member->id)->where('type', 'User')->where('subtype', 'NotSpam')->exists());
+    }
+
+    public function test_a_recent_or_confirmed_spammer_report_does_not_lapse(): void
+    {
+        $recent = $this->createTestUser();
+        $confirmed = $this->createTestUser();
+        $old = now()->subDays(SpamCleanupService::PENDING_ADD_LAPSE_DAYS + 1);
+        $recentId = DB::table('spam_users')->insertGetId(['userid' => $recent->id, 'collection' => 'PendingAdd', 'added' => now()->subDay()]);
+        $confirmedId = DB::table('spam_users')->insertGetId(['userid' => $confirmed->id, 'collection' => 'Spammer', 'added' => $old]);
+
+        $this->service->lapseUnconfirmedReports();
+
+        $this->assertTrue(DB::table('spam_users')->where('id', $recentId)->exists());
+        $this->assertTrue(DB::table('spam_users')->where('id', $confirmedId)->exists());
+    }
 }

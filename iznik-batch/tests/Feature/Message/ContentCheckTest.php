@@ -1805,6 +1805,44 @@ class ContentCheckTest extends TestCase
             'a post held because we could not locate it must say so');
     }
 
+    private function noticesTo(int $userId): array
+    {
+        return DB::table('chat_messages')
+            ->join('chat_rooms', 'chat_rooms.id', '=', 'chat_messages.chatid')
+            ->where('chat_rooms.user1', $userId)
+            ->where('chat_rooms.chattype', \App\Models\ChatRoom::TYPE_USER2MOD)
+            ->pluck('chat_messages.message')
+            ->all();
+    }
+
+    public function test_a_post_with_no_location_tells_the_poster_once_it_needs_a_postcode(): void
+    {
+        $user = $this->createTestUser(['postingstatus' => 'UNMODERATED']);
+        $msgid = $this->pendingCleanPost($user, ['lat' => null, 'lng' => null]);
+
+        $this->service->processUnprocessed();
+        // An edit that still gives no place is checked again, and must not tell them twice.
+        DB::table('messages')->where('id', $msgid)->update(['editedat' => now()->addSecond()]);
+        $this->service->processUnprocessed();
+
+        $notices = $this->noticesTo($user->id);
+        $this->assertCount(1, $notices);
+        $this->assertStringContainsString('postcode', $notices[0]);
+        $this->assertSame(Message::COLLECTION_PENDING, DB::table('messages')->where('id', $msgid)->value('collection'));
+    }
+
+    public function test_a_post_that_gets_a_location_goes_live(): void
+    {
+        $user = $this->createTestUser(['postingstatus' => 'UNMODERATED']);
+        $msgid = $this->pendingCleanPost($user, ['lat' => null, 'lng' => null]);
+        $this->service->processUnprocessed();
+
+        DB::table('messages')->where('id', $msgid)->update(['lat' => 51.5, 'lng' => -0.12, 'editedat' => now()->addSecond()]);
+        $this->service->processUnprocessed();
+
+        $this->assertSame(Message::COLLECTION_APPROVED, DB::table('messages')->where('id', $msgid)->value('collection'));
+    }
+
     public function test_clean_unmoderated_post_is_approved_with_no_reasons(): void
     {
         $user = $this->createTestUser(['postingstatus' => 'UNMODERATED']);

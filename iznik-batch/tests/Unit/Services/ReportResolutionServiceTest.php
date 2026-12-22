@@ -179,7 +179,11 @@ class ReportResolutionServiceTest extends TestCase
         $this->assertNotContains($message->id, $resolved);
         $message->refresh();
         $this->assertNull($message->deleted, 'the restored post stays live');
-        $this->assertEquals($chatsBefore, ChatMessage::where('refmsgid', $message->id)->count(), 'nobody is told again');
+        $this->assertEquals($chatsBefore + 2, ChatMessage::where('refmsgid', $message->id)->count(),
+            'each reporter is told once that the post is staying up');
+
+        $this->service->resolvePending();
+        $this->assertEquals($chatsBefore + 2, ChatMessage::where('refmsgid', $message->id)->count(), 'and only once');
     }
 
     public function test_fresh_reports_after_a_restore_can_take_the_post_down_again(): void

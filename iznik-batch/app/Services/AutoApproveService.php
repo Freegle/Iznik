@@ -30,6 +30,11 @@ class AutoApproveService
      */
     public const ACCOUNT_HOURS = 48;
 
+    /** Why a post auto-approve will not approve is taken down. Each says what to do. */
+    public const REASON_VAGUE = "It doesn't say what the item is. Please post it again and say what the item is.";
+
+    public const REASON_NO_LOCATION = "We don't know where it is. Please post it again with your postcode.";
+
     /**
      * Auto-approve pending messages that meet all criteria.
      *
@@ -44,7 +49,7 @@ class AutoApproveService
      *
      * V1 side effects NOT included (handled elsewhere):
      *   - release(): query already filters heldby IS NULL
-     *   - notifyGroupMods(): Go API handles push notifications
+     *   - notifying moderators: Go API handles push notifications
      *   - maybeMail(): not called in autoapprove (no subject/body passed)
      *   - addToSpatialIndex(): handled by message_spatial.php cron
      *   - index(): handled by message_unindexed.php cron
@@ -84,6 +89,8 @@ class AutoApproveService
                 'messages.spamtype',
                 'messages.subject',
                 'messages.contentcheck_reasons',
+                'messages.type as msgtype',
+                'messages.lat',
                 'users.added as user_added'
             )
             ->where('messages.collection', Message::COLLECTION_PENDING)
@@ -141,7 +148,15 @@ class AutoApproveService
                     continue;
                 }
 
-                if ($this->shouldApprove($candidate)) {
+                // A post this will never approve is taken down now, with a reason the poster
+                // can act on, rather than left waiting for a person who may not come.
+                $refusal = $this->refusal($candidate);
+                if ($refusal !== null) {
+                    if (!$dryRun) {
+                        app(TakedownService::class)->takeDown((int) $msgid, $refusal);
+                    }
+                    $stats['skipped']++;
+                } elseif ($this->shouldApprove($candidate)) {
                     if ($dryRun) {
                         Log::info("Dry run: would auto-approve message #{$msgid}");
                         $stats['approved']++;
@@ -170,41 +185,33 @@ class AutoApproveService
     }
 
     /**
-     * Check whether a message should be auto-approved.
+     * Why this post will never be auto-approved, or null if it can be (now or once the
+     * account is old enough).
      *
-     * V1 per-group settings (publish/closed/autofunctionoverride) are gone — there is no
-     * group left to carry them. The rippled-in fast-track (a short mod-veto window for a
-     * copy already vetted on its origin group) is gone too — there is no origin-vs-receiving
-     * distinction with a single collection per message; only the reach mail-out that fast
-     * track existed to unblock survives, in process() above.
+     * A vague item ("anything", "free stuff", "various items") says nothing a member can
+     * search for. An Offer or Wanted with no location is found by nobody. (users.added is
+     * NOT NULL, so every account has an age to check.)
+     */
+    protected function refusal(object $candidate): ?string
+    {
+        if (ItemQuality::subjectItemIsVague($candidate->subject ?? null)) {
+            return self::REASON_VAGUE;
+        }
+
+        if ($candidate->lat === null && in_array($candidate->msgtype, [Message::TYPE_OFFER, Message::TYPE_WANTED], true)) {
+            return self::REASON_NO_LOCATION;
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether the account is old enough for its post to be approved. Replaces V1's
+     * per-group membership age ($u->getMembershipAtt($gid, 'added')) with the age of the
+     * account itself (users.added); see ACCOUNT_HOURS.
      */
     protected function shouldApprove(object $candidate): bool
     {
-        // The concern-keyword hold that used to sit here (a matched keyword was an
-        // objection the 48h fallback had to respect) is gone along with concern_keywords
-        // itself (ai-judgement.md, 2026-09-27): the judge's own 'takedown' verdict already
-        // takes a post down directly via TakedownService before it ever reaches Pending, and
-        // a judge 'wait' verdict is deliberately the mild outcome — it goes live after this
-        // same delay, not held for a moderator. So nothing here needs to out-wait the 48h
-        // fallback any more; only the periodic content check's own flags (MemberModerated,
-        // NoLocation, ...) describe the row's situation and never held it either.
-
-        // Low-quality / vague item ("anything", "free stuff", "various items", "things for the
-        // garden"): do NOT auto-approve — leave it Pending so a moderator reviews it (they can
-        // approve the genuine ones). This is deliberately more aggressive than the client-side
-        // compose gate because Pending is reversible; live-data sized at ~3 posts/day across
-        // Freegle.
-        if (ItemQuality::subjectItemIsVague($candidate->subject ?? null)) {
-            return false;
-        }
-
-        // V1: $joined = $u->getMembershipAtt($gid, 'added'); $hoursago = round((time() -
-        // strtotime($joined)) / 3600). Replaced with hours since the account itself was
-        // created (users.added) — see ACCOUNT_HOURS.
-        if (!$candidate->user_added) {
-            return false;
-        }
-
         $accountHours = (int) round((time() - strtotime($candidate->user_added)) / 3600);
 
         return $accountHours > self::ACCOUNT_HOURS;

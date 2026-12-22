@@ -40,7 +40,7 @@ class CheckSpammersCommand extends Command
             "banned={$stats['banned']} messages={$stats['messages']} " .
             "chat_messages={$stats['chat_messages']} newsfeed={$stats['newsfeed']} " .
             "notifications={$stats['notifications']} expected={$stats['expected']} " .
-            "sessions={$stats['sessions']}"
+            "sessions={$stats['sessions']} lapsed_reports={$stats['lapsed_reports']}"
         );
 
         Log::info('users:remove-spammers complete', $stats + ['dry_run' => $dryRun]);

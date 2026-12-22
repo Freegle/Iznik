@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\FirstReply\FreegleUserService;
 use App\Models\ChatMessage;
 use App\Models\ChatRoom;
 use App\Models\User;
@@ -169,18 +170,10 @@ class PushNotificationService
     }
 
     /**
-     * Notify the national moderator pool that new work needs attention.
-     *
-     * Moderation is national, so there is no per-group mod list or per-group
-     * notification setting to check: every current moderator, support user
-     * and admin is notified. The $groupId parameter is unused; it remains
-     * only so existing callers (queued one per catchment a post rippled
-     * into) keep compiling. Those callers repeat this call for the same
-     * event, but the ModTools payload is the same national summary each
-     * time, so notify()'s duplicate-window cache collapses the repeats into
-     * one push per moderator.
+     * Tell every moderator (Moderator, Support or Admin) by push that there is new work.
+     * Moderation is national, so there is no per-community list or setting to check.
      */
-    public function notifyGroupMods(int $groupId): int
+    public function notifyModerators(): int
     {
         $count = 0;
 
@@ -203,13 +196,10 @@ class PushNotificationService
      * Queries the user's registered FCM devices and sends a data-only
      * notification with badge count and message summary.
      *
-     * The payload is per USER - the same national work summary regardless of which
-     * post triggered it - but some queued callers still fan out per catchment a post
-     * rippled into (a legacy of the per-group task queue; see notifyGroupMods()), so
-     * the same national banner is asked for several times over for a single post
-     * (Discourse 9808/744). An identical payload inside the duplicate window is that
-     * fan-out, not new work, so it is not sent again; anything that changes the count,
-     * title or route hashes differently and goes out.
+     * The payload is per USER: the same national work summary whichever post triggered it.
+     * Two triggers close together ask for the same banner, so an identical payload inside the
+     * duplicate window is not sent again; anything that changes the count, title or route
+     * hashes differently and goes out.
      */
     public function notify(int $userId, bool $modtools): int
     {
@@ -895,9 +885,8 @@ class PushNotificationService
      * messages"), so a later one must REPLACE the banner already on the lock screen
      * rather than add another one with another beep. Android does that with
      * notification.tag (see buildAndroidConfig, same "modtools-<userid>" identity);
-     * iOS needs apns-collapse-id, which was missing - so the per-catchment fan-out
-     * (see notifyGroupMods()) that sends a mod three copies of one summary showed up
-     * as three separate banners (Discourse 9808/744). thread-id groups them in Notification
+     * iOS needs apns-collapse-id, which was missing - so several triggers close
+     * together that send a mod the same summary showed up as separate banners (Discourse 9808/744). thread-id groups them in Notification
      * Centre for the same reason.
      *
      * Only ModTools pushes collapse. Chat and new-post pushes are about a specific
@@ -1166,7 +1155,8 @@ class PushNotificationService
 
             case ChatRoom::TYPE_USER2MOD:
                 $fd = [(int) $msg->user1];
-                $mt = $this->getNationalMods();
+                // A message from Freegle itself (TakedownService::tell) is for the member alone.
+                $mt = app(FreegleUserService::class)->isSystemUser($sender) ? [] : $this->getNationalMods();
                 break;
 
                 // Mod2Mod: V1 notifyMembers has no case for it.

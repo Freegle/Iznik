@@ -2626,7 +2626,7 @@ class IncomingMailService
                     ]);
 
                     // #15: Notify moderators of new pending spam
-                    $this->notifyGroupMods($group->id);
+                    $this->notifyModerators();
 
                     Log::info('Spam message created for moderator review', [
                         'message_id' => $messageId,
@@ -2758,7 +2758,7 @@ class IncomingMailService
                 Message::where('id', $messageId)->update(['collection' => Message::COLLECTION_PENDING]);
 
                 // #15: Notify moderators of new pending work
-                $this->notifyGroupMods($group->id);
+                $this->notifyModerators();
 
                 Log::info('Message pending moderator review', [
                     'message_id' => $messageId,
@@ -4277,26 +4277,16 @@ class IncomingMailService
     }
 
     /**
-     * Notify group moderators of new pending work via push notification.
-     *
-     * Uses PushNotificationService to send FCM notifications to moderators
-     * who have registered for ModTools push notifications.
+     * Tell the moderators by push that there is new pending work. A failure here never
+     * fails mail processing.
      */
-    private function notifyGroupMods(int $groupId): void
+    private function notifyModerators(): void
     {
         try {
-            $pushService = app(\App\Services\PushNotificationService::class);
-            $count = $pushService->notifyGroupMods($groupId);
-            Log::info('Notified group mods of pending work', [
-                'group_id' => $groupId,
-                'notifications_sent' => $count,
-            ]);
+            $count = app(\App\Services\PushNotificationService::class)->notifyModerators();
+            Log::info('Notified moderators of pending work', ['notifications_sent' => $count]);
         } catch (\Throwable $e) {
-            // Non-fatal - don't fail mail processing if push notification fails
-            Log::warning('Failed to notify group mods', [
-                'group_id' => $groupId,
-                'error' => $e->getMessage(),
-            ]);
+            Log::warning('Failed to notify moderators', ['error' => $e->getMessage()]);
         }
     }
 

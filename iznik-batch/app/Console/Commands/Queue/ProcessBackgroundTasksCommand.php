@@ -30,6 +30,7 @@ use App\Services\UserManagementService;
 use App\Services\Ux\UxExperimentRefused;
 use App\Services\Ux\UxExperimentService;
 use App\Services\PushNotificationService;
+use App\Services\TakedownService;
 use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -313,26 +314,70 @@ class ProcessBackgroundTasksCommand extends Command
             BackgroundTask::TASK_USER_FORGET             => $this->handleUserForget($data),
             BackgroundTask::TASK_TN_SYNC                 => $this->handleTnSyncCommand($data),
             BackgroundTask::TASK_UX_EXPERIMENT           => $this->handleUxExperiment($data),
+            BackgroundTask::TASK_TELL_POSTER             => $this->handleTellPoster($data),
+            BackgroundTask::TASK_TELL_NEWSFEED_POSTER    => $this->handleTellNewsfeedPoster($data),
             default => throw new \RuntimeException("Unknown task type: {$taskType}"),
         };
     }
 
     /**
-     * Send push notifications to all national moderators (Moderator/Support/Admin).
-     *
-     * There are no communities any more (self-moderating-community.md), so
-     * notifyGroupMods() already ignores its argument and queries every mod
-     * nationally. group_id is accepted (and passed through unchanged) only
-     * because old-shaped payloads may still be in flight; ContentCheckService
-     * now enqueues {msgid} with no group_id at all, so this must not throw
-     * when it is absent.
+     * Push every moderator that there is new work. The payload may still carry a group_id
+     * from older senders; it is not needed and is ignored.
      */
     protected function handlePushNotifyGroupMods(array $data, PushNotificationService $pushService): void
     {
-        $groupId = (int) ($data['group_id'] ?? 0);
+        $count = $pushService->notifyModerators();
+        Log::info('Notified mods', ['msgid' => $data['msgid'] ?? null, 'notified' => $count]);
+    }
 
-        $count = $pushService->notifyGroupMods($groupId);
-        Log::info('Notified mods', ['msgid' => $data['msgid'] ?? null, 'group_id' => $groupId ?: null, 'notified' => $count]);
+    /**
+     * A moderator took a post down or put it back through PATCH /message. The Go API has
+     * already changed the post; this tells the poster, in the same words TakedownService
+     * uses when the batch makes the same decision.
+     */
+    protected function handleTellPoster(array $data): void
+    {
+        $msgId = (int) ($data['msgid'] ?? 0);
+        $message = $msgId ? Message::find($msgId) : null;
+
+        if (! $message) {
+            Log::warning('tell_poster: no such post', ['msgid' => $msgId]);
+
+            return;
+        }
+
+        $takedown = app(TakedownService::class);
+
+        match ($data['action'] ?? null) {
+            'TakeDown' => $takedown->tellTakenDown($message, (string) ($data['reason'] ?? '')),
+            'Restore' => $takedown->tellRestored($message),
+            default => throw new \RuntimeException('tell_poster: unknown action '.json_encode($data['action'] ?? null)),
+        };
+    }
+
+    /**
+     * Members reported a ChitChat post and it was hidden. Tell its author, as a post's
+     * poster is told.
+     */
+    protected function handleTellNewsfeedPoster(array $data): void
+    {
+        $newsfeedId = (int) ($data['newsfeedid'] ?? 0);
+        $item = $newsfeedId ? DB::table('newsfeed')->where('id', $newsfeedId)->first(['userid', 'message']) : null;
+
+        if (! $item || ! $item->userid) {
+            Log::warning('tell_newsfeed_poster: no such ChitChat post', ['newsfeedid' => $newsfeedId]);
+
+            return;
+        }
+
+        $text = trim((string) $item->message);
+        $quote = mb_strlen($text) > 60 ? mb_substr($text, 0, 57).'...' : $text;
+
+        app(TakedownService::class)->tell(
+            (int) $item->userid,
+            "We've hidden your ChitChat post \"{$quote}\" because other members reported it. "
+            ."Please keep ChitChat friendly and about freegling. If you think this is wrong, reply here."
+        );
     }
 
     /**
@@ -667,7 +712,7 @@ class ProcessBackgroundTasksCommand extends Command
         }
 
         // Queue push notifications to the moderators.
-        $pushService->notifyGroupMods(0);
+        $pushService->notifyModerators();
 
         // No subject/body means no stdmsg email to send (e.g. plain approve without message).
         if ($subject === '' && $body === '') {

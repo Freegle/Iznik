@@ -47,7 +47,7 @@ class SendAdminCommand extends Command
      * Days threshold for considering an admin too old to process.
      * Matches V1's "Midnight 7 days ago" filter.
      */
-    private const ADMIN_AGE_DAYS = 7;
+    public const ADMIN_AGE_DAYS = 7;
 
     // USER_INACTIVE_DAYS lives on User::USER_INACTIVE_DAYS — single source of
     // truth so this command, the events/volunteering digests, BirthdayService

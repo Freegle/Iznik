@@ -46,7 +46,7 @@ class TakedownServiceTest extends TestCase
             ->where('refmsgid', $message->id)
             ->first();
         $this->assertNotNull($chatMessage);
-        $this->assertEquals(ChatMessage::TYPE_SYSTEM, $chatMessage->type);
+        $this->assertEquals(ChatMessage::TYPE_DEFAULT, $chatMessage->type);
         $this->assertStringContainsString('This looks like spam.', $chatMessage->message);
     }
 
@@ -111,8 +111,8 @@ class TakedownServiceTest extends TestCase
 
         // One for the takedown, one for the restore.
         $this->assertEquals(2, $chatMessages->count());
-        $this->assertEquals(ChatMessage::TYPE_SYSTEM, $chatMessages->last()->type);
-        $this->assertStringContainsString('restored', strtolower($chatMessages->last()->message));
+        $this->assertEquals(ChatMessage::TYPE_DEFAULT, $chatMessages->last()->type);
+        $this->assertStringContainsString('back up', $chatMessages->last()->message);
     }
 
     public function test_restore_on_message_never_taken_down_does_not_notify(): void

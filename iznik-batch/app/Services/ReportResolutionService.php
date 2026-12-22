@@ -2,8 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\ChatMessage;
-use App\Models\ChatRoom;
 use App\Models\Message;
 use App\Models\Microaction;
 use App\Models\User;
@@ -31,18 +29,22 @@ class ReportResolutionService
     }
 
     /**
-     * Resolve every message with enough outstanding reports to meet quorum.
-     * Returns the ids of the messages taken down this run.
+     * Reports older than this are settled: they either reached quorum or were answered
+     * (answerUnresolved). Bounds the minute-by-minute scan to recent reports.
+     */
+    public const WINDOW_DAYS = 14;
+
+    /** A report that has not reached quorum after this long is answered: the post stays up. */
+    public const ANSWER_AFTER_DAYS = 7;
+
+    /**
+     * Resolve every message with enough outstanding reports to meet quorum, then answer the
+     * reporters of posts that are staying up. Returns the ids of the messages taken down.
      */
     public function resolvePending(): array
     {
-        $msgids = Microaction::query()
-            ->where('actiontype', 'CheckMessage')
-            ->where('result', 'Reject')
-            ->whereNotNull('comments')
-            ->where(function ($q) {
-                $q->whereNull('msgcategory')->orWhere('msgcategory', 'ShouldntBeHere');
-            })
+        $msgids = $this->reportsQuery()
+            ->where('timestamp', '>=', now()->subDays(self::WINDOW_DAYS))
             ->distinct()
             ->pluck('msgid');
 
@@ -51,10 +53,64 @@ class ReportResolutionService
         foreach ($msgids as $msgid) {
             if ($this->resolveOne((int) $msgid)) {
                 $resolved[] = (int) $msgid;
+            } else {
+                $this->answerUnresolved((int) $msgid);
             }
         }
 
         return $resolved;
+    }
+
+    private function reportsQuery()
+    {
+        return Microaction::query()
+            ->where('actiontype', 'CheckMessage')
+            ->where('result', 'Reject')
+            ->whereNotNull('comments')
+            ->where(function ($q) {
+                $q->whereNull('msgcategory')->orWhere('msgcategory', 'ShouldntBeHere');
+            });
+    }
+
+    /**
+     * Tell each reporter of a live post, once, that it is staying up: when their report is
+     * more than ANSWER_AFTER_DAYS old without reaching quorum, or when a moderator put the
+     * post back after their report.
+     */
+    private function answerUnresolved(int $msgid): void
+    {
+        $message = Message::find($msgid);
+
+        if (! $message || $message->deleted !== null) {
+            return;
+        }
+
+        $answerBefore = now()->subDays(self::ANSWER_AFTER_DAYS);
+
+        $reports = $this->reportsQuery()
+            ->where('msgid', $msgid)
+            ->where('timestamp', '>=', now()->subDays(self::WINDOW_DAYS))
+            ->where(function ($q) use ($answerBefore, $message) {
+                $q->where('timestamp', '<', $answerBefore);
+                if ($message->rejectedat !== null) {
+                    $q->orWhere('timestamp', '<=', $message->rejectedat);
+                }
+            })
+            ->pluck('userid')
+            ->unique()
+            ->values();
+
+        if ($reports->isEmpty()) {
+            return;
+        }
+
+        $text = "Thanks for reporting \"{$message->subject}\". It is staying up on Freegle.";
+
+        foreach ($this->eligibleReporters($reports, (int) $message->fromuser) as $reporterId) {
+            if (! $this->takedown->alreadyTold((int) $reporterId, $text)) {
+                $this->takedown->tell((int) $reporterId, $text, $msgid);
+            }
+        }
     }
 
     private function resolveOne(int $msgid): bool
@@ -68,14 +124,8 @@ class ReportResolutionService
             return false;
         }
 
-        $reports = Microaction::query()
-            ->where('actiontype', 'CheckMessage')
+        $reports = $this->reportsQuery()
             ->where('msgid', $msgid)
-            ->where('result', 'Reject')
-            ->whereNotNull('comments')
-            ->where(function ($q) {
-                $q->whereNull('msgcategory')->orWhere('msgcategory', 'ShouldntBeHere');
-            })
             ->where('userid', '!=', $message->fromuser);
 
         // Only reports made since the last decision on the post count. A moderator who restored
@@ -149,37 +199,15 @@ class ReportResolutionService
     }
 
     /**
-     * Thank a reporter and tell them the outcome, in their own User2Mod
-     * room. Same convention as TakedownService::tellPoster — a System
-     * chat message addressed to the person being told, not Go's
-     * system-user-as-sender MODMAIL shape. One tier, one convention.
+     * Thank a reporter and tell them the post has been taken down, from Freegle in their
+     * chat with the volunteers (TakedownService::tell).
      */
     private function tellReporter(int $reporterId, Message $message): void
     {
-        if ($reporterId <= 0) {
-            return;
-        }
-
-        $room = ChatRoom::getOrCreateUser2Mod($reporterId);
-
-        if (! $room) {
-            Log::warning("ReportResolutionService: could not open User2Mod room for user #{$reporterId}");
-
-            return;
-        }
-
-        ChatMessage::create([
-            'chatid' => $room->id,
-            'userid' => $reporterId,
-            'message' => "Thanks for reporting \"{$message->subject}\". Enough people agreed with you that it has been taken down.",
-            'type' => ChatMessage::TYPE_SYSTEM,
-            'refmsgid' => $message->id,
-            'date' => now(),
-            'platform' => 0,
-            'reviewrequired' => 0,
-            'processingrequired' => 0,
-            'processingsuccessful' => 1,
-            'replyreceived' => 0,
-        ]);
+        $this->takedown->tell(
+            $reporterId,
+            "Thanks for reporting \"{$message->subject}\". Enough people agreed with you that it has been taken down.",
+            (int) $message->id
+        );
     }
 }

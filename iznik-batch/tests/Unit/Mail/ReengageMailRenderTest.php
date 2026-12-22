@@ -115,7 +115,7 @@ class ReengageMailRenderTest extends TestCase
 
         $this->assertStringContainsString('Offer something', $html);
         $this->assertStringContainsString('The Freegle team', $html);
-        $this->assertStringContainsString('Your local volunteers at Edinburgh Freegle are Priya and Sam.', $html);
+        $this->assertStringNotContainsString('Your local volunteers', $html, 'tips name no volunteers');
         $this->assertStringContainsString('<html', strtolower($html)); // compiled, not raw MJML
         $this->assertStringNotContainsString('<mjml>', strtolower($html));
     }

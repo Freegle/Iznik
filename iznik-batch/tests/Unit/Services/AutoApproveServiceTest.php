@@ -60,7 +60,18 @@ class AutoApproveServiceTest extends TestCase
         ]);
     }
 
-    public function test_does_not_auto_approve_a_vague_item_leaving_it_pending(): void
+    /** The notices Freegle has sent this member. */
+    private function noticesTo(int $userId): array
+    {
+        return DB::table('chat_messages')
+            ->join('chat_rooms', 'chat_rooms.id', '=', 'chat_messages.chatid')
+            ->where('chat_rooms.user1', $userId)
+            ->where('chat_rooms.chattype', \App\Models\ChatRoom::TYPE_USER2MOD)
+            ->pluck('chat_messages.message')
+            ->all();
+    }
+
+    public function test_a_vague_item_is_taken_down_with_a_reason_at_the_deadline(): void
     {
         $user = $this->createTestUser(['added' => now()->subHours(72)]);
 
@@ -74,12 +85,34 @@ class AutoApproveServiceTest extends TestCase
 
         $this->service->process();
 
-        $updated = DB::table('messages')->where('id', $message->id)->first();
-        $this->assertEquals(
-            Message::COLLECTION_PENDING,
-            $updated->collection,
-            'a vague-item post must stay Pending for moderator review, not auto-approve'
-        );
+        $updated = Message::find($message->id);
+        $this->assertNotNull($updated->deleted, 'a post auto-approve refuses does not wait for ever');
+        $this->assertNotEquals(Message::COLLECTION_APPROVED, $updated->collection);
+        $notices = $this->noticesTo($user->id);
+        $this->assertCount(1, $notices);
+        $this->assertStringContainsString(AutoApproveService::REASON_VAGUE, $notices[0]);
+    }
+
+    public function test_an_offer_with_no_location_is_taken_down_not_approved_at_the_deadline(): void
+    {
+        $user = $this->createTestUser(['added' => now()->subHours(72)]);
+
+        $message = $this->createTestMessage($user, [
+            'collection' => Message::COLLECTION_PENDING,
+            'arrival' => now()->subHours(49),
+            'contentcheck_checked_at' => now(),
+            'lat' => null,
+            'lng' => null,
+        ]);
+
+        $this->service->process();
+
+        $updated = Message::find($message->id);
+        $this->assertNotEquals(Message::COLLECTION_APPROVED, $updated->collection);
+        $this->assertNotNull($updated->deleted);
+        $notices = $this->noticesTo($user->id);
+        $this->assertCount(1, $notices);
+        $this->assertStringContainsString('postcode', $notices[0]);
     }
 
     public function test_does_not_auto_approve_message_with_spam_collection(): void

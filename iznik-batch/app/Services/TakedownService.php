@@ -2,23 +2,25 @@
 
 namespace App\Services;
 
+use App\Models\BackgroundTask;
 use App\Models\ChatMessage;
 use App\Models\ChatRoom;
 use App\Models\Message;
+use App\Services\FirstReply\FreegleUserService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
  * The single place a post's visibility changes because it was taken down or
  * restored. Callers are: ContentCheckService (a danger signal on arrival),
- * ReportResolutionService (a report reaches quorum), and — indirectly, once
- * built — a background_tasks TASK_TELL_POSTER handler for actions taken
- * through ModTools' PATCH /message, so the same "poster told" message goes
- * out however the takedown was decided.
+ * ReportResolutionService (a report reaches quorum), AutoApproveService (a
+ * held post it will not approve), and the tell_poster background task for
+ * actions taken through ModTools' PATCH /message, so the same "poster told"
+ * message goes out however the takedown was decided.
  *
  * Nothing here waits for a person: a takedown is immediate and always comes
- * with a reason the poster can act on, delivered into their User2Mod room.
- * A moderator can restore at any time — that is the only human step.
+ * with a reason the poster can act on, sent from Freegle into their chat with
+ * the volunteers (tell()). A moderator can restore at any time.
  */
 class TakedownService
 {
@@ -57,11 +59,7 @@ class TakedownService
         Log::info("TakedownService: took down message #{$msgid}: {$why}", ['by' => $by]);
 
         if (! $alreadyDown) {
-            $this->tellPoster(
-                $message,
-                "We've taken down your post \"{$message->subject}\". {$why} "
-                ."You're welcome to fix it and post again, or reply here if you think this is wrong."
-            );
+            $this->tellTakenDown($message, $why);
         }
 
         return true;
@@ -91,10 +89,7 @@ class TakedownService
         Log::info("TakedownService: restored message #{$msgid}", ['by' => $by]);
 
         if ($wasDown) {
-            $this->tellPoster(
-                $message,
-                "Good news — we've restored your post \"{$message->subject}\". It's live again."
-            );
+            $this->tellRestored($message);
         }
 
         return true;
@@ -126,17 +121,54 @@ class TakedownService
     }
 
     /**
-     * Send a system notice into the poster's User2Mod room. Pre-processed
-     * (skip ChatProcessService) — this is a synthetic notice, not something
-     * for a spam/hold check to gate, and it must reach the poster whatever
-     * their own posting state is.
+     * Tell the poster their post was taken down, and why.
      */
+    public function tellTakenDown(Message $message, string $why): void
+    {
+        $this->tellPoster(
+            $message,
+            "We've taken down your post \"{$message->subject}\". {$why} "
+            ."You're welcome to fix it and post again, or reply here if you think this is wrong."
+        );
+    }
+
+    /**
+     * Tell the poster their post is live again.
+     */
+    public function tellRestored(Message $message): void
+    {
+        $this->tellPoster($message, "Good news: we've put your post \"{$message->subject}\" back up. It's live again.");
+    }
+
     private function tellPoster(Message $message, string $text): void
     {
-        $userId = (int) $message->fromuser;
+        $this->tell((int) $message->fromuser, $text, (int) $message->id);
+    }
 
+    /**
+     * Send a member a message from Freegle, in their chat with the volunteers.
+     *
+     * It is written by the Freegle account (FreegleUserService), not by the member, so it
+     * counts as unread for them, is pushed and mailed to them as any new message is, and is
+     * not sent on to the volunteers (ChatNotificationService, PushNotificationService). It is
+     * written already processed, because there is no member text in it to check, and the
+     * push is queued here as ChatProcessService would for an ordinary message. Whatever the
+     * member writes back goes to the volunteers as usual.
+     *
+     * Returns the chat message id, or null if the member or the Freegle account cannot be had.
+     */
+    public function tell(int $userId, string $text, ?int $refmsgid = null): ?int
+    {
         if ($userId <= 0) {
-            return;
+            return null;
+        }
+
+        $freegle = app(FreegleUserService::class)->userId();
+
+        if (! $freegle) {
+            Log::warning("TakedownService: no Freegle account, so user #{$userId} was not told: {$text}");
+
+            return null;
         }
 
         $room = ChatRoom::getOrCreateUser2Mod($userId);
@@ -144,15 +176,15 @@ class TakedownService
         if (! $room) {
             Log::warning("TakedownService: could not open User2Mod room for user #{$userId}");
 
-            return;
+            return null;
         }
 
-        ChatMessage::create([
+        $message = ChatMessage::create([
             'chatid' => $room->id,
-            'userid' => $userId,
+            'userid' => $freegle,
             'message' => $text,
-            'type' => ChatMessage::TYPE_SYSTEM,
-            'refmsgid' => $message->id,
+            'type' => ChatMessage::TYPE_DEFAULT,
+            'refmsgid' => $refmsgid,
             'date' => now(),
             'platform' => 0,
             'reviewrequired' => 0,
@@ -160,5 +192,31 @@ class TakedownService
             'processingsuccessful' => 1,
             'replyreceived' => 0,
         ]);
+
+        BackgroundTask::create([
+            'task_type' => BackgroundTask::TASK_PUSH_NOTIFY_CHAT_MESSAGE,
+            'data' => ['message_id' => $message->id],
+            'created_at' => now(),
+            'attempts' => 0,
+        ]);
+
+        return (int) $message->id;
+    }
+
+    /**
+     * Whether a member has already been sent this exact text from Freegle in their chat with
+     * the volunteers. Lets a scheduled job tell someone once without keeping a record of its own.
+     */
+    public function alreadyTold(int $userId, string $text): bool
+    {
+        $freegle = app(FreegleUserService::class)->userId();
+
+        return $freegle !== null && DB::table('chat_messages')
+            ->join('chat_rooms', 'chat_rooms.id', '=', 'chat_messages.chatid')
+            ->where('chat_rooms.user1', $userId)
+            ->where('chat_rooms.chattype', ChatRoom::TYPE_USER2MOD)
+            ->where('chat_messages.userid', $freegle)
+            ->where('chat_messages.message', $text)
+            ->exists();
     }
 }
