@@ -6,7 +6,6 @@ use Tests\TestCase;
 
 /**
  * Preheader (mj-preview) tests for chat email templates:
- * - chat/chaseup-mods.blade.php
  * - chat/spam-warning.blade.php
  *
  * Each test renders the Blade view (pre-MJML-compilation) and asserts the
@@ -14,30 +13,6 @@ use Tests\TestCase;
  */
 class ChatPreheaderTest extends TestCase
 {
-    // -----------------------------------------------------------------------
-    // chat/chaseup-mods.blade.php
-    // -----------------------------------------------------------------------
-
-    /**
-     * Preheader includes member name and group name.
-     */
-    public function test_chaseup_mods_preheader_shows_member_and_group_name(): void
-    {
-        $html = view('emails.mjml.chat.chaseup-mods', [
-            'groupName'   => 'Freegle Leeds',
-            'memberName'  => 'Frank Member',
-            'memberEmail' => 'frank@example.com',
-            'textSummary' => 'Hello, I need help.',
-            'chatUrl'     => 'https://modtools.org/chats/42',
-            'email'       => 'mods@example.com',
-        ])->render();
-
-        $this->assertStringContainsString(
-            '<mj-preview>Frank Member on Freegle Leeds - member conversation needs a reply</mj-preview>',
-            $html
-        );
-    }
-
     // -----------------------------------------------------------------------
     // chat/spam-warning.blade.php
     // -----------------------------------------------------------------------

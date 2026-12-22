@@ -52,6 +52,43 @@ class ReportResolutionServiceTest extends TestCase
         $this->assertNotNull($message->deleted);
     }
 
+    public function test_a_post_the_content_check_wrote_on_is_still_taken_down(): void
+    {
+        $message = $this->createTestMessage($this->createTestUser());
+        $message->contentcheck_reasons = json_encode([['check' => 'Judge', 'detail' => 'Unavailable']]);
+        $message->save();
+        $this->report($this->createTestUser(), $message->id);
+        $this->report($this->createTestUser(), $message->id);
+
+        $this->assertContains($message->id, $this->service->resolvePending());
+
+        $message->refresh();
+        $this->assertNotNull($message->deleted);
+        $reasons = json_decode($message->contentcheck_reasons, true);
+        $this->assertSame('Judge', $reasons[0]['check'], 'what the content check recorded is kept');
+        $this->assertIsString($reasons[1]);
+    }
+
+    public function test_one_post_that_fails_does_not_stop_the_others(): void
+    {
+        $bad = $this->createTestMessage($this->createTestUser());
+        $good = $this->createTestMessage($this->createTestUser());
+        foreach ([$bad, $good] as $message) {
+            $this->report($this->createTestUser(), $message->id);
+            $this->report($this->createTestUser(), $message->id);
+        }
+
+        $takedown = $this->partialMock(TakedownService::class, function ($mock) use ($bad) {
+            $mock->shouldReceive('takeDown')->withArgs(fn (int $id) => $id === $bad->id)->andThrow(new \RuntimeException('broken'));
+            $mock->shouldReceive('takeDown')->passthru();
+        });
+
+        $resolved = (new ReportResolutionService($takedown))->resolvePending();
+
+        $this->assertNotContains($bad->id, $resolved);
+        $this->assertContains($good->id, $resolved);
+    }
+
     public function test_a_single_member_report_does_not_reach_quorum(): void
     {
         $poster = $this->createTestUser();

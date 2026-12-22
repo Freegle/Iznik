@@ -4,7 +4,7 @@ Hi {{ $recipientName }},
 
 @if ($chatCount > 0)@if ($chatCount === 1)While it was going on you had {{ $messageCount === 1 ? 'a message' : $messageCount . ' messages' }} in one chat.@else While it was going on you had {{ $messageCount === 1 ? 'a message' : $messageCount . ' messages' }} across {{ $chatCount }} chats.@endif
 @endif
-@if ($modChatCount > 0)@if ($chatCount > 0)You also had @else While it was going on you had @endif{{ $modMessageCount === 1 ? 'a message' : $modMessageCount . ' messages' }} @if ($modChatCount === 1)in one chat with members of a community you moderate.@else across {{ $modChatCount }} chats with members of communities you moderate.@endif Those are in ModTools.
+@if ($modChatCount > 0)@if ($chatCount > 0)You also had @else While it was going on you had @endif{{ $modMessageCount === 1 ? 'a message' : $modMessageCount . ' messages' }} @if ($modChatCount === 1)in one chat from a member to the volunteers.@else across {{ $modChatCount }} chats from members to the volunteers.@endif Those are in ModTools.
 @endif
 We are sending this one email rather than all of them.
 

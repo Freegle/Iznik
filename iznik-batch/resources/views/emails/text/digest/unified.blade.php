@@ -12,7 +12,7 @@
 ====================================
 
 @unless($isSingle)
-Here are {{ $postCount }} new posts from your Freegle communities:
+Here are {{ $postCount }} new posts near you:
 
 @php($summaryPosts = collect($posts))
 @php($summaryVisible = \App\Mail\Digest\DigestStyle::SUMMARY_VISIBLE_LINES)

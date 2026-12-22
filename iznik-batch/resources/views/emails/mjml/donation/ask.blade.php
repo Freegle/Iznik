@@ -25,7 +25,7 @@
                 </mj-text>
                 @else
                 <mj-text>
-                    Thank you for using your local Freegle group.
+                    Thank you for using Freegle.
                 </mj-text>
                 @endif
             </mj-column>

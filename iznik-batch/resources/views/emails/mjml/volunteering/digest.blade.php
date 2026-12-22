@@ -11,7 +11,7 @@
           Volunteer Opportunity Roundup
         </mj-text>
         <mj-text font-size="14px" color="#555555">
-          Charities, community organisations and good causes near your Freegle communities are looking for helpers.
+          Charities, community organisations and good causes near you are looking for helpers.
           If you'd like to add one, <a href="{{ $userSite }}/volunteering">click here</a>.
         </mj-text>
       </mj-column>

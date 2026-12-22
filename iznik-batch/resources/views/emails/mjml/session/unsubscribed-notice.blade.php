@@ -126,7 +126,7 @@
     <mj-section padding="10px 0 10px 0">
       <mj-column>
         <mj-text font-size="14px" line-height="1.5" padding="0 25px 10px 25px">
-          <p>Want to leave Freegle altogether, or leave one of your communities?</p>
+          <p>Want to leave Freegle altogether?</p>
         </mj-text>
         {{-- Recessive on purpose: leaving is rare and hard to undo, and it should not
              compete for the eye with the two email options above it. --}}

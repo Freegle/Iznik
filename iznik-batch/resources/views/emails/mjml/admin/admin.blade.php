@@ -76,7 +76,7 @@
                 <mj-text font-size="12px" color="#666666" line-height="1.5">
                     This message was sent to members of <strong>{{ $groupName }}</strong> on {{ config('freegle.branding.name') }}.
                     @if($modsEmail)
-                    <br/>You can contact your group volunteers at <a href="mailto:{{ $modsEmail }}" style="color: #338808;">{{ $modsEmail }}</a>.
+                    <br/>You can contact Freegle's volunteers at <a href="mailto:{{ $modsEmail }}" style="color: #338808;">{{ $modsEmail }}</a>.
                     @endif
                 </mj-text>
             </mj-column>

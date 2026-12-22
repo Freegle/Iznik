@@ -51,10 +51,17 @@ class ReportResolutionService
         $resolved = [];
 
         foreach ($msgids as $msgid) {
-            if ($this->resolveOne((int) $msgid)) {
-                $resolved[] = (int) $msgid;
-            } else {
-                $this->answerUnresolved((int) $msgid);
+            // One post that cannot be decided must not keep every later one waiting. It is
+            // tried again on the next run.
+            try {
+                if ($this->resolveOne((int) $msgid)) {
+                    $resolved[] = (int) $msgid;
+                } else {
+                    $this->answerUnresolved((int) $msgid);
+                }
+            } catch (\Throwable $e) {
+                Log::error("ReportResolutionService: could not decide post #{$msgid}: {$e->getMessage()}");
+                report($e);
             }
         }
 

@@ -2,7 +2,7 @@
 
 namespace Tests\Unit\Support;
 
-use App\Mail\Admin\ModNotifMail;
+use App\Mail\Chat\ReferToSupportMail;
 use App\Models\UserEmail;
 use App\Support\SafeMail;
 use Illuminate\Support\Facades\DB;
@@ -179,17 +179,21 @@ class SafeMailTest extends TestCase
         $this->assertTrue($delivered);
     }
 
-    private function makeFakeMailable(): ModNotifMail
+    private function makeFakeMailable(): ReferToSupportMail
     {
         // Cheapest concrete MjmlMailable in the codebase. We never actually
         // render — Mail::send is mocked.
-        return new ModNotifMail(
-            recipientName: 'Test',
-            recipientEmail: 'irrelevant@example.com',
-            recipientUserId: null,
-            subject: 'TEST',
-            htmlSummary: '<p>x</p>',
-            textSummary: 'x',
+        return new ReferToSupportMail(
+            referrerName: 'Mod',
+            referrerId: 1,
+            chatId: 2,
+            chatType: 'User2Mod',
+            memberName: 'Member',
+            memberId: 3,
+            fromAddress: 'noreply@test.invalid',
+            fromName: 'Freegle',
+            replyToAddress: 'mod@test.invalid',
+            replyToName: 'Mod',
         );
     }
 }

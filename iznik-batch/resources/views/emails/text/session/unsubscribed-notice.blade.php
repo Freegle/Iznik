@@ -26,7 +26,7 @@ Want to stop the rest too? No need to log in - we'll just ask you to confirm. Yo
 You can turn any of these back on, or change them one by one, in your settings:
 {{ $settingsUrl }}
 
-Want to leave Freegle altogether, or leave one of your communities?
+Want to leave Freegle altogether?
 {{ $leaveUrl }}
 
 There's no need to reply to this email - nobody reads that mailbox.

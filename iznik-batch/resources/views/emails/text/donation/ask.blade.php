@@ -9,7 +9,7 @@ Did you just get this from Freegle?
 
 If you've not already, why not send a thanks to the person who gave it? Just to be nice. And you can also give them a Thumbs Up in the Chat window.
 @else
-Thank you for using your local Freegle group.
+Thank you for using Freegle.
 @endif
 
 Freegle is free to use, but it's not free to run. This month we're trying to raise GBP {{ number_format($target) }} to keep us going.

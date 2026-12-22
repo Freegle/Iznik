@@ -24,7 +24,7 @@ Your local volunteers are {{ collect($volunteers)->slice(0, -1)->pluck('firstnam
 ---
 This message was sent to members of {{ $groupName }} on {{ config('freegle.branding.name') }}.
 @if($modsEmail)
-Contact your group volunteers: {{ $modsEmail }}
+Contact Freegle's volunteers: {{ $modsEmail }}
 @endif
 @endif
 @if($marketingOptOutUrl)

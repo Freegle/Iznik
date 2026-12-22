@@ -40,9 +40,9 @@
               While it was going on you had {{ $modMessageCount === 1 ? 'a message' : $modMessageCount . ' messages' }}
             @endif
             @if ($modChatCount === 1)
-              in one chat with members of a community you moderate.
+              in one chat from a member to the volunteers.
             @else
-              across {{ $modChatCount }} chats with members of communities you moderate.
+              across {{ $modChatCount }} chats from members to the volunteers.
             @endif
             Those are in ModTools.
           </mj-text>

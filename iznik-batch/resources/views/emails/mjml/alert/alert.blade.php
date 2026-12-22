@@ -14,7 +14,7 @@
         @if ($global)
         <mj-text font-size="13px" color="#777777" padding="4px 0 0">
           Dear {{ $toName }},<br/>
-          This is being sent to all Freegle groups. You will only get one copy.
+          This is being sent to all volunteers.
         </mj-text>
         @else
         <mj-text font-size="13px" color="#777777" padding="4px 0 0">

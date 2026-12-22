@@ -17,7 +17,7 @@
     <mj-section background-color="#ffffff" padding="10px 20px">
       <mj-column>
         <mj-text font-size="14px" color="#555555" line-height="1.6">
-          It looks like you tried to reply to a digest email. Digest emails contain multiple posts from your Freegle communities, so we can't tell which post you'd like to reply to.
+          It looks like you tried to reply to a digest email. Digest emails contain several posts from people near you, so we can't tell which post you'd like to reply to.
         </mj-text>
         <mj-text font-size="14px" color="#555555" line-height="1.6" padding-top="10px">
           To reply to a specific post, please use the <strong>Reply</strong> button next to the post you're interested in. This will open a chat with the person who posted it.

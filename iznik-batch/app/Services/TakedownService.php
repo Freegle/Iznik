@@ -51,7 +51,11 @@ class TakedownService
         // restored (ReportResolutionService).
         $message->rejectedat = now();
         $message->collection = Message::COLLECTION_REJECTED;
-        $message->contentcheck_reasons = json_encode(array_values(array_unique(array_merge($existing, [$why]))));
+        // The content check records objects here and a take-down records its reason as text.
+        if (! in_array($why, $existing, true)) {
+            $existing[] = $why;
+        }
+        $message->contentcheck_reasons = json_encode(array_values($existing));
         $message->save();
 
         $this->freezeReachIfNoLongerApproved($message);

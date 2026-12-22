@@ -53,7 +53,7 @@
     <mj-section background-color="#ffffff" padding="10px 20px 25px 20px">
       <mj-column>
         <mj-text font-size="15px" color="#333333" line-height="1.6">
-          This is an automated email, but if you reply it'll go to your local community
+          This is an automated email, but if you reply it'll go to Freegle's
           volunteers. We all hate scammers, and we try to keep you safe.
         </mj-text>
       </mj-column>
