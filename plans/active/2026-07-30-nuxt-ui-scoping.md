@@ -1,5 +1,9 @@
 # Nuxt UI migration scoping (2026-07-30)
 
+Status (2026-12-09): not started. `iznik-nuxt3/package.json` still pins bootstrap-vue-next at
+`^0.24.1`, and there is no Nuxt UI dependency. The counts below date from 2026-07-30 and have not
+been re-counted.
+
 > Commissioned as part of the Nuxt 4.5 follow-ups: could Freegle shift from
 > bootstrap-vue-next 0.24 + Bootstrap 5 SCSS to Nuxt UI while preserving a very
 > similar feel? Produced by a five-track investigation; inventory numbers are

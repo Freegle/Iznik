@@ -97,18 +97,6 @@ type ServerSwitchMetric struct {
 // entry, when an entry has no call, or when an entry is older than 30 days unless KeepUntil is
 // ahead (docs/developers/reference/ux-experiments.md, "Switch lists and corpse control").
 var ServerSwitches = map[string]ServerSwitch{
-	// Started on production on 2026-12-07 for a 10 day run. KeepUntil is two weeks after the run:
-	// the week a cleanup is given, and the holiday week. Clean it up by then.
-	"interested-button": {
-		Name:      "interested-button",
-		Opened:    "2026-10-23",
-		KeepUntil: "2026-12-31",
-		Channel:   "server",
-		Type:      "interested_button",
-		Varies:    "step",
-		Arms:      []string{"control", "button"},
-		Metric:    ServerSwitchMetric{Source: "interested_reply", WindowHours: 168},
-	},
 	// Started on production on 2026-12-07 for a 14 day run. KeepUntil is two weeks after the run:
 	// the week a cleanup is given, and the holiday week. Clean it up by then.
 	"krystal-hosting-ad": {

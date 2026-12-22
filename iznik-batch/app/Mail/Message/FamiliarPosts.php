@@ -15,9 +15,8 @@ use Illuminate\Mail\Mailables\Address;
 use Illuminate\Mail\Mailables\Envelope;
 
 /**
- * New posts from people the member has chatted with recently: the `notify` arm of the experiment
- * familiar-poster, sent by messages:familiar-posts. Each post is a card naming the poster, with a Reply
- * button that opens the post with the reply pane open.
+ * New posts from people the member has chatted with recently, sent by messages:familiar-posts. Each post
+ * is a card naming the poster, with a Reply button that opens the post with the reply pane open.
  *
  * It is a "posts you might want" mail, so it belongs to the relevant category, like the matched-posts
  * mail: the footer and List-Unsubscribe link turn off that kind of mail only (relevantallowed = 0).

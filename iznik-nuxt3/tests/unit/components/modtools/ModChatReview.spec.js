@@ -224,6 +224,18 @@ describe('ModChatReview', () => {
     })
   })
 
+  describe('banned from the post', () => {
+    it('says the sender is banned from a community the post is on', () => {
+      const text = mountComponent({
+        processingfailreason: 'BannedFromPost',
+      }).text()
+      expect(text).toContain(
+        'Not delivered: the sender is banned from a community this post is on, and belongs to no other community it is on.'
+      )
+      expect(text).not.toContain('(BannedFromPost)')
+    })
+  })
+
   describe('View Original Email button', () => {
     it('shows when bymailid or msgid exists, hides when neither', () => {
       expect(mountComponent({ bymailid: 111 }).text()).toContain(
@@ -772,6 +784,31 @@ describe('ModChatReview', () => {
       reviewUsers.forEach((u) => {
         expect(u.props('groupid')).toBe(555)
       })
+    })
+  })
+
+  describe('Post is on: long group lists are truncated', () => {
+    const groups = (n) =>
+      Array.from({ length: n }, (_, i) => ({
+        id: i + 1,
+        namedisplay: `G${i + 1}`,
+      }))
+
+    it('shows all names when there are few', () => {
+      const wrapper = mountComponent({ refmsggroups: groups(3) })
+      expect(wrapper.text()).toContain('G1, G2, G3')
+      expect(wrapper.text()).not.toContain('more')
+    })
+
+    it('truncates with "and N more" and expands on click', async () => {
+      const wrapper = mountComponent({ refmsggroups: groups(10) })
+      expect(wrapper.text()).toContain('G1, G2, G3')
+      expect(wrapper.text()).not.toContain('G4')
+      const link = wrapper.findAll('a').find((a) => a.text() === 'and 7 more')
+      expect(link).toBeTruthy()
+      await link.trigger('click')
+      expect(wrapper.text()).toContain('G10')
+      expect(wrapper.text()).toContain('show fewer')
     })
   })
 

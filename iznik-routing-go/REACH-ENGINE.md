@@ -34,7 +34,11 @@ remembers the total driving seconds from one junction to the next ("this lane
 takes 43 seconds"). Nothing is lost: for every collapsed point we keep how many
 seconds it sits from each end of its lane, so the arrival time *at any point of
 any lane* is still exact — arrive at either end junction, add the stored offset,
-take whichever direction is quicker (one-way lanes only allow one). Two traps
+take whichever direction is quicker (one-way lanes only allow one). The stored
+offsets are kept only for points the road graph for cars uses: a point that no car
+can reach from an end of its lane, and that is not a snappable drive point, answers
+as if it were not on a lane at all. The snapshot file still has one entry per point;
+the compact tables are derived when it loads. Two traps
 matter and are regression-tested: a road and a footpath joining the same two
 points must not be merged (they have different driving times — one has none),
 and two parallel lanes joining the same two junctions must not be confused for

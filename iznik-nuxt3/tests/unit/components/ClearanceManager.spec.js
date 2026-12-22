@@ -89,6 +89,18 @@ describe('ClearanceManager', () => {
     expect(w.vm.items.map((i) => i.id)).toEqual([10, 11]) // sorted by position
   })
 
+  it('offers Edit offer unless the post cannot be edited', () => {
+    const open = mount(ClearanceManager, mountOpts)
+    expect(open.find('[data-testid="clearance-edit"]').exists()).toBe(true)
+    mockMessage.canedit = false
+    try {
+      const locked = mount(ClearanceManager, mountOpts)
+      expect(locked.find('[data-testid="clearance-edit"]').exists()).toBe(false)
+    } finally {
+      delete mockMessage.canedit
+    }
+  })
+
   it('counts distinct interested people and fully-allocated items', () => {
     const w = mount(ClearanceManager, mountOpts)
     // Active interest across items: users 1 and 2 (user 3 withdrew).

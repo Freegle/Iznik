@@ -75,19 +75,17 @@
       </mj-column>
     </mj-section>
 
-    {{-- Volunteer sign-off (real local volunteer, or the Freegle team) --}}
+    {{-- Sign-off. The tips are written centrally, so they are signed by the team and
+         say who the local volunteers are, rather than signed in a volunteer's name. --}}
     <mj-section background-color="#ffffff" padding="10px 0 26px">
       <mj-column>
-        @if(!empty($volunteerName))
-        <mj-text font-size="15px" color="#555555" align="center" line-height="1.5" padding="0 25px">
-          Happy freegling,<br/>
-          <strong>{{ $volunteerName }}</strong><br/>
-          <span style="color:#888888;">Your local Freegle volunteer{{ !empty($volunteerGroup) ? ', ' . $volunteerGroup : '' }}</span>
-        </mj-text>
-        @else
         <mj-text font-size="15px" color="#555555" align="center" line-height="1.5" padding="0 25px">
           Happy freegling,<br/>
           <strong>The Freegle team</strong>
+        </mj-text>
+        @if(!empty($volunteerLine))
+        <mj-text font-size="14px" color="#888888" align="center" line-height="1.5" padding="8px 25px 0">
+          {{ $volunteerLine }}
         </mj-text>
         @endif
       </mj-column>
