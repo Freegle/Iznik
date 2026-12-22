@@ -290,7 +290,7 @@ function validateIdea(raw) {
   }
 
   const idea = {
-    title: cutAtWord(str(raw.title), 80),
+    title: cutAtWord(str(raw.title).replace(/\s+/g, ' '), 80),
     category: str(raw.category),
     change: cutAtWord(str(raw.change), IDEA_TEXT_MAX),
     rationale: cutAtWord(str(raw.rationale), IDEA_TEXT_MAX),

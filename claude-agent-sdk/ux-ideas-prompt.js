@@ -176,6 +176,10 @@ function clip(text, max) {
   return s.length > max ? s.slice(0, max) + '\n[... cut at ' + max + ' characters ...]' : s
 }
 
+function oneLine(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim()
+}
+
 function section(title, body) {
   return '\n## ' + title + '\n\n' + (body && String(body).trim() ? String(body).trim() : '(none)') + '\n'
 }
@@ -183,6 +187,8 @@ function section(title, body) {
 // Text that came from outside the team (members' themes, issue titles anyone can file, forum
 // posts, the step and field names in the figures, which anyone can send to the client log) goes
 // between markers as data, so a line that reads like an instruction cannot step out of the block.
+// So does what was tried: the model wrote those titles after reading all of the above. Only the code
+// and its commit subjects, which the team wrote or merged, are given as they are.
 // Every run of three or more chevrons inside it is cut to two, however long the run, so the text
 // has no run left that could be read as the start or the end of a marker.
 function fenced(title, tag, body) {
@@ -214,7 +220,7 @@ function buildIdeasPrompt(brief) {
   const title = FLOW_TITLES[flow] || flow
   const count = brief.count || 30
   const tried = (brief.tried || [])
-    .map((t) => '- ' + t.title + ' [' + (t.status || 'tried') + ']' + (t.decision ? ': ' + t.decision : ''))
+    .map((t) => '- ' + oneLine(t.title) + ' [' + oneLine(t.status || 'tried') + ']' + (t.decision ? ': ' + oneLine(t.decision) : ''))
     .join('\n')
   const commits = (brief.recentCommits || []).map((c) => '- ' + c).join('\n')
   const code = (brief.code || [])
@@ -294,7 +300,7 @@ function buildIdeasPrompt(brief) {
     fenced('Figures (the last period of telemetry, if any)', 'FIGURES', brief.figures),
     fenced('Survey and awareness answers', 'SURVEYS', brief.surveys),
     fenced('Reports and open issues (volunteers, members, the issue tracker)', 'REPORTS', brief.reports),
-    section('Already tried, running, adopted, reverted or rejected', tried),
+    fenced('Already tried, running, adopted, reverted or rejected', 'TRIED', tried),
     section('Recent history of this area (newest first)', commits),
     code ? section('The code', code) : '',
     '',
