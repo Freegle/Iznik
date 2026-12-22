@@ -265,7 +265,8 @@ The countdown on a Pending card (`message/autoapproveat.go`: `computeAutoapprove
 `automodApproved`) is a promise about when `AutoApproveCleanService` will publish the copy, so it
 carries the cron's own conditions, in step with `currentApprove` and the candidate query: the chart's
 decision recorded in **approve** mode (a shadow decision never counts down), **strictly** later than
-the content check and the last edit (equal to the second is not later), the poster's posting status
+the content check and the last edit (equal to the second is not later) and less than six hours old (an
+older one is decided again first), the poster's posting status
 still NULL, no hold on the post or the copy, the poster not deleted, not a quality sample, no copy of
 the post on any community waiting for a moderator who sent it back, no outcome that ends the post, no
 spam reason, and the wait counted from the later of arrival and the decision, with

@@ -101,6 +101,28 @@ class AutoApproveCleanServiceTest extends TestCase
         $this->assertApproved($message->id, $group->id);
     }
 
+    /**
+     * A decision six hours old was made on facts six hours old (a lockdown held the post, say).
+     * messages:automod decides it again, but both commands run in the same minute, so the publish
+     * has to refuse the old one itself or the whole backlog goes live on it at once.
+     */
+    public function test_does_not_publish_on_an_approve_old_enough_to_be_decided_again(): void
+    {
+        [$user, $group, $message] = $this->makeApprovable([
+            'mg'      => ['arrival' => now()->subHours(9), 'contentcheck_checked_at' => now()->subHours(8)],
+            'automod' => ['created' => now()->subHours(7)],
+        ]);
+
+        $this->service->process();
+        $this->assertStillPending($message->id, $group->id);
+        $this->assertFalse($this->writeSelectedRow($message, $group, $user));
+        $this->assertStillPending($message->id, $group->id);
+
+        DB::table('messages_automod')->where('msgid', $message->id)->update(['created' => now()->subHours(5)]);
+        $this->service->process();
+        $this->assertApproved($message->id, $group->id);
+    }
+
     public function test_skips_default_posting_status(): void
     {
         // DEFAULT members are trusted and approved immediately by contentcheck — not our job.

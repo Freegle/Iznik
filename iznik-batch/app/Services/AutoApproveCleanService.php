@@ -481,6 +481,11 @@ class AutoApproveCleanService
      * publish a post the minute it is written: moderators had no countdown in the meantime. The
      * Go countdown (autoapproveat.go) shows the same max(arrival, decided) + delay.
      *
+     * And not too old. An approve that has sat for STALE_APPROVE_HOURS (a lockdown, the community
+     * taken out of the list and put back) is decided again on today's facts, but the review and
+     * this cron run in the same minute: without the limit here every such post would publish on
+     * the old decision the moment the hold-up ended.
+     *
      * @param string $copy the alias of messages_groups in the outer query
      */
     private function currentApprove(Builder $q, string $copy): Builder
@@ -495,7 +500,9 @@ class AutoApproveCleanService
             // keep-raw: COALESCE over a correlated scalar subselect (the post's last edit, which may be NULL) compared to another column isn't expressible with whereColumn/where.
             ->whereRaw("ma.created > COALESCE((SELECT em.editedat FROM messages em WHERE em.id = {$copy}.msgid), ?)", ['1970-01-01 00:00:00'])
             // keep-raw: NOW() - INTERVAL keeps the comparison on the database clock.
-            ->whereRaw('ma.created <= (NOW() - INTERVAL ? MINUTE)', [$this->delayMinutes()]);
+            ->whereRaw('ma.created <= (NOW() - INTERVAL ? MINUTE)', [$this->delayMinutes()])
+            // keep-raw: NOW() - INTERVAL keeps the comparison on the database clock.
+            ->whereRaw('ma.created >= (NOW() - INTERVAL ? HOUR)', [AutomodService::STALE_APPROVE_HOURS]);
     }
 
     /** A lockdown hold on this post that has not been resolved: the lockdown's to admit, not this cron's. */

@@ -47,6 +47,10 @@ func rippledInPendingHours() int {
 	return utils.EnvWholeNumber("RIPPLE_RIPPLED_IN_PENDING_HOURS", 0)
 }
 
+// staleApproveHours mirrors AutomodService::STALE_APPROVE_HOURS: an approve this old is decided
+// again before anything publishes on it, so it is not a promise.
+const staleApproveHours = 6
+
 // automodApproved returns when the latest messages_automod row for (msgid, groupid) said
 // verdict='approve', if it did and the cron (AutoApproveCleanService) would still honour it;
 // nil otherwise. messages_automod has a UNIQUE (msgid, groupid): a rerun of the chart REPLACES
@@ -65,6 +69,7 @@ func rippledInPendingHours() int {
 //     old findings, so it does not count until the chart has decided again; and the content
 //     check must have run on this copy at all. "Later" is strictly later, as the cron has it:
 //     equal to the second is not later, because the chart may have read the text first;
+//   - the approve must be less than staleApproveHours old: the chart decides an older one again;
 //   - the message itself must not be held (messages.heldby: the cron skips on that as well as
 //     on this copy's own hold, which the caller has already checked), and the poster's account
 //     must not be deleted.
@@ -78,6 +83,7 @@ func automodApproved(db *gorm.DB, msgid uint64, groupid uint64) *time.Time {
 		Joins("JOIN messages_groups mg ON mg.msgid = ma.msgid AND mg.groupid = ma.groupid").
 		Joins("JOIN memberships mem ON mem.userid = m.fromuser AND mem.groupid = ma.groupid").
 		Where("ma.msgid = ? AND ma.groupid = ? AND ma.verdict = ? AND ma.mode = ?", msgid, groupid, "approve", "approve").
+		Where("ma.created >= NOW() - INTERVAL ? HOUR", staleApproveHours).
 		Where("m.heldby IS NULL AND u.deleted IS NULL").
 		Where("m.editedat IS NULL OR ma.created > m.editedat").
 		Where("mg.contentcheck_checked_at IS NOT NULL AND ma.created > mg.contentcheck_checked_at").
