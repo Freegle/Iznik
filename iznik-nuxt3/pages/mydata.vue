@@ -5,8 +5,7 @@
         <h1>Fetching your data</h1>
         <b-alert v-if="error" variant="danger" :model-value="true">
           <!-- eslint-disable-next-line -->
-          Something went wrong. Please try again, and if this keeps happening
-          then contact
+          Something went wrong. Please try again, and if this keeps happening then contact
           <ExternalLink href="mailto:support@ilovefreegle.org"
             >support@ilovefreegle.org</ExternalLink
           >
