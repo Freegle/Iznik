@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"math"
+	"strconv"
 	"sync"
 	"time"
 
@@ -90,6 +91,7 @@ func ResetSystemRepostSettingsCache() {
 
 // parseRepostSettings reads the row's JSON. A value that is not a whole, non-negative number falls
 // back to the built-in value for that key alone, with a warning; 0 is kept because it means off.
+// A number held as a string ("5") counts, as it does in the batch and ModTools.
 func parseRepostSettings(raw string) RepostSettings {
 	settings := DefaultRepostSettings()
 
@@ -107,15 +109,30 @@ func parseRepostSettings(raw string) RepostSettings {
 	}
 
 	for key, target := range targets {
-		v, ok := decoded[key].(float64)
+		v, ok := wholeNumber(decoded[key])
 
-		if !ok || v < 0 || v != math.Floor(v) || v > math.MaxInt32 {
+		if !ok {
 			log.Printf("Repost settings: `%s` in the `%s` config row is missing or not a whole number; using %d.", key, RepostConfigKey, *target)
 			continue
 		}
 
-		*target = int(v)
+		*target = v
 	}
 
 	return settings
+}
+
+func wholeNumber(raw interface{}) (int, bool) {
+	switch v := raw.(type) {
+	case float64:
+		if v >= 0 && v == math.Floor(v) && v <= math.MaxInt32 {
+			return int(v), true
+		}
+	case string:
+		if n, err := strconv.ParseUint(v, 10, 31); err == nil {
+			return int(n), true
+		}
+	}
+
+	return 0, false
 }

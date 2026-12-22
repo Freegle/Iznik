@@ -80,6 +80,16 @@ func TestSystemRepostSettingsBadValueFallsBackForThatKeyOnly(t *testing.T) {
 	assert.Equal(t, group.RepostSettings{Offer: 3, Wanted: 9, Max: 3, Chaseups: 5}, group.SystemRepostSettings())
 }
 
+func TestSystemRepostSettingsAcceptsWholeNumbersHeldAsStrings(t *testing.T) {
+	// The batch and ModTools both read "5" as 5. If the API fell back instead, it would show and use a
+	// different wait from the one the batch reposts on.
+	setSystemRepostsForTest(t, `{"offer":"5","wanted":8.0,"max":"2","chaseups":4}`)
+	assert.Equal(t, group.RepostSettings{Offer: 5, Wanted: 8, Max: 2, Chaseups: 4}, group.SystemRepostSettings())
+
+	setSystemRepostsForTest(t, `{"offer":"-5","wanted":" 8","max":"2.5","chaseups":""}`)
+	assert.Equal(t, group.DefaultRepostSettings(), group.SystemRepostSettings())
+}
+
 func TestSystemRepostSettingsIsCachedUntilReset(t *testing.T) {
 	setSystemRepostsForTest(t, `{"offer":4,"wanted":9,"max":2,"chaseups":6}`)
 	assert.Equal(t, 4, group.SystemRepostSettings().Offer)
