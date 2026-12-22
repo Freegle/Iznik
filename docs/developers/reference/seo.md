@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-09
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/server/utils/sitemap.js
@@ -59,6 +59,16 @@ a folder index with a 301 to the trailing-slash URL, so with the default layout
 `/about` redirected to `/about/` while its canonical tag and the sitemap both said
 `/about`. Search Console then left those pages out as "Page with redirect". Every
 URL we publish has no trailing slash; keep the files matching.
+
+**Most policy pages have no words in the HTML the server sends.** `/terms`, `/privacy`,
+`/disclaimer`, `/help`, `/about` and `/security` wrap their whole body in `<client-only>`,
+because Bootstrap components are not safe to render on the server. A fetch that runs no
+script gets a title and nothing else. A page that has to be read without a browser is
+written in plain HTML, so the server renders its words, and given an `isr` route rule in the
+`/**` form so the result is cached: the comparison pages (`/compare/**`), and the child safety
+standards (`/child-safety/**`), which Google Play fetches when it reviews the apps (see
+[mobile-app.md](mobile-app.md#google-play-policy-declarations)). An `isr` rule on a page's exact
+path fails the Netlify build; `.claude/rules/frontend-traps.md` says why.
 
 The post sitemap routes have no `.xml` extension because a Nitro route parameter
 has to be a whole path segment. `/sitemap-posts-:chunk.xml` does not match

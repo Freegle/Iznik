@@ -5,7 +5,9 @@ namespace App\Console\Commands\TrashNothing;
 use App\Console\Concerns\PreventsOverlapping;
 use App\Models\Rating;
 use App\Services\LokiService;
+use App\Services\TrashNothing\Sync\ChatMessageSyncer;
 use App\Services\TrashNothing\Sync\RatingsSyncer;
+use App\Services\TrashNothing\Sync\TrashNothingRateLimiter;
 use App\Services\TrashNothing\Sync\UserChangesSyncer;
 use App\Traits\GracefulShutdown;
 use App\Traits\LogsBatchJob;
@@ -54,6 +56,7 @@ class TNSyncCommand extends Command
     // The feeds whose failure holds the stored date, as the alert names them.
     private const FEED_RATINGS = 'ratings';
     private const FEED_USER_CHANGES = 'user changes';
+    private const FEED_CHAT_MESSAGES = 'chat messages';
 
     // A feed that cannot be read holds the stored date. Sentry hears once the hold has lasted
     // FEED_HOLD_ALERT_MINUTES, and the hold is given up after FEED_HOLD_MAX_MINUTES: the date
@@ -167,6 +170,33 @@ class TNSyncCommand extends Command
                 // Flag accounts that share a TN username, for a person to look at.
                 $duplicatesFlagged = $this->flagDuplicateTNUsers((bool) $this->option('full-duplicate-scan'));
 
+                // Chat messages (plans/2026-11-12-tn-api-chat-ingestion.md). Before the cutover it
+                // only plans and traces, and the email path writes the message, so a page that cannot
+                // be read loses nothing and does not hold the stored date. After it, this is the only
+                // path, and an unread page holds the date like any feed's.
+                $chatProcessed = 0;
+                $chatWrites = (bool) config('freegle.trashnothing.ingest_chat_via_api');
+                if ($chatWrites || config('freegle.trashnothing.read_chat_feed') || $this->localTesting) {
+                    $chatSyncer = app()->makeWith(ChatMessageSyncer::class, [
+                        'dryRun' => $this->dryRun,
+                        'localTesting' => $this->localTesting,
+                        // The partner key: chat-messages is an /fd/api feed like ratings.
+                        'apiKey' => $this->apiKey,
+                        'apiBaseUrl' => $this->apiBaseUrl,
+                        'loki' => $this->loki,
+                        'write' => $chatWrites,
+                    ]);
+                    [$chatProcessed, $chatMaxDate] = $chatSyncer->sync($from, $to);
+                    if ($chatWrites && $chatSyncer->fetchFailed()) {
+                        $failedFeeds[] = self::FEED_CHAT_MESSAGES;
+                    }
+                    if ($chatMaxDate && (!$maxChangeDate || strtotime($chatMaxDate) > strtotime($maxChangeDate))) {
+                        $maxChangeDate = gmdate('Y-m-d\TH:i:s\Z', strtotime($chatMaxDate));
+                    }
+                } else {
+                    Log::info('TN-SYNC-TRACE [CHAT-SKIP] reason=feature-flag-off');
+                }
+
                 // Store the max change date for next sync. A feed that could not be read
                 // has changes this run never saw, and the other feeds' dates say nothing
                 // about where they are, so the stored date stays and the next run reads the
@@ -191,27 +221,29 @@ class TNSyncCommand extends Command
                     $this->endFeedHold();
                 }
 
-                if ($ratingsProcessed === 0 && $changesProcessed === 0) {
+                if ($ratingsProcessed === 0 && $changesProcessed === 0 && $chatProcessed === 0) {
                     $this->alertIfSyncStale();
                 }
 
-                $this->info("TN sync complete: {$ratingsProcessed} ratings, {$changesProcessed} user changes, {$duplicatesFlagged} shared-username groups flagged.");
+                $this->info("TN sync complete: {$ratingsProcessed} ratings, {$changesProcessed} user changes, {$duplicatesFlagged} shared-username groups flagged, {$chatProcessed} chat messages.");
                 Log::info('TN sync complete', [
                     'ratings_processed' => $ratingsProcessed,
                     'changes_processed' => $changesProcessed,
                     'duplicates_flagged' => $duplicatesFlagged,
+                    'chat_messages_processed' => $chatProcessed,
                 ]);
 
-                Log::info("TN-SYNC-TRACE [END] ratings={$ratingsProcessed} changes={$changesProcessed} flagged={$duplicatesFlagged} max_date=" . ($maxChangeDate ?? 'null'));
+                Log::info("TN-SYNC-TRACE [END] ratings={$ratingsProcessed} changes={$changesProcessed} flagged={$duplicatesFlagged} chat={$chatProcessed} max_date=" . ($maxChangeDate ?? 'null'));
 
                 return Command::SUCCESS;
             });
 
             return $exitCode;
         } catch (\Exception $e) {
-            $errorMessage = $e->getMessage();
-            $this->error('TN sync failed: ' . $e->getMessage());
-            Log::error('TN sync failed', ['error' => $e->getMessage()]);
+            // Redacted: an HTTP failure quotes the request URL, key and all.
+            $errorMessage = TrashNothingRateLimiter::redactApiKey($e->getMessage());
+            $this->error('TN sync failed: ' . $errorMessage);
+            Log::error('TN sync failed', ['error' => $errorMessage]);
             $exitCode = Command::FAILURE;
             return Command::FAILURE;
         } finally {

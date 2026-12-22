@@ -10,6 +10,7 @@ use App\Mail\Traits\AvatarResolver;
 use App\Mail\Traits\LoggableEmail;
 use App\Mail\Traits\RoadDistances;
 use App\Mail\Traits\TrackableEmail;
+use App\Models\EmailTracking;
 use App\Models\Message;
 use App\Models\User;
 use App\Services\DonateLinkService;
@@ -54,6 +55,19 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
 
     protected int $digestNumber;
 
+    private ?string $recipientEmail = null;
+
+    private bool $recipientEmailResolved = false;
+
+    /**
+     * Bulk-item rows and their photos per message, filled by preloadBulkItems() with one query
+     * for every card. Keyed by the Message object, so a message shared by many recipients'
+     * digests in one pass is looked up once, and an entry goes when the message does.
+     *
+     * @var \WeakMap<Message, array{rows: array<int,object>, atts: array<int,object>}>|null
+     */
+    private static ?\WeakMap $bulkItemsByMessage = null;
+
     /**
      * $matchReason marks this as MATCH MAIL: the recipient has an open post of the
      * opposite type that matches, or a saved search that matches
@@ -71,9 +85,10 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         public User $user,
         protected Collection $posts,
         public string $mode,
-        protected Collection $sponsors = new Collection,
-        protected Collection $completedPosts = new Collection,
-        public ?string $matchReason = null
+        protected Collection $sponsors = new Collection(),
+        protected Collection $completedPosts = new Collection(),
+        public ?string $matchReason = null,
+        ?int $existingTrackingId = null
     ) {
         parent::__construct();
 
@@ -107,32 +122,63 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         // attribute a digest to.
         $trackingGroupId = null;
 
-        $this->initTracking(
-            $this->getEmailType(),
-            $this->user->email_preferred,
-            $userId,
-            $trackingGroupId,
-            $this->getSubject(),
-            [
-                'mode' => $this->mode,
-                'post_count' => $this->cappedPosts->count(),
-                // Ordered msgids of every post shown, position = array index.
-                // Matches the per-post link/image position labels ("post_{i}"
-                // / "image_{i}") so an OPEN with no click is still attributable
-                // across the posts shown (position-weighted), image-load
-                // positions map back to a msgid, and a post's "shown at
-                // position P in N digests" denominator is recoverable. Without
-                // this only the rare clicked post can be attributed.
-                'post_msgids' => $this->cappedPosts->map(fn ($p) => $p['message']->id)->values()->all(),
-                'digest_number' => $this->digestNumber,
-                'has_amp' => $this->ampForRecipient(),
-            ],
-            // The has_amp COLUMN (not just the metadata key above) is what the
-            // ModTools sysadmin AMP stats read. This 7th argument was previously
-            // omitted, so every digest recorded has_amp=0 even though AMP was
-            // delivered - the digest "showed no AMP" in the stats. Pass it.
-            $this->ampForRecipient()
+        $subject = $this->getSubject();
+        $hasAmp = $this->ampForRecipient();
+        $trackingMetadata = [
+            'mode' => $this->mode,
+            'post_count' => $this->cappedPosts->count(),
+            // Ordered msgids of every post shown, position = array index.
+            // Matches the per-post link/image position labels ("post_{i}"
+            // / "image_{i}") so an OPEN with no click is still attributable
+            // across the posts shown (position-weighted), image-load
+            // positions map back to a msgid, and a post's "shown at
+            // position P in N digests" denominator is recoverable. Without
+            // this only the rare clicked post can be attributed.
+            'post_msgids' => $this->cappedPosts->map(fn ($p) => $p['message']->id)->values()->all(),
+            'digest_number' => $this->digestNumber,
+            'has_amp' => $hasAmp,
+        ];
+
+        // A retry rebuilds a digest whose first send failed. It is still the one digest the member
+        // was sent, so it reuses that digest's tracking row rather than adding a second, and the row
+        // is brought up to date from the rebuilt digest: the posts may have changed since the first
+        // build, and the time is that of the attempt that is sent. With tracking switched off the digest
+        // carries none.
+        $this->tracking = $existingTrackingId !== null && config('freegle.mail.tracking_enabled', true)
+            ? EmailTracking::find($existingTrackingId)
+            : null;
+
+        if ($this->tracking !== null) {
+            $this->tracking->update([
+                'sent_at' => now(),
+                'subject' => $subject,
+                'metadata' => $trackingMetadata,
+                'has_amp' => $hasAmp,
+            ]);
+        } else {
+            $this->initTracking(
+                $this->getEmailType(),
+                $this->recipientEmail(),
+                $userId,
+                $trackingGroupId,
+                $subject,
+                $trackingMetadata,
+                // The has_amp COLUMN (not just the metadata key above) is what the
+                // ModTools sysadmin AMP stats read.
+                $hasAmp
+            );
+        }
+
+        // What every card reads from the database beyond the post itself, fetched for all the
+        // cards at once rather than once per card.
+        $cardMessages = $this->cappedPosts->map(fn ($p) => $p['message'])
+            ->merge($this->completedPosts->values())
+            ->filter(fn ($m) => $m instanceof Message)
+            ->values();
+        User::preloadProfileImages(
+            $cardMessages->map(fn ($m) => $m->relationLoaded('fromUser') ? $m->fromUser : null)
         );
+        self::preloadBulkItems($cardMessages);
 
         // Prepare posts with tracking URLs and decoded text.
         $this->preparedPosts = $this->preparePosts();
@@ -233,6 +279,7 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
     {
         return [
             'userid' => $this->user->id,
+            'trackingId' => $this->tracking?->id,
             'mode' => $this->mode,
             // Match mail keeps its reason, so a retry has the same subject and opening line.
             'matchReason' => $this->matchReason,
@@ -322,7 +369,8 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
             $mode,
             $sponsors,
             $completed,
-            $descriptor['matchReason'] ?? null
+            $descriptor['matchReason'] ?? null,
+            isset($descriptor['trackingId']) ? (int) $descriptor['trackingId'] : null
         );
     }
 
@@ -361,6 +409,21 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
     }
 
     /**
+     * The recipient's preferred address, looked up once per digest. User::email_preferred
+     * queries users_emails on every read, and a digest reads it from the tracking row, the
+     * AMP check, the To header and both footers.
+     */
+    protected function recipientEmail(): ?string
+    {
+        if (!$this->recipientEmailResolved) {
+            $this->recipientEmail = $this->user->email_preferred;
+            $this->recipientEmailResolved = true;
+        }
+
+        return $this->recipientEmail;
+    }
+
+    /**
      * Whether AMP is genuinely usable by this digest's recipient - used to set
      * the has_amp TRACKING flag.
      *
@@ -374,7 +437,7 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
     protected function ampForRecipient(): bool
     {
         return $this->isAmpEnabled()
-            && AmpEmailSupport::isSupported($this->user->email_preferred ?? '');
+            && AmpEmailSupport::isSupported($this->recipientEmail() ?? '');
     }
 
     /**
@@ -463,6 +526,7 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
 
         $result = $this->mjmlView('emails.mjml.digest.unified', array_merge([
             'user' => $this->user,
+            'recipientEmail' => $this->recipientEmail(),
             'posts' => $livePosts,
             'morePosts' => $liveMorePosts,
             'completedPosts' => $this->preparedCompletedPosts,
@@ -485,7 +549,7 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
             'digestGroups' => $digestGroups,
             'matchIntro' => $this->matchIntro(),
         ], $this->getTrackingData()), 'emails.text.digest.unified')
-            ->to($this->user->email_preferred)
+            ->to($this->recipientEmail())
             ->applyLogging('UnifiedDigest');
 
         // Attach the X-Freegle-* tracking headers and RFC 8058
@@ -563,6 +627,7 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
             // own action-xhr URL on the post (prepareAmpPosts).
             $this->renderAmpTemplate('emails.amp.digest.unified', [
                 'user' => $this->user,
+                'recipientEmail' => $this->recipientEmail(),
                 'posts' => $ampPosts,
                 'ampMorePosts' => $ampMorePosts,
                 'completedPosts' => $this->preparedCompletedPosts,
@@ -1072,15 +1137,14 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
      * digest. Returns [] for ordinary single-item posts. Each entry has a name,
      * quantity, human-readable condition and (where available) a thumbnail URL.
      */
-    protected function prepareBulkItems($message): array
+    protected function prepareBulkItems(Message $message): array
     {
-        $rows = \Illuminate\Support\Facades\DB::table('messages_bulk_items')
-            ->where('msgid', $message->id)
-            ->orderBy('position')
-            ->orderBy('id')
-            ->get(['id', 'name', 'quantity', 'condition', 'dimensions', 'photourl', 'description']);
+        // Normally already loaded with every other card by the constructor; this covers a
+        // message that was not.
+        self::preloadBulkItems(collect([$message]));
+        ['rows' => $rows, 'atts' => $atts] = self::$bulkItemsByMessage[$message];
 
-        if ($rows->isEmpty()) {
+        if ($rows === []) {
             return [];
         }
 
@@ -1088,11 +1152,6 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         // messages_bulk_item_attachments table (the bulk-offer feature adds no
         // column to the core messages_attachments table).
         $firstByItem = [];
-        $atts = \Illuminate\Support\Facades\DB::table('messages_attachments as ma')
-            ->join('messages_bulk_item_attachments as bia', 'bia.attachmentid', '=', 'ma.id')
-            ->where('ma.msgid', $message->id)
-            ->orderBy('ma.id')
-            ->get(['ma.id', 'bia.bulkitemid', 'ma.externaluid', 'ma.externalurl', 'ma.archived']);
         foreach ($atts as $a) {
             if (! isset($firstByItem[$a->bulkitemid])) {
                 $firstByItem[$a->bulkitemid] = $a;
@@ -1123,6 +1182,55 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         }
 
         return $items;
+    }
+
+    /**
+     * Load the bulk items of every message given, and their item photos, with one query each
+     * rather than two per card. The photo query runs only when some message has items.
+     * Messages already loaded are skipped.
+     *
+     * @param Collection<int, Message> $messages
+     */
+    private static function preloadBulkItems(Collection $messages): void
+    {
+        self::$bulkItemsByMessage ??= new \WeakMap();
+
+        $pending = $messages->filter(fn ($m) => !isset(self::$bulkItemsByMessage[$m]))->values();
+        if ($pending->isEmpty()) {
+            return;
+        }
+
+        $msgids = $pending->map(fn ($m) => (int) $m->id)->unique()->values()->all();
+
+        $rowsByMsg = [];
+        $rows = DB::table('messages_bulk_items')
+            ->whereIn('msgid', $msgids)
+            ->orderBy('position')
+            ->orderBy('id')
+            ->get(['id', 'msgid', 'name', 'quantity', 'condition', 'dimensions', 'photourl', 'description']);
+        foreach ($rows as $row) {
+            $rowsByMsg[(int) $row->msgid][] = $row;
+        }
+
+        $attsByMsg = [];
+        if ($rowsByMsg !== []) {
+            $atts = DB::table('messages_attachments as ma')
+                ->join('messages_bulk_item_attachments as bia', 'bia.attachmentid', '=', 'ma.id')
+                ->whereIn('ma.msgid', array_keys($rowsByMsg))
+                ->orderBy('ma.id')
+                ->get(['ma.id', 'ma.msgid', 'bia.bulkitemid', 'ma.externaluid', 'ma.externalurl', 'ma.archived']);
+            foreach ($atts as $a) {
+                $attsByMsg[(int) $a->msgid][] = $a;
+            }
+        }
+
+        foreach ($pending as $message) {
+            $id = (int) $message->id;
+            self::$bulkItemsByMessage[$message] = [
+                'rows' => $rowsByMsg[$id] ?? [],
+                'atts' => $attsByMsg[$id] ?? [],
+            ];
+        }
     }
 
     /**

@@ -35,9 +35,9 @@ describe('TermsOfUse', () => {
       expect(wrapper.find('ol').exists()).toBe(true)
     })
 
-    it('renders 11 list items', () => {
+    it('renders 12 list items', () => {
       const wrapper = createWrapper()
-      expect(wrapper.findAll('li')).toHaveLength(11)
+      expect(wrapper.findAll('li')).toHaveLength(12)
     })
   })
 
@@ -47,6 +47,7 @@ describe('TermsOfUse', () => {
       'Be nice to other freeglers',
       'No sales, no swaps, just simple gifts',
       'Objectionable content or behaviour will not be tolerated',
+      'Child sexual abuse and exploitation is not allowed on Freegle',
       'You must be aged 13 or over',
     ])('includes term: %s', (term) => {
       const wrapper = createWrapper()
@@ -63,6 +64,13 @@ describe('TermsOfUse', () => {
     it('links to disclaimer page', () => {
       const wrapper = createWrapper()
       expect(wrapper.find('a[href="/disclaimer"]').exists()).toBe(true)
+    })
+
+    it('links to the child safety standards', () => {
+      const wrapper = createWrapper()
+      const link = wrapper.find('a[href="/child-safety"]')
+      expect(link.exists()).toBe(true)
+      expect(link.text()).toBe('child safety standards')
     })
 
     it('links to help page', () => {

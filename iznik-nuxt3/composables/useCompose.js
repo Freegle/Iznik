@@ -3,7 +3,6 @@ import { useComposeStore } from '~/stores/compose'
 import { useMessageStore } from '~/stores/message'
 import { useAuthStore } from '~/stores/auth'
 import { trackConversion } from '~/composables/useTrackConversion'
-import { useAskName } from '~/composables/useAskName'
 import {
   watchComposeFields,
   reportValidationFailure,
@@ -420,9 +419,6 @@ export async function freegleIt(type, router, options = {}) {
     } catch (e) {
       console.log('Navigation to myposts failed', e)
     }
-
-    // Experiment join-name-optional: a member who joined without a name is asked for one now.
-    useAskName().maybeAskName('post')
   } catch (e) {
     console.log('Submit failed', e, e?.response?.data?.ret)
     submitting.value = false

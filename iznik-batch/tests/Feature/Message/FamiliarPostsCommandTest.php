@@ -6,17 +6,14 @@ use App\Mail\Message\FamiliarPosts;
 use App\Models\Message;
 use App\Models\User;
 use App\Services\EmailSpoolerService;
-use App\Services\Ux\UxArm;
-use App\Services\Ux\UxExperimentService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use ReflectionProperty;
 use Tests\TestCase;
 
 /**
- * messages:familiar-posts, the experiment familiar-poster: who knows a poster, both arms recorded, only the
- * notify arm mailed, the limits, and nothing at all while the experiment is not live. The spooler is replaced,
- * so no mail leaves; the mailables it is given are kept.
+ * messages:familiar-posts: who knows a poster, the ledger, the limits, and nothing at all while it is switched
+ * off. The spooler is replaced, so no mail leaves; the mailables it is given are kept.
  */
 class FamiliarPostsCommandTest extends TestCase
 {
@@ -34,30 +31,10 @@ class FamiliarPostsCommandTest extends TestCase
                 return 'spool-id';
             });
         });
-        DB::table('config')->whereIn('key', [UxExperimentService::CONFIG_KEY, UxArm::SWITCH_KEY, 'familiar_posts_cursor'])->delete();
-        UxArm::flush();
-    }
-
-    protected function tearDown(): void
-    {
-        UxArm::flush();
-        parent::tearDown();
+        DB::table('config')->where('key', 'familiar_posts_cursor')->delete();
     }
 
     // ---------------------------------------------------------------- setting the scene
-
-    /** Serve the experiment with every member in one arm. */
-    private function serve(string $arm = 'notify'): void
-    {
-        $arms = $arm === 'notify'
-            ? ['control' => [1, 0], 'notify' => [0, 99]]
-            : ['control' => [0, 99], 'notify' => [1, 0]];
-        DB::table('config')->upsert([
-            ['key' => UxExperimentService::CONFIG_KEY, 'value' => json_encode(['familiar-poster' => ['arms' => $arms, 'until' => time() + 3600]])],
-            ['key' => UxArm::SWITCH_KEY, 'value' => '1'],
-        ], ['key'], ['value']);
-        UxArm::flush();
-    }
 
     private function member(array $attributes = []): User
     {
@@ -85,16 +62,15 @@ class FamiliarPostsCommandTest extends TestCase
         $this->artisan('messages:familiar-posts', $options)->assertExitCode(0);
     }
 
-    private function exposures(): \Illuminate\Support\Collection
+    private function ledger(): \Illuminate\Support\Collection
     {
-        return DB::table('ux_experiment_exposures')->where('experiment', 'familiar-poster')->get();
+        return DB::table('messages_familiar_notified')->get();
     }
 
     // ---------------------------------------------------------------- who is told
 
-    public function test_a_member_who_chatted_with_the_poster_is_mailed_in_the_notify_arm(): void
+    public function test_a_member_who_chatted_with_the_poster_is_mailed(): void
     {
-        $this->serve('notify');
         $poster = $this->member(['fullname' => 'Jane Smith']);
         $friend = $this->member();
         $this->chatted($poster, $friend);
@@ -104,13 +80,13 @@ class FamiliarPostsCommandTest extends TestCase
 
         $this->assertCount(1, $this->spooled);
         $this->assertSame('Jane Smith is offering: Sofa', $this->spooled[0]->envelope()->subject);
-        $row = $this->exposures()->sole();
-        $this->assertSame([(int) $friend->id, 'notify', 'post', (int) $post->id], [(int) $row->userid, $row->arm, $row->subject_type, (int) $row->subject_id]);
+        $row = $this->ledger()->sole();
+        $this->assertSame([(int) $friend->id, (int) $post->id], [(int) $row->userid, (int) $row->msgid]);
     }
 
-    public function test_control_is_counted_and_not_mailed(): void
+    public function test_nothing_happens_while_it_is_switched_off(): void
     {
-        $this->serve('control');
+        config(['freegle.familiar_posts.enabled' => false]);
         $poster = $this->member();
         $friend = $this->member();
         $this->chatted($poster, $friend);
@@ -119,26 +95,12 @@ class FamiliarPostsCommandTest extends TestCase
         $this->run_();
 
         $this->assertCount(0, $this->spooled);
-        $this->assertSame('control', $this->exposures()->sole()->arm);
-    }
-
-    public function test_nothing_happens_while_the_experiment_is_not_live(): void
-    {
-        $poster = $this->member();
-        $friend = $this->member();
-        $this->chatted($poster, $friend);
-        $this->newPost($poster);
-
-        $this->run_();
-
-        $this->assertCount(0, $this->spooled);
-        $this->assertCount(0, $this->exposures());
+        $this->assertCount(0, $this->ledger());
         $this->assertNull(DB::table('config')->where('key', 'familiar_posts_cursor')->value('value'));
     }
 
     public function test_each_reason_not_to_tell_a_member_is_respected(): void
     {
-        $this->serve('notify');
         $poster = $this->member();
         $told = $this->member();
         $this->chatted($poster, $told);
@@ -182,13 +144,12 @@ class FamiliarPostsCommandTest extends TestCase
 
         $this->run_();
 
-        $this->assertSame([(int) $told->id], $this->exposures()->pluck('userid')->map(fn ($id) => (int) $id)->all());
+        $this->assertSame([(int) $told->id], $this->ledger()->pluck('userid')->map(fn ($id) => (int) $id)->all());
         $this->assertCount(1, $this->spooled);
     }
 
     public function test_a_post_that_is_not_new_is_left_alone(): void
     {
-        $this->serve('notify');
         $poster = $this->member();
         $friend = $this->member();
         $this->chatted($poster, $friend);
@@ -203,7 +164,7 @@ class FamiliarPostsCommandTest extends TestCase
 
         $this->run_();
 
-        $this->assertCount(0, $this->exposures());
+        $this->assertCount(0, $this->ledger());
         $this->assertCount(0, $this->spooled);
     }
 
@@ -212,7 +173,6 @@ class FamiliarPostsCommandTest extends TestCase
     public function test_several_posts_go_in_one_email_up_to_the_limit(): void
     {
         config(['freegle.familiar_posts.max_posts_per_email' => 2]);
-        $this->serve('notify');
         $friend = $this->member();
         foreach (range(1, 3) as $i) {
             $poster = $this->member();
@@ -225,12 +185,11 @@ class FamiliarPostsCommandTest extends TestCase
         $this->assertCount(1, $this->spooled);
         $this->assertCount(2, $this->spooled[0]->messages);
         $this->assertSame('New posts from people you have chatted with', $this->spooled[0]->envelope()->subject);
-        $this->assertCount(2, $this->exposures());
+        $this->assertCount(2, $this->ledger());
     }
 
     public function test_a_member_is_reached_at_most_once_a_day(): void
     {
-        $this->serve('notify');
         $friend = $this->member();
         $first = $this->member();
         $this->chatted($first, $friend);
@@ -250,15 +209,14 @@ class FamiliarPostsCommandTest extends TestCase
 
     public function test_a_member_is_reached_on_at_most_two_days_a_week(): void
     {
-        $this->serve('notify');
         $friend = $this->member();
+        $poster = $this->member();
         foreach ([6, 3] as $daysAgo) {
-            DB::table('ux_experiment_exposures')->insert([
-                'experiment' => 'familiar-poster', 'arm' => 'notify', 'userid' => $friend->id,
-                'subject_type' => 'post', 'subject_id' => 1000 + $daysAgo, 'exposed_at' => now()->subDays($daysAgo),
+            DB::table('messages_familiar_notified')->insert([
+                'msgid' => $this->newPost($poster, ['arrival' => now()->subDays($daysAgo)])->id,
+                'userid' => $friend->id, 'mailed_at' => now()->subDays($daysAgo),
             ]);
         }
-        $poster = $this->member();
         $this->chatted($poster, $friend);
         $this->newPost($poster);
 
@@ -270,7 +228,6 @@ class FamiliarPostsCommandTest extends TestCase
     public function test_at_most_the_limit_of_members_are_told_about_one_post(): void
     {
         config(['freegle.familiar_posts.max_recipients_per_post' => 2]);
-        $this->serve('notify');
         $poster = $this->member();
         foreach ([1, 2, 3] as $daysAgo) {
             $this->chatted($poster, $this->member(), $daysAgo);
@@ -284,22 +241,91 @@ class FamiliarPostsCommandTest extends TestCase
 
     public function test_a_post_is_read_once(): void
     {
-        $this->serve('notify');
         $poster = $this->member();
         $friend = $this->member();
         $this->chatted($poster, $friend);
         $this->newPost($poster);
 
         $this->run_();
-        DB::table('ux_experiment_exposures')->delete();
+        DB::table('messages_familiar_notified')->delete();
         $this->run_();
 
         $this->assertCount(1, $this->spooled);
     }
 
+    public function test_a_post_already_in_the_ledger_is_not_mailed_again(): void
+    {
+        $poster = $this->member();
+        $friend = $this->member();
+        $this->chatted($poster, $friend);
+        $this->newPost($poster);
+
+        $this->run_();
+        // The post is read again (the cursor is gone) once the member may be reached again.
+        DB::table('config')->where('key', 'familiar_posts_cursor')->delete();
+        DB::table('messages_familiar_notified')->update(['mailed_at' => now()->subDays(2)]);
+        $this->run_();
+
+        $this->assertCount(1, $this->spooled);
+        $this->assertCount(1, $this->ledger());
+    }
+
+    public function test_a_failed_send_takes_its_posts_off_the_ledger(): void
+    {
+        $this->mock(EmailSpoolerService::class, function ($m) {
+            // once(): the send is tried, so an empty ledger below means it was taken back, not never written.
+            $m->shouldReceive('spool')->once()->andThrow(new \RuntimeException('spool full'));
+        });
+        $poster = $this->member();
+        $this->chatted($poster, $this->member());
+        $this->newPost($poster);
+
+        $failed = null;
+        try {
+            $this->artisan('messages:familiar-posts')->run();
+        } catch (\RuntimeException $e) {
+            $failed = $e->getMessage();
+        }
+
+        $this->assertSame('spool full', $failed);
+
+        $this->assertCount(0, $this->ledger());
+    }
+
+    public function test_ledger_rows_older_than_two_weeks_are_deleted(): void
+    {
+        $poster = $this->member();
+        $friend = $this->member();
+        $old = $this->newPost($poster, ['arrival' => now()->subDays(20)]);
+        $recent = $this->newPost($poster, ['arrival' => now()->subDays(3)]);
+        DB::table('messages_familiar_notified')->insert([
+            ['msgid' => $old->id, 'userid' => $friend->id, 'mailed_at' => now()->subDays(15)],
+            ['msgid' => $recent->id, 'userid' => $friend->id, 'mailed_at' => now()->subDays(3)],
+        ]);
+
+        $this->run_();
+
+        $this->assertSame([(int) $recent->id], $this->ledger()->pluck('msgid')->map(fn ($id) => (int) $id)->all());
+    }
+
+    public function test_a_dry_run_does_not_count_a_member_already_told_about_every_post(): void
+    {
+        $poster = $this->member();
+        $friend = $this->member();
+        $this->chatted($poster, $friend);
+        $post = $this->newPost($poster);
+        DB::table('messages_familiar_notified')->insert(['msgid' => $post->id, 'userid' => $friend->id, 'mailed_at' => now()->subDays(2)]);
+        $other = $this->member();
+        $this->chatted($poster, $other);
+
+        $this->artisan('messages:familiar-posts', ['--dry-run' => true])
+            ->doesntExpectOutputToContain("Would mail member {$friend->id} ")
+            ->expectsOutputToContain("Would mail member {$other->id} about {$post->id}")
+            ->assertExitCode(0);
+    }
+
     public function test_a_dry_run_writes_and_sends_nothing(): void
     {
-        $this->serve('notify');
         $poster = $this->member();
         $this->chatted($poster, $this->member());
         $this->newPost($poster);
@@ -307,7 +333,7 @@ class FamiliarPostsCommandTest extends TestCase
         $this->run_(['--dry-run' => true]);
 
         $this->assertCount(0, $this->spooled);
-        $this->assertCount(0, $this->exposures());
+        $this->assertCount(0, $this->ledger());
     }
 
     // ---------------------------------------------------------------- the email

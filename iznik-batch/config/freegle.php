@@ -66,9 +66,11 @@ return [
         'chunk' => (int) EnvSetting::env('FREEGLE_INTERESTED_CHUNK', 200),
     ],
 
-    // The experiment familiar-poster: new posts from people a member has chatted with
-    // (messages:familiar-posts). docs/developers/reference/familiar-posts-email.md.
+    // New posts from people a member has chatted with (messages:familiar-posts).
+    // docs/developers/reference/familiar-posts-email.md.
     'familiar_posts' => [
+        // Off, the command sends nothing.
+        'enabled' => filter_var(EnvSetting::env('FREEGLE_FAMILIAR_POSTS_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
         // A chat counts when each of the two wrote in it within this many days.
         'lookback_days' => (int) EnvSetting::env('FREEGLE_FAMILIAR_POSTS_LOOKBACK_DAYS', 90),
         // At most this many members are told about one post, those chatted with most recently first.
@@ -442,6 +444,45 @@ return [
         'public_api_key' => EnvSetting::env('FREEGLE_TN_PUBLIC_API_KEY', EnvSetting::env('FREEGLE_TN_API_KEY', '')),
         'api_base_url' => EnvSetting::env('FREEGLE_TN_API_BASE_URL', 'https://trashnothing.com/fd/api'),
         'sync_date_file' => EnvSetting::env('FREEGLE_TN_SYNC_DATE_FILE', '/etc/tn_sync_last_date.txt'),
+
+        // Read TN's chat-messages feed in tn:sync (plans/2026-11-12-tn-api-chat-ingestion.md).
+        // Read-only: each record is planned and traced, and nothing is written, because the
+        // email path still writes these messages. Also runs tn:chat-parity-check hourly. Off until
+        // the parallel run starts.
+        'read_chat_feed' => EnvSetting::env('FREEGLE_TN_READ_CHAT_FEED', false),
+
+        // CUTOVER SWITCH for TN members' chat messages. One switch for both halves, because neither
+        // is safe alone: on, tn:sync writes what the chat feed carries (ChatMessageSyncer), the email path
+        // stops routing the same mail (TnEmailRoutingGate; still archived), tn:verify-chat-coverage
+        // runs, and the tn:sync (chat) scheduled-outcome check is live. Off again, the email path
+        // routes TN chat mail at once, which is why TN keeps emailing through the soak.
+        'ingest_chat_via_api' => EnvSetting::env('FREEGLE_TN_INGEST_CHAT_VIA_API', false),
+
+        // Which kinds of TN chat message the cutover moves (TnChatMessage::KINDS, comma separated),
+        // so it can start with some rows of the plan's section 1 and leave the rest on email. Both
+        // halves of the switch read this one list.
+        'ingest_chat_kinds' => EnvSetting::env('FREEGLE_TN_INGEST_CHAT_KINDS', 'chat_reply,post_reply,user_message,volunteers,report'),
+
+        // Lets tn:chat-parity-check --apply write the API path's messages for real, to compare
+        // written rows with the email path's. Only a run on yesterday's discardable clone sets it.
+        'parity_allow_writes' => EnvSetting::env('FREEGLE_TN_PARITY_ALLOW_WRITES', false),
+
+        // After the chat cutover, tn:verify-chat-coverage: every TN chat email the archive kept, of a
+        // kind the cutover moved, must have been written from the feed. A chat message is written
+        // seconds after it is sent, so the window runs an hour behind, well inside the archive's
+        // 48 hours. Backfilling a miss is off until the misses seen are understood.
+        'verify_chat_coverage' => [
+            'lag_minutes' => (int) EnvSetting::env('FREEGLE_TN_VERIFY_CHAT_LAG_MINUTES', 60),
+            'window_minutes' => (int) EnvSetting::env('FREEGLE_TN_VERIFY_CHAT_WINDOW_MINUTES', 60),
+            'overlap_minutes' => (int) EnvSetting::env('FREEGLE_TN_VERIFY_CHAT_OVERLAP_MINUTES', 15),
+            'auto_ingest' => EnvSetting::env('FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST', false),
+            // Above this many misses in one run, write none and alert: a mass miss means the sync
+            // is broken, and hours-late messages in bulk are worse than paging a person.
+            'auto_ingest_max' => (int) EnvSetting::env('FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST_MAX', 20),
+            // A message TN dates further back than this is not written late.
+            'max_age_hours' => (int) EnvSetting::env('FREEGLE_TN_VERIFY_CHAT_MAX_AGE_HOURS', 24),
+        ],
+
         // Minimum gap between ANY two Trash Nothing API requests, in
         // microseconds. TN allows 2 requests/second and rate-limits per API
         // key, so this is enforced once for the whole run by
@@ -449,6 +490,12 @@ return [
         // disable (the test suite does, via phpunit.xml — Http::fake() never
         // reaches TN, and 750ms per faked request would add minutes).
         'min_request_interval_us' => (int) EnvSetting::env('FREEGLE_TN_MIN_REQUEST_INTERVAL_US', 750000),
+
+        // After a 429, TrashNothingRateLimiter holds every TN request back, in every process, for
+        // the response's Retry-After, or back_off_seconds when it has none, and never longer than
+        // max_back_off_seconds.
+        'back_off_seconds' => (int) EnvSetting::env('FREEGLE_TN_BACK_OFF_SECONDS', 60),
+        'max_back_off_seconds' => (int) EnvSetting::env('FREEGLE_TN_MAX_BACK_OFF_SECONDS', 600),
     ],
 
     // Discourse forum REST API (V1 discourse_not_signed_up.php).
@@ -1744,6 +1791,12 @@ return [
         // Number of such stale-pending tasks tolerated before breaching.
         'background_tasks_backlog_threshold' => (int) EnvSetting::env('FREEGLE_MONITORING_BG_TASKS_BACKLOG', 0),
 
+        // tn:sync (chat): hours with no TN chat message written from the chat feed
+        // (chat_messages_tn) mean the feed or its ingestion has stopped. About 2,600 a day, with
+        // mail in every hour of a whole day measured. Only evaluated when
+        // FREEGLE_TN_INGEST_CHAT_VIA_API is on.
+        'tn_chat_max_age_hours' => (int) EnvSetting::env('FREEGLE_MONITORING_TN_CHAT_MAX_AGE_HOURS', 6),
+        'tn_chat_min_expected' => (int) EnvSetting::env('FREEGLE_MONITORING_TN_CHAT_MIN', 1),
 
         // spam:refresh-mobile-cidrs — alert if the monthly UK-mobile CIDR
         // refresh hasn't written a row within this many days.
@@ -2228,8 +2281,6 @@ return [
         'sources' => [
             'email_click' => \App\Services\Ux\Sources\EmailClickSource::class,
             'active_after' => \App\Services\Ux\Sources\ActiveAfterSource::class,
-            'interested_reply' => \App\Services\Ux\Sources\InterestedReplySource::class,
-            'familiar_reply' => \App\Services\Ux\Sources\FamiliarReplySource::class,
             'hosting_ad_click' => \App\Services\Ux\Sources\HostingAdClickSource::class,
         ],
     ],

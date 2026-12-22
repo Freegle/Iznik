@@ -10,6 +10,7 @@ use App\Services\Judgement\Judge;
 use App\Services\Judgement\Subject;
 use App\Services\Lockdown\LockdownHoldsService;
 use App\Services\Lockdown\LockdownService;
+use App\Services\Ripple\RippleReplyService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -457,6 +458,12 @@ class ChatProcessService
             }
         }
 
+        // A photo sent after a reply that is held by rippling is held with it, so it does not reach the poster ahead
+        // of the reply. A photo that arrived in the reply's email already has its row.
+        if ($chattype === ChatRoom::TYPE_USER2USER && $message->type === ChatMessage::TYPE_IMAGE) {
+            $this->holdPhotoWithHeldReply($id, $chatid, $userid);
+        }
+
         // Mark the message as processed.
         DB::table('chat_messages')
             ->where('id', $id)
@@ -471,12 +478,6 @@ class ChatProcessService
         // Update the sender's roster position.
         $this->updateSenderRoster($id, $chatid, $userid, $platform);
 
-        // Reopen any CLOSED roster entries for this chat (not BLOCKED).
-        DB::table('chat_roster')
-            ->where('chatid', $chatid)
-            ->where('status', ChatRoster::STATUS_CLOSED)
-            ->update(['status' => ChatRoster::STATUS_OFFLINE]);
-
         // V1 parity: ChatMessage::process() called notifyMembers() here when the
         // message wasn't held/banned (the spam/ban paths above early-return).
         // Hand off to a background task so we don't block this cron on FCM round-trips.
@@ -486,6 +487,20 @@ class ChatProcessService
         $deliverable = \App\Support\ChatWarnNotHold::deliverable((bool) $review, $reviewreason);
 
         if ($deliverable) {
+            // Reopen any CLOSED roster entries for this chat (not BLOCKED), now the message is delivered.
+            // A message held for review (and not delivered behind a warning) reopens nothing; the moderator's approval does it (chat/chatmessage.go
+            // deliverApproved). Nor does a reply held by rippling, or a photo held with it: the poster is shown
+            // nothing yet, and RippleReplyService::release reopens the chat when the reply is delivered.
+            // A nudge is recorded as a message but does not reopen a chat the other person closed: it reopens
+            // only the nudger's own entry.
+            if (!app(RippleReplyService::class)->isDeliveryHeld($id)) {
+                DB::table('chat_roster')
+                    ->where('chatid', $chatid)
+                    ->where('status', ChatRoster::STATUS_CLOSED)
+                    ->when($message->type === ChatMessage::TYPE_NUDGE, fn ($q) => $q->where('userid', $userid))
+                    ->update(['status' => ChatRoster::STATUS_OFFLINE]);
+            }
+
             BackgroundTask::create([
                 'task_type' => BackgroundTask::TASK_PUSH_NOTIFY_CHAT_MESSAGE,
                 'data' => ['message_id' => $id],
@@ -581,6 +596,47 @@ class ChatProcessService
             ->where('kind', self::HOLD_KIND)
             ->where('refid', $refId)
             ->update(['outcome' => $outcome, 'releasedat' => now()]);
+    }
+
+    /**
+     * The message a photo belongs to: the sender's latest message in the chat before the photo that is not itself a
+     * photo.
+     */
+    private function messageBeforePhoto(int $photoId, int $chatid, int $userid): ?object
+    {
+        return DB::table('chat_messages')
+            ->where('chatid', $chatid)
+            ->where('userid', $userid)
+            ->where('id', '<', $photoId)
+            ->where('type', '<>', ChatMessage::TYPE_IMAGE)
+            ->orderByDesc('id')
+            ->first(['id']);
+    }
+
+    /**
+     * Give a photo a hold row when the reply it belongs to is held or taken-gone by rippling. The photo takes the
+     * reply's status, hold time and due time, as a photo that came in the same email does. A reply that is released,
+     * has no row, or is not a reply leaves the photo free.
+     */
+    private function holdPhotoWithHeldReply(int $photoId, int $chatid, int $userid): void
+    {
+        if (DB::table('rippling_held_replies')->where('chatmsgid', $photoId)->exists()) {
+            return;
+        }
+
+        $reply = $this->messageBeforePhoto($photoId, $chatid, $userid);
+        if ($reply === null) {
+            return;
+        }
+
+        $replyRowId = DB::table('rippling_held_replies')
+            ->where('chatmsgid', $reply->id)
+            ->whereIn('status', ['held', 'taken-gone'])
+            ->value('id');
+
+        if ($replyRowId !== null) {
+            app(RippleReplyService::class)->holdPhotos((int) $replyRowId, [$photoId]);
+        }
     }
 
     /**

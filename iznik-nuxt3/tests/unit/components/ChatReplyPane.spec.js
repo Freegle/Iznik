@@ -92,14 +92,6 @@ vi.mock('~/composables/useDistance', () => ({
   milesAway: vi.fn().mockReturnValue(5),
 }))
 
-// The experiment arm. The pane asks for it with flowArm(FlowName.REPLY, 'reply-collect-chips').
-let mockArm = null
-const mockFlowArm = vi.fn(() => mockArm)
-vi.mock('~/composables/useFlowTelemetry', () => ({
-  FlowName: { REPLY: 'reply' },
-  flowArm: (...args) => mockFlowArm(...args),
-}))
-
 vi.mock('~/composables/useClientLog', () => ({
   action: vi.fn(),
 }))
@@ -138,8 +130,6 @@ describe('ChatReplyPane', () => {
     mockReplyStateMachine.showWelcomeModal.value = false
     mockReplyStateMachine.replyImage.value = null
     mockReplyStateMachine.collectText.value = ''
-    mockArm = null
-    mockFlowArm.mockClear()
   })
 
   async function createWrapper(props = {}) {
@@ -441,69 +431,6 @@ describe('ChatReplyPane', () => {
       })
       const wrapper = await createWrapper()
       expect(wrapper.text()).not.toContain('When could you collect?')
-    })
-  })
-
-  describe('reply-collect-chips experiment', () => {
-    it('control: no buttons under the collect box', async () => {
-      mockArm = 'a'
-      const wrapper = await createWrapper()
-      expect(mockFlowArm).toHaveBeenCalledWith('reply', 'reply-collect-chips')
-      expect(wrapper.find('.collect-chips').exists()).toBe(false)
-    })
-
-    it('no arm at all (experiment off): no buttons', async () => {
-      const wrapper = await createWrapper()
-      expect(wrapper.find('.collect-chips').exists()).toBe(false)
-    })
-
-    it('arm b: three buttons under the collect box', async () => {
-      mockArm = 'b'
-      const wrapper = await createWrapper()
-      const chips = wrapper.findAll('.collect-chip')
-      expect(chips.map((c) => c.text())).toEqual([
-        'This weekend',
-        'Weekday evenings',
-        'Any time',
-      ])
-      expect(chips[0].attributes('type')).toBe('button')
-    })
-
-    it('arm b: tapping a button fills the box and marks it', async () => {
-      mockArm = 'b'
-      const wrapper = await createWrapper()
-      const chips = wrapper.findAll('.collect-chip')
-      await chips[1].trigger('click')
-      expect(mockReplyStateMachine.collectText.value).toBe('Weekday evenings')
-      expect(
-        wrapper.findAll('.collect-chip')[1].attributes('aria-pressed')
-      ).toBe('true')
-      expect(
-        wrapper.findAll('.collect-chip')[0].attributes('aria-pressed')
-      ).toBe('false')
-    })
-
-    it('arm b: the box stays editable after a tap', async () => {
-      mockArm = 'b'
-      const wrapper = await createWrapper()
-      await wrapper.findAll('.collect-chip')[0].trigger('click')
-      expect(mockReplyStateMachine.collectText.value).toBe('This weekend')
-      mockReplyStateMachine.collectText.value = 'Saturday after 2pm'
-      await flushPromises()
-      expect(
-        wrapper.findAll('.collect-chip')[0].attributes('aria-pressed')
-      ).toBe('false')
-    })
-
-    it('a Wanted post never asks for the arm and has no buttons', async () => {
-      mockArm = 'b'
-      mockMessageStore.byId.mockReturnValue({
-        ...mockMessage,
-        type: 'Wanted',
-      })
-      const wrapper = await createWrapper()
-      expect(mockFlowArm).not.toHaveBeenCalled()
-      expect(wrapper.find('.collect-chips').exists()).toBe(false)
     })
   })
 
@@ -839,6 +766,19 @@ describe('ChatReplyPane', () => {
       // explanatory notice above it.
       expect(wrapper.find('.reply-card__composer').exists()).toBe(true)
       expect(wrapper.text()).toContain('go ahead and reply')
+    })
+
+    it('offers no composer and shows one plain notice when the reply is refused for a ban', async () => {
+      mockMessageStore.byId.mockReturnValue({
+        ...mockMessage,
+        replyeligible: false,
+        replyrefused: true,
+      })
+      const wrapper = await createWrapper()
+      const text = wrapper.text().replace(/\s+/g, ' ')
+      expect(wrapper.find('.reply-card__composer').exists()).toBe(false)
+      expect(text).toContain("You can't reply to this post.")
+      expect(text).not.toContain('go ahead and reply')
     })
 
     it('shows the composer without the hold notice when replyeligible is not false', async () => {

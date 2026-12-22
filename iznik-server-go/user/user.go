@@ -2805,15 +2805,19 @@ func systemRoleRank(role string) int {
 // two accounts. Everyone else is held to their own system role: the merge keeps the higher system role,
 // so neither account may hold a higher system role than the person merging, which means a merge never
 // raises anyone above the person doing it. Support may therefore merge anything except an Admin
-// account, and a moderator cannot absorb a Support or Admin account, as source or as target. A
-// moderator must also moderate both accounts, and either may be their own. Two Moderator accounts may
-// be merged.
+// account, and a moderator cannot absorb a Support or Admin account, as source or as target. Moderators
+// are one national pool, so a moderator may merge any two accounts that pass that test. Two Moderator
+// accounts may be merged. A member who is not a moderator may merge nothing.
 func MayMergeAccounts(myid, id1, id2 uint64) bool {
 	var mine string
 	database.DBConn.Table("users").Where("id = ?", myid).Limit(1).Pluck("systemrole", &mine)
 
 	if mine == utils.SYSTEMROLE_ADMIN {
 		return true
+	}
+
+	if systemRoleRank(mine) < systemRoleRank(utils.SYSTEMROLE_MODERATOR) {
+		return false
 	}
 
 	var theirs []string
@@ -2829,11 +2833,45 @@ func MayMergeAccounts(myid, id1, id2 uint64) bool {
 		}
 	}
 
-	if mine == utils.SYSTEMROLE_SUPPORT {
-		return true
+	return true
+}
+
+// MayNotMergeMessage is the refusal when MayMergeAccounts says no. It says what the rule is and who can
+// help, because the person who sees it has no other way to find out (SR-45GNT). Support is only ever
+// refused because an Admin account is involved.
+func MayNotMergeMessage(myid uint64) string {
+	if auth.IsAdminOrSupport(myid) {
+		return "Only an Admin can merge an Admin account."
 	}
 
-	return IsModOfUser(myid, id1) && IsModOfUser(myid, id2)
+	return "You can only merge two accounts if neither is a Support or Admin account. Ask Support to merge these two."
+}
+
+// MayMergeSidesSQL is MayMergeAccounts as a SQL condition on the users rows aliased a and b, with its
+// bind arguments. A list that offers merges (Related Members, and the counts on its badges) uses it so
+// that it only offers a merge the server will then allow. Keep the two in step: a test checks they
+// agree.
+func MayMergeSidesSQL(myid uint64, a, b string) (string, []interface{}) {
+	var mine string
+	database.DBConn.Table("users").Where("id = ?", myid).Limit(1).Pluck("systemrole", &mine)
+
+	if mine == utils.SYSTEMROLE_ADMIN {
+		return "1 = 1", nil
+	}
+
+	if systemRoleRank(mine) < systemRoleRank(utils.SYSTEMROLE_MODERATOR) {
+		return "1 = 0", nil
+	}
+
+	// Neither account may hold a higher system role than the person merging.
+	allowed := []string{}
+	for _, r := range []string{utils.SYSTEMROLE_USER, utils.SYSTEMROLE_MODERATOR, utils.SYSTEMROLE_SUPPORT} {
+		if systemRoleRank(r) <= systemRoleRank(mine) {
+			allowed = append(allowed, r)
+		}
+	}
+
+	return "(" + a + ".systemrole IN ? AND " + b + ".systemrole IN ?)", []interface{}{allowed, allowed}
 }
 
 // handleMerge merges user id1 (discard) into user id2 (keep).
@@ -2891,31 +2929,8 @@ func handleMerge(c *fiber.Ctx, myid uint64, req UserPostRequest) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Cannot merge a user with themselves")
 	}
 
-	// Full permission check: any moderator can merge, moderators being a national pool.
-	if !auth.IsModerator(myid) {
-		return fiber.NewError(fiber.StatusForbidden, "You cannot administer those users")
-	}
-
-	// A merge keeps the higher systemrole and deletes the other account for good, so a
-	// moderator may not use it on a Support or Admin account: that would raise a moderator to
-	// Admin, or destroy an admin account, by choosing the pair. Only Admin and Support may
-	// merge a Support account, and only an Admin may merge an Admin account, so Support
-	// cannot raise itself to Admin by merging one in.
-	{
-		restricted := []string{utils.SYSTEMROLE_ADMIN}
-		if !auth.IsAdminOrSupport(myid) {
-			restricted = append(restricted, utils.SYSTEMROLE_SUPPORT)
-		}
-
-		if !auth.IsAdmin(myid) {
-			var privileged int64
-			db.Table("users").
-				Where("id IN (?, ?) AND systemrole IN ?", req.ID1, req.ID2, restricted).
-				Count(&privileged)
-			if privileged > 0 {
-				return fiber.NewError(fiber.StatusForbidden, "You cannot administer those users")
-			}
-		}
+	if !MayMergeAccounts(myid, uint64(req.ID1), uint64(req.ID2)) {
+		return fiber.NewError(fiber.StatusForbidden, MayNotMergeMessage(myid))
 	}
 
 	// MergeUsersTx refuses a TrashNothing account, with another or with a Freegle account, whoever

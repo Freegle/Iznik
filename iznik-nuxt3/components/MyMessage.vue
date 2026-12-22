@@ -258,6 +258,7 @@
                 <button
                   v-if="
                     !rejected &&
+                    message.canedit !== false &&
                     (!message.outcomes?.length || props.action === 'extend')
                   "
                   class="desktop-edit-btn"
@@ -370,6 +371,11 @@
             </div>
           </div>
 
+          <NoticeMessage v-if="editRefused" variant="warning" class="m-2">
+            We couldn't save that change. You can't change the words or photos
+            of this post now it's live.
+          </NoticeMessage>
+
           <!-- The post's own text. The post page always shows it; on My Posts the
                title opens and closes it. -->
           <div v-if="showText" :id="textId" class="my-message-text">
@@ -446,7 +452,10 @@
             </div>
             <div class="action-buttons-right">
               <button
-                v-if="!message.outcomes?.length || props.action === 'extend'"
+                v-if="
+                  message.canedit !== false &&
+                  (!message.outcomes?.length || props.action === 'extend')
+                "
                 class="action-btn action-btn--light"
                 @click="edit"
               >
@@ -557,7 +566,12 @@
         :id="message.id"
         @hidden="showShareModal = false"
       />
-      <MessageEditModal v-if="showEditModal" :id="id" @hidden="hidden" />
+      <MessageEditModal
+        v-if="showEditModal"
+        :id="id"
+        @hidden="hidden"
+        @refused="onEditRefused"
+      />
       <LazyPromiseModal
         v-if="showPromiseModal"
         :messages="[message]"
@@ -702,6 +716,7 @@ function toggleText() {
 const showOutcomeModal = ref(false)
 const outcomeType = ref(null)
 const showEditModal = ref(false)
+const editRefused = ref(false)
 const showShareModal = ref(false)
 const showPromiseModal = ref(false)
 const showRenegeModal = ref(false)
@@ -1011,6 +1026,7 @@ const edit = async (e) => {
     e.stopPropagation()
   }
   await messageStore.fetch(props.id, true)
+  editRefused.value = false
   showEditModal.value = true
 }
 
@@ -1050,6 +1066,13 @@ const repost = async (e) => {
 
   await composeStore.setAttachmentsForMessage(0, msg.attachments)
   router.push(msg.type === 'Offer' ? '/give' : '/ask')
+}
+
+// The post in the store was read before the refusal. Read it again so Edit is
+// not offered while the server refuses the change.
+const onEditRefused = async () => {
+  editRefused.value = true
+  await messageStore.fetch(props.id, true)
 }
 
 const hidden = () => {

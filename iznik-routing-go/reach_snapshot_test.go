@@ -40,8 +40,8 @@ func TestReachSnapshotRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(ov.EdgeStart, ov2.EdgeStart) || !reflect.DeepEqual(ov.Edges, ov2.Edges) {
 		t.Fatal("overlay CSR differs after round trip")
 	}
-	if !reflect.DeepEqual(ov.ChainEndB, ov2.ChainEndB) ||
-		!reflect.DeepEqual(ov.OffFromA, ov2.OffFromA) || !reflect.DeepEqual(ov.OffFromB, ov2.OffFromB) {
+	if !reflect.DeepEqual(ov.chainB, ov2.chainB) || !reflect.DeepEqual(ov.keptBits, ov2.keptBits) ||
+		!reflect.DeepEqual(ov.offA, ov2.offA) || !reflect.DeepEqual(ov.offB, ov2.offB) {
 		t.Fatal("chain table differs after round trip")
 	}
 

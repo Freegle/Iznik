@@ -304,6 +304,9 @@ type Message struct {
 	// i.e. has no rippling_reach row, or eligibility wasn't computed). false = the post
 	// has rippled out but not yet to the viewer's location, so the UI shows it view-only.
 	ReplyEligible *bool `json:"replyeligible,omitempty" gorm:"-"`
+	// ReplyRefused is true, and only then present, on a post that ReplyRefused refuses for the viewer: they are banned.
+	// ReplyEligible is false as well. A post blocked only by reach, or one the viewer may reply to, does not carry it.
+	ReplyRefused *bool `json:"replyrefused,omitempty" gorm:"-"`
 	// ReachesYouAt: when this post's rippling reach is expected to arrive at the
 	// viewer, for a post they can see but which has not rippled to them yet. Set only
 	// alongside ReplyEligible=false and only for the reach reason - a viewer blocked
@@ -512,6 +515,13 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 					whereArgs = append(whereArgs, utils.COLLECTION_REJECTED)
 				} else {
 					whereSQL += " AND messages.deleted IS NULL AND users.deleted IS NULL"
+
+					// A post in Rejected or Spam is moderation state rather than a public post. Its
+					// poster and a partner still read it.
+					if !isPartner {
+						whereSQL += " AND (messages.collection NOT IN (?, ?) OR messages.fromuser = ?)"
+						whereArgs = append(whereArgs, utils.COLLECTION_REJECTED, utils.COLLECTION_SPAM, myid)
+					}
 				}
 
 				// Find, not First: First unconditionally adds an implicit
@@ -901,8 +911,7 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 	// cannot reply to it yet. Two reasons:
 	//   - rippling-out: the post has rippled out (has a rippling_reach row) but not yet to
 	//     the viewer's location; or
-	//   - the viewer is banned from every group the post is on, so they must not interact
-	//     with it (mirrors the digest ban exclusion, but for the location-based reach path).
+	//   - the reply rule refuses the viewer (see ReplyRefused), so they must not interact with it.
 	// Posts with no reach row and no ban stay eligible (the field is omitted). The queries
 	// only run when there's something to find (a known location / an actual ban), keeping
 	// them off the hot path for the common case.
@@ -1051,20 +1060,19 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 			})
 		}
 
-		// Banned-blocked: a ban is site-wide (users.banned), so a banned viewer is blocked
-		// from every post.
-		var banCount int64
-		db.Table("users").Where("id = ? AND banned IS NOT NULL", myid).Count(&banCount)
-		if banCount > 0 {
-			for _, id := range ids {
-				blockedSet[id] = true
+		// Banned-blocked: a reply is refused by the rule in ReplyRefused (a site-wide ban
+		// refuses every post).
+		refusedSet := ReplyRefusedAmong(db, myid, ids)
+		if len(refusedSet) > 0 {
+			for msgid := range refusedSet {
+				blockedSet[msgid] = true
 
 				// A banned viewer is not waiting for the ripple, they are not
 				// getting through at all. Telling them when it would arrive would
 				// be a promise we have no intention of keeping, so drop any
 				// estimate the reach check produced for the same post.
-				delete(coverage, id)
-				delete(finished, id)
+				delete(coverage, msgid)
+				delete(finished, msgid)
 			}
 		}
 
@@ -1073,6 +1081,11 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 			for ix := range messages {
 				if blockedSet[messages[ix].ID] {
 					messages[ix].ReplyEligible = &notEligible
+
+					if refusedSet[messages[ix].ID] && messages[ix].Fromuser != myid {
+						refused := true
+						messages[ix].ReplyRefused = &refused
+					}
 
 					// Only the reach reason carries an arrival. A ban also lands in
 					// blockedSet and has no coverage entry, so it stays nil.
@@ -2698,7 +2711,9 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 	// Reconstruct subject from type + item + location when item/type/location changed,
 	// but ONLY when the caller did not supply an explicit subject.  An explicit subject
 	// always wins — passing msgtype alongside a new subject must not silently clobber it.
-	if req.Subject == nil && (req.Item != nil || req.Type != nil || req.Location != nil || req.Locationid != nil) {
+	// Never for a partner (Trash Nothing) edit: the place in its subject is the member's own
+	// words, which Trash Nothing asked us not to change, so moving the map point leaves them.
+	if !fromPartner && req.Subject == nil && (req.Item != nil || req.Type != nil || req.Location != nil || req.Locationid != nil) {
 		var msgType string
 		var itemName *string
 		db.Table("messages").Select("type").Where("id = ?", req.ID).Scan(&msgType)
@@ -2726,6 +2741,19 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 			// Identical golden to
 			// a218fb801dd5 (JoinAndPostAs) and b53892a17f40 (PutMessageAs);
 			// converted together per gate (h).
+			db.Table("messages").Where("id = ?", req.ID).
+				Updates(map[string]interface{}{"subject": newSubject, "suggestedsubject": newSubject})
+		}
+	}
+
+	// A partner (Trash Nothing) edit keeps the member's words, but a change of type without a new
+	// subject still changes the keyword in front of them. There is no per-community keyword, so it
+	// is the plain uppercased type, as for a new subject above.
+	if fromPartner && req.Subject == nil && req.Type != nil {
+		var current string
+		db.Clauses(dbresolver.Write).Table("messages").Select("COALESCE(subject, '')").Where("id = ?", req.ID).Scan(&current)
+		if colon := strings.Index(current, ":"); colon > 0 {
+			newSubject := strings.ToUpper(*req.Type) + ":" + current[colon+1:]
 			db.Table("messages").Where("id = ?", req.ID).
 				Updates(map[string]interface{}{"subject": newSubject, "suggestedsubject": newSubject})
 		}
@@ -2976,6 +3004,14 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 		// 9d1cfd7098bc (PutMessageAs); converted together per gate (h).
 		db.Table("messages").Where("id = ?", req.ID).
 			Updates(map[string]interface{}{"availableinitially": total, "availablenow": total})
+		// An edit that leaves an item on offer takes back the Taken that completion marked, on a split
+		// post and on a clearance. An edit that puts nothing back leaves it.
+		var onOffer int64
+		db.Clauses(dbresolver.Write).Table("messages_bulk_items").
+			Where("msgid = ? AND available = 1 AND quantity > 0", req.ID).Count(&onOffer)
+		if onOffer > 0 {
+			removeBulkAutoTaken(db, req.ID)
+		}
 		if splitPost {
 			// The poster's own description stays; a removed item takes its crops with
 			// it; items already marked gone stay gone in the count. No photo links to
@@ -3357,6 +3393,7 @@ func PatchMessageByTN(c *fiber.Ctx) error {
 			return err
 		}
 	}
+
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
 

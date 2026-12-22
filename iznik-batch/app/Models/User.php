@@ -1182,10 +1182,12 @@ class User extends Model implements Auditable
         }
 
         // Find the user's profile image, preferring the default one.
-        $profileImage = UserImage::where('userid', $this->id)
-            ->orderByDesc('default')
-            ->orderBy('id')
-            ->first(['id', 'url']);
+        $profileImage = $this->profileImagePreloaded
+            ? $this->preloadedProfileImage
+            : UserImage::where('userid', $this->id)
+                ->orderByDesc('default')
+                ->orderBy('id')
+                ->first(['id', 'url']);
 
         if (!$profileImage) {
             return NULL;
@@ -1201,6 +1203,60 @@ class User extends Model implements Auditable
         $prefix = $thumbnail ? 'tuimg_' : 'uimg_';
 
         return "{$imagesDomain}/{$prefix}{$profileImage->id}.jpg";
+    }
+
+    /**
+     * The row preloadProfileImages() found for getProfileImageUrl(), null when it found
+     * none. Read only when $profileImagePreloaded is set. Not attributes: never persisted.
+     */
+    protected ?object $preloadedProfileImage = null;
+
+    protected bool $profileImagePreloaded = false;
+
+    /**
+     * Look up the profile image of every user given in one query, so a mail that shows many
+     * posters' avatars does not ask once per poster. getProfileImageUrl() then answers from
+     * the row found here, chosen the same way: the default image first, then the lowest id.
+     * Users already preloaded are skipped.
+     *
+     * @param iterable<User|null> $users
+     */
+    public static function preloadProfileImages(iterable $users): void
+    {
+        $pending = [];
+        foreach ($users as $user) {
+            if ($user instanceof self && $user->id && !$user->profileImagePreloaded) {
+                $pending[(int) $user->id][] = $user;
+            }
+        }
+
+        if ($pending === []) {
+            return;
+        }
+
+        $ids = array_keys($pending);
+        // keep-raw: a window function picks one row per user; the builder cannot express it.
+        $rows = DB::select(
+            'SELECT id, url, userid FROM (
+                SELECT id, url, userid,
+                       ROW_NUMBER() OVER (PARTITION BY userid ORDER BY `default` DESC, id ASC) AS rn
+                  FROM users_images
+                 WHERE userid IN (' . implode(',', array_fill(0, count($ids), '?')) . ')
+             ) ranked WHERE rn = 1',
+            $ids
+        );
+
+        $first = [];
+        foreach ($rows as $row) {
+            $first[(int) $row->userid] = $row;
+        }
+
+        foreach ($pending as $userid => $models) {
+            foreach ($models as $model) {
+                $model->preloadedProfileImage = $first[$userid] ?? null;
+                $model->profileImagePreloaded = true;
+            }
+        }
     }
 
     /**

@@ -111,13 +111,10 @@
         />
         <RatingNudge />
         <HostingAd />
-        <AskNameModal v-if="askNameOpen" />
         <!-- Height detection divs -->
         <div ref="mobileTallDetector" class="mobile-tall-detector" />
         <div ref="desktopTallDetector" class="desktop-tall-detector" />
       </div>
-      <!-- Not in the d-none block above: it is drawn in place, not teleported like a modal. -->
-      <AppInterstitial />
       <BreakpointFettler />
       <OrientationFettler />
       <div id="here" />
@@ -135,7 +132,6 @@
   </div>
 </template>
 <script setup>
-import { useAskName } from '~/composables/useAskName'
 import {
   ref,
   computed,
@@ -156,12 +152,11 @@ import { useChatStore } from '~/stores/chat'
 import VisibleWhen from '~/components/VisibleWhen.vue'
 import DaDisableCTA from '~/components/DaDisableCTA.vue'
 import { useReplyToPost } from '~/composables/useReplyToPost'
+import { isReplyRefusedError } from '~/composables/replyRefused'
+import { useReplyStore } from '~/stores/reply'
 import { useMe } from '~/composables/useMe'
 import { useMobileStore } from '@/stores/mobile'
 import ChatButton from '~/components/ChatButton'
-const AskNameModal = defineAsyncComponent(
-  () => import('~/components/AskNameModal.vue')
-)
 const InterestedInOthersModal = defineAsyncComponent(
   () => import('~/components/InterestedInOthersModal.vue')
 )
@@ -204,7 +199,6 @@ const adRendering = ref(true)
 const firstRender = ref(true)
 const interestedInOthersMsgid = ref(null)
 const interestedInOthersUserId = ref(null)
-const { askNameOpen } = useAskName()
 const showInterestedModal = ref(false)
 const videoAd = ref(true)
 
@@ -415,9 +409,17 @@ onMounted(async () => {
           'ChatButton ref not available after wait — reply will be retried on next page load'
         )
       }
-      const replyResult = replyToPostChatButton.value
-        ? await replyToPost(replyToPostChatButton.value)
-        : null
+      let replyResult = null
+      try {
+        replyResult = replyToPostChatButton.value
+          ? await replyToPost(replyToPostChatButton.value)
+          : null
+      } catch (e) {
+        // A reply refused for a ban is dropped so it is not sent again, and the rest of the
+        // start-up goes on. A draft the member has for another post is kept.
+        if (!isReplyRefusedError(e)) throw e
+        useReplyStore().clearStoredReply()
+      }
       if (replyResult) {
         replySent()
       }

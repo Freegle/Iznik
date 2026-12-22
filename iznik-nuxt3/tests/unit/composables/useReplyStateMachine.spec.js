@@ -1458,7 +1458,53 @@ describe('reach gate (rippling-out reply eligibility)', () => {
     expect(mockForceLogin.value).toBe(false)
   })
 
-  it('does NOT treat other 403s (e.g. banned) as a reach block', async () => {
+  it('says the member cannot reply, and does not log them in again, when the send is refused for a ban', async () => {
+    await setupLoggedIn()
+    // Server body is { error: 403, message: "User banned from group" }.
+    const refused = Object.assign(new Error('Request failed'), {
+      status: 403,
+      response: {
+        status: 403,
+        data: { error: 403, message: 'User banned from group' },
+      },
+    })
+    mockReplyToPostFn.mockRejectedValue(refused)
+
+    const { result } = mountComposable()
+    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
+    result.startTyping()
+    result.replyText.value = 'Hello'
+    await result.submit()
+    await flushPromises()
+
+    expect(result.state.value).toBe(ReplyState.ERROR)
+    expect(result.error.value).toBe("You can't reply to this post.")
+    expect(mockForceLogin.value).toBe(false)
+  })
+
+  it('does not call another 403 a ban', async () => {
+    await setupLoggedIn()
+    const other = Object.assign(new Error('Request failed'), {
+      status: 403,
+      response: {
+        status: 403,
+        data: { error: 403, message: 'Not a member of this chat' },
+      },
+    })
+    mockReplyToPostFn.mockRejectedValue(other)
+
+    const { result } = mountComposable()
+    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
+    result.startTyping()
+    result.replyText.value = 'Hello'
+    await result.submit()
+    await flushPromises()
+
+    expect(result.state.value).toBe(ReplyState.ERROR)
+    expect(result.error.value).not.toBe("You can't reply to this post.")
+  })
+
+  it('does not show a ban refusal with the reach message', async () => {
     await setupLoggedIn()
     const bannedErr = Object.assign(new Error('Request failed'), {
       status: 403,
@@ -1477,7 +1523,7 @@ describe('reach gate (rippling-out reply eligibility)', () => {
     await flushPromises()
 
     expect(result.state.value).toBe(ReplyState.ERROR)
-    // Not the reach message — a different 403 must not be mislabelled as "closest first".
+    // The ban has its own sentence; it must not be mislabelled as "closest first".
     expect(result.error.value).not.toContain(CLOSEST)
   })
 
@@ -1979,8 +2025,6 @@ describe('initialize: remaining branches', () => {
     [ReplyState.VALIDATING, true, ReplyState.COMPOSING],
     [ReplyState.AUTHENTICATING, true, ReplyState.COMPOSING],
     [ReplyState.AUTHENTICATING, false, ReplyState.COMPOSING],
-    [ReplyState.JOINING_GROUP, true, ReplyState.COMPOSING],
-    [ReplyState.JOINING_GROUP, false, ReplyState.COMPOSING],
     [ReplyState.CREATING_CHAT, true, ReplyState.COMPOSING],
     [ReplyState.CREATING_CHAT, false, ReplyState.COMPOSING],
     [ReplyState.SENDING, true, ReplyState.COMPOSING],
@@ -2145,7 +2189,7 @@ describe('helpers and lifecycle', () => {
 
   it('submit is blocked while processing and calls the callback', async () => {
     const { result } = mountComposable()
-    result.state.value = ReplyState.JOINING_GROUP
+    result.state.value = ReplyState.CREATING_CHAT
     const cb = vi.fn()
     await result.submit(cb)
     expect(cb).toHaveBeenCalledTimes(1)

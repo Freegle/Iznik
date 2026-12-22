@@ -69,6 +69,12 @@ When comparing reaches across that date, you are not comparing like with like.
 Size a cap from the **recipient's** local density, not the post's origin. Sizing it at the
 origin permanently blocks rural members from posts in the nearest town they already drive to.
 
+## A count of held replies must leave out the photos
+
+Each photo sent with a held reply has its own `rippling_held_replies` row, on the reply's hold
+time, so a plain `COUNT(*)` counts a reply with two photos three times. No error, a plausible
+bigger number. A count of held replies leaves out rows whose chat message is of type Image.
+
 ## There are no per-community rows any more
 
 A post is one `messages` row with one moderation state, and the reach polygon is the only

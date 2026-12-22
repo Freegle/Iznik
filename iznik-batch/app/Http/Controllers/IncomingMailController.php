@@ -6,6 +6,8 @@ use App\Services\LokiService;
 use App\Services\Mail\Incoming\IncomingArchiveService;
 use App\Services\Mail\Incoming\IncomingMailService;
 use App\Services\Mail\Incoming\MailParserService;
+use App\Services\Mail\Incoming\RoutingResult;
+use App\Services\TrashNothing\Verify\TnEmailRoutingGate;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Log;
@@ -21,7 +23,8 @@ class IncomingMailController extends Controller
     public function __construct(
         private readonly MailParserService $parser,
         private readonly IncomingMailService $mailService,
-        private readonly IncomingArchiveService $archiveService
+        private readonly IncomingArchiveService $archiveService,
+        private readonly TnEmailRoutingGate $routingGate
     ) {}
 
     /**
@@ -53,6 +56,17 @@ class IncomingMailController extends Controller
             // Parse the email
             $parsed = $this->parser->parse($rawEmail, $sender, $recipient);
 
+            // After the chat cutover, a TN member's chat message is written from TN's chat feed
+            // instead, so it is not routed here as well. Archiving above already happened, which
+            // is what tn:verify-chat-coverage checks against.
+            if ($this->routingGate->shouldSkipRouting($parsed)) {
+                if ($archivePath) {
+                    $this->archiveService->recordOutcome($archivePath, TnEmailRoutingGate::OUTCOME_SKIPPED);
+                }
+
+                return response('OK', 200);
+            }
+
             // Route the email
             $result = $this->mailService->route($parsed);
 
@@ -78,6 +92,12 @@ class IncomingMailController extends Controller
                 $this->mailService->getLastRoutingContext(),
             );
 
+            // A save that failed is a temporary failure: answer 503 so Postfix keeps the mail
+            // and tries again. The archive and the dashboard have the outcome above.
+            if ($result === RoutingResult::FAILURE) {
+                return response('Temporary failure', 503);
+            }
+
             return response('OK', 200);
 
         } catch (\PDOException $e) {
@@ -89,7 +109,7 @@ class IncomingMailController extends Controller
                 'code' => $e->getCode(),
             ]);
 
-            if ($this->isTransientDatabaseError($e)) {
+            if (IncomingMailService::isTransientDatabaseError($e)) {
                 return response('Database temporarily unavailable', 503);
             }
 
@@ -108,22 +128,5 @@ class IncomingMailController extends Controller
             // Return 200 to prevent infinite retries for permanent errors
             return response('OK', 200);
         }
-    }
-
-    /**
-     * Check if a PDO exception is transient (worth retrying).
-     */
-    private function isTransientDatabaseError(\PDOException $e): bool
-    {
-        $transientCodes = [
-            2002, // Connection refused
-            2003, // Can't connect to MySQL server
-            2006, // MySQL server has gone away
-            1040, // Too many connections
-            1205, // Lock wait timeout
-            1213, // Deadlock found
-        ];
-
-        return in_array((int) $e->getCode(), $transientCodes, true);
     }
 }

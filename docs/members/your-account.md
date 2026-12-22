@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-29
+last_reviewed: 2026-12-19
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/settings/**
@@ -137,9 +137,12 @@ Freegle's own statistics and so you always have a record of what you gave or rec
 
 - **ChitChat** (`/chitchat`): a general discussion feed, separate from OFFER and WANTED
   posts. Chat about local goings-on, ask for recommendations, and so on. If a ChitChat
-  post looks like an item request, Freegle nudges you to use Give or Ask instead.
-- **Stories** (`/stories`): share why you freegle. Good stories may feature in the
-  newsletter.
+  post looks like an item request, Freegle nudges you to use Give or Ask instead. On a
+  phone, the post box is one line until you tap it, and the distance button above the
+  posts opens the slider that sets how far away posts can be.
+- **Stories** (`/stories`): share why you freegle and the difference it has made,
+  with a photo if you can. Stories with a photo are the ones Freegle can share to
+  get more people freegling, and good stories may feature in the newsletter.
 - **Community events** (`/communityevents`) and **volunteering** (`/volunteerings`):
   browse and add local events and volunteering opportunities. You add one once, and choose
   how far away people see it: it is shown around your location, or a postcode you give,

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-19
 covers:
   - iznik-batch/app/Services/Ripple/**
   - iznik-batch/tests/Unit/Services/Ripple/ResumedReachTest.php
@@ -1039,6 +1039,11 @@ Releases are counted by reason - `released_covered`, `released_delayed`, `releas
 invisible: every release looks the same in a single counter, so there would be no way to tell
 whether the new exit is doing anything.
 
+A release also queues the chat push for the reply (`push_notify_chat_message`). The push queued when the
+reply was processed was dropped while it was held, so without this the poster was emailed but not pushed.
+It also reopens a chat the poster had closed: while the reply is held the chat stays closed, because there is
+nothing new to show, and a hold that is dropped reopens nothing.
+
 ### 7b. Relevance ranking (browse feed AND digest - same engine)
 
 The browse/Nearby feed is **not** reverse-chronological. Both it and the unified digest order
@@ -1155,9 +1160,11 @@ this config, for everyone.
   built under - `density_band`, `density_radius_miles`, `max_minutes_cap` (§3a). Bounds
   maintained in the same statements as the polygon writes; prod schema migrated via
   `ripple:migrate-reach-bounds-schema` (shadow copy + swap).
-- `rippling_held_replies` - one row per reply held for being outside the reach, with `dueat`
-  (§7a) and `releasedat`. Two similar names, one letter apart: `dueat` is when it becomes
-  due, `releasedat` is when it actually went.
+- `rippling_held_replies` - one row per reply held for being outside the reach, and one for
+  each photo sent with a held reply, which carries the reply's hold time so it is released or
+  dropped with it. Each row has `dueat` (§7a) and `releasedat`, two similar names one letter
+  apart: `dueat` is when it becomes due, `releasedat` is when it actually went. A count of held
+  replies leaves out rows whose chat message is an Image.
 
 There is one row on `messages` per post, one location, one moderation state. Earlier versions
 kept a second table, `messages_groups`, with a row per community the post had rippled into, plus

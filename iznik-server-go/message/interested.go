@@ -6,33 +6,26 @@ import (
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/user"
-	"github.com/freegle/iznik-server-go/utils"
-	"github.com/freegle/iznik-server-go/ux"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm/clause"
 	"gorm.io/plugin/dbresolver"
 )
 
-// The "I'm interested" button (experiment interested-button, docs/developers/reference/ux-experiments.md).
+// The "I'm interested" button (docs/developers/reference/ux-experiments.md, "An I'm interested button").
 //
 // A member can mark a post they might want before they are ready to reply. The mark is a row in
 // messages_interested; a batch command emails a reminder while the post is still open. The server says
-// per member whether to offer the button (the arm), and records the exposure when a signed-in web member
-// opens a post they could reply to, whatever the arm. A mark is allowed whatever the arm: a page opened
-// before the experiment was stopped must still work, and a mark already made always shows.
+// per post whether the member may mark it (eligible), and a mark already made always shows.
 
 const (
-	interestedExperiment = "interested-button"
-	interestedListDays   = 30
-	interestedListMax    = 100
+	interestedListDays = 30
+	interestedListMax  = 100
 )
 
 // InterestedState is the answer to GET /message/:id/interested.
 type InterestedState struct {
-	// Arm is "button" or "control" for a member in the experiment, and "" when they are not.
-	Arm        string `json:"arm"`
-	Interested bool   `json:"interested"`
-	Eligible   bool   `json:"eligible"`
+	Interested bool `json:"interested"`
+	Eligible   bool `json:"eligible"`
 }
 
 // InterestedRequest is the body of POST /message/:id/interested.
@@ -97,16 +90,7 @@ func GetInterested(c *fiber.Ctx) error {
 
 	ret := InterestedState{Interested: interestedMarked(myid, msgid)}
 
-	// The app takes no part in experiments: its build cannot switch one off quickly.
-	if !utils.RequestFromApp(c) && interestedEligible(myid, msgid) {
-		ret.Eligible = true
-		db := database.DBConn
-		ret.Arm = ux.ExperimentArm(db, myid, "interested-button")
-
-		// Both arms leave a row. Written on the primary; a failure is logged by RecordExposure and
-		// must not stop the page.
-		_ = ux.RecordExposure(db, interestedExperiment, ret.Arm, myid, "view", msgid, nil, nil)
-	}
+	ret.Eligible = interestedEligible(myid, msgid)
 
 	return c.JSON(ret)
 }

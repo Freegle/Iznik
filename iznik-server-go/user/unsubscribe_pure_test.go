@@ -40,7 +40,7 @@ func TestUnsubscribeDescription_KnownTypes(t *testing.T) {
 		unsubType string
 		want      string
 	}{
-		{UnsubDigest, "emails about new posts in your communities"},
+		{UnsubDigest, "emails about new posts near you"},
 		{UnsubEvents, "emails about community events"},
 		{UnsubVolunteering, "emails about volunteer opportunities"},
 		{UnsubNewsletter, "newsletters and community news"},
@@ -64,7 +64,7 @@ func TestUnsubscribeDescription_UnknownTypeReturnsEmpty(t *testing.T) {
 }
 
 func TestDescribeFor_KnownTypeReturnsDescription(t *testing.T) {
-	assert.Equal(t, "emails about new posts in your communities", describeFor(UnsubDigest))
+	assert.Equal(t, "emails about new posts near you", describeFor(UnsubDigest))
 }
 
 func TestDescribeFor_UnknownTypeFallsBackToGeneric(t *testing.T) {

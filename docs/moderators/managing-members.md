@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-19
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/members/**
@@ -118,6 +118,10 @@ phone. Nobody is blocked or flagged by appearing here. You can **ignore** the pa
 the member a friendly "let us know" email so **they** decide whether and how to merge their
 own accounts. Merging helps, because replies sent to an account somebody has stopped using
 are never read.
+
+You only see a pair you could merge yourself: a pair where either account is a Support or
+Admin account is left out, because the merge would be refused. Support can merge those. If
+a merge is refused anyway, the card says why.
 
 A shared postcode on its own is deliberately not enough to pair two accounts. A UK postcode
 covers around fifteen homes, so it would pair neighbours.

@@ -62,4 +62,16 @@ describe('chatdraft store', () => {
     store.drafts = { 42: { text: 'fresh', savedAt: Date.now() - 1000 } }
     expect(store.getDraft(42)).toBe('fresh')
   })
+
+  it('clearAll drops every draft, so one person signing out leaves nothing for the next', () => {
+    const store = useChatDraftStore()
+    store.saveDraft(42, 'private words')
+    store.saveDraft(43, 'more private words')
+
+    store.clearAll()
+
+    expect(store.drafts).toEqual({})
+    expect(store.getDraft(42)).toBe('')
+    expect(store.getDraft(43)).toBe('')
+  })
 })

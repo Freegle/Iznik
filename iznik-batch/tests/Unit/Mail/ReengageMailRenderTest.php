@@ -86,8 +86,12 @@ class ReengageMailRenderTest extends TestCase
         // by the Freegle team, never a named volunteer or a community.
         for ($day = 1; $day <= ReengageContentService::TIPS; $day++) {
             $html = view('emails.mjml.reengage.tip', $this->data($day))->render();
+            $text = view('emails.text.reengage.tip', $this->data($day))->render();
 
-            $this->assertStringContainsString('The Freegle team', $html, "day {$day} sign-off");
+            foreach (['html' => $html, 'text' => $text] as $kind => $out) {
+                $this->assertStringContainsString('The Freegle team', $out, "day {$day} {$kind} sign-off");
+                $this->assertStringNotContainsString('Your local Freegle volunteer', $out, "day {$day} {$kind} must not sign as a volunteer");
+            }
         }
     }
 
@@ -110,6 +114,8 @@ class ReengageMailRenderTest extends TestCase
         $html = $mail->render();
 
         $this->assertStringContainsString('Offer something', $html);
+        $this->assertStringContainsString('The Freegle team', $html);
+        $this->assertStringContainsString('Your local volunteers at Edinburgh Freegle are Priya and Sam.', $html);
         $this->assertStringContainsString('<html', strtolower($html)); // compiled, not raw MJML
         $this->assertStringNotContainsString('<mjml>', strtolower($html));
     }

@@ -40,11 +40,7 @@
             It looks like you're offline. Please reload when your network is
             back.
           </p>
-          <b-button
-            variant="primary"
-            class="mt-2"
-            @click="window.location.reload()"
-          >
+          <b-button variant="primary" class="mt-2" @click="reload">
             Reload
           </b-button>
         </div>
@@ -57,6 +53,9 @@
           </p>
 
           <div v-if="errorDetails" class="mt-3">
+            <p v-if="errorDetails.serverMessage" class="mb-2 server-message">
+              {{ errorDetails.serverMessage }}
+            </p>
             <p class="mb-2">
               <strong>Error:</strong> {{ errorDetails.message }}
             </p>
@@ -89,6 +88,9 @@
               Time: {{ formatTimestamp(errorDetails.timestamp) }}
             </p>
           </div>
+          <b-button variant="white" size="sm" class="mt-2" @click="hideError">
+            Close
+          </b-button>
         </div>
       </NoticeMessage>
       <NoticeMessage
@@ -141,6 +143,7 @@ const showError = ref(false)
 const showReload = ref(false)
 const snoozeReload = ref(false)
 const snoozeTimer = ref(null)
+const ERROR_SHOW_SECS = 10
 const hardCountdown = ref(HARD_RELOAD_COUNTDOWN_SECS)
 const hardReloadTimer = ref(null)
 
@@ -159,15 +162,31 @@ const {
 } = storeToRefs(miscStore)
 
 const showStackTrace = ref(false)
+const errorTimer = ref(null)
 
+function hideError() {
+  if (errorTimer.value) {
+    clearTimeout(errorTimer.value)
+    errorTimer.value = null
+  }
+  showError.value = false
+  miscStore.clearError()
+}
+
+// The box goes after ERROR_SHOW_SECS. In ModTools, when the server said why it refused, it
+// stays until closed: the moderator needs to read it, act on it or take a screenshot to report
+// it. Other errors (a background poll that failed once, say) still go by themselves.
 watch(somethingWentWrong, (newVal) => {
   if (newVal) {
     showError.value = true
     showStackTrace.value = false // Reset stack trace visibility
-    setTimeout(() => {
-      showError.value = false
-      miscStore.clearError() // Clear error details when hiding
-    }, 10000)
+    if (errorTimer.value) {
+      clearTimeout(errorTimer.value)
+      errorTimer.value = null
+    }
+    if (!(miscStore.modtools && errorDetails.value?.serverMessage)) {
+      errorTimer.value = setTimeout(hideError, ERROR_SHOW_SECS * 1000)
+    }
   }
 })
 
@@ -250,6 +269,9 @@ function formatTimestamp(timestamp) {
 }
 
 onBeforeUnmount(() => {
+  if (errorTimer.value) {
+    clearTimeout(errorTimer.value)
+  }
   if (snoozeTimer.value) {
     clearTimeout(snoozeTimer.value)
   }
@@ -279,6 +301,10 @@ onBeforeUnmount(() => {
   justify-content: center;
   padding: 1rem;
   background-color: $color-white;
+}
+
+.server-message {
+  font-weight: bold;
 }
 
 .error-stack {

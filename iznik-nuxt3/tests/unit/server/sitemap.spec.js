@@ -19,6 +19,13 @@ describe('sitemap', () => {
       expect(urls).toContain('/ask')
     })
 
+    it('includes the policy pages', () => {
+      const urls = staticLinks().map((l) => l.url)
+      expect(urls).toContain('/terms')
+      expect(urls).toContain('/privacy')
+      expect(urls).toContain('/child-safety')
+    })
+
     it('includes a page per comparison competitor', () => {
       const urls = staticLinks().map((l) => l.url)
       const comparisons = urls.filter((u) => u.startsWith('/compare/'))

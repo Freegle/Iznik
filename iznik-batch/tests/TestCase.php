@@ -480,6 +480,32 @@ abstract class TestCase extends BaseTestCase
     }
 
     /**
+     * Create a partner area: an area TrashNothing addresses mail by ({nameshort}@ and
+     * {nameshort}-volunteers@ on the group domain). `partner_areas.id` has no AUTO_INCREMENT,
+     * so the id is picked here, spread by pid and a counter to keep clear of other test processes.
+     */
+    protected function createTestPartnerArea(array $attributes = []): object
+    {
+        static $counter = 0;
+        $counter++;
+        $id = 920000000000 + (getmypid() * 100000) + $counter;
+        $nameshort = $attributes['nameshort'] ?? 'testarea' . $counter . uniqid();
+        $lat = $attributes['lat'] ?? 51.5;
+        $lng = $attributes['lng'] ?? -0.1;
+
+        DB::table('partner_areas')->insert([
+            'id' => $id,
+            'nameshort' => $nameshort,
+            'namefull' => $attributes['namefull'] ?? ('Test Area ' . $nameshort),
+            'lat' => $lat,
+            'lng' => $lng,
+            'polyindex' => DB::raw("ST_GeomFromText('POINT({$lng} {$lat})', 3857)"),
+        ]);
+
+        return DB::table('partner_areas')->where('id', $id)->first();
+    }
+
+    /**
      * Create a UserEmail record with a unique email address.
      *
      * IMPORTANT: Do NOT pass 'email' - use the returned object's email property.

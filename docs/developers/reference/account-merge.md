@@ -1,6 +1,5 @@
 ---
-last_reviewed: 2026-11-12
-last_reviewed: 2026-11-12
+last_reviewed: 2026-12-19
 owner: Freegle dev team
 covers:
   - iznik-server-go/user/merge.go
@@ -37,7 +36,8 @@ accounts may be merged. Logins, emails and memberships move across, which is why
 the system role is the limit.
 The same rules apply when a moderator offers a merge (`CreateMerge`, `PUT /api/merge`), because
 accepting the offer merges the accounts. `MayMergeAccounts` in `iznik-server-go/user/user.go`
-holds them for both paths.
+holds them for both paths. Any moderator may offer a merge; `MayMergeAccounts` decides which
+accounts.
 
 The `/merge` page sends the offer's `id` as a JSON string, because it comes from the link's query
 string. `PostMerge` reads `id`, `user1` and `user2` as `utils.FlexUint64`, so a string or a
@@ -143,9 +143,12 @@ An account that is not a TrashNothing account can still hold a TrashNothing addr
 preferred one. Two accounts holding two different TrashNothing usernames may be two people, and a
 merge cannot be undone, so `MergeUsersTx` refuses that too.
 
-The Related Members list and its count leave out a pair with a TrashNothing account in it
+The Related Members list and its counts leave out a pair with a TrashNothing account in it
 (`MergeableSidesSQL`), and `users:detect-related` does not link one, since the merge would be
-refused.
+refused. They also leave out a pair the moderator may not merge (`MayMergeSidesSQL`, the SQL twin
+of `MayMergeAccounts`; a test keeps the two in step), so the list never offers a merge that would
+answer 403 (SR-45GNT). The refusal (`MayNotMergeMessage`) says what the rule is and that Support can
+do it.
 
 A member can set `canmerge` to false in their settings. If either account has, the merge is
 refused.

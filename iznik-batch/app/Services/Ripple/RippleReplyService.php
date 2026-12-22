@@ -2,7 +2,9 @@
 
 namespace App\Services\Ripple;
 
+use App\Models\BackgroundTask;
 use App\Models\ChatMessage;
+use App\Models\ChatRoster;
 use App\Services\FirstReply\MaxReachService;
 use App\Services\FirstReply\Metrics;
 use App\Services\FirstReply\Rollout;
@@ -218,6 +220,41 @@ class RippleReplyService
     }
 
     /**
+     * Hold the photos that go with the held reply $replyRowId, from the same email or sent after it in the app. Each photo is
+     * its own chat message, so it gets its own row, with the reply's status (held or taken-gone), hold time, release time and due time: the delay is worked out from
+     * created_at, so a photo held a moment later would otherwise come off hold in a later pass than its reply.
+     * The photo rows are not counted as replies (see isPhotoRow).
+     * The reply row is read on the write host: hold() wrote it a moment ago.
+     *
+     * @param int[] $photoChatMsgIds
+     */
+    public function holdPhotos(int $replyRowId, array $photoChatMsgIds): void
+    {
+        $reply = DB::table('rippling_held_replies')
+            ->useWritePdo()
+            ->where('id', $replyRowId)->first();
+        if ($reply === null) {
+            return;
+        }
+
+        foreach ($photoChatMsgIds as $photoChatMsgId) {
+            DB::table('rippling_held_replies')->insert([
+                'chatid' => $reply->chatid,
+                'chatmsgid' => $photoChatMsgId,
+                'msgid' => $reply->msgid,
+                'replieruserid' => $reply->replieruserid,
+                'source' => $reply->source,
+                'lat' => $reply->lat,
+                'lng' => $reply->lng,
+                'status' => $reply->status,
+                'created_at' => $reply->created_at,
+                'releasedat' => $reply->releasedat,
+                'dueat' => $reply->dueat,
+            ]);
+        }
+    }
+
+    /**
      * How long a reply from $miles OUTSIDE THE REACH BOUNDARY waits before delivery.
      *
      * The hold exists so people near the item get first go, and a bounded delay is
@@ -413,7 +450,9 @@ class RippleReplyService
             }
 
             $this->release((int) $row->id, 'delayed');
-            $released++;
+            if (! $this->isPhotoRow((int) $row->chatmsgid)) {
+                $released++;
+            }
         }
 
         if ($released > 0) {
@@ -421,6 +460,15 @@ class RippleReplyService
         }
 
         return $released;
+    }
+
+    /**
+     * A photo sent with a held reply is its own chat message with its own row, so that it is withheld, released and
+     * dropped with the reply. It is not a reply of its own: counts and events skip it, so one reply counts once.
+     */
+    private function isPhotoRow(int $chatmsgid): bool
+    {
+        return DB::table('chat_messages')->where('id', $chatmsgid)->where('type', ChatMessage::TYPE_IMAGE)->exists();
     }
 
     /**
@@ -483,16 +531,22 @@ class RippleReplyService
             ->selectRaw("h.*, JSON_UNQUOTE(JSON_EXTRACT(u.settings, '$.browseDensityBand')) AS density_band")
             ->get();
 
+        // The reach is asked once for each reply, and its photos are released with it in the same pass.
         $released = 0;
-        foreach ($held as $row) {
-            if ($row->lat === null || $row->lng === null) {
+        foreach ($held->sortBy('id')->groupBy(fn ($row) => $row->chatid . ':' . $row->replieruserid) as $group) {
+            $replyRow = $group->first(fn ($row) => ! $this->isPhotoRow((int) $row->chatmsgid)) ?? $group->first();
+            if ($replyRow->lat === null || $replyRow->lng === null) {
                 continue;
             }
-            if (! $this->reach->isWithinReach($msgid, (float) $row->lat, (float) $row->lng, $row->density_band ?? null)) {
+            if (!$this->reach->isWithinReach($msgid, (float) $replyRow->lat, (float) $replyRow->lng, $replyRow->density_band ?? null)) {
                 continue;
             }
-            $this->release($row->id, 'covered');
-            $released++;
+            foreach ($group as $row) {
+                $this->release($row->id, 'covered');
+                if (! $this->isPhotoRow((int) $row->chatmsgid)) {
+                    $released++;
+                }
+            }
         }
 
         if ($released > 0) {
@@ -514,11 +568,15 @@ class RippleReplyService
             ->where('status', 'held')
             ->get();
 
+        $replies = 0;
         foreach ($held as $row) {
             $this->release($row->id, $reason);
+            if (! $this->isPhotoRow((int) $row->chatmsgid)) {
+                $replies++;
+            }
         }
 
-        return $held->count();
+        return $replies;
     }
 
     /**
@@ -533,16 +591,26 @@ class RippleReplyService
             ->where('status', 'held')
             ->get();
 
+        // A reply and its photos are one row each; the replier is told once per chat.
+        $told = [];
+        $gone = 0;
         foreach ($held as $row) {
             DB::table('rippling_held_replies')->where('id', $row->id)->update([
                 'status' => 'taken-gone',
                 'releasedat' => now(),
             ]);
-            $this->recordEvent('taken_gone');
-            $this->notifyReplierGone($row);
+            $isPhoto = $this->isPhotoRow((int) $row->chatmsgid);
+            if (! $isPhoto) {
+                $this->recordEvent('taken_gone');
+                $gone++;
+            }
+            if (! isset($told[$row->chatid])) {
+                $told[$row->chatid] = true;
+                $this->notifyReplierGone($row);
+            }
         }
 
-        return $held->count();
+        return $gone;
     }
 
     /**
@@ -622,8 +690,42 @@ class RippleReplyService
             [$ripplingRowId]
         );
 
-        $this->recordEvent('released');
-        $this->recordEvent("released_{$reason}");
+        // The push queued when the reply was processed was dropped while it was held (see
+        // PushNotificationService::notifyChatMessage), so the poster is pushed now. A reply the chat processor
+        // has not reached yet is pushed by the processor when it gets there, and one held for review is not
+        // pushed until a moderator approves it.
+        $held = DB::table('rippling_held_replies as rhr')
+            ->join('chat_messages as cm', 'cm.id', '=', 'rhr.chatmsgid')
+            ->where('rhr.id', $ripplingRowId)
+            ->where('cm.processingrequired', 0)
+            ->where('cm.processingsuccessful', 1)
+            ->where('cm.reviewrequired', 0)
+            ->where('cm.reviewrejected', 0)
+            ->first(['rhr.chatmsgid', 'rhr.chatid', 'cm.type']);
+        if ($held) {
+            // A chat the poster had closed reopens now, when the reply is delivered, not while it was held
+            // (ChatProcessService leaves it closed). A photo released on its own does not reopen it; the
+            // reply's release does.
+            if ($held->type !== ChatMessage::TYPE_IMAGE) {
+                DB::table('chat_roster')
+                    ->where('chatid', $held->chatid)
+                    ->where('status', ChatRoster::STATUS_CLOSED)
+                    ->update(['status' => ChatRoster::STATUS_OFFLINE]);
+            }
+
+            BackgroundTask::create([
+                'task_type' => BackgroundTask::TASK_PUSH_NOTIFY_CHAT_MESSAGE,
+                'data' => ['message_id' => (int) $held->chatmsgid],
+                'created_at' => now(),
+                'attempts' => 0,
+            ]);
+        }
+
+        $chatmsgid = (int) DB::table('rippling_held_replies')->where('id', $ripplingRowId)->value('chatmsgid');
+        if (! $this->isPhotoRow($chatmsgid)) {
+            $this->recordEvent('released');
+            $this->recordEvent("released_{$reason}");
+        }
     }
 
     /**
@@ -634,18 +736,18 @@ class RippleReplyService
      */
     public function releaseHeldRow(int $ripplingRowId): int
     {
-        $isHeld = DB::table('rippling_held_replies')
+        $row = DB::table('rippling_held_replies')
             ->where('id', $ripplingRowId)
             ->where('status', 'held')
-            ->exists();
+            ->first(['chatmsgid']);
 
-        if (! $isHeld) {
+        if ($row === null) {
             return 0;
         }
 
         $this->release($ripplingRowId, 'backfill');
 
-        return 1;
+        return $this->isPhotoRow((int) $row->chatmsgid) ? 0 : 1;
     }
 
     private function hasReach(int $msgid): bool

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-22
 covers:
   - iznik-batch/app/Services/EeeClassificationService.php
   - iznik-batch/app/Services/EeeComponentService.php
@@ -134,7 +134,7 @@ and on the stream 99.2%, with 17 posts too ambiguous to label excluded.
   Approved and undeleted only - the post's photo and text are sent to Google's
   Gemini API, so nothing a moderator has not passed may enter the pipeline. The
   high-water mark is the approval clock (`COALESCE(approvedat, arrival)` on the
-  Approved group row), and a NOT EXISTS on `messages_eee` makes re-scanning the
+  approved post), and a NOT EXISTS on `messages_eee` makes re-scanning the
   boundary safe. Results land in `messages_eee` via `EeeProductionStore` - the
   narrow production projection (verdict, reason, buckets), not the wide research
   row, which stays in the dev-side SQLite store. Each classified attachment is
@@ -214,8 +214,8 @@ unusual on a site where fridge freezers are among the commonest things offered.
   the last word, so `washing machine` cannot become `machine`. A model name is left
   alone: `bravia tv` stays its own item, because separating a model from an item needs
   a catalogue this does not have.
-- **Counts are of distinct posts, members and communities**, taken from the id sets,
-  because a rippled post arrives once per group and summing would multiply it.
+- **Counts are of distinct posts and members**, taken from the id sets, so a member
+  who offers the same item several times counts once.
 - **The label is one of the titles members wrote**, chosen by preference, strongest
   first: no brand detected, no quantity detected, not written in capitals, most used,
   then shortest and alphabetical. The brand rule rests entirely on `brands.csv`
@@ -255,7 +255,7 @@ representative - the coverage figure is published alongside so a reader can weig
 The item lists are scaled by the same factor. They were published raw beside a headline
 scaled from the same sample, so at 9.5% coverage the commonest electrical of the year
 read as 73 televisions. Each item carries both the scaled `count` and the `sample` it
-came from. The `users` and `groups` behind an unusual item are **not** scaled: they are
+came from. The `users` behind an unusual item are **not** scaled: they are
 the evidence that a rare item is real, and scaling them would assert people who were
 never seen. The qualifying thresholds run on those unscaled figures, so scaling cannot
 promote a one-off into the rare list.

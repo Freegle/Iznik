@@ -6,6 +6,7 @@ use App\Services\LokiService;
 use App\Services\Mail\Incoming\IncomingArchiveService;
 use App\Services\Mail\Incoming\IncomingMailService;
 use App\Services\Mail\Incoming\MailParserService;
+use App\Services\TrashNothing\Verify\TnEmailRoutingGate;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -42,8 +43,12 @@ class IncomingMailCommand extends Command
 
     private const EX_TEMPFAIL = 75;
 
-    public function handle(MailParserService $parser, IncomingMailService $service, IncomingArchiveService $archiveService): int
-    {
+    public function handle(
+        MailParserService $parser,
+        IncomingMailService $service,
+        IncomingArchiveService $archiveService,
+        TnEmailRoutingGate $routingGate,
+    ): int {
         $sender = $this->argument('sender');
         $recipient = $this->argument('recipient');
 
@@ -59,6 +64,19 @@ class IncomingMailCommand extends Command
         try {
             // Parse the email
             $parsed = $parser->parse($rawEmail, $sender, $recipient);
+
+            // After the chat cutover, a TN member's chat message is written from TN's chat feed
+            // instead, so it is not routed here as well. Archiving above already happened, which
+            // is what tn:verify-chat-coverage checks against.
+            if ($routingGate->shouldSkipRouting($parsed)) {
+                if ($archivePath) {
+                    $archiveService->recordOutcome($archivePath, TnEmailRoutingGate::OUTCOME_SKIPPED);
+                }
+
+                $this->line(TnEmailRoutingGate::OUTCOME_SKIPPED);
+
+                return self::EX_OK;
+            }
 
             // Log verbose info if requested
             if ($this->output->isVerbose()) {
@@ -137,6 +155,10 @@ class IncomingMailCommand extends Command
      */
     private function isTransientError(\Throwable $e): bool
     {
+        if (\App\Services\Mail\Incoming\IncomingMailService::isTransientDatabaseError($e)) {
+            return true;
+        }
+
         $message = strtolower($e->getMessage());
 
         // Database connection errors

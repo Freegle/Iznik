@@ -72,6 +72,9 @@ var tierB = map[string]bool{
 // deliberate impersonation, they're an import side-effect.
 var tnEmailSuffix = regexp.MustCompile(`(?i)-g[0-9]+@user\.trashnothing\.com$`)
 
+// emailOnlyName is a whole name that is one email address, with no spaces.
+var emailOnlyName = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
+
 var nonAlnum = regexp.MustCompile(`[^a-z0-9]+`)
 
 // leet maps common digit/punct substitutions to their letter equivalents so
@@ -211,7 +214,9 @@ func isSuspiciousName(raw string) bool {
 	}
 	// Ignore email-like and TN-suffix fullnames (import side-effects, not
 	// deliberate impersonation — and rewriting them is low-value).
-	if strings.Contains(raw, "@") {
+	// Only a name that is an address and nothing else: an @ added to a brand or authority name
+	// must not switch the check off.
+	if emailOnlyName.MatchString(raw) {
 		return false
 	}
 	if tnEmailSuffix.MatchString(raw) {

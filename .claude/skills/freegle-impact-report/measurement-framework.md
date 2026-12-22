@@ -88,14 +88,14 @@ The same model, coded in National TOMs vocabulary (~1/3 of English/Welsh council
 
 | TOMs ref | Measure | Freegle source | Proxy (NT2022) |
 |---|---|---|---|
-| NT88 | Waste reduced through reuse (£ equiv) | tonnes x £1,019/t (the WRAP value) | £1/£ equiv (NT2022 pub.) |
+| NT88 | Waste reduced through reuse | tonnes x £96.70/t (the standard landfill rate, so avoided disposal only) | £96.70/t (NT2022 pub.; £102.10 in one 2026 council sheet) |
 | NT31 | CO2e savings | tonnes x 0.51 | £244.63/tCO2e (NT2022 pub.) |
 | NT29 | Volunteering hours for community | mod actions x 1 min | **£17.48/h (live 2026)** |
 | NT28 | In-kind donations to community (incl. equipment) | Free Shop, bulk clearances | £1/£ (live 2026) |
 | NT117 | Environmental & biodiversity conservation | programme £ incl. time | £1/£ (live 2026) |
 | NT27 | Vulnerable people supported | partnership programme spend | £1/£ invested (NT2022 pub.) |
 
-Rules: (1) the framework is free ("a free resource" - Taskforce's own VCSE guide). Freegle's free Open Access account ("Freegle - Freegle Geeks", 2026-07-20) exposes ONLY the Light set (12) - **NT31/NT88/NT27 are NOT in it**; their proxies above are the published NT2022 figures (public pre-2022 PDFs are staler still - NT31 ~£67, do not use). Live-proxy extract: `plans/2026-07-20-toms-light-set-12-freegle-account.json`. (2) NT88+NT31 derive from the same tonnes - both claimable in TOMs but disclose the overlap. (3) Never add TOMs £ to the WRAP-based £ - same impact, different vocabulary. (4) Jobs theme (NT1-13) doesn't fit; keep jobs ratios as narrative. (5) Partner-claim mode is the strongest play: a council/contractor funding or routing goods through Freegle claims the units via their own (paid, full-measure-set) SVP account - each unit claimed once, and Freegle never needs the paid tier.
+Rules: (1) the framework is free ("a free resource" - Taskforce's own VCSE guide). Freegle's free Open Access account ("Freegle - Freegle Geeks", 2026-07-20) exposes ONLY the Light set (12) - **NT31/NT88/NT27 are NOT in it**; their proxies above are the published NT2022 figures (public pre-2022 PDFs are staler still - NT31 ~£67, do not use). The live-proxy extract was removed from `plans/` on 2026-10-28 and is in git history at `3e65b6af25` (`plans/2026-07-20-toms-light-set-12-freegle-account.json`). (2) NT88+NT31 derive from the same tonnes - both claimable in TOMs but disclose the overlap. (3) Never add TOMs £ to the WRAP-based £ - same impact, different vocabulary. (4) Jobs theme (NT1-13) doesn't fit; keep jobs ratios as narrative. (5) Partner-claim mode is the strongest play: a council/contractor funding or routing goods through Freegle claims the units via their own (paid, full-measure-set) SVP account - each unit claimed once, and Freegle never needs the paid tier. (6) NT88 is priced per tonne, not as £1 per £. For Freegle's 10,910 tonnes in 2025 that is about £1.05m, not the WRAP-based £11.1m. A July 2026 draft put £11.1m on NT88 and was wrong (corrected 2026-11-07). The WRAP-based figure stays the headline and TOMs is an annex only (Edward, 2026-11-07). Never use WRAP's value per tonne as an NT88 value.
 
 
 ## 4c. TOMs licensing and the free tier (research of 2026-07-20, folded in 2026-10-28)

@@ -74,7 +74,7 @@ export default class UserAPI extends BaseAPI {
     return await this.$getv2('/user/' + id + '/logins')
   }
 
-  // The people the member handed an item over with lately and has not rated (rate-on-return).
+  // The people the member handed an item over with lately and has not rated.
   unrated() {
     return this.$getv2('/user/unrated')
   }

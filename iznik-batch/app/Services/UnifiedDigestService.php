@@ -86,11 +86,21 @@ class UnifiedDigestService
      * fromUser) blows the PHP memory_limit — the run then dies part-way, so higher-id members
      * are never reached, their cursor stays stale, and the next run's window is even bigger
      * (self-amplifying). Capping the LOAD bounds per-member memory regardless of backlog:
-     * updateDigestTracker() advances the cursor past exactly what was loaded (oldest-first),
-     * so a backlogged member drains this many posts per run until caught up. Kept well above
+     * updateDigestTracker() advances the cursor past exactly what was loaded. Kept well above
      * the render cap so scoring/dedup still choose from a large pool for normal daily volume.
+     * A window that fills it while the cursor is more than DIGEST_SKIP_AHEAD_HOURS old is not
+     * drained oldest-first: see loadPostsForUser().
      */
     public const DIGEST_LOAD_CAP = 500;
+
+    /**
+     * How far back a backlogged member's window starts. A member in many busy communities can
+     * get more than DIGEST_LOAD_CAP rows a day, so draining oldest-first never catches up and
+     * each digest is built from older and older posts. When the window from the cursor fills
+     * the cap and the cursor is older than this, the window is the newest DIGEST_LOAD_CAP rows
+     * of the last this-many hours instead, and the cursor moves to the newest of them.
+     */
+    public const DIGEST_SKIP_AHEAD_HOURS = 24;
 
     /**
      * How long a post the cap left out keeps being offered again (users_digests.carryover).
@@ -838,9 +848,11 @@ class UnifiedDigestService
             // 'expanding', and the pass that follows mails whoever the reach then covers and
             // rippling_reach_notified has not recorded.
             //
-            // Withdrawn joins Taken/Received: all three mean the post is gone, and a member
-            // newly inside the reach of a withdrawn post has nothing to reply to.
+            // Taken, Received, Withdrawn and Expired all mean the post is closed, and a member
+            // newly inside the reach of a closed post has nothing to reply to.
             //
+            // A TrashNothing member (tnuserid set) is a partner's member and gets no reach mail,
+            // as they get no daily digest.
             // keep-raw: spatial predicates (ST_Contains, ST_SRID, ST_GeomFromText) and the
             // JSON_EXTRACT point resolution have no query-builder equivalent.
             $recipientRows = collect(DB::select(
@@ -856,8 +868,9 @@ class UnifiedDigestService
                    AND ms.collection = 'Approved' AND ms.deleted IS NULL
                    AND NOT EXISTS (
                          SELECT 1 FROM messages_outcomes mo
-                         WHERE mo.msgid = mr.msgid AND mo.outcome IN ('Taken', 'Received', 'Withdrawn')
+                         WHERE mo.msgid = mr.msgid AND mo.outcome IN ('Taken', 'Received', 'Withdrawn', 'Expired')
                        )
+                   AND u.tnuserid IS NULL
                    AND u.deleted IS NULL AND (u.lastaccess IS NULL OR u.lastaccess > ?)
                    AND u.bouncing = 0
                    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(u.settings, '$.simplemail')), '') <> 'None'$onlySql
@@ -1087,7 +1100,9 @@ class UnifiedDigestService
 
         $mailed = [];
         foreach ($users as $user) {
-            if (! $user->email_preferred) {
+            // Read once: email_preferred queries users_emails on every read.
+            $email = $user->email_preferred;
+            if (!$email) {
                 continue;
             }
             // A bouncing address, or a member who turned all our mail off, is not mailed, as in the
@@ -1102,7 +1117,7 @@ class UnifiedDigestService
             // leaves rippling_reach_notified unwritten, so if the provider
             // recovers while the post is still inside the reach window the
             // next tick picks this member up again by itself.
-            if ($this->suppressions()->shouldSkip($user->email_preferred, (int) $user->id, 'digest_immediate')) {
+            if ($this->suppressions()->shouldSkip($email, (int) $user->id, 'digest_immediate')) {
                 continue;
             }
             // Distance-preference filter (settings.browseMaxDistance). Deliberately
@@ -1153,7 +1168,7 @@ class UnifiedDigestService
                         $user, $deduped, self::MODE_IMMEDIATE, collect(),
                         matchReason: $matchReasons[(int) $user->id] ?? null
                     ),
-                    $user->email_preferred,
+                    $email,
                     emailType: 'digest_immediate',
                 );
                 if ($writeReachLedger) {
@@ -1947,6 +1962,7 @@ class UnifiedDigestService
         $armFor = function () use ($baseQuery, $exclusions, $gateSql, $gateParams) {
             $q = $baseQuery();
             foreach ($exclusions as [$sql, $params]) {
+                // keep-raw: each exclusion arrives as SQL text from the shared exclusion list.
                 $q->whereRaw($sql, $params);
             }
 
@@ -1979,12 +1995,45 @@ class UnifiedDigestService
             $window->where('messages.arrival', '>=', now()->subDay());
         }
 
-        // Bound the load (see DIGEST_LOAD_CAP): oldest-first + this limit means a member who
-        // is far behind drains their backlog in DIGEST_LOAD_CAP-sized batches across successive
-        // runs (updateDigestTracker advances the cursor past exactly what is returned here)
-        // instead of loading days of posts at once and exhausting memory. Normal daily volume
-        // is well under the cap, so steady-state digests are unchanged.
+        // Bound the load (see DIGEST_LOAD_CAP): oldest-first + this limit means a member whose
+        // cursor is under DIGEST_SKIP_AHEAD_HOURS old drains in DIGEST_LOAD_CAP-sized batches
+        // (updateDigestTracker advances the cursor past exactly what is returned here) instead
+        // of loading days of posts at once and exhausting memory. An older cursor skips ahead,
+        // below. Normal daily volume is well under the cap, so steady-state digests are unchanged.
+        // The cap counts the rows the reach gate holds back as well as the ones it passes, because
+        // both are examined and both are moved past.
         $posts = $window->limit(self::DIGEST_LOAD_CAP)->get();
+
+        // Backlogged: the window from the cursor filled the cap and the cursor is more than
+        // DIGEST_SKIP_AHEAD_HOURS old. Reading on from the cursor would offer days-old posts and
+        // leave the cursor still behind, so skip ahead: take the newest rows of the last
+        // DIGEST_SKIP_AHEAD_HOURS instead. The rows skipped are older than a day and are not
+        // offered. The cursor still only moves forward (updateDigestTracker). A member whose
+        // window is under the cap, or whose cursor is recent, reads exactly as before, and the
+        // immediate mode is not touched.
+        $skipFrom = null;
+        if ($mode !== self::MODE_IMMEDIATE
+            && $tracker->lastmsgdate
+            && $posts->count() >= self::DIGEST_LOAD_CAP
+            && $tracker->lastmsgdate < now()->subHours(self::DIGEST_SKIP_AHEAD_HOURS)) {
+            $skipFrom = now()->subHours(self::DIGEST_SKIP_AHEAD_HOURS);
+            // Leave room for the carried and held-back ids, which are merged in below and share
+            // the cap: otherwise they would push the newest window rows out.
+            $room = max(1, self::DIGEST_LOAD_CAP
+                - count($tracker->carryover ?? []) - count($tracker->held_back ?? []));
+            $posts = $armFor()
+                ->where('messages.arrival', '>=', $skipFrom)
+                ->reorder('messages.arrival', 'desc')
+                ->orderBy('messages.id', 'desc')
+                ->limit($room)
+                ->get()
+                ->reverse()
+                ->values();
+            \Illuminate\Support\Facades\Log::info('Digest window skipped ahead for a backlogged member', [
+                'mode' => $mode,
+                'rows_in_last_window' => $posts->count(),
+            ]);
+        }
 
         // Loading the carried posts is NOT showing them first: newPostsFirst() sinks them below
         // the new posts before the cap is applied, so they only take the room the cap leaves.
@@ -2027,7 +2076,13 @@ class UnifiedDigestService
             ->values();
 
         if ($rows->isEmpty()) {
-            return $none;
+            // Skipped ahead and nothing arrived in the last day: move the cursor to the start of
+            // that day, or it stays behind and every run reads the full window again.
+            return $skipFrom === null ? $none : [
+                'posts' => collect(),
+                'held' => [],
+                'examined' => ['id' => $tracker->lastmsgid, 'arrival' => $skipFrom],
+            ];
         }
 
         // The cursor goes to the newest row examined, held back or not. Anything held back that
@@ -2252,6 +2307,8 @@ class UnifiedDigestService
             }
         }
 
+        $this->primeAuthorMaxMiles(collect($posts)->map(fn ($p) => $p->fromuser));
+
         return $posts->filter(fn ($p) => $this->passesDistancePreference(
             $latlng,
             $p->lat,
@@ -2358,6 +2415,36 @@ class UnifiedDigestService
         }
 
         return $this->authorMaxMilesCache[$fromuser];
+    }
+
+    /**
+     * Fill the authorMaxMiles() memo for every author given with one query, so a digest
+     * with many posts by different people does not look each author up separately.
+     *
+     * @param iterable<int|string|null> $fromusers
+     */
+    private function primeAuthorMaxMiles(iterable $fromusers): void
+    {
+        $missing = [];
+        foreach ($fromusers as $fromuser) {
+            $fromuser = (int) $fromuser;
+            if (!array_key_exists($fromuser, $this->authorMaxMilesCache)) {
+                $missing[$fromuser] = true;
+            }
+        }
+
+        if ($missing === []) {
+            return;
+        }
+
+        $filter = app(DistancePreferenceFilter::class);
+        $authors = User::select('id', 'settings')->whereIn('id', array_keys($missing))->get()->keyBy('id');
+        foreach (array_keys($missing) as $fromuser) {
+            $author = $authors->get($fromuser);
+            $this->authorMaxMilesCache[$fromuser] = $author
+                ? $filter->authorMaxDistanceMiles($author)
+                : (float) DistancePreferenceFilter::DISTANCE_UNLIMITED;
+        }
     }
 
     /**
