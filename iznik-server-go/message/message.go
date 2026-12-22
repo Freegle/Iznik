@@ -3119,14 +3119,27 @@ func handleMessageRestore(c *fiber.Ctx, myid uint64, msgid uint64) error {
 		return fiber.NewError(fiber.StatusForbidden, "Not allowed to restore this message")
 	}
 
+	if lockdown.GateMod(c, myid) {
+		return nil
+	}
+
 	type msgRow struct {
-		Fromuser uint64
-		Deleted  *string
+		Fromuser   uint64
+		Deleted    *string
+		Collection string
 	}
 	var m msgRow
-	db.Table("messages").Select("fromuser, deleted").Where("id = ?", msgid).Scan(&m)
+	db.Table("messages").Select("fromuser, deleted, collection").Where("id = ?", msgid).Scan(&m)
 	if m.Fromuser == 0 {
 		return fiber.NewError(fiber.StatusNotFound, "Message not found")
+	}
+
+	// Restore undoes a take-down, and nothing else. A post its poster deleted, or one a ban or
+	// an account deletion removed, stays gone: restoring it would overrule the poster or the ban.
+	var posterGone int64
+	db.Table("users").Where("id = ? AND (banned IS NOT NULL OR deleted IS NOT NULL)", m.Fromuser).Count(&posterGone)
+	if m.Collection != utils.COLLECTION_REJECTED || posterGone > 0 {
+		return fiber.NewError(fiber.StatusBadRequest, "Only a post that was taken down can be restored")
 	}
 
 	wasDeleted := m.Deleted != nil
@@ -3154,16 +3167,19 @@ func handleMessageRestore(c *fiber.Ctx, myid uint64, msgid uint64) error {
 }
 
 // handleMessageTakeDown implements PATCH /message {action: "TakeDown", reason}.
-// Mirrors App\Services\TakedownService::takeDown() literally: it sets ONLY
-// messages.deleted and appends to messages.contentcheck_reasons (a deduped
-// JSON array) - it does NOT set collection, which stays whatever the caller
-// (content check, judge, or this handler's own earlier state) left it as.
+// Mirrors App\Services\TakedownService::takeDown(): it sets messages.deleted,
+// rejectedat and collection Rejected, and appends to messages.contentcheck_reasons
+// (a deduped JSON array). Rejected is what Restore looks for.
 // See handleMessageRestore for the shared four-caller contract.
 func handleMessageTakeDown(c *fiber.Ctx, myid uint64, msgid uint64, reason *string) error {
 	db := database.DBConn
 
 	if !auth.IsModerator(myid) {
 		return fiber.NewError(fiber.StatusForbidden, "Not allowed to take down this message")
+	}
+
+	if lockdown.GateMod(c, myid) {
+		return nil
 	}
 
 	why := "Taken down by a moderator"
@@ -3204,6 +3220,7 @@ func handleMessageTakeDown(c *fiber.Ctx, myid uint64, msgid uint64, reason *stri
 		Updates(map[string]interface{}{
 			"deleted":              gorm.Expr("NOW()"),
 			"rejectedat":           gorm.Expr("NOW()"),
+			"collection":           utils.COLLECTION_REJECTED,
 			"contentcheck_reasons": string(reasonsJSON),
 		})
 
@@ -3429,6 +3446,12 @@ func DeleteMessageEndpoint(c *fiber.Ctx) error {
 	isMod := fromuser != myid && auth.IsModerator(myid)
 	if fromuser != myid && !isMod {
 		return fiber.NewError(fiber.StatusForbidden, "Not allowed to delete this message")
+	}
+
+	// A moderator deleting someone else's post is a moderator action; a poster deleting their
+	// own is not.
+	if isMod && lockdown.GateMod(c, myid) {
+		return nil
 	}
 
 	// Identical golden to 73672934d660

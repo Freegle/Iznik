@@ -1,11 +1,7 @@
 package dashboard
 
 import (
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
 	"fmt"
-	"sort"
 	"sync"
 	"time"
 )
@@ -88,22 +84,10 @@ func componentTTL(comp string, rangeDays int) time.Duration {
 	return 0
 }
 
-// componentCacheKey identifies one answer. The group scope is hashed rather than listed
-// because a systemwide scope is ~440 ids; sha256 rather than a cheap non-cryptographic hash
-// because a collision here would serve one moderator's groups' figures to another's.
-func componentCacheKey(comp string, groupIDs []uint64, startQ, endQ string, systemwide bool) string {
-	sorted := make([]uint64, len(groupIDs))
-	copy(sorted, groupIDs)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
-
-	h := sha256.New()
-	buf := make([]byte, 8)
-	for _, id := range sorted {
-		binary.BigEndian.PutUint64(buf, id)
-		h.Write(buf)
-	}
-
-	return fmt.Sprintf("%s|%s|%s|%t|%s", comp, startQ, endQ, systemwide, hex.EncodeToString(h.Sum(nil)[:16]))
+// componentCacheKey identifies one answer. Every figure is national, so the component and
+// the range are the whole scope.
+func componentCacheKey(comp string, startQ, endQ string) string {
+	return fmt.Sprintf("%s|%s|%s", comp, startQ, endQ)
 }
 
 // cachedComponent serves comp's answer from cache, joins an identical in-flight

@@ -25,9 +25,6 @@ import (
 // @Tags dashboard
 // @Produce json
 // @Param components query string false "Comma-separated component names"
-// @Param group query integer false "Group ID"
-// @Param systemwide query boolean false "System-wide data"
-// @Param allgroups query boolean false "All moderator groups"
 // @Param start query string false "Start date (default: 30 days ago)"
 // @Param end query string false "End date (default: today)"
 // @Success 200 {object} map[string]interface{}
@@ -77,17 +74,7 @@ func GetDashboard(c *fiber.Ctx) error {
 	startQ := startDate.Format("2006-01-02")
 	endQ := endDate.Format("2006-01-02")
 
-	// Determine group scope.
-	groupID := c.QueryInt("group", 0)
-	systemwide := c.Query("systemwide") == "true" || c.Query("systemwide") == "1"
-	allgroups := c.Query("allgroups") == "true" || c.Query("allgroups") == "1"
-
-	groupIDs := resolveGroupIDs(myid, uint64(groupID), systemwide, allgroups)
-
-	// There are no communities: every figure is national, whatever scope was asked for.
-	systemwide = true
-	_ = allgroups
-	_ = groupID
+	// There are no communities: every figure is national.
 
 	// Moderators are a national pool (for mod-only components).
 	isMod := myid > 0 && auth.IsModerator(myid)
@@ -110,7 +97,7 @@ func GetDashboard(c *fiber.Ctx) error {
 		result := make(map[string]interface{})
 		for _, comp := range strings.Split(components, ",") {
 			comp = strings.TrimSpace(comp)
-			result[comp] = getComponent(comp, groupIDs, startQ, endQ, systemwide, isMod)
+			result[comp] = getComponent(comp, startQ, endQ, isMod)
 		}
 		return c.JSON(fiber.Map{
 			"ret":        0,
@@ -131,7 +118,7 @@ func GetDashboard(c *fiber.Ctx) error {
 		defer cancel()
 		bdb := db.WithContext(ctx)
 		var msgCount int64
-		if ids, ok := scopedMessageIDs(bdb, groupIDs, startQ, endQ); ok {
+		if ids, ok := scopedMessageIDs(bdb, startQ, endQ); ok {
 			if n, ok := countMessagesByID(bdb, ids, "", "", false); ok {
 				msgCount = n
 			}
@@ -152,33 +139,33 @@ func GetDashboard(c *fiber.Ctx) error {
 	})
 }
 
-func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwide, isMod bool) interface{} {
+func getComponent(comp string, startQ, endQ string, isMod bool) interface{} {
 	// The moderator checks stay OUTSIDE the cache below: a non-moderator must never reach
 	// a cached moderator-only answer, and returning before compute is set guarantees it.
 	var compute func() interface{}
 
 	switch comp {
 	case "RecentCounts":
-		compute = func() interface{} { return getRecentCounts(groupIDs, startQ, endQ) }
+		compute = func() interface{} { return getRecentCounts(startQ, endQ) }
 	case "PopularPosts":
 		compute = func() interface{} { return getPopularPosts(startQ, endQ) }
 	case "UsersPosting":
 		if !isMod {
 			return nil
 		}
-		compute = func() interface{} { return getUsersPosting(groupIDs, startQ, endQ) }
+		compute = func() interface{} { return getUsersPosting(startQ, endQ) }
 	case "UsersReplying":
 		if !isMod {
 			return nil
 		}
-		compute = func() interface{} { return getUsersReplying(groupIDs, startQ, endQ) }
+		compute = func() interface{} { return getUsersReplying(startQ, endQ) }
 	case "ModeratorsActive":
 		if !isMod {
 			return nil
 		}
-		compute = func() interface{} { return getModeratorsActive(groupIDs) }
+		compute = func() interface{} { return getModeratorsActive() }
 	case "MessageBreakdown":
-		compute = func() interface{} { return getMessageBreakdown(groupIDs, startQ, endQ) }
+		compute = func() interface{} { return getMessageBreakdown(startQ, endQ) }
 	case "Activity", "Replies", "ApprovedMessageCount",
 		"Weight", "Outcomes", "ActiveUsers", "ApprovedMemberCount":
 		// ApprovedMemberCount (community member counts) is public — group size is
@@ -188,14 +175,14 @@ func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwid
 		if modOnly && !isMod {
 			return nil
 		}
-		compute = func() interface{} { return getStatsTimeSeries(comp, groupIDs, startQ, endQ) }
+		compute = func() interface{} { return getStatsTimeSeries(comp, startQ, endQ) }
 	case "Donations":
-		compute = func() interface{} { return getDonations(groupIDs, startQ, endQ, systemwide) }
+		compute = func() interface{} { return getDonations(startQ, endQ) }
 	case "Happiness":
 		if !isMod {
 			return nil
 		}
-		compute = func() interface{} { return getHappiness(groupIDs, startQ, endQ, systemwide) }
+		compute = func() interface{} { return getHappiness(startQ, endQ) }
 	case "DiscourseTopics":
 		if !isMod {
 			return nil
@@ -211,7 +198,7 @@ func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwid
 	if ttl <= 0 {
 		return compute()
 	}
-	return cachedComponent(componentCacheKey(comp, groupIDs, startQ, endQ, systemwide), ttl, compute)
+	return cachedComponent(componentCacheKey(comp, startQ, endQ), ttl, compute)
 }
 
 // rangeDaysBetween is how many days the requested dashboard range spans, used only to pick
@@ -232,7 +219,7 @@ func rangeDaysBetween(startQ, endQ string) int {
 	return days
 }
 
-func getRecentCounts(groupIDs []uint64, startQ, endQ string) map[string]int64 {
+func getRecentCounts(startQ, endQ string) map[string]int64 {
 	db := database.DBConn
 	result := map[string]int64{"newmembers": 0, "newmessages": 0}
 
@@ -244,7 +231,7 @@ func getRecentCounts(groupIDs []uint64, startQ, endQ string) map[string]int64 {
 	ctx, cancel := context.WithTimeout(context.Background(), dashboardDeadline)
 	defer cancel()
 	bdb := db.WithContext(ctx)
-	if ids, ok := scopedMessageIDs(bdb, groupIDs, startQ, endQ); ok {
+	if ids, ok := scopedMessageIDs(bdb, startQ, endQ); ok {
 		if n, ok := countMessagesByID(bdb, ids, startQ, endQ, true); ok {
 			newmessages = n
 		}
@@ -268,12 +255,12 @@ func getRecentCounts(groupIDs []uint64, startQ, endQ string) map[string]int64 {
 // counts in application code, exactly as getUsersReplying already did. The IN-subquery
 // deduplicated msgids, so scopedMessageIDs' DISTINCT set (no multiplicity) preserves the old
 // counts for crossposted messages.
-func getUsersPosting(groupIDs []uint64, startQ, endQ string) []map[string]interface{} {
+func getUsersPosting(startQ, endQ string) []map[string]interface{} {
 	ctx, cancel := context.WithTimeout(context.Background(), dashboardDeadline)
 	defer cancel()
 	db := database.DBConn.WithContext(ctx)
 
-	ids, ok := scopedMessageIDs(db, groupIDs, startQ, endQ)
+	ids, ok := scopedMessageIDs(db, startQ, endQ)
 	if !ok || len(ids) == 0 {
 		return []map[string]interface{}{}
 	}
@@ -387,7 +374,7 @@ func arrivalWindows(startQ, endQ string) []arrivalWindow {
 // mg-join side of the replaced COUNT(DISTINCT messages.id) statements. ok=false if any window's
 // query failed (callers then fail empty/zero, matching the replaced statements' error
 // behaviour).
-func scopedMessageIDs(db *gorm.DB, groupIDs []uint64, startQ, endQ string) ([]uint64, bool) {
+func scopedMessageIDs(db *gorm.DB, startQ, endQ string) ([]uint64, bool) {
 	seen := make(map[uint64]struct{})
 	ids := []uint64{}
 
@@ -434,7 +421,7 @@ func countMessagesByID(db *gorm.DB, ids []uint64, startQ, endQ string, arrivalFi
 	return total, true
 }
 
-func getUsersReplying(groupIDs []uint64, startQ, endQ string) []map[string]interface{} {
+func getUsersReplying(startQ, endQ string) []map[string]interface{} {
 	ctx, cancel := context.WithTimeout(context.Background(), dashboardDeadline)
 	defer cancel()
 	db := database.DBConn.WithContext(ctx)
@@ -442,7 +429,7 @@ func getUsersReplying(groupIDs []uint64, startQ, endQ string) []map[string]inter
 	// Step 1: which messages got replies in scope, and how many of the selected groups each one
 	// matched (a message crossposted to k of them counts k times below, matching the old single
 	// JOIN's behaviour of producing one row per (chat_message, messages_groups) match).
-	multiplicity := repliedMessageMultiplicity(db, groupIDs, startQ, endQ)
+	multiplicity := repliedMessageMultiplicity(db, startQ, endQ)
 	if len(multiplicity) == 0 {
 		return []map[string]interface{}{}
 	}
@@ -472,7 +459,7 @@ func getUsersReplying(groupIDs []uint64, startQ, endQ string) []map[string]inter
 // per-window MULTIPLICITY: a message crossposted to k of the selected groups counts k times,
 // matching the old single JOIN's behaviour of producing one row per (chat_message,
 // messages_groups) match.
-func repliedMessageMultiplicity(db *gorm.DB, groupIDs []uint64, startQ, endQ string) map[uint64]int {
+func repliedMessageMultiplicity(db *gorm.DB, startQ, endQ string) map[uint64]int {
 	multiplicity := make(map[uint64]int)
 
 	for _, w := range arrivalWindows(startQ, endQ) {
@@ -599,7 +586,7 @@ func topUserCounts(totals map[uint64]int, limit int) []userCount {
 	return users
 }
 
-func getModeratorsActive(groupIDs []uint64) []map[string]interface{} {
+func getModeratorsActive() []map[string]interface{} {
 	db := database.DBConn
 
 	type ModRow struct {
@@ -654,7 +641,7 @@ func getModeratorsActive(groupIDs []uint64) []map[string]interface{} {
 // getMessageBreakdown returns {Offer: count, Wanted: count} summary from the stats table.
 // The breakdown column contains JSON like {"Offer":10,"Wanted":5} per group/date row.
 // We parse each and sum the Offer/Wanted totals.
-func getMessageBreakdown(groupIDs []uint64, startQ, endQ string) map[string]int64 {
+func getMessageBreakdown(startQ, endQ string) map[string]int64 {
 	db := database.DBConn
 
 	type BreakdownRow struct {
@@ -682,7 +669,7 @@ func getMessageBreakdown(groupIDs []uint64, startQ, endQ string) map[string]int6
 }
 
 // getStatsTimeSeries reads from the pre-computed stats table.
-func getStatsTimeSeries(component string, groupIDs []uint64, startQ, endQ string) []map[string]interface{} {
+func getStatsTimeSeries(component string, startQ, endQ string) []map[string]interface{} {
 	db := database.DBConn
 
 	// Map component names to stats table types.
@@ -729,7 +716,7 @@ func getStatsTimeSeries(component string, groupIDs []uint64, startQ, endQ string
 	return result
 }
 
-func getDonations(groupIDs []uint64, startQ, endQ string, systemwide bool) []map[string]interface{} {
+func getDonations(startQ, endQ string) []map[string]interface{} {
 	db := database.DBConn
 
 	type DonRow struct {
@@ -738,14 +725,12 @@ func getDonations(groupIDs []uint64, startQ, endQ string, systemwide bool) []map
 	}
 
 	var rows []DonRow
-	if systemwide {
-		db.Table("users_donations").
-			Select("SUM(GrossAmount) AS count, DATE(timestamp) AS date").
-			Where("timestamp >= ? AND timestamp <= ?", startQ, endQ).
-			Group("date").
-			Order("date ASC").
-			Scan(&rows)
-	}
+	db.Table("users_donations").
+		Select("SUM(GrossAmount) AS count, DATE(timestamp) AS date").
+		Where("timestamp >= ? AND timestamp <= ?", startQ, endQ).
+		Group("date").
+		Order("date ASC").
+		Scan(&rows)
 
 	result := make([]map[string]interface{}, len(rows))
 	for i, r := range rows {
@@ -761,29 +746,10 @@ func getDonations(groupIDs []uint64, startQ, endQ string, systemwide bool) []map
 // declares them.
 var happinessTypes = []string{"Happy", "Fine", "Unhappy"}
 
-// getHappiness returns the Happy/Fine/Unhappy histogram for the range.
-//
-// A rating is one member's view of how their post went, so it is ONE vote however many
-// groups the post touched. Getting that wrong is what the old query did: it joined
-// messages_outcomes to messages_groups and counted the join rows, so every rating was
-// multiplied by the number of group rows the post had - including the rows rippling
-// creates as a post spreads. Measured against production over the last 90 days, that
-// counted 110,885 where there were 25,715 ratings: an overcount of more than four
-// times, and one that grew as rippling reached further.
-//
-// Counting distinct messages_outcomes rows fixes it. Restricting the join to native
-// rows (rippled_in = 0) keeps a post attributed to the group it was posted on, which is
-// what makes a per-group dashboard mean anything; the DISTINCT is what stops a
-// crossposted or rippled post voting more than once.
-//
-// This deliberately does NOT read the nightly stats rollup. Those rows are per group,
-// so summing them across a moderator's groups reintroduces exactly the multiplication
-// being removed - a post on two of their groups would count twice. Other components can
-// sum that rollup because their figures are per-group by definition; happiness is not.
-// The repeat cost is handled by the component cache instead: measured at 5.6s for a
-// systemwide year on production, which is paid once per scope per cache window rather
-// than on every dashboard load.
-func getHappiness(groupIDs []uint64, startQ, endQ string, systemwide bool) []map[string]interface{} {
+// getHappiness returns the Happy/Fine/Unhappy histogram for the range. A rating is one
+// member's view of how their post went, so it is one vote. It reads messages_outcomes rather
+// than the nightly stats rollup; the repeat cost is handled by the component cache.
+func getHappiness(startQ, endQ string) []map[string]interface{} {
 	// Every other component that was slow enough to need caching also bounds itself, so
 	// that one stuck query can't hold up the request. That matters more now they share
 	// results: callers asking for the same figures wait on the first one to finish
@@ -804,13 +770,9 @@ func getHappiness(groupIDs []uint64, startQ, endQ string, systemwide bool) []map
 		Where("messages_outcomes.timestamp >= ? AND messages_outcomes.timestamp < ? AND messages_outcomes.happiness IS NOT NULL",
 			startQ, endQ)
 
-	if systemwide {
-		// Nothing to narrow by, so don't bring in the listings table at all. Each rating
-		// is one row here already, so a plain count is right and no de-duplicating is
-		// needed. It also means a rating still counts when the post it was left on has
-		// since been deleted or moved between communities, which the join would drop.
-		q = q.Select("COUNT(*) AS count, messages_outcomes.happiness")
-	}
+	// Each rating is one row here, so a plain count is right and no de-duplicating is needed.
+	// A rating still counts when the post it was left on has since been deleted.
+	q = q.Select("COUNT(*) AS count, messages_outcomes.happiness")
 
 	q.Group("messages_outcomes.happiness").Scan(&rows)
 
@@ -875,12 +837,6 @@ func getDiscourseTopics() interface{} {
 
 	// Return the raw JSON string directly to the caller.
 	return string(body)
-}
-
-// resolveGroupIDs determines which groups to query based on parameters.
-func resolveGroupIDs(myid uint64, groupID uint64, systemwide, allgroups bool) []uint64 {
-	// There are no communities: every dashboard figure is national, so there is no scope list.
-	return []uint64{}
 }
 
 func parseRelativeDate(s string) time.Time {

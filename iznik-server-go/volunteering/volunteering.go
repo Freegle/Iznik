@@ -431,6 +431,11 @@ func Update(c *fiber.Ctx) error {
 		return nil
 	}
 
+	// An owner's change to the words, links, place or reach of an approved item is checked
+	// again, as a new item is. The automatic check in the batch takes it to an outcome.
+	recheckCols := append(localreach.RecheckColumns, "online", "timecommitment")
+	before := localreach.Snapshot(db, "volunteering", req.ID, recheckCols)
+
 	// Update settable attributes
 	if req.Title != nil {
 		db.Table("volunteering").Where("id = ?", req.ID).Update("title", *req.Title)
@@ -446,7 +451,8 @@ func Update(c *fiber.Ctx) error {
 			return err
 		}
 	}
-	if req.Pending != nil {
+	// Only a moderator approves or holds an item; its owner cannot approve their own.
+	if req.Pending != nil && auth.IsModerator(myid) {
 		// Approving out of moderation is terminal, so clear the hold with it rather
 		// than leaving the opportunity pinned as "Held" forever.
 		if *req.Pending {
@@ -481,6 +487,8 @@ func Update(c *fiber.Ctx) error {
 	if req.Timecommitment != nil {
 		db.Table("volunteering").Where("id = ?", req.ID).Update("timecommitment", *req.Timecommitment)
 	}
+
+	localreach.RecheckAfterOwnerEdit(db, "volunteering", req.ID, recheckCols, before, auth.IsModerator(myid))
 
 	// Process action
 	switch req.Action {

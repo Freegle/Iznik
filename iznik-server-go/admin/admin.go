@@ -592,17 +592,50 @@ func PatchAdmin(c *fiber.Ctx) error {
 		}
 	}
 
-	// Sending to the whole country is for Support and Admin, as an ADMIN with no community was
-	// when there were communities.
-	if req.National != nil && *req.National && !auth.IsAdminOrSupport(myid) {
-		return fiber.NewError(fiber.StatusForbidden, "Only Support or Admin can send an ADMIN to the whole country")
+	var stored struct {
+		National     bool
+		Lat          *float64
+		Lng          *float64
+		Reachminutes *int
+		Sendafter    *string
+		Pending      bool
 	}
-	if req.Pending != nil && !*req.Pending {
-		var stored struct {
-			National bool
-			Lat      *float64
+	db.Table("admins").
+		Select("national, lat, lng, reachminutes, DATE_FORMAT(sendafter, '%Y-%m-%d %H:%i:%s') AS sendafter, pending").
+		Where("id = ?", req.ID).Scan(&stored)
+
+	// Sending to the whole country is for Support and Admin, as an ADMIN with no community was
+	// when there were communities. So is any change to one that goes to the whole country:
+	// otherwise a moderator could rewrite it after Support approved it.
+	if ((req.National != nil && *req.National) || stored.National) && !auth.IsAdminOrSupport(myid) {
+		return fiber.NewError(fiber.StatusForbidden, "Only Support or Admin can change an ADMIN to the whole country")
+	}
+
+	// An approved ADMIN whose content, link, audience or send time changes goes back to pending,
+	// so it is approved again (and, with a designed version, tested again) before it is sent.
+	// The same request may approve it again, and then the checks below apply.
+	// A request that sends the same values again changes nothing and leaves it approved.
+	floatChanged := func(in, was *float64) bool { return in != nil && (was == nil || *in != *was) }
+	sendafterChanged := false
+	if sendafterSet {
+		was := ""
+		if stored.Sendafter != nil {
+			was = *stored.Sendafter
 		}
-		db.Table("admins").Select("national, lat").Where("id = ?", req.ID).Scan(&stored)
+		now, _ := sendafterVal.(string)
+		sendafterChanged = now != was
+	}
+	changed := approvedContent(db, req) != storedContent(db, req.ID) ||
+		(req.National != nil && *req.National != stored.National) ||
+		floatChanged(req.Lat, stored.Lat) || floatChanged(req.Lng, stored.Lng) ||
+		(req.Reachminutes != nil && (stored.Reachminutes == nil || *req.Reachminutes != *stored.Reachminutes)) ||
+		sendafterChanged
+	if !stored.Pending && req.Pending == nil && changed {
+		back := true
+		req.Pending = &back
+	}
+
+	if req.Pending != nil && !*req.Pending {
 		national := stored.National
 		if req.National != nil {
 			national = *req.National

@@ -69,6 +69,10 @@ const (
 	// ProcessBackgroundTasksCommand: support:first-pass in iznik-batch takes it, runs the AI first pass
 	// and mails Support.
 	TaskReferToSupport = "refer_to_support"
+
+	// TaskTellNewsfeedPoster tells a member that their ChitChat post was hidden after reports
+	// (data: newsfeedid). Queued by newsfeed.hideOnReports.
+	TaskTellNewsfeedPoster = "tell_newsfeed_poster"
 )
 
 // QueueTask inserts a task into the background_tasks table for async processing by iznik-batch.

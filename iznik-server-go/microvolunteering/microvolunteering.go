@@ -179,17 +179,20 @@ func GetChallenge(c *fiber.Ctx) error {
 		})
 	}
 
-	// Don't offer challenges to declined/excluded users
-	if trustLevel == TrustDeclined || trustLevel == TrustExcluded {
+	// Experiment: a graded task, whose answer other members have already settled. The
+	// reply gate asks for one of these and nothing else. It is the gate's check, not
+	// volunteering, so a member who declined to volunteer is still given it.
+	if c.Query("graded") == "1" || c.Query("graded") == "true" {
+		if trustLevel != TrustExcluded {
+			if challenge := getGradedMessageChallenge(db, userID); challenge != nil {
+				return c.JSON(challenge)
+			}
+		}
 		return c.JSON(fiber.Map{})
 	}
 
-	// Experiment: a graded task, whose answer other members have already settled. The
-	// reply gate asks for one of these and nothing else.
-	if c.Query("graded") == "1" || c.Query("graded") == "true" {
-		if challenge := getGradedMessageChallenge(db, userID); challenge != nil {
-			return c.JSON(challenge)
-		}
+	// Don't offer challenges to declined/excluded users
+	if trustLevel == TrustDeclined || trustLevel == TrustExcluded {
 		return c.JSON(fiber.Map{})
 	}
 
@@ -646,9 +649,12 @@ func PostResponse(c *fiber.Ctx) error {
 				comments = *req.Comments
 			}
 
+			// The time is the time of the latest answer, so a repeat report made after a
+			// restore counts: reports from before the post's last take-down do not.
 			db.Table("microactions").Clauses(clause.OnConflict{
 				DoUpdates: clause.Assignments(map[string]interface{}{
 					"result": response, "comments": comments, "version": Version, "msgcategory": msgcategory,
+					"timestamp": gorm.Expr("NOW()"),
 				}),
 			}).Create(map[string]interface{}{
 				"actiontype":     ChallengeCheckMessage,

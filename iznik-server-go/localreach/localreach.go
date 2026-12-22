@@ -11,6 +11,8 @@
 package localreach
 
 import (
+	"fmt"
+
 	"github.com/freegle/iznik-server-go/density"
 	"github.com/freegle/iznik-server-go/town"
 	"github.com/freegle/iznik-server-go/user"
@@ -153,4 +155,28 @@ func Update(db *gorm.DB, table, ownerColumn string, id uint64, lat, lng *float64
 func Near(table string, lat, lng, miles float64) (string, []interface{}) {
 	return table + ".lat IS NOT NULL AND " + distanceSQL(table) + " <= ?",
 		[]interface{}{lat, lng, lat, miles}
+}
+
+// RecheckColumns are the columns of an event or volunteering item whose change by its owner
+// means the item is checked again: the words, the links, the place and the reach. reachmiles
+// is left out because routing can answer slightly differently for the same place.
+var RecheckColumns = []string{"title", "location", "contactname", "contactphone", "contactemail", "contacturl",
+	"description", "lat", "lng", "reachminutes"}
+
+// Snapshot reads cols of one row as a string that two reads can be compared by, so a caller can
+// tell whether an edit changed anything.
+func Snapshot(db *gorm.DB, table string, id uint64, cols []string) string {
+	row := map[string]interface{}{}
+	db.Table(table).Select(cols).Where("id = ?", id).Take(&row)
+	return fmt.Sprint(row)
+}
+
+// RecheckAfterOwnerEdit sets an approved item back to pending when its owner (not a moderator)
+// changed what before records, so the automatic check looks at it again. An edit that changed
+// nothing leaves it approved.
+func RecheckAfterOwnerEdit(db *gorm.DB, table string, id uint64, cols []string, before string, byModerator bool) {
+	if byModerator || Snapshot(db, table, id, cols) == before {
+		return
+	}
+	db.Table(table).Where("id = ? AND pending = 0", id).Update("pending", 1)
 }

@@ -472,7 +472,6 @@ func SetupRoutes(app *fiber.App) {
 		// @Tags dashboard
 		// @Produce json
 		// @Param components query string false "Comma-separated component names"
-		// @Param group query integer false "Group ID"
 		// @Success 200 {object} map[string]interface{}
 		rg.Get("/dashboard", dashboard.GetDashboard)
 

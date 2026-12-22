@@ -15,32 +15,13 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestComponentCacheKey_SameScopeSameKeyRegardlessOfGroupOrder(t *testing.T) {
-	// resolveGroupIDs returns whatever order the DB hands back, so two loads by the same
-	// moderator must not miss the cache just because the rows came back differently.
-	a := componentCacheKey("UsersReplying", []uint64{7, 3, 91}, "2026-01-01", "2026-02-01", false)
-	b := componentCacheKey("UsersReplying", []uint64{91, 7, 3}, "2026-01-01", "2026-02-01", false)
-	assert.Equal(t, a, b)
-}
+func TestComponentCacheKey_ComponentAndRangeSeparate(t *testing.T) {
+	base := componentCacheKey("UsersReplying", "2026-01-01", "2026-02-01")
 
-func TestComponentCacheKey_DifferentGroupsDifferentKey(t *testing.T) {
-	// The important one: one moderator's groups must never key to another's.
-	a := componentCacheKey("UsersReplying", []uint64{1, 2}, "2026-01-01", "2026-02-01", false)
-	b := componentCacheKey("UsersReplying", []uint64{1, 3}, "2026-01-01", "2026-02-01", false)
-	assert.NotEqual(t, a, b)
-
-	// A subset must differ from its superset too.
-	c := componentCacheKey("UsersReplying", []uint64{1}, "2026-01-01", "2026-02-01", false)
-	assert.NotEqual(t, a, c)
-}
-
-func TestComponentCacheKey_ComponentRangeAndScopeAllSeparate(t *testing.T) {
-	base := componentCacheKey("UsersReplying", []uint64{1}, "2026-01-01", "2026-02-01", false)
-
-	assert.NotEqual(t, base, componentCacheKey("UsersPosting", []uint64{1}, "2026-01-01", "2026-02-01", false))
-	assert.NotEqual(t, base, componentCacheKey("UsersReplying", []uint64{1}, "2026-01-02", "2026-02-01", false))
-	assert.NotEqual(t, base, componentCacheKey("UsersReplying", []uint64{1}, "2026-01-01", "2026-02-02", false))
-	assert.NotEqual(t, base, componentCacheKey("UsersReplying", []uint64{1}, "2026-01-01", "2026-02-01", true))
+	assert.Equal(t, base, componentCacheKey("UsersReplying", "2026-01-01", "2026-02-01"))
+	assert.NotEqual(t, base, componentCacheKey("UsersPosting", "2026-01-01", "2026-02-01"))
+	assert.NotEqual(t, base, componentCacheKey("UsersReplying", "2026-01-02", "2026-02-01"))
+	assert.NotEqual(t, base, componentCacheKey("UsersReplying", "2026-01-01", "2026-02-02"))
 }
 
 func TestComponentTTL_WidensWithRange(t *testing.T) {

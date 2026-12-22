@@ -2847,33 +2847,6 @@ func MayNotMergeMessage(myid uint64) string {
 	return "You can only merge two accounts if neither is a Support or Admin account. Ask Support to merge these two."
 }
 
-// MayMergeSidesSQL is MayMergeAccounts as a SQL condition on the users rows aliased a and b, with its
-// bind arguments. A list that offers merges (Related Members, and the counts on its badges) uses it so
-// that it only offers a merge the server will then allow. Keep the two in step: a test checks they
-// agree.
-func MayMergeSidesSQL(myid uint64, a, b string) (string, []interface{}) {
-	var mine string
-	database.DBConn.Table("users").Where("id = ?", myid).Limit(1).Pluck("systemrole", &mine)
-
-	if mine == utils.SYSTEMROLE_ADMIN {
-		return "1 = 1", nil
-	}
-
-	if systemRoleRank(mine) < systemRoleRank(utils.SYSTEMROLE_MODERATOR) {
-		return "1 = 0", nil
-	}
-
-	// Neither account may hold a higher system role than the person merging.
-	allowed := []string{}
-	for _, r := range []string{utils.SYSTEMROLE_USER, utils.SYSTEMROLE_MODERATOR, utils.SYSTEMROLE_SUPPORT} {
-		if systemRoleRank(r) <= systemRoleRank(mine) {
-			allowed = append(allowed, r)
-		}
-	}
-
-	return "(" + a + ".systemrole IN ? AND " + b + ".systemrole IN ?)", []interface{}{allowed, allowed}
-}
-
 // handleMerge merges user id1 (discard) into user id2 (keep).
 // UI text: "merge FROM the first user INTO the second user" → id1=discard, id2=keep.
 // Moderators (including Admin/Support) can merge.

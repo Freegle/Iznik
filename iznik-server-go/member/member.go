@@ -7,6 +7,7 @@ import (
 
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/lockdown"
 	"github.com/freegle/iznik-server-go/log"
 	"github.com/freegle/iznik-server-go/message"
 	"github.com/freegle/iznik-server-go/user"
@@ -180,6 +181,33 @@ type banRequest struct {
 	Reason string `json:"reason"`
 }
 
+// memberTarget is the account a ban, unban or posting status change acts on.
+type memberTarget struct {
+	ID         uint64
+	Systemrole string
+	Bannedby   *uint64
+}
+
+// mayActOn applies the rules every ban, unban and posting status change shares: never on
+// yourself, the account must exist, and only an Admin acts on a Moderator, Support or Admin
+// account.
+func mayActOn(db *gorm.DB, myid uint64, id uint64) (memberTarget, error) {
+	var target memberTarget
+	if id == myid {
+		return target, fiber.NewError(fiber.StatusBadRequest, "You cannot do this to your own account")
+	}
+	if err := db.Table("users").Select("id, systemrole, bannedby").Where("id = ? AND deleted IS NULL", id).Scan(&target).Error; err != nil {
+		return target, fiber.NewError(fiber.StatusInternalServerError, "Database error looking up member")
+	}
+	if target.ID == 0 {
+		return target, fiber.NewError(fiber.StatusNotFound, "Member not found")
+	}
+	if target.Systemrole != utils.SYSTEMROLE_USER && !auth.IsAdmin(myid) {
+		return target, fiber.NewError(fiber.StatusForbidden, "Only an admin can do this to a moderator, support or admin account")
+	}
+	return target, nil
+}
+
 // BanMember handles POST /modtools/members/:id/ban.
 //
 // @Summary Ban a member
@@ -198,6 +226,10 @@ func BanMember(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusForbidden, "Must be a moderator")
 	}
 
+	if lockdown.GateMod(c, myid) {
+		return nil
+	}
+
 	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid id")
@@ -206,25 +238,10 @@ func BanMember(c *fiber.Ctx) error {
 	var req banRequest
 	_ = c.BodyParser(&req)
 
-	if id == myid {
-		return fiber.NewError(fiber.StatusBadRequest, "You cannot ban yourself")
-	}
-
 	db := database.DBConn
 
-	// The member must exist, and only an Admin may ban a Moderator, Support or Admin account.
-	var target struct {
-		ID         uint64
-		Systemrole string
-	}
-	if err := db.Table("users").Select("id, systemrole").Where("id = ? AND deleted IS NULL", id).Scan(&target).Error; err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, "Database error looking up member")
-	}
-	if target.ID == 0 {
-		return fiber.NewError(fiber.StatusNotFound, "Member not found")
-	}
-	if target.Systemrole != utils.SYSTEMROLE_USER && !auth.IsAdmin(myid) {
-		return fiber.NewError(fiber.StatusForbidden, "Only an admin can ban a moderator, support or admin account")
+	if _, err := mayActOn(db, myid, id); err != nil {
+		return err
 	}
 
 	// The ban and the withdrawal of the member's posts stand or fall together. A ban stops
@@ -278,12 +295,25 @@ func UnbanMember(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusForbidden, "Must be a moderator")
 	}
 
+	if lockdown.GateMod(c, myid) {
+		return nil
+	}
+
 	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid id")
 	}
 
 	db := database.DBConn
+
+	target, err := mayActOn(db, myid, id)
+	if err != nil {
+		return err
+	}
+	// A ban an Admin made is lifted only by an Admin.
+	if target.Bannedby != nil && *target.Bannedby != myid && auth.IsAdmin(*target.Bannedby) && !auth.IsAdmin(myid) {
+		return fiber.NewError(fiber.StatusForbidden, "Only an admin can lift a ban an admin made")
+	}
 
 	db.Table("users").Where("id = ?", id).
 		Updates(map[string]interface{}{
@@ -323,6 +353,10 @@ func PatchMember(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusForbidden, "Must be a moderator")
 	}
 
+	if lockdown.GateMod(c, myid) {
+		return nil
+	}
+
 	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid id")
@@ -345,6 +379,10 @@ func PatchMember(c *fiber.Ctx) error {
 	}
 
 	db := database.DBConn
+
+	if _, err := mayActOn(db, myid, id); err != nil {
+		return err
+	}
 
 	db.Table("users").Where("id = ?", id).Update("postingstatus", *req.Postingstatus)
 

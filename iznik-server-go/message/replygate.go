@@ -1,4 +1,4 @@
-package chat
+package message
 
 import (
 	"os"
@@ -19,8 +19,8 @@ import (
 // answer on a post is final, but the gate is a two-way choice: a member who answers settled
 // posts one after another passes by chance about every second post. It raises the cost of a
 // scripted run of replies; it does not stop one. Nobody has to be there for it to work. A
-// member who cannot be given a task (none settled nearby, no known location, asked not to be
-// asked, lockdown) is not gated.
+// member who cannot be given a task (none settled nearby, no known location, excluded by a
+// moderator, lockdown) is not gated. Declining to volunteer does not lift it.
 
 // ReplyGateAfter is how many replies a member may send in a day before the gate applies.
 // Unset, or anything that isn't a valid non-negative number, defaults to 5. An explicit 0
@@ -45,6 +45,9 @@ const ReplyGateStatus = 428
 // refusal apart from any other.
 const ReplyGateMessage = "reply_gate"
 
+// Every way of replying to a post asks the same question here: the chat reply, bulk interest
+// and the AMP digest reply.
+
 // repliesToday counts the distinct posts the member has replied to in the last day. Reports
 // also carry a refmsgid but live in User2Mod rooms, so the room type keeps them out.
 func repliesToday(db *gorm.DB, userid uint64) int64 {
@@ -59,8 +62,8 @@ func repliesToday(db *gorm.DB, userid uint64) int64 {
 	return n
 }
 
-// replyGateBlocks says whether this reply must wait for a graded pass.
-func replyGateBlocks(db *gorm.DB, userid uint64) bool {
+// ReplyGateBlocks says whether this reply must wait for a graded pass.
+func ReplyGateBlocks(db *gorm.DB, userid uint64) bool {
 	after := ReplyGateAfter()
 	if after == 0 {
 		return false

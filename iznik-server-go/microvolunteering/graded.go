@@ -10,23 +10,36 @@ import (
 //
 // A graded task is a CheckMessage task on a post whose verdict other members have already
 // settled, so the answer can be marked. It is what a frequent replier has to get right
-// before the next reply is accepted (see chat.ReplyGateAfter). Nobody has to be there: the
+// before the next reply is accepted (see message.ReplyGateAfter). Nobody has to be there: the
 // answer key is the quorum that already exists.
 
 // GradedWindowHours is how long a correct answer keeps the reply gate open.
 const GradedWindowHours = 24
 
-// SettledVerdict returns "Approve" or "Reject" when at least ApprovalQuorum other members
-// agree on the post, or "" when they do not. The member being graded is excluded, so their
-// own answer can never settle the post they are answering about.
+// SettledVerdict returns "Approve" or "Reject" when at least ApprovalQuorum other eligible
+// members agree on the post, or "" when they do not. The member being graded is excluded, so
+// their own answer can never settle the post they are answering about. A voter counts only
+// when they are not banned or deleted and are not linked to the poster or to the member being
+// graded, the same exclusions as the batch's ReportResolutionService::eligibleReporters, so a
+// set of linked accounts cannot write the answer key for each other.
 func SettledVerdict(db *gorm.DB, msgid uint64, excludeUser uint64) string {
-	var approves, rejects int64
-	db.Table("microactions").
-		Where("actiontype = ? AND msgid = ? AND userid <> ? AND result = ?", ChallengeCheckMessage, msgid, excludeUser, "Approve").
-		Count(&approves)
-	db.Table("microactions").
-		Where("actiontype = ? AND msgid = ? AND userid <> ? AND result = ?", ChallengeCheckMessage, msgid, excludeUser, "Reject").
-		Count(&rejects)
+	var fromuser uint64
+	db.Table("messages").Select("COALESCE(fromuser, 0)").Where("id = ?", msgid).Scan(&fromuser)
+
+	count := func(result string) int64 {
+		var n int64
+		db.Table("microactions").
+			Joins("INNER JOIN users voter ON voter.id = microactions.userid AND voter.deleted IS NULL AND voter.banned IS NULL").
+			Where("microactions.actiontype = ? AND microactions.msgid = ? AND microactions.userid <> ? AND microactions.result = ?",
+				ChallengeCheckMessage, msgid, excludeUser, result).
+			Where("NOT EXISTS (SELECT 1 FROM users_related ur WHERE "+
+				"(ur.user1 = microactions.userid AND ur.user2 IN (?, ?)) OR (ur.user2 = microactions.userid AND ur.user1 IN (?, ?)))",
+				fromuser, excludeUser, fromuser, excludeUser).
+			Count(&n)
+		return n
+	}
+	approves := count("Approve")
+	rejects := count("Reject")
 
 	quorum := int64(ApprovalQuorum)
 	switch {
@@ -75,8 +88,8 @@ func HasRecentGradedPass(db *gorm.DB, userid uint64) bool {
 }
 
 // GradedChallengeAvailable says whether the graded endpoint would offer this member a task
-// right now. It is false while mods or posts are locked down, for a member who has asked not to
-// be asked, and when no settled post is near them. The reply gate lets the reply through in
+// right now. It is false while mods or posts are locked down, for a member a moderator excluded
+// from micro-volunteering, and when no settled post is near them. The reply gate lets the reply through in
 // those cases: the member has no way to pass it.
 func GradedChallengeAvailable(db *gorm.DB, userID uint64) bool {
 	if lockdown.Held("mods") || lockdown.Held("posts") {
@@ -87,7 +100,8 @@ func GradedChallengeAvailable(db *gorm.DB, userID uint64) bool {
 		Where("id = ?", userID).Scan(&trustLevel).Error; err != nil {
 		return false
 	}
-	if trustLevel == TrustDeclined || trustLevel == TrustExcluded {
+	// Declining to volunteer does not exempt anybody: the check is the gate's, not volunteering.
+	if trustLevel == TrustExcluded {
 		return false
 	}
 	return getGradedMessageChallenge(db, userID) != nil

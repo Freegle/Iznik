@@ -312,11 +312,12 @@ func TestNewsfeedReport(t *testing.T) {
 	resp, _ := getApp().Test(req)
 	assert.Equal(t, 200, resp.StatusCode)
 
-	// Verify report and reviewrequired flag
+	// The report is recorded. One report does not hide the post: that takes two eligible
+	// reporters (see TestRF_NewsfeedHiddenOnTwoEligibleReports).
 	db := database.DBConn
 	var reviewRequired int
 	db.Raw("SELECT reviewrequired FROM newsfeed WHERE id = ?", nfID).Scan(&reviewRequired)
-	assert.Equal(t, 1, reviewRequired)
+	assert.Equal(t, 0, reviewRequired)
 
 	var reportCount int64
 	db.Raw("SELECT COUNT(*) FROM newsfeed_reports WHERE newsfeedid = ? AND userid = ?", nfID, userID).Scan(&reportCount)

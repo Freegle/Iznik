@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/freegle/iznik-server-go/chat"
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/message"
 	"github.com/freegle/iznik-server-go/microvolunteering"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
@@ -84,12 +84,12 @@ func recordVerdict(t *testing.T, f replyGateFixture, msgID uint64, result string
 
 func TestReplyGate_DefaultsToFiveWhenUnset(t *testing.T) {
 	t.Setenv("REPLY_GATE_AFTER", "")
-	assert.Equal(t, 5, chat.ReplyGateAfter(), "default is 5 when the gate isn't configured")
+	assert.Equal(t, 5, message.ReplyGateAfter(), "default is 5 when the gate isn't configured")
 }
 
 func TestReplyGate_ExplicitZeroDisables(t *testing.T) {
 	t.Setenv("REPLY_GATE_AFTER", "0")
-	assert.Equal(t, 0, chat.ReplyGateAfter(), "an explicit 0 turns the gate off")
+	assert.Equal(t, 0, message.ReplyGateAfter(), "an explicit 0 turns the gate off")
 
 	prefix := uniquePrefix("gateoff")
 	f := setupReplyGate(t, prefix)
@@ -232,21 +232,6 @@ func TestReplyGate_FailsOpenWhenNoGradedTaskCanBeOffered(t *testing.T) {
 
 	msgID, chatID := postAndRoom(t, f, prefix, 99)
 	assert.Equal(t, 200, sendInterested(t, f, chatID, msgID), "no task to pass means no gate")
-}
-
-func TestReplyGate_FailsOpenForAMemberWhoDeclinedToBeAsked(t *testing.T) {
-	t.Setenv("REPLY_GATE_AFTER", "2")
-	prefix := uniquePrefix("gatedecl")
-	f := setupReplyGate(t, prefix)
-	for i := 0; i < 2; i++ {
-		priorReply(t, f, prefix, i)
-	}
-	settledPost(t, f, prefix, "Approve", microvolunteering.ApprovalQuorum)
-	msgID, chatID := postAndRoom(t, f, prefix, 99)
-	assert.Equal(t, 428, sendInterested(t, f, chatID, msgID), "a settled post is available, so the gate holds")
-
-	database.DBConn.Exec("UPDATE users SET trustlevel = 'Declined' WHERE id = ?", f.replierID)
-	assert.Equal(t, 200, sendInterested(t, f, chatID, msgID), "a member who asked not to be asked is not gated")
 }
 
 // A settled post that has an outcome is not offered as a graded task.

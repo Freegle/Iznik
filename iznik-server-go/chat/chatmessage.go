@@ -729,8 +729,8 @@ func CreateChatMessage(c *fiber.Ctx) error {
 			// Experiment: a frequent replier answers a graded micro-volunteering task
 			// before the next reply is accepted. See replygate.go. Checked before any
 			// write, so a refused reply leaves nothing behind.
-			if replyGateBlocks(db, myid) {
-				return fiber.NewError(ReplyGateStatus, ReplyGateMessage)
+			if message.ReplyGateBlocks(db, myid) {
+				return fiber.NewError(message.ReplyGateStatus, message.ReplyGateMessage)
 			}
 			latlng := user.GetLatLng(myid)
 			if latlng.Lat != 0 || latlng.Lng != 0 {
@@ -1062,7 +1062,7 @@ func CreateChatMessageLoveJunk(c *fiber.Ctx) error {
 
 	// The same rule as an in-app reply: a site-wide ban refuses it.
 	if message.ReplyRefused(db, myid, *payload.Refmsgid) {
-		return fiber.NewError(fiber.StatusForbidden, "User banned")
+		return fiber.NewError(fiber.StatusForbidden, "User banned from group")
 	}
 
 	// Find the chat between m.Fromuser and myid (check both user orderings -
