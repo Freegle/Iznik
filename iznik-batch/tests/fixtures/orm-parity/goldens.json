@@ -176,6 +176,7 @@
     "865f598bdbe0": {"file":"iznik-batch/app/Services/Mail/Incoming/BounceService.php","function":"suspendBouncingUsers","surface":"fragment","status":"keep-raw","goldenSql":"COUNT(*) >= ?"},
     "c39428532ce2": {"file":"iznik-batch/app/Services/Mail/Incoming/BounceService.php","function":"suspendBouncingUsers","surface":"fragment","status":"keep-raw","goldenSql":"COUNT(*) >= ?"},
     "9eaaa20c0ddb": {"file":"iznik-batch/app/Services/Mail/Incoming/IncomingMailService.php","function":"storeChatEmailMessage","surface":"result","status":"raw","goldenSql":"PDO::lastInsertId()"},
+    "f19918aa489b": {"file":"iznik-batch/app/Services/Mail/Incoming/IncomingMailService.php","function":"writeGroupPost","surface":"statement","status":"keep-raw","goldenSql":"SELECT pg_advisory_xact_lock(hashtextextended(?, 0))"},
     "9d82fb1e7adc": {"file":"iznik-batch/app/Services/Mail/Incoming/SpamCheckService.php","function":"checkReviewLinks","surface":"fragment","status":"keep-raw","goldenSql":"LENGTH(domain) > 5"},
     "03b9ad3fd02d": {"file":"iznik-batch/app/Services/MembershipOriginBackfillService.php","function":"collectLatestJoins","surface":"statement","status":"keep-raw","goldenSql":"{{built at runtime: Sql::dropTemporaryTable(self::LATEST_JOINS)}}"},
     "1f719884bf92": {"file":"iznik-batch/app/Services/MembershipOriginBackfillService.php","function":"backfill","surface":"statement","status":"keep-raw","goldenSql":"{{built at runtime: Sql::dropTemporaryTable(self::LATEST_JOINS)}}"},

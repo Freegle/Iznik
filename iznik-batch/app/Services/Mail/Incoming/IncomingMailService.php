@@ -3203,6 +3203,14 @@ class IncomingMailService
         $tnPostId = $this->normaliseTnPostId($email->getTrashNothingPostId());
 
         if ($tnPostId !== null) {
+            if (DB::connection()->getDriverName() === 'pgsql') {
+                // The locking read after the message is created waits, on MySQL, for a message another email has
+                // written and not yet committed. PostgreSQL's does not see that message at all, so two emails
+                // arriving together would both keep theirs. There the emails of one post take turns from here.
+                // keep-raw: PostgreSQL only; an advisory lock has no builder form.
+                DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ["tnpost:{$tnPostId}"]);
+            }
+
             $existingId = $this->findLiveTnMessage($tnPostId);
 
             if ($existingId !== null) {

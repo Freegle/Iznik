@@ -106,6 +106,28 @@ class TnCrosspostSingleMessageTest extends TestCase
         );
     }
 
+    /** Two emails for one post that arrive together must take turns, or each would keep a message of its own. */
+    public function test_the_emails_of_one_post_take_turns_on_postgresql(): void
+    {
+        if (! $this->postgresOnly('MySQL makes them take turns with the locking read alone')) {
+            return;
+        }
+
+        $user = $this->createTestUser(['lastlocation' => $this->createLocation(51.5, -0.1)]);
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group);
+        $locks = [];
+        DB::listen(function ($query) use (&$locks) {
+            if (str_contains($query->sql, 'pg_advisory_xact_lock')) {
+                $locks[] = $query->bindings[0];
+            }
+        });
+
+        $this->deliverTnPost($user, $group, 'OFFER: Lamp (Somewhere)', 'tn-turns-1');
+
+        $this->assertContains('tnpost:tn-turns-1', $locks);
+    }
+
     public function test_second_tn_email_records_its_own_per_group_side_effects(): void
     {
         $groupA = $this->createTestGroup();

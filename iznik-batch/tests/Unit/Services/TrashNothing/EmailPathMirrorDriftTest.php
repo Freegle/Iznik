@@ -102,7 +102,10 @@ class EmailPathMirrorDriftTest extends TestCase
         // same change.
         'createGroupPostMessage'  => '283e02cb565e3f7093af0d6fbe883e91bf1bf72f533d3abdeeeff39bb5cc979b',
         // The body of createGroupPostMessage, which holds the message, group, history and log writes.
-        'writeGroupPost'          => '21bd6517ef8b590df9a801ea6e8c2eda94e1d4abd484833883243eb5f4d698d8',
+        //
+        // Re-pinned for PostgreSQL: the emails of one post take turns there by a lock on the post id. The API
+        // path needs no change: it reads one source post, once, in one run at a time.
+        'writeGroupPost'          => '04ad1ef7286957052f5a820217bb5d6fd257fcc8697ee2c17abcab5ef9f7de36',
 
         // TN chat messages: mirrored in ChatMessageIngestionService (and the gate's predicate), per
         // plans/2026-11-12-tn-api-chat-ingestion.md 4.3. Pinned when the mirror was written.
