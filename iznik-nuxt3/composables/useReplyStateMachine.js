@@ -117,9 +117,12 @@ import { useReplyStore } from '~/stores/reply'
 import { useMe } from '~/composables/useMe'
 import { useReplyToPost } from '~/composables/useReplyToPost'
 import { action } from '~/composables/useClientLog'
-import { useAskName } from '~/composables/useAskName'
 import { FlowName, useFlowTelemetry } from '~/composables/useFlowTelemetry'
 import { milesAway } from '~/composables/useDistance'
+import {
+  isReplyRefusedError,
+  REPLY_REFUSED_SENTENCE,
+} from '~/composables/replyRefused'
 
 // State enum
 export const ReplyState = {
@@ -292,7 +295,6 @@ export function useReplyStateMachine(messageId, options = {}) {
   const replyStore = useReplyStore()
   const { me, myid, myGroups, fetchMe } = useMe()
   const { forceLogin, loggedInEver } = storeToRefs(authStore)
-  const { maybeAskName } = useAskName()
 
   // Core state
   const state = ref(ReplyState.IDLE)
@@ -523,6 +525,13 @@ export function useReplyStateMachine(messageId, options = {}) {
     const bodyText =
       typeof body === 'string' ? body : JSON.stringify(body || '')
     return `${error.message || ''} ${bodyText}`.includes('not_in_reach')
+  }
+
+  function handleReplyRefused(callback) {
+    transitionTo(ReplyState.ERROR, { event: ReplyEvent.ERROR_OCCURRED })
+    error.value = REPLY_REFUSED_SENTENCE
+    action('reply_refused', { message_id: messageId })
+    callback?.()
   }
 
   // Show the graceful reach explanation and keep the typed text; do NOT force a re-login.
@@ -1072,6 +1081,11 @@ export function useReplyStateMachine(messageId, options = {}) {
         return
       }
 
+      if (isReplyRefusedError(e)) {
+        handleReplyRefused(callback)
+        return
+      }
+
       if (isAuthError(e)) {
         handleAuthError()
         callback?.()
@@ -1281,7 +1295,6 @@ export function useReplyStateMachine(messageId, options = {}) {
           })
           transitionTo(ReplyState.COMPLETED, { event: ReplyEvent.MESSAGE_SENT })
           callback?.()
-          maybeAskName('reply')
         }
       } else {
         log('replyToPost returned falsy - may be stale reply')
@@ -1297,6 +1310,11 @@ export function useReplyStateMachine(messageId, options = {}) {
       // surface the graceful "closest first" message and keep the typed reply.
       if (isNotInReachError(e)) {
         handleNotInReach(callback)
+        return
+      }
+
+      if (isReplyRefusedError(e)) {
+        handleReplyRefused(callback)
         return
       }
 

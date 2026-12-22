@@ -53,11 +53,6 @@ vi.mock('~/composables/useAiIllustration', () => ({
   fetchAiIllustration: vi.fn(),
 }))
 
-vi.mock('~/composables/useFlowTelemetry', () => ({
-  FlowName: { GIVE: 'give', ASK: 'ask' },
-  flowArm: () => null,
-}))
-
 function mountPage() {
   return mount(DetailsPage, {
     global: {
@@ -130,11 +125,11 @@ describe('pages/give/mobile/details.vue short description', () => {
     expect(mockPush).not.toHaveBeenCalled()
   })
 
-  it('lets a 3 character description through', async () => {
+  it('lets a 3 character description through to the options step', async () => {
     mockDescription = 'old'
     const wrapper = mountPage()
     await tapNext(wrapper)
-    expect(mockPush).toHaveBeenCalled()
+    expect(mockPush).toHaveBeenCalledWith('/give/mobile/options')
   })
 
   it('lets a short description through when there is a real photo', async () => {

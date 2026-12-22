@@ -1,14 +1,12 @@
 import { ref } from 'vue'
-import { useExperiment } from '~/composables/useExperiment'
-import { excludedRoute } from '~/composables/useAppInterstitial'
+import { excludedRoute } from '~/composables/useExcludedRoute'
 
-// Experiment rate-on-return: on a visit after a handover, a modal asking the member to rate the
-// people they dealt with and have not rated. RatingNudge.vue, which LayoutCommon mounts, asks the
-// server who those are and draws RatingNudgeModal.vue; this decides whether it may show, reads the
-// arm and keeps the once-a-day and Skip memories.
-export const RATING_NUDGE_EXPERIMENT = 'rate-on-return'
+// On a visit after a handover, a modal asking the member to rate the people they dealt with and
+// have not rated. RatingNudge.vue, which LayoutCommon mounts, asks the server who those are and
+// draws RatingNudgeModal.vue; this decides whether it may show and keeps the once-a-day and Skip
+// memories.
 
-// How long after the modal is shown (or would have been, in control) the member is left alone.
+// How long after the modal is shown the member is left alone.
 export const RATING_NUDGE_GAP = 24 * 60 * 60 * 1000
 
 // How long a Skip keeps that person out of the modal. The server only asks about the last 14 days,
@@ -95,28 +93,20 @@ export function recordSkipped(userid, now = Date.now()) {
   writeStore(SKIPPED_KEY, JSON.stringify(skipped))
 }
 
-// Called once on arrival. The list is fetched and the arm read only when the modal could show, so
-// a member with nobody to rate is not counted in either arm. Both arms record the visit, so the
-// 24 hours run on the same schedule. Returns the arm read, or null when nothing was considered.
+// Called once on arrival. The list is fetched only when the modal could show. Returns true when the
+// modal was opened.
 export async function considerRatingNudge({
   loggedIn,
   path,
   query,
-  native,
   modtools,
   fetchUnrated,
 }) {
-  if (considered) return null
+  if (considered) return false
   considered = true
 
-  if (
-    !loggedIn ||
-    native ||
-    modtools ||
-    excludedRoute(path, query) ||
-    shownRecently()
-  ) {
-    return null
+  if (!loggedIn || modtools || excludedRoute(path, query) || shownRecently()) {
+    return false
   }
 
   let fetched
@@ -124,7 +114,7 @@ export async function considerRatingNudge({
     fetched = (await fetchUnrated()) || []
   } catch (e) {
     // The API is not there yet, or the member was signed out meanwhile: nothing to ask.
-    return null
+    return false
   }
 
   const skipped = skippedUsers()
@@ -132,22 +122,16 @@ export async function considerRatingNudge({
     .filter((p) => p?.userid && !skipped[p.userid])
     .slice(0, RATING_NUDGE_MAX)
 
-  if (!people.length) return null
+  if (!people.length) return false
 
   // Another modal got there first (the microvolunteering ask, a contact details prompt): two
-  // modals on arrival would be the experiment measuring itself against a mess. Treated as "could
-  // not show" in both arms, so no arm is read and the day is not used up.
-  if (anotherModalOpen()) return null
+  // modals on arrival would be a mess, so skip it and do not use up the day.
+  if (anotherModalOpen()) return false
 
-  const arm = useExperiment('rate-on-return') || 'control'
   recordShown()
-
-  if (arm === 'b') {
-    ratingNudgePeople.value = people
-    ratingNudgeOpen.value = true
-  }
-
-  return arm
+  ratingNudgePeople.value = people
+  ratingNudgeOpen.value = true
+  return true
 }
 
 // Bootstrap puts modal-open on the body while any modal is showing.

@@ -3340,6 +3340,60 @@ func MayMergeAccounts(myid, id1, id2 uint64) bool {
 	return IsModOfUser(myid, id1) && IsModOfUser(myid, id2)
 }
 
+// MayNotMergeMessage is the refusal when MayMergeAccounts says no. It says what the rule is and who can
+// help, because the person who sees it has no other way to find out (SR-45GNT). Support is only ever
+// refused because an Admin account is involved.
+func MayNotMergeMessage(myid uint64) string {
+	if auth.IsAdminOrSupport(myid) {
+		return "Only an Admin can merge an Admin account."
+	}
+
+	return "You can only merge two accounts if each is on a community you moderate, and neither is a " +
+		"Support or Admin account. Ask Support to merge these two."
+}
+
+// MayMergeSidesSQL is MayMergeAccounts as a SQL condition on the users rows aliased a and b, with its
+// bind arguments. A list that offers merges (Related Members, and the counts on its badges) uses it so
+// that it only offers a merge the server will then allow. Keep the two in step: a test checks they
+// agree.
+func MayMergeSidesSQL(myid uint64, a, b string) (string, []interface{}) {
+	var mine string
+	database.DBConn.Table("users").Where("id = ?", myid).Limit(1).Pluck("systemrole", &mine)
+
+	if mine == utils.SYSTEMROLE_ADMIN {
+		return "1 = 1", nil
+	}
+
+	// Neither account may hold a higher system role than the person merging.
+	allowed := []string{}
+	for _, r := range []string{utils.SYSTEMROLE_USER, utils.SYSTEMROLE_MODERATOR, utils.SYSTEMROLE_SUPPORT} {
+		if systemRoleRank(r) <= systemRoleRank(mine) {
+			allowed = append(allowed, r)
+		}
+	}
+
+	cond := "(" + a + ".systemrole IN ? AND " + b + ".systemrole IN ?"
+	args := []interface{}{allowed, allowed}
+
+	if mine != utils.SYSTEMROLE_SUPPORT {
+		// IsModOfUser for each side: on a community I moderate, or banned from one.
+		modded := func(alias string) string {
+			return "(EXISTS (SELECT 1 FROM memberships mym INNER JOIN memberships theirm ON theirm.groupid = mym.groupid " +
+				"WHERE mym.userid = ? AND mym.role IN (?, ?) AND theirm.userid = " + alias + ".id) " +
+				"OR EXISTS (SELECT 1 FROM memberships mym INNER JOIN users_banned theirb ON theirb.groupid = mym.groupid " +
+				"WHERE mym.userid = ? AND mym.role IN (?, ?) AND theirb.userid = " + alias + ".id))"
+		}
+		cond += " AND " + modded(a) + " AND " + modded(b)
+		for i := 0; i < 2; i++ {
+			args = append(args,
+				myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER,
+				myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER)
+		}
+	}
+
+	return cond + ")", args
+}
+
 // handleMerge merges user id1 (discard) into user id2 (keep).
 // UI text: "merge FROM the first user INTO the second user" → id1=discard, id2=keep.
 // Admin/Support can always merge. A moderator can merge two accounts they moderate, including their
@@ -3397,7 +3451,7 @@ func handleMerge(c *fiber.Ctx, myid uint64, req UserPostRequest) error {
 	}
 
 	if !MayMergeAccounts(myid, uint64(req.ID1), uint64(req.ID2)) {
-		return fiber.NewError(fiber.StatusForbidden, "You cannot administer those users")
+		return fiber.NewError(fiber.StatusForbidden, MayNotMergeMessage(myid))
 	}
 
 	// MergeUsersTx refuses a TrashNothing account, with another or with a Freegle account, whoever

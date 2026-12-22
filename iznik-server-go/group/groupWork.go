@@ -172,7 +172,8 @@ func GetGroupWork(c *fiber.Ctx) error {
 		mapMutex.Unlock()
 	}()
 
-	// --- Spam messages: only active groups ---
+	// --- Spam messages: only active groups, and only the last 30 days, as the review list and the
+	// total in session.go count them ---
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -184,7 +185,7 @@ func GetGroupWork(c *fiber.Ctx) error {
 			Select("mg.groupid, COUNT(*) as count").
 			Joins("INNER JOIN messages m ON m.id = mg.msgid").
 			Joins("INNER JOIN users u ON u.id = m.fromuser").
-			Where("mg.groupid IN ? AND mg.collection = ? AND mg.deleted = 0 AND m.deleted IS NULL AND u.deleted IS NULL",
+			Where("mg.groupid IN ? AND mg.collection = ? AND mg.deleted = 0 AND m.deleted IS NULL AND u.deleted IS NULL AND mg.arrival >= (NOW() - INTERVAL 30 DAY)",
 				activeGroupIDs, utils.COLLECTION_SPAM).
 			Group("mg.groupid").
 			Scan(&rows)
@@ -400,25 +401,29 @@ func GetGroupWork(c *fiber.Ctx) error {
 		// Table() passes its name argument through verbatim (no quoting) once it
 		// contains a space, so a parenthesized UNION subquery can be given as the
 		// "table name" with its own bind args in Table()'s variadic args.
-		// Counted on the same terms as the list: a pair with a TrashNothing account
-		// cannot be merged, so it is not shown or counted.
+		// Counted on the same terms as the list, which only lists a pair this moderator
+		// may merge. One row per pair and community: selecting user1 instead let the UNION
+		// fold two pairs that share an account into one.
 		mergeable := user.MergeableSidesSQL("u1", "u2")
-		db.Table("(SELECT ur.user1, m.groupid FROM users_related ur "+
+		mayMerge, mayMergeArgs := user.MayMergeSidesSQL(myid, "u1", "u2")
+		half := append([]interface{}{utils.SYSTEMROLE_USER, activeGroupIDs}, mayMergeArgs...)
+		args := append(half, half...)
+		db.Table("(SELECT ur.id, m.groupid FROM users_related ur "+
 			"INNER JOIN memberships m ON m.userid = ur.user1 "+
 			"INNER JOIN users u1 ON ur.user1 = u1.id AND u1.deleted IS NULL AND u1.systemrole = ? "+
-			"INNER JOIN users u2 ON ur.user2 = u2.id AND u2.deleted IS NULL AND u2.systemrole = ? "+
-			"WHERE ur.user1 < ur.user2 AND ur.notified = 0 AND m.groupid IN ? AND "+mergeable+" "+
+			"INNER JOIN users u2 ON ur.user2 = u2.id AND u2.deleted IS NULL "+
+			"WHERE ur.user1 < ur.user2 AND ur.notified = 0 AND m.groupid IN ? AND "+mergeable+" AND "+mayMerge+" "+
 			"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user1) > 0 "+
 			"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user2) > 0 "+
 			"UNION "+
-			"SELECT ur.user1, m.groupid FROM users_related ur "+
+			"SELECT ur.id, m.groupid FROM users_related ur "+
 			"INNER JOIN memberships m ON m.userid = ur.user2 "+
-			"INNER JOIN users u1 ON ur.user1 = u1.id AND u1.deleted IS NULL AND u1.systemrole = ? "+
+			"INNER JOIN users u1 ON ur.user1 = u1.id AND u1.deleted IS NULL "+
 			"INNER JOIN users u2 ON ur.user2 = u2.id AND u2.deleted IS NULL AND u2.systemrole = ? "+
-			"WHERE ur.user1 < ur.user2 AND ur.notified = 0 AND m.groupid IN ? AND "+mergeable+" "+
+			"WHERE ur.user1 < ur.user2 AND ur.notified = 0 AND m.groupid IN ? AND "+mergeable+" AND "+mayMerge+" "+
 			"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user1) > 0 "+
 			"AND (SELECT COUNT(*) FROM users_logins WHERE userid = ur.user2) > 0) t",
-			utils.SYSTEMROLE_USER, utils.SYSTEMROLE_USER, activeGroupIDs, utils.SYSTEMROLE_USER, utils.SYSTEMROLE_USER, activeGroupIDs).
+			args...).
 			Select("groupid, COUNT(*) as count").
 			Group("groupid").
 			Scan(&rows)

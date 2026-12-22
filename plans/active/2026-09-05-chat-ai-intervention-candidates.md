@@ -1,5 +1,11 @@
 # Chat signals: candidates for what to build
 
+Status (2026-12-09): research and design, mostly not built. Two candidates are partly shipped.
+A2 (heavy items): every replier is now asked about an offer that looks damaged or too big to carry
+(#2015, #2092). B3 (holding message), second form: other repliers are told when an Offer is promised
+(#1943). The rest are not built. The organiser for busy posts (B1, B2) is now the candidate
+`plans/token-burn/busy-post-reply-organiser.md`.
+
 *Evidence base: 158,349 Offer conversations on 76,663 posts, March–July 2026, from a production database restore; plus a 26,486-room stratified sample annotated by a local model. September 2026.*
 
 *Confidentiality: private member chats were analysed without any of the text leaving Freegle's control. The production database was restored onto a rented GPU machine (an NVIDIA GB10 with 128 GB of unified memory), and every model that read chat text — the annotation model, the question detector, the adjudicator — ran locally on that machine under open-weight licences. No chat text was sent to any third-party API. Only aggregate counts and the analysis scripts left the machine, and the machine is wiped at the end of the rental. This document contains aggregate figures only; no member text or identifiers.*

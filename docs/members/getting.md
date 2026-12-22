@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-29
+last_reviewed: 2026-12-19
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/ask/**
@@ -34,11 +34,11 @@ the board readable when a popular item gets lots of replies. Say a little about 
 offers are not first come first served, and many people like to give to whoever will make
 good use of the item.
 
-Some people see an **I'm interested** button beside Reply while Freegle tests it. Tap it
-to save the post without writing anything yet. Saved posts are listed under **My Posts**, in
-**Posts you're interested in**, each with Reply and Remove. If you have not replied a day
-later and the item is still there, Freegle sends you one email to remind you. Saving a post
-does not tell the person offering anything: only a reply does.
+Beside Reply there is an **I'm interested** button. Tap it to save the post without writing
+anything yet. Saved posts are listed under **My Posts**, in **Posts you're interested in**,
+each with Reply and Remove. If you have not replied a day later and the item is still there,
+Freegle sends you one email to remind you. Saving a post does not tell the person offering
+anything: only a reply does.
 
 If a post has not quite reached your area yet (this can happen if you have widened your
 view beyond "Nearby"), you can still reply. Freegle holds your message for a while so that
@@ -61,11 +61,11 @@ If nobody is offering what you need, post a WANTED and let it find you.
 
 1. Click **Ask** (`/ask`), or the **+** button in the app.
 2. Describe what you are looking for, and add a photo if it helps. On a phone you do not need a
-   photo to carry on: below the **Add Photos** button is a small **Skip** link or, for some members
-   while a change is being tried, an outlined **No photo? Carry on** button. Both take you to the
-   details screen. If you add a photo, **Next** stays greyed out until the photo has finished
-   uploading. On the details screen, with no photo of your own, the description needs at least 3
-   characters, and the screen says so before you move on.
+   photo to carry on: below the **Add Photos** button is a small **Skip** link, which takes you to
+   the details screen. If you add a photo, **Next** stays greyed out until the photo has finished
+   uploading. On the details screen, with no photo of your own, a description helps people know
+   what you want. If you leave it empty, what you are looking for is used as the description; if
+   that is under 3 characters, the screen asks you for a description before you move on.
 3. Enter your postcode. As with an OFFER, Freegle works out your local community for you. If
    the community is closed, a note says so and you cannot post until you change the postcode.
    The last step says why too if the post button is off, for example because your saved
@@ -99,6 +99,9 @@ banner in the chat.
   the chat if anything feels wrong. Blocking hides the conversation and stops their messages
   and nudges reaching you, and withdraws any promise you had made them. It stays in place,
   even if you open the conversation to look at it, until you choose **Unblock**.
+- **Worried about a child?** Freegle does not allow child sexual abuse and exploitation of any
+  kind. The child safety standards (`/child-safety`) say how to report a concern and what we
+  do about it. If a child is in immediate danger, call 999.
 
 ## When you have it: marking it RECEIVED
 
@@ -108,6 +111,10 @@ choose **Mark as RECEIVED**, or use the link in the "What happened to ..." email
 
 (When you collect an item from someone else's OFFER, it is *they* who mark their post
 TAKEN. You do not need to do anything, though a thank-you in the chat is always welcome.)
+
+After you have given or received something, Freegle may ask, the next time you visit, "How did
+it go?", listing the people you dealt with. Tap thumbs up or thumbs down for each, or **Skip**. It
+asks at most once a day, and only about people you have not rated.
 
 ## A few ground rules
 
