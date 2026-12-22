@@ -63,7 +63,7 @@
 
         <!-- Error messages -->
         <NoticeMessage v-if="notAllowed" variant="danger" class="mt-3">
-          You are not allowed to post on this community.
+          You can't post on Freegle at the moment.
         </NoticeMessage>
         <NoticeMessage
           v-else-if="unvalidatedEmail"

@@ -322,6 +322,7 @@
           force
           @verified="stateMachine.onGatePassed"
           @failed="stateMachine.onGateFailed"
+          @dismissed="stateMachine.onGateDismissed"
         />
 
         <!-- Error message -->

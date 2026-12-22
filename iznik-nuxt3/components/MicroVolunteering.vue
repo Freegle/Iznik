@@ -63,14 +63,16 @@
         scrollable
         variant="info"
         size="lg"
-        :no-close-on-backdrop="force || gate"
-        :hide-header-close="force || gate"
-        :no-close-on-esc="force || gate"
+        :no-close-on-backdrop="force && !gate"
+        :hide-header-close="force && !gate"
+        :no-close-on-esc="force && !gate"
+        :hide-footer="gate"
         :modal-class="gate ? 'reply-gate-modal' : undefined"
         :header-class="isUx ? 'py-2' : undefined"
         :body-class="isUx ? 'py-1' : undefined"
         :footer-class="isUx ? 'py-1 px-2' : undefined"
         no-fade
+        @hidden="taskHidden"
       >
         <template #header>
           <div class="d-flex flex-column w-100">
@@ -112,7 +114,7 @@
               </h1>
               <div v-if="gate" class="fw-bold">
                 You've replied to a lot of posts today. Please check one post
-                for us first. Does it look OK?
+                for us first.
               </div>
               <div v-else-if="!isUx" class="fw-bold">
                 These little things help Freegle run smoothly. Thank you!
@@ -262,7 +264,7 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits(['verified', 'failed'])
+const emit = defineEmits(['verified', 'failed', 'dismissed'])
 
 const gateWrong = ref(false)
 const gateAttempts = ref(0)
@@ -457,6 +459,17 @@ function uxSkipped() {
   types.value = types.value.filter((t) => t !== 'UxPrompt')
 }
 
+// In gate mode, closing the task without an answer (the close button, Escape or a tap outside)
+// counts as not answered.
+let gateSettled = false
+
+function taskHidden() {
+  if (props.gate && !gateSettled) {
+    gateSettled = true
+    emit('dismissed')
+  }
+}
+
 function considerNext(graded) {
   if (props.gate) {
     // A wrong answer, or a post that could not be marked at all, gets another post.
@@ -464,6 +477,7 @@ function considerNext(graded) {
       gateAttempts.value++
       gateWrong.value = graded === false
       if (gateAttempts.value >= GATE_MAX_ATTEMPTS) {
+        gateSettled = true
         showTask.value = false
         emit('failed')
         return
@@ -472,6 +486,7 @@ function considerNext(graded) {
       return
     }
     // Right: open.
+    gateSettled = true
     showTask.value = false
     emit('verified')
     return

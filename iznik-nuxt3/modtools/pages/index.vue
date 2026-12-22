@@ -1,5 +1,5 @@
 <template>
-  <div v-if="me">
+  <div v-if="me" class="px-2 px-lg-3">
     <div class="d-flex justify-content-around w-100">
       <b-img
         v-if="showVolunteersWeek"
@@ -10,8 +10,8 @@
     </div>
     <h2>Hello, {{ me.displayname }}</h2>
     <p>
-      Here's what the system has already done. Look in if you want to add
-      something on top &mdash; nothing here is waiting for you.
+      This is what Freegle has done by itself. Nothing here is waiting for you,
+      but you can change anything that looks wrong.
     </p>
     <div v-if="appVersions">
       <strong>Current app releases:</strong>
@@ -47,7 +47,11 @@
       "
     />
     <!-- eslint-disable-next-line -->
-    <p>Need any help moderating? Mail <ExternalLink href="mailto:mentors@ilovefreegle.org">mentors@ilovefreegle.org</ExternalLink>
+    <p>
+      Need any help moderating? Mail
+      <ExternalLink href="mailto:mentors@ilovefreegle.org"
+        >mentors@ilovefreegle.org</ExternalLink
+      >
     </p>
     <div class="d-flex align-items-end gap-2 flex-wrap mb-3 mt-2">
       <div class="d-flex flex-column">
@@ -78,7 +82,9 @@
         :key="'published-' + message.id"
         class="border-bottom py-2"
       >
-        <div class="d-flex justify-content-between align-items-center gap-2">
+        <div
+          class="d-flex justify-content-between align-items-center flex-wrap gap-2"
+        >
           <NuxtLink :to="'/modtools/message/' + message.id">
             {{ message.subject }}
           </NuxtLink>
@@ -111,7 +117,9 @@
         :key="'takendown-' + message.id"
         class="border-bottom py-2"
       >
-        <div class="d-flex justify-content-between align-items-center gap-2">
+        <div
+          class="d-flex justify-content-between align-items-center flex-wrap gap-2"
+        >
           <NuxtLink :to="'/modtools/message/' + message.id">
             {{ message.subject }}
           </NuxtLink>
@@ -140,7 +148,9 @@
         :key="'heldchat-' + message.id"
         class="border-bottom py-2"
       >
-        <div class="d-flex justify-content-between align-items-center gap-2">
+        <div
+          class="d-flex justify-content-between align-items-center flex-wrap gap-2"
+        >
           <span>
             {{ message.fromuser?.displayname || 'A member' }}:
             {{ message.message }}
@@ -176,7 +186,9 @@
         :key="'m2f-' + chat.id"
         class="border-bottom py-2"
       >
-        <div class="d-flex justify-content-between align-items-center gap-2">
+        <div
+          class="d-flex justify-content-between align-items-center flex-wrap gap-2"
+        >
           <span>{{ chat.name }}</span>
           <NuxtLink :to="'/modtools/chats/' + chat.id">Add a reply</NuxtLink>
         </div>
@@ -197,7 +209,9 @@
         :key="'newmember-' + member.id"
         class="border-bottom py-2"
       >
-        <div class="d-flex justify-content-between align-items-center gap-2">
+        <div
+          class="d-flex justify-content-between align-items-center flex-wrap gap-2"
+        >
           <span>{{ member.displayname }}</span>
           <SpinButton
             variant="white"
@@ -224,7 +238,9 @@
         :key="'outcome-' + outcome.id"
         class="border-bottom py-2"
       >
-        <div class="d-flex justify-content-between align-items-center gap-2">
+        <div
+          class="d-flex justify-content-between align-items-center flex-wrap gap-2"
+        >
           <span>
             {{ outcome.subject }} &mdash; {{ outcome.outcome }}
             <span v-if="outcome.otheruser">
@@ -257,7 +273,9 @@
         :key="'flagged-' + member.id"
         class="border-bottom py-2"
       >
-        <div class="d-flex justify-content-between align-items-center gap-2">
+        <div
+          class="d-flex justify-content-between align-items-center flex-wrap gap-2"
+        >
           <span>{{ member.displayname }} &mdash; {{ member.flagreason }}</span>
           <SpinButton
             variant="white"
@@ -285,7 +303,9 @@
         :key="'ev-' + item.kind + '-' + item.id"
         class="border-bottom py-2"
       >
-        <div class="d-flex justify-content-between align-items-center gap-2">
+        <div
+          class="d-flex justify-content-between align-items-center flex-wrap gap-2"
+        >
           <span
             >{{ item.title }}
             <span class="text-muted">({{ item.kind }})</span></span
@@ -316,7 +336,9 @@
         :key="'spammer-' + spammer.id"
         class="border-bottom py-2"
       >
-        <div class="d-flex justify-content-between align-items-center gap-2">
+        <div
+          class="d-flex justify-content-between align-items-center flex-wrap gap-2"
+        >
           <span>
             {{ spammer.user?.displayname }} ({{ spammer.user?.email }}) &mdash;
             {{ spammer.reason }}

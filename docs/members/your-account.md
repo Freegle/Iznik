@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/settings/**
@@ -54,9 +54,9 @@ events near you. It is on by default and can be turned off in Settings.
 If you are in the app, you can also turn on a **daily push notification** of new posts.
 
 **Freegle updates** in Settings is news and ways to support Freegle, including fundraising
-emails and the newsletters your community's volunteers send. It is on if you left the box under the
-login form ticked, or turned it on here. You can turn it off at any time. The opt-out link at
-the foot of a community newsletter turns it off too.
+emails and newsletters. It is on if you left the box under the login form ticked, or turned it
+on here. You can turn it off at any time. The opt-out link at the foot of a newsletter turns it
+off too.
 
 If you have ever donated to Freegle, Settings also has a **Donation requests** switch. Turn it
 off and we will not ask you to donate for a year, on the site or by email. Settings shows the

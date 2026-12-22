@@ -24,16 +24,7 @@
             </p>
           </template>
 
-          <NoticeMessage v-if="hasClearance && editLocked" variant="warning">
-            You can't change the items of this clearance.
-            <NuxtLink
-              :to="'/clearance/' + editId"
-              class="d-block mt-2"
-              data-testid="back-to-clearance"
-              >Back to your clearance</NuxtLink
-            >
-          </NoticeMessage>
-          <template v-else-if="hasClearance">
+          <template v-if="hasClearance">
             <!-- Postcode not shown when editing — it's already set on the existing post. -->
             <template v-if="!isEditing">
               <h2 class="bulk-section">Where are you?</h2>
@@ -243,7 +234,6 @@ const accessInstructions = ref('')
 const deadline = ref('')
 const wentWrong = ref(false)
 // Set when the post being edited cannot be changed: the editor is not offered.
-const editLocked = ref(false)
 
 // Bumped after restoring a saved draft to force BulkItemEditor to re-seed from
 // the restored items (it reads its model once, on setup).
@@ -354,7 +344,6 @@ function stripSubjectPrefix(s) {
 async function loadForEdit(id) {
   const m = (await messageStore.fetch(id, true)) || messageStore.byId(id)
   if (!m) return
-  editLocked.value = m.canedit === false
   title.value = m.item?.name || stripSubjectPrefix(m.subject)
   description.value = m.textbody || ''
   items.value = (m.bulkitems || []).map((bi) => ({

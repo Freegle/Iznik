@@ -362,6 +362,7 @@
       force
       @verified="gatePassed"
       @failed="gateFailed"
+      @dismissed="gateDismissed"
     />
   </div>
 </template>
@@ -396,6 +397,7 @@ import { isIOS } from '~/composables/useIsIOS'
 import { isSendShortcut } from '~/composables/chatSendShortcut'
 import { createAttachmentSender } from '~/composables/chatAttachmentSender'
 import { APIError } from '~/api/APIErrors'
+import { GATE_DISMISSED_SENTENCE } from '~/composables/replyRefused'
 import JumpingDots from '~/components/JumpingDots.vue'
 import ChatNotice from '~/components/ChatNotice.vue'
 
@@ -952,6 +954,11 @@ const gateFailed = () => {
   // later try with a right answer gets through. Nothing is locked until tomorrow.
   sendError.value =
     "You've replied to a lot of posts today, and that didn't match what other freeglers said. Your message is kept; have another go in a while."
+}
+
+const gateDismissed = () => {
+  showReplyGate.value = false
+  sendError.value = GATE_DISMISSED_SENTENCE
 }
 
 const fetchMessages = async () => {

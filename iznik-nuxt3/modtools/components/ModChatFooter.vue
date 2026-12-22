@@ -200,7 +200,7 @@
           <b-button
             v-if="chat && chat.chattype === 'User2Mod' && mod"
             v-b-tooltip.hover.top
-            title="Add a note for this member, and optionally alert other groups"
+            title="Add a note for this member"
             variant="secondary"
             @click="addAComment"
           >
@@ -408,8 +408,7 @@
       class="mt-1"
       data-test="refer-sent"
     >
-      Referred to Support. They will look at the chat and reply by email to your
-      community's volunteers address, which arrives in ModTools Chats.
+      Referred to Support. They will look at the chat and reply to you by email.
     </NoticeMessage>
     <NoticeMessage
       v-else-if="referResult === 'failed'"
@@ -428,7 +427,7 @@
     >
       <p>
         The Support volunteers will have a look at the chat. They reply by email
-        to your community's volunteers address.
+        to the moderator who asks.
       </p>
       <label for="refer-reason" class="form-label">
         What do you need help with? (optional)

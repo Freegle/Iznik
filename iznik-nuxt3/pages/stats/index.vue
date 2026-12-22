@@ -561,9 +561,6 @@ onMounted(async () => {
 
   await statsStore.clear()
   await statsStore.fetch({
-    group: null,
-    grouptype: 'Freegle',
-    systemwide: true,
     start: start.value.format('YYYY-MM-DD'),
     end: end.value.format('YYYY-MM-DD'),
     components: 'Weight,MessageBreakdown,Outcomes,ApprovedMemberCount',

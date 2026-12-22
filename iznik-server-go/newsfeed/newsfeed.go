@@ -16,6 +16,7 @@ import (
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/lockdown"
 	"github.com/freegle/iznik-server-go/log"
+	"github.com/freegle/iznik-server-go/microvolunteering"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/queue"
 	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
@@ -1163,7 +1164,8 @@ const newsfeedReportQuorum = 2
 // hideOnReports hides a reported ChitChat post (reviewrequired) once newsfeedReportQuorum eligible
 // members have reported it, or at once when the reporter is a moderator, Support or a ChitChat
 // moderator. A report counts when its author is not the poster, is not banned or deleted, and is
-// not linked to the poster, as for posts (ReportResolutionService::eligibleReporters). When the
+// not linked to the poster, as for posts (ReportResolutionService::eligibleReporters), and linked
+// accounts count once. When the
 // post is hidden the poster is told, once, through the batch.
 func hideOnReports(db *gorm.DB, reporter uint64, newsfeedid uint64) {
 	var poster uint64
@@ -1174,14 +1176,14 @@ func hideOnReports(db *gorm.DB, reporter uint64, newsfeedid uint64) {
 	}
 
 	if !auth.IsModerator(reporter) && !canHidePost(reporter) {
-		var eligible int64
+		var eligible []uint64
 		db.Table("newsfeed_reports nr").
 			Joins("INNER JOIN users u ON u.id = nr.userid AND u.deleted IS NULL AND u.banned IS NULL").
 			Where("nr.newsfeedid = ? AND nr.userid <> ?", newsfeedid, poster).
 			Where("NOT EXISTS (SELECT 1 FROM users_related ur WHERE "+
 				"(ur.user1 = nr.userid AND ur.user2 = ?) OR (ur.user2 = nr.userid AND ur.user1 = ?))", poster, poster).
-			Count(&eligible)
-		if eligible < newsfeedReportQuorum {
+			Distinct("nr.userid").Pluck("nr.userid", &eligible)
+		if microvolunteering.DistinctPeople(db, eligible) < newsfeedReportQuorum {
 			return
 		}
 	}

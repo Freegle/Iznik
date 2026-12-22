@@ -704,3 +704,44 @@ func TestRF_TakeDownKeepsTheContentCheckRecord(t *testing.T) {
 		assert.Equal(t, "Not allowed here", reasons[1])
 	}
 }
+
+// --- Two accounts of one person are one voice ---
+
+func TestRF_LinkedAccountsAreOneVoice(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("rf_onevoice")
+	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	first := CreateTestUser(t, prefix+"_a", utils.SYSTEMROLE_USER)
+	_, firstToken := CreateTestSession(t, first)
+	second := CreateTestUser(t, prefix+"_b", utils.SYSTEMROLE_USER)
+	_, secondToken := CreateTestSession(t, second)
+	db.Exec("INSERT INTO users_related (user1, user2, notified) VALUES (?, ?, 0)", second, first)
+	other := CreateTestUser(t, prefix+"_c", utils.SYSTEMROLE_USER)
+	_, otherToken := CreateTestSession(t, other)
+
+	// A ChitChat post.
+	nfID := CreateTestNewsfeed(t, posterID, 52.2, -0.1, "One voice "+prefix)
+	hidden := func() int {
+		var r int
+		db.Raw("SELECT reviewrequired FROM newsfeed WHERE id = ?", nfID).Scan(&r)
+		return r
+	}
+	rfReportNewsfeed(t, firstToken, nfID)
+	rfReportNewsfeed(t, secondToken, nfID)
+	assert.Equal(t, 0, hidden())
+	rfReportNewsfeed(t, otherToken, nfID)
+	assert.Equal(t, 1, hidden())
+
+	// The answer behind the reply gate's check.
+	msgID := CreateTestMessage(t, posterID, "OFFER: one voice "+prefix, 55.9533, -3.1883)
+	vote := func(userid uint64) {
+		db.Exec("INSERT INTO microactions (actiontype, userid, msgid, result, version, comments) VALUES (?, ?, ?, 'Approve', 4, '')",
+			microvolunteering.ChallengeCheckMessage, userid, msgID)
+	}
+	asked := CreateTestUser(t, prefix+"_asked", utils.SYSTEMROLE_USER)
+	vote(first)
+	vote(second)
+	assert.Equal(t, "", microvolunteering.SettledVerdict(db, msgID, asked))
+	vote(other)
+	assert.Equal(t, "Approve", microvolunteering.SettledVerdict(db, msgID, asked))
+}

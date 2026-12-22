@@ -89,6 +89,21 @@ class ReportResolutionServiceTest extends TestCase
         $this->assertContains($good->id, $resolved);
     }
 
+    public function test_two_accounts_of_one_person_are_one_report(): void
+    {
+        $message = $this->createTestMessage($this->createTestUser());
+        $first = $this->createTestUser();
+        $second = $this->createTestUser();
+        DB::table('users_related')->insert(['user1' => $second->id, 'user2' => $first->id, 'notified' => 0]);
+        $this->report($first, $message->id);
+        $this->report($second, $message->id);
+
+        $this->assertNotContains($message->id, $this->service->resolvePending());
+
+        $this->report($this->createTestUser(), $message->id);
+        $this->assertContains($message->id, $this->service->resolvePending(), 'a second person makes two');
+    }
+
     public function test_a_single_member_report_does_not_reach_quorum(): void
     {
         $poster = $this->createTestUser();

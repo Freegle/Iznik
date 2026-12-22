@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/**
@@ -150,11 +150,6 @@ post and to the message to the poster alike:
 If something is still outstanding, sending is refused: nothing goes to the member, the
 outstanding boxes are outlined in red, and the message tells you what is left to do.
 
-## Suggested edits
-
-Members can suggest edits to their own posts. **Messages > Edits** (`/messages/edits`)
-shows these with an old-to-new difference, and you **Accept Edit** or **Reject Edit**.
-
 ## Marking as spam versus taking down
 
 If a post really is spam, use **Take down as spam** rather than a plain takedown. Marking
@@ -166,45 +161,17 @@ it as spam feeds Freegle's checks so similar posts are caught in future. You can
 Anyone can report a live post. Freegle resolves reports itself, every minute, without a
 moderator queue:
 
-- Two different members reporting the same post is enough on its own to take it down.
-- One report is enough if the judge, asked separately, agrees there is a problem.
-- It takes three reports if the judge disagrees, since a single objector should not be
-  able to take down a post the judge thinks is fine.
+- Two different people reporting the same post take it down. Two accounts of one person count once. Accounts that are banned, deleted or
+  linked to the poster do not count.
+- One report from a moderator takes it down.
+- If nobody else reports it within 7 days, the post stays up and the member who reported it is told.
+
+The poster is told why, and how to put it right. They are never told who reported them.
 
 Once resolved, the post shows up in **Taken down** with the reason, or stays live with
 nothing for you to do. A moderator can also take a post down directly, or restore one,
 from **Just published** or **Taken down** - your action is not a vote and does not need a
 quorum.
-
-## Posts from Trash Nothing that nobody chose
-
-Some posts arrive from Trash Nothing without the person choosing a Freegle community at
-all - we match them to a community from where they are. A post where they did choose one
-goes on that community, even when they post from inside another community's area. Those posts carry a warning saying
-so, worded for where the post has got to: on one waiting in **Pending** it says approve or
-delete is the whole of it, and on one already **live** it says what happens if members
-report it. They behave differently from an ordinary post, because the person behind them
-didn't choose your community and never agreed to hear from you:
-
-- You can **approve** or **delete** them as normal, and hold and release them.
-- You **cannot edit** them, send a **Blank Reply**, or use any **standard message** - those
-  buttons aren't shown, because there is nobody to send them to.
-- **Reject** still works, and simply takes the post off your community without sending
-  anything.
-
-If a member **reports** one of these posts, the report does **not** come to you - there is
-no community that could act on it. Two different people reporting the same post takes it
-off Freegle automatically instead. It is a soft delete, so Support can still see it and put
-it back.
-
-The same applies to the person on the **members page**: they show a warning saying they are
-a Trash Nothing user who didn't choose the community, and the Chat, Mail and standard-message
-buttons are not offered. A Trash Nothing member who has left your community
-can't be written to either, so Blank Reply and the standard messages aren't offered on their
-posts any more. See [contacting Trash Nothing members](managing-members.md#contacting-trash-nothing-members).
-
-Ordinary freeglers are unaffected - they can still reply to the post, and the reply reaches
-the poster on Trash Nothing as usual.
 
 ## When ModTools shows a red lockdown banner
 

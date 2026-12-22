@@ -39,16 +39,24 @@
             </template>
 
             <template #empty>
-              <v-icon icon="calendar-times" class="scroll-grid__empty-icon" />
-              <p>No events at the moment.</p>
-              <b-button
-                v-if="me"
-                variant="primary"
-                size="sm"
-                @click="openEventModal"
-              >
-                <v-icon icon="plus" /> Add the first event
-              </b-button>
+              <div v-if="!me || hasLocation">
+                <v-icon icon="calendar-times" class="scroll-grid__empty-icon" />
+                <p>No events at the moment.</p>
+                <b-button
+                  v-if="me"
+                  variant="primary"
+                  size="sm"
+                  @click="openEventModal"
+                >
+                  <v-icon icon="plus" /> Add the first event
+                </b-button>
+              </div>
+              <NoticeMessage v-else variant="warning" class="text-start">
+                <p class="fw-bold">
+                  What's your postcode? We'll show you events nearby.
+                </p>
+                <PostCode @selected="savePostcode" />
+              </NoticeMessage>
             </template>
 
             <template #footer>
@@ -75,6 +83,7 @@ import GlobalMessage from '~/components/GlobalMessage'
 import { ref, computed } from '#imports'
 import CommunityEvent from '~/components/CommunityEvent.vue'
 import ScrollGrid from '~/components/ScrollGrid'
+import PostCode from '~/components/PostCode'
 
 const CommunityEventModal = defineAsyncComponent(
   () => import('~/components/CommunityEventModal')
@@ -106,6 +115,17 @@ useHead(
     }
   )
 )
+
+// What is nearby depends on where the member is, so without a location there is nothing to
+// list yet: ask for a postcode, as Browse does.
+const hasLocation = computed(() => !!(me.value?.lat || me.value?.lng))
+
+async function savePostcode(pc) {
+  const settings = me.value.settings || {}
+  settings.mylocation = pc
+  await authStore.saveAndGet({ settings })
+  await communityEventStore.fetchList()
+}
 
 const allOfEm = computed(() => {
   return communityEventStore.forUser

@@ -26,8 +26,6 @@ const mockGetHelper = vi.fn()
 const mockHelper = vi.fn()
 const mockUpdate = vi.fn()
 const mockDelete = vi.fn()
-const mockApproveEdits = vi.fn()
-const mockRevertEdits = vi.fn()
 const mockApprove = vi.fn()
 const mockReject = vi.fn()
 const mockReply = vi.fn()
@@ -35,7 +33,6 @@ const mockSpam = vi.fn()
 const mockAddBy = vi.fn()
 const mockRemoveBy = vi.fn()
 const mockIntend = vi.fn()
-const mockReach = vi.fn()
 const mockGroupFetchBatch = vi.fn()
 const mockUserFetch = vi.fn()
 
@@ -62,8 +59,6 @@ vi.mock('~/api', () => ({
       helper: mockHelper,
       update: mockUpdate,
       delete: mockDelete,
-      approveEdits: mockApproveEdits,
-      revertEdits: mockRevertEdits,
       approve: mockApprove,
       reject: mockReject,
       reply: mockReply,
@@ -71,7 +66,6 @@ vi.mock('~/api', () => ({
       addBy: mockAddBy,
       removeBy: mockRemoveBy,
       intend: mockIntend,
-      reach: mockReach,
     },
   }),
 }))
@@ -791,96 +785,6 @@ describe('message store - remove()/clear()/clearContext()', () => {
 
     expect(store.context).toBeNull()
     expect(store.list[1]).toBeDefined()
-  })
-})
-
-describe('message store - fetchMT()/fetchReach()/updateMT()', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-  })
-
-  it('fetchMT() defaults a missing subject to an empty string', async () => {
-    const store = freshStore()
-    mockFetchMT.mockResolvedValue({ id: 1 })
-
-    const ret = await store.fetchMT({ id: 1 })
-
-    expect(ret.subject).toBe('')
-  })
-
-  it('fetchMT() leaves an existing subject untouched', async () => {
-    const store = freshStore()
-    mockFetchMT.mockResolvedValue({ id: 1, subject: 'Sofa' })
-
-    const ret = await store.fetchMT({ id: 1 })
-
-    expect(ret.subject).toBe('Sofa')
-  })
-
-  it('fetchMT() passes through a null message', async () => {
-    const store = freshStore()
-    mockFetchMT.mockResolvedValue(null)
-
-    const ret = await store.fetchMT({ id: 1 })
-
-    expect(ret).toBeNull()
-  })
-
-  it('fetchReach() forwards id and logError', async () => {
-    const store = freshStore()
-    mockReach.mockResolvedValue({ progress: 42 })
-
-    const ret = await store.fetchReach(1, false)
-
-    expect(mockReach).toHaveBeenCalledWith(1, false)
-    expect(ret).toEqual({ progress: 42 })
-  })
-
-  it('fetchReach() defaults logError to true', async () => {
-    const store = freshStore()
-    mockReach.mockResolvedValue({})
-
-    await store.fetchReach(2)
-
-    expect(mockReach).toHaveBeenCalledWith(2, true)
-  })
-
-  it('updateMT() forwards params to the update API', async () => {
-    const store = freshStore()
-    mockUpdate.mockResolvedValue({ ok: true })
-
-    const ret = await store.updateMT({ id: 1, action: 'Move' })
-
-    expect(mockUpdate).toHaveBeenCalledWith({ id: 1, action: 'Move' })
-    expect(ret).toEqual({ ok: true })
-  })
-})
-
-describe('message store - approveedits()/revertedits()', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-  })
-
-  it('approveedits() approves and removes the message', async () => {
-    const store = freshStore()
-    store.list[902] = { id: 902 }
-    mockApproveEdits.mockResolvedValue({})
-
-    await store.approveedits({ id: 902 })
-
-    expect(mockApproveEdits).toHaveBeenCalledWith(902)
-    expect(store.list[902]).toBeUndefined()
-  })
-
-  it('revertedits() reverts and removes the message', async () => {
-    const store = freshStore()
-    store.list[903] = { id: 903 }
-    mockRevertEdits.mockResolvedValue({})
-
-    await store.revertedits({ id: 903 })
-
-    expect(mockRevertEdits).toHaveBeenCalledWith(903)
-    expect(store.list[903]).toBeUndefined()
   })
 })
 

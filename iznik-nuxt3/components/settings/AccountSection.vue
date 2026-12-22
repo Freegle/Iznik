@@ -84,10 +84,10 @@
         </b-input-group>
       </div>
 
-      <!-- Leave communities -->
+      <!-- Unsubscribe -->
       <div class="leave-section">
         <b-button variant="outline-danger" to="/unsubscribe" class="leave-btn">
-          <v-icon icon="trash-alt" /> Unsubscribe or leave communities
+          <v-icon icon="trash-alt" /> Unsubscribe
         </b-button>
       </div>
     </div>

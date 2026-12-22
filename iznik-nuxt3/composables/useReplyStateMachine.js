@@ -113,6 +113,7 @@ import { FlowName, useFlowTelemetry } from '~/composables/useFlowTelemetry'
 import {
   isReplyRefusedError,
   REPLY_REFUSED_SENTENCE,
+  GATE_DISMISSED_SENTENCE,
 } from '~/composables/replyRefused'
 
 // State enum
@@ -499,10 +500,22 @@ export function useReplyStateMachine(messageId, options = {}) {
       "You've replied to a lot of posts today, and that didn't match what other freeglers said. Your reply is kept; have another go in a while."
   }
 
+  // Closing the gate without answering leaves the reply kept and Send enabled; the next send
+  // asks again.
+  function onGateDismissed() {
+    action('reply_gate_dismissed', { message_id: messageId })
+    transitionTo(ReplyState.ERROR, { event: ReplyEvent.ERROR_OCCURRED })
+    error.value = GATE_DISMISSED_SENTENCE
+  }
+
+  // The help page (WhichPostsExplanation) says a reply to a post that has not reached you yet
+  // is accepted and held briefly, which is what the API does. A not_in_reach refusal should
+  // therefore not happen; if one does, it is passing, so this says try again rather than
+  // that the member cannot reply.
   function handleNotInReach(callback) {
     transitionTo(ReplyState.ERROR, { event: ReplyEvent.ERROR_OCCURRED })
     error.value =
-      "We're showing this post to people closest to it first — you'll be able to reply once it reaches your area."
+      "Sorry, your reply couldn't be sent just now. Please try again in a few minutes."
     action('reply_blocked_not_in_reach', { message_id: messageId })
     callback?.()
   }
@@ -1183,17 +1196,18 @@ export function useReplyStateMachine(messageId, options = {}) {
         callback?.()
       }
     } catch (e) {
+      // The reply gate is an expected answer, not a failure.
+      if (isReplyGateError(e)) {
+        handleReplyGate(callback)
+        return
+      }
+
       logError('Failed to create chat', e, state.value, messageId)
 
       // A reach-gate rejection is not a failure to fix by retrying or re-logging in:
       // surface the graceful "closest first" message and keep the typed reply.
       if (isNotInReachError(e)) {
         handleNotInReach(callback)
-        return
-      }
-
-      if (isReplyGateError(e)) {
-        handleReplyGate(callback)
         return
       }
 
@@ -1336,5 +1350,6 @@ export function useReplyStateMachine(messageId, options = {}) {
     fallbackToComposing,
     onGatePassed,
     onGateFailed,
+    onGateDismissed,
   }
 }

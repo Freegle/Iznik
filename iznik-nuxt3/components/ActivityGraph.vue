@@ -414,10 +414,6 @@ const fetch = async (nodef) => {
     components: comp,
     start: props.start.toISOString(),
     end: props.end.toISOString(),
-    allgroups: false,
-    group: null,
-    systemwide: true,
-    suppliedgroup: null,
     units: units.value,
   })
 

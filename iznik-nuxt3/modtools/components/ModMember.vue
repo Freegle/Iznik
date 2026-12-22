@@ -38,9 +38,9 @@
           class="mb-2"
           data-test="tn-unaddressed-member-warning"
         >
-          This is a <strong>Trash Nothing</strong> member who didn't choose this
-          community, so <strong>you can't contact them</strong> from here:
-          there's no chat, no mail and no standard messages.
+          This is a <strong>Trash Nothing</strong> member, so
+          <strong>you can't contact them</strong> from here: there's no chat, no
+          mail and no standard messages.
         </NoticeMessage>
         <div v-if="heldByUser">
           <NoticeMessage variant="warning" class="mb-2">
@@ -122,7 +122,6 @@
               Public location: {{ user.info.publiclocation.location }}
             </div>
             <ModMemberActions
-              v-if="!footeractions"
               :userid="member.userid"
               :banned="Boolean(member.bandate)"
             />
@@ -300,16 +299,6 @@ const props = defineProps({
   membershipid: {
     type: Number,
     required: true,
-  },
-  spammerlist: {
-    type: Boolean,
-    required: false,
-    default: false,
-  },
-  footeractions: {
-    type: Boolean,
-    required: false,
-    default: true,
   },
   expandComments: {
     type: Boolean,

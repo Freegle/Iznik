@@ -51,10 +51,6 @@ export const useLocationStore = defineStore('location', {
     async update(params) {
       await api(this.config).location.update(params)
     },
-    async convertKML(kml) {
-      const { wkt } = await api(this.config).location.convertKML(kml)
-      return wkt
-    },
   },
   getters: {
     byId: (state) => (id) => {

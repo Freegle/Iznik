@@ -189,7 +189,7 @@ describe('Discourse Page', () => {
       expect(wrapper.text()).toContain(
         'Discourse is only available to Freegle moderators'
       )
-      expect(wrapper.text()).toContain('ask one of your community')
+      expect(wrapper.text()).not.toContain('community')
       expect(
         wrapper.find('a[href="mailto:geeks@ilovefreegle.org"]').exists()
       ).toBe(true)

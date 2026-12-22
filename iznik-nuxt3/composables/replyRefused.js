@@ -11,3 +11,7 @@ export function isReplyRefusedError(error) {
 }
 
 export const REPLY_REFUSED_SENTENCE = "You can't reply to this post."
+
+// The reply gate closed without an answer. The reply is kept and the next send asks again.
+export const GATE_DISMISSED_SENTENCE =
+  "Your reply hasn't been sent. To send it, press Send and check one post for us first."

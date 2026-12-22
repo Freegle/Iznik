@@ -29,8 +29,8 @@
           </div>
           <h1 class="hero-title">Partner with Freegle</h1>
           <p class="hero-subtitle">
-            Your local Freegle community is a great place to ask for items,
-            promote your campaigns, find new volunteers and advertise events.
+            Freegle is a great place to ask for items, promote your campaigns,
+            find new volunteers and advertise events.
           </p>
           <p class="hero-cta-text">
             Sign up as a <strong>Charity Partner</strong> and stand out to

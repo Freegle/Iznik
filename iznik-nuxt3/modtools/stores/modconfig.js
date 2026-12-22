@@ -48,17 +48,6 @@ export const useModConfigStore = defineStore('modconfig', {
       }
     },
 
-    async updateConfig(params) {
-      await api(this.config).modconfigs.patchConfig(params)
-      const config = await this.fetchConfig({
-        id: params.id,
-        configuring: true,
-      })
-      if (config) {
-        this.current = config
-      }
-    },
-
     async add(params) {
       const id = await api(this.config).modconfigs.addModConfig(params)
 

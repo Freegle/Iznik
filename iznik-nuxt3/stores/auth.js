@@ -604,20 +604,6 @@ export const useAuthStore = defineStore('auth', {
       await this.fetchUser()
       return data
     },
-    async saveEmailSettings({
-      emailfrequency,
-      eventsallowed,
-      volunteeringallowed,
-    }) {
-      const data = await this.$api.user.save({
-        id: this.user?.id,
-        emailfrequency,
-        eventsallowed,
-        volunteeringallowed,
-      })
-      await this.fetchUser()
-      return data
-    },
     async unbounce(id) {
       await this.$api.user.unbounce(id)
       this.user.bouncing = 0

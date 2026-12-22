@@ -154,7 +154,7 @@ class ReportResolutionService
         $reporters = User::whereIn('id', $reporterIds)->get()->keyBy('id');
 
         $quorumMet = $reporters->contains(fn (User $u) => $u->isModerator())
-            || $reporterIds->count() >= self::APPROVAL_QUORUM;
+            || $this->distinctPeople($reporterIds) >= self::APPROVAL_QUORUM;
 
         if (! $quorumMet) {
             return false;
@@ -173,6 +173,34 @@ class ReportResolutionService
         }
 
         return true;
+    }
+
+    /**
+     * How many people are behind these accounts: accounts linked to each other as the same
+     * person count once. The Go API counts ChitChat reports and check answers the same way
+     * (microvolunteering.DistinctPeople).
+     *
+     * @param  \Illuminate\Support\Collection<int, int>  $ids
+     */
+    private function distinctPeople($ids): int
+    {
+        if ($ids->count() < 2) {
+            return $ids->count();
+        }
+
+        $pairs = DB::table('users_related')->whereIn('user1', $ids)->whereIn('user2', $ids)->get(['user1', 'user2']);
+        $counted = [];
+
+        foreach ($ids as $id) {
+            $linked = $pairs->contains(fn ($p) => ((int) $p->user1 === $id && isset($counted[(int) $p->user2]))
+                || ((int) $p->user2 === $id && isset($counted[(int) $p->user1])));
+
+            if (! $linked) {
+                $counted[$id] = true;
+            }
+        }
+
+        return count($counted);
     }
 
     /**

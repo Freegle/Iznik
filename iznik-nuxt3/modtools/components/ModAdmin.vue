@@ -49,26 +49,17 @@
           class="mb-2"
         >
           <p>
-            This is a copy of a suggested ADMIN which you might like to send on
-            your group.
+            This is a copy of a suggested ADMIN which you might like to send.
           </p>
           <p>
             You can edit it and <em>Save changes</em>, then
             <em>Approve and send</em>.
           </p>
           <ul>
-            <li>
-              Freegle adds your volunteers' names at the end, so you don't need
-              to.
-            </li>
             <li>Any changes you make will only apply to this copy.</li>
-            <li>
-              Members on multiple groups will only get one copy of this kind of
-              ADMIN.
-            </li>
           </ul>
           <p class="topspace">
-            If this isn't suitable for your group, then click <em>Delete</em>.
+            If this isn't suitable, then click <em>Delete</em>.
           </p>
           <p>
             If you think this ADMIN could be improved, or would like to suggest
@@ -129,8 +120,7 @@
         <template v-if="admin.template">
           <NoticeMessage variant="warning" class="mb-2">
             This admin uses a pre-designed template and can't be edited. You can
-            approve it to send, or delete it if it's not suitable for your
-            group.
+            approve it to send, or delete it if it's not suitable.
           </NoticeMessage>
           <p><strong>Subject:</strong> {{ admin.subject }}</p>
         </template>

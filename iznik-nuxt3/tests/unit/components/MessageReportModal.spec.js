@@ -81,10 +81,10 @@ describe('MessageReportModal', () => {
             props: ['variant', 'disabled'],
             emits: ['click'],
           },
-          'b-form-radio': {
+          'b-form-radio-group': {
             template:
-              '<label class="b-form-radio"><input type="radio" :checked="modelValue === value" @change="$emit(\'update:modelValue\', value)" /><slot /></label>',
-            props: ['modelValue', 'name', 'value'],
+              '<div><label v-for="o in options" :key="o.value" class="b-form-radio"><input type="radio" :name="name" :checked="modelValue === o.value" @change="$emit(\'update:modelValue\', o.value)" />{{ o.text }}</label></div>',
+            props: ['modelValue', 'name', 'options'],
             emits: ['update:modelValue'],
           },
           'b-form-textarea': {
@@ -175,10 +175,12 @@ describe('MessageReportModal', () => {
       expect(wrapper.text()).toContain('Other issue')
     })
 
-    it('has four radio buttons', () => {
+    it('has four radio buttons, one choice among them', () => {
       const wrapper = createWrapper()
-      const radios = wrapper.findAll('.b-form-radio')
+      const radios = wrapper.findAll('input[type="radio"]')
       expect(radios.length).toBe(4)
+      const names = new Set(radios.map((r) => r.attributes('name')))
+      expect(names.size).toBe(1)
     })
   })
 
@@ -274,6 +276,15 @@ describe('MessageReportModal', () => {
       expect(messageid).toBe(1)
       expect(wrapper.vm.submitted).toBe(true)
       expect(wrapper.vm.submitError).toBe(false)
+    })
+
+    it('sends the reason that was picked, not "inappropriate" for every report', async () => {
+      const wrapper = createWrapper()
+      wrapper.vm.selectedReason = 'scam'
+      await wrapper.vm.report()
+      const message = mockChatStore.send.mock.calls[0][1]
+      expect(message).toContain('Possible scam')
+      expect(message).not.toContain('inappropriate')
     })
 
     it('does nothing without a reason', async () => {

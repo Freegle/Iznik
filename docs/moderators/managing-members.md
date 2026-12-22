@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/members/**
@@ -33,6 +33,8 @@ already ran its checks on each one when they joined. From here you can:
 
 - **Filter** by type (with notes, moderators, bouncing email, banned, mod-mails) and
   **search** by name, email or id.
+- **Ban**, **Report spammer** or **Add note** from any member card, in the list or in a
+  search result.
 - **Add** a member by email (this sends the standard welcome).
 - **Merge** two accounts that are the same person (irreversible; you choose which email
   survives). A TrashNothing account can't be merged, with another TrashNothing account or with a
@@ -40,21 +42,8 @@ already ran its checks on each one when they joined. From here you can:
 
 ### How far a search reaches
 
-A search only ever looks at the communities **you** moderate. That is true whichever way
-you search - by name, by email, or by the member's number.
-
-- With a community chosen in the box at the top left, you search that community.
-- With **-- Please choose --** selected, you search every community you moderate at once.
-  This is the one to use when somebody reports a member and you do not know which
-  community they are on.
-
-So a search that finds nobody does not mean the account does not exist. It usually means
-that freegler has only ever joined communities you do not moderate, and rippling makes
-that more common: a post can reach your community from a freegler who is not on it.
-
-Someone with **Support** access can look up any freegler on the system, on any community,
-so ask them when you need to see an account that is outside your own communities. See
-[Support Tools](https://wiki.ilovefreegle.org/Support_Tools) on the wiki.
+A search looks at every member of Freegle. You can search by name, by member number, or by
+email address. An email search matches from the start of the address, or the part after the @.
 
 If a freegler who has donated asks us to stop asking them for money, Support can turn off
 **Donation requests** on their account in Support Tools. That stops every donation ask, on the
@@ -84,17 +73,6 @@ So: nothing to do. Do not chase the member, and do not remove them.
 Contrast this with the red **bouncing** notice, which really does mean their address is
 rejecting mail - a closed account, a typo, a full mailbox - and where reactivating after
 they have fixed it is the right move.
-
-## Flagged members
-
-**Members > Review** (`/members/review`) lists members Freegle's unusual-behaviour checks
-have already flagged. For each, you see notes, spammer status, whether they are active in
-places far apart, whether they have changed location repeatedly, bouncing-email status and
-ban history, plus a postcode tester.
-
-Treat these as prompts to look, not verdicts. There is no rule against posting
-enthusiastically. Ban only with clear evidence of harm, and prefer leaving well-meaning
-members alone.
 
 ## Related members
 

@@ -429,7 +429,7 @@ const helpTree = {
     link: { to: '/about', text: 'Learn more about us', icon: 'arrow-right' },
   },
   'about-volunteer': {
-    text: 'Freegle is run by volunteers! You can help by becoming a supporter, helping run your local community, or volunteering nationally with publicity, fundraising, graphics, UX, or development.',
+    text: 'Freegle is run by volunteers! You can help by becoming a supporter, helping check posts, or volunteering nationally with publicity, fundraising, graphics, UX, or development.',
     link: { to: '/donate', text: 'Become a supporter', icon: 'heart' },
   },
 

@@ -37,11 +37,4 @@ export default class LocationAPI extends BaseAPI {
   update(data) {
     return this.$patchv2('/locations', data)
   }
-
-  convertKML(kml) {
-    return this.$postv2('/locations/kml', {
-      action: 'ConvertKML',
-      kml,
-    })
-  }
 }

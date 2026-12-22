@@ -95,7 +95,7 @@ describe('ModChatReview', () => {
           ModChatReviewUser: {
             name: 'ModChatReviewUser',
             template: '<div class="chat-review-user" />',
-            props: ['userid', 'tag', 'groupid'],
+            props: ['userid', 'tag'],
             emits: ['reload'],
           },
           ChatMessage: {
@@ -182,8 +182,6 @@ describe('ModChatReview', () => {
       expect(wrapper.find('.chat-message').exists()).toBe(true)
       expect(wrapper.text()).toContain('123')
       expect(wrapper.text()).toContain('days ago')
-      expect(wrapper.text()).toContain('Test Group')
-      expect(wrapper.text()).toContain('To User')
     })
   })
 
@@ -373,32 +371,6 @@ describe('ModChatReview', () => {
   })
 
   describe('wider chat review', () => {
-    it('shows Quicker Chat Review and hides most buttons when widerchatreview is true', () => {
-      const wrapper = mountComponent({ widerchatreview: true })
-      expect(wrapper.text()).toContain('Quicker Chat Review')
-      expect(wrapper.find('.chat-view-button').exists()).toBe(false)
-
-      const buttons = wrapper.findAll('.spin-button')
-      const hiddenLabels = [
-        'Add Mod Message',
-        'Remove highlighted emails',
-        'Approve and whitelist',
-        'Hold',
-        'Delete',
-        'Spam',
-      ]
-      hiddenLabels.forEach((label) => {
-        expect(
-          buttons.find((b) => b.attributes('data-label') === label)
-        ).toBeUndefined()
-      })
-
-      // Approve button should still be visible
-      expect(
-        buttons.find((b) => b.attributes('data-label') === 'Approve - Not Spam')
-      ).toBeDefined()
-    })
-
     it('shows all buttons when widerchatreview is false', () => {
       const wrapper = mountComponent({ widerchatreview: false })
       expect(wrapper.text()).not.toContain('Quicker Chat Review')
@@ -481,20 +453,6 @@ describe('ModChatReview', () => {
         }
         expect(wrapper.find('.chat-view-button').exists()).toBe(true)
       }
-    })
-  })
-
-  describe('groupfrom info', () => {
-    it('shows group info when groupfrom exists, otherwise shows not modded message', () => {
-      expect(
-        mountComponent({
-          groupfrom: { id: 111, namedisplay: 'From Group' },
-        }).text()
-      ).toContain('From Group')
-
-      expect(mountComponent({ groupfrom: null }).text()).toContain(
-        'not on any groups which you actively mod'
-      )
     })
   })
 
@@ -608,27 +566,6 @@ describe('ModChatReview', () => {
     })
   })
 
-  describe('group link', () => {
-    it('shows membership links with correct routes', () => {
-      const wrapper = mountComponent()
-      expect(wrapper.text()).toContain('Go to membership')
-      const membershipButton = wrapper
-        .findAll('button')
-        .find((b) => b.text().includes('Go to membership'))
-      expect(membershipButton.attributes('to')).toContain(
-        '/members/approved/789/200'
-      )
-
-      const wrapperWithGroupfrom = mountComponent({
-        groupfrom: { id: 111, namedisplay: 'From Group' },
-      })
-      const membershipButtons = wrapperWithGroupfrom
-        .findAll('button')
-        .filter((b) => b.text().includes('Go to membership'))
-      expect(membershipButtons.length).toBe(2)
-    })
-  })
-
   describe('chatPov computed', () => {
     it('returns chat.user2 for User2User chat (normal case)', () => {
       // Default mock: byChatId returns { user1: 456, user2: 789, chattype: 'User2User' }
@@ -686,44 +623,6 @@ describe('ModChatReview', () => {
       globalThis.__mockChatStore.byChatId = vi.fn(() => null)
       const wrapper = mountComponent({ touserid: undefined })
       expect(wrapper.vm.chatPov).toBeNull()
-    })
-  })
-
-  describe('groupid priority: From uses groupidfrom (sender), To uses groupid (recipient)', () => {
-    it('From: panel gets groupidfrom and To: panel gets groupid when both are set', () => {
-      // Bug A: From: was incorrectly prioritising groupid (recipient group) over groupidfrom (sender group).
-      const wrapper = mountComponent({
-        groupid: 789,
-        group: { id: 789, namedisplay: 'Recipient Group' },
-        groupidfrom: 555,
-        groupfrom: { id: 555, namedisplay: 'Sender Group' },
-        touserid: 200,
-        touser: { id: 200, displayname: 'To User', spammer: false },
-      })
-      const reviewUsers = wrapper.findAllComponents({
-        name: 'ModChatReviewUser',
-      })
-      // First = From:, gets sender's group (groupidfrom)
-      expect(reviewUsers[0].props('groupid')).toBe(555)
-      // Second = To:, gets recipient's group (groupid)
-      expect(reviewUsers[1].props('groupid')).toBe(789)
-    })
-
-    it('both panels fall back to groupidfrom when groupid is 0', () => {
-      const wrapper = mountComponent({
-        groupid: 0,
-        group: null,
-        groupidfrom: 555,
-        groupfrom: { id: 555, namedisplay: 'Sender Group' },
-        touserid: 200,
-        touser: { id: 200, displayname: 'To User', spammer: false },
-      })
-      const reviewUsers = wrapper.findAllComponents({
-        name: 'ModChatReviewUser',
-      })
-      reviewUsers.forEach((u) => {
-        expect(u.props('groupid')).toBe(555)
-      })
     })
   })
 

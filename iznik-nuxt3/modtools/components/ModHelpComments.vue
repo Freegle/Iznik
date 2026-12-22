@@ -3,7 +3,7 @@
     <b-button variant="white" class="float-end" @click="toggleHelp">
       Hide Help
     </b-button>
-    <p>These are the notes for members on your communities, newest first.</p>
+    <p>These are the notes on members, newest first.</p>
     <p>
       For GDPR reasons we should not keep notes older than three years unless
       they are still relevant. You can delete notes from here.

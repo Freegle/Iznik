@@ -158,6 +158,22 @@ describe('pages/stats/index.vue', () => {
       expect(params.components).toContain('Outcomes')
     })
 
+    it('sends no community scoping, which the API no longer reads', async () => {
+      mountPage()
+      await flushPromises()
+
+      const params = mockStatsFetch.mock.calls[0][0]
+      for (const p of [
+        'group',
+        'systemwide',
+        'allgroups',
+        'suppliedgroup',
+        'grouptype',
+      ]) {
+        expect(params).not.toHaveProperty(p)
+      }
+    })
+
     it('passes components=ApprovedMemberCount for the members chart', async () => {
       mountPage()
       await flushPromises()

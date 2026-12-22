@@ -72,9 +72,9 @@
               sometimes they sneak through.
             </p>
             <p>
-              While some communities allow postage, you should never hand over
-              money in advance. We don't recommend any specific courier (so if
-              you see a message saying we do, it's a scam).
+              Some freeglers offer postage, but you should never hand over money
+              in advance. We don't recommend any specific courier (so if you see
+              a message saying we do, it's a scam).
             </p>
             <p>
               If you are unlucky enough to be scammed, please report it to the

@@ -776,24 +776,6 @@ export const useMessageStore = defineStore('message', {
       if (message && !message.subject) message.subject = ''
       return message
     },
-    // Actual rippling-out progress of a post, for the moderation reach map.
-    async fetchReach(id, logError = true) {
-      return await api(this.config).message.reach(id, logError)
-    },
-    async updateMT(params) {
-      // Rely on refresh elsewhere
-      return await api(this.config).message.update(params)
-    },
-    async approveedits(params) {
-      await api(this.config).message.approveEdits(params.id)
-
-      this.remove({ id: params.id })
-    },
-    async revertedits(params) {
-      await api(this.config).message.revertEdits(params.id)
-
-      this.remove({ id: params.id })
-    },
     // Self-moderating rework: undo a system takedown. Poster is told by the
     // server. Used by ModMessage.vue and the new ModTools home page's
     // "Taken down" section.

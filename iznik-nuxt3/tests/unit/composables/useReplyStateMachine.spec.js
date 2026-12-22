@@ -1401,7 +1401,9 @@ describe('reach gate (rippling-out reply eligibility)', () => {
     mockMyidValue = 10
   }
 
-  const CLOSEST = 'closest to it first'
+  // Agrees with the help page (WhichPostsExplanation): a reply is never refused for being
+  // too far out, so this only says try again.
+  const CLOSEST = 'try again in a few minutes'
 
   it('no longer blocks a replyeligible=false reply — it lets the send proceed (held server-side)', async () => {
     await setupLoggedIn()
@@ -1454,6 +1456,8 @@ describe('reach gate (rippling-out reply eligibility)', () => {
 
     expect(result.state.value).toBe(ReplyState.ERROR)
     expect(result.error.value).toContain(CLOSEST)
+    expect(result.error.value).not.toContain("won't be able")
+    expect(result.error.value).not.toContain('once it reaches')
     // The bug being fixed: a reach 403 must NOT force a re-login.
     expect(mockForceLogin.value).toBe(false)
   })
@@ -1601,6 +1605,49 @@ describe('reach gate (rippling-out reply eligibility)', () => {
       expect(result.error.value).not.toContain('tomorrow')
       expect(result.error.value).toContain('kept')
     })
+
+    it('does not log the expected 428 as a reply error', async () => {
+      await setupLoggedIn()
+      const gateErr = Object.assign(new Error('reply_gate'), { status: 428 })
+      mockReplyToPostFn.mockRejectedValue(gateErr)
+
+      const { result } = mountComposable()
+      result.setRefs({
+        form: makeFormRef(true),
+        chatButton: makeChatButtonRef(),
+      })
+      result.startTyping()
+      result.replyText.value = 'Hello'
+      await result.submit()
+      await flushPromises()
+
+      expect(mockAction).not.toHaveBeenCalledWith(
+        'reply_error',
+        expect.anything()
+      )
+    })
+
+    it('treats a closed gate as not answered: reply kept, Send enabled, says what is needed', async () => {
+      await setupLoggedIn()
+      const gateErr = Object.assign(new Error('reply_gate'), { status: 428 })
+      mockReplyToPostFn.mockRejectedValue(gateErr)
+
+      const { result } = mountComposable()
+      result.setRefs({
+        form: makeFormRef(true),
+        chatButton: makeChatButtonRef(),
+      })
+      result.startTyping()
+      result.replyText.value = 'Hello'
+      await result.submit()
+      await flushPromises()
+
+      result.onGateDismissed()
+      expect(result.state.value).toBe(ReplyState.ERROR)
+      expect(result.canSend.value).toBe(true)
+      expect(result.replyText.value).toBe('Hello')
+      expect(result.error.value).toContain('check one post')
+    })
   })
 })
 
@@ -1610,7 +1657,9 @@ describe('reach gate (rippling-out reply eligibility)', () => {
 // ============================================================
 
 describe('error classification', () => {
-  const CLOSEST = 'closest to it first'
+  // Agrees with the help page (WhichPostsExplanation): a reply is never refused for being
+  // too far out, so this only says try again.
+  const CLOSEST = 'try again in a few minutes'
 
   function httpError(message, props) {
     return Object.assign(new Error(message), props)

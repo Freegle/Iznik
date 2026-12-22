@@ -25,7 +25,7 @@ const ModHelpCommentsTest = {
         <button class="float-end hide-button" @click="toggleHelp">
           Hide Help
         </button>
-        <p class="notes-info">These are the notes for members on your communities, newest first.</p>
+        <p class="notes-info">These are the notes on members, newest first.</p>
         <p class="gdpr-info">
           For GDPR reasons we should not keep notes older than three years unless
           they are still relevant. You can delete notes from here.
@@ -78,9 +78,7 @@ describe('ModHelpComments', () => {
     it('explains what notes are displayed', () => {
       mockShowHelp.value = true
       const wrapper = mountComponent()
-      expect(wrapper.text()).toContain(
-        'These are the notes for members on your communities'
-      )
+      expect(wrapper.text()).toContain('These are the notes on members')
     })
 
     it('mentions ordering', () => {

@@ -12,7 +12,8 @@
         <b-col>
           <p>Sorry you're having trouble.</p>
           <p class="text-muted">
-            Tell us what's wrong and we'll let you know what happens.
+            Tell us what's wrong and a volunteer may look at it. If you don't
+            want to hear from this person again, you can block them now.
           </p>
           <h4>Why are you reporting this?</h4>
           <b-form-select

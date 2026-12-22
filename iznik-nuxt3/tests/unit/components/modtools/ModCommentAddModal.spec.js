@@ -167,7 +167,7 @@ describe('ModCommentAddModal', () => {
       expect(wrapper.text()).toContain('Add')
     })
 
-    it('displays toggle for alerting other groups', () => {
+    it('displays toggle for flagging the note', () => {
       const wrapper = mountComponent()
       const toggle = wrapper.find('.toggle')
       expect(toggle.exists()).toBe(true)
@@ -175,13 +175,13 @@ describe('ModCommentAddModal', () => {
 
     it('displays alert toggle with unchecked label initially', () => {
       const wrapper = mountComponent()
-      expect(wrapper.text()).toContain('Will not alert other groups')
+      expect(wrapper.text()).toContain('Not flagged')
     })
 
-    it('displays instruction about alerting other groups', () => {
+    it('explains what flagging does, without groups', () => {
       const wrapper = mountComponent()
-      expect(wrapper.text()).toContain('alerted to other groups')
-      expect(wrapper.text()).toContain('Member->Review')
+      expect(wrapper.text()).toContain('other moderators see it')
+      expect(wrapper.text()).not.toContain('groups')
     })
   })
 

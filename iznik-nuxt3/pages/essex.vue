@@ -83,7 +83,7 @@ useHead(
     route,
     runtimeConfig,
     'Essex Freegle',
-    "There are lots of lovely communities of freeglers in Essex. Shall we see what they're up to?",
+    "There are lots of lovely freeglers in Essex. Shall we see what they're up to?",
     null,
     {
       class: 'overflow-y-scroll',

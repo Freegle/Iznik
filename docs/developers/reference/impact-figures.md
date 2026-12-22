@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-11
+last_reviewed: 2026-12-22
 covers:
   - iznik-nuxt3/composables/useReuseBenefit.js
   - iznik-nuxt3/components/StatsImpact.vue

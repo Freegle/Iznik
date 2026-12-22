@@ -87,7 +87,6 @@
         >
           <h2 class="clearance-manager__title">{{ message.subject }}</h2>
           <b-button
-            v-if="message.canedit !== false"
             variant="outline-primary"
             size="sm"
             data-testid="clearance-edit"

@@ -58,7 +58,7 @@
 
       <!-- Error messages -->
       <NoticeMessage v-if="notAllowed" variant="danger" class="mt-2">
-        You are not allowed to post on this community.
+        You can't post on Freegle at the moment.
       </NoticeMessage>
       <NoticeMessage v-else-if="unvalidatedEmail" variant="danger" class="mt-2">
         You tried to post using an email address which has not yet been

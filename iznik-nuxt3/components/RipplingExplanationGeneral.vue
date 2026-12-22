@@ -8,10 +8,9 @@
   <div>
     <p>
       When someone offers (or asks for) an item, we don't notify everyone at
-      once. The post starts on its local community and gradually "ripples out"
-      to nearby communities over the following hours and days - beginning with
-      the people closest to the item, and widening until the item is taken (or
-      until the reach reaches its limit).
+      once. The post is shown first to the people closest to the item, and
+      gradually "ripples out" further over the following hours and days, until
+      the item is taken or the reach reaches its limit.
     </p>
     <p>
       In quiet or rural areas the reach widens further and faster, because
@@ -24,11 +23,10 @@
       givers and receivers wherever they are.
     </p>
     <p>
-      Because a post can ripple in from a neighbouring community, the person who
-      posted it may not live in your group's area. That's expected - so
+      Because a post spreads outwards, the person who posted it may live some
+      way from the people who see it. That's expected - so
       <strong class="text-danger"
-        >please don't reject a rippled-in post just for being "out of
-        area"</strong
+        >please don't reject a post just for being "out of area"</strong
       >.
     </p>
   </div>

@@ -224,12 +224,6 @@ const TABLES = {
       ['fetchStdMsg', [9], '$getv2', ['/modtools/stdmsg', { id: 9 }]],
       ['listConfigs', [{ a: 1 }], '$getv2', ['/modtools/modconfig', { a: 1 }]],
       [
-        'patchConfig',
-        [{ id: 1 }],
-        '$patchv2',
-        ['/modtools/modconfig', { id: 1 }],
-      ],
-      [
         'deleteConfig',
         [{ id: 1 }],
         '$delv2',
@@ -385,19 +379,6 @@ describe('return values', () => {
     const api = make(ModConfigsAPI, { $postv2: { id: 77 } })
     expect(await api[method]({ n: 1 })).toBe(77)
     expect(api.$postv2).toHaveBeenCalledWith(path, { n: 1 })
-  })
-
-  it.each(['patchConfig', 'deleteConfig', 'patchStdMsg', 'deleteStdMsg'])(
-    'ModConfigsAPI.%s resolves to undefined',
-    async (method) => {
-      const api = make(ModConfigsAPI, { $patchv2: { x: 1 }, $delv2: { x: 1 } })
-      expect(await api[method]({ id: 1 })).toBeUndefined()
-    }
-  )
-
-  it('passes the verb result through for plain delegates', async () => {
-    const api = make(PafAPI, { $postv2: { ok: true } })
-    expect(await api.startImport('k')).toEqual({ ok: true })
   })
 
   it('ExportAPI.create posts a time-based dup value', async () => {

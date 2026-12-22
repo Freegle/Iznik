@@ -1,7 +1,6 @@
 <template>
   <NoticeMessage v-if="shouldWarn" variant="warning" class="mt-2">
-    This group restricts personal info in posts. Please remove any phone numbers
-    or email addresses before posting.
+    Please keep personal details out of posts.
   </NoticeMessage>
 </template>
 <script setup>

@@ -31,7 +31,7 @@
               <v-icon icon="clock" class="option-icon" />
               <h6 class="option-title">Donate time</h6>
               <p class="option-desc">
-                Help moderate posts and keep your community running smoothly.
+                Help moderate posts and keep Freegle running smoothly.
               </p>
               <b-button
                 variant="secondary"

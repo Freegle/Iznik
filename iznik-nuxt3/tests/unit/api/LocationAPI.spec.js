@@ -57,12 +57,6 @@ describe('LocationAPI', () => {
     return mockFetch.mock.calls[0][0]
   }
 
-  /** The JSON-decoded request body for the first (only) call. */
-  function calledBody() {
-    expect(mockFetch).toHaveBeenCalledTimes(1)
-    return JSON.parse(mockFetch.mock.calls[0][1].body)
-  }
-
   describe('typeahead', () => {
     it('URL-encodes the query so punctuation cannot split the query string', async () => {
       mockFetch.mockResolvedValue([200, []])
@@ -129,18 +123,6 @@ describe('LocationAPI', () => {
       expect(url).toContain('https://api.test.com/location/latlng')
       expect(url).toContain('lat=51.5074')
       expect(url).toContain('lng=-0.1278')
-    })
-  })
-
-  describe('convertKML', () => {
-    it('sends the KML with the ConvertKML action', async () => {
-      mockFetch.mockResolvedValue([200, {}])
-
-      await createApi().convertKML('<kml/>')
-
-      const body = calledBody()
-      expect(body.action).toBe('ConvertKML')
-      expect(body.kml).toBe('<kml/>')
     })
   })
 })

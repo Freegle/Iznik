@@ -53,10 +53,6 @@ const props = defineProps({
     required: false,
     default: null,
   },
-  groupid: {
-    type: Number,
-    required: true,
-  },
 })
 
 const emit = defineEmits(['reload'])

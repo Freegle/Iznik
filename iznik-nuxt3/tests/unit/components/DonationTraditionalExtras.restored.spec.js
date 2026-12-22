@@ -33,7 +33,7 @@ describe('DonationTraditionalExtras', () => {
           hideThermometer: false,
         })
         expect(wrapper.text()).toContain('general fund')
-        expect(wrapper.text()).toContain('other communities')
+        expect(wrapper.text()).toContain('support the rest of Freegle')
       })
 
       it('does not show general fund message when target is met', () => {

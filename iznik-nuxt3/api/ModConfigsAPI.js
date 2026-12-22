@@ -16,10 +16,6 @@ export default class ModConfigsAPI extends BaseAPI {
     return ret.config
   }
 
-  async patchConfig(params) {
-    await this.$patchv2('/modtools/modconfig', params)
-  }
-
   async deleteConfig(params) {
     await this.$delv2('/modtools/modconfig', params)
   }

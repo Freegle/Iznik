@@ -7,7 +7,6 @@ const mockLatlng = vi.fn()
 const mockFetchv2 = vi.fn()
 const mockAdd = vi.fn()
 const mockUpdate = vi.fn()
-const mockConvertKML = vi.fn()
 
 vi.mock('~/api', () => ({
   default: () => ({
@@ -18,7 +17,6 @@ vi.mock('~/api', () => ({
       fetchv2: mockFetchv2,
       add: mockAdd,
       update: mockUpdate,
-      convertKML: mockConvertKML,
     },
   }),
 }))
@@ -134,17 +132,6 @@ describe('location store', () => {
 
       await store.update({ id: 1, name: 'Updated' })
       expect(mockUpdate).toHaveBeenCalledWith({ id: 1, name: 'Updated' })
-    })
-  })
-
-  describe('convertKML', () => {
-    it('converts KML to WKT', async () => {
-      const store = useLocationStore()
-      store.init({ public: {} })
-      mockConvertKML.mockResolvedValue({ wkt: 'POLYGON(...)' })
-
-      const result = await store.convertKML('<kml>...</kml>')
-      expect(result).toBe('POLYGON(...)')
     })
   })
 

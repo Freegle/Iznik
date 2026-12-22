@@ -24,36 +24,13 @@
 
         <div class="report-reasons">
           <div class="form-label">What's wrong with this post?</div>
-          <div class="reason-options">
-            <b-form-radio
-              v-model="selectedReason"
-              name="report-reason"
-              value="inappropriate"
-            >
-              Inappropriate content
-            </b-form-radio>
-            <b-form-radio
-              v-model="selectedReason"
-              name="report-reason"
-              value="spam"
-            >
-              Spam or advertising
-            </b-form-radio>
-            <b-form-radio
-              v-model="selectedReason"
-              name="report-reason"
-              value="scam"
-            >
-              Possible scam
-            </b-form-radio>
-            <b-form-radio
-              v-model="selectedReason"
-              name="report-reason"
-              value="other"
-            >
-              Other issue
-            </b-form-radio>
-          </div>
+          <b-form-radio-group
+            v-model="selectedReason"
+            class="reason-options"
+            :name="`${formId}-report-reason`"
+            :options="reasonOptions"
+            stacked
+          />
         </div>
 
         <div class="report-details">
@@ -147,6 +124,11 @@ const reasonLabels = {
   other: 'Other issue',
 }
 
+const reasonOptions = Object.entries(reasonLabels).map(([value, text]) => ({
+  value,
+  text,
+}))
+
 async function report() {
   if (!canSubmit.value || submitting.value) return
 
@@ -156,7 +138,7 @@ async function report() {
   const runtimeConfig = useRuntimeConfig()
   const reasonText = reasonLabels[selectedReason.value] || selectedReason.value
   let reportMessage =
-    "I'm reporting this post as inappropriate:\n" +
+    "I'm reporting this post:\n" +
     runtimeConfig.public.USER_SITE +
     '/message/' +
     message.value.id +
@@ -231,6 +213,7 @@ async function report() {
 
   :deep(.form-check-input) {
     border: 2px solid $color-gray--base;
+    border-radius: 50%;
     background-color: $color-white;
 
     &:checked {

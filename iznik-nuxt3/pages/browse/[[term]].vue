@@ -33,25 +33,24 @@
                 :chats="me.expectedchats"
               />
             </div>
+            <NoticeMessage v-if="!hasLocation" variant="warning" class="my-2">
+              <p class="fw-bold">
+                What's your postcode? We'll show you posts nearby.
+              </p>
+              <PostCode @selected="savePostcode" />
+            </NoticeMessage>
             <div v-if="initialBounds">
               <NoticeMessage
-                v-if="noMessagesNoLocation"
-                variant="warning"
+                v-if="hasLocation && messagesOnMapCount === 0"
                 class="mb-2"
               >
-                There are no posts in this area at the moment. You can check
-                back later, or use the controls below.
-              </NoticeMessage>
-              <NoticeMessage v-else-if="messagesOnMapCount === 0" class="mb-2">
                 <div v-if="searchTerm">
-                  We couldn't find any posts matching your search. You can check
-                  back later, or use the controls below or adjust your filters
-                  to show posts from further away.
+                  We couldn't find any posts matching your search. Try a wider
+                  distance in Filters, or check back later.
                 </div>
                 <div v-else>
-                  We couldn't find any posts to show. You can check back later,
-                  or use the controls below or adjust your filters to show posts
-                  from further away.
+                  There are no posts near you at the moment. Try a wider
+                  distance in Filters, or check back later.
                 </div>
               </NoticeMessage>
               <NoticeMessage v-if="placeSuggestion" variant="info" class="mb-2">
@@ -63,12 +62,6 @@
                 <b-button variant="primary" @click="searchNearPlace">
                   Show items near {{ placeSuggestion.name }}
                 </b-button>
-              </NoticeMessage>
-              <NoticeMessage v-if="!hasLocation" variant="warning">
-                <p class="fw-bold">
-                  What's your postcode? We'll show you posts nearby.
-                </p>
-                <PostCode @selected="savePostcode" />
               </NoticeMessage>
               <PostFilters
                 v-model:force-show-filters="forceShowFilters"

@@ -37,7 +37,7 @@
                 <ul>
                   <li>
                     Essential - everyone must receive them. These are important
-                    announcements about the running of the group.
+                    announcements about the running of Freegle.
                   </li>
                   <li>
                     Newsletter - only goes to members who have said yes to

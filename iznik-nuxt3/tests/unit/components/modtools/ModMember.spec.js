@@ -284,6 +284,11 @@ describe('ModMember', () => {
       const wrapper = mountComponent()
       expect(wrapper.find('.mod-member-logins').exists()).toBe(true)
     })
+
+    it('shows the member actions (ban, spammer, note) exactly once', () => {
+      const wrapper = mountComponent()
+      expect(wrapper.findAll('.mod-member-actions')).toHaveLength(1)
+    })
   })
 
   describe('LoveJunk user', () => {
@@ -719,18 +724,6 @@ describe('ModMember', () => {
     })
   })
 
-  describe('footeractions prop', () => {
-    it('hides ModMemberActions in body when footeractions is true', () => {
-      const wrapper = mountComponent({ footeractions: true })
-      expect(wrapper.find('.mod-member-actions').exists()).toBe(false)
-    })
-
-    it('shows ModMemberActions in body when footeractions is false', () => {
-      const wrapper = mountComponent({ footeractions: false })
-      expect(wrapper.find('.mod-member-actions').exists()).toBe(true)
-    })
-  })
-
   describe('emails toggle', () => {
     it('starts with showEmails false', () => {
       const wrapper = mountComponent()
@@ -895,7 +888,7 @@ describe('ModMember', () => {
 
       expect(warning.exists()).toBe(true)
       expect(warning.text()).toContain('Trash Nothing')
-      expect(warning.text()).toContain("didn't choose this")
+      expect(warning.text()).not.toContain('community')
       expect(warning.text()).not.toContain('opted in')
       expect(warning.text()).toContain("can't contact them")
     })

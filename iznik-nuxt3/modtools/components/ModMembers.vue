@@ -50,7 +50,7 @@
       :key="'memberlist-' + member.id"
       class="p-0 mt-2"
     >
-      <ModMember :membershipid="member.id" :actions="false">
+      <ModMember :membershipid="member.id">
         <template #select>
           <b-form-checkbox
             :model-value="bulk.isSelected(member.userid)"

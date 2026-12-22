@@ -61,7 +61,7 @@ describe('DonationTraditionalExtras', () => {
         targetMet: false,
       })
       expect(wrapper.text()).toContain('general fund')
-      expect(wrapper.text()).toContain('other communities')
+      expect(wrapper.text()).toContain('support the rest of Freegle')
     })
 
     it('does not show that message when target is met', () => {

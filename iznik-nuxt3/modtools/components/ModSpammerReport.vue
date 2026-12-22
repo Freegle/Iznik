@@ -12,9 +12,9 @@
     <template #default>
       <div v-if="safelist">
         <p>
-          You should only safelist people who have a legitimate reason to join
-          many communities. Usually this is because they are doing something for
-          Freegle across the UK.
+          You should only safelist people who have a good reason for activity
+          that looks unusual. Usually this is because they are doing something
+          for Freegle across the UK.
         </p>
       </div>
       <div v-else>
@@ -24,19 +24,13 @@
         </p>
         <ul>
           <li>
-            Members may join many groups because they are over-enthusiastic or
-            have relatives in different places.
-          </li>
-          <li>
             Mail can be spoofed or accounts can be hacked - so a member can
             appear to send spam but not be a spammer.
           </li>
         </ul>
         <p>
           Spammers must have
-          <strong>clear intent to deliberately spam/scam</strong>, or be a
-          multijoiner across communities a long way apart, without a good
-          reason.
+          <strong>clear intent to deliberately spam/scam</strong>.
         </p>
         <p>
           See

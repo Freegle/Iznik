@@ -258,7 +258,6 @@
                 <button
                   v-if="
                     !rejected &&
-                    message.canedit !== false &&
                     (!message.outcomes?.length || props.action === 'extend')
                   "
                   class="desktop-edit-btn"
@@ -452,10 +451,7 @@
             </div>
             <div class="action-buttons-right">
               <button
-                v-if="
-                  message.canedit !== false &&
-                  (!message.outcomes?.length || props.action === 'extend')
-                "
+                v-if="!message.outcomes?.length || props.action === 'extend'"
                 class="action-btn action-btn--light"
                 @click="edit"
               >

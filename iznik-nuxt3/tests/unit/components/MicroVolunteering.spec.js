@@ -85,7 +85,7 @@ describe('MicroVolunteering', () => {
           },
           'b-modal': {
             template:
-              '<div class="b-modal" :class="{ show: modelValue }" :data-header-class="headerClass" :data-body-class="bodyClass" :data-footer-class="footerClass"><slot name="header" /><slot /><slot name="footer" /></div>',
+              '<div class="b-modal" :class="{ show: modelValue }" :data-hide-footer="hideFooter ? 1 : 0" @click.self="$emit(\'update:modelValue\', false); $emit(\'hidden\')" :data-header-class="headerClass" :data-body-class="bodyClass" :data-footer-class="footerClass"><slot name="header" /><slot /><slot name="footer" /></div>',
             props: [
               'modelValue',
               'scrollable',
@@ -99,8 +99,9 @@ describe('MicroVolunteering', () => {
               'headerClass',
               'bodyClass',
               'footerClass',
+              'hideFooter',
             ],
-            emits: ['update:modelValue'],
+            emits: ['update:modelValue', 'hidden'],
           },
           'b-card-text': {
             template: '<div class="b-card-text"><slot /></div>',
@@ -587,6 +588,32 @@ describe('MicroVolunteering', () => {
       await wrapper.find('.mv-unmarked').trigger('click')
       await flushPromises()
       expect(wrapper.emitted('failed')).toHaveLength(1)
+      expect(wrapper.emitted('verified')).toBeFalsy()
+    })
+
+    it('draws no footer of its own, so there is no Cancel or OK', async () => {
+      mockMicroVolunteeringStore.challenge.mockResolvedValue({
+        type: 'CheckMessage',
+        msgid: 7,
+        graded: true,
+      })
+      const wrapper = createWrapper({ gate: true, force: true })
+      await flushPromises()
+      const modal = wrapper.findAll('.b-modal').at(-1)
+      expect(modal.attributes('data-hide-footer')).toBe('1')
+    })
+
+    it('counts closing it without an answer as not answered', async () => {
+      mockMicroVolunteeringStore.challenge.mockResolvedValue({
+        type: 'CheckMessage',
+        msgid: 7,
+        graded: true,
+      })
+      const wrapper = createWrapper({ gate: true, force: true })
+      await flushPromises()
+      await wrapper.findAll('.b-modal').at(-1).trigger('click')
+      await flushPromises()
+      expect(wrapper.emitted('dismissed')).toHaveLength(1)
       expect(wrapper.emitted('verified')).toBeFalsy()
     })
 

@@ -51,12 +51,13 @@ describe('ChatReportModal', () => {
   })
 
   describe('rendering', () => {
-    it('never asks which community, and promises an outcome', async () => {
+    it('never asks which community, and promises only what happens', async () => {
       const wrapper = await createWrapper()
       expect(wrapper.find('[data-testid="group-select"]').exists()).toBe(false)
       expect(wrapper.text()).not.toContain('Which community')
-      expect(wrapper.text()).not.toContain('volunteers')
-      expect(wrapper.text()).toContain('let you know what happens')
+      // Nothing answers a chat report, so it must not promise an answer.
+      expect(wrapper.text()).not.toContain('let you know')
+      expect(wrapper.text()).toContain('block')
     })
 
     it('shows the reason and comment fields', async () => {

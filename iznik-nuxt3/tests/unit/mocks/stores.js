@@ -105,7 +105,6 @@ export function createMockSpammerStore(overrides = {}) {
   return {
     report: vi.fn().mockResolvedValue({}),
     confirm: vi.fn().mockResolvedValue({}),
-    requestremove: vi.fn().mockResolvedValue({}),
     remove: vi.fn().mockResolvedValue({}),
     safelist: vi.fn().mockResolvedValue({}),
     hold: vi.fn().mockResolvedValue({}),

@@ -426,6 +426,11 @@ watch(loggedIn, async (newVal, oldVal) => {
 
 // Lifecycle hooks and watches
 onMounted(async () => {
+  // Below the large breakpoint the menu covers half the page, so start it closed there.
+  if (sizer.value && getComputedStyle(sizer.value).display === 'none') {
+    showMenu.value = false
+  }
+
   inMTapp.value = window.sessionStorage?.getItem('inMTapp')
 
   // For this layout we don't need to be logged in.  So can just continue.  But we want to know first whether or

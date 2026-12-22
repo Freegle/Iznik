@@ -101,21 +101,21 @@ describe('Feedback Page', () => {
       expect(mockDashboardFetch).toHaveBeenCalled()
     })
 
-    it('always fetches systemwide, with no group scoping', async () => {
+    it('fetches Happiness with no community scoping', async () => {
       mountComponent()
       await flushPromises()
 
       expect(mockDashboardFetch).toHaveBeenCalledWith(
-        expect.objectContaining({
-          components: ['Happiness'],
-          systemwide: true,
-        })
+        expect.objectContaining({ components: ['Happiness'] })
       )
 
       const callArgs = mockDashboardFetch.mock.calls[0][0]
-      expect(callArgs).not.toHaveProperty('groupid')
-      expect(callArgs).not.toHaveProperty('allgroups')
-      expect(callArgs).not.toHaveProperty('group')
+      for (const p of [
+        'groupid',
+        ...['group', 'systemwide', 'allgroups', 'suppliedgroup', 'grouptype'],
+      ]) {
+        expect(callArgs).not.toHaveProperty(p)
+      }
     })
 
     it('populates happinessData from the response', async () => {

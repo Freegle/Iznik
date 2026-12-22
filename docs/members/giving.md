@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/give/**
@@ -121,9 +121,8 @@ days), however far it has rippled.
 
 ## How long your post shows
 
-Most communities repost your post for you a few times. After the last repost it stays on
-Browse for a time your community's settings decide, never more than 90 days. If it has not
-gone, use **Repost** in My Posts to put it back at the top.
+Freegle reposts your post for you a few times. After the last repost it stays on Browse for up
+to 90 days. If it has not gone, use **Repost** in My Posts to put it back at the top.
 
 Freegle is first come, not an auction. It is good manners to reply to everyone, even if
 just to say it has gone.

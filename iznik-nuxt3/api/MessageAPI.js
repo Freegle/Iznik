@@ -263,20 +263,6 @@ export default class MessageAPI extends BaseAPI {
     })
   }
 
-  approveEdits(id) {
-    return this.$postv2('/message', {
-      action: 'ApproveEdits',
-      id,
-    })
-  }
-
-  revertEdits(id) {
-    return this.$postv2('/message', {
-      action: 'RevertEdits',
-      id,
-    })
-  }
-
   partnerConsent(id, partner) {
     return this.$postv2('/message', {
       action: 'PartnerConsent',

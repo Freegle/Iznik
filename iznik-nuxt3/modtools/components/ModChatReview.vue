@@ -10,13 +10,6 @@
               "
               class="me-2"
               tag="From: "
-              :groupid="
-                message.groupidfrom ||
-                message.groupfrom?.id ||
-                message.groupid ||
-                message.group?.id ||
-                0
-              "
               @reload="reload"
             />
             <v-icon
@@ -29,13 +22,6 @@
               :userid="message.touserid || message.touser?.id"
               class="ms-2"
               tag="To: "
-              :groupid="
-                message.groupid ||
-                message.group?.id ||
-                message.groupidfrom ||
-                message.groupfrom?.id ||
-                0
-              "
               @reload="reload"
             />
             <span
@@ -133,8 +119,8 @@
         >
           <v-icon icon="ban" class="me-1" />
           <span v-if="message.processingfailreason === 'BannedInCommonGroups'">
-            Not delivered: the sender is banned on every community they and the
-            recipient share, so this never reached them and never will.
+            Not delivered: the sender is banned, so this never reached the
+            recipient and never will.
           </span>
           <span v-else-if="message.processingfailreason === 'Spammer'">
             Not delivered: the sender was flagged as a spammer when this was
@@ -182,38 +168,6 @@
           <span>
             {{ timeago(message.date) }}
           </span>
-          <span v-if="message.widerchatreview" class="text-danger">
-            <v-icon icon="info-circle" class="me-1" />
-            <em>Quicker Chat Review</em>
-          </span>
-          <span v-if="message.group">
-            <v-icon icon="info-circle" /> {{ message.touser?.displayname }} is
-            on
-            {{ message.group.namedisplay }}
-            <span v-if="!message.widerchatreview">
-              which you mod.
-              <b-button
-                :to="
-                  '/members/approved/' +
-                  message.group.id +
-                  '/' +
-                  message.touser?.id
-                "
-                variant="link"
-                class="p-0 border-0 align-top"
-              >
-                Go to membership
-              </b-button>
-            </span>
-          </span>
-          <!-- Which community the POST is on. The line above says why you can
-               act (the other member is on a group you mod), which is a
-               different thing - a mod of many communities was having to open
-               each chat to work out whether the post was theirs to handle. -->
-          <span v-if="message.refmsggroups?.length">
-            <v-icon icon="signpost-2" /> Post is on
-            {{ postGroupNames(message) }}
-          </span>
           <span>
             <v-icon icon="hashtag" class="text-muted" scale="0.75" />{{
               message.id
@@ -224,38 +178,10 @@
           v-if="message.fromuser?.spammer"
           :userid="message.fromuser?.id"
         />
-        <div class="d-flex justify-content-around">
-          <div v-if="message.fromuser">
-            <span>
-              <!-- eslint-disable-next-line -->
-              <v-icon icon="info-circle" /> {{ message.fromuser?.displayname }} is
-              <span>
-                <span v-if="message.groupfrom"
-                  >on {{ message.groupfrom.namedisplay
-                  }}<span v-if="!message.widerchatreview">, which you mod</span
-                  >. </span
-                ><span v-else>not on any groups which you actively mod. </span>
-                <b-button
-                  v-if="message.groupfrom"
-                  :to="
-                    '/members/approved/' +
-                    message.groupfrom.id +
-                    '/' +
-                    message.fromuser?.id
-                  "
-                  variant="link"
-                  class="p-0 border-0 align-top"
-                >
-                  Go to membership
-                </b-button>
-              </span>
-            </span>
-          </div>
-        </div>
       </b-card-body>
       <b-card-footer>
         <div class="d-flex flex-wrap justify-content-start">
-          <template v-if="!message.widerchatreview && !modsHeld">
+          <template v-if="!modsHeld">
             <ModChatViewButton :id="message.chatid" :pov="chatPov" />
             <b-button
               v-if="message.held && me.id === message.held.id"
@@ -291,7 +217,7 @@
             class="me-2 mb-1"
             @handle="approve"
           />
-          <template v-if="!message.widerchatreview && !modsHeld">
+          <template v-if="!modsHeld">
             <SpinButton
               v-if="!message.held"
               icon-name="check"
@@ -466,8 +392,7 @@ const reviewreason = computed(() => {
         break
       }
       case 'SubjectUsedForDifferentGroups': {
-        ret =
-          'The same subject line has been used on a lot of different groups.'
+        ret = 'The same subject line has been used many times.'
         break
       }
       case 'SpamAssassin': {
@@ -544,17 +469,6 @@ const reviewreason = computed(() => {
 
   return ret
 })
-
-// The communities the post is on, origin first as the server orders them, then
-// the ones it rippled to. Comma-separated, the way group lists read elsewhere -
-// a moderator is scanning for whether ANY of these is theirs, so the names have
-// to be there rather than hidden behind a count.
-function postGroupNames(message) {
-  return (message?.refmsggroups ?? [])
-    .map((g) => g.namedisplay)
-    .filter(Boolean)
-    .join(', ')
-}
 
 function reload() {
   emit('reload')

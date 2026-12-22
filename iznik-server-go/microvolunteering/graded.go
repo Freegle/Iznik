@@ -27,7 +27,7 @@ func SettledVerdict(db *gorm.DB, msgid uint64, excludeUser uint64) string {
 	db.Table("messages").Select("COALESCE(fromuser, 0)").Where("id = ?", msgid).Scan(&fromuser)
 
 	count := func(result string) int64 {
-		var n int64
+		var voters []uint64
 		db.Table("microactions").
 			Joins("INNER JOIN users voter ON voter.id = microactions.userid AND voter.deleted IS NULL AND voter.banned IS NULL").
 			Where("microactions.actiontype = ? AND microactions.msgid = ? AND microactions.userid <> ? AND microactions.result = ?",
@@ -35,8 +35,8 @@ func SettledVerdict(db *gorm.DB, msgid uint64, excludeUser uint64) string {
 			Where("NOT EXISTS (SELECT 1 FROM users_related ur WHERE "+
 				"(ur.user1 = microactions.userid AND ur.user2 IN (?, ?)) OR (ur.user2 = microactions.userid AND ur.user1 IN (?, ?)))",
 				fromuser, excludeUser, fromuser, excludeUser).
-			Count(&n)
-		return n
+			Distinct("microactions.userid").Pluck("microactions.userid", &voters)
+		return int64(DistinctPeople(db, voters))
 	}
 	approves := count("Approve")
 	rejects := count("Reject")
@@ -50,6 +50,36 @@ func SettledVerdict(db *gorm.DB, msgid uint64, excludeUser uint64) string {
 	default:
 		return ""
 	}
+}
+
+// DistinctPeople counts the people behind a set of accounts: accounts linked to each other as the
+// same person count once, so one person with two accounts is one voice. The batch counts post
+// reports the same way (ReportResolutionService::distinctPeople).
+func DistinctPeople(db *gorm.DB, ids []uint64) int {
+	if len(ids) < 2 {
+		return len(ids)
+	}
+
+	var pairs []struct {
+		User1 uint64
+		User2 uint64
+	}
+	db.Table("users_related").Select("user1, user2").Where("user1 IN ? AND user2 IN ?", ids, ids).Scan(&pairs)
+
+	counted := map[uint64]bool{}
+	for _, id := range ids {
+		linked := false
+		for _, p := range pairs {
+			if (p.User1 == id && counted[p.User2]) || (p.User2 == id && counted[p.User1]) {
+				linked = true
+				break
+			}
+		}
+		if !linked {
+			counted[id] = true
+		}
+	}
+	return len(counted)
 }
 
 // Grade says whether a member's answer on a post agrees with the settled verdict. nil when

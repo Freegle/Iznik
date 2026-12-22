@@ -225,18 +225,6 @@ describe('ModLog', () => {
       })
       expect(wrapperManual.text()).toContain('Clicked on Join button')
 
-      // Rippled text shows the rippling-specific reason, not the generic auto-join
-      const wrapperRippled = createWrapper({
-        id: 1,
-        type: 'Group',
-        subtype: 'Joined',
-        text: 'Rippled',
-      })
-      expect(wrapperRippled.text()).toContain(
-        'Joined automatically when their post rippled into this group'
-      )
-      expect(wrapperRippled.text()).not.toContain('when posting/replying')
-
       // A TrashNothing post placed in a group the poster did not choose
       const wrapperTnUnaddressed = createWrapper({
         id: 1,

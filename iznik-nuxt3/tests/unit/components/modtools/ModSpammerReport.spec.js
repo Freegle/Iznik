@@ -131,9 +131,9 @@ describe('ModSpammerReport', () => {
       )
     })
 
-    it('displays information about multi-joiners', () => {
+    it('does not treat joining many communities as a sign of spam', () => {
       const wrapper = mountComponent({ safelist: false })
-      expect(wrapper.text()).toContain('Members may join many groups')
+      expect(wrapper.text()).not.toMatch(/many groups|multijoiner/)
     })
 
     it('displays information about mail spoofing', () => {
@@ -192,7 +192,7 @@ describe('ModSpammerReport', () => {
     it('displays information about legitimate reasons', () => {
       const wrapper = mountComponent({ safelist: true })
       expect(wrapper.text()).toContain(
-        'legitimate reason to join many communities'
+        'good reason for activity that looks unusual'
       )
     })
 

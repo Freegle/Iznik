@@ -42,8 +42,4 @@ export default class ModMembersAPI extends BaseAPI {
   fetchOutcomes(params) {
     return this.$getv2('/modtools/outcomes', params)
   }
-
-  reviewOutcome(id) {
-    return this.$patchv2('/modtools/outcomes/' + id, { reviewed: true })
-  }
 }

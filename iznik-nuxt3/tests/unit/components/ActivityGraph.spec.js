@@ -208,17 +208,19 @@ describe('ActivityGraph', () => {
       expect(mockApi.dashboard.fetch).toHaveBeenCalled()
     })
 
-    it('passes national (non-per-community) parameters to fetch', async () => {
+    it('sends no community scoping, which the API no longer reads', async () => {
       createWrapper()
       await flushPromises()
-      expect(mockApi.dashboard.fetch).toHaveBeenCalledWith(
-        expect.objectContaining({
-          allgroups: false,
-          group: null,
-          systemwide: true,
-          suppliedgroup: null,
-        })
-      )
+      const params = mockApi.dashboard.fetch.mock.calls[0][0]
+      for (const p of [
+        'group',
+        'systemwide',
+        'allgroups',
+        'suppliedgroup',
+        'grouptype',
+      ]) {
+        expect(params).not.toHaveProperty(p)
+      }
     })
 
     it('refetches when start date changes', async () => {

@@ -38,7 +38,7 @@
 // rating fields), and messages_outcomes has no happiness/comments concept
 // either, so there is nothing left to feed a per-member list or ratings tab.
 // What remains genuinely national and working is the aggregate happiness
-// chart below, via the dashboard's systemwide Happiness component.
+// chart below, via the dashboard's Happiness component.
 import { ref, onMounted } from 'vue'
 import dayjs from 'dayjs'
 import { GChart } from 'vue-google-charts'
@@ -67,7 +67,6 @@ async function getHappiness() {
     components: ['Happiness'],
     start,
     end: new Date().toISOString(),
-    systemwide: true,
   })
 
   if (ret.Happiness) {

@@ -57,9 +57,7 @@ const ModHelpMicrovolunteeringTest = {
           <li class="advanced-tasks-info">
             You can try them out on more advanced tasks, like reviewing Pending
             messages. Click on their ID and change their
-            <em>Volunteering</em> status to <em>Advanced</em>. That is a setting for
-            this user - it will apply across all groups they're on with
-            micro-volunteering enabled.
+            <em>Volunteering</em> status to <em>Advanced</em>.
           </li>
           <li class="contact-suggestion">
             If they stay active and have good accuracy, then it might be worth
@@ -241,14 +239,6 @@ describe('ModHelpMicrovolunteering', () => {
       const wrapper = mountComponent()
       expect(wrapper.text()).toContain(
         'Click on their ID and change their Volunteering status to Advanced'
-      )
-    })
-
-    it('explains advanced status scope', () => {
-      mockShowHelp.value = true
-      const wrapper = mountComponent()
-      expect(wrapper.text()).toContain(
-        "That is a setting for this user - it will apply across all groups they're on with micro-volunteering enabled"
       )
     })
 

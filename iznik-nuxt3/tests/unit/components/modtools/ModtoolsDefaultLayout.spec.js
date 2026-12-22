@@ -423,3 +423,37 @@ describe('modtools default layout: lockdown banner', () => {
     expect(wrapper.find('.lockdown-banner-stub').exists()).toBe(true)
   })
 })
+
+describe('modtools default layout: left menu on a phone', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    mockAuthStore.user = null
+    mockAuthStore.loginStateKnown = false
+  })
+
+  it('starts closed when the screen is narrower than the large breakpoint', async () => {
+    mockAuthStore.user = { id: 1, displayname: 'Test Mod' }
+    mockAuthStore.loginStateKnown = true
+    const real = window.getComputedStyle
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, ...rest) =>
+      el?.id === 'sizer' ? { display: 'none' } : real(el, ...rest)
+    )
+
+    const wrapper = mountLayout()
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.find('.leftmenu').exists()).toBe(false)
+  })
+
+  it('starts open on a large screen', async () => {
+    mockAuthStore.user = { id: 1, displayname: 'Test Mod' }
+    mockAuthStore.loginStateKnown = true
+
+    const wrapper = mountLayout()
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.find('.leftmenu').exists()).toBe(true)
+  })
+})

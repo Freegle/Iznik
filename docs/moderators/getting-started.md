@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-13
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/index.vue
@@ -77,10 +77,8 @@ The **Us** link in ModTools signs you into the volunteers' **Discourse** forum, 
 moderators discuss issues, share advice and keep up with Freegle-wide news. For anything
 urgent, `mentors@ilovefreegle.org` reaches experienced volunteers who can help.
 
-The forum is for moderators only, so the sign-in checks that your account holds an owner or
-moderator role on at least one community. If it does not - for example after you have stepped
-down from your only community - the link shows a message saying so instead of signing you in;
-ask an owner of your community to restore your role. If ModTools cannot verify your session,
+The forum is for moderators only, so the sign-in checks that your account is a moderator's. If it
+is not, the link says so instead of signing you in: ask an admin to restore your role. If ModTools cannot verify your session,
 it asks you to log out and log in again before trying the link again.
 
 ## When Freegle is in lockdown
