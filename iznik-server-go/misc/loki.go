@@ -155,6 +155,17 @@ func isSensitiveField(name string) bool {
 	return sensitiveFields[strings.ToLower(name)]
 }
 
+// sensitiveQueryFields are sensitive as query parameters only: the state and code Xero hands
+// back to /xero/callback. "code" and "state" are ordinary words in a request or response body.
+var sensitiveQueryFields = map[string]bool{
+	"code":  true,
+	"state": true,
+}
+
+func isSensitiveQueryField(name string) bool {
+	return isSensitiveField(name) || sensitiveQueryFields[strings.ToLower(name)]
+}
+
 // truncateMap recursively truncates all string values in a map, and caps the
 // number of keys kept so a pathologically wide object cannot blow up the line.
 // Values of sensitive fields are replaced with redactedValue.
@@ -372,7 +383,7 @@ func (l *LokiClient) LogApiRequestFull(version, method, endpoint string, statusC
 	if len(queryParams) > 0 {
 		truncatedParams := make(map[string]string)
 		for k, v := range queryParams {
-			if isSensitiveField(k) {
+			if isSensitiveQueryField(k) {
 				truncatedParams[k] = redactedValue
 			} else {
 				truncatedParams[k] = truncateString(v)

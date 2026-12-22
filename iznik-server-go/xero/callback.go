@@ -9,6 +9,7 @@ import (
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/gofiber/fiber/v2"
+	"gorm.io/plugin/dbresolver"
 )
 
 // Where Xero sends the treasurer's browser after they approve Freegle's Xero app.
@@ -55,6 +56,9 @@ type callbackRow struct {
 // @Router /xero/callback [get]
 func Callback(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
+	// The address holds the state and the code. Without this the browser sends it on as the
+	// referrer of its next request here (the site icon), and request headers are logged.
+	c.Set("Referrer-Policy", "no-referrer")
 
 	state := c.Query("state")
 	code := c.Query("code")
@@ -62,8 +66,14 @@ func Callback(c *fiber.Ctx) error {
 
 	db := database.DBConn
 
+	// Both reads ask the write node: a link just made, or just used up, may not have reached
+	// the read node yet.
 	var stored string
-	db.Table("config").Select("value").Where("`key` = ?", StateKey).Scan(&stored)
+	if err := db.Clauses(dbresolver.Write).Table("config").Select("value").Where("`key` = ?", StateKey).Scan(&stored).Error; err != nil {
+		// Not "expired": the link is still good, and Xero's code lasts five minutes.
+		return page(c, fiber.StatusInternalServerError, "Something went wrong",
+			"We could not check this link. Please reload this page in a minute.")
+	}
 
 	var pending pendingState
 	if stored == "" || json.Unmarshal([]byte(stored), &pending) != nil || pending.State == "" ||
@@ -77,7 +87,10 @@ func Callback(c *fiber.Ctx) error {
 	// (someone else holding the link, choosing their own organisation) is refused
 	// rather than replacing it.
 	var already int64
-	db.Table("config").Where("`key` = ?", CallbackKey).Count(&already)
+	if err := db.Clauses(dbresolver.Write).Table("config").Where("`key` = ?", CallbackKey).Count(&already).Error; err != nil {
+		return page(c, fiber.StatusInternalServerError, "Something went wrong",
+			"We could not check this link. Please reload this page in a minute.")
+	}
 	if already > 0 {
 		return page(c, fiber.StatusBadRequest, "This link has expired",
 			"It has been used already. Please ask for a new link.")
@@ -91,7 +104,7 @@ func Callback(c *fiber.Ctx) error {
 	row, _ := json.Marshal(callbackRow{State: state, Code: code, Error: xeroError, ReceivedAt: time.Now().Unix()})
 	if err := db.Table("config").Create(map[string]interface{}{"key": CallbackKey, "value": string(row)}).Error; err != nil {
 		return page(c, fiber.StatusInternalServerError, "Something went wrong",
-			"Your approval could not be saved. Please try the link again in a few minutes.")
+			"Your approval could not be saved. Please reload this page in a minute.")
 	}
 
 	if xeroError != "" {

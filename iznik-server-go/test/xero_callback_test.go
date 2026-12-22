@@ -7,6 +7,7 @@ package test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"github.com/freegle/iznik-server-go/xero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func clearXeroConfig(t *testing.T) {
@@ -52,6 +54,7 @@ func getXeroCallback(t *testing.T, query url.Values) (int, string) {
 	require.NoError(t, err)
 	assert.Contains(t, resp.Header.Get("Content-Type"), "text/html")
 	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+	assert.Equal(t, "no-referrer", resp.Header.Get("Referrer-Policy"))
 	return resp.StatusCode, string(body)
 }
 
@@ -128,6 +131,43 @@ func TestXeroCallback_RefusesNeitherCodeNorError(t *testing.T) {
 
 	assert.Equal(t, 400, status)
 	assert.Nil(t, savedXeroCallback(t))
+}
+
+// A database that cannot be read must not tell the treasurer that a good link has expired, or
+// save a second approval. It registers a callback on the shared connection, so it must not run
+// in parallel.
+func TestXeroCallback_DatabaseFailureIsNotAnExpiredLink(t *testing.T) {
+	clearXeroConfig(t)
+	defer clearXeroConfig(t)
+	setXeroState(t, "state-abc", time.Now())
+	query := url.Values{"state": {"state-abc"}, "code": {"code-123"}}
+	fail := func(tx *gorm.DB) {
+		if tx.Statement.Table == "config" {
+			_ = tx.AddError(errors.New("injected: connection refused"))
+		}
+	}
+
+	// gorm runs Scan through its Row callbacks (the read of the state) and Count through its
+	// Query ones (the check that the link has not been used).
+	const name = "xero:test:config-read-fails"
+	callbacks := database.DBConn.Callback()
+	require.NoError(t, callbacks.Row().Before("gorm:row").Register(name, fail))
+	stateStatus, stateBody := getXeroCallback(t, query)
+	require.NoError(t, callbacks.Row().Remove(name))
+
+	require.NoError(t, callbacks.Query().Before("gorm:query").Register(name, fail))
+	usedStatus, usedBody := getXeroCallback(t, query)
+	require.NoError(t, callbacks.Query().Remove(name))
+
+	assert.Equal(t, 500, stateStatus)
+	assert.NotContains(t, stateBody, "expired")
+	assert.Equal(t, 500, usedStatus)
+	assert.NotContains(t, usedBody, "Thank you")
+	assert.Nil(t, savedXeroCallback(t))
+
+	// The link was not used up.
+	status, _ := getXeroCallback(t, query)
+	assert.Equal(t, 200, status)
 }
 
 func TestXeroCallback_LinkWorksOnce(t *testing.T) {
