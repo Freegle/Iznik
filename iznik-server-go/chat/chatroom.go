@@ -1718,8 +1718,8 @@ func referMember(chattype string, user1, user2, referrer uint64) uint64 {
 }
 
 // handleReferToSupport queues a referral of a chat to Support. Nothing is stored but the queued task:
-// the batch (support:first-pass) runs the AI first pass and sends Support one mail, from the volunteers
-// address of the community the referral is for.
+// the batch (support:first-pass) runs the AI first pass and sends Support one mail. A reply to it goes
+// to the moderator who made the referral.
 func handleReferToSupport(c *fiber.Ctx, db *gorm.DB, myid uint64, chatid uint64, reason string) error {
 	if chatid == 0 {
 		return fiber.NewError(fiber.StatusBadRequest, "Chat ID required")

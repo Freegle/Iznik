@@ -139,3 +139,31 @@ Open questions for Edward:
 4. Should reports need a minimum account age, or a judge as a third voice, before a post is taken down?
 5. The reply gate can be passed by guessing. Each graded answer on a settled nearby post is a two-way choice, the first answer is final per post, and any such post can be answered, so a script passes after about two posts. Should only posts the server offered count, with a cap on graded answers a day, or should a failed answer close the gate until the window ends? The second choice can lock a member out, which the gate was changed to avoid.
 6. The reply gate does not apply to a member with no known location, or one who has answered every settled post nearby. A hoarding account with no location is therefore never gated. Should the gate fall back to the member's reply area, or stay shut for a member who has tried and failed?
+
+## 2026-12-22: fourth merge of master (467 commits, 8 to 22 December)
+
+75 conflicts: 48 files changed on both sides, 27 deleted on one side. The files the experiment had deleted stay deleted, and what master changed in each was read for fixes worth carrying.
+
+### Carried, and rewritten for one national pool of moderators
+
+- Reply refusals (`message/replyrule.go`): one rule for the chat send, the LoveJunk send, bulk interest and message fetch. A member is refused when banned site-wide. The refusal text stays "User banned from group", because `composables/replyRefused.js` looks for it.
+- A post in Rejected or Spam is not readable by its id, except by the poster, a moderator or a partner.
+- A spammer report that takes effect at once (PendingAdd) needs a moderator.
+- Account merge: `MayMergeAccounts` and `MayNotMergeMessage` refuse anybody below Moderator, and nobody can merge an account ranked above their own.
+- Incoming mail: a post is saved in one transaction, a failed save is reported and retried, a PROHIBITED member is checked first (from `users.postingstatus`), and mail from a stranger to the volunteers opens a chat with the national pool.
+- Chats: a chat reopens only when its message is delivered, a nudge reopens only the nudger's own chat, a photo sent after a held reply is held with it, and a held reply counts once however many photos it has.
+- Digests: tracking rows are reused on a retry, Expired counts as closed, and a backlog is skipped ahead by `messages.arrival`.
+- TrashNothing chat by API: kept, off unless `FREEGLE_TN_INGEST_CHAT_VIA_API` is set. Volunteer mail goes to the national moderator chat, looked up through `partner_areas`. This brings back `TnUserProvisioner`, `DeliberateSkips` (chat notes only) and `TnEmailRoutingGate` (chat mail only), and `EmailPathMirrorDriftTest`, which pins the 16 methods the two paths share here.
+- Member site: chat drafts are cleared on sign-out, the ten finished UX experiments are cleaned up as on master, and the lines that said "Your community doesn't let you" are reworded.
+- Migrations: `create_chat_messages_tn_table`, `add_tn_api_to_email_tracking_replied_via` and `create_messages_familiar_notified_table`, each with its production SQL.
+- The unsubscribe words in the Go API match the batch: "new posts near you", "local events", "local news".
+
+### Dropped, because they only mean something with communities
+
+- TrashNothing: moving a post to another community on an edit (`message_tn_rehome.go`), the posts API, `tn:verify-email-coverage`, `tn:reconcile-memberships`.
+- "Moderated members can edit?" on the server, community moderation of direct posts and edits, Move logging, the worry-word check on fetch.
+- The LoveJunk reply joining a community, bans per community for replies and photos, the per-community push switch, the "Left" log.
+- The digest for one community, the community byline in the digest, and the local volunteers named in the new-member tips (they are signed by the Freegle team).
+- Public volunteer lists, welcome mail and the group spam badge.
+
+Tests for dropped code are deleted. Tests for carried code are adapted to posts on `messages` and moderators by system role.

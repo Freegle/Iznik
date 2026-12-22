@@ -863,7 +863,7 @@ class ReferToSupportTest extends TestCase
         $this->assertSame(['', 'Short answer', [], [], ''], [$parts['question'], $parts['answer'], $parts['open'], $parts['checks'], $parts['draft']]);
 
         // And the mail renders with it.
-        $mail = new ReferToSupportMail('Mod', 1, 2, 'User2Mod', 'Member', 3, 'Group', 'g-volunteers@test.invalid', 'Group Volunteers', 'g-volunteers@test.invalid', 'Group Volunteers', null, $odd);
+        $mail = new ReferToSupportMail('Mod', 1, 2, 'User2Mod', 'Member', 3, 'noreply@test.invalid', 'Freegle', 'mod@test.invalid', 'Mod', null, $odd);
         $this->assertStringContainsString('Short answer', $mail->render());
     }
 

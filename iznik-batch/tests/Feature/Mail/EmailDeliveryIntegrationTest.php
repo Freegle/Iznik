@@ -308,11 +308,10 @@ class EmailDeliveryIntegrationTest extends TestCase
             chatType: 'User2Mod',
             memberName: 'Bob Helper',
             memberId: 333,
-            groupName: 'Test Community',
             fromAddress: $replyToEmail,
-            fromName: 'Test Community Volunteers',
+            fromName: 'Freegle',
             replyToAddress: $replyToEmail,
-            replyToName: 'Test Community Volunteers',
+            replyToName: 'Alice Tester',
             reason: 'Why can they not post?',
         );
         Mail::to($supportEmail)->send($mail);

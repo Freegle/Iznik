@@ -298,9 +298,7 @@ class FirstPassService
     /**
      * The mail to Support for a referral, with the brief when there is one, or the reason there is not.
      *
-     * It is sent from the volunteers address of the community the referral is for, so a reply reaches
-     * moderators who can act on it. With no community (Support or Admin referring a chat outside
-     * their own communities) it is sent from the no-reply address and replies go to the referrer.
+     * It is sent from the no-reply address, and a reply goes to the moderator who referred the chat.
      *
      * @param  array<string, mixed>|null  $brief
      */
@@ -314,9 +312,7 @@ class FirstPassService
 
         $fromAddress = $replyToAddress = (string) config('freegle.mail.noreply_addr');
         $fromName = $replyToName = (string) config('freegle.branding.name');
-        $groupName = null;
 
-        // There are no communities, so the mail always comes from the no-reply address and a reply goes to the referrer.
         if ($referrer && $referrer->email_preferred) {
             $replyToAddress = (string) $referrer->email_preferred;
             $replyToName = $referrerName;
@@ -329,7 +325,6 @@ class FirstPassService
             chatType: $chat ? (string) $chat->chattype : null,
             memberName: $member ? ($member->fullname ?: 'Unknown') : 'Unknown',
             memberId: $member ? (int) $member->id : 0,
-            groupName: $groupName,
             fromAddress: $fromAddress,
             fromName: $fromName,
             replyToAddress: $replyToAddress,
@@ -342,7 +337,7 @@ class FirstPassService
 
     /**
      * The plainest mail for a referral, for when the full one cannot be built: ids only, from the
-     * no-reply address, with no names, no community, no reason and no first pass.
+     * no-reply address, with no names, no reason and no first pass.
      */
     public function plainestMail(object $referral): ReferToSupportMail
     {
@@ -356,7 +351,6 @@ class FirstPassService
             chatType: null,
             memberName: 'Member',
             memberId: (int) ($referral->userid ?? 0),
-            groupName: null,
             fromAddress: $noreply,
             fromName: $name,
             replyToAddress: $noreply,

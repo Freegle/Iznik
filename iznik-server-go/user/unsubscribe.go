@@ -57,9 +57,9 @@ func singleUnsubscribeCategories() []string {
 // UnsubscribeService::DESCRIPTIONS so both arms of the header say the same thing.
 var unsubDescriptions = map[string]string{
 	UnsubDigest:           "emails about new posts near you",
-	UnsubEvents:           "emails about community events",
+	UnsubEvents:           "emails about local events",
 	UnsubVolunteering:     "emails about volunteer opportunities",
-	UnsubNewsletter:       "newsletters and community news",
+	UnsubNewsletter:       "newsletters and local news",
 	UnsubRelevant:         "emails suggesting posts that match what you are looking for",
 	UnsubChat:             "emails telling you about new chat messages",
 	UnsubNotifications:    "emails about replies and notifications",
