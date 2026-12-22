@@ -967,9 +967,22 @@ export function useReplyStateMachine(messageId, options = {}) {
     log('Validation result:', validation)
 
     if (!validation.valid) {
+      // Show every problem in one go: without this a visitor fixes the message, taps Send
+      // again, and only then hears about the email address.
+      if (!me.value && !emailValid.value) {
+        try {
+          await emailValidatorRef.value?.validate?.()
+        } catch (e) {
+          log('Email validator threw:', e?.message)
+        }
+      }
+
       transitionTo(ReplyState.COMPOSING, {
         event: ReplyEvent.VALIDATION_FAILED,
-        field: 'reply',
+        field:
+          !validation.errors?.reply && validation.errors?.collect
+            ? 'collect'
+            : 'reply',
       })
       callback?.()
       return

@@ -1754,8 +1754,8 @@ async function loginViaModTools(page, email, password = 'freegle') {
     console.log('Typing password')
     await passwordField.fill(password)
 
-    // About one ModTools login in forty was refused with "Please fill out
-    // the form.", which the modal says when its own email or password state
+    // About one ModTools login in forty was refused with "Please enter your
+    // email address and password.", which the modal says when its own state
     // is empty at submit, although both fields had just been filled. The
     // cause is not yet known; a re-rendered form is the obvious candidate
     // (new input elements would be empty), so check that the typed values
@@ -1799,8 +1799,8 @@ async function loginViaModTools(page, email, password = 'freegle') {
 
     // After the click one of two things happens: the modal is removed from
     // the DOM (v-if="!loggedIn") once the login lands, or the form refuses
-    // and shows why ("We don't know that email address", "Please fill out
-    // the form."). Watch for either in one in-page check rather than
+    // and shows why ("We don't know that email address", "Please enter your
+    // password."). Watch for either in one in-page check rather than
     // glancing once for an error, which could miss a refusal rendered a
     // tick later and then wait out the whole navigation budget for a modal
     // that was never going to close.
@@ -1835,7 +1835,7 @@ async function loginViaModTools(page, email, password = 'freegle') {
 
     const errorText = outcome.replace(/^refused:/, '')
     await logLoginState(page, 'ModTools login refused')
-    if (/fill out the form/i.test(errorText)) {
+    if (/^Please enter your /.test(errorText)) {
       // Record what the inputs held when the modal said they were empty.
       const held = await page
         .evaluate(() => {
