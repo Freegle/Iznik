@@ -136,7 +136,7 @@ vi.mock('~/composables/useMe', () => ({
       return ref(mockMe.value)
     },
     get loggedIn() {
-      return ref(mockLoggedIn.value)
+      return mockLoggedIn.live || ref(mockLoggedIn.value)
     },
   }),
 }))
@@ -903,6 +903,57 @@ describe('LoginModal', () => {
       await flushPromises()
       const googleButton = wrapper.find('.social-button--google-app')
       expect(googleButton.exists()).toBe(true)
+    })
+  })
+
+  describe('checking that Google drew its button', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+      Sentry.captureException.mockClear()
+      mockLoggedInEver.value = true
+      mockForceLogin.value = true
+      mockLoggedIn.live = ref(false)
+    })
+
+    afterEach(() => {
+      mockLoggedIn.live = null
+      vi.useRealTimers()
+    })
+
+    const waitOutTheChecks = () => vi.advanceTimersByTimeAsync(20000)
+
+    it('reports a button that never drew', async () => {
+      createWrapper()
+      await waitOutTheChecks()
+      expect(Sentry.captureException).toHaveBeenCalledTimes(1)
+    })
+
+    it('reports nothing once they have logged in another way, which removes the button', async () => {
+      createWrapper()
+      await vi.advanceTimersByTimeAsync(1000)
+      mockLoggedIn.live.value = true
+      await waitOutTheChecks()
+      expect(Sentry.captureException).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Facebook login on the web', () => {
+    it('does not report a member closing the Facebook window as a fault', async () => {
+      Sentry.captureException.mockClear()
+      mockLoggedInEver.value = true
+      mockForceLogin.value = true
+      window.FB.login = vi.fn((cb) =>
+        cb({ authResponse: null, status: 'unknown' })
+      )
+      const wrapper = createWrapper()
+      await flushPromises()
+      await wrapper.find('.social-button--facebook').trigger('click')
+      await flushPromises()
+      expect(window.FB.login).toHaveBeenCalled()
+      expect(Sentry.captureException).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain(
+        "You haven't been logged in with Facebook"
+      )
     })
   })
 

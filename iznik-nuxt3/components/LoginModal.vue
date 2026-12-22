@@ -836,6 +836,7 @@ async function loginFacebook() {
 
   try {
     let response = null
+    const openedAt = Date.now()
     const promise = new Promise(function (resolve) {
       window.FB.login(
         function (ret) {
@@ -859,9 +860,17 @@ async function loginFacebook() {
       // We are now logged in.
       pleaseShowModal.value = false
     } else {
+      // Facebook answers without a login when its window is closed or the member says no. Logged,
+      // not reported, so that a rise in these can still be seen.
+      action('facebook_login_not_completed', {
+        status: response.status ?? null,
+        waited_ms: Date.now() - openedAt,
+      })
       socialLoginFailed(
         'facebook',
-        'Facebook response is unexpected.  Please try later.'
+        "You haven't been logged in with Facebook. Please try again, or log in another way.",
+        null,
+        true
       )
     }
   } catch (e) {
@@ -1111,9 +1120,9 @@ function drawGoogleButton(attempt) {
 
   clearTimeout(googleRenderTimer)
   googleRenderTimer = setTimeout(() => {
-    if (!showModal.value) {
-      // Closed while we were waiting. A hidden div measures zero, which is not
-      // the same as Google having failed.
+    if (!showModal.value || loggedIn.value) {
+      // Closed while we were waiting, or logged in, which takes the whole modal off the page. A
+      // hidden div measures zero, which is not the same as Google having failed.
       return
     }
 

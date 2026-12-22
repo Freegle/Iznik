@@ -87,6 +87,17 @@ export function suppressSentryEvent(event) {
     ) {
       return true
     }
+
+    // Google sign-in's minified errors ("Ma", "pa") again, from a copy that the Google app and
+    // Chrome on iOS put in the page itself, so its frames carry the page's own URL.
+    if (
+      frames.length > 0 &&
+      ex.type === 'Error' &&
+      /^[A-Za-z]{2}$/.test(ex.value || '') &&
+      frames.every(isPageUrlFrame)
+    ) {
+      return true
+    }
     for (const frame of frames) {
       const isFtUtilsFrame =
         frame.filename?.includes('/ftUtils.js') ||
@@ -119,8 +130,11 @@ export function suppressSentryEvent(event) {
       ) {
         return true
       }
+      //   - TypeError null.document in CrossScreenBannerFormat: an ad resizing its own frame after
+      //     the frame has gone (NUXT3-DWZ).
       if (
-        fn === 'HTMLDocument.<anonymous>' &&
+        (fn === 'HTMLDocument.<anonymous>' ||
+          fn.startsWith('CrossScreenBannerFormat.')) &&
         noSource &&
         (ex.value || '').includes("reading 'document'")
       ) {
@@ -154,10 +168,13 @@ export function suppressException(err) {
     return true
   }
   if (
-    // MT
-    err.stack?.includes('chart element')
+    // Safari leaves the message out of the stack, so look in both.
+    [err.stack, err.message].some(
+      (t) => t?.includes('chart element') || t?.includes('charts lib property')
+    )
   ) {
-    // GChart seems to show this error occasionally - ignore
+    // GChart throws this when the page it was on has gone before Google's chart script arrives.
+    // There is nothing left to draw, so ignore it.
     console.log('suppressException chart element - ignore')
     return true
   }
