@@ -32,8 +32,8 @@ use Illuminate\Support\Str;
  * claimed by the Charities Aid Foundation. With XERO_WRITE_DONATIONS off, which is
  * the default, the rows are written and users_donations is not touched.
  *
- * Only transactions the treasurer has reconciled are visible: Xero creates the
- * BankTransaction when a bank feed line is reconciled.
+ * Only transactions the treasurer has reconciled count. One entered by hand and not
+ * yet reconciled is left alone, and read again every day until it is.
  */
 class XeroDonationImportService
 {
@@ -46,6 +46,9 @@ class XeroDonationImportService
     private const OVERLAP_MINUTES = 60;
 
     private const LIVE_STATUSES = ['AUTHORISED'];
+
+    // users_donations holds pounds and has nowhere to say otherwise.
+    private const CURRENCY = 'GBP';
 
     // Outcomes that hold a users_donations row.
     private const HOLDS_DONATION = [XeroBankTransaction::RECORDED, XeroBankTransaction::ALREADY_RECORDED];
@@ -62,11 +65,11 @@ class XeroDonationImportService
 
     /**
      * @param  CarbonInterface|null  $since  read changes since this instead of since the last run
-     * @return array{skipped:bool, seen:int, donations:int, excluded:int, outcomes:array<string,int>, recorded:int}
+     * @return array{skipped:bool, seen:int, donations:int, excluded:int, unreconciled:int, outcomes:array<string,int>, recorded:int}
      */
     public function import(?CarbonInterface $since = null, bool $dryRun = false): array
     {
-        $stats = ['skipped' => false, 'seen' => 0, 'donations' => 0, 'excluded' => 0, 'outcomes' => [], 'recorded' => 0];
+        $stats = ['skipped' => false, 'seen' => 0, 'donations' => 0, 'excluded' => 0, 'unreconciled' => 0, 'outcomes' => [], 'recorded' => 0];
         $this->claimed = [];
 
         // A run asked to start later than the last run got to must not move the mark
@@ -90,10 +93,18 @@ class XeroDonationImportService
         $contacts = $this->client->contacts($this->contactsNeedingEmail($transactions));
 
         $newest = null;
+        $firstWaiting = null;
         foreach ($transactions as $transaction) {
             $updated = XeroClient::parseDate($transaction['UpdatedDateUTC'] ?? null);
             if ($updated && (! $newest || $updated->greaterThan($newest))) {
                 $newest = $updated;
+            }
+
+            if ($this->awaitsReconciling($transaction)) {
+                $stats['unreconciled']++;
+                $firstWaiting ??= $updated;
+
+                continue;
             }
 
             $row = $this->consider($transaction, $contacts, $stats);
@@ -110,8 +121,11 @@ class XeroDonationImportService
 
         if (! $dryRun) {
             $stats['recorded'] = $this->recordMatched();
-            if ($newest && $mayAdvance) {
-                $this->config->writePlain(self::SINCE_KEY, ['at' => $newest->toIso8601String()]);
+            // A gift waiting to be reconciled holds the mark at its own last change, so it is read
+            // again until it is. Xero does not document whether reconciling one counts as a change to it.
+            $reached = $firstWaiting ?? $newest;
+            if ($reached && $mayAdvance) {
+                $this->config->writePlain(self::SINCE_KEY, ['at' => $reached->toIso8601String()]);
             }
         }
 
@@ -132,6 +146,10 @@ class XeroDonationImportService
 
         if (in_array($row->outcome, self::HOLDS_DONATION, true)) {
             throw new XeroException("Transaction {$xeroId} is already a donation (id {$row->donationid}); change it in ModTools instead.");
+        }
+
+        if ($row->outcome === XeroBankTransaction::FOREIGN_CURRENCY) {
+            throw new XeroException("Transaction {$xeroId} is not in pounds. Record it in ModTools by hand, in pounds.");
         }
 
         if (in_array($row->outcome, [XeroBankTransaction::CAF, XeroBankTransaction::VOIDED, XeroBankTransaction::NOT_DONATION], true)) {
@@ -211,6 +229,15 @@ class XeroDonationImportService
                 ]);
             }
             $row->outcome = XeroBankTransaction::CAF;
+            $row->userid = null;
+            $row->match_rule = null;
+
+            return $row;
+        }
+
+        // The amount is in the transaction's own currency, so recording it would claim that many pounds.
+        if (! in_array($previousOutcome, self::HOLDS_DONATION, true) && $this->isForeign($transaction)) {
+            $row->outcome = XeroBankTransaction::FOREIGN_CURRENCY;
             $row->userid = null;
             $row->match_rule = null;
 
@@ -481,6 +508,28 @@ class XeroDonationImportService
         }
 
         return round($total, 2);
+    }
+
+    /**
+     * A gift entered in Xero but not yet reconciled with the bank: the money is not known to have
+     * arrived, and the same gift may also be coming in on a bank feed line. One already stored is
+     * not held back here, so that later edits to it are still followed.
+     */
+    private function awaitsReconciling(array $transaction): bool
+    {
+        return filter_var($transaction['IsReconciled'] ?? true, FILTER_VALIDATE_BOOLEAN) === false
+            && ($transaction['Type'] ?? '') === 'RECEIVE'
+            && in_array($transaction['Status'] ?? '', self::LIVE_STATUSES, true)
+            && $this->donationAmount($transaction) > 0
+            && ! $this->isExcluded(trim((string) ($transaction['Contact']['Name'] ?? '')))
+            && ! XeroBankTransaction::where('xero_id', (string) ($transaction['BankTransactionID'] ?? ''))->exists();
+    }
+
+    private function isForeign(array $transaction): bool
+    {
+        $currency = strtoupper(trim((string) ($transaction['CurrencyCode'] ?? '')));
+
+        return $currency !== '' && $currency !== self::CURRENCY;
     }
 
     private function hasTag(array $transaction, string $tag): bool

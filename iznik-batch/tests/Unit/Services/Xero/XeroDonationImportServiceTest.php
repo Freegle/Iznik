@@ -808,4 +808,65 @@ class XeroDonationImportServiceTest extends TestCase
         Sleep::assertNeverSlept();
         $this->assertNull($this->config->readPlain(XeroDonationImportService::SINCE_KEY));
     }
+
+    public function test_a_gift_not_yet_reconciled_waits_and_is_read_again_until_it_is(): void
+    {
+        config(['freegle.xero.write_donations' => true]);
+        $email = $this->donorEmail();
+        $user = $this->createTestUser(['email_preferred' => $email]);
+        $waiting = $this->transaction(['Contact' => ['EmailAddress' => $email], 'IsReconciled' => false]);
+        $later = $this->transaction([
+            'IsReconciled' => true,
+            'UpdatedDateUTC' => '/Date(' . (Carbon::parse('2026-12-04 09:00:00')->getTimestamp() * 1000) . '+0000)/',
+        ]);
+        $this->pages = [[$waiting, $later]];
+
+        $result = $this->service()->import();
+
+        $this->assertSame(1, $result['unreconciled']);
+        $this->assertNull($this->row($waiting));
+        $this->assertNotNull($this->row($later));
+        $this->assertSame(0, UserDonation::where('userid', $user->id)->count());
+        // The next run starts from the waiting gift, not from the newest change.
+        $this->assertSame('2026-12-02T09:00:00+00:00', $this->config->readPlain(XeroDonationImportService::SINCE_KEY)['at']);
+
+        // Reconciled, with no change to its UpdatedDateUTC.
+        $waiting['IsReconciled'] = true;
+        $this->pages = [[$waiting, $later]];
+        $result = $this->service()->import();
+
+        $this->assertSame(0, $result['unreconciled']);
+        $this->assertSame(XeroBankTransaction::RECORDED, $this->row($waiting)->outcome);
+        $this->assertSame('2026-12-04T09:00:00+00:00', $this->config->readPlain(XeroDonationImportService::SINCE_KEY)['at']);
+    }
+
+    public function test_only_gifts_are_waited_for(): void
+    {
+        $this->pages = [[
+            $this->transaction(['IsReconciled' => false], ['AccountCode' => '400']),
+            $this->transaction(['IsReconciled' => false, 'Status' => 'DELETED']),
+            $this->transaction(['IsReconciled' => false, 'Contact' => ['Name' => 'Stripe']]),
+        ]];
+
+        $this->assertSame(0, $this->service()->import()['unreconciled']);
+    }
+
+    public function test_a_gift_in_another_currency_is_never_recorded_as_pounds(): void
+    {
+        config(['freegle.xero.write_donations' => true]);
+        $email = $this->donorEmail();
+        $user = $this->createTestUser(['email_preferred' => $email]);
+        $euros = $this->transaction(['Contact' => ['EmailAddress' => $email], 'CurrencyCode' => 'EUR', 'CurrencyRate' => 1.15]);
+        $pounds = $this->transaction(['Contact' => ['EmailAddress' => $email], 'CurrencyCode' => 'GBP', 'date' => '2026-12-20']);
+        $this->pages = [[$euros, $pounds]];
+
+        $this->service()->import();
+
+        $this->assertSame(XeroBankTransaction::FOREIGN_CURRENCY, $this->row($euros)->outcome);
+        $this->assertSame(XeroBankTransaction::RECORDED, $this->row($pounds)->outcome);
+        $this->assertSame(1, UserDonation::where('userid', $user->id)->count());
+
+        $this->expectExceptionMessage('not in pounds');
+        $this->service()->link($euros['BankTransactionID'], $user->id);
+    }
 }

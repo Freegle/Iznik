@@ -39,6 +39,9 @@ class XeroBankTransaction extends Model
     // claimed on it, so it never becomes a donation here.
     public const CAF = 'caf';
 
+    // Not in pounds, so its amount cannot be recorded as it stands: a person records it in ModTools.
+    public const FOREIGN_CURRENCY = 'foreign_currency';
+
     // Deleted or voided in Xero after it was seen.
     public const VOIDED = 'voided';
 

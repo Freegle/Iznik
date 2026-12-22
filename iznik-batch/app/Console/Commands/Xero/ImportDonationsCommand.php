@@ -71,7 +71,7 @@ class ImportDonationsCommand extends Command
         }
 
         $outcomes = collect($result['outcomes'])->map(fn ($n, $k) => "{$k} {$n}")->implode(', ') ?: 'none';
-        $this->info("Read {$result['seen']} received transaction(s): {$result['donations']} donation(s) ({$outcomes}), {$result['excluded']} from excluded contacts, {$result['recorded']} written to donations.");
+        $this->info("Read {$result['seen']} received transaction(s): {$result['donations']} donation(s) ({$outcomes}), {$result['excluded']} from excluded contacts, {$result['unreconciled']} not reconciled yet, {$result['recorded']} written to donations.");
         if (! config('freegle.xero.write_donations')) {
             $this->line('XERO_WRITE_DONATIONS is off: nothing was written to users_donations.');
         }
@@ -81,9 +81,9 @@ class ImportDonationsCommand extends Command
 
     private function listUnmatched(): int
     {
-        $rows = XeroBankTransaction::where('outcome', XeroBankTransaction::UNMATCHED)
+        $rows = XeroBankTransaction::whereIn('outcome', [XeroBankTransaction::UNMATCHED, XeroBankTransaction::FOREIGN_CURRENCY])
             ->orderBy('transaction_date')
-            ->get(['xero_id', 'transaction_date', 'amount', 'payer_name', 'reference']);
+            ->get(['xero_id', 'transaction_date', 'amount', 'payer_name', 'reference', 'outcome']);
 
         if ($rows->isEmpty()) {
             $this->info('Every imported donation is matched.');
@@ -91,8 +91,9 @@ class ImportDonationsCommand extends Command
             return self::SUCCESS;
         }
 
-        $this->table(['Xero id', 'Date', 'Amount', 'Payer', 'Reference'], $rows->map(fn ($r) => [
+        $this->table(['Xero id', 'Date', 'Amount', 'Payer', 'Reference', 'Why'], $rows->map(fn ($r) => [
             $r->xero_id, $r->transaction_date->toDateString(), $r->amount, $r->payer_name, $r->reference,
+            $r->outcome === XeroBankTransaction::FOREIGN_CURRENCY ? 'not in pounds: record it in ModTools' : 'no member found',
         ])->all());
         $this->line('Match one with: php artisan xero:link <Xero id> <member id>');
 
