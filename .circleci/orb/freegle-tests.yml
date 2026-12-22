@@ -1872,7 +1872,9 @@ commands:
             # collect-background-checks fails the job on it.
             mkdir -p ~/test-output
             rm -f ~/test-output/monitor-fsm.result
-            RC=0
+            # Not "( ... ) || RC=$?": bash ignores set -e in a command to the left of ||, so
+            # a suite that failed was followed by its "passed" line and recorded as a pass.
+            set +e
             (
               set -e
               FSM_DIR=""
@@ -1920,7 +1922,9 @@ commands:
                 docker run --rm -e CI -v "$FSM_DIR/..":/repo -w /repo/discourse-frontline node:22 sh check.sh
               fi
               echo "discourse-frontline unit tests passed"
-            ) > ~/test-output/monitor-fsm.out 2>&1 || RC=$?
+            ) > ~/test-output/monitor-fsm.out 2>&1
+            RC=$?
+            set -e
             tail -20 ~/test-output/monitor-fsm.out
             if [ "$RC" -eq 0 ]; then echo pass > ~/test-output/monitor-fsm.result; else echo fail > ~/test-output/monitor-fsm.result; fi
 

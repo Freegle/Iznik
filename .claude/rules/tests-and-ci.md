@@ -431,6 +431,15 @@ step that actually goes red and prints the output. A job where the parallel suit
 coverage the join is `Wait for Go coverage upload`; a Coveralls job count one short means that
 upload did not finish or did not upload, and its own step's log says which.
 
+## `set -e` does nothing in a block followed by `|| RC=$?`
+
+`( set -e; run-suite; echo passed ) || RC=$?` prints "passed" and leaves `RC` at 0 when the suite
+fails. Bash ignores `set -e` in a command to the left of `||`, and setting it again inside the brackets
+makes no difference. The monitor-fsm background step was written this way, so from the day it moved to
+the background no failure in it could fail a build. Turn `set -e` off around the block and read `$?` on
+the next line, or end each command in it with `|| exit 1`. To check a step, run its script with a
+stand-in that fails and look at the `.result` file.
+
 ## "Coveralls grouped 0 parallel job(s)" on a build that has all four
 
 Coveralls only processes the queued uploads once the webhook closes the build, and the
