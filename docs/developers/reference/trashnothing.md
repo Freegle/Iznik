@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-19
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
@@ -12,6 +12,7 @@ covers:
   - iznik-batch/app/Services/TrashNothing/Ingestion/**
   - iznik-batch/app/Services/TrashNothing/Sync/**
   - iznik-batch/app/Services/TrashNothing/SharedAccountSplitter.php
+  - iznik-batch/app/Models/ChatMessageTn.php
   - iznik-batch/app/Services/TnMembershipBackfillService.php
   - iznik-batch/app/Console/Commands/Membership/BackfillTnCommand.php
   - iznik-server-go/modmessaging/**
@@ -372,25 +373,43 @@ when reading any coverage report:
   content difference, and `ParityComparer` canonicalizes it before comparing
   subjects — otherwise every such post fails parity twice (same-group content
   and Loki entry) and buries the real mismatches.
-- **The subject's location bracket is rebuilt.** TN's `title` ends in the member's
-  own words for where they are, in no fixed shape: a town, a street, or the whole
-  postcode ("(LE2 3HE)", "(Hilmorton road 101 cv22 5aj)"). The email path never saw
-  that, because TN rewrote the subject per group before sending ("(Stoneygate LE2)").
-  `GroupPostIngestionService::createMessage()` replaces the bracket with the one the
-  Go API gives every Freegle post, `Location::subjectArea()` on the post's resolved
-  postcode: the area name and the outward half, "(Stoneygate LE2)". A post that
-  resolves to no location loses the bracket rather than keeping the member's text.
-  `SubjectParser::withLocation()` does the replacement, and `ParityComparer`
-  compares subjects without their bracket for the same reason. `tn:rewrite-subjects`
-  (dry run unless `--apply`; `--since=<date>` to bound it) is the backfill for posts
-  ingested before this: it rebuilds `subject`, and `suggestedsubject` when the two
-  still agree, and leaves a subject that already has the right bracket alone.
+- **The subject keeps the member's own place text.** TN's `title` ends in the member's
+  own words for where they are, in no fixed shape: a town, a street, or the whole postcode
+  ("(LE2 3HE)", "(Hilmorton road 101 cv22 5aj)"). Ingestion keeps it as typed. Trash Nothing
+  asked us not to change it: members choose the description more reliably than the map point,
+  so when the two disagree, moderators raise it with the member and the member edits the post
+  on Trash Nothing. The location (`lat`, `lng`, `locationid`) is still mapped from the
+  coordinates. `messages:remap-subjects` leaves TN posts (any with a `tnpostid`) alone for the same reason, and
+  `ParityComparer` compares subjects without their bracket, because the email path carries the
+  bracket TN wrote per group.
+- **A TN edit keeps the member's words too.** `applyPatchMessageCore` never rebuilds the subject
+  for a partner edit: an edit that only moves the map point updates `lat`, `lng` and
+  `locationid`, and leaves the subject. Trash Nothing sends the member's new subject when they
+  change the text.
+- **An edit that moves a post into another community moves the post.** When a TN edit
+  (`PATCH /message/tn/:tnpostid`) changes a post's coordinates from a point in its home
+  community to a point that `location.ClosestGroups` places in another, `message.RehomeTNMessages`
+  withdraws it and posts it again there. It does nothing when the coordinates did not change, when
+  the old point was not in the home community (so Go and the batch might disagree about it), when
+  the member chose the home community (its copy allows moderator messages), when a moderator is
+  holding the post, has sent it back or turned it away, when it has an outcome, when the member is
+  moderated on the old community or banned on the new one, or when the new community already
+  removed or turned away a copy. A move deletes the old home copy and the rippled copies no moderator touched, so
+  the post can ripple back to them; any other copy is marked removed, which keeps it out. It deletes the
+  reach and browse index rows, writes a Pending home copy on the new community (or makes a copy
+  already rippled there the home copy) for the content check, and gives the member the
+  `tn_unaddressed` membership ingestion would. When another post of the same TN post is already
+  live on the new community, the moved one is withdrawn instead.
 - **One TN post is one message.** The API path's idempotency guard
   (`GroupPostIngestionService::existingMessage()`) matches the TN post id on any
   group. A post can resolve to a different group on a later read (one on the line
   between two groups, or a member who changes the communities they chose), and the sync
   reads each post more than once, so a check scoped to the resolved group would place it
   twice.
+- **A post that fails part-way is taken back.** `createMessage()` has no transaction. If a step
+  after the `messages` insert fails, the row is soft-deleted and its `tnpostid` and `messageid`
+  cleared, as the email path does for a lost create race, so the next read creates the post
+  again and the guard above does not call it a duplicate.
 - **Deletion is final.** The same guard counts a *deleted*
   message as already ingested, unlike the email path's `findLiveTnMessage()`,
   which skips deleted ones. Deleting is a decision — a moderator, the member, or
@@ -523,11 +542,11 @@ backfill whose poster lookup failed is neither remembered as backfilled (it woul
 repeat miss and fail the run) nor counted as a failure, and is tried again next run.
 
 The date is held at the start of the window, not at the stalled post's own date, to save
-re-reading the posts before it, because the order of the feed is not known. `/posts/all` takes
-no sort parameter and TN documents no order for it (its sibling `/posts` sorts newest first), and
-the posts the run has not reached may be older than the one it stopped on. A date at the stalled
-post would pass them for good. The cost is a `duplicate` routed entry for each post already
-ingested, on each retry, and the retries are bounded by the give-up count below.
+re-reading the posts before it. `/posts/all` takes no sort parameter and TN documents it as
+sorted by date, newest first, so the posts the run has not reached are older than the one it
+stopped on. A date at the stalled post would pass them for good. The cost is a `duplicate`
+routed entry for each post already ingested, on each retry, and the retries are bounded by the
+give-up count below.
 
 Only a failure to ask is retried: a network error or timeout, 408, 429, 5xx, a Cloudflare
 challenge, and a 200 that is not JSON. Any other 4xx is TN's answer about that poster, so it is
@@ -541,13 +560,16 @@ lookup.
 
 The wait is bounded, because with API ingestion on the email path no longer routes TN posts, so
 one poster that always fails would otherwise stop every post behind it for ever.
-`TnUserProvisioner` times the failed lookups of each TN post id from the first one, in the cache
-(kept 24 hours; a lost race with no winner counts too). After 5 minutes
-(`LOOKUP_WARN_AFTER_MINUTES`) Sentry hears of the post, so a wedge is seen early. After 30
-(`LOOKUP_GIVE_UP_AFTER_MINUTES`) the post is skipped as `tn-user-lookup-gave-up`, Sentry hears
-again, and the window moves on. The limits are minutes, not runs, so they do not change with how
-often `tn:sync` runs. An answer, whatever it is, is not a failure and does not start the clock,
-so a 404 poster ahead of a failing one cannot hide it. A dry run times nothing. A given-up post
+`TnUserProvisioner` times the failed lookups of each TN poster from the first one, in the cache
+(kept 24 hours; a lost race with no winner counts too), so all of one poster's posts share a
+clock. After 5 minutes (`LOOKUP_WARN_AFTER_MINUTES`) Sentry hears of each of their posts as the
+sync reaches it, so a wedge is seen early. After 30 (`LOOKUP_GIVE_UP_AFTER_MINUTES`) their posts
+are skipped as `tn-user-lookup-gave-up`, Sentry hears again for each, and the window moves on.
+The limits are minutes, not runs, so they do not change with how often `tn:sync` runs. An
+answer, whatever it is, is not a failure: it does not start the clock, so a 404 poster ahead of
+a failing one cannot hide it. An answer that settles the poster (an account, a 404 or a refusal)
+also clears a running clock, so a poster TN failed for and then answered for starts again from
+nothing. A dry run times nothing. A given-up post
 is still looked up if it is read again later, and ingested if TN answers by then. A rejected key
 is not timed.
 
@@ -575,6 +597,12 @@ the winner's user. In dry-run nothing is written and each would-be write is a
 
 Expect API-side Pending against email-side Dropped for the same post when the poster is new.
 That is a deliberate difference, like the others above.
+
+A post that could not be saved is reported as `Failure` (a temporary failure) on both paths, not as
+Pending or Dropped. `ingest()` returns `failed` for it, with the reason `message-create-failed`. A
+post found already saved is `skipped` and counts as Dropped. On the email path a failed save is
+rolled back whole (the writes are one transaction) and answered 503 or exit code 75, so Postfix
+tries the mail again; the API path writes row by row and does not do that.
 
 ### Posts nobody chose: unaddressed TN posts
 
@@ -615,7 +643,7 @@ moderated and would hold the poster's posts:
 Both write a `memberships_history` row with the same origin, in one transaction with the
 membership and the log. `memberships:process` sends no per-group welcome for a
 `tn_unaddressed` row and leaves those joins out of the "seen on many groups" check, as it does
-for a ripple join; birthday appeals, the re-engagement sign-off and the story feeds leave out
+for a ripple join; birthday appeals, the volunteers named in the onboarding tips and the story feeds leave out
 `implicit = 1` memberships. Freegle's own mailings, the Stories newsletter, the engage mails
 and Community News, leave out TrashNothing members altogether, whatever memberships they hold
 (`User::scopeNotTrashNothing`, `User::isTrashNothingAccount`). A moderator cannot add a
@@ -890,6 +918,209 @@ command fails only on those escalations, not on any miss at all.
 
 Design rationale and the live evidence behind each rule are in
 `plans/tn-api-post-ingestion.md` section S.
+
+### Chat messages via the API
+
+TN members' chat messages reach Freegle by email today: replies in a chat to our `notify-`
+address, first replies and other messages to a member's `*-{uid}@users.ilovefreegle.org` address,
+and mail and reports to `{community}-volunteers@`. TN serves a partner feed,
+`GET /fd/api/chat-messages`, to replace that mail. The plan, with the measurements behind it, is
+[`plans/2026-11-12-tn-api-chat-ingestion.md`](../../../plans/2026-11-12-tn-api-chat-ingestion.md).
+Messages Freegle sends to TN members stay on email.
+
+It follows the posts work: the email path stays frozen, the API path is added beside it, a parity
+check compares the two on real traffic, and one switch moves over.
+
+**The feed.** `?key=` (the partner key), `date_min`, `date_max` (UTC, no more than a day apart),
+`page` and `per_page` (at most 100). A page is `{"messages": [...]}`, newest first, and an empty
+one ends the window; a bad request is a 400 with a line of text. Each record (`TnChatMessage`) has
+`tn_chat_message_id`, `date`, `from_tn_user_id`, `from_fd_user_id` (`0` or `null` when TN
+has none), `from_tn_username`, `to_fd_user_id`, `subject`, `content`, `photos` and
+`fd_message_id`. TN keeps no kinds and no Freegle chat or community ids, so the record has
+`to_email`, the address it mailed, and `TnChatAddress` reads that as `route()` reads an
+envelope-to: a `notify-` address is a reply in that chat, `{community}-volunteers@` is mail to the
+volunteers (a report when the subject starts `Reporting `), and a member's `*-{uid}@` address is a
+direct message, about a post when `fd_message_id` names one. A record has no `to_email` when the
+member written to has had their Freegle account merged. It is skipped as `tn-no-address`, and, since
+nobody gets it, reported to Sentry once a day and never noted as decided; an address no chat handler takes, such as `noreply@`, is skipped as
+`tn-address-not-carried`.
+
+**Reading and deciding.** `ChatMessageSyncer` reads the feed in `tn:sync` with the partner key, a
+day at a time, and sorts each window by `(date, id)` before handling it.
+`ChatMessageIngestionService::plan()` decides each record as the email handler for the same mail
+would (`handleChatNotificationReply`, `handleDirectMail`, `handleVolunteersMessage` and
+`createChatMessageFromEmail`), with the same spam and review checks, the same "last message in this
+chat is held" rule, the email path's drop reasons, and its auto-reply drops: `content` and
+`subject` are tested with `ParsedEmail::isAutoReply()`, which catches TN's own "automated
+response" note, and a reply in a chat is dropped for it when the chat had a message in the last
+five hours. In a quieter chat the email path writes such a reply, and the gate leaves every chat reply
+that reads as automated to it, so this path skips it (`tn-auto-reply-left-to-email`) rather than write
+it as well. The recipient of a direct message is found from the address as `findUserByEmail()` finds
+it. The only thing it can write is the sender's account, below. On purpose it differs in three ways:
+
+- The sender is the account holding the TN user id, never one found by address, and never the
+  account TN names in `from_fd_user_id`. When no account holds the id, TN's public API is asked
+  who the member is and an account is made for them, as for a poster (`TnUserProvisioner`, with
+  the public key and the shared rate limiter). The plan's context says what TN answered
+  (`tn_lookup`: `created`, `would-create`, or the provisioner's failure reason).
+  - TN not knowing the member, or another final answer, skips the record as `tn-sender-unknown`,
+    and so does a record with no TN id at all.
+  - TN not being reachable decides nothing (`tn-sender-lookup-failed`): once writing, the sync stops
+    at the record and holds the stored date, as for a write that throws, so the next run asks again,
+    up to the feed hold's limit. `tn:verify-chat-coverage` leaves such a message missing
+    (`sender-lookup-failed`) rather than noting it as decided.
+  - A rejected public key (`tn-sender-lookup-key-rejected`) is not held, as on the posts path, and
+    is not noted as decided, so the coverage check lists the message as missing until the key works.
+  - A sender not in the chat TN names is skipped (`tn-sender-not-in-chat`). That is usually an
+    account two members share, which `tn:split-shared-account` fixes. It is also every reply from a
+    member whose only account was one the email path made from their address and nothing stamped:
+    the reply makes them a new account, which is in none of the old one's chats. That is accepted;
+    the two accounts are not linked or merged (see `.claude/rules/conventions.md`).
+
+  `tn-sender-unknown` and `tn-sender-not-in-chat` are reported to Sentry once a day, except for a
+  sender who has left TN. A member who has removed their TN account has neither a username nor our
+  id in TN's records, even on messages they sent before, and `User::forget()` has cleared their
+  `tnuserid`. `tn:sync` reads a message within seconds, so it meets only what TN sends for a member
+  after they go, such as a delayed "no longer interested". A check that reads the feed later finds
+  more.
+- The post comes from `fd_message_id`, with no fuzzy subject match.
+- No address is attached to the sender's account.
+
+Photos are links in the message's text. TN leaves them out of `content` and gives `photos`, an array
+of addresses that show each photo without a login (`null` when there are none), so
+`TnChatMessage::body()` puts them after the text, one a line, for the stored message and for the spam
+and review checks. TN's email ends instead with one link to a page on TN with
+all of them, `Photos: https://trashnothing.com/pics/…`. Anything that reads a record's text wants `body()`, not `text`: `text` alone loses
+the photo with no error.
+
+TN's own notices to volunteers, from `noreply@trashnothing.com`, make no chat message at TN, so
+the feed never carries them, and they stay on email.
+
+TN withholds a record's subject and text from our key, sending `[redacted-for-privacy]` in their
+place (`TnChatMessage::REDACTED`), for privacy: in December 2026 only TN's test accounts and our
+test account came through whole. Such a record is never written, and is skipped as `tn-redacted`.
+Writing, a withheld record of a kind the cutover moved is a message nobody gets: it is logged each
+time it is read, Sentry hears once an hour, and `tn:verify-chat-coverage` lists its email as missing
+(`text-withheld`). The sync goes on past it, because TN sends it the same each time and holding the
+stored date for it would hold every record after it too. It is never noted in `DeliberateSkips`,
+because nothing was decided about it.
+
+**Writing.** `ChatMessageIngestionService::apply()` writes the chat if there is none yet, then the
+chat message and its `chat_messages_tn` row in one transaction. Before that, `ChatMessageSyncer` asks
+`writtenByEmail()` whether the email path already wrote the message: one of the sender's messages in
+the chat from the last two days, not written by this path, whose kept raw mail names the record in
+`X-trash-nothing-Message-ID`. If so it is a duplicate (`tn-written-by-email`) and nothing is written.
+The parity check's `--apply` does not ask, because it writes beside the email copy on purpose. A write
+that throws stops the window there, so the stored date stays before it and the next run tries again,
+up to the feed hold's limit. That row records which message
+each feed record became, by `tn_chat_message_id`; its unique key makes re-reading a window
+harmless. The row outlives its message: when the message is deleted, as `cleanup:chat-duplicates` does
+to a repeat of the one before it, `chatmsgid` becomes null and the record still counts as written. The message is dated when it is written,
+not when TN sent it, so a late one is still mailed to the Freegle member. Then, as the email path
+does: the sender's `lastaccess` for a chat reply or mail to volunteers, the rippling hold for a
+reply to a post, and the chat notification marked replied, with `replied_via = 'tn_api'`.
+
+**Moderators** see a TN member's message written this way like one written in the app: there is
+no "View original email" in chat review, because there is no email.
+
+**The switches.**
+
+- `FREEGLE_TN_READ_CHAT_FEED`: `tn:sync` reads the feed and only plans, tracing each record as
+  `TN-SYNC-TRACE [CHAT-PLAN]`. A page it cannot read does not hold the stored date, because the
+  email path still writes those messages. `tn:chat-parity-check` runs hourly. Both write nothing,
+  not even a sender's account: they still ask TN about a sender no account holds, and the trace's
+  `tn_lookup` and the parity check's `sender_lookup` count say how many accounts the cutover would make.
+- `FREEGLE_TN_INGEST_CHAT_VIA_API`, the cutover, separate from the posts one. `tn:sync` writes,
+  with one routed Loki entry per record (`source="tn_api"`, as each email gets one with
+  `source="incoming_mail"`), and an unreadable page holds the stored date like any feed's.
+  `TnEmailRoutingGate` stops routing the same mail, which is still archived (outcome
+  `SkippedTnApi`). `tn:verify-chat-coverage` runs hourly, and expects a feed row only for archived mail with that
+  outcome: mail the email path routed, before the switch, is counted as `routed_by_email`, and the `tn:sync (chat)` scheduled-outcome
+  check is live.
+- `FREEGLE_TN_INGEST_CHAT_KINDS` lists the kinds the cutover moves (`chat_reply`, `post_reply`,
+  `user_message`, `volunteers`, `report`). Both halves read it, so a kind left out keeps arriving,
+  and being written, by email.
+
+**Switching over and back.** `chat_messages_tn` knows only what the API path wrote, so each direction
+has a way to avoid writing a message twice.
+
+- **On.** The first sync after the flag is turned on reads again from the stored date, less the
+  overlap, and meets records whose mail the email path routed just before. `writtenByEmail()` finds
+  each of those and it is not written again. A record the read-only sync had already passed, whose
+  mail arrives after the switch, is skipped by the gate and never read again by the sync: the next
+  `tn:verify-chat-coverage` lists it as missing, and `--auto-ingest` writes it. Run that by hand
+  over the first hour after the switch if auto-ingest is not on.
+- **Back.** Turn the flag off. The gate routes TN chat mail again, except mail naming a record that
+  already has a `chat_messages_tn` row (`writtenFromFeed()`), which it still skips (`SkippedTnApi`).
+  The email path itself is not changed. Mail arriving in the seconds before the sync reads its record
+  can still be written by both; that is accepted.
+
+**The gate.** `TnEmailRoutingGate::trashNothingChatKind()` says which mail is a TN member's chat the
+feed carries, by kind: From at `user.trashnothing.com` with a TN envelope, and an address `route()`
+would hand to one of the three handlers, in `route()`'s own phase order. Bounces, read receipts,
+auto-replies and the command addresses are left to the email path. TN puts no secret on reply
+mail, so the gate goes by the sender's domain: a Freegle member's mail never comes from a TN
+address, so it can never be skipped by mistake. The mail must also carry
+`X-trash-nothing-Message-ID`, which names its record in the feed. TN mails some chat that is never in
+the feed, with no such header: reports of posts (the feed has reports of members only), and
+automated messages it sends from a member's address, such as how to reply on Freegle. That mail
+stays on email for good, because nothing else would write it.
+
+**Comparing.** `tn:chat-parity-check` compares what the email path wrote with what `plan()` would
+write. Each email is paired with its record by `HeaderChatEmailMatcher`: TN's chat mail carries the
+feed's `tn_chat_message_id` in `X-Trash-Nothing-Message-ID` (`X-Trash-Nothing-Log-Id` is not that
+key), and an email naming an id the feed lacks has no record. Mail that names none is not compared: it
+stays on email. A record whose text TN withheld takes its subject and
+text from the email paired by header (`SyntheticChatFeed::fillWithheld`), so everything else is
+still compared; the run says how many, and their text is the email's, not TN's. Then: every email
+has a record, both paths write or neither does, and where
+both write, the same chat, sender, type, post, text and hold. A hold only the email row has is
+allowed when its reason is one `chats:process-incoming` writes, since processing can add a hold but
+never clear one. Differences the TN id rule explains are listed apart, a sender whose account is made
+from TN's answer (`sender-account-made-from-tn`) among them, and so are changes to the email
+path's row after it was written: a hold a moderator has since approved or rejected (`reviewedby`), and
+text cleared when the sender was forgotten. So is a message with photos, where the email has one link
+to TN's page of them and the record a link to each (`photo_links`). So is a message that names no post,
+which the email path tied to one by its subject (`post-found-by-subject`): the type, the post and the
+subject in front then differ, and any other difference still fails. A `to_fd_user_id` that is not the member the address
+gives is listed too; the address wins. On batch-prod it reads the
+incoming archive (`--email-side=archive`); on yesterday it reads the raw mail kept beside each chat
+message (`--email-side=db`), which lasts about two days. That keeps only mail that made a message,
+so there the email path's drops are read from its routed Loki entries (`ChatEmailDrops`: a TN
+member's own address to one `TnChatAddress` reads as chat) and compared, as counts per reason, with
+what `plan()` drops among the records with no email. A count that differs fails the run, apart from
+reasons only the API path gives (`tn-*`, `duplicate`) and auto-replies, which the gate leaves to
+email; a Loki that cannot be read, or has no mail at all in the window (yesterday's has none), fails
+it too, after the rest is compared. `--apply` there writes the API rows
+for real to compare them (refused unless `FREEGLE_TN_PARITY_ALLOW_WRITES` is set). `--feed=email`
+builds, from each email, the record TN's feed should give for it (`SyntheticChatFeed`), so our side can
+be tested on real mail before TN serves the feed. It prints ids,
+kinds and field names, never what anyone wrote. It does not yet compare the two paths' Loki entries.
+
+**Checking the gate.** `tn:chat-gate-check` runs the predicate over the real mail a snapshot keeps
+(`--source=db`, on yesterday) or the archive (`--source=archive`), and fails on any match the email path
+did not make a chat message of: that is a mail the cutover would stop routing. It also lists TN members'
+chat the gate leaves to email, with why. Mail that names no feed record is counted apart
+(`no-feed-record`): about three a day are expected, and many more mean TN has stopped sending the header.
+
+**After the cutover.** `tn:verify-chat-coverage` checks that every archived TN chat email of a moved
+kind has a `chat_messages_tn` row for the record it pairs with, or was skipped on purpose (noted in
+`DeliberateSkips` under `chat:` with TN's id and the reason). It reads the feed for the window and
+pairs each email by header. Mail that names no feed record stays on
+email and is only counted (`no_feed_record`). A miss fails the run, because the email
+path no longer delivers it: `absent` when TN has no record of it, `found` when TN has the record and it
+was never written, and when `--auto-ingest` could not write it, `text-withheld` if TN withheld its
+text or `no-address` if TN gave none. `--auto-ingest` (or `FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST`) writes a miss
+TN still has, through the same path as the sync, but none at all above
+`FREEGLE_TN_VERIFY_CHAT_AUTO_INGEST_MAX` in one run, and none TN dates more than
+`FREEGLE_TN_VERIFY_CHAT_MAX_AGE_HOURS` back.
+
+**Rolling back** is turning the cutover flag off: the email path routes TN chat mail again at once,
+which is why TN keeps emailing through the soak. A message the API wrote just before the switch and
+whose email arrives just after is delivered twice; the frozen email path cannot see
+`chat_messages_tn`, and that is accepted.
+
+
 ### Group Membership (Subscribe Mail)
 
 TN keeps its members' Freegle group list in step by emailing
@@ -918,7 +1149,10 @@ Two things gate and record that join:
   and counts toward the "seen on many groups" check in `MembershipsProcessingService`.
 
 Removal is the mirror image: `<groupname>-unsubscribe@` drops the membership, except for
-moderators and owners.
+moderators and owners. The sender is found the same way as for a subscribe, through the canon
+fallback, so any alias of the member works. The leave is logged as `Group`/`Left`: the modlog
+shows it, and `tn:reconcile-memberships` reads that row to see that the member left and must not
+be put back.
 
 `membership:remove-banned` clears up any membership held by a member banned from that
 group, for the rows written before the gate existed.
@@ -938,8 +1172,20 @@ it is posted on TN. The command's own lock (`PreventsOverlapping`) keeps runs on
 that starts while another is going exits at once. The scheduler's `withoutOverlapping()` is not
 used for it, because under `FlockEventMutex` its lock is held by `schedule:run` for the whole
 minute and would skip every repeat. A run takes three to five seconds, mostly its three
-requests, which `TrashNothingRateLimiter` spaces 750ms apart; that is about a sixth of the two
-requests a second TN allows a key. TN can also call the "kick" API for an immediate run. Each
+requests (four once `FREEGLE_TN_READ_CHAT_FEED` reads the chat feed), which
+`TrashNothingRateLimiter` spaces 750ms apart; that is about a fifth of the two requests a second
+TN allows a key. The limiter keeps the time of the last request in a file under
+`storage/framework`, locked with `flock()`, so anything else using the key on the same host
+(`tn:chat-parity-check`, `tn:verify-chat-coverage`, `tn:backfill-user-ids`) waits its turn
+rather than adding to the rate. A 429 from either of TN's APIs holds every TN request on the host
+back for the response's `Retry-After`, or `FREEGLE_TN_BACK_OFF_SECONDS` (60) without one, and never
+longer than `FREEGLE_TN_MAX_BACK_OFF_SECONDS` (600). That is kept under the 15 minutes after which a
+held stored date is reported to Sentry, so one 429 never raises the alert; it takes TN refusing
+again after the hold. A hold read back from the file is capped the same way. While held, nothing is sent: a feed read
+counts as a page that could not be read, so the stored date does not move, and a member lookup
+counts as a failure to ask. A connection TN drops (about one request in seventy on the chat feed,
+December 2026) is a page not read too, and the error is logged with the key taken out of the URL
+Guzzle quotes. TN can also call the "kick" API for an immediate run. Each
 run synchronizes:
 
 **A request covers one day at most.** `/ratings`, `/user-changes` and `/posts/all` answer 400 to a
@@ -1023,8 +1269,9 @@ skipped: it is reported as having gone ahead on the account holding the id, with
 named left alone, and under its own daily key so that it cannot hide a real skip.
 
 **A feed that cannot be read holds the stored date, for an hour.** `tn:sync` stores one date for
-ratings, user changes and posts: the latest any of them saw. When a page of the ratings or the
-user changes feed fails (any answer that is not a 2xx), the syncer stops there and says so
+ratings, user changes and posts: the latest any of them saw. When a page of the ratings, user
+changes or posts feed fails (any answer that is not a 2xx, or the rate limiter holding every TN
+request after a 429 from any process on the host), the syncer stops there and says so
 (`fetchFailed()`), and the command leaves the stored date where it was, whatever the other feeds
 saw. The changes behind the failed page were not read, and the order of the feed is TN's, so
 nothing says how far it got. The next run reads the window again, and what the run did apply is
@@ -1042,12 +1289,13 @@ when they saw nothing, Sentry hears again, and what the failed feed held back in
 lost. A post sync that has stalled still holds the date, as before.
 
 Reading a window again must not undo a newer change with an older one. The date of the latest
-username and the latest location applied to each member is kept in the cache for a day
-(`UserChangesSyncer`), and a change older than that is skipped, so two renames or two moves in
+username, location, about-me and reply time applied to each member is kept in the cache for a day
+(`UserChangesSyncer`), and a change older than that is skipped, so two renames, moves or about-me edits in
 one window are applied once each and not again on every read, which would have flipped the
 member between the two, deleting and creating an address, or writing a `PostcodeChange` log row,
 each time. The same change coming round again is applied as before and finds nothing to change. A
-dry run keeps no date.
+dry run keeps no date. A change row with no `date` cannot be ordered: it moves no stored date,
+and its username, location, about-me and reply time are not applied, but the rest of the feed is read.
 
 **TN is the master for a TN member's location.** A change row's `location` sets
 `users.lastlocation` to the nearest postcode. `settings.mylocation` is read before
@@ -1068,7 +1316,10 @@ empty: the post's coordinates are where the item is, not where the member is.
 When the sync moves `lastlocation` it writes a `User`/`PostcodeChange` log row with the
 postcode name, the same row a postcode change in Settings writes, so moderators see a TN
 member's moves in their logs. The nightly reach reconcile reads those rows and queues the
-member for reach mail; the digest code skips TN members, so nothing is sent to them.
+member for reach mail. Two mails leave TN members (`tnuserid` set) out: the daily digest and reach mail
+(a post reaching a member through rippling). Two do not check `tnuserid`: Immediate mail for a community
+the member belongs to (a new post is mailed on arrival, before its reach row exists), and the matched-post
+mail (first-reply match). Whether those two should leave TN members out is not decided.
 
 Each change row carries the member's *current* state, not the state at that row's
 `date`, so re-reading old rows from the feed cannot show what a past sync received;

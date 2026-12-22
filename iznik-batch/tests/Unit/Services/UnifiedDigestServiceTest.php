@@ -2459,6 +2459,75 @@ public function test_a_held_copy_of_an_item_does_not_stop_another_copy_being_sen
      * The immediate path runs once per group, so without a cross-group check the member is
      * mailed once per group the post is on - two groups, two emails about the same thing.
      */
+    /**
+     * The immediate digest passes over every group continuously, and almost every pass finds
+     * nothing new. Such a pass must not load the group, its images or its sponsors.
+     */
+    public function test_immediate_pass_with_no_new_posts_reads_no_group_images_or_sponsors(): void
+    {
+        config(['freegle.digest.immediate_allowlist' => '*']);
+
+        $member = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($member, $group);
+        $this->seedImmediateCursor($group, now()->format('Y-m-d H:i:s'));
+
+        $seen = [];
+        DB::listen(function ($query) use (&$seen) {
+            if (preg_match('/`groups_images`|`groups_sponsorship`|\bfrom\s+`groups`\s/i', $query->sql)) {
+                $seen[] = $query->sql;
+            }
+        });
+
+        $stats = $this->service->sendImmediateDigests(null, false, $group->id);
+
+        $this->assertSame(1, $stats['groups_processed']);
+        $this->assertSame(0, $stats['emails_sent']);
+        $this->assertSame([], $seen);
+    }
+
+    /**
+     * Each post's author may cap how far it is shown. Their setting is read for every author
+     * of a digest's posts with one query, not one per post.
+     */
+    public function test_distance_filter_reads_every_author_setting_in_one_query(): void
+    {
+        $recipient = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $posts = collect();
+        $capped = null;
+        for ($i = 0; $i < 4; $i++) {
+            $author = $this->createTestUser();
+            if ($i === 0) {
+                // ~22.7 miles from the recipient, outside this author's 2-mile cap.
+                $author->settings = ['browseMaxDistance' => 2];
+                $author->save();
+            }
+            $post = $this->createTestMessage($author, $group, [
+                'subject' => "OFFER: Item {$i} (Somewhere)",
+                'lat' => 51.5,
+                'lng' => 0.4,
+            ]);
+            $capped ??= $post;
+            $posts->push($post);
+        }
+
+        $lookups = 0;
+        DB::listen(function ($query) use (&$lookups) {
+            if (preg_match('/^select `id`, `settings` from `users`/i', $query->sql)) {
+                $lookups++;
+            }
+        });
+
+        $kept = $this->service->filterByDistancePreference($posts, $recipient, [51.5074, -0.1278]);
+        $this->assertSame(1, $lookups, 'one query for four authors');
+        $this->assertCount(3, $kept);
+        $this->assertNotContains($capped->id, $kept->pluck('id')->all(), "the capped author's post is still filtered out");
+
+        $this->service->filterByDistancePreference($posts, $recipient, [51.5074, -0.1278]);
+        $this->assertSame(1, $lookups, 'authors already read are not read again');
+    }
+
     public function test_immediate_mails_a_member_once_for_a_post_on_two_of_their_groups(): void
     {
         config(['freegle.digest.immediate_allowlist' => '*']);
@@ -3928,6 +3997,23 @@ public function test_a_held_copy_of_an_item_does_not_stop_another_copy_being_sen
             DB::table('rippling_reach_notified')->where('msgid', $message->id)->where('userid', $member->id)->exists(),
             'the reach-mail pass records the notification in the ledger'
         );
+    }
+
+    public function test_reach_mail_leaves_out_a_post_with_an_expired_outcome(): void
+    {
+        [$message] = $this->setUpRippledPostWithReachableImmediateMember();
+
+        DB::table('messages_outcomes')->insert([
+            'msgid' => $message->id,
+            'outcome' => 'Expired',
+            'timestamp' => now(),
+        ]);
+
+        $this->assertSame(0, $this->service->mailNewlyReachedForPost($message->id), 'an Expired post is closed for reach mail');
+
+        // The same post without the outcome is mailed, so the zero above comes from the outcome.
+        DB::table('messages_outcomes')->where('msgid', $message->id)->delete();
+        $this->assertSame(1, $this->service->mailNewlyReachedForPost($message->id));
     }
 
     public function test_send_reach_digests_is_idempotent_via_ledger(): void
@@ -5725,6 +5811,24 @@ public function test_a_held_copy_of_an_item_does_not_stop_another_copy_being_sen
 
         $this->assertSame(0, $stats['retryable']);
         $this->assertNotSame($markBefore, DB::table('config')->where('key', $markKey)->value('value'), 'the mark moved on');
+    }
+
+    public function test_reach_mail_skips_a_trashnothing_member(): void
+    {
+        // The daily path leaves out members with a tnuserid: they are a partner's members. This
+        // one has a last location inside the reach, so the only thing keeping them out is that.
+        [$message, $member] = $this->setUpRippledPostWithReachableImmediateMember();
+        $locationId = (int) DB::table('locations')->insertGetId([
+            'name' => 'TestLocation_' . uniqid('', true),
+            'type' => 'Postcode',
+            'lat' => 51.5,
+            'lng' => -0.1,
+        ]);
+        $member->tnuserid = 987654;
+        $member->lastlocation = $locationId;
+        $member->save();
+
+        $this->assertSame(0, $this->service->mailNewlyReachedForPost($message->id));
     }
 
     public function test_reach_mail_goes_to_an_immediate_member_inactive_for_120_days(): void

@@ -20,7 +20,7 @@
 <script setup>
 // What is particular to the experiment interested-button, in the details of the Experiments section: how many
 // members marked a post, and how many marks went on to a reply, before and after the chase-up email. The figures
-// are the experiment's own last read (result.detail.interested, written by InterestedReplySource), so this needs no
+// are the experiment's own last read (result.detail.interested, stored with its result), so this needs no
 // store and no call, and it draws nothing for any other experiment. Before the first read the key is absent.
 import { computed } from 'vue'
 

@@ -444,6 +444,15 @@ class UnifiedDigestService
             $recipientLatLng[$uid] = $this->resolveUserLatLng($recipientUser);
         }
 
+        // Each address once per pass rather than per (message, recipient): email_preferred
+        // queries users_emails on every read.
+        $recipientEmail = [];
+        foreach ($users as $uid => $recipientUser) {
+            $recipientEmail[$uid] = $recipientUser->email_preferred;
+        }
+
+        $this->primeAuthorMaxMiles($messages->pluck('fromuser'));
+
         // Who has already had an immediate email about each of these ITEMS, from an earlier
         // group's pass in this run or a previous one. Keyed on the item rather than on the
         // message, so a second copy of one thing - a hand cross-post, an unmerged
@@ -496,7 +505,7 @@ class UnifiedDigestService
 
             $sponsorsCache = null;
             foreach ($users as $uid => $user) {
-                if (!$user->email_preferred) {
+                if (!$recipientEmail[$uid]) {
                     continue;
                 }
                 // The member's provider is refusing our mail, so rendering
@@ -506,7 +515,7 @@ class UnifiedDigestService
                 // group cursor advances regardless of individual recipients
                 // (see $lastProcessed below), and a three-day-old OFFER is
                 // taken or gone by the time a provider recovers anyway.
-                if ($this->suppressions()->shouldSkip($user->email_preferred, (int) $uid, 'digest_immediate')) {
+                if ($this->suppressions()->shouldSkip($recipientEmail[$uid], (int) $uid, 'digest_immediate')) {
                     continue;
                 }
                 // Already mailed about this item - from another of their groups, from an
@@ -565,14 +574,14 @@ class UnifiedDigestService
                     try {
                         app(\App\Services\EmailSpoolerService::class)->spool(
                             new UnifiedDigest($user, $deduped, self::MODE_IMMEDIATE, $sponsorsCache),
-                            $user->email_preferred,
+                            $recipientEmail[$uid],
                             emailType: 'digest_immediate',
                         );
                         $spooled = true;
                     } catch (\Throwable $e) {
                         Log::warning('Skipping immediate digest recipient after spool failure; continuing loop', [
                             'user_id' => $uid,
-                            'email' => $user->email_preferred,
+                            'email' => $recipientEmail[$uid],
                             'group' => $groupid,
                             'msgid' => (int) $message->mg_msgid,
                             'error' => $e->getMessage(),
@@ -1363,9 +1372,11 @@ class UnifiedDigestService
             // 'expanding', and the pass that follows mails whoever the reach then covers and
             // rippling_reach_notified has not recorded.
             //
-            // Withdrawn joins Taken/Received: all three mean the post is gone, and a member
-            // newly inside the reach of a withdrawn post has nothing to reply to.
+            // Taken, Received, Withdrawn and Expired all mean the post is closed, and a member
+            // newly inside the reach of a closed post has nothing to reply to.
             //
+            // A TrashNothing member (tnuserid set) is a partner's member and gets no reach mail,
+            // as they get no daily digest.
             // keep-raw: spatial predicates (ST_Contains, ST_SRID, ST_GeomFromText) and the
             // JSON_EXTRACT point resolution have no query-builder equivalent.
             $recipientRows = collect(DB::select(
@@ -1382,8 +1393,9 @@ class UnifiedDigestService
                    AND mr.status <> 'held'
                    AND NOT EXISTS (
                          SELECT 1 FROM messages_outcomes mo
-                         WHERE mo.msgid = mg.msgid AND mo.outcome IN ('Taken', 'Received', 'Withdrawn')
+                         WHERE mo.msgid = mg.msgid AND mo.outcome IN ('Taken', 'Received', 'Withdrawn', 'Expired')
                        )
+                   AND u.tnuserid IS NULL
                    AND u.deleted IS NULL AND (u.lastaccess IS NULL OR u.lastaccess > ?)
                    AND u.bouncing = 0
                    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(u.settings, '$.simplemail')), '') <> 'None'$onlySql
@@ -1618,7 +1630,9 @@ class UnifiedDigestService
 
         $mailed = [];
         foreach ($users as $user) {
-            if (!$user->email_preferred) {
+            // Read once: email_preferred queries users_emails on every read.
+            $email = $user->email_preferred;
+            if (!$email) {
                 continue;
             }
             // A bouncing address, or a member who turned all our mail off, is not mailed, as in the
@@ -1633,7 +1647,7 @@ class UnifiedDigestService
             // leaves rippling_reach_notified unwritten, so if the provider
             // recovers while the post is still inside the reach window the
             // next tick picks this member up again by itself.
-            if ($this->suppressions()->shouldSkip($user->email_preferred, (int) $user->id, 'digest_immediate')) {
+            if ($this->suppressions()->shouldSkip($email, (int) $user->id, 'digest_immediate')) {
                 continue;
             }
             // Distance-preference filter (settings.browseMaxDistance). Deliberately
@@ -1683,7 +1697,7 @@ class UnifiedDigestService
                         $user, $deduped, self::MODE_IMMEDIATE, $sponsorsCache,
                         matchReason: $matchReasons[(int) $user->id] ?? null
                     ),
-                    $user->email_preferred,
+                    $email,
                     emailType: 'digest_immediate',
                 );
                 if ($writeReachLedger) {
@@ -2966,6 +2980,8 @@ class UnifiedDigestService
             }
         }
 
+        $this->primeAuthorMaxMiles(collect($posts)->map(fn ($p) => $p->fromuser));
+
         return $posts->filter(fn ($p) => $this->passesDistancePreference(
             $latlng,
             $p->lat,
@@ -3072,6 +3088,36 @@ class UnifiedDigestService
         }
 
         return $this->authorMaxMilesCache[$fromuser];
+    }
+
+    /**
+     * Fill the authorMaxMiles() memo for every author given with one query, so a digest
+     * with many posts by different people does not look each author up separately.
+     *
+     * @param iterable<int|string|null> $fromusers
+     */
+    private function primeAuthorMaxMiles(iterable $fromusers): void
+    {
+        $missing = [];
+        foreach ($fromusers as $fromuser) {
+            $fromuser = (int) $fromuser;
+            if (!array_key_exists($fromuser, $this->authorMaxMilesCache)) {
+                $missing[$fromuser] = true;
+            }
+        }
+
+        if ($missing === []) {
+            return;
+        }
+
+        $filter = app(DistancePreferenceFilter::class);
+        $authors = User::select('id', 'settings')->whereIn('id', array_keys($missing))->get()->keyBy('id');
+        foreach (array_keys($missing) as $fromuser) {
+            $author = $authors->get($fromuser);
+            $this->authorMaxMilesCache[$fromuser] = $author
+                ? $filter->authorMaxDistanceMiles($author)
+                : (float) DistancePreferenceFilter::DISTANCE_UNLIMITED;
+        }
     }
 
     /**

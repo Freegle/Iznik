@@ -133,6 +133,80 @@ describe('BulkItemsInterest', () => {
     expect(items.some((i) => i.bulkitemid === 10)).toBe(true)
   })
 
+  it('shows the refusal sentence, without throwing, when the server refuses the interest for a ban', async () => {
+    bulkInterest.mockRejectedValueOnce(
+      Object.assign(new Error('Request failed'), {
+        status: 403,
+        response: {
+          status: 403,
+          data: { error: 403, message: 'User banned from group' },
+        },
+      })
+    )
+    const w = mount(BulkItemsInterest, mountOpts)
+    w.vm.picks[10].checked = true
+    w.vm.picks[10].quantity = 1
+    await nextTick()
+    const done = vi.fn()
+    await expect(w.vm.submit(done)).resolves.toBeUndefined()
+    await nextTick()
+    expect(w.vm.validationError).toBe("You can't reply to this post.")
+    expect(w.emitted('validation').pop()).toEqual([
+      "You can't reply to this post.",
+    ])
+    expect(w.emitted('submitted')?.pop()).not.toEqual([true])
+    // A caller's spinner is told the attempt is over.
+    expect(done).toHaveBeenCalledTimes(1)
+  })
+
+  it('still throws any other failure of the interest call', async () => {
+    bulkInterest.mockRejectedValueOnce(
+      Object.assign(new Error('Server error'), {
+        status: 500,
+        response: { status: 500, data: { message: 'Boom' } },
+      })
+    )
+    const w = mount(BulkItemsInterest, mountOpts)
+    w.vm.picks[10].checked = true
+    await nextTick()
+    await expect(w.vm.submit()).rejects.toThrow('Server error')
+    expect(w.vm.validationError).toBe('')
+  })
+
+  it('does not show a different 403 as a refusal', async () => {
+    bulkInterest.mockRejectedValueOnce(
+      Object.assign(new Error('Forbidden'), {
+        status: 403,
+        response: {
+          status: 403,
+          data: { message: 'Not a member of this chat' },
+        },
+      })
+    )
+    const w = mount(BulkItemsInterest, mountOpts)
+    w.vm.picks[10].checked = true
+    await nextTick()
+    await expect(w.vm.submit()).rejects.toThrow('Forbidden')
+    expect(w.vm.validationError).toBe('')
+  })
+
+  it('offers no pick controls when it is read only', () => {
+    const w = mount(BulkItemsInterest, {
+      ...mountOpts,
+      props: { id: 1, readonly: true },
+    })
+    expect(w.text()).toContain('Desk')
+    expect(w.find('.bitem__pick').exists()).toBe(false)
+    expect(w.find('.bulkitems__actions').exists()).toBe(false)
+    expect(w.text()).not.toContain('Yes please')
+  })
+
+  it('offers the pick controls otherwise', () => {
+    const w = mount(BulkItemsInterest, mountOpts)
+    expect(w.find('.bitem__pick').exists()).toBe(true)
+    expect(w.find('.bulkitems__actions').exists()).toBe(true)
+  })
+
   it('cannot register until at least one item is turned on', async () => {
     const w = mount(BulkItemsInterest, mountOpts)
     w.vm.picks[11].checked = false // nothing on
