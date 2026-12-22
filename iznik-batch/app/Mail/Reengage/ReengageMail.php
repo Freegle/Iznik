@@ -11,7 +11,7 @@ use App\Services\UnsubscribeService;
 
 /**
  * One email in the first-week onboarding tip sequence. Every day shares the one
- * 'tip' template; the per-day copy (and the local-volunteer sign-off) is resolved
+ * 'tip' template; the per-day copy (and the line naming the local volunteers) is resolved
  * up front by ReengageContentService and passed in as $content, so the Mailable
  * itself stays dumb and serialisable.
  *

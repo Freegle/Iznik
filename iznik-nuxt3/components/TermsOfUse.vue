@@ -27,6 +27,12 @@
         anything inappropriate, suspicious or just dodgy then please
         <nuxt-link no-prefetch to="/help">report it</nuxt-link>.
       </li>
+      <li>
+        Child sexual abuse and exploitation is not allowed on Freegle. See our
+        <nuxt-link no-prefetch to="/child-safety"
+          >child safety standards</nuxt-link
+        >.
+      </li>
       <li>You must be aged 13 or over, as there is user-generated content.</li>
       <li>
         <!-- eslint-disable-next-line-->

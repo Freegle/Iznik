@@ -103,6 +103,16 @@ func handleAppleLogin(c *fiber.Ctx, identityToken, appleUserID, email, firstName
 		})
 	}
 
+	// The token must have been issued to our app (bundle id or services id), not to another app
+	// whose operator could replay a member's token here.
+	if !audienceAllowed(claims, "APPLE_CLIENT_IDS") {
+		stdlog.Printf("Apple identity token audience mismatch")
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"ret":    2,
+			"status": "Apple identity token was not issued to this app",
+		})
+	}
+
 	// Extract sub (stable Apple user ID) — prefer from JWT, fall back to client-supplied value.
 	sub, _ := claims["sub"].(string)
 	if sub == "" {
@@ -123,6 +133,9 @@ func handleAppleLogin(c *fiber.Ctx, identityToken, appleUserID, email, firstName
 	// by the verified `sub` via users_logins, so dropping the client email does not break them.
 	tokenEmail, _ := claims["email"].(string)
 	email = tokenEmail
+	if emailUnverified(claims["email_verified"]) {
+		email = ""
+	}
 
 	fullName := firstName + " " + lastName
 	if firstName == "" {
