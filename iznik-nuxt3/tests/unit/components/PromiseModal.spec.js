@@ -463,24 +463,25 @@ describe('PromiseModal', () => {
     async function promiseTo(who) {
       const wrapper = createWrapper()
       await flushPromises()
-      await wrapper.findAll('select')[1].setValue(String(who))
       await wrapper.find('input[type="date"]').setValue('2024-01-20')
       await wrapper.find('input[type="time"]').setValue('10:00')
+      await wrapper.findAll('select')[1].setValue(String(who))
       const finished = vi.fn()
       wrapper.findComponent({ name: 'SpinButton' }).vm.$emit('handle', finished)
       await flushPromises()
-      return finished
+      return { wrapper, finished }
     }
 
     it('saves the handover time for a member', async () => {
-      const finished = await promiseTo(11)
+      const { finished } = await promiseTo(11)
       expect(mockMessagePromise.mock.calls[0][1]).toBe(11)
       expect(mockTrystAdd.mock.calls[0][1]).toBe(11)
       expect(finished).toHaveBeenCalled()
     })
 
-    it('promises to someone else with a time, though there is no member to arrange it with', async () => {
-      const finished = await promiseTo(-1)
+    it('promises to someone else, and does not ask for a time as there is no member to remind', async () => {
+      const { wrapper, finished } = await promiseTo(-1)
+      expect(wrapper.text()).not.toContain('Handover Arrangement')
       expect(mockMessagePromise.mock.calls[0][1]).toBeNull()
       expect(mockTrystAdd).not.toHaveBeenCalled()
       expect(finished).toHaveBeenCalled()

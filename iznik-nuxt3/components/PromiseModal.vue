@@ -56,7 +56,8 @@
           />
         </div>
 
-        <div class="form-section">
+        <!-- Someone who isn't a member can't be reminded. -->
+        <div v-if="currentlySelected !== -1" class="form-section">
           <div class="section-header">
             <v-icon icon="calendar-alt" class="section-icon" />
             <span class="section-title">Handover Arrangement</span>

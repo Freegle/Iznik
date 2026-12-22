@@ -938,22 +938,42 @@ describe('LoginModal', () => {
   })
 
   describe('Facebook login on the web', () => {
-    it('does not report a member closing the Facebook window as a fault', async () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
       Sentry.captureException.mockClear()
       mockLoggedInEver.value = true
       mockForceLogin.value = true
+    })
+
+    afterEach(() => vi.useRealTimers())
+
+    async function facebookAnswersAfter(ms) {
       window.FB.login = vi.fn((cb) =>
-        cb({ authResponse: null, status: 'unknown' })
+        setTimeout(() => cb({ authResponse: null, status: 'unknown' }), ms)
       )
       const wrapper = createWrapper()
       await flushPromises()
       await wrapper.find('.social-button--facebook').trigger('click')
+      await vi.advanceTimersByTimeAsync(ms)
       await flushPromises()
-      expect(window.FB.login).toHaveBeenCalled()
-      expect(Sentry.captureException).not.toHaveBeenCalled()
       expect(wrapper.text()).toContain(
         "You haven't been logged in with Facebook"
       )
+    }
+
+    const facebookReports = () =>
+      Sentry.captureException.mock.calls.filter(([e]) =>
+        e.message.includes('Facebook')
+      )
+
+    it('does not report a member closing the Facebook window as a fault', async () => {
+      await facebookAnswersAfter(3000)
+      expect(facebookReports()).toHaveLength(0)
+    })
+
+    it('still reports Facebook refusing before anyone could have closed it', async () => {
+      await facebookAnswersAfter(50)
+      expect(facebookReports()).toHaveLength(1)
     })
   })
 
