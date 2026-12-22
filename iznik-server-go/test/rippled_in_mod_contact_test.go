@@ -473,8 +473,9 @@ func TestDeleteOnHomeGroupDoesNotRecordARejection(t *testing.T) {
 	assert.Equal(t, fiber.StatusOK, status)
 
 	var recorded int
-	db.Raw("SELECT COALESCE(JSON_CONTAINS(COALESCE(rejected_groups, JSON_ARRAY()), CAST(? AS JSON)), 0) FROM rippling_reach WHERE msgid = ?",
-		origin, msgID).Scan(&recorded)
+	// The error is checked: a statement an engine refuses would leave the count at the 0 the test expects.
+	assert.NoError(t, db.Raw("SELECT COUNT(*) FROM rippling_reach WHERE msgid = ? AND JSON_CONTAINS(rejected_groups, CAST(? AS JSON))",
+		msgID, origin).Scan(&recorded).Error)
 	assert.Equal(t, 0, recorded, "the home community is never recorded as having turned its own post away")
 }
 
