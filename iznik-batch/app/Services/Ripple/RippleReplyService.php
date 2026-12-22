@@ -681,7 +681,9 @@ class RippleReplyService
         // but the chat never appears in the list until the hourly recompute. Bump on
         // release, keyed off the message's own date via GREATEST so we never move
         // latestmessage backwards.
+        // Read on the write host: hold() may have written the row a moment ago, and a miss here is silent.
         $held = DB::table('rippling_held_replies as rhr')
+            ->useWritePdo()
             ->join('chat_messages as cm', 'cm.id', '=', 'rhr.chatmsgid')
             ->where('rhr.id', $ripplingRowId)
             ->first(['rhr.chatid', 'cm.date']);

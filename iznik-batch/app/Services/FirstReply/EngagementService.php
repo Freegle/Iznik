@@ -509,15 +509,17 @@ class EngagementService
             // one is deleted, has an outcome, or already has an Interested chat from someone other
             // than its poster. The post ids are a JSON array on the prompt, so they are read here
             // and judged with one query per batch of prompts, which both engines run (JSON_TABLE is
-            // MySQL only).
+            // MySQL only). The update asks again whether the prompt is open: the member may have
+            // answered it since it was read, and what they said stands.
             $retired = 0;
-            DB::table('chat_prompts')
+            $open = fn ($query) => $query
                 ->whereNull('answered_at')
-                ->where(fn ($q) => $q->whereNull('expires_at')->orWhere(new Comparison('expires_at', '>', new Now())))
+                ->where(fn ($q) => $q->whereNull('expires_at')->orWhere(new Comparison('expires_at', '>', new Now())));
+            $open(DB::table('chat_prompts'))
                 ->whereNotNull('msgids')
                 ->where('kind', '<>', 'confirm_reply')
                 ->select('chatmsgid', 'msgids')
-                ->chunkById(500, function ($prompts) use (&$retired) {
+                ->chunkById(500, function ($prompts) use (&$retired, $open) {
                     $byPrompt = [];
                     foreach ($prompts as $prompt) {
                         $ids = json_decode((string) $prompt->msgids, true);
@@ -549,7 +551,7 @@ class EngagementService
                     }
 
                     if ($stale !== []) {
-                        $retired += DB::table('chat_prompts')->whereIn('chatmsgid', $stale)->update(['expires_at' => new Now()]);
+                        $retired += $open(DB::table('chat_prompts')->whereIn('chatmsgid', $stale))->update(['expires_at' => new Now()]);
                     }
                 }, 'chatmsgid');
 

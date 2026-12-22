@@ -417,6 +417,28 @@ class EngagementServiceTest extends TestCase
         );
     }
 
+    public function test_a_question_answered_while_its_posts_are_being_judged_is_left_alone(): void
+    {
+        [, , $posts] = $this->seedMemberWithPosts(1);
+        $this->service()->run();
+        $chatmsgid = DB::table('chat_prompts')->orderByDesc('chatmsgid')->value('chatmsgid');
+        $before = DB::table('chat_prompts')->where('chatmsgid', $chatmsgid)->value('expires_at');
+        DB::table('messages_outcomes')->insert(['msgid' => $posts[0]->id, 'outcome' => 'Taken', 'timestamp' => now()]);
+
+        // The member answers after the sweep has read their question and before it writes.
+        $answered = false;
+        DB::listen(function ($query) use (&$answered, $chatmsgid) {
+            if (! $answered && preg_match('/^select .*\bfrom .chat_prompts. where .answered_at. is null/', $query->sql)) {
+                $answered = true;
+                DB::table('chat_prompts')->where('chatmsgid', $chatmsgid)->update(['answer' => 'add', 'answered_at' => now()]);
+            }
+        });
+        $this->service()->run();
+
+        $this->assertTrue($answered, 'the sweep read the open questions');
+        $this->assertSame($before, DB::table('chat_prompts')->where('chatmsgid', $chatmsgid)->value('expires_at'));
+    }
+
     // --- Shape of what is sent --------------------------------------------------
 
     public function test_the_deadline_question_offers_a_date_picker(): void

@@ -136,10 +136,18 @@ class PurgeService
     /**
      * Id of the newest chat message dated before $when, or 0. A backward walk of the date index
      * that stops at the first row.
+     *
+     * Of several messages with the same date PostgreSQL may give any, so there the highest id is asked for. MySQL
+     * is not asked: its index is (date, seenbyall), which cannot give the order (date, id), so it would sort every
+     * message older than $when, millions of rows, to find one.
      */
     private function newestChatMessageIdBefore(\Carbon\CarbonInterface $when): int
     {
-        return (int) ChatMessage::where('date', '<', $when)->orderByDesc('date')->orderByDesc('id')->limit(1)->value('id');
+        return (int) ChatMessage::where('date', '<', $when)
+            ->orderByDesc('date')
+            ->when(DB::connection()->getDriverName() === 'pgsql', fn ($q) => $q->orderByDesc('id'))
+            ->limit(1)
+            ->value('id');
     }
 
     /**
