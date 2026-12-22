@@ -149,7 +149,7 @@ database, a log store, an error tracker or any Freegle API path other than `/for
 | `FRONTLINE_MODE` | `suggest` | `suggest`, or `off` to do nothing (the process stays up and waits to be stopped). Empty means `suggest`; anything else is refused |
 | `FRONTLINE_STATE_DIR` | `./state` | Where the SQLite file and the code clone live |
 | `DISCOURSE_URL` | `https://discourse.ilovefreegle.org` | The forum |
-| `FRONTLINE_DISCOURSE_KEY` or `FRONTLINE_PROFILE_PATH` | | A read-only forum key, or a user API key profile |
+| `FRONTLINE_DISCOURSE_KEY` or `FRONTLINE_PROFILE_PATH` | | A read-only forum key, or a user API key profile. Use one that belongs to an ordinary account and not to staff: the forum then leaves out whispers and private categories itself, before any rule here is needed |
 | `FRONTLINE_DISCOURSE_KEY_HEADER` | `Api-Key` | `User-Api-Key` for a key a user granted |
 | `FRONTLINE_DISCOURSE_USER` | | The username an all-users key is used as |
 | `FRONTLINE_BOT_USERNAME` | | The helper account on the forum: its posts are our own replies |

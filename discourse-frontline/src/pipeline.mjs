@@ -246,13 +246,14 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     const gone = stored.filter((r) => !readable.has(r.post_id))
     const quoted = db.prepare("SELECT 1 FROM suggestion WHERE topic_id = ? AND post_number = ? AND state IN ('held', 'deposited')")
     const topics = new Set(gone.filter((r) => quoted.get(r.topic_id, r.post_number)).map((r) => r.topic_id))
+    // Withdrawn first, so that a stop part way leaves the posts in place and the next lap does it all again.
+    for (const topicId of topics) await closeOpen(topicId, 'The post is no longer available')
     tx(db, () => {
       for (const r of stored) if (readable.has(r.post_id)) storePost(db, readable.get(r.post_id), 'context')
       for (const r of gone) deletePosts(db, 'post_id = ?', r.post_id)
       setKv(db, 'rechecked', { at: now().toISOString() })
     })
     if (gone.length) log({ event: 'forgotten', posts: gone.length })
-    for (const topicId of topics) await closeOpen(topicId, 'The post is no longer available')
   }
 
   /**
