@@ -1134,7 +1134,9 @@ func listChats(myid uint64, chattypes []string, start string, u2uStart string, s
 				// Rippling held-reply gate: a reply held because the post hasn't yet rippled to the
 				// replier's area (rippling_held_replies, status <> 'released') must not inflate the
 				// poster's unseen badge — mirrors the FetchChatMessages delivery gate. Param-free.
-				"  " + statusq + "), 0) AND chatid = chat_rooms.id AND userid != ? AND chat_messages.date >= ? AND (" + deliverableSQL("") + " AND (processingsuccessful = 1 OR " + questionAskedOfMeSQL + ")) AND NOT EXISTS (SELECT 1 FROM rippling_held_replies rhr WHERE rhr.chatmsgid = chat_messages.id AND rhr.status <> 'released')) AS unseen, " +
+				"  " + statusq + "), 0) AND chatid = chat_rooms.id AND userid != ? AND chat_messages.date >= ? AND (" + deliverableSQL("") + " AND (processingsuccessful = 1 OR " + questionAskedOfMeSQL + ")) AND NOT EXISTS (SELECT 1 FROM rippling_held_replies rhr WHERE rhr.chatmsgid = chat_messages.id AND rhr.status <> 'released') " +
+				// What Freegle tells a member is news for the member, not for the volunteers.
+				"  AND NOT (chat_messages.userid = ? AND chat_rooms.chattype = 'User2Mod' AND chat_rooms.user1 != ?)) AS unseen, " +
 				"(SELECT COUNT(*) AS count FROM chat_messages WHERE chatid = chat_rooms.id AND replyexpected = 1 AND" +
 				"  replyreceived = 0 AND userid != ? AND chat_messages.date >= ? AND chat_rooms.chattype = ? AND processingsuccessful = 1) AS replyexpected, " +
 				"i1.id AS u1imageid, " +
@@ -1167,7 +1169,7 @@ func listChats(myid uint64, chattypes []string, start string, u2uStart string, s
 			// check; it sits between the lastmsgseen and lastmsg-join placeholders, all of
 			// which are myid, so appending one more keeps every placeholder correctly bound.
 			// keep-raw: the chat list is one hand-built query with correlated subqueries for the unseen count, the snippet and the visible-message test.
-			res := db.Raw(sql, myid, myid, unseenSince, myid, myid, u2uStart, utils.CHAT_TYPE_USER2USER, myid, myid, myid, myid, myid)
+			res := db.Raw(sql, myid, myid, unseenSince, myid, freegleID, myid, myid, u2uStart, utils.CHAT_TYPE_USER2USER, myid, myid, myid, myid, myid)
 			res.Scan(&chats2)
 		}()
 
@@ -1881,8 +1883,10 @@ func countUnseenMT(c *fiber.Ctx, myid uint64, chattypes []string) error {
 			"AND chat_messages.processingsuccessful = 1 "+
 			"AND chat_messages.id > COALESCE(chat_roster.lastmsgseen, 0) "+
 			"AND chat_messages.date >= ? "+
-			"AND users.deleted IS NULL",
-			chatIDs, myid, activeSince).
+			"AND users.deleted IS NULL "+
+			// What Freegle tells a member is news for the member, not for the volunteers.
+			"AND chat_messages.userid != ?",
+			chatIDs, myid, activeSince, firstreply.SystemUserID(db)).
 		Count(&count)
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "count": count})

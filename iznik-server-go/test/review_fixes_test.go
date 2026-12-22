@@ -615,3 +615,92 @@ func TestRF_OwnerCannotApproveTheirOwnEvent(t *testing.T) {
 	db.Raw("SELECT pending FROM communityevents WHERE id = ?", eventID).Scan(&p)
 	assert.Equal(t, 1, p)
 }
+
+// --- A report names nobody to the poster ---
+
+func TestRF_AReportIsNotAReply(t *testing.T) {
+	prefix := uniquePrefix("rf_report")
+	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	_, posterToken := CreateTestSession(t, posterID)
+	reporterID := CreateTestUser(t, prefix+"_reporter", utils.SYSTEMROLE_USER)
+	_, reporterToken := CreateTestSession(t, reporterID)
+	msgID := CreateTestMessage(t, posterID, "OFFER: reported "+prefix, 55.9533, -3.1883)
+
+	chatID := CreateTestChatRoom(t, reporterID, nil, utils.CHAT_TYPE_USER2MOD)
+	s, _ := rfRequest(t, "POST", fmt.Sprintf("/api/chat/%d/message", chatID), reporterToken,
+		map[string]interface{}{"message": "I'm reporting this post: possible scam", "refmsgid": msgID})
+	assert.Equal(t, 200, s)
+
+	m := fetchMessage(t, posterToken, msgID)
+	assert.Empty(t, m.MessageReply, "the poster must not see who reported the post")
+	assert.Zero(t, m.Replycount)
+	assert.Empty(t, m.Refchatids, "nor that a chat with the volunteers is about it")
+}
+
+// --- What Freegle tells a member is not news for the volunteers ---
+
+func TestRF_FreegleNoticesAreNotUnreadForModerators(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("rf_notice")
+	freegleID := ensureFreegleUser(t)
+	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
+	_, memberToken := CreateTestSession(t, memberID)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+	_, modToken := CreateTestSession(t, modID)
+	chatID := CreateTestChatRoom(t, memberID, nil, utils.CHAT_TYPE_USER2MOD)
+
+	say := func(from uint64, text string) {
+		db.Exec("INSERT INTO chat_messages (chatid, userid, message, type, date, reviewrequired, reviewrejected, processingrequired, processingsuccessful) "+
+			"VALUES (?, ?, ?, ?, NOW(), 0, 0, 0, 1)", chatID, from, text, utils.CHAT_MESSAGE_DEFAULT)
+	}
+	count := func() float64 {
+		s, out := rfRequest(t, "GET", "/api/chatrooms?count=true&chattypes="+utils.CHAT_TYPE_USER2MOD, modToken, nil)
+		assert.Equal(t, 200, s)
+		n, _ := out["count"].(float64)
+		return n
+	}
+	unseenFor := func(token string) float64 {
+		req := httptest.NewRequest("GET", fmt.Sprintf("/api/chat/%d?jwt=%s", chatID, token), nil)
+		resp, err := getApp().Test(req, -1)
+		assert.NoError(t, err)
+		var out map[string]interface{}
+		json2.Unmarshal(rsp(resp), &out)
+		n, _ := out["unseen"].(float64)
+		return n
+	}
+
+	before := count()
+	say(freegleID, "Your post is live again.")
+	assert.Equal(t, before, count(), "a notice to the member is not unread for a volunteer")
+	assert.Equal(t, float64(0), unseenFor(modToken))
+	assert.Equal(t, float64(1), unseenFor(memberToken), "but it is unread for the member")
+
+	say(memberID, "I think that was wrong.")
+	assert.Equal(t, before+1, count(), "what the member writes is")
+	assert.Equal(t, float64(1), unseenFor(modToken))
+}
+
+// --- A take-down keeps what the content check recorded ---
+
+func TestRF_TakeDownKeepsTheContentCheckRecord(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("rf_reasons")
+	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+	_, modToken := CreateTestSession(t, modID)
+	msgID := CreateTestMessage(t, posterID, "OFFER: reasons "+prefix, 55.9533, -3.1883)
+	db.Exec("UPDATE messages SET contentcheck_reasons = ? WHERE id = ?", `[{"check":"Judge","detail":"Unavailable"}]`, msgID)
+
+	s, _ := rfRequest(t, "PATCH", "/api/message", modToken, map[string]interface{}{"id": msgID, "action": "TakeDown", "reason": "Not allowed here"})
+	assert.Equal(t, 200, s)
+
+	var raw string
+	db.Raw("SELECT contentcheck_reasons FROM messages WHERE id = ?", msgID).Scan(&raw)
+	var reasons []interface{}
+	assert.NoError(t, json2.Unmarshal([]byte(raw), &reasons))
+	if assert.Len(t, reasons, 2) {
+		first, _ := reasons[0].(map[string]interface{})
+		assert.Equal(t, "Judge", first["check"])
+		assert.Equal(t, "Not allowed here", reasons[1])
+	}
+}
