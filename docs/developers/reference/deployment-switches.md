@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Support/EnvSetting.php
@@ -120,7 +120,7 @@ variables like every other Freegle setting.
 | `ux.ideas.github_repo` | `UX_IDEAS_GITHUB_REPO` | `Freegle/Iznik` | The repository whose open issue titles go to the idea generator as reports. Blank turns that off. |
 | `ux.ideas.min_open` | `UX_IDEAS_MIN_OPEN` | `3` | A funnel with fewer waiting ideas than this is topped up by the daily `ux:ideas-refresh`. |
 | `ux.ideas.count` | `UX_IDEAS_COUNT` | `12` | How many ideas to ask the helper for in one call. |
-| `ux.ideas.max_attempts` | `UX_IDEAS_MAX_ATTEMPTS` | `2` | How many times an idea whose experiment ended without a decision goes back to waiting. At this many tries `ux:ideas-sync` marks it tried. |
+| `ux.ideas.max_attempts` | `UX_IDEAS_MAX_ATTEMPTS` | `2` | The most times an idea is tried. An experiment that ends without a decision counts as one try and sends its idea back to waiting; at this many tries `ux:ideas-sync` marks it tried instead. So `2` is one retry. |
 | `ux_server_arms` | none: a row in the `config` table, set with `PATCH /config/admin` and `{"ux_server_arms":"1"}` | unset, which is off | The one switch for every server arm. Only `1` serves arms. Missing or anything else makes every sender in the batch and the Go API act as control within a minute and stop writing exposure rows, with no deploy. `ux:experiment start` refuses a mail, push or server experiment while it is off. See [Experiments in mail, push and the server](ux-experiments.md#experiments-in-mail-push-and-the-server). |
 | `ux.channels.<channel>.ceiling_hours`, `.intake_hours` | none, set in `config/freegle.php` | push `48` and `24`, email `168` and `24`, server `336` and `168` | For an experiment decided on the server: the longest run `start` accepts, and the hours members are reached by default (the rest of the run is the window they have to convert in). A web experiment keeps `ux.experiments.max_hours`. |
 | `ux.sources.<name>` | none, set in `config/freegle.php` | `email_click`, `active_after`, `hosting_ad_click` | The metric sources an experiment can name in `design.source`, each a class that counts from the database instead of Loki. A new source is a class and a line here. |

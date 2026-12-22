@@ -88,9 +88,8 @@ file, the details of every experiment draw it, and it draws nothing unless the e
 (`ModSysAdminUxReplyConfirmDetail` for `confirm-reply`, `ModSysAdminUxInterestedDetail` for
 `interested-button`).
 
-The same file lists `HOSTED`: components that one part adds to a place another part draws without
-knowing it (`problem` and `experiment`). The Ideas section adds a piece to `problem`, which lists the
-ideas for the problem that is open.
+`HOSTED.problem` works the same way for the details of a member problem. The Ideas section adds a piece
+there (`ModSysAdminUxProblemIdeas`), which lists the ideas for the problem that is open.
 
 The tab mounts only the open section. A section never imports another section's component. It
 gets `view` (see below) and sends `navigate(patch)`, which changes the address. Two helpers are

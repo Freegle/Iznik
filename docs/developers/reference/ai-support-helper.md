@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-08
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - claude-agent-sdk/support-agent.js
@@ -520,11 +520,12 @@ The batch, not a browser, calls `POST /internal/ux-ideas` once a day. It asks fo
 their words), scrubbed reports and everything already tried, and the helper adds the code and its
 history. The model reads the funnel's front-end source with Read, Grep and Glob and nothing else
 (`readablePath` refuses anything outside it), so nothing in a report can read another file or run a
-command. It answers with problems and ideas, each checked before it is returned. A run is limited to 15
+command. Its process gets the support agent's trimmed environment (`agent-options.js`), with none of this
+container's passwords or tokens. It answers with problems and ideas, each checked before it is returned. A run is limited to 15
 minutes (`UX_IDEAS_TIMEOUT_MS`), and the batch waits a little longer, so a slow run ends here. Every
 section of text that came from outside the team (the figures, whose step and field names anybody can post
-to the client log, the survey answers, the themes and the reports) is put between markers in the prompt as
-data, and a run of three or more chevrons inside it is cut to two so that it cannot write a marker. The
+to the client log, the survey answers, the themes and the reports), and the list of what was tried, whose
+titles the model wrote, is put between markers in the prompt as data, and a run of three or more chevrons inside it is cut to two so that it cannot write a marker. The
 prompt asks for the answer in plain words for volunteers, and a title is cut at the end of a word.
 
 Bodies on these routes may be up to 2 MB. The default 100 KB parser is skipped for any path that starts with
@@ -564,7 +565,7 @@ bypassed through it. The check runs before the body is read.
   differ is refused.
 
 **One run at a time.** Every internal route goes through one queue, so a long run is never started while
-another is going. A second call gets 429 at once. Any other internal route that uses the queue makes the rest get 429 until its run ends. While the 05:17
+another is going. A second call gets 429 at once, whichever route it is for. While the 05:47
 ideas run is going, `ux:prompt analyse` and `regroup` get 429, so run them at another time.
 
 ## First pass on a referral

@@ -8,10 +8,9 @@ use Illuminate\Support\Facades\Facade;
 use Tests\TestCase;
 
 /**
- * The UX ideas cron entries: the daily refresh at 05:47, after the data-node maintenance window, with an overlap lock that outlasts a slow
- * run (a lock that expired mid-run would let a second batch queue behind the first on the helper
- * and spend the subscription twice), and the hourly status sync at :29. Neither is in the
- * backup-drain always_run list. docs/developers/reference/ux-ideas.md.
+ * The UX ideas cron entries: the daily refresh at 05:47, after the data-node maintenance window, with an
+ * overlap lock that outlasts a slow run where LOCK_STORE is a cache store, and the hourly status sync at
+ * :29. Neither is in the backup-drain always_run list. docs/developers/reference/ux-ideas.md.
  */
 class UxIdeasCronTest extends TestCase
 {

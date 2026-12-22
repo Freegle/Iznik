@@ -663,9 +663,10 @@ Schedule::command('ux:experiments-tick')
 // which holds the scheduler, so the run is not skipped.
 //
 // The helper generates one funnel at a time and may take up to 16 minutes over each, so seven
-// funnels can take two hours. The overlap lock lasts three, so a slow run is not joined by the
-// next one (a lock that expired mid-run would let a second batch queue behind the first on the
-// helper and spend the subscription twice).
+// funnels can take two hours, long done before the next day's run. The three-hour overlap lock counts
+// only when LOCK_STORE is a cache store; the default file lock goes when schedule:run exits. What stops
+// a run started by hand meanwhile from spending the subscription twice is the helper, which refuses a
+// second request while one is going.
 Schedule::command('ux:ideas-refresh')
     ->dailyAt('05:47')
     ->withoutOverlapping(180)
