@@ -12,16 +12,22 @@
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
 
-/** The model could not be reached or refused the account: stop the lap, count nothing. */
+/**
+ * The model could not be reached or refused the account: stop the lap, and do not count an attempt
+ * against the post. A run can get some way before this happens, so it carries what it used, as
+ * ModelFailed does.
+ */
 export class ModelUnavailable extends Error {
-  constructor(message) {
+  constructor(message, { usage = null, turns = null } = {}) {
     super(message)
     this.name = 'ModelUnavailable'
+    this.usage = usage
+    this.turns = turns
   }
 }
 
 /**
- * This post's run went wrong: it counts as an attempt. When the run reported what it used,
+ * This post's run went wrong: it counts as an attempt. When it is known what the run used,
  * `usage` and `turns` say so, and the tokens count towards the day's limit all the same.
  */
 export class ModelFailed extends Error {
@@ -126,7 +132,7 @@ const UNAVAILABLE =
 
 function failure(text, spent) {
   const s = String(text || 'the run failed').slice(0, 300)
-  return UNAVAILABLE.test(s) ? new ModelUnavailable(s) : new ModelFailed(s, spent)
+  return UNAVAILABLE.test(s) ? new ModelUnavailable(s, spent) : new ModelFailed(s, spent)
 }
 
 // Tokens used, summed over every model the run called.
@@ -147,6 +153,20 @@ function usageOf(message, model) {
     out.cacheWrite = message.usage.cache_creation_input_tokens || 0
   }
   return out
+}
+
+// What a run had used when it was cut off with no result: the usage on each model message it had sent,
+// keyed by message id because one message arrives in several parts. The output count is a floor.
+function usageSoFar(sent, model) {
+  if (!sent.size) return { usage: null, turns: null }
+  const usage = { model, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
+  for (const u of sent.values()) {
+    usage.input += u.input_tokens || 0
+    usage.output += u.output_tokens || 0
+    usage.cacheRead += u.cache_read_input_tokens || 0
+    usage.cacheWrite += u.cache_creation_input_tokens || 0
+  }
+  return { usage, turns: sent.size }
 }
 
 // A tool's params ({key: {type, describe, optional?}}) as a zod shape.
@@ -223,20 +243,26 @@ export function createModel(cfg, deps = {}) {
 
     let result = null
     let assistantError = ''
+    const sent = new Map()
     const timer = setTimeout(() => abort.abort(), deps.runLimitMs ?? RUN_LIMIT_MS)
     try {
       for await (const message of query({ prompt: user, options })) {
         if (message?.type === 'assistant' && message.error) assistantError = String(message.error)
+        else if (message?.type === 'assistant' && message.message?.id && message.message.usage) sent.set(message.message.id, message.message.usage)
         if (message?.type === 'result') result = message
       }
     } catch (e) {
-      if (abort.signal.aborted) throw new ModelFailed('the run took too long')
-      throw failure(e?.message)
+      // A failed run gives its result and then throws. The result says more, and what the run used, so it is
+      // read below.
+      if (!result) {
+        if (abort.signal.aborted) throw new ModelFailed('the run took too long', usageSoFar(sent, cfg.model))
+        throw failure(e?.message, usageSoFar(sent, cfg.model))
+      }
     } finally {
       clearTimeout(timer)
     }
 
-    if (!result) throw assistantError ? failure(assistantError) : new ModelFailed('the run ended without a result')
+    if (!result) throw failure(assistantError || 'the run ended without a result', usageSoFar(sent, cfg.model))
     const usage = usageOf(result, cfg.model)
     const spent = { usage, turns: result.num_turns || 0 }
     if (result.subtype !== 'success') {

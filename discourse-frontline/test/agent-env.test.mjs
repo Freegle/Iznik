@@ -61,6 +61,39 @@ test('a run that went wrong carries what it used, so it can be counted', async (
   assert.equal(other.turns, 2)
 })
 
+// How the SDK ends a failed run: it yields the result, then the iterator throws.
+const throwing = (messages, error) => (args) => (async function* () {
+  for (const m of messages) yield m
+  if (error === 'hang') await new Promise((_, reject) => args.options.abortController.signal.addEventListener('abort', () => reject(new Error('Claude Code process aborted by user'))))
+  throw new Error(error)
+})()
+const runQuery = (queryImpl, over = {}) => createModel(cfg, { queryImpl, createMcpServer, toolFn, z, ...over }).draft({ system: 's', user: 'u', schema: {}, tools: [], codeDir: '/tmp' }).catch((x) => x)
+const said = (id, input, cacheRead = 0) => ({ type: 'assistant', message: { id, usage: { input_tokens: input, output_tokens: 1, cache_read_input_tokens: cacheRead, cache_creation_input_tokens: 0 } } })
+
+test('a failed run is counted although the SDK throws after its result', async () => {
+  const e = await runQuery(throwing([said('a', 10), { type: 'result', subtype: 'error_max_turns', errors: [], num_turns: 16, modelUsage: usage }], 'Claude Code returned an error result: Reached maximum number of turns (16)'))
+  assert.ok(e instanceof ModelFailed)
+  assert.equal(e.message, 'error_max_turns')
+  assert.deepEqual([e.usage.input, e.turns], [300, 16])
+
+  const off = await runQuery(throwing([{ type: 'result', subtype: 'success', is_error: true, result: 'API Error: Repeated 529 Overloaded errors.', num_turns: 9, modelUsage: usage }], 'Claude Code returned an error result: API Error: Repeated 529 Overloaded errors.'))
+  assert.ok(off instanceof ModelUnavailable)
+  assert.deepEqual([off.usage.input, off.turns], [300, 9], 'the turns before the overload were still paid for')
+})
+
+test('a run cut off before its result is counted from the messages it had sent', async () => {
+  // One model message can arrive as several, one for each block, all with the same id and usage.
+  const e = await runQuery(throwing([said('a', 100, 50), said('a', 100, 50), said('b', 200)], 'hang'), { runLimitMs: 20 })
+  assert.ok(e instanceof ModelFailed)
+  assert.equal(e.message, 'the run took too long')
+  assert.deepEqual(e.usage, { model: 'claude-opus-5-5', input: 300, cacheRead: 50, cacheWrite: 0, output: 2 })
+  assert.equal(e.turns, 2)
+
+  const lost = await runQuery(throwing([said('a', 100)], 'fetch failed'))
+  assert.ok(lost instanceof ModelUnavailable)
+  assert.equal(lost.usage.input, 100)
+})
+
 test('a run that never produced a result carries no usage, and one that was refused is unavailable', async () => {
   const e = await run([]).catch((x) => x)
   assert.ok(e instanceof ModelFailed)

@@ -128,7 +128,7 @@ be withdrawn, and the API could not be reached; each lap tries again, and the re
 not retried). `status` and `drafts` show them.
 
 If the model cannot be reached (login, quota, network), the lap stops and the post is not counted
-as tried. If a run goes wrong for one post, it counts as an attempt, and the third sets the post
+as tried, though any tokens the run had used by then count towards the day's limit. If a run goes wrong for one post, it counts as an attempt, and the third sets the post
 aside as `error`.
 
 At the end of every lap after the first the service sends a heartbeat. ModTools shows when the helper last looked

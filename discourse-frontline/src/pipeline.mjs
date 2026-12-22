@@ -411,13 +411,13 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     try {
       drafted = await model.draft({ system: SYSTEM, user: buildUserMessage(ctx), schema: OUTPUT_SCHEMA, tools, codeDir: cfg.codeDir })
     } catch (e) {
+      // A run that failed still spent what it spent, however it failed.
+      if (e?.usage) recordUsage(target.post_id, e.usage, e.turns)
       if (e instanceof ModelUnavailable) {
         log({ event: 'model-unavailable', error: e.message })
         return 'model-unavailable'
       }
       if (!(e instanceof ModelFailed)) throw e
-      // A run that failed still spent what it spent.
-      if (e.usage) recordUsage(target.post_id, e.usage, e.turns)
       const attempts = bumpAttempt(target)
       log({ event: 'model-failed', postId: target.post_id, attempts, error: e.message })
       counts.errors++

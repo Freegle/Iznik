@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { openDb } from '../src/db.mjs'
 import { rewind, storePost } from '../src/pipeline.mjs'
 import { SinkError } from '../src/sink.mjs'
-import { ModelFailed } from '../src/llm/agent.mjs'
+import { ModelFailed, ModelUnavailable } from '../src/llm/agent.mjs'
 import { NO_REPLY, fakeForum, fakeSink, form, harness, post, testConfig } from './helpers.mjs'
 
 const SUPPORT = 'support@ilovefreegle.org'
@@ -439,6 +439,17 @@ test('a run that failed still counts towards the day\'s tokens, so the limit hol
   assert.deepEqual([u[0].input_tokens, u[0].cache_read, u[0].output_tokens, u[0].turns], [700, 200, 100, 16])
   const r = await settled(h, 20)
   assert.equal(r.stopped, 'token-cap')
+  assert.equal(h.model.calls.length, 1)
+})
+
+test('a run lost to an overloaded model counts its tokens too, so trying again every lap cannot run past the limit', async () => {
+  const spent = { model: 'fake', input: 700, cacheRead: 200, cacheWrite: 0, output: 100 }
+  const h = harness({ script: [new ModelUnavailable('529 overloaded', { usage: spent, turns: 9 })], cfg: testConfig({ maxTokensPerDay: 1000 }) })
+  h.start(999)
+  h.forum.add(post(1))
+  assert.equal((await settled(h, 12)).stopped, 'model-unavailable')
+  assert.equal(h.row(1001).attempts, 0)
+  assert.equal((await settled(h, 20)).stopped, 'token-cap')
   assert.equal(h.model.calls.length, 1)
 })
 
