@@ -663,6 +663,7 @@ async function generateIdeas({ flow, figures, surveys, problems, values, reports
     // backtest that measured it. A clipped copy of a few files inlined here was never measured,
     // and the model went and read the files anyway.
     codeDir: dir,
+    files: FLOW_PATHS[flow].filter((p) => fs.existsSync(path.join(dir, p))),
   })
 
   const run = await runIdeasQuery({ prompt, codebaseDir: dir, queryImpl, signal })

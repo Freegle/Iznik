@@ -6,8 +6,10 @@
 #                         (iznik-nuxt3/components, composables, stores, pages and so on) as they
 #                         were at that commit, with repository paths, so the generator reads and
 #                         follows imports as it does live
-#   <outdir>/brief.json   what the generator may see: codeDir (the folder above) and the area's
-#                         commit subjects BEFORE the commit (what had just been done). It holds
+#   <outdir>/brief.json   what the generator may see: codeDir (the folder above), which of the
+#                         flow's files were there then (a name from later would give away what was
+#                         built next) and the area's commit subjects BEFORE the commit (what had
+#                         just been done). It holds
 #                         no figures, surveys, reports or issues, so the backtest tests the part
 #                         of the generator that works from code and history
 #   <outdir>-truth/truth.json
@@ -70,7 +72,8 @@ since.setUTCMonth(since.getUTCMonth() - 6)
 const recentCommits = git(['log', '--no-merges', `--since=${since.toISOString().slice(0, 10)}`, `--until=${date}`, '--format=%cs %s', sha, '--', ...paths])
   .split('\n').filter(Boolean).slice(0, 60)
 
-fs.writeFileSync(`${out}/brief.json`, JSON.stringify({ commit: sha, today: date, flow, count: 15, codeDir: `${out}/code`, recentCommits }, null, 1))
+const files = paths.filter((p) => fs.existsSync(`${out}/code/${p}`))
+fs.writeFileSync(`${out}/brief.json`, JSON.stringify({ commit: sha, today: date, flow, count: 15, codeDir: `${out}/code`, files, recentCommits }, null, 1))
 
 // What was done afterwards, for a fixed window so the score does not depend on how old the
 // snapshot is: the ground truth the judges score against. Subject, body, stat and the first part

@@ -416,7 +416,8 @@ test('generateIdeas assembles the brief and returns validated ideas from structu
   // The way the backtest scored: the model reads the checkout from the flow's files outwards,
   // rather than getting a clipped copy of a few of them.
   assert.ok(seen.prompt.includes('checked out under ' + repo), 'points at the checkout')
-  assert.match(seen.prompt, /^- iznik-nuxt3\/pages\/give/m)
+  // Only the files that are there: a name that is not sends the model looking for it.
+  assert.deepEqual(seen.prompt.match(/^- iznik-nuxt3\/.*$/gm), ['- iznik-nuxt3/pages/give', '- iznik-nuxt3/components/PostPhoto.vue'])
   assert.doesNotMatch(seen.prompt, /### iznik-nuxt3\/pages\/give\/index.vue/)
   // Reading a flow outwards takes many lookups; the run's time limit is what bounds it.
   assert.ok(seen.options.maxTurns >= 100, `maxTurns ${seen.options.maxTurns}`)

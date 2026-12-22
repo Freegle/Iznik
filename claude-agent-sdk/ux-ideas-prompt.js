@@ -17,8 +17,8 @@
  */
 
 // The files that make up each funnel's member-facing code, for the git history the brief carries
-// and for the backtest's snapshots. Old names are kept (the Wanted flow lived at pages/find until
-// August 2026) so a snapshot at an older commit still finds them.
+// and for the backtest's snapshots. Names that have gone are kept, and listed in PAST_PATHS, so a
+// snapshot at an older commit still finds them and the history still shows their last commits.
 const FLOW_PATHS = {
   give: [
     'iznik-nuxt3/pages/give',
@@ -27,8 +27,7 @@ const FLOW_PATHS = {
     'iznik-nuxt3/components/PostItem.vue',
     'iznik-nuxt3/components/PostCode.vue',
     'iznik-nuxt3/components/WizardProgress.vue',
-    'iznik-nuxt3/components/WizardProgressMobile.vue',
-    'iznik-nuxt3/components/VoicePost.vue',
+    'iznik-nuxt3/components/WizardProgressCompact.vue',
     'iznik-nuxt3/stores/compose.js',
     'iznik-nuxt3/composables/useCompose.js',
   ],
@@ -42,18 +41,14 @@ const FLOW_PATHS = {
     'iznik-nuxt3/components/ChatButton.vue',
     'iznik-nuxt3/components/MessageReplySection.vue',
     'iznik-nuxt3/components/MessageExpanded.vue',
-    'iznik-nuxt3/components/MessageReply.vue',
-    'iznik-nuxt3/components/MessageReplyModal.vue',
+    'iznik-nuxt3/components/ChatReplyPane.vue',
     'iznik-nuxt3/composables/useReplyStateMachine.js',
-    'iznik-nuxt3/composables/useReply.js',
+    'iznik-nuxt3/composables/useReplyToPost.js',
     'iznik-nuxt3/pages/message',
   ],
   login: [
     'iznik-nuxt3/components/LoginModal.vue',
-    'iznik-nuxt3/components/LoginModalForm.vue',
-    'iznik-nuxt3/components/SignUpForm.vue',
-    'iznik-nuxt3/components/ForgotPassword.vue',
-    'iznik-nuxt3/pages/forgot',
+    'iznik-nuxt3/pages/forgot.vue',
   ],
   chat_promise: [
     'iznik-nuxt3/components/PromiseModal.vue',
@@ -80,15 +75,32 @@ const FLOW_PATHS = {
   settings: ['iznik-nuxt3/pages/settings', 'iznik-nuxt3/components/SettingsGroup.vue'],
 }
 
+// The ones above that are no longer in the site: the Wanted flow was at pages/find until August 2026,
+// and replies were written in MessageReplySection until June 2026.
+const PAST_PATHS = ['iznik-nuxt3/pages/find', 'iznik-nuxt3/components/MessageReplySection.vue']
+
 const FLOW_TITLES = {
   give: 'offering an item (the Offering funnel)',
-  ask: 'asking for an item (the Asking funnel, called Find until August 2026)',
+  ask: 'asking for an item',
   reply: 'replying to a post',
   login: 'signing in or joining',
   chat_promise: 'promising an item to someone in a chat',
   chat_outcome: 'marking a post as taken or received',
   chat: 'chatting about a post, arranging a handover',
   settings: 'changing settings',
+}
+
+// What a funnel is called now, when that has changed. It is said only for a day after the change:
+// the backtest scores the prompt on what was done after a past date, and the change is one of the answers.
+const RENAMED = {
+  ask: { on: '2026-08-19', note: ' (the Asking funnel, called Find until August 2026)' },
+}
+
+function flowTitle(flow, today) {
+  const title = FLOW_TITLES[flow] || flow
+  const renamed = Object.prototype.hasOwnProperty.call(RENAMED, flow) ? RENAMED[flow] : null
+
+  return renamed && (!today || today >= renamed.on) ? title + renamed.note : title
 }
 
 // Where a problem was found. Every source is read; the code audit is one source among several.
@@ -205,6 +217,7 @@ function fenced(title, tag, body) {
  *   flow, today,          // 'give', '2026-10-14'
  *   count,                // how many ideas to return (default 30)
  *   codeDir,              // where the code is checked out, to read with tools; paths are repository paths
+ *   files,                // the FLOW_PATHS of this funnel that are in codeDir (default all of them)
  *   figures,              // plain-text lines from the rollup; may be ''
  *   problems,             // plain-text lines: problems members raised (themes), with mentions and rank
  *   values,               // plain-text lines: what members value, which a change must not break
@@ -217,7 +230,7 @@ function fenced(title, tag, body) {
  */
 function buildIdeasPrompt(brief) {
   const flow = brief.flow
-  const title = FLOW_TITLES[flow] || flow
+  const title = flowTitle(flow, brief.today)
   const count = brief.count || 30
   const tried = (brief.tried || [])
     .map((t) => '- ' + oneLine(t.title) + ' [' + oneLine(t.status || 'tried') + ']' + (t.decision ? ': ' + oneLine(t.decision) : ''))
@@ -226,7 +239,7 @@ function buildIdeasPrompt(brief) {
   const code = (brief.code || [])
     .map((f) => '### ' + f.path + '\n```\n' + clip(f.content, 12000) + '\n```')
     .join('\n\n')
-  const files = (FLOW_PATHS[flow] || []).map((p) => '- ' + p).join('\n')
+  const files = (brief.files || FLOW_PATHS[flow] || []).map((p) => '- ' + p).join('\n')
   const categories = CATEGORIES.map((c) => '- **' + c[0] + '**: ' + c[1]).join('\n')
   const where = brief.codeDir
     ? 'The code is checked out under ' + brief.codeDir + ' (repository paths). Read it with your tools: start from the files below, read each one in full, and follow its imports into the components, stores and composables it uses. Do not stop at the template.'
@@ -310,4 +323,4 @@ function buildIdeasPrompt(brief) {
   ].join('\n')
 }
 
-module.exports = { FLOW_PATHS, FLOW_TITLES, SOURCES, CATEGORIES, IDEAS_SCHEMA, buildIdeasPrompt, clip }
+module.exports = { FLOW_PATHS, PAST_PATHS, FLOW_TITLES, SOURCES, CATEGORIES, IDEAS_SCHEMA, buildIdeasPrompt, clip }

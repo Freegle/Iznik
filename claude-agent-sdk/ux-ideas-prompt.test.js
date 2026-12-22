@@ -2,7 +2,9 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { FLOW_PATHS, SOURCES, CATEGORIES, IDEAS_SCHEMA, buildIdeasPrompt, clip } = require('./ux-ideas-prompt')
+const fs = require('node:fs')
+const path = require('node:path')
+const { FLOW_PATHS, PAST_PATHS, SOURCES, CATEGORIES, IDEAS_SCHEMA, buildIdeasPrompt, clip } = require('./ux-ideas-prompt')
 
 const brief = {
   flow: 'give',
@@ -54,6 +56,29 @@ test('with a checkout the prompt points at it and lists the flow files instead o
   assert.match(p, /checked out under \/snap\/code/)
   assert.match(p, /- iznik-nuxt3\/stores\/compose.js/)
   assert.doesNotMatch(p, /## The code/)
+})
+
+test('a prompt for a past date does not give away what was done after it', () => {
+  // The backtest runs this prompt over the code as it was, and scores it on the changes that followed. The Find
+  // flow was renamed Ask on 19 August 2026, so a prompt for June that says so has given one of the answers.
+  const files = ['iznik-nuxt3/pages/find', 'iznik-nuxt3/stores/compose.js']
+  const june = buildIdeasPrompt({ flow: 'ask', today: '2026-06-20', codeDir: '/snap/code', files })
+  assert.doesNotMatch(june, /August 2026|Asking funnel|pages\/ask/)
+  assert.match(june, /^- iznik-nuxt3\/pages\/find$/m)
+  // Live, the old name is what recent reports and history may still call it.
+  assert.match(buildIdeasPrompt({ flow: 'ask', today: '2026-10-14' }), /the Asking funnel, called Find until August 2026/)
+})
+
+test('the files named for each funnel are real', (t) => {
+  // A name that is not there costs the model a refused read, and leaves the file's commits out of the history.
+  const repo = path.join(__dirname, '..')
+  if (!fs.existsSync(path.join(repo, 'iznik-nuxt3'))) {
+    return t.skip('only this folder is here (the CI fallback mounts it alone), so there is no site to look in')
+  }
+  for (const p of new Set(Object.values(FLOW_PATHS).flat())) {
+    assert.equal(fs.existsSync(path.join(repo, p)), !PAST_PATHS.includes(p), p)
+  }
+  assert.ok(FLOW_PATHS.reply.includes('iznik-nuxt3/components/ChatReplyPane.vue'), 'where a member writes a reply')
 })
 
 test('every category is described in the prompt and allowed in the schema', () => {
