@@ -51,9 +51,14 @@ describe('ModHelpCheck', () => {
     expect(text).not.toContain('"Mark as checked"')
   })
 
-  it('says a look on another community counts', () => {
-    const text = mount(ModHelpCheck, { global: { stubs } }).text()
-    expect(text).toContain('approving, rejecting or deleting')
+  // The server marks the other copy checked only on an Approve (stampOwnSelfPublishedCopies).
+  it('says only an approval on another community counts as a look', () => {
+    const text = mount(ModHelpCheck, { global: { stubs } })
+      .text()
+      .replace(/\s+/g, ' ')
+    expect(text).toContain(
+      'Approving the post on another of your communities counts as a look too; rejecting or deleting it there does not.'
+    )
   })
 
   it('does not use a dash as punctuation', () => {

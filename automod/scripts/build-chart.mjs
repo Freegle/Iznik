@@ -27,7 +27,10 @@ const T = 0.7;
 
 // 6: TOO_LONG, so a post longer than the review reads is held instead of judged on its first part.
 // 7: INSTRUCTION_TEXT, so a post that speaks to the reviewer is held whatever the model says.
-export const VERSION = '7';
+// 8: the words of four facts say what the fact is: a member can be reported and not on the spammer
+//    list, a no can be "could be better", a moderator can have written to the member, and a posting
+//    status is not always one a moderator set. The facts themselves are the same.
+export const VERSION = '8';
 
 // 8000 as "8,000", the way a moderator reads it.
 const READ_LIMIT = String(MAX_TEXT_CHARS).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -38,20 +41,20 @@ export const NODES = [
   ['MOD_NOTE', 'Has a moderator left a note about this member?',
     'A moderator has left a note about this member, so their posts wait for a moderator.',
     { kind: 'fact', fact: 'mod_note' }],
-  ['MICROVOL_REJECT', 'Did a microvolunteer say this post should not be on Freegle?',
-    'A microvolunteer said this post should not be on Freegle.',
+  ['MICROVOL_REJECT', 'Has a member who checked or reported this post said there is something wrong with it?',
+    'A member who checked or reported this post said there is something wrong with it.',
     { kind: 'fact', fact: 'microvol_reject' }],
-  ['RECENT_ACTION', "Has a moderator rejected, deleted or replied to one of this member's posts in the last 90 days?",
-    "A moderator acted on one of this member's posts recently, so this one waits for a moderator.",
+  ['RECENT_ACTION', 'Has a moderator recently acted on this member or one of their posts (rejected, deleted, replied or wrote to them)?',
+    'A moderator recently acted on this member or one of their posts, so this one waits for a moderator.',
     { kind: 'fact', fact: 'recent_action' }],
-  ['SPAMMER', "Is this member on Freegle's spammer list?",
-    "This member is on Freegle's spammer list.",
+  ['SPAMMER', "Is this member on Freegle's spammer list, or reported for it?",
+    "This member is on Freegle's spammer list, or has been reported for it.",
     { kind: 'fact', fact: 'spammer' }],
   ['MEMBERSHIP_REVIEW', 'Is a review of this membership waiting for a moderator?',
     'A review of this membership is waiting for a moderator.',
     { kind: 'fact', fact: 'membership_review' }],
-  ['POSTING_STATUS', 'Has a moderator set a posting status for this member on this community?',
-    "A moderator has set this member's posting status, so their posts wait for a moderator.",
+  ['POSTING_STATUS', 'Does this member have a posting status on this community, or no membership of it?',
+    'Only posts from members with no posting status publish themselves. This member has one, or is not a member here, so the post waits for a moderator.',
     { kind: 'fact', fact: 'member_moderated' }],
   ['NO_LOCATION', 'Is the post missing a location? (The place the member gave for it, mapped to a point; not their IP address.)',
     'The post has no location, so nobody could find it by place.',

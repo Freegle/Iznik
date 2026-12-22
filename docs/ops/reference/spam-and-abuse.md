@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-18
+last_reviewed: 2026-12-22
 owner: Freegle ops
 covers:
   - conf/postfix
@@ -107,9 +107,10 @@ caught. Explanations (`MemberModerated`, `GroupModerated`, `NoLocation`) are wri
 `holdReasons()` to say why a clean post is waiting, and every post from a member no
 moderator has given a posting status carries `MemberModerated`. So nothing decides on the
 column being NULL: `reasonsHoldByGroupOwnRules()` picks out the receiving community's own
-findings for a rippled-in copy, and `reasonsAreContentClean()` / `contentCleanSql()` treat
-a post carrying only explanations as clean for the post-moderation clean path
-(`NoLocation` excepted - a post nobody can place is not publishable).
+findings for a rippled-in copy, and automated review reads the findings one kind at a time
+(`AutomodFactsService`) and works out the member's status, the community's setting and a
+missing location for itself. `reasonsAreContentClean()` / `contentCleanSql()` answer "no
+finding at all" (`NoLocation` counts as one), but nothing calls them yet.
 
 Reference data lives in its own tables, each with a moderator-facing editor in ModTools:
 

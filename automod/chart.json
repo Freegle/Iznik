@@ -1,7 +1,7 @@
 {
   "id": "freegle-automod",
   "name": "Freegle automated review",
-  "version": "7",
+  "version": "8",
   "description": "Fact and text checks that decide whether a Pending post can be approved automatically (plans/active/automod-flowchart.md). Built by scripts/build-chart.mjs.",
   "initialState": "START",
   "states": {
@@ -22,7 +22,7 @@
       "nodeType": "end"
     },
     "MICROVOL_REJECT": {
-      "description": "Did a microvolunteer say this post should not be on Freegle?",
+      "description": "Has a member who checked or reported this post said there is something wrong with it?",
       "nodeType": "tool",
       "check": {
         "kind": "fact",
@@ -30,11 +30,11 @@
       }
     },
     "HOLD_MICROVOL_REJECT": {
-      "description": "A microvolunteer said this post should not be on Freegle.",
+      "description": "A member who checked or reported this post said there is something wrong with it.",
       "nodeType": "end"
     },
     "RECENT_ACTION": {
-      "description": "Has a moderator rejected, deleted or replied to one of this member's posts in the last 90 days?",
+      "description": "Has a moderator recently acted on this member or one of their posts (rejected, deleted, replied or wrote to them)?",
       "nodeType": "tool",
       "check": {
         "kind": "fact",
@@ -42,11 +42,11 @@
       }
     },
     "HOLD_RECENT_ACTION": {
-      "description": "A moderator acted on one of this member's posts recently, so this one waits for a moderator.",
+      "description": "A moderator recently acted on this member or one of their posts, so this one waits for a moderator.",
       "nodeType": "end"
     },
     "SPAMMER": {
-      "description": "Is this member on Freegle's spammer list?",
+      "description": "Is this member on Freegle's spammer list, or reported for it?",
       "nodeType": "tool",
       "check": {
         "kind": "fact",
@@ -54,7 +54,7 @@
       }
     },
     "HOLD_SPAMMER": {
-      "description": "This member is on Freegle's spammer list.",
+      "description": "This member is on Freegle's spammer list, or has been reported for it.",
       "nodeType": "end"
     },
     "MEMBERSHIP_REVIEW": {
@@ -70,7 +70,7 @@
       "nodeType": "end"
     },
     "POSTING_STATUS": {
-      "description": "Has a moderator set a posting status for this member on this community?",
+      "description": "Does this member have a posting status on this community, or no membership of it?",
       "nodeType": "tool",
       "check": {
         "kind": "fact",
@@ -78,7 +78,7 @@
       }
     },
     "HOLD_POSTING_STATUS": {
-      "description": "A moderator has set this member's posting status, so their posts wait for a moderator.",
+      "description": "Only posts from members with no posting status publish themselves. This member has one, or is not a member here, so the post waits for a moderator.",
       "nodeType": "end"
     },
     "NO_LOCATION": {

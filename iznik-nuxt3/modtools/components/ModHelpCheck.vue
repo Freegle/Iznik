@@ -9,9 +9,9 @@
       <strong>Checked</strong> on a post you have looked at, or
       <strong>Mark these as checked</strong> for every post listed. A post that
       two microvolunteers have approved also clears, and comes back if a
-      microvolunteer then rejects it, and approving, rejecting or deleting the
-      post on another of your communities counts as a look too. Posts older than
-      a week drop off this queue.
+      microvolunteer then rejects it. Approving the post on another of your
+      communities counts as a look too; rejecting or deleting it there does not.
+      Posts older than a week drop off this queue.
     </p>
     <p class="mb-0">
       <strong>Pull back</strong> takes a post off the live site and puts it back

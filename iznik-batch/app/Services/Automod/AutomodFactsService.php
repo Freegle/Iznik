@@ -376,7 +376,7 @@ class AutomodFactsService
             ->first(['timestamp']);
         if ($micro) {
             $out['microvol_reject'] = true;
-            $out['microvol_reject_detail'] = 'A microvolunteer said no on ' . \Carbon\Carbon::parse($micro->timestamp)->format('j M');
+            $out['microvol_reject_detail'] = 'A member said no on ' . \Carbon\Carbon::parse($micro->timestamp)->format('j M');
         }
 
         $note = DB::table('users_comments')

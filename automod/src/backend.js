@@ -219,8 +219,10 @@ function sdkUsage(response) {
  * because a local model only earns a node by matching it (plans/active/automod-flowchart.md,
  * "Choosing models: top down"). A question that carries keyword flags and comes back "no"
  * while its flagged words appear in the post is asked again on its own with those words
- * quoted: the review pass. Only the post's type, subject and body are sent. A refusal or a
- * malformed answer throws, which holds the post for a moderator.
+ * quoted: the review pass. What is sent is the post's type, subject and body, what Freegle's own
+ * checks found in it, and, for the duplicate question, the member's other open posts on the
+ * community (id, subject and the start of the text). A refusal or a malformed answer throws,
+ * which holds the post for a moderator.
  */
 export class ClaudeBackend {
   constructor({ apiKey = process.env.ANTHROPIC_API_KEY, model, effort } = {}) {
@@ -515,7 +517,8 @@ export class ClaudeCliBackend extends ClaudeBackend {
  * TypeSafe's Jev: a structured-decision model that answers typed questions with calibrated
  * probabilities. Every chart question goes in one request per post as a yes/no ("noul")
  * question, and its probability of yes is p. TYPESAFE_BASE_URL points it at any compatible
- * server instead of the hosted one. Only the post's type, subject and body are sent.
+ * server instead of the hosted one. It is sent the post's type, subject and body, and for the
+ * duplicate question the member's other open posts, as ClaudeBackend describes.
  */
 export class JevBackend {
   constructor({ apiKey = process.env.TYPESAFE_API_KEY, baseUrl, model } = {}) {

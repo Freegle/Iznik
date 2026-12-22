@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-10-11
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/components/ModAutomodLine.vue
@@ -441,9 +441,10 @@ These are known and not fully solved:
   overseeing those belongs to the community they were posted on. Posts from trusted
   members go straight to Approved and are not listed here. A post that two
   microvolunteers have approved drops out of Check by itself, and comes back if a
-  microvolunteer then rejects it. So does a post you approve, reject or delete on
-  another of your communities: acting on it anywhere is a look at it, and your own
-  self-published copy of it is marked checked.
+  microvolunteer then rejects it. A post you approve on another of your communities
+  drops out too: you have looked at it, so your own self-published copy of it is marked
+  checked. One you reject or delete there stays in Check here, where somebody still has to
+  decide about it.
 - **Microvolunteers are asked about these posts first.** While a post is still inside
   its 20-minute wait, it goes to the front of the microvolunteer review queue, and the
   "could you review this" notification says how long there is before it goes live.
@@ -539,9 +540,10 @@ Automated review decides whether a post is clean enough to go live by itself. It
 flowchart of plain questions, the same for every community, kept centrally:
 
 1. Facts Freegle already knows, each answered from its records and shown with what was
-   found: a moderator's note on the member; a microvolunteer saying no to the post; a
-   moderator rejecting, deleting or replying to one of the member's posts in the last 90
-   days; the spammer list; an open membership review; a posting status a moderator set;
+   found: a moderator's note on the member; a member who checked or reported the post
+   saying something is wrong with it; a moderator rejecting, deleting or replying to one of
+   the member's posts, or writing to them, in the last 90 days; the spammer list, or a report
+   for it; an open membership review; a posting status, or no membership of the community;
    no location, or a location outside the UK (the place the member gave, mapped to a
    point, never their IP address); the member's own post posted again, or a repost
    sooner than the community allows; a web or messaging link, or a blocklisted one; the
@@ -572,6 +574,9 @@ flowchart of plain questions, the same for every community, kept centrally:
    its own.
 3. Your community's own rules decide the item questions: if your community allows loans,
    animals or alcohol, those questions are skipped and never hold a post.
+
+It reads the words of a post and never looks at its photos, so a photo that should not be
+there is for a moderator, or a member who sees it, to catch.
 
 The first question answered "yes" holds the post in Pending with that reason; if none is,
 the post is approved. It never rejects anything. Out of area is not a question: with
