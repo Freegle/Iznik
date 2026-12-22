@@ -439,3 +439,44 @@ func TestPayPalIPN_ResendOfRecordedTransactionIsAcknowledged(t *testing.T) {
 	db.Exec("DELETE FROM background_tasks WHERE task_type = 'email_donate_external' AND data LIKE ?",
 		fmt.Sprintf("%%\"user_id\":%d%%", userID))
 }
+
+// PayPal also sends a notification when a subscription payment fails. It has an amount but no
+// transaction id. It is not a donation, and anything but a 200 makes PayPal send it for days.
+func TestPayPalIPN_FailedPaymentWithoutTransactionIDIsNotADonation(t *testing.T) {
+	db := database.DBConn
+	payer := uniquePrefix("paypalipn_failed") + "@test.com"
+
+	post := func() int {
+		body := makePayPalForm(map[string]string{
+			"mc_gross":    "1.00",
+			"payer_email": payer,
+			"first_name":  "Test",
+			"last_name":   "Donor",
+			"txn_type":    "subscr_failed",
+		})
+		req := httptest.NewRequest("POST", "/donateipn", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, err := getApp().Test(req)
+		assert.NoError(t, err)
+		return resp.StatusCode
+	}
+	recorded := func() int64 {
+		var n int64
+		db.Raw("SELECT COUNT(*) FROM users_donations WHERE Payer = ?", payer).Scan(&n)
+		return n
+	}
+	t.Cleanup(func() { db.Exec("DELETE FROM users_donations WHERE Payer = ?", payer) })
+
+	assert.Equal(t, 200, post())
+	assert.Equal(t, int64(0), recorded(), "a payment that failed is not a donation")
+
+	// Live has an old donation whose TransactionID is empty, which made every such notification
+	// a duplicate and answered 500.
+	old := db.Exec("INSERT IGNORE INTO users_donations (Payer, PayerDisplayName, timestamp, TransactionID, GrossAmount, source, type) "+
+		"VALUES (?, 'Old', NOW(), '', 0.25, 'PayPalGivingFund', 'External')", "old_"+payer)
+	assert.NoError(t, old.Error)
+	t.Cleanup(func() { db.Exec("DELETE FROM users_donations WHERE Payer = ?", "old_"+payer) })
+
+	assert.Equal(t, 200, post())
+	assert.Equal(t, int64(0), recorded())
+}

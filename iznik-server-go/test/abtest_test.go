@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -234,4 +235,27 @@ func TestGetABTestReturnsVariant(t *testing.T) {
 	v, ok := result["variant"].(map[string]interface{})
 	assert.True(t, ok)
 	assert.Equal(t, uid, v["uid"])
+}
+
+// The donation asks send the amount in pounds as the score, and £0.50 and £1.50 are offered.
+func TestPostABTestActionWithPenceInScore(t *testing.T) {
+	db := database.DBConn
+	uid := uniquePrefix("ab_pence")
+	t.Cleanup(func() { db.Exec("DELETE FROM abtest WHERE uid = ?", uid) })
+
+	for _, tc := range []struct {
+		score string
+		want  uint64
+	}{{"0.5", 1}, {"1.5", 3}, {"3", 6}} {
+		body := `{"uid":"` + uid + `","variant":"v","action":true,"score":` + tc.score + `}`
+		req := httptest.NewRequest("POST", "/api/abtest", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := getApp().Test(req)
+		assert.NoError(t, err)
+		assert.Equal(t, 200, resp.StatusCode, "score %s", tc.score)
+
+		var action uint64
+		db.Raw("SELECT action FROM abtest WHERE uid = ? AND variant = 'v'", uid).Scan(&action)
+		assert.Equal(t, tc.want, action, "after score %s", tc.score)
+	}
 }

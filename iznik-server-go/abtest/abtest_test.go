@@ -331,7 +331,7 @@ func TestABTestVariant_JSONTagsRoundTrip(t *testing.T) {
 func TestPostABTestRequest_JSONTagsRoundTrip(t *testing.T) {
 	shown := true
 	action := false
-	score := 5
+	score := 5.0
 	appFlag := false
 
 	req := PostABTestRequest{
@@ -438,4 +438,24 @@ func TestGetABTest_MissingUID_ErrorMessage(t *testing.T) {
 	var m map[string]interface{}
 	require.NoError(t, json.Unmarshal(body, &m))
 	assert.Contains(t, m["error"].(string), "uid is required")
+}
+
+func TestActionScore(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	for _, tc := range []struct {
+		name  string
+		score *float64
+		want  int
+	}{
+		{"none sent", nil, 1},
+		{"zero", f(0), 1},
+		{"negative", f(-3), 1},
+		{"50p", f(0.5), 1},
+		{"£1.50", f(1.5), 2},
+		{"£2.49", f(2.49), 2},
+		{"£10", f(10), 10},
+		{"nonsense", f(1e30), maxScore},
+	} {
+		assert.Equal(t, tc.want, actionScore(tc.score), tc.name)
+	}
 }
