@@ -12,13 +12,29 @@ contract — see "Open alternatives" at the bottom.
 
 ## Status update
 
-The linear baseline described here ended near chance once its CSV corruption was fixed. The
-detector that worked is a fine-tuned `microsoft/deberta-v3-base` classifying whole conversations.
+The linear baseline described here ended near chance, on data that was still faulty (see the note
+above its results table). The detector that worked is a fine-tuned `microsoft/deberta-v3-base`
+classifying whole conversations.
 That work is Python and lives in `promise-dst/`: `train_finetune.py` and `eval_finetune.py`, plus
 the earlier probes (`zeroshot_probe.py`, `ollama_probe.py`, `finetune_encoder.py`). It trains on a
 temporary GPU host. Decision 1 below applies to the extraction and baseline code in `iznik-batch`;
-the Python scripts are an exception to it and to the "no Python for data work" convention. The
-PHP extraction pipeline is what produces their training data.
+the Python scripts are an exception to it and to the "no Python for data work" convention.
+
+What the recorded result does and does not show (`promise-dst/results/`):
+
+- The label is not the `Promised` event used below. An LLM read each whole conversation and labelled
+  it, for training and for the gold set, so the figures measure agreement with that LLM. In the gold
+  set it calls 26% of the rooms with a `Promised` event "no promise", and 19% of those without one
+  "promise". There is no record of a person checking its labels.
+- The rooms all come from one `promise:extract` CSV. The step that turned it into `train.jsonl` and
+  `gold.jsonl` is not in the repository, so the result cannot be rebuilt from it.
+- At the threshold that would ship, precision is 0.96 (95% interval 0.91 to 0.99) and recall 0.66
+  (0.57 to 0.75). The interval includes the 0.95 bar. The 0.81 recall is an upper bound, with the
+  threshold chosen on the gold set.
+- No room is in both files. The same member can be, and both cover the same dates, so how it does on
+  new members or a later month is not known.
+- It reads finished conversations, including what was said after the promise. How early it would
+  notice a promise in a live chat has not been measured.
 
 The trained model and the datasets are not in git. The dataset is member chat text, see "Handling
 the dataset" below.
@@ -86,11 +102,15 @@ built TDD with pure PHPUnit unit tests in `tests/Unit/Promise/`:
 - **Training/eval:** `CharNgramTokenizer` (word 1–2 + char 3–5, mb-safe), `DatasetReader`,
   `KeywordBaseline` (reference), `FeaturePipeline` (WordCountVectorizer→TfIdf→LogisticRegression),
   `Evaluator` (P/R/F1, ROC-AUC, PR-AUC, threshold sweep, **promise-timing offsets**, top ±n-grams,
-  error samples), `promise:train` command (group-split, report.json + persisted model.rbx).
+  error samples), `promise:train` command (group-split, report.json + persisted model.phpser).
 
 **Status:** integrated and **running end-to-end on real data.** Result on a 768-room dev sample
 (2,516 train / 640 test, split by conversation, 13% positive), **after fixing a CSV data-corruption
 bug** (see below):
+
+> These figures are from 1 June. The address mask was fixed on 3 June: until then it turned any number
+> and word ("6 pm", "3 chairs") into `<ADDRESS>`, which is a strong promise signal. There is no
+> later score on record, so read "clean" below as "without the CSV fault" only.
 
 | Metric | Linear baseline | Keyword baseline |
 |---|---:|---:|
@@ -169,7 +189,7 @@ likely dilute signal; a word-grams-only pass is the cheap next experiment.
 ```
 php artisan promise:extract --max-rooms=2000 --out=storage/promise/dev.csv      # dev
 php artisan promise:extract --since="6 months ago" --negatives-per-room=3 --out=storage/promise/full.csv
-php artisan promise:train --csv=storage/promise/dev.csv                          # → report.json + model.rbx
+php artisan promise:train --csv=storage/promise/dev.csv                          # → report.json + model.phpser
 ```
 Tests: `curl -s -X POST http://localhost:8081/api/tests/laravel -H 'Content-Type: application/json' -d '{"filter":"Promise","testsuite":"Unit"}'` then poll `/api/tests/laravel/status`.
 

@@ -9,6 +9,7 @@
 # The zero-shot probes sample rows from the whole CSV and re-weight the negatives to
 # the natural prevalence. finetune_encoder.py scores its own seeded room split.
 # None of these use the gold rooms or the PHP baseline's split, so compare with care.
+# The model that worked is not here: train_finetune.py trains it, eval_finetune.py scores it.
 set -euo pipefail
 CSV="${CSV:-../iznik-batch/storage/promise/full.csv}"
 

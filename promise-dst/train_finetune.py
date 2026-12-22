@@ -3,10 +3,12 @@
 B) Fine-tune DeBERTa-v3-base to detect a 'promise' at CONVERSATION level.
 
 Run on the GPU VM:
-    pip install "transformers>=4.41" torch scikit-learn numpy sentencepiece
-    python train_finetune.py                 # reads ./train.jsonl
+    pip install "transformers>=4.41" "accelerate>=1.1" torch scikit-learn numpy sentencepiece
+    BATCH=8 python train_finetune.py         # reads ./train.jsonl; the recorded run used a batch of 8
 
-Inputs : train.jsonl  (one JSON per line: {"id","text","label"})  -- from the laptop's gold_unc/
+Inputs : train.jsonl  (one JSON per line: {"id","text","label"}), one whole conversation per room. The
+         label is an LLM's reading of the conversation, not the Promised button. The step that made
+         this file and gold.jsonl from the promise:extract CSV is not in the repository.
 Outputs: ./promise_model/   (fine-tuned model + tokenizer)
          ./threshold.json    (decision threshold tuned on a val slice for precision >= 0.95)
 
@@ -49,7 +51,7 @@ class ConvDS(Dataset):
                 'attention_mask': enc['attention_mask'],
                 'labels': int(r['label'])}
 
-# class weights (data is ~14% positive)
+# class weights (the recorded training file was 25% positive)
 pos = sum(r['label'] for r in tr_rows); neg = len(tr_rows) - pos
 cw = torch.tensor([len(tr_rows) / (2 * max(neg, 1)), len(tr_rows) / (2 * max(pos, 1))], dtype=torch.float)
 print(f"class weights (neg,pos): {cw.tolist()}")

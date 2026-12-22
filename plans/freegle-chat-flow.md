@@ -2,7 +2,7 @@
 
 Empirical state machines of `User2User` chats between two freeglers, suitable for
 [ai-flower](https://github.com/freegle/ai-flower). Derived from the **live production database**
-(via the V2 live API tunnel, port 11234) by analysing **~40,000 new conversations over one month
+(read-only) by analysing **~40,000 new conversations over one month
 (2026-05)** and reading ~260 full conversations.
 
 **Offer and Wanted chats behave differently, so each has its own flow:**
@@ -133,7 +133,7 @@ into `DECLINED_GONE`/`DECLINED_SORTED`.
 
 ## How this was produced
 
-1. Live DB reached read-only through the V2 live API tunnel (`apiv2-live`, `db-live:11234`).
+1. Live database, read-only.
 2. Profiled `chat_messages.type` for `User2User` chats `created >= 2026-05-01`, split by Offer/Wanted.
 3. Bucketed all chats, **separating genuine handover-to-this-replier from bare `Completed` closures
    and "gone elsewhere" declines** so success is never over-counted.
