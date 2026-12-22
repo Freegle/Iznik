@@ -17,8 +17,10 @@ use App\Database\Expressions\StAsText;
 use App\Database\Expressions\StEnvelope;
 use App\Database\Expressions\StGeomFromText;
 use App\Database\Expressions\Value;
+use App\Support\Savepoint;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -1818,11 +1820,9 @@ class WhatJobsService
      * affects 0 rows the keyword doesn't exist yet, so insert it at count=1.
      * A concurrent process can insert that same keyword between our failed
      * increment and our insert - the insert's UNIQUE KEY on `keyword` then
-     * raises a duplicate-key error (verified against MySQL 8: this codebase's
-     * existing convention for detecting it, matching
-     * IncomingMailService::createGroupPostMessage(), is
-     * `str_contains($e->getMessage(), 'Duplicate entry')`), which is caught
-     * and turned into a retried increment - now guaranteed to hit the row the
+     * raises a duplicate-key error, which Laravel reports as a
+     * UniqueConstraintViolationException on either engine. It is caught and
+     * turned into a retried increment - now guaranteed to hit the row the
      * other process just created.
      */
     private function bumpKeywordCount(string $keyword): void
@@ -1831,12 +1831,9 @@ class WhatJobsService
 
         if ($updated === 0) {
             try {
-                DB::table('jobs_keywords')->insert(['keyword' => $keyword, 'count' => 1]);
-            } catch (\Illuminate\Database\QueryException $e) {
-                if (! str_contains($e->getMessage(), 'Duplicate entry')) {
-                    throw $e;
-                }
-
+                // Under a savepoint when a transaction is open: PostgreSQL ends the transaction a refused insert is in.
+                Savepoint::around(fn () => DB::table('jobs_keywords')->insert(['keyword' => $keyword, 'count' => 1]));
+            } catch (UniqueConstraintViolationException) {
                 DB::table('jobs_keywords')->where('keyword', $keyword)->increment('count');
             }
         }

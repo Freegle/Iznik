@@ -17,8 +17,10 @@ use App\Services\Ripple\ReachMemberQueueService;
 use App\Services\Ripple\RippleEngagementService;
 use App\Services\SpatialQueryService;
 use App\Services\TusService;
+use App\Support\Savepoint;
 use App\Support\TransactionPolicy;
 use App\Support\TrashNothingPicLinks;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -858,7 +860,8 @@ class GroupPostIngestionService
             ]));
 
             if (!$this->dryRun) {
-                $message = Message::create($msgData);
+                // Under a savepoint when a transaction is open: PostgreSQL ends the transaction a refused insert is in.
+                $message = Savepoint::around(fn () => Message::create($msgData));
                 if (!$message || !$message->id) {
                     Log::error('TN post ingestion: failed to create message record');
                     $this->createFailed = true;
@@ -934,7 +937,7 @@ class GroupPostIngestionService
         } catch (\Exception $e) {
             $this->abandonHalfMadeMessage($message, $postId);
 
-            if (str_contains($e->getMessage(), 'Duplicate entry')) {
+            if ($e instanceof UniqueConstraintViolationException) {
                 Log::info('TN post ingestion: duplicate messageid, skipping', ['tnpostid' => $postId]);
                 return null;
             }

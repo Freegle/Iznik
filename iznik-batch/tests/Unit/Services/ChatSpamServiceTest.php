@@ -26,6 +26,10 @@ class ChatSpamServiceTest extends TestCase
      */
     public function test_auto_mark_spam_reads_chat_messages_by_its_date_index(): void
     {
+        if (! $this->mySqlOnly('an index hint; PostgreSQL has none and plans the query itself')) {
+            return;
+        }
+
         $indexes = collect(\Illuminate\Support\Facades\Schema::getIndexes('chat_messages'))->pluck('name');
         $this->assertContains('date', $indexes, 'chat_messages must keep an index named date');
 

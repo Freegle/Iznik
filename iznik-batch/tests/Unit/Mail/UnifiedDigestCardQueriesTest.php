@@ -60,7 +60,7 @@ class UnifiedDigestCardQueriesTest extends TestCase
         $counts = ['users_images' => 0, 'messages_bulk_items' => 0, 'users_emails' => 0];
         DB::listen(function ($query) use (&$counts) {
             foreach (array_keys($counts) as $table) {
-                if (preg_match('/\bfrom\s+`?' . $table . '`?/i', $query->sql)) {
+                if (preg_match('/\bfrom\s+[`"]?' . $table . '[`"]?/i', $query->sql)) {
                     $counts[$table]++;
                 }
             }

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Database\Sql;
 use App\Services\Ripple\RippleEngagementService;
 use App\Services\TrashNothing\Sync\TnUserIdMergeConflict;
 use App\Support\EloquentUtils;
@@ -1324,7 +1325,7 @@ class User extends Model implements Auditable
         $rows = DB::select(
             'SELECT id, url, userid FROM (
                 SELECT id, url, userid,
-                       ROW_NUMBER() OVER (PARTITION BY userid ORDER BY `default` DESC, id ASC) AS rn
+                       ROW_NUMBER() OVER (PARTITION BY userid ORDER BY ' . Sql::col('default') . ' DESC, id ASC) AS rn
                   FROM users_images
                  WHERE userid IN (' . implode(',', array_fill(0, count($ids), '?')) . ')
              ) ranked WHERE rn = 1',

@@ -300,6 +300,7 @@ class MessageExpiryService
         $jreposts_max = $num('$.reposts.max');
         $jreposts_wanted = $num('$.reposts.wanted');
         $lookback = Sql::render(new DateSub(new Now(), DB::raw('?'), 'DAY'));
+        $graceEnd = Sql::render(new DateSub(DB::raw('CURRENT_DATE'), DB::raw('?'), 'DAY'));
         $oneDayAgo = Sql::render(new DateSub(new Now(), 1, 'DAY'));
         $sixDaysAgo = Sql::render(new DateSub(new Now(), 6, 'DAY'));
         $groups = Sql::table('groups');
@@ -322,7 +323,7 @@ WHERE live.collection = 'Approved'
         WHERE mo.msgid = m.id AND mo.outcome = ?
         -- An Expired outcome is left in place until the day it was written is over, because the
         -- Extend link in the deadline email works by removing it.
-        AND mo.timestamp < DATE_SUB(CURDATE(), INTERVAL ? DAY)
+        AND mo.timestamp < {$graceEnd}
       )
       AND NOT EXISTS (
         SELECT 1 FROM messages_outcomes mo3

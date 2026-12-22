@@ -490,7 +490,7 @@ class ChatProcessServiceTest extends TestCase
         ]);
         $rowId = DB::table('rippling_held_replies')->insertGetId([
             'chatid' => $room->id, 'chatmsgid' => $reply->id, 'msgid' => $message->id,
-            'replieruserid' => $replier->id, 'source' => 'platform', 'lat' => 51.5, 'lng' => -0.1,
+            'replieruserid' => $replier->id, 'source' => 'web', 'lat' => 51.5, 'lng' => -0.1,
             'status' => $status, 'created_at' => now()->subHour()->startOfSecond(),
             'dueat' => now()->addMinutes(30)->startOfSecond(),
         ]);

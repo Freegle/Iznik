@@ -6653,4 +6653,23 @@ class IncomingMailServiceTest extends TestCase
         $this->assertFalse(IncomingMailService::isTransientDatabaseError(new \RuntimeException('forced failure')));
         $this->assertFalse(IncomingMailService::isTransientDatabaseError(new \PDOException('Duplicate entry', 23000)));
     }
+
+    /** PostgreSQL's driver code is 7 for every error, so the SQLSTATE decides. */
+    public function test_postgresql_errors_a_retry_can_cure_are_transient(): void
+    {
+        $error = function (string $state): \PDOException {
+            $e = new \PDOException("SQLSTATE[{$state}]");
+            (new \ReflectionProperty(\Exception::class, 'code'))->setValue($e, $state);
+            $e->errorInfo = [$state, 7, 'ERROR'];
+
+            return $e;
+        };
+
+        foreach (['08006' => 'no connection', '57P01' => 'shutting down', '57P03' => 'starting up', '53300' => 'too many connections', '40P01' => 'deadlock', '55P03' => 'lock timeout'] as $state => $what) {
+            $this->assertTrue(IncomingMailService::isTransientDatabaseError($error((string) $state)), $what);
+        }
+        foreach (['23505' => 'duplicate key', '23503' => 'missing parent', '57014' => 'statement timeout', '42P01' => 'no such table'] as $state => $what) {
+            $this->assertFalse(IncomingMailService::isTransientDatabaseError($error((string) $state)), $what);
+        }
+    }
 }

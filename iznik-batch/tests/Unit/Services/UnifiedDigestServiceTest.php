@@ -2497,7 +2497,7 @@ public function test_a_held_copy_of_an_item_does_not_stop_another_copy_being_sen
 
         $seen = [];
         DB::listen(function ($query) use (&$seen) {
-            if (preg_match('/`groups_images`|`groups_sponsorship`|\bfrom\s+`groups`\s/i', $query->sql)) {
+            if (preg_match('/[`"]groups_images[`"]|[`"]groups_sponsorship[`"]|\bfrom\s+[`"]groups[`"]\s/i', $query->sql)) {
                 $seen[] = $query->sql;
             }
         });
@@ -2537,7 +2537,7 @@ public function test_a_held_copy_of_an_item_does_not_stop_another_copy_being_sen
 
         $lookups = 0;
         DB::listen(function ($query) use (&$lookups) {
-            if (preg_match('/^select `id`, `settings` from `users`/i', $query->sql)) {
+            if (preg_match('/^select [`"]id[`"], [`"]settings[`"] from [`"]users[`"]/i', $query->sql)) {
                 $lookups++;
             }
         });

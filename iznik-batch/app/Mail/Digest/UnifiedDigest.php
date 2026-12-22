@@ -2,6 +2,8 @@
 
 namespace App\Mail\Digest;
 
+use App\Database\Spatial;
+use App\Database\Sql;
 use App\Mail\Contracts\DescribesMemberContent;
 use App\Mail\Contracts\RetryableMailable;
 use App\Mail\MjmlMailable;
@@ -1083,13 +1085,18 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         $srid = (int) config('freegle.srid');
         $in = implode(',', array_fill(0, count($groups), '?'));
 
+        $groupsTable = Sql::table('groups');
+        $notPoint = Spatial::geometryType('polyindex')." <> 'POINT'";
+        $point = Spatial::point('?', '?', '?');
+
         try {
+            // keep-raw: ST_Contains and ST_Area over the group's own polygon have no query-builder equivalent.
             $row = DB::selectOne(
-                "SELECT id FROM `groups`
+                "SELECT id FROM $groupsTable
                   WHERE id IN ($in)
                     AND polyindex IS NOT NULL
-                    AND ST_GeometryType(polyindex) <> 'POINT'
-                    AND ST_Contains(polyindex, ST_SRID(POINT(?, ?), ?))
+                    AND $notPoint
+                    AND ST_Contains(polyindex, $point)
                   ORDER BY ST_Area(polyindex) ASC
                   LIMIT 1",
                 [...$groups, (float) $message->lng, (float) $message->lat, $srid]

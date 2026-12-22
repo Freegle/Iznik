@@ -2,6 +2,8 @@
 
 namespace Tests\Unit\Mail;
 
+use App\Database\Expressions\StGeomFromText;
+use App\Database\Expressions\Value;
 use App\Mail\Digest\UnifiedDigest;
 use App\Models\Membership;
 use App\Services\EmailSpoolerService;
@@ -1735,10 +1737,9 @@ class UnifiedDigestTest extends TestCase
         $e = $lng + $delta;
         $s = $lat - $delta;
         $n = $lat + $delta;
-        DB::statement(
-            'UPDATE `groups` SET polyindex = ST_GeomFromText(?, ?) WHERE id = ?',
-            ["POLYGON(($w $s, $e $s, $e $n, $w $n, $w $s))", $srid, $group->id]
-        );
+        DB::table('groups')->where('id', $group->id)->update([
+            'polyindex' => new StGeomFromText(Value::of("POLYGON(($w $s, $e $s, $e $n, $w $n, $w $s))"), $srid),
+        ]);
     }
 
     public function test_byline_names_group_containing_the_post_not_a_membership(): void
