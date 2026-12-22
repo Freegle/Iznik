@@ -24,6 +24,20 @@ class PiiNormaliser
         . '|Thanks|Thank|Just|Still|Sorry|Yes|No|Please|Ok|Okay|Sure|We|You|It|The|This|That'
         . '|My|Our|Hope|How|Hows|What|When|Where|Why|Who|If|Im|Ive|Id|Its|Have|Has|Will|Not|Great|Many|Lovely|Good';
 
+    /** A capitalised name: "Sarah", "Zoë", "O'Brien", "Anne-Marie". Needs the u modifier. */
+    private const NAME = '\p{Lu}(?:[\'’]\p{Lu})?\p{Ll}[\p{L}\'’-]*';
+
+    /** One word of a capitalised street name: "High", "St.", "John's", "HIGH". */
+    private const STREET_WORD = '(?:[A-Z][a-z]+(?:[\'’-][A-Za-z]+)*\.?|[A-Z]{3,})';
+
+    /**
+     * A UK number: 0, +44 or 0044, an optional "(0)", then nine or ten digits with up to two
+     * spaces, dots, hyphens or brackets before each, so "(01632) 960 123" goes as a whole. A date
+     * ("01-02-2026") is not a number, and neither is a run that goes on after a dot or hyphen.
+     */
+    private const PHONE = '/(?<!\d)(?<!\d[.\/-])(?!\d{1,2}[.-]\d{1,2}[.-]\d{2,4}(?!\d))'
+        . '\(?(?:\+\s?44|0044|0)\)?(?:[\s.-]*\(0\))?(?:[\s.()-]{0,2}\d){9,10}(?![.-]?\d)/';
+
     /**
      * Normalise PII in text, replacing with placeholder tokens.
      *
@@ -31,7 +45,7 @@ class PiiNormaliser
      * - Emails → <EMAIL>
      * - URLs (http/https, www., domain with a path, trashnothing) → <URL>
      * - UK postcodes → <POSTCODE>
-     * - Phone numbers (07…, +44…, 11-digit) → <PHONE>
+     * - UK phone numbers (0…, +44…, 0044…, however the digits are grouped) → <PHONE>
      * - Street addresses and what3words triples → <ADDRESS>
      * - A name after a greeting or a title ("Hi Sarah", "Mrs Patel") → "Hi <NAME>", "Mrs <NAME>"
      *
@@ -43,11 +57,12 @@ class PiiNormaliser
      */
     public function normalise(string $text): string
     {
-        // Collapse \r, \n, \t to spaces
-        $text = str_replace(["\r", "\n", "\t"], ' ', $text);
+        // Valid UTF-8 first: a pattern with the u modifier returns null for a malformed string,
+        // which would lose the whole message.
+        $text = mb_convert_encoding($text, 'UTF-8', 'UTF-8');
 
-        // Collapse multiple spaces to single space
-        $text = preg_replace('/\s+/', ' ', $text);
+        // Collapse line breaks, tabs, non-breaking spaces and runs of spaces to single spaces
+        $text = preg_replace('/\s+/u', ' ', $text);
 
         // Trim leading/trailing whitespace
         $text = trim($text);
@@ -82,15 +97,10 @@ class PiiNormaliser
         );
 
         // Replace phone numbers
-        // Pattern 1: UK mobiles, 07xxx then six digits grouped any way ("07123 456 789",
-        //            "07700-900-123", "07700 900000").
-        // Pattern 2: +44 ... (international format)
-        // Pattern 3: 11-digit UK numbers (02, 03, etc.)
-        $text = preg_replace(
-            '/(?<!\d)(?:0|\+44)\s?7\d{3}[\s-]?\d{3}[\s-]?\d{3}(?!\d)/',
-            '<PHONE>',
-            $text
-        );
+        // Pattern 1: whole UK numbers, see PHONE.
+        // Pattern 2: what is left of +44 ... (too short or too long for a UK number)
+        // Pattern 3: what is left that starts with 0 and has at least five digits
+        $text = preg_replace(self::PHONE, '<PHONE>', $text);
         $text = preg_replace(
             '/\+44\s?\d{1,5}\s?\d{1,5}\s?\d{1,5}/',
             '<PHONE>',
@@ -106,14 +116,21 @@ class PiiNormaliser
         // A bare "number + word" (e.g. "6 pm", "3 chairs", "2 days") is NOT an
         // address — that over-matched and injected fake <ADDRESS> tokens (a strong
         // promise signal) into times/quantities. Require a real street suffix.
-        // Pattern 1: "12 High Street", "45 Elm Road", "10 Downing Street": capitalised
-        //            street name, any suffix, suffix in any case.
+        // Pattern 1: "Flat 3, Oakwood Lane": sub-dwelling prefix + number + capitalised name
         $text = preg_replace(
-            '/\b\d{1,4}[a-z]?\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}\s+(?i:' . self::ALL_SUFFIX . ')\b/',
+            '/\b(?i:Flat|Apartment|Apt|Suite|Unit|House)\s+\d+[a-z]?\s*,?\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b/',
             '<ADDRESS>',
             $text
         );
-        // Pattern 2: "12 elm road": lower-case street name, one name word, and only a suffix
+        // Pattern 2: "12 High Street", "12A St John's Road", "12-14, HIGH STREET": capitalised
+        //            street name, any suffix, suffix in any case.
+        $text = preg_replace(
+            '/\b\d{1,4}[A-Za-z]?(?:\s?-\s?\d{1,4}[A-Za-z]?)?,?\s+' . self::STREET_WORD
+                . '(?:\s+' . self::STREET_WORD . '){0,2}\s+(?i:' . self::ALL_SUFFIX . ')\b/u',
+            '<ADDRESS>',
+            $text
+        );
+        // Pattern 3: "12 elm road": lower-case street name, one name word, and only a suffix
         //            that is not also an everyday word. The suffix must end the phrase or be
         //            followed by punctuation or a connecting word (AFTER_STREET), so "3 old road
         //            bikes" and "2 fast lane drivers" stay as text.
@@ -122,28 +139,17 @@ class PiiNormaliser
             '<ADDRESS>',
             $text
         );
-        // Pattern 3: "Flat 3, Oakwood Lane": sub-dwelling prefix + number + capitalised name
-        $text = preg_replace(
-            '/\b(?i:Flat|Apartment|Apt|Suite|Unit|House)\s+\d+[a-z]?\s*,?\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b/',
-            '<ADDRESS>',
-            $text
-        );
 
-        // A name straight after a greeting or a title. A greeting only masks a following word
-        // when it is not an everyday word, so "Hi there" and "Hi Sarah Thanks" keep their words.
+        // A capitalised name straight after a greeting or a title. A greeting only masks a following
+        // word when it is not an everyday word, so "Hi there" and "Hi Sarah Thanks" keep their words.
+        // "hi sarah" is kept: in lower case a name looks like any other word.
         $text = preg_replace(
-            '/\b(Hi|Hello|Hey|Dear)\s+(?!(?:' . self::NOT_A_NAME . ')\b)[A-Z][a-z]+(?:\s+(?!(?:' . self::NOT_A_NAME . ')\b)[A-Z][a-z]+)?\b/',
+            '/\b((?i:hi|hiya|hello|hey|dear|good\s(?:morning|afternoon|evening)))\s+(?!(?:' . self::NOT_A_NAME . ')\b)'
+                . self::NAME . '(?:\s+(?!(?:' . self::NOT_A_NAME . ')\b)' . self::NAME . ')?/u',
             '$1 <NAME>',
             $text
         );
-        $text = preg_replace(
-            '/\b(Mr|Mrs|Ms|Miss|Mx|Dr)\.?\s+[A-Z][a-z]+\b/',
-            '$1 <NAME>',
-            $text
-        );
-
-        // Guarantee valid UTF-8: drop malformed sequences
-        $text = mb_convert_encoding($text, 'UTF-8', 'UTF-8');
+        $text = preg_replace('/\b(Mr|Mrs|Ms|Miss|Mx|Dr)\.?\s+' . self::NAME . '/u', '$1 <NAME>', $text);
 
         return $text;
     }

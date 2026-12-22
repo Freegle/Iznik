@@ -37,9 +37,9 @@ class PiiNormaliserTest extends TestCase
 
     public function test_normalise_phone_11_digit()
     {
-        $result = $this->normaliser->normalise('My number is 02070946958 for pickup');
+        $result = $this->normaliser->normalise('My number is 02079460958 for pickup');
         $this->assertStringContainsString('<PHONE>', $result);
-        $this->assertStringNotContainsString('02070946958', $result);
+        $this->assertStringNotContainsString('02079460958', $result);
     }
 
     public function test_normalise_email()
@@ -135,10 +135,28 @@ class PiiNormaliserTest extends TestCase
 
     public function test_phone_with_three_groups_is_fully_redacted()
     {
-        foreach (['call 07123 456 789 pls', 'call 07700-900-123 pls', 'call 07700 900000 pls', 'call 07700900000 pls'] as $input) {
+        foreach (['call 07700 900 123 pls', 'call 07700-900-123 pls', 'call 07700 900000 pls', 'call 07700900000 pls'] as $input) {
             $result = $this->normaliser->normalise($input);
             $this->assertStringContainsString('<PHONE>', $result);
             $this->assertDoesNotMatchRegularExpression('/\d{3}/', $result, "'$input' leaked digits: $result");
+        }
+    }
+
+    public function test_a_phone_number_is_redacted_whole_however_it_is_written()
+    {
+        foreach ([
+            '(01632) 960123', '(01632) 960 123', '01632-960-123', '01632.960.123', '020 7946 0958', '07 700 900 123',
+            '07700 900 12 3', '0044 7700 900123', '00447700900123', '+44 (0)7700 900123', '+44(0)7700900123',
+            '+44-7700-900-123', "07700\u{00A0}900123",
+        ] as $number) {
+            $this->assertSame('ring <PHONE> please', $this->normaliser->normalise("ring $number please"), $number);
+        }
+    }
+
+    public function test_dates_times_and_sizes_are_not_redacted_as_phone()
+    {
+        foreach (['on 01/02/2026 at 10:30', 'on 01-02-2026 10 30', '01.02.2026 10 30', 'between 09.00-10.00 12.30', '0900 - 1000 or 1200'] as $input) {
+            $this->assertSame($input, $this->normaliser->normalise($input));
         }
     }
 
@@ -198,6 +216,29 @@ class PiiNormaliserTest extends TestCase
         $this->assertStringContainsString('<NAME>', $result);
     }
 
+    public function test_a_greeting_name_is_redacted_whole()
+    {
+        foreach ([
+            'hi Sarah are you in' => 'hi <NAME> are you in',
+            'Hiya Sarah' => 'Hiya <NAME>',
+            'Good morning Sarah' => 'Good morning <NAME>',
+            'Hi Zoë how are you' => 'Hi <NAME> how are you',
+            "Dear Siân O'Brien" => 'Dear <NAME>',
+            'Hi Anne-Marie yes' => 'Hi <NAME> yes',
+            "Hi I'm interested" => "Hi I'm interested",
+            'hi is this available' => 'hi is this available',
+        ] as $input => $expected) {
+            $this->assertSame($expected, $this->normaliser->normalise($input));
+        }
+    }
+
+    public function test_a_street_address_is_redacted_whole()
+    {
+        foreach (['12A High Street', '12-14 High Street', '12, High Street', '12 HIGH STREET', "12 St John's Road", '12 St. Mary Street'] as $address) {
+            $this->assertSame('at <ADDRESS> ok', $this->normaliser->normalise("at $address ok"), $address);
+        }
+    }
+
     public function test_words_after_a_greeting_name_are_kept()
     {
         $this->assertEquals('Hi <NAME> Thanks for the offer', $this->normaliser->normalise('Hi Sarah Thanks for the offer'));
@@ -210,6 +251,7 @@ class PiiNormaliserTest extends TestCase
         $this->assertEquals('Hi there, are you free?', $this->normaliser->normalise('Hi there, are you free?'));
         $this->assertEquals('Hello again', $this->normaliser->normalise('Hello again'));
     }
+
     public function test_preserve_emoji()
     {
         $input = 'Great item 🎉 very happy 😊';
@@ -233,6 +275,14 @@ class PiiNormaliserTest extends TestCase
         $result = $this->normaliser->normalise($input);
         // Valid UTF-8 should not have false from mb_check_encoding
         $this->assertTrue(mb_check_encoding($result, 'UTF-8'));
+    }
+
+    public function test_a_malformed_byte_does_not_lose_the_message()
+    {
+        $result = $this->normaliser->normalise("yes you can have it \xC3 at 12 High Street");
+        $this->assertTrue(mb_check_encoding($result, 'UTF-8'));
+        $this->assertStringContainsString('yes you can have it', $result);
+        $this->assertStringContainsString('<ADDRESS>', $result);
     }
 
     public function test_collapse_carriage_return_newline_tab()
