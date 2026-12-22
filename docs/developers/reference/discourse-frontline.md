@@ -95,10 +95,13 @@ The lap is in `src/pipeline.mjs`, and the README lists its steps. In short:
    so the helper knows what was said before it started. It looks at none of it.
 3. Each new post is kept or set aside by rule (`src/prefilter.mjs`). Only regular, visible posts
    are kept: private messages, posts in categories that are not allowed, whispers, small actions
-   such as closing a topic, and posts the forum has hidden or deleted are never stored.
+   such as closing a topic, and posts the forum has hidden or deleted are never stored. A post can
+   stop being public after it was read, so once a day the month is listed again and the store
+   follows it: what the forum no longer shows to everybody is forgotten, and a suggestion that
+   quotes it is withdrawn.
 4. A thread is looked at once its newest post has settled (`FRONTLINE_SETTLE_MINUTES`), so a burst
    of replies is read as one. First the thread is refreshed from the forum: a topic that is gone or
-   no longer readable is forgotten, edited posts are updated, and a post the forum no longer lists
+   no longer readable is forgotten, a closed topic is left alone, edited posts are updated, and a post the forum no longer lists
    is deleted if it is gone or hidden. If the forum cannot be reached, or anything unexpected goes
    wrong with the thread, the post counts as an attempt, the error is logged and the lap goes on to
    the next thread. Then a suggestion the service has already deposited for the thread is deposited

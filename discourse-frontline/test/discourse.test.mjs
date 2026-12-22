@@ -119,9 +119,9 @@ test('search joins posts to their topics and clips the query', async () => {
     })
   }
   const out = await createDiscourse(testConfig(), { fetchFn }).search('x'.repeat(300) + ' &y')
-  assert.equal(new URL(url).searchParams.get('q').length, 200)
+  assert.equal(new URL(url).searchParams.get('q'), `${'x'.repeat(200)} in:regular`)
   assert.deepEqual(out, [{ topicId: 9, title: 'A topic', categoryId: 5, archetype: 'regular', postNumber: 4, author: 'a', createdAt: '2026-01-02T00:00:00Z', blurb: 'the blurb' }])
   const odd = await createDiscourse(testConfig(), { fetchFn }).search('a b&c=d')
   assert.equal(odd.length, 1)
-  assert.match(url, /q=a%20b%26c%3Dd$/)
+  assert.match(url, /q=a%20b%26c%3Dd%20in%3Aregular$/)
 })

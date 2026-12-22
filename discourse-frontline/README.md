@@ -44,7 +44,11 @@ long as the forum asks (the `Retry-After` header, or `extras.wait_seconds` in th
 minute at a time and four times, before it counts as a failure (`src/discourse.mjs`).
 
 1. **Categories.** The forum's own category list, refreshed daily. Only categories the forum does
-   not restrict are read, less any named in `FRONTLINE_SKIP_CATEGORIES`.
+   not restrict are read, less any named in `FRONTLINE_SKIP_CATEGORIES`. Also once a day, the month
+   is listed again: a stored post that has since been deleted, hidden, unlisted or moved to a
+   private category is forgotten, any suggestion that quotes it is withdrawn, and an edited post
+   gets its new words. If the forum lists nothing or cannot be reached, nothing is forgotten and
+   the next lap tries again.
 2. **Loose ends.** Suggestions that must be withdrawn but could not be (state `closing`) are
    tried again. Open suggestions in a topic where the helper account has posted since they were
    written are withdrawn. With an API set up, a held suggestion that has not reached it within a day is given up
@@ -72,7 +76,8 @@ minute at a time and four times, before it counts as a failure (`src/discourse.m
    so far; older waiting posts are marked merged. The daily limits come first: tokens, drafts, and
    drafts for one topic. Then the thread is brought up to date from the forum: a topic that is
    gone, is not a regular one or has left the readable categories is forgotten (its posts and
-   search rows are deleted and its open suggestions withdrawn) and is not looked at; otherwise
+   search rows are deleted and its open suggestions withdrawn) and is not looked at; a closed or
+   archived topic is not looked at either, since no reply could be sent to it; otherwise
    each post the forum returns is refreshed (a post not yet read is left for the read step), and a
    post the forum no longer lists is asked for by number, and forgotten if it is gone or hidden.
    If the forum cannot be reached the post counts as an attempt. An unexpected error while looking

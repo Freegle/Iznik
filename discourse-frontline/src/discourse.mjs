@@ -93,9 +93,9 @@ export function createDiscourse(cfg, { fetchFn = fetch, sleep = (ms) => new Prom
     /**
      * Posts made at or after `iso`, oldest first. The forum lists newest first, so this walks
      * back until a page is wholly older, and gives up after `maxPages` pages (a month of a
-     * busy forum is well inside the default).
+     * busy forum is well inside the default), calling `onCut` when it does.
      */
-    async postsSince(iso, { maxPages = 100 } = {}) {
+    async postsSince(iso, { maxPages = 100, onCut = () => {} } = {}) {
       const since = Date.parse(iso)
       const out = []
       let before = null
@@ -106,6 +106,7 @@ export function createDiscourse(cfg, { fetchFn = fetch, sleep = (ms) => new Prom
         for (const p of posts) if (Date.parse(p.created_at) >= since) out.push(normalisePost(p))
         if (posts.every((p) => Date.parse(p.created_at) < since)) break
         before = Math.min(...posts.map((p) => p.id))
+        if (page === maxPages - 1) onCut()
         await sleep(500)
       }
       return out.sort((a, b) => a.postId - b.postId)
@@ -174,9 +175,13 @@ export function createDiscourse(cfg, { fetchFn = fetch, sleep = (ms) => new Prom
       }
     },
 
-    /** The forum's own search. Callers filter the results by the allowed categories. */
+    /**
+     * The forum's own search. Callers filter the results by the allowed categories. A hit does not say
+     * what type of post it is, and a key that belongs to a staff account finds whispers, so only
+     * regular posts are asked for.
+     */
     async search(q) {
-      const data = await request(`/search.json?q=${encodeURIComponent(String(q).slice(0, 200))}`)
+      const data = await request(`/search.json?q=${encodeURIComponent(`${String(q).slice(0, 200)} in:regular`)}`)
       const topics = new Map((data.topics ?? []).map((t) => [t.id, t]))
       return (data.posts ?? []).map((p) => {
         const t = topics.get(p.topic_id) ?? {}

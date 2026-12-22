@@ -218,6 +218,56 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
   }
 
   /**
+   * Once a day, ask the forum for the month again and forget what it no longer shows to everybody: a
+   * post that was deleted or hidden, a topic that was unlisted or moved to a private category. An edit
+   * since replaces the stored words. Without this a stored copy would stay in front of the model, and
+   * in what it may quote, for the rest of the month.
+   *
+   * A listing that fails, or that has nothing in it, is a fault and not an empty forum: nothing is
+   * forgotten and the next lap asks again. One cut short by its page limit only speaks for the posts
+   * it reached.
+   */
+  async function recheckStored(allowed) {
+    const last = getKv(db, 'rechecked', null)
+    if (last && now().getTime() - Date.parse(last.at) < DAY) return
+    const since = iso(now().getTime() - cfg.retentionDays * DAY)
+    let listed
+    let cut = false
+    try {
+      listed = await discourse.postsSince(since, { onCut: () => { cut = true } })
+    } catch (e) {
+      log({ event: 'recheck-failed', error: e.message })
+      return
+    }
+    if (!listed.length) return
+    const readable = new Map(listed.filter((p) => prefilter(p, cfg, { allowed }).store).map((p) => [p.postId, p]))
+    const from = cut ? Math.min(...listed.map((p) => p.postId)) : 0
+    const stored = db.prepare('SELECT post_id, topic_id, post_number FROM post WHERE created_at >= ? AND post_id >= ?').all(since, from)
+    const gone = stored.filter((r) => !readable.has(r.post_id))
+    const quoted = db.prepare("SELECT 1 FROM suggestion WHERE topic_id = ? AND post_number = ? AND state IN ('held', 'deposited')")
+    const topics = new Set(gone.filter((r) => quoted.get(r.topic_id, r.post_number)).map((r) => r.topic_id))
+    tx(db, () => {
+      for (const r of stored) if (readable.has(r.post_id)) storePost(db, readable.get(r.post_id), 'context')
+      for (const r of gone) deletePosts(db, 'post_id = ?', r.post_id)
+      setKv(db, 'rechecked', { at: now().toISOString() })
+    })
+    if (gone.length) log({ event: 'forgotten', posts: gone.length })
+    for (const topicId of topics) await closeOpen(topicId, 'The post is no longer available')
+  }
+
+  /**
+   * Close the open suggestions for a post that has been forgotten, whatever forgot it. One after the
+   * cursor is only waiting to be read again (`rewind`).
+   */
+  async function closeForgotten() {
+    const topics = db.prepare(`
+      SELECT DISTINCT topic_id FROM suggestion s
+      WHERE state IN ('held', 'deposited') AND post_id <= ?
+        AND NOT EXISTS (SELECT 1 FROM post p WHERE p.post_id = s.post_id)`).all(getKv(db, 'cursor', 0) ?? 0)
+    for (const { topic_id: topicId } of topics) await closeOpen(topicId, 'The post is no longer available')
+  }
+
+  /**
    * Deposit one stored suggestion. The API's answer decides what the row is now: Pending is
    * `deposited`; any other state (Sent, Discarded, Superseded, Sending) means a volunteer or a
    * newer suggestion has dealt with it, and the row is closed. A refusal that will never change
@@ -294,7 +344,8 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
    * a regular one or has left the readable categories is forgotten, with its open suggestions
    * closed. Otherwise each post the forum returns is kept up to date (a post not yet read stays
    * for the READ step), and the post to look at is checked to still exist.
-   * @returns {Promise<{status: 'ok'|'gone'|'failed', target?: object}>}
+   * A closed or archived topic is reported as such: nobody could send a reply to it.
+   * @returns {Promise<{status: 'ok'|'gone'|'closed'|'failed', target?: object}>}
    */
   async function refreshThread(topicId, target, allowed) {
     let t
@@ -322,6 +373,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       for (const id of removed) deletePosts(db, 'post_id = ?', id)
     })
     if (removed.has(target.post_id)) return { status: 'gone' }
+    if (t.closed || t.archived) return { status: 'closed' }
     if (!t.posts.some((p) => p.postId === target.post_id)) {
       let p
       try {
@@ -384,6 +436,12 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       }
       if (fresh.status === 'failed') {
         counts.errors++
+        return null
+      }
+      if (fresh.status === 'closed') {
+        db.prepare("UPDATE post SET disposition = 'none', note = 'The topic is closed' WHERE id = ?").run(target.id)
+        counts.none++
+        await closeOpen(topicId, 'The topic is closed')
         return null
       }
       target = fresh.target
@@ -520,8 +578,10 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
 
     const { allowed: list } = await refreshCategories({ db, cfg, discourse, now, log })
     const allowed = new Set(list.map((c) => c.id))
+    if (live && getKv(db, 'cursor', null) !== null) await recheckStored(allowed)
     await retryClosing()
     await closeAfterHelper()
+    await closeForgotten()
     expireHeld()
     await retryHeld(counts)
 
@@ -537,6 +597,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
           if (rule.store && storePost(db, post, rule.why === 'own' ? 'own' : 'context')) counts.stored++
         }
         setKv(db, 'cursor', latest)
+        setKv(db, 'rechecked', { at: now().toISOString() })
       })
       counts.read = month.length
       return { ...counts, first: true, cursor: latest }
