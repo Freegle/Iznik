@@ -77,7 +77,7 @@ class XeroDonationImportService
         // Read before checking the account codes: the read is what refreshes the
         // login, and a login left unrefreshed for 60 days dies.
         $since ??= $mark ?? now()->subDays((int) config('freegle.xero.first_run_days', 30));
-        $transactions = iterator_to_array($this->client->receivedBankTransactions($since), false);
+        $transactions = $this->inOrderOfChange($this->client->receivedBankTransactions($since));
         $stats['seen'] = count($transactions);
 
         if ($this->accountCodes() === []) {
@@ -440,6 +440,27 @@ class XeroDonationImportService
         }
 
         return array_keys($ids);
+    }
+
+    /**
+     * Each transaction once, oldest change first. Xero is read in order of its id, and one
+     * can come back twice when another is added while the pages are being read.
+     *
+     * @param  iterable<array>  $transactions
+     * @return array[]
+     */
+    private function inOrderOfChange(iterable $transactions): array
+    {
+        $byId = [];
+        foreach ($transactions as $transaction) {
+            $byId[(string) ($transaction['BankTransactionID'] ?? '')] = $transaction;
+        }
+
+        $changed = fn (array $t) => XeroClient::parseDate($t['UpdatedDateUTC'] ?? null)?->getTimestampMs() ?? 0;
+        $sorted = array_values($byId);
+        usort($sorted, fn (array $a, array $b) => $changed($a) <=> $changed($b));
+
+        return $sorted;
     }
 
     private function storedMark(): ?Carbon

@@ -14,6 +14,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -23,6 +24,9 @@ class XeroDonationImportServiceTest extends TestCase
 
     /** Pages of BankTransactions Xero answers with, in order. */
     private array $pages = [];
+
+    /** Answers a BankTransactions request instead of $pages, when a test sets it. */
+    private ?\Closure $answer = null;
 
     /** @var array<string, array> Contacts by id. */
     private array $contacts = [];
@@ -55,6 +59,9 @@ class XeroDonationImportServiceTest extends TestCase
             $this->requests[] = $request;
             if (str_contains($request->url(), '/BankTransactions')) {
                 parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $q);
+                if ($this->answer) {
+                    return ($this->answer)($q);
+                }
 
                 return Http::response(['BankTransactions' => $this->pages[(int) ($q['page'] ?? 1) - 1] ?? []]);
             }
@@ -743,5 +750,62 @@ class XeroDonationImportServiceTest extends TestCase
         $this->service()->import();
 
         $this->assertFalse(DB::table('users_notifications')->where('touser', $user->id)->where('type', 'GiftAid')->exists());
+    }
+
+    public function test_a_transaction_edited_while_the_pages_are_read_hides_no_other(): void
+    {
+        // Xero as it behaves: every request is answered from the list as it stands, in the order
+        // asked for. The first transaction is edited after page 1 has gone.
+        $all = [];
+        for ($i = 0; $i < 101; $i++) {
+            $all[] = $this->transaction([
+                'BankTransactionID' => sprintf('00000000-0000-0000-0000-%012d', $i),
+                'UpdatedDateUTC' => '/Date(' . ((Carbon::parse('2026-12-02 09:00:00')->getTimestamp() + $i) * 1000) . '+0000)/',
+            ]);
+        }
+        $this->answer = function (array $q) use (&$all) {
+            [$field] = explode(' ', $q['order']);
+            $sorted = collect($all)->sortBy($field)->values();
+            $page = $sorted->forPage((int) $q['page'], 100)->values()->all();
+            $all[0]['UpdatedDateUTC'] = '/Date(' . (Carbon::parse('2026-12-02 12:00:00')->getTimestamp() * 1000) . '+0000)/';
+
+            return Http::response(['BankTransactions' => $page]);
+        };
+
+        $this->service()->import();
+
+        $this->assertSame(101, XeroBankTransaction::whereIn('xero_id', array_column($all, 'BankTransactionID'))->count());
+    }
+
+    public function test_waits_as_long_as_xero_asks_when_the_calls_for_this_minute_are_used_up(): void
+    {
+        Sleep::fake();
+        $t = $this->transaction();
+        $calls = 0;
+        $this->answer = function () use ($t, &$calls) {
+            return ++$calls === 1
+                ? Http::response('', 429, ['Retry-After' => '17', 'X-Rate-Limit-Problem' => 'minute'])
+                : Http::response(['BankTransactions' => [$t]]);
+        };
+
+        $this->service()->import();
+
+        $this->assertNotNull($this->row($t));
+        Sleep::assertSlept(fn ($duration) => (int) $duration->totalSeconds === 17, 1);
+    }
+
+    public function test_does_not_wait_hours_for_the_daily_limit(): void
+    {
+        Sleep::fake();
+        $this->answer = fn () => Http::response('', 429, ['Retry-After' => '39000', 'X-Rate-Limit-Problem' => 'day']);
+
+        try {
+            $this->service()->import();
+            $this->fail('expected XeroException');
+        } catch (XeroException $e) {
+            $this->assertStringContainsString('HTTP 429', $e->getMessage());
+        }
+        Sleep::assertNeverSlept();
+        $this->assertNull($this->config->readPlain(XeroDonationImportService::SINCE_KEY));
     }
 }
