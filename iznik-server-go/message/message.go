@@ -3864,12 +3864,6 @@ func handleBackToPending(c *fiber.Ctx, myid uint64, req PostMessageRequest) erro
 		logAndNotifyMods(db, flog.LOG_SUBTYPE_HOLD, ctx, myid, req.ID, 0, "Back to pending")
 	}
 
-	queueFreebieAlertsRemoveIfNotLive(db, req.ID)
-	removeFromBrowseIfNotLive(db, req.ID)
-	// Where a copy on another community is still Approved, the browse row follows that copy rather
-	// than the community the post just left. A no-op when nothing is Approved.
-	addApprovedMessageToSpatialIndex(db, req.ID)
-
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
 
@@ -3880,8 +3874,9 @@ const backToPendingReason = "A moderator moved this post back to pending for rev
 // pullBackToPending is Back to pending for the groups a moderator is acting on: the one
 // pull-back, shared by handleBackToPending and the Check queue's reject (MarkChecked) so a
 // post leaves the board the same way whichever button pulled it. It holds the acting groups'
-// copies, pulls every unreviewed copy back to Pending with needs_moderator set, and freezes
-// the reach. The caller logs to the acting groups; reason is the spamreason stored on every
+// copies, pulls every unreviewed copy back to Pending with needs_moderator set, freezes
+// the reach, and takes the post out of browse and off freebiealerts.app when no copy of it is
+// live any more. The caller logs to the acting groups; reason is the spamreason stored on every
 // copy pulled back, and the Hold log text written to every one the caller does not log. Returns
 // the groups whose copies were kept live because their own moderator had reviewed them.
 //
@@ -3952,6 +3947,12 @@ func pullBackToPending(db *gorm.DB, myid, msgid uint64, authorizedGroups []uint6
 	} else {
 		microvolunteering.FreezeReachIfOriginPending(db, msgid)
 	}
+
+	queueFreebieAlertsRemoveIfNotLive(db, msgid)
+	removeFromBrowseIfNotLive(db, msgid)
+	// Where a copy on another community is still Approved, the browse row follows that copy rather
+	// than the community the post just left. A no-op when nothing is Approved.
+	addApprovedMessageToSpatialIndex(db, msgid)
 
 	return kept
 }

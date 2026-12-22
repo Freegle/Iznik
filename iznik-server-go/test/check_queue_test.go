@@ -367,6 +367,65 @@ func TestCheckRejectPullsBackEveryCopyOfACrossPost(t *testing.T) {
 	assert.Equal(t, int64(2), holds, "one Hold log per community acted on, not two on each")
 }
 
+// A post pulled back from Check leaves the site at once, as Back to pending takes it off: out of
+// browse and the map, and off freebiealerts.app, which nothing else would tell. A post with a
+// live copy left, one another community's moderator approved, stays in both.
+func TestCheckRejectTakesThePostOutOfBrowse(t *testing.T) {
+	t.Setenv("FREEGLE_AUTOAPPROVE_ENABLED", "")
+	t.Setenv("FREEGLE_AUTOMOD_SHADOW_GROUPS", "")
+	prefix := uniquePrefix("cq_browse")
+	db := database.DBConn
+
+	home := CreateTestGroup(t, prefix+"_home")
+	neighbour := CreateTestGroup(t, prefix+"_neighbour")
+	t.Setenv("FREEGLE_AUTOAPPROVE_TRIAL_GROUPS", fmt.Sprintf("%d", home))
+	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
+	neighbourMod := CreateTestUser(t, prefix+"_neighbourmod", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, poster, home, utils.ROLE_MEMBER)
+	CreateTestMembership(t, mod, home, utils.ROLE_MODERATOR)
+	CreateTestMembership(t, neighbourMod, neighbour, utils.ROLE_MODERATOR)
+	_, token := CreateTestSession(t, mod)
+
+	only := CreateTestMessage(t, poster, home, prefix+" only here", 52.0, -1.0)
+	kept := CreateTestMessage(t, poster, home, prefix+" approved next door", 52.0, -1.0)
+	// A post needs a place of its own for its browse row to be rewritten.
+	db.Exec("UPDATE messages SET lat = 52.0, lng = -1.0 WHERE id IN ?", []uint64{only, kept})
+	db.Exec("UPDATE messages_groups SET collection='Approved', approvedby=NULL, rippled_in=0 WHERE msgid IN ?", []uint64{only, kept})
+	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, autoreposts, rippled_in, approvedby, approvedat) VALUES (?, ?, NOW(), 'Approved', 0, 1, ?, NOW())",
+		kept, neighbour, neighbourMod)
+	t.Cleanup(func() {
+		for _, id := range []uint64{only, kept} {
+			db.Exec("DELETE FROM background_tasks WHERE task_type = 'freebie_alerts_remove' AND JSON_EXTRACT(data, '$.msgid') = ?", id)
+			db.Exec("DELETE FROM logs WHERE msgid = ?", id)
+			db.Exec("DELETE FROM messages_spatial WHERE msgid = ?", id)
+			db.Exec("DELETE FROM messages_groups WHERE msgid = ?", id)
+			db.Exec("DELETE FROM messages WHERE id = ?", id)
+		}
+	})
+
+	inBrowse := func(id uint64) []uint64 {
+		var groups []uint64
+		db.Raw("SELECT groupid FROM messages_spatial WHERE msgid = ?", id).Scan(&groups)
+		return groups
+	}
+	removals := func(id uint64) int64 {
+		var n int64
+		db.Raw("SELECT COUNT(*) FROM background_tasks WHERE task_type = 'freebie_alerts_remove' AND JSON_EXTRACT(data, '$.msgid') = ?", id).Scan(&n)
+		return n
+	}
+	assert.Len(t, inBrowse(only), 1, "the post starts in browse")
+	assert.Len(t, inBrowse(kept), 1, "the post starts in browse")
+
+	out := postMarkChecked(t, token, fmt.Sprintf(`{"groupid": %d, "reject": true, "ids": [%d, %d]}`, home, only, kept))
+	assert.Equal(t, float64(2), out["rejected"])
+
+	assert.Empty(t, inBrowse(only), "a pulled-back post with no live copy leaves browse at once")
+	assert.Equal(t, int64(1), removals(only), "and freebiealerts.app is told to drop it")
+	assert.Equal(t, []uint64{neighbour}, inBrowse(kept), "a post still live next door stays in browse, on that community")
+	assert.Equal(t, int64(0), removals(kept), "and stays on freebiealerts.app")
+}
+
 // One markchecked request names a bounded number of posts: a longer list is refused with a 400
 // before anything is read or written, whoever sends it.
 func TestMarkCheckedRefusesAnUnboundedIdList(t *testing.T) {
