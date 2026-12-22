@@ -20,7 +20,11 @@
 <script setup>
 import { ref, onMounted, watch } from 'vue'
 import { useMessageStore } from '~/stores/message'
-import { listInterested, removeInterested } from '~/composables/useInterested'
+import {
+  interestedChanges,
+  listInterested,
+  removeInterested,
+} from '~/composables/useInterested'
 import MyPostsInterestedRow from '~/components/MyPostsInterestedRow'
 
 // The posts the member marked "I'm interested" that are still open, newest first. Shown in the app
@@ -45,7 +49,7 @@ async function load() {
 }
 
 onMounted(load)
-watch(() => props.visit, load)
+watch([() => props.visit, interestedChanges], load)
 
 async function remove(id) {
   if (await removeInterested(id)) {

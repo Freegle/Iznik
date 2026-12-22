@@ -3,13 +3,18 @@ import { mount, flushPromises } from '@vue/test-utils'
 
 import MyPostsInterested from '~/components/MyPostsInterested.vue'
 
-const { mockList, mockRemove, mockFetch } = vi.hoisted(() => ({
-  mockList: vi.fn(),
-  mockRemove: vi.fn(),
-  mockFetch: vi.fn(),
-}))
+const { mockList, mockRemove, mockFetch, mockChanges } = vi.hoisted(() => {
+  const { ref } = require('vue')
+  return {
+    mockList: vi.fn(),
+    mockRemove: vi.fn(),
+    mockFetch: vi.fn(),
+    mockChanges: ref(0),
+  }
+})
 
 vi.mock('~/composables/useInterested', () => ({
+  interestedChanges: mockChanges,
   listInterested: (...a) => mockList(...a),
   removeInterested: (...a) => mockRemove(...a),
 }))
@@ -79,6 +84,18 @@ describe('MyPostsInterested', () => {
       '9',
       '7',
     ])
+  })
+
+  it('reads the list again when a post is marked elsewhere, for a member who comes Back', async () => {
+    mockList.mockResolvedValue([])
+    const w = mountIt()
+    await flushPromises()
+
+    mockList.mockResolvedValue([{ msgid: 9, open: true }])
+    mockChanges.value++
+    await flushPromises()
+
+    expect(w.find('[data-testid="interested-row-9"]').exists()).toBe(true)
   })
 
   it('removes a mark and drops its row', async () => {

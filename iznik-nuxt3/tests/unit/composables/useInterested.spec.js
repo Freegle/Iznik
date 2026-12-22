@@ -4,6 +4,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 
 import {
   useInterested,
+  interestedChanges,
   listInterested,
   removeInterested,
 } from '~/composables/useInterested'
@@ -61,6 +62,27 @@ describe('useInterested', () => {
     expect(mockState).toHaveBeenCalledWith(id)
     expect(i.showButton.value).toBe(true)
     expect(i.interested.value).toBe(false)
+  })
+
+  it('counts each mark and undo that worked, so that My Posts can read its list again', async () => {
+    const id = ++nextId
+    const before = interestedChanges.value
+    mockState.mockResolvedValue({ interested: false, eligible: true })
+    const i = use(id)
+    await flushPromises()
+    expect(interestedChanges.value).toBe(before)
+
+    mockSet.mockResolvedValue({ interested: true })
+    await i.mark()
+    expect(interestedChanges.value).toBe(before + 1)
+
+    mockSet.mockRejectedValue(new Error('refused'))
+    await i.undo()
+    expect(interestedChanges.value).toBe(before + 1)
+
+    mockSet.mockResolvedValue({ interested: false })
+    await i.undo()
+    expect(interestedChanges.value).toBe(before + 2)
   })
 
   it('shares one request between two users of the same post', async () => {
