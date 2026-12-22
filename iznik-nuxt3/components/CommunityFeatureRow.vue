@@ -22,7 +22,7 @@
     </span>
     <span class="feature-row__text">
       <span class="feature-row__title">{{ title }}</span>
-      <span v-if="when" class="feature-row__meta">
+      <span v-if="when" class="feature-row__meta feature-row__meta--when">
         <v-icon icon="clock" />
         <span>{{ when }}</span>
       </span>
@@ -35,12 +35,12 @@
   </button>
 </template>
 <script setup>
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
 // One item in a sidebar list of community events or volunteering: a picture, the title, when
 // and where. The whole row opens the details, so there is no separate button. The row's own
 // text is its accessible name, so a screen reader hears when and where too.
-defineProps({
+const props = defineProps({
   title: {
     type: String,
     required: true,
@@ -70,6 +70,14 @@ const emit = defineEmits(['open'])
 
 // A picture that fails to load falls back to the icon rather than an empty tile.
 const imageFailed = ref(false)
+
+// The owner can replace the picture from the details, so a new one gets its own chance.
+watch(
+  () => props.image?.ouruid || props.image?.path,
+  () => {
+    imageFailed.value = false
+  }
+)
 </script>
 <style scoped lang="scss">
 @import 'assets/css/_color-vars.scss';
@@ -154,6 +162,11 @@ const imageFailed = ref(false)
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+}
+
+// The place may be cut short in a narrow sidebar; the day and time may not.
+.feature-row__meta--when span {
+  white-space: normal;
 }
 
 .feature-row__chevron {
