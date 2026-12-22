@@ -235,7 +235,7 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 		if ReplyRefused(db, target, req.ID) {
 			return fiber.NewError(fiber.StatusForbidden, "User banned from group")
 		}
-		if ReplyGateBlocks(db, target) {
+		if ReplyGateBlocks(db, target, req.ID) {
 			return fiber.NewError(ReplyGateStatus, ReplyGateMessage)
 		}
 	}

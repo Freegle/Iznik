@@ -316,4 +316,76 @@ class FreegleNoticeTest extends TestCase
         $this->assertNotContains($message->id, $resolved);
         $this->assertNull($message->fresh()->deleted);
     }
+
+    public function test_a_chitchat_post_a_volunteer_hid_does_not_blame_members(): void
+    {
+        $author = $this->createTestUser();
+        $srid = (int) config('freegle.srid', 3857);
+        $id = DB::table('newsfeed')->insertGetId([
+            'type' => 'Message',
+            'userid' => $author->id,
+            'message' => 'A grumble',
+            'position' => DB::raw("ST_GeomFromText('POINT(0 0)', $srid)"),
+            'hidden' => now(),
+        ]);
+
+        $this->runTask(BackgroundTask::TASK_TELL_NEWSFEED_POSTER, ['newsfeedid' => $id, 'by' => 'volunteer']);
+
+        $notice = $this->notices($author)->last();
+        $this->assertStringContainsString('volunteer', $notice->message);
+        $this->assertStringNotContainsString('members reported', $notice->message);
+    }
+
+    public function test_a_reporter_of_two_posts_with_the_same_subject_is_answered_about_each(): void
+    {
+        $reporter = $this->createTestUser();
+        $old = now()->subDays(ReportResolutionService::ANSWER_AFTER_DAYS + 1);
+        foreach ([1, 2] as $n) {
+            $message = $this->createTestMessage($this->createTestUser(), ['subject' => 'OFFER: Sofa (Leeds)']);
+            $this->report($reporter, $message->id, $old);
+        }
+
+        app(ReportResolutionService::class)->resolvePending();
+
+        $this->assertCount(2, $this->notices($reporter));
+    }
+
+    public function test_an_edited_subject_does_not_answer_the_reporter_twice(): void
+    {
+        $reporter = $this->createTestUser();
+        $message = $this->createTestMessage($this->createTestUser(), ['subject' => 'OFFER: Sofa (Leeds)']);
+        $this->report($reporter, $message->id, now()->subDays(ReportResolutionService::ANSWER_AFTER_DAYS + 1));
+
+        app(ReportResolutionService::class)->resolvePending();
+        DB::table('messages')->where('id', $message->id)->update(['subject' => 'OFFER: Brown sofa (Leeds)']);
+        app(ReportResolutionService::class)->resolvePending();
+
+        $this->assertCount(1, $this->notices($reporter));
+    }
+
+    public function test_a_post_with_an_outcome_is_not_said_to_be_staying_up(): void
+    {
+        $reporter = $this->createTestUser();
+        $message = $this->createTestMessage($this->createTestUser());
+        DB::table('messages_outcomes')->insert(['msgid' => $message->id, 'outcome' => 'Taken', 'timestamp' => now()]);
+        $this->report($reporter, $message->id, now()->subDays(ReportResolutionService::ANSWER_AFTER_DAYS + 1));
+
+        app(ReportResolutionService::class)->resolvePending();
+
+        $this->assertCount(0, $this->notices($reporter));
+    }
+
+    public function test_accounts_linked_in_a_chain_count_as_one_person_whatever_the_order(): void
+    {
+        $a = $this->createTestUser();
+        $b = $this->createTestUser();
+        $c = $this->createTestUser();
+        DB::table('users_related')->insert([['user1' => $a->id, 'user2' => $b->id], ['user1' => $b->id, 'user2' => $c->id]]);
+        $method = new \ReflectionMethod(ReportResolutionService::class, 'distinctPeople');
+
+        foreach ([[$a, $c, $b], [$a, $b, $c], [$c, $a, $b]] as $order) {
+            $ids = collect(array_map(fn ($u) => $u->id, $order));
+            $this->assertSame(1, $method->invoke(app(ReportResolutionService::class), $ids));
+        }
+    }
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/user"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -27,7 +28,7 @@ type ModtoolsMessageItem struct {
 // ListMessagesMT handles GET /modtools/messages?filter=published|takendown&since=<hours>.
 // National moderator listing: one row per message, no groups, no queues. "published"
 // is posts currently live (messages.deleted IS NULL); "takendown" is posts the system
-// or a moderator has taken down (messages.deleted IS NOT NULL), with the reasons
+// or a moderator has taken down (deleted, collection Rejected), with the reasons
 // recorded by handleMessageTakeDown in messages.contentcheck_reasons. Newest first.
 func ListMessagesMT(c *fiber.Ctx) error {
 	myid := user.WhoAmI(c)
@@ -51,7 +52,9 @@ func ListMessagesMT(c *fiber.Ctx) error {
 		Where("arrival >= ?", time.Now().Add(-time.Duration(sinceHours)*time.Hour))
 
 	if filter == "takendown" {
-		q = q.Where("deleted IS NOT NULL")
+		// Only take-downs, which Restore can undo. Posts their owners deleted and posts a ban
+		// withdrew are not listed.
+		q = q.Where("deleted IS NOT NULL AND collection = ?", utils.COLLECTION_REJECTED)
 	} else {
 		filter = "published"
 		q = q.Where("deleted IS NULL")

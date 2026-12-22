@@ -9295,6 +9295,12 @@
           "type": "string",
           "x-go-name": "CTA_Text"
         },
+        "editedat": {
+          "description": "Editedat is when the content was last changed. An approval sends back the value it read\n(see PatchAdminRequest.Editedat).",
+          "type": "string",
+          "format": "date-time",
+          "x-go-name": "Editedat"
+        },
         "editprotected": {
           "type": "boolean",
           "x-go-name": "Editprotected"

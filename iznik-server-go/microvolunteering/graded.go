@@ -60,26 +60,37 @@ func DistinctPeople(db *gorm.DB, ids []uint64) int {
 		return len(ids)
 	}
 
+	// Every link that touches the list, so two accounts in the list linked only through one
+	// account outside it (A-X, X-C) are one person too. Links further out (A-X, X-Y, Y-C) are
+	// not followed: that would mean walking the whole link table.
 	var pairs []struct {
 		User1 uint64
 		User2 uint64
 	}
-	db.Table("users_related").Select("user1, user2").Where("user1 IN ? AND user2 IN ?", ids, ids).Scan(&pairs)
+	db.Table("users_related").Select("user1, user2").Where("user1 IN ? OR user2 IN ?", ids, ids).Scan(&pairs)
 
-	counted := map[uint64]bool{}
-	for _, id := range ids {
-		linked := false
-		for _, p := range pairs {
-			if (p.User1 == id && counted[p.User2]) || (p.User2 == id && counted[p.User1]) {
-				linked = true
-				break
-			}
+	// Union-find: linked accounts share a root, so the people are the distinct roots.
+	parent := map[uint64]uint64{}
+	var find func(uint64) uint64
+	find = func(x uint64) uint64 {
+		p, ok := parent[x]
+		if !ok || p == x {
+			parent[x] = x
+			return x
 		}
-		if !linked {
-			counted[id] = true
-		}
+		r := find(p)
+		parent[x] = r
+		return r
 	}
-	return len(counted)
+	for _, p := range pairs {
+		parent[find(p.User1)] = find(p.User2)
+	}
+
+	roots := map[uint64]bool{}
+	for _, id := range ids {
+		roots[find(id)] = true
+	}
+	return len(roots)
 }
 
 // Grade says whether a member's answer on a post agrees with the settled verdict. nil when

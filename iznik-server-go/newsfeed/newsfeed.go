@@ -1175,7 +1175,9 @@ func hideOnReports(db *gorm.DB, reporter uint64, newsfeedid uint64) {
 		return
 	}
 
+	by := "volunteer"
 	if !auth.IsModerator(reporter) && !canHidePost(reporter) {
+		by = "members"
 		var eligible []uint64
 		db.Table("newsfeed_reports nr").
 			Joins("INNER JOIN users u ON u.id = nr.userid AND u.deleted IS NULL AND u.banned IS NULL").
@@ -1193,9 +1195,10 @@ func hideOnReports(db *gorm.DB, reporter uint64, newsfeedid uint64) {
 		return
 	}
 
-	// Agreed with the batch: task_type tell_newsfeed_poster, data {newsfeedid}. The batch tells
-	// the poster in plain words that their post was hidden after reports.
-	if err := queue.QueueTask(queue.TaskTellNewsfeedPoster, map[string]interface{}{"newsfeedid": newsfeedid}); err != nil {
+	// Agreed with the batch: task_type tell_newsfeed_poster, data {newsfeedid, by}, where by is
+	// "members" (hidden on members' reports) or "volunteer" (a volunteer's report hid it). The
+	// batch tells the poster in plain words that their post was hidden and why.
+	if err := queue.QueueTask(queue.TaskTellNewsfeedPoster, map[string]interface{}{"newsfeedid": newsfeedid, "by": by}); err != nil {
 		stdlog.Printf("Failed to queue tell_newsfeed_poster for newsfeed %d: %v", newsfeedid, err)
 	}
 }

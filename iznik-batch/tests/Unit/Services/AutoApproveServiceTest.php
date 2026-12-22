@@ -76,8 +76,9 @@ class AutoApproveServiceTest extends TestCase
         $user = $this->createTestUser(['added' => now()->subHours(72)]);
 
         $message = $this->createTestMessage($user, [
-            'type' => 'Wanted',
-            'subject' => 'WANTED: Anything (TestLocation)',
+            'type' => 'Offer',
+            'subject' => 'OFFER: Various items (TestLocation)',
+            'textbody' => 'Collection only please.',
             'collection' => Message::COLLECTION_PENDING,
             'arrival' => now()->subHours(49),
             'contentcheck_checked_at' => now(),
@@ -91,6 +92,35 @@ class AutoApproveServiceTest extends TestCase
         $notices = $this->noticesTo($user->id);
         $this->assertCount(1, $notices);
         $this->assertStringContainsString(AutoApproveService::REASON_VAGUE, $notices[0]);
+    }
+
+    /** @dataProvider vagueButFine */
+    public function test_a_vague_subject_is_not_taken_down_when_the_post_says_what_it_is(string $type, string $subject, string $body): void
+    {
+        $user = $this->createTestUser(['added' => now()->subHours(72)]);
+        $message = $this->createTestMessage($user, [
+            'type' => $type,
+            'subject' => $subject,
+            'textbody' => $body,
+            'collection' => Message::COLLECTION_PENDING,
+            'arrival' => now()->subHours(49),
+            'contentcheck_checked_at' => now(),
+        ]);
+
+        $this->service->process();
+
+        $updated = Message::find($message->id);
+        $this->assertNull($updated->deleted);
+        $this->assertSame(Message::COLLECTION_APPROVED, $updated->collection);
+    }
+
+    public static function vagueButFine(): array
+    {
+        return [
+            'a wanted is never vague enough' => ['Wanted', 'WANTED: Anything for the garden (TestLocation)', ''],
+            'the body lists the items' => ['Offer', 'OFFER: Things for the garden (TestLocation)', 'Three plant pots, a hose and a trowel.'],
+            'misc with a list' => ['Offer', 'OFFER: Misc (TestLocation)', 'Kettle, toaster, two mugs and a lamp.'],
+        ];
     }
 
     public function test_an_offer_with_no_location_is_taken_down_not_approved_at_the_deadline(): void

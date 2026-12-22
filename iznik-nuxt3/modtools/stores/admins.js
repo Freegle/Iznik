@@ -50,16 +50,26 @@ export const useAdminsStore = defineStore('admins', {
     },
     async approve(params) {
       // Go API binds `pending` to *bool; a numeric 0 here yields 400.
-      await runHoldAware(
-        () =>
-          api(this.config).admins.patch({
-            id: params.id,
-            pending: false,
-            // A test of exactly this content, unless it is an unedited suggested copy.
-            testtoken: params.testtoken,
-          }),
-        () => this.fetch({ id: params.id })
-      )
+      try {
+        await runHoldAware(
+          () =>
+            api(this.config).admins.patch({
+              id: params.id,
+              pending: false,
+              // A test of exactly this content, unless it is an unedited suggested copy.
+              testtoken: params.testtoken,
+              // The version the approver read. The server refuses (409) if it has changed.
+              editedat: params.editedat,
+            }),
+          () => this.fetch({ id: params.id })
+        )
+      } catch (e) {
+        // Refused because it changed: load the current version so it can be read again.
+        if (e?.response?.status === 409 && !e?.response?.data?.heldby) {
+          await this.fetch({ id: params.id })
+        }
+        throw e
+      }
       await this.fetch({ id: params.id })
     },
     async edit(params) {

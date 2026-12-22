@@ -745,3 +745,208 @@ func TestRF_LinkedAccountsAreOneVoice(t *testing.T) {
 	vote(other)
 	assert.Equal(t, "Approve", microvolunteering.SettledVerdict(db, msgID, asked))
 }
+
+// --- Second review ---
+
+// A moderator deleting somebody else's post takes it down: a reason, the poster told, and a way back.
+func TestRF_ModeratorDeleteIsATakeDown(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("rf_moddel")
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+	_, modToken := CreateTestSession(t, modID)
+	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	_, posterToken := CreateTestSession(t, posterID)
+	msgID := CreateTestMessage(t, posterID, "OFFER: moddel "+prefix, 55.9533, -3.1883)
+
+	s, _ := rfRequest(t, "DELETE", fmt.Sprintf("/api/message/%d", msgID), modToken, nil)
+	assert.Equal(t, 200, s)
+
+	var row struct {
+		Collection          string
+		ContentcheckReasons *string
+	}
+	db.Raw("SELECT collection, contentcheck_reasons FROM messages WHERE id = ?", msgID).Scan(&row)
+	assert.Equal(t, utils.COLLECTION_REJECTED, row.Collection)
+	assert.NotNil(t, row.ContentcheckReasons)
+
+	var told int64
+	db.Raw("SELECT COUNT(*) FROM background_tasks WHERE task_type = 'tell_poster' AND JSON_EXTRACT(data, '$.msgid') = ? AND JSON_UNQUOTE(JSON_EXTRACT(data, '$.action')) = 'TakeDown'", msgID).Scan(&told)
+	assert.Equal(t, int64(1), told, "the poster is told")
+
+	s, _ = rfRequest(t, "PATCH", "/api/message", modToken, map[string]interface{}{"id": msgID, "action": "Restore"})
+	assert.Equal(t, 200, s, "and it can be restored")
+
+	// A poster deleting their own post is not a take-down.
+	own := CreateTestMessage(t, posterID, "OFFER: own "+prefix, 55.9533, -3.1883)
+	s, _ = rfRequest(t, "DELETE", fmt.Sprintf("/api/message/%d", own), posterToken, nil)
+	assert.Equal(t, 200, s)
+	var c string
+	db.Raw("SELECT collection FROM messages WHERE id = ?", own).Scan(&c)
+	assert.Equal(t, utils.COLLECTION_APPROVED, c)
+}
+
+// Restore also puts a held (Pending) post up early, but not one that is deleted.
+func TestRF_RestorePutsAPendingPostUp(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("rf_restpend")
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+	_, modToken := CreateTestSession(t, modID)
+	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+
+	held := CreateTestMessage(t, posterID, "OFFER: held "+prefix, 55.9533, -3.1883)
+	db.Exec("UPDATE messages SET collection = ? WHERE id = ?", utils.COLLECTION_PENDING, held)
+	s, _ := rfRequest(t, "PATCH", "/api/message", modToken, map[string]interface{}{"id": held, "action": "Restore"})
+	assert.Equal(t, 200, s)
+	var c string
+	db.Raw("SELECT collection FROM messages WHERE id = ?", held).Scan(&c)
+	assert.Equal(t, utils.COLLECTION_APPROVED, c)
+
+	gone := CreateTestMessage(t, posterID, "OFFER: gone "+prefix, 55.9533, -3.1883)
+	db.Exec("UPDATE messages SET collection = ?, deleted = NOW() WHERE id = ?", utils.COLLECTION_PENDING, gone)
+	s, _ = rfRequest(t, "PATCH", "/api/message", modToken, map[string]interface{}{"id": gone, "action": "Restore"})
+	assert.Equal(t, 400, s)
+}
+
+// The Taken down list holds only posts that were taken down.
+func TestRF_TakenDownListIsOnlyTakeDowns(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("rf_tdlist")
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+	_, modToken := CreateTestSession(t, modID)
+	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+
+	down := CreateTestMessage(t, posterID, "OFFER: down "+prefix, 55.9533, -3.1883)
+	s, _ := rfRequest(t, "PATCH", "/api/message", modToken, map[string]interface{}{"id": down, "action": "TakeDown"})
+	assert.Equal(t, 200, s)
+	own := CreateTestMessage(t, posterID, "OFFER: own "+prefix, 55.9533, -3.1883)
+	db.Exec("UPDATE messages SET deleted = NOW() WHERE id = ?", own)
+
+	s, out := rfRequest(t, "GET", "/api/modtools/messages?filter=takendown&since=1", modToken, nil)
+	assert.Equal(t, 200, s)
+	ids := map[uint64]bool{}
+	if list, ok := out["messages"].([]interface{}); ok {
+		for _, m := range list {
+			ids[uint64(m.(map[string]interface{})["id"].(float64))] = true
+		}
+	}
+	assert.True(t, ids[down], "a taken-down post is listed")
+	assert.False(t, ids[own], "a post its owner deleted is not")
+}
+
+// Linked accounts count as one person however the links run, including through an account that
+// is not itself in the list.
+func TestRF_DistinctPeopleFollowsChains(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("rf_people")
+	a := CreateTestUser(t, prefix+"_a", utils.SYSTEMROLE_USER)
+	b := CreateTestUser(t, prefix+"_b", utils.SYSTEMROLE_USER)
+	c := CreateTestUser(t, prefix+"_c", utils.SYSTEMROLE_USER)
+	x := CreateTestUser(t, prefix+"_x", utils.SYSTEMROLE_USER)
+	d := CreateTestUser(t, prefix+"_d", utils.SYSTEMROLE_USER)
+	link := func(u, v uint64) {
+		db.Exec("INSERT INTO users_related (user1, user2, notified) VALUES (?, ?, 0)", u, v)
+	}
+
+	link(a, b)
+	link(b, c)
+	assert.Equal(t, 1, microvolunteering.DistinctPeople(db, []uint64{a, b, c}))
+	assert.Equal(t, 1, microvolunteering.DistinctPeople(db, []uint64{a, c, b}))
+	assert.Equal(t, 2, microvolunteering.DistinctPeople(db, []uint64{a, c, d}), "a and c are linked through b")
+
+	link(d, x)
+	link(x, a)
+	assert.Equal(t, 1, microvolunteering.DistinctPeople(db, []uint64{d, a}), "linked through an account outside the list")
+}
+
+// An approval carries what the approver saw: the ADMIN's editedat as GET returned it.
+func TestRF_AdminApprovalMustMatchWhatWasRead(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("rf_admsaw")
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+	_, modToken := CreateTestSession(t, modID)
+
+	id := createTestAdmin(t, modID, "Saw "+prefix)
+	t.Cleanup(func() { db.Exec("DELETE FROM admins WHERE id = ?", id) })
+	db.Exec("UPDATE admins SET pending = 1 WHERE id = ?", id)
+
+	pending := func() int {
+		var p int
+		db.Raw("SELECT pending FROM admins WHERE id = ?", id).Scan(&p)
+		return p
+	}
+	readEditedat := func() interface{} {
+		s, out := rfRequest(t, "GET", fmt.Sprintf("/api/modtools/admin/%d", id), modToken, nil)
+		assert.Equal(t, 200, s)
+		if a, ok := out["admin"].(map[string]interface{}); ok {
+			return a["editedat"]
+		}
+		return out["editedat"]
+	}
+
+	// Never edited: approval without editedat still works.
+	s, _ := rfRequest(t, "PATCH", "/api/modtools/admin", modToken, map[string]interface{}{"id": id, "pending": false})
+	assert.Equal(t, 200, s)
+	db.Exec("UPDATE admins SET pending = 1, editedat = NULL WHERE id = ?", id)
+
+	// Somebody edits it after the approver read it.
+	seen := readEditedat()
+	assert.Nil(t, seen)
+	s, _ = rfRequest(t, "PATCH", "/api/modtools/admin", modToken, map[string]interface{}{"id": id, "text": "Changed behind their back"})
+	assert.Equal(t, 200, s)
+
+	s, out := rfRequest(t, "PATCH", "/api/modtools/admin", modToken, map[string]interface{}{"id": id, "pending": false, "editedat": seen})
+	assert.Equal(t, 409, s, "the approver read an older version")
+	assert.Equal(t, "This ADMIN has been changed. Please read it again before you approve it.", out["message"])
+	assert.Equal(t, 1, pending())
+
+	s, _ = rfRequest(t, "PATCH", "/api/modtools/admin", modToken, map[string]interface{}{"id": id, "pending": false})
+	assert.Equal(t, 409, s, "an edited ADMIN needs editedat to be approved")
+
+	current := readEditedat()
+	assert.NotNil(t, current)
+	s, _ = rfRequest(t, "PATCH", "/api/modtools/admin", modToken, map[string]interface{}{"id": id, "pending": false, "editedat": current})
+	assert.Equal(t, 200, s)
+	assert.Equal(t, 0, pending())
+}
+
+// Replying again to a post already replied to today does not ask the question again.
+func TestRF_ReplyGateIsAboutNewPosts(t *testing.T) {
+	t.Setenv("REPLY_GATE_AFTER", "2")
+	prefix := uniquePrefix("rf_gatesame")
+	f := setupReplyGate(t, prefix)
+	priorReply(t, f, prefix, 0)
+	settledPost(t, f, prefix, "Approve", microvolunteering.ApprovalQuorum)
+
+	msgID, chatID := postAndRoom(t, f, prefix, 1)
+	assert.Equal(t, 200, sendInterested(t, f, chatID, msgID), "the second post of the day is free")
+	assert.Equal(t, 200, sendInterested(t, f, chatID, msgID), "a second message about the same post is not a new reply")
+
+	other, otherChat := postAndRoom(t, f, prefix, 2)
+	assert.Equal(t, 428, sendInterested(t, f, otherChat, other), "a third post needs a pass")
+}
+
+// The poster is told who hid their ChitChat post.
+func TestRF_NewsfeedTellSaysWhoHidIt(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("rf_nfby")
+	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	byMembers := CreateTestNewsfeed(t, posterID, 52.2, -0.1, "Members "+prefix)
+	byVolunteer := CreateTestNewsfeed(t, posterID, 52.2, -0.1, "Volunteer "+prefix)
+
+	for _, n := range []string{"r1", "r2"} {
+		id := CreateTestUser(t, prefix+"_"+n, utils.SYSTEMROLE_USER)
+		_, tok := CreateTestSession(t, id)
+		rfReportNewsfeed(t, tok, byMembers)
+	}
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+	_, modToken := CreateTestSession(t, modID)
+	rfReportNewsfeed(t, modToken, byVolunteer)
+
+	by := func(nf uint64) string {
+		var s string
+		db.Raw("SELECT JSON_UNQUOTE(JSON_EXTRACT(data, '$.by')) FROM background_tasks WHERE task_type = 'tell_newsfeed_poster' AND JSON_EXTRACT(data, '$.newsfeedid') = ?", nf).Scan(&s)
+		return s
+	}
+	assert.Equal(t, "members", by(byMembers))
+	assert.Equal(t, "volunteer", by(byVolunteer))
+}

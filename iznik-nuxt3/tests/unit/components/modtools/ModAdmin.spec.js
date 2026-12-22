@@ -286,8 +286,28 @@ describe('ModAdmin', () => {
       expect(mockAdminsStore.approve).toHaveBeenCalledWith({
         id: 1,
         testtoken: null,
+        editedat: null,
       })
       expect(mockCheckWork).toHaveBeenCalledWith(true)
+    })
+
+    it('approves the version it showed, by sending its editedat', async () => {
+      const wrapper = mountComponent({}, { editedat: '2026-12-22T10:00:00Z' })
+      await wrapper.vm.approve()
+      expect(mockAdminsStore.approve).toHaveBeenCalledWith(
+        expect.objectContaining({ editedat: '2026-12-22T10:00:00Z' })
+      )
+    })
+
+    it('says so when the ADMIN changed after it was read', async () => {
+      const changed =
+        'This ADMIN has been changed. Please read it again before you approve it.'
+      mockAdminsStore.approve.mockRejectedValueOnce({
+        response: { status: 409, data: { message: changed } },
+      })
+      const wrapper = mountComponent({ open: true })
+      await wrapper.vm.approve()
+      expect(wrapper.vm.saveError).toBe(changed)
     })
   })
 
@@ -532,6 +552,7 @@ describe('ModAdmin', () => {
       expect(mockAdminsStore.approve).toHaveBeenCalledWith({
         id: 1,
         testtoken: 'test-token',
+        editedat: null,
       })
     })
 
@@ -612,6 +633,7 @@ describe('ModAdmin', () => {
       expect(mockAdminsStore.approve).toHaveBeenCalledWith({
         id: 1,
         testtoken: null,
+        editedat: null,
       })
     })
 

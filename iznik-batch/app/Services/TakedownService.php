@@ -223,4 +223,23 @@ class TakedownService
             ->where('chat_messages.message', $text)
             ->exists();
     }
+
+    /**
+     * Whether Freegle has already told this member, about this post, something ending in
+     * $ending. Matched on the post, the sender and the member's own chat rather than on the
+     * wording, which carries a subject that can change or be shared by another post.
+     */
+    public function alreadyToldAbout(int $userId, int $msgid, string $ending): bool
+    {
+        $freegle = app(FreegleUserService::class)->userId();
+
+        return $freegle !== null && DB::table('chat_messages')
+            ->join('chat_rooms', 'chat_rooms.id', '=', 'chat_messages.chatid')
+            ->where('chat_rooms.user1', $userId)
+            ->where('chat_rooms.chattype', ChatRoom::TYPE_USER2MOD)
+            ->where('chat_messages.userid', $freegle)
+            ->where('chat_messages.refmsgid', $msgid)
+            ->where('chat_messages.message', 'like', '%'.addcslashes($ending, '%_\\'))
+            ->exists();
+    }
 }

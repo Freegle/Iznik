@@ -62,10 +62,22 @@ func repliesToday(db *gorm.DB, userid uint64) int64 {
 	return n
 }
 
-// ReplyGateBlocks says whether this reply must wait for a graded pass.
-func ReplyGateBlocks(db *gorm.DB, userid uint64) bool {
+// ReplyGateBlocks says whether this reply to msgid must wait for a graded pass. The gate is
+// about new posts: a member who already replied to this post in the window (a second message,
+// or changed picks on a bulk offer) is not asked again.
+func ReplyGateBlocks(db *gorm.DB, userid uint64, msgid uint64) bool {
 	after := ReplyGateAfter()
 	if after == 0 {
+		return false
+	}
+	var already int64
+	db.Table("chat_messages").
+		Joins("INNER JOIN chat_rooms ON chat_rooms.id = chat_messages.chatid").
+		Where("chat_messages.userid = ? AND chat_messages.type = ? AND chat_messages.refmsgid = ? "+
+			"AND chat_rooms.chattype = ? AND chat_messages.date >= DATE_SUB(NOW(), INTERVAL 24 HOUR)",
+			userid, utils.CHAT_MESSAGE_INTERESTED, msgid, utils.CHAT_TYPE_USER2USER).
+		Count(&already)
+	if already > 0 {
 		return false
 	}
 	if repliesToday(db, userid) < int64(after) {

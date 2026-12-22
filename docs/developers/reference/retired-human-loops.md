@@ -48,8 +48,8 @@ Two things run through every row:
 | Watched queue counts and answered chase mails | Nothing to chase | Queues, badge counts and chase mails are gone. ModTools' home page lists what a volunteer could add to today | Volunteers do not know where they would help | An optional daily "things you could help with" mail that the site does not depend on being read |
 | Micro-volunteering verdicts fed a moderator's decision | Verdicts grade the reply gate | Settled verdicts are the answer key for the graded task | None worth naming | |
 
-A post the wait would not approve gets an answer, not more waiting. One that does not say what the item
-is, or has no location, is taken down with what to put right. For a missing location the poster is asked
+A post the wait would not approve gets an answer, not more waiting. An Offer that does not say what the
+item is, in its title or its text, or a post with no location, is taken down with what to put right. For a missing location the poster is asked
 for a postcode first.
 
 ## What can still wait for a person

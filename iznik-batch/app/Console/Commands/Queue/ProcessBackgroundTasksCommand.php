@@ -356,8 +356,8 @@ class ProcessBackgroundTasksCommand extends Command
     }
 
     /**
-     * Members reported a ChitChat post and it was hidden. Tell its author, as a post's
-     * poster is told.
+     * A ChitChat post was hidden, after members' reports or by a volunteer. Tell its author,
+     * as a post's poster is told, saying which.
      */
     protected function handleTellNewsfeedPoster(array $data): void
     {
@@ -373,9 +373,14 @@ class ProcessBackgroundTasksCommand extends Command
         $text = trim((string) $item->message);
         $quote = mb_strlen($text) > 60 ? mb_substr($text, 0, 57).'...' : $text;
 
+        // by: "members" (it reached the report quorum) or "volunteer"; older payloads have none.
+        $because = ($data['by'] ?? 'members') === 'volunteer'
+            ? 'because a volunteer felt it was not right for ChitChat'
+            : 'because other members reported it';
+
         app(TakedownService::class)->tell(
             (int) $item->userid,
-            "We've hidden your ChitChat post \"{$quote}\" because other members reported it. "
+            "We've hidden your ChitChat post \"{$quote}\" {$because}. "
             ."Please keep ChitChat friendly and about freegling. If you think this is wrong, reply here."
         );
     }

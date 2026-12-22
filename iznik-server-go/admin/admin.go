@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Admin struct {
@@ -40,6 +42,9 @@ type Admin struct {
 	Essential     bool       `json:"essential"`
 	Template      *string    `json:"template"`
 	Editprotected bool       `json:"editprotected"`
+	// Editedat is when the content was last changed. An approval sends back the value it read
+	// (see PatchAdminRequest.Editedat).
+	Editedat *time.Time `json:"editedat"`
 	// Who it goes to. National sends to every member and only Support or Admin may set it.
 	// Otherwise it goes to members within reachmiles of lat/lng, and with neither, to nobody.
 	National     bool     `json:"national"`
@@ -60,7 +65,7 @@ type AdminUser struct {
 
 // adminColumns are the admins columns returned to moderators. V1's Admin publicatts.
 const adminColumns = "id, createdby, subject, text, mjml, ctatext, ctalink, created, complete, heldby, heldat, " +
-	"pending, parentid, activeonly, sendafter, essential, template, editprotected, national, lat, lng, reachminutes, reachmiles"
+	"pending, parentid, activeonly, sendafter, essential, template, editprotected, editedat, national, lat, lng, reachminutes, reachmiles"
 
 // addUnedited marks the copies of suggested ADMINs that are still exactly as suggested.
 func addUnedited(db *gorm.DB, admins []Admin) {
@@ -203,7 +208,7 @@ func ListAdmins(c *fiber.Ctx) error {
 	// `pending` flag.
 	tx := db.Table("admins a").Select("a.id, a.createdby, a.subject, a.text, a.mjml, a.ctatext, " +
 		"a.ctalink, a.created, a.complete, a.heldby, a.heldat, a.pending, a.parentid, a.activeonly, " +
-		"a.sendafter, a.essential, a.template, a.editprotected")
+		"a.sendafter, a.essential, a.template, a.editprotected, a.editedat")
 
 	if pendingParam == "true" {
 		tx = tx.Where("a.pending = 1")
@@ -450,6 +455,35 @@ type PatchAdminRequest struct {
 	// TestToken is what a Test returned. Approving (pending false) an ADMIN with an MJML version needs
 	// one for exactly the content being approved, unless it is a copy of a suggestion nobody edited.
 	TestToken string `json:"testtoken,omitempty"`
+	// Editedat is the ADMIN's editedat as the approver read it (null when it was never edited).
+	// Approving needs it to match, so nobody approves text they have not seen.
+	Editedat *string `json:"editedat,omitempty"`
+}
+
+// errAdminHeld and errAdminChanged stop the PATCH transaction; the handler writes the answer.
+var (
+	errAdminHeld    = errors.New("held by another moderator")
+	errAdminChanged = errors.New("changed since read")
+)
+
+// adminChangedMessage is what an approver is told when the ADMIN changed after they read it.
+const adminChangedMessage = "This ADMIN has been changed. Please read it again before you approve it."
+
+// sawCurrent says whether the editedat an approver sent is the stored one. An ADMIN never
+// edited matches a missing or null value; an edited one needs the same second.
+func sawCurrent(sent *string, stored *time.Time) bool {
+	if stored == nil {
+		return sent == nil || *sent == ""
+	}
+	if sent == nil {
+		return false
+	}
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05"} {
+		if t, err := time.Parse(layout, *sent); err == nil {
+			return t.Unix() == stored.Unix()
+		}
+	}
+	return false
 }
 
 // approvedContent is what an ADMIN will send once this PATCH is applied: the saved content with
@@ -541,14 +575,6 @@ func PatchAdmin(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "id is required")
 	}
 
-	db := database.DBConn
-
-	// Editing or completing an admin message another mod is holding is exactly the
-	// case the hold exists to prevent.
-	if holder, name := adminHeldByAnother(db, req.ID, myid); holder != 0 {
-		return heldByAnotherResponse(c, holder, name)
-	}
-
 	// Validate sendafter before changing anything. V1 allowed it to be set by PATCH; null or ""
 	// clears it.
 	var sendafterVal interface{}
@@ -580,128 +606,167 @@ func PatchAdmin(c *fiber.Ctx) error {
 		}
 	}
 
-	// An ADMIN with an MJML version does not go to members until somebody has seen a test of
-	// exactly what will be sent: designed email is easy to get wrong in ways the text never is.
-	// Text-only ADMINs, and copies of a suggested ADMIN that nobody has changed, need no test.
-	if req.Pending != nil && !*req.Pending {
-		content := approvedContent(db, req)
-		unedited := !contentChanges(req) && uneditedCopies(db, []uint64{req.ID})[req.ID]
-		if strings.TrimSpace(content.Mjml) != "" && !unedited && !testTokenValid(req.TestToken, myid, content) {
-			return fiber.NewError(fiber.StatusBadRequest,
-				"This ADMIN has a designed (MJML) version, so send a test of it before approving it. Any change after the test needs a new test.")
+	// Everything that reads the ADMIN and writes it runs under a lock on its row, so an edit
+	// and an approval sent at the same time cannot interleave: the approval either sees the
+	// edit (and is refused) or goes first.
+	var holder uint64
+	var holderName string
+	err := database.DBConn.Transaction(func(db *gorm.DB) error {
+		var locked uint64
+		db.Table("admins").Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", req.ID).Scan(&locked)
+		if locked == 0 {
+			return fiber.NewError(fiber.StatusNotFound, "ADMIN not found")
 		}
-	}
 
-	var stored struct {
-		National     bool
-		Lat          *float64
-		Lng          *float64
-		Reachminutes *int
-		Sendafter    *string
-		Pending      bool
-	}
-	db.Table("admins").
-		Select("national, lat, lng, reachminutes, DATE_FORMAT(sendafter, '%Y-%m-%d %H:%i:%s') AS sendafter, pending").
-		Where("id = ?", req.ID).Scan(&stored)
-
-	// Sending to the whole country is for Support and Admin, as an ADMIN with no community was
-	// when there were communities. So is any change to one that goes to the whole country:
-	// otherwise a moderator could rewrite it after Support approved it.
-	if ((req.National != nil && *req.National) || stored.National) && !auth.IsAdminOrSupport(myid) {
-		return fiber.NewError(fiber.StatusForbidden, "Only Support or Admin can change an ADMIN to the whole country")
-	}
-
-	// An approved ADMIN whose content, link, audience or send time changes goes back to pending,
-	// so it is approved again (and, with a designed version, tested again) before it is sent.
-	// The same request may approve it again, and then the checks below apply.
-	// A request that sends the same values again changes nothing and leaves it approved.
-	floatChanged := func(in, was *float64) bool { return in != nil && (was == nil || *in != *was) }
-	sendafterChanged := false
-	if sendafterSet {
-		was := ""
-		if stored.Sendafter != nil {
-			was = *stored.Sendafter
+		// Editing or completing an admin message another mod is holding is exactly the
+		// case the hold exists to prevent.
+		if holder, holderName = adminHeldByAnother(db, req.ID, myid); holder != 0 {
+			return errAdminHeld
 		}
-		now, _ := sendafterVal.(string)
-		sendafterChanged = now != was
-	}
-	changed := approvedContent(db, req) != storedContent(db, req.ID) ||
-		(req.National != nil && *req.National != stored.National) ||
-		floatChanged(req.Lat, stored.Lat) || floatChanged(req.Lng, stored.Lng) ||
-		(req.Reachminutes != nil && (stored.Reachminutes == nil || *req.Reachminutes != *stored.Reachminutes)) ||
-		sendafterChanged
-	if !stored.Pending && req.Pending == nil && changed {
-		back := true
-		req.Pending = &back
-	}
 
-	if req.Pending != nil && !*req.Pending {
-		national := stored.National
+		// An ADMIN with an MJML version does not go to members until somebody has seen a test of
+		// exactly what will be sent: designed email is easy to get wrong in ways the text never is.
+		// Text-only ADMINs, and copies of a suggested ADMIN that nobody has changed, need no test.
+		if req.Pending != nil && !*req.Pending {
+			content := approvedContent(db, req)
+			unedited := !contentChanges(req) && uneditedCopies(db, []uint64{req.ID})[req.ID]
+			if strings.TrimSpace(content.Mjml) != "" && !unedited && !testTokenValid(req.TestToken, myid, content) {
+				return fiber.NewError(fiber.StatusBadRequest,
+					"This ADMIN has a designed (MJML) version, so send a test of it before approving it. Any change after the test needs a new test.")
+			}
+		}
+
+		var stored struct {
+			National     bool
+			Lat          *float64
+			Lng          *float64
+			Reachminutes *int
+			Sendafter    *string
+			Pending      bool
+			Editedat     *time.Time
+		}
+		db.Table("admins").
+			Select("national, lat, lng, reachminutes, DATE_FORMAT(sendafter, '%Y-%m-%d %H:%i:%s') AS sendafter, pending, editedat").
+			Where("id = ?", req.ID).Scan(&stored)
+
+		// An approval is of the version the approver read. If the ADMIN was edited since, they
+		// read it again first.
+		if req.Pending != nil && !*req.Pending && !sawCurrent(req.Editedat, stored.Editedat) {
+			return errAdminChanged
+		}
+
+		// Sending to the whole country is for Support and Admin, as an ADMIN with no community was
+		// when there were communities. So is any change to one that goes to the whole country:
+		// otherwise a moderator could rewrite it after Support approved it.
+		if ((req.National != nil && *req.National) || stored.National) && !auth.IsAdminOrSupport(myid) {
+			return fiber.NewError(fiber.StatusForbidden, "Only Support or Admin can change an ADMIN to the whole country")
+		}
+
+		// An approved ADMIN whose content, link, audience or send time changes goes back to pending,
+		// so it is approved again (and, with a designed version, tested again) before it is sent.
+		// The same request may approve it again, and then the checks below apply.
+		// A request that sends the same values again changes nothing and leaves it approved.
+		floatChanged := func(in, was *float64) bool { return in != nil && (was == nil || *in != *was) }
+		sendafterChanged := false
+		if sendafterSet {
+			was := ""
+			if stored.Sendafter != nil {
+				was = *stored.Sendafter
+			}
+			now, _ := sendafterVal.(string)
+			sendafterChanged = now != was
+		}
+		changed := approvedContent(db, req) != storedContent(db, req.ID) ||
+			(req.National != nil && *req.National != stored.National) ||
+			floatChanged(req.Lat, stored.Lat) || floatChanged(req.Lng, stored.Lng) ||
+			(req.Reachminutes != nil && (stored.Reachminutes == nil || *req.Reachminutes != *stored.Reachminutes)) ||
+			sendafterChanged
+		if !stored.Pending && req.Pending == nil && changed {
+			back := true
+			req.Pending = &back
+		}
+
+		if req.Pending != nil && !*req.Pending {
+			national := stored.National
+			if req.National != nil {
+				national = *req.National
+			}
+			if national && !auth.IsAdminOrSupport(myid) {
+				return fiber.NewError(fiber.StatusForbidden, "Only Support or Admin can approve an ADMIN to the whole country")
+			}
+			if !national && stored.Lat == nil && req.Lat == nil {
+				return fiber.NewError(fiber.StatusBadRequest, "Choose who this ADMIN goes to before approving it")
+			}
+		}
+
 		if req.National != nil {
-			national = *req.National
+			db.Table("admins").Where("id = ?", req.ID).Update("national", *req.National)
 		}
-		if national && !auth.IsAdminOrSupport(myid) {
-			return fiber.NewError(fiber.StatusForbidden, "Only Support or Admin can approve an ADMIN to the whole country")
+		if req.Lat != nil || req.Lng != nil || req.Reachminutes != nil {
+			if err := localreach.Update(db, "admins", "createdby", req.ID, req.Lat, req.Lng, req.Reachminutes); err != nil {
+				return err
+			}
 		}
-		if !national && stored.Lat == nil && req.Lat == nil {
-			return fiber.NewError(fiber.StatusBadRequest, "Choose who this ADMIN goes to before approving it")
-		}
-	}
 
-	if req.National != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("national", *req.National)
-	}
-	if req.Lat != nil || req.Lng != nil || req.Reachminutes != nil {
-		if err := localreach.Update(db, "admins", "createdby", req.ID, req.Lat, req.Lng, req.Reachminutes); err != nil {
-			return err
+		if req.Subject != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("subject", *req.Subject)
 		}
-	}
-
-	if req.Subject != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("subject", *req.Subject)
-	}
-	if req.Text != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("text", *req.Text)
-	}
-	if req.Mjml != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("mjml", nilIfBlank(req.Mjml))
-	}
-	if req.Complete != nil {
-		// Completing is terminal, so drop the hold with it. Leaving it set pinned the
-		// message as "Held" indefinitely, so it stayed locked to a mod who had already
-		// finished with it and only a manual Release cleared it.
-		db.Table("admins").Where("id = ?", req.ID).
-			Updates(map[string]interface{}{"complete": gorm.Expr("NOW()"), "heldby": gorm.Expr("NULL")})
-	}
-	if req.Pending != nil {
-		var val int
-		if *req.Pending {
-			val = 1
+		if req.Text != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("text", *req.Text)
 		}
-		db.Table("admins").Where("id = ?", req.ID).Update("pending", val)
-	}
-	if req.CTA_Text != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("ctatext", *req.CTA_Text)
-	}
-	if req.CTA_Link != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("ctalink", *req.CTA_Link)
-	}
-	if req.Essential != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("essential", *req.Essential)
-	}
-	if req.Template != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("template", *req.Template)
-	}
-	if req.Editprotected != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("editprotected", *req.Editprotected)
-	}
-	if sendafterSet {
-		db.Table("admins").Where("id = ?", req.ID).Update("sendafter", sendafterVal)
-	}
+		if req.Mjml != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("mjml", nilIfBlank(req.Mjml))
+		}
+		if req.Complete != nil {
+			// Completing is terminal, so drop the hold with it. Leaving it set pinned the
+			// message as "Held" indefinitely, so it stayed locked to a mod who had already
+			// finished with it and only a manual Release cleared it.
+			db.Table("admins").Where("id = ?", req.ID).
+				Updates(map[string]interface{}{"complete": gorm.Expr("NOW()"), "heldby": gorm.Expr("NULL")})
+		}
+		if req.Pending != nil {
+			var val int
+			if *req.Pending {
+				val = 1
+			}
+			db.Table("admins").Where("id = ?", req.ID).Update("pending", val)
+		}
+		if req.CTA_Text != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("ctatext", *req.CTA_Text)
+		}
+		if req.CTA_Link != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("ctalink", *req.CTA_Link)
+		}
+		if req.Essential != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("essential", *req.Essential)
+		}
+		if req.Template != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("template", *req.Template)
+		}
+		if req.Editprotected != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("editprotected", *req.Editprotected)
+		}
+		if sendafterSet {
+			db.Table("admins").Where("id = ?", req.ID).Update("sendafter", sendafterVal)
+		}
 
-	// Track who edited and when.
-	db.Table("admins").Where("id = ?", req.ID).
-		Updates(map[string]interface{}{"editedat": gorm.Expr("NOW()"), "editedby": myid})
+		// Track who changed the content and when. Approving, completing or protecting it is
+		// not an edit, so it leaves editedat as the approver read it.
+		if changed {
+			db.Table("admins").Where("id = ?", req.ID).
+				Updates(map[string]interface{}{"editedat": gorm.Expr("NOW()"), "editedby": myid})
+		}
+		return nil
+	})
+
+	switch {
+	case errors.Is(err, errAdminHeld):
+		return heldByAnotherResponse(c, holder, holderName)
+	case errors.Is(err, errAdminChanged):
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"ret": 409, "status": adminChangedMessage, "message": adminChangedMessage})
+	case err != nil:
+		return err
+	}
 
 	return c.JSON(fiber.Map{"success": true})
 }

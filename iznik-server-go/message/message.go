@@ -3142,12 +3142,16 @@ func handleMessageRestore(c *fiber.Ctx, myid uint64, msgid uint64) error {
 		return fiber.NewError(fiber.StatusNotFound, "Message not found")
 	}
 
-	// Restore undoes a take-down, and nothing else. A post its poster deleted, or one a ban or
-	// an account deletion removed, stays gone: restoring it would overrule the poster or the ban.
+	// Restore undoes a take-down (collection Rejected), or puts a held post (Pending, not
+	// deleted) up early. A post its poster deleted, or one a ban or an account deletion
+	// removed, stays gone: restoring it would overrule the poster or the ban. So does any post
+	// whose poster is now banned or deleted.
 	var posterGone int64
 	db.Table("users").Where("id = ? AND (banned IS NOT NULL OR deleted IS NOT NULL)", m.Fromuser).Count(&posterGone)
-	if m.Collection != utils.COLLECTION_REJECTED || posterGone > 0 {
-		return fiber.NewError(fiber.StatusBadRequest, "Only a post that was taken down can be restored")
+	restorable := m.Collection == utils.COLLECTION_REJECTED ||
+		(m.Collection == utils.COLLECTION_PENDING && m.Deleted == nil)
+	if !restorable || posterGone > 0 {
+		return fiber.NewError(fiber.StatusBadRequest, "Only a post that was taken down or is waiting to go up can be restored")
 	}
 
 	wasDeleted := m.Deleted != nil
@@ -3457,20 +3461,26 @@ func DeleteMessageEndpoint(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusForbidden, "Not allowed to delete this message")
 	}
 
-	// A moderator deleting someone else's post is a moderator action; a poster deleting their
-	// own is not.
-	if isMod && lockdown.GateMod(c, myid) {
+	// A moderator deleting someone else's post takes it down, exactly as TakeDown does: it keeps
+	// a reason, the poster is told, and Restore can bring it back. A poster deleting their own
+	// post is not a moderator action.
+	if isMod {
+		if err := handleMessageTakeDown(c, myid, msgid, nil); err != nil {
+			return err
+		}
+		if c.Response().StatusCode() == fiber.StatusOK {
+			if err := queue.QueueTask(queue.TaskFreebieAlertsRemove, map[string]interface{}{
+				"msgid": msgid,
+			}); err != nil {
+				log.Printf("Failed to queue freebie alerts remove for message %d: %v", msgid, err)
+			}
+		}
 		return nil
 	}
 
 	// Identical golden to 73672934d660
 	// (handleSpam); converted together per gate (h).
 	db.Table("messages").Where("id = ?", msgid).Update("deleted", gorm.Expr("NOW()"))
-
-	// Write audit-log entry when a moderator deletes a message.
-	if isMod {
-		logModAction(db, flog.LOG_TYPE_MESSAGE, flog.LOG_SUBTYPE_DELETED, fromuser, myid, msgid, 0, "")
-	}
 
 	// Remove from freebiealerts.app — post is no longer available.
 	if err := queue.QueueTask(queue.TaskFreebieAlertsRemove, map[string]interface{}{

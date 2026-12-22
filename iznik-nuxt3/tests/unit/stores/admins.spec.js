@@ -126,6 +126,18 @@ describe('admins store', () => {
     expect(typeof call.pending).toBe('boolean')
   })
 
+  it('approve sends the editedat the approver read', async () => {
+    const store = useAdminsStore()
+    store.config = {}
+    mockFetch.mockResolvedValue({ id: 7, pending: false })
+
+    await store.approve({ id: 7, editedat: '2026-12-22T10:00:00Z' })
+
+    expect(mockPatch).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 7, editedat: '2026-12-22T10:00:00Z' })
+    )
+  })
+
   it('delete removes from list', async () => {
     const store = useAdminsStore()
     store.config = {}

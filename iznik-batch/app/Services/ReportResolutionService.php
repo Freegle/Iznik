@@ -37,6 +37,8 @@ class ReportResolutionService
     /** A report that has not reached quorum after this long is answered: the post stays up. */
     public const ANSWER_AFTER_DAYS = 7;
 
+    private const STAYING_UP = 'It is staying up on Freegle.';
+
     /**
      * Resolve every message with enough outstanding reports to meet quorum, then answer the
      * reporters of posts that are staying up. Returns the ids of the messages taken down.
@@ -88,7 +90,10 @@ class ReportResolutionService
     {
         $message = Message::find($msgid);
 
-        if (! $message || $message->deleted !== null) {
+        // A post that has gone, or already has an outcome (given, taken, withdrawn), needs no
+        // answer about staying up.
+        if (! $message || $message->deleted !== null
+            || DB::table('messages_outcomes')->where('msgid', $msgid)->exists()) {
             return;
         }
 
@@ -111,10 +116,10 @@ class ReportResolutionService
             return;
         }
 
-        $text = "Thanks for reporting \"{$message->subject}\". It is staying up on Freegle.";
+        $text = "Thanks for reporting \"{$message->subject}\". ".self::STAYING_UP;
 
         foreach ($this->eligibleReporters($reports, (int) $message->fromuser) as $reporterId) {
-            if (! $this->takedown->alreadyTold((int) $reporterId, $text)) {
+            if (! $this->takedown->alreadyToldAbout((int) $reporterId, $msgid, self::STAYING_UP)) {
                 $this->takedown->tell((int) $reporterId, $text, $msgid);
             }
         }
@@ -177,30 +182,31 @@ class ReportResolutionService
 
     /**
      * How many people are behind these accounts: accounts linked to each other as the same
-     * person count once. The Go API counts ChitChat reports and check answers the same way
-     * (microvolunteering.DistinctPeople).
+     * person, directly or through a chain (A-B and B-C is one person), count once. Only links
+     * between accounts in this list are read, so two accounts linked only through a third
+     * that did not report count as two. The Go API counts ChitChat reports and check answers
+     * the same way (microvolunteering.DistinctPeople).
      *
      * @param  \Illuminate\Support\Collection<int, int>  $ids
      */
     private function distinctPeople($ids): int
     {
+        $ids = $ids->map(fn ($id) => (int) $id)->unique()->values();
+
         if ($ids->count() < 2) {
             return $ids->count();
         }
 
-        $pairs = DB::table('users_related')->whereIn('user1', $ids)->whereIn('user2', $ids)->get(['user1', 'user2']);
-        $counted = [];
+        $parent = $ids->mapWithKeys(fn ($id) => [$id => $id])->all();
+        $root = function (int $id) use (&$parent, &$root): int {
+            return $parent[$id] === $id ? $id : ($parent[$id] = $root($parent[$id]));
+        };
 
-        foreach ($ids as $id) {
-            $linked = $pairs->contains(fn ($p) => ((int) $p->user1 === $id && isset($counted[(int) $p->user2]))
-                || ((int) $p->user2 === $id && isset($counted[(int) $p->user1])));
-
-            if (! $linked) {
-                $counted[$id] = true;
-            }
+        foreach (DB::table('users_related')->whereIn('user1', $ids)->whereIn('user2', $ids)->get(['user1', 'user2']) as $pair) {
+            $parent[$root((int) $pair->user1)] = $root((int) $pair->user2);
         }
 
-        return count($counted);
+        return count(array_unique(array_map($root, array_keys($parent))));
     }
 
     /**

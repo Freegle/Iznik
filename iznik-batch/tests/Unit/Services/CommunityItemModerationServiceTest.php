@@ -35,13 +35,21 @@ class CommunityItemModerationServiceTest extends TestCase
 
     private function event(?User $user, string $description, array $extra = []): int
     {
-        return DB::table('communityevents')->insertGetId(array_merge([
+        $dated = $extra['dated'] ?? true;
+        unset($extra['dated']);
+        $id = DB::table('communityevents')->insertGetId(array_merge([
             'userid' => $user?->id,
             'pending' => 1,
             'title' => 'Repair cafe',
             'location' => 'Village hall',
             'description' => $description,
         ], $extra));
+
+        if ($dated) {
+            DB::table('communityevents_dates')->insert(['eventid' => $id, 'start' => now()->addDays(3), 'end' => now()->addDays(3)->addHours(2)]);
+        }
+
+        return $id;
     }
 
     private function volunteering(?User $user, string $description, array $extra = []): int
@@ -154,5 +162,69 @@ class CommunityItemModerationServiceTest extends TestCase
     public function test_the_command_runs(): void
     {
         $this->artisan('community:moderate-pending')->assertSuccessful();
+    }
+
+    public function test_a_scam_contact_link_is_checked_like_a_post_link(): void
+    {
+        $user = $this->createTestUser();
+        $id = $this->event($user, 'Bring your broken toasters.', ['contacturl' => 'https://wa.me/447700900123']);
+
+        $this->service()->process();
+
+        $this->assertSame(1, (int) DB::table('communityevents')->where('id', $id)->value('pending'), 'a messaging link waits as a flagged post does');
+    }
+
+    public function test_a_contact_change_is_judged_and_does_not_inherit_an_earlier_wait(): void
+    {
+        $user = $this->createTestUser();
+        $id = $this->volunteering($user, 'Help sort donations.', ['contactemail' => 'helper@example.org']);
+        $this->service()->process();
+
+        DB::table('volunteering')->where('id', $id)->update(['pending' => 1, 'contacturl' => 'https://crypto doubling.example/']);
+        $this->service()->process();
+
+        $this->assertSame(1, (int) DB::table('volunteering')->where('id', $id)->value('deleted'));
+    }
+
+    public function test_an_item_from_a_banned_or_deleted_owner_is_refused_without_a_word(): void
+    {
+        $banned = $this->createTestUser(['banned' => now()]);
+        $gone = $this->createTestUser(['deleted' => now()]);
+        $a = $this->event($banned, 'Bring your broken toasters.');
+        $b = $this->volunteering($gone, 'Help sort donations.');
+
+        $this->service()->process();
+
+        $this->assertSame(1, (int) DB::table('communityevents')->where('id', $a)->value('deleted'));
+        $this->assertSame(1, (int) DB::table('volunteering')->where('id', $b)->value('deleted'));
+        $this->assertCount(0, $this->noticesTo($banned));
+        $this->assertCount(0, $this->noticesTo($gone));
+    }
+
+    public function test_the_owner_is_told_only_the_first_time_it_goes_live(): void
+    {
+        $user = $this->createTestUser();
+        $id = $this->volunteering($user, 'Help sort donations on Saturdays.');
+        $this->service()->process();
+        $this->assertCount(1, $this->noticesTo($user));
+
+        $this->travel(5)->days();
+        DB::table('volunteering')->where('id', $id)->update(['pending' => 1, 'description' => 'Help sort donations on Sundays.']);
+        $this->service()->process();
+
+        $this->assertSame(0, (int) DB::table('volunteering')->where('id', $id)->value('pending'));
+        $this->assertCount(1, $this->noticesTo($user));
+    }
+
+    public function test_an_event_with_no_date_to_come_is_not_announced_and_nothing_waits(): void
+    {
+        $user = $this->createTestUser();
+        $id = $this->event($user, 'Bring your broken toasters.', ['dated' => false]);
+        DB::table('communityevents_dates')->insert(['eventid' => $id, 'start' => now()->subDays(3), 'end' => now()->subDays(3)->addHour()]);
+
+        $this->service()->process();
+
+        $this->assertSame(0, (int) DB::table('communityevents')->where('id', $id)->value('pending'));
+        $this->assertCount(0, $this->noticesTo($user));
     }
 }

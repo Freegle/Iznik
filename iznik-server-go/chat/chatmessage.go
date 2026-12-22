@@ -729,7 +729,7 @@ func CreateChatMessage(c *fiber.Ctx) error {
 			// Experiment: a frequent replier answers a graded micro-volunteering task
 			// before the next reply is accepted. See replygate.go. Checked before any
 			// write, so a refused reply leaves nothing behind.
-			if message.ReplyGateBlocks(db, myid) {
+			if message.ReplyGateBlocks(db, myid, *payload.Refmsgid) {
 				return fiber.NewError(message.ReplyGateStatus, message.ReplyGateMessage)
 			}
 			latlng := user.GetLatLng(myid)

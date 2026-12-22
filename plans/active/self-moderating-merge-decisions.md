@@ -167,3 +167,39 @@ Open questions for Edward:
 - Public volunteer lists, welcome mail and the group spam badge.
 
 Tests for dropped code are deleted. Tests for carried code are adapted to posts on `messages` and moderators by system role.
+
+## 2026-12-22: adversarial review, and what the code does now
+
+Four reviewers took one angle each: abuse, a month with no volunteers, a member and a volunteer using it, and the merge itself.
+
+### Rules added or changed
+
+- ADMINs: any change to one for the whole country needs Support or Admin. A change to an approved ADMIN has to be approved again, and an approval counts only for the text the approver read.
+- The "mods" lockdown stops bans, unbans, posting status, take-downs, restores and a moderator's delete. A poster can always delete their own post.
+- Unban and posting status follow the ban rules. A ban an Admin made is lifted only by an Admin.
+- Restore works on a post that was taken down or is being held, whose poster is neither banned nor deleted. A moderator's delete of somebody else's post is a take-down: the poster is told and it can be restored.
+- The reply check covers the chat reply, bulk interest and the digest email's reply form. Declining to volunteer does not lift it. It does not ask again about a post the member has already replied to that day. It does not cover ordinary email replies or LoveJunk, which cannot show a question.
+- Linked accounts are one person, for post reports, ChitChat reports and the answers behind the reply check. A chain of linked accounts is one person too.
+- ChitChat: two people hide a post, not one. A moderator's report still hides it at once.
+- Events and volunteering: checked by `community:moderate-pending`, then live or refused. An owner cannot approve their own, and a change to an approved one is checked again, its contact details included. Photos of these are not checked. An item whose owner is banned or deleted is refused without a word.
+- A held Offer that does not say what the item is, in its title or its text, or a held post with no location, is taken down with what to put right, at the time it would have been approved. A Wanted is never taken down for being vague.
+- A report is answered: at once when the post is taken down, or after 7 days when it stays up. A spammer report nobody confirms lapses after 7 days. Messages it stopped in that time stay undelivered.
+- What Freegle tells a member is written by the Freegle account. It is unread for the member, pushed and mailed to them, and is not unread for volunteers.
+- A report is never listed or counted as a reply. The same fault was on master (#2160).
+
+### Removed
+
+- Ten mails that nothing sent, 26 components, and the store, API and dashboard arguments that only served communities.
+
+### Questions for Edward
+
+These replace the open questions of 2026-11-11 where they overlap.
+
+1. May any moderator read any member's chats and email address? Recommended: Support only, except a chat that is reported or waiting for review.
+2. May a moderator merge the accounts of two different people? Recommended: Support only.
+3. Are two ordinary accounts enough to take a post down? Recommended: yes, once each account is a week old.
+4. A poster says a take-down was wrong and no volunteer answers. Recommended: put the post back after 7 days, unless the automatic check took it down.
+5. The reply check lets through a member it has no question for: no known location, everything nearby answered, or excluded by a moderator. Recommended: those members get a fixed number of replies a day.
+6. Alerts to all volunteers have no screen to send one from. Recommended: delete them, about 1,000 lines in the Go API and the batch.
+7. A post has "I'm interested" and "Reply". Recommended: one button.
+8. A moderator can approve their own local ADMIN, and send any number. Recommended: a second person approves.

@@ -746,7 +746,7 @@ class ContentCheckService
             ."Please edit it and add your postcode.";
         $takedown = $this->takedownService ?? app(TakedownService::class);
 
-        if (!$takedown->alreadyTold($fromuser, $text)) {
+        if (!$takedown->alreadyToldAbout($fromuser, $msgid, 'add your postcode.')) {
             $takedown->tell($fromuser, $text, $msgid);
         }
     }

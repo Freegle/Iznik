@@ -4,6 +4,7 @@ import (
 	json2 "encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/utils"
@@ -85,5 +86,11 @@ func TestAdminAudience_NoAudienceCannotBeApproved(t *testing.T) {
 
 	body, _ := json2.Marshal(map[string]interface{}{"id": id, "lat": 51.5074, "lng": -0.1278})
 	assert.Equal(t, 200, patchJSON(t, "/api/modtools/admin", token, string(body)))
-	assert.Equal(t, 200, approveAdmin(t, token, id, ""), fmt.Sprintf("admin %d", id))
+
+	// The approval names the version it read, which the edit above changed.
+	var row struct{ Editedat *time.Time }
+	database.DBConn.Table("admins").Select("editedat").Where("id = ?", id).Scan(&row)
+	assert.NotNil(t, row.Editedat)
+	body, _ = json2.Marshal(map[string]interface{}{"id": id, "pending": false, "editedat": row.Editedat.Format(time.RFC3339)})
+	assert.Equal(t, 200, patchJSON(t, "/api/modtools/admin", token, string(body)), fmt.Sprintf("admin %d", id))
 }

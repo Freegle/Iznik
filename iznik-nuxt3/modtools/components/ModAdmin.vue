@@ -670,9 +670,19 @@ async function approve() {
     return
   }
 
-  await guardHold(() =>
-    adminsStore.approve({ id: admin.value.id, testtoken: testtoken.value })
-  )
+  // editedat says which version was read, so nobody approves text they have not seen.
+  try {
+    await guardHold(() =>
+      adminsStore.approve({
+        id: admin.value.id,
+        testtoken: testtoken.value,
+        editedat: admin.value.editedat ?? null,
+      })
+    )
+  } catch (e) {
+    saveError.value = apiMessage(e, "Couldn't approve - please try again.")
+    return
+  }
 
   checkWork(true)
 }

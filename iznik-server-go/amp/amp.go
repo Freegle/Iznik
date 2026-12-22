@@ -707,7 +707,7 @@ func processDigestReply(c *fiber.Ctx, userID, messageID uint64, rawMessage strin
 			Message: "Sorry, you can't reply to posts on Freegle at the moment.",
 		})
 	}
-	if message.ReplyGateBlocks(db, userID) {
+	if message.ReplyGateBlocks(db, userID, messageID) {
 		return c.Status(fiber.StatusBadRequest).JSON(ReplyResponse{
 			Success: false,
 			Message: "You've replied to a lot of posts today. Please reply on the website, where we'll ask you a quick question first.",

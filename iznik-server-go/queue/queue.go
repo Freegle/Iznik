@@ -71,7 +71,7 @@ const (
 	TaskReferToSupport = "refer_to_support"
 
 	// TaskTellNewsfeedPoster tells a member that their ChitChat post was hidden after reports
-	// (data: newsfeedid). Queued by newsfeed.hideOnReports.
+	// (data: newsfeedid, by "members" or "volunteer"). Queued by newsfeed.hideOnReports.
 	TaskTellNewsfeedPoster = "tell_newsfeed_poster"
 )
 

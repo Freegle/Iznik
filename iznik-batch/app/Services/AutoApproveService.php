@@ -90,6 +90,7 @@ class AutoApproveService
                 'messages.subject',
                 'messages.contentcheck_reasons',
                 'messages.type as msgtype',
+                'messages.textbody',
                 'messages.lat',
                 'users.added as user_added'
             )
@@ -188,13 +189,18 @@ class AutoApproveService
      * Why this post will never be auto-approved, or null if it can be (now or once the
      * account is old enough).
      *
-     * A vague item ("anything", "free stuff", "various items") says nothing a member can
-     * search for. An Offer or Wanted with no location is found by nobody. (users.added is
+     * An Offer of a vague item ("free stuff", "various items") with a body that adds
+     * nothing says nothing a member can search for. An Offer or Wanted with no location is found by nobody. (users.added is
      * NOT NULL, so every account has an age to check.)
      */
     protected function refusal(object $candidate): ?string
     {
-        if (ItemQuality::subjectItemIsVague($candidate->subject ?? null)) {
+        // Only an Offer that says what it is nowhere, neither in the subject nor in the body,
+        // is taken down. A Wanted can fairly ask for "anything for the garden", and an Offer of
+        // "Misc" whose description lists the items goes up after the wait like any other.
+        if ($candidate->msgtype === Message::TYPE_OFFER
+            && ItemQuality::subjectItemIsVague($candidate->subject ?? null)
+            && ! ItemQuality::bodySaysWhatItIs($candidate->textbody ?? null)) {
             return self::REASON_VAGUE;
         }
 
