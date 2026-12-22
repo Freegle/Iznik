@@ -99,6 +99,21 @@ class RippleTuneServiceTest extends TestCase
         );
     }
 
+    /** One rejected copy in four is a rate of a quarter, on an engine that divides whole numbers into whole numbers too. */
+    public function test_the_secondary_reject_rate_keeps_its_fraction(): void
+    {
+        $group = $this->createTestGroup();
+        $this->seedApprovedPosts($group->id, 4, now()->subDays(2));
+        $copies = fn () => DB::table('messages_groups')->where('groupid', $group->id);
+        $copies()->update(['rippled_in' => 1]);
+        $copies()->where('msgid', $copies()->min('msgid'))->update(['collection' => MessageGroup::COLLECTION_REJECTED]);
+
+        $rates = (new \ReflectionMethod($this->service, 'groupSecondaryRejectRates'))
+            ->invoke($this->service, now()->subDays(7), now());
+
+        $this->assertEqualsWithDelta(0.25, $rates[$group->id], 0.0001);
+    }
+
     /** tune() runs the full weekly pipeline (rollup, hotspot detection, advisory proposals). */
     public function test_tune_runs_the_full_pipeline_and_returns_counts(): void
     {

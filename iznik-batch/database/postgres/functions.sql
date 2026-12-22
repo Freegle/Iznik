@@ -471,6 +471,12 @@ $$;
 
 CREATE OR REPLACE AGGREGATE sum(boolean) (SFUNC = iznik_bool_sum_step, STYPE = bigint, COMBINEFUNC = int8pl, PARALLEL = SAFE);
 
+-- MAX of a condition: 1 when it holds for any row, 0 when it holds for none, NULL when it is never known.
+CREATE OR REPLACE FUNCTION iznik_bool_max_step(state integer, b boolean) RETURNS integer
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$ SELECT GREATEST(state, b::integer) $$;
+
+CREATE OR REPLACE AGGREGATE max(boolean) (SFUNC = iznik_bool_max_step, STYPE = integer, COMBINEFUNC = int4larger, PARALLEL = SAFE);
+
 -- A JSON value compared with a number or text, as MySQL compares them: equal only when the JSON value is
 -- of that kind and has that value, so JSON false is not equal to 0.
 CREATE OR REPLACE FUNCTION iznik_json_eq_num(j jsonb, n numeric) RETURNS boolean

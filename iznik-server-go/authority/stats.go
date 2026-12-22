@@ -288,7 +288,7 @@ func GetStatsByAuthority(authorityID uint64, start, end string) (map[string]Post
 		var avgResult struct {
 			Average *float64 `gorm:"column:average"`
 		}
-		if err := writer().Table("items").Select("SUM(popularity * weight) / SUM(popularity) AS average").Where("weight IS NOT NULL AND weight != 0").Scan(&avgResult).Error; err != nil {
+		if err := writer().Table("items").Select("SUM(popularity * weight) / NULLIF(SUM(popularity), 0) AS average").Where("weight IS NOT NULL AND weight != 0").Scan(&avgResult).Error; err != nil {
 			return err
 		}
 

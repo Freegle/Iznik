@@ -249,11 +249,12 @@ class RippleTuneService
             ->where('mg.rippled_in', 1)
             ->whereBetween('mg.arrival', [$start, $end])
             ->groupBy('mg.groupid')
-            // keep-raw: CASE WHEN has no builder method, and the CASE/COUNT ratio is an
-            // aliased aggregate expression in a multi-row SELECT list under GROUP BY.
+            // keep-raw: CASE WHEN has no builder method, and the ratio is an aliased aggregate expression in a
+            // multi-row SELECT list under GROUP BY. AVG and not SUM / COUNT(*): PostgreSQL divides two whole
+            // numbers into a whole number, which would make every rate 0 or 1.
             ->select(
                 'mg.groupid',
-                DB::raw("SUM(CASE WHEN mg.collection = 'Rejected' THEN 1 ELSE 0 END) / COUNT(*) as rate")
+                DB::raw("AVG(CASE WHEN mg.collection = 'Rejected' THEN 1 ELSE 0 END) as rate")
             )
             ->pluck('rate', 'mg.groupid')
             ->toArray();

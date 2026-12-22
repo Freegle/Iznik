@@ -579,11 +579,39 @@ func translateMore(ts []tok, cat catalog) ([]tok, bool) {
 		}
 		rep := concatToks([]tok{word("string_agg"), punct("(")}, distinct, []tok{punct("(")}, expr, []tok{punct(")"), punct(":"), punct(":"), word("text"), punct(","), sp()}, sep)
 		if len(order) > 0 {
+			if len(distinct) > 0 {
+				order = orderByAggregateText(order, expr)
+			}
 			rep = append(rep, sp())
 			rep = append(rep, trimToks(order)...)
 		}
 		rep = append(rep, punct(")"))
 		ts = concatToks(ts[:i], rep, ts[cl+1:])
+		changed = true
+	}
+
+	// x / COUNT(*) and x / SUM(y). MySQL's division always keeps the fraction. PostgreSQL divides one whole number
+	// by another into a whole number, with no error, so the divisor is made numeric.
+	for i := len(ts) - 1; i >= 0; i-- {
+		if !isP(ts[i], "/") {
+			continue
+		}
+		fn := nextSig(ts, i+1)
+		if fn < 0 || !(isKw(ts[fn], "COUNT") || isKw(ts[fn], "SUM")) {
+			continue
+		}
+		o := nextSig(ts, fn+1)
+		if o < 0 || !isP(ts[o], "(") {
+			continue
+		}
+		cl := matchClose(ts, o)
+		if cl < 0 {
+			continue
+		}
+		if n := nextSig(ts, cl+1); n >= 0 && (isP(ts[n], ":") || isKw(ts[n], "OVER") || isKw(ts[n], "FILTER")) {
+			continue
+		}
+		ts = concatToks(ts[:cl+1], []tok{punct(":"), punct(":"), word("numeric")}, ts[cl+1:])
 		changed = true
 	}
 
@@ -1170,4 +1198,31 @@ func trimTrailingSpace(ts []tok) []tok {
 		ts = ts[:len(ts)-1]
 	}
 	return ts
+}
+
+// orderByAggregateText makes an ORDER BY inside string_agg(DISTINCT (expr)::text ...) sort on (expr)::text where it
+// sorts on expr. PostgreSQL refuses a DISTINCT aggregate ordered by anything but its own argument, and the
+// argument has the cast.
+func orderByAggregateText(order, expr []tok) []tok {
+	by := topKw(order, 0, "BY")
+	if by < 0 {
+		return order
+	}
+	out := concatToks(order[:by+1], []tok{sp()})
+	for i, item := range splitArgs(order[by+1:]) {
+		item = trimToks(item)
+		var direction []tok
+		if n := len(item); n > 0 && (isKw(item[n-1], "ASC") || isKw(item[n-1], "DESC")) {
+			direction = []tok{sp(), item[n-1]}
+			item = trimToks(item[:n-1])
+		}
+		if joinToks(item) == joinToks(expr) {
+			item = concatToks([]tok{punct("(")}, item, []tok{punct(")"), punct(":"), punct(":"), word("text")})
+		}
+		if i > 0 {
+			out = append(out, punct(","), sp())
+		}
+		out = concatToks(out, item, direction)
+	}
+	return out
 }

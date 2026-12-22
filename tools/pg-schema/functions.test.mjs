@@ -380,6 +380,17 @@ test('SUM(condition) counts the true rows, ignores NULL, and is NULL for no rows
   assert.deepEqual(out, ['2', '0', 't', 't', 'bigint', '0=5,1=5,2=null'])
 })
 
+test('MAX(condition) is 1 when any row is true, 0 when none is, and NULL when none is known, as in MySQL', { skip }, () => {
+  const out = column(
+    `SELECT max(x) FROM (VALUES (false), (true), (NULL), (false)) t(x);
+     SELECT max(x) FROM (VALUES (NULL), (false)) t(x);
+     SELECT max(x) IS NULL FROM (VALUES (NULL::boolean), (NULL)) t(x);
+     SELECT max(x) IS NULL FROM (SELECT true AS x WHERE false) t;
+     SELECT pg_typeof(max(x)) FROM (VALUES (true)) t(x);`,
+  )
+  assert.deepEqual(out, ['1', '0', 't', 't', 'integer'])
+})
+
 test('SUM(condition) gives the same answer from parallel workers, including a group that is all NULL', { skip }, () => {
   const out = psql(
     DB,

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/rippling"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
@@ -124,6 +125,66 @@ func TestRipplingAnalyticsEndpoint(t *testing.T) {
 	s3, ok := body["section3"].(map[string]interface{})
 	assert.True(t, ok, "section3 rippled-out block present")
 	assert.NotNil(t, s3["rescued_takes"], "section3 carries the rescue floor")
+}
+
+// The rippled-out block counts a taker who could only have replied because the post rippled to them. Its query is
+// zeroed when it fails, so the numbers are checked here on a day of their own.
+func TestRipplingAnalyticsCountsARippledTaker(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("rippletaker")
+	_, token := CreateTestSession(t, CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_SUPPORT))
+	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	taker := CreateTestUser(t, prefix+"_taker", utils.SYSTEMROLE_USER)
+	replier := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
+	home := CreateTestGroup(t, prefix+"_home")
+	away := CreateTestGroup(t, prefix+"_away")
+	msgID := CreateTestMessage(t, poster, home, "OFFER: "+prefix+" shelf", 51.5, -0.1)
+	mustExec(t, "INSERT INTO messages_groups (msgid, groupid, arrival, collection, autoreposts, rippled_in) VALUES (?, ?, NOW(), 'Approved', 0, 1)", msgID, away)
+	mustExec(t, reachInsert, msgID, 4000, 19, nil, 1.25, 20, "2003-02-01 12:00:00")
+	mustExec(t, "INSERT INTO messages_by (msgid, userid, count) VALUES (?, ?, 1)", msgID, taker)
+
+	// Two more posts that day with no reply, so the day's averages are not whole numbers.
+	posts := []uint64{msgID}
+	for i := 0; i < 2; i++ {
+		id := CreateTestMessage(t, poster, home, fmt.Sprintf("OFFER: %s quiet %d", prefix, i), 51.5, -0.1)
+		mustExec(t, "INSERT INTO messages_groups (msgid, groupid, arrival, collection, autoreposts, rippled_in) VALUES (?, ?, NOW(), 'Approved', 0, 1)", id, away)
+		mustExec(t, reachInsert, id, 4000, 19, nil, 1.25, 20, "2003-02-01 12:00:00")
+		posts = append(posts, id)
+	}
+
+	var chats []uint64
+	for _, userID := range []uint64{taker, replier} {
+		chatID := CreateTestChatRoom(t, userID, &poster, nil, "User2User")
+		chats = append(chats, chatID)
+		mustExec(t, "INSERT INTO chat_messages (chatid, userid, message, type, refmsgid, date) VALUES (?, ?, 'Yes please', 'Interested', ?, '2003-02-01 12:00:00')", chatID, userID, msgID)
+	}
+	t.Cleanup(func() {
+		db.Exec("DELETE FROM chat_messages WHERE chatid IN (?)", chats)
+		db.Exec("DELETE FROM rippling_reach WHERE msgid IN (?)", posts)
+	})
+
+	resp, err := getApp().Test(httptest.NewRequest("GET", "/api/rippling/analytics?start=2003-02-01&end=2003-02-02&jwt="+token, nil), 30000)
+	assert.NoError(t, err)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	var body struct {
+		Section2 struct {
+			Kpis []rippling.TrendRow `json:"kpis"`
+		} `json:"section2"`
+		Section3 map[string]interface{} `json:"section3"`
+	}
+	assert.NoError(t, json.Unmarshal(rsp(resp), &body))
+	assert.Equal(t, float64(2), body.Section3["replies"])
+	assert.Equal(t, float64(2), body.Section3["rippled_replies"])
+	assert.Equal(t, float64(1), body.Section3["takers"])
+	assert.Equal(t, float64(1), body.Section3["rippled_takers"])
+
+	if assert.Len(t, body.Section2.Kpis, 1, "one day in the trend") {
+		day := body.Section2.Kpis[0]
+		assert.Equal(t, 3, day.Posts)
+		assert.InDelta(t, 33.33, day.RepliedPct, 0.01)
+		assert.InDelta(t, 0.67, day.MeanReplies, 0.01)
+	}
 }
 
 // The sysadmin analytics UI loads drive-times from a SEPARATE set of endpoints so the slow routing

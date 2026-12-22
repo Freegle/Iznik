@@ -880,7 +880,7 @@ It is in `iznik-server-go/database` and does nothing on MySQL.
 - `utils.SRID` is 3857 on MySQL and 4326 on PostgreSQL, because the baseline relabels the spatial columns.
 - `functions.sql` holds the MySQL function names the code calls (`JSON_EXTRACT`, `JSON_SET`, `JSON_UNQUOTE`,
   `DATE_FORMAT`, `DATEDIFF`, `TIMESTAMPDIFF`, `UNIX_TIMESTAMP`, `LOCATE`, `LAST_INSERT_ID` and others), the
-  comparison of a JSON value with a number or text as MySQL does it (JSON false is not equal to 0), `SUM` of a
+  comparison of a JSON value with a number or text as MySQL does it (JSON false is not equal to 0), `SUM` and `MAX` of a
   condition, `boolean = integer`, and an implicit cast from smallint to boolean so that a tinyint column can be a
   condition. It also gives each NOT NULL column that has no default its type's implicit default (`''`, `0`, the
   first enum member), which is what MySQL, run non-strict as production is, does for a column an INSERT leaves out.

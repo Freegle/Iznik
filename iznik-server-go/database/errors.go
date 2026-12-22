@@ -11,7 +11,9 @@ import (
 
 const (
 	mysqlDuplicateEntry      = 1062
+	mysqlMissingParent       = 1452
 	mysqlQueryTimeout        = 3024
+	pgForeignKeyViolation    = "23503"
 	pgUniqueViolation        = "23505"
 	pgQueryCanceledOrTimeout = "57014"
 )
@@ -43,6 +45,18 @@ func IsDuplicateKeyOn(err error, mysqlKeyMessages []string, pgConstraint string)
 	}
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == pgUniqueViolation && pe.ConstraintName == pgConstraint
+}
+
+// IsMissingParent reports a row that names a parent which does not exist: MySQL error 1452 or PostgreSQL 23503.
+// PostgreSQL gives the same code when a parent that still has children is deleted, so ask this only of a write to
+// the child table.
+func IsMissingParent(err error) bool {
+	var me *mysql.MySQLError
+	if errors.As(err, &me) {
+		return me.Number == mysqlMissingParent
+	}
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == pgForeignKeyViolation
 }
 
 // IsLockFailure reports a statement that lost a deadlock or gave up waiting for a lock, by the server's

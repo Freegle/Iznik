@@ -1933,6 +1933,18 @@ func markExpiredMessages(db *gorm.DB, msgs []MessageSummary) {
 	}
 }
 
+// searchHistoryGroup is what search_history.groups, an integer column, keeps of a groupids filter: the first id in
+// the list, or 0 for no filter. That is the number MySQL reads off the start of the text, as it is not run in strict
+// mode; PostgreSQL refuses the text, and the search would go unrecorded.
+func searchHistoryGroup(groupids string) int64 {
+	end := 0
+	for end < len(groupids) && groupids[end] >= '0' && groupids[end] <= '9' {
+		end++
+	}
+	id, _ := strconv.ParseInt(groupids[:end], 10, 32)
+	return id
+}
+
 func Search(c *fiber.Ctx) error {
 	db := database.DBConn
 	term, _ := url.QueryUnescape(c.Params("term"))
@@ -1998,7 +2010,7 @@ func Search(c *fiber.Ctx) error {
 
 		if myid > 0 {
 			db.Table("search_history").Create(map[string]interface{}{
-				"userid": myid, "term": term, "locationid": nil, "groups": c.Query("groupids", ""),
+				"userid": myid, "term": term, "locationid": nil, "groups": searchHistoryGroup(c.Query("groupids", "")),
 			})
 
 			db.Table("users_searches").Create(map[string]interface{}{
@@ -2006,7 +2018,7 @@ func Search(c *fiber.Ctx) error {
 			})
 		} else {
 			db.Table("search_history").Create(map[string]interface{}{
-				"userid": gorm.Expr("NULL"), "term": term, "locationid": nil, "groups": c.Query("groupids", ""),
+				"userid": gorm.Expr("NULL"), "term": term, "locationid": nil, "groups": searchHistoryGroup(c.Query("groupids", "")),
 			})
 		}
 	}()
