@@ -2,16 +2,14 @@ import { reactive, computed, onMounted, toValue } from 'vue'
 import api from '~/api'
 import { action } from '~/composables/useClientLog'
 
-// The "I'm interested" mark. The server decides per member whether the button is offered (the
-// arm), so there is no useExperiment here and nothing in the experiments manifest. The state is
-// kept per post for the life of the page, so the two reply areas of MessageExpanded, and My Posts,
-// share one request and agree with each other.
+// The "I'm interested" mark. The server says whether this member may mark this post (eligible). The
+// state is kept per post for the life of the page, so the two reply areas of MessageExpanded, and My
+// Posts, share one request and agree with each other.
 const states = reactive({})
 
 function stateFor(id) {
   if (!states[id]) {
     states[id] = {
-      arm: '',
       interested: false,
       eligible: false,
       loaded: false,
@@ -39,11 +37,9 @@ async function load(id) {
 
   try {
     const ret = await messageApi().interestedState(id)
-    s.arm = ret?.arm === 'button' ? 'button' : ''
     s.interested = ret?.interested === true
     s.eligible = ret?.eligible === true
   } catch (e) {
-    s.arm = ''
     s.interested = false
     s.eligible = false
   }
@@ -87,15 +83,12 @@ export function useInterested(id) {
   const state = computed(() => stateFor(toValue(id)))
 
   return {
-    // The button is offered only in the arm that has it, and only to a member who may mark.
+    // The button is offered only to a member who may mark.
     showButton: computed(
       () =>
-        state.value.loaded &&
-        state.value.arm === 'button' &&
-        state.value.eligible &&
-        !state.value.interested
+        state.value.loaded && state.value.eligible && !state.value.interested
     ),
-    // The marked state shows whatever the arm: a member who marked keeps seeing it.
+    // The marked state shows whenever there is a mark.
     interested: computed(() => state.value.interested),
     // True only straight after pressing, for the one-line note.
     justMarked: computed(() => state.value.justMarked),

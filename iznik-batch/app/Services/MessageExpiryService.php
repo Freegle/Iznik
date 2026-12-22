@@ -29,6 +29,13 @@ class MessageExpiryService
     public const AGE_EXPIRY_BATCH = 20000;
 
     /**
+     * Whole days an Expired outcome is left in place. The Extend link in the deadline email works by
+     * removing it. The grace is counted in calendar days: an Expired outcome is withdrawn by the
+     * first run after the day it was written ends, so with the nightly run a member has about a day.
+     */
+    public const EXPIRED_GRACE_DAYS = 1;
+
+    /**
      * Full Message models fetched at a time by the deadline pass. These carry the
      * text columns, so the whole candidate set at once exhausts memory.
      */
@@ -156,7 +163,6 @@ class MessageExpiryService
         MessageOutcome::create([
             'msgid' => $message->id,
             'outcome' => MessageOutcome::OUTCOME_EXPIRED,
-            'comments' => 'Reached deadline',
             'timestamp' => now(),
         ]);
 
@@ -190,7 +196,8 @@ class MessageExpiryService
      *   - Group arrival is older than max(maxreposts, maxagetoshow) AND
      *   - No chat reply in the last 6 days AND
      *   - No promise.
-     * (Also acts when a real OUTCOME_EXPIRED row already exists.)
+     * (Also acts on a real OUTCOME_EXPIRED row once it is older than EXPIRED_GRACE_DAYS, never in
+     * the run that wrote it.)
      *
      * When the (virtual or real) EXPIRED is present, V1 deletes the spatial row and
      * inserts an OUTCOME_WITHDRAWN "Auto-expired".
@@ -286,6 +293,9 @@ WHERE live.collection = 'Approved'
       EXISTS (
         SELECT 1 FROM messages_outcomes mo
         WHERE mo.msgid = m.id AND mo.outcome = ?
+        -- An Expired outcome is left in place until the day it was written is over, because the
+        -- Extend link in the deadline email works by removing it.
+        AND mo.timestamp < DATE_SUB(CURDATE(), INTERVAL ? DAY)
       )
       AND NOT EXISTS (
         SELECT 1 FROM messages_outcomes mo3
@@ -330,6 +340,7 @@ SQL;
         return collect(DB::select($sql, [
             self::AGE_EXPIRY_LOOKBACK_DAYS,
             MessageOutcome::OUTCOME_EXPIRED,
+            self::EXPIRED_GRACE_DAYS - 1,
             MessageOutcome::OUTCOME_EXPIRED,
             self::AGE_EXPIRY_BATCH,
         ]))->pluck('msgid');
@@ -340,9 +351,9 @@ SQL;
      * Mirrors V1 Message::processExpiry() → mark(), which deletes any
      * existing outcomes before inserting. Skipping the delete previously
      * left duplicate rows in messages_outcomes whenever this path ran on
-     * a message that already had an Expired row (the deadline-expiry path
-     * runs first in the same scheduled job), which then caused the Go
-     * outcome handler to return 409 when the owner tried to mark Taken.
+     * a message that already had an Expired row (written by the deadline-expiry
+     * path on an earlier day), which then caused the Go outcome handler to
+     * return 409 when the owner tried to mark Taken.
      */
     protected function processMessageExpiry(int $msgid): void
     {

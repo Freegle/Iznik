@@ -1,15 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const experiment = vi.hoisted(() => ({ arm: null, calls: [] }))
-vi.mock('~/composables/useExperiment', () => ({
-  useExperiment: (name) => {
-    experiment.calls.push(name)
-    return experiment.arm
-  },
-}))
-
 const {
-  RATING_NUDGE_EXPERIMENT,
   RATING_NUDGE_GAP,
   RATING_NUDGE_SKIP_GAP,
   RATING_NUDGE_MAX,
@@ -35,7 +26,6 @@ function ctx(over = {}) {
     loggedIn: true,
     path: '/browse',
     query: {},
-    native: false,
     modtools: false,
     fetchUnrated: vi.fn().mockResolvedValue(PEOPLE),
     ...over,
@@ -47,12 +37,6 @@ describe('useRatingNudge', () => {
     localStorage.clear()
     sessionStorage.clear()
     resetRatingNudge()
-    experiment.arm = 'b'
-    experiment.calls = []
-  })
-
-  it('names the switch the manifest lists', () => {
-    expect(RATING_NUDGE_EXPERIMENT).toBe('rate-on-return')
   })
 
   describe('shownRecently and recordShown', () => {
@@ -128,65 +112,45 @@ describe('useRatingNudge', () => {
   })
 
   describe('considerRatingNudge', () => {
-    it('fetches, reads the arm, records the visit and opens in arm b', async () => {
+    it('fetches, records the visit and opens', async () => {
       const c = ctx()
-      expect(await considerRatingNudge(c)).toBe('b')
+      expect(await considerRatingNudge(c)).toBe(true)
       expect(c.fetchUnrated).toHaveBeenCalledTimes(1)
-      expect(experiment.calls).toEqual(['rate-on-return'])
       expect(ratingNudgeOpen.value).toBe(true)
       expect(ratingNudgePeople.value).toEqual(PEOPLE)
       expect(shownRecently()).toBe(true)
     })
 
-    it('in control fetches, reads the arm and records the visit, but shows nothing', async () => {
-      experiment.arm = 'control'
-      const c = ctx()
-      expect(await considerRatingNudge(c)).toBe('control')
-      expect(c.fetchUnrated).toHaveBeenCalledTimes(1)
-      expect(experiment.calls).toEqual(['rate-on-return'])
-      expect(ratingNudgeOpen.value).toBe(false)
-      expect(shownRecently()).toBe(true)
-    })
-
-    it('with no arm configured is control', async () => {
-      experiment.arm = null
-      expect(await considerRatingNudge(ctx())).toBe('control')
-      expect(ratingNudgeOpen.value).toBe(false)
-    })
-
     it('only looks once per page view', async () => {
       const c = ctx()
       await considerRatingNudge(c)
-      expect(await considerRatingNudge(c)).toBe(null)
+      expect(await considerRatingNudge(c)).toBe(false)
       expect(c.fetchUnrated).toHaveBeenCalledTimes(1)
     })
 
     it.each([
       ['signed out', { loggedIn: false }],
-      ['in the app', { native: true }],
       ['on ModTools', { modtools: true }],
       ['mid-flow on /give', { path: '/give/mobile/photos' }],
       ['in a chat from an email', { path: '/chats/123' }],
       ['on a login link', { query: { k: 'abc' } }],
-    ])('does not fetch or read the arm %s', async (_, over) => {
+    ])('does not fetch %s', async (_, over) => {
       const c = ctx(over)
-      expect(await considerRatingNudge(c)).toBe(null)
+      expect(await considerRatingNudge(c)).toBe(false)
       expect(c.fetchUnrated).not.toHaveBeenCalled()
-      expect(experiment.calls).toEqual([])
       expect(shownRecently()).toBe(false)
     })
 
     it('does not fetch again within the gap', async () => {
       recordShown()
       const c = ctx()
-      expect(await considerRatingNudge(c)).toBe(null)
+      expect(await considerRatingNudge(c)).toBe(false)
       expect(c.fetchUnrated).not.toHaveBeenCalled()
     })
 
-    it('with nobody to rate reads no arm and records nothing, so the day is not used up', async () => {
+    it('with nobody to rate records nothing, so the day is not used up', async () => {
       const c = ctx({ fetchUnrated: vi.fn().mockResolvedValue([]) })
-      expect(await considerRatingNudge(c)).toBe(null)
-      expect(experiment.calls).toEqual([])
+      expect(await considerRatingNudge(c)).toBe(false)
       expect(shownRecently()).toBe(false)
     })
 
@@ -198,25 +162,23 @@ describe('useRatingNudge', () => {
       const c = ctx({
         fetchUnrated: vi.fn().mockResolvedValue([...PEOPLE, ...many]),
       })
-      expect(await considerRatingNudge(c)).toBe('b')
+      expect(await considerRatingNudge(c)).toBe(true)
       expect(ratingNudgePeople.value).toHaveLength(RATING_NUDGE_MAX)
       expect(ratingNudgePeople.value[0].userid).toBe(12)
     })
 
-    it('with everyone skipped reads no arm', async () => {
+    it('with everyone skipped shows nothing', async () => {
       recordSkipped(11)
       recordSkipped(12)
-      expect(await considerRatingNudge(ctx())).toBe(null)
-      expect(experiment.calls).toEqual([])
+      expect(await considerRatingNudge(ctx())).toBe(false)
     })
 
-    it('stands aside when another modal is already open, reading no arm', async () => {
+    it('stands aside when another modal is already open', async () => {
       document.body.classList.add('modal-open')
       try {
         const c = ctx()
-        expect(await considerRatingNudge(c)).toBe(null)
+        expect(await considerRatingNudge(c)).toBe(false)
         expect(c.fetchUnrated).toHaveBeenCalledTimes(1)
-        expect(experiment.calls).toEqual([])
         expect(shownRecently()).toBe(false)
       } finally {
         document.body.classList.remove('modal-open')
@@ -227,8 +189,7 @@ describe('useRatingNudge', () => {
       const c = ctx({
         fetchUnrated: vi.fn().mockRejectedValue(new Error('no')),
       })
-      expect(await considerRatingNudge(c)).toBe(null)
-      expect(experiment.calls).toEqual([])
+      expect(await considerRatingNudge(c)).toBe(false)
       expect(shownRecently()).toBe(false)
     })
 
@@ -236,7 +197,7 @@ describe('useRatingNudge', () => {
       const c = ctx({
         fetchUnrated: vi.fn().mockResolvedValue([{ msgid: 1 }, null]),
       })
-      expect(await considerRatingNudge(c)).toBe(null)
+      expect(await considerRatingNudge(c)).toBe(false)
     })
   })
 

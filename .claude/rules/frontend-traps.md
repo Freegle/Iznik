@@ -167,6 +167,11 @@ Three things make this worse than it sounds:
   dynamically, after `await loadLeaflet()`. This took the ModTools map down for every moderator in
   November 2026, and the component's unit test did not see it because it mounts a stand-in.
   `leaflet-single-instance.spec.js` now checks the order from the source.
+- **`<b-alert show>` never appears.** bootstrap-vue-next's `BAlert` shows only while its model value
+  is true; `show` is the bootstrap-vue 2 attribute and does nothing, with no warning. Use
+  `:model-value="true"` (or `v-model`) and control it with `v-if`. Unit tests stub `b-alert`, so they
+  pass either way. Eight alerts were hidden like this until December 2026, among them the Related
+  Members "why these two" note. `b-alert-visibility.spec.js` now checks the source.
 - **Lockfiles are not interchangeable between npm 10 and npm 11.** A lockfile written by one
   fails a clean install under the other.
 - **Capacitor's plugin allowlist overrides dependency scanning**, so adding a dependency is not
@@ -280,6 +285,44 @@ silent ways to fail, and a unit test with one mounted copy catches neither:
   about to go: it is thrown away, and the new copy never knew. Wait for Nuxt's `page:finish`
   instead, and keep the request somewhere outside the component (a module-level ref) until the copy
   that opens it is the one on the new page.
+
+## A page a crawler has to read must not be inside `<client-only>`
+
+`/terms`, `/privacy`, `/disclaimer`, `/help`, `/about` and `/security` wrap their whole body
+in `<client-only>`, because Bootstrap components are not safe to render on the server. They look
+complete in a browser, and the server sends a title and no words. Nothing fails: a unit test stubs
+`client-only` and sees the text, and a browser test waits for the page to draw.
+
+`/child-safety` is the page Google Play fetches when it reviews the apps, and an app update was
+rejected in December 2026 because there was no such page. It is plain HTML with an `isr` route
+rule, like `/compare/**`. `tests/e2e/test-child-safety.spec.js` asks the server for it and reads
+the reply, and `tests/unit/pages/child-safety.spec.js` refuses a `client-only` or Bootstrap tag
+in its source. Do the same for any other page a reviewer or a crawler must be able to read.
+
+## An `isr` rule on a page's exact path fails the Netlify build, and only there
+
+Write the rule as `'/child-safety/**': { isr: true }`, never `'/child-safety': { isr: true }`.
+A page with an `isr` rule links to its data file, `<path>/_payload.js`. The Netlify build renders
+every page that a rendered page links to, follows that link, and asks for the file. The `/**` form
+covers it. The exact form does not: the request is treated as a page that does not exist, answers
+404, and the build stops with "Exiting due to prerender errors". The live site then stays on its
+last good build, and every later deploy fails the same way.
+
+The dev server, the containers and CircleCI run with that step off
+(`NUXT_NITRO_PRERENDER_ROUTES=false`), so everything passes until the Netlify preview on the pull
+request goes red. Read that check before merging a change to `routeRules`.
+`tests/unit/config/routeRules.spec.js` fails an exact-path `isr` rule for a page. Server routes
+such as `/sitemap.xml` have no data file and are not affected.
+
+## A plain button ignores a scoped border-radius
+
+`assets/css/global.scss` rounds every button that has no `btn` in its class with
+`button:not(.input-group button):not([class*="btn"])`. The `:not()` arguments count towards
+specificity, so that selector is (0,2,2) and beats a scoped single-class rule such as
+`.composer-prompt[data-v-x]` (0,2,0). A pill or round button styled that way renders with the
+global 6px corners, with no warning. Nest the rule under its parent (`.row .chip`, which is
+(0,3,0) once scoped) or give the button a class containing `btn`. Check the computed
+`border-radius` in a browser; a unit test cannot see it.
 
 ## See also
 

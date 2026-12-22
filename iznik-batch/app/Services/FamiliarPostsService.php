@@ -6,7 +6,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Who to tell about a new post because they know the poster: the experiment familiar-poster.
+ * Who to tell about a new post because they know the poster (messages:familiar-posts).
  *
  * A member knows the poster when the two of them have a chat in which each has written within the
  * last lookback_days, and neither has rated the other down or blocked the chat. That is "talked to

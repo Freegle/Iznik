@@ -136,6 +136,10 @@
             Not delivered: the sender is banned on every community they and the
             recipient share, so this never reached them and never will.
           </span>
+          <span v-else-if="message.processingfailreason === 'BannedFromPost'">
+            Not delivered: the sender is banned from a community this post is
+            on, and belongs to no other community it is on.
+          </span>
           <span v-else-if="message.processingfailreason === 'Spammer'">
             Not delivered: the sender was flagged as a spammer when this was
             processed, so it never reached the recipient.
@@ -213,6 +217,20 @@
           <span v-if="message.refmsggroups?.length">
             <v-icon icon="signpost-2" /> Post is on
             {{ postGroupNames(message) }}
+            <a
+              v-if="hiddenPostGroups(message) > 0"
+              href="#"
+              @click.prevent="showAllPostGroups = true"
+              >and {{ hiddenPostGroups(message) }} more</a
+            >
+            <a
+              v-else-if="
+                showAllPostGroups && postGroupCount(message) > POST_GROUPS_SHOWN
+              "
+              href="#"
+              @click.prevent="showAllPostGroups = false"
+              >show fewer</a
+            >
           </span>
           <span>
             <v-icon icon="hashtag" class="text-muted" scale="0.75" />{{
@@ -561,13 +579,30 @@ const reviewreason = computed(() => {
 
 // The communities the post is on, origin first as the server orders them, then
 // the ones it rippled to. Comma-separated, the way group lists read elsewhere -
-// a moderator is scanning for whether ANY of these is theirs, so the names have
-// to be there rather than hidden behind a count.
+// Long lists (a post rippled across many communities) show the first few with
+// an "and N more" link, as group lists do elsewhere; the link expands them all.
+const POST_GROUPS_SHOWN = 3
+const showAllPostGroups = ref(false)
+
+function allPostGroupNames(message) {
+  return (message?.refmsggroups ?? []).map((g) => g.namedisplay).filter(Boolean)
+}
+
+function postGroupCount(message) {
+  return allPostGroupNames(message).length
+}
+
+function hiddenPostGroups(message) {
+  return showAllPostGroups.value
+    ? 0
+    : Math.max(0, postGroupCount(message) - POST_GROUPS_SHOWN)
+}
+
 function postGroupNames(message) {
-  return (message?.refmsggroups ?? [])
-    .map((g) => g.namedisplay)
-    .filter(Boolean)
-    .join(', ')
+  const names = allPostGroupNames(message)
+  return (
+    showAllPostGroups.value ? names : names.slice(0, POST_GROUPS_SHOWN)
+  ).join(', ')
 }
 
 function reload() {

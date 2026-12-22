@@ -10221,8 +10221,8 @@ func TestPatchMessageByTnPostidNotFound(t *testing.T) {
 // TestPatchMessageByTnPostidUpdatesLocationFromCoordinates verifies that a TN edit
 // carrying fresh lat/lng but no Freegle location/locationid (TN only ever knows GPS
 // coordinates for a post, never Freegle's internal location rows) re-derives
-// locationid from the new coordinates - and therefore the subject's derived "vague
-// postcode" - instead of leaving it pinned to whatever it was before the edit.
+// locationid from the new coordinates instead of leaving it pinned to whatever it was
+// before the edit. The subject keeps the member's own words.
 // Regression test for Discourse 9908: a TN post's postcode could never be corrected
 // because locationid never followed a coordinates-only edit.
 func TestPatchMessageByTnPostidUpdatesLocationFromCoordinates(t *testing.T) {
@@ -10271,7 +10271,9 @@ func TestPatchMessageByTnPostidUpdatesLocationFromCoordinates(t *testing.T) {
 	db.Raw("SELECT subject FROM messages WHERE id = ?", msgID).Scan(&subject)
 
 	assert.Equal(t, uint64(1000001), locationID, "locationid should follow the new coordinates, not stay pinned to the old postcode")
-	assert.Equal(t, "OFFER: "+itemName+" (Edinburgh EH3)", subject, "subject should be rebuilt from the new location, not the stale one")
+	// The place in a TN subject is the member's own words, which Trash Nothing asked us not to
+	// change; when the member edits it, Trash Nothing sends the new subject with the edit.
+	assert.Equal(t, prefix+" Offer", subject, "a Trash Nothing edit must not rewrite the member's subject")
 }
 
 // TestPatchMessageByTnPostidUpdatesAllMessages verifies that PATCH /message/tn/:tnpostid

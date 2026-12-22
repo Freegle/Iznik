@@ -11,7 +11,6 @@ import (
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
-	"github.com/freegle/iznik-server-go/ux"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,7 +25,7 @@ type interestedFixture struct {
 	token    string
 }
 
-func newInterestedFixture(t *testing.T, name string, arm string) interestedFixture {
+func newInterestedFixture(t *testing.T, name string) interestedFixture {
 	prefix := uniquePrefix(name)
 	groupID := CreateTestGroup(t, prefix)
 	f := interestedFixture{}
@@ -35,15 +34,8 @@ func newInterestedFixture(t *testing.T, name string, arm string) interestedFixtu
 	f.msgID = CreateTestMessage(t, f.posterID, groupID, "OFFER: lamp ("+prefix+")", 51.5, -0.1)
 	_, f.token = CreateTestSession(t, f.userID)
 
-	if arm == "" {
-		writeServerArmConfig(t, "", "", false)
-	} else {
-		writeServerArmConfig(t, `{"interested-button":{"arms":{"`+arm+`":[0,99]},"adopted":true}}`, "1", true)
-	}
-
 	t.Cleanup(func() {
 		database.DBConn.Exec("DELETE FROM messages_interested WHERE userid IN (?, ?)", f.userID, f.posterID)
-		database.DBConn.Exec("DELETE FROM ux_experiment_exposures WHERE experiment = 'interested-button' AND userid IN (?, ?)", f.userID, f.posterID)
 		database.DBConn.Exec("UPDATE users SET tnuserid = NULL WHERE id IN (?, ?)", f.userID, f.posterID)
 	})
 
@@ -101,15 +93,8 @@ func (f interestedFixture) set(t *testing.T, value bool) (int, map[string]interf
 	return code, obj
 }
 
-func interestedExposures(t *testing.T, userid uint64) []map[string]interface{} {
-	var rows []map[string]interface{}
-	database.DBConn.Raw("SELECT * FROM ux_experiment_exposures WHERE experiment = 'interested-button' AND userid = ?", userid).Scan(&rows)
-
-	return rows
-}
-
 func TestInterested_RefusesAnonymousRequests(t *testing.T) {
-	f := newInterestedFixture(t, "intanon", "button")
+	f := newInterestedFixture(t, "intanon")
 
 	for _, c := range []struct{ method, path, body string }{
 		{"GET", fmt.Sprintf("/api/message/%d/interested", f.msgID), ""},
@@ -120,119 +105,85 @@ func TestInterested_RefusesAnonymousRequests(t *testing.T) {
 		assert.Equal(t, 401, code, c.method+" "+c.path)
 		assert.Equal(t, "Not logged in", obj["message"])
 	}
-
-	assert.Empty(t, interestedExposures(t, f.userID))
 }
 
-func TestInterested_ButtonArmIsOfferedAndExposureWritten(t *testing.T) {
-	f := newInterestedFixture(t, "intbutton", "button")
+func TestInterested_EligiblePostIsOffered(t *testing.T) {
+	f := newInterestedFixture(t, "intbutton")
 
 	st := f.state(t, nil)
-	assert.Equal(t, "button", st["arm"])
 	assert.Equal(t, true, st["eligible"])
 	assert.Equal(t, false, st["interested"])
+	_, hasArm := st["arm"]
+	assert.False(t, hasArm, "the experiment is over, so there is no arm")
 
-	rows := interestedExposures(t, f.userID)
-	if assert.Len(t, rows, 1) {
-		assert.Equal(t, "button", rows[0]["arm"])
-		assert.Equal(t, "view", rows[0]["subject_type"])
-		assert.EqualValues(t, f.msgID, rows[0]["subject_id"])
+	// The app is offered it too.
+	for _, h := range []map[string]string{
+		{"Origin": "https://localhost"},
+		{"Origin": "capacitor://localhost"},
+	} {
+		assert.Equal(t, true, f.state(t, h)["eligible"])
 	}
 
-	// A second look leaves the one row.
-	f.state(t, nil)
-	assert.Len(t, interestedExposures(t, f.userID), 1)
-}
-
-func TestInterested_ControlArmWritesExposureWithArmControl(t *testing.T) {
-	f := newInterestedFixture(t, "intcontrol", "control")
-
-	st := f.state(t, nil)
-	assert.Equal(t, "control", st["arm"])
-	assert.Equal(t, true, st["eligible"])
-
-	rows := interestedExposures(t, f.userID)
-	if assert.Len(t, rows, 1) {
-		assert.Equal(t, "control", rows[0]["arm"])
-	}
-}
-
-func TestInterested_SwitchOffGivesNoArmAndNoRow(t *testing.T) {
-	f := newInterestedFixture(t, "intoff", "")
-
-	st := f.state(t, nil)
-	assert.Equal(t, "", st["arm"])
-	assert.Equal(t, true, st["eligible"])
-	assert.Empty(t, interestedExposures(t, f.userID))
-
-	// The experiment is configured but the global switch is not 1.
-	writeServerArmConfig(t, `{"interested-button":{"arms":{"button":[0,99]},"adopted":true}}`, "0", true)
-	ux.FlushServerArmCache()
-	st = f.state(t, nil)
-	assert.Equal(t, "", st["arm"])
-	assert.Empty(t, interestedExposures(t, f.userID))
+	var rows int64
+	database.DBConn.Raw("SELECT COUNT(*) FROM ux_experiment_exposures WHERE experiment = 'interested-button' AND userid = ?", f.userID).Scan(&rows)
+	assert.EqualValues(t, 0, rows, "no exposure is recorded any more")
 }
 
 func TestInterested_NotEligibleCases(t *testing.T) {
 	t.Run("own post", func(t *testing.T) {
-		f := newInterestedFixture(t, "intown", "button")
+		f := newInterestedFixture(t, "intown")
 		_, f.token = CreateTestSession(t, f.posterID)
 		st := f.state(t, nil)
 		assert.Equal(t, false, st["eligible"])
-		assert.Equal(t, "", st["arm"])
-		assert.Empty(t, interestedExposures(t, f.posterID))
 
 		code, _ := f.set(t, true)
 		assert.Equal(t, 400, code)
 	})
 
 	t.Run("outcome", func(t *testing.T) {
-		f := newInterestedFixture(t, "intoutcome", "button")
+		f := newInterestedFixture(t, "intoutcome")
 		database.DBConn.Exec("INSERT INTO messages_outcomes (msgid, outcome, timestamp) VALUES (?, 'Taken', NOW())", f.msgID)
 		t.Cleanup(func() { database.DBConn.Exec("DELETE FROM messages_outcomes WHERE msgid = ?", f.msgID) })
 
-		st := f.state(t, nil)
-		assert.Equal(t, false, st["eligible"])
-		assert.Equal(t, "", st["arm"])
-		assert.Empty(t, interestedExposures(t, f.userID))
+		assert.Equal(t, false, f.state(t, nil)["eligible"])
 	})
 
 	t.Run("deleted", func(t *testing.T) {
-		f := newInterestedFixture(t, "intdeleted", "button")
+		f := newInterestedFixture(t, "intdeleted")
 		database.DBConn.Exec("UPDATE messages SET deleted = NOW() WHERE id = ?", f.msgID)
 
 		assert.Equal(t, false, f.state(t, nil)["eligible"])
 	})
 
 	t.Run("withdrawn from every community", func(t *testing.T) {
-		f := newInterestedFixture(t, "intwithdrawn", "button")
+		f := newInterestedFixture(t, "intwithdrawn")
 		database.DBConn.Exec("UPDATE messages_groups SET deleted = 1 WHERE msgid = ?", f.msgID)
 
 		assert.Equal(t, false, f.state(t, nil)["eligible"])
 	})
 
 	t.Run("not approved", func(t *testing.T) {
-		f := newInterestedFixture(t, "intpending", "button")
+		f := newInterestedFixture(t, "intpending")
 		database.DBConn.Exec("UPDATE messages_groups SET collection = 'Pending' WHERE msgid = ?", f.msgID)
 
 		assert.Equal(t, false, f.state(t, nil)["eligible"])
 	})
 
 	t.Run("not an offer or wanted", func(t *testing.T) {
-		f := newInterestedFixture(t, "intother", "button")
+		f := newInterestedFixture(t, "intother")
 		database.DBConn.Exec("UPDATE messages SET type = 'Other' WHERE id = ?", f.msgID)
 
 		assert.Equal(t, false, f.state(t, nil)["eligible"])
 	})
 
 	t.Run("missing post", func(t *testing.T) {
-		f := newInterestedFixture(t, "intmissing", "button")
+		f := newInterestedFixture(t, "intmissing")
 		f.msgID = 4000000000
 		assert.Equal(t, false, f.state(t, nil)["eligible"])
 	})
 
 	t.Run("member is TrashNothing", func(t *testing.T) {
-		f := newInterestedFixture(t, "inttnme", "button")
+		f := newInterestedFixture(t, "inttnme")
 		database.DBConn.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", f.userID, f.userID)
 
 		assert.Equal(t, false, f.state(t, nil)["eligible"])
@@ -241,30 +192,15 @@ func TestInterested_NotEligibleCases(t *testing.T) {
 	})
 
 	t.Run("poster is TrashNothing", func(t *testing.T) {
-		f := newInterestedFixture(t, "inttnposter", "button")
+		f := newInterestedFixture(t, "inttnposter")
 		database.DBConn.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", f.posterID, f.posterID)
 
 		assert.Equal(t, false, f.state(t, nil)["eligible"])
-		assert.Empty(t, interestedExposures(t, f.userID))
-	})
-
-	t.Run("from the app", func(t *testing.T) {
-		f := newInterestedFixture(t, "intapp", "button")
-
-		for _, h := range []map[string]string{
-			{"Origin": "https://localhost"},
-			{"Origin": "capacitor://localhost"},
-		} {
-			st := f.state(t, h)
-			assert.Equal(t, false, st["eligible"])
-			assert.Equal(t, "", st["arm"])
-		}
-		assert.Empty(t, interestedExposures(t, f.userID))
 	})
 }
 
 func TestInterested_MarkAndRemove(t *testing.T) {
-	f := newInterestedFixture(t, "intmark", "button")
+	f := newInterestedFixture(t, "intmark")
 
 	code, obj := f.set(t, true)
 	assert.Equal(t, 200, code)
@@ -288,8 +224,8 @@ func TestInterested_MarkAndRemove(t *testing.T) {
 	assert.Equal(t, 200, code)
 }
 
-func TestInterested_MarkWorksWhateverTheArm(t *testing.T) {
-	f := newInterestedFixture(t, "intnoarm", "")
+func TestInterested_MarkShowsAfterThePostCloses(t *testing.T) {
+	f := newInterestedFixture(t, "intclosed")
 
 	code, _ := f.set(t, true)
 	assert.Equal(t, 200, code)
@@ -303,7 +239,7 @@ func TestInterested_MarkWorksWhateverTheArm(t *testing.T) {
 }
 
 func TestInterested_BadRequests(t *testing.T) {
-	f := newInterestedFixture(t, "intbad", "button")
+	f := newInterestedFixture(t, "intbad")
 
 	code, _, _ := interestedCall(t, "GET", "/api/message/abc/interested", f.token, "", nil)
 	assert.Equal(t, 400, code)
@@ -314,7 +250,7 @@ func TestInterested_BadRequests(t *testing.T) {
 }
 
 func TestInterested_List(t *testing.T) {
-	f := newInterestedFixture(t, "intlist", "button")
+	f := newInterestedFixture(t, "intlist")
 	groupID := CreateTestGroup(t, uniquePrefix("intlistg"))
 
 	older := CreateTestMessage(t, f.posterID, groupID, "OFFER: chair ("+uniquePrefix("c")+")", 51.5, -0.1)
@@ -358,7 +294,7 @@ func TestInterested_List(t *testing.T) {
 }
 
 func TestInterested_ListIsEmptyArray(t *testing.T) {
-	f := newInterestedFixture(t, "intempty", "button")
+	f := newInterestedFixture(t, "intempty")
 
 	code, _, arr := interestedCall(t, "GET", "/api/message/interested", f.token, "", nil)
 	assert.Equal(t, 200, code)
@@ -367,7 +303,7 @@ func TestInterested_ListIsEmptyArray(t *testing.T) {
 }
 
 func TestInterested_MergeMovesMarksAndKeepsTheKeptAccountsOnAClash(t *testing.T) {
-	f := newInterestedFixture(t, "intmerge", "button")
+	f := newInterestedFixture(t, "intmerge")
 	groupID := CreateTestGroup(t, uniquePrefix("intmergeg"))
 	other := CreateTestMessage(t, f.posterID, groupID, "OFFER: sofa ("+uniquePrefix("s")+")", 51.5, -0.1)
 	keptID := CreateTestUser(t, uniquePrefix("intmergekept"), utils.SYSTEMROLE_USER)
@@ -393,14 +329,4 @@ func TestInterested_MergeMovesMarksAndKeepsTheKeptAccountsOnAClash(t *testing.T)
 	var days int64
 	db.Raw("SELECT TIMESTAMPDIFF(DAY, added, NOW()) FROM messages_interested WHERE userid = ? AND msgid = ?", keptID, f.msgID).Scan(&days)
 	assert.GreaterOrEqual(t, days, int64(1))
-}
-
-func TestInterested_TheSwitchListEntryHasTheShapeTheCodeExpects(t *testing.T) {
-	s, ok := ux.ServerSwitches["interested-button"]
-	require.True(t, ok)
-	assert.Equal(t, "interested-button", s.Name)
-	assert.Equal(t, "server", s.Channel)
-	assert.Equal(t, []string{"control", "button"}, s.Arms)
-	assert.Equal(t, "interested_reply", s.Metric.Source)
-	assert.Equal(t, 168, s.Metric.WindowHours)
 }
