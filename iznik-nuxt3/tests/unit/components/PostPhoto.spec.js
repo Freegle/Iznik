@@ -74,6 +74,22 @@ describe('PostPhoto', () => {
     })
   }
 
+  describe('locked', () => {
+    it('renders no rotate or remove control', () => {
+      const wrapper = createWrapper({ locked: true })
+      expect(wrapper.find('.topleft').exists()).toBe(false)
+      expect(wrapper.find('.topright').exists()).toBe(false)
+      expect(wrapper.find('.bottomright').exists()).toBe(false)
+      expect(wrapper.find('.image-wrapper').exists()).toBe(true)
+    })
+
+    it('still renders the controls when not locked', () => {
+      const wrapper = createWrapper()
+      expect(wrapper.find('.topleft').exists()).toBe(true)
+      expect(wrapper.find('.bottomright').exists()).toBe(true)
+    })
+  })
+
   describe('rendering', () => {
     it('renders container', () => {
       const wrapper = createWrapper()

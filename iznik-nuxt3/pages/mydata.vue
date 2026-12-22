@@ -759,7 +759,7 @@
                 patient...
               </notice-message>
               <Spinner :size="50" />
-              <b-alert variant="success" show>
+              <b-alert variant="success" :model-value="true">
                 Your data export has been started...
               </b-alert>
             </div>
@@ -769,7 +769,7 @@
                 patient...
               </notice-message>
               <Spinner :size="50" />
-              <b-alert variant="warning" show>
+              <b-alert variant="warning" :model-value="true">
                 You're in a queue (sorry). Data exports ahead of you:
                 {{ status.infront }}
               </b-alert>
@@ -780,7 +780,7 @@
                 patient...
               </notice-message>
               <Spinner :size="50" />
-              <b-alert variant="warning" show>
+              <b-alert variant="warning" :model-value="true">
                 Your export will start soon...
               </b-alert>
             </div>

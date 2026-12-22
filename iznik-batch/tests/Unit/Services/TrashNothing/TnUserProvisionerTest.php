@@ -11,6 +11,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Mockery;
@@ -632,6 +633,31 @@ class TnUserProvisionerTest extends TestCase
         $this->assertSame($tnId, (int) $user->fresh()->tnuserid);
     }
 
+    public function test_a_429_holds_the_next_lookups_back_as_failures_to_ask(): void
+    {
+        $tnId  = $this->tnId();
+        $other = $this->tnId();
+        $this->tnUsers[$tnId] = fn () => Http::response('Too Many Requests', 429, ['Retry-After' => '120']);
+        $this->tnUsers[$other] = [200, $this->tnUser($this->uniqueUsername('held'))];
+
+        $limiter = new TrashNothingRateLimiter(0);
+        $provisioner = new TnUserProvisioner(
+            dryRun: false,
+            localTesting: false,
+            publicApiKey: self::API_KEY,
+            loki: $this->loki,
+            rateLimiter: $limiter,
+        );
+
+        $this->assertNull($provisioner->resolveOrCreate($tnId));
+        $this->assertSame(TnUserProvisioner::REASON_LOOKUP_FAILED, $provisioner->lastFailureReason());
+        $this->assertEqualsWithDelta(microtime(true) + 120, $limiter->holdUntil(), 2);
+
+        $this->assertNull($provisioner->resolveOrCreate($other), 'Held back, so not asked.');
+        $this->assertSame(TnUserProvisioner::REASON_LOOKUP_FAILED, $provisioner->lastFailureReason());
+        $this->assertSame(0, $this->lookupsFor($other));
+    }
+
     /** A dry run must leave nothing behind for the next real run. */
     public function test_a_dry_run_remembers_nothing(): void
     {
@@ -1100,7 +1126,11 @@ class TnUserProvisionerTest extends TestCase
         return $provisioner->lastFailureReason();
     }
 
-    public function test_each_post_is_timed_from_its_own_first_failure(): void
+    /**
+     * The clock belongs to the poster, because one poster TN keeps failing for holds the sync
+     * at each of their posts in turn. The warning is still sent for each post, naming it.
+     */
+    public function test_a_poster_is_timed_from_their_first_failure_and_each_post_is_warned_of(): void
     {
         $sentry = $this->recordSentry();
         $tnId   = $this->tnId();
@@ -1110,14 +1140,59 @@ class TnUserProvisionerTest extends TestCase
         $this->provisioner()->resolveOrCreate($tnId, 'separate-post-1');
         $this->travel(TnUserProvisioner::LOOKUP_WARN_AFTER_MINUTES - 1)->minutes();
         $this->provisioner()->resolveOrCreate($tnId, 'separate-post-2');
-        $this->travel(TnUserProvisioner::LOOKUP_WARN_AFTER_MINUTES - 1)->minutes();
+        $this->assertSame([], $sentry->calls, 'the poster has waited four minutes');
 
+        $this->travel(1)->minutes();
         $this->provisioner()->resolveOrCreate($tnId, 'separate-post-2');
-        $this->assertSame([], $sentry->calls, 'the second post has waited four minutes');
+        $this->assertCount(1, $sentry->calls, 'the poster has waited five minutes');
+        $this->assertStringContainsString('separate-post-2', $sentry->calls[0][0]);
 
         $this->provisioner()->resolveOrCreate($tnId, 'separate-post-1');
-        $this->assertCount(1, $sentry->calls, 'the first has waited eight');
-        $this->assertStringContainsString('separate-post-1', $sentry->calls[0][0]);
+        $this->assertCount(2, $sentry->calls, 'each post is warned of once');
+        $this->assertStringContainsString('separate-post-1', $sentry->calls[1][0]);
+
+        $this->provisioner()->resolveOrCreate($tnId, 'separate-post-1');
+        $this->provisioner()->resolveOrCreate($tnId, 'separate-post-2');
+        $this->assertCount(2, $sentry->calls, 'and not again');
+    }
+
+    public function test_every_post_of_a_poster_given_up_on_is_given_up_at_once(): void
+    {
+        $sentry = $this->recordSentry();
+        $tnId   = $this->tnId();
+        $this->tnUsers[$tnId] = [503, 'Service Unavailable'];
+
+        $this->provisioner()->resolveOrCreate($tnId, 'first-post');
+        $this->travel(TnUserProvisioner::LOOKUP_GIVE_UP_AFTER_MINUTES)->minutes();
+
+        // A post the poster's clock has not seen before is not made to wait the full time again.
+        $provisioner = $this->provisioner();
+        $this->assertNull($provisioner->resolveOrCreate($tnId, 'later-post'));
+        $this->assertSame(TnUserProvisioner::REASON_LOOKUP_GAVE_UP, $provisioner->lastFailureReason());
+        $this->assertStringContainsString('later-post', end($sentry->calls)[0]);
+    }
+
+    public function test_the_posters_clock_starts_again_once_tn_answers(): void
+    {
+        $this->recordSentry();
+        $tnId = $this->tnId();
+        $this->tnUsers[$tnId] = [503, 'Service Unavailable'];
+
+        $this->provisioner()->resolveOrCreate($tnId, 'blip-post');
+        $this->travel(TnUserProvisioner::LOOKUP_GIVE_UP_AFTER_MINUTES - 5)->minutes();
+
+        // TN answers, with a final no. That is not a failure to ask, so the clock stops.
+        $this->tnUsers[$tnId] = [404, 'User does not exist.'];
+        $this->provisioner()->resolveOrCreate($tnId, 'blip-post');
+        Cache::forget('tn-user-lookup:final-answer:' . $tnId);
+
+        $this->tnUsers[$tnId] = [503, 'Service Unavailable'];
+        $this->travel(10)->minutes();
+        $provisioner = $this->provisioner();
+        $provisioner->resolveOrCreate($tnId, 'blip-post');
+
+        $this->assertSame(TnUserProvisioner::REASON_LOOKUP_FAILED, $provisioner->lastFailureReason(),
+            'the first failure was thirty-five minutes ago, but TN answered since');
     }
 
     public function test_a_failure_with_no_post_is_not_counted(): void

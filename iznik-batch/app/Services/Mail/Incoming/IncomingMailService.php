@@ -61,6 +61,14 @@ class IncomingMailService
      */
     private array $lastRoutingContext = [];
 
+    /**
+     * True when the last group post failed with an error rather than being a repeat delivery.
+     */
+    private bool $postSaveFailed = false;
+
+    /** TN photo links of the post just written, fetched once its transaction has committed. */
+    private array $pendingTnImageUrls = [];
+
     public function __construct(
         ?SpamCheckService $spamCheck = null,
         ?StripQuotedService $stripQuoted = null,
@@ -977,7 +985,8 @@ class IncomingMailService
         // Only update if not already off
         if (($settings['notificationmails'] ?? true) === true) {
             $settings['notificationmails'] = false;
-            $user->settings = json_encode($settings);
+            // The settings => array cast encodes the value itself.
+            $user->settings = $settings;
             $user->save();
 
             Log::info('Turned off notification mails for user', [
@@ -1205,31 +1214,7 @@ class IncomingMailService
                 return $this->dropped("User email exists but user not found for subscribe");
             }
 
-            // Create a new user
-            $user = User::create([
-                'fullname' => $email->fromName,
-                'systemrole' => User::SYSTEMROLE_USER,
-                'added' => now(),
-                'lastaccess' => now(),
-            ]);
-
-            // Add their email. canon is what the lookup above reads, so leaving it null
-            // here would mean the member's NEXT alias created yet another account.
-            UserEmail::create([
-                'userid' => $user->id,
-                'email' => $envFrom,
-                'preferred' => 1,
-                'added' => now(),
-                'canon' => $this->canonicalizeEmail($envFrom),
-            ]);
-
-            $this->stampTnUserId($user, $email);
-
-            Log::info('Created new user for subscribe', [
-                'user_id' => $user->id,
-                'email' => $envFrom,
-                'created_new' => true,
-            ]);
+            $user = $this->createUserForAddress($email, $envFrom);
         } else {
             // It may have matched on canon rather than on the address itself - the bare
             // address or another per-group alias of the same member. Attach this one so
@@ -1347,25 +1332,17 @@ class IncomingMailService
             return $this->dropped("Unsubscribe from unknown group");
         }
 
-        // Find the user by envelope from
+        // Find the user by envelope from. Subscribe finds a member through the canon fallback,
+        // so a Trash Nothing alias for another community must find them here too.
         $envFrom = $email->envelopeFrom;
-        $userEmail = UserEmail::where('email', $envFrom)->first();
+        $user = $this->findUserByEmail($envFrom);
 
-        if ($userEmail === null) {
+        if ($user === null) {
             Log::warning('Unsubscribe from unknown user', [
                 'email' => $envFrom,
             ]);
 
             return $this->dropped("Unsubscribe from unknown user");
-        }
-
-        $user = User::find($userEmail->userid);
-        if ($user === null) {
-            Log::warning('User email exists but user not found', [
-                'email' => $envFrom,
-            ]);
-
-            return $this->dropped("User email exists but user not found for unsubscribe");
         }
 
         // Update last access
@@ -1411,6 +1388,18 @@ class IncomingMailService
 
         // Remove membership
         $membership->delete();
+
+        // The modlog shows the leave, and the Trash Nothing membership repair reads this row to
+        // see that the member left and must not be put back.
+        DB::table('logs')->insert([
+            'timestamp' => now(),
+            'type' => 'Group',
+            'subtype' => 'Left',
+            'user' => $user->id,
+            'byuser' => $user->id,
+            'groupid' => $group->id,
+            'text' => 'Unsubscribed',
+        ]);
 
         Log::info('Removed user from group', [
             'user_id' => $user->id,
@@ -1675,7 +1664,13 @@ class IncomingMailService
         }
 
         // Check if message is expired (>42 days old)
+        // A repost resets the arrival on messages_groups and leaves messages.arrival alone, so a
+        // post that is live again is as new as its newest group arrival.
         $arrival = $message->arrival ?? $message->date;
+        $groupArrival = DB::table('messages_groups')->where('msgid', $messageId)->max('arrival');
+        if ($groupArrival !== null && ($arrival === null || \Illuminate\Support\Carbon::parse($groupArrival)->gt($arrival))) {
+            $arrival = \Illuminate\Support\Carbon::parse($groupArrival);
+        }
         if ($arrival && $arrival->diffInDays(now()) > self::EXPIRED_MESSAGE_DAYS) {
             Log::info('Dropping reply to expired message', [
                 'message_id' => $messageId,
@@ -1851,7 +1846,11 @@ class IncomingMailService
         $band = $replier->settings['browseDensityBand'] ?? null;
 
         if ($service->shouldHold($msgid, $lat, $lng, is_string($band) ? $band : null)) {
-            $service->hold($chatId, $chatMsgId, $msgid, $replier->id, $lat, $lng, $source);
+            $replyRowId = $service->hold($chatId, $chatMsgId, $msgid, $replier->id, $lat, $lng, $source);
+
+            // Photos in the same email are separate chat messages. Each is held with its own row, on the reply's
+            // hold time, so the delivery gate withholds it and every release or drop of the reply covers it too.
+            $service->holdPhotos($replyRowId, $this->lastPhotoChatMsgIds);
             Log::info('ripple:held-external-reply', [
                 'msgid' => $msgid,
                 'chatid' => $chatId,
@@ -2110,6 +2109,9 @@ class IncomingMailService
             ->exists();
     }
 
+    /** Chat message ids of the photos the last createChatMessageFromEmail call wrote. */
+    private array $lastPhotoChatMsgIds = [];
+
     /**
      * Create a chat message from an incoming email.
      *
@@ -2286,6 +2288,7 @@ class IncomingMailService
         $this->storeChatEmailMessage($chatMsg, $email, $userId);
 
         // Extract image attachments and create TYPE_IMAGE chat messages for each.
+        $this->lastPhotoChatMsgIds = [];
         $this->addPhotosToChat($chat->id, $userId, $email);
 
         Log::info('Created chat message from email', [
@@ -2484,6 +2487,7 @@ class IncomingMailService
                 }
 
                 $count++;
+                $this->lastPhotoChatMsgIds[] = (int) $imageMsg->id;
 
                 Log::debug('Created chat image from email attachment', [
                     'chat_room_id' => $chatRoomId,
@@ -2573,18 +2577,12 @@ class IncomingMailService
             return $this->dropped("Volunteers message to unknown group");
         }
 
-        // Find sender user
+        // Find sender user. Someone we have no account for may still write to the volunteers:
+        // if the mail is not spam they get an account below, as subscribe gives one.
         $user = $this->findUserByEmail($email->fromAddress);
-        if ($user === null) {
-            Log::warning('Volunteers message from unknown user', [
-                'from' => $email->fromAddress,
-            ]);
-
-            return $this->dropped("Volunteers message from unknown user");
-        }
 
         // Drop messages from deleted users - their account no longer exists
-        if ($user->deleted !== null) {
+        if ($user !== null && $user->deleted !== null) {
             Log::warning('Volunteers message from deleted user', [
                 'from' => $email->fromAddress,
                 'user_id' => $user->id,
@@ -2595,9 +2593,11 @@ class IncomingMailService
         }
 
         // Update user's last access
-        DB::table('users')
-            ->where('id', $user->id)
-            ->update(['lastaccess' => now()]);
+        if ($user !== null) {
+            DB::table('users')
+                ->where('id', $user->id)
+                ->update(['lastaccess' => now()]);
+        }
 
         // Filter auto-replies for -auto@ addresses (only -volunteers@ allows auto-replies through)
         if (! $email->isToVolunteers && $email->isAutoReply()) {
@@ -2642,6 +2642,35 @@ class IncomingMailService
 
         // Note: Known spammer check is not needed here because spammers are
         // dropped unconditionally before routing (matching legacy behavior).
+
+        if ($user === null) {
+            // Spam from a stranger makes no account: nearly all mail to the volunteers from an unknown
+            // sender is spam.
+            if ($spamDetected) {
+                Log::info('Volunteers message from unknown user flagged as spam - dropping', [
+                    'from' => $email->fromAddress,
+                    'reason' => $spamReason,
+                ]);
+
+                return $this->dropped("Volunteers message from unknown user (spam)");
+            }
+
+            // An address on our own domains is never a person writing in: it is a forged
+            // From, or one of our own addresses.
+            // An address with a row but no user behind it is a broken state: users_emails.email is
+            // unique, so making the account would throw.
+            if (empty($email->fromAddress)
+                || $this->isOurOwnAddress($email->fromAddress)
+                || UserEmail::where('email', $email->fromAddress)->exists()) {
+                Log::warning('Volunteers message from unknown user', [
+                    'from' => $email->fromAddress,
+                ]);
+
+                return $this->dropped("Volunteers message from unknown user");
+            }
+
+            $user = $this->createUserForAddress($email, $email->fromAddress);
+        }
 
         // Get or create User2Mod chat between user and group moderators
         $chat = $this->getOrCreateUser2ModChat($user->id, $group->id);
@@ -2768,6 +2797,16 @@ class IncomingMailService
             'user_id' => $user->id,
         ];
 
+        // The website refuses a member blocked from posting whatever the post looks like, so
+        // email does too. This comes before the spam, location and worry-word checks, which
+        // would otherwise send the post to the moderators' pending queue.
+        if (strcasecmp((string) $membership->ourPostingStatus, 'PROHIBITED') === 0) {
+            Log::info('TN-SYNC-TRACE [POST-SKIP] reason=prohibited tnpostid=' . $postId . ' user_id=' . $user->id);
+            Log::info('TN-SYNC-TRACE [POST-RESULT] post_id=' . $postId . ' result=dropped');
+
+            return RoutingResult::DROPPED;
+        }
+
         // Check for spam if not TN
         if (! $skipSpamCheck) {
             [$isSpam, $spamType, $spamReason] = $this->checkForSpam($email);
@@ -2809,6 +2848,10 @@ class IncomingMailService
                         'spam_type' => $spamType,
                         'spam_reason' => $spamReason,
                     ]);
+                }
+
+                if ($messageId === null) {
+                    return $this->postNotSaved();
                 }
 
                 Log::info('TN-SYNC-TRACE [POST-RESULT] post_id=' . $postId . ' result=spam');
@@ -2902,6 +2945,10 @@ class IncomingMailService
         // Create the message record for APPROVED and PENDING posts
         $messageId = $this->createGroupPostMessage($email, $user, $group);
 
+        if ($messageId === null) {
+            return $this->postNotSaved();
+        }
+
         if ($messageId !== null) {
             $this->lastRoutingContext['message_id'] = $messageId;
 
@@ -2986,6 +3033,24 @@ class IncomingMailService
     }
 
     /**
+     * The outcome when a group post left no message behind: a temporary failure if saving failed, a drop if
+     * the same mail had already been saved. Reporting either as Pending tells the archive and the
+     * incoming dashboard that the post exists.
+     */
+    private function postNotSaved(): RoutingResult
+    {
+        if ($this->postSaveFailed) {
+            $this->lastRoutingContext['routing_reason'] = 'Post could not be saved';
+
+            // A temporary failure: Postfix keeps the mail and tries again. The writes of a failed
+            // save were rolled back, so the retry starts clean.
+            return RoutingResult::FAILURE;
+        }
+
+        return $this->dropped('Post already received', $this->lastRoutingContext);
+    }
+
+    /**
      * Create a message record for a group post.
      *
      * This stores the message in the database with appropriate collection status.
@@ -3008,249 +3073,35 @@ class IncomingMailService
         ?string $spamType = null,
         ?string $spamReason = null
     ): ?int {
-        $message = null;
+        $this->postSaveFailed = false;
+        $this->pendingTnImageUrls = [];
+        $tnPostId = null;
+        $type = null;
+
         try {
-            // Determine message type from subject using keyword matching
-            $type = Message::determineType($email->subject);
-
-            // A TrashNothing item cross-posted to N groups arrives as N separate emails, one
-            // per group, all carrying the same X-Trash-Nothing-Post-Id. It is one item, so it
-            // is one message: the first email creates it, and each later one attaches its
-            // group to that message. That gives one messages row with N messages_groups rows,
-            // the same shape as a Freegle-native cross-post, which is what the feed, the
-            // badge counts and search all expect - they key on msgid.
-            $tnPostId = $this->normaliseTnPostId($email->getTrashNothingPostId());
-
-            if ($tnPostId !== null) {
-                $existingId = $this->findLiveTnMessage($tnPostId);
-
-                if ($existingId !== null) {
-                    return $this->attachGroupToTnMessage($existingId, $email, $user, $group, $type, $spamType);
-                }
-            }
-
-            // Generate a unique message ID if not present
-            $messageId = $email->messageId ?? (microtime(true) . '@' . config('freegle.mail.user_domain', 'users.ilovefreegle.org'));
-            // Append group ID to make message ID unique per group
-            $messageId = $messageId . '-' . $group->id;
-
-            // Determine lat/lng - prefer TN coordinates header, then subject location, then user location
-            $lat = null;
-            $lng = null;
-            $locationId = null;
-
-            // 1. Try TN coordinates header
-            $tnCoords = $email->getTrashNothingCoordinates();
-            if ($tnCoords) {
-                $parts = explode(',', $tnCoords);
-                if (count($parts) >= 2) {
-                    $lat = (float) trim($parts[0]);
-                    $lng = (float) trim($parts[1]);
-                }
-            }
-
-            // 2. Try to extract location from subject (e.g., "OFFER: Sofa (Edinburgh)")
-            if ($lat === null || $lng === null) {
-                $subjectLocation = $this->extractLocationFromSubject($email->subject, $group->id);
-                if ($subjectLocation) {
-                    $lat = $subjectLocation['lat'];
-                    $lng = $subjectLocation['lng'];
-                    $locationId = $subjectLocation['id'];
-                }
-            }
-
-            // 3. Fall back to user's location if still no coordinates
-            if ($lat === null || $lng === null) {
-                [$lat, $lng] = $user->getLatLng();
-                // If user has lastlocation, use that as locationid
-                if ($user->lastlocation) {
-                    $locationId = $user->lastlocation;
-                }
-            }
-
-            // Find the closest postcode location to get locationid (if not already set)
-            if ($lat !== null && $lng !== null && $locationId === null) {
-                $locationId = $this->findClosestPostcodeId($lat, $lng);
-            }
-
-            // The id came from the spatial index, which is a separate store and can
-            // outlive the row it points at - a purged or renumbered location leaves a
-            // stale entry behind. users.lastlocation is a foreign key, so writing an id
-            // that is no longer in `locations` throws, and because that happens inside
-            // this method the whole post is lost rather than just its location. A post
-            // with no location is still worth having, so verify before trusting it.
-            // The API path (GroupPostIngestionService) makes the same check.
-            if ($locationId !== null && !DB::table('locations')->where('id', $locationId)->exists()) {
-                Log::info('TN-SYNC-TRACE [LOCATION-STALE] spatial index returned locationid=' . $locationId
-                    . ' which is not in locations; ingesting without a location');
-                $locationId = null;
-            }
-
-            // Update user's lastlocation if we found a location. TN is the master for a
-            // TN member's location (tn:sync keeps lastlocation in step with it), so a TN
-            // post only fills it in when it is empty; the post's own point is where the
-            // item is, not where the member is.
-            if ($locationId && $user->id && (!$user->isTN() || $user->lastlocation === null)) {
-                Log::info('TN-SYNC-TRACE [WRITE] table=users op=update where=id=' . $user->id . ' set=lastlocation=' . $locationId);
-                DB::table('users')
-                    ->where('id', $user->id)
-                    ->update(['lastlocation' => $locationId]);
-            }
-
-            // Scrape TN image URLs before processing textbody
-            $tnImageUrls = $this->scrapeTnImageUrls($email->textBody);
-
-            // Strip TN pic links from textbody
-            $cleanedTextBody = $this->stripTnPicLinks($email->textBody);
-
-            // Create the message record
-            Log::info('TN-SYNC-TRACE [WRITE] table=messages op=insert set=' . json_encode([
-                'messageid' => $messageId,
-                'tnpostid' => $email->getTrashNothingPostId(),
-                'groupid' => $group->id,
-                'fromuser' => $user->id,
-                'type' => $type,
-                'subject' => $email->subject,
-                'lat' => $lat,
-                'lng' => $lng,
-                'locationid' => $locationId,
-            ]));
-            $message = Message::create([
-                'date' => now(),
-                'source' => Message::SOURCE_EMAIL ?? 'Email',
-                'sourceheader' => $this->determineSourceHeader($email),
-                'message' => $email->rawMessage,
-                'fromuser' => $user->id,
-                'envelopefrom' => $email->envelopeFrom,
-                'envelopeto' => $email->envelopeTo,
-                'fromname' => $email->fromName,
-                'fromaddr' => $email->fromAddress,
-                'replyto' => $email->getHeader('Reply-To'),
-                'fromip' => $email->senderIp,
-                // Geolocate the sender IP so ModTools can flag posts from
-                // outside the UK (MessageHistory.vue). V1 (Message.php/Spam.php)
-                // stored the ISO code here; store NULL when it can't be resolved.
-                'fromcountry' => $email->senderIp ? $this->spamCheck->lookupIPCountryCode($email->senderIp) : null,
-                'subject' => $email->subject,
-                'suggestedsubject' => $email->subject, // TODO: implement subject suggestion
-                'messageid' => $messageId,
-                'tnpostid' => $tnPostId,
-                'textbody' => $cleanedTextBody,
-                'type' => $type,
-                'lat' => $lat,
-                'lng' => $lng,
-                'locationid' => $locationId,
-                'spamtype' => $spamType,
-                'spamreason' => $spamReason,
-            ]);
-
-            if (! $message || ! $message->id) {
-                Log::error('Failed to create message record');
-
-                return null;
-            }
-
-            // Two emails for one post id arriving together can both pass the lookup above
-            // and both create. Each insert autocommits, so id order is commit order: the
-            // higher id was written after the lower one was already committed and therefore
-            // sees it here. That one stands down, leaving a single message - no lock needed,
-            // and it holds across cluster nodes because it only reads committed rows.
-            if ($tnPostId !== null) {
-                $earlierId = $this->findLiveTnMessage($tnPostId);
-
-                if ($earlierId !== null && $earlierId !== (int) $message->id) {
-                    DB::table('messages')->where('id', $message->id)->update([
-                        'deleted' => now(),
-                        'tnpostid' => null,
-                        'messageid' => null,
-                    ]);
-
-                    Log::info('TN cross-post lost create race; attaching to earlier message', [
-                        'discarded' => $message->id,
-                        'canonical' => $earlierId,
-                    ]);
-
-                    return $this->attachGroupToTnMessage($earlierId, $email, $user, $group, $type, $spamType);
-                }
-            }
-
-            // Create the messages_groups entry
-            // Spam messages go to Pending for moderator review
-            $collection = $spamType !== null
-                ? MessageGroup::COLLECTION_PENDING
-                : MessageGroup::COLLECTION_INCOMING;
-
-            Log::info('TN-SYNC-TRACE [WRITE] table=messages_groups op=insert set=msgid=' . $message->id . ',groupid=' . $group->id . ',msgtype=' . $type . ',collection=' . $collection);
-            MessageGroup::create([
-                'msgid' => $message->id,
-                'groupid' => $group->id,
-                'msgtype' => $type,
-                'collection' => $collection,
-                'arrival' => now(),
-            ]);
-
-            // Record the item from a well-formed "TYPE: item (location)" subject,
-            // exactly as V1 Message::save() did. The messages_items link is what
-            // the Weight stat's INNER JOIN relies on — without it, items given
-            // away via email (e.g. TrashNothing posts) contribute zero weight.
-            $this->itemService->recordFromSubject($message->id, $email->subject ?? '');
-
-            // Add to message history for spam checking
-            Log::info('TN-SYNC-TRACE [WRITE] table=messages_history op=insert set=msgid=' . $message->id . ',groupid=' . $group->id . ',fromuser=' . $user->id);
-            DB::table('messages_history')->insert([
-                'groupid' => $group->id,
-                'source' => Message::SOURCE_EMAIL ?? 'Email',
-                'fromuser' => $user->id,
-                'envelopefrom' => $email->envelopeFrom,
-                'envelopeto' => $email->envelopeTo,
-                'fromname' => $email->fromName,
-                'fromaddr' => $email->fromAddress,
-                'fromip' => $email->senderIp,
-                'subject' => $email->subject,
-                'prunedsubject' => $this->pruneSubject($email->subject),
-                'messageid' => $messageId,
-                'msgid' => $message->id,
-            ]);
-
-            // Log receipt — matches Go API logMessageReceived() and V1 Message::submit().
-            Log::info('TN-SYNC-TRACE [WRITE] table=logs op=insert set=type=Message,subtype=Received,msgid=' . $message->id . ',groupid=' . $group->id);
-            DB::table('logs')->insert([
-                'timestamp' => now(),
-                'type' => 'Message',
-                'subtype' => 'Received',
-                'groupid' => $group->id,
-                'user' => $user->id,
-                'msgid' => $message->id,
-                'text' => $messageId,
-            ]);
-
-            // Note: messages_spatial is added when message is APPROVED, not at creation.
-            // The spatial index is populated during the approval step.
-
-            // Process TN images: download, upload to tusd, create attachments
-            if (! empty($tnImageUrls)) {
-                $this->createTnImageAttachments($message->id, $tnImageUrls);
-            }
-
-            return $message->id;
-
+            // Every write of the post is one transaction. If anything fails, none of it stays:
+            // a retry then starts clean, and does not meet this attempt's row through the
+            // unique message id.
+            $messageId = DB::transaction(
+                fn () => $this->writeGroupPost($email, $user, $group, $spamType, $spamReason, $tnPostId, $type)
+            );
         } catch (\Exception $e) {
+            $this->pendingTnImageUrls = [];
+
+            // A database that is busy or away is not a fault of this mail: pass it up, so the
+            // controller answers 503 and Postfix tries again.
+            if (self::isTransientDatabaseError($e)) {
+                throw $e;
+            }
+
             // Check for duplicate message ID (can happen if message is resent)
             if (str_contains($e->getMessage(), 'Duplicate entry')) {
                 // If we lost a race for the same TN post, attach this group to the winner
-                // rather than dropping it, and do not leave our half-made row as a copy.
-                if (isset($tnPostId) && $tnPostId !== null) {
+                // rather than dropping it.
+                if ($tnPostId !== null) {
                     $existingId = $this->findLiveTnMessage($tnPostId);
 
                     if ($existingId !== null) {
-                        if ($message !== null && $message->id && (int) $message->id !== $existingId) {
-                            DB::table('messages')->where('id', $message->id)->update([
-                                'deleted' => now(),
-                                'tnpostid' => null,
-                                'messageid' => null,
-                            ]);
-                        }
-
                         return $this->attachGroupToTnMessage($existingId, $email, $user, $group, $type, $spamType);
                     }
                 }
@@ -3266,15 +3117,290 @@ class IncomingMailService
                 'error' => $e->getMessage(),
                 'trace' => $e->getTraceAsString(),
             ]);
-
-            // If the message row was created before the failure, record the failure
-            // so retrycount/retrylastfailure are updated (V1 parity: Message::recordFailure).
-            if ($message !== null && $message->id) {
-                $this->recordFailure($message->id, $e->getMessage());
-            }
+            $this->postSaveFailed = true;
 
             return null;
         }
+
+        // Process TN images: download, upload to tusd, create attachments. The post is saved
+        // whether or not the photos arrive.
+        if ($messageId !== null && ! empty($this->pendingTnImageUrls)) {
+            try {
+                $this->createTnImageAttachments($messageId, $this->pendingTnImageUrls);
+            } catch (\Exception $e) {
+                Log::warning('Could not attach TN photos to a saved post', [
+                    'message_id' => $messageId,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+        $this->pendingTnImageUrls = [];
+
+        return $messageId;
+    }
+
+    /**
+     * Whether a database error is one a retry can cure: the connection is refused or lost, the
+     * server has too many connections, a lock timed out or the transaction was a deadlock victim.
+     * Checks the driver's own code as well as the exception's, which for MySQL is the SQLSTATE.
+     */
+    public static function isTransientDatabaseError(\Throwable $e): bool
+    {
+        $transientCodes = [2002, 2003, 2006, 1040, 1205, 1213];
+
+        for ($err = $e; $err !== null; $err = $err->getPrevious()) {
+            if (! $err instanceof \PDOException) {
+                continue;
+            }
+
+            if (in_array((int) $err->getCode(), $transientCodes, true)) {
+                return true;
+            }
+
+            if (in_array((int) ($err->errorInfo[1] ?? 0), $transientCodes, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Write the rows of a group post, inside the transaction createGroupPostMessage opens.
+     * Throws when anything cannot be written, so that the whole post is rolled back.
+     *
+     * @param  string|null  $tnPostId  Set to the TN post id, for the caller's duplicate handling
+     * @param  string|null  $type  Set to the message type
+     */
+    private function writeGroupPost(
+        ParsedEmail $email,
+        User $user,
+        Group $group,
+        ?string $spamType,
+        ?string $spamReason,
+        ?string &$tnPostId,
+        ?string &$type
+    ): ?int {
+        // Determine message type from subject using keyword matching
+        $type = Message::determineType($email->subject);
+        $message = null;
+
+        // A TrashNothing item cross-posted to N groups arrives as N separate emails, one
+        // per group, all carrying the same X-Trash-Nothing-Post-Id. It is one item, so it
+        // is one message: the first email creates it, and each later one attaches its
+        // group to that message. That gives one messages row with N messages_groups rows,
+        // the same shape as a Freegle-native cross-post, which is what the feed, the
+        // badge counts and search all expect - they key on msgid.
+        $tnPostId = $this->normaliseTnPostId($email->getTrashNothingPostId());
+
+        if ($tnPostId !== null) {
+            $existingId = $this->findLiveTnMessage($tnPostId);
+
+            if ($existingId !== null) {
+                return $this->attachInTransaction($existingId, $email, $user, $group, $type, $spamType);
+            }
+        }
+
+        // Generate a unique message ID if not present
+        $messageId = $email->messageId ?? (microtime(true) . '@' . config('freegle.mail.user_domain', 'users.ilovefreegle.org'));
+        // Append group ID to make message ID unique per group
+        $messageId = $messageId . '-' . $group->id;
+
+        // Determine lat/lng - prefer TN coordinates header, then subject location, then user location
+        $lat = null;
+        $lng = null;
+        $locationId = null;
+
+        // 1. Try TN coordinates header
+        $tnCoords = $email->getTrashNothingCoordinates();
+        if ($tnCoords) {
+            $parts = explode(',', $tnCoords);
+            if (count($parts) >= 2) {
+                $lat = (float) trim($parts[0]);
+                $lng = (float) trim($parts[1]);
+            }
+        }
+
+        // 2. Try to extract location from subject (e.g., "OFFER: Sofa (Edinburgh)")
+        if ($lat === null || $lng === null) {
+            $subjectLocation = $this->extractLocationFromSubject($email->subject, $group->id);
+            if ($subjectLocation) {
+                $lat = $subjectLocation['lat'];
+                $lng = $subjectLocation['lng'];
+                $locationId = $subjectLocation['id'];
+            }
+        }
+
+        // 3. Fall back to user's location if still no coordinates
+        if ($lat === null || $lng === null) {
+            [$lat, $lng] = $user->getLatLng();
+            // If user has lastlocation, use that as locationid
+            if ($user->lastlocation) {
+                $locationId = $user->lastlocation;
+            }
+        }
+
+        // Find the closest postcode location to get locationid (if not already set)
+        if ($lat !== null && $lng !== null && $locationId === null) {
+            $locationId = $this->findClosestPostcodeId($lat, $lng);
+        }
+
+        // The id came from the spatial index, which is a separate store and can
+        // outlive the row it points at - a purged or renumbered location leaves a
+        // stale entry behind. users.lastlocation is a foreign key, so writing an id
+        // that is no longer in `locations` throws, and because that happens inside
+        // this method the whole post is lost rather than just its location. A post
+        // with no location is still worth having, so verify before trusting it.
+        // The API path (GroupPostIngestionService) makes the same check.
+        if ($locationId !== null && !DB::table('locations')->where('id', $locationId)->exists()) {
+            Log::info('TN-SYNC-TRACE [LOCATION-STALE] spatial index returned locationid=' . $locationId
+                . ' which is not in locations; ingesting without a location');
+            $locationId = null;
+        }
+
+        // Update user's lastlocation if we found a location. TN is the master for a
+        // TN member's location (tn:sync keeps lastlocation in step with it), so a TN
+        // post only fills it in when it is empty; the post's own point is where the
+        // item is, not where the member is.
+        if ($locationId && $user->id && (!$user->isTN() || $user->lastlocation === null)) {
+            Log::info('TN-SYNC-TRACE [WRITE] table=users op=update where=id=' . $user->id . ' set=lastlocation=' . $locationId);
+            DB::table('users')
+                ->where('id', $user->id)
+                ->update(['lastlocation' => $locationId]);
+        }
+
+        // Scrape TN image URLs before processing textbody
+        $tnImageUrls = $this->scrapeTnImageUrls($email->textBody);
+
+        // Strip TN pic links from textbody
+        $cleanedTextBody = $this->stripTnPicLinks($email->textBody);
+
+        // Create the message record
+        Log::info('TN-SYNC-TRACE [WRITE] table=messages op=insert set=' . json_encode([
+            'messageid' => $messageId,
+            'tnpostid' => $email->getTrashNothingPostId(),
+            'groupid' => $group->id,
+            'fromuser' => $user->id,
+            'type' => $type,
+            'subject' => $email->subject,
+            'lat' => $lat,
+            'lng' => $lng,
+            'locationid' => $locationId,
+        ]));
+        $message = Message::create([
+            'date' => now(),
+            'source' => Message::SOURCE_EMAIL ?? 'Email',
+            'sourceheader' => $this->determineSourceHeader($email),
+            'message' => $email->rawMessage,
+            'fromuser' => $user->id,
+            'envelopefrom' => $email->envelopeFrom,
+            'envelopeto' => $email->envelopeTo,
+            'fromname' => $email->fromName,
+            'fromaddr' => $email->fromAddress,
+            'replyto' => $email->getHeader('Reply-To'),
+            'fromip' => $email->senderIp,
+            // Geolocate the sender IP so ModTools can flag posts from
+            // outside the UK (MessageHistory.vue). V1 (Message.php/Spam.php)
+            // stored the ISO code here; store NULL when it can't be resolved.
+            'fromcountry' => $email->senderIp ? $this->spamCheck->lookupIPCountryCode($email->senderIp) : null,
+            'subject' => $email->subject,
+            'suggestedsubject' => $email->subject, // TODO: implement subject suggestion
+            'messageid' => $messageId,
+            'tnpostid' => $tnPostId,
+            'textbody' => $cleanedTextBody,
+            'type' => $type,
+            'lat' => $lat,
+            'lng' => $lng,
+            'locationid' => $locationId,
+            'spamtype' => $spamType,
+            'spamreason' => $spamReason,
+        ]);
+
+        if (! $message || ! $message->id) {
+            throw new \RuntimeException('Failed to create message record');
+        }
+
+        // Two emails for one post id arriving together can both pass the lookup above
+        // and both create. The higher id was written after the lower one, so it looks
+        // again for the earliest live message and stands down if there is one, leaving a
+        // single message. We are inside a transaction, whose snapshot may predate the other
+        // email's commit, so the look is a locking read, which sees the latest committed rows.
+        if ($tnPostId !== null) {
+            $earlierId = $this->findLiveTnMessage($tnPostId, latestCommitted: true);
+
+            if ($earlierId !== null && $earlierId !== (int) $message->id) {
+                DB::table('messages')->where('id', $message->id)->update([
+                    'deleted' => now(),
+                    'tnpostid' => null,
+                    'messageid' => null,
+                ]);
+
+                Log::info('TN cross-post lost create race; attaching to earlier message', [
+                    'discarded' => $message->id,
+                    'canonical' => $earlierId,
+                ]);
+
+                return $this->attachInTransaction($earlierId, $email, $user, $group, $type, $spamType);
+            }
+        }
+
+        // Create the messages_groups entry
+        // Spam messages go to Pending for moderator review
+        $collection = $spamType !== null
+            ? MessageGroup::COLLECTION_PENDING
+            : MessageGroup::COLLECTION_INCOMING;
+
+        Log::info('TN-SYNC-TRACE [WRITE] table=messages_groups op=insert set=msgid=' . $message->id . ',groupid=' . $group->id . ',msgtype=' . $type . ',collection=' . $collection);
+        MessageGroup::create([
+            'msgid' => $message->id,
+            'groupid' => $group->id,
+            'msgtype' => $type,
+            'collection' => $collection,
+            'arrival' => now(),
+        ]);
+
+        // Record the item from a well-formed "TYPE: item (location)" subject,
+        // exactly as V1 Message::save() did. The messages_items link is what
+        // the Weight stat's INNER JOIN relies on — without it, items given
+        // away via email (e.g. TrashNothing posts) contribute zero weight.
+        $this->itemService->recordFromSubject($message->id, $email->subject ?? '');
+
+        // Add to message history for spam checking
+        Log::info('TN-SYNC-TRACE [WRITE] table=messages_history op=insert set=msgid=' . $message->id . ',groupid=' . $group->id . ',fromuser=' . $user->id);
+        DB::table('messages_history')->insert([
+            'groupid' => $group->id,
+            'source' => Message::SOURCE_EMAIL ?? 'Email',
+            'fromuser' => $user->id,
+            'envelopefrom' => $email->envelopeFrom,
+            'envelopeto' => $email->envelopeTo,
+            'fromname' => $email->fromName,
+            'fromaddr' => $email->fromAddress,
+            'fromip' => $email->senderIp,
+            'subject' => $email->subject,
+            'prunedsubject' => $this->pruneSubject($email->subject),
+            'messageid' => $messageId,
+            'msgid' => $message->id,
+        ]);
+
+        // Log receipt — matches Go API logMessageReceived() and V1 Message::submit().
+        Log::info('TN-SYNC-TRACE [WRITE] table=logs op=insert set=type=Message,subtype=Received,msgid=' . $message->id . ',groupid=' . $group->id);
+        DB::table('logs')->insert([
+            'timestamp' => now(),
+            'type' => 'Message',
+            'subtype' => 'Received',
+            'groupid' => $group->id,
+            'user' => $user->id,
+            'msgid' => $message->id,
+            'text' => $messageId,
+        ]);
+
+        // Note: messages_spatial is added when message is APPROVED, not at creation.
+        // The spatial index is populated during the approval step.
+
+        // The photos are fetched over HTTP, so they wait until the writes have committed.
+        $this->pendingTnImageUrls = $tnImageUrls;
+
+        return $message->id;
     }
 
     /**
@@ -3295,15 +3421,43 @@ class IncomingMailService
      * The live Freegle message for a TrashNothing post id, if we already hold one.
      * Lowest id wins, so concurrent arrivals converge on the same message.
      */
-    private function findLiveTnMessage(string $tnPostId): ?int
+    private function findLiveTnMessage(string $tnPostId, bool $latestCommitted = false): ?int
     {
-        $id = DB::table('messages')
+        $query = DB::table('messages')
             ->where('tnpostid', $tnPostId)
             ->whereNull('deleted')
-            ->orderBy('id')
-            ->value('id');
+            ->orderBy('id');
+
+        // Inside a transaction a plain read may not see a row another connection has just
+        // committed. A locking read does.
+        if ($latestCommitted) {
+            $query->lockForUpdate();
+        }
+
+        $id = $query->value('id');
 
         return $id === null ? null : (int) $id;
+    }
+
+    /**
+     * attachGroupToTnMessage inside the post's transaction. It catches its own errors and sets
+     * the failure flag, so a failure is thrown on from here to roll the whole post back.
+     */
+    private function attachInTransaction(
+        int $msgid,
+        ParsedEmail $email,
+        User $user,
+        Group $group,
+        string $type,
+        ?string $spamType
+    ): ?int {
+        $attached = $this->attachGroupToTnMessage($msgid, $email, $user, $group, $type, $spamType);
+
+        if ($this->postSaveFailed) {
+            throw new \RuntimeException('Could not attach the group to the TN message');
+        }
+
+        return $attached;
     }
 
     /**
@@ -3399,6 +3553,7 @@ class IncomingMailService
                 'groupid' => $group->id,
                 'error' => $e->getMessage(),
             ]);
+            $this->postSaveFailed = true;
 
             return null;
         }
@@ -3419,6 +3574,55 @@ class IncomingMailService
         $pruned = preg_replace('/^(OFFER|WANTED|TAKEN|RECEIVED)\s*:\s*/i', '', $pruned);
 
         return trim($pruned);
+    }
+
+    /**
+     * Make an account for a sender we have not met, with the address as its preferred email.
+     * Subscribe and mail to the volunteers both do this.
+     *
+     * canon is what findUserByEmail reads, so leaving it null would mean the member's next alias
+     * created yet another account. An address that already has a row is a broken state, not a new
+     * member (users_emails.email is unique), so it is the caller's job to have checked.
+     */
+    private function createUserForAddress(ParsedEmail $email, string $address): User
+    {
+        $user = User::create([
+            'fullname' => $email->fromName,
+            'systemrole' => User::SYSTEMROLE_USER,
+            'added' => now(),
+            'lastaccess' => now(),
+        ]);
+
+        UserEmail::create([
+            'userid' => $user->id,
+            'email' => $address,
+            'preferred' => 1,
+            'added' => now(),
+            'canon' => $this->canonicalizeEmail($address),
+        ]);
+
+        $this->stampTnUserId($user, $email);
+
+        Log::info('Created new user for incoming mail', [
+            'user_id' => $user->id,
+            'email' => $address,
+            'created_new' => true,
+        ]);
+
+        return $user;
+    }
+
+    /**
+     * Whether an address is on one of our own mail domains.
+     */
+    private function isOurOwnAddress(string $address): bool
+    {
+        $domain = strtolower(substr(strrchr($address, '@') ?: '', 1));
+
+        return $domain !== '' && in_array($domain, [
+            strtolower((string) config('freegle.mail.user_domain', 'users.ilovefreegle.org')),
+            strtolower((string) config('freegle.mail.group_domain', 'groups.ilovefreegle.org')),
+        ], true);
     }
 
     /**
@@ -3655,7 +3859,7 @@ class IncomingMailService
         // Find the recipient user by looking up the envelope-to address.
         // Uses findUserByEmail which handles Freegle-formatted addresses
         // (*-UID@users.ilovefreegle.org) and canonical email matching.
-        $recipientUser = $this->findUserByEmail($email->envelopeTo);
+        $recipientUser = $this->findUserByEmail($email->envelopeTo, isRecipientAddress: true);
 
         if ($recipientUser === null) {
             Log::info('Direct mail to unknown user address', [
@@ -3874,11 +4078,13 @@ class IncomingMailService
     /**
      * Find a user by email address.
      *
-     * Handles Freegle-formatted addresses (*-UID@users.ilovefreegle.org) by
-     * extracting the UID directly. Also uses canonical email matching for
-     * TN variant addresses and canonical email matching.
+     * A Freegle-formatted address (*-UID@users.ilovefreegle.org) names a member only as the
+     * recipient of a mail: it is where we send to them. As a sender it names no one, because the
+     * id in it is guessable and a sender can write any From. So the id is read only when the
+     * caller says the address is the recipient. Otherwise the address is matched as written, then
+     * by canonical email (TN variants, gmail dots and so on).
      */
-    private function findUserByEmail(?string $email): ?User
+    private function findUserByEmail(?string $email, bool $isRecipientAddress = false): ?User
     {
         if (empty($email)) {
             return null;
@@ -3888,7 +4094,7 @@ class IncomingMailService
         // Fall through to email lookup if the UID no longer exists (merged users
         // retain their old proxy email in users_emails pointing to the new user).
         $userDomain = config('freegle.mail.user_domain', 'users.ilovefreegle.org');
-        if (preg_match('/.*\-(\d+)@'.preg_quote($userDomain, '/').'$/', $email, $matches)) {
+        if ($isRecipientAddress && preg_match('/.*\-(\d+)@'.preg_quote($userDomain, '/').'$/', $email, $matches)) {
             $user = User::find((int) $matches[1]);
             if ($user !== null) {
                 return $user;

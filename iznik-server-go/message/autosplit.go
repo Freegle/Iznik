@@ -8,6 +8,7 @@ import (
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
+	"gorm.io/plugin/dbresolver"
 )
 
 // An auto-split post is an ordinary member's Offer that the batch auto-splitter turned into
@@ -236,12 +237,18 @@ func handleBulkItemAvailable(c *fiber.Ctx, myid uint64, req PostMessageRequest) 
 	}
 	db.Table("messages_bulk_items").Where("id = ? AND msgid = ?", *req.Bulkitemid, req.ID).Update("available", av)
 	recomputeBulkAvailableNow(db, req.ID)
-	if !isAutoSplit(db, req.ID) {
+	split := isAutoSplit(db, req.ID)
+	if !split {
 		recordBulkOutcomeIfComplete(db, req.ID)
 	}
 
 	var availablenow int
-	db.Table("messages").Select("availablenow").Where("id = ?", req.ID).Scan(&availablenow)
+	db.Clauses(dbresolver.Write).Table("messages").Select("availablenow").Where("id = ?", req.ID).Scan(&availablenow)
+	// A split post marked Taken through an update link carries the mark; putting items back takes
+	// it back, as the update page does.
+	if split && availablenow > 0 {
+		removeBulkAutoTaken(db, req.ID)
+	}
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "availablenow": availablenow})
 }
 

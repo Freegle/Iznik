@@ -147,6 +147,16 @@
         </NoticeMessage>
       </div>
 
+      <!-- A ban refuses the reply for good. -->
+      <NoticeMessage
+        v-if="replyRefused && !me?.deleted"
+        variant="info"
+        class="reply-card__reach-blocked"
+        data-testid="reply-refused"
+      >
+        You can't reply to this post.
+      </NoticeMessage>
+
       <!-- Rippling-out reply hold (#5): the reach hasn't reached this viewer yet. We no longer
            hide the composer — the reply is accepted and HELD, then delivered when the post
            ripples to them (the server records a rippling_held_replies row). Tell them what
@@ -174,7 +184,7 @@
            composer-scrollable; the error notice and Send row stay pinned
            below so the primary action is never scrolled out of view, even
            in very short windows. -->
-      <div v-if="!me?.deleted" class="reply-card__composer">
+      <div v-if="!me?.deleted && !replyRefused" class="reply-card__composer">
         <div class="composer-scrollable">
           <!-- Email for logged-out users -->
           <div v-if="!me" class="composer-field">
@@ -272,26 +282,6 @@
                 class="composer-input"
                 placeholder="e.g. weekday evenings or this weekend"
               />
-              <div
-                v-if="collectChips"
-                class="collect-chips"
-                role="group"
-                aria-label="Quick answers"
-              >
-                <button
-                  v-for="chip in COLLECT_CHIPS"
-                  :key="chip"
-                  type="button"
-                  class="collect-chip"
-                  :class="{
-                    'collect-chip--on': stateMachine.collectText.value === chip,
-                  }"
-                  :aria-pressed="stateMachine.collectText.value === chip"
-                  @click="pickCollectChip(chip)"
-                >
-                  {{ chip }}
-                </button>
-              </div>
               <ErrorMessage name="collect" class="composer-error" />
             </div>
           </VeeForm>
@@ -433,7 +423,6 @@ import {
 } from '~/composables/useReplyStateMachine'
 import { useRoute } from '#imports'
 import { action } from '~/composables/useClientLog'
-import { flowArm, FlowName } from '~/composables/useFlowTelemetry'
 import { replySurfaceForRoute } from '~/composables/useReplySurface'
 import EmailValidator from '~/components/EmailValidator'
 import NewUserInfo from '~/components/NewUserInfo'
@@ -541,7 +530,12 @@ const message = computed(() => {
 // Rippling-out reply gate (#5): the API returns replyeligible === false when the post is
 // visible to this viewer but its reach hasn't reached them yet. Gate the composer so no entry
 // path shows a reply box whose send the server-side reach check would reject.
-const reachBlocked = computed(() => message.value?.replyeligible === false)
+const reachBlocked = computed(
+  () => message.value?.replyeligible === false && !message.value?.replyrefused
+)
+
+// A ban refuses the reply for good: one plain notice, no composer.
+const replyRefused = computed(() => message.value?.replyrefused === true)
 
 // When the post is due to reach here, as a sentence. Null when the API sent no
 // estimate, in which case the notice falls back to saying only that we'll pass it on.
@@ -786,30 +780,6 @@ watch(
 
 function removePhoto() {
   stateMachine.replyImage.value = null
-}
-
-// Experiment reply-collect-chips: under the collection box, three buttons that fill it. Read once, and
-// only for an Offer, the only post with the box. Control (and the app, which is always control) is unchanged.
-const COLLECT_CHIPS = ['This weekend', 'Weekday evenings', 'Any time']
-const collectArm = ref(null)
-let collectArmRead = false
-watch(
-  () => message.value?.type,
-  (type) => {
-    if (type === 'Offer' && !collectArmRead) {
-      collectArmRead = true
-      collectArm.value = flowArm(FlowName.REPLY, 'reply-collect-chips')
-    }
-  },
-  { immediate: true }
-)
-const collectChips = computed(() => collectArm.value === 'b')
-
-function pickCollectChip(chip) {
-  stateMachine.collectText.value = chip
-  // Filled by a button, not typed: clear any "please suggest" error that is showing.
-  form.value?.setFieldValue?.('collect', chip)
-  form.value?.setFieldError?.('collect', undefined)
 }
 
 function validateCollect(value) {
