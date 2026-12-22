@@ -1057,6 +1057,48 @@ class EmailSpoolerServiceTest extends TestCase
         $this->assertEquals(1, $user->bouncing);
     }
 
+    /** An email the relay has refused to take for ten minutes is reported, then not again for five. */
+    public function test_an_email_stuck_in_the_queue_raises_an_alert(): void
+    {
+        $id = 'test_stuck_' . uniqid();
+        $file = $this->testSpoolDir . '/pending/' . $id . '.json';
+        file_put_contents($file, json_encode([
+            'id' => $id,
+            'to' => [['address' => $this->uniqueEmail('stuck'), 'name' => '']],
+            'from' => [['address' => $this->uniqueEmail('noreply'), 'name' => 'Freegle']],
+            'subject' => 'Test Subject',
+            'html' => '<p>Test</p>',
+            'text' => 'Test',
+            'headers' => [],
+            'reply_to' => [],
+            'cc' => [],
+            'bcc' => [],
+            'created_at' => now()->subMinutes(10)->toIso8601String(),
+            'attempts' => 0,
+            'last_attempt' => null,
+            'last_error' => null,
+        ]));
+
+        \Illuminate\Support\Facades\Mail::shouldReceive('html')->andThrow(new \Exception('Connection refused'));
+
+        $this->assertSame(1, $this->spooler->processSpool()['stuck_alerts']);
+        $this->assertFileExists($file, 'it stays in the queue');
+        $this->assertSame(0, $this->spooler->processSpool()['stuck_alerts'], 'not again straight away');
+
+        $this->travel(6)->minutes();
+        $this->assertSame(1, $this->spooler->processSpool()['stuck_alerts'], 'again after five minutes');
+    }
+
+    public function test_backlog_stats_say_how_long_the_oldest_email_has_waited(): void
+    {
+        file_put_contents($this->testSpoolDir . '/pending/old.json', json_encode(['created_at' => now()->subMinutes(90)->toIso8601String()]));
+
+        $stats = $this->spooler->getBacklogStats();
+
+        $this->assertSame(90, $stats['oldest_pending_age_minutes']);
+        $this->assertSame('critical', $stats['status']);
+    }
+
     /**
      * Test that transient SMTP failures still retry (move back to pending/).
      */

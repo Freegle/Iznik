@@ -998,7 +998,8 @@ class EmailSpoolerService
 
                 // Transient failure - check if stuck.
                 $createdAt = \Carbon\Carbon::parse($data['created_at']);
-                $ageMinutes = now()->diffInMinutes($createdAt);
+                // From the earlier time to the later: the other way round is negative, and is never 5.
+                $ageMinutes = (int) $createdAt->diffInMinutes(now());
                 $lastAlertedAt = isset($data['last_alerted_at'])
                     ? \Carbon\Carbon::parse($data['last_alerted_at'])
                     : null;
@@ -1006,7 +1007,7 @@ class EmailSpoolerService
                 // Alert if stuck for 5+ mins and haven't alerted in the last 5 mins.
                 if ($ageMinutes >= 5) {
                     $shouldAlert = $lastAlertedAt === null
-                        || now()->diffInMinutes($lastAlertedAt) >= 5;
+                        || $lastAlertedAt->diffInMinutes(now()) >= 5;
 
                     if ($shouldAlert) {
                         $data['last_alerted_at'] = now()->toIso8601String();
@@ -1073,7 +1074,7 @@ class EmailSpoolerService
         }
 
         if ($oldestPending) {
-            $oldestAge = now()->diffInMinutes($oldestPending);
+            $oldestAge = (int) $oldestPending->diffInMinutes(now());
         }
 
         return [

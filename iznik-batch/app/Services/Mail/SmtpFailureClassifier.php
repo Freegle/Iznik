@@ -54,6 +54,10 @@ class SmtpFailureClassifier
         // mail:engage — the address would never deliver, so mark bouncing
         // and skip instead of crashing the per-user loop.
         '/does not comply with addr-spec of RFC 2822/i',
+        // Symfony 7.4.1 and later refuse these themselves. Before, a domain that could not be
+        // converted was cut off ("foo@") and the relay refused it with a 5xx.
+        '/cannot be converted to an ASCII representation/i',
+        '/Email address contains control characters/i',
     ];
 
     /**
