@@ -431,6 +431,13 @@ step that actually goes red and prints the output. A job where the parallel suit
 coverage the join is `Wait for Go coverage upload`; a Coveralls job count one short means that
 upload did not finish or did not upload, and its own step's log says which.
 
+**A step that records its result must not use `( set -e; ... ) || RC=$?`.** Bash ignores `set -e` in
+a command to the left of `||`, so a failing line does not stop the block, the last `echo` succeeds,
+and the failure is recorded as `pass`. The monitor-fsm check did this until December 2026. Keep
+`set -e` inside the block, but turn it off outside, run the block, read `$?` on the next line, then
+turn it on again. A result that cannot be known, for
+example because the status container is gone, is a `fail` too.
+
 ## "Coveralls grouped 0 parallel job(s)" on a build that has all four
 
 Coveralls only processes the queued uploads once the webhook closes the build, and the

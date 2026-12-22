@@ -1652,6 +1652,7 @@ commands:
                 echo "❌ Failed to trigger << parameters.suite >> tests (HTTP $http_code)"
                 exit 1
               fi
+              missed=0
               while true; do
                 sleep 5
                 status_response=$(curl -s "http://localhost:${PORT_STATUS:-8081}/api/tests/<< parameters.suite >>/status" || echo '{"status":"error"}')
@@ -1661,13 +1662,17 @@ commands:
                 # {"status":"error"} when it cannot connect, so this is always the container
                 # being unreachable and never a test result. Say so, rather than reporting
                 # "tests failed" and printing test logs, which sends the reader into the code
-                # looking for a cause that is not there (build 36418).
+                # looking for a cause that is not there (build 36418). A short gap is ridden out.
+                # After a minute the result cannot be known, and that must not count as a pass.
                 if [ "$status" = "error" ]; then
-                  echo "❌ Could not reach the status API at localhost:${PORT_STATUS:-8081}."
-                  echo "   The suite was still running in the container; this is not a test failure."
+                  missed=$((missed + 1))
+                  if [ "$missed" -lt 12 ]; then continue; fi
+                  echo "❌ Could not reach the status API at localhost:${PORT_STATUS:-8081} for a minute."
+                  echo "   The suite may still be running in the container; this is not a test failure."
                   echo "   Check the status container: docker logs ${COMPOSE_PROJECT_NAME:-freegle}-status"
-                  break
+                  exit 1
                 fi
+                missed=0
                 if [ "$status" = "completed" ] || [ "$status" = "failed" ]; then
                   if [ "$status" = "completed" ] && [ "$(echo "$status_response" | jq -r '.success // false')" = "true" ]; then
                     echo "$status_response" | jq -r '.logs // ""' | tail -30
@@ -1872,7 +1877,9 @@ commands:
             # collect-background-checks fails the job on it.
             mkdir -p ~/test-output
             rm -f ~/test-output/monitor-fsm.result
-            RC=0
+            # Not "( ... ) || RC=$?": bash ignores set -e in a command to the left of ||, so
+            # a suite that failed was followed by its "passed" line and recorded as a pass.
+            set +e
             (
               set -e
               FSM_DIR=""
@@ -1907,7 +1914,9 @@ commands:
                   sh -c 'npm ci --no-audit --no-fund && npx vitest run'
               fi
               echo "monitor-fsm unit tests passed"
-            ) > ~/test-output/monitor-fsm.out 2>&1 || RC=$?
+            ) > ~/test-output/monitor-fsm.out 2>&1
+            RC=$?
+            set -e
             tail -20 ~/test-output/monitor-fsm.out
             if [ "$RC" -eq 0 ]; then echo pass > ~/test-output/monitor-fsm.result; else echo fail > ~/test-output/monitor-fsm.result; fi
 
