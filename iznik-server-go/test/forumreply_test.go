@@ -61,7 +61,7 @@ type fakeForumHelper struct {
 	mu          sync.Mutex
 	topics      map[uint64]*fakeTopic
 	posted      []recordedPost
-	postMode    string // ok, refuse, drop, fivexx, redirect, noid
+	postMode    string // ok, refuse, drop, fivexx, redirect, noid, queue
 	topicFail   bool
 	nextPost    uint64
 	lookups     []http.Header
@@ -117,6 +117,8 @@ func newFakeForumHelper(t *testing.T) (*fakeForumHelper, *httptest.Server) {
 				w.WriteHeader(http.StatusFound)
 			case "noid":
 				w.Write([]byte(`{}`))
+			case "queue":
+				w.Write([]byte(`{"action":"enqueued","success":true,"pending_count":1,"pending_post":{"id":5}}`))
 			default:
 				f.nextPost++
 				if tp, ok := f.topics[uint64(body["topic_id"].(float64))]; ok {
@@ -1057,6 +1059,26 @@ func TestForumReplySendBackToPendingWhenTheForumRefuses(t *testing.T) {
 	s.f.setMode("ok")
 	_, body, raw = s.send(t, nil)
 	assert.Equal(t, true, body["sent"], raw)
+}
+
+func TestForumReplySendIsNotRepeatedWhenTheForumHoldsItForApproval(t *testing.T) {
+	s := newSendFixture(t, nil, 3)
+	s.f.setMode("queue")
+
+	_, body, raw := s.send(t, nil)
+	assert.Equal(t, true, body["sent"], raw)
+	assert.Equal(t, true, body["queued"])
+	assert.Nil(t, body["replyurl"], "there is no post to link to yet")
+	r := frRow(t, s.id)
+	assert.Equal(t, "Sent", r["status"])
+	assert.Nil(t, r["forumpostid"])
+	assert.Contains(t, *r["statusreason"].(*string), "approve")
+
+	// The topic shows no post of ours, however long after, so only the row can stop a second one.
+	database.DBConn.Exec("UPDATE forum_reply_suggestions SET decided_at = ? WHERE id = ?", time.Now().Add(-5*time.Minute), s.id)
+	code, _, _ := s.send(t, map[string]interface{}{"force": true})
+	assert.Equal(t, 409, code)
+	assert.Equal(t, 1, s.f.postedCount())
 }
 
 func TestForumReplySendUnknownOutcomeIsNeverRepeatedBlind(t *testing.T) {

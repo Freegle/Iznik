@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Support/EnvSetting.php
@@ -67,7 +67,7 @@ variables like every other Freegle setting.
 | `azure_archive.enabled` | `AZURE_ARCHIVE_ENABLED` | `false` | On, `azure-archive:copy` runs every 15 minutes, copying V1's archived images from Azure into the images bucket, but only as far as the free Azure egress allows, which it reads from Azure with the `AZURE_ARCHIVE_TENANT_ID` app. Freegle-only: a deployment has no Azure archive and leaves it off. The hourly `azure-archive:status --report` runs whenever that app is set up, copy or no copy. See [the runbook](../../ops/runbooks/azure-archive-migration.md). |
 | `forum_helper.retention_days` | `FORUM_HELPER_RETENTION_DAYS` | `31` | How many days `discourse:purge-suggestions` keeps rows in `forum_reply_suggestions`. Less than one is treated as one, so a typo cannot empty the table. See [discourse-frontline.md](discourse-frontline.md). |
 | Go API: `FORUM_HELPER_KEY` | `FORUM_HELPER_KEY` | blank | The shared secret the forum helper service presents in `X-Forum-Helper-Key` to deposit suggestions. Blank, the four keyed `/forumreply` routes admit nobody. A deployment with no forum leaves it blank. |
-| Go API: forum access | `DISCOURSE_API`, `DISCOURSE_APIKEY`, `DISCOURSE_HELPER_APIKEY`, `DISCOURSE_HELPER_USERNAME` | blank | The forum's address, an admin key used to ask whether a forum writer is on the support team, and the key and username of the account Send posts as. Any of the last three or the address blank, Send answers "not set up" and posts nothing. |
+| Go API: forum access | `DISCOURSE_API`, `DISCOURSE_APIKEY`, `DISCOURSE_HELPER_APIKEY`, `DISCOURSE_HELPER_USERNAME` | blank | The forum's address, an admin key used to ask whether a forum writer is on the support team, and the key and username of the account Send posts as. With the address or either helper setting blank, Send answers "not set up" and posts nothing. With `DISCOURSE_APIKEY` blank, every writer the service cannot place itself counts as support. |
 | Go API: `FORUM_HELPER_TEAMS` | `FORUM_HELPER_TEAMS` | `Support,Geeks` | Comma-separated names of Freegle teams whose members count as "support or Geeks", so a suggestion for them never points at the support mailbox. |
 | Go API: support mailbox | `FREEGLE_SUPPORT_ADDR` | `support@ilovefreegle.org` | The one address a forum reply may name. The batch config shares the same variable. |
 | Forum helper service | `FRONTLINE_MODE` | `off` in compose | `suggest` drafts replies; `off` syncs nothing, reads nothing and drafts nothing, so starting the `forum-helper` profile alone is harmless. Every other `FRONTLINE_*` and `DISCOURSE_URL` setting is listed in [`discourse-frontline/README.md`](../../../discourse-frontline/README.md). Compose passes the tuning settings through (settle minutes, fresh hours, lap seconds, the daily and per-topic draft limits, the token limit, model, effort, turns, team, skipped categories and retention days) and a blank value means the default. With `off` the process stays running and does nothing. |

@@ -105,6 +105,9 @@
       >
         <template v-if="result.sent">
           Sent.
+          <template v-if="result.queued">
+            The forum is holding it for a moderator to approve.
+          </template>
           <ExternalLink v-if="result.replyurl" :href="result.replyurl">
             See the reply
           </ExternalLink>

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/settings/**
@@ -209,8 +209,8 @@ when one might help. It is only a suggestion. **Nothing is posted to the forum u
 Send.** Suggestions are kept for a month and then removed.
 
 Each card shows the topic, who wrote the post, an extract of it, the short quote the reply will
-carry, and the suggested reply in a box you can edit. If the topic has had new posts since the
-suggestion was written, the card says how many. Under the box, "Why" says what the helper was
+carry, and the suggested reply in a box you can edit. If other posts followed the one it answers,
+the card says how many there were when the suggestion was written. Under the box, "Why" says what the helper was
 trying to do, and links show where it looked. A label says whether the reply answers, asks a question or suggests the support mailbox. The
 **Waiting** view shows what needs a decision, and **Last month** also shows what was sent,
 discarded or replaced.
@@ -219,8 +219,8 @@ them at the mailbox, but may still reply, because they may be asking about their
 may have something wrong.
 
 - **Send** posts your text to the forum, as the helper's account, with a short quote of the post
-  it answers. It checks your text again first, so you cannot add a link, an email address other
-  than the support one, an `@` mention or a phone number. It also checks that the topic is open
+  it answers. It checks your text again first, so you cannot add a link to a site that is not Freegle's,
+  an email address other than a Freegle one, an `@` mention or a phone number. It also checks that the topic is open
   and that nobody has posted in it since the suggestion was written. If they have, you are told
   how many new posts there are, and you can look at the topic and use **Send anyway**. If more
   posts arrive while you are looking, you are told again.

@@ -161,8 +161,8 @@ are tidied and the ends are trimmed, and the tidied text is what is stored and p
 first failing rule refuses it. In words, the text must not be empty or too long, hold HTML, forum
 markup, images or reference-style links, or link anywhere but the forum, the wiki, the Freegle and
 ModTools sites and the project's repository. That covers links with or without a scheme, bare
-domains, and protocol-relative links. It must not name an email address other than the support
-one, mention a forum user with `@`, or hold a phone number. The patterns are in the two source
+domains, and protocol-relative links. It must not name an email address other than a Freegle one,
+mention a forum user with `@`, or hold a phone number. The patterns are in the two source
 files. They are tested against one shared set of cases, `reply_texts.json`, kept as a copy in
 `discourse-frontline/test/fixtures` and another in `iznik-server-go/forumreply/testdata`. Both
 sides must pass every case, and `test/boundary.test.mjs` fails if the copies differ.
@@ -182,7 +182,9 @@ ModTools calls `PATCH /forumreply` with the volunteer's text. The Go API, in ord
 5. Claims the row with a single conditional update, `Pending` to `Sending`. Only one request wins.
 6. Posts to the forum as the helper account, quoting the post it answers, then marks the row
    `Sent` with the forum's post id. If the forum refuses with a 4xx, the row goes back to `Pending`
-   and the reason is shown.
+   and the reason is shown. If the forum accepts the reply but holds it for a moderator to approve,
+   the row is `Sent` with no post id and a reason that says so, because sending it again would leave
+   two to approve.
 
 If the outcome is unknown (the connection dropped, the forum answered 5xx), the row stays in
 `Sending` and ModTools says so. Send is not offered again for a minute. After that the API looks in

@@ -54,6 +54,9 @@ const (
 	heartbeatKey = "forum_helper_status"
 
 	supersededReason = "Replaced by a newer suggestion"
+
+	// queuedReason is on a Sent row whose reply the forum is holding for approval, so it has no post id.
+	queuedReason = "The forum is holding it for a moderator to approve"
 )
 
 // The forum clients have timeouts, and do not follow redirects, so that a key is never sent
@@ -687,9 +690,18 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 		return fiber.NewError(fiber.StatusConflict, "This suggestion has just been dealt with")
 	}
 
-	forumPostID, definitelyRefused, refusal := postReply(row, text)
+	forumPostID, queued, definitelyRefused, refusal := postReply(row, text)
 
 	switch {
+	case queued:
+		upd := database.DBConn.Model(&Suggestion{}).Where("id = ?", row.ID).
+			Updates(map[string]interface{}{"status": "Sent", "reply": text, "forumpostid": nil, "statusreason": queuedReason})
+		if upd.Error != nil {
+			log.Printf("[ForumReply] the forum queued suggestion %d but it could not be recorded: %v", row.ID, upd.Error)
+		}
+		log.Printf("[ForumReply] user %d sent suggestion %d to topic %d and the forum queued it for approval", myid, row.ID, row.Topicid)
+		return c.JSON(ok(fiber.Map{"sent": true, "queued": true}))
+
 	case forumPostID > 0:
 		// The forum has just made this post for this row, so it is recorded here whatever else is going on.
 		upd := database.DBConn.Model(&Suggestion{}).Where("id = ?", row.ID).
@@ -725,9 +737,11 @@ func notHeldByAnother(q *gorm.DB, forumPostID uint64, id uint64) *gorm.DB {
 	return q.Where("NOT EXISTS (SELECT 1 FROM (SELECT id FROM forum_reply_suggestions WHERE forumpostid = ? AND id <> ?) held)", forumPostID, id)
 }
 
-// postReply posts the reply as the helper account. It returns the new post's id on success;
-// otherwise definitelyRefused says whether the forum answered 4xx, with its reason.
-func postReply(row *Suggestion, text string) (postID uint64, definitelyRefused bool, refusal string) {
+// postReply posts the reply as the helper account. It returns the new post's id on success. queued says the
+// forum accepted the reply and is holding it for approval (a watched word can do that), which makes no post
+// yet: to post again would leave a moderator two to approve. definitelyRefused says the forum answered 4xx,
+// with its reason. None of these means the outcome is not known.
+func postReply(row *Suggestion, text string) (postID uint64, queued bool, definitelyRefused bool, refusal string) {
 	raw := fmt.Sprintf("[quote=\"%s, post:%d, topic:%d\"]\n%s\n[/quote]\n\n%s",
 		row.Author, row.Postnumber, row.Topicid, row.Quote, text)
 
@@ -739,7 +753,7 @@ func postReply(row *Suggestion, text string) (postID uint64, definitelyRefused b
 
 	req, err := http.NewRequest("POST", forumBase()+"/posts.json", strings.NewReader(string(body)))
 	if err != nil {
-		return 0, false, ""
+		return 0, false, false, ""
 	}
 	req.Header.Set("Api-Key", os.Getenv("DISCOURSE_HELPER_APIKEY"))
 	req.Header.Set("Content-Type", "application/json")
@@ -747,7 +761,7 @@ func postReply(row *Suggestion, text string) (postID uint64, definitelyRefused b
 
 	resp, err := forumClient.Do(req)
 	if err != nil {
-		return 0, false, ""
+		return 0, false, false, ""
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -761,23 +775,24 @@ func postReply(row *Suggestion, text string) (postID uint64, definitelyRefused b
 		if msg == "" {
 			msg = "The forum refused the post"
 		}
-		return 0, true, clipRunes(msg, 300)
+		return 0, false, true, clipRunes(msg, 300)
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		// A redirect comes from something in front of the forum, before the post was looked at.
-		return 0, true, "The forum redirected the request; check DISCOURSE_API"
+		return 0, false, true, "The forum redirected the request; check DISCOURSE_API"
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return 0, false, ""
+		return 0, false, false, ""
 	}
 
 	var created struct {
-		ID uint64 `json:"id"`
+		ID     uint64 `json:"id"`
+		Action string `json:"action"`
 	}
-	if json.Unmarshal(data, &created) != nil || created.ID == 0 {
-		return 0, false, ""
+	if json.Unmarshal(data, &created) != nil {
+		return 0, false, false, ""
 	}
-	return created.ID, false, ""
+	return created.ID, created.ID == 0 && created.Action == "enqueued", false, ""
 }
 
 // ---- POST /forumreply ----

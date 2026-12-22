@@ -215,6 +215,19 @@ describe('ModSupportForumReply', () => {
     expect(w.find('[data-testid="forumreply-force"]').exists()).toBe(false)
   })
 
+  it('says so when the forum holds the reply for approval, and stops offering Send', async () => {
+    mockSend.mockResolvedValue({ sent: true, queued: true })
+    const w = make()
+    await press(w, 'Send')
+    const res = w.find('[data-testid="forumreply-result"]')
+    expect(words(res)).toBe(
+      'Sent. The forum is holding it for a moderator to approve.'
+    )
+    expect(res.find('a').exists()).toBe(false)
+    expect(w.find('.spin[data-label="Send"]').exists()).toBe(false)
+    expect(w.emitted('decided')).toHaveLength(1)
+  })
+
   it('says 1 new post in the singular', async () => {
     mockSend.mockResolvedValue({
       sent: false,
