@@ -62,6 +62,25 @@ describe('MyPostsInterested', () => {
     expect(mockFetch).not.toHaveBeenCalledWith(3)
   })
 
+  it('reads the list again on a new visit, as My Posts is kept and not mounted again', async () => {
+    mockList.mockResolvedValue([{ msgid: 7, open: true }])
+    const w = mountIt()
+    await flushPromises()
+
+    // Marked on Browse since.
+    mockList.mockResolvedValue([
+      { msgid: 9, open: true },
+      { msgid: 7, open: true },
+    ])
+    await w.setProps({ visit: 1 })
+    await flushPromises()
+
+    expect(w.findAll('.summary').map((s) => s.attributes('data-id'))).toEqual([
+      '9',
+      '7',
+    ])
+  })
+
   it('removes a mark and drops its row', async () => {
     mockList.mockResolvedValue([{ msgid: 7, open: true }])
     mockRemove.mockResolvedValue(true)

@@ -46,7 +46,7 @@
 
             <MyPostsClearances :posts="posts" />
 
-            <MyPostsInterested />
+            <MyPostsInterested :visit="visit" />
 
             <MyPostsPostsList
               :posts="posts"
@@ -170,6 +170,9 @@ useHead(
 
 useFavoritePage('myposts')
 
+// Goes up on each new visit, for the parts of the page that load themselves.
+const visit = ref(0)
+
 const { showDonationAskModal } = await useDonationAskModal()
 
 // `posts` holds both OFFERs and WANTEDs (both old and active)
@@ -193,14 +196,17 @@ const wantedMatchQuery = computed(() => {
 
 const loading = ref(true)
 
-// quiet: refresh what is already showing without putting the spinner back.
-async function loadPosts(userid, quiet = false) {
-  if (!quiet) {
+// again: refresh a page that has been shown before. What is already showing stays
+// up, with no spinner, and the posts are read in one go. Reading the active ones
+// first would drop the old ones for a moment, and for a member who has them open
+// the infinite scroll would take that short list as the whole of it and stop.
+async function loadPosts(userid, again = false) {
+  if (!again || !messageStore.byUserList[userid]) {
     loading.value = true
   }
 
   // Fetch active posts first — server filters expired messages
-  await messageStore.fetchByUser(userid, true, true)
+  await messageStore.fetchByUser(userid, !again, true)
 
   // Fetch full message details for active posts and wait for them —
   // this means MyMessage components will have data in the store at mount
@@ -214,8 +220,10 @@ async function loadPosts(userid, quiet = false) {
 
   loading.value = false
 
-  // Fetch all posts (including old) in background — don't await
-  messageStore.fetchByUser(userid, false, false)
+  if (!again) {
+    // Fetch all posts (including old) in background — don't await
+    messageStore.fetchByUser(userid, false, false)
+  }
 
   // No need to wait for searches and trysts - often below the fold.
   searchStore.fetch(userid)
@@ -234,7 +242,8 @@ watch(
     }
 
     if (newMyid) {
-      loadPosts(newMyid)
+      // Returned, so that Vue sees a failure and the member is told about it.
+      return loadPosts(newMyid)
     }
   },
   {
@@ -385,7 +394,16 @@ onActivated(() => {
   // a kept page does not run again; the page shown in between replaced it.
   useMiscStore().pageTitle = PAGE_TITLE
 
-  if (isReturnToSameEntry()) {
+  // The page to open next time is the last one shown, and that was set in setup too.
+  useFavoritePage('myposts')
+
+  const back = isReturnToSameEntry()
+
+  // A search on Browse empties the message store, these posts included. Then
+  // there is nothing here to go back to, and the posts have to be read again.
+  const emptied = myid.value && !messageStore.byUserList[myid.value]
+
+  if (back && !emptied) {
     // Back from a chat: leave everything where it was. Refetching here could
     // add a reply above the post they were on and move it. Put the page back
     // now, and once more after the next frame in case the header changing
@@ -398,14 +416,21 @@ onActivated(() => {
     return
   }
 
+  if (back) {
+    // The router left the scroll to this page: start at the top, as a page that
+    // was rebuilt does.
+    window.scrollTo(0, 0)
+  }
+
   clearReturn()
 
   clearArrival()
   readArrival()
   markArrival()
+  visit.value++
 
   if (myid.value) {
-    loadPosts(myid.value, true)
+    return loadPosts(myid.value, true)
   }
 })
 

@@ -18,7 +18,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
 import { useMessageStore } from '~/stores/message'
 import { listInterested, removeInterested } from '~/composables/useInterested'
 import MyPostsInterestedRow from '~/components/MyPostsInterestedRow'
@@ -26,14 +26,26 @@ import MyPostsInterestedRow from '~/components/MyPostsInterestedRow'
 // The posts the member marked "I'm interested" that are still open, newest first. Shown in the app
 // too: listing needs no arm, and a member who marked keeps their list whatever happens to the
 // experiment. Hidden when there are none, and when the API has no such list.
+const props = defineProps({
+  // Goes up on each new visit to My Posts, which is kept in memory and not mounted again.
+  visit: {
+    type: Number,
+    required: false,
+    default: 0,
+  },
+})
+
 const messageStore = useMessageStore()
 const marks = ref([])
 
-onMounted(async () => {
+async function load() {
   const list = (await listInterested()).filter((m) => m && m.open && m.msgid)
   await Promise.all(list.map((m) => messageStore.fetch(m.msgid)))
   marks.value = list
-})
+}
+
+onMounted(load)
+watch(() => props.visit, load)
 
 async function remove(id) {
   if (await removeInterested(id)) {

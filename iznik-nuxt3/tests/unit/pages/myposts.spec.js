@@ -33,6 +33,12 @@ vi.mock('~/components/MyPostsPostsList.vue', () => ({
     emits: ['load-more'],
   },
 }))
+vi.mock('~/components/MyPostsInterested.vue', () => ({
+  default: {
+    template: '<div class="interested-stub" :data-visit="visit" />',
+    props: ['visit'],
+  },
+}))
 vi.mock('~/components/MyPostsSearchesList.vue', () => ({
   default: { template: '<div />', props: ['searches'] },
 }))
@@ -111,8 +117,9 @@ vi.mock('~/composables/useBuildHead', () => ({
   buildHead: () => ({}),
 }))
 
+const { mockFavoritePage } = vi.hoisted(() => ({ mockFavoritePage: vi.fn() }))
 vi.mock('~/composables/useFavoritePage', () => ({
-  useFavoritePage: () => ({ isFavorite: ref(false), toggleFavorite: vi.fn() }),
+  useFavoritePage: (...args) => mockFavoritePage(...args),
 }))
 
 // Mock as sync to avoid async setup
@@ -380,7 +387,7 @@ describe('myposts.vue kept alive', () => {
     },
   })
 
-  function mountKeptAlive() {
+  function mountKeptAlive(config = {}) {
     const onPage = ref(true)
     const Host = defineComponent({
       setup() {
@@ -391,7 +398,7 @@ describe('myposts.vue kept alive', () => {
       },
     })
     const wrapper = mount(Host, {
-      global: { plugins: [createPinia()], stubs: pageStubs },
+      global: { plugins: [createPinia()], stubs: pageStubs, config },
     })
     return { wrapper, onPage }
   }
@@ -419,7 +426,11 @@ describe('myposts.vue kept alive', () => {
       7: { id: 7, subject: 'sofa', lat: 55.9533, lng: -3.1883 },
     }
     mockMessageStore.byId = vi.fn(() => null)
-    mockMessageStore.fetchByUser = vi.fn().mockResolvedValue([])
+    // As the real store does: the answer is what the page then shows.
+    mockMessageStore.fetchByUser = vi.fn((userid) => {
+      mockMessageStore.byUserList[userid] = []
+      return Promise.resolve([])
+    })
     mockMessageStore.fetch = vi.fn().mockResolvedValue({})
     mockSearchStore.fetch = vi.fn().mockResolvedValue([])
     window.history.replaceState({}, '')
@@ -516,6 +527,68 @@ describe('myposts.vue kept alive', () => {
     expect(mockMessageStore.fetchByUser.mock.calls.length).toBeGreaterThan(
       fetchesBefore
     )
+  })
+
+  // Reading the active posts first would drop the old ones for a moment, and the
+  // infinite scroll of a member who has them open would stop at the short list.
+  it('reads old and active posts in one go on a new visit', async () => {
+    const { onPage } = mountKeptAlive()
+    await settle()
+    mockMessageStore.fetchByUser.mockClear()
+
+    await leaveAndReturn(onPage, () => window.history.replaceState({}, ''))
+
+    expect(mockMessageStore.fetchByUser.mock.calls).toEqual([[1, false, true]])
+  })
+
+  it('tells the parts that load themselves about a new visit, not a return', async () => {
+    const { wrapper, onPage } = mountKeptAlive()
+    await settle()
+    const visit = () =>
+      wrapper.find('.interested-stub').attributes('data-visit')
+    expect(visit()).toBe('0')
+
+    await leaveAndReturn(onPage)
+    expect(visit()).toBe('0')
+
+    await leaveAndReturn(onPage, () => window.history.replaceState({}, ''))
+    expect(visit()).toBe('1')
+  })
+
+  // messageStore.search() resets the store, and Browse shares it with this page.
+  it('reads the posts again on a return after a search has emptied the store', async () => {
+    const { onPage } = mountKeptAlive()
+    await settle()
+    mockMessageStore.fetchByUser.mockClear()
+
+    await leaveAndReturn(onPage, () => {
+      mockMessageStore.byUserList = {}
+    })
+
+    expect(mockMessageStore.fetchByUser).toHaveBeenCalledWith(1, false, true)
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 0)
+  })
+
+  it('is the page to open next time again when it is shown again', async () => {
+    const { onPage } = mountKeptAlive()
+    await settle()
+    mockFavoritePage.mockClear()
+
+    await leaveAndReturn(onPage)
+
+    expect(mockFavoritePage).toHaveBeenCalledWith('myposts')
+  })
+
+  it('tells the member when the posts cannot be read', async () => {
+    const failure = new Error('no reply')
+    mockMessageStore.fetchByUser = vi.fn().mockRejectedValue(failure)
+    const errorHandler = vi.fn()
+
+    mountKeptAlive({ errorHandler })
+    await settle()
+
+    // The app's handler is what shows the notice; an unhandled rejection does not reach it.
+    expect(errorHandler.mock.calls.map(([err]) => err)).toContain(failure)
   })
 
   it('forgets the last member arrival when a different member logs in', async () => {
