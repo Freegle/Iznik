@@ -185,7 +185,9 @@ func TestPatchAdminConfig_RefusesBatchOwnedKeys(t *testing.T) {
 	db.Exec("DELETE FROM config WHERE `key` IN ('xero.oauth_state', 'cfg_batch_keys_probe')")
 	defer db.Exec("DELETE FROM config WHERE `key` IN ('xero.oauth_state', 'cfg_batch_keys_probe')")
 
-	for _, key := range []string{"xero.oauth_state", "xero.oauth_callback", "xero.donations_modified_since", "cookieyes.oauth"} {
+	// The last four reach the same rows, because the database compares keys without case or accents.
+	for _, key := range []string{"xero.oauth_state", "xero.oauth_callback", "xero.donations_modified_since", "cookieyes.oauth",
+		"XERO.oauth_state", "Cookieyes.oauth", "x\u00e9ro.oauth_state", "x\u00adero.oauth_state"} {
 		body, _ := json2.Marshal(map[string]interface{}{"cfg_batch_keys_probe": "1", key: `{"state":"mine"}`})
 		req := httptest.NewRequest("PATCH", "/api/config/admin?jwt="+token, bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")

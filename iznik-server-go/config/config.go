@@ -89,7 +89,18 @@ func isPublicConfigKey(key string) bool {
 // (Xero, CookieYes). Those rows hold OAuth state, codes and tokens; letting the
 // Support/Admin endpoint write them would let someone swap in their own Xero
 // organisation, or reset where the donation import reads from.
+//
+// The database compares keys without case or accents, so "XERO.oauth_state" and
+// "xéro.oauth_state" both write the xero.oauth_state row. Case is folded here. A key
+// with anything but printable ASCII in it is refused as well: no real key has one, and
+// listing every character the collation treats as an ordinary letter is not practical.
 func isBatchOwnedConfigKey(key string) bool {
+	for _, r := range key {
+		if r < ' ' || r > '~' {
+			return true
+		}
+	}
+	key = strings.ToLower(key)
 	return strings.HasPrefix(key, "xero.") || strings.HasPrefix(key, "cookieyes.")
 }
 
