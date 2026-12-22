@@ -10,6 +10,7 @@ use App\Services\Xero\XeroDonationImportService;
 use App\Services\Xero\XeroException;
 use App\Services\Xero\XeroOAuth;
 use Carbon\Carbon;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
@@ -529,8 +530,18 @@ class XeroDonationImportServiceTest extends TestCase
             foreach ($words as $word) {
                 $this->assertStringContainsString((string) $word, $e->getMessage());
             }
+            // Sentry stores the arguments of every function on the stack as well as the message.
+            // print_r of the frames of this service and below it, since a test's own frames hold anything.
+            $ours = [];
+            foreach ($e->getTrace() as $frame) {
+                if (! str_starts_with($frame['class'] ?? '', 'App\\')) {
+                    break;
+                }
+                $ours[] = $frame['args'] ?? [];
+            }
+            $this->assertNotEmpty($ours);
             foreach ([...$private, 'A Donor', 'FREEGLE GIFT'] as $secret) {
-                $this->assertStringNotContainsString($secret, $e->getMessage());
+                $this->assertStringNotContainsString($secret, $e->getMessage() . print_r($ours, true));
             }
 
             return true;
@@ -931,5 +942,127 @@ class XeroDonationImportServiceTest extends TestCase
 
         $this->assertOneReport(['amount, date', $donationId], [$email]);
         $this->assertEquals(10.00, (float) UserDonation::find($donationId)->GrossAmount);
+    }
+
+    public function test_a_waiting_gift_follows_a_donor_who_left_and_came_back(): void
+    {
+        $email = $this->donorEmail();
+        $gone = $this->createTestUser(['email_preferred' => $email]);
+        $t = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $this->pages = [[$t]];
+        $this->service()->import();
+
+        DB::table('users_emails')->where('userid', $gone->id)->delete();
+        DB::table('users')->where('id', $gone->id)->delete();
+        $back = $this->createTestUser(['email_preferred' => $email]);
+        config(['freegle.xero.write_donations' => true]);
+        $this->pages = [];
+        $this->service()->import();
+
+        $this->assertSame(XeroBankTransaction::RECORDED, $this->row($t)->outcome);
+        $this->assertSame($back->id, $this->row($t)->userid);
+        $this->assertSame($back->id, UserDonation::find($this->row($t)->donationid)->userid);
+    }
+
+    public function test_a_waiting_gift_whose_donor_has_gone_does_not_stop_the_others(): void
+    {
+        [$first, $second] = [$this->donorEmail(), $this->donorEmail()];
+        $gone = $this->createTestUser(['email_preferred' => $first]);
+        $this->createTestUser(['email_preferred' => $second]);
+        $a = $this->transaction(['Contact' => ['EmailAddress' => $first]]);
+        $b = $this->transaction(['Contact' => ['EmailAddress' => $second]]);
+        $this->pages = [[$a, $b]];
+        $this->service()->import();
+
+        DB::table('users_emails')->where('userid', $gone->id)->delete();
+        DB::table('users')->where('id', $gone->id)->delete();
+        config(['freegle.xero.write_donations' => true]);
+        $this->pages = [];
+        $result = $this->service()->import();
+
+        $this->assertSame(1, $result['recorded']);
+        $this->assertSame(XeroBankTransaction::UNMATCHED, $this->row($a)->outcome);
+        $this->assertNull($this->row($a)->userid);
+        $this->assertSame(XeroBankTransaction::RECORDED, $this->row($b)->outcome);
+    }
+
+    public function test_a_gift_the_database_refuses_is_left_for_the_next_run_and_named_by_id_only(): void
+    {
+        config(['freegle.xero.write_donations' => true]);
+        [$first, $second] = [$this->donorEmail(), $this->donorEmail()];
+        $this->createTestUser(['email_preferred' => $first]);
+        $this->createTestUser(['email_preferred' => $second]);
+        $a = $this->transaction(['Contact' => ['EmailAddress' => $first]]);
+        $b = $this->transaction(['Contact' => ['EmailAddress' => $second]]);
+        $this->pages = [[$a, $b]];
+
+        Exceptions::fake();
+        $refuse = true;
+        UserDonation::creating(function (UserDonation $donation) use ($first, &$refuse) {
+            if ($refuse && $donation->Payer === $first) {
+                throw new QueryException('mysql', 'insert into users_donations (Payer) values (?)', [$first], new \PDOException('Lock wait timeout exceeded'));
+            }
+        });
+        $result = $this->service()->import();
+
+        $this->assertSame(1, $result['recorded']);
+        $this->assertSame(XeroBankTransaction::MATCHED, $this->row($a)->outcome);
+        $this->assertSame(XeroBankTransaction::RECORDED, $this->row($b)->outcome);
+        $this->assertOneReport([$a['BankTransactionID']], [$first]);
+
+        $refuse = false;
+        $this->pages = [];
+        $this->assertSame(1, $this->service()->import()['recorded']);
+        $this->assertSame(XeroBankTransaction::RECORDED, $this->row($a)->outcome);
+    }
+
+    public function test_a_failure_part_way_through_keeps_the_place_and_names_nobody(): void
+    {
+        $email = $this->donorEmail();
+        $a = $this->transaction();
+        $b = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $this->pages = [[$a, $b]];
+        $refuse = true;
+        XeroBankTransaction::creating(function (XeroBankTransaction $row) use ($email, &$refuse) {
+            if ($refuse && $row->payer_email === $email) {
+                throw new QueryException('mysql', 'insert into xero_bank_transactions (payer_email) values (?)', [$email], new \PDOException('gone away'));
+            }
+        });
+
+        try {
+            $this->service()->import();
+            $this->fail('expected XeroException');
+        } catch (XeroException $e) {
+            $this->assertStringContainsString($b['BankTransactionID'], $e->getMessage());
+            $this->assertStringNotContainsString($email, (string) $e);
+        }
+        $this->assertNull($this->config->readPlain(XeroDonationImportService::SINCE_KEY));
+
+        $refuse = false;
+        $this->service()->import();
+        $this->assertSame(1, XeroBankTransaction::where('xero_id', $a['BankTransactionID'])->count());
+        $this->assertNotNull($this->row($b));
+    }
+
+    public function test_a_gift_put_back_with_another_amount_is_not_added_again_and_is_reported(): void
+    {
+        config(['freegle.xero.write_donations' => true]);
+        $email = $this->donorEmail();
+        $user = $this->createTestUser(['email_preferred' => $email]);
+        $t = $this->transaction(['Contact' => ['EmailAddress' => $email]]);
+        $this->pages = [[$t]];
+        $this->service()->import();
+        $t['LineItems'][0]['AccountCode'] = '400';
+        $this->pages = [[$t]];
+        $this->service()->import();
+
+        Exceptions::fake();
+        $t['LineItems'][0] = ['AccountCode' => '200', 'LineAmount' => 20.00] + $t['LineItems'][0];
+        $this->pages = [[$t]];
+        $result = $this->service()->import();
+
+        $this->assertSame(0, $result['recorded']);
+        $this->assertSame(1, UserDonation::where('userid', $user->id)->count());
+        $this->assertOneReport(['different member or amount'], [$email]);
     }
 }
