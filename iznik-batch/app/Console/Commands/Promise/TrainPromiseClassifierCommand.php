@@ -7,9 +7,6 @@ use App\Services\Promise\FeaturePipeline;
 use App\Services\Promise\KeywordBaseline;
 use App\Services\Promise\Evaluator;
 use Illuminate\Console\Command;
-use Rubix\ML\Datasets\Dataset;
-use Rubix\ML\PersistentModel;
-use Rubix\ML\Persisters\Filesystem;
 use Rubix\ML\Datasets\Labeled;
 use Symfony\Component\Console\Attribute\AsCommand;
 
@@ -38,11 +35,13 @@ class TrainPromiseClassifierCommand extends Command
 
     public function handle(): int
     {
-        $csvPath = $this->option('csv');
+        // Relative paths are under iznik-batch, as promise:extract writes them.
+        $path = fn(string $option) => str_starts_with($option, '/') ? $option : base_path($option);
+        $csvPath = $path($this->option('csv'));
         $testFraction = (float)$this->option('test-fraction');
         $threshold = (float)$this->option('threshold');
         $seed = (int)$this->option('seed');
-        $outDir = $this->option('out');
+        $outDir = $path($this->option('out'));
 
         if ($testFraction <= 0.0 || $testFraction >= 1.0) {
             $this->error('--test-fraction must be above 0 and below 1');
@@ -115,8 +114,8 @@ class TrainPromiseClassifierCommand extends Command
             // Baseline evaluation
             $baseline = new KeywordBaseline();
             $baselinePreds = array_map(fn($span) => $baseline->predict($span), $testDataset['samples']);
-            $baslineProba = array_map(fn($pred) => (float) $pred, $baselinePreds);
-            $baselineMetrics = $evaluator->evaluate($testDataset['labels'], $baslineProba, $threshold);
+            $baselineProba = array_map(fn($pred) => (float) $pred, $baselinePreds);
+            $baselineMetrics = $evaluator->evaluate($testDataset['labels'], $baselineProba, $threshold);
 
             // Threshold sweep
             $sweep = $evaluator->thresholdSweep($testDataset['labels'], $probaClass1);
@@ -166,8 +165,8 @@ class TrainPromiseClassifierCommand extends Command
             $topNgrams = $pipeline->topNgrams(20);
 
             // False positives and false negatives
-            $fp = $this->falseExamples($testDataset['samples'], $testDataset['labels'], $predictions, 1, 0, 3);
-            $fn = $this->falseExamples($testDataset['samples'], $testDataset['labels'], $predictions, 0, 1, 3);
+            $fp = $this->falseExamples($testDataset['samples'], $testDataset['labels'], $predictions, actualLabel: 0, predictedLabel: 1, limit: 3);
+            $fn = $this->falseExamples($testDataset['samples'], $testDataset['labels'], $predictions, actualLabel: 1, predictedLabel: 0, limit: 3);
 
             // Print report
             $this->printReport(
@@ -303,18 +302,6 @@ class TrainPromiseClassifierCommand extends Command
     }
 
     /**
-     * Extract top n-grams by absolute coefficient value.
-     *
-     * @return array<array{ngram: string, coefficient: float}>
-     */
-    private function extractTopCoefficients(FeaturePipeline $pipeline, int $n): array
-    {
-        // This would require access to the fitted vectorizer vocabulary and classifier weights.
-        // For now, return placeholder; implement if Rubix provides coefficient access.
-        return [];
-    }
-
-    /**
      * Get examples of false positives or false negatives.
      */
     private function falseExamples(
@@ -420,13 +407,13 @@ class TrainPromiseClassifierCommand extends Command
         $this->line('');
         $this->line('Sample False Positives:');
         foreach ($falsePositives as $fp) {
-            $this->line('  "' . substr($fp['span'], 0, 60) . '..."');
+            $this->line('  "' . mb_substr($fp['span'], 0, 60) . '..."');
         }
 
         $this->line('');
         $this->line('Sample False Negatives:');
         foreach ($falseNegatives as $fn) {
-            $this->line('  "' . substr($fn['span'], 0, 60) . '..."');
+            $this->line('  "' . mb_substr($fn['span'], 0, 60) . '..."');
         }
     }
 }
