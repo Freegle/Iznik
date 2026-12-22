@@ -793,6 +793,10 @@ func handleForget(c *fiber.Ctx, partner string, targetID uint64) error {
 		db.Table("messages_groups").
 			Where("msgid IN (SELECT id FROM messages WHERE fromuser = ?)", targetID).
 			Update("deleted", gorm.Expr("1"))
+		// Automated review's record of a post quotes its words, a phone number included.
+		db.Table("messages_automod").
+			Where("msgid IN (SELECT id FROM messages WHERE fromuser = ?)", targetID).
+			Delete(nil)
 
 		return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 	}
