@@ -47,6 +47,9 @@ class XeroOAuth
 
     private const LOCK = 'xero-oauth-refresh';
 
+    // Longer than a refresh can take: two attempts of 30 seconds, 5 seconds apart, then the save.
+    private const LOCK_SECONDS = 90;
+
     public function __construct(private readonly ConfigTableStore $config)
     {
     }
@@ -122,7 +125,13 @@ class XeroOAuth
         $credentials['tenant_id'] = $tenant['tenantId'];
         $credentials['tenant_name'] = $tenant['tenantName'] ?? '';
         $credentials['connected_at'] = now()->toIso8601String();
-        $this->config->writeEncrypted(self::KEY, $credentials);
+        // Under the refresh lock, or an import refreshing the login this one replaces could save its
+        // own tokens over these. The wait outlasts the lock, because tokens that are not saved can
+        // only be had again by asking the treasurer.
+        Cache::lock(self::LOCK, self::LOCK_SECONDS)->block(
+            self::LOCK_SECONDS + 5,
+            fn () => $this->config->writeEncrypted(self::KEY, $credentials),
+        );
 
         Log::info('Xero connected', ['tenant' => $credentials['tenant_name']]);
 
@@ -139,7 +148,7 @@ class XeroOAuth
             return $credentials['access_token'];
         }
 
-        return Cache::lock(self::LOCK, 60)->block(30, function () {
+        return Cache::lock(self::LOCK, self::LOCK_SECONDS)->block(30, function () {
             // Another process may have refreshed while we waited for the lock.
             $credentials = $this->credentials();
             if ($this->stillValid($credentials)) {
@@ -158,7 +167,7 @@ class XeroOAuth
     /**
      * What a person needs to know about the connection, for xero:connect --status.
      *
-     * @return array{connected:bool, organisation:?string, connected_at:?string, link_waiting:bool, approval_waiting:bool}
+     * @return array{connected:bool, organisation:?string, organisation_id:?string, connected_at:?string, link_waiting:bool, approval_waiting:bool}
      */
     public function status(): array
     {
@@ -168,6 +177,7 @@ class XeroOAuth
         return [
             'connected' => ! empty($credentials['refresh_token']),
             'organisation' => $credentials['tenant_name'] ?? null,
+            'organisation_id' => $credentials['tenant_id'] ?? null,
             'connected_at' => $credentials['connected_at'] ?? null,
             'link_waiting' => $pending !== null && now()->timestamp - (int) $pending['created_at'] < self::STATE_TTL_HOURS * 3600,
             'approval_waiting' => $this->config->readPlain(self::CALLBACK_KEY) !== null,

@@ -7,7 +7,9 @@ use App\Services\Xero\XeroAuthException;
 use App\Services\Xero\XeroException;
 use App\Services\Xero\XeroOAuth;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Tests\TestCase;
 
 class XeroOAuthTest extends TestCase
@@ -334,6 +336,33 @@ class XeroOAuthTest extends TestCase
 
         $this->assertSame('Freegle Ltd', $this->oauth->finishConnect());
         $this->assertSame('fresh', $this->config->readEncrypted(XeroOAuth::KEY)['refresh_token']);
+    }
+
+    public function test_a_new_connection_is_not_overwritten_by_a_refresh_of_the_old_one(): void
+    {
+        $this->config->writeEncrypted(XeroOAuth::KEY, ['refresh_token' => 'old', 'tenant_id' => 'tenant-1', 'tenant_name' => 'Freegle Ltd']);
+        $this->oauth->connectLink();
+        $this->approve();
+        $this->fakeXero(fn () => Http::response(['access_token' => 'a', 'refresh_token' => 'new']));
+
+        // An import is half way through refreshing the old login. It saves its tokens and lets go
+        // of the lock while the new connection waits.
+        $refreshing = Cache::lock('xero-oauth-refresh', 90);
+        $this->assertTrue($refreshing->get());
+        $refreshed = false;
+        Sleep::fake();
+        Sleep::whenFakingSleep(function () use ($refreshing, &$refreshed) {
+            if (! $refreshed) {
+                $refreshed = true;
+                $this->config->writeEncrypted(XeroOAuth::KEY, ['refresh_token' => 'old-refreshed', 'tenant_id' => 'tenant-1', 'tenant_name' => 'Freegle Ltd']);
+                $refreshing->release();
+            }
+        });
+
+        $this->oauth->finishConnect();
+
+        $this->assertTrue($refreshed, 'the new connection waits for the refresh to finish');
+        $this->assertSame('new', $this->config->readEncrypted(XeroOAuth::KEY)['refresh_token']);
     }
 
     public function test_the_configured_organisation_is_the_only_one_accepted(): void

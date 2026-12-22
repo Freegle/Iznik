@@ -25,6 +25,9 @@ class ConnectCommand extends Command
             $this->line($status['connected']
                 ? "Connected to {$status['organisation']} since {$status['connected_at']}."
                 : 'Not connected.');
+            if ($status['connected']) {
+                $this->line("Its organisation id, for XERO_TENANT_ID, is {$status['organisation_id']}.");
+            }
             if ($status['approval_waiting']) {
                 $this->line('An approval has arrived and will be finished within a minute.');
             } elseif ($status['link_waiting']) {

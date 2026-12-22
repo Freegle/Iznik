@@ -61,6 +61,7 @@ class XeroCommandsTest extends TestCase
         ]);
         $this->artisan('xero:connect --status')
             ->expectsOutput('Connected to Freegle Ltd since 2026-12-07T10:00:00+00:00.')
+            ->expectsOutput('Its organisation id, for XERO_TENANT_ID, is t.')
             ->assertSuccessful();
     }
 
