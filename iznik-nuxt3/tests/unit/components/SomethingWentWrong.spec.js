@@ -42,11 +42,10 @@ vi.mock('pinia', async (importOriginal) => {
   }
 })
 
-// Mock misc store
+// Mock misc store. modtools is mutable so a test can pick ModTools or the main site.
+const miscState = { clearError: mockClearError, modtools: false }
 vi.mock('~/stores/misc', () => ({
-  useMiscStore: () => ({
-    clearError: mockClearError,
-  }),
+  useMiscStore: () => miscState,
 }))
 
 // Mock mobile store so we can toggle the app vs website experience.
@@ -72,6 +71,7 @@ describe('SomethingWentWrong', () => {
     appOutOfDateMessageRef.value = ''
     mobileState.isApp = false
     mobileState.isiOS = false
+    miscState.modtools = false
     // jsdom's location.reload is not directly assignable; redefine it so we can
     // observe forced reloads without navigating.
     reloadSpy = vi.fn()
@@ -168,6 +168,100 @@ describe('SomethingWentWrong', () => {
       const wrapper = createWrapper()
       // Component should mount and connect to store without error
       expect(wrapper.exists()).toBe(true)
+    })
+  })
+
+  describe('error box', () => {
+    async function raise(details) {
+      const wrapper = createWrapper()
+      errorDetailsRef.value = {
+        message: 'API Error PUT /merge -> status: 403',
+        timestamp: '2026-12-14T13:41:33Z',
+        ...details,
+      }
+      somethingWentWrongRef.value = true
+      await wrapper.vm.$nextTick()
+      return wrapper
+    }
+
+    it('shows the reason the server gave, as well as the status code', async () => {
+      const wrapper = await raise({
+        serverMessage: 'Ask Support to merge these two.',
+      })
+
+      expect(wrapper.find('.server-message').text()).toBe(
+        'Ask Support to merge these two.'
+      )
+      expect(wrapper.text()).toContain('status: 403')
+    })
+
+    it('shows no reason line when the server gave none', async () => {
+      const wrapper = await raise({ serverMessage: null })
+
+      expect(wrapper.find('.server-message').exists()).toBe(false)
+    })
+
+    it('goes by itself after ten seconds on the main site', async () => {
+      const wrapper = await raise({})
+
+      vi.advanceTimersByTime(9999)
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('.notice-message').exists()).toBe(true)
+
+      vi.advanceTimersByTime(1)
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('.notice-message').exists()).toBe(false)
+      expect(mockClearError).toHaveBeenCalled()
+    })
+
+    it('stays in ModTools until the moderator closes it, when the server said why', async () => {
+      miscState.modtools = true
+      const wrapper = await raise({
+        serverMessage: 'Ask Support to merge these two.',
+      })
+
+      vi.advanceTimersByTime(600000)
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('.notice-message').exists()).toBe(true)
+
+      const close = wrapper.findAll('button').find((b) => b.text() === 'Close')
+      await close.trigger('click')
+      expect(wrapper.find('.notice-message').exists()).toBe(false)
+      expect(mockClearError).toHaveBeenCalled()
+    })
+
+    it('still goes by itself in ModTools when the server gave no reason', async () => {
+      miscState.modtools = true
+      const wrapper = await raise({ serverMessage: null })
+
+      vi.advanceTimersByTime(10000)
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('.notice-message').exists()).toBe(false)
+    })
+
+    it('reloads from the offline notice', async () => {
+      offlineRef.value = true
+      const wrapper = await raise({})
+
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Reload')
+        .trigger('click')
+      expect(reloadSpy).toHaveBeenCalled()
+    })
+
+    it('gives a second error its own ten seconds', async () => {
+      const wrapper = await raise({})
+
+      vi.advanceTimersByTime(8000)
+      somethingWentWrongRef.value = false
+      await wrapper.vm.$nextTick()
+      somethingWentWrongRef.value = true
+      await wrapper.vm.$nextTick()
+
+      vi.advanceTimersByTime(8000)
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('.notice-message').exists()).toBe(true)
     })
   })
 

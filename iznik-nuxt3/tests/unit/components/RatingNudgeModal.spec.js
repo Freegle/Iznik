@@ -26,9 +26,6 @@ vi.mock('~/composables/useOurModal', () => ({
 vi.mock('~/composables/useClientLog', () => ({
   action: (...args) => mockAction(...args),
 }))
-vi.mock('~/composables/useExperiment', () => ({
-  experimentVariant: () => 'rate-on-return:b',
-}))
 vi.mock('~/stores/user', () => ({
   useUserStore: () => ({
     rate: mockRate,
@@ -115,7 +112,6 @@ describe('RatingNudgeModal', () => {
     expect(mockFetch).toHaveBeenCalledWith(12)
     expect(mockAction).toHaveBeenCalledWith('rating_nudge_shown', {
       count: 2,
-      variant: 'rate-on-return:b',
     })
   })
 
@@ -172,9 +168,7 @@ describe('RatingNudgeModal', () => {
     await flushPromises()
 
     expect(Object.keys(skippedUsers())).toEqual(['11'])
-    expect(mockAction).toHaveBeenCalledWith('rating_nudge_skipped', {
-      variant: 'rate-on-return:b',
-    })
+    expect(mockAction).toHaveBeenCalledWith('rating_nudge_skipped')
     expect(wrapper.findAll('.person')).toHaveLength(1)
   })
 
@@ -198,7 +192,6 @@ describe('RatingNudgeModal', () => {
       how: 'done',
       shown: 2,
       rated: 1,
-      variant: 'rate-on-return:b',
     })
   })
 
@@ -212,7 +205,6 @@ describe('RatingNudgeModal', () => {
       how: 'not_now',
       shown: 2,
       rated: 0,
-      variant: 'rate-on-return:b',
     })
   })
 

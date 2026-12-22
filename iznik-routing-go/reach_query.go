@@ -57,6 +57,12 @@ type ReachLabels struct {
 	BoundaryDist map[uint32]float32
 	// Phase timings for the gate measurements.
 	LocalMs, BoundaryMs, LabelMs float64
+	// blob: the stored FRL2 bytes behind a view (ViewLabels). Reached, Seeds and
+	// OriginArr are empty then; junctionArrivalM reads the blob in place.
+	blob []byte
+	// blobOffs: start offset of each region in blob, ascending by leaf; nil when
+	// the blob has to be scanned.
+	blobOffs []uint16
 }
 
 // chainDepartOffsets walks from an absorbed chain node v to both chain ends
@@ -740,6 +746,9 @@ func (e *ReachEngine) junctionArrivalM(lbl *ReachLabels, j NodeID) (float32, flo
 	if leaf < 0 {
 		return best, bestM
 	}
+	if lbl.blob != nil {
+		return e.blobJunctionArrival(lbl, leaf, oi, best, bestM)
+	}
 	rl, ok := lbl.Reached[leaf]
 	if !ok {
 		return best, bestM
@@ -798,7 +807,7 @@ func (e *ReachEngine) ArrivalAtBaseNodeM(lbl *ReachLabels, v NodeID) (float32, f
 			}
 		}
 	}
-	if b, offB, okB := e.Ov.ChainEndB[v], float32(0), false; func() bool { offB, okB = e.Ov.OffB(v); return b != 0 && okB }() {
+	if b, offB, okB := e.Ov.ChainB(v), float32(0), false; func() bool { offB, okB = e.Ov.OffB(v); return b != 0 && okB }() {
 		if jb, jm := e.junctionArrivalM(lbl, b); jb+offB < best {
 			best = jb + offB
 			bestM = f32Inf
@@ -814,7 +823,7 @@ func (e *ReachEngine) ArrivalAtBaseNodeM(lbl *ReachLabels, v NodeID) (float32, f
 	// join the same junction pair (found by the UK sweep: a circular lane in
 	// Aberdeenshire) — so walk the origin's actual chain to confirm v is on
 	// it and price the hop-exact departure cost.
-	if o := lbl.originChain; o != 0 && e.Ov.ChainA(o) == e.Ov.ChainA(v) && e.Ov.ChainEndB[o] == e.Ov.ChainEndB[v] {
+	if o := lbl.originChain; o != 0 && e.Ov.ChainA(o) == e.Ov.ChainA(v) && e.Ov.ChainB(o) == e.Ov.ChainB(v) {
 		if c, cm := sameChainDepartCostM(e.G, e.Ov, o, v); c >= 0 && lbl.seedBase+c < best {
 			best = lbl.seedBase + c
 			bestM = cm

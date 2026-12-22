@@ -10,9 +10,15 @@ use App\Services\TrashNothing\Ingestion\GroupPostIngestionService;
 use App\Services\TrashNothing\Ingestion\TnUserProvisioner;
 use App\Services\TrashNothing\Sync\PostSyncer;
 use App\Services\TrashNothing\Sync\TrashNothingRateLimiter;
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Middleware;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use OpenAPI\Client\Configuration;
 use OpenAPI\Client\Model\GetAllPosts200Response;
 use OpenAPI\Client\ObjectSerializer;
 use Tests\TestCase;
@@ -751,6 +757,46 @@ class PostSyncerTest extends TestCase
         ));
     }
 
+    /**
+     * /posts/all is read newest first, so a page that cannot be read leaves older posts
+     * unseen, and what was read says nothing about them. The run says so, as the ratings and
+     * user changes syncers do, so tn:sync does not store a date past them.
+     */
+    public function test_a_posts_api_failure_is_reported_as_a_failed_fetch(): void
+    {
+        $config = Configuration::getDefaultConfiguration();
+        $host   = $config->getHost();
+        // Nothing listens here, so the connection is refused at once.
+        $config->setHost('http://127.0.0.1:9');
+
+        try {
+            $syncer = new PostSyncer(
+                dryRun: true,
+                localTesting: false,
+                apiKey: 'test-key',
+                apiBaseUrl: 'https://example.invalid',
+                loki: app(LokiService::class),
+                rateLimiter: new TrashNothingRateLimiter(0),
+            );
+            [$count, $maxDate] = $syncer->sync('2026-07-07T00:00:00Z', '2026-07-07T12:00:00Z');
+        } finally {
+            $config->setHost($host);
+        }
+
+        $this->assertSame(0, $count);
+        $this->assertNull($maxDate);
+        $this->assertTrue($syncer->fetchFailed());
+    }
+
+    public function test_a_run_that_reads_every_page_did_not_fail(): void
+    {
+        [$syncer] = $this->syncerOverThreePosts(['ok', 'ok', 'ok']);
+
+        $syncer->sync('2026-07-07T00:00:00Z', '2026-07-07T23:00:00Z');
+
+        $this->assertFalse($syncer->fetchFailed());
+    }
+
     public function test_a_404_poster_ahead_of_a_failing_poster_does_not_hide_the_failure(): void
     {
         // p1's poster is answered with a 404 every run. That used to end the failing streak
@@ -939,6 +985,16 @@ class PostSyncerTest extends TestCase
         $this->assertStringContainsString('per_page=50&page=1&', $out, 'other parameters are kept');
     }
 
+    public function test_redact_api_key_strips_the_key_of_an_fd_api_feed(): void
+    {
+        $message = 'cURL error 56: Recv failure for https://trashnothing.com/fd/api/chat-messages?key=SECRETVALUE123&page=29&per_page=100';
+
+        $out = PostSyncer::redactApiKey($message);
+
+        $this->assertStringNotContainsString('SECRETVALUE123', $out);
+        $this->assertStringContainsString('chat-messages?key=<redacted>&page=29', $out);
+    }
+
     public function test_redact_api_key_leaves_text_without_a_key_alone(): void
     {
         $message = '[500] Server error: `GET https://trashnothing.com/api/v1.4/posts/all?page=1` resulted in a `500` response';
@@ -997,5 +1053,39 @@ class PostSyncerTest extends TestCase
 
         $this->assertSame('developer-key', $client->getConfig()->getApiKey('api_key'));
         $this->assertNull($client->getConfig()->getApiKeyPrefix('api_key'), 'sent bare, no Bearer prefix');
+    }
+
+    /**
+     * A 429 from the public API holds the posts sync back: the run stops as at any failed page,
+     * and the next run, and a post lookup, send nothing until the Retry-After has passed.
+     */
+    public function test_a_429_from_the_posts_feed_holds_back_the_next_requests(): void
+    {
+        $sent    = [];
+        $handler = HandlerStack::create(new MockHandler([
+            new Response(429, ['retry-after' => '120'], 'Too Many Requests'),
+        ]));
+        $handler->push(Middleware::history($sent));
+
+        $limiter = new TrashNothingRateLimiter(0);
+        $syncer  = new PostSyncer(
+            dryRun: true,
+            localTesting: false,
+            apiKey: 'developer-key',
+            apiBaseUrl: 'https://example.invalid',
+            loki: app(LokiService::class),
+            rateLimiter: $limiter,
+            httpClient: new Client(['handler' => $handler]),
+        );
+
+        [$count, $maxDate] = $syncer->sync('2026-11-17T09:00:00Z', '2026-11-17T10:00:00Z');
+
+        $this->assertSame([0, null], [$count, $maxDate]);
+        $this->assertEqualsWithDelta(microtime(true) + 120, $limiter->holdUntil(), 2, 'Retry-After is read whatever its case.');
+
+        $syncer->sync('2026-11-17T09:00:00Z', '2026-11-17T10:00:00Z');
+        $this->assertSame('error', $syncer->lookupPostById('123')['status']);
+
+        $this->assertCount(1, $sent, 'Nothing more is sent while held back.');
     }
 }
