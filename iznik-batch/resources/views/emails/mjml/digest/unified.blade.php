@@ -438,7 +438,7 @@
         @endforeach
         @endif
 
-        @include('emails.mjml.partials.footer', ['email' => $user->email_preferred, 'settingsUrl' => $settingsUrl])
+        @include('emails.mjml.partials.footer', ['email' => $recipientEmail ?? $user->email_preferred, 'settingsUrl' => $settingsUrl])
 
         @if(isset($trackingPixelMjml))
         {!! $trackingPixelMjml !!}

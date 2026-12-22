@@ -155,6 +155,7 @@ func printOverlayStats(g *Graph, ov *Overlay) {
 	fmt.Printf("  absorbed chain nodes: %d (%.1f%% of base)\n", absorbed, 100*float64(absorbed)/float64(n))
 	fmt.Printf("  drive chain secs p50/p90/p99/max: %.1f / %.1f / %.1f / %.1f\n",
 		pct(0.50), pct(0.90), pct(0.99), pct(1.0))
+	fmt.Print(computeReachGraphStats(g, ov).format())
 }
 
 func reachPartitionCmd(args []string) {
