@@ -6,6 +6,7 @@ use App\Models\GiftAid;
 use App\Models\UserDonation;
 use App\Models\XeroBankTransaction;
 use App\Services\ConfigTableStore;
+use App\Services\DonationUserIdBackfillService;
 use App\Services\Xero\XeroDonationImportService;
 use App\Services\Xero\XeroException;
 use App\Services\Xero\XeroOAuth;
@@ -1064,5 +1065,100 @@ class XeroDonationImportServiceTest extends TestCase
         $this->assertSame(0, $result['recorded']);
         $this->assertSame(1, UserDonation::where('userid', $user->id)->count());
         $this->assertOneReport(['different member or amount'], [$email]);
+    }
+
+    public function test_a_contact_corrected_after_recording_is_reported_and_teaches_nothing(): void
+    {
+        config(['freegle.xero.write_donations' => true]);
+        [$emailA, $emailB] = [$this->donorEmail(), $this->donorEmail()];
+        $a = $this->createTestUser(['email_preferred' => $emailA]);
+        $b = $this->createTestUser(['email_preferred' => $emailB]);
+        $contactB = (string) Str::uuid();
+        $first = $this->transaction(['Contact' => ['EmailAddress' => $emailA]]);
+        $this->pages = [[$first]];
+        $this->service()->import();
+        $donationId = $this->row($first)->donationid;
+
+        // The treasurer finds it was B who gave it.
+        Exceptions::fake();
+        $first['Contact'] = ['ContactID' => $contactB, 'Name' => 'B Donor', 'EmailAddress' => $emailB];
+        $this->pages = [[$first]];
+        $this->service()->import();
+        $this->service()->import();
+
+        $this->assertOneReport(['contact', $donationId], [$emailA, $emailB, 'B Donor']);
+        $this->assertSame($a->id, UserDonation::find($donationId)->userid);
+
+        // B's next gift is B's: the first gift's member has not been taken for B's.
+        $second = $this->transaction(['Contact' => ['ContactID' => $contactB, 'Name' => 'B Donor', 'EmailAddress' => $emailB], 'date' => '2027-01-01']);
+        $this->pages = [[$second]];
+        $this->service()->import();
+
+        $this->assertSame($b->id, $this->row($second)->userid);
+    }
+
+    public function test_a_contact_corrected_on_a_gift_linked_by_hand_is_reported_and_teaches_nothing(): void
+    {
+        [$a, $emailB, $contactB] = [$this->createTestUser(), $this->donorEmail(), (string) Str::uuid()];
+        $b = $this->createTestUser(['email_preferred' => $emailB]);
+        $first = $this->transaction();
+        $this->pages = [[$first]];
+        $this->service()->import();
+        $this->service()->link($first['BankTransactionID'], $a->id);
+
+        Exceptions::fake();
+        $first['Contact'] = ['ContactID' => $contactB, 'Name' => 'B Donor', 'EmailAddress' => $emailB];
+        $second = $this->transaction(['Contact' => ['ContactID' => $contactB, 'EmailAddress' => $emailB], 'date' => '2027-01-01']);
+        $this->pages = [[$first, $second]];
+        $this->service()->import();
+
+        $this->assertOneReport(['matched by hand', $a->id], [$emailB]);
+        $this->assertSame($a->id, $this->row($first)->userid);
+        $this->assertNull($this->row($first)->payer_email);
+        $this->assertSame($b->id, $this->row($second)->userid);
+    }
+
+    public function test_weekly_gifts_of_one_amount_each_find_their_own_hand_entry(): void
+    {
+        config(['freegle.xero.write_donations' => true]);
+        $email = $this->donorEmail();
+        $user = $this->createTestUser(['email_preferred' => $email]);
+        $hand = $gifts = [];
+        foreach (['2026-12-01', '2026-12-08', '2026-12-15'] as $day) {
+            $hand[] = $this->handEntry($user->id, $email, $day . ' 00:00:00', 10.00)->id;
+            $gifts[] = $this->transaction(['Contact' => ['EmailAddress' => $email], 'date' => $day]);
+        }
+        // Reconciled in the other order.
+        $this->pages = [array_reverse($gifts)];
+
+        $this->service()->import();
+
+        $this->assertSame($hand, array_map(fn ($t) => $this->row($t)->donationid, $gifts));
+        $this->assertSame(3, UserDonation::where('userid', $user->id)->count());
+    }
+
+    public function test_a_payer_with_no_address_is_recorded_under_the_members_own_not_the_name(): void
+    {
+        config(['freegle.xero.write_donations' => true]);
+        $email = $this->donorEmail();
+        $withAddress = $this->createTestUser(['email_preferred' => $email]);
+        $without = $this->createTestUser();
+        DB::table('users_emails')->where('userid', $without->id)->delete();
+        $a = $this->transaction(['Contact' => ['Name' => 'J Smith']]);
+        $b = $this->transaction(['Contact' => ['Name' => 'J Smith']]);
+        $this->pages = [[$a, $b]];
+        $this->service()->import();
+        $this->service()->link($a['BankTransactionID'], $withAddress->id);
+        $this->service()->link($b['BankTransactionID'], $without->id);
+
+        $donationA = UserDonation::find($this->row($a)->donationid);
+        $donationB = UserDonation::find($this->row($b)->donationid);
+        $this->assertSame([$email, 'J Smith'], [$donationA->Payer, $donationA->PayerDisplayName]);
+        $this->assertSame('Xero ' . $b['BankTransactionID'], $donationB->Payer);
+
+        // The nightly tidy-up moves a deleted member's donations to whoever shares their Payer.
+        DB::table('users')->where('id', $without->id)->update(['deleted' => now()]);
+        app(DonationUserIdBackfillService::class)->backfill();
+        $this->assertSame($without->id, $donationB->fresh()->userid);
     }
 }

@@ -271,6 +271,20 @@ class XeroDonationImportService
 
         $row = $existing ?? new XeroBankTransaction(['xero_id' => $xeroId]);
         $previousOutcome = $existing?->outcome;
+        $held = in_array($previousOutcome, self::HOLDS_DONATION, true);
+        $byHand = ! $held && $existing?->match_rule === 'manual' && $this->isLive((int) $existing->userid);
+
+        // A row that keeps its member says nothing about a contact put on it since. Stored with that
+        // member, the new contact would bring them its later gifts, and so would its address.
+        $changed = [];
+        if (($held || $byHand) && $existing->contact_id !== $contactId) {
+            if ($existing->contact_id !== null) {
+                $changed[] = 'contact';
+            }
+            $contactId = null;
+            $email = null;
+        }
+
         $row->fill([
             'contact_id' => $contactId,
             'payer_name' => Str::limit($contactName !== '' ? $contactName : (string) ($transaction['Reference'] ?? 'Unknown'), 250, ''),
@@ -284,7 +298,7 @@ class XeroDonationImportService
         // CAF first, whatever happened before: a tag added after the gift was
         // recorded must still keep it out of a Gift Aid claim.
         if ($this->hasTag($transaction, (string) config('freegle.xero.caf_tag'))) {
-            if (in_array($previousOutcome, self::HOLDS_DONATION, true)) {
+            if ($held) {
                 $this->needsPerson($row, 'was recorded and is now tagged CAF');
             }
             $row->outcome = XeroBankTransaction::CAF;
@@ -295,7 +309,7 @@ class XeroDonationImportService
         }
 
         // The amount is in the transaction's own currency, so recording it would claim that many pounds.
-        if (! in_array($previousOutcome, self::HOLDS_DONATION, true) && $this->isForeign($transaction)) {
+        if (! $held && $this->isForeign($transaction)) {
             $row->outcome = XeroBankTransaction::FOREIGN_CURRENCY;
             $row->userid = null;
             $row->match_rule = null;
@@ -305,11 +319,12 @@ class XeroDonationImportService
 
         // A row an earlier write has settled keeps its outcome; Xero re-sends it
         // when the treasurer edits something unrelated.
-        if (in_array($previousOutcome, self::HOLDS_DONATION, true)) {
-            $changed = array_keys(array_filter([
-                'amount' => $row->isDirty('amount'),
-                'date' => $row->isDirty('transaction_date'),
-            ]));
+        if ($held) {
+            foreach (['amount' => 'amount', 'transaction_date' => 'date'] as $column => $word) {
+                if ($row->isDirty($column)) {
+                    $changed[] = $word;
+                }
+            }
             if ($changed !== []) {
                 $this->needsPerson($row, 'was recorded and has since changed in Xero (' . implode(', ', $changed) . ')');
             }
@@ -318,7 +333,10 @@ class XeroDonationImportService
             return $row;
         }
 
-        if ($existing && $existing->match_rule === 'manual' && $existing->userid && $this->isLive((int) $existing->userid)) {
+        if ($byHand) {
+            if ($changed !== []) {
+                $this->problems[] = "Xero gift {$xeroId} was matched by hand and has since changed contact in Xero. Check that member {$existing->userid} is still right.";
+            }
             $this->assign($row, (int) $existing->userid, 'manual');
 
             return $row;
@@ -411,7 +429,9 @@ class XeroDonationImportService
      *
      * Already recorded means a BankTransfer donation for the same member and amount,
      * close in date, that no live row holds: keyed in by hand, or recorded from a
-     * Xero transaction since voided and entered again.
+     * Xero transaction since voided and entered again. The nearest in date is taken: somebody who
+     * gives the same amount every week has several in the window, and taking another week's leaves
+     * the gift it belongs to looking new.
      */
     private function assign(XeroBankTransaction $row, int $userId, string $rule): void
     {
@@ -430,8 +450,10 @@ class XeroDonationImportService
                 ->whereNotIn('outcome', [XeroBankTransaction::VOIDED, XeroBankTransaction::NOT_DONATION])
                 ->select('donationid'))
             ->when($this->claimed !== [], fn ($q) => $q->whereNotIn('id', array_keys($this->claimed)))
-            ->orderBy('timestamp')
-            ->value('id');
+            ->orderBy('timestamp')->orderBy('id')
+            ->get(['id', 'timestamp'])
+            ->sortBy(fn (UserDonation $d) => abs($d->timestamp->getTimestamp() - $date->getTimestamp()))
+            ->first()?->id;
 
         if ($existing) {
             $row->outcome = XeroBankTransaction::ALREADY_RECORDED;
@@ -532,7 +554,7 @@ class XeroDonationImportService
                 'type' => 'External',
                 'source' => UserDonation::SOURCE_BANK_TRANSFER,
                 'userid' => $row->userid,
-                'Payer' => Str::limit($row->payer_email ?: $row->payer_name, 80, ''),
+                'Payer' => Str::limit($this->payer($row), 80, ''),
                 'PayerDisplayName' => Str::limit($row->payer_name, 80, ''),
                 'timestamp' => Carbon::parse($row->transaction_date)->startOfDay(),
                 'GrossAmount' => $row->amount,
@@ -550,6 +572,16 @@ class XeroDonationImportService
         $this->save($row);
 
         return $donation->wasRecentlyCreated;
+    }
+
+    /**
+     * Who paid, as an address, the way a bank transfer keyed in through ModTools has it. Never the
+     * payer's name: donations are matched to members by this field (the IPN handlers and
+     * DonationUserIdBackfillService), and two donors can have the same name.
+     */
+    private function payer(XeroBankTransaction $row): string
+    {
+        return $row->payer_email ?: User::find($row->userid)?->email_preferred ?: 'Xero ' . $row->xero_id;
     }
 
     /**
