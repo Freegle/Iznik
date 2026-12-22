@@ -261,7 +261,7 @@ process.stdin.on('end', () => {
     const features = { items: ['ladder'], item_named: true, money: '', sale_listing: '', borrowing: '', exchange: '', animals: '', medicines: '', substances: '', links_or_codes: '', readings: '' };
     out = { type: 'result', subtype: 'success', is_error: false, terminal_reason: 'completed', result: JSON.stringify({ features, answers }), total_cost_usd: 0.0123, duration_ms: 7, usage, modelUsage };
   } else {
-    const answer = { answer: 'yes', confidence: 0.9, evidence: JSON.stringify({ argv, inputLength: input.length, hasQuestion: input.includes('Question:') }) };
+    const answer = { answer: 'yes', confidence: 0.9, evidence: JSON.stringify({ argv, inputLength: input.length, hasQuestion: input.includes('Question:'), baseUrl: process.env.ANTHROPIC_BASE_URL || '', token: process.env.CLAUDE_CODE_OAUTH_TOKEN || '' }) };
     out = { type: 'result', subtype: 'success', is_error: false, terminal_reason: 'completed', result: JSON.stringify(answer), total_cost_usd: 0.0123, duration_ms: 7, usage, modelUsage };
   }
   process.stdout.write(JSON.stringify(out));
@@ -288,6 +288,24 @@ test('the cli backend sends the prompt on stdin with no tools and one turn, and 
   assert.equal(acct.model, 'cli:claude-opus-5-9', 'the model the cli reports, not the alias asked for');
   assert.deepEqual(acct.tokens, { input: 10, output: 5 });
   assert.equal(acct.cost_usd, 0.0123);
+});
+
+// On live the token is the claude-broker gateway's password and ANTHROPIC_BASE_URL its address:
+// the CLI has to get both, and a metered key has to go to Anthropic and not to the gateway.
+test('the cli gets the gateway address with its token, and a metered key never goes to the gateway', async () => {
+  const before = process.env.ANTHROPIC_BASE_URL;
+  process.env.ANTHROPIC_BASE_URL = 'http://gateway.test/api';
+  try {
+    const cli = new ClaudeCliBackend({ token: 'gateway-password', bin: fakeCli() });
+    const seen = JSON.parse((await cli.askOne('Is it a loan?', 'Subject: WANTED: ladder', {})).evidence);
+    assert.equal(seen.baseUrl, 'http://gateway.test/api');
+    assert.equal(seen.token, 'gateway-password');
+
+    assert.equal(new ClaudeBackend({ apiKey: 'metered-key' }).client.baseURL, 'https://api.anthropic.com');
+  } finally {
+    if (before === undefined) delete process.env.ANTHROPIC_BASE_URL;
+    else process.env.ANTHROPIC_BASE_URL = before;
+  }
 });
 
 test('the cli backend answers every question from one batched run, and refuses a wrongly numbered one', async () => {

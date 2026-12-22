@@ -777,7 +777,11 @@ services:
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       # Without an API key, Claude runs through the claude CLI on a subscription token,
       # asking for this model alias; the model the CLI reports using is what gets recorded.
+      # On live that token is the claude-broker gateway's password, so the CLI has to be told
+      # to talk to the gateway (docs/ops/runbooks/claude-broker.md). Without the address it
+      # would send the password to Anthropic and every review would fail.
       - CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN:-}
+      - ANTHROPIC_BASE_URL=${CLAUDE_BROKER_URL:-https://api.anthropic.com}
       - AUTOMOD_CLAUDE_CLI_MODEL=${AUTOMOD_CLAUDE_CLI_MODEL:-opus}
       - DISABLE_AUTOUPDATER=1
       # Reviews run at once / waiting before a 503; consecutive backend failures before

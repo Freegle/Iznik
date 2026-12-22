@@ -29,6 +29,9 @@ if (process.env.HF_CACHE_DIR) {
 // accurate but keeps the service answering if xsmall cannot be loaded.
 export const MODELS = ['Xenova/nli-deberta-v3-xsmall', 'Xenova/mobilebert-uncased-mnli'];
 
+/** Where a metered API key is used, whatever ANTHROPIC_BASE_URL says (see ClaudeBackend). */
+export const ANTHROPIC_API = 'https://api.anthropic.com';
+
 /** The most one CLI call may take, when the caller has set no shorter deadline. */
 export const CLI_TIMEOUT_MS = 180000;
 
@@ -226,7 +229,9 @@ function sdkUsage(response) {
  */
 export class ClaudeBackend {
   constructor({ apiKey = process.env.ANTHROPIC_API_KEY, model, effort } = {}) {
-    this.client = new Anthropic({ apiKey });
+    // ANTHROPIC_BASE_URL is for the CLI (on live it is the claude-broker gateway, which takes the
+    // subscription token). The SDK reads it too, and a metered key is only for Anthropic.
+    this.client = new Anthropic({ apiKey, baseURL: ANTHROPIC_API });
     this.model = model || process.env.AUTOMOD_CLAUDE_MODEL || 'claude-opus-5-5';
     this.effort = effort || process.env.AUTOMOD_CLAUDE_EFFORT || 'medium';
     this.questions = [];

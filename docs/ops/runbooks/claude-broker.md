@@ -7,7 +7,8 @@ covers:
 
 # Claude broker on the docker host
 
-The AI support helper and Community News run Claude on Freegle's Claude subscriptions. On the
+The AI support helper, Community News and the `automod` service (automated review, only on trial
+communities) run Claude on Freegle's Claude subscriptions. On the
 docker host they do not hold a subscription token themselves. They go through
 claude-sub-broker (a private repository of Edward's), which holds the Freegle
 accounts (Councils, Geeks, CTO, Chair, Anna) and spreads the work across whichever of them has
@@ -26,8 +27,9 @@ The helper's automatic first pass on a referral to Support (see [../../developer
   (which can only spend them).
 - In the project `.env`, `CLAUDE_BROKER_URL` is `http://claude-broker:3399/api/gateway` and
   `CLAUDE_CODE_OAUTH_TOKEN` is the broker's **gateway** password, not a real token.
-  `docker-compose.yml` passes the first to `ai-support-helper` and `batch-prod` as
-  `ANTHROPIC_BASE_URL`. Claude Code sends the second as its bearer token, which the gateway
+  `docker-compose.yml` passes the first to `ai-support-helper`, `batch-prod` and `automod` as
+  `ANTHROPIC_BASE_URL`. A service that is given the second without the first sends the gateway
+  password to Anthropic, and every call fails. Claude Code sends the second as its bearer token, which the gateway
   accepts, and stays in subscription mode.
 - Elsewhere (dev, CI) `CLAUDE_BROKER_URL` is unset, `ANTHROPIC_BASE_URL` is Anthropic's own
   address, and `CLAUDE_CODE_OAUTH_TOKEN` is a real token as before.

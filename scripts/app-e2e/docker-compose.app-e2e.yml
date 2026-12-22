@@ -49,6 +49,13 @@ services:
     labels: !reset []
     environment: !reset []
 
+  automod:
+    build: !reset null
+    image: busybox:1.36
+    command: ["sleep", "infinity"]
+    healthcheck: !reset null
+    environment: !reset []
+
   ai-support-helper:
     build: !reset null
     image: busybox:1.36
