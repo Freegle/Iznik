@@ -1,21 +1,23 @@
 <template>
-  <button
-    type="button"
-    class="feature-row"
-    :aria-label="ariaLabel"
-    @click="emit('open')"
-  >
+  <button type="button" class="feature-row" @click="emit('open')">
     <span class="feature-row__thumb">
       <OurUploadedImage
-        v-if="image?.ouruid"
+        v-if="image?.ouruid && !imageFailed"
         :src="image.ouruid"
         :modifiers="image.externalmods"
         :width="128"
         :height="128"
         sizes="64px"
         alt=""
+        @error="imageFailed = true"
       />
-      <img v-else-if="image?.path" :src="image.path" alt="" loading="lazy" />
+      <img
+        v-else-if="(image?.paththumb || image?.path) && !imageFailed"
+        :src="image.paththumb || image.path"
+        alt=""
+        loading="lazy"
+        @error="imageFailed = true"
+      />
       <v-icon v-else :icon="icon" class="feature-row__icon" />
     </span>
     <span class="feature-row__text">
@@ -33,8 +35,11 @@
   </button>
 </template>
 <script setup>
+import { ref } from 'vue'
+
 // One item in a sidebar list of community events or volunteering: a picture, the title, when
-// and where. The whole row opens the details, so there is no separate button.
+// and where. The whole row opens the details, so there is no separate button. The row's own
+// text is its accessible name, so a screen reader hears when and where too.
 defineProps({
   title: {
     type: String,
@@ -59,13 +64,12 @@ defineProps({
     required: false,
     default: null,
   },
-  ariaLabel: {
-    type: String,
-    required: true,
-  },
 })
 
 const emit = defineEmits(['open'])
+
+// A picture that fails to load falls back to the icon rather than an empty tile.
+const imageFailed = ref(false)
 </script>
 <style scoped lang="scss">
 @import 'assets/css/_color-vars.scss';

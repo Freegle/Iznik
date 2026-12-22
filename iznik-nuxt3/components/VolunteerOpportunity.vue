@@ -12,9 +12,6 @@
           : null
       "
       :where="volunteering.location"
-      :aria-label="
-        'More info about ' + volunteering.title + ' volunteering opportunity'
-      "
       @open="showOpportunityModal"
     />
     <VolunteerOpportunityModal
@@ -36,11 +33,11 @@
       >
         {{ volunteering.title }}
       </nuxt-link>
-      <span v-if="!summary" class="volop-card__id">#{{ volunteering.id }}</span>
+      <span class="volop-card__id">#{{ volunteering.id }}</span>
     </component>
 
     <div class="volop-card__body">
-      <div v-if="mine && !summary" class="volop-card__owner-actions">
+      <div v-if="mine" class="volop-card__owner-actions">
         <notice-message v-if="justRenewed" variant="primary">
           Thanks, we've confirmed this opportunity is still active. We'll check
           with you again on {{ nextCheckDate }}.

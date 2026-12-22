@@ -12,7 +12,6 @@
           : null
       "
       :where="event.location"
-      :aria-label="'More info about ' + event.title + ' community event'"
       @open="showEventModal"
     />
     <CommunityEventModal
@@ -30,7 +29,7 @@
       >
         {{ event.title }}
       </nuxt-link>
-      <span v-if="!summary" class="event-card__id">#{{ event.id }}</span>
+      <span class="event-card__id">#{{ event.id }}</span>
     </component>
 
     <div class="event-card__body">

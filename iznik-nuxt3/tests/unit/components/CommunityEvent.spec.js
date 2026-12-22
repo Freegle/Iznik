@@ -161,6 +161,29 @@ describe('CommunityEvent', () => {
       expect(wrapper.find('.read-more').exists()).toBe(false)
     })
 
+    it('reads when and where as part of the row, with no label hiding them', async () => {
+      const wrapper = await createWrapper({ summary: true })
+      const row = wrapper.find('.feature-row')
+      expect(row.attributes('aria-label')).toBeUndefined()
+      expect(row.text()).toContain('Test Location')
+    })
+
+    it('uses the small copy of an older photo, and the icon if it fails', async () => {
+      mockCommunityEventStore.byId.mockReturnValue({
+        ...mockEvent,
+        image: { path: '/cimg_1.jpg', paththumb: '/tcimg_1.jpg' },
+      })
+      const wrapper = await createWrapper({ summary: true })
+      const img = wrapper.find('.feature-row__thumb img')
+      expect(img.attributes('src')).toBe('/tcimg_1.jpg')
+
+      await img.trigger('error')
+      expect(wrapper.find('.feature-row__thumb img').exists()).toBe(false)
+      expect(
+        wrapper.find('.feature-row__thumb .v-icon').attributes('data-icon')
+      ).toBe('calendar-alt')
+    })
+
     it('opens the details from anywhere on the row', async () => {
       const wrapper = await createWrapper({ summary: true })
       expect(wrapper.find('.community-event-modal').exists()).toBe(false)
