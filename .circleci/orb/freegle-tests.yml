@@ -1743,17 +1743,22 @@ commands:
                 exit 1
               fi
               start_time=$(date +%s)
+              missed=0
               while true; do
                 sleep 10
                 status_response=$(curl -s "http://localhost:$PORT/api/tests/<< parameters.suite >>/status" || echo '{"status":"error"}')
                 status=$(echo "$status_response" | jq -r '.status // "unknown"')
                 # The status API never reports "error"; the curl above substitutes it when it
-                # cannot connect, so it always means the container was unreachable.
+                # cannot connect, so it always means the container was unreachable. The run is long and
+                # shares the machine with Playwright, so a gap of under a minute is ridden out.
                 if [ "$status" = "error" ]; then
-                  echo "Could not reach the status API at localhost:$PORT. This is not a test failure."
+                  missed=$((missed + 1))
+                  if [ "$missed" -lt 6 ]; then continue; fi
+                  echo "Could not reach the status API at localhost:$PORT for a minute. This is not a test failure."
                   echo "Check the status container: docker logs ${COMPOSE_PROJECT_NAME:-freegle}-status"
                   exit 1
                 fi
+                missed=0
                 echo "[$(( ($(date +%s) - start_time) / 60 ))m] $status | $(echo "$status_response" | jq -r '.message // ""')"
                 if [ "$status" = "completed" ] || [ "$status" = "failed" ]; then
                   echo "$status_response" | jq -r '.logs // ""' | grep -aE '^(RATCHET|PGTOOLS|DONE|PACKAGES|LISTED|FILES|DRIVER)|new failure:|now passes:|not in this run' | head -600
