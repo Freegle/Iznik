@@ -15,7 +15,7 @@
         <p class="feature-description">
           {{ itemDescription }}
         </p>
-        <div v-for="id in items" :key="itemKey + id">
+        <div v-for="id in items" :key="itemKey + id" class="feature-item">
           <CommunityEvent
             v-if="featureComponent === 'CommunityEvent'"
             :id="id"
@@ -165,14 +165,17 @@ function showModal() {
 }
 
 .feature-content {
-  padding: 0.75rem;
+  padding: 0.5rem 0.75rem;
 }
 
 .feature-description {
-  text-align: center;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   color: var(--color-gray-600);
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.25rem;
+}
+
+.feature-item + .feature-item {
+  border-top: 1px solid rgba(0, 0, 0, 0.05);
 }
 
 .feature-empty {

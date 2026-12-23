@@ -25,7 +25,7 @@ const { waitForLoginModalClosed } = require('./utils/login-diagnostics')
  * The forced-login modal opens in sign-up mode when this browser has never logged in
  * (loggedInEver goes when storage is cleared). Typing into that form fills the sign-up
  * fields, and keystrokes typed while it re-renders can be lost: job 42554 left the email
- * as "e" with the modal still saying "Join the Reuse Revolution!", so it never closed.
+ * as "e" with the modal still saying "Join Freegle", so it never closed.
  * Switch to log in when needed, fill each field, and check what landed before submitting.
  */
 async function completeForcedLogin(page, loginModal, email) {
