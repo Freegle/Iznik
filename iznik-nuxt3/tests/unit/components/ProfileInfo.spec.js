@@ -169,6 +169,7 @@ describe('ProfileInfo', () => {
       return m ? { ...m, subject: mockSubjects[id] } : null
     })
     mockFetchPublicLocation.mockResolvedValue()
+    mockFetchMultiple.mockResolvedValue()
 
     const TestWrapper = defineComponent({
       setup() {
@@ -359,9 +360,9 @@ describe('ProfileInfo', () => {
           'OFFERs in the last 90 days'
         )
         expect(listed(wrapper)).toEqual([
-          '/message/11',
-          '/message/16',
-          '/message/12',
+          '/message/11?noguard=true',
+          '/message/16?noguard=true',
+          '/message/12?noguard=true',
         ])
         expect(
           wrapper.findAll('.counted .post-detail').map((d) => d.text())
@@ -381,7 +382,7 @@ describe('ProfileInfo', () => {
         await wrapper.find('button.stat-wanteds').trigger('click')
         await flushPromises()
 
-        expect(listed(wrapper)).toEqual(['/message/15'])
+        expect(listed(wrapper)).toEqual(['/message/15?noguard=true'])
         expect(mockFetchAllByUser).toHaveBeenCalledTimes(1)
 
         await wrapper.find('button.stat-wanteds').trigger('click')
@@ -399,7 +400,7 @@ describe('ProfileInfo', () => {
         mockFetchAllByUser.mockResolvedValue(history)
         await wrapper.find('button.stat-wanteds').trigger('click')
         await flushPromises()
-        expect(listed(wrapper)).toEqual(['/message/15'])
+        expect(listed(wrapper)).toEqual(['/message/15?noguard=true'])
       })
 
       it('a zero is not a button', async () => {

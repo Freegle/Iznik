@@ -1,9 +1,10 @@
 <template>
   <div class="profile-post-list">
+    <!-- noguard: the profile also opens in a modal, which takes a link without it as Back (useOurModal). -->
     <nuxt-link
       v-for="post in rows"
       :key="post.id"
-      :to="`/message/${post.id}`"
+      :to="`/message/${post.id}?noguard=true`"
       class="post-row"
     >
       <span class="post-subject">{{ post.subject }}</span>
@@ -66,7 +67,10 @@ const rows = computed(() =>
 )
 
 function fetchSubjects() {
-  messageStore.fetchMultiple(visible.value.map((post) => post.id))
+  // If this fails each row still links to its post, as "An OFFER".
+  messageStore
+    .fetchMultiple(visible.value.map((post) => post.id))
+    .catch(() => {})
 }
 
 function showMore() {

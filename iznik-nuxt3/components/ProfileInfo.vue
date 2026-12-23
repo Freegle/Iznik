@@ -288,8 +288,9 @@ const countedPosts = ref(null)
 const countedFailed = ref(false)
 const countedSection = ref(null)
 
-// Chosen as the server counts them (GetUserInfo), so the list has as many posts as the number says: by the
-// day it was first posted, not the arrival date, which a repost moves.
+// The number (GetUserInfo) goes by messages.arrival, which the API does not send. `date` stands in for it:
+// on live data it gave the same total for all but one of 1,497 members. The `arrival` it does send is the
+// group's, which a repost moves.
 const countedOpen = computed(() => {
   const day = new Date(Date.now() - DAYS_COUNTED * 24 * 60 * 60 * 1000)
   const since = Date.parse(day.toISOString().substring(0, 10))

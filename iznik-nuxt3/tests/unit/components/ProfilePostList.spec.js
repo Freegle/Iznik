@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import ProfilePostList from '~/components/ProfilePostList.vue'
 
 const mockById = vi.fn()
@@ -36,6 +36,7 @@ describe('ProfilePostList', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockById.mockReturnValue(null)
+    mockFetchMultiple.mockResolvedValue()
   })
 
   it('links to each post, with its subject once that has loaded', () => {
@@ -48,12 +49,25 @@ describe('ProfilePostList', () => {
     ])
     const rows = wrapper.findAll('.post-row')
 
-    expect(rows[0].attributes('href')).toBe('/message/1')
+    expect(rows[0].attributes('href')).toBe('/message/1?noguard=true')
     expect(rows[0].text()).toContain('OFFER: Lamp (BA1)')
     expect(rows[0].text()).toContain('Open')
     expect(rows[1].text()).toContain('A WANTED')
     expect(rows[1].text()).toContain('Received')
     expect(wrapper.find('.show-more').exists()).toBe(false)
+  })
+
+  it('still links to the posts when their subjects do not load', async () => {
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    mockFetchMultiple.mockRejectedValue(new Error('offline'))
+
+    const wrapper = mountList(many.slice(0, 1))
+    await flushPromises()
+    process.off('unhandledRejection', unhandled)
+
+    expect(unhandled).not.toHaveBeenCalled()
+    expect(wrapper.find('.post-row').text()).toContain('An OFFER')
   })
 
   it('shows twenty, and the rest when asked', async () => {
