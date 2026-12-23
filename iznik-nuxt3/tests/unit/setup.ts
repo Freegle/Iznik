@@ -179,7 +179,6 @@ const mockNuxtApp = {
   public: {
     APIv2: 'http://apiv2.localhost',
     USER_SITE: '',
-    GOOGLE_MAPS_KEY: 'test-key',
     GOOGLE_CLIENT_ID: 'test-client-id',
     FACEBOOK_APPID: 'test-fb-id',
     SENTRY_DSN: '',
