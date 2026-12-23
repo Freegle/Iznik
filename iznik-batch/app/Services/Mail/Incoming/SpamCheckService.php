@@ -121,10 +121,17 @@ class SpamCheckService
      * subject of an email reply just echoes the original post's subject and
      * those checks produce guaranteed false positives.
      *
+     * A flag keyword asks for a person to look; only a block keyword says the mail is spam. A caller that
+     * drops mail or files it as spam passes ACTION_SPAM alone.
+     *
+     * @param  string[]  $keywordActions  Keyword actions that count
      * @return array{bool, string, string}|null
      */
-    public function checkMessage(ParsedEmail $email, bool $forChatReply = false): ?array
-    {
+    public function checkMessage(
+        ParsedEmail $email,
+        bool $forChatReply = false,
+        array $keywordActions = [self::ACTION_REVIEW, self::ACTION_SPAM]
+    ): ?array {
         $ip = $email->senderIp;
         $fromName = $email->fromName ?? '';
         $subject = $email->subject ?? '';
@@ -193,20 +200,20 @@ class SpamCheckService
             return [true, self::REASON_REFERRED_TO_SPAMMER, "Refers to known spammer {$spammerRef}"];
         }
 
-        // Keyword-based spam checks (body + subject, both Spam and Review actions)
+        // Keyword-based spam checks (body + subject)
         $fromAddress = $email->fromAddress ?? '';
         $supportAddr = config('freegle.mail.noreply_addr', 'noreply@ilovefreegle.org');
         $infoAddr = 'info@'.explode('@', $supportAddr)[1];
 
         if ($fromAddress !== $supportAddr && $fromAddress !== $infoAddr) {
-            $keywordResult = $this->checkSpamKeywords($body, [self::ACTION_REVIEW, self::ACTION_SPAM]);
+            $keywordResult = $this->checkSpamKeywords($body, $keywordActions);
             if ($keywordResult !== null) {
                 return $keywordResult;
             }
 
             // Subject-keyword check skipped for chat replies (subject echoes original post).
             if (! $forChatReply) {
-                $keywordResult = $this->checkSpamKeywords($subject, [self::ACTION_REVIEW, self::ACTION_SPAM]);
+                $keywordResult = $this->checkSpamKeywords($subject, $keywordActions);
                 if ($keywordResult !== null) {
                     return $keywordResult;
                 }

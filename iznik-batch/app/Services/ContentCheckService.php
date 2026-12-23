@@ -1329,7 +1329,7 @@ class ContentCheckService
      * Used by SpamCheckService for incoming mail. Asked about the scam keywords, and the review keywords
      * that are matched as written. Left out are the loosely matched review words ('cash', 'sell', 'pound')
      * and the substance and safeguarding ones: those say something about what a post offers, but in a letter
-     * to the volunteers or a chat reply they are ordinary words, and a stranger's letter is dropped on a match.
+     * to the volunteers or a chat reply they are ordinary words.
      *
      * @param  string[]  $actions  The keyword actions to match: 'block', 'flag' or both.
      */

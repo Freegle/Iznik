@@ -2626,9 +2626,10 @@ class IncomingMailService
             ]);
         }
 
-        // Our own spam checks
+        // Our own spam checks. A flag keyword is left to createChatMessageFromEmail, which flags the message:
+        // it must not lose a stranger's letter.
         if (! $spamDetected) {
-            $spamResult = $this->spamCheck->checkMessage($email);
+            $spamResult = $this->spamCheck->checkMessage($email, keywordActions: [SpamCheckService::ACTION_SPAM]);
             if ($spamResult !== null) {
                 [, $reason, $detail] = $spamResult;
                 $spamDetected = true;
@@ -3718,7 +3719,8 @@ class IncomingMailService
      */
     private function checkForSpam(ParsedEmail $email): array
     {
-        $result = $this->spamCheck->checkMessage($email);
+        // A post with a flag keyword is held by containsWorryWords and the content check, not filed as spam.
+        $result = $this->spamCheck->checkMessage($email, keywordActions: [SpamCheckService::ACTION_SPAM]);
 
         if ($result !== null) {
             [, $reason, $detail] = $result;

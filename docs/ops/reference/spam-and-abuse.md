@@ -130,13 +130,15 @@ the `scam` keywords, and the `review` keywords matched as written (literal or re
 matched `review` words ("cash", "sell") and the substance and safeguarding ones are left out: they
 say something about what a post offers, but in a letter they are ordinary words.
 
-What a match does depends on where the mail was going:
+What a match does depends on the keyword's action and on where the mail was going:
 
-- **A community's volunteers.** Mail from someone who belongs to no community is dropped, whether or
-  not they have an account, and so is anything else the spam checks catch from them. A member's is
-  delivered and flagged, because members forward spam to their volunteers to report it.
-- **A chat reply** goes to Chat Review.
-- **A post** goes to the community's moderators as spam.
+- **A community's volunteers.** A block keyword drops mail from someone who belongs to no community,
+  whether or not they have an account, and so does anything else the spam checks catch from them. A
+  member's is delivered and flagged, because members forward spam to their volunteers to report it. A
+  flag keyword only ever flags.
+- **A chat reply** goes to Chat Review, for either action.
+- **A post** with a block keyword goes to the community's moderators as spam. One with a flag keyword
+  is held for them like any other flagged post.
 
 ### Flag and block keywords
 

@@ -6437,6 +6437,28 @@ class IncomingMailServiceTest extends TestCase
         $this->assertEquals(RoutingResult::TO_VOLUNTEERS, $this->service->route($this->volunteersMail($from, $second->nameshort)));
     }
 
+    /** A flag keyword asks a person to look, so it never loses a stranger's letter. */
+    public function test_a_flag_keyword_does_not_drop_a_strangers_letter_to_the_volunteers(): void
+    {
+        $this->addConcernKeyword('mattress', 'flag');
+        $group = $this->createTestGroup();
+        $from = $this->uniqueEmail('charity');
+        $to = "{$group->nameshort}-volunteers@groups.ilovefreegle.org";
+        $email = $this->createMinimalEmail([
+            'From' => $from,
+            'To' => $to,
+            'Subject' => 'Can you help our group?',
+        ], 'Hello, we run a support group and need a mattress.');
+
+        $result = $this->service->route($this->parser->parse($email, $from, $to));
+
+        $this->assertEquals(RoutingResult::TO_VOLUNTEERS, $result);
+        $userId = DB::table('users_emails')->where('email', $from)->value('userid');
+        $message = DB::table('chat_messages')->where('userid', $userId)->first();
+        $this->assertSame(1, (int) $message->reviewrequired);
+        $this->assertSame(\App\Services\Mail\Incoming\SpamCheckService::REASON_KNOWN_KEYWORD, $message->reportreason);
+    }
+
     public function test_spam_to_the_volunteers_from_a_member_is_flagged_not_dropped(): void
     {
         $group = $this->createTestGroup();

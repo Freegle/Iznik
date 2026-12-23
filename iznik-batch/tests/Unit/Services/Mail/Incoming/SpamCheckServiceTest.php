@@ -334,10 +334,7 @@ class SpamCheckServiceTest extends TestCase
         $this->assertSame("Refers to keyword 'A special prize from S&T'", $result[2]);
     }
 
-    /**
-     * These words matter in a post. In a letter they are ordinary, and a stranger's letter to the volunteers
-     * is dropped on a match.
-     */
+    /** These words matter in a post. In a letter they are ordinary. */
     public function test_keywords_about_what_a_post_offers_do_not_mark_mail_as_spam(): void
     {
         $this->addConcernKeyword('zzcash', 'flag', 'review', 'fuzzy');
