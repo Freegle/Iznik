@@ -123,6 +123,11 @@ the outcome for a **flag** keyword is "hold for a moderator", not "delete".
 code that matches it. Anything new that needs keywords calls that service; it does not read the
 table, and it does not keep a list of its own.
 
+A community's own words are its **worry words**, in its settings (`spammers.worrywords`), where its
+moderators edit them in ModTools. Do not copy them into `concern_keywords`: a copy made in May 2026
+went on flagging words communities had since removed. A worry word is matched both as written and
+loosely, so "cat" finds "cats" and the "cat" in "cat/dog".
+
 ### Keywords in incoming mail
 
 `SpamCheckService` asks `ContentCheckService::checkMailKeywords()` about the text of a mail. It uses

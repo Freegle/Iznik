@@ -3469,6 +3469,28 @@ class ContentCheckTest extends TestCase
         $this->assertSame([], $this->concernReasons($m2, $g2));
     }
 
+    /** A community's own word is matched beside a hyphen, so the exceptions have to hold there too. */
+    public function test_worry_word_beside_a_hyphen_is_let_through_in_a_nearby_place_or_an_allowed_phrase(): void
+    {
+        $this->addPlace('Cat Hill', 'Road', 0, 51.6480, -0.1500);
+        DB::table('concern_keywords')->insert([
+            'keyword' => 'Cat-Ba', 'category' => 'allowed', 'action' => 'flag', 'match_mode' => 'literal',
+        ]);
+
+        foreach (['Shelves (Cat-Hill EN4)' => 0, 'Map of Cat-Ba island' => 0, 'Cat-carrier (Cat-Hill EN4)' => 1] as $subject => $flags) {
+            [$msgid, $gid] = $this->placeNameMessage("OFFER: {$subject}", 'Free.', 51.6482, -0.1503);
+            DB::table('groups')->where('id', $gid)->update([
+                'settings' => json_encode(['spammers' => ['worrywords' => 'cat']]),
+            ]);
+
+            $reasons = array_filter(
+                $this->service->checkMessage($msgid, $gid),
+                fn ($r) => $r['check'] === ContentCheckService::CHECK_PER_GROUP_WORRY
+            );
+            $this->assertCount($flags, $reasons, $subject);
+        }
+    }
+
     public function test_same_place_name_far_from_the_post_still_flags(): void
     {
         $this->addReviewKeyword('cock');

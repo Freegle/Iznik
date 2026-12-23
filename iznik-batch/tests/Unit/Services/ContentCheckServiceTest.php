@@ -1023,6 +1023,48 @@ class ContentCheckServiceTest extends TestCase
         $this->assertNull($result);
     }
 
+    /**
+     * A community's word has to match wherever it stands as a word, as a Freegle-wide one does.
+     * Compared with whole space-separated tokens alone, "cat" missed all of these.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('textHoldingTheWordCat')]
+    public function test_check_per_group_worry_words_matches_the_word_wherever_it_stands(string $text): void
+    {
+        $group = $this->createTestGroup();
+        DB::table('groups')->where('id', $group->id)->update([
+            'settings' => json_encode(['spammers' => ['worrywords' => 'dodgy, Cat']]),
+        ]);
+
+        foreach ([[$text, ''], ['', $text]] as [$subject, $body]) {
+            $result = $this->service->checkPerGroupWorryWords($subject, $body, $group->id);
+
+            $this->assertNotNull($result, $text);
+            $this->assertSame(ContentCheckService::CHECK_PER_GROUP_WORRY, $result['check']);
+            $this->assertSame('Cat', $result['keyword']);
+        }
+    }
+
+    public static function textHoldingTheWordCat(): array
+    {
+        return [
+            'beside a slash'      => ['Small cat/dog bed'],
+            'beside a hyphen'     => ['Large cat-carrier'],
+            'after a full stop'   => ['Free to collect.Cat not included'],
+            'in styled letters'   => ["Lovely \u{1D41C}\u{1D41A}\u{1D42D} needs a home"],
+            'with invisible text' => ["Lovely c\u{200B}at needs a home"],
+        ];
+    }
+
+    public function test_check_per_group_worry_words_does_not_match_inside_a_longer_word(): void
+    {
+        $group = $this->createTestGroup();
+        DB::table('groups')->where('id', $group->id)->update([
+            'settings' => json_encode(['spammers' => ['worrywords' => 'cat']]),
+        ]);
+
+        $this->assertNull($this->service->checkPerGroupWorryWords('Argos catalogue', 'Education books, cat5 cable', $group->id));
+    }
+
     public function test_check_per_group_worry_words_multiword_phrase_matches(): void
     {
         // Discourse #9620 post 283: "free or at a discounted price" bypassed the
