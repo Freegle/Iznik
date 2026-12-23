@@ -6,6 +6,8 @@ use App\Services\Mail\Incoming\ParsedEmail;
 use App\Services\Mail\Incoming\SpamCheckService;
 use App\Services\Mail\Incoming\SpamhausDblLookup;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Tests\Support\AddsConcernKeywords;
 use Tests\Support\EmailFixtures;
 use Tests\TestCase;
 
@@ -16,6 +18,7 @@ use Tests\TestCase;
  */
 class SpamCheckServiceTest extends TestCase
 {
+    use AddsConcernKeywords;
     use EmailFixtures;
 
     private SpamCheckService $service;
@@ -235,12 +238,7 @@ class SpamCheckServiceTest extends TestCase
 
     public function test_spam_keyword_detected(): void
     {
-        DB::table('spam_keywords')->insert([
-            'word' => 'Western Union',
-            'action' => 'Spam',
-            'type' => 'Literal',
-            'exclude' => null,
-        ]);
+        $this->addConcernKeyword('Western Union', 'block');
 
         $result = $this->service->checkSpamKeywords(
             'Please send money via Western Union',
@@ -253,12 +251,7 @@ class SpamCheckServiceTest extends TestCase
 
     public function test_review_keyword_detected(): void
     {
-        DB::table('spam_keywords')->insert([
-            'word' => 'earn money',
-            'action' => 'Review',
-            'type' => 'Literal',
-            'exclude' => null,
-        ]);
+        $this->addConcernKeyword('earn money', 'flag');
 
         $result = $this->service->checkSpamKeywords(
             'You can earn money fast',
@@ -270,12 +263,7 @@ class SpamCheckServiceTest extends TestCase
 
     public function test_keyword_with_exclude_pattern_not_flagged(): void
     {
-        DB::table('spam_keywords')->insert([
-            'word' => 'free',
-            'action' => 'Spam',
-            'type' => 'Literal',
-            'exclude' => 'freegle',
-        ]);
+        $this->addConcernKeyword('free', 'block', exclude: 'freegle');
 
         $result = $this->service->checkSpamKeywords(
             'I love freegle free stuff',
@@ -288,12 +276,7 @@ class SpamCheckServiceTest extends TestCase
 
     public function test_keyword_not_matching_action_not_flagged(): void
     {
-        DB::table('spam_keywords')->insert([
-            'word' => 'suspicious',
-            'action' => 'Review',
-            'type' => 'Literal',
-            'exclude' => null,
-        ]);
+        $this->addConcernKeyword('suspicious', 'flag');
 
         $result = $this->service->checkSpamKeywords(
             'This is suspicious',
@@ -305,12 +288,7 @@ class SpamCheckServiceTest extends TestCase
 
     public function test_html_entity_decoding_catches_obfuscated_spam(): void
     {
-        DB::table('spam_keywords')->insert([
-            'word' => 'Isis',
-            'action' => 'Spam',
-            'type' => 'Literal',
-            'exclude' => null,
-        ]);
+        $this->addConcernKeyword('Isis', 'block');
 
         $result = $this->service->checkSpamKeywords(
             'Join &#206;&#537;&#616;&#537;',  // Obfuscated "Isis"
@@ -322,12 +300,7 @@ class SpamCheckServiceTest extends TestCase
 
     public function test_url_in_job_post_not_flagged(): void
     {
-        DB::table('spam_keywords')->insert([
-            'word' => 'click here',
-            'action' => 'Spam',
-            'type' => 'Literal',
-            'exclude' => null,
-        ]);
+        $this->addConcernKeyword('click here', 'block');
 
         $result = $this->service->checkSpamKeywords(
             '<https://www.ilovefreegle.org/jobs/12345> click here for job details',
@@ -336,6 +309,48 @@ class SpamCheckServiceTest extends TestCase
 
         // The job URL line is stripped, so 'click here' in same line goes too
         $this->assertNull($result);
+    }
+
+    /**
+     * The mail check once read a list of its own, so a keyword added in ModTools did nothing to mail. There
+     * is one Freegle-wide list, and no older table is left to read by mistake.
+     */
+    public function test_there_is_one_keyword_list(): void
+    {
+        $this->assertTrue(Schema::hasTable('concern_keywords'));
+        $this->assertFalse(Schema::hasTable('spam_keywords'), 'spam_keywords was replaced by concern_keywords');
+        $this->assertFalse(Schema::hasTable('worrywords'), 'worrywords was replaced by concern_keywords');
+    }
+
+    public function test_a_new_keyword_applies_to_the_next_mail(): void
+    {
+        $text = "Seasonal Gift\n\nA special prize from S&T!";
+        $this->assertNull($this->service->checkSpamKeywords($text, [SpamCheckService::ACTION_SPAM]));
+
+        $this->addConcernKeyword('A special prize from S&T');
+
+        $result = $this->service->checkSpamKeywords($text, [SpamCheckService::ACTION_SPAM]);
+        $this->assertNotNull($result);
+        $this->assertSame("Refers to keyword 'A special prize from S&T'", $result[2]);
+    }
+
+    /**
+     * These words matter in a post. In a letter they are ordinary, and a stranger's letter to the volunteers
+     * is dropped on a match.
+     */
+    public function test_keywords_about_what_a_post_offers_do_not_mark_mail_as_spam(): void
+    {
+        $this->addConcernKeyword('zzcash', 'flag', 'review', 'fuzzy');
+        $this->addConcernKeyword('zzhostel', 'flag', 'safeguarding');
+        $this->addConcernKeyword('zzpoison', 'block', 'substance_regulated', 'fuzzy');
+        $both = [SpamCheckService::ACTION_SPAM, SpamCheckService::ACTION_REVIEW];
+
+        foreach (['zzcash', 'zzhostel', 'zzpoison'] as $word) {
+            $this->assertNull($this->service->checkSpamKeywords("I wanted to ask about {$word} please", $both), $word);
+        }
+
+        $this->addConcernKeyword('zzvoucher', 'flag', 'review');
+        $this->assertNotNull($this->service->checkSpamKeywords('I wanted to ask about zzvoucher please', $both));
     }
 
     // ========================================
