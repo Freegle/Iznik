@@ -110,27 +110,37 @@ async function openMyPostsWithReplies(page, item) {
   return rows
 }
 
-// Where the row is on screen, and how far the page is scrolled.
-async function placeOf(row) {
-  return await row.evaluate((el) => ({
-    top: Math.round(el.getBoundingClientRect().top),
-    scrollY: Math.round(window.scrollY),
-  }))
+// Where the row is on screen.
+async function topOf(row) {
+  return await row.evaluate((el) => Math.round(el.getBoundingClientRect().top))
 }
 
 async function openChatFrom(page, row, shot) {
-  await row.scrollIntoViewIfNeeded()
-  // Leave it part-way down the screen, as a member would.
-  await page.evaluate(() => window.scrollBy(0, -200))
-  const before = await placeOf(row)
-  expect(before.scrollY, 'the page had to be scrolled').toBeGreaterThan(300)
+  // Leave it part-way down the screen, as a member would. The place is fixed, and not "a bit further
+  // down than now", because behind the bottom menu Playwright scrolls the page itself to click it.
+  await row.evaluate((el) =>
+    window.scrollBy(0, el.getBoundingClientRect().top - 300)
+  )
+  expect(
+    await page.evaluate(() => window.scrollY),
+    'the page had to be scrolled'
+  ).toBeGreaterThan(300)
 
   // Tag this element. Finding the tag again afterwards proves the page was
-  // kept rather than rebuilt, and the listener records the highlight however
-  // quickly it fades.
+  // kept rather than rebuilt, and the listeners record the highlight however
+  // quickly it fades, and where the row was at the click, which is where it
+  // has to come back to.
   await row.evaluate((el) => {
     el.dataset.keptMarker = 'yes'
     el.dataset.sawReturned = ''
+    el.dataset.leftTop = ''
+    el.addEventListener(
+      'click',
+      () => {
+        el.dataset.leftTop = Math.round(el.getBoundingClientRect().top)
+      },
+      { capture: true, once: true }
+    )
     el.addEventListener('animationstart', (e) => {
       if (e.target === el && e.animationName.includes('reply-returned')) {
         el.dataset.sawReturned = 'yes'
@@ -143,10 +153,9 @@ async function openChatFrom(page, row, shot) {
   await page.waitForURL(/\/chats\/\d+/, {
     timeout: timeouts.navigation.default,
   })
-  return before
 }
 
-async function expectBackWhereLeft(page, row, before, shot) {
+async function expectBackWhereLeft(page, row, shot) {
   await page.waitForURL(/\/myposts/, { timeout: timeouts.navigation.default })
 
   await expect(row, 'the same element: the page was kept').toHaveAttribute(
@@ -166,11 +175,11 @@ async function expectBackWhereLeft(page, row, before, shot) {
   // The reply is back at the same place on screen. The page scroll itself can
   // differ: the "waiting for you to reply" warning above it can appear or go
   // while the member is in the chat, and the page makes up for that.
+  const leftTop = Number(await row.getAttribute('data-left-top'))
+  expect(leftTop, 'the click was seen').toBeGreaterThan(0)
   await expect
-    .poll(async () => (await placeOf(row)).top, {
-      timeout: timeouts.ui.appearance,
-    })
-    .toBe(before.top)
+    .poll(() => topOf(row), { timeout: timeouts.ui.appearance })
+    .toBe(leftTop)
 }
 
 test.describe('My Posts: back from a chat', () => {
@@ -204,20 +213,20 @@ test.describe('My Posts: back from a chat', () => {
     }
 
     // 1. The back arrow in the chat's header on a phone.
-    let before = await openChatFrom(page, row, shot)
+    await openChatFrom(page, row, shot)
     const arrow = page.locator('.nav-back-btn').first()
     await expect(arrow).toBeVisible({ timeout: timeouts.ui.appearance })
     await shot('2-chat')
     await arrow.click()
-    await expectBackWhereLeft(page, row, before, shot)
+    await expectBackWhereLeft(page, row, shot)
     shoot = false
 
     // 2. The browser's back.
     await expect(row).not.toHaveClass(/reply-mobile--returned/, {
       timeout: timeouts.ui.appearance,
     })
-    before = await openChatFrom(page, row, shot)
+    await openChatFrom(page, row, shot)
     await page.goBack()
-    await expectBackWhereLeft(page, row, before, shot)
+    await expectBackWhereLeft(page, row, shot)
   })
 })
