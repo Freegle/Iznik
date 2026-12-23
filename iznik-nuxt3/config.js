@@ -83,8 +83,6 @@ const CONFIG = {
   GEOCODE: process.env.GEOCODE || 'https://geocode.ilovefreegle.org/api',
 
   // Google keys from scenic-oxygen-849 project accessed from Freegle Geeks.
-  GOOGLE_MAPS_KEY: 'AIzaSyCdTSJKGWJUOx2pq1Y0f5in5g4kKAO5dgg',
-  GOOGLE_API_KEY: 'AIzaSyArVxoX781qdcbmQZi1PKHX-qa0bPbboH4',
   GOOGLE_CLIENT_ID:
     '423761283916-1rpa8120tpudgv4nf44cpmlf8slqbf4f.apps.googleusercontent.com',
   GOOGLE_IOS_CLIENT_ID:
