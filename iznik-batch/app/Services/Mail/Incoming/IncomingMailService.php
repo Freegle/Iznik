@@ -2724,12 +2724,23 @@ class IncomingMailService
 
     /**
      * Whether this sender's account belongs to no community. TrashNothing vouches for its own members, who
-     * may not have joined one here, so theirs never counts.
+     * may not have joined one here, so theirs never counts. Nor do Freegle's own addresses: support@ is in no
+     * community, and its replies to volunteers quote the spam they ask about.
      */
     private function belongsToNoCommunity(ParsedEmail $email, int $userId): bool
     {
         return ! $email->isFromTrashNothing()
+            && ! $this->isFreegleOfficeAddress((string) $email->fromAddress)
             && ! DB::table('memberships')->where('userid', $userId)->exists();
+    }
+
+    /** Whether this is one of Freegle's own addresses that people write from, such as support@ or info@. */
+    private function isFreegleOfficeAddress(string $address): bool
+    {
+        $domain = static fn (string $a): string => strtolower(substr(strrchr($a, '@') ?: '', 1));
+        $ours = $domain((string) config('freegle.mail.support_addr'));
+
+        return $ours !== '' && $domain($address) === $ours;
     }
 
     /**

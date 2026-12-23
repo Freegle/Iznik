@@ -28,7 +28,8 @@ const CONFIG = {
   APIv2: process.env.IZNIK_API_V2 || 'https://api.ilovefreegle.org/apiv2',
 
   // Spatial/routing server URL (for /rippling moderator tool).
-  SPATIAL_SERVER_URL: process.env.SPATIAL_SERVER_URL || 'http://localhost:8196',
+  SPATIAL_SERVER_URL:
+    process.env.SPATIAL_SERVER_URL || 'https://spatial.ilovefreegle.org',
 
   // AI Support Helper backend (device summary + log analysis). Local dev reaches
   // it via traefik at ai-support-helper.localhost. A deployed build sets

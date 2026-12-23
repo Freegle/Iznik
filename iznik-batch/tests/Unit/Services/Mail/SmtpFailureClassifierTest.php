@@ -7,6 +7,9 @@ use App\Services\Mail\Incoming\BounceService;
 use App\Services\Mail\SmtpFailureClassifier;
 use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\Mailer\Envelope;
+use Symfony\Component\Mime\Address;
+use Symfony\Component\Mime\Email;
 use Tests\TestCase;
 
 class SmtpFailureClassifierTest extends TestCase
@@ -54,6 +57,65 @@ class SmtpFailureClassifierTest extends TestCase
             'Bad recipient address syntax upper'  => ['BAD RECIPIENT ADDRESS SYNTAX in header'],
             'RFC 2822 compliance'                 => ['Address does not comply with addr-spec of RFC 2822'],
             'RFC 2822 uppercase'                  => ['Email DOES NOT COMPLY WITH ADDR-SPEC OF RFC 2822'],
+            'domain with no ASCII form'           => ['The domain "ab--cä.com" contains invalid characters and cannot be converted to an ASCII representation.'],
+            'control character in the address'    => ['Email address contains control characters.'],
+        ];
+    }
+
+    /**
+     * The words are Symfony's and change between versions. An address it refuses in words we do not
+     * know goes back in the queue for ever.
+     */
+    #[DataProvider('addressesThatCannotBeSentTo')]
+    public function test_whatever_symfony_says_about_a_bad_address_is_permanent(string $address): void
+    {
+        try {
+            $email = (new Email())->from('from@example.com')->to(new Address($address))->text('x');
+            Envelope::create($email)->getRecipients()[0]->getEncodedAddress();
+            $email->toString();
+        } catch (\Throwable $e) {
+            $this->assertTrue($this->classifier->isPermanent($e->getMessage()), $e->getMessage());
+
+            return;
+        }
+
+        $this->fail('Symfony accepted the address');
+    }
+
+    public function test_a_failure_is_put_down_to_the_recipient_only_when_it_is_theirs(): void
+    {
+        $good = 'member@example.com';
+        $bad = 'foo@ab--cä.com';
+        $noAscii = 'The domain "ab--cä.com" contains invalid characters and cannot be converted to an ASCII representation.';
+
+        $this->assertSame($bad, $this->classifier->offendingRecipient($noAscii, [$good, $bad]));
+        $this->assertNull($this->classifier->offendingRecipient($noAscii, [$good]), 'it was the sender\'s address');
+        $this->assertNull($this->classifier->offendingRecipient('Email address contains control characters.', [$good]));
+        $this->assertSame('x@', $this->classifier->offendingRecipient('Email "x@" does not comply with addr-spec of RFC 2822.', [$good]));
+        $this->assertSame($good, $this->classifier->offendingRecipient('550 5.1.1 User unknown', [$good, $bad]), 'the relay means the one it was given');
+
+        $answer = fn (string $expected) => 'Expected response code "' . $expected . '" but got code "550", with message "550 5.7.1 No".';
+        $this->assertSame($good, $this->classifier->offendingRecipient($answer('250/251/252'), [$good]), 'RCPT TO');
+        $this->assertNull($this->classifier->offendingRecipient($answer('250'), [$good]), 'MAIL FROM, or the message itself');
+
+        $sender = '"Preston Freegle" <mods@example.com>';
+        $this->assertSame($sender, $this->classifier->offendingRecipient('Email "' . $sender . '" does not comply with addr-spec of RFC 2822.', [$good]), 'named, so not the recipient');
+        $this->assertNull($this->classifier->offendingRecipient('Invalid sender "jörg@example.com": non-ASCII characters not supported in local-part of email.', [$good]));
+        $localPart = 'Invalid addresses: non-ASCII characters not supported in local-part of email.';
+        $this->assertSame('jörg@example.com', $this->classifier->offendingRecipient($localPart, [$good, 'jörg@example.com']));
+        $this->assertNull($this->classifier->offendingRecipient($localPart, [$good]));
+        $this->assertNull($this->classifier->offendingRecipient('550 5.1.1 User unknown', []));
+    }
+
+    public static function addressesThatCannotBeSentTo(): array
+    {
+        return [
+            'domain with no ASCII form' => ['foo@ab--cä.com'],
+            'line break'                => ["x@example.com\nBcc: y@example.com"],
+            'two at signs'              => ['a@b@example.com'],
+            'right-to-left mark'        => ["\u{200F}x@gmail.com"],
+            'no domain'                 => ['x@'],
+            'space'                     => ['x y@example.com'],
         ];
     }
 

@@ -18,7 +18,7 @@ test.describe('ModTools login tests', () => {
 
     // The layout shows LoginModal inline for unauthenticated users (no redirect)
     const loginModal = page.locator(
-      '#loginModal, .modal-content:has-text("Join the Reuse Revolution")'
+      '#loginModal, .modal-content:has-text("Join Freegle")'
     )
     await loginModal.first().waitFor({
       state: 'visible',
@@ -72,9 +72,9 @@ test.describe('ModTools login tests', () => {
     }
 
     // Wait for the login modal to appear (ModTools shows LoginModal for unauthenticated users)
-    // The modal shows "Join the Reuse Revolution!" text
+    // The modal shows "Join Freegle"
     const loginModal = page.locator(
-      '#loginModal, .modal-content:has-text("Join the Reuse Revolution")'
+      '#loginModal, .modal-content:has-text("Join Freegle")'
     )
     await loginModal.first().waitFor({
       state: 'visible',

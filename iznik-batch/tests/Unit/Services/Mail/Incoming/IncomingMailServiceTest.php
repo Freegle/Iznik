@@ -6473,6 +6473,21 @@ class IncomingMailServiceTest extends TestCase
         $this->assertSame(1, (int) DB::table('chat_messages')->where('userid', $userId)->value('reviewrequired'));
     }
 
+    /** Support answers volunteers about spam, and quotes it. Its account is in no community. */
+    public function test_mail_to_the_volunteers_from_a_freegle_address_is_flagged_not_dropped(): void
+    {
+        $group = $this->createTestGroup();
+        $domain = substr(strrchr(config('freegle.mail.support_addr'), '@'), 1);
+        $from = 'office'.uniqid().'@'.$domain;
+        $office = $this->createTestUser(['email_preferred' => $from]);
+        $this->assertFalse(DB::table('memberships')->where('userid', $office->id)->exists());
+
+        $result = $this->service->route($this->prizeMail($from, $group->nameshort));
+
+        $this->assertEquals(RoutingResult::TO_VOLUNTEERS, $result);
+        $this->assertSame(1, (int) DB::table('chat_messages')->where('userid', $office->id)->value('reviewrequired'));
+    }
+
     public function test_spam_to_the_volunteers_from_a_member_is_flagged_not_dropped(): void
     {
         $group = $this->createTestGroup();
