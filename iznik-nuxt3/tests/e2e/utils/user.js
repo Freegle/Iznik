@@ -613,7 +613,7 @@ async function signUpViaHomepage(
   // Wait for login modal to appear
   console.log('Waiting for login modal')
   await page
-    .locator('#loginModal, .modal-dialog:has-text("Join the Reuse Revolution")')
+    .locator('#loginModal, .modal-dialog:has-text("Join Freegle")')
     .first()
     .waitFor({
       state: 'visible',

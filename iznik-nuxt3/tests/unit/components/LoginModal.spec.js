@@ -453,7 +453,7 @@ describe('LoginModal', () => {
       mockForceLogin.value = true
       const wrapper = createWrapper()
       await flushPromises()
-      expect(wrapper.text()).toContain('Join the Reuse Revolution!')
+      expect(wrapper.text()).toContain('Join Freegle')
     })
 
     it('shows welcome back title when user has logged in before', async () => {
@@ -596,7 +596,7 @@ describe('LoginModal', () => {
       const wrapper = createWrapper()
       await flushPromises()
 
-      expect(wrapper.text()).toContain('Join the Reuse Revolution!')
+      expect(wrapper.text()).toContain('Join Freegle')
 
       const loginButton = wrapper.find('.test-already-a-freegler')
       await loginButton.trigger('click')
@@ -619,7 +619,7 @@ describe('LoginModal', () => {
       await joinButton.trigger('click')
       await flushPromises()
 
-      expect(wrapper.text()).toContain('Join the Reuse Revolution!')
+      expect(wrapper.text()).toContain('Join Freegle')
     })
   })
 

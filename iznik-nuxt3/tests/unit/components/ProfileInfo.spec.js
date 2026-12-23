@@ -49,6 +49,7 @@ const mockUserById = vi.fn()
 const mockPublicLocationById = vi.fn()
 const mockFetchPublicLocation = vi.fn()
 const mockFetchByUser = vi.fn()
+const mockFetchAllByUser = vi.fn()
 const mockMessageFetch = vi.fn()
 
 vi.mock('~/stores/user', () => ({
@@ -64,6 +65,7 @@ const mockMessageById = vi.fn()
 vi.mock('~/stores/message', () => ({
   useMessageStore: () => ({
     fetchByUser: mockFetchByUser,
+    fetchAllByUser: mockFetchAllByUser,
     fetch: mockMessageFetch,
     byId: mockMessageById,
   }),
@@ -316,6 +318,94 @@ describe('ProfileInfo', () => {
       await flushPromises()
       const statValues = wrapper.findAll('.stat-value')
       expect(statValues[0].text()).toBe('0')
+    })
+
+    describe('opening the posts behind a number', () => {
+      const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString()
+      const history = [
+        { id: 11, type: 'Offer', arrival: daysAgo(2), collection: 'Approved' },
+        {
+          id: 12,
+          type: 'Offer',
+          arrival: daysAgo(60),
+          collection: 'Approved',
+          successful: true,
+        },
+        {
+          id: 13,
+          type: 'Offer',
+          arrival: daysAgo(120),
+          collection: 'Approved',
+        },
+        { id: 14, type: 'Offer', arrival: daysAgo(1), collection: 'Pending' },
+        { id: 15, type: 'Wanted', arrival: daysAgo(3), collection: 'Approved' },
+      ]
+      const listed = (wrapper) =>
+        wrapper
+          .find('.counted')
+          .findComponent({ name: 'MessageList' })
+          .props('messagesForList')
+          .map((m) => m.id)
+
+      it('OFFERs opens the ones from the last 90 days, finished ones too', async () => {
+        mockFetchAllByUser.mockResolvedValue(history)
+        const wrapper = createWrapper()
+        await flushPromises()
+        expect(wrapper.find('.counted').exists()).toBe(false)
+
+        await wrapper.find('button.stat-offers').trigger('click')
+        await flushPromises()
+
+        expect(mockFetchAllByUser).toHaveBeenCalledWith(42)
+        expect(wrapper.find('.counted').text()).toContain(
+          'OFFERs in the last 90 days'
+        )
+        expect(listed(wrapper)).toEqual([11, 12])
+        expect(
+          wrapper.find('button.stat-offers').attributes('aria-expanded')
+        ).toBe('true')
+      })
+
+      it('WANTEDs swaps the list without asking again, and a second tap closes it', async () => {
+        mockFetchAllByUser.mockResolvedValue(history)
+        const wrapper = createWrapper()
+        await flushPromises()
+        await wrapper.find('button.stat-offers').trigger('click')
+        await flushPromises()
+        await wrapper.find('button.stat-wanteds').trigger('click')
+        await flushPromises()
+
+        expect(listed(wrapper)).toEqual([15])
+        expect(mockFetchAllByUser).toHaveBeenCalledTimes(1)
+
+        await wrapper.find('button.stat-wanteds').trigger('click')
+        expect(wrapper.find('.counted').exists()).toBe(false)
+      })
+
+      it('says so when they do not load, and tries again on the next tap', async () => {
+        mockFetchAllByUser.mockRejectedValueOnce(new Error('offline'))
+        const wrapper = createWrapper()
+        await flushPromises()
+        await wrapper.find('button.stat-offers').trigger('click')
+        await flushPromises()
+        expect(wrapper.find('.counted').text()).toContain("didn't load")
+
+        mockFetchAllByUser.mockResolvedValue(history)
+        await wrapper.find('button.stat-wanteds').trigger('click')
+        await flushPromises()
+        expect(listed(wrapper)).toEqual([15])
+      })
+
+      it('a zero is not a button', async () => {
+        const wrapper = createWrapper(
+          {},
+          { ...mockUser, info: { offers: 0, wanteds: 2 } }
+        )
+        await flushPromises()
+        expect(wrapper.find('button.stat-offers').exists()).toBe(false)
+        expect(wrapper.find('div.stat-offers').exists()).toBe(true)
+        expect(wrapper.find('button.stat-wanteds').exists()).toBe(true)
+      })
     })
   })
 

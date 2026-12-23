@@ -22,7 +22,7 @@
           <img src="/icons/favicon-32x32.png" class="signin-logo" />
         </span>
         <span class="signin-title">
-          {{ signUp ? 'Join the Reuse Revolution!' : 'Welcome back' }}
+          {{ signUp ? 'Join Freegle' : 'Welcome back' }}
         </span>
         <span class="signin-switch">
           <b-button
