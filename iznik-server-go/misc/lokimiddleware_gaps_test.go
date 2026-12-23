@@ -241,6 +241,40 @@ func TestNewLokiMiddleware_QueryParamsCaptured(t *testing.T) {
 	assert.Equal(t, "2", params["page"])
 }
 
+func TestNewLokiMiddleware_OAuthReturnRedacted(t *testing.T) {
+	// Xero sends the treasurer back with a state and a code in the address. Neither may reach
+	// Loki. A "code" or "state" in a body is an ordinary field and stays.
+	dir := t.TempDir()
+	app := newTraceHeaderApp(t, dir)
+	app.Get("/xero/callback", func(c *fiber.Ctx) error {
+		return c.JSON(fiber.Map{"code": "plain", "state": "open"})
+	})
+
+	req := httptest.NewRequest("GET", "/xero/callback?code=spendable&state=linkstate&page=2", nil)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	GetLoki().Flush()
+	msg := messageOf(t, findEntryBySource(t, dir, "api"))
+	params, ok := msg["query_params"].(map[string]interface{})
+	require.True(t, ok)
+	assert.Equal(t, redactedValue, params["code"])
+	assert.Equal(t, redactedValue, params["state"])
+	assert.Equal(t, "2", params["page"])
+
+	respBody, ok := msg["response_body"].(map[string]interface{})
+	require.True(t, ok)
+	assert.Equal(t, "plain", respBody["code"])
+	assert.Equal(t, "open", respBody["state"])
+
+	for _, e := range readAllLogEntries(t, dir) {
+		line := fmt.Sprint(e)
+		assert.NotContains(t, line, "spendable")
+		assert.NotContains(t, line, "linkstate")
+	}
+}
+
 func TestNewLokiMiddleware_LoginSecretsRedacted(t *testing.T) {
 	// A login carries the password in, and the persistent session token and jwt
 	// out. None of them may reach Loki; the email and the rest of the entry stay.

@@ -2162,6 +2162,24 @@
     }
    }
   },
+  "/xero/callback": {
+   "get": {
+    "description": "Where Xero sends whoever approved Freegle's Xero app. Checks the state against the link xero:connect made and saves the code for the batch to finish the connection. Answers an HTML page for a person, not JSON.",
+    "tags": [
+     "xero"
+    ],
+    "summary": "Xero approval landing page",
+    "operationId": "getXeroCallback",
+    "responses": {
+     "200": {
+      "$ref": "#/responses/genericResponse"
+     },
+     "400": {
+      "$ref": "#/responses/errorResponse"
+     }
+    }
+   }
+  },
   "/export": {
    "get": {
     "description": "Returns the GDPR data export for the authenticated user",

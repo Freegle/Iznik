@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-09-02
+last_reviewed: 2026-12-07
 owner: Freegle dev team
 ---
 
@@ -100,6 +100,7 @@ Read these directly; the pages above link into them rather than copy them:
 | Refer to Support: the mail and the first pass on a referral | [./reference/refer-to-support.md](./reference/refer-to-support.md) |
 | Contacting a community's volunteers (alerts) | [./reference/contact-group-alerts.md](./reference/contact-group-alerts.md) |
 | CookieYes watchdog (cookie banner checks) | [./reference/cookieyes-watchdog.md](./reference/cookieyes-watchdog.md) |
+| Donations from Xero (daily bank-transfer import) | [./reference/xero-donations.md](./reference/xero-donations.md) |
 | Google housekeeping (Search Console and Ads weekly checks) | [./reference/google-housekeeping.md](./reference/google-housekeeping.md) |
 | Chat prompts (Freegle's tappable questions) | [./reference/chat-prompts.md](./reference/chat-prompts.md) |
 | Chat notification emails (what is mailed, and late releases) | [./reference/chat-email-notifications.md](./reference/chat-email-notifications.md) |

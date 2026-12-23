@@ -171,6 +171,16 @@ func TestBuildDBSpecs_ReplyQuestionsAreCollected(t *testing.T) {
 	assert.Equal(t, 0, prompts.limit, "all of the member's rows")
 }
 
+// A bank gift read from Xero names its payer, so a subject access request has to include it.
+func TestBuildDBSpecs_IncludesXeroBankTransactions(t *testing.T) {
+	specs := buildDBSpecs(42, nil, nil, nil, nil, time.Date(2026, 5, 7, 0, 0, 0, 0, time.UTC))
+
+	xero := findSpec(specs, "xero_bank_transactions")
+	assert.NotNil(t, xero)
+	assert.Equal(t, "userid = ?", xero.where)
+	assert.Equal(t, []interface{}{int64(42)}, xero.args)
+}
+
 // What a member answered to the UX questions in microvolunteering, including any free text, is
 // theirs: a subject access request has to include it.
 func TestBuildDBSpecs_IncludesUxPromptResponses(t *testing.T) {

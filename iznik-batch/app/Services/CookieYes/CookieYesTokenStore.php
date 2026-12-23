@@ -2,9 +2,7 @@
 
 namespace App\Services\CookieYes;
 
-use Illuminate\Contracts\Encryption\DecryptException;
-use Illuminate\Support\Facades\Crypt;
-use Illuminate\Support\Facades\DB;
+use App\Services\ConfigTableStore;
 
 /**
  * Keeps the CookieYes OAuth login in the shared `config` table, encrypted with
@@ -18,54 +16,35 @@ class CookieYesTokenStore
     // A login started by cookieyes:authorize and not yet completed.
     public const PENDING_KEY = 'cookieyes.oauth_pending';
 
+    private readonly ConfigTableStore $config;
+
+    public function __construct(?ConfigTableStore $config = null)
+    {
+        $this->config = $config ?? new ConfigTableStore();
+    }
+
     public function credentials(): ?array
     {
-        return $this->read(self::KEY);
+        return $this->config->readEncrypted(self::KEY);
     }
 
     public function saveCredentials(array $credentials): void
     {
-        $this->write(self::KEY, $credentials);
+        $this->config->writeEncrypted(self::KEY, $credentials);
     }
 
     public function pending(): ?array
     {
-        return $this->read(self::PENDING_KEY);
+        return $this->config->readEncrypted(self::PENDING_KEY);
     }
 
     public function savePending(array $pending): void
     {
-        $this->write(self::PENDING_KEY, $pending);
+        $this->config->writeEncrypted(self::PENDING_KEY, $pending);
     }
 
     public function forgetPending(): void
     {
-        DB::table('config')->where('key', self::PENDING_KEY)->delete();
-    }
-
-    private function read(string $key): ?array
-    {
-        $value = DB::table('config')->where('key', $key)->value('value');
-        if ($value === null) {
-            return null;
-        }
-
-        try {
-            $decoded = json_decode(Crypt::decryptString($value), true);
-        } catch (DecryptException) {
-            // Written under a different APP_KEY: as good as never authorised.
-            return null;
-        }
-
-        return is_array($decoded) ? $decoded : null;
-    }
-
-    private function write(string $key, array $value): void
-    {
-        DB::table('config')->upsert(
-            [['key' => $key, 'value' => Crypt::encryptString(json_encode($value))]],
-            ['key'],
-            ['value'],
-        );
+        $this->config->forget(self::PENDING_KEY);
     }
 }

@@ -133,6 +133,8 @@ func buildDBSpecs(userID int64, chatIDs, recentChatIDs, msgIDs, trackIDs []inter
 	add("users_push_notifications", "userid = ?", u, 0)
 	add("users_donations", "userid = ?", u, 0)
 	add("users_donations_asks", "userid = ?", u, 0)
+	// Bank gifts read from Xero and matched to this member: the payer's name, address and reference.
+	add("xero_bank_transactions", "userid = ?", u, 0)
 	add("giftaid", "userid = ?", u, 0)
 	add("users_invitations", "userid = ?", u, 0)
 	add("users_builddates", "userid = ?", u, 0)

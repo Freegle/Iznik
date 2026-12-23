@@ -141,11 +141,11 @@ class DonationUserIdBackfillService
 
     /**
      * Resolve a Payer email to a still-valid user id, mirroring the Go handler's
-     * MatchUserByEmailOrPriorDonation.
+     * MatchUserByEmailOrPriorDonation. The Xero import matches contact emails with it too.
      *
      * @return array{0:int|null, 1:string} [userid|null, 'email'|'prior'|'']
      */
-    private function resolve(string $payer): array
+    public function resolve(string $payer): array
     {
         $canon = User::canonMail($payer);
 

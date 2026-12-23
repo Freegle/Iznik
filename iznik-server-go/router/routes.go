@@ -86,6 +86,7 @@ import (
 	"github.com/freegle/iznik-server-go/ux"
 	"github.com/freegle/iznik-server-go/visualise"
 	"github.com/freegle/iznik-server-go/volunteering"
+	"github.com/freegle/iznik-server-go/xero"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -274,6 +275,16 @@ func SetupRoutes(app *fiber.App) {
 		// @Success 200 {object} map[string]interface{} "Generated statistics payload"
 		// @Failure 404 {object} fiber.Error "No statistics generated yet"
 		rg.Get("/electricals/stats", electricals.Stats)
+
+		// Xero approval landing page (public; checked by the state xero:connect made)
+		// @Router /xero/callback [get]
+		// @Summary Xero approval landing page
+		// @Description Where Xero sends whoever approved Freegle's Xero app. Saves the code for the batch to finish the connection. Answers HTML.
+		// @Tags xero
+		// @Produce html
+		// @Success 200 {string} string "HTML page"
+		// @Failure 400 {string} string "HTML page: link expired or not ours"
+		rg.Get("/xero/callback", xero.Callback)
 
 		// Chats
 		// @Router /chat [get]
