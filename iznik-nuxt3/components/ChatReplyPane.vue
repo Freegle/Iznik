@@ -177,7 +177,7 @@
       <div v-if="!me?.deleted && !replyRefused" class="reply-card__composer">
         <div class="composer-scrollable">
           <!-- Email for logged-out users -->
-          <div v-if="!me" class="composer-field">
+          <div v-if="!me" ref="emailField" class="composer-field">
             <EmailValidator
               ref="emailValidatorRef"
               v-model:email="stateMachine.email.value"
@@ -188,7 +188,9 @@
             />
           </div>
 
-          <VeeForm ref="form" class="composer-form">
+          <!-- A box is checked on Send or on leaving it, not while it is first being filled in.
+               Once it has a message, typing checks it again so the message goes when it is put right. -->
+          <VeeForm ref="form" v-slot="{ errors }" class="composer-form">
             <!-- A post the server split into items: say which ones you'd like. The
                  choice is written as the first line of the reply, where it can be
                  seen and changed. -->
@@ -235,6 +237,7 @@
                 :rules="validateReply"
                 :validate-on-mount="false"
                 :validate-on-model-update="false"
+                :validate-on-input="!!errors?.reply"
                 as="textarea"
                 rows="3"
                 class="composer-input"
@@ -267,6 +270,7 @@
                 :rules="validateCollect"
                 :validate-on-mount="false"
                 :validate-on-model-update="false"
+                :validate-on-input="!!errors?.collect"
                 as="textarea"
                 rows="2"
                 class="composer-input"
@@ -418,6 +422,7 @@ import {
 } from '~/composables/useReplyStateMachine'
 import { useRoute } from '#imports'
 import { action } from '~/composables/useClientLog'
+import { focusProblem } from '~/composables/useFocusProblem'
 import { replySurfaceForRoute } from '~/composables/useReplySurface'
 import EmailValidator from '~/components/EmailValidator'
 import NewUserInfo from '~/components/NewUserInfo'
@@ -487,6 +492,7 @@ const form = ref(null)
 const newUserModal = ref(null)
 const replyToPostChatButton = ref(null)
 const emailValidatorRef = ref(null)
+const emailField = ref(null)
 
 // Fetch the message data. Guarded: this is a top-level await in async setup
 // under <Suspense>, so an unhandled rejection (e.g. a transient connectivity
@@ -751,12 +757,12 @@ function validateCollect(value) {
   if (value && value.trim()) {
     return true
   }
-  return 'Please suggest some days and times when you could collect.'
+  return 'Please say when you could collect.'
 }
 
 function validateReply(value) {
   if (!value?.trim()) {
-    return 'Please fill out your reply.'
+    return 'Please write a message.'
   }
 
   if (
@@ -766,8 +772,8 @@ function validateReply(value) {
     value.toLowerCase().includes('still available')
   ) {
     return (
-      "You don't need to ask if things are still available. Just write whatever you " +
-      "would have said next - explain why you'd like it and when you could collect."
+      "No need to ask if it's still available. " +
+      "Say why you'd like it and when you could collect."
     )
   }
 
@@ -787,6 +793,23 @@ async function handleSend(callback) {
   // reply attribution, and logged with the Loki reply_* events.
   stateMachine.setReplySource(replySurfaceForRoute(route))
   await stateMachine.submit(callback)
+  await showWhatIsMissing()
+}
+
+// Send was refused: go to the first box that needs something. The boxes scroll separately
+// from the Send button, so the message under one of them can be out of sight.
+async function showWhatIsMissing() {
+  await nextTick()
+  const errors = form.value?.getErrors?.() || {}
+
+  // In the order they appear on the screen.
+  if (!me.value && !stateMachine.emailValid.value) {
+    focusProblem(emailField.value?.querySelector('input'))
+  } else if (errors.reply) {
+    focusProblem(document.getElementById('replytomessage-' + props.messageId))
+  } else if (errors.collect) {
+    focusProblem(document.getElementById('replytomessage2-' + props.messageId))
+  }
 }
 
 function handleNewUserModalOk() {

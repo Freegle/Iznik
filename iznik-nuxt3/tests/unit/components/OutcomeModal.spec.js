@@ -464,6 +464,26 @@ describe('OutcomeModal', () => {
       expect(wrapper.vm.submittedWithNoSelectedUser).toBe(true)
     })
 
+    it('goes to the question at the top, using the list that is on screen', async () => {
+      const wrapper = createWrapper({ type: 'Taken' })
+      const [hidden, shown] = [0, 1].map(() => {
+        const el = document.createElement('select')
+        el.focus = vi.fn()
+        el.scrollIntoView = vi.fn()
+        wrapper.find('.outcome-by').element.appendChild(el)
+        return el
+      })
+      Object.defineProperty(hidden, 'offsetParent', { value: null })
+      Object.defineProperty(shown, 'offsetParent', { value: document.body })
+
+      await wrapper.find('.spin-button').trigger('click')
+      await wrapper.vm.$nextTick()
+
+      expect(shown.scrollIntoView).toHaveBeenCalled()
+      expect(shown.focus).toHaveBeenCalled()
+      expect(hidden.focus).not.toHaveBeenCalled()
+    })
+
     it('passes chooseError to OutcomeBy component', async () => {
       const wrapper = createWrapper({ type: 'Taken' })
 

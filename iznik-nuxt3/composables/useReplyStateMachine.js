@@ -106,6 +106,7 @@ import { ref, computed, getCurrentInstance, watch, onScopeDispose } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useAuthStore } from '~/stores/auth'
 import { useReplyStore } from '~/stores/reply'
+import { useMessageStore } from '~/stores/message'
 import { useMe } from '~/composables/useMe'
 import { useReplyToPost } from '~/composables/useReplyToPost'
 import { action } from '~/composables/useClientLog'
@@ -228,6 +229,7 @@ export function useReplyStateMachine(messageId, options = {}) {
   const instance = getCurrentInstance()
   const authStore = useAuthStore()
   const replyStore = useReplyStore()
+  const messageStore = useMessageStore()
   const { me, myid, fetchMe } = useMe()
   const { forceLogin, loggedInEver } = storeToRefs(authStore)
 
@@ -465,6 +467,16 @@ export function useReplyStateMachine(messageId, options = {}) {
     transitionTo(ReplyState.ERROR, { event: ReplyEvent.ERROR_OCCURRED })
     error.value = REPLY_REFUSED_SENTENCE
     action('reply_refused', { message_id: messageId })
+    callback?.()
+  }
+
+  // The poster wrote a reply while logged out, then logged in. There is no chat with yourself, so
+  // drop the reply: kept, it would be tried again on every page they open.
+  function handleOwnPost(callback) {
+    disarmFailedReply()
+    transitionTo(ReplyState.ERROR, { event: ReplyEvent.ERROR_OCCURRED })
+    error.value = "This is your own post, so you can't reply to it."
+    action('reply_to_own_post', { message_id: messageId })
     callback?.()
   }
 
@@ -944,9 +956,22 @@ export function useReplyStateMachine(messageId, options = {}) {
     log('Validation result:', validation)
 
     if (!validation.valid) {
+      // Show every problem in one go: without this a visitor fixes the message, taps Send
+      // again, and only then hears about the email address.
+      if (!me.value && !emailValid.value) {
+        try {
+          await emailValidatorRef.value?.validate?.()
+        } catch (e) {
+          log('Email validator threw:', e?.message)
+        }
+      }
+
       transitionTo(ReplyState.COMPOSING, {
         event: ReplyEvent.VALIDATION_FAILED,
-        field: 'reply',
+        field:
+          !validation.errors?.reply && validation.errors?.collect
+            ? 'collect'
+            : 'reply',
       })
       callback?.()
       return
@@ -1118,9 +1143,28 @@ export function useReplyStateMachine(messageId, options = {}) {
     log('Login occurred but not in a resumable state or no reply')
   }
 
+  // Whether the logged-in member posted this message. If it cannot be fetched, the send goes ahead
+  // and the server decides.
+  async function isOwnPost() {
+    if (!myid.value) return false
+    try {
+      const msg =
+        messageStore.byId(messageId) || (await messageStore.fetch(messageId))
+      return !!msg?.fromuser && msg.fromuser === myid.value
+    } catch (e) {
+      log('Could not fetch message for own-post check:', e?.message)
+      return false
+    }
+  }
+
   // Create the chat
   async function handleCreateChat(callback) {
     log('handleCreateChat() starting', { chatButtonRef: !!chatButtonRef.value })
+
+    if (await isOwnPost()) {
+      handleOwnPost(callback)
+      return
+    }
 
     // After forced login, the component may still be re-mounting.
     // Wait for setRefs() to provide the chatButtonRef (event-based, not timer-based).

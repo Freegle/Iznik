@@ -118,6 +118,7 @@
           v-for="(data, i) in json"
           :key="'autocomplete' + data.id"
           :class="activeClass(i) + ' ' + `${getClassName('listentry')}`"
+          translate="no"
         >
           <a
             href="#"

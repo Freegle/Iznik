@@ -5545,10 +5545,6 @@ INSERT  IGNORE INTO `weights` (`name`, `simplename`, `weight`, `source`) VALUES 
 /*!40000 ALTER TABLE `weights` ENABLE KEYS */;
 UNLOCK TABLES;
 
-LOCK TABLES `worrywords` WRITE;
-/*!40000 ALTER TABLE `worrywords` DISABLE KEYS */;
-/*!40000 ALTER TABLE `worrywords` ENABLE KEYS */;
-UNLOCK TABLES;
 /*!50112 SET @disable_bulk_load = IF (@is_rocksdb_supported, 'SET SESSION rocksdb_bulk_load = @old_rocksdb_bulk_load', 'SET @dummy_rocksdb_bulk_load = 0') */;
 /*!50112 PREPARE s FROM @disable_bulk_load */;
 /*!50112 EXECUTE s */;

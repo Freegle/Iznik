@@ -387,6 +387,12 @@ export const useMessageStore = defineStore('message', {
 
       return messages || []
     },
+    // Every approved post, finished ones too. byUserList is left alone: its readers expect active posts.
+    async fetchAllByUser(userid) {
+      const messages = await api(this.config).message.fetchByUser(userid, false)
+
+      return Array.isArray(messages) ? messages : []
+    },
     async view(id, source) {
       await api(this.config).message.view(id, source)
     },

@@ -428,6 +428,29 @@ describe('message store - search/matches passthroughs', () => {
   })
 })
 
+describe('message store - fetchAllByUser()', () => {
+  it('asks for finished posts too, and leaves the list of active posts alone', async () => {
+    const store = useMessageStore()
+    store.init({})
+    store.byUserList[7] = [{ id: 1 }]
+    mockFetchByUser.mockResolvedValue([{ id: 1 }, { id: 2, successful: true }])
+
+    const result = await store.fetchAllByUser(7)
+
+    expect(mockFetchByUser).toHaveBeenCalledWith(7, false)
+    expect(result.map((m) => m.id)).toEqual([1, 2])
+    expect(store.byUserList[7]).toEqual([{ id: 1 }])
+  })
+
+  it('gives an empty list when the API returns something else', async () => {
+    const store = useMessageStore()
+    store.init({})
+    mockFetchByUser.mockResolvedValue(null)
+
+    expect(await store.fetchAllByUser(7)).toEqual([])
+  })
+})
+
 describe('message store - fetchByUser()', () => {
   it('awaits the server for a fresh (non-active) request and marks own messages seen', async () => {
     useAuthStore.mockReturnValue({ user: { id: 1 } })

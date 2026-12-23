@@ -208,22 +208,23 @@ const onClick = () => {
     if (props.confirm) {
       showConfirm.value = true
     } else {
-      done.value = false
-      loading.value = true
-      clickedAt = Date.now()
-      timer = setTimeout(forgottenCallback, 20 * 1000)
-      emit('handle', finishSpinner, props.handleParam)
+      start()
     }
   }
 }
 
-const confirmed = () => {
-  actionConfirmed.value = true
+const start = () => {
   done.value = false
   loading.value = true
   clickedAt = Date.now()
-  emit('handle', finishSpinner, props.handleParam)
+  // Before the event: a handler can call back straight away, and that has to find a timer to stop.
   timer = setTimeout(forgottenCallback, 20 * 1000)
+  emit('handle', finishSpinner, props.handleParam)
+}
+
+const confirmed = () => {
+  actionConfirmed.value = true
+  start()
 }
 
 const onConfirmClosed = () => {

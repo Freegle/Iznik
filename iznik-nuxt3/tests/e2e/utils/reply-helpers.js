@@ -68,7 +68,7 @@ async function waitForAuthHydration(page) {
 async function dismissLoginModalIfPresent(page) {
   // Check if login modal is visible (it appears on browse/explore for non-logged-in users)
   const loginModal = page.locator(
-    '#loginModal, .modal-content:has-text("Join the Reuse Revolution")'
+    '#loginModal, .modal-content:has-text("Join Freegle")'
   )
 
   try {

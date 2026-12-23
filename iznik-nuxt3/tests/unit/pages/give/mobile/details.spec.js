@@ -8,6 +8,11 @@ import DetailsPage from '~/pages/give/mobile/details.vue'
 
 const mockPush = vi.fn()
 
+const mockReport = vi.hoisted(() => vi.fn())
+vi.mock('~/composables/useComposeTelemetry', () => ({
+  reportValidationFailure: mockReport,
+}))
+
 globalThis.__testUseRouter = () => ({
   push: mockPush,
   replace: vi.fn(),
@@ -123,6 +128,34 @@ describe('pages/give/mobile/details.vue short description', () => {
     const wrapper = mountPage()
     await tapNext(wrapper)
     expect(mockPush).not.toHaveBeenCalled()
+  })
+
+  it('says what is missing when Next is tapped with no item, and records it', async () => {
+    mockItem = ''
+    const wrapper = mountPage()
+    expect(wrapper.text()).not.toContain("Please say what you're giving away.")
+    await tapNext(wrapper)
+    expect(mockPush).not.toHaveBeenCalled()
+    const message = wrapper.find('.invalid-feedback')
+    expect(message.text()).toBe("Please say what you're giving away.")
+    expect(wrapper.find('#item-name').attributes('aria-describedby')).toBe(
+      message.attributes('id')
+    )
+    expect(mockReport).toHaveBeenCalledWith('Offer', 'item', 'missing')
+  })
+
+  it('records a missing description', async () => {
+    mockDescription = ''
+    const wrapper = mountPage()
+    await tapNext(wrapper)
+    expect(mockReport).toHaveBeenCalledWith('Offer', 'description', 'missing')
+  })
+
+  it('records an item that is only a number as unpostable', async () => {
+    mockItem = '12345'
+    const wrapper = mountPage()
+    await tapNext(wrapper)
+    expect(mockReport).toHaveBeenCalledWith('Offer', 'item', 'unpostable')
   })
 
   it('lets a 3 character description through to the options step', async () => {

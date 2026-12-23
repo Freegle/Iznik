@@ -22,6 +22,7 @@ describe('useLoginTelemetry', () => {
   let loggedIn
   let nativeLoginError
   let socialLoginError
+  let missingFields
   let tele
   let scope
 
@@ -39,6 +40,7 @@ describe('useLoginTelemetry', () => {
     loggedIn = ref(false)
     nativeLoginError = ref(null)
     socialLoginError = ref(null)
+    missingFields = ref([])
     scope = effectScope()
     tele = scope.run(() =>
       useLoginTelemetry({
@@ -48,6 +50,7 @@ describe('useLoginTelemetry', () => {
         loggedIn,
         nativeLoginError,
         socialLoginError,
+        missingFields,
       })
     )
   })
@@ -103,16 +106,19 @@ describe('useLoginTelemetry', () => {
     expect(names()).toEqual(['flow_submit'])
   })
 
-  it('reports an incomplete form as a validation failure', async () => {
+  it('reports each empty box as a validation failure', async () => {
     await open()
     log.action.mockClear()
-    nativeLoginError.value = 'Please fill out the form.'
+    missingFields.value = ['email', 'password']
+    nativeLoginError.value = 'Please enter your email address and password.'
     await nextTick()
+    expect(events()).toHaveLength(2)
     expect(events()[0]).toMatchObject({
       name: 'validation_failed',
-      field: 'form',
-      rule: 'incomplete',
+      field: 'email',
+      rule: 'missing',
     })
+    expect(events()[1]).toMatchObject({ field: 'password', rule: 'missing' })
   })
 
   it('reports a rejected login as a failed result, with no server text', async () => {

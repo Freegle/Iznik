@@ -2,7 +2,6 @@
 
 namespace App\Services\Concierge;
 
-
 /**
  * Turns a raw inbound reply into the structured signal the ConciergeEngine
  * consumes: which catalogue items the sender wants, whether they're declining,

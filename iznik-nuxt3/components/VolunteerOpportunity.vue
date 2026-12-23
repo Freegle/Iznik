@@ -1,5 +1,26 @@
 <template>
-  <div v-if="volunteering" class="volop-card">
+  <div v-if="volunteering && summary">
+    <CommunityFeatureRow
+      :title="volunteering.title"
+      :image="volunteering.image"
+      icon="hands-helping"
+      :when="
+        volunteering.earliestDate
+          ? volunteering.earliestDate.string.start +
+            ' - ' +
+            volunteering.earliestDate.string.end
+          : null
+      "
+      :where="volunteering.location"
+      @open="showOpportunityModal"
+    />
+    <VolunteerOpportunityModal
+      v-if="showModal"
+      :id="id"
+      @hidden="showModal = false"
+    />
+  </div>
+  <div v-else-if="volunteering" class="volop-card">
     <component :is="titleTag" class="volop-card__header">
       <span v-if="onOwnPage" class="volop-card__title volop-card__title--plain">
         {{ volunteering.title }}
@@ -12,11 +33,11 @@
       >
         {{ volunteering.title }}
       </nuxt-link>
-      <span v-if="!summary" class="volop-card__id">#{{ volunteering.id }}</span>
+      <span class="volop-card__id">#{{ volunteering.id }}</span>
     </component>
 
     <div class="volop-card__body">
-      <div v-if="mine && !summary" class="volop-card__owner-actions">
+      <div v-if="mine" class="volop-card__owner-actions">
         <notice-message v-if="justRenewed" variant="primary">
           Thanks, we've confirmed this opportunity is still active. We'll check
           with you again on {{ nextCheckDate }}.
@@ -43,52 +64,7 @@
         </div>
       </div>
 
-      <div v-if="summary" class="volop-card__summary">
-        <p v-if="description" class="volop-card__desc">
-          {{ description }}
-        </p>
-        <div class="volop-card__meta">
-          <div v-if="volunteering.earliestDate" class="volop-card__meta-item">
-            <v-icon icon="clock" />
-            <span
-              >{{ volunteering.earliestDate.string.start }} -
-              {{ volunteering.earliestDate.string.end }}</span
-            >
-          </div>
-          <div v-if="volunteering.location" class="volop-card__meta-item">
-            <v-icon icon="map-marker-alt" />
-            <span>{{ volunteering.location }}</span>
-          </div>
-        </div>
-        <div class="volop-card__actions">
-          <b-button
-            variant="secondary"
-            size="sm"
-            :aria-label="
-              'More info about ' +
-              volunteering.title +
-              ' volunteering opportunity'
-            "
-            @click="showOpportunityModal"
-          >
-            <v-icon icon="info-circle" /> More info
-          </b-button>
-        </div>
-        <div
-          v-if="volunteering.image"
-          class="volop-card__image volop-card__image--full"
-        >
-          <OurUploadedImage
-            v-if="volunteering?.image?.ouruid"
-            :src="volunteering.image.ouruid"
-            :modifiers="volunteering.image.externalmods"
-            alt="Volunteering Opportunity Photo"
-          />
-          <b-img v-else lazy :src="volunteering.image.path" />
-        </div>
-      </div>
-
-      <div v-else class="volop-card__detail">
+      <div class="volop-card__detail">
         <div class="volop-card__content">
           <div class="volop-card__meta">
             <div v-if="volunteering.earliestDate" class="volop-card__meta-item">
@@ -149,6 +125,7 @@ import { useVolunteeringStore } from '~/stores/volunteering'
 import { useUserStore } from '~/stores/user'
 import { useAuthStore } from '~/stores/auth'
 import ReadMore from '~/components/ReadMore'
+import CommunityFeatureRow from '~/components/CommunityFeatureRow'
 import { twem } from '~/composables/useTwem'
 import { dateonly } from '~/composables/useTimeFormat'
 import { useRoute } from '#imports'
@@ -361,15 +338,6 @@ async function expire() {
   margin-top: 0.75rem;
 }
 
-.volop-card__desc {
-  font-size: 0.9375rem;
-  color: $gray-700;
-  margin: 0 0 0.75rem 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .volop-card__meta {
   display: flex;
   flex-direction: column;
@@ -436,19 +404,6 @@ async function expire() {
     object-fit: cover;
     width: 100%;
     max-width: 200px;
-  }
-
-  &--full {
-    :deep(img) {
-      width: 100%;
-      max-width: none;
-    }
-  }
-}
-
-.volop-card__summary {
-  .volop-card__actions {
-    text-align: center;
   }
 }
 </style>

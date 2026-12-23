@@ -1,5 +1,26 @@
 <template>
-  <div v-if="event" class="event-card">
+  <div v-if="event && summary">
+    <CommunityFeatureRow
+      :title="event.title"
+      :image="event.image"
+      icon="calendar-alt"
+      :when="
+        event.earliestDate
+          ? event.earliestDate.string.start +
+            ' - ' +
+            event.earliestDate.string.end
+          : null
+      "
+      :where="event.location"
+      @open="showEventModal"
+    />
+    <CommunityEventModal
+      v-if="showModal"
+      :id="id"
+      @hidden="showModal = false"
+    />
+  </div>
+  <div v-else-if="event" class="event-card">
     <component :is="titleTag" class="event-card__header">
       <nuxt-link
         no-prefetch
@@ -8,52 +29,11 @@
       >
         {{ event.title }}
       </nuxt-link>
-      <span v-if="!summary" class="event-card__id">#{{ event.id }}</span>
+      <span class="event-card__id">#{{ event.id }}</span>
     </component>
 
     <div class="event-card__body">
-      <div v-if="summary" class="event-card__summary">
-        <p v-if="description" class="event-card__desc">
-          {{ description }}
-        </p>
-        <div class="event-card__meta">
-          <div v-if="event.earliestDate" class="event-card__meta-item">
-            <v-icon icon="clock" />
-            <span
-              >{{ event.earliestDate.string.start }} -
-              {{ event.earliestDate.string.end }}</span
-            >
-          </div>
-          <div v-if="event.location" class="event-card__meta-item">
-            <v-icon icon="map-marker-alt" />
-            <span>{{ event.location }}</span>
-          </div>
-        </div>
-        <div class="event-card__actions">
-          <b-button
-            variant="secondary"
-            size="sm"
-            :aria-label="'More info about ' + event.title + ' community event'"
-            @click="showEventModal"
-          >
-            <v-icon icon="info-circle" /> More info
-          </b-button>
-        </div>
-        <div
-          v-if="event.image"
-          class="event-card__image event-card__image--full"
-        >
-          <OurUploadedImage
-            v-if="event?.image?.ouruid"
-            :src="event.image.ouruid"
-            :modifiers="event.image.externalmods"
-            alt="Community Event Photo"
-          />
-          <b-img v-else lazy :src="event.image.path" />
-        </div>
-      </div>
-
-      <div v-else class="event-card__detail">
+      <div class="event-card__detail">
         <div class="event-card__content">
           <div class="event-card__meta">
             <div v-if="event.earliestDate" class="event-card__meta-item">
@@ -110,6 +90,7 @@ import { ref, computed, defineAsyncComponent } from 'vue'
 import { useCommunityEventStore } from '~/stores/communityevent'
 import { useUserStore } from '~/stores/user'
 import ReadMore from '~/components/ReadMore'
+import CommunityFeatureRow from '~/components/CommunityFeatureRow'
 import { twem } from '~/composables/useTwem'
 
 const CommunityEventModal = defineAsyncComponent(
@@ -219,15 +200,6 @@ function showEventModal() {
   flex-direction: column;
 }
 
-.event-card__desc {
-  font-size: 0.9375rem;
-  color: $gray-700;
-  margin: 0 0 0.75rem 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .event-card__meta {
   display: flex;
   flex-direction: column;
@@ -296,19 +268,6 @@ function showEventModal() {
     object-fit: cover;
     width: 100%;
     max-width: 200px;
-  }
-
-  &--full {
-    :deep(img) {
-      width: 100%;
-      max-width: none;
-    }
-  }
-}
-
-.event-card__summary {
-  .event-card__actions {
-    text-align: center;
   }
 }
 </style>

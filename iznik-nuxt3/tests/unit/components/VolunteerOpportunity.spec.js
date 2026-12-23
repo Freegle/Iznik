@@ -192,9 +192,17 @@ describe('VolunteerOpportunity', () => {
   })
 
   describe('summary mode', () => {
-    it('shows summary content in summary mode', async () => {
+    it('is one compact row that opens the details', async () => {
       const wrapper = await createWrapper({ summary: true })
-      expect(wrapper.find('.volop-card').exists()).toBe(true)
+      expect(wrapper.find('.volop-card').exists()).toBe(false)
+      const row = wrapper.find('.feature-row')
+      expect(row.find('.feature-row__title').text()).toBe(
+        'Community Garden Helper'
+      )
+      expect(wrapper.text()).not.toContain('More info')
+
+      await row.trigger('click')
+      expect(wrapper.find('.volunteer-opportunity-modal').exists()).toBe(true)
     })
 
     it('hides ID in summary mode', async () => {

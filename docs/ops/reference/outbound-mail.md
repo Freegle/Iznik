@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-22
 owner: Freegle ops
 covers:
   - iznik-batch/app/Services/EmailSpoolerService.php
@@ -144,6 +144,11 @@ queue would, so handing off quickly is the goal.
 
 ## Alarms
 
+- **"Emails stuck in the spool"** (error log): emails whose sending has kept failing for five
+  minutes. One report every five minutes from all the workers, with how many. An email that can
+  never be sent is not retried. It goes to `failed/`, or is dropped with a warning if it was refused
+  before it reached the spool. The member is marked as bouncing only when the fault is in their own
+  address, and not in the sender's or in the message.
 - **`mail-spool-backlog`** (batch host): `pending/` above 20,000 for 15 cycles, about half
   an hour. A digest run legitimately spikes it, hence the delay before it speaks.
   Establish which band is deep before acting.

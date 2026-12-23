@@ -22,7 +22,7 @@
           <img src="/icons/favicon-32x32.png" class="signin-logo" />
         </span>
         <span class="signin-title">
-          {{ signUp ? 'Join the Reuse Revolution!' : 'Welcome back' }}
+          {{ signUp ? 'Join Freegle' : 'Welcome back' }}
         </span>
         <span class="signin-switch">
           <b-button
@@ -156,6 +156,16 @@
           method="post"
           @submit="loginNative"
         >
+          <!-- Something is missing: above the boxes, because that is where we send them. On a
+               small phone under the button is out of sight. -->
+          <b-alert
+            v-if="nativeLoginError && missingFields.length"
+            variant="danger"
+            :model-value="true"
+            class="mb-2"
+          >
+            {{ nativeLoginError }}
+          </b-alert>
           <b-form-group
             v-if="signUp"
             label="Your name"
@@ -212,7 +222,7 @@
             {{ signUp ? 'Join Freegle!' : 'Log in' }}
           </b-button>
           <b-alert
-            v-if="nativeLoginError"
+            v-if="nativeLoginError && !missingFields.length"
             variant="danger"
             :model-value="true"
             class="mt-2 mb-0"
@@ -282,6 +292,7 @@ import {
   inAppBrowser,
 } from '~/composables/useGoogleButtonReport'
 import { action } from '~/composables/useClientLog'
+import { focusProblem } from '~/composables/useFocusProblem'
 
 const ExternalLink = defineAsyncComponent(
   () => import('~/components/ExternalLink')
@@ -328,6 +339,8 @@ const pleaseShowModal = ref(false)
 const showSignUp = ref(false)
 const forceSignIn = ref(false)
 const nativeLoginError = ref(null)
+// The boxes left empty when the form was last refused, in the order they appear.
+const missingFields = ref([])
 const socialLoginError = ref(null)
 const initialisedSocialLogin = ref(false)
 const googleRenderFailed = ref(false)
@@ -582,6 +595,7 @@ function loginNative(e) {
   }
 
   nativeLoginError.value = null
+  missingFields.value = []
   socialLoginError.value = null
   buttonClicked.value = true
   e.preventDefault()
@@ -593,7 +607,7 @@ function loginNative(e) {
 
   if (!confused && signUp.value) {
     if (!fullname.value || emailError.value || !password.value) {
-      nativeLoginError.value = 'Please fill out the form.'
+      refuseIncomplete()
     } else {
       const details = {
         email: email.value,
@@ -645,7 +659,7 @@ function loginNative(e) {
         })
     }
   } else if (emailError.value || passwordError.value) {
-    nativeLoginError.value = 'Please fill out the form.'
+    refuseIncomplete()
     // This whole arm is a race: it's only entered when a login is submitted
     // before the async email validation has come back, so whether a given
     // end-to-end run takes this branch at all - not just the
@@ -754,6 +768,28 @@ function loginNative(e) {
   }
 }
 
+// Something is missing: say which boxes, and go to the first of them.
+function refuseIncomplete() {
+  const boxes = [
+    signUp.value && !fullname.value && ['name', 'name', 'fullname'],
+    !email.value && ['email', 'email address', 'email'],
+    !password.value && ['password', 'password', 'password'],
+  ].filter(Boolean)
+  const words = boxes.map(([, label]) => label)
+
+  missingFields.value = boxes.map(([field]) => field)
+  nativeLoginError.value =
+    'Please enter your ' +
+    (words.length > 1
+      ? words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1]
+      : words[0]) +
+    '.'
+
+  const root = form.value?.$el || form.value
+  const [, , key] = boxes[0]
+  focusProblem(root?.querySelector?.(`[name="${key}"], #${key}`))
+}
+
 async function loginFacebook() {
   loginTelemetry.submit()
 
@@ -826,6 +862,7 @@ async function loginFacebook() {
 
   try {
     let response = null
+    const openedAt = Date.now()
     const promise = new Promise(function (resolve) {
       window.FB.login(
         function (ret) {
@@ -849,9 +886,19 @@ async function loginFacebook() {
       // We are now logged in.
       pleaseShowModal.value = false
     } else {
+      // Facebook answers without a login when its window is closed or the member says no. Logged,
+      // so that a rise in these can still be seen, but only reported when it came too quickly
+      // for a person to have done it.
+      const waited = Date.now() - openedAt
+      action('facebook_login_not_completed', {
+        status: response.status ?? null,
+        waited_ms: waited,
+      })
       socialLoginFailed(
         'facebook',
-        'Facebook response is unexpected.  Please try later.'
+        "You haven't been logged in with Facebook. Please try again, or log in another way.",
+        null,
+        waited >= FACEBOOK_FASTEST_PERSON_MS
       )
     }
   } catch (e) {
@@ -1004,6 +1051,7 @@ function forgot() {
 // heard about it only because he wrote in. Check the space afterwards, ask
 // again a few times, and if it is still empty say so and report it. Measuring
 // the width covers a button drawn too small as well as one never drawn.
+const FACEBOOK_FASTEST_PERSON_MS = 1000
 const GOOGLE_DRAW_ATTEMPTS = 4
 const GOOGLE_DRAW_CHECK_MS = 1500
 // For a first-time visitor we hold Google's script back until the browser is
@@ -1101,9 +1149,9 @@ function drawGoogleButton(attempt) {
 
   clearTimeout(googleRenderTimer)
   googleRenderTimer = setTimeout(() => {
-    if (!showModal.value) {
-      // Closed while we were waiting. A hidden div measures zero, which is not
-      // the same as Google having failed.
+    if (!showModal.value || loggedIn.value) {
+      // Closed while we were waiting, or logged in, which takes the whole modal off the page. A
+      // hidden div measures zero, which is not the same as Google having failed.
       return
     }
 
@@ -1281,6 +1329,7 @@ const loginTelemetry = useLoginTelemetry({
   loggedIn,
   nativeLoginError,
   socialLoginError,
+  missingFields,
 })
 
 const signUpChoicesShown = computed(() => {
@@ -1389,7 +1438,9 @@ $color-apple: #000000;
   text-align: center;
   font-size: 1rem;
   font-weight: 600;
-  white-space: nowrap;
+  line-height: 1.2;
+  /* Wraps on a narrow phone: on one line it pushed the Log in button off the edge. */
+  min-width: 0;
 
   @include media-breakpoint-up(sm) {
     font-size: 1.25rem;

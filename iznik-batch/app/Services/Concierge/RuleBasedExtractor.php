@@ -2,9 +2,6 @@
 
 namespace App\Services\Concierge;
 
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
-
 /**
  * Deterministic keyword/regex extractor. No AI, no network. Handles the common
  * cases (explicit "#N", named items with specificity so "round meeting table"
