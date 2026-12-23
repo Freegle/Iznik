@@ -46,8 +46,7 @@
     "users_invitations.email",
     "users_logins.uid",
     "users_searches.term",
-    "vouchers.voucher",
-    "worrywords.keyword"
+    "vouchers.voucher"
   ],
   "caseSensitive": {
     "abtest.*": "experiment labels written by the app in one fixed case",
