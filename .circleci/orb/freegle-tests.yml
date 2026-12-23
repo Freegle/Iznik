@@ -2027,7 +2027,8 @@ commands:
                 npx vitest run
               else
                 echo "No suitable host Node (need >= 20) with python3 and make - running in node:22"
-                docker run --rm -v "$FSM_DIR":/app -w /app node:22 \
+                # The whole repository, as some specs use files outside monitor-fsm.
+                docker run --rm -v "$FSM_DIR/..":/repo -w /repo/monitor-fsm node:22 \
                   sh -c 'npm ci --no-audit --no-fund && npx vitest run'
               fi
               echo "monitor-fsm unit tests passed"
