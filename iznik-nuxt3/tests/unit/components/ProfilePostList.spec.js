@@ -52,6 +52,9 @@ describe('ProfilePostList', () => {
     expect(rows[0].attributes('href')).toBe('/message/1?noguard=true')
     expect(rows[0].text()).toContain('OFFER: Lamp (BA1)')
     expect(rows[0].text()).toContain('Open')
+    expect(rows[1].attributes('href')).toBe(
+      '/message/2?noguard=true&showtaken=1'
+    )
     expect(rows[1].text()).toContain('A WANTED')
     expect(rows[1].text()).toContain('Received')
     expect(wrapper.find('.show-more').exists()).toBe(false)

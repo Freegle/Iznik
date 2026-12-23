@@ -1,10 +1,9 @@
 <template>
   <div class="profile-post-list">
-    <!-- noguard: the profile also opens in a modal, which takes a link without it as Back (useOurModal). -->
     <nuxt-link
       v-for="post in rows"
       :key="post.id"
-      :to="`/message/${post.id}?noguard=true`"
+      :to="post.link"
       class="post-row"
     >
       <span class="post-subject">{{ post.subject }}</span>
@@ -55,9 +54,18 @@ function state(post) {
   return post.promised ? 'Promised' : 'Open'
 }
 
+// noguard: the profile also opens in a modal, which takes a link without it as Back (useOurModal).
+// showtaken: the post's page otherwise says a finished post isn't available.
+function link(post) {
+  const finished = post.successful || post.hasoutcome
+
+  return `/message/${post.id}?noguard=true${finished ? '&showtaken=1' : ''}`
+}
+
 const rows = computed(() =>
   visible.value.map((post) => ({
     id: post.id,
+    link: link(post),
     subject:
       messageStore.byId(post.id)?.subject ||
       (post.type === 'Offer' ? 'An OFFER' : 'A WANTED'),

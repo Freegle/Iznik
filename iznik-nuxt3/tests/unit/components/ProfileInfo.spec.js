@@ -361,8 +361,8 @@ describe('ProfileInfo', () => {
         )
         expect(listed(wrapper)).toEqual([
           '/message/11?noguard=true',
-          '/message/16?noguard=true',
-          '/message/12?noguard=true',
+          '/message/16?noguard=true&showtaken=1',
+          '/message/12?noguard=true&showtaken=1',
         ])
         expect(
           wrapper.findAll('.counted .post-detail').map((d) => d.text())
