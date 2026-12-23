@@ -534,6 +534,16 @@ export function useReplyStateMachine(messageId, options = {}) {
     callback?.()
   }
 
+  // The poster wrote a reply while logged out, then logged in. There is no chat with yourself, so
+  // drop the reply: kept, it would be tried again on every page they open.
+  function handleOwnPost(callback) {
+    disarmFailedReply()
+    transitionTo(ReplyState.ERROR, { event: ReplyEvent.ERROR_OCCURRED })
+    error.value = "This is your own post, so you can't reply to it."
+    action('reply_to_own_post', { message_id: messageId })
+    callback?.()
+  }
+
   // Show the graceful reach explanation and keep the typed text; do NOT force a re-login.
   function handleNotInReach(callback) {
     transitionTo(ReplyState.ERROR, { event: ReplyEvent.ERROR_OCCURRED })
@@ -967,9 +977,22 @@ export function useReplyStateMachine(messageId, options = {}) {
     log('Validation result:', validation)
 
     if (!validation.valid) {
+      // Show every problem in one go: without this a visitor fixes the message, taps Send
+      // again, and only then hears about the email address.
+      if (!me.value && !emailValid.value) {
+        try {
+          await emailValidatorRef.value?.validate?.()
+        } catch (e) {
+          log('Email validator threw:', e?.message)
+        }
+      }
+
       transitionTo(ReplyState.COMPOSING, {
         event: ReplyEvent.VALIDATION_FAILED,
-        field: 'reply',
+        field:
+          !validation.errors?.reply && validation.errors?.collect
+            ? 'collect'
+            : 'reply',
       })
       callback?.()
       return
@@ -1157,6 +1180,11 @@ export function useReplyStateMachine(messageId, options = {}) {
       // Fetch message to get group info
       const msg = await messageStore.fetch(messageId, true)
       log('Message fetched:', { id: msg?.id, groups: msg?.groups?.length })
+
+      if (msg?.fromuser === myid.value) {
+        handleOwnPost(callback)
+        return
+      }
 
       if (!msg?.groups || msg.groups.length === 0) {
         logError('No groups on message', null, state.value, messageId)

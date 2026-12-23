@@ -86,6 +86,20 @@ describe('rippling explorer keeps outbound layers off the catchment tab', () => 
   })
 })
 
+describe('rippling explorer closed while it is still loading', () => {
+  it('startRipple checks after every wait that there is still a map to draw on', () => {
+    const body = functionBody(src, 'startRipple')
+    expect(body, 'startRipple not found').toBeTruthy()
+
+    const afterEachWait = body.split(/\bawait\b/).slice(1)
+    expect(afterEachWait.length).toBeGreaterThan(0)
+    for (const rest of afterEachWait) {
+      const nextStatement = rest.split('\n')[1].trim()
+      expect(nextStatement).toBe('if (destroyed) return')
+    }
+  })
+})
+
 describe('rippling explorer panel can be scrolled', () => {
   function rule(selector) {
     const at = css.indexOf(selector + ' {')

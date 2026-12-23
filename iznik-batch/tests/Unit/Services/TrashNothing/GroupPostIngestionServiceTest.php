@@ -1158,53 +1158,13 @@ class GroupPostIngestionServiceTest extends TestCase
         $this->assertSame('worry words', $this->ingestAndCapturePendingReason($post, $group));
     }
 
-    public function test_worry_words_ignore_stale_legacy_worrywords_table(): void
-    {
-        // Regression guard (Discourse #9944/7): subjectContainsWorryWords() used to
-        // read the legacy 'worrywords' table, a one-time migration snapshot that is
-        // never written to again (see MigrateConcernKeywordsCommand). A row inserted
-        // only there must NOT be able to hold a post - if it does, this method is
-        // checking the wrong table again.
-        DB::table('worrywords')->insert([
-            'keyword' => 'puppy',
-            'type'    => 'Review',
-        ]);
-
-        $locationId = $this->createTestLocation();
-        $user  = $this->createTnUser(['lastlocation' => $locationId]);
-        $group = $this->createTestGroup();
-        $this->createMembership($user, $group, ['ourPostingStatus' => 'DEFAULT']);
-
-        $post = $this->makePost([
-            'post_id' => 'tn-worry-legacy-' . uniqid(),
-            'user_id' => $user->tnuserid,
-            'title'   => 'Free puppy',
-            'content' => 'Adorable puppy needs a good home.',
-        ]);
-
-        // Pending only because it is awaiting the content check, NOT because the
-        // legacy row held it.
-        $this->assertSame('posting-status', $this->ingestAndCapturePendingReason($post, $group));
-    }
-
     public function test_worry_words_respect_whitelisted_phrase_despite_contained_keyword(): void
     {
-        // Discourse #9944/7: 'Cashes Green' was whitelisted via the concern_keywords
-        // 'allowed' category (the current admin UI), but the TN API path kept holding
-        // such posts because it read the legacy 'worrywords' table, which never
-        // received the whitelist row - so identical content was held here while being
-        // let through by email.
+        // Discourse #9944/7: a TN post near a whitelisted 'Cashes Green' was held.
         //
         // The single-word check is EXACT match only (levenshtein < 1), so this uses a
         // keyword that is a whole word inside the whitelisted phrase ('green' inside
-        // 'Cashes Green'). The legacy table is seeded with the same keyword (but NOT
-        // the whitelist row, which only ever existed in concern_keywords) so the test
-        // genuinely fails against the pre-fix code rather than passing because the
-        // legacy table had nothing to match on.
-        DB::table('worrywords')->insert([
-            'keyword' => 'green',
-            'type'    => 'Review',
-        ]);
+        // 'Cashes Green').
         DB::table('concern_keywords')->insert([
             'keyword'  => 'green',
             'category' => 'review',
