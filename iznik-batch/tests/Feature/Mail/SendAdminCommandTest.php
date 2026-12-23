@@ -3,8 +3,6 @@
 namespace Tests\Feature\Mail;
 
 use App\Mail\Admin\AdminMail;
-use App\Models\Group;
-use App\Models\Membership;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -12,14 +10,23 @@ use Tests\TestCase;
 
 class SendAdminCommandTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // A national admin goes to every member, so the fixture members are taken out of the way
+        // and each test counts only the members it creates. The transaction undoes this.
+        DB::table('users')->whereNull('deleted')->update(['deleted' => now()]);
+    }
+
     /**
-     * Create an approved admin for a group.
+     * Create an approved admin. It goes to the whole country unless a test gives it an area.
      */
-    private function createAdmin(Group $group, array $overrides = []): int
+    private function createAdmin(array $overrides = []): int
     {
         return DB::table('admins')->insertGetId(array_merge([
+            'national' => true,
             'createdby' => null,
-            'groupid' => $group->id,
             'created' => now(),
             'subject' => 'Test Admin Email',
             'text' => 'This is a test admin message.',
@@ -40,11 +47,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now(), 'fullname' => 'Alex <i>Member</i>']);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group, [
+        $adminId = $this->createAdmin([
             'text' => 'Dear $membername',
             'mjml' => '<mj-section><mj-column><mj-text>Dear $membername</mj-text></mj-column></mj-section>',
         ]);
@@ -65,11 +70,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group, [
+        $adminId = $this->createAdmin([
             'text' => 'Plain news',
             'mjml' => '<mj-section><mj-column><mj-text>Broken</mj-column></mj-section>',
         ]);
@@ -82,7 +85,7 @@ class SendAdminCommandTest extends TestCase
     }
 
     /**
-     * Test: Approved admin sends to group members.
+     * Test: Approved admin sends to members.
      * Mirrors V1 testBasic.
      */
     public function test_approved_admin_sends_to_members(): void
@@ -90,11 +93,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group);
+        $adminId = $this->createAdmin();
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -116,10 +117,8 @@ class SendAdminCommandTest extends TestCase
         \App\Services\Lockdown\LockdownService::flushCache();
         (new \App\Services\Lockdown\LockdownService())->press(null, 'wave');
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
-        $adminId = $this->createAdmin($group);
+        $adminId = $this->createAdmin();
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->expectsOutputToContain('Email is held by the lockdown')
@@ -139,11 +138,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group, ['pending' => 1]);
+        $adminId = $this->createAdmin(['pending' => 1]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -159,8 +156,6 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         // Create user with no email records.
         $user = User::create([
             'firstname' => 'No',
@@ -169,9 +164,8 @@ class SendAdminCommandTest extends TestCase
             'added' => now(),
             'lastaccess' => now(),
         ]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group);
+        $adminId = $this->createAdmin();
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -187,69 +181,15 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group);
+        $adminId = $this->createAdmin();
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
 
         $admin = DB::table('admins')->where('id', $adminId)->first();
         $this->assertNotNull($admin->complete, 'Admin should be marked complete after sending.');
-    }
-
-    /**
-     * Test: De-duplication via admins_users for suggested admins.
-     * Mirrors V1 testSuggested.
-     */
-    public function test_suggested_admin_dedup(): void
-    {
-        config(['freegle.mail.enabled_types' => 'Admin']);
-        Mail::fake();
-
-        $group1 = $this->createTestGroup();
-        $group2 = $this->createTestGroup();
-
-        // User is a member of both groups.
-        $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group1);
-        $this->createMembership($user, $group2);
-
-        // Create a suggested admin (parent).
-        $parentId = DB::table('admins')->insertGetId([
-            'subject' => 'Suggested Admin',
-            'text' => 'Suggested text',
-            'pending' => 0,
-            'essential' => true,
-            'activeonly' => false,
-            'created' => now(),
-            'complete' => now(), // parent is marked complete after copying
-        ]);
-
-        // Create per-group copies with parentid.
-        $copy1Id = $this->createAdmin($group1, ['parentid' => $parentId]);
-        $copy2Id = $this->createAdmin($group2, ['parentid' => $parentId]);
-
-        // Send group1 copy — user should receive it.
-        $this->artisan('mail:admin:send', ['--id' => $copy1Id])
-            ->assertSuccessful();
-
-        Mail::assertSent(AdminMail::class, 1);
-
-        // Check admins_users record.
-        $this->assertDatabaseHas('admins_users', [
-            'userid' => $user->id,
-            'adminid' => $parentId,
-        ]);
-
-        // Send group2 copy — user should be skipped (dedup).
-        Mail::fake(); // Reset mail fake.
-        $this->artisan('mail:admin:send', ['--id' => $copy2Id])
-            ->assertSuccessful();
-
-        Mail::assertNothingSent();
     }
 
     /**
@@ -261,13 +201,10 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         // User who last accessed over 2 years ago.
         $user = $this->createTestUser(['lastaccess' => now()->subYears(2)]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group, ['activeonly' => true]);
+        $adminId = $this->createAdmin(['activeonly' => true]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -284,13 +221,10 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         // User with old lastaccess.
         $inactiveUser = $this->createTestUser(['lastaccess' => now()->subYear()]);
-        $this->createMembership($inactiveUser, $group);
 
-        $adminId = $this->createAdmin($group, ['activeonly' => true]);
+        $adminId = $this->createAdmin(['activeonly' => true]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -306,12 +240,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         $activeUser = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($activeUser, $group);
 
-        $adminId = $this->createAdmin($group, ['activeonly' => true]);
+        $adminId = $this->createAdmin(['activeonly' => true]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -327,12 +258,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         $inactiveUser = $this->createTestUser(['lastaccess' => now()->subYear()]);
-        $this->createMembership($inactiveUser, $group);
 
-        $adminId = $this->createAdmin($group, ['activeonly' => false]);
+        $adminId = $this->createAdmin(['activeonly' => false]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -349,12 +277,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         $user = $this->createTestUser(['lastaccess' => now(), 'relevantallowed' => 0, 'marketingconsent' => 1]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group, ['essential' => false]);
+        $adminId = $this->createAdmin(['essential' => false]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -371,14 +296,10 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         $mod = $this->createTestUser(['lastaccess' => now(), 'relevantallowed' => 0, 'marketingconsent' => 1]);
-        $this->createMembership($mod, $group, [
-            'role' => Membership::ROLE_MODERATOR,
-        ]);
+        DB::table('users')->where('id', $mod->id)->update(['systemrole' => User::SYSTEMROLE_MODERATOR]);
 
-        $adminId = $this->createAdmin($group, ['essential' => false]);
+        $adminId = $this->createAdmin(['essential' => false]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -395,12 +316,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         $user = $this->createTestUser(['lastaccess' => now(), 'relevantallowed' => 0]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group, ['essential' => true]);
+        $adminId = $this->createAdmin(['essential' => true]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -417,14 +335,11 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         $member = $this->createTestUser(['lastaccess' => now(), 'marketingconsent' => 0]);
-        $this->createMembership($member, $group);
         $mod = $this->createTestUser(['lastaccess' => now(), 'marketingconsent' => 0]);
-        $this->createMembership($mod, $group, ['role' => Membership::ROLE_MODERATOR]);
+        DB::table('users')->where('id', $mod->id)->update(['systemrole' => User::SYSTEMROLE_MODERATOR]);
 
-        $adminId = $this->createAdmin($group, ['essential' => false]);
+        $adminId = $this->createAdmin(['essential' => false]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->expectsTable(['Metric', 'Count'], $this->statsRows(['Skipped (no marketing consent)' => 2]))
@@ -438,12 +353,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         $user = $this->createTestUser(['lastaccess' => now(), 'marketingconsent' => 1]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group, ['essential' => false]);
+        $adminId = $this->createAdmin(['essential' => false]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -460,23 +372,19 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         $paused = $this->createTestUser([
             'lastaccess' => now(),
             'marketingconsent' => 1,
             'settings' => ['nodonationasks' => TRUE, 'nodonationasksuntil' => now()->addMonth()->toIso8601String()],
         ]);
-        $this->createMembership($paused, $group);
 
         $lapsed = $this->createTestUser([
             'lastaccess' => now(),
             'marketingconsent' => 1,
             'settings' => ['nodonationasks' => TRUE, 'nodonationasksuntil' => now()->subDay()->toIso8601String()],
         ]);
-        $this->createMembership($lapsed, $group);
 
-        $adminId = $this->createAdmin($group, ['essential' => false]);
+        $adminId = $this->createAdmin(['essential' => false]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->expectsTable(['Metric', 'Count'], $this->statsRows([
@@ -489,46 +397,18 @@ class SendAdminCommandTest extends TestCase
         Mail::assertSent(AdminMail::class, fn (AdminMail $mail) => $mail->user->id === $lapsed->id);
     }
 
-    /**
-     * Rippling and TrashNothing put people on communities they never chose. A Newsletter ADMIN
-     * must not reach them in that community's name.
-     */
-    public function test_nonessential_skips_rippled_and_implicit_memberships(): void
-    {
-        config(['freegle.mail.enabled_types' => 'Admin']);
-        Mail::fake();
-
-        $group = $this->createTestGroup();
-
-        $rippled = $this->createTestUser(['lastaccess' => now(), 'marketingconsent' => 1]);
-        $this->createMembership($rippled, $group, ['rippled' => 1]);
-        $implicit = $this->createTestUser(['lastaccess' => now(), 'marketingconsent' => 1]);
-        $this->createMembership($implicit, $group, ['implicit' => 1]);
-
-        $adminId = $this->createAdmin($group, ['essential' => false]);
-
-        $this->artisan('mail:admin:send', ['--id' => $adminId])
-            ->expectsTable(['Metric', 'Count'], $this->statsRows(['Skipped (not chosen by member)' => 2]))
-            ->assertSuccessful();
-
-        Mail::assertNothingSent();
-    }
-
     public function test_essential_ignores_marketing_consent_and_donation_requests(): void
     {
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
-
-        $group = $this->createTestGroup();
 
         $user = $this->createTestUser([
             'lastaccess' => now(),
             'marketingconsent' => 0,
             'settings' => ['nodonationasks' => TRUE],
         ]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group, ['essential' => true]);
+        $adminId = $this->createAdmin(['essential' => true]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -548,8 +428,8 @@ class SendAdminCommandTest extends TestCase
             'Skipped (relevantallowed)' => 0,
             'Skipped (no marketing consent)' => 0,
             'Skipped (donation requests off)' => 0,
-            'Skipped (not chosen by member)' => 0,
             'Skipped (dedup)' => 0,
+            'Skipped (outside the area)' => 0,
             'Skipped (no email)' => 0,
             'Skipped (simplemail=None)' => 0,
             'Errors' => 0,
@@ -571,11 +451,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group);
+        $adminId = $this->createAdmin();
 
         $this->artisan('mail:admin:send', ['--id' => $adminId, '--dry-run' => true])
             ->assertSuccessful();
@@ -595,15 +473,12 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         // Create 3 users.
         for ($i = 0; $i < 3; $i++) {
             $user = $this->createTestUser(['lastaccess' => now()]);
-            $this->createMembership($user, $group);
         }
 
-        $adminId = $this->createAdmin($group);
+        $adminId = $this->createAdmin();
 
         $this->artisan('mail:admin:send', ['--id' => $adminId, '--limit' => 1])
             ->assertSuccessful();
@@ -619,11 +494,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => '']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group);
+        $adminId = $this->createAdmin();
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -639,15 +512,12 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         $user = $this->createTestUser([
             'lastaccess' => now(),
             'deleted' => now(),
         ]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group);
+        $adminId = $this->createAdmin();
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -663,11 +533,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group, ['sendafter' => now()->addDay()]);
+        $adminId = $this->createAdmin(['sendafter' => now()->addDay()]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -684,11 +552,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group, [
+        $adminId = $this->createAdmin([
             'created' => now()->subDays(15),
             'editedat' => now()->subDays(14),
             'sendafter' => now()->subHour(),
@@ -707,11 +573,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group, [
+        $adminId = $this->createAdmin([
             'created' => now()->subDays(30),
             'editedat' => now()->subDays(30),
             'sendafter' => now()->subDays(20),
@@ -730,11 +594,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group, ['sendafter' => now()->subHour()]);
+        $adminId = $this->createAdmin(['sendafter' => now()->subHour()]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -750,16 +612,13 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         $user = $this->createTestUser([
             'lastaccess' => now(),
             'marketingconsent' => 1,
             'settings' => ['simplemail' => 'None'],
         ]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group, ['essential' => false]);
+        $adminId = $this->createAdmin(['essential' => false]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -775,15 +634,12 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         // Create 3 users.
         for ($i = 0; $i < 3; $i++) {
             $user = $this->createTestUser(['lastaccess' => now()]);
-            $this->createMembership($user, $group);
         }
 
-        $adminId = $this->createAdmin($group);
+        $adminId = $this->createAdmin();
 
         $this->artisan('mail:admin:send', ['--id' => $adminId, '--limit' => 1])
             ->assertSuccessful();
@@ -794,17 +650,16 @@ class SendAdminCommandTest extends TestCase
     }
 
     /**
-     * Test: Admin with no group members should complete without errors.
+     * Test: Admin with no members should complete without errors.
      */
     public function test_admin_with_no_members_completes(): void
     {
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         // No members added.
 
-        $adminId = $this->createAdmin($group);
+        $adminId = $this->createAdmin();
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -824,16 +679,13 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         // Create a TN user with @user.trashnothing.com email.
         $tnUser = $this->createTestUser([
             'lastaccess' => now(),
             'email_preferred' => 'tnuser_' . uniqid() . '@user.trashnothing.com',
         ]);
-        $this->createMembership($tnUser, $group);
 
-        $adminId = $this->createAdmin($group);
+        $adminId = $this->createAdmin();
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -849,11 +701,9 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
-        $adminId = $this->createAdmin($group);
+        $adminId = $this->createAdmin();
 
         // First run — user should receive email.
         $this->artisan('mail:admin:send', ['--id' => $adminId])
@@ -886,11 +736,8 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         // Create a regular member who will receive the admin email.
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
         // Create a moderator who hasn't opted out via "Show me as a volunteer"
         // (should appear in the volunteer list). users.settings.showmod defaults
@@ -900,11 +747,9 @@ class SendAdminCommandTest extends TestCase
             'lastaccess' => now(),
             'fullname' => 'Jane Smith',
         ]);
-        $this->createMembership($mod, $group, [
-            'role' => Membership::ROLE_MODERATOR,
-        ]);
+        DB::table('users')->where('id', $mod->id)->update(['systemrole' => User::SYSTEMROLE_MODERATOR]);
 
-        $adminId = $this->createAdmin($group);
+        $adminId = $this->createAdmin();
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -926,11 +771,8 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
-
         // Recipient.
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
         // Mod who opted out via "Show me as a volunteer": settings.showmod = false.
         $optedOut = $this->createTestUser([
@@ -940,11 +782,9 @@ class SendAdminCommandTest extends TestCase
         DB::table('users')
             ->where('id', $optedOut->id)
             ->update(['settings' => json_encode(['showmod' => false])]);
-        $this->createMembership($optedOut, $group, [
-            'role' => Membership::ROLE_MODERATOR,
-        ]);
+        DB::table('users')->where('id', $optedOut->id)->update(['systemrole' => User::SYSTEMROLE_MODERATOR]);
 
-        $adminId = $this->createAdmin($group);
+        $adminId = $this->createAdmin();
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -956,22 +796,20 @@ class SendAdminCommandTest extends TestCase
     }
 
     /**
-     * Test: an ADMIN with volunteercredits off goes out without the local volunteers, for a
-     * message from someone else rather than from the community's volunteers.
+     * Test: an ADMIN with volunteercredits off goes out without the volunteer names, for a
+     * message from someone else rather than from the volunteers.
      */
     public function test_volunteer_credits_off_sends_no_volunteers(): void
     {
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
         $mod = $this->createTestUser(['lastaccess' => now(), 'fullname' => 'Jane Smith']);
-        $this->createMembership($mod, $group, ['role' => Membership::ROLE_MODERATOR]);
+        DB::table('users')->where('id', $mod->id)->update(['systemrole' => User::SYSTEMROLE_MODERATOR]);
 
-        $adminId = $this->createAdmin($group, ['volunteercredits' => 0]);
+        $adminId = $this->createAdmin(['volunteercredits' => 0]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -988,12 +826,10 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
         // Create admin that was created 10 days ago (older than 7-day cutoff).
-        $adminId = $this->createAdmin($group, ['created' => now()->subDays(10)]);
+        $adminId = $this->createAdmin(['created' => now()->subDays(10)]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])
             ->assertSuccessful();
@@ -1009,12 +845,10 @@ class SendAdminCommandTest extends TestCase
         config(['freegle.mail.enabled_types' => 'Admin']);
         Mail::fake();
 
-        $group = $this->createTestGroup();
         $user = $this->createTestUser(['lastaccess' => now()]);
-        $this->createMembership($user, $group);
 
         $guidance = 'GUIDANCE-FOR-MODS-ONLY adapt this for your area';
-        $adminId = $this->createAdmin($group, ['modguidance' => $guidance]);
+        $adminId = $this->createAdmin(['modguidance' => $guidance]);
 
         $this->artisan('mail:admin:send', ['--id' => $adminId])->assertSuccessful();
 
@@ -1035,5 +869,52 @@ class SendAdminCommandTest extends TestCase
 
         // Sending must not touch the guidance column.
         $this->assertEquals($guidance, DB::table('admins')->where('id', $adminId)->value('modguidance'));
+    }
+
+    /**
+     * With no communities, an ADMIN that is not national goes only to members inside its area,
+     * as an event does. A member with no location is outside every area.
+     */
+    public function test_area_admin_sends_only_to_members_inside_it(): void
+    {
+        config(['freegle.mail.enabled_types' => 'Admin']);
+        Mail::fake();
+
+        $london = ['lat' => 51.5074, 'lng' => -0.1278];
+        $inside = $this->createTestUser(['lastaccess' => now(), 'settings' => ['mylocation' => $london]]);
+        $outside = $this->createTestUser(['lastaccess' => now(), 'settings' => ['mylocation' => ['lat' => 55.9533, 'lng' => -3.1883]]]);
+        $nowhere = $this->createTestUser(['lastaccess' => now()]);
+
+        $adminId = $this->createAdmin(['national' => false, 'lat' => $london['lat'], 'lng' => $london['lng'], 'reachmiles' => 15]);
+
+        $this->artisan('mail:admin:send', ['--id' => $adminId])->assertSuccessful();
+
+        $to = [];
+        Mail::assertSent(AdminMail::class, function (AdminMail $mail) use (&$to) {
+            $to[] = $mail->user->id;
+
+            return true;
+        });
+        $this->assertSame([$inside->id], $to);
+        $this->assertNotContains($outside->id, $to);
+        $this->assertNotContains($nowhere->id, $to);
+    }
+
+    /**
+     * An ADMIN that says neither national nor where it goes is not sent to everyone. It is not
+     * sent at all, and stays incomplete so it can be fixed.
+     */
+    public function test_admin_with_no_audience_sends_nothing(): void
+    {
+        config(['freegle.mail.enabled_types' => 'Admin']);
+        Mail::fake();
+
+        $this->createTestUser(['lastaccess' => now()]);
+        $adminId = $this->createAdmin(['national' => false]);
+
+        $this->artisan('mail:admin:send', ['--id' => $adminId])->assertSuccessful();
+
+        Mail::assertNothingSent();
+        $this->assertNull(DB::table('admins')->where('id', $adminId)->value('complete'));
     }
 }

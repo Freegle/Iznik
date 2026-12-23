@@ -24,56 +24,15 @@
           </div>
 
           <div v-if="loggedIn" class="mobile-body">
-            <div v-if="groupCount" class="mobile-section">
-              <p class="mobile-section__label">Leave a specific community:</p>
-              <GroupSelect
-                v-model="groupid"
-                size="lg"
-                class="mb-2"
-                memberonly
-              />
-              <NoticeMessage v-if="groupIsMine" variant="info" class="mb-2">
-                {{ modCantLeave }}
-              </NoticeMessage>
-              <SpinButton
-                v-else-if="groupid"
-                variant="primary"
-                icon-name="trash-alt"
-                label="Leave this community"
-                class="w-100"
-                @handle="leave"
-              />
-              <NoticeMessage v-if="leaveError" variant="warning" class="mb-2">
-                {{ leaveError }}
-              </NoticeMessage>
-            </div>
-
-            <NoticeMessage
-              v-if="left"
-              class="mb-3 fs-4 fw-bold"
-              variant="success"
-            >
-              We've removed you from {{ left }}.
-            </NoticeMessage>
-
-            <div v-if="!groupid" class="mobile-section">
-              <p class="mobile-section__label">Or choose an option:</p>
+            <div class="mobile-section">
+              <p class="mobile-section__label">Choose an option:</p>
               <div class="mobile-actions">
-                <NuxtLink
-                  to="/settings"
-                  :class="[
-                    'mobile-btn',
-                    left ? 'mobile-btn--white' : 'mobile-btn--primary',
-                  ]"
-                >
+                <NuxtLink to="/settings" class="mobile-btn mobile-btn--primary">
                   <v-icon icon="cog" class="me-2" />
                   Get fewer emails
                 </NuxtLink>
                 <button
-                  :class="[
-                    'mobile-btn',
-                    left ? 'mobile-btn--white' : 'mobile-btn--danger',
-                  ]"
+                  class="mobile-btn mobile-btn--danger"
                   @click="unsubscribe"
                 >
                   <v-icon icon="trash-alt" class="me-2" />
@@ -160,64 +119,27 @@
               to let them go.
             </p>
             <div v-if="loggedIn">
-              <div v-if="groupCount" class="mt-2">
-                <p>You can leave individual communities:</p>
-                <div class="mb-2">
-                  <GroupSelect v-model="groupid" size="lg" memberonly />
-                  <NoticeMessage v-if="groupIsMine" variant="info" class="mt-2">
-                    {{ modCantLeave }}
-                  </NoticeMessage>
-                  <SpinButton
-                    v-else-if="groupid"
-                    variant="primary"
-                    icon-name="trash-alt"
-                    label="Leave this community"
-                    class="mt-2"
-                    @handle="leave"
-                  />
-                  <NoticeMessage
-                    v-if="leaveError"
-                    variant="warning"
-                    class="mt-2"
-                  >
-                    {{ leaveError }}
-                  </NoticeMessage>
-                </div>
-              </div>
-              <NoticeMessage
-                v-if="left"
-                class="mt-2 mb-3 fs-4 fw-bold"
-                variant="success"
-              >
-                We've removed you from {{ left }}.
-              </NoticeMessage>
-              <template v-if="!groupid">
-                <p>
-                  You can get fewer emails and stay a member, or you can leave
-                  Freegle completely:
-                </p>
-                <div class="d-flex justify-content-between flex-wrap">
-                  <nuxt-link to="/settings" no-prefetch>
-                    <b-button
-                      size="lg"
-                      :variant="left ? 'light' : 'primary'"
-                      class="mb-2 me-2"
-                    >
-                      <v-icon icon="cog" />
-                      <span class="ms-1"> Get fewer emails </span>
-                    </b-button>
-                  </nuxt-link>
-                  <b-button
-                    size="lg"
-                    :variant="left ? 'light' : 'danger'"
-                    class="mb-2"
-                    @click="unsubscribe"
-                  >
-                    <v-icon icon="trash-alt" />
-                    <span class="ms-1"> Delete your account </span>
+              <p>
+                You can get fewer emails and stay a member, or you can leave
+                Freegle completely:
+              </p>
+              <div class="d-flex justify-content-between flex-wrap">
+                <nuxt-link to="/settings" no-prefetch>
+                  <b-button size="lg" variant="primary" class="mb-2 me-2">
+                    <v-icon icon="cog" />
+                    <span class="ms-1"> Get fewer emails </span>
                   </b-button>
-                </div>
-              </template>
+                </nuxt-link>
+                <b-button
+                  size="lg"
+                  variant="danger"
+                  class="mb-2"
+                  @click="unsubscribe"
+                >
+                  <v-icon icon="trash-alt" />
+                  <span class="ms-1"> Delete your account </span>
+                </b-button>
+              </div>
               <p>If you need help, please mail <SupportLink />.</p>
             </div>
             <div v-else>
@@ -288,7 +210,7 @@
       <ConfirmModal
         v-if="showConfirmModal"
         title="Permanently delete your account?"
-        message="<p>This will delete all your personal data, chats and community memberships.</p><p><strong>It's permanent - you can't undo it or get your data back.</strong></p><p>If you just want to leave one community, please <em>Cancel</em> and select the community from the drop-down list.</p>"
+        message="<p>This will delete all your personal data, chats and membership.</p><p><strong>It's permanent - you can't undo it or get your data back.</strong></p>"
         @confirm="forget"
         @hidden="showConfirmModal = false"
       />
@@ -303,9 +225,7 @@
 <script setup>
 import {
   ref,
-  computed,
   onMounted,
-  watch,
   defineAsyncComponent,
   useRoute,
   useRouter,
@@ -319,14 +239,9 @@ import SpinButton from '~/components/SpinButton.vue'
 import EmailValidator from '~/components/EmailValidator.vue'
 import SupportLink from '~/components/SupportLink.vue'
 import { useMe } from '~/composables/useMe'
-import { asRefusalMessage } from '~/api/refusal'
-import { ROLE_MODERATOR, ROLE_OWNER } from '~/constants'
 
 const ForgetFailModal = defineAsyncComponent(
   () => import('~/components/ForgetFailModal.vue')
-)
-const GroupSelect = defineAsyncComponent(
-  () => import('~/components/GroupSelect.vue')
 )
 const ConfirmModal = defineAsyncComponent(
   () => import('~/components/ConfirmModal.vue')
@@ -348,7 +263,7 @@ const route = useRoute()
 const router = useRouter()
 const runtimeConfig = useRuntimeConfig()
 const authStore = useAuthStore()
-const { me, myid, myGroups, myGroup, loggedIn } = useMe()
+const { me, myid, loggedIn } = useMe()
 
 // Setup head
 useHead(
@@ -361,14 +276,11 @@ useHead(
 )
 
 // Data properties
-const groupid = ref(null)
 const email = ref(null)
 const emailValid = ref(false)
 const emailSent = ref(false)
 const emailProblem = ref(false)
 const wrongUser = ref(false)
-const left = ref(null)
-const leaveError = ref(null)
 const unknown = ref(false)
 const showForgetFailModal = ref(false)
 const showConfirmModal = ref(false)
@@ -402,25 +314,6 @@ function linkQuery() {
   }
 }
 
-// Computed properties
-const groupCount = computed(() => {
-  return myGroups.value.length
-})
-
-// A community you moderate cannot be left from here: leaving would drop your role (the
-// server refuses it too). You can change your own role to Member in ModTools first.
-const modCantLeave =
-  'You are a moderator of this community, so leaving would drop that role. To leave, change your own role to Member first, or ask another owner to.'
-
-const groupIsMine = computed(() => {
-  const role = groupid.value ? myGroup(groupid.value)?.role : null
-  return role === ROLE_OWNER || role === ROLE_MODERATOR
-})
-
-watch(groupid, () => {
-  leaveError.value = null
-})
-
 // Methods
 function unsubscribe() {
   if (!me.value) {
@@ -431,27 +324,6 @@ function unsubscribe() {
     authStore.forceLogin = true
   } else {
     showConfirmModal.value = true
-  }
-}
-
-async function leave(callback) {
-  leaveError.value = null
-
-  try {
-    if (groupid.value) {
-      const groupName = myGroup(groupid.value).namedisplay
-      await authStore.leaveGroup(myid.value, groupid.value)
-      left.value = groupName
-    }
-
-    groupid.value = 0
-  } catch (e) {
-    // The server can refuse on purpose; show its words rather than the error page.
-    const refusal = asRefusalMessage(e)
-    if (!refusal) throw e
-    leaveError.value = refusal
-  } finally {
-    callback()
   }
 }
 

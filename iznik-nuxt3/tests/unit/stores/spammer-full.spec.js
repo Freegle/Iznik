@@ -179,21 +179,6 @@ describe('spammer store — actions beyond addAll/confirm', () => {
     })
   })
 
-  describe('requestremove', () => {
-    it('adds a PendingRemove entry, drops it locally, then refreshes', async () => {
-      store.list = [{ id: 9 }]
-      await store.requestremove({ id: 9, userid: 5 })
-
-      expect(mockAdd).toHaveBeenCalledWith({
-        id: 9,
-        userid: 5,
-        collection: 'PendingRemove',
-      })
-      expect(store.list).toEqual([])
-      expect(mockFetchMe).toHaveBeenCalledWith(true)
-    })
-  })
-
   describe('remove', () => {
     it('deletes the spammer entry, refreshes, then drops it locally', async () => {
       store.list = [{ id: 9 }]

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-09-02
+last_reviewed: 2026-09-20
 owner: Freegle dev team
 ---
 
@@ -41,7 +41,7 @@ day to.
 | [`.claude/rules/frontend-traps.md`](../../.claude/rules/frontend-traps.md) | Nuxt frontend: build flags, hanging awaits, iOS |
 | [`.claude/rules/tests-and-ci.md`](../../.claude/rules/tests-and-ci.md) | Green results that mean nothing |
 | [`.claude/rules/dev-containers.md`](../../.claude/rules/dev-containers.md) | Testing code that is not the code you are looking at |
-| [`.claude/rules/rippling.md`](../../.claude/rules/rippling.md) | One post, many group rows, and what that breaks |
+| [`.claude/rules/rippling.md`](../../.claude/rules/rippling.md) | The reach mechanism, and what breaks it |
 | [`.claude/rules/modtools.md`](../../.claude/rules/modtools.md) | "It isn't showing" and what actually causes it |
 | [`.claude/rules/browse-and-search.md`](../../.claude/rules/browse-and-search.md) | Three feed endpoints, sorting, stacking |
 | [`.claude/rules/mail-and-data.md`](../../.claude/rules/mail-and-data.md) | Digest cursors, unsubscribe, tables with no writer |
@@ -77,7 +77,7 @@ Read these directly; the pages above link into them rather than copy them:
 | Waiting after failed logins | [./reference/login-backoff.md](./reference/login-backoff.md) |
 | The mobile apps | [./reference/mobile-app.md](./reference/mobile-app.md) |
 | Electricals and reuse reporting | [./reference/electricals.md](./reference/electricals.md) |
-| Impact figures on the stats pages (benefit, fly-tipping, inflation) | [./reference/impact-figures.md](./reference/impact-figures.md) |
+| Impact figures on the stats page (benefit, fly-tipping, inflation) | [./reference/impact-figures.md](./reference/impact-figures.md) |
 | Item desirability scoring | [./reference/item-desirability.md](./reference/item-desirability.md) |
 | The daily digest: which posts a member is sent | [./reference/daily-digest.md](./reference/daily-digest.md) |
 | Matched-posts email | [./reference/matched-posts-email.md](./reference/matched-posts-email.md) |
@@ -98,7 +98,6 @@ Read these directly; the pages above link into them rather than copy them:
 | SEO: how posts get found | [./reference/seo.md](./reference/seo.md) |
 | ModTools AI Support Helper | [./reference/ai-support-helper.md](./reference/ai-support-helper.md) |
 | Refer to Support: the mail and the first pass on a referral | [./reference/refer-to-support.md](./reference/refer-to-support.md) |
-| Contacting a community's volunteers (alerts) | [./reference/contact-group-alerts.md](./reference/contact-group-alerts.md) |
 | CookieYes watchdog (cookie banner checks) | [./reference/cookieyes-watchdog.md](./reference/cookieyes-watchdog.md) |
 | Google housekeeping (Search Console and Ads weekly checks) | [./reference/google-housekeeping.md](./reference/google-housekeeping.md) |
 | Chat prompts (Freegle's tappable questions) | [./reference/chat-prompts.md](./reference/chat-prompts.md) |

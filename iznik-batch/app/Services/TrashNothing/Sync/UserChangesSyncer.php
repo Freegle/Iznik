@@ -732,7 +732,7 @@ class UserChangesSyncer
                 'date_max' => $to,
             ]);
         } catch (ConnectionException $e) {
-            Log::error('TN sync: user-changes API unreachable on page ' . $page, ['error' => PostSyncer::redactApiKey($e->getMessage())]);
+            Log::error('TN sync: user-changes API unreachable on page ' . $page, ['error' => TrashNothingRateLimiter::redactApiKey($e->getMessage())]);
 
             return null;
         }

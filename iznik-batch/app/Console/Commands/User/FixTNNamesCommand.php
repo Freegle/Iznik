@@ -111,7 +111,7 @@ class FixTNNamesCommand extends Command
     /**
      * Whether the member's name is already the display name of one of their TN usernames.
      *
-     * TnUserProvisioner and the user-changes sync name a member with User::tnDisplayName()
+     * The user-changes sync names a member with User::tnDisplayName()
      * ("mary-jane" is "Mary-Jane"), and that name has a hyphen, which is what lets the
      * query above select it. It is the right name and must be left as it is.
      */

@@ -1076,7 +1076,7 @@ Its page in the Experiments section still shows how many members marked a post a
 (`ModSysAdminUxInterestedDetail`, from the stored result).
 
 - **Who.** A signed-in member who opens an Offer or Wanted they could reply to: not their own, not deleted, no
-  outcome, still approved on a community, and neither member a TrashNothing account. `GET /message/:id/interested`
+  outcome, still approved, and neither member a TrashNothing account. `GET /message/:id/interested`
   (`iznik-server-go/message/interested.go`) answers `eligible` and `interested`. An eligible post shows an
   outlined **I'm interested** button beside Reply (`components/MessageInterested.vue`,
   `composables/useInterested.js`).

@@ -7,10 +7,9 @@ use App\Services\TrashNothing\Verify\TnEmailRoutingGate;
 use Tests\TestCase;
 
 /**
- * The gate decides which inbound mail stops being routed after the TN API
+ * The gate decides which inbound mail stops being routed after the TN chat API
  * cutover. Everything it matches is silently not routed, so these tests are
- * mostly about what it must NOT match — see plans/tn-api-post-ingestion.md
- * section S.2.
+ * mostly about what it must NOT match.
  */
 class TnEmailRoutingGateTest extends TestCase
 {
@@ -156,29 +155,16 @@ class TnEmailRoutingGateTest extends TestCase
         $this->assertFalse($this->gate()->isTrashNothingGroupPost($email));
     }
 
-    public function test_flag_off_means_nothing_is_skipped(): void
+    public function test_a_tn_group_post_is_never_skipped(): void
     {
-        config(['freegle.trashnothing.ingest_posts_via_api' => false]);
+        // TN posts arrive only by email: the chat cutover flag must not stop them.
+        config(['freegle.trashnothing.ingest_chat_via_api' => true]);
 
         $email = $this->parse($this->groupAddress('camdengroup'), [
             'X-Trash-Nothing-Post-Id' => '47102958',
         ]);
 
-        $this->assertTrue($this->gate()->isTrashNothingGroupPost($email));
         $this->assertFalse($this->gate()->shouldSkipRouting($email));
-    }
-
-    public function test_flag_on_skips_only_tn_group_posts(): void
-    {
-        config(['freegle.trashnothing.ingest_posts_via_api' => true]);
-
-        $tnPost = $this->parse($this->groupAddress('camdengroup'), [
-            'X-Trash-Nothing-Post-Id' => '47102958',
-        ]);
-        $memberPost = $this->parse($this->groupAddress('camdengroup'));
-
-        $this->assertTrue($this->gate()->shouldSkipRouting($tnPost));
-        $this->assertFalse($this->gate()->shouldSkipRouting($memberPost));
     }
 
     // =========================================================================

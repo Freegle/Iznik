@@ -79,9 +79,9 @@ func TestRejectChatMessageDoesNotReopenAClosedChat(t *testing.T) {
 // Approving a reply that rippling still holds delivers nothing to the poster, so a chat the poster closed stays
 // closed until the batch releases the reply.
 func TestApproveChatMessageHeldByRipplingDoesNotReopenAClosedChat(t *testing.T) {
-	_, userID, groupID, chatID, msgID, modToken := setupModerationData(t)
+	_, userID, _, chatID, msgID, modToken := setupModerationData(t)
 	db := database.DBConn
-	postID := CreateTestMessage(t, userID, groupID, "OFFER: ripple held approve test", 51.5, -0.1)
+	postID := CreateTestMessage(t, userID, "OFFER: ripple held approve test", 51.5, -0.1)
 
 	db.Exec("INSERT INTO chat_roster (chatid, userid, status, date) VALUES (?, ?, ?, NOW()) "+
 		"ON DUPLICATE KEY UPDATE status = VALUES(status)", chatID, userID, utils.CHAT_STATUS_CLOSED)

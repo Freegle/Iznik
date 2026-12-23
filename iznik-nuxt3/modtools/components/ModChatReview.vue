@@ -10,13 +10,6 @@
               "
               class="me-2"
               tag="From: "
-              :groupid="
-                message.groupidfrom ||
-                message.groupfrom?.id ||
-                message.groupid ||
-                message.group?.id ||
-                0
-              "
               @reload="reload"
             />
             <v-icon
@@ -29,13 +22,6 @@
               :userid="message.touserid || message.touser?.id"
               class="ms-2"
               tag="To: "
-              :groupid="
-                message.groupid ||
-                message.group?.id ||
-                message.groupidfrom ||
-                message.groupfrom?.id ||
-                0
-              "
               @reload="reload"
             />
             <span
@@ -133,12 +119,8 @@
         >
           <v-icon icon="ban" class="me-1" />
           <span v-if="message.processingfailreason === 'BannedInCommonGroups'">
-            Not delivered: the sender is banned on every community they and the
-            recipient share, so this never reached them and never will.
-          </span>
-          <span v-else-if="message.processingfailreason === 'BannedFromPost'">
-            Not delivered: the sender is banned from a community this post is
-            on, and belongs to no other community it is on.
+            Not delivered: the sender is banned, so this never reached the
+            recipient and never will.
           </span>
           <span v-else-if="message.processingfailreason === 'Spammer'">
             Not delivered: the sender was flagged as a spammer when this was
@@ -186,52 +168,6 @@
           <span>
             {{ timeago(message.date) }}
           </span>
-          <span v-if="message.widerchatreview" class="text-danger">
-            <v-icon icon="info-circle" class="me-1" />
-            <em>Quicker Chat Review</em>
-          </span>
-          <span v-if="message.group">
-            <v-icon icon="info-circle" /> {{ message.touser?.displayname }} is
-            on
-            {{ message.group.namedisplay }}
-            <span v-if="!message.widerchatreview">
-              which you mod.
-              <b-button
-                :to="
-                  '/members/approved/' +
-                  message.group.id +
-                  '/' +
-                  message.touser?.id
-                "
-                variant="link"
-                class="p-0 border-0 align-top"
-              >
-                Go to membership
-              </b-button>
-            </span>
-          </span>
-          <!-- Which community the POST is on. The line above says why you can
-               act (the other member is on a group you mod), which is a
-               different thing - a mod of many communities was having to open
-               each chat to work out whether the post was theirs to handle. -->
-          <span v-if="message.refmsggroups?.length">
-            <v-icon icon="signpost-2" /> Post is on
-            {{ postGroupNames(message) }}
-            <a
-              v-if="hiddenPostGroups(message) > 0"
-              href="#"
-              @click.prevent="showAllPostGroups = true"
-              >and {{ hiddenPostGroups(message) }} more</a
-            >
-            <a
-              v-else-if="
-                showAllPostGroups && postGroupCount(message) > POST_GROUPS_SHOWN
-              "
-              href="#"
-              @click.prevent="showAllPostGroups = false"
-              >show fewer</a
-            >
-          </span>
           <span>
             <v-icon icon="hashtag" class="text-muted" scale="0.75" />{{
               message.id
@@ -242,38 +178,10 @@
           v-if="message.fromuser?.spammer"
           :userid="message.fromuser?.id"
         />
-        <div class="d-flex justify-content-around">
-          <div v-if="isActiveMod && message.fromuser">
-            <span>
-              <!-- eslint-disable-next-line -->
-              <v-icon icon="info-circle" /> {{ message.fromuser?.displayname }} is
-              <span>
-                <span v-if="message.groupfrom"
-                  >on {{ message.groupfrom.namedisplay
-                  }}<span v-if="!message.widerchatreview">, which you mod</span
-                  >. </span
-                ><span v-else>not on any groups which you actively mod. </span>
-                <b-button
-                  v-if="message.groupfrom"
-                  :to="
-                    '/members/approved/' +
-                    message.groupfrom.id +
-                    '/' +
-                    message.fromuser?.id
-                  "
-                  variant="link"
-                  class="p-0 border-0 align-top"
-                >
-                  Go to membership
-                </b-button>
-              </span>
-            </span>
-          </div>
-        </div>
       </b-card-body>
       <b-card-footer>
         <div class="d-flex flex-wrap justify-content-start">
-          <template v-if="!message.widerchatreview && isActiveMod && !modsHeld">
+          <template v-if="!modsHeld">
             <ModChatViewButton :id="message.chatid" :pov="chatPov" />
             <b-button
               v-if="message.held && me.id === message.held.id"
@@ -309,7 +217,7 @@
             class="me-2 mb-1"
             @handle="approve"
           />
-          <template v-if="!message.widerchatreview && isActiveMod && !modsHeld">
+          <template v-if="!modsHeld">
             <SpinButton
               v-if="!message.held"
               icon-name="check"
@@ -368,13 +276,11 @@ import { ref, computed } from 'vue'
 import { useMe } from '~/composables/useMe'
 import { useModMe } from '~/modtools/composables/useModMe'
 import { useChatStore } from '~/stores/chat'
-import { useAuthStore } from '~/stores/auth'
 import { useLockdown } from '~/modtools/composables/useLockdown'
 // Imported rather than relying on the Nuxt auto-import: the component unit tests mount without
 // the auto-import layer (they inject timeago as a mock), and a hold duration is worth asserting
 // against the real formatter rather than a stub.
 import { durationMinutes } from '~/composables/useTimeFormat'
-import { ROLE_MODERATOR, ROLE_OWNER } from '~/constants'
 
 const props = defineProps({
   id: {
@@ -388,7 +294,6 @@ const props = defineProps({
 })
 
 const chatStore = useChatStore()
-const authStore = useAuthStore()
 const { modsHeld } = useLockdown()
 
 const message = computed(() => chatStore.messageById(props.messageid))
@@ -434,17 +339,6 @@ const ripplingHoldState = computed(() => {
 const ripplingHeldFor = computed(() =>
   durationMinutes(message.value?.ripplinghold?.heldminutes)
 )
-
-const isActiveMod = computed(() => {
-  const groupid = message.value?.group?.id
-  if (!groupid) return true
-  const membership = authStore.groups?.find((g) => g.groupid === groupid)
-  // If we have any mod-level role on the group (Moderator/Owner), we can act on
-  // chat reviews — even if active=0 (backup mod).  The API already decided to
-  // show us this review; we should be able to take action on it.
-  if (!membership) return false
-  return membership.role === ROLE_MODERATOR || membership.role === ROLE_OWNER
-})
 
 const emit = defineEmits(['reload'])
 
@@ -498,8 +392,7 @@ const reviewreason = computed(() => {
         break
       }
       case 'SubjectUsedForDifferentGroups': {
-        ret =
-          'The same subject line has been used on a lot of different groups.'
+        ret = 'The same subject line has been used many times.'
         break
       }
       case 'SpamAssassin': {
@@ -576,34 +469,6 @@ const reviewreason = computed(() => {
 
   return ret
 })
-
-// The communities the post is on, origin first as the server orders them, then
-// the ones it rippled to. Comma-separated, the way group lists read elsewhere -
-// Long lists (a post rippled across many communities) show the first few with
-// an "and N more" link, as group lists do elsewhere; the link expands them all.
-const POST_GROUPS_SHOWN = 3
-const showAllPostGroups = ref(false)
-
-function allPostGroupNames(message) {
-  return (message?.refmsggroups ?? []).map((g) => g.namedisplay).filter(Boolean)
-}
-
-function postGroupCount(message) {
-  return allPostGroupNames(message).length
-}
-
-function hiddenPostGroups(message) {
-  return showAllPostGroups.value
-    ? 0
-    : Math.max(0, postGroupCount(message) - POST_GROUPS_SHOWN)
-}
-
-function postGroupNames(message) {
-  const names = allPostGroupNames(message)
-  return (
-    showAllPostGroups.value ? names : names.slice(0, POST_GROUPS_SHOWN)
-  ).join(', ')
-}
 
 function reload() {
   emit('reload')

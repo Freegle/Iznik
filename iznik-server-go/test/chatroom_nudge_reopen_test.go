@@ -16,7 +16,7 @@ func TestNudgeDoesNotReopenAChatTheOtherPersonClosed(t *testing.T) {
 	prefix := uniquePrefix("nudge_reopen")
 	sender := CreateTestUser(t, prefix+"_sender", utils.SYSTEMROLE_USER)
 	other := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
-	chatID := CreateTestChatRoom(t, sender, &other, nil, "User2User")
+	chatID := CreateTestChatRoom(t, sender, &other, "User2User")
 	CreateTestChatRoster(t, chatID, sender)
 	CreateTestChatRoster(t, chatID, other)
 	database.DBConn.Exec("UPDATE chat_roster SET status = ? WHERE chatid = ? AND userid = ?", utils.CHAT_STATUS_CLOSED, chatID, other)

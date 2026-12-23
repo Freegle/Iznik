@@ -56,10 +56,10 @@ func singleUnsubscribeCategories() []string {
 // unsubDescriptions is what we tell the member each category covers. Kept in step with
 // UnsubscribeService::DESCRIPTIONS so both arms of the header say the same thing.
 var unsubDescriptions = map[string]string{
-	UnsubDigest:           "emails about new posts in your communities",
-	UnsubEvents:           "emails about community events",
+	UnsubDigest:           "emails about new posts near you",
+	UnsubEvents:           "emails about local events",
 	UnsubVolunteering:     "emails about volunteer opportunities",
-	UnsubNewsletter:       "newsletters and community news",
+	UnsubNewsletter:       "newsletters and local news",
 	UnsubRelevant:         "emails suggesting posts that match what you are looking for",
 	UnsubChat:             "emails telling you about new chat messages",
 	UnsubNotifications:    "emails about replies and notifications",
@@ -179,11 +179,11 @@ func applyUnsubscribe(db *gorm.DB, uid uint64, unsubType string) {
 	for _, one := range wanted {
 		switch one {
 		case UnsubDigest:
-			db.Exec("UPDATE memberships SET emailfrequency = 0 WHERE userid = ? AND emailfrequency != 0", uid)
+			db.Table("users").Where("id = ? AND emailfrequency != 0", uid).Update("emailfrequency", 0)
 		case UnsubEvents:
-			db.Exec("UPDATE memberships SET eventsallowed = 0 WHERE userid = ? AND eventsallowed != 0", uid)
+			db.Table("users").Where("id = ? AND eventsallowed != 0", uid).Update("eventsallowed", 0)
 		case UnsubVolunteering:
-			db.Exec("UPDATE memberships SET volunteeringallowed = 0 WHERE userid = ? AND volunteeringallowed != 0", uid)
+			db.Table("users").Where("id = ? AND volunteeringallowed != 0", uid).Update("volunteeringallowed", 0)
 		case UnsubNewsletter:
 			db.Exec("UPDATE users SET newslettersallowed = 0 WHERE id = ?", uid)
 		case UnsubRelevant:

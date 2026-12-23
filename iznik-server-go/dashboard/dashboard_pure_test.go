@@ -1,7 +1,8 @@
 package dashboard
 
 // Tests for the pure (no-DB) helpers behind the chunked dashboard rewrites (getUsersReplying,
-// getUsersPosting, the newmessages counts): chunkUint64s (the IN (...) batching), topUserCounts
+// getUsersPosting, the newmessages counts): chunkUint64s (the IN (...) batching), mergeReplyCounts
+// (the crosspost-multiplicity weighting that replaces the old single INNER JOIN), topUserCounts
 // (the Go-side ORDER BY ... LIMIT), and arrivalWindows (the bounded date-range walk).
 
 import (
@@ -9,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -77,6 +77,68 @@ func TestChunkUint64s_DoesNotMutateInput(t *testing.T) {
 	if !reflect.DeepEqual(ids, orig) {
 		t.Fatalf("input was mutated: %v", ids)
 	}
+}
+
+// A message posted to a single selected group (multiplicity 1) contributes its reply count once,
+// same as a plain SUM(count) would.
+func TestMergeReplyCounts_SingleGroupMessage(t *testing.T) {
+	rows := []refUserCount{
+		{Refmsgid: 100, Userid: 1, Count: 3},
+	}
+	multiplicity := map[uint64]int{100: 1}
+
+	totals := mergeReplyCounts(rows, multiplicity)
+
+	assert.Equal(t, map[uint64]int{1: 3}, totals)
+}
+
+// The behaviour this rewrite MUST preserve: the old query joined chat_messages to messages_groups,
+// so a message crossposted into k of the selected groups produced k INNER JOIN rows per reply and
+// so counted every reply on it k times. Here msgid 200 matched 3 of the selected groups
+// (multiplicity 3), so its replies count 3x rather than being deduplicated to 1x.
+func TestMergeReplyCounts_CrosspostedMessageMultipliesByGroupCount(t *testing.T) {
+	rows := []refUserCount{
+		{Refmsgid: 200, Userid: 1, Count: 2}, // user 1 left 2 replies on msgid 200
+	}
+	multiplicity := map[uint64]int{200: 3} // msgid 200 matched 3 of the selected groups
+
+	totals := mergeReplyCounts(rows, multiplicity)
+
+	assert.Equal(t, map[uint64]int{1: 6}, totals, "2 replies * 3 crossposted groups = 6, matching the old JOIN's per-group-row duplication")
+}
+
+// Totals from a crossposted message and a single-group message accumulate together per user, and
+// different users on the same message are kept separate.
+func TestMergeReplyCounts_MixedMessagesAccumulatePerUser(t *testing.T) {
+	rows := []refUserCount{
+		{Refmsgid: 200, Userid: 1, Count: 2}, // crossposted to 3 groups -> 6
+		{Refmsgid: 200, Userid: 2, Count: 1}, // crossposted to 3 groups -> 3
+		{Refmsgid: 300, Userid: 1, Count: 4}, // single group -> 4
+	}
+	multiplicity := map[uint64]int{200: 3, 300: 1}
+
+	totals := mergeReplyCounts(rows, multiplicity)
+
+	assert.Equal(t, map[uint64]int{1: 10, 2: 3}, totals)
+}
+
+// A row referencing a msgid absent from the multiplicity map (should not happen in practice, since
+// rows are only ever fetched for msgids taken from the map) must not panic or contribute - it is
+// silently dropped rather than treated as multiplicity 1.
+func TestMergeReplyCounts_UnknownMsgidIsIgnored(t *testing.T) {
+	rows := []refUserCount{
+		{Refmsgid: 999, Userid: 1, Count: 5},
+	}
+	multiplicity := map[uint64]int{100: 1}
+
+	totals := mergeReplyCounts(rows, multiplicity)
+
+	assert.Empty(t, totals)
+}
+
+func TestMergeReplyCounts_EmptyRows(t *testing.T) {
+	totals := mergeReplyCounts(nil, map[uint64]int{100: 1})
+	assert.Empty(t, totals)
 }
 
 func TestTopUserCounts_SortsDescendingByCount(t *testing.T) {
@@ -200,25 +262,4 @@ func TestArrivalWindows_BadDatesYieldNoWindows(t *testing.T) {
 func TestArrivalWindows_EmptyRangeYieldsNoWindows(t *testing.T) {
 	assert.Nil(t, arrivalWindows("2026-01-02", "2026-01-02"))
 	assert.Nil(t, arrivalWindows("2026-01-05", "2026-01-02"))
-}
-
-func TestDashboardContextCarriesComponentAndRange(t *testing.T) {
-	ctx, cancel := dashboardContext(time.Second, "users_replying", 3, "2026-01-01", "2026-01-31")
-	defer cancel()
-
-	tags := sentrylogpackage.TagsFrom(ctx)
-	assert.Equal(t, "users_replying", tags["dashboard_component"])
-	assert.Equal(t, "3", tags["dashboard_groups"])
-	assert.Equal(t, "30", tags["dashboard_range_days"])
-	_, hasDeadline := ctx.Deadline()
-	assert.True(t, hasDeadline)
-}
-
-func TestDashboardContextWithoutRangeOmitsIt(t *testing.T) {
-	ctx, cancel := dashboardContext(time.Second, "moderators_active", 1, "", "")
-	defer cancel()
-
-	tags := sentrylogpackage.TagsFrom(ctx)
-	assert.Equal(t, "moderators_active", tags["dashboard_component"])
-	assert.NotContains(t, tags, "dashboard_start")
 }

@@ -14,9 +14,8 @@ import (
 func TestMessagesOutcomesFeedbackColumn(t *testing.T) {
 	prefix := uniquePrefix("fbcol")
 	db := database.DBConn
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix+"_user", utils.SYSTEMROLE_USER)
-	msgID := CreateTestMessage(t, userID, groupID, prefix+" offer", 52.5, -1.8)
+	msgID := CreateTestMessage(t, userID, prefix+" offer", 52.5, -1.8)
 
 	cases := map[string]struct {
 		comment  interface{}
@@ -57,21 +56,22 @@ func TestMessagesOutcomesFeedbackIndexAvailable(t *testing.T) {
 	}
 }
 
-// The session badge now matches the group badge: a rating with no comment is not feedback.
+// The session badge now matches the Feedback list: a rating with no comment is not feedback.
 func TestWorkCountHappinessEmptyCommentExcluded(t *testing.T) {
 	prefix := uniquePrefix("wc_happy_empty")
 	db := database.DBConn
-	groupID := CreateTestGroup(t, prefix)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	_, token := CreateTestSession(t, modID)
 
+	// The count is national and the test database is shared, so compare before and after.
+	before := getSessionWork(t, token)["happiness"].(float64)
+
 	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
-	msgID := CreateTestMessage(t, memberID, groupID, "OFFER: Rating only item", 55.95, -3.19)
+	msgID := CreateTestMessage(t, memberID, "OFFER: Rating only item", 55.95, -3.19)
 	db.Exec("INSERT INTO messages_outcomes (msgid, outcome, happiness, comments, reviewed, timestamp) "+
 		"VALUES (?, 'Taken', 'Happy', '', 0, NOW())", msgID)
 	defer db.Exec("DELETE FROM messages_outcomes WHERE msgid = ?", msgID)
 
 	work := getSessionWork(t, token)
-	assert.Equal(t, float64(0), work["happiness"].(float64), "A rating with no comment is not feedback")
+	assert.Equal(t, before, work["happiness"].(float64), "A rating with no comment is not feedback")
 }

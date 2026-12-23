@@ -110,6 +110,6 @@ class UxExposureTableMissingTest extends TestCase
         $dump = json_decode((string) file_get_contents($path), true);
         unlink($path);
         $this->assertArrayNotHasKey('ux_experiment_exposures', $dump['tables']);
-        $this->assertArrayHasKey('memberships', $dump['tables'], 'the other tables are still dumped');
+        $this->assertArrayHasKey('users_emails', $dump['tables'], 'the other tables are still dumped');
     }
 }

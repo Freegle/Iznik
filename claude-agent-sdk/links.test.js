@@ -23,10 +23,10 @@ const site = pages([
   'index.vue',
   'myposts.vue',
   'volunteering/[[id]].vue',
-  'volunteerings/[[groupid]].vue',
+  'volunteerings/index.vue',
   'mypost/[id]/[[action]].vue',
   'microvolunteering/index.client.vue',
-  'explore/[...slug].vue',
+  'guide/[...slug].vue',
 ], `
   routeRules: {
     '/councils': { redirect: '/partnerships' },
@@ -70,7 +70,7 @@ test('a placeholder such as <id> stands for any value', () => {
 })
 
 test('a catch-all page matches any depth below it', () => {
-  assert.deepStrictEqual(unknownSiteLinks('https://www.ilovefreegle.org/explore/a/b/c', site), [])
+  assert.deepStrictEqual(unknownSiteLinks('https://www.ilovefreegle.org/guide/a/b/c', site), [])
 })
 
 test('other sites are left alone, and each bad link is listed once', () => {

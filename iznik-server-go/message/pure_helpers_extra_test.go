@@ -8,44 +8,6 @@ import (
 	"github.com/freegle/iznik-server-go/utils"
 )
 
-func TestGroupsWithout(t *testing.T) {
-	cases := []struct {
-		name         string
-		groups, drop []uint64
-		want         []uint64
-	}{
-		{"nothing to drop returns input", []uint64{1, 2, 3}, nil, []uint64{1, 2, 3}},
-		{"empty drop slice", []uint64{1, 2}, []uint64{}, []uint64{1, 2}},
-		{"drop middle keeps order", []uint64{3, 1, 2}, []uint64{1}, []uint64{3, 2}},
-		{"drop all gives nil", []uint64{1, 2}, []uint64{2, 1}, nil},
-		{"drop unknown", []uint64{1, 2}, []uint64{9}, []uint64{1, 2}},
-		{"empty groups", nil, []uint64{1}, nil},
-		{"duplicate drops", []uint64{1, 2, 1}, []uint64{1, 1}, []uint64{2}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := groupsWithout(c.groups, c.drop); !reflect.DeepEqual(got, c.want) {
-				t.Errorf("got %#v want %#v", got, c.want)
-			}
-		})
-	}
-}
-
-func TestActionSkips(t *testing.T) {
-	m := actionSkips(nil, nil)
-	if !reflect.DeepEqual(m["heldbyother"], []uint64{}) || !reflect.DeepEqual(m["lockedbyhome"], []uint64{}) {
-		t.Errorf("nil inputs must become empty (not null) slices: %#v", m)
-	}
-
-	m = actionSkips([]uint64{1, 2}, []uint64{3})
-	if !reflect.DeepEqual(m["heldbyother"], []uint64{1, 2}) || !reflect.DeepEqual(m["lockedbyhome"], []uint64{3}) {
-		t.Errorf("values not passed through: %#v", m)
-	}
-	if len(m) != 2 {
-		t.Errorf("expected exactly two keys, got %d", len(m))
-	}
-}
-
 func TestGenerateEditToken(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 50; i++ {

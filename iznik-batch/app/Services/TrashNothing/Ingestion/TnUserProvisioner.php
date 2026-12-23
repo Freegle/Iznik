@@ -7,7 +7,6 @@ use App\Models\UserAboutMe;
 use App\Models\UserEmail;
 use App\Models\UserReplyTime;
 use App\Services\LokiService;
-use App\Services\TrashNothing\Sync\PostSyncer;
 use App\Services\TrashNothing\Sync\TrashNothingRateLimiter;
 use App\Support\TransactionPolicy;
 use Illuminate\Database\QueryException;
@@ -22,7 +21,7 @@ use OpenAPI\Client\Configuration;
  * The Freegle user behind a TN user id, creating one when Freegle has never met
  * the poster.
  *
- * users.tnuserid is the mapping, written by the partner membership-add flow, so
+ * users.tnuserid is the mapping, written by the partner account flow, so
  * nearly every TN member who has touched Freegle already resolves. For the rest
  * TN's public API (GET /users/{id}) gives a username, and
  * username@user.trashnothing.com is a deliverable address (TN confirmed both),
@@ -33,11 +32,8 @@ use OpenAPI\Client\Configuration;
  * username is unique and an address can sit on the wrong account.
  *
  * It writes user data only: the user, its address, and the about-me and reply
- * time TN reports. Group membership is not its business. GroupPostIngestionService
- * gives the poster the one membership their post needs, as it does for every
- * poster, and TN's partner flow adds the rest if the member joins other
- * communities. No lastlocation either, so a new user's first post goes Pending
- * as an unmapped user.
+ * time TN reports. No lastlocation, so a new user's first post goes Pending as an
+ * unmapped user.
  *
  * With $dryRun = true nothing is written. Every would-be write emits a
  * TN-SYNC-TRACE [WRITE] line, and a would-be new user comes back unsaved.
@@ -53,8 +49,8 @@ class TnUserProvisioner
 
     /**
      * TN could not be asked (network error, timeout, 408, 429, 5xx, a challenge), so
-     * nothing is known about the poster. This is transient: the post sync stops
-     * at the post and the next run asks again (PostSyncer::sync()), until the poster has gone
+     * nothing is known about the poster. This is transient: the chat sync stops
+     * at the record and the next run asks again (ChatMessageSyncer::sync()), until the poster has gone
      * unanswered for LOOKUP_GIVE_UP_AFTER_MINUTES and the reason becomes REASON_LOOKUP_GAVE_UP.
      */
     public const REASON_LOOKUP_FAILED = 'tn-user-lookup-failed';
@@ -255,7 +251,7 @@ class TnUserProvisioner
 
     /**
      * A duplicate key while writing means another process got there first:
-     * tn:sync and the hourly tn:verify-email-coverage backfill can provision
+     * tn:sync and the tn:verify-chat-coverage backfill can provision
      * the same poster at the same moment. Its user is the answer.
      */
     private function afterLostRace(int $tnUserId, QueryException $e): ?User
@@ -373,7 +369,7 @@ class TnUserProvisioner
         } catch (ConnectionException $e) {
             Log::warning('TN user provisioning: lookup failed', [
                 'tn_user_id' => $tnUserId,
-                'error'      => PostSyncer::redactApiKey($e->getMessage()),
+                'error'      => TrashNothingRateLimiter::redactApiKey($e->getMessage()),
             ]);
             return $this->lookupFailed($tnUserId);
         }
@@ -405,7 +401,7 @@ class TnUserProvisioner
                 'tn_user_id'  => $tnUserId,
                 'status'      => $status,
                 'retry_after' => $response->header('Retry-After') ?: null,
-                'body'        => PostSyncer::redactApiKey(mb_substr($response->body(), 0, 200)),
+                'body'        => TrashNothingRateLimiter::redactApiKey(mb_substr($response->body(), 0, 200)),
             ]);
 
             if (in_array($status, [401, 403], true) && !$challenged) {
@@ -443,7 +439,7 @@ class TnUserProvisioner
         Log::warning('TN user provisioning: lookup refused', [
             'tn_user_id' => $tnUserId,
             'status'     => $status,
-            'body'       => PostSyncer::redactApiKey(mb_substr($response->body(), 0, 200)),
+            'body'       => TrashNothingRateLimiter::redactApiKey(mb_substr($response->body(), 0, 200)),
         ]);
         $this->trace($tnUserId, 'refused status=' . $status);
 

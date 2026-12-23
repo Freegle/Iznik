@@ -141,9 +141,8 @@ class TnChatApiParityTest extends TestCase
 
     public function test_a_first_reply_to_a_post(): void
     {
-        $group = $this->createTestGroup();
         $poster = $this->createTestUser();
-        $post = $this->createTestMessage($poster, $group);
+        $post = $this->createTestMessage($poster);
         $to = 'poster-' . $poster->id . '@' . config('freegle.mail.user_domain');
         $text = "Is this still available?\n\nPossible collection times:\nWeekday evenings";
 
@@ -156,11 +155,11 @@ class TnChatApiParityTest extends TestCase
 
     public function test_a_message_to_the_volunteers(): void
     {
-        $group = $this->createTestGroup();
+        $group = $this->createTestPartnerArea();
         $to = $group->nameshort . '-volunteers@' . config('freegle.mail.group_domain');
 
         $this->viaEmail($to, 'A question for the volunteers', 'How do I change my community?');
-        $chat = ChatRoom::where('chattype', ChatRoom::TYPE_USER2MOD)->where('user1', $this->member->id)->where('groupid', $group->id)->firstOrFail();
+        $chat = ChatRoom::where('chattype', ChatRoom::TYPE_USER2MOD)->where('user1', $this->member->id)->firstOrFail();
         $this->viaApi(['to_email' => $to, 'subject' => 'A question for the volunteers', 'content' => 'How do I change my community?']);
 
         $this->assertBothPathsAgree($chat->id, ['group_id', 'group_name', 'user_id', 'chat_id', 'envelope_to']);

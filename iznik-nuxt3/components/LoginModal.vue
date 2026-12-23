@@ -256,7 +256,8 @@
         >.
       </p>
       <p v-if="isModTools" class="small text-muted mt-1 mb-0 text-center">
-        By logging in, you confirm your groups remain affiliated with Freegle.
+        By logging in, you confirm you remain affiliated with Freegle as a
+        volunteer.
       </p>
     </div>
   </b-modal>
@@ -614,17 +615,6 @@ function loginNative(e) {
         displayname: fullname.value,
       }
 
-      // Signing up on a community's join page, where every logged-out Join lands: the account
-      // is created on that community, so the membership records it as a signup.
-      const joinGroupid = route.path.startsWith('/explore/join/')
-        ? parseInt(route.params.id)
-        : null
-
-      if (joinGroupid) {
-        details.groupid = joinGroupid
-        details.origin = 'signup'
-      }
-
       authStore
         .signUp(details)
         .then(async () => {
@@ -654,8 +644,8 @@ function loginNative(e) {
           await authStore.fetchUser()
 
           if (route.path === '/' || !route.path) {
-            // We've signed up from the home page.  Send them to the explore page to find a group.
-            router.push('/explore')
+            // We've signed up from the home page.  Send them to browse what's on Freegle.
+            router.push('/browse')
           }
         })
         .catch((e) => {

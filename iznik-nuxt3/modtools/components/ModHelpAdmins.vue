@@ -4,8 +4,8 @@
       Hide Help
     </b-button>
     <p>
-      ADMINs are sent to everyone on your group, no matter what their mail
-      settings are, including members flagged as bouncing.
+      ADMINs are sent to every member, no matter what their mail settings are,
+      including members flagged as bouncing.
     </p>
     <p>
       Sometimes you will see centrally suggested ADMINs here for you to
@@ -14,7 +14,9 @@
     <p>
       Read more about ADMINs
       <!-- eslint-disable-next-line -->
-      <ExternalLink href="https://wiki.ilovefreegle.org/Admins">on the wiki</ExternalLink>.
+      <ExternalLink href="https://wiki.ilovefreegle.org/Admins"
+        >on the wiki</ExternalLink
+      >.
     </p>
   </NoticeMessage>
   <b-button v-else variant="link" class="float-end pt-0" @click="toggleHelp">

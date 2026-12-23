@@ -2,7 +2,6 @@
 
 namespace App\Services\Mail\Incoming;
 
-use App\Services\ContentCheckService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -10,7 +9,6 @@ use Illuminate\Support\Facades\Log;
  * Spam detection service for incoming email.
  *
  * Implements all spam checks from the legacy V1 PHP Spam and MailRouter classes:
- * - Keyword matching (the concern_keywords list, through ContentCheckService)
  * - IP country blocking (spam_countries + GeoIP)
  * - IP whitelist (spam_whitelist_ips)
  * - Subject reuse detection across groups
@@ -55,15 +53,11 @@ class SpamCheckService
 
     public const REASON_REFERRED_TO_SPAMMER = 'Referenced known spammer';
 
-    public const REASON_KNOWN_KEYWORD = 'Known spam keyword';
-
     public const REASON_DBL = 'URL on DBL';
 
     public const REASON_BULK_VOLUNTEER_MAIL = 'BulkVolunteerMail';
 
     public const REASON_USED_OUR_DOMAIN = 'UsedOurDomain';
-
-    public const REASON_WORRY_WORD = 'WorryWord';
 
     public const REASON_SCRIPT = 'Script';
 
@@ -76,11 +70,6 @@ class SpamCheckService
     public const REASON_LANGUAGE = 'Language';
 
     public const REASON_IMAGE_SENT_MANY_TIMES = 'SameImage';
-
-    // The two values of concern_keywords.action
-    public const ACTION_SPAM = 'block';
-
-    public const ACTION_REVIEW = 'flag';
 
     // Greetings for greeting spam detection
     private const GREETINGS = [
@@ -100,16 +89,11 @@ class SpamCheckService
         'goo.gl/forms',
     ];
 
-    public function __construct(private ?ContentCheckService $contentCheck = null) {}
-
-    /**
-     * The keyword list and its matching belong to ContentCheckService. This service keeps no copy, so a
-     * keyword added in ModTools applies to the next mail.
-     */
-    private function contentCheck(): ContentCheckService
-    {
-        return $this->contentCheck ??= app(ContentCheckService::class);
-    }
+    // spam_keywords was read here (getSpamWords(), cachedSpamWords, clearKeywordCache())
+    // until 2026-09-27: the keyword-list checks in checkSpamKeywords() and checkReview()
+    // below were deleted along with every other reader of concern_keywords/spam_keywords
+    // (ai-judgement.md) - the mail path gets the same AI judge as every other post, once
+    // the message this spam check clears reaches Pending, rather than its own keyword list.
 
     /**
      * Run all message-level spam checks (matching legacy Spam::checkMessage).
@@ -121,17 +105,10 @@ class SpamCheckService
      * subject of an email reply just echoes the original post's subject and
      * those checks produce guaranteed false positives.
      *
-     * A flag keyword asks for a person to look; only a block keyword says the mail is spam. A caller that
-     * drops mail or files it as spam passes ACTION_SPAM alone.
-     *
-     * @param  string[]  $keywordActions  Keyword actions that count
      * @return array{bool, string, string}|null
      */
-    public function checkMessage(
-        ParsedEmail $email,
-        bool $forChatReply = false,
-        array $keywordActions = [self::ACTION_REVIEW, self::ACTION_SPAM]
-    ): ?array {
+    public function checkMessage(ParsedEmail $email, bool $forChatReply = false): ?array
+    {
         $ip = $email->senderIp;
         $fromName = $email->fromName ?? '';
         $subject = $email->subject ?? '';
@@ -200,20 +177,20 @@ class SpamCheckService
             return [true, self::REASON_REFERRED_TO_SPAMMER, "Refers to known spammer {$spammerRef}"];
         }
 
-        // Keyword-based spam checks (body + subject)
+        // Spamhaus DBL / our-domain-spoofing checks (body + subject)
         $fromAddress = $email->fromAddress ?? '';
         $supportAddr = config('freegle.mail.noreply_addr', 'noreply@ilovefreegle.org');
         $infoAddr = 'info@'.explode('@', $supportAddr)[1];
 
         if ($fromAddress !== $supportAddr && $fromAddress !== $infoAddr) {
-            $keywordResult = $this->checkSpamKeywords($body, $keywordActions);
+            $keywordResult = $this->checkSpamKeywords($body);
             if ($keywordResult !== null) {
                 return $keywordResult;
             }
 
             // Subject-keyword check skipped for chat replies (subject echoes original post).
             if (! $forChatReply) {
-                $keywordResult = $this->checkSpamKeywords($subject, $keywordActions);
+                $keywordResult = $this->checkSpamKeywords($subject);
                 if ($keywordResult !== null) {
                     return $keywordResult;
                 }
@@ -224,15 +201,17 @@ class SpamCheckService
     }
 
     /**
-     * Check message content for spam keywords.
+     * Check message content against Spamhaus DBL and our-domain spoofing in URLs.
      *
-     * Also checks Spamhaus DBL for URLs and our-domain spoofing in URLs.
+     * Used to be "checkSpamKeywords" (matching legacy Spam::checkSpam) and also ran a
+     * spam_keywords lookup here; that keyword check was deleted 2026-09-27 along with
+     * every other reader of concern_keywords/spam_keywords (ai-judgement.md) - kept the
+     * name and the two URL-only checks below, which never depended on the keyword table.
      *
      * @param  string  $message  Text to check
-     * @param  array  $actions  Keyword actions to match (ACTION_SPAM, ACTION_REVIEW)
      * @return array{bool, string, string}|null
      */
-    public function checkSpamKeywords(string $message, array $actions): ?array
+    public function checkSpamKeywords(string $message): ?array
     {
         $ret = null;
 
@@ -244,11 +223,6 @@ class SpamCheckService
         $message = str_replace('&#537;', 's', $message);
         $message = str_replace('&#206;', 'I', $message);
         $message = str_replace('=C2', '£', $message);
-
-        $hit = $this->contentCheck()->checkMailKeywords($message, $actions);
-        if ($hit !== null) {
-            $ret = [true, self::REASON_KNOWN_KEYWORD, "Refers to keyword '{$hit['keyword']}'"];
-        }
 
         // Check URLs for Spamhaus DBL and our-domain spoofing
         if (preg_match_all(self::URL_PATTERN, $message, $matches)) {
@@ -319,11 +293,6 @@ class SpamCheckService
         // URL/link detection
         if (! $check) {
             $check = $this->checkReviewLinks($message);
-        }
-
-        // Keyword check (Review action only)
-        if (! $check && $this->contentCheck()->checkMailKeywords($message, [self::ACTION_REVIEW]) !== null) {
-            $check = self::REASON_KNOWN_KEYWORD;
         }
 
         // Money symbols
@@ -434,7 +403,7 @@ class SpamCheckService
     }
 
     /**
-     * Check if pruned subject has been used across too many groups.
+     * Check if the pruned subject has been used for too many distinct posts.
      *
      * @return array{bool, string, string}|null
      */
@@ -443,9 +412,8 @@ class SpamCheckService
         $count = DB::table('messages_history')
             ->where('prunedsubject', 'LIKE', "{$prunedSubject}%")
             ->where('arrival', '>=', now()->subDays(self::HISTORY_WINDOW_DAYS))
-            ->whereNotNull('groupid')
-            ->distinct('groupid')
-            ->count('groupid');
+            ->distinct('msgid')
+            ->count('msgid');
 
         if ($count >= self::SUBJECT_THRESHOLD) {
             // Check whitelist
@@ -455,7 +423,7 @@ class SpamCheckService
 
             if (! $whitelisted) {
                 return [true, self::REASON_SUBJECT_USED_FOR_DIFFERENT_GROUPS,
-                    "Warning - subject {$prunedSubject} recently used on {$count} groups"];
+                    "Warning - subject {$prunedSubject} recently used on {$count} posts"];
             }
         }
 

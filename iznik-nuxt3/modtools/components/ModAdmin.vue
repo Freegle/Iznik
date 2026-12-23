@@ -28,7 +28,6 @@
               <v-icon v-if="!expanded" icon="caret-down" />
               <v-icon v-else icon="caret-up" />
             </span>
-            {{ groupname }}
           </b-col>
         </b-row>
       </b-card-header>
@@ -50,26 +49,17 @@
           class="mb-2"
         >
           <p>
-            This is a copy of a suggested ADMIN which you might like to send on
-            your group.
+            This is a copy of a suggested ADMIN which you might like to send.
           </p>
           <p>
             You can edit it and <em>Save changes</em>, then
             <em>Approve and send</em>.
           </p>
           <ul>
-            <li>
-              Freegle adds your volunteers' names at the end, so you don't need
-              to.
-            </li>
             <li>Any changes you make will only apply to this copy.</li>
-            <li>
-              Members on multiple groups will only get one copy of this kind of
-              ADMIN.
-            </li>
           </ul>
           <p class="topspace">
-            If this isn't suitable for your group, then click <em>Delete</em>.
+            If this isn't suitable, then click <em>Delete</em>.
           </p>
           <p>
             If you think this ADMIN could be improved, or would like to suggest
@@ -80,21 +70,6 @@
               here </ExternalLink
             >.
           </p>
-        </NoticeMessage>
-        <NoticeMessage
-          v-if="admin.modguidance"
-          variant="info"
-          class="modguidance mb-3 border border-2 border-info"
-        >
-          <h4 class="h6">
-            <v-icon icon="info-circle" /> Guidance for local moderators - NOT
-            sent to members
-          </h4>
-          <p class="small mb-1">
-            This is advice on how you might adapt this ADMIN for your community.
-            It is not part of the message and will not be in the email.
-          </p>
-          <p class="modguidance-text mb-0">{{ admin.modguidance }}</p>
         </NoticeMessage>
         <p class="text-muted">
           <span v-if="admin.parentid"> Suggested ADMIN </span>
@@ -114,6 +89,10 @@
               {{ admin.createdby.id }}
             </span>
           </span>
+        </p>
+        <p class="mb-2 admin-audience">
+          <v-icon icon="users" class="text-muted" />
+          {{ whereTo }}
         </p>
         <OurToggle
           v-if="admin.pending && !admin.template && !admin.editprotected"
@@ -141,8 +120,7 @@
         <template v-if="admin.template">
           <NoticeMessage variant="warning" class="mb-2">
             This admin uses a pre-designed template and can't be edited. You can
-            approve it to send, or delete it if it's not suitable for your
-            group.
+            approve it to send, or delete it if it's not suitable.
           </NoticeMessage>
           <p><strong>Subject:</strong> {{ admin.subject }}</p>
         </template>
@@ -206,11 +184,7 @@
                   rows="15"
                   placeholder="<mj-section>...</mj-section>"
                 />
-                <ModAdminFooterPreview
-                  :mjml="admin.mjml || ''"
-                  :groupid="admin.groupid"
-                  class="mt-2"
-                />
+                <ModAdminFooterPreview :mjml="admin.mjml || ''" class="mt-2" />
                 <b-button
                   variant="link"
                   size="sm"
@@ -236,7 +210,7 @@
                 rows="15"
               />
             </b-form-group>
-            <ModAdminFooterPreview :groupid="admin.groupid" />
+            <ModAdminFooterPreview />
             <div class="mjml-part mb-3">
               <b-form-checkbox v-model="useMjml">
                 Add a designed version using MJML (experts only)
@@ -389,9 +363,8 @@
 import { ref, computed, onMounted } from 'vue'
 import { useAdminsStore } from '~/stores/admins'
 import { useUserStore } from '~/stores/user'
-import { useGroupStore } from '~/stores/group'
 import { useMe } from '~/composables/useMe'
-import { useModMe } from '~/composables/useModMe'
+import { useModMe } from '~/modtools/composables/useModMe'
 import { useHeldNotice } from '~/composables/useHeldNotice'
 import {
   sendAfterToInput,
@@ -421,7 +394,6 @@ const props = defineProps({
 const emit = defineEmits(['copy'])
 
 const adminsStore = useAdminsStore()
-const groupStore = useGroupStore()
 const userStore = useUserStore()
 const { myid } = useMe()
 const { checkWork } = useModMe()
@@ -435,13 +407,29 @@ const showConfirmModal = ref(false)
 
 const admin = computed(() => adminsStore.get(props.id))
 
-// Copies of a central ADMIN go only to members active recently; a community's own ADMIN goes to
-// everyone (iznik-batch SendAdminCommand, CopyAdminsCommand).
-const audience = computed(() =>
-  admin.value?.activeonly
-    ? 'members active in the last six months'
-    : 'all members'
-)
+// Who this ADMIN goes to. With no communities it is either everyone or the members around a
+// place; one that says neither goes to nobody, so the approver is told that rather than left to
+// assume.
+const whereTo = computed(() => {
+  const a = admin.value
+  if (a?.national) return 'Goes to everyone in the UK'
+  if (a?.reachmiles) {
+    return `Goes to members within about ${Math.max(1, Math.round(a.reachmiles))} miles`
+  }
+  if (a?.lat) return 'Goes to members near the place chosen'
+  return 'Goes to nobody yet - say who it is for before approving'
+})
+
+// Who, among those whereTo covers, gets it: an ADMIN marked active-only skips members not seen
+// in six months (iznik-batch SendAdminCommand).
+const audience = computed(() => {
+  const where = admin.value?.national ? '' : ' in the area'
+  return admin.value?.activeonly
+    ? `members${where} active in the last six months`
+    : admin.value?.national
+      ? 'all members'
+      : 'members in the area'
+})
 
 // Essential (an ADMIN everyone gets) or Newsletter (members can opt out). Saved with the rest.
 const essential = computed({
@@ -455,17 +443,6 @@ const essential = computed({
 
 // Whether this ADMIN has a designed (MJML) version, which a moderator can add or remove.
 const useMjml = ref(!!admin.value?.mjml)
-
-const groupname = computed(() => {
-  if (!admin.value) return null
-  const group = groupStore.get(admin.value.groupid)
-
-  if (group) {
-    return group.namedisplay
-  }
-
-  return null
-})
 
 // The send-after time is edited as a local datetime-local string and saved as ISO.
 const sendafter = computed({
@@ -693,16 +670,20 @@ async function approve() {
     return
   }
 
-  await guardHold(() =>
-    adminsStore.approve({ id: admin.value.id, testtoken: testtoken.value })
-  )
+  // editedat says which version was read, so nobody approves text they have not seen.
+  try {
+    await guardHold(() =>
+      adminsStore.approve({
+        id: admin.value.id,
+        testtoken: testtoken.value,
+        editedat: admin.value.editedat ?? null,
+      })
+    )
+  } catch (e) {
+    saveError.value = apiMessage(e, "Couldn't approve - please try again.")
+    return
+  }
 
   checkWork(true)
 }
 </script>
-
-<style scoped>
-.modguidance-text {
-  white-space: pre-wrap;
-}
-</style>

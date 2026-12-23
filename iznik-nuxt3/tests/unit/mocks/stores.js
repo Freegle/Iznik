@@ -21,8 +21,6 @@ export function createMockMemberStore(overrides = {}) {
     fetch: vi.fn().mockResolvedValue({}),
     fetchMembers: vi.fn().mockResolvedValue([]),
     approve: vi.fn().mockResolvedValue({}),
-    reviewHold: vi.fn().mockResolvedValue({}),
-    reviewRelease: vi.fn().mockResolvedValue({}),
     ban: vi.fn().mockResolvedValue({}),
 
     // Getters
@@ -107,7 +105,6 @@ export function createMockSpammerStore(overrides = {}) {
   return {
     report: vi.fn().mockResolvedValue({}),
     confirm: vi.fn().mockResolvedValue({}),
-    requestremove: vi.fn().mockResolvedValue({}),
     remove: vi.fn().mockResolvedValue({}),
     safelist: vi.fn().mockResolvedValue({}),
     hold: vi.fn().mockResolvedValue({}),

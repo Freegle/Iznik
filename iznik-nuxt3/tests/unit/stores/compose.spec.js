@@ -79,7 +79,6 @@ describe('compose store', () => {
       const store = useComposeStore()
       expect(store.email).toBeNull()
       expect(store.postcode).toBeNull()
-      expect(store.group).toBeNull()
       expect(store.messages).toEqual([])
       expect(store.attachmentBump).toBe(1)
       expect(store._progress).toBe(1)
@@ -108,51 +107,20 @@ describe('compose store', () => {
   })
 
   describe('setPostcode', () => {
-    it('strips groupsnear to minimal fields', () => {
+    it('stores a copy of the given postcode', () => {
       const store = useComposeStore()
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
 
-      store.setPostcode({
-        id: 1,
-        name: 'SW1A 1AA',
-        groupsnear: [
-          {
-            id: 10,
-            nameshort: 'Westminster',
-            namedisplay: 'Westminster Freegle',
-            settings: { closed: false, someOther: true },
-            extraField: 'removed',
-          },
-        ],
-      })
+      store.setPostcode({ id: 1, name: 'SW1A 1AA' })
 
-      expect(store.postcode.name).toBe('SW1A 1AA')
-      expect(store.postcode.groupsnear[0]).toEqual({
-        id: 10,
-        nameshort: 'Westminster',
-        namedisplay: 'Westminster Freegle',
-        settings: { closed: false },
-      })
-      expect(store.postcode.groupsnear[0].extraField).toBeUndefined()
-      logSpy.mockRestore()
-    })
-
-    it('does nothing when postcode has no groupsnear', () => {
-      const store = useComposeStore()
-      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
-      store.setPostcode({ id: 1, name: 'SW1A' })
-      expect(store.postcode).toBeNull()
+      expect(store.postcode).toEqual({ id: 1, name: 'SW1A 1AA' })
       logSpy.mockRestore()
     })
 
     it('empties the stored postcode when it is cleared', () => {
       const store = useComposeStore()
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
-      store.setPostcode({
-        id: 1,
-        name: 'AB1 2CD',
-        groupsnear: [{ id: 5, nameshort: 'Test', namedisplay: 'Test Freegle' }],
-      })
+      store.setPostcode({ id: 1, name: 'AB1 2CD' })
       expect(store.postcodeValid).toBeTruthy()
 
       store.setPostcode(null)
@@ -168,7 +136,6 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       store.postcode = { id: 5 }
-      store.group = 10
       mockMessagePut.mockResolvedValueOnce({ id: 999 })
 
       const id = await store.createDraft(
@@ -706,8 +673,7 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       store.postcode = { id: 123 }
-      store.group = 10
-      mockMessageSubmit.mockResolvedValue({ id: 99, groupid: 10 })
+      mockMessageSubmit.mockResolvedValue({ id: 99 })
 
       const ret = await store.submitSingle(
         {
@@ -721,7 +687,7 @@ describe('compose store', () => {
         { deadline: '2026-07-01', deliverypossible: false }
       )
 
-      expect(ret).toEqual({ id: 99, groupid: 10 })
+      expect(ret).toEqual({ id: 99 })
       // Exactly one API call — no draft, no POST /image, no JoinAndPost.
       expect(mockMessageSubmit).toHaveBeenCalledTimes(1)
       expect(mockMessagePut).not.toHaveBeenCalled()
@@ -732,7 +698,6 @@ describe('compose store', () => {
           type: 'Offer',
           item: 'Sofa',
           textbody: 'Good condition',
-          groupid: 10,
           locationid: 123,
           availablenow: 1,
           email: 'test@example.com',
@@ -777,8 +742,7 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       store.postcode = { id: 123 }
-      store.group = 10
-      mockMessageSubmit.mockResolvedValue({ id: 1, groupid: 10 })
+      mockMessageSubmit.mockResolvedValue({ id: 1 })
 
       await store.submitSingle(
         {
@@ -800,8 +764,7 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       store.postcode = { id: 123 }
-      store.group = 10
-      mockMessageSubmit.mockResolvedValue({ id: 1, groupid: 10 })
+      mockMessageSubmit.mockResolvedValue({ id: 1 })
 
       await store.submitSingle(
         {
@@ -822,10 +785,8 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       store.postcode = { id: 123 }
-      store.group = 10
       mockMessageSubmit.mockResolvedValue({
         id: 1,
-        groupid: 10,
         jwt: 'jwt-x',
         persistent: { id: 5 },
         newuser: true,
@@ -845,8 +806,7 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       store.postcode = { id: 123 }
-      store.group = 10
-      mockMessageSubmit.mockResolvedValue({ id: 1, groupid: 10 })
+      mockMessageSubmit.mockResolvedValue({ id: 1 })
 
       await store.submitSingle(
         { type: 'Offer', item: 'Sofa', attachments: [] },
@@ -875,8 +835,7 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       store.postcode = { id: 123 }
-      store.group = 10
-      mockMessageSubmit.mockResolvedValue({ id: 42, groupid: 10 })
+      mockMessageSubmit.mockResolvedValue({ id: 42 })
       store.setPendingSubmit(
         { type: 'Offer', item: 'Sofa', attachments: [{ ouruid: 'u1' }] },
         'a@b.com'
@@ -884,7 +843,7 @@ describe('compose store', () => {
 
       const ret = await store.resumePendingSubmit()
 
-      expect(ret).toEqual({ id: 42, groupid: 10 })
+      expect(ret).toEqual({ id: 42 })
       expect(mockMessageSubmit).toHaveBeenCalledTimes(1)
       expect(store.pendingSubmit).toBeNull()
       // After resuming, the user lands on My Posts (matching freegleIt).
@@ -902,11 +861,10 @@ describe('compose store', () => {
         const store = useComposeStore()
         store.init({ public: {} })
         store.postcode = { id: 123 }
-        store.group = 10
         mockMessageSubmit.mockRejectedValue(notFound())
         mockImagePost.mockResolvedValue({ id: 555 })
         mockMessagePut.mockResolvedValue({ id: 77 })
-        mockJoinAndPost.mockResolvedValue({ groupid: 10 })
+        mockJoinAndPost.mockResolvedValue({ ok: true })
 
         const ret = await store.submitSingle(
           {
@@ -922,7 +880,6 @@ describe('compose store', () => {
 
         expect(ret).toEqual({
           id: 77,
-          groupid: 10,
           newuser: undefined,
           newpassword: undefined,
         })
@@ -947,10 +904,9 @@ describe('compose store', () => {
         const store = useComposeStore()
         store.init({ public: {} })
         store.postcode = { id: 123 }
-        store.group = 10
         mockMessageSubmit.mockRejectedValue(notFound())
         mockMessagePut.mockResolvedValue({ id: 78 })
-        mockJoinAndPost.mockResolvedValue({ groupid: 10 })
+        mockJoinAndPost.mockResolvedValue({ ok: true })
         store.setPendingSubmit({ type: 'Offer', item: 'Sofa' }, 'a@b.com')
 
         const ret = await store.resumePendingSubmit()
@@ -964,7 +920,6 @@ describe('compose store', () => {
         const store = useComposeStore()
         store.init({ public: {} })
         store.postcode = { id: 123 }
-        store.group = 10
         mockMessageSubmit.mockRejectedValue(
           Object.assign(new Error('API Error'), { response: { status: 403 } })
         )
@@ -981,7 +936,6 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       store.postcode = { id: 123 }
-      store.group = 10
       // Pretend a normal freegleIt submit is already running.
       store.submitting = true
       store.setPendingSubmit(
@@ -1002,7 +956,6 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       store.postcode = { id: 123 }
-      store.group = 10
       store.messages = [
         // The brand-new Offer being composed (what deferSubmit captured).
         {
@@ -1022,7 +975,7 @@ describe('compose store', () => {
           attachments: [],
         },
       ]
-      mockMessageSubmit.mockResolvedValue({ id: 99, groupid: 10 })
+      mockMessageSubmit.mockResolvedValue({ id: 99 })
       store.setPendingSubmit(store.messages[0], 'a@b.com')
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
 
@@ -1112,7 +1065,6 @@ describe('compose store', () => {
       store.init({ public: {} })
       store.postcode = { id: 123 }
       store.email = 'test@example.com'
-      store.group = 10
       store.messages = [
         {
           id: 0,
@@ -1139,7 +1091,7 @@ describe('compose store', () => {
       expect(second).toEqual([])
       expect(mockMessageSubmit).toHaveBeenCalledTimes(1)
 
-      resolveSubmit({ id: 42, groupid: 10 })
+      resolveSubmit({ id: 42 })
       await first
       expect(store.submitting).toBe(false)
 
@@ -1245,7 +1197,6 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       store.postcode = { id: 123 }
-      store.group = 10
       // Simulate a deferral made long ago (beyond the 1h TTL).
       store.pendingSubmit = {
         message: { type: 'Offer', item: 'Old', attachments: [] },
@@ -1266,7 +1217,6 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       store.postcode = { id: 123 }
-      store.group = 10
       store.messages = [
         { id: 0, type: 'Offer', item: 'Sofa', submitted: false },
       ]
@@ -1290,7 +1240,6 @@ describe('compose store', () => {
       store.init({ public: {} })
       store.postcode = { id: 123 }
       store.email = 'test@example.com'
-      store.group = 10
       store.messages = [
         {
           id: 0,
@@ -1306,7 +1255,6 @@ describe('compose store', () => {
       ]
       mockMessageSubmit.mockResolvedValue({
         id: 99,
-        groupid: 10,
         newuser: true,
         newpassword: 'pw',
       })
@@ -1328,10 +1276,8 @@ describe('compose store', () => {
       expect(payload.deliverypossible).toBe(true)
       expect(payload.attachments).toEqual([{ externaluid: 'uid-a' }])
 
-      // Return contract preserved for freegleIt (id/groupid/newuser/newpassword).
-      expect(results).toEqual([
-        { id: 99, groupid: 10, newuser: true, newpassword: 'pw' },
-      ])
+      // Return contract preserved for freegleIt (id/newuser/newpassword).
+      expect(results).toEqual([{ id: 99, newuser: true, newpassword: 'pw' }])
 
       // The store is cleared after a successful submit.
       expect(store.messages).toEqual([])
@@ -1344,7 +1290,6 @@ describe('compose store', () => {
       store.init({ public: {} })
       store.postcode = { id: 123 }
       store.email = 'test@example.com'
-      store.group = 10
       store.messages = [
         {
           id: 0,
@@ -1361,7 +1306,7 @@ describe('compose store', () => {
           attachments: [],
         },
       ]
-      mockMessageSubmit.mockResolvedValue({ id: 99, groupid: 10 })
+      mockMessageSubmit.mockResolvedValue({ id: 99 })
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
 
       await store.submit({ type: 'Offer' })
@@ -1379,7 +1324,6 @@ describe('compose store', () => {
       store.init({ public: {} })
       store.postcode = { id: 123 }
       store.email = 'test@example.com'
-      store.group = 10
       store.messages = [
         {
           id: 0,
@@ -1392,7 +1336,7 @@ describe('compose store', () => {
       ]
       mockMessageUpdate.mockResolvedValue({})
       mockMessagePatch.mockResolvedValue({})
-      mockJoinAndPost.mockResolvedValue({ groupid: 10 })
+      mockJoinAndPost.mockResolvedValue({ ok: true })
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
 
       await store.submit({ type: 'Offer' })
@@ -1412,7 +1356,6 @@ describe('compose store', () => {
       store.init({ public: {} })
       store.postcode = { id: 123 }
       store.email = 'test@example.com'
-      store.group = 10
       store.messages = [
         {
           id: 0,
@@ -1426,7 +1369,7 @@ describe('compose store', () => {
       ]
       mockMessageUpdate.mockResolvedValue({})
       mockMessagePatch.mockResolvedValue({})
-      mockJoinAndPost.mockResolvedValue({ groupid: 10 })
+      mockJoinAndPost.mockResolvedValue({ ok: true })
       mockImagePost.mockResolvedValue({ id: 321 })
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
 
@@ -1447,7 +1390,6 @@ describe('compose store', () => {
       store.init({ public: {} })
       store.postcode = { id: 123 }
       store.email = 'test@example.com'
-      store.group = 10
       store.messages = [
         {
           id: 0,
@@ -1460,7 +1402,7 @@ describe('compose store', () => {
       ]
       mockMessageUpdate.mockResolvedValue({})
       mockMessagePatch.mockResolvedValue({})
-      mockJoinAndPost.mockResolvedValue({ groupid: 10 })
+      mockJoinAndPost.mockResolvedValue({ ok: true })
       mockImagePost.mockResolvedValue({ id: 654 })
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
 
@@ -1481,7 +1423,6 @@ describe('compose store', () => {
       store.init({ public: {} })
       store.postcode = { id: 123 }
       store.email = 'test@example.com'
-      store.group = 10
       store.messages = [
         {
           id: 0,
@@ -1497,7 +1438,7 @@ describe('compose store', () => {
       ]
       mockMessageUpdate.mockResolvedValue({})
       mockMessagePatch.mockResolvedValue({})
-      mockJoinAndPost.mockResolvedValue({ groupid: 10 })
+      mockJoinAndPost.mockResolvedValue({ ok: true })
       mockImagePost.mockResolvedValue({ id: 777 })
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
 
@@ -1535,7 +1476,6 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       store.postcode = { id: 123 }
-      store.group = 10
       mockMessagePut.mockResolvedValue({ id: 99 })
 
       const id = await store.createDraft(
@@ -1557,7 +1497,6 @@ describe('compose store', () => {
           messagetype: 'Offer',
           item: 'Sofa',
           attachments: [5, 6],
-          groupid: 10,
           email: 'test@example.com',
         })
       )
@@ -1608,7 +1547,7 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
-      mockJoinAndPost.mockResolvedValue({ groupid: 10 })
+      mockJoinAndPost.mockResolvedValue({ ok: true })
 
       const result = await store.submitDraft(99, 'test@a.com', {
         deadline: '2026-05-01',
@@ -1620,7 +1559,7 @@ describe('compose store', () => {
         expect.objectContaining({ deadline: '2026-05-01' })
       )
       expect(mockMessageFetch).toHaveBeenCalledWith(99, true)
-      expect(result).toEqual({ groupid: 10 })
+      expect(result).toEqual({ ok: true })
       logSpy.mockRestore()
     })
   })
@@ -1630,16 +1569,10 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
-      mockMessageSubmit.mockResolvedValue({ id: 77, groupid: 10 })
+      mockMessageSubmit.mockResolvedValue({ id: 77 })
 
       store.setEmail('test@a.com')
-      store.setPostcode({
-        id: 5,
-        name: 'SW1A 1AA',
-        groupsnear: [
-          { id: 10, nameshort: 'Westminster', namedisplay: 'Westminster' },
-        ],
-      })
+      store.setPostcode({ id: 5, name: 'SW1A 1AA' })
       const id = store.add()
       store.setType({ id, type: 'Offer' })
       store.setItem({ id, item: 'Table' })
@@ -1728,7 +1661,7 @@ describe('compose store', () => {
       mockMessagePatch.mockResolvedValue({})
 
       const initialProgress = store._progress
-      await store.updateIt(1, 100, 'Offer', 'Sofa', 'Good', [5], 1, 10)
+      await store.updateIt(1, 100, 'Offer', 'Sofa', 'Good', [5], 1)
 
       expect(mockMessagePatch).toHaveBeenCalledWith({
         id: 1,
@@ -1737,7 +1670,6 @@ describe('compose store', () => {
         item: 'Sofa',
         textbody: 'Good',
         attachments: [5],
-        groupid: 10,
         availablenow: 1,
       })
       expect(store._progress).toBe(initialProgress + 1)
@@ -1925,25 +1857,6 @@ describe('compose store', () => {
     })
   })
 
-  describe('noGroups getter', () => {
-    it('returns true when no groupsnear', () => {
-      const store = useComposeStore()
-      store.postcode = { name: 'AB1' }
-      expect(store.noGroups).toBe(true)
-    })
-
-    it('returns false when groups exist', () => {
-      const store = useComposeStore()
-      store.postcode = { name: 'AB1', groupsnear: [{ id: 1 }] }
-      expect(store.noGroups).toBe(false)
-    })
-
-    it('returns true when no postcode', () => {
-      const store = useComposeStore()
-      expect(store.noGroups).toBe(true)
-    })
-  })
-
   describe('AI image suppressed when user uploads own photo', () => {
     it('excludes AI-generated image from submission when user has uploaded their own real photo', async () => {
       const store = useComposeStore()
@@ -1986,7 +1899,6 @@ describe('compose store', () => {
       store.init({ public: {} })
       store.postcode = { id: 123 }
       store.email = 'test@example.com'
-      store.group = 10
 
       store.messages = [
         {
@@ -2009,7 +1921,7 @@ describe('compose store', () => {
 
       mockMessageUpdate.mockResolvedValue({})
       mockMessagePatch.mockResolvedValue({})
-      mockJoinAndPost.mockResolvedValue({ groupid: 10 })
+      mockJoinAndPost.mockResolvedValue({ ok: true })
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
 
       await store.submit({ type: 'Offer' })
@@ -2033,7 +1945,6 @@ describe('compose store', () => {
       store.init({ public: {} })
       store.postcode = { id: 123 }
       store.email = 'test@example.com'
-      store.group = 10
 
       store.messages = [
         {
@@ -2056,7 +1967,7 @@ describe('compose store', () => {
       mockImagePost.mockResolvedValue({ id: 88 })
       mockMessageUpdate.mockResolvedValue({})
       mockMessagePatch.mockResolvedValue({})
-      mockJoinAndPost.mockResolvedValue({ groupid: 10 })
+      mockJoinAndPost.mockResolvedValue({ ok: true })
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
 
       await store.submit({ type: 'Offer' })
@@ -2083,7 +1994,6 @@ describe('compose store', () => {
       const store = useComposeStore()
       store.init({ public: {} })
       store.postcode = { id: 123 }
-      store.group = 10
       mockMessagePut.mockResolvedValue({ id: 99 })
 
       await store.createDraft(
@@ -2125,7 +2035,6 @@ describe('compose store', () => {
       store.init({ public: {} })
       store.postcode = { id: 123 }
       store.email = 'test@example.com'
-      store.group = 10
       vi.spyOn(console, 'log').mockImplementation(() => {})
       return store
     }
@@ -2140,7 +2049,7 @@ describe('compose store', () => {
     it('records a submit and an ok result for an Offer on the give flow', async () => {
       const store = ready()
       store.messages = [{ ...offer }]
-      mockMessageSubmit.mockResolvedValue({ id: 99, groupid: 10 })
+      mockMessageSubmit.mockResolvedValue({ id: 99 })
 
       await store.submit({ type: 'Offer' })
 
@@ -2203,7 +2112,7 @@ describe('compose store', () => {
     it('uses the ask flow for a Wanted', async () => {
       const store = ready()
       store.messages = [{ ...offer, type: 'Wanted' }]
-      mockMessageSubmit.mockResolvedValue({ id: 99, groupid: 10 })
+      mockMessageSubmit.mockResolvedValue({ id: 99 })
 
       await store.submit({ type: 'Wanted' })
 
@@ -2256,7 +2165,7 @@ describe('compose store', () => {
 
     it('records the login-deferred resume on the flow of the deferred post', async () => {
       const store = ready()
-      mockMessageSubmit.mockResolvedValue({ id: 42, groupid: 10 })
+      mockMessageSubmit.mockResolvedValue({ id: 42 })
       store.setPendingSubmit(
         { type: 'Wanted', item: 'Drill', attachments: [] },
         'a@b.com'

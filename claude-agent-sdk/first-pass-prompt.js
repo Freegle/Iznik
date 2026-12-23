@@ -104,8 +104,8 @@ const FIRST_PASS_PLAYBOOK =
   `- **Photos will not attach, or an upload fails** - find the member's device and browser (client session_start ` +
   `lines in the logs give the browser, OS and app version) and any client errors around the time they tried. If it ` +
   `works in one browser and not another, it is the browser, not the account: say which to try instead.\n` +
-  `- **"My post is not showing"** - check that post's status in each community (pending, approved, rejected, ` +
-  `withdrawn), its location, and how the page they looked at shows posts. Read the code before deciding a page ` +
+  `- **"My post is not showing"** - check that post's status (pending, approved, rejected, withdrawn), its ` +
+  `location, and how the page they looked at shows posts. Read the code before deciding a page ` +
   `should show it: the member's own posts are not always shown the way other people's are.\n` +
   `- **"It says I am in the wrong place"** - compare the postcode they gave with the location the post or account ` +
   `actually has, and the area name that location maps to.\n` +
@@ -208,7 +208,7 @@ function scrubMarker(text) {
 }
 
 function chatToText(chat) {
-  const head = `Chat ${chat.id}, type ${chat.type}${chat.group ? `, community "${scrubMarker(chat.group.name)}"` : ''}.`
+  const head = `Chat ${chat.id}, type ${chat.type}.`
   if (!chat.messages.length) return `${head}\n(no messages)`
   const lines = chat.messages.map(
     (m) => `#${m.id} ${m.date} ${m.from}${m.type && m.type !== 'Default' ? ` (${m.type})` : ''}: ${scrubMarker(m.text).replace(/\s+/g, ' ')}`

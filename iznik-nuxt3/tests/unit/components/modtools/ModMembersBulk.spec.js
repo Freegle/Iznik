@@ -71,10 +71,8 @@ const stubs = {
 
 function members() {
   return [
-    { id: 11, userid: 1, groupid: 100, displayname: 'Eric Jones' },
-    // The same person on a second community: one checkbox state.
-    { id: 12, userid: 1, groupid: 101, displayname: 'Eric Jones' },
-    { id: 13, userid: 2, groupid: 100, displayname: 'Eric Jones' },
+    { id: 11, userid: 1, displayname: 'Eric Jones' },
+    { id: 13, userid: 2, displayname: 'Eric Jones' },
   ]
 }
 
@@ -111,14 +109,13 @@ describe('ModMembers bulk report', () => {
     expect(w.find('.bulk-bar-stub').attributes('data-copy')).toBe('false')
   })
 
-  it('keys selection by person, so one tick covers both memberships', async () => {
+  it('keys selection by person', async () => {
     const w = mountIt()
     expect(w.vm.shownUserIds).toEqual([1, 2])
     await w.find('[data-test="bulk-check-1"]').trigger('change')
     expect(w.vm.bulk.count.value).toBe(1)
-    const boxes = w.findAll('[data-test="bulk-check-1"]')
-    expect(boxes).toHaveLength(2)
-    boxes.forEach((b) => expect(b.element.checked).toBe(true))
+    expect(w.find('[data-test="bulk-check-1"]').element.checked).toBe(true)
+    expect(w.find('[data-test="bulk-check-2"]').element.checked).toBe(false)
   })
 
   it('drops a selection when the list is replaced under it', async () => {
@@ -127,8 +124,8 @@ describe('ModMembers bulk report', () => {
     expect(w.vm.bulk.count.value).toBe(2)
     // A new search: a different list, person 2 still in it.
     mockVisibleMembers.value = [
-      { id: 21, userid: 2, groupid: 100, displayname: 'Eric Jones' },
-      { id: 22, userid: 3, groupid: 100, displayname: 'Eric Jones' },
+      { id: 21, userid: 2, displayname: 'Eric Jones' },
+      { id: 22, userid: 3, displayname: 'Eric Jones' },
     ]
     await w.vm.$nextTick()
     expect(w.vm.bulk.isSelected(1)).toBe(false)
@@ -190,14 +187,13 @@ describe('ModMembers bulk report', () => {
     mockReportMany.mockResolvedValue(okResult([1]))
     w.vm.bulk.toggle(1)
     await w.vm.bulkReport('Bot')
-    // Both memberships of person 1 now carry the Pending Add state the card reads.
+    // Person 1's row now carries the Pending Add state the card reads.
     expect(mockMemberList[11].spammer).toMatchObject({
       id: 500,
       collection: 'PendingAdd',
       reason: 'Bot',
       byuserid: 66,
     })
-    expect(mockMemberList[12].spammer.collection).toBe('PendingAdd')
     expect(mockMemberList[13].spammer).toBeUndefined()
   })
 
@@ -246,7 +242,6 @@ describe('ModMembers bulk report', () => {
     mockVisibleMembers.value = Array.from({ length: 52 }, (_, i) => ({
       id: 100 + i,
       userid: 1000 + i,
-      groupid: 100,
       displayname: 'Eric Jones',
     }))
     const w = mountIt()

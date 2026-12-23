@@ -31,12 +31,10 @@ func TestReplyEligibleGridGate(t *testing.T) {
 
 	prefix := uniquePrefix("spbre")
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	group := CreateTestGroup(t, prefix)
 	viewerID := CreateTestUser(t, prefix+"_viewer", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, viewerID, group, utils.ROLE_MEMBER)
 	db.Exec(`UPDATE users SET settings = '{"mylocation":{"lat":51.5,"lng":-0.1}}' WHERE id = ?`, viewerID)
 
-	mid := CreateTestMessage(t, posterID, group, "OFFER: single point grid (spbre)", 51.5, -0.1)
+	mid := CreateTestMessage(t, posterID, "OFFER: single point grid (spbre)", 51.5, -0.1)
 	idStr := strconv.FormatUint(mid, 10)
 	defer db.Exec("DELETE FROM rippling_reach WHERE msgid = ?", mid)
 
@@ -87,18 +85,15 @@ func TestChatReplyGateGridGate(t *testing.T) {
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
 
 	prefix := uniquePrefix("spbchat")
-	groupID := CreateTestGroup(t, prefix)
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
 	replierID := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, replierID, groupID, utils.ROLE_MEMBER)
 	db.Exec(`UPDATE users SET settings = '{"mylocation":{"lat":51.5,"lng":-0.1}}' WHERE id = ?`, replierID)
 
-	msgID := CreateTestMessage(t, posterID, groupID, "OFFER: chat gate grid (spbchat)", 51.5, -0.1)
+	msgID := CreateTestMessage(t, posterID, "OFFER: chat gate grid (spbchat)", 51.5, -0.1)
 	defer db.Exec("DELETE FROM rippling_reach WHERE msgid = ?", msgID)
 	defer db.Exec("DELETE FROM rippling_held_replies WHERE msgid = ?", msgID)
 
-	chatID := CreateTestChatRoom(t, replierID, &posterID, nil, "User2User")
+	chatID := CreateTestChatRoom(t, replierID, &posterID, "User2User")
 	_, token := CreateTestSession(t, replierID)
 
 	post := func() int {

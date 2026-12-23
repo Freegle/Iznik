@@ -757,9 +757,8 @@ test.describe('ModTools SysAdmin UX tab: What members say', () => {
     expect(counts.y).toBeGreaterThan(name.y + name.height - 2)
     expect(biggest.y).toBeGreaterThan(counts.y + counts.height - 2)
 
-    // The ModTools menu takes room at this width, so the page itself is wider than the screen in every
-    // section of the tab. What matters here is the section: nothing in it, the open problem's details
-    // too, reaches past the room it was given.
+    // What matters here is the section: nothing in it, the open problem's details too, reaches past the
+    // room it was given. (The ModTools menu starts closed on a phone.)
     const fit = () =>
       section(page).evaluate((el) => {
         const room = el.getBoundingClientRect()
@@ -850,7 +849,7 @@ test.describe('ModTools SysAdmin UX tab: What members say', () => {
     expect(past).toEqual([])
   })
 
-  // The ModTools menu is open when the page loads, at every width, and takes about 217 pixels of the
+  // The ModTools menu is open when the page loads, except on a phone, and takes about 217 pixels of the
   // window. A list is then far narrower than the window, so what decides the layout of a row is the
   // width of the list. At 800 wide the list is about 580, and a row with its counts beside the biggest
   // problem left that text a column of 90 pixels or so.

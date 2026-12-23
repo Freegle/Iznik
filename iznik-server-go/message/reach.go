@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/rippling"
 	"github.com/freegle/iznik-server-go/roadblur"
@@ -383,19 +384,17 @@ func Reach(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid message id")
 	}
 
-	// Confirm the post exists (and is on a group at all).
-	var groupids []uint64
-	db.Table("messages_groups").Select("groupid").Where("msgid = ? AND deleted = 0", id).Scan(&groupids)
-	if len(groupids) == 0 {
+	// Confirm the post exists and is live. keep-raw: messages_spatial only holds
+	// approved, unpruned posts, so this is the same existence check the old
+	// messages_groups probe made.
+	var exists uint64
+	db.Table("messages_spatial").Select("msgid").Where("msgid = ?", id).Scan(&exists)
+	if exists == 0 {
 		return fiber.NewError(fiber.StatusNotFound, "Message not found")
 	}
 
-	// Any moderator may look at reach, not only mods of the groups this post is on.
-	// Rippling deliberately carries posts to OTHER groups, so the mods who most need
-	// to see how far one has travelled are usually not mods of its origin group -
-	// gating on mod-of-this-post's-group hid reach from exactly them. Reach exposes
-	// no member data, so there is nothing here to scope per group.
-	if !user.IsModOfAnyGroup(myid) {
+	// Any moderator may look at reach. It exposes no member data.
+	if !auth.IsModerator(myid) {
 		return fiber.NewError(fiber.StatusForbidden, "Moderator required")
 	}
 

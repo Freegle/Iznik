@@ -5,7 +5,6 @@ namespace App\Services\TrashNothing\Ingestion;
 use App\Models\ChatMessage;
 use App\Models\ChatMessageTn;
 use App\Models\ChatRoom;
-use App\Models\Group;
 use App\Models\User;
 use App\Models\UserEmail;
 use App\Services\LokiService;
@@ -28,33 +27,31 @@ use Illuminate\Support\Facades\Log;
  * handleDirectMail and handleVolunteersMessage, and createChatMessageFromEmail, which they share.
  *
  * The email path is never touched. Logic here is duplicated, not extracted, until parity is
- * proven, as GroupPostIngestionService does for posts, and EmailPathMirrorDriftTest pins the
- * email methods so an edit to them forces a look at this one. Where this path follows a different
- * rule on purpose, the rule is named where it is applied (plan section 3):
+ * proven, and EmailPathMirrorDriftTest pins the email methods so an edit to them forces a look
+ * at this one. Where this path follows a different rule on purpose, the rule is named where it
+ * is applied (plan section 3):
  *
  *   - the sender is the account holding the TN user id, never one found by address or named by
- *     TN's from_fd_user_id; when no account holds it, TN is asked and an account is made, as the
- *     posts path does (TnUserProvisioner);
+ *     TN's from_fd_user_id; when no account holds it, TN is asked and an account is made
+ *     (TnUserProvisioner);
  *   - the post comes from TN's id for it, and there is no fuzzy subject match;
  *   - no address is attached to the sender's account.
  *
- * The kind, chat, recipient and community come from the address TN mailed (TnChatAddress), read
+ * The kind, chat, recipient and partner area come from the address TN mailed (TnChatAddress), read
  * as the email path reads an envelope-to. TN's own notices to volunteers make no chat message at
  * TN, so the feed never carries them, and they stay on email.
  *
  * plan() decides; apply() writes the message. The one write plan() can make is the sender's account,
  * when no account holds their TN id and TN says who they are, and only when the service is not a
  * dry run: a dry run (tn:chat-parity-check, and the feed read before the cutover) still asks TN, and
- * the plan says what it answered (context tn_lookup), but no account is made. Like the posts service
- * it never logs to Loki: its caller writes one routed entry per record.
+ * the plan says what it answered (context tn_lookup), but no account is made. It never logs to
+ * Loki: its caller writes one routed entry per record.
  */
 class ChatMessageIngestionService
 {
     // routing_reason values byte-identical to the email path's, so the two paths' Loki entries
     // and the parity check can group on them.
     public const REASON_NO_CHAT = 'Reply to non-existent chat';
-
-    public const REASON_CLOSED_TO_MODERATOR = 'Moderator reply to a chat closed to moderators';
 
     public const REASON_UNKNOWN_RECIPIENT = 'Direct mail to unknown user address';
 
@@ -272,15 +269,6 @@ class ChatMessageIngestionService
             ]));
         }
 
-        // Never fires for a TN sender, who cannot be a moderator, but kept so the rule has one
-        // shape on both paths.
-        if ($this->chatIsClosedToModerator($chat, $sender->id)) {
-            return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_CLOSED_TO_MODERATOR, [
-                'user_id' => $sender->id,
-                'chat_id' => $chat->id,
-            ]);
-        }
-
         // The email path's chat reply runs the spam check as a chat reply, with no subject checks.
         $email = $this->asParsedEmail($r, $sender, false);
 
@@ -380,8 +368,8 @@ class ChatMessageIngestionService
             return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_KNOWN_SPAMMER);
         }
 
-        // As findGroup(): by the nameshort in the address.
-        $group = empty($r->address->groupName) ? null : Group::where('nameshort', $r->address->groupName)->first();
+        // As findGroup(): the partner area by the nameshort in the address.
+        $group = empty($r->address->groupName) ? null : DB::table('partner_areas')->where('nameshort', $r->address->groupName)->first();
         if ($group === null) {
             return ChatIngestPlan::notWritten($r, ChatIngestPlan::RESULT_DROPPED, self::REASON_UNKNOWN_GROUP);
         }
@@ -397,7 +385,6 @@ class ChatMessageIngestionService
         // An account a dry run would make has no chat yet (and where('user1', null) would match any).
         $chatId = $sender->id === null ? null : DB::table('chat_rooms')
             ->where('user1', $sender->id)
-            ->where('groupid', $group->id)
             ->where('chattype', ChatRoom::TYPE_USER2MOD)
             ->value('id');
 
@@ -416,7 +403,6 @@ class ChatMessageIngestionService
             $chatId !== null ? (int) $chatId : null,
             ChatRoom::TYPE_USER2MOD,
             $sender,
-            groupId: $group->id,
             text: $this->text($r, null, $isReport),
             // Without forChatReply: the subject checks run on mail to volunteers.
             spam: $this->spamCheck->checkMessage($this->asParsedEmail($r, $sender, true, $group)),
@@ -442,7 +428,6 @@ class ChatMessageIngestionService
         ?array $spam,
         ?int $asOf,
         ?int $recipientId = null,
-        ?int $groupId = null,
         string $type = ChatMessage::TYPE_DEFAULT,
         ?int $refMsgId = null,
         ?int $trackChatId = null,
@@ -478,7 +463,6 @@ class ChatMessageIngestionService
             chatType: $chatType,
             senderId: $sender->id,
             recipientId: $recipientId,
-            groupId: $groupId,
             messageType: $type,
             refmsgid: $refMsgId,
             text: $text,
@@ -622,9 +606,9 @@ class ChatMessageIngestionService
     /** The chat to write into, made as the email handler would make it when there is none. */
     private function chatFor(ChatIngestPlan $plan): ?int
     {
-        if ($plan->chatType === ChatRoom::TYPE_USER2MOD && $plan->groupId !== null) {
+        if ($plan->chatType === ChatRoom::TYPE_USER2MOD) {
             // As handleVolunteersMessage: this also brings latestmessage and the roster up to date.
-            return ChatRoom::getOrCreateUser2Mod($plan->senderId, $plan->groupId)?->id;
+            return ChatRoom::getOrCreateUser2Mod($plan->senderId)?->id;
         }
 
         if ($plan->chatId !== null) {
@@ -762,7 +746,7 @@ class ChatMessageIngestionService
      * looks at it: the sender's TN username as the From name, the subject and text, a TN sender (so
      * the IP checks are skipped, as for all TN mail), and the address it went to.
      */
-    private function asParsedEmail(TnChatMessage $r, ?User $sender, bool $toVolunteers, ?Group $group = null): ParsedEmail
+    private function asParsedEmail(TnChatMessage $r, ?User $sender, bool $toVolunteers, ?object $group = null): ParsedEmail
     {
         $from = $sender !== null ? $this->tnAddress($sender) : '';
         $to = (string) $r->toEmail;
@@ -953,21 +937,6 @@ class ChatMessageIngestionService
             ->where('chatid', $chat->id)
             ->where('userid', $userId)
             ->exists();
-    }
-
-    /** IncomingMailService::chatIsClosedToModerator(). */
-    private function chatIsClosedToModerator(ChatRoom $chat, int $writerId): bool
-    {
-        if ($chat->chattype !== ChatRoom::TYPE_USER2MOD || $chat->user1 === null || (int) $chat->user1 === $writerId) {
-            return false;
-        }
-
-        $member = User::find($chat->user1);
-        if ($member === null || $member->modsMayContact((int) $chat->groupid)) {
-            return false;
-        }
-
-        return !User::find($writerId)?->isSupportOrAdmin();
     }
 
     /** The finding half of IncomingMailService::getOrCreateUserChat(): either user order. */

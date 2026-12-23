@@ -36,9 +36,8 @@ func TestRipplingMetricsHeldReplyWithPhotosCountsOnce(t *testing.T) {
 
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
 	replierID := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	msgID := CreateTestMessage(t, posterID, groupID, "OFFER: held photo count test", 51.5, -0.1)
-	chatID := CreateTestChatRoom(t, replierID, &posterID, nil, "User2User")
+	msgID := CreateTestMessage(t, posterID, "OFFER: held photo count test", 51.5, -0.1)
+	chatID := CreateTestChatRoom(t, replierID, &posterID, "User2User")
 	makeChatMsg := func(msgType string) uint64 {
 		db.Exec("INSERT INTO chat_messages (chatid, userid, message, type, date, reviewrequired, processingrequired, processingsuccessful) "+
 			"VALUES (?, ?, 'held', ?, NOW(), 0, 0, 1)", chatID, replierID, msgType)
@@ -67,7 +66,7 @@ func holdReplyWithTwoPhotos(t *testing.T, msgID, posterID, replierID uint64, sou
 	t.Helper()
 	db := database.DBConn
 
-	chatID := CreateTestChatRoom(t, replierID, &posterID, nil, "User2User")
+	chatID := CreateTestChatRoom(t, replierID, &posterID, "User2User")
 	ids := []uint64{replyInRoom(t, chatID, msgID, replierID, heldMinutesAgo)}
 	for i := 0; i < 2; i++ {
 		db.Exec("INSERT INTO chat_messages (chatid, userid, message, type, date, reviewrequired, processingrequired, processingsuccessful) "+
@@ -97,8 +96,7 @@ func TestRipplingDensityHeldReplyWithPhotosCountsOnce(t *testing.T) {
 	_, token := CreateTestSession(t, adminID)
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
 	replierID := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	msgID := CreateTestMessage(t, posterID, groupID, prefix+" shelf", 51.5, -0.1)
+	msgID := CreateTestMessage(t, posterID, prefix+" shelf", 51.5, -0.1)
 
 	const band = "tdphoto"
 	db := database.DBConn
@@ -119,11 +117,8 @@ func TestRipplingAnalyticsHeldReplyWithPhotosCountsOnce(t *testing.T) {
 	prefix := uniquePrefix("analyticsphoto")
 	adminID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_SUPPORT)
 	_, token := CreateTestSession(t, adminID)
-	groupID := CreateTestGroup(t, prefix)
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
 	replierID := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, replierID, groupID, utils.ROLE_MEMBER)
 
 	heldReplies := func() float64 {
 		resp, err := getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/rippling/analytics?jwt=%s&stratum=rural", token), nil), 30000)
@@ -133,7 +128,7 @@ func TestRipplingAnalyticsHeldReplyWithPhotosCountsOnce(t *testing.T) {
 		return body["section1"].(map[string]interface{})["held_replies"].(float64)
 	}
 
-	msgID := seedHeldSplitPost(t, posterID, groupID, "OFFER: analytics held photo")
+	msgID := seedRippledOfferForAnalytics(t, posterID, "OFFER: analytics held photo")
 	t.Cleanup(func() { database.DBConn.Exec("DELETE FROM rippling_reach WHERE msgid = ?", msgID) })
 	before := heldReplies()
 
@@ -149,8 +144,7 @@ func TestRipplingMetricsHeldBySourceWithPhotosCountsOnce(t *testing.T) {
 	_, token := CreateTestSession(t, adminID)
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
 	replierID := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	msgID := CreateTestMessage(t, posterID, groupID, "OFFER: by source photo", 51.5, -0.1)
+	msgID := CreateTestMessage(t, posterID, "OFFER: by source photo", 51.5, -0.1)
 
 	heldFrom := func() float64 {
 		resp, _ := getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/rippling/metrics?jwt=%s", token), nil))
@@ -170,4 +164,26 @@ func TestRipplingMetricsHeldBySourceWithPhotosCountsOnce(t *testing.T) {
 	holdReplyWithTwoPhotos(t, msgID, posterID, replierID, "tn")
 
 	assert.Equal(t, before+1, heldFrom(), "a reply with two photos is one held reply")
+}
+
+// seedRippledOfferForAnalytics creates an Offer with a reach row inside the analytics window and returns its id. Every
+// post with a reach row counts as rippled. total_freeglers must be above 0 to join, and below 1700 to fall in the
+// 'rural' stratum the test asks for.
+func seedRippledOfferForAnalytics(t *testing.T, posterID uint64, subject string) uint64 {
+	t.Helper()
+	db := database.DBConn
+
+	msgID := CreateTestMessage(t, posterID, subject, 51.5, -0.1)
+
+	db.Exec("DELETE FROM rippling_reach WHERE msgid = ?", msgID)
+	res := db.Exec("INSERT INTO rippling_reach "+
+		"(msgid, lat, lng, outer_bound, arrival, mode, tick, total_ticks, total_freeglers, "+
+		" max_drive_min, schedule, next_expansion_at, status, created_at, updated_at) "+
+		"VALUES (?, 51.5, -0.1, ST_Envelope(ST_GeomFromText(?, 3857)), "+
+		" NOW(), 'drive', 1, 3, 100, 30, NULL, NOW(), 'expanding', NOW(), NOW())",
+		msgID, "POLYGON((-11150 6712000,-11050 6712000,-11050 6712100,-11150 6712100,-11150 6712000))")
+	if res.Error != nil {
+		t.Fatalf("could not seed reach: %v", res.Error)
+	}
+	return msgID
 }

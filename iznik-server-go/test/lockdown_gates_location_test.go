@@ -81,47 +81,11 @@ func TestLockdownRefusesUpdateLocation(t *testing.T) {
 	assert.Equal(t, prefix+"_loc", name, "location name must not change while mods is held")
 }
 
-func TestLockdownRefusesExcludeLocation(t *testing.T) {
-	prefix := uniquePrefix("ld_loc_excl")
-	db := database.DBConn
-
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-
-	db.Exec("INSERT INTO locations (name, type, lat, lng) VALUES (?, 'Polygon', 55.95, -3.19)", prefix+"_loc")
-	var locationID uint64
-	db.Raw("SELECT id FROM locations WHERE name = ?", prefix+"_loc").Scan(&locationID)
-	assert.Greater(t, locationID, uint64(0))
-
-	restore := modsHeld()
-	defer restore()
-
-	payload := map[string]interface{}{
-		"id":      locationID,
-		"groupid": groupID,
-		"action":  "Exclude",
-	}
-	s, _ := json.Marshal(payload)
-	req := httptest.NewRequest("POST", "/api/locations?jwt="+modToken, bytes.NewBuffer(s))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := getApp().Test(req)
-	assert.NoError(t, err)
-	assertLockdownRefused(t, resp)
-
-	var count int64
-	db.Raw("SELECT COUNT(*) FROM locations_excluded WHERE locationid = ? AND groupid = ?", locationID, groupID).Scan(&count)
-	assert.Equal(t, int64(0), count, "no exclusion must be created while mods is held")
-}
-
 func TestLockdownRefusesShortlinkCreate(t *testing.T) {
 	prefix := uniquePrefix("ld_shortlink")
 	db := database.DBConn
 
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	_, modToken := CreateTestSession(t, modID)
 
 	restore := modsHeld()
@@ -129,8 +93,8 @@ func TestLockdownRefusesShortlinkCreate(t *testing.T) {
 
 	name := prefix + "_link"
 	payload := map[string]interface{}{
-		"name":    name,
-		"groupid": groupID,
+		"name": name,
+		"url":  "https://www.ilovefreegle.org/",
 	}
 	s, _ := json.Marshal(payload)
 	req := httptest.NewRequest("POST", "/api/shortlink?jwt="+modToken, bytes.NewBuffer(s))

@@ -24,8 +24,7 @@ class ProcessBackgroundTasksMessagePromisedTest extends TestCase
         parent::setUp();
 
         $this->giver = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->offer = $this->createTestMessage($this->giver, $group, ['availablenow' => 1]);
+        $this->offer = $this->createTestMessage($this->giver, ['availablenow' => 1]);
     }
 
     protected function tearDown(): void

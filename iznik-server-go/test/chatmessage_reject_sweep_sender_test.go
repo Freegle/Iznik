@@ -13,12 +13,11 @@ import (
 // different member who happens to send the same words, in a chat the moderator could also
 // reject from, is not a repeat and keeps their message waiting for review.
 func TestRejectDuplicatesLeavesOtherMembersIdenticalText(t *testing.T) {
-	_, _, groupID, _, msgID, modToken := setupModerationData(t)
+	_, _, _, _, msgID, modToken := setupModerationData(t)
 	db := database.DBConn
 
 	otherUserID := CreateTestUser(t, uniquePrefix(t.Name())+"_other", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, otherUserID, groupID, utils.ROLE_MEMBER)
-	chatID2 := CreateTestChatRoom(t, otherUserID, nil, &groupID, "User2Mod")
+	chatID2 := CreateTestChatRoom(t, otherUserID, nil, "User2Mod")
 	db.Exec(
 		"INSERT INTO chat_messages (chatid, userid, message, date, reviewrequired, processingsuccessful) VALUES (?, ?, ?, NOW(), 1, 1)",
 		chatID2, otherUserID, "Test message needing review")

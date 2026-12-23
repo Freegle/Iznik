@@ -9,7 +9,6 @@ use App\Models\EmailTracking;
 use App\Models\EmailTrackingClick;
 use App\Models\EmailTrackingImage;
 use App\Models\Message;
-use App\Models\MessageGroup;
 use App\Services\PurgeService;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -28,9 +27,8 @@ class PurgeServiceTest extends TestCase
     {
         $user1 = $this->createTestUser();
         $user2 = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($user1, $group);
-        $this->createMembership($user2, $group);
+        DB::table('users')->where('id', $user1->id)->update(['emailfrequency' => -1]);
+        DB::table('users')->where('id', $user2->id)->update(['emailfrequency' => -1]);
 
         $room = ChatRoom::create([
             'name' => 'Test Room',
@@ -234,10 +232,9 @@ class PurgeServiceTest extends TestCase
         $user1 = $this->createTestUser();
         $user2 = $this->createTestUser();
         $user3 = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($user1, $group);
-        $this->createMembership($user2, $group);
-        $this->createMembership($user3, $group);
+        DB::table('users')->where('id', $user1->id)->update(['emailfrequency' => -1]);
+        DB::table('users')->where('id', $user2->id)->update(['emailfrequency' => -1]);
+        DB::table('users')->where('id', $user3->id)->update(['emailfrequency' => -1]);
 
         // Create an empty room.
         $emptyRoom = ChatRoom::create([
@@ -317,15 +314,14 @@ class PurgeServiceTest extends TestCase
     public function test_purge_pending_messages(): void
     {
         $user = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($user, $group);
+        DB::table('users')->where('id', $user->id)->update(['emailfrequency' => -1]);
 
-        $message = $this->createTestMessage($user, $group);
+        $message = $this->createTestMessage($user);
 
         // Set to pending and old.
-        MessageGroup::where('msgid', $message->id)
+        DB::table('messages')->where('id', $message->id)
             ->update([
-                'collection' => MessageGroup::COLLECTION_PENDING,
+                'collection' => Message::COLLECTION_PENDING,
                 'arrival' => now()->subDays(100),
             ]);
 
@@ -334,70 +330,12 @@ class PurgeServiceTest extends TestCase
         $this->assertEquals(1, $count);
     }
 
-    public function test_purge_pending_messages_keeps_a_post_approved_on_another_group(): void
-    {
-        $user = $this->createTestUser();
-        $groupA = $this->createTestGroup();
-        $groupB = $this->createTestGroup();
-        $this->createMembership($user, $groupA);
-
-        $message = $this->createTestMessage($user, $groupA);
-
-        // Approved on A, with an old retired Pending copy on B (as an outcome leaves it) and an
-        // old live Pending copy on a third group (a rippled copy never reviewed).
-        $groupC = $this->createTestGroup();
-        MessageGroup::where('msgid', $message->id)->update(['arrival' => now()->subDays(100)]);
-        foreach ([[$groupB, 1], [$groupC, 0]] as [$group, $deleted]) {
-            DB::table('messages_groups')->insert([
-                'msgid' => $message->id,
-                'groupid' => $group->id,
-                'collection' => MessageGroup::COLLECTION_PENDING,
-                'arrival' => now()->subDays(100),
-                'deleted' => $deleted,
-            ]);
-        }
-
-        $this->service->purgePendingMessages();
-
-        $this->assertDatabaseHas('messages', ['id' => $message->id]);
-        $this->assertDatabaseHas('messages_groups', [
-            'msgid' => $message->id,
-            'groupid' => $groupA->id,
-            'collection' => MessageGroup::COLLECTION_APPROVED,
-        ]);
-    }
-
-    public function test_purge_non_freegle_messages_keeps_a_post_also_on_a_freegle_group(): void
-    {
-        $user = $this->createTestUser();
-        $freegle = $this->createTestGroup();
-        $reuse = $this->createTestGroup(['type' => 'Reuse']);
-        $this->createMembership($user, $freegle);
-
-        $message = $this->createTestMessage($user, $freegle);
-        DB::table('messages_outcomes')->insert(['msgid' => $message->id, 'outcome' => 'Taken']);
-        MessageGroup::where('msgid', $message->id)->update(['arrival' => now()->subDays(100)]);
-        DB::table('messages_groups')->insert([
-            'msgid' => $message->id,
-            'groupid' => $reuse->id,
-            'collection' => MessageGroup::COLLECTION_APPROVED,
-            'arrival' => now()->subDays(100),
-        ]);
-
-        $this->service->purgeNonFreegleMessages();
-
-        $this->assertDatabaseHas('messages', ['id' => $message->id]);
-        $this->assertDatabaseHas('messages_groups', ['msgid' => $message->id, 'groupid' => $freegle->id]);
-        $this->assertDatabaseHas('messages_outcomes', ['msgid' => $message->id, 'outcome' => 'Taken']);
-    }
-
     public function test_purge_old_drafts(): void
     {
         $user = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($user, $group);
+        DB::table('users')->where('id', $user->id)->update(['emailfrequency' => -1]);
 
-        $message = $this->createTestMessage($user, $group);
+        $message = $this->createTestMessage($user);
 
         // Create old draft entry.
         DB::table('messages_drafts')->insert([
@@ -413,10 +351,9 @@ class PurgeServiceTest extends TestCase
     public function test_purge_deleted_messages(): void
     {
         $user = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($user, $group);
+        DB::table('users')->where('id', $user->id)->update(['emailfrequency' => -1]);
 
-        $message = $this->createTestMessage($user, $group);
+        $message = $this->createTestMessage($user);
 
         // Mark as deleted.
         $message->update([
@@ -454,12 +391,11 @@ class PurgeServiceTest extends TestCase
     {
         $user1 = $this->createTestUser();
         $user2 = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($user1, $group);
-        $this->createMembership($user2, $group);
+        DB::table('users')->where('id', $user1->id)->update(['emailfrequency' => -1]);
+        DB::table('users')->where('id', $user2->id)->update(['emailfrequency' => -1]);
 
-        $message1 = $this->createTestMessage($user1, $group);
-        $message2 = $this->createTestMessage($user2, $group);
+        $message1 = $this->createTestMessage($user1);
+        $message2 = $this->createTestMessage($user2);
 
         // Create old entry.
         DB::table('users_nearby')->insert([
@@ -504,7 +440,6 @@ class PurgeServiceTest extends TestCase
         $this->assertArrayHasKey('messages_history', $results);
         $this->assertArrayHasKey('pending_messages', $results);
         $this->assertArrayHasKey('old_drafts', $results);
-        $this->assertArrayHasKey('non_freegle_messages', $results);
         $this->assertArrayHasKey('deleted_messages', $results);
         $this->assertArrayHasKey('stranded_messages', $results);
         $this->assertArrayHasKey('html_body', $results);
@@ -584,10 +519,9 @@ class PurgeServiceTest extends TestCase
     public function test_purge_html_body(): void
     {
         $user = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($user, $group);
+        DB::table('users')->where('id', $user->id)->update(['emailfrequency' => -1]);
 
-        $message = $this->createTestMessage($user, $group);
+        $message = $this->createTestMessage($user);
 
         // Set htmlbody and old arrival.
         $message->update([
@@ -605,38 +539,17 @@ class PurgeServiceTest extends TestCase
     public function test_purge_stranded_messages(): void
     {
         $user = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($user, $group);
+        DB::table('users')->where('id', $user->id)->update(['emailfrequency' => -1]);
 
-        $message = $this->createTestMessage($user, $group);
+        $message = $this->createTestMessage($user);
 
-        // Remove from all groups (making it stranded).
-        MessageGroup::where('msgid', $message->id)->delete();
-
-        // Make it old enough.
-        $message->update(['arrival' => now()->subDays(5)]);
+        // Never got past Incoming (stranded), and old enough.
+        DB::table('messages')->where('id', $message->id)->update([
+            'collection' => Message::COLLECTION_INCOMING,
+            'arrival' => now()->subDays(5),
+        ]);
 
         $count = $this->service->purgeStrandedMessages();
-
-        $this->assertEquals(1, $count);
-    }
-
-    public function test_purge_non_freegle_messages(): void
-    {
-        $user = $this->createTestUser();
-
-        // Create non-Freegle group.
-        $group = $this->createTestGroup();
-        $group->update(['type' => 'Reuse']);
-
-        $this->createMembership($user, $group);
-        $message = $this->createTestMessage($user, $group);
-
-        // Make it old.
-        MessageGroup::where('msgid', $message->id)
-            ->update(['arrival' => now()->subDays(100)]);
-
-        $count = $this->service->purgeNonFreegleMessages();
 
         $this->assertEquals(1, $count);
     }
@@ -670,9 +583,8 @@ class PurgeServiceTest extends TestCase
     public function test_purge_old_likes(): void
     {
         $user = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($user, $group);
-        $message = $this->createTestMessage($user, $group);
+        DB::table('users')->where('id', $user->id)->update(['emailfrequency' => -1]);
+        $message = $this->createTestMessage($user);
 
         // Old like.
         DB::table('messages_likes')->insert([
@@ -694,9 +606,8 @@ class PurgeServiceTest extends TestCase
     public function test_purge_old_likes_keeps_recent(): void
     {
         $user = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($user, $group);
-        $message = $this->createTestMessage($user, $group);
+        DB::table('users')->where('id', $user->id)->update(['emailfrequency' => -1]);
+        $message = $this->createTestMessage($user);
 
         // Recent like.
         DB::table('messages_likes')->insert([
@@ -827,24 +738,6 @@ class PurgeServiceTest extends TestCase
         $this->assertDatabaseMissing('logs_emails', ['id' => $logId]);
     }
 
-    public function test_purge_non_freegle_group_logs(): void
-    {
-        // Create non-Freegle group.
-        $group = $this->createTestGroup();
-        $group->update(['type' => 'Reuse']);
-
-        $logId = DB::table('logs')->insertGetId([
-            'type' => 'Group',
-            'groupid' => $group->id,
-            'timestamp' => now()->subDays(60),
-        ]);
-
-        $count = $this->service->purgeNonFreegleGroupLogs();
-
-        $this->assertGreaterThanOrEqual(1, $count);
-        $this->assertDatabaseMissing('logs', ['id' => $logId]);
-    }
-
     public function test_purge_src_logs(): void
     {
         $logId = DB::table('logs_src')->insertGetId([
@@ -926,7 +819,6 @@ class PurgeServiceTest extends TestCase
         $this->assertArrayHasKey('bounce_logs', $results);
         $this->assertArrayHasKey('old_bounce_emails', $results);
         $this->assertArrayHasKey('email_logs', $results);
-        $this->assertArrayHasKey('non_freegle_group_logs', $results);
         $this->assertArrayHasKey('orphaned_message_logs', $results);
         $this->assertArrayHasKey('src_logs', $results);
         $this->assertArrayHasKey('js_error_logs', $results);

@@ -39,8 +39,6 @@ final class ChatIngestPlan
         public readonly ?int $senderId = null,
         // For a User2User chat: the member written to.
         public readonly ?int $recipientId = null,
-        // For a User2Mod chat: the community.
-        public readonly ?int $groupId = null,
         public readonly string $messageType = ChatMessage::TYPE_DEFAULT,
         public readonly ?int $refmsgid = null,
         public readonly string $text = '',
@@ -74,7 +72,7 @@ final class ChatIngestPlan
     {
         return new self(
             $this->record, self::RESULT_WRITTEN, $this->outcome, $context, $chatId, $this->chatType,
-            $this->senderId, $this->recipientId, $this->groupId, $this->messageType, $this->refmsgid,
+            $this->senderId, $this->recipientId, $this->messageType, $this->refmsgid,
             $this->text, $this->reviewRequired, $this->reportReason, $this->trackChatId,
             $this->touchLastAccess, $chatMessageId,
         );

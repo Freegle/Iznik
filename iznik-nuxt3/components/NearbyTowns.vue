@@ -26,7 +26,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useMe } from '~/composables/useMe'
 import api from '~/api'
 
@@ -47,6 +47,13 @@ const props = defineProps({
     default: 'inbound',
     validator: (v) => ['inbound', 'outbound'].includes(v),
   },
+  // Measure from this point instead of the member's own location: an event or volunteering
+  // opportunity is shown around its own centre (ReachPicker).
+  lat: { type: Number, default: null },
+  lng: { type: Number, default: null },
+  // Fetch at once rather than when scrolled into view. For a picker, where the hint is part of
+  // the control rather than a passing extra.
+  eager: { type: Boolean, default: false },
 })
 
 const runtimeConfig = useRuntimeConfig()
@@ -125,8 +132,8 @@ function reset() {
 
 async function fetchTowns() {
   if (!visible.value) return
-  const lat = me.value?.lat
-  const lng = me.value?.lng
+  const lat = props.lat ?? me.value?.lat
+  const lng = props.lng ?? me.value?.lng
   const minutes = props.minutes
   if ((!lat && !lng) || !minutes) {
     reset()
@@ -154,6 +161,10 @@ async function fetchTowns() {
 }
 
 // Lazy: first time it scrolls into view, fetch. Thereafter re-fetch on slider changes.
+if (props.eager) {
+  onMounted(() => onVisibility(true))
+}
+
 function onVisibility(isVisible) {
   if (isVisible && !visible.value) {
     visible.value = true
@@ -161,7 +172,7 @@ function onVisibility(isVisible) {
   }
 }
 watch(
-  () => props.minutes,
+  () => [props.minutes, props.lat, props.lng],
   () => {
     if (visible.value) schedule()
   }

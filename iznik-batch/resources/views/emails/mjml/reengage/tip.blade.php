@@ -1,7 +1,7 @@
 {{--
   First-week onboarding — one tip a day (day {{ $day ?? 1 }} of {{ $totalDays ?? 5 }}).
-  Warm, short, one clear call to action, signed off by a real local volunteer
-  where we have one. Shared template driven by ReengageContentService::tip().
+  Warm, short, one clear call to action, signed off by the Freegle team.
+  Shared template driven by ReengageContentService::tip().
 --}}
 <mjml>
   @include('emails.mjml.partials.head', ['preview' => $preheader ?? ''])
@@ -75,19 +75,13 @@
       </mj-column>
     </mj-section>
 
-    {{-- Sign-off. The tips are written centrally, so they are signed by the team and
-         say who the local volunteers are, rather than signed in a volunteer's name. --}}
+    {{-- Sign-off: the Freegle team, not a named volunteer. --}}
     <mj-section background-color="#ffffff" padding="10px 0 26px">
       <mj-column>
         <mj-text font-size="15px" color="#555555" align="center" line-height="1.5" padding="0 25px">
           Happy freegling,<br/>
           <strong>The Freegle team</strong>
         </mj-text>
-        @if(!empty($volunteerLine))
-        <mj-text font-size="14px" color="#888888" align="center" line-height="1.5" padding="8px 25px 0">
-          {{ $volunteerLine }}
-        </mj-text>
-        @endif
       </mj-column>
     </mj-section>
 

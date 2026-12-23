@@ -32,11 +32,9 @@ func TestBulkPutBackRemovesTheTakenThatCompletionAdded(t *testing.T) {
 	} {
 		t.Run(before.name, func(t *testing.T) {
 			prefix := uniquePrefix("bpb" + before.name)
-			groupID := CreateTestGroup(t, prefix)
 			ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-			CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
 
-			msgID := CreateTestMessage(t, ownerID, groupID, prefix+" Clearance", 55.95, -3.18)
+			msgID := CreateTestMessage(t, ownerID, prefix+" Clearance", 55.95, -3.18)
 			deskID := addBulkItem(t, msgID, "Desk", 1, "Good")
 			db.Exec("UPDATE messages SET availablenow = 1 WHERE id = ?", msgID)
 			if before.outcome != "" {
@@ -80,11 +78,9 @@ func TestBulkPutBackKeepsATakenTheMemberRecorded(t *testing.T) {
 	} {
 		t.Run(recorded.name, func(t *testing.T) {
 			prefix := uniquePrefix("bpk" + recorded.name)
-			groupID := CreateTestGroup(t, prefix)
 			ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-			CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
 
-			msgID := CreateTestMessage(t, ownerID, groupID, prefix+" Clearance", 55.95, -3.18)
+			msgID := CreateTestMessage(t, ownerID, prefix+" Clearance", 55.95, -3.18)
 			deskID := addBulkItem(t, msgID, "Desk", 1, "Good")
 			db.Exec("UPDATE messages_bulk_items SET available = 0 WHERE id = ?", deskID)
 			db.Exec("UPDATE messages SET availablenow = 0 WHERE id = ?", msgID)
@@ -112,13 +108,11 @@ func TestBulkPutBackKeepsATakenTheMemberRecorded(t *testing.T) {
 // page so the offer completes, and returns the owner's token, the post and the Desk.
 func completeClearanceByItems(t *testing.T, prefix string) (token string, msgID, deskID uint64) {
 	db := database.DBConn
-	groupID := CreateTestGroup(t, prefix)
 	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
 	grantClearance(t, ownerID)
 	token = getToken(t, ownerID)
 
-	msgID = CreateTestMessage(t, ownerID, groupID, prefix+" Clearance", 55.95, -3.18)
+	msgID = CreateTestMessage(t, ownerID, prefix+" Clearance", 55.95, -3.18)
 	deskID = addBulkItem(t, msgID, "Desk", 1, "Good")
 	db.Exec("UPDATE messages SET availablenow = 1 WHERE id = ?", msgID)
 
@@ -189,18 +183,18 @@ func TestBulkEditThatPutsNothingBackKeepsTheCompletionTaken(t *testing.T) {
 func TestBulkCompletionTakenCarriesTheMarkAndIsNotFeedback(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("bmk")
-	groupID := CreateTestGroup(t, prefix)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	_, modToken := CreateTestSession(t, modID)
 	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
 
-	msgID := CreateTestMessage(t, ownerID, groupID, prefix+" Clearance", 55.95, -3.18)
+	msgID := CreateTestMessage(t, ownerID, prefix+" Clearance", 55.95, -3.18)
 	deskID := addBulkItem(t, msgID, "Desk", 1, "Good")
 	db.Exec("UPDATE messages SET availablenow = 1 WHERE id = ?", msgID)
 	edit := fmt.Sprintf("edittok_%s_0123456789abcdef", prefix)
 	setEditToken(t, msgID, edit)
+	// Moderators are one national pool and the test database is shared, so the count is compared
+	// with itself before the completion.
+	happinessBefore := getSessionWork(t, modToken)["happiness"].(float64)
 	res := postUpdate(t, edit, map[string]interface{}{"itemid": deskID, "available": false})
 	require.Equal(t, 200, res.StatusCode)
 
@@ -214,19 +208,8 @@ func TestBulkCompletionTakenCarriesTheMarkAndIsNotFeedback(t *testing.T) {
 	assert.Equal(t, 0, row.Feedback, "the mark is not feedback")
 
 	work := getSessionWork(t, modToken)
-	assert.Equal(t, float64(0), work["happiness"].(float64), "the moderator's happiness count leaves the mark out")
+	assert.Equal(t, happinessBefore, work["happiness"].(float64), "the moderator's happiness count leaves the mark out")
 
-	url := fmt.Sprintf("/api/memberships?groupid=%d&collection=Happiness&jwt=%s", groupID, modToken)
-	resp, err := getApp().Test(httptest.NewRequest("GET", url, nil), -1)
-	require.NoError(t, err)
-	require.Equal(t, 200, resp.StatusCode)
-	results, _ := parseHappinessResponse(t, resp)
-	for _, r := range results {
-		m, _ := r["message"].(map[string]interface{})
-		if m != nil {
-			assert.NotEqual(t, float64(msgID), m["id"], "the Happiness list leaves the post out")
-		}
-	}
 }
 
 // Completion and put-back decide from availablenow. A read outside a transaction goes to the
@@ -253,10 +236,8 @@ func TestBulkOutcomeReadsAvailableNowInsideTheTransactionWithALock(t *testing.T)
 func TestBulkPutBackClearsTheIntendedTaken(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("bpi")
-	groupID := CreateTestGroup(t, prefix)
 	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, ownerID, groupID, prefix+" Clearance", 55.95, -3.18)
+	msgID := CreateTestMessage(t, ownerID, prefix+" Clearance", 55.95, -3.18)
 	deskID := addBulkItem(t, msgID, "Desk", 1, "Good")
 	db.Exec("UPDATE messages SET availablenow = 1 WHERE id = ?", msgID)
 	db.Exec("INSERT INTO messages_outcomes_intended (msgid, outcome) VALUES (?, 'Taken') ON DUPLICATE KEY UPDATE outcome = VALUES(outcome)", msgID)
@@ -277,10 +258,8 @@ func TestBulkPutBackClearsTheIntendedTaken(t *testing.T) {
 func TestBulkPutBackKeepsTheIntendedTakenWhenTheOwnersTakenStays(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("bpj")
-	groupID := CreateTestGroup(t, prefix)
 	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, ownerID, groupID, prefix+" Clearance", 55.95, -3.18)
+	msgID := CreateTestMessage(t, ownerID, prefix+" Clearance", 55.95, -3.18)
 	deskID := addBulkItem(t, msgID, "Desk", 1, "Good")
 	db.Exec("UPDATE messages_bulk_items SET available = 0 WHERE id = ?", deskID)
 	db.Exec("UPDATE messages SET availablenow = 0 WHERE id = ?", msgID)
@@ -303,10 +282,8 @@ func TestBulkPutBackKeepsTheIntendedTakenWhenTheOwnersTakenStays(t *testing.T) {
 func TestBulkCompletionReadsAvailableNowWithForUpdateOnThePostsRow(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("bforupdate")
-	groupID := CreateTestGroup(t, prefix)
 	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, ownerID, groupID, prefix+" Clearance", 55.95, -3.18)
+	msgID := CreateTestMessage(t, ownerID, prefix+" Clearance", 55.95, -3.18)
 	deskID := addBulkItem(t, msgID, "Desk", 1, "Good")
 	db.Exec("UPDATE messages SET availablenow = 1 WHERE id = ?", msgID)
 	token := fmt.Sprintf("edittok_%s_0123456789abcdef", prefix)

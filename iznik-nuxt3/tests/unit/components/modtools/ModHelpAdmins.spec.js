@@ -26,8 +26,8 @@ const ModHelpAdminsTest = {
           Hide Help
         </button>
         <p class="admin-info">
-          ADMINs are sent to everyone on your group, no matter what their mail
-          settings are, including members flagged as bouncing.
+          ADMINs are sent to every member, no matter what their mail settings are,
+          including members flagged as bouncing.
         </p>
         <p class="suggested-info">
           Sometimes you will see centrally suggested ADMINs here for you to
@@ -76,9 +76,7 @@ describe('ModHelpAdmins', () => {
     it('displays information about ADMINs being sent to everyone', () => {
       mockShowHelp.value = true
       const wrapper = mountComponent()
-      expect(wrapper.text()).toContain(
-        'ADMINs are sent to everyone on your group'
-      )
+      expect(wrapper.text()).toContain('ADMINs are sent to every member')
     })
 
     it('mentions mail settings exception', () => {

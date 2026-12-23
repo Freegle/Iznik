@@ -123,18 +123,6 @@ class CommunityEventServiceTest extends TestCase
         $this->assertEquals(1, DB::table('communityevents_dates')->where('eventid', $b)->count());
     }
 
-    public function test_add_group_is_idempotent(): void
-    {
-        $group = $this->createTestGroup();
-        $id = $this->makeEvent($this->uniq() . '1');
-
-        $this->service->addGroup($id, $group->id);
-        $this->assertEquals(1, DB::table('communityevents_groups')->where('eventid', $id)->where('groupid', $group->id)->count());
-
-        $this->service->addGroup($id, $group->id);
-        $this->assertEquals(1, DB::table('communityevents_groups')->where('eventid', $id)->where('groupid', $group->id)->count());
-    }
-
     public function test_mark_deleted(): void
     {
         $id = $this->makeEvent($this->uniq() . '1');

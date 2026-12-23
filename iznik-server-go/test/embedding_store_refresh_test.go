@@ -41,7 +41,7 @@ func unitVec(seed float32) [embedding.EmbeddingDim]float32 {
 // createOpenTestMessageWithEmbedding inserts a message, an OPEN messages_spatial
 // row (successful=0, promised=0 — the predicate Store.Load/Refresh select on),
 // and a messages_embeddings row. Registers cleanup of all three.
-func createOpenTestMessageWithEmbedding(t *testing.T, userID, groupID uint64, subject string, lat, lng float64, subjectVec [embedding.EmbeddingDim]float32) uint64 {
+func createOpenTestMessageWithEmbedding(t *testing.T, userID uint64, subject string, lat, lng float64, subjectVec [embedding.EmbeddingDim]float32) uint64 {
 	db := database.DBConn
 
 	var locationID uint64
@@ -57,9 +57,9 @@ func createOpenTestMessageWithEmbedding(t *testing.T, userID, groupID uint64, su
 		userID, subject).Scan(&msgID)
 	require.NotZero(t, msgID, "message was created but ID not found")
 
-	result = db.Exec(fmt.Sprintf("INSERT INTO messages_spatial (msgid, point, successful, promised, groupid, arrival, msgtype) "+
-		"VALUES (?, ST_GeomFromText(?, %d), 0, 0, ?, NOW(), 'Offer')", utils.SRID),
-		msgID, fmt.Sprintf("POINT(%f %f)", lng, lat), groupID)
+	result = db.Exec(fmt.Sprintf("INSERT INTO messages_spatial (msgid, point, successful, promised, arrival, msgtype) "+
+		"VALUES (?, ST_GeomFromText(?, %d), 0, 0, NOW(), 'Offer')", utils.SRID),
+		msgID, fmt.Sprintf("POINT(%f %f)", lng, lat))
 	require.NoError(t, result.Error)
 
 	result = db.Exec("INSERT INTO messages_embeddings (msgid, subject_embedding, model_version) VALUES (?, ?, 'test')",
@@ -86,29 +86,29 @@ func closeTestMessage(t *testing.T, msgID uint64) {
 // searchByVec runs Store.Search with a query vector equal to the target vector
 // (cosine ~1) and reports whether msgID is the top hit.
 func searchFindsAsTop(t *testing.T, store *embedding.Store, vec [embedding.EmbeddingDim]float32, msgID uint64) bool {
-	results := store.Search(vec[:], 5, "", nil, nil, 0, 0, 0, 0)
+	results := store.Search(vec[:], 5, "", nil, 0, 0, 0, 0)
 	require.NotEmpty(t, results, "expected at least one search result")
 	return results[0].Msgid == msgID
 }
 
 func TestStoreRefreshAddsNewEmbedding(t *testing.T) {
 	prefix := uniquePrefix("storerefreshadd")
-	groupID := CreateTestGroup(t, prefix)
-	userID := CreateTestUser(t, prefix, "Member") // role-literal-ok: not a system role, see #2023
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 
 	vec1 := unitVec(0.3)
-	msg1 := createOpenTestMessageWithEmbedding(t, userID, groupID, "First "+prefix, 51.5, -0.1, vec1)
+	msg1 := createOpenTestMessageWithEmbedding(t, userID, "First "+prefix, 51.5, -0.1, vec1)
 
 	var store embedding.Store
 	require.NoError(t, store.Load())
-	require.Equal(t, 1, store.Count())
+	base := store.Count()
+	require.GreaterOrEqual(t, base, 1)
 
 	// Add a second open message + embedding directly in the DB, bypassing Load.
 	vec2 := unitVec(5.0)
-	msg2 := createOpenTestMessageWithEmbedding(t, userID, groupID, "Second "+prefix, 51.6, -0.2, vec2)
+	msg2 := createOpenTestMessageWithEmbedding(t, userID, "Second "+prefix, 51.6, -0.2, vec2)
 
 	require.NoError(t, store.Refresh())
-	assert.Equal(t, 2, store.Count())
+	assert.Equal(t, base+1, store.Count())
 
 	assert.True(t, searchFindsAsTop(t, &store, vec1, msg1), "msg1 should still be findable via its own vector")
 	assert.True(t, searchFindsAsTop(t, &store, vec2, msg2), "newly-added msg2 should be findable via its own vector")
@@ -116,24 +116,24 @@ func TestStoreRefreshAddsNewEmbedding(t *testing.T) {
 
 func TestStoreRefreshRemovesClosedMessage(t *testing.T) {
 	prefix := uniquePrefix("storerefreshremove")
-	groupID := CreateTestGroup(t, prefix)
-	userID := CreateTestUser(t, prefix, "Member") // role-literal-ok: not a system role, see #2023
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 
 	vec1 := unitVec(0.7)
 	vec2 := unitVec(9.0)
-	msg1 := createOpenTestMessageWithEmbedding(t, userID, groupID, "Keep "+prefix, 51.5, -0.1, vec1)
-	msg2 := createOpenTestMessageWithEmbedding(t, userID, groupID, "Close "+prefix, 51.6, -0.2, vec2)
+	msg1 := createOpenTestMessageWithEmbedding(t, userID, "Keep "+prefix, 51.5, -0.1, vec1)
+	msg2 := createOpenTestMessageWithEmbedding(t, userID, "Close "+prefix, 51.6, -0.2, vec2)
 
 	var store embedding.Store
 	require.NoError(t, store.Load())
-	require.Equal(t, 2, store.Count())
+	base := store.Count()
+	require.GreaterOrEqual(t, base, 2)
 
 	closeTestMessage(t, msg2)
 
 	require.NoError(t, store.Refresh())
-	assert.Equal(t, 1, store.Count())
+	assert.Equal(t, base-1, store.Count())
 
-	results := store.Search(vec2[:], 5, "", nil, nil, 0, 0, 0, 0)
+	results := store.Search(vec2[:], 5, "", nil, 0, 0, 0, 0)
 	for _, r := range results {
 		assert.NotEqual(t, msg2, r.Msgid, "closed message must be removed from the store")
 	}
@@ -142,16 +142,15 @@ func TestStoreRefreshRemovesClosedMessage(t *testing.T) {
 
 func TestStoreRefreshNoChange(t *testing.T) {
 	prefix := uniquePrefix("storerefreshnochange")
-	groupID := CreateTestGroup(t, prefix)
-	userID := CreateTestUser(t, prefix, "Member") // role-literal-ok: not a system role, see #2023
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 
 	vec1 := unitVec(1.2)
-	createOpenTestMessageWithEmbedding(t, userID, groupID, "Stable "+prefix, 51.5, -0.1, vec1)
+	createOpenTestMessageWithEmbedding(t, userID, "Stable "+prefix, 51.5, -0.1, vec1)
 
 	var store embedding.Store
 	require.NoError(t, store.Load())
 	before := store.Count()
-	require.Equal(t, 1, before)
+	require.GreaterOrEqual(t, before, 1)
 
 	require.NoError(t, store.Refresh())
 	assert.Equal(t, before, store.Count(), "Refresh with no DB change must not alter the store size")
@@ -169,15 +168,14 @@ func TestStoreRefreshNoChange(t *testing.T) {
 // the (unimplemented) detection would work.
 func TestStoreRefreshPicksUpRegeneratedEmbedding(t *testing.T) {
 	prefix := uniquePrefix("storerefreshregenerate")
-	groupID := CreateTestGroup(t, prefix)
-	userID := CreateTestUser(t, prefix, "Member") // role-literal-ok: not a system role, see #2023
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 
 	vecOld := unitVec(2.0)
-	msg1 := createOpenTestMessageWithEmbedding(t, userID, groupID, "Regen "+prefix, 51.5, -0.1, vecOld)
+	msg1 := createOpenTestMessageWithEmbedding(t, userID, "Regen "+prefix, 51.5, -0.1, vecOld)
 
 	var store embedding.Store
 	require.NoError(t, store.Load())
-	require.Equal(t, 1, store.Count())
+	base := store.Count()
 
 	// Simulate embeddings:regenerate rewriting the blob in place via the same
 	// upsert EmbeddingService uses — created_at is NOT part of the SET clause,
@@ -192,7 +190,7 @@ func TestStoreRefreshPicksUpRegeneratedEmbedding(t *testing.T) {
 	require.NoError(t, result.Error)
 
 	require.NoError(t, store.Refresh())
-	require.Equal(t, 1, store.Count(), "Refresh count is unaffected by an in-place blob regeneration")
+	require.Equal(t, base, store.Count(), "Refresh count is unaffected by an in-place blob regeneration")
 
 	// Documented limitation: the store still serves the OLD vector after
 	// Refresh() because msgid was already "have" and created_at didn't change.
@@ -207,11 +205,10 @@ func TestStoreRefreshPicksUpRegeneratedEmbedding(t *testing.T) {
 
 func TestStoreRefreshFallsBackToLoadWhenEmpty(t *testing.T) {
 	prefix := uniquePrefix("storerefreshempty")
-	groupID := CreateTestGroup(t, prefix)
-	userID := CreateTestUser(t, prefix, "Member") // role-literal-ok: not a system role, see #2023
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 
 	vec1 := unitVec(3.3)
-	createOpenTestMessageWithEmbedding(t, userID, groupID, "Bootstrap "+prefix, 51.5, -0.1, vec1)
+	createOpenTestMessageWithEmbedding(t, userID, "Bootstrap "+prefix, 51.5, -0.1, vec1)
 
 	var store embedding.Store
 	// Store starts empty (Count()==0): Refresh must behave like Load().

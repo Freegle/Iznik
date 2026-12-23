@@ -629,6 +629,7 @@ const fixtures = {
       /Failed to load resource: the server responded with a status of 404.*api\/message\/\d+/, // Message API 404 errors can happen during normal operation.
       /Failed to load resource: the server responded with a status of 404.*api\/user\/\d+/, // User API 404 errors can happen during cleanup.
       /Failed to load resource: the server responded with a status of 404.*api\/chat\//, // Chat API 404 errors when chat rooms are deleted between test runs.
+      /Failed to load resource: the server responded with a status of 404.*api\/location\/resolve/, // An item search that finds nothing asks whether the word is a place ("Hertfordshire"). 404 is the answer "no", and the page handles it.
       /Failed to load resource: the server responded with a status of 404.*api\/session/, // Session API 404 can happen when trying to logout when not logged in.
       /Failed to load resource: the server responded with a status of 404.*delivery\.localhost/, // Delivery service 404 errors for missing images can happen during normal operation.
       /Failed to load resource: the server responded with a status of 404.*\/\d+w/, // Responsive image width-variant (e.g. /320w) not generated in the test image env — same class as the delivery.localhost image 404 above.
@@ -876,6 +877,23 @@ const fixtures = {
         })
 
         console.log(`[${timestamp}] [NAVIGATION:${navType}] ${url}`)
+      }
+    })
+
+    // Micro-volunteering is national, so every member older than a week is invited to
+    // it, in a modal over the first page they open. The seeded test members are that
+    // old, and the invite would cover whatever a test is about to click. Record a
+    // recent ask so the invite waits; the reply gate does not depend on this.
+    await page.addInitScript(() => {
+      try {
+        const misc = JSON.parse(localStorage.getItem('misc') || '{}')
+        misc.vals = misc.vals || {}
+        if (!misc.vals.microvolunteeringlastask) {
+          misc.vals.microvolunteeringlastask = new Date().toISOString()
+          localStorage.setItem('misc', JSON.stringify(misc))
+        }
+      } catch {
+        // No storage (e.g. an opaque origin): nothing to do.
       }
     })
 
@@ -2346,14 +2364,14 @@ const testWithFixtures = test.extend({
       if (!jwt) {
         throw new Error('No JWT after ModTools login, cannot approve the post')
       }
-      // Go router: POST /message with an action is the mod operation (not PATCH).
-      // Authorization is the raw JWT, no "Bearer " prefix. The id must be a JSON
-      // number: postMessage returns it as a string, and a quoted id fails the
-      // Go body parse with "Invalid request body".
-      const response = await page.request.post(
+      // There is no approve queue: PATCH /message with Restore is the moderator action
+      // that sets a post Approved. Authorization is the raw JWT, no "Bearer " prefix.
+      // The id must be a JSON number: postMessage returns it as a string, and a quoted
+      // id fails the Go body parse with "Invalid request body".
+      const response = await page.request.patch(
         `${environment.apiV2BaseUrl}/message`,
         {
-          data: { id: Number(msgId), action: 'Approve' },
+          data: { id: Number(msgId), action: 'Restore' },
           headers: { Authorization: jwt },
         }
       )

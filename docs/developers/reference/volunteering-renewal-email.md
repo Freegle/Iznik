@@ -24,10 +24,9 @@ A volunteering opportunity with no dates must be confirmed now and then, or it e
 
 `VolunteeringMaintenanceService::askRenew()` groups the due opportunities by owner and
 sends one `VolunteeringRenewMail` per owner. Each opportunity in it has its own
-auto-login link to `/volunteering/{id}`, where the owner renews it. A member who posted
-the same opportunity to eleven communities gets one email with eleven links, not eleven
-emails. An owner with one opportunity gets the single-opportunity wording and the
-subject `Regarding: <title>`.
+auto-login link to `/volunteering/{id}`, where the owner renews it. A member with eleven
+opportunities due gets one email with eleven links, not eleven emails. An owner with one
+opportunity gets the single-opportunity wording and the subject `Regarding: <title>`.
 
 `askedtorenew` is stamped only after the spool succeeds. If it throws, none of that
 owner's opportunities are stamped and the next run tries them again. The return value

@@ -62,4 +62,31 @@ class ItemQuality
 
         return false;
     }
+
+    /**
+     * Whether a post's body names something: at least BODY_MIN_WORDS words of three letters
+     * or more, other than filler such as "collection only" or "please". A body that is empty,
+     * repeats the vague subject or only gives collection details does not.
+     */
+    public static function bodySaysWhatItIs(?string $body): bool
+    {
+        if ($body === null) {
+            return false;
+        }
+
+        preg_match_all('/\p{L}{3,}/u', mb_strtolower($body), $m);
+        $words = array_diff(array_unique($m[0]), self::BODY_FILLER);
+
+        return count($words) >= self::BODY_MIN_WORDS;
+    }
+
+    private const BODY_MIN_WORDS = 3;
+
+    private const BODY_FILLER = [
+        'the', 'and', 'for', 'with', 'are', 'was', 'you', 'your', 'can', 'all', 'any', 'anything',
+        'everything', 'something', 'stuff', 'things', 'items', 'item', 'various', 'misc', 'free',
+        'collection', 'collect', 'only', 'please', 'thanks', 'thank', 'from', 'pick', 'must',
+        'asap', 'today', 'tomorrow', 'need', 'gone', 'good', 'condition', 'working', 'have', 'got',
+        'take', 'away', 'some', 'lots', 'bits', 'pieces', 'garden', 'house', 'home', 'kitchen',
+    ];
 }

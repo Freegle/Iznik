@@ -36,7 +36,7 @@ This document describes how Freegle integrates with TrashNothing (TN), including
 
 ## Overview
 
-TrashNothing is a partner platform that syndicates with Freegle groups. TN users can post messages to Freegle groups and interact with Freegle members without needing a Freegle account. The integration is primarily **email-based** for message delivery, with **API-based** synchronization for user profiles, ratings, and offer syndication through LoveJunk.
+TrashNothing is a partner platform. TN users can post messages that reach Freegle members and interact with them without needing a Freegle account. The integration is primarily **email-based** for message delivery, with **API-based** synchronization for user profiles, ratings, and offer syndication through LoveJunk.
 
 ## User Identification
 
@@ -46,12 +46,15 @@ TN users are identified by their email addresses matching the pattern `*@user.tr
 
 TN emails follow a specific format:
 ```
-{username}-g{groupid}@user.trashnothing.com
+{username}-g{id}@user.trashnothing.com
 ```
 
 Example: `john-g1234@user.trashnothing.com`
 
-The `-g{groupid}` suffix indicates which Freegle group the user joined through TN. This suffix is stripped when displaying user names to avoid confusion.
+The parsing of that address is unchanged: `-g{id}` is still stripped to find the username,
+and still carries an id, but the id now names a `partner_areas` row (below) rather than a
+Freegle group. It is not used to scope what the member sees - it is only a record of which
+TN area a post or subscribe/unsubscribe mail came through.
 
 ### Database Linking
 
@@ -137,7 +140,7 @@ A call with the partner key alone acts as the owner of TN's own post, found by i
 
 ### Email Canonicalization
 
-To prevent duplicate user accounts when the same TN user joins multiple groups,
+To prevent duplicate user accounts when the same TN user posts through multiple TN areas,
 `User::canonMail()` reduces an address to the canon that `users_emails.canon` holds and
 the email path's `findUserByEmail` falls back to:
 1. Strip a per-group `-g{digits}` suffix, and only that: `john-g123@user.trashnothing.com` → `john@user.trashnothing.com`. A bare `john@user.trashnothing.com` and every alias of it share one canon, and a hyphenated username keeps its hyphen (`mary-jane@` is not `mary-g12@`).
@@ -158,7 +161,7 @@ canon match alone is never taken as "same member" (see below). See
 
 ### Identifying the member behind an address
 
-A member's TN identity is the username in their per-group addresses - `bibiana` in
+A member's TN identity is the username in their per-area addresses - `bibiana` in
 `bibiana-g288@user.trashnothing.com` - and it is the whole of it, not a prefix of it.
 `tn:sync`'s duplicate check (`TNSyncCommand::flagDuplicateTNUsers`) finds the accounts that
 share one and flags each group for a person. It merges nothing.
@@ -231,8 +234,8 @@ else - only a person can tell which), and moves no cursor.
 **Key functions**:
 - `User::isTN()` - Check if user is from TN
 - `User::findByTNId($id)` - Look up user by TN ID
-- `User::removeTNGroup($name)` - Remove `-gxxx` suffix from display names
-- `users:fix-tn-names` (daily) - Names a member who has no name from the group alias they came in on. It leaves alone any member whose name is already `User::tnDisplayName()` of one of their usernames, and never derives a name from a bare `username@` address, where a hyphen belongs to the username
+- the TN username helper that strips the `-gxxx` suffix from display names
+- `users:fix-tn-names` (daily) - Names a member who has no name from the group alias they came in on. It leaves alone any member whose name is already `User::tnDisplayName()` of one of their usernames
 - `User::canonMail($email)` - Normalize TN email addresses
 - `User::tnUsernameFromEmail($email)` - The TN username behind a bare or per-group address
 
@@ -386,26 +389,6 @@ when reading any coverage report:
   for a partner edit: an edit that only moves the map point updates `lat`, `lng` and
   `locationid`, and leaves the subject. Trash Nothing sends the member's new subject when they
   change the text.
-- **An edit that moves a post into another community moves the post.** When a TN edit
-  (`PATCH /message/tn/:tnpostid`) changes a post's coordinates from a point in its home
-  community to a point that `location.ClosestGroups` places in another, `message.RehomeTNMessages`
-  withdraws it and posts it again there. It does nothing when the coordinates did not change, when
-  the old point was not in the home community (so Go and the batch might disagree about it), when
-  the member chose the home community (its copy allows moderator messages), when a moderator is
-  holding the post, has sent it back or turned it away, when it has an outcome, when the member is
-  moderated on the old community or banned on the new one, or when the new community already
-  removed or turned away a copy. A move deletes the old home copy and the rippled copies no moderator touched, so
-  the post can ripple back to them; any other copy is marked removed, which keeps it out. It deletes the
-  reach and browse index rows, writes a Pending home copy on the new community (or makes a copy
-  already rippled there the home copy) for the content check, and gives the member the
-  `tn_unaddressed` membership ingestion would. When another post of the same TN post is already
-  live on the new community, the moved one is withdrawn instead.
-- **One TN post is one message.** The API path's idempotency guard
-  (`GroupPostIngestionService::existingMessage()`) matches the TN post id on any
-  group. A post can resolve to a different group on a later read (one on the line
-  between two groups, or a member who changes the communities they chose), and the sync
-  reads each post more than once, so a check scoped to the resolved group would place it
-  twice.
 - **A post that fails part-way is taken back.** `createMessage()` has no transaction. If a step
   after the `messages` insert fails, the row is soft-deleted and its `tnpostid` and `messageid`
   cleared, as the email path does for a lost create race, so the next read creates the post
@@ -1394,7 +1377,8 @@ Chat messages between Freegle members and TN/LoveJunk users are synced via:
 POST /freegle/chats/{ljofferid}
 ```
 
-Group setting `groups.onlovejunk` controls whether offers are syndicated (default: YES).
+There is no longer a per-group setting for this: syndication is not scoped to any
+community. See [deployment-switches.md](deployment-switches.md) for site-wide config.
 
 ## Functional Differences for TN Users
 
@@ -1409,7 +1393,7 @@ Group setting `groups.onlovejunk` controls whether offers are syndicated (defaul
 
 ### TN-Specific Behaviors
 
-1. **Removal Notifications**: TN users ALWAYS receive email notification when removed/banned from a group (native users get optional notification). This prevents confusion when users are subscribed on both platforms.
+1. **Removal Notifications**: TN users ALWAYS receive email notification when banned (native users get optional notification). This prevents confusion when users are subscribed on both platforms.
 
 2. **Spam Filtering**: TN email addresses (`@trashnothing.com`) are excluded from some spam checks since messages are already vetted by TN. Spam to the volunteers from an account in no community is dropped, but never for a TN member: theirs is only flagged.
 
@@ -1420,7 +1404,7 @@ Group setting `groups.onlovejunk` controls whether offers are syndicated (defaul
 ### On the Freegle Website
 
 TN users appear largely the same as native users:
-- Display name shows without `-g{groupid}` suffix
+- Display name shows without `-g{id}` suffix
 - Profile image loaded from TN if available
 - Ratings and reply time synced from TN
 - Messages appear with normal formatting
@@ -1490,8 +1474,8 @@ messages.tnpostid      VARCHAR(80)  -- TN post identifier
 
 ## Cross-posts and reposts
 
-TN lets a member send one item to several Freegle groups. That arrives as **one inbound
-email per group**, each carrying the same `X-Trash-Nothing-Post-Id`. A **repost** - the
+TN lets a member send one item to several TN areas. That arrives as **one inbound
+email per area**, each carrying the same `X-Trash-Nothing-Post-Id`. A **repost** - the
 member offering the same thing again days later - is a different thing: TN allocates it a
 **new** post id, so the two cannot be told apart by id.
 
@@ -1499,39 +1483,29 @@ The two are handled at different layers, deliberately.
 
 | Case | Same `tnpostid`? | Handled where | Result |
 |------|------------------|---------------|--------|
-| Cross-post: one item, N groups, N emails | Yes | Ingestion, `IncomingMailService::createGroupPostMessage` | One `messages` row with N `messages_groups` rows |
+| Cross-post: one item, N TN areas, N emails | Yes | Ingestion | One `messages` row; later emails for the same post id are recognised as duplicates and dropped |
 | Repost: same item offered again later | No - new id each time | `UnifiedDigestService` content key | One digest card, and one immediate mail, for the set; both remain live posts on the site |
 
-### Cross-posts: one message, many groups
+### Cross-posts: one message, one reach
 
 The first email for a post id creates the message as usual. A later email carrying a post
-id we already hold does **not** create a second message - `attachGroupToTnMessage()` adds
-a `messages_groups` row to the existing one, along with that group's own
-`messages_history` and `logs` rows. Per-message work (the `messages_items` link, the TN
-image attachments) is not repeated.
-
-This makes a TN cross-post structurally identical to a Freegle-native one, which matters
-because everything downstream already collapses on `msgid` - `isochrone/message.go` uses
-`DISTINCT ms.msgid` for the browse feed and `COUNT(DISTINCT ms.msgid)` for the navbar
-badge. No read-side special-casing is needed, and none should be added.
+id we already hold does **not** create a second message and needs nothing attached to it:
+the message already has one location and one reach polygon, so it already covers whichever
+TN area the later email names. The later email is simply recognised as a duplicate and
+dropped. Per-message work (the `messages_items` link, the TN image attachments) is not
+repeated for it.
 
 Two emails for one post id arriving together can both pass the lookup and both create a
 message. No lock is used to prevent that. Each insert autocommits, so id order is commit
 order: whichever row got the higher id was written after the lower one had committed, and
-sees it on the check straight after its own insert. That one is soft-deleted and its group
-attached to the winner, so a single message is left. This holds across cluster nodes
-because it only reads committed rows - unlike `GET_LOCK`, which Galera does not
-replicate and which would only appear to work while writes happen to be pinned to one
-node.
+sees it on the check straight after its own insert. That one is soft-deleted, so a single
+message is left. This holds across cluster nodes because it only reads committed rows -
+unlike `GET_LOCK`, which Galera does not replicate and which would only appear to work
+while writes happen to be pinned to one node.
 
 There is deliberately no unique index on `messages.tnpostid`. It cannot be added while
 duplicates remain, and there are a great many: ~656k sets covering ~1.87M live messages,
-up to 30 copies each.
-
-Before this, each email created its own message, so one item became N messages sharing
-only a post id - each with its own `messages_spatial` and `rippling_reach` rows, and so
-shown once per copy to anyone whose reach or membership covered more than one of the
-groups (Discourse 9808/689).
+up to 30 copies each. `tn:merge-crossposts` (below) is what collapses the old ones.
 
 ### Reposts: content, not id
 
@@ -1582,7 +1556,7 @@ excluded from rippling (below).
 ### Copies and mail
 
 A member is mailed **once per item**, not once per message. That distinction matters because
-one item can exist as several messages: a hand cross-post to two groups, a repost, or a
+one item can exist as several messages: a hand cross-post to two TN areas, a repost, or a
 TrashNothing set that predates the merge above.
 
 The rule is the daily digest's, called rather than restated. `itemSiblingMsgids()` groups
@@ -1591,7 +1565,7 @@ messages using `getDeduplicationKey()` and `bodiesMatch()`, the same two functio
 
 | Path | What it mails | How it knows the member has had it |
 |------|---------------|------------------------------------|
-| `processGroupImmediate()` - non-rippling posts, per-group cursor | one message | `rippling_reach_notified`, read across every copy of the item |
+| the immediate-send path for a post's first tick, per-recipient cursor | one message | `rippling_reach_notified`, read across every copy of the item |
 | `mailNewlyReachedForPost()` - rippling posts, reach-gated | one message | the same ledger, in the recipient query |
 | `mailPostToUsers()` - first-reply scouting | one message | the same ledger, in `spoolPostToRecipients()` |
 | daily digest and daily push | a roll-up | `deduplicatePosts()` within one send, the member's cursor across sends |
@@ -1608,16 +1582,36 @@ distance slider - treat every copy of it alike.
 
 ### Copies and rippling
 
-A message sharing its post id with another live message does not ripple into new groups.
-Each copy would otherwise ripple on its own account, so one item would reach people once
-per copy. The check is self-limiting: once a set is collapsed there is no other live
+A message sharing its post id with another live message does not get its own reach.
+Each copy would otherwise build its own reach polygon, so one item would grow its area
+once per copy. The check is self-limiting: once a set is collapsed there is no other live
 message to match, and the post ripples like any other.
 
-### Groups Table
+### Partner Areas Table
+
+`partner_areas` is the one surviving trace of "communities" in the schema, and it exists
+only for TrashNothing:
+
 ```sql
-groups.ontn        TINYINT  -- Always 1 for Freegle communities: every community is on TN
-groups.onlovejunk  TINYINT  -- Whether offers go to LoveJunk (default: 1)
+partner_areas.id          INT
+partner_areas.nameshort   VARCHAR   -- short name, used in the -g{id} address suffix
+partner_areas.namefull    VARCHAR
+partner_areas.lat         DECIMAL
+partner_areas.lng         DECIMAL
+partner_areas.polyindex   GEOGRAPHY -- the area's polygon
 ```
+
+There is nothing per-area to switch on or off.
+
+#### What partner requests still see
+
+TN files each post under one of its groups from the `groups` array on the message, so any
+request carrying a valid partner key (`GET /api/changes?partner=`, `GET /api/messages?partner=`,
+a single fetch with `partner=`) still gets `groups: [{groupid, nameshort}]` on every message
+item, derived at response time in the `partner` package: the smallest `partner_areas` polygon
+containing the post's location, else the nearest within 20 miles, else an empty array. The
+`groupid` is the `partner_areas` id, which is the old group id, so TN's mapping is unchanged.
+Requests without a partner key never carry the field; users and ratings entries never did.
 
 ### Ratings Table
 ```sql
@@ -1743,13 +1737,13 @@ Responses/Chats synced bidirectionally
 
 ## Key File References
 
-TN user identification, message parsing, LoveJunk integration, daily sync and the memberships API originally lived in the legacy V1 PHP implementation (retired). Daily sync now runs via `iznik-batch`'s `TrashNothing\TNSyncCommand`; TN-aware routes (message-by-TN-post-id, partner-key auth for group join/leave) live in `iznik-server-go`.
+TN user identification, message parsing, LoveJunk integration, daily sync and the memberships API originally lived in the legacy V1 PHP implementation (retired). Daily sync now runs via `iznik-batch`'s `TrashNothing\TNSyncCommand`; TN-aware routes (message-by-TN-post-id, partner-key auth for member creation and location seeding) live in `iznik-server-go`.
 
 | Component | File Path |
 |-----------|-----------|
-| ModTools member display | `iznik-nuxt3-modtools/modtools/components/ModMember.vue` |
-| Message history | `iznik-nuxt3-modtools/components/MessageHistory.vue` |
-| Chat message parsing | `iznik-nuxt3-modtools/components/ChatMessageText.vue` |
+| ModTools member display | `iznik-nuxt3/modtools/components/ModMember.vue` |
+| Message history | `iznik-nuxt3/components/MessageHistory.vue` |
+| Chat message parsing | `iznik-nuxt3/components/ChatMessageText.vue` |
 
 ## Configuration
 
@@ -1762,8 +1756,7 @@ define('LOVE_JUNK_API', '...'); // LoveJunk API endpoint
 define('LOVE_JUNK_SECRET', '...'); // LoveJunk API secret
 ```
 
-### Group Settings
+### Partner Area Settings
 
-Per-group TN integration can be controlled via:
-- `groups.ontn` - Always on for Freegle communities. It is not a moderator setting; PATCH /group ignores it
-- `groups.onlovejunk` - Whether offers are sent to LoveJunk
+Which areas TrashNothing knows about is the `partner_areas` table above. There is no
+per-area setting any more.

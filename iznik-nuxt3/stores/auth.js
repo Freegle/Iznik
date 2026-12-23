@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia'
 import { SocialLogin } from '@capgo/capacitor-social-login'
 import { LoginError, SignUpError } from '~/api/APIErrors'
-import { isBannedFailure } from '~/api/bannedFailure'
 import { asLockdownError, runLockdownAware } from '~/api/lockdownConflict'
 import {
   abortAllPendingRequests,
@@ -17,7 +16,6 @@ import {
 } from '~/composables/useSettingsTelemetry'
 import { useComposeStore } from '~/stores/compose'
 import { useChatDraftStore } from '~/stores/chatdraft'
-import { useGroupStore } from '~/stores/group'
 import api from '~/api'
 import { useMobileStore } from '@/stores/mobile'
 import { useMiscStore } from '~/stores/misc'
@@ -28,10 +26,6 @@ import {
   restoreSessionFromDevice,
   saveSessionForRestore,
 } from '~/composables/useSessionRestore'
-
-// Why a member joins a group, as PUT /memberships accepts it from the member themselves
-// (addedorigin.fromClient in iznik-server-go).
-export const JOIN_ORIGINS = ['manual', 'posted', 'replied', 'signup']
 
 // How many 100ms retries we give the Google script before accepting that it is
 // not coming. Five seconds is well past a normal load, and stopping matters:
@@ -66,7 +60,6 @@ export const useAuthStore = defineStore('auth', {
     // persisted). Lets boot code skip redundant refetches on layout swaps.
     userFetchedAt: 0,
     user: null,
-    groups: [],
     loggedInEver: false,
     userlist: [],
     loginType: null,
@@ -364,8 +357,7 @@ export const useAuthStore = defineStore('auth', {
     },
     async login(params) {
       try {
-        // Tell the server if this is a ModTools login so it can auto-confirm
-        // group affiliation for Owners.
+        // Tell the server if this is a ModTools login.
         const miscStore = useMiscStore()
         if (miscStore.modtools) {
           params.modtools = true
@@ -483,7 +475,6 @@ export const useAuthStore = defineStore('auth', {
     async fetchUser() {
       // We're so vain, we probably think this call is about us.
       let me = null
-      let groups = null
       let serverError = false
 
       // Use V2 API (Go backend) - GET /session returns {me, groups, work, discourse, ...}
@@ -518,24 +509,6 @@ export const useAuthStore = defineStore('auth', {
             // Attach emails to the user object for client code that accesses user.emails.
             me.emails = sessionData.emails || []
 
-            groups = sessionData.groups || []
-
-            // Fetch full group details for each membership. The session response
-            // only returns membership-specific data (groupid, role, etc.) - group
-            // details (name, type, region, bbox) come from the cached group store.
-            if (groups.length > 0) {
-              const groupStore = useGroupStore()
-
-              // Deliberately not awaited: session resolution (and therefore
-              // first paint, which the layouts gate on fetchUser) must not
-              // wait for full group details - they fill in reactively.
-              Promise.resolve(
-                groupStore.fetchBatch(groups.map((g) => g.groupid))
-              ).catch((e) => {
-                console.log('Group batch fetch failed', e?.message)
-              })
-            }
-
             // Update JWT/persistent if returned (session refresh).
             if (sessionData.jwt) {
               this.setAuth(
@@ -569,13 +542,6 @@ export const useAuthStore = defineStore('auth', {
       }
 
       if (me) {
-        if (groups && groups.length) {
-          this.groups = groups
-        } else {
-          // We asked for groups but got none, so we're not a member of any.
-          this.groups = []
-        }
-
         // Set the user, which will trigger various re-rendering if we were required to be logged in.
         this.setUser(me)
         this.userFetchedAt = Date.now()
@@ -689,51 +655,6 @@ export const useAuthStore = defineStore('auth', {
         }
       })
     },
-    async setGroup(params, nofetch) {
-      await this.$api.memberships.update(params)
-
-      if (!nofetch) {
-        await this.fetchUser()
-      }
-    },
-    async leaveGroup(userid, groupid) {
-      await this.$api.memberships.leaveGroup({
-        userid,
-        groupid,
-      })
-      await this.fetchUser()
-      return this.user
-    },
-    // origin says why they are joining: one of JOIN_ORIGINS, the values the server accepts
-    // from a member. Anything else is a caller's mistake, refused here rather than stored as a
-    // wrong reason. manual is still sent for an API from before origin, which reads true as
-    // manual and false as replied.
-    async joinGroup(userid, groupid, origin) {
-      if (!JOIN_ORIGINS.includes(origin)) {
-        throw new Error(
-          `joinGroup: origin must be one of ${JOIN_ORIGINS.join(', ')}, not ${origin}`
-        )
-      }
-
-      try {
-        await this.$api.memberships.joinGroup({
-          userid,
-          groupid,
-          origin,
-          manual: origin === 'manual',
-        })
-      } catch (e) {
-        // A banned member's own join is refused server-side (403 "Failed - banned").
-        // Swallow it silently: we don't reveal the ban to them, we just don't join.
-        // Anything else is a real error and must propagate.
-        if (isBannedFailure(e)) {
-          return this.user
-        }
-        throw e
-      }
-      await this.fetchUser()
-      return this.user
-    },
     async savePushId() {
       const mobileStore = useMobileStore()
       let dbg = null
@@ -834,19 +755,6 @@ export const useAuthStore = defineStore('auth', {
         params.id2,
         params.reason
       )
-    },
-  },
-  getters: {
-    member: (state) => (id) => {
-      if (state.user) {
-        for (const group of state.groups) {
-          if (parseInt(group.groupid) === parseInt(id)) {
-            return group.role
-          }
-        }
-      }
-
-      return false
     },
   },
 })

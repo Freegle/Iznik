@@ -16,13 +16,11 @@ import (
 
 func TestCreateImageAttachment(t *testing.T) {
 	prefix := uniquePrefix("CreateImage")
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
 	_, token := CreateTestSession(t, userID)
 
 	// Create a message to attach the image to (foreign key on messages_attachments.msgid).
-	msgID := CreateTestMessage(t, userID, groupID, "Image test "+prefix, 55.9533, -3.1883)
+	msgID := CreateTestMessage(t, userID, "Image test "+prefix, 55.9533, -3.1883)
 
 	body := fmt.Sprintf(`{"externaluid":"freegletusd-test-%s","imgtype":"Message","msgid":%d,"externalmods":{"rotate":90}}`, prefix, msgID)
 	req := httptest.NewRequest("POST", "/api/image?jwt="+token, strings.NewReader(body))
@@ -41,9 +39,7 @@ func TestCreateImageAttachment(t *testing.T) {
 
 func TestCreateImageAttachmentWithParent(t *testing.T) {
 	prefix := uniquePrefix("CreateImageParent")
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
 	_, token := CreateTestSession(t, userID)
 
 	// Create a community event to use as parent.
@@ -74,10 +70,8 @@ func TestCreateImageNoAuth(t *testing.T) {
 	// let anyone deface another user's post. (Unlinked pre-signup uploads with no parent id are
 	// still allowed - see TestCreateImageNoAuthUnlinked.)
 	prefix := uniquePrefix("CreateImageNoAuth")
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, userID, groupID, "NoAuth test "+prefix, 55.9533, -3.1883)
+	msgID := CreateTestMessage(t, userID, "NoAuth test "+prefix, 55.9533, -3.1883)
 
 	body := fmt.Sprintf(`{"externaluid":"freegletusd-test-noauth-%s","imgtype":"Message","msgid":%d}`, prefix, msgID)
 	req := httptest.NewRequest("POST", "/api/image", strings.NewReader(body))
@@ -119,10 +113,8 @@ func TestCreateImageNoAuthUnlinked(t *testing.T) {
 // user's existing message.
 func TestCreateImageCrossUserDenied(t *testing.T) {
 	prefix := uniquePrefix("CreateImageCross")
-	groupID := CreateTestGroup(t, prefix)
 	ownerID := CreateTestUser(t, prefix+"owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, ownerID, groupID, "Cross test "+prefix, 55.9533, -3.1883)
+	msgID := CreateTestMessage(t, ownerID, "Cross test "+prefix, 55.9533, -3.1883)
 
 	attackerID := CreateTestUser(t, prefix+"attacker", utils.SYSTEMROLE_USER)
 	_, token := CreateTestSession(t, attackerID)
@@ -254,13 +246,11 @@ func TestCreateImageInvalidType(t *testing.T) {
 
 func TestCreateImageDefaultType(t *testing.T) {
 	prefix := uniquePrefix("CreateImageDefault")
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
 	_, token := CreateTestSession(t, userID)
 
 	// Create a message (default type is Message, so needs valid msgid).
-	msgID := CreateTestMessage(t, userID, groupID, "Default type test "+prefix, 55.9533, -3.1883)
+	msgID := CreateTestMessage(t, userID, "Default type test "+prefix, 55.9533, -3.1883)
 
 	// No imgtype - should default to Message.
 	body := fmt.Sprintf(`{"externaluid":"freegletusd-test-default-%s","msgid":%d}`, prefix, msgID)
@@ -278,13 +268,11 @@ func TestCreateImageDefaultType(t *testing.T) {
 
 func TestRotateImage(t *testing.T) {
 	prefix := uniquePrefix("RotateImage")
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
 	_, token := CreateTestSession(t, userID)
 
 	// Create a message for the image attachment.
-	msgID := CreateTestMessage(t, userID, groupID, "Rotate test "+prefix, 55.9533, -3.1883)
+	msgID := CreateTestMessage(t, userID, "Rotate test "+prefix, 55.9533, -3.1883)
 
 	// First create an image.
 	createBody := fmt.Sprintf(`{"externaluid":"freegletusd-test-rotate-%s","imgtype":"Message","msgid":%d}`, prefix, msgID)
@@ -416,10 +404,8 @@ func TestImageParentOfUnattachedPhoto(t *testing.T) {
 
 func TestImageParentOfAttachedPhotoAndMissingRow(t *testing.T) {
 	prefix := uniquePrefix("ParentOfAttached")
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, userID, groupID, "ParentOf test "+prefix, 55.9533, -3.1883)
+	msgID := CreateTestMessage(t, userID, "ParentOf test "+prefix, 55.9533, -3.1883)
 	_, token := CreateTestSession(t, userID)
 
 	req := httptest.NewRequest("POST", "/api/image?jwt="+token, strings.NewReader(
@@ -451,37 +437,12 @@ func TestRotateUnattachedImageBeforeSignup(t *testing.T) {
 	assert.Equal(t, fiber.StatusOK, rotateImage(t, "", imageID))
 }
 
-func TestRotateAttachedImageOfAnotherUserRefused(t *testing.T) {
-	// Once a photo belongs to a post, only the post's owner may rotate it.
-	prefix := uniquePrefix("RotateOthers")
-	groupID := CreateTestGroup(t, prefix)
-	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, ownerID, groupID, "RotateOthers test "+prefix, 55.9533, -3.1883)
-	_, ownerToken := CreateTestSession(t, ownerID)
-
-	req := httptest.NewRequest("POST", "/api/image?jwt="+ownerToken, strings.NewReader(
-		fmt.Sprintf(`{"externaluid":"freegletusd-rotate-others-%s","imgtype":"Message","msgid":%d}`, prefix, msgID)))
-	req.Header.Set("Content-Type", "application/json")
-	resp, _ := getApp().Test(req)
-	var result map[string]interface{}
-	json.Unmarshal(rsp(resp), &result)
-	imageID := uint64(result["id"].(float64))
-
-	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
-	_, otherToken := CreateTestSession(t, otherID)
-
-	assert.Equal(t, fiber.StatusForbidden, rotateImage(t, otherToken, imageID))
-}
-
 func TestRotateImageNoAuth(t *testing.T) {
 	// SECURITY: rotating an image now requires authentication and ownership - an anonymous
 	// caller may not rotate (deface) an existing image.
 	prefix := uniquePrefix("RotateNoAuth")
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, userID, groupID, "RotateNoAuth test "+prefix, 55.9533, -3.1883)
+	msgID := CreateTestMessage(t, userID, "RotateNoAuth test "+prefix, 55.9533, -3.1883)
 
 	// Create an image first (with auth for setup).
 	_, token := CreateTestSession(t, userID)
@@ -503,4 +464,25 @@ func TestRotateImageNoAuth(t *testing.T) {
 
 	rotateResp, _ := getApp().Test(rotateReq)
 	assert.Equal(t, fiber.StatusUnauthorized, rotateResp.StatusCode)
+}
+
+func TestRotateAttachedImageOfAnotherUserRefused(t *testing.T) {
+	// Once a photo belongs to a post, only the post's owner may rotate it.
+	prefix := uniquePrefix("RotateOthers")
+	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
+	msgID := CreateTestMessage(t, ownerID, "RotateOthers test "+prefix, 55.9533, -3.1883)
+	_, ownerToken := CreateTestSession(t, ownerID)
+
+	req := httptest.NewRequest("POST", "/api/image?jwt="+ownerToken, strings.NewReader(
+		fmt.Sprintf(`{"externaluid":"freegletusd-rotate-others-%s","imgtype":"Message","msgid":%d}`, prefix, msgID)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req)
+	var result map[string]interface{}
+	json.Unmarshal(rsp(resp), &result)
+	imageID := uint64(result["id"].(float64))
+
+	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
+	_, otherToken := CreateTestSession(t, otherID)
+
+	assert.Equal(t, fiber.StatusForbidden, rotateImage(t, otherToken, imageID))
 }

@@ -6,8 +6,8 @@
  * percent wider than the fonts phones use), so a card that passes here passes on a phone.
  * docs/developers/reference/ux-member-surveys.md.
  *
- * The questions are canned: the session says the member is old enough, trusted and in a community
- * that allows microvolunteering, and the microvolunteering API is answered from a queue of prompts
+ * The questions are canned: the session says the member is old enough and trusted, and the
+ * microvolunteering API is answered from a queue of prompts
  * this spec writes, so no row is needed in the database and the answers it posts are kept to be
  * checked, never stored.
  *
@@ -186,11 +186,26 @@ const tooTall = () =>
 // ---- the page ----
 
 /**
- * After the member is logged in: the session says they may be asked (an old account, a trusted one, in
- * a community that allows it), and the microvolunteering API is served from the queue. A POST is kept
- * in `posted` and answered as the real API does.
+ * After the member is logged in: the session says they may be asked (an old account and a trusted
+ * one), and the microvolunteering API is served from the queue. A POST is kept in `posted` and
+ * answered as the real API does.
  */
-async function installCannedApi(page, queue, posted, groupId) {
+async function installCannedApi(page, queue, posted) {
+  // The wrapper asks at most once an hour. The test fixture records a recent ask on every page
+  // load that has none, and the page's own store writes back what it has in memory, so a change
+  // made to storage on the open page does not last. This runs after the fixture's script on every
+  // load and makes the last ask an old one, so each page opened here is due to ask.
+  await page.addInitScript(() => {
+    try {
+      const misc = JSON.parse(localStorage.getItem('misc') || '{}') || {}
+      misc.vals = misc.vals || {}
+      misc.vals.microvolunteeringlastask = '2020-01-01T00:00:00.000Z'
+      localStorage.setItem('misc', JSON.stringify(misc))
+    } catch {
+      // No storage: the wrapper has no memory of an ask either.
+    }
+  })
+
   await page.route(
     (url) => url.pathname.endsWith('/session'),
     async (route) => {
@@ -206,22 +221,6 @@ async function installCannedApi(page, queue, posted, groupId) {
         body.me.added = '2020-01-01T00:00:00Z'
         body.me.trustlevel = 'Basic'
       }
-      const groups = Array.isArray(body.groups) ? body.groups : []
-      if (!groups.length) {
-        groups.push({
-          groupid: groupId || 1,
-          role: 'Member', // role-literal-ok: Playwright runs without the app source, so it cannot import constants.js
-          emailfrequency: 24,
-          eventsallowed: 1,
-          volunteeringallowed: 1,
-          configid: null,
-          added: '2020-01-01 00:00:00',
-        })
-      }
-      groups.forEach((g) => {
-        g.microvolunteeringallowed = 1
-      })
-      body.groups = groups
       return route.fulfill({ response, json: body })
     }
   )
@@ -254,19 +253,6 @@ async function openMessagePage(page, testEnv) {
     offer,
     'the seeded test offer is missing from the test environment, so there is no message page to open'
   ).toBeTruthy()
-  // The wrapper asks at most once an hour; take that memory out of the persisted store.
-  await page.evaluate(() => {
-    try {
-      const raw = localStorage.getItem('misc')
-      if (raw) {
-        const misc = JSON.parse(raw)
-        if (misc && misc.vals) delete misc.vals.microvolunteeringlastask
-        localStorage.setItem('misc', JSON.stringify(misc))
-      }
-    } catch {
-      // Nothing stored yet: nothing to remove.
-    }
-  })
   await page.gotoAndVerify(`/message/${offer}`, {
     waitUntil: 'domcontentloaded',
   })
@@ -456,12 +442,7 @@ test.describe('The member question card on a phone', () => {
     await loginViaHomepage(page, testEnv.user.email, PASSWORD)
     const posted = []
     const queue = [...prompts]
-    await installCannedApi(
-      page,
-      queue,
-      posted,
-      testEnv.group && testEnv.group.id
-    )
+    await installCannedApi(page, queue, posted)
     await openMessagePage(page, testEnv)
     return { posted, queue }
   }
@@ -891,12 +872,7 @@ test.describe('The member question card on a phone', () => {
     await page.setViewportSize(BIG)
     await loginViaHomepage(page, testEnv.mod.email, PASSWORD)
     const posted = []
-    await installCannedApi(
-      page,
-      [heavy, reveal],
-      posted,
-      testEnv.group && testEnv.group.id
-    )
+    await installCannedApi(page, [heavy, reveal], posted)
     await openMessagePage(page, testEnv)
 
     await waitForCard(page, heavy)

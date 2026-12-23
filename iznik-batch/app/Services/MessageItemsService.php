@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Message;
 use App\Support\ItemMatchKey;
 use App\Support\ItemName;
 use Illuminate\Support\Facades\DB;
@@ -75,17 +76,15 @@ class MessageItemsService
             ->limit($limit)
             ->pluck('messages.subject', 'messages.id');
 
-        $pending = DB::table('messages_groups')
-            ->join('messages', 'messages.id', '=', 'messages_groups.msgid')
-            ->leftJoin('messages_cleaned_items', 'messages_cleaned_items.msgid', '=', 'messages_groups.msgid')
+        $pending = DB::table('messages')
+            ->leftJoin('messages_cleaned_items', 'messages_cleaned_items.msgid', '=', 'messages.id')
             ->whereNull('messages_cleaned_items.id')
-            ->where('messages_groups.collection', 'Pending')
-            ->where('messages_groups.deleted', 0)
-            ->where('messages_groups.arrival', '>=', now()->subDays(self::PENDING_DAYS))
+            ->where('messages.collection', Message::COLLECTION_PENDING)
+            ->where('messages.arrival', '>=', now()->subDays(self::PENDING_DAYS))
             ->whereNull('messages.deleted')
             ->whereIn('messages.type', ['Offer', 'Wanted'])
             ->whereNotNull('messages.subject')
-            ->orderByDesc('messages_groups.arrival')
+            ->orderByDesc('messages.arrival')
             ->limit($limit)
             ->pluck('messages.subject', 'messages.id');
 

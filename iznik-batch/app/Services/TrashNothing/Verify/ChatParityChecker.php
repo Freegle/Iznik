@@ -502,7 +502,7 @@ class ChatParityChecker
     private function chatWouldMatch(array $row, ChatIngestPlan $plan): bool
     {
         if ($plan->chatType === ChatRoom::TYPE_USER2MOD) {
-            return $row['chat_type'] === ChatRoom::TYPE_USER2MOD && $row['user1'] === $plan->senderId && $row['group_id'] === $plan->groupId;
+            return $row['chat_type'] === ChatRoom::TYPE_USER2MOD && $row['user1'] === $plan->senderId;
         }
 
         $users = [$row['user1'], $row['user2']];

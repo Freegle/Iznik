@@ -6,19 +6,18 @@ namespace App\Support;
  * The sign-off on a moderator's message to a TrashNothing member.
  *
  * TrashNothing shows our mail to its members as coming from a Freegle user. The sender name
- * we give it ("{Group} Volunteers", or the moderator's name) is lost, so without this a member
- * can't tell a message from the community's moderators from one from another member. It goes
- * in the body, which TrashNothing does show.
+ * we give it is lost, so without this a member can't tell a message from Freegle's volunteers
+ * from one from another member. It goes in the body, which TrashNothing does show.
  */
 class TrashNothingSignOff
 {
-    public static function line(string $groupName): string
+    public static function line(string $name): string
     {
-        return 'From the volunteers who run ' . $groupName;
+        return 'From the volunteers who run ' . $name;
     }
 
-    public static function append(string $body, string $groupName): string
+    public static function append(string $body, string $name): string
     {
-        return rtrim($body) . "\n\n" . self::line($groupName);
+        return rtrim($body) . "\n\n" . self::line($name);
     }
 }

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-12
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/ChatNotificationService.php
@@ -32,7 +32,9 @@ Messages dated in the last 24 hours, and also any message that a **release event
 deliverable in the last 24 hours, however old it is: a held chat message approved by a moderator
 (the `Chat` / `Approved` log row), a released rippling hold, a released lockdown hold, and a
 reply question answered yes. Messages not yet deliverable (held for review, held by rippling,
-still processing) are left out.
+still processing) are left out. The exception is the warn-not-hold experiment: with
+`CHAT_WARN_NOT_HOLD` set, a message held for something in its text is mailed with a warning in
+place of the text (`App\Support\ChatWarnNotHold`, `ChatNotification::prepareMessage`).
 
 ## A message that is released late
 

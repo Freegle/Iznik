@@ -28,14 +28,14 @@ class UnifiedDigestRetryTest extends TestCase
 
     public function test_descriptor_captures_user_mode_and_posts(): void
     {
-        [$digest, $user, $group, $message] = $this->makeDigestWithContext();
+        [$digest, $user, $message] = $this->makeDigestWithContext();
 
         $descriptor = $digest->mailDescriptor();
 
         $this->assertSame($user->id, $descriptor['userid']);
         $this->assertSame(UnifiedDigestService::MODE_IMMEDIATE, $descriptor['mode']);
         $this->assertSame(
-            [['msgid' => $message->id, 'groups' => [$group->id]]],
+            [['msgid' => $message->id]],
             $descriptor['posts']
         );
         // Immediate digests have no "came and went" section.
@@ -50,15 +50,13 @@ class UnifiedDigestRetryTest extends TestCase
         // the whole section — the gap this guards against.
         $poster = $this->createTestUser();
         $recipient = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($recipient, $group);
 
-        $livePost = $this->createTestMessage($poster, $group);
-        $completedMessage = $this->createTestMessage($poster, $group);
+        $livePost = $this->createTestMessage($poster);
+        $completedMessage = $this->createTestMessage($poster);
 
         $digest = new UnifiedDigest(
             $recipient,
-            collect([['message' => $livePost, 'postedToGroups' => [$group->id]]]),
+            collect([['message' => $livePost]]),
             UnifiedDigestService::MODE_DAILY,
             collect(),
             collect([$completedMessage])
@@ -86,14 +84,12 @@ class UnifiedDigestRetryTest extends TestCase
         // A completed message deleted between send and retry must drop out of
         // the rebuilt section rather than blow up the rebuild.
         $user = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($user, $group);
-        $livePost = $this->createTestMessage($this->createTestUser(), $group);
+        $livePost = $this->createTestMessage($this->createTestUser());
 
         $rebuilt = UnifiedDigest::rebuildFromDescriptor([
             'userid' => $user->id,
             'mode' => UnifiedDigestService::MODE_DAILY,
-            'posts' => [['msgid' => $livePost->id, 'groups' => [$group->id]]],
+            'posts' => [['msgid' => $livePost->id]],
             'completed' => [999999999],
         ]);
 
@@ -106,7 +102,7 @@ class UnifiedDigestRetryTest extends TestCase
 
     public function test_rebuild_from_descriptor_reconstructs_equivalent_digest(): void
     {
-        [$digest, $user, $group, $message] = $this->makeDigestWithContext();
+        [$digest, $user, $message] = $this->makeDigestWithContext();
 
         $rebuilt = UnifiedDigest::rebuildFromDescriptor($digest->mailDescriptor());
 
@@ -115,93 +111,9 @@ class UnifiedDigestRetryTest extends TestCase
         $this->assertSame($user->id, $rebuilt->user->id);
         $this->assertSame($user->id, $rebuilt->mailDescriptor()['userid']);
         $this->assertSame(
-            [['msgid' => $message->id, 'groups' => [$group->id]]],
+            [['msgid' => $message->id]],
             $rebuilt->mailDescriptor()['posts']
         );
-    }
-
-    public function test_rebuild_reloads_group_sponsors_for_immediate(): void
-    {
-        // A durable retry used to construct with an empty sponsor Collection,
-        // so retried immediate digests shipped without sponsor credit. The
-        // rebuild must re-derive the post's group sponsors (V1 single-group
-        // scope).
-        $poster = $this->createTestUser();
-        $recipient = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($recipient, $group);
-        $message = $this->createTestMessage($poster, $group);
-
-        \Illuminate\Support\Facades\DB::table('groups_sponsorship')->insert([
-            'groupid' => $group->id,
-            'name' => 'Retry Sponsor',
-            'linkurl' => 'https://retry.example.com',
-            'imageurl' => 'https://retry.example.com/logo.png',
-            'tagline' => 'Still here on retry',
-            'startdate' => now()->subDay(),
-            'enddate' => now()->addMonth(),
-            'contactname' => 'R',
-            'contactemail' => 'r@example.com',
-            'amount' => 100,
-            'visible' => TRUE,
-        ]);
-
-        $rebuilt = UnifiedDigest::rebuildFromDescriptor([
-            'userid' => $recipient->id,
-            'mode' => UnifiedDigestService::MODE_IMMEDIATE,
-            'posts' => [['msgid' => $message->id, 'groups' => [$group->id]]],
-        ]);
-
-        $this->assertInstanceOf(UnifiedDigest::class, $rebuilt);
-
-        // sponsors is protected — read it via reflection.
-        $ref = new \ReflectionProperty(UnifiedDigest::class, 'sponsors');
-        $ref->setAccessible(true);
-        $sponsors = $ref->getValue($rebuilt);
-
-        $this->assertCount(1, $sponsors);
-        $this->assertEquals('Retry Sponsor', $sponsors->first()->name);
-    }
-
-    public function test_rebuild_uses_recipients_group_for_sponsors_on_cross_post(): void
-    {
-        // A cross-post to groups A and B; recipient is only a member of B.
-        // rebuildFromDescriptor must pick B for the sponsors lookup (not A).
-        $poster = $this->createTestUser();
-        $recipient = $this->createTestUser();
-        $groupA = $this->createTestGroup();
-        $groupB = $this->createTestGroup();
-        $this->createMembership($recipient, $groupB);
-        $message = $this->createTestMessage($poster, $groupA);
-
-        \Illuminate\Support\Facades\DB::table('groups_sponsorship')->insert([
-            'groupid' => $groupB->id,
-            'name' => 'GroupB Sponsor',
-            'linkurl' => 'https://groupb.example.com',
-            'imageurl' => 'https://groupb.example.com/logo.png',
-            'tagline' => 'GroupB sponsor',
-            'startdate' => now()->subDay(),
-            'enddate' => now()->addMonth(),
-            'contactname' => 'B',
-            'contactemail' => 'b@example.com',
-            'amount' => 100,
-            'visible' => TRUE,
-        ]);
-
-        $rebuilt = UnifiedDigest::rebuildFromDescriptor([
-            'userid' => $recipient->id,
-            'mode' => UnifiedDigestService::MODE_IMMEDIATE,
-            'posts' => [['msgid' => $message->id, 'groups' => [$groupA->id, $groupB->id]]],
-        ]);
-
-        $this->assertInstanceOf(UnifiedDigest::class, $rebuilt);
-
-        $ref = new \ReflectionProperty(UnifiedDigest::class, 'sponsors');
-        $ref->setAccessible(true);
-        $sponsors = $ref->getValue($rebuilt);
-
-        $this->assertCount(1, $sponsors);
-        $this->assertEquals('GroupB Sponsor', $sponsors->first()->name);
     }
 
     public function test_rebuild_returns_null_for_unknown_user(): void
@@ -209,7 +121,7 @@ class UnifiedDigestRetryTest extends TestCase
         $rebuilt = UnifiedDigest::rebuildFromDescriptor([
             'userid' => 999999999,
             'mode' => UnifiedDigestService::MODE_IMMEDIATE,
-            'posts' => [['msgid' => 1, 'groups' => [1]]],
+            'posts' => [['msgid' => 1]],
         ]);
 
         $this->assertNull($rebuilt);
@@ -222,7 +134,7 @@ class UnifiedDigestRetryTest extends TestCase
         $rebuilt = UnifiedDigest::rebuildFromDescriptor([
             'userid' => $user->id,
             'mode' => UnifiedDigestService::MODE_IMMEDIATE,
-            'posts' => [['msgid' => 999999999, 'groups' => [1]]],
+            'posts' => [['msgid' => 999999999]],
         ]);
 
         $this->assertNull($rebuilt);
@@ -234,23 +146,21 @@ class UnifiedDigestRetryTest extends TestCase
     }
 
     /**
-     * @return array{0: UnifiedDigest, 1: \App\Models\User, 2: \App\Models\Group, 3: \App\Models\Message}
+     * @return array{0: UnifiedDigest, 1: \App\Models\User, 2: \App\Models\Message}
      */
     private function makeDigestWithContext(): array
     {
         $poster = $this->createTestUser();
         $recipient = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($recipient, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $message = $this->createTestMessage($poster);
 
         $posts = collect([
-            ['message' => $message, 'postedToGroups' => [$group->id]],
+            ['message' => $message],
         ]);
 
         $digest = new UnifiedDigest($recipient, $posts, UnifiedDigestService::MODE_IMMEDIATE, collect());
 
-        return [$digest, $recipient, $group, $message];
+        return [$digest, $recipient, $message];
     }
 
     public function test_rebuilding_a_digest_for_a_retry_does_not_add_a_second_tracking_row(): void
@@ -271,16 +181,14 @@ class UnifiedDigestRetryTest extends TestCase
     {
         $poster = $this->createTestUser();
         $recipient = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($recipient, $group);
-        $kept = $this->createTestMessage($poster, $group);
-        $gone = $this->createTestMessage($poster, $group);
+        $kept = $this->createTestMessage($poster);
+        $gone = $this->createTestMessage($poster);
 
         $digest = new UnifiedDigest(
             $recipient,
             collect([
-                ['message' => $kept, 'postedToGroups' => [$group->id]],
-                ['message' => $gone, 'postedToGroups' => [$group->id]],
+                ['message' => $kept],
+                ['message' => $gone],
             ]),
             UnifiedDigestService::MODE_IMMEDIATE,
             collect()
@@ -291,7 +199,6 @@ class UnifiedDigestRetryTest extends TestCase
         // The first attempt was a while ago, and one of its posts has gone since.
         \Illuminate\Support\Facades\DB::table('email_tracking')->where('id', $firstId)
             ->update(['sent_at' => now()->subHours(20)]);
-        \Illuminate\Support\Facades\DB::table('messages_groups')->where('msgid', $gone->id)->delete();
         \Illuminate\Support\Facades\DB::table('messages')->where('id', $gone->id)->delete();
 
         $rebuilt = UnifiedDigest::rebuildFromDescriptor($digest->mailDescriptor());

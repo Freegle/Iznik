@@ -23,10 +23,10 @@ func TestPostMatchesSkipsADifferentItem(t *testing.T) {
 	const u1, u2 = uint64(95001), uint64(95002)
 
 	embedding.Global.SetEntries([]embedding.Entry{
-		{Msgid: srcID, Fromuser: u1, Groupid: 100, Msgtype: "Wanted", Lat: 51.5, Lng: -0.1, Subject: "Beer dispenser", Arrival: time.Now(), SubjectVec: base, ItemKey: "beer dispenser"},
-		{Msgid: sameID, Fromuser: u2, Groupid: 100, Msgtype: "Offer", Lat: 51.5, Lng: -0.1, Subject: "Home beer tap dispenser", Arrival: time.Now(), SubjectVec: near, ItemKey: "beer dispenser"},
-		{Msgid: otherID, Fromuser: u2, Groupid: 100, Msgtype: "Offer", Lat: 51.5, Lng: -0.1, Subject: "Water dispenser", Arrival: time.Now(), SubjectVec: near, ItemKey: "water dispenser"},
-		{Msgid: unknownID, Fromuser: u2, Groupid: 100, Msgtype: "Offer", Lat: 51.5, Lng: -0.1, Subject: "Dispenser", Arrival: time.Now(), SubjectVec: near},
+		{Msgid: srcID, Fromuser: u1, Msgtype: "Wanted", Lat: 51.5, Lng: -0.1, Subject: "Beer dispenser", Arrival: time.Now(), SubjectVec: base, ItemKey: "beer dispenser"},
+		{Msgid: sameID, Fromuser: u2, Msgtype: "Offer", Lat: 51.5, Lng: -0.1, Subject: "Home beer tap dispenser", Arrival: time.Now(), SubjectVec: near, ItemKey: "beer dispenser"},
+		{Msgid: otherID, Fromuser: u2, Msgtype: "Offer", Lat: 51.5, Lng: -0.1, Subject: "Water dispenser", Arrival: time.Now(), SubjectVec: near, ItemKey: "water dispenser"},
+		{Msgid: unknownID, Fromuser: u2, Msgtype: "Offer", Lat: 51.5, Lng: -0.1, Subject: "Dispenser", Arrival: time.Now(), SubjectVec: near},
 	})
 	defer embedding.Global.SetEntries(nil)
 
@@ -53,9 +53,9 @@ func TestVectorSearchPutsTheSameItemFirstAndFindsItAnyway(t *testing.T) {
 	query := makeTestVec(0.5)
 	const relatedID, sameID, farID = 854001, 854002, 854003
 	embedding.Global.SetEntries([]embedding.Entry{
-		{Msgid: relatedID, Groupid: 100, Msgtype: "Offer", Lat: 51.5, Lng: -0.1, Subject: "OFFER: Zimmer frame wheels", Arrival: time.Now(), SubjectVec: makeVecWithCosine(query, 0.95), ItemKey: "zimmer frame wheel"},
-		{Msgid: sameID, Groupid: 100, Msgtype: "Offer", Lat: 51.5, Lng: -0.1, Subject: "OFFER: Aluminium walker", Arrival: time.Now(), SubjectVec: makeVecWithCosine(query, 0.80), ItemKey: "walking frame"},
-		{Msgid: farID, Groupid: 100, Msgtype: "Offer", Lat: 51.5, Lng: -0.1, Subject: "OFFER: Rollator", Arrival: time.Now(), SubjectVec: makeAntiparallelVec(0.5), ItemKey: "walking frame"},
+		{Msgid: relatedID, Msgtype: "Offer", Lat: 51.5, Lng: -0.1, Subject: "OFFER: Zimmer frame wheels", Arrival: time.Now(), SubjectVec: makeVecWithCosine(query, 0.95), ItemKey: "zimmer frame wheel"},
+		{Msgid: sameID, Msgtype: "Offer", Lat: 51.5, Lng: -0.1, Subject: "OFFER: Aluminium walker", Arrival: time.Now(), SubjectVec: makeVecWithCosine(query, 0.80), ItemKey: "walking frame"},
+		{Msgid: farID, Msgtype: "Offer", Lat: 51.5, Lng: -0.1, Subject: "OFFER: Rollator", Arrival: time.Now(), SubjectVec: makeAntiparallelVec(0.5), ItemKey: "walking frame"},
 	})
 	defer embedding.Global.SetEntries(nil)
 
@@ -64,7 +64,7 @@ func TestVectorSearchPutsTheSameItemFirstAndFindsItAnyway(t *testing.T) {
 	embedding.SetSidecarURL(server.URL)
 	defer embedding.SetSidecarURL("")
 
-	results, _, err := message.VectorSearch("Walking frames", 10, nil, nil, "", 0, 0, 0, 0)
+	results, _, err := message.VectorSearch("Walking frames", 10, nil, "", 0, 0, 0, 0)
 	require.NoError(t, err)
 
 	order := make([]uint64, 0, len(results))
@@ -81,9 +81,8 @@ func TestVectorSearchPutsTheSameItemFirstAndFindsItAnyway(t *testing.T) {
 func TestStoreLoadsItemKeys(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("msgitems")
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	msgID := CreateTestMessage(t, userID, groupID, "Aluminium walking frame "+prefix, 51.5, -0.1)
+	msgID := CreateTestMessage(t, userID, "Aluminium walking frame "+prefix, 51.5, -0.1)
 	t.Cleanup(func() { db.Exec("DELETE FROM messages_cleaned_items WHERE msgid = ?", msgID) })
 
 	db.Exec("INSERT INTO messages_cleaned_items (msgid, item, itemkey) VALUES (?, 'walking frame', 'walking frame')", msgID)

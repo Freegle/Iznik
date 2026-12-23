@@ -22,8 +22,7 @@
           <nuxt-link no-prefetch to="/settings">Settings</nuxt-link>.
           <!-- eslint-disable-next-line-->
           We won't show your email address to any organisation outside Freegle,
-          and other freeglers won't see it (unless your community leaves Freegle
-          - see below).
+          and other freeglers won't see it.
         </p>
         <p>
           We show your name, profile picture and approximate location to other
@@ -166,7 +165,11 @@
         </p>
         <div class="privacy-page__delete-cta">
           <!-- eslint-disable-next-line -->
-          <nuxt-link no-prefetch to="/unsubscribe" class="privacy-page__delete-btn">
+          <nuxt-link
+            no-prefetch
+            to="/unsubscribe"
+            class="privacy-page__delete-btn"
+          >
             Unsubscribe / Delete my data
           </nuxt-link>
         </div>
@@ -190,13 +193,13 @@
           >.
         </p>
         <p>
-          If you signed up but never joined a community, and you haven't used
-          Freegle for six months, we remove your personal information
+          If you signed up but have never posted or chatted, and you haven't
+          used Freegle for six months, we remove your personal information
           automatically. Your name, email address, profile picture, saved
           addresses and login details are all deleted.
         </p>
         <p>
-          If you are a member of a community, we don't do this, so your posting
+          If you have posted or chatted, we don't do this, so your posting
           history stays intact and you can pick up where you left off by logging
           back in. We do stop emailing you after six months without a visit, and
           start again if you come back. You can remove your data at any time
@@ -208,14 +211,7 @@
           figures for how much has been reused stay accurate. That record can't
           be traced back to you.
         </p>
-        <h2>5. Communities leaving Freegle</h2>
-        <p>
-          Freegle communities may in theory choose to leave Freegle and move
-          somewhere else. This has never actually happened, but it's possible in
-          theory. If this happens then we will be in touch with you to discuss
-          what should happen to your details.
-        </p>
-        <h2>6. Legal Basis</h2>
+        <h2>5. Legal Basis</h2>
         <p>We operate under the legal basis of Legitimate Interest.</p>
         <h2>Got questions?</h2>
         <p>
@@ -235,6 +231,11 @@
         <h3>Change History</h3>
         <p>Here are the changes to this page.</p>
         <ul class>
+          <li>
+            22/12/2026: Section 4: automatic removal now depends on whether you
+            have posted or chatted. Remove the section on communities leaving
+            Freegle.
+          </li>
           <li>
             27/09/2026: Add section 2: during a security incident some messages
             may be held and a small number reviewed by our volunteers.

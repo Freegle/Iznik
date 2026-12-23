@@ -56,7 +56,7 @@ class RippleReplyService
      * while it has a non-'released' rippling row. Add `AND <this>` to the WHERE of any
      * query that decides whether to notify the poster of a chat message.
      *
-     * @param string $cmAlias the chat_messages alias/column to match on (e.g. 'chat_messages.id')
+     * @param  string  $cmAlias  the chat_messages alias/column to match on (e.g. 'chat_messages.id')
      */
     public static function deliveryGateSql(string $cmAlias = 'chat_messages.id'): string
     {
@@ -95,7 +95,7 @@ class RippleReplyService
         if ($lat === null || $lng === null) {
             return false;
         }
-        if (!$this->hasReach($msgid)) {
+        if (! $this->hasReach($msgid)) {
             return false;
         }
         $verdict = $this->reach->reachVerdict($msgid, $lat, $lng, $band);
@@ -108,7 +108,7 @@ class RippleReplyService
             return false;
         }
 
-        return !$this->qualifiesForFirstReplyPassthrough($msgid, $lat, $lng);
+        return ! $this->qualifiesForFirstReplyPassthrough($msgid, $lat, $lng);
     }
 
     /**
@@ -121,13 +121,13 @@ class RippleReplyService
      */
     public function qualifiesForFirstReplyPassthrough(int $msgid, float $lat, float $lng): bool
     {
-        if (!config('freegle.firstreply.enabled') || !config('freegle.firstreply.passthrough.enabled')) {
+        if (! config('freegle.firstreply.enabled') || ! config('freegle.firstreply.passthrough.enabled')) {
             return false;
         }
 
         // Trial arm: a post outside the rollout behaves exactly as it did before
         // any of this existed, which is what makes it a usable control.
-        if (!Rollout::includes($msgid)) {
+        if (! Rollout::includes($msgid)) {
             return false;
         }
 
@@ -136,7 +136,7 @@ class RippleReplyService
             return false;
         }
 
-        if (!$this->maxReach()->isWithinMaxReach($msgid, $lat, $lng)) {
+        if (! $this->maxReach()->isWithinMaxReach($msgid, $lat, $lng)) {
             return false;
         }
 
@@ -309,7 +309,7 @@ class RippleReplyService
      * post rather than once per held reply. The origin is only the fallback measure now;
      * the real one is the distance past the reach boundary.
      *
-     * @param array{lat:float,lng:float} $origin
+     * @param  array{lat:float,lng:float}  $origin
      */
     private function dueFrom(int $msgid, array $origin, Carbon $heldAt, ?float $lat, ?float $lng): Carbon
     {
@@ -404,7 +404,7 @@ class RippleReplyService
      */
     public function releaseDue(int $msgid): int
     {
-        if (!config('freegle.ripple.reply_delay.enabled', true)) {
+        if (! config('freegle.ripple.reply_delay.enabled', true)) {
             return 0;
         }
 
@@ -440,7 +440,7 @@ class RippleReplyService
             // Keep the stamp in step with the policy, so changing the config re-dates
             // rows that have not come off hold rather than leaving a stale promise.
             $stamped = $row->dueat === null ? null : Carbon::parse($row->dueat);
-            if ($stamped === null || !$stamped->equalTo($due)) {
+            if ($stamped === null || ! $stamped->equalTo($due)) {
                 DB::table('rippling_held_replies')->where('id', $row->id)
                     ->update(['dueat' => $due]);
             }
@@ -682,10 +682,10 @@ class RippleReplyService
         // latestmessage backwards.
         // keep-raw: GREATEST()/COALESCE() and a multi-table UPDATE...JOIN have no builder form.
         DB::update(
-            'UPDATE chat_rooms cr ' .
-            'JOIN rippling_held_replies rhr ON rhr.id = ? ' .
-            'JOIN chat_messages cm ON cm.id = rhr.chatmsgid ' .
-            'SET cr.latestmessage = GREATEST(COALESCE(cr.latestmessage, cm.date), cm.date) ' .
+            'UPDATE chat_rooms cr '.
+            'JOIN rippling_held_replies rhr ON rhr.id = ? '.
+            'JOIN chat_messages cm ON cm.id = rhr.chatmsgid '.
+            'SET cr.latestmessage = GREATEST(COALESCE(cr.latestmessage, cm.date), cm.date) '.
             'WHERE cr.id = rhr.chatid',
             [$ripplingRowId]
         );

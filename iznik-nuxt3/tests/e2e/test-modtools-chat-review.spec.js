@@ -130,7 +130,7 @@ test.describe('ModTools Chat Review', () => {
       timeout: timeouts.ui.appearance,
     })
     await expect(guidanceText).toBeVisible()
-    await expect(page.getByText(/Quicker Chat Review/i).first()).toBeVisible()
+    await expect(page.getByText(/Quicker Chat Review/i)).toHaveCount(0)
     await expect(page.getByText(/Add Moderator message/i)).toBeVisible()
     await expect(wikiLink).toHaveAttribute(
       'href',

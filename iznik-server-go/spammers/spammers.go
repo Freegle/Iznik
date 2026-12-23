@@ -172,10 +172,9 @@ func PostSpammer(c *fiber.Ctx) error {
 	hasSpamAdmin := auth.HasPermission(myid, auth.PERM_SPAM_ADMIN)
 
 	// Only admins or SpamAdmin users can add directly as Spammer/Whitelisted. Reporting as
-	// PendingAdd (which hides the member's ChitChat while it is open) is for moderators of
-	// any community, Support and Admin.
+	// PendingAdd (which hides the member's ChitChat while it is open) is for moderators, Support and Admin.
 	if !isAdmin && !hasSpamAdmin &&
-		(req.Collection != utils.SPAM_COLLECTION_PENDING_ADD || !auth.IsModOfAnyGroup(myid)) {
+		(req.Collection != utils.SPAM_COLLECTION_PENDING_ADD || !auth.IsModerator(myid)) {
 		return fiber.NewError(fiber.StatusForbidden, "Permission denied")
 	}
 

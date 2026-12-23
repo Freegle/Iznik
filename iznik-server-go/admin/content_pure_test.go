@@ -92,16 +92,16 @@ func TestCheckTestEmail(t *testing.T) {
 
 func TestContentOf(t *testing.T) {
 	// Nil pointers give empty strings, and Essential defaults true when absent.
-	got := contentOf(PostAdminRequest{GroupID: 5, Subject: "S", Text: "T"})
-	assert.Equal(t, emailContent{GroupID: 5, Subject: "S", Text: "T", Essential: true}, got)
+	got := contentOf(PostAdminRequest{Subject: "S", Text: "T"})
+	assert.Equal(t, emailContent{Subject: "S", Text: "T", Essential: true}, got)
 
 	got = contentOf(PostAdminRequest{
-		GroupID: 7, Subject: "S", Text: "T",
+		Subject: "S", Text: "T",
 		Mjml: sp("<mj-section/>"), CTA_Text: sp("Go"), CTA_Link: sp("https://x"),
 		Essential: bp(false), Template: sp("tpl"),
 	})
 	assert.Equal(t, emailContent{
-		GroupID: 7, Subject: "S", Text: "T", Mjml: "<mj-section/>", CTAText: "Go",
+		Subject: "S", Text: "T", Mjml: "<mj-section/>", CTAText: "Go",
 		CTALink: "https://x", Essential: false, Template: "tpl",
 	}, got)
 
@@ -111,7 +111,7 @@ func TestContentOf(t *testing.T) {
 
 func TestSignContentAndTokens(t *testing.T) {
 	t.Setenv("JWT_SECRET", "unit-test-secret")
-	content := emailContent{GroupID: 1, Subject: "S", Text: "T", Essential: true}
+	content := emailContent{Subject: "S", Text: "T", Essential: true}
 
 	// Deterministic for the same inputs.
 	a := signContent(10, content, 1000)

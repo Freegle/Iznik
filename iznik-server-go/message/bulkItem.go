@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/freegle/iznik-server-go/aiimage"
+	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
@@ -230,8 +231,13 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 
 	// A member registering their own interest is replying, so the reply rule applies and a refused member writes no
 	// interest row. A withdrawal and a giver recording interest for someone else are not replies.
-	if len(picked) > 0 && target == myid && ReplyRefused(db, target, req.ID) {
-		return fiber.NewError(fiber.StatusForbidden, "User banned from group")
+	if len(picked) > 0 && target == myid {
+		if ReplyRefused(db, target, req.ID) {
+			return fiber.NewError(fiber.StatusForbidden, "User banned from group")
+		}
+		if ReplyGateBlocks(db, target, req.ID) {
+			return fiber.NewError(ReplyGateStatus, ReplyGateMessage)
+		}
 	}
 
 	// Withdraw interest (keep the row for history). No chat room needed.
@@ -355,7 +361,7 @@ func handleBulkInterestState(c *fiber.Ctx, myid uint64, req PostMessageRequest) 
 	if msgid == 0 {
 		return fiber.NewError(fiber.StatusNotFound, "Item not found")
 	}
-	if fromuser != myid && !isModForMessage(db, myid, msgid) {
+	if fromuser != myid && !auth.IsModerator(myid) {
 		return fiber.NewError(fiber.StatusForbidden, "Not your post")
 	}
 
@@ -427,7 +433,7 @@ func handleBulkEditLink(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 	if fromuser == 0 {
 		return fiber.NewError(fiber.StatusNotFound, "Message not found")
 	}
-	if fromuser != myid && !isModForMessage(db, myid, req.ID) {
+	if fromuser != myid && !auth.IsModerator(myid) {
 		return fiber.NewError(fiber.StatusForbidden, "Not your post")
 	}
 

@@ -12,8 +12,8 @@ use Tests\TestCase;
 /**
  * The throttle in front of the TN API.
  *
- * TN rate-limits per API key. One tn:sync run calls /ratings, /user-changes,
- * /posts/all and /chat-messages with that key, and the chat parity and coverage
+ * TN rate-limits per API key. One tn:sync run calls /ratings, /user-changes
+ * and /chat-messages with that key, and the chat parity and coverage
  * checks read /chat-messages in processes of their own, so the throttle is only
  * worth anything if every syncer, in every process, shares it.
  */
@@ -193,10 +193,10 @@ class TrashNothingRateLimiterTest extends TestCase
         }
     }
 
-    public function test_ratings_and_user_changes_share_one_budget_with_the_posts_sync(): void
+    public function test_ratings_and_user_changes_share_one_budget(): void
     {
         // Both syncers must draw on the SAME limiter, so a ratings backlog
-        // cannot burn the whole budget and leave the posts sync taking 429s.
+        // cannot burn the whole budget and leave the other feeds taking 429s.
         Http::fake([
             '*/ratings*'      => Http::response(['ratings' => []], 200),
             '*/user-changes*' => Http::response(['changes' => []], 200),

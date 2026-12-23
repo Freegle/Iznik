@@ -20,17 +20,13 @@ func TestMessageReplies_AReportIsNotAReply(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("reportnotreply")
 
-	groupID := CreateTestGroup(t, prefix)
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
 	reporterID := CreateTestUser(t, prefix+"_reporter", utils.SYSTEMROLE_USER)
 	replierID := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
-	for _, id := range []uint64{posterID, reporterID, replierID} {
-		CreateTestMembership(t, id, groupID, utils.ROLE_MEMBER)
-	}
-	msgID := CreateTestMessage(t, posterID, groupID, "OFFER: report is not a reply", 51.5, -0.1)
+	msgID := CreateTestMessage(t, posterID, "OFFER: report is not a reply", 51.5, -0.1)
 
 	// The report, sent the way the site sends one.
-	volunteersChat := CreateTestChatRoom(t, reporterID, nil, &groupID, utils.CHAT_TYPE_USER2MOD)
+	volunteersChat := CreateTestChatRoom(t, reporterID, nil, utils.CHAT_TYPE_USER2MOD)
 	_, reporterToken := CreateTestSession(t, reporterID)
 	body, err := json.Marshal(map[string]interface{}{"message": "I'm reporting this post: possible scam", "refmsgid": msgID})
 	require.NoError(t, err)
@@ -56,7 +52,7 @@ func TestMessageReplies_AReportIsNotAReply(t *testing.T) {
 	// Real replies still show, including one from the member who also reported the post, and the row
 	// listed is the reply and not the report.
 	reply := func(from uint64) uint64 {
-		chat := CreateTestChatRoom(t, from, &posterID, nil, utils.CHAT_TYPE_USER2USER)
+		chat := CreateTestChatRoom(t, from, &posterID, utils.CHAT_TYPE_USER2USER)
 		db.Exec("INSERT INTO chat_messages (chatid, userid, message, type, date, refmsgid, reviewrequired, reviewrejected, processingrequired, processingsuccessful) "+
 			"VALUES (?, ?, 'Could I collect this?', ?, NOW(), ?, 0, 0, 0, 1)", chat, from, utils.CHAT_MESSAGE_INTERESTED, msgID)
 		var id uint64

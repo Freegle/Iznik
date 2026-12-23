@@ -671,7 +671,7 @@ describe('ModChatFooter', () => {
         'They keep getting an error'
       )
       const sent = wrapper.find('[data-test="refer-sent"]')
-      expect(sent.text()).toContain("your community's volunteers address")
+      expect(sent.text()).toContain('reply to you by email')
       expect(wrapper.find('[data-test="refer-case-link"]').exists()).toBe(false)
     })
 

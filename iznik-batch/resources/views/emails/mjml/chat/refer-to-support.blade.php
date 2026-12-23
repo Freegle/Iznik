@@ -15,12 +15,6 @@
             <td style="width: 110px; color: #666666;">Volunteer</td>
             <td>{{ $referrerName }} (#{{ $referrerId }})</td>
           </tr>
-          @if($groupName)
-          <tr>
-            <td style="color: #666666;">Community</td>
-            <td>{{ $groupName }}</td>
-          </tr>
-          @endif
           @if($memberName)
           <tr>
             <td style="color: #666666;">Member</td>

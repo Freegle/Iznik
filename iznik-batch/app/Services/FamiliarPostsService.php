@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Message;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -12,18 +13,17 @@ use Illuminate\Support\Facades\DB;
  * last lookback_days, and neither has rated the other down or blocked the chat. That is "talked to
  * each other recently, and it did not go badly". A rating up is not needed.
  *
- * Only members who could reply are named: an approved member of a community the post is approved on,
- * who has not already replied to it, with relevant mail allowed (the same consent as the matched-posts
- * mail). sendOurMails() and the caps are the command's.
+ * Only members who could reply are named: not banned, the post still approved, who have not already
+ * replied to it, with relevant mail allowed (the same consent as the matched-posts mail). sendOurMails()
+ * and the caps are the command's.
  *
  * docs/developers/reference/familiar-posts-email.md.
  */
 class FamiliarPostsService
 {
     /**
-     * New posts: Offers and Wanteds whose home community copy (not rippled in, never reposted) was
-     * approved in [from, to), or arrived then when no approval time is recorded. Still open: not
-     * deleted, no outcome, nothing promised.
+     * New posts: Offers and Wanteds (never reposted) approved in [from, to), or arrived then when no
+     * approval time is recorded. Still open: not deleted, no outcome, nothing promised.
      *
      * @return array<int, object{id: int, fromuser: int}>
      */
@@ -32,15 +32,12 @@ class FamiliarPostsService
         $f = $from->copy()->utc()->format('Y-m-d H:i:s');
         $t = $to->copy()->utc()->format('Y-m-d H:i:s');
 
-        return DB::table('messages_groups as mg')
-            ->join('messages as m', 'm.id', '=', 'mg.msgid')
-            ->where('mg.collection', 'Approved')
-            ->where('mg.deleted', 0)
-            ->where('mg.rippled_in', 0)
-            ->where('mg.autoreposts', 0)
+        return DB::table('messages as m')
+            ->where('m.collection', Message::COLLECTION_APPROVED)
+            ->where('m.autoreposts', 0)
             ->where(fn ($q) => $q
-                ->where(fn ($a) => $a->where('mg.approvedat', '>=', $f)->where('mg.approvedat', '<', $t))
-                ->orWhere(fn ($b) => $b->whereNull('mg.approvedat')->where('mg.arrival', '>=', $f)->where('mg.arrival', '<', $t)))
+                ->where(fn ($a) => $a->where('m.approvedat', '>=', $f)->where('m.approvedat', '<', $t))
+                ->orWhere(fn ($b) => $b->whereNull('m.approvedat')->where('m.arrival', '>=', $f)->where('m.arrival', '<', $t)))
             ->whereIn('m.type', ['Offer', 'Wanted'])
             ->whereNull('m.deleted')
             ->whereNotNull('m.fromuser')
@@ -92,11 +89,10 @@ class FamiliarPostsService
                 ->whereColumn('r2.ratee', 'cr.other')->where('r2.rating', 'Down'))
             ->whereNotExists(fn ($q) => $q->from('chat_roster as ro')->whereColumn('ro.chatid', 'cr.id')
                 ->where('ro.status', 'Blocked'))
-            // Could see the post and reply: an approved member of a community it is approved on.
-            ->whereExists(fn ($q) => $q->from('memberships as mm')
-                ->join('messages_groups as g', 'g.groupid', '=', 'mm.groupid')
-                ->whereColumn('mm.userid', 'cr.other')->where('mm.collection', 'Approved')
-                ->where('g.msgid', $msgid)->where('g.collection', 'Approved')->where('g.deleted', 0))
+            // Could see the post and reply: not banned, and the post is still approved.
+            ->whereNull('u.banned')
+            ->whereExists(fn ($q) => $q->from('messages as g')->where('g.id', $msgid)
+                ->where('g.collection', Message::COLLECTION_APPROVED)->whereNull('g.deleted'))
             // Has not replied to it already.
             ->whereNotExists(fn ($q) => $q->from('chat_messages as cm')->whereColumn('cm.userid', 'cr.other')
                 ->where('cm.refmsgid', $msgid))

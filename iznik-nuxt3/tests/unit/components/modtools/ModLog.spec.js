@@ -56,10 +56,6 @@ describe('ModLog', () => {
               '<span class="mod-log-user" :data-id="userid">{{ userid }}</span>',
             props: ['userid'],
           },
-          ModLogGroup: {
-            template: '<span class="mod-log-group">Group</span>',
-            props: ['logid', 'tag'],
-          },
           ModLogMessage: {
             template: '<span class="mod-log-message">Message</span>',
             props: ['logid', 'notext', 'tag'],
@@ -108,7 +104,6 @@ describe('ModLog', () => {
               props: ['cols', 'lg'],
             },
             ModLogUser: { template: '<span />', props: ['userid'] },
-            ModLogGroup: { template: '<span />', props: ['logid', 'tag'] },
             ModLogMessage: {
               template: '<span />',
               props: ['logid', 'notext', 'tag'],
@@ -229,18 +224,6 @@ describe('ModLog', () => {
         text: 'Manual',
       })
       expect(wrapperManual.text()).toContain('Clicked on Join button')
-
-      // Rippled text shows the rippling-specific reason, not the generic auto-join
-      const wrapperRippled = createWrapper({
-        id: 1,
-        type: 'Group',
-        subtype: 'Joined',
-        text: 'Rippled',
-      })
-      expect(wrapperRippled.text()).toContain(
-        'Joined automatically when their post rippled into this group'
-      )
-      expect(wrapperRippled.text()).not.toContain('when posting/replying')
 
       // A TrashNothing post placed in a group the poster did not choose
       const wrapperTnUnaddressed = createWrapper({

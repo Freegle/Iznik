@@ -32,7 +32,6 @@ class DescribesMemberContentEnumerationTest extends TestCase
     private const IMPLEMENTERS = [
         \App\Mail\Digest\UnifiedDigest::class,
         \App\Mail\Matched\MatchedPosts::class,
-        \App\Mail\Newsfeed\NewsfeedModNotifMail::class,
         \App\Mail\Newsfeed\NewsfeedDigestMail::class,
         \App\Mail\Notification\ChaseUpMail::class,
         \App\Mail\Message\AutoRepostWarning::class,
@@ -44,7 +43,6 @@ class DescribesMemberContentEnumerationTest extends TestCase
         \App\Mail\Newsfeed\ChitchatReportMail::class,
         \App\Mail\Chat\ChatNotification::class,
         \App\Mail\Message\DeadlineReached::class,
-        \App\Mail\Ripple\RippleIntroMail::class,
         \App\Mail\Stories\StoriesNewsletterMail::class,
         \App\Mail\Stories\StoriesToCentralMail::class,
         \App\Mail\Volunteering\VolunteeringDigestMail::class,
@@ -57,10 +55,6 @@ class DescribesMemberContentEnumerationTest extends TestCase
 
     private const EXEMPT = [
         \App\Mail\Servers\ServerSizingReportMail::class,
-        \App\Mail\Group\AlertNoMessagesMail::class,
-        \App\Mail\Group\BoundaryErrorMail::class,
-        \App\Mail\Group\ClosedGroupReminderMail::class,
-        \App\Mail\Group\CustomisationReminderMail::class,
         \App\Mail\Housekeeper\HousekeeperResultsMail::class,
         \App\Mail\LoveJunk\TnInvoiceMail::class,
         \App\Mail\Reengage\ReengageMail::class,
@@ -71,12 +65,8 @@ class DescribesMemberContentEnumerationTest extends TestCase
         \App\Mail\Session\UnsubscribedNotice::class,
         \App\Mail\Session\VerifyEmailMail::class,
         \App\Mail\Stories\AskMail::class,
-        \App\Mail\Chat\ChatReviewPendingMail::class,
         \App\Mail\AI\AIImageReviewDigestMail::class,
-        \App\Mail\Admin\ChaseAdminMail::class,
-        \App\Mail\Admin\ModNotifMail::class,
         \App\Mail\Alert\AlertMail::class,
-        \App\Mail\Birthday\BirthdayMail::class,
         \App\Mail\Charity\CharitySignupMail::class,
         \App\Mail\Deferrals\UnreadChatCatchUpMail::class,
         \App\Mail\Digest\DigestReplyNotice::class,
@@ -95,11 +85,7 @@ class DescribesMemberContentEnumerationTest extends TestCase
      * Class => the reason it carries member content but has no id threaded through yet.
      */
     private const KNOWN_GAPS = [
-        \App\Mail\Group\WelcomeReviewMail::class => "quotes a group's custom welcome text (groups.welcomemail), moderator-authored, no author id threaded through",
-        \App\Mail\Welcome\GroupWelcomeMail::class => 'same gap as WelcomeReviewMail - quotes groups.welcomemail, no author id threaded through',
-        \App\Mail\Chat\ChaseupModsMail::class => 'textSummary/chatUrl describe chat content in prose, no chatId threaded through',
         \App\Mail\Chat\ReferToSupportMail::class => "carries a moderator's free-text reason and the AI first pass about a member, to the Support mailbox only; it quotes no chat message, so there is no content id to check",
-        \App\Mail\Chat\ChatReviewSummaryMail::class => 'summary is prose built from chat content, no per-message ids threaded through',
         \App\Mail\Chat\SpamWarningMail::class => 'messageSubject is prose, no numeric message id threaded through',
         \App\Mail\CommunityNews\CommunityNewsMail::class => 'quotes a users_stories entry via CommunityNewsEmailService::pickStory(), neither story id nor author id threaded through',
     ];

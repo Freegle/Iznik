@@ -65,10 +65,9 @@ class IncomingMailCommand extends Command
             // Parse the email
             $parsed = $parser->parse($rawEmail, $sender, $recipient);
 
-            // Post-cutover: TN group posts are ingested via the API instead, so
-            // don't route them through the (frozen) email path. Archiving above
-            // already happened, which is what tn:verify-email-coverage checks
-            // against. See plans/tn-api-post-ingestion.md section S.2.
+            // After the chat cutover, a TN member's chat message is written from TN's chat feed
+            // instead, so it is not routed here as well. Archiving above already happened, which
+            // is what tn:verify-chat-coverage checks against.
             if ($routingGate->shouldSkipRouting($parsed)) {
                 if ($archivePath) {
                     $archiveService->recordOutcome($archivePath, TnEmailRoutingGate::OUTCOME_SKIPPED);

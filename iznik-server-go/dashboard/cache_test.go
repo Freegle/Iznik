@@ -15,32 +15,13 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestComponentCacheKey_SameScopeSameKeyRegardlessOfGroupOrder(t *testing.T) {
-	// resolveGroupIDs returns whatever order the DB hands back, so two loads by the same
-	// moderator must not miss the cache just because the rows came back differently.
-	a := componentCacheKey("UsersReplying", []uint64{7, 3, 91}, "2026-01-01", "2026-02-01", false)
-	b := componentCacheKey("UsersReplying", []uint64{91, 7, 3}, "2026-01-01", "2026-02-01", false)
-	assert.Equal(t, a, b)
-}
+func TestComponentCacheKey_ComponentAndRangeSeparate(t *testing.T) {
+	base := componentCacheKey("UsersReplying", "2026-01-01", "2026-02-01")
 
-func TestComponentCacheKey_DifferentGroupsDifferentKey(t *testing.T) {
-	// The important one: one moderator's groups must never key to another's.
-	a := componentCacheKey("UsersReplying", []uint64{1, 2}, "2026-01-01", "2026-02-01", false)
-	b := componentCacheKey("UsersReplying", []uint64{1, 3}, "2026-01-01", "2026-02-01", false)
-	assert.NotEqual(t, a, b)
-
-	// A subset must differ from its superset too.
-	c := componentCacheKey("UsersReplying", []uint64{1}, "2026-01-01", "2026-02-01", false)
-	assert.NotEqual(t, a, c)
-}
-
-func TestComponentCacheKey_ComponentRangeAndScopeAllSeparate(t *testing.T) {
-	base := componentCacheKey("UsersReplying", []uint64{1}, "2026-01-01", "2026-02-01", false)
-
-	assert.NotEqual(t, base, componentCacheKey("UsersPosting", []uint64{1}, "2026-01-01", "2026-02-01", false))
-	assert.NotEqual(t, base, componentCacheKey("UsersReplying", []uint64{1}, "2026-01-02", "2026-02-01", false))
-	assert.NotEqual(t, base, componentCacheKey("UsersReplying", []uint64{1}, "2026-01-01", "2026-02-02", false))
-	assert.NotEqual(t, base, componentCacheKey("UsersReplying", []uint64{1}, "2026-01-01", "2026-02-01", true))
+	assert.Equal(t, base, componentCacheKey("UsersReplying", "2026-01-01", "2026-02-01"))
+	assert.NotEqual(t, base, componentCacheKey("UsersPosting", "2026-01-01", "2026-02-01"))
+	assert.NotEqual(t, base, componentCacheKey("UsersReplying", "2026-01-02", "2026-02-01"))
+	assert.NotEqual(t, base, componentCacheKey("UsersReplying", "2026-01-01", "2026-02-02"))
 }
 
 func TestComponentTTL_WidensWithRange(t *testing.T) {
@@ -237,87 +218,6 @@ func TestCachedComponent_PanicReleasesWaiters(t *testing.T) {
 
 	assert.False(t, inflight, "panic must clear the in-flight marker")
 	assert.False(t, cached, "a panic must not be cached as an answer")
-}
-
-// A computation that outlives the caller's wait is not thrown away. The caller gets nothing this
-// time, the computation runs on, and its answer is cached for the next caller. A systemwide year
-// of UsersReplying takes longer than a request may wait; before this it was cut off at the
-// deadline every time, so it never finished and was never cached (Sentry GO-88).
-func TestCachedComponentWithin_SlowAnswerFinishesAfterTheCallerGivesUpAndIsCached(t *testing.T) {
-	resetComponentCache()
-	var calls int32
-	release := make(chan struct{})
-	compute := func() interface{} {
-		atomic.AddInt32(&calls, 1)
-		<-release
-		return "v"
-	}
-
-	start := time.Now()
-	first := cachedComponentWithin("slow-bg", time.Minute, 20*time.Millisecond, compute)
-	assert.Nil(t, first, "the caller that stopped waiting gets no answer")
-	assert.Less(t, time.Since(start), time.Second, "the caller stops waiting at its limit")
-
-	// A second caller while it is still running joins it rather than starting another, and
-	// also waits only up to its limit.
-	second := cachedComponentWithin("slow-bg", time.Minute, 20*time.Millisecond, compute)
-	assert.Nil(t, second)
-
-	close(release)
-	assert.Eventually(t, func() bool {
-		componentMu.Lock()
-		defer componentMu.Unlock()
-		_, cached := componentCache["slow-bg"]
-		return cached
-	}, 2*time.Second, 5*time.Millisecond, "the finished answer is cached")
-
-	third := cachedComponentWithin("slow-bg", time.Minute, 20*time.Millisecond, compute)
-	assert.Equal(t, "v", third)
-	assert.Equal(t, int32(1), atomic.LoadInt32(&calls), "one computation served all three")
-}
-
-// A panic in a background computation has no request handler above it. It must not take the
-// server down, and the callers waiting on it must be released with no answer.
-func TestCachedComponentWithin_PanicInTheBackgroundIsRecovered(t *testing.T) {
-	resetComponentCache()
-
-	got := cachedComponentWithin("boom-bg", time.Minute, time.Second, func() interface{} { panic("compute failed") })
-	assert.Nil(t, got)
-
-	assert.Eventually(t, func() bool {
-		componentMu.Lock()
-		defer componentMu.Unlock()
-		_, inflight := componentInflight["boom-bg"]
-		return !inflight
-	}, 2*time.Second, 5*time.Millisecond, "the in-flight marker is cleared")
-
-	componentMu.Lock()
-	_, cached := componentCache["boom-bg"]
-	componentMu.Unlock()
-	assert.False(t, cached, "a panic is not cached as an answer")
-}
-
-// Only so many slow computations may run at once; one that cannot get a slot in time does not run.
-func TestAcquireSlot_LimitsHowManyRunAtOnce(t *testing.T) {
-	slots := make(chan struct{}, 2)
-
-	release1, ok1 := acquireSlot(slots, 10*time.Millisecond)
-	_, ok2 := acquireSlot(slots, 10*time.Millisecond)
-	_, ok3 := acquireSlot(slots, 10*time.Millisecond)
-	assert.True(t, ok1)
-	assert.True(t, ok2)
-	assert.False(t, ok3, "a third has to wait, and gives up at its limit")
-
-	release1()
-	_, ok4 := acquireSlot(slots, 10*time.Millisecond)
-	assert.True(t, ok4, "a released slot can be taken again")
-}
-
-// A caller whose answer arrives inside its wait gets it straight away.
-func TestCachedComponentWithin_FastAnswerIsReturned(t *testing.T) {
-	resetComponentCache()
-	got := cachedComponentWithin("fast", time.Minute, time.Second, func() interface{} { return "v" })
-	assert.Equal(t, "v", got)
 }
 
 func TestSortedHappiness_OrdersByCountThenLabel(t *testing.T) {

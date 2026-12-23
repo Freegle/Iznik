@@ -3,7 +3,7 @@
 
   <mj-body background-color="#f0f0eb">
 
-    @include('emails.mjml.partials.header', ['title' => 'Community News'])
+    @include('emails.mjml.partials.header', ['title' => 'Freegle news near you'])
 
     {{-- Intro card --}}
     <mj-section mj-class="bg-green-light" padding="24px 0 20px">

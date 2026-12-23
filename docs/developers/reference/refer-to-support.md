@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-18
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - iznik-server-go/chat/chatroom.go
@@ -16,10 +16,9 @@ covers:
 
 # Refer to Support
 
-When a moderator refers a chat to Support, Support gets **one mail**. It comes from the volunteers
-address of the community the referral is for, says who referred which chat and why, and carries an
-AI **first pass**: a bounded investigation of the question the moderator is asking. Support replies
-by email, and the reply reaches that community's moderators as a normal chat in ModTools.
+When a moderator refers a chat to Support, Support gets **one mail**. It says who referred which chat
+and why, and carries an AI **first pass**: a bounded investigation of the question the moderator is
+asking. Support replies by email, and the reply goes to the moderator who asked.
 
 Nothing is stored about a referral except the queued task that carries it. There is no case, no
 thread in ModTools and no count of referrals waiting. This page is the whole flow across the Go API,
@@ -32,7 +31,7 @@ under "First pass on a referral". For moderators, see
 1. **Refer.** In ModTools, `ModChatFooter.vue` has Refer to Support, with an optional "What do you
    need help with?" box. It calls `POST /api/chatrooms` with `action: ReferToSupport` and the reason.
 2. **Queue.** `handleReferToSupport` in `iznik-server-go/chat/chatroom.go` checks the moderator may
-   refer the chat, chooses the community, and queues a `refer_to_support` row in `background_tasks`.
+   refer the chat, and queues a `refer_to_support` row in `background_tasks`.
    It answers at once. The reason is capped at 2000 characters.
 3. **First pass and mail.** `support:first-pass` (`iznik-batch/app/Console/Commands/Support/`) takes
    the task, asks the helper for the first pass (`FirstPassService`), and sends `ReferToSupportMail`
@@ -41,8 +40,7 @@ under "First pass on a referral". For moderators, see
    mail with support@ and info@ is read by the helper itself when it has the mailbox passwords
    (`UnconfiguredMailboxHistory` is the batch's "not set up" placeholder); see "Past mail with
    support" in [ai-support-helper.md](ai-support-helper.md#past-mail-with-support).
-4. **Reply.** Support replies to the mail. It goes to the community's volunteers address, which
-   the incoming mail code turns into a chat to that community's moderators.
+4. **Reply.** Support replies to the mail. It goes to the referring moderator's own email address.
 
 ## Who may refer, and a double-click
 
@@ -55,22 +53,11 @@ click, is a new referral and a new mail. The check compares a hash of the reason
 because the reason itself leaves the task once it is mailed. Two requests in the same instant can
 both get through, and Support then gets two mails.
 
-## Which community it comes from
+## Who it comes from and who it is about
 
-The mail is From and Reply-To `<nameshort>-volunteers@` the group domain, named "<Community>
-Volunteers". `referGroup` in `chatroom.go` chooses the community when the referral is queued:
+The mail comes from the no-reply address, and Reply-To is the referring moderator's own email.
 
-- **A member-to-mods chat** has a community of its own, and that is used.
-- **A member-to-member chat** has none. It is a community the referrer moderates that another
-  participant belongs to (approved memberships only), which is also what lets the referrer see the chat. With several: the
-  community of the latest post the chat is about, then one both participants belong to, then the
-  one a participant joined most recently.
-- **No community fits** (Support or Admin referring a chat outside their own communities, or a
-  community whose short name does not make an email address): the mail
-  comes from the no-reply address and Reply-To is the referrer's own email, so a reply still reaches
-  someone.
-
-The member the referral is about is chosen from the chat too: for a member-to-mods chat, the
+The member the referral is about is chosen from the chat: for a member-to-mods chat, the
 member; for a member-to-member chat, the participant who is not the referrer (none if the referrer
 is neither); for a chat between moderators, none. With no single member, the pass is chat-only.
 
@@ -79,7 +66,7 @@ is neither); for a chat between moderators, none. With no single member, the pas
 `ReferToSupportMail` is MJML (`emails/mjml/chat/refer-to-support.blade.php`), with a plain text part
 that says the same. It holds:
 
-- the referring volunteer, the community, the member and the chat, by name and id;
+- the referring volunteer, the member and the chat, by name and id;
 - the moderator's reason;
 - a button to the chat (`/support/refer/<chatid>`) and one to the member in Support Tools;
 - the first pass: the question, the answer, classification and confidence, open questions, a
@@ -89,7 +76,7 @@ that says the same. It holds:
 
 It **never holds what was said in the chat**. Support read that in ModTools, through the button, so
 member messages do not sit in the Support mailbox. The first pass is about a member and does go in
-the mail, and a reply by email can quote it to the volunteers address; this was a deliberate choice.
+the mail, and a reply by email can quote it to the moderator who asked; this was a deliberate choice.
 
 ## `support:first-pass`
 
@@ -171,8 +158,8 @@ prompt cache.
   pass runs more than a year old. Forgetting a member clears them on every run about that member,
   and takes the reason, its hash and any brief off a referral about them.
   The stored transcript has image bytes removed and is capped. No request or response body is logged.
-- **Nothing else.** The mail is in the Support mailbox. The task row keeps the chat, referrer,
-  member and community ids.
+- **Nothing else.** The mail is in the Support mailbox. The task row keeps the chat, referrer and
+  member ids.
 
 ## Settings
 
@@ -185,6 +172,6 @@ helper and the Go API need `USERDUMP_INTERNAL_KEY`, and both sides of the helper
 ## Tests
 
 `iznik-server-go/test/chat_test.go` (the `TestReferToSupport*` tests: who may refer, the task that is
-queued, the community chosen, the double-click), `iznik-batch/tests/Feature/Support/ReferToSupportTest.php`,
+queued, the double-click), `iznik-batch/tests/Feature/Support/ReferToSupportTest.php`,
 `claude-agent-sdk/first-pass.test.js`, and the Vitest specs for the refer modal and the refer page
 under `iznik-nuxt3/tests/unit/`.

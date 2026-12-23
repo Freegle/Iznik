@@ -16,6 +16,7 @@ import (
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/lockdown"
 	"github.com/freegle/iznik-server-go/log"
+	"github.com/freegle/iznik-server-go/microvolunteering"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/queue"
 	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
@@ -1150,15 +1151,58 @@ func canModifyPost(myid uint64, nfID uint64) bool {
 		return true
 	}
 
-	var modCount int64
-	db.Table("memberships").Where("userid = ? AND role IN (?, ?) AND collection = ?", myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER, utils.COLLECTION_APPROVED).Count(&modCount)
-
-	return modCount > 0
+	return auth.IsModerator(myid)
 }
 
 // canHidePost checks if a user can hide/unhide a newsfeed post.
 // Requires: isAdminOrSupport() OR member of "ChitChat Moderation" team.
 // This is stricter than canModifyPost - not all moderators can hide posts.
+// newsfeedReportQuorum is how many eligible members must report a ChitChat post before it is
+// hidden: the same rule as for a post (microvolunteering.ApprovalQuorum).
+const newsfeedReportQuorum = 2
+
+// hideOnReports hides a reported ChitChat post (reviewrequired) once newsfeedReportQuorum eligible
+// members have reported it, or at once when the reporter is a moderator, Support or a ChitChat
+// moderator. A report counts when its author is not the poster, is not banned or deleted, and is
+// not linked to the poster, as for posts (ReportResolutionService::eligibleReporters), and linked
+// accounts count once. When the
+// post is hidden the poster is told, once, through the batch.
+func hideOnReports(db *gorm.DB, reporter uint64, newsfeedid uint64) {
+	var poster uint64
+	db.Table("newsfeed").Select("COALESCE(userid, 0)").Where("id = ? AND reviewrequired = 0", newsfeedid).Scan(&poster)
+	if poster == 0 {
+		// Gone, or already hidden.
+		return
+	}
+
+	by := "volunteer"
+	if !auth.IsModerator(reporter) && !canHidePost(reporter) {
+		by = "members"
+		var eligible []uint64
+		db.Table("newsfeed_reports nr").
+			Joins("INNER JOIN users u ON u.id = nr.userid AND u.deleted IS NULL AND u.banned IS NULL").
+			Where("nr.newsfeedid = ? AND nr.userid <> ?", newsfeedid, poster).
+			Where("NOT EXISTS (SELECT 1 FROM users_related ur WHERE "+
+				"(ur.user1 = nr.userid AND ur.user2 = ?) OR (ur.user2 = nr.userid AND ur.user1 = ?))", poster, poster).
+			Distinct("nr.userid").Pluck("nr.userid", &eligible)
+		if microvolunteering.DistinctPeople(db, eligible) < newsfeedReportQuorum {
+			return
+		}
+	}
+
+	res := db.Table("newsfeed").Where("id = ? AND reviewrequired = 0", newsfeedid).Update("reviewrequired", gorm.Expr("1"))
+	if res.RowsAffected == 0 {
+		return
+	}
+
+	// Agreed with the batch: task_type tell_newsfeed_poster, data {newsfeedid, by}, where by is
+	// "members" (hidden on members' reports) or "volunteer" (a volunteer's report hid it). The
+	// batch tells the poster in plain words that their post was hidden and why.
+	if err := queue.QueueTask(queue.TaskTellNewsfeedPoster, map[string]interface{}{"newsfeedid": newsfeedid, "by": by}); err != nil {
+		stdlog.Printf("Failed to queue tell_newsfeed_poster for newsfeed %d: %v", newsfeedid, err)
+	}
+}
+
 func canHidePost(myid uint64) bool {
 	// ChitChat Moderation team, or support/admin. Shared with the message
 	// package, which gates posting on a member's behalf on the same audience.
@@ -1261,7 +1305,6 @@ func Post(c *fiber.Ctx) error {
 		}
 	case "Report":
 		if req.ID > 0 {
-			db.Table("newsfeed").Where("id = ?", req.ID).Update("reviewrequired", gorm.Expr("1"))
 			// ORM migration site 958d1d242008 (wave 3), through the portable
 			// upsert wrapper. The conflict target is the composite
 			// (userid, newsfeedid) unique key: PostgreSQL requires it to be
@@ -1275,6 +1318,8 @@ func Post(c *fiber.Ctx) error {
 				"newsfeedid": req.ID,
 				"reason":     req.Reason,
 			})
+
+			hideOnReports(db, myid, req.ID)
 
 			// Queue email to ChitChat support.
 			type ReporterInfo struct {
@@ -1409,9 +1454,7 @@ func Post(c *fiber.Ctx) error {
 	case "AttachToThread":
 		// Mod-only: attach a newsfeed item to a different thread
 		if req.ID > 0 && req.Replyto > 0 {
-			var modCount int64
-			db.Table("memberships").Where("userid = ? AND role IN (?, ?) AND collection = ?", myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER, utils.COLLECTION_APPROVED).Count(&modCount)
-			if modCount > 0 {
+			if auth.IsModerator(myid) {
 				if lockdown.GateMod(c, myid) {
 					return nil
 				}
@@ -1430,9 +1473,7 @@ func Post(c *fiber.Ctx) error {
 	case "ConvertToStory":
 		if req.ID > 0 {
 			// Mod-only action
-			var modCount int64
-			db.Table("memberships").Where("userid = ? AND role IN (?, ?)", myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER).Count(&modCount)
-			if modCount == 0 {
+			if !auth.IsModerator(myid) {
 				return fiber.NewError(fiber.StatusForbidden, "Permission denied")
 			}
 

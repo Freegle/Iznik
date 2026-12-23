@@ -35,9 +35,7 @@
       <li>
         You can try them out on more advanced tasks, like reviewing Pending
         messages. Click on their ID and change their
-        <em>Volunteering</em> status to <em>Advanced</em>. That is a setting for
-        this user - it will apply across all groups they're on with
-        micro-volunteering enabled.
+        <em>Volunteering</em> status to <em>Advanced</em>.
       </li>
       <li>
         If they stay active and have good accuracy, then it might be worth
@@ -46,7 +44,10 @@
     </ul>
     <p>
       <!-- eslint-disable-next-line -->
-      Read more <ExternalLink href="https://wiki.ilovefreegle.org/Microvolunteering">on the wiki</ExternalLink>.
+      Read more
+      <ExternalLink href="https://wiki.ilovefreegle.org/Microvolunteering"
+        >on the wiki</ExternalLink
+      >.
     </p>
   </NoticeMessage>
   <b-button

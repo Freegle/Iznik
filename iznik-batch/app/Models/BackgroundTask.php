@@ -29,7 +29,6 @@ class BackgroundTask extends Model
 
     // Task types produced by the Go API and consumed by the PHP batch processor.
     // Keep in sync with the Go API (iznik-server-go).
-    public const TASK_CONCERN_KEYWORD_BACKFILL  = 'concern_keyword_backfill';
     public const TASK_EMAIL_ADMIN_TEST          = 'email_admin_test';
     public const TASK_EMAIL_CHARITY_SIGNUP      = 'email_charity_signup';
     public const TASK_EMAIL_CHAT_SPAM_REPORT    = 'email_chat_spam_report';
@@ -56,5 +55,7 @@ class BackgroundTask extends Model
     public const TASK_REMAP_POSTCODES           = 'remap_postcodes';
     public const TASK_USER_FORGET               = 'user_forget';
     public const TASK_TN_SYNC                   = 'tn_sync_command';
+    public const TASK_TELL_POSTER               = 'tell_poster';
+    public const TASK_TELL_NEWSFEED_POSTER      = 'tell_newsfeed_poster';
     public const TASK_UX_EXPERIMENT             = 'ux_experiment';
 }

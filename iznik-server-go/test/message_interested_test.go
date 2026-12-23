@@ -27,11 +27,10 @@ type interestedFixture struct {
 
 func newInterestedFixture(t *testing.T, name string) interestedFixture {
 	prefix := uniquePrefix(name)
-	groupID := CreateTestGroup(t, prefix)
 	f := interestedFixture{}
 	f.posterID = CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
 	f.userID = CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
-	f.msgID = CreateTestMessage(t, f.posterID, groupID, "OFFER: lamp ("+prefix+")", 51.5, -0.1)
+	f.msgID = CreateTestMessage(t, f.posterID, "OFFER: lamp ("+prefix+")", 51.5, -0.1)
 	_, f.token = CreateTestSession(t, f.userID)
 
 	t.Cleanup(func() {
@@ -155,16 +154,9 @@ func TestInterested_NotEligibleCases(t *testing.T) {
 		assert.Equal(t, false, f.state(t, nil)["eligible"])
 	})
 
-	t.Run("withdrawn from every community", func(t *testing.T) {
-		f := newInterestedFixture(t, "intwithdrawn")
-		database.DBConn.Exec("UPDATE messages_groups SET deleted = 1 WHERE msgid = ?", f.msgID)
-
-		assert.Equal(t, false, f.state(t, nil)["eligible"])
-	})
-
 	t.Run("not approved", func(t *testing.T) {
 		f := newInterestedFixture(t, "intpending")
-		database.DBConn.Exec("UPDATE messages_groups SET collection = 'Pending' WHERE msgid = ?", f.msgID)
+		database.DBConn.Exec("UPDATE messages SET collection = 'Pending' WHERE id = ?", f.msgID)
 
 		assert.Equal(t, false, f.state(t, nil)["eligible"])
 	})
@@ -251,12 +243,11 @@ func TestInterested_BadRequests(t *testing.T) {
 
 func TestInterested_List(t *testing.T) {
 	f := newInterestedFixture(t, "intlist")
-	groupID := CreateTestGroup(t, uniquePrefix("intlistg"))
 
-	older := CreateTestMessage(t, f.posterID, groupID, "OFFER: chair ("+uniquePrefix("c")+")", 51.5, -0.1)
-	repliedMsg := CreateTestMessage(t, f.posterID, groupID, "OFFER: desk ("+uniquePrefix("d")+")", 51.5, -0.1)
-	closedMsg := CreateTestMessage(t, f.posterID, groupID, "OFFER: rug ("+uniquePrefix("r")+")", 51.5, -0.1)
-	ancient := CreateTestMessage(t, f.posterID, groupID, "OFFER: bed ("+uniquePrefix("b")+")", 51.5, -0.1)
+	older := CreateTestMessage(t, f.posterID, "OFFER: chair ("+uniquePrefix("c")+")", 51.5, -0.1)
+	repliedMsg := CreateTestMessage(t, f.posterID, "OFFER: desk ("+uniquePrefix("d")+")", 51.5, -0.1)
+	closedMsg := CreateTestMessage(t, f.posterID, "OFFER: rug ("+uniquePrefix("r")+")", 51.5, -0.1)
+	ancient := CreateTestMessage(t, f.posterID, "OFFER: bed ("+uniquePrefix("b")+")", 51.5, -0.1)
 
 	db := database.DBConn
 	db.Exec("INSERT INTO messages_interested (msgid, userid, added, chasedat) VALUES (?, ?, DATE_SUB(NOW(), INTERVAL 3 DAY), NULL)", older, f.userID)
@@ -266,7 +257,7 @@ func TestInterested_List(t *testing.T) {
 	db.Exec("INSERT INTO messages_outcomes (msgid, outcome, timestamp) VALUES (?, 'Taken', NOW())", closedMsg)
 	t.Cleanup(func() { db.Exec("DELETE FROM messages_outcomes WHERE msgid = ?", closedMsg) })
 
-	chatID := CreateTestChatRoom(t, f.userID, &f.posterID, nil, "User2User")
+	chatID := CreateTestChatRoom(t, f.userID, &f.posterID, "User2User")
 	db.Exec("INSERT INTO chat_messages (chatid, userid, message, date, type, refmsgid) VALUES (?, ?, 'Is it available?', NOW(), 'Interested', ?)",
 		chatID, f.userID, repliedMsg)
 
@@ -304,8 +295,7 @@ func TestInterested_ListIsEmptyArray(t *testing.T) {
 
 func TestInterested_MergeMovesMarksAndKeepsTheKeptAccountsOnAClash(t *testing.T) {
 	f := newInterestedFixture(t, "intmerge")
-	groupID := CreateTestGroup(t, uniquePrefix("intmergeg"))
-	other := CreateTestMessage(t, f.posterID, groupID, "OFFER: sofa ("+uniquePrefix("s")+")", 51.5, -0.1)
+	other := CreateTestMessage(t, f.posterID, "OFFER: sofa ("+uniquePrefix("s")+")", 51.5, -0.1)
 	keptID := CreateTestUser(t, uniquePrefix("intmergekept"), utils.SYSTEMROLE_USER)
 	db := database.DBConn
 	t.Cleanup(func() { db.Exec("DELETE FROM messages_interested WHERE userid = ?", keptID) })

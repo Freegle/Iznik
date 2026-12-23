@@ -4,7 +4,6 @@ import { setActivePinia, createPinia } from 'pinia'
 import { useMessageStore } from '~/stores/message'
 import { useAuthStore } from '~/stores/auth'
 import { APIError } from '~/api/APIErrors'
-import { ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER } from '~/constants'
 
 const mockFetchByUser = vi.fn()
 const mockSave = vi.fn()
@@ -15,8 +14,6 @@ const mockView = vi.fn()
 const mockMarkSeen = vi.fn()
 const mockCount = vi.fn()
 const mockNearbyMarkSeen = vi.fn()
-const mockHold = vi.fn()
-const mockRelease = vi.fn()
 const mockFetchMT = vi.fn()
 const mockUpdate = vi.fn()
 const mockApprove = vi.fn()
@@ -34,8 +31,6 @@ vi.mock('~/api', () => ({
       view: mockView,
       markSeen: mockMarkSeen,
       count: mockCount,
-      hold: mockHold,
-      release: mockRelease,
       fetchMT: mockFetchMT,
       update: mockUpdate,
       approve: mockApprove,
@@ -47,10 +42,6 @@ vi.mock('~/api', () => ({
 
 vi.mock('~/stores/auth', () => ({
   useAuthStore: vi.fn(),
-}))
-
-vi.mock('~/stores/group', () => ({
-  useGroupStore: () => ({}),
 }))
 
 vi.mock('~/stores/user', () => ({
@@ -219,13 +210,11 @@ describe('message store - searchMT()', () => {
 
     const ids = await store.searchMT({
       term: 'sofa',
-      groupid: 123,
     })
 
     expect(mockSearch).toHaveBeenCalledWith({
       search: 'sofa',
       messagetype: 'All',
-      groupids: '123',
     })
     expect(store.fetchMT).toHaveBeenCalledTimes(2)
     expect(store.list[101]).toBeDefined()
@@ -233,40 +222,6 @@ describe('message store - searchMT()', () => {
     expect(store.list[101].matchedon).toEqual({ type: 'Vector', word: 'sofa' })
     expect(store.list[102].matchedon).toEqual({ type: 'Vector', word: 'sofa' })
     expect(ids).toEqual(expect.arrayContaining([101, 102]))
-  })
-
-  // 9808/798: the Approved Messages own-posts filter rides the search request as
-  // originonly=true; off, the parameter is not sent at all.
-  it('passes the own-posts filter to the search API', async () => {
-    useAuthStore.mockReturnValue({ user: { id: 1 } })
-    mockSearch.mockClear()
-    mockSearch.mockResolvedValue([])
-
-    const store = useMessageStore()
-    await store.searchMT({ term: 'sofa', groupid: 123, originonly: true })
-
-    expect(mockSearch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        search: 'sofa',
-        groupids: '123',
-        originonly: 'true',
-      })
-    )
-  })
-
-  it('omits the own-posts filter when it is off', async () => {
-    useAuthStore.mockReturnValue({ user: { id: 1 } })
-    mockSearch.mockClear()
-    mockSearch.mockResolvedValue([])
-
-    const store = useMessageStore()
-    await store.searchMT({ term: 'sofa', groupid: 123 })
-
-    expect(mockSearch).toHaveBeenCalledWith({
-      search: 'sofa',
-      messagetype: 'All',
-      groupids: '123',
-    })
   })
 
   it('preserves score order from API response', async () => {
@@ -321,7 +276,7 @@ describe('message store - searchMT()', () => {
     expect(ids).toEqual([])
   })
 
-  it('omits groupids when no groupid provided', async () => {
+  it('never sends a group filter (search is national, not per-community)', async () => {
     useAuthStore.mockReturnValue({ user: { id: 1 } })
     mockSearch.mockResolvedValue([])
 
@@ -333,7 +288,6 @@ describe('message store - searchMT()', () => {
     expect(mockSearch).toHaveBeenCalledWith({
       search: 'chair',
       messagetype: 'All',
-      groupids: undefined,
     })
   })
 
@@ -351,7 +305,6 @@ describe('message store - searchMT()', () => {
 
     const ids = await store.searchMT({
       term: 'chair',
-      groupid: 100,
     })
 
     // First result failed but second should still be in list
@@ -376,7 +329,6 @@ describe('message store - searchMT()', () => {
 
     await store.searchMT({
       term: 'bike',
-      groupid: 50,
     })
 
     // The V2 vector endpoint is the only search path; the old keyword
@@ -384,61 +336,9 @@ describe('message store - searchMT()', () => {
     expect(mockSearch).toHaveBeenCalledWith({
       search: 'bike',
       messagetype: 'All',
-      groupids: '50',
     })
     expect(mockFetchMessages).not.toHaveBeenCalled()
     expect(store.fetchMT).toHaveBeenCalledTimes(2)
-  })
-})
-
-describe('getByGroup', () => {
-  beforeEach(() => {
-    setActivePinia(createPinia())
-  })
-
-  it('returns messages matching any group in the groups array', () => {
-    const store = useMessageStore()
-
-    // Manually populate the store's list with test data.
-    store.list = {
-      1: { id: 1, subject: 'Sofa', groups: [{ groupid: 10 }, { groupid: 20 }] },
-      2: { id: 2, subject: 'Chair', groups: [{ groupid: 20 }] },
-      3: { id: 3, subject: 'Table', groups: [{ groupid: 30 }] },
-    }
-
-    // Group 20 should match messages 1 and 2.
-    const result = store.getByGroup(20)
-    expect(result).toHaveLength(2)
-    expect(result.map((m) => m.id).sort()).toEqual([1, 2])
-  })
-
-  it('returns empty array when no messages match the group', () => {
-    const store = useMessageStore()
-    store.list = {
-      1: { id: 1, subject: 'Sofa', groups: [{ groupid: 10 }] },
-    }
-
-    expect(store.getByGroup(99)).toHaveLength(0)
-  })
-
-  it('skips a message that has no groups at all (Sentry 7713738164)', () => {
-    const store = useMessageStore()
-    store.list = {
-      1: { id: 1, subject: 'No groups', groups: null },
-      2: { id: 2, subject: 'Missing groups' },
-      3: { id: 3, subject: 'Chair', groups: [{ groupid: 20 }] },
-    }
-
-    expect(store.getByGroup(20).map((m) => m.id)).toEqual([3])
-  })
-
-  it('handles messages with empty groups array', () => {
-    const store = useMessageStore()
-    store.list = {
-      1: { id: 1, subject: 'Sofa', groups: [] },
-    }
-
-    expect(store.getByGroup(10)).toHaveLength(0)
   })
 })
 
@@ -531,16 +431,11 @@ describe('message store - markSeen()', () => {
     expect(store.list[999]).toBeUndefined()
   })
 
-  it('refreshes the count for the member browse view and distance, not the default', async () => {
+  it('refreshes the count for the member distance, not the default', async () => {
     useAuthStore.mockReturnValue({
       user: {
         id: 1,
-        settings: {
-          browseView: 'mygroups',
-          browseMaxDistance: 10,
-          browseType: 'Wanted',
-          browseGroup: 7,
-        },
+        settings: { browseMaxDistance: 10, browseType: 'Wanted' },
       },
     })
     const store = useMessageStore()
@@ -549,11 +444,11 @@ describe('message store - markSeen()', () => {
 
     await store.markSeen([1])
 
-    // fetchCount -> api.message.count(browseView, maxDistance, log, browseType): the badge
-    // must be recomputed for the member's actual view, else a mygroups/slider member sees a
-    // different view's number and it never drops to zero. Likewise the Offer/Wanted filter:
-    // the feed shows one type, so the badge must count that type.
-    expect(mockCount).toHaveBeenCalledWith('mygroups', 10, true, 'Wanted', 7)
+    // fetchCount -> api.message.count(maxDistance, log, browseType): the badge must be
+    // recomputed for the member's actual distance limit, else a slider member sees a
+    // different distance's number and it never drops to zero. Likewise the Offer/Wanted
+    // filter: the feed shows one type, so the badge must count that type.
+    expect(mockCount).toHaveBeenCalledWith(10, true, 'Wanted')
   })
 })
 
@@ -607,204 +502,6 @@ describe('message store - markSeenSiblings()', () => {
     await store.markSeenSiblings([])
 
     expect(mockMarkSeen).not.toHaveBeenCalled()
-  })
-})
-
-// hold()/release() re-fetch the whole message after the API call and replace
-// this.list[id] with the fresh copy - which naturally carries the correct,
-// per-group messages_groups.heldby row. Since every component reads the
-// message via the reactive byId getter, this refetch is what keeps the
-// Hold/Release toggle and the held-by banner in sync with the server
-// (Discourse 9904/9481/642) - no separate optimistic patch of groups[] is
-// needed or attempted, and the store never adds a message-level heldby of
-// its own.
-describe('message store - hold()/release() update the matching per-group row', () => {
-  beforeEach(() => {
-    setActivePinia(createPinia())
-    vi.clearAllMocks()
-  })
-
-  it('replaces the message with a refetch whose groups[] row reflects the new hold', async () => {
-    const store = useMessageStore()
-    store.init({})
-    mockFetchMT.mockResolvedValue({
-      id: 42,
-      groups: [
-        { groupid: 10, collection: 'Pending', heldby: 999 },
-        { groupid: 20, collection: 'Approved', heldby: null },
-      ],
-    })
-
-    await store.hold({ id: 42, groupid: 10 })
-
-    expect(mockHold).toHaveBeenCalledWith(42, 10)
-    expect(mockFetchMT).toHaveBeenCalledWith({ id: 42 })
-    const row = store.byId(42).groups.find((g) => g.groupid === 10)
-    expect(row.heldby).toBe(999)
-    // The other group's row is unaffected - it was never held.
-    expect(
-      store.byId(42).groups.find((g) => g.groupid === 20).heldby
-    ).toBeNull()
-    // The store replaces list[id] wholesale with the server's payload; it
-    // never invents a message-level heldby of its own.
-    expect(store.byId(42).heldby).toBeUndefined()
-  })
-
-  it('replaces the message with a refetch whose groups[] row reflects the release', async () => {
-    const store = useMessageStore()
-    store.init({})
-    mockFetchMT.mockResolvedValue({
-      id: 42,
-      groups: [{ groupid: 10, collection: 'Pending', heldby: null }],
-    })
-
-    await store.release({ id: 42, groupid: 10 })
-
-    expect(mockRelease).toHaveBeenCalledWith(42, 10)
-    expect(mockFetchMT).toHaveBeenCalledWith({ id: 42 })
-    const row = store.byId(42).groups.find((g) => g.groupid === 10)
-    expect(row.heldby).toBeNull()
-    expect(store.byId(42).heldby).toBeUndefined()
-  })
-})
-
-// After a per-group approve/reject, a reported post that's pending on several of a mod's groups
-// must stay in the pending list so the next group's copy can be actioned without reloading
-// (Discourse 9862). refreshOrRemoveFromMTList re-fetches and keeps-or-drops it accordingly.
-describe('message store - refreshOrRemoveFromMTList()', () => {
-  beforeEach(() => {
-    setActivePinia(createPinia())
-    vi.clearAllMocks()
-    // The moderator moderates groups 1 and 2, and is only a member of group 3.
-    useAuthStore.mockReturnValue({
-      user: { id: 99 },
-      member: (gid) =>
-        ({ 1: ROLE_MODERATOR, 2: ROLE_OWNER, 3: ROLE_MEMBER })[parseInt(gid)] ||
-        null,
-    })
-  })
-
-  // After an approve, the copies a rippled post still has pending are mostly on communities
-  // the moderator does not moderate (133 of 138 in a day of production approvals). Counting
-  // them kept the post in "All my communities" with its card showing the copy just approved.
-  it('removes the message when the only pending copies are on groups I do not moderate', async () => {
-    const store = useMessageStore()
-    store.list[500] = { id: 500 }
-    store.fetchMT = vi.fn().mockResolvedValue({
-      id: 500,
-      groups: [
-        { groupid: 1, collection: 'Approved' },
-        { groupid: 3, collection: 'Pending' },
-        { groupid: 77, collection: 'Pending' },
-      ],
-    })
-
-    await store.refreshOrRemoveFromMTList(500)
-
-    expect(store.list[500]).toBeUndefined()
-  })
-
-  it('keeps the (refreshed) message when a group copy is still pending', async () => {
-    const store = useMessageStore()
-    store.list[500] = { id: 500, subject: 'stale' }
-    store.fetchMT = vi.fn().mockResolvedValue({
-      id: 500,
-      subject: 'fresh',
-      groups: [
-        { groupid: 1, collection: 'Approved' },
-        { groupid: 2, collection: 'Pending' },
-      ],
-    })
-
-    await store.refreshOrRemoveFromMTList(500)
-
-    expect(store.list[500]).toBeDefined()
-    expect(store.list[500].subject).toBe('fresh')
-  })
-
-  it('removes the message once no group copy is still in the review queue', async () => {
-    const store = useMessageStore()
-    store.list[500] = { id: 500, subject: 'stale' }
-    store.fetchMT = vi.fn().mockResolvedValue({
-      id: 500,
-      groups: [
-        { groupid: 1, collection: 'Approved' },
-        { groupid: 2, collection: 'Rejected' },
-      ],
-    })
-
-    await store.refreshOrRemoveFromMTList(500)
-
-    expect(store.list[500]).toBeUndefined()
-  })
-
-  it('treats Spam and PendingOther as still in the review queue', async () => {
-    const store = useMessageStore()
-    store.list[500] = { id: 500 }
-    store.fetchMT = vi.fn().mockResolvedValue({
-      id: 500,
-      groups: [{ groupid: 1, collection: 'Spam' }],
-    })
-
-    await store.refreshOrRemoveFromMTList(500)
-
-    expect(store.list[500]).toBeDefined()
-  })
-
-  // After acting on several communities at once, the copies the action left alone - held by
-  // another moderator, or locked by the home community - were named on the card and are
-  // not this moderator's to act on, so they must not bring the card straight back.
-  it('after an action on several communities, drops the card when only copies left alone remain', async () => {
-    const store = useMessageStore()
-    store.list[500] = { id: 500 }
-    store.fetchMT = vi.fn().mockResolvedValue({
-      id: 500,
-      groups: [
-        { groupid: 1, collection: 'Approved' },
-        { groupid: 2, collection: 'Pending', heldby: 12 },
-        { groupid: 1, collection: 'Pending', locked_by_home: 1 },
-      ],
-    })
-
-    await store.refreshOrRemoveFromMTList(500, { severalCommunities: true })
-
-    expect(store.list[500]).toBeUndefined()
-  })
-
-  it('after an action on several communities, keeps the card for a copy I hold myself', async () => {
-    const store = useMessageStore()
-    store.list[500] = { id: 500 }
-    store.fetchMT = vi.fn().mockResolvedValue({
-      id: 500,
-      groups: [{ groupid: 2, collection: 'Pending', heldby: 99 }],
-    })
-
-    await store.refreshOrRemoveFromMTList(500, { severalCommunities: true })
-
-    expect(store.list[500]).toBeDefined()
-  })
-
-  it('after a single-community action, still keeps the card for a copy held by somebody else', async () => {
-    const store = useMessageStore()
-    store.list[500] = { id: 500 }
-    store.fetchMT = vi.fn().mockResolvedValue({
-      id: 500,
-      groups: [{ groupid: 2, collection: 'Pending', heldby: 12 }],
-    })
-
-    await store.refreshOrRemoveFromMTList(500)
-
-    expect(store.list[500]).toBeDefined()
-  })
-
-  it('removes the message if the re-fetch fails', async () => {
-    const store = useMessageStore()
-    store.list[500] = { id: 500 }
-    store.fetchMT = vi.fn().mockRejectedValue(new Error('gone'))
-
-    await store.refreshOrRemoveFromMTList(500)
-
-    expect(store.list[500]).toBeUndefined()
   })
 })
 
@@ -868,74 +565,6 @@ describe('message store - update() when the outcome is already recorded', () => 
     await expect(store.update({ action: 'Promise', id: 1001 })).rejects.toBe(
       err
     )
-  })
-})
-
-// Approve, Reject and Delete on a post pending on several of a moderator's communities name
-// them all; on one community the API is called exactly as it always was.
-describe('message store - acting on several communities', () => {
-  beforeEach(() => {
-    setActivePinia(createPinia())
-    vi.clearAllMocks()
-    useAuthStore.mockReturnValue({
-      user: { id: 99 },
-      member: () => ROLE_MODERATOR,
-    })
-    mockApprove.mockResolvedValue({})
-    mockReject.mockResolvedValue({})
-    mockDelete.mockResolvedValue({})
-  })
-
-  function storeWithMessage() {
-    const store = useMessageStore()
-    store.list[600] = { id: 600 }
-    store.fetchMT = vi.fn().mockResolvedValue({
-      id: 600,
-      groups: [
-        { groupid: 1, collection: 'Approved' },
-        { groupid: 2, collection: 'Approved' },
-      ],
-    })
-    return store
-  }
-
-  it('approves on every community given', async () => {
-    const store = storeWithMessage()
-    await store.approve(600, 1, null, null, null, [1, 2])
-
-    expect(mockApprove).toHaveBeenCalledWith(600, 1, null, null, null, [1, 2])
-    expect(store.list[600]).toBeUndefined()
-  })
-
-  it('approves on one community with the same arguments as before', async () => {
-    const store = storeWithMessage()
-    await store.approve(600, 1)
-
-    expect(mockApprove.mock.calls[0]).toHaveLength(5)
-  })
-
-  it('rejects on every community given', async () => {
-    const store = storeWithMessage()
-    await store.reject(600, 1, 'Sorry', 3, 'Body', [1, 2])
-
-    expect(mockReject).toHaveBeenCalledWith(600, 1, 'Sorry', 3, 'Body', [1, 2])
-  })
-
-  it('deletes from every community given, then refreshes rather than assuming it is gone', async () => {
-    const store = storeWithMessage()
-    await store.delete({ id: 600, groupid: 1, groupids: [1, 2] })
-
-    expect(mockDelete.mock.calls[0][5]).toEqual([1, 2])
-    expect(store.fetchMT).toHaveBeenCalled()
-    expect(store.list[600]).toBeUndefined()
-  })
-
-  it('deletes from one community with the same arguments as before', async () => {
-    const store = storeWithMessage()
-    await store.delete({ id: 600, groupid: 1 })
-
-    expect(mockDelete.mock.calls[0]).toHaveLength(5)
-    expect(store.fetchMT).not.toHaveBeenCalled()
   })
 })
 

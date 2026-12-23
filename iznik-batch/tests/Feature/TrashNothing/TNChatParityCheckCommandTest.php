@@ -353,7 +353,7 @@ class TNChatParityCheckCommandTest extends TestCase
     /** TN's mail to a member that names no post, which the email path tied to one by its subject. */
     private function emailPathFoundThePostBySubject(string $logId, string $text, array $chatMessage = []): int
     {
-        $post = $this->createTestMessage($this->poster, $this->createTestGroup());
+        $post = $this->createTestMessage($this->poster);
         $id = $this->emailPathWrote($logId, $text, $chatMessage + ['type' => 'Interested', 'refmsgid' => $post->id]);
         DB::table('messages')->where('messageid', $logId . '@m2.trashnothing.com')->update(['envelopeto' => $this->posterAddress()]);
 
@@ -403,7 +403,7 @@ class TNChatParityCheckCommandTest extends TestCase
     {
         $logId = (string) Str::uuid();
         $this->emailPathFoundThePostBySubject($logId, 'See you at six.');
-        $named = $this->createTestMessage($this->poster, $this->createTestGroup());
+        $named = $this->createTestMessage($this->poster);
         $this->feed([$this->record($logId, ['to_email' => $this->posterAddress(), 'fd_message_id' => $named->id])]);
 
         $this->check()->expectsOutputToContain('"fields":["refmsgid"]')->assertExitCode(1);

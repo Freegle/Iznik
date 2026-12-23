@@ -14,9 +14,7 @@
       </p>
       <p>
         Spammers must have
-        <strong>clear intent to deliberately spam/scam</strong>, or be a
-        multijoiner across communities a long way apart, without a good reason.
-        See
+        <strong>clear intent to deliberately spam/scam</strong>. See
         <ExternalLink
           href="https://wiki.ilovefreegle.org/Spammers#SPAM_checking_before_submission"
         >

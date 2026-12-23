@@ -69,15 +69,15 @@ describe('useUxFunnel', () => {
     it('orders state-driven flows as the states happen and leaves out empty steps', () => {
       const [only] = funnelsFor('reply', [
         s('COMPLETED', { entered: 50 }),
-        s('JOINING_GROUP', { entered: 60 }),
+        s('CREATING_CHAT', { entered: 60 }),
         s('COMPOSING', { entered: 100 }),
         s('AUTHENTICATING', { entered: 0, visits: 0 }),
       ])
       expect(only.family).toBe('')
-      // The member types first, and is joined to the community only after sending and signing in.
+      // The member types first, and is given a chat only after sending and signing in.
       expect(only.steps.map((x) => x.step)).toEqual([
         'COMPOSING',
-        'JOINING_GROUP',
+        'CREATING_CHAT',
         'COMPLETED',
       ])
     })
@@ -87,7 +87,6 @@ describe('useUxFunnel', () => {
         s('COMPOSING', { entered: 1000 }),
         s('VALIDATING', { entered: 700 }),
         s('AUTHENTICATING', { entered: 300 }),
-        s('JOINING_GROUP', { entered: 650 }),
         s('CREATING_CHAT', { entered: 640 }),
         s('COMPLETED', { entered: 600 }),
       ])

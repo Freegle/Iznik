@@ -2,6 +2,9 @@
 --
 -- Two blocks, each run on the write node. Every statement is metadata only.
 --
+-- groups_twitter, mod_bulkops_run and stats_outcomes.groupid go with the community model
+-- (2026_09_20_000001_remove_group_model), so they are not here.
+--
 -- Every DROP INDEX here is refused with LOCK=NONE (error 1845) on production, so
 -- each uses LOCK=SHARED: reads carry on and writes to that one table wait for the
 -- change, which takes well under a second.
@@ -42,8 +45,6 @@ ALTER TABLE chat_messages DROP FOREIGN KEY chat_messages_ibfk_2, DROP INDEX sche
 
 DROP TABLE IF EXISTS users_schedules;
 DROP TABLE IF EXISTS users_dashboard;
-DROP TABLE IF EXISTS groups_twitter;
-DROP TABLE IF EXISTS mod_bulkops_run;
 DROP TABLE IF EXISTS returnpath_seedlist;
 
 -- Each index below is an exact copy, or a leading part, of another index on the same table.
@@ -52,7 +53,6 @@ ALTER TABLE messages_outcomes_intended DROP INDEX msgid, ALGORITHM=INPLACE, LOCK
 ALTER TABLE messages_outcomes_intended DROP INDEX msgid_3, ALGORITHM=INPLACE, LOCK=SHARED;
 ALTER TABLE shortlink_clicks DROP INDEX shortlinkid, ALGORITHM=INPLACE, LOCK=SHARED;
 ALTER TABLE trysts DROP INDEX arrangedfor, ALGORITHM=INPLACE, LOCK=SHARED;
-ALTER TABLE stats_outcomes DROP INDEX groupid, ALGORITHM=INPLACE, LOCK=SHARED;
 ALTER TABLE ratings DROP INDEX rater, ALGORITHM=INPLACE, LOCK=SHARED;
 
 -- About 7 GB. Served only the sysadmin Recommendations stats, removed on 2026-10-13.

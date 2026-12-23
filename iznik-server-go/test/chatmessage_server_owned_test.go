@@ -24,7 +24,7 @@ func TestCreateChatMessage_ServerOwnedFlagsIgnored(t *testing.T) {
 
 	senderID := CreateTestUser(t, prefix+"_sender", utils.SYSTEMROLE_USER)
 	recipientID := CreateTestUser(t, prefix+"_recipient", utils.SYSTEMROLE_USER)
-	chatID := CreateTestChatRoom(t, senderID, &recipientID, nil, "User2User")
+	chatID := CreateTestChatRoom(t, senderID, &recipientID, "User2User")
 	_, senderToken := CreateTestSession(t, senderID)
 	_, recipientToken := CreateTestSession(t, recipientID)
 

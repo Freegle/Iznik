@@ -4,7 +4,6 @@ namespace App\Services\Support;
 
 use App\Mail\Chat\ReferToSupportMail;
 use App\Services\AzureArchive\ArchivedImageUrl;
-use App\Models\Membership;
 use App\Models\User;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +15,7 @@ use Illuminate\Support\Facades\Http;
  *
  * A referral is a queued refer_to_support task, read into a plain object by
  * SupportFirstPassCommand: id (the task's), chatid, userid (the member it is about, if one),
- * referrerid, groupid, reason and created_at. The helper investigates the referral itself; this
+ * referrerid, reason and created_at. The helper investigates the referral itself; this
  * class supplies the chat, its latest images and the mailbox history. It never sends anything to a
  * member.
  */
@@ -81,7 +80,6 @@ class FirstPassService
     public function buildRequest(object $referral): array
     {
         $chat = $referral->chatid ? DB::table('chat_rooms')->where('id', $referral->chatid)->first() : null;
-        $group = $this->group($referral, $chat);
 
         [$images, $skipped] = $chat ? $this->chatImages((int) $chat->id) : [[], 0];
 
@@ -98,24 +96,12 @@ class FirstPassService
             'chat' => [
                 'id' => $chat ? (int) $chat->id : null,
                 'type' => $chat ? $chat->chattype : null,
-                'group' => $group ? ['id' => (int) $group->id, 'name' => (string) ($group->namefull ?: $group->nameshort)] : null,
                 'messages' => $chat ? $this->chatMessages($chat, $referral) : [],
             ],
             'images' => $images,
             'imagesSkipped' => $skipped,
             'mailHistory' => $this->mailbox->forMember($referral->userid ? (int) $referral->userid : null),
         ];
-    }
-
-    /**
-     * The community the referral is for: the one the Go API chose when it queued the referral, else
-     * the chat's own.
-     */
-    private function group(object $referral, ?object $chat): ?object
-    {
-        $id = (int) ($referral->groupid ?? 0) ?: (int) ($chat->groupid ?? 0);
-
-        return $id ? DB::table('groups')->where('id', $id)->first(['id', 'nameshort', 'namefull']) : null;
     }
 
     /** When the chat was referred, UTC, as the helper searches logs around it. */
@@ -157,9 +143,6 @@ class FirstPassService
         $mods = [];
         if ($authors) {
             $mods = DB::table('users')->whereIn('id', $authors)->whereIn('systemrole', [User::SYSTEMROLE_MODERATOR, User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN])->pluck('id')->all();
-            if ($chat->groupid) {
-                $mods = array_merge($mods, DB::table('memberships')->where('groupid', $chat->groupid)->whereIn('userid', $authors)->whereIn('role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])->pluck('userid')->all());
-            }
         }
         $mods = array_flip($mods);
 
@@ -315,9 +298,7 @@ class FirstPassService
     /**
      * The mail to Support for a referral, with the brief when there is one, or the reason there is not.
      *
-     * It is sent from the volunteers address of the community the referral is for, so a reply reaches
-     * moderators who can act on it. With no community (Support or Admin referring a chat outside
-     * their own communities) it is sent from the no-reply address and replies go to the referrer.
+     * It is sent from the no-reply address, and a reply goes to the moderator who referred the chat.
      *
      * @param  array<string, mixed>|null  $brief
      */
@@ -331,17 +312,8 @@ class FirstPassService
 
         $fromAddress = $replyToAddress = (string) config('freegle.mail.noreply_addr');
         $fromName = $replyToName = (string) config('freegle.branding.name');
-        $groupName = null;
 
-        $group = $this->group($referral, $chat);
-        $short = (string) ($group->nameshort ?? '');
-        $volunteers = $short.'-volunteers@'.config('freegle.mail.group_domain', 'groups.ilovefreegle.org');
-        // A community whose short name does not make an address is treated as no community.
-        if ($short !== '' && filter_var($volunteers, FILTER_VALIDATE_EMAIL)) {
-            $groupName = (string) ($group->namefull ?: $short);
-            $fromAddress = $replyToAddress = $volunteers;
-            $fromName = $replyToName = $groupName.' Volunteers';
-        } elseif ($referrer && $referrer->email_preferred) {
+        if ($referrer && $referrer->email_preferred) {
             $replyToAddress = (string) $referrer->email_preferred;
             $replyToName = $referrerName;
         }
@@ -353,7 +325,6 @@ class FirstPassService
             chatType: $chat ? (string) $chat->chattype : null,
             memberName: $member ? ($member->fullname ?: 'Unknown') : 'Unknown',
             memberId: $member ? (int) $member->id : 0,
-            groupName: $groupName,
             fromAddress: $fromAddress,
             fromName: $fromName,
             replyToAddress: $replyToAddress,
@@ -366,7 +337,7 @@ class FirstPassService
 
     /**
      * The plainest mail for a referral, for when the full one cannot be built: ids only, from the
-     * no-reply address, with no names, no community, no reason and no first pass.
+     * no-reply address, with no names, no reason and no first pass.
      */
     public function plainestMail(object $referral): ReferToSupportMail
     {
@@ -380,7 +351,6 @@ class FirstPassService
             chatType: null,
             memberName: 'Member',
             memberId: (int) ($referral->userid ?? 0),
-            groupName: null,
             fromAddress: $noreply,
             fromName: $name,
             replyToAddress: $noreply,

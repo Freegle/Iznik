@@ -9,7 +9,6 @@ use App\Monitoring\Checks\ProducedSinceCheck;
 use App\Monitoring\OutcomeResult;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
-use App\Models\Membership;
 use Tests\TestCase;
 
 /**
@@ -353,99 +352,6 @@ class ScheduledOutcomeChecksTest extends TestCase
     }
 
     /**
-     * The daily-stats coverage check. Its companion ProducedSinceCheck also has a floor of 1,
-     * so it passes whenever the 02:30 run wrote a single row — against a real ~4,300 a day
-     * covering all 507 communities. Coverage is the assertion worth making, and the expected
-     * number comes from the groups table rather than from a guess.
-     */
-    private function statsCoverageCheck(): \App\Monitoring\OutcomeCheck
-    {
-        foreach ((new \App\Monitoring\ScheduledOutcomeRegistry())->checks() as $check) {
-            if ($check->slug() === 'stats:generate-daily coverage') {
-                return $check;
-            }
-        }
-
-        $this->fail('the daily-stats coverage check is not registered');
-    }
-
-    /**
-     * Give every group a stats row for $day, and return the ids seeded. Reads whatever is
-     * in `groups` at call time - migrate:fresh seeds none, so a caller wanting a non-empty
-     * result must create its own with createTestGroup() first (see .claude/rules/
-     * tests-and-ci.md: the batch test database is not otherwise reliably empty either,
-     * which is exactly why this must not depend on ambient rows from other tests).
-     */
-    private function seedStatsForAllGroups(string $day): array
-    {
-        $ids = DB::table('groups')->pluck('id')->all();
-
-        foreach ($ids as $id) {
-            DB::table('stats')->insert([
-                'date' => $day,
-                'end' => $day,
-                'groupid' => $id,
-                'type' => 'ApprovedMessageCount',
-                'count' => 1,
-            ]);
-        }
-
-        return $ids;
-    }
-
-    public function test_stats_coverage_ok_when_every_community_is_covered(): void
-    {
-        Carbon::setTestNow(Carbon::create(2026, 9, 15, 7, 0, 0, 'Europe/London'));
-        // groups is empty until a test puts rows in it (migrate:fresh seeds none) - founded
-        // left null counts as "existed before the day", same as the check's own oldest
-        // real communities.
-        $this->createTestGroup();
-        $this->seedStatsForAllGroups('2026-09-14');
-
-        $result = $this->statsCoverageCheck()->evaluate(Carbon::now());
-
-        $this->assertTrue($result->isOk(), $result->message);
-    }
-
-    public function test_stats_coverage_breaches_when_a_community_is_missed(): void
-    {
-        Carbon::setTestNow(Carbon::create(2026, 9, 15, 7, 0, 0, 'Europe/London'));
-        // Two communities, so losing one still leaves one covered - see note above on why
-        // groups needs seeding here.
-        $this->createTestGroup();
-        $this->createTestGroup();
-        $ids = $this->seedStatsForAllGroups('2026-09-14');
-        $this->assertNotEmpty($ids, 'there are groups to cover');
-
-        // One community's rows go missing — the 02:30 run stopped short. A floor of 1 cannot
-        // see that; coverage can.
-        DB::table('stats')->where('date', '2026-09-14')->where('groupid', end($ids))->delete();
-
-        $result = $this->statsCoverageCheck()->evaluate(Carbon::now());
-
-        $this->assertTrue($result->isBreach(), $result->message);
-        $this->assertStringContainsString('1 missing', $result->message);
-    }
-
-    public function test_stats_coverage_ignores_a_community_founded_after_the_day(): void
-    {
-        Carbon::setTestNow(Carbon::create(2026, 9, 15, 7, 0, 0, 'Europe/London'));
-        // See note on test_stats_coverage_ok_when_every_community_is_covered - groups needs
-        // at least one qualifying community before the new, excluded one is added below.
-        $this->createTestGroup();
-        $this->seedStatsForAllGroups('2026-09-14');
-
-        // Founded after the day being checked, so it cannot have stats for it and must not
-        // count against coverage — otherwise every new community turns the check red for a day.
-        $new = $this->createTestGroup();
-        DB::table('groups')->where('id', $new->id)->update(['founded' => '2026-09-15 09:00:00']);
-
-        $result = $this->statsCoverageCheck()->evaluate(Carbon::now());
-
-        $this->assertTrue($result->isOk(), $result->message);
-    }
-
-    /**
      * The daily-digest window check. Its companion ProducedSinceCheck has a floor of 1, so it
      * passes on any day at least one digest went out — which is why the 2026-09-15..17
      * collapse (throughput down 13x, digests landing at 01:00, 40,000+ still sent) passed
@@ -549,34 +455,6 @@ class ScheduledOutcomeChecksTest extends TestCase
         // Still waiting long after the answer, it is a real backlog.
         DB::table('chat_prompts')->where('chatmsgid', $question->id)->update(['answered_at' => $now->copy()->subMinutes(20)]);
         $this->assertTrue($check->evaluate($now)->isBreach());
-    }
-
-    /**
-     * A backfill writes history rows dated from the join they record, months ago, for
-     * memberships:process to pick up within the minute. Their join date is not how long they
-     * have waited, so they are not a backlog; a row that joined within the last day and is still
-     * waiting is.
-     */
-    public function test_membership_backlog_ignores_backfilled_rows_dated_from_an_old_join(): void
-    {
-        $now = Carbon::now();
-        DB::table('memberships_history')->where('processingrequired', 1)->update(['processingrequired' => 0]);
-        $user = $this->createTestUser();
-        $group = $this->createTestGroup();
-
-        DB::table('memberships_history')->insert([
-            'userid' => $user->id, 'groupid' => $group->id, 'collection' => Membership::COLLECTION_APPROVED,
-            'processingrequired' => 1, 'added' => $now->copy()->subMonths(3),
-        ]);
-
-        $check = $this->registeredCheck('memberships:process');
-        $this->assertTrue($check->evaluate($now)->isOk(), 'a backfilled row is not a backlog');
-
-        DB::table('memberships_history')->insert([
-            'userid' => $user->id, 'groupid' => $group->id, 'collection' => Membership::COLLECTION_APPROVED,
-            'processingrequired' => 1, 'added' => $now->copy()->subHours(2),
-        ]);
-        $this->assertTrue($check->evaluate($now)->isBreach(), 'a recent join still waiting is');
     }
 
     private function seedDailySend(string $sentAtUtc): void

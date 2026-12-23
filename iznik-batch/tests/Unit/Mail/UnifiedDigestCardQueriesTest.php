@@ -3,7 +3,6 @@
 namespace Tests\Unit\Mail;
 
 use App\Mail\Digest\UnifiedDigest;
-use App\Models\Group;
 use App\Models\User;
 use App\Models\UserImage;
 use App\Services\UnifiedDigestService;
@@ -43,12 +42,10 @@ class UnifiedDigestCardQueriesTest extends TestCase
     private function buildDigestAndCount(int $cards): array
     {
         $recipient = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($recipient, $group);
 
         $posts = collect();
         for ($i = 0; $i < $cards; $i++) {
-            $posts->push(['message' => $this->postWithAvatar($group, $i), 'postedToGroups' => [$group->id]]);
+            $posts->push(['message' => $this->postWithAvatar($i)]);
         }
         DB::table('messages_bulk_items')->insert([
             ['msgid' => $posts[0]['message']->id, 'position' => 0, 'name' => 'Office desk', 'quantity' => 4, 'condition' => 'Good'],
@@ -73,14 +70,13 @@ class UnifiedDigestCardQueriesTest extends TestCase
         return [$counts, $spooled['html'] ?? ''];
     }
 
-    private function postWithAvatar(Group $group, int $i)
+    private function postWithAvatar(int $i)
     {
         $poster = $this->createTestUser();
-        $this->createMembership($poster, $group);
         UserImage::create(['userid' => $poster->id, 'url' => "https://example.com/avatar{$i}.jpg", 'default' => 1]);
 
-        return $this->createTestMessage($poster, $group, ['subject' => "OFFER: Thing {$i} (Brighton)"])
-            ->load(['fromUser', 'attachments', 'groups']);
+        return $this->createTestMessage($poster, ['subject' => "OFFER: Thing {$i} (Brighton)"])
+            ->load(['fromUser', 'attachments']);
     }
 
     public function test_card_lookups_do_not_grow_with_the_number_of_cards(): void

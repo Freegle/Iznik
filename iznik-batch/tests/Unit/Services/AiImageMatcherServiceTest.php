@@ -129,7 +129,7 @@ class AiImageMatcherServiceTest extends TestCase
         $quiet = $this->picture('Grey sofa wanted', 'active', 1);
         $busy = $this->picture('Sofa', 'active', 50);
         $other = $this->picture('Lamp', 'active', 3);
-        $post = $this->createTestMessage($this->createTestUser(), $this->createTestGroup());
+        $post = $this->createTestMessage($this->createTestUser());
         DB::table('messages_attachments')->insert([
             'msgid' => $post->id, 'externaluid' => 'freegletusd-'.md5('Grey sofa wanted'),
             'externalmods' => json_encode(['ai' => true]), 'contenttype' => 'image/jpeg',

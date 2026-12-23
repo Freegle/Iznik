@@ -2,7 +2,6 @@
 
 namespace Tests\Unit\OrmHarness;
 
-use App\Models\Membership;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\OrmHarness\GoldenSql;
@@ -14,6 +13,9 @@ use Tests\TestCase;
 class Wave2SpamCleanupTest extends TestCase
 {
     private const SPAMMER_COLLECTION = 'Spammer';
+    /** memberships.role value: the table is gone, so there is no model constant for it. */
+    private const ROLE_MEMBER = 'Member';
+
     // SELECT memberships.userid, memberships.groupid FROM memberships
     //   INNER JOIN spam_users ... WHERE spam_users.collection = ? AND memberships.role = ?
     private const SITE_SPAM_MEMBERSHIPS = '2f303c41d476';
@@ -33,7 +35,7 @@ class Wave2SpamCleanupTest extends TestCase
             ->select('memberships.userid', 'memberships.groupid')
             ->join('spam_users', 'memberships.userid', '=', 'spam_users.userid')
             ->where('spam_users.collection', self::SPAMMER_COLLECTION)
-            ->where('memberships.role', Membership::ROLE_MEMBER));
+            ->where('memberships.role', self::ROLE_MEMBER));
     }
 
     /**

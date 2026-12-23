@@ -56,7 +56,7 @@ class SyntheticChatFeedTest extends TestCase
         $this->assertSame(789, $direct->address->recipientId);
         $this->assertSame(42, $direct->fdMsgid);
 
-        $group = $this->createTestGroup();
+        $group = $this->createTestPartnerArea();
         $vol = $this->record($group->nameshort . '-volunteers@' . config('freegle.mail.group_domain'), ['X-Trash-Nothing-Log-Id' => 'log-3'], 'A question');
         $this->assertSame('volunteers', $vol->kind);
         $this->assertSame($group->nameshort, $vol->address->groupName);

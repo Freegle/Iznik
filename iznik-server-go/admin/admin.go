@@ -2,27 +2,29 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/localreach"
 	"github.com/freegle/iznik-server-go/lockdown"
 	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Admin struct {
-	ID            uint64     `json:"id"`
-	Createdby     *uint64    `json:"-"`
+	ID        uint64  `json:"id"`
+	Createdby *uint64 `json:"-"`
 	// CreatedbyUser is what the API returns as "createdby": the creator's id and name, as V1's
 	// Admin::getPublic did. ModAdmin reads createdby.displayname and createdby.id.
 	CreatedbyUser *AdminUser `json:"createdby" gorm:"-"`
-	Groupid       *uint64    `json:"groupid"`
 	Subject       *string    `json:"subject"`
 	Text          *string    `json:"text"`
 	// Mjml is the optional MJML version of the body, used for the HTML part. Text stays the plain-text part.
@@ -40,7 +42,16 @@ type Admin struct {
 	Essential     bool       `json:"essential"`
 	Template      *string    `json:"template"`
 	Editprotected bool       `json:"editprotected"`
-	Modguidance   *string    `json:"modguidance"`
+	// Editedat is when the content was last changed. An approval sends back the value it read
+	// (see PatchAdminRequest.Editedat).
+	Editedat *time.Time `json:"editedat"`
+	// Who it goes to. National sends to every member and only Support or Admin may set it.
+	// Otherwise it goes to members within reachmiles of lat/lng, and with neither, to nobody.
+	National     bool     `json:"national"`
+	Lat          *float64 `json:"lat"`
+	Lng          *float64 `json:"lng"`
+	Reachminutes *int     `json:"reachminutes"`
+	Reachmiles   *float64 `json:"reachmiles"`
 	// Unedited is set on a copy of a suggested ADMIN that is still exactly as suggested; it can be
 	// approved without a test.
 	Unedited bool `json:"unedited" gorm:"-"`
@@ -52,9 +63,9 @@ type AdminUser struct {
 	Displayname string `json:"displayname"`
 }
 
-// adminColumns are the admins columns returned to moderators. V1's Admin publicatts, plus modguidance.
-const adminColumns = "id, createdby, groupid, subject, text, mjml, ctatext, ctalink, created, complete, heldby, heldat, " +
-	"pending, parentid, activeonly, sendafter, essential, template, editprotected, modguidance"
+// adminColumns are the admins columns returned to moderators. V1's Admin publicatts.
+const adminColumns = "id, createdby, subject, text, mjml, ctatext, ctalink, created, complete, heldby, heldat, " +
+	"pending, parentid, activeonly, sendafter, essential, template, editprotected, editedat, national, lat, lng, reachminutes, reachmiles"
 
 // addUnedited marks the copies of suggested ADMINs that are still exactly as suggested.
 func addUnedited(db *gorm.DB, admins []Admin) {
@@ -138,9 +149,7 @@ func GetAdmin(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid admin ID")
 	}
 
-	// Any moderator may read an admin: it is the same message the mods of every community get a
-	// copy of. (V1 let anyone read one by id.) A system moderator with no communities is kept.
-	if !auth.IsSystemMod(myid) && !user.IsModOfAnyGroup(myid) {
+	if !auth.IsModerator(myid) {
 		return fiber.NewError(fiber.StatusForbidden, "Must be a moderator")
 	}
 
@@ -163,7 +172,7 @@ func GetAdmin(c *fiber.Ctx) error {
 // maxAdminPage is the most ADMINs one request returns when it asks for a page.
 const maxAdminPage = 100
 
-// ListAdmins handles GET /admin - list admins for groups the user moderates.
+// ListAdmins handles GET /admin - list admins for the national moderator pool.
 //
 // @Summary List admin messages
 // @Tags admin
@@ -176,9 +185,12 @@ func ListAdmins(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusUnauthorized, "Not logged in")
 	}
 
+	if !auth.IsModerator(myid) {
+		return fiber.NewError(fiber.StatusForbidden, "Must be a moderator")
+	}
+
 	db := database.DBConn
 
-	groupidParam, _ := strconv.ParseUint(c.Query("groupid", "0"), 10, 64)
 	pendingParam := c.Query("pending", "")
 
 	// The Previous tab pages through the history: limit caps a page and before continues after
@@ -189,44 +201,14 @@ func ListAdmins(c *fiber.Ctx) error {
 	}
 	beforeID, _ := strconv.ParseUint(c.Query("before", "0"), 10, 64)
 
-	// Build query: admins for the relevant group(s). We deliberately do NOT filter on
-	// `complete` - the ModTools "Previous" tab is the archive of *sent* admins (which have
-	// `complete` set), so filtering complete IS NULL hid the entire history and left only
-	// stale, approved-but-never-sent admins on show (Discourse 9816). Matches V1
-	// Admin::listForGroup, which returned all admins for a group ordered by created DESC.
-	// The frontend partitions pending vs previous client-side by the `pending` flag.
-	// The WHERE is
-	// assembled from two fixed toggles: which groupid scope applies (admin/
-	// support with an explicit groupid vs the caller's own active mod groups,
-	// optionally further narrowed to one groupid), and the pending filter
-	// (absent/true/false) - 3 x 3 = 9 possible rendered forms, all proven by
-	// the retired ormharness (shapes.json / TestTier3Shapes_3d5506803f0c,
-	// removed in d22ba1d6c).
-	tx := db.Table("admins a").Select("a.id, a.createdby, a.groupid, a.subject, a.text, a.mjml, a.ctatext, " +
+	// We deliberately do NOT filter on `complete` - the ModTools "Previous" tab is the
+	// archive of *sent* admins (which have `complete` set), so filtering complete IS NULL
+	// hid the entire history and left only stale, approved-but-never-sent admins on show
+	// (Discourse 9816). The frontend partitions pending vs previous client-side by the
+	// `pending` flag.
+	tx := db.Table("admins a").Select("a.id, a.createdby, a.subject, a.text, a.mjml, a.ctatext, " +
 		"a.ctalink, a.created, a.complete, a.heldby, a.heldat, a.pending, a.parentid, a.activeonly, " +
-		"a.sendafter, a.essential, a.template, a.editprotected, a.modguidance")
-
-	if groupidParam > 0 && auth.IsAdminOrSupport(myid) {
-		// System Admin/Support may view the admin history for any specific group they ask for
-		// (e.g. to look up a sent admin), without needing a membership on it.
-		tx = tx.Where("a.groupid = ?", groupidParam)
-	} else {
-		// Restrict to the caller's active mod groups (checks settings.active, not just role,
-		// so admins for groups the mod has stepped back from are hidden). This applies to
-		// ordinary mods always, and to Admin/Support when no specific group is requested -
-		// otherwise the unscoped sweep leaked other groups' admins into the Pending tab
-		// (Discourse 9816: "I can see Admins for groups I am not on"). Matches V1
-		// Admin::listPending, which always scoped to the caller's own active mod groups.
-		activeGroupIDs := user.GetActiveModGroupIDs(myid)
-		if len(activeGroupIDs) == 0 {
-			return c.JSON(make([]Admin, 0))
-		}
-		tx = tx.Where("a.groupid IN (?)", activeGroupIDs)
-
-		if groupidParam > 0 {
-			tx = tx.Where("a.groupid = ?", groupidParam)
-		}
-	}
+		"a.sendafter, a.essential, a.template, a.editprotected, a.editedat")
 
 	if pendingParam == "true" {
 		tx = tx.Where("a.pending = 1")
@@ -259,7 +241,6 @@ func ListAdmins(c *fiber.Ctx) error {
 type PostAdminRequest struct {
 	ID            uint64  `json:"id"`
 	Action        string  `json:"action"`
-	GroupID       uint64  `json:"groupid"`
 	Subject       string  `json:"subject"`
 	Text          string  `json:"text"`
 	Mjml          *string `json:"mjml,omitempty"`
@@ -269,23 +250,18 @@ type PostAdminRequest struct {
 	Template      *string `json:"template,omitempty"`
 	Editprotected *bool   `json:"editprotected,omitempty"`
 	SendAfter     *string `json:"sendafter,omitempty"`
-	Modguidance   *string `json:"modguidance,omitempty"`
 	// Email is the one address a Test goes to.
 	Email string `json:"email,omitempty"`
-
+	// Who it goes to; see Admin.National.
+	National     *bool    `json:"national,omitempty"`
+	Lat          *float64 `json:"lat,omitempty"`
+	Lng          *float64 `json:"lng,omitempty"`
+	Reachminutes *int     `json:"reachminutes,omitempty"`
 }
 
-// checkNewAdmin applies the rules shared by Test and Create: who may send to the group, and what
-// the content may contain. It returns nil if the request is acceptable.
+// checkNewAdmin applies the rules shared by Test and Create: what the content may contain. Who may
+// send is the moderator check in PostAdmin. It returns nil if the request is acceptable.
 func checkNewAdmin(myid uint64, req PostAdminRequest) error {
-	if req.GroupID == 0 && !user.IsAdminOrSupport(myid) {
-		return fiber.NewError(fiber.StatusBadRequest, "groupid is required")
-	}
-
-	if req.GroupID > 0 && !user.IsModOfGroup(myid, req.GroupID) {
-		return fiber.NewError(fiber.StatusForbidden, "Must be a moderator of the group")
-	}
-
 	if req.Subject == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "subject is required")
 	}
@@ -333,6 +309,10 @@ func PostAdmin(c *fiber.Ctx) error {
 		return nil
 	}
 
+	if !auth.IsModerator(myid) {
+		return fiber.NewError(fiber.StatusForbidden, "Must be a moderator")
+	}
+
 	var req PostAdminRequest
 	if err := c.BodyParser(&req); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid request body")
@@ -344,14 +324,6 @@ func PostAdmin(c *fiber.Ctx) error {
 	case "Hold":
 		if req.ID == 0 {
 			return fiber.NewError(fiber.StatusBadRequest, "id is required")
-		}
-
-		// Check mod of the admin's group.
-		var adminGroupID uint64
-		db.Table("admins").Select("COALESCE(groupid, 0)").Where("id = ?", req.ID).Scan(&adminGroupID)
-
-		if !user.IsModOfGroup(myid, adminGroupID) {
-			return fiber.NewError(fiber.StatusForbidden, "Must be a moderator of the admin's group")
 		}
 
 		// Don't take a hold off another mod - Release is the way to do that.
@@ -367,13 +339,6 @@ func PostAdmin(c *fiber.Ctx) error {
 	case "Release":
 		if req.ID == 0 {
 			return fiber.NewError(fiber.StatusBadRequest, "id is required")
-		}
-
-		var adminGroupID uint64
-		db.Table("admins").Select("COALESCE(groupid, 0)").Where("id = ?", req.ID).Scan(&adminGroupID)
-
-		if !user.IsModOfGroup(myid, adminGroupID) {
-			return fiber.NewError(fiber.StatusForbidden, "Must be a moderator of the admin's group")
 		}
 
 		db.Table("admins").Where("id = ?", req.ID).Update("heldby", gorm.Expr("NULL"))
@@ -395,7 +360,6 @@ func PostAdmin(c *fiber.Ctx) error {
 		if err := queue.QueueTask(queue.TaskEmailAdminTest, map[string]interface{}{
 			"user_id":   myid,
 			"email":     email,
-			"groupid":   content.GroupID,
 			"subject":   content.Subject,
 			"text":      content.Text,
 			"mjml":      content.Mjml,
@@ -415,7 +379,6 @@ func PostAdmin(c *fiber.Ctx) error {
 			return err
 		}
 
-
 		essential := true
 		if req.Essential != nil {
 			essential = *req.Essential
@@ -433,7 +396,6 @@ func PostAdmin(c *fiber.Ctx) error {
 		// test/insertid_gorm_writeback_test.go.
 		row := map[string]interface{}{
 			"createdby":     myid,
-			"groupid":       utils.NilIfZero(req.GroupID),
 			"subject":       req.Subject,
 			"text":          req.Text,
 			"mjml":          nilIfBlank(req.Mjml),
@@ -445,11 +407,12 @@ func PostAdmin(c *fiber.Ctx) error {
 			"sendafter":     sendAfter,
 			"created":       gorm.Expr("NOW()"),
 		}
-		// Guidance for local moderators exists only on a system-wide admin (no groupid): that is the
-		// one whose per-group copies local mods review. It is its own column and is never merged
-		// into subject or text, so it cannot be sent to members.
-		if req.GroupID == 0 && req.Modguidance != nil && strings.TrimSpace(*req.Modguidance) != "" {
-			row["modguidance"] = strings.TrimSpace(*req.Modguidance)
+		audience, err := audienceColumns(myid, req.National, req.Lat, req.Lng, req.Reachminutes)
+		if err != nil {
+			return err
+		}
+		for k, v := range audience {
+			row[k] = v
 		}
 		if err := db.Table("admins").Create(row).Error; err != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, "Failed to create admin")
@@ -484,9 +447,43 @@ type PatchAdminRequest struct {
 	Editprotected *bool   `json:"editprotected,omitempty"`
 	// Sendafter is held raw so an explicit null or "" (clear it) can be told from absent.
 	Sendafter json.RawMessage `json:"sendafter,omitempty"`
+	// Who it goes to; see Admin.National.
+	National     *bool    `json:"national,omitempty"`
+	Lat          *float64 `json:"lat,omitempty"`
+	Lng          *float64 `json:"lng,omitempty"`
+	Reachminutes *int     `json:"reachminutes,omitempty"`
 	// TestToken is what a Test returned. Approving (pending false) an ADMIN with an MJML version needs
 	// one for exactly the content being approved, unless it is a copy of a suggestion nobody edited.
 	TestToken string `json:"testtoken,omitempty"`
+	// Editedat is the ADMIN's editedat as the approver read it (null when it was never edited).
+	// Approving needs it to match, so nobody approves text they have not seen.
+	Editedat *string `json:"editedat,omitempty"`
+}
+
+// errAdminHeld and errAdminChanged stop the PATCH transaction; the handler writes the answer.
+var (
+	errAdminHeld    = errors.New("held by another moderator")
+	errAdminChanged = errors.New("changed since read")
+)
+
+// adminChangedMessage is what an approver is told when the ADMIN changed after they read it.
+const adminChangedMessage = "This ADMIN has been changed. Please read it again before you approve it."
+
+// sawCurrent says whether the editedat an approver sent is the stored one. An ADMIN never
+// edited matches a missing or null value; an edited one needs the same second.
+func sawCurrent(sent *string, stored *time.Time) bool {
+	if stored == nil {
+		return sent == nil || *sent == ""
+	}
+	if sent == nil {
+		return false
+	}
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05"} {
+		if t, err := time.Parse(layout, *sent); err == nil {
+			return t.Unix() == stored.Unix()
+		}
+	}
+	return false
 }
 
 // approvedContent is what an ADMIN will send once this PATCH is applied: the saved content with
@@ -565,6 +562,10 @@ func PatchAdmin(c *fiber.Ctx) error {
 		return nil
 	}
 
+	if !auth.IsModerator(myid) {
+		return fiber.NewError(fiber.StatusForbidden, "Must be a moderator")
+	}
+
 	var req PatchAdminRequest
 	if err := c.BodyParser(&req); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid request body")
@@ -572,21 +573,6 @@ func PatchAdmin(c *fiber.Ctx) error {
 
 	if req.ID == 0 {
 		return fiber.NewError(fiber.StatusBadRequest, "id is required")
-	}
-
-	db := database.DBConn
-
-	var adminGroupID uint64
-	db.Table("admins").Select("COALESCE(groupid, 0)").Where("id = ?", req.ID).Scan(&adminGroupID)
-
-	if !user.IsModOfGroup(myid, adminGroupID) {
-		return fiber.NewError(fiber.StatusForbidden, "Must be a moderator of the admin's group")
-	}
-
-	// Editing or completing an admin message another mod is holding is exactly the
-	// case the hold exists to prevent.
-	if holder, name := adminHeldByAnother(db, req.ID, myid); holder != 0 {
-		return heldByAnotherResponse(c, holder, name)
 	}
 
 	// Validate sendafter before changing anything. V1 allowed it to be set by PATCH; null or ""
@@ -620,63 +606,167 @@ func PatchAdmin(c *fiber.Ctx) error {
 		}
 	}
 
-	// An ADMIN with an MJML version does not go to members until somebody has seen a test of
-	// exactly what will be sent: designed email is easy to get wrong in ways the text never is.
-	// Text-only ADMINs, and copies of a suggested ADMIN that nobody has changed, need no test.
-	if req.Pending != nil && !*req.Pending {
-		content := approvedContent(db, req)
-		unedited := !contentChanges(req) && uneditedCopies(db, []uint64{req.ID})[req.ID]
-		if strings.TrimSpace(content.Mjml) != "" && !unedited && !testTokenValid(req.TestToken, myid, content) {
-			return fiber.NewError(fiber.StatusBadRequest,
-				"This ADMIN has a designed (MJML) version, so send a test of it before approving it. Any change after the test needs a new test.")
+	// Everything that reads the ADMIN and writes it runs under a lock on its row, so an edit
+	// and an approval sent at the same time cannot interleave: the approval either sees the
+	// edit (and is refused) or goes first.
+	var holder uint64
+	var holderName string
+	err := database.DBConn.Transaction(func(db *gorm.DB) error {
+		var locked uint64
+		db.Table("admins").Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", req.ID).Scan(&locked)
+		if locked == 0 {
+			return fiber.NewError(fiber.StatusNotFound, "ADMIN not found")
 		}
-	}
 
-	if req.Subject != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("subject", *req.Subject)
-	}
-	if req.Text != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("text", *req.Text)
-	}
-	if req.Mjml != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("mjml", nilIfBlank(req.Mjml))
-	}
-	if req.Complete != nil {
-		// Completing is terminal, so drop the hold with it. Leaving it set pinned the
-		// message as "Held" indefinitely, so it stayed locked to a mod who had already
-		// finished with it and only a manual Release cleared it.
-		db.Table("admins").Where("id = ?", req.ID).
-			Updates(map[string]interface{}{"complete": gorm.Expr("NOW()"), "heldby": gorm.Expr("NULL")})
-	}
-	if req.Pending != nil {
-		var val int
-		if *req.Pending {
-			val = 1
+		// Editing or completing an admin message another mod is holding is exactly the
+		// case the hold exists to prevent.
+		if holder, holderName = adminHeldByAnother(db, req.ID, myid); holder != 0 {
+			return errAdminHeld
 		}
-		db.Table("admins").Where("id = ?", req.ID).Update("pending", val)
-	}
-	if req.CTA_Text != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("ctatext", *req.CTA_Text)
-	}
-	if req.CTA_Link != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("ctalink", *req.CTA_Link)
-	}
-	if req.Essential != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("essential", *req.Essential)
-	}
-	if req.Template != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("template", *req.Template)
-	}
-	if req.Editprotected != nil {
-		db.Table("admins").Where("id = ?", req.ID).Update("editprotected", *req.Editprotected)
-	}
-	if sendafterSet {
-		db.Table("admins").Where("id = ?", req.ID).Update("sendafter", sendafterVal)
-	}
 
-	// Track who edited and when.
-	db.Table("admins").Where("id = ?", req.ID).
-		Updates(map[string]interface{}{"editedat": gorm.Expr("NOW()"), "editedby": myid})
+		// An ADMIN with an MJML version does not go to members until somebody has seen a test of
+		// exactly what will be sent: designed email is easy to get wrong in ways the text never is.
+		// Text-only ADMINs, and copies of a suggested ADMIN that nobody has changed, need no test.
+		if req.Pending != nil && !*req.Pending {
+			content := approvedContent(db, req)
+			unedited := !contentChanges(req) && uneditedCopies(db, []uint64{req.ID})[req.ID]
+			if strings.TrimSpace(content.Mjml) != "" && !unedited && !testTokenValid(req.TestToken, myid, content) {
+				return fiber.NewError(fiber.StatusBadRequest,
+					"This ADMIN has a designed (MJML) version, so send a test of it before approving it. Any change after the test needs a new test.")
+			}
+		}
+
+		var stored struct {
+			National     bool
+			Lat          *float64
+			Lng          *float64
+			Reachminutes *int
+			Sendafter    *string
+			Pending      bool
+			Editedat     *time.Time
+		}
+		db.Table("admins").
+			Select("national, lat, lng, reachminutes, DATE_FORMAT(sendafter, '%Y-%m-%d %H:%i:%s') AS sendafter, pending, editedat").
+			Where("id = ?", req.ID).Scan(&stored)
+
+		// An approval is of the version the approver read. If the ADMIN was edited since, they
+		// read it again first.
+		if req.Pending != nil && !*req.Pending && !sawCurrent(req.Editedat, stored.Editedat) {
+			return errAdminChanged
+		}
+
+		// Sending to the whole country is for Support and Admin, as an ADMIN with no community was
+		// when there were communities. So is any change to one that goes to the whole country:
+		// otherwise a moderator could rewrite it after Support approved it.
+		if ((req.National != nil && *req.National) || stored.National) && !auth.IsAdminOrSupport(myid) {
+			return fiber.NewError(fiber.StatusForbidden, "Only Support or Admin can change an ADMIN to the whole country")
+		}
+
+		// An approved ADMIN whose content, link, audience or send time changes goes back to pending,
+		// so it is approved again (and, with a designed version, tested again) before it is sent.
+		// The same request may approve it again, and then the checks below apply.
+		// A request that sends the same values again changes nothing and leaves it approved.
+		floatChanged := func(in, was *float64) bool { return in != nil && (was == nil || *in != *was) }
+		sendafterChanged := false
+		if sendafterSet {
+			was := ""
+			if stored.Sendafter != nil {
+				was = *stored.Sendafter
+			}
+			now, _ := sendafterVal.(string)
+			sendafterChanged = now != was
+		}
+		changed := approvedContent(db, req) != storedContent(db, req.ID) ||
+			(req.National != nil && *req.National != stored.National) ||
+			floatChanged(req.Lat, stored.Lat) || floatChanged(req.Lng, stored.Lng) ||
+			(req.Reachminutes != nil && (stored.Reachminutes == nil || *req.Reachminutes != *stored.Reachminutes)) ||
+			sendafterChanged
+		if !stored.Pending && req.Pending == nil && changed {
+			back := true
+			req.Pending = &back
+		}
+
+		if req.Pending != nil && !*req.Pending {
+			national := stored.National
+			if req.National != nil {
+				national = *req.National
+			}
+			if national && !auth.IsAdminOrSupport(myid) {
+				return fiber.NewError(fiber.StatusForbidden, "Only Support or Admin can approve an ADMIN to the whole country")
+			}
+			if !national && stored.Lat == nil && req.Lat == nil {
+				return fiber.NewError(fiber.StatusBadRequest, "Choose who this ADMIN goes to before approving it")
+			}
+		}
+
+		if req.National != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("national", *req.National)
+		}
+		if req.Lat != nil || req.Lng != nil || req.Reachminutes != nil {
+			if err := localreach.Update(db, "admins", "createdby", req.ID, req.Lat, req.Lng, req.Reachminutes); err != nil {
+				return err
+			}
+		}
+
+		if req.Subject != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("subject", *req.Subject)
+		}
+		if req.Text != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("text", *req.Text)
+		}
+		if req.Mjml != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("mjml", nilIfBlank(req.Mjml))
+		}
+		if req.Complete != nil {
+			// Completing is terminal, so drop the hold with it. Leaving it set pinned the
+			// message as "Held" indefinitely, so it stayed locked to a mod who had already
+			// finished with it and only a manual Release cleared it.
+			db.Table("admins").Where("id = ?", req.ID).
+				Updates(map[string]interface{}{"complete": gorm.Expr("NOW()"), "heldby": gorm.Expr("NULL")})
+		}
+		if req.Pending != nil {
+			var val int
+			if *req.Pending {
+				val = 1
+			}
+			db.Table("admins").Where("id = ?", req.ID).Update("pending", val)
+		}
+		if req.CTA_Text != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("ctatext", *req.CTA_Text)
+		}
+		if req.CTA_Link != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("ctalink", *req.CTA_Link)
+		}
+		if req.Essential != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("essential", *req.Essential)
+		}
+		if req.Template != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("template", *req.Template)
+		}
+		if req.Editprotected != nil {
+			db.Table("admins").Where("id = ?", req.ID).Update("editprotected", *req.Editprotected)
+		}
+		if sendafterSet {
+			db.Table("admins").Where("id = ?", req.ID).Update("sendafter", sendafterVal)
+		}
+
+		// Track who changed the content and when. Approving, completing or protecting it is
+		// not an edit, so it leaves editedat as the approver read it.
+		if changed {
+			db.Table("admins").Where("id = ?", req.ID).
+				Updates(map[string]interface{}{"editedat": gorm.Expr("NOW()"), "editedby": myid})
+		}
+		return nil
+	})
+
+	switch {
+	case errors.Is(err, errAdminHeld):
+		return heldByAnotherResponse(c, holder, holderName)
+	case errors.Is(err, errAdminChanged):
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"ret": 409, "status": adminChangedMessage, "message": adminChangedMessage})
+	case err != nil:
+		return err
+	}
 
 	return c.JSON(fiber.Map{"success": true})
 }
@@ -702,6 +792,10 @@ func DeleteAdmin(c *fiber.Ctx) error {
 		return nil
 	}
 
+	if !auth.IsModerator(myid) {
+		return fiber.NewError(fiber.StatusForbidden, "Must be a moderator")
+	}
+
 	// Support both body and query parameter for ID.
 	var id uint64
 	var req DeleteAdminRequest
@@ -717,14 +811,27 @@ func DeleteAdmin(c *fiber.Ctx) error {
 
 	db := database.DBConn
 
-	var adminGroupID uint64
-	db.Table("admins").Select("COALESCE(groupid, 0)").Where("id = ?", id).Scan(&adminGroupID)
-
-	if !user.IsModOfGroup(myid, adminGroupID) {
-		return fiber.NewError(fiber.StatusForbidden, "Must be a moderator of the admin's group")
-	}
-
 	db.Table("admins").Where("id = ?", id).Delete(nil)
 
 	return c.JSON(fiber.Map{"success": true})
+}
+
+// audienceColumns works out who a new ADMIN goes to. National is the whole country and is for
+// Support and Admin only. Anything else is shown around a centre, the place given or the
+// sender's own location, out to a drive time, exactly as an event is (see localreach).
+func audienceColumns(myid uint64, national *bool, lat, lng *float64, minutes *int) (map[string]interface{}, error) {
+	if national != nil && *national {
+		if !auth.IsAdminOrSupport(myid) {
+			return nil, fiber.NewError(fiber.StatusForbidden, "Only Support or Admin can send an ADMIN to the whole country")
+		}
+		return map[string]interface{}{"national": true}, nil
+	}
+
+	reach, ok := localreach.Resolve(myid, lat, lng, minutes)
+	if !ok {
+		return nil, fiber.NewError(fiber.StatusBadRequest, "Choose where this ADMIN goes - give a postcode")
+	}
+	cols := reach.Columns()
+	cols["national"] = false
+	return cols, nil
 }

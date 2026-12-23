@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { ref } from 'vue'
 import dayjs from 'dayjs'
 import ModChatReview from '~/modtools/components/ModChatReview.vue'
-import { ROLE_MODERATOR, ROLE_OWNER } from '~/constants'
+import { ROLE_MODERATOR } from '~/constants'
 
 // plans/active/2026-09-27-lockdown-switch.md section 11.3: while the mods
 // surface is held, the Go API allows only a bare Approve on a chat review
@@ -95,7 +95,7 @@ describe('ModChatReview', () => {
           ModChatReviewUser: {
             name: 'ModChatReviewUser',
             template: '<div class="chat-review-user" />',
-            props: ['userid', 'tag', 'groupid'],
+            props: ['userid', 'tag'],
             emits: ['reload'],
           },
           ChatMessage: {
@@ -182,8 +182,6 @@ describe('ModChatReview', () => {
       expect(wrapper.find('.chat-message').exists()).toBe(true)
       expect(wrapper.text()).toContain('123')
       expect(wrapper.text()).toContain('days ago')
-      expect(wrapper.text()).toContain('Test Group')
-      expect(wrapper.text()).toContain('To User')
     })
   })
 
@@ -221,18 +219,6 @@ describe('ModChatReview', () => {
       expect(
         mountComponent({ processingfailreason: 'ReplyPostGone' }).text()
       ).toContain('the item went before this was sent on')
-    })
-  })
-
-  describe('banned from the post', () => {
-    it('says the sender is banned from a community the post is on', () => {
-      const text = mountComponent({
-        processingfailreason: 'BannedFromPost',
-      }).text()
-      expect(text).toContain(
-        'Not delivered: the sender is banned from a community this post is on, and belongs to no other community it is on.'
-      )
-      expect(text).not.toContain('(BannedFromPost)')
     })
   })
 
@@ -385,32 +371,6 @@ describe('ModChatReview', () => {
   })
 
   describe('wider chat review', () => {
-    it('shows Quicker Chat Review and hides most buttons when widerchatreview is true', () => {
-      const wrapper = mountComponent({ widerchatreview: true })
-      expect(wrapper.text()).toContain('Quicker Chat Review')
-      expect(wrapper.find('.chat-view-button').exists()).toBe(false)
-
-      const buttons = wrapper.findAll('.spin-button')
-      const hiddenLabels = [
-        'Add Mod Message',
-        'Remove highlighted emails',
-        'Approve and whitelist',
-        'Hold',
-        'Delete',
-        'Spam',
-      ]
-      hiddenLabels.forEach((label) => {
-        expect(
-          buttons.find((b) => b.attributes('data-label') === label)
-        ).toBeUndefined()
-      })
-
-      // Approve button should still be visible
-      expect(
-        buttons.find((b) => b.attributes('data-label') === 'Approve - Not Spam')
-      ).toBeDefined()
-    })
-
     it('shows all buttons when widerchatreview is false', () => {
       const wrapper = mountComponent({ widerchatreview: false })
       expect(wrapper.text()).not.toContain('Quicker Chat Review')
@@ -477,84 +437,22 @@ describe('ModChatReview', () => {
     })
   })
 
-  describe('isActiveMod — backup mod buttons', () => {
-    it('shows all action buttons for backup mod (active=0, role=Moderator)', () => {
-      globalThis.__mockAuthStore = {
-        groups: [{ groupid: 789, role: ROLE_MODERATOR, active: 0 }],
+  describe('mod buttons', () => {
+    it('shows every action button to a moderator whatever group the message names', () => {
+      for (const group of [null, { id: 999 }]) {
+        const wrapper = mountComponent({
+          group,
+          widerchatreview: false,
+          held: null,
+        })
+        const buttons = wrapper.findAll('.spin-button')
+        for (const label of ['Approve - Not Spam', 'Hold', 'Delete', 'Spam']) {
+          expect(
+            buttons.find((b) => b.attributes('data-label') === label)
+          ).toBeDefined()
+        }
+        expect(wrapper.find('.chat-view-button').exists()).toBe(true)
       }
-      const wrapper = mountComponent({ widerchatreview: false, held: null })
-      const buttons = wrapper.findAll('.spin-button')
-      const expectedLabels = [
-        'Approve - Not Spam',
-        'Approve and whitelist',
-        'Hold',
-        'Delete',
-        'Spam',
-      ]
-      expectedLabels.forEach((label) => {
-        expect(
-          buttons.find((b) => b.attributes('data-label') === label)
-        ).toBeDefined()
-      })
-      expect(wrapper.find('.chat-view-button').exists()).toBe(true)
-    })
-
-    it('shows all action buttons for backup owner (active=0, role=Owner)', () => {
-      globalThis.__mockAuthStore = {
-        groups: [{ groupid: 789, role: ROLE_OWNER, active: 0 }],
-      }
-      const wrapper = mountComponent({ widerchatreview: false, held: null })
-      const buttons = wrapper.findAll('.spin-button')
-      expect(
-        buttons.find((b) => b.attributes('data-label') === 'Hold')
-      ).toBeDefined()
-      expect(
-        buttons.find((b) => b.attributes('data-label') === 'Delete')
-      ).toBeDefined()
-    })
-
-    it('hides mod buttons when user is not a member of the group', () => {
-      globalThis.__mockAuthStore = {
-        groups: [{ groupid: 999, role: ROLE_MODERATOR, active: 1 }],
-      }
-      const wrapper = mountComponent({ widerchatreview: false, held: null })
-      const buttons = wrapper.findAll('.spin-button')
-      expect(
-        buttons.find((b) => b.attributes('data-label') === 'Hold')
-      ).toBeUndefined()
-      expect(
-        buttons.find((b) => b.attributes('data-label') === 'Delete')
-      ).toBeUndefined()
-      // Approve should still show (not gated by isActiveMod)
-      expect(
-        buttons.find((b) => b.attributes('data-label') === 'Approve - Not Spam')
-      ).toBeDefined()
-    })
-
-    it('shows mod buttons when message has no group (isActiveMod defaults true)', () => {
-      const wrapper = mountComponent({
-        group: null,
-        widerchatreview: false,
-        held: null,
-      })
-      const buttons = wrapper.findAll('.spin-button')
-      expect(
-        buttons.find((b) => b.attributes('data-label') === 'Hold')
-      ).toBeDefined()
-    })
-  })
-
-  describe('groupfrom info', () => {
-    it('shows group info when groupfrom exists, otherwise shows not modded message', () => {
-      expect(
-        mountComponent({
-          groupfrom: { id: 111, namedisplay: 'From Group' },
-        }).text()
-      ).toContain('From Group')
-
-      expect(mountComponent({ groupfrom: null }).text()).toContain(
-        'not on any groups which you actively mod'
-      )
     })
   })
 
@@ -668,27 +566,6 @@ describe('ModChatReview', () => {
     })
   })
 
-  describe('group link', () => {
-    it('shows membership links with correct routes', () => {
-      const wrapper = mountComponent()
-      expect(wrapper.text()).toContain('Go to membership')
-      const membershipButton = wrapper
-        .findAll('button')
-        .find((b) => b.text().includes('Go to membership'))
-      expect(membershipButton.attributes('to')).toContain(
-        '/members/approved/789/200'
-      )
-
-      const wrapperWithGroupfrom = mountComponent({
-        groupfrom: { id: 111, namedisplay: 'From Group' },
-      })
-      const membershipButtons = wrapperWithGroupfrom
-        .findAll('button')
-        .filter((b) => b.text().includes('Go to membership'))
-      expect(membershipButtons.length).toBe(2)
-    })
-  })
-
   describe('chatPov computed', () => {
     it('returns chat.user2 for User2User chat (normal case)', () => {
       // Default mock: byChatId returns { user1: 456, user2: 789, chattype: 'User2User' }
@@ -746,69 +623,6 @@ describe('ModChatReview', () => {
       globalThis.__mockChatStore.byChatId = vi.fn(() => null)
       const wrapper = mountComponent({ touserid: undefined })
       expect(wrapper.vm.chatPov).toBeNull()
-    })
-  })
-
-  describe('groupid priority: From uses groupidfrom (sender), To uses groupid (recipient)', () => {
-    it('From: panel gets groupidfrom and To: panel gets groupid when both are set', () => {
-      // Bug A: From: was incorrectly prioritising groupid (recipient group) over groupidfrom (sender group).
-      const wrapper = mountComponent({
-        groupid: 789,
-        group: { id: 789, namedisplay: 'Recipient Group' },
-        groupidfrom: 555,
-        groupfrom: { id: 555, namedisplay: 'Sender Group' },
-        touserid: 200,
-        touser: { id: 200, displayname: 'To User', spammer: false },
-      })
-      const reviewUsers = wrapper.findAllComponents({
-        name: 'ModChatReviewUser',
-      })
-      // First = From:, gets sender's group (groupidfrom)
-      expect(reviewUsers[0].props('groupid')).toBe(555)
-      // Second = To:, gets recipient's group (groupid)
-      expect(reviewUsers[1].props('groupid')).toBe(789)
-    })
-
-    it('both panels fall back to groupidfrom when groupid is 0', () => {
-      const wrapper = mountComponent({
-        groupid: 0,
-        group: null,
-        groupidfrom: 555,
-        groupfrom: { id: 555, namedisplay: 'Sender Group' },
-        touserid: 200,
-        touser: { id: 200, displayname: 'To User', spammer: false },
-      })
-      const reviewUsers = wrapper.findAllComponents({
-        name: 'ModChatReviewUser',
-      })
-      reviewUsers.forEach((u) => {
-        expect(u.props('groupid')).toBe(555)
-      })
-    })
-  })
-
-  describe('Post is on: long group lists are truncated', () => {
-    const groups = (n) =>
-      Array.from({ length: n }, (_, i) => ({
-        id: i + 1,
-        namedisplay: `G${i + 1}`,
-      }))
-
-    it('shows all names when there are few', () => {
-      const wrapper = mountComponent({ refmsggroups: groups(3) })
-      expect(wrapper.text()).toContain('G1, G2, G3')
-      expect(wrapper.text()).not.toContain('more')
-    })
-
-    it('truncates with "and N more" and expands on click', async () => {
-      const wrapper = mountComponent({ refmsggroups: groups(10) })
-      expect(wrapper.text()).toContain('G1, G2, G3')
-      expect(wrapper.text()).not.toContain('G4')
-      const link = wrapper.findAll('a').find((a) => a.text() === 'and 7 more')
-      expect(link).toBeTruthy()
-      await link.trigger('click')
-      expect(wrapper.text()).toContain('G10')
-      expect(wrapper.text()).toContain('show fewer')
     })
   })
 

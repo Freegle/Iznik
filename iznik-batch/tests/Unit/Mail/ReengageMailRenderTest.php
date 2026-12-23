@@ -14,7 +14,7 @@ class ReengageMailRenderTest extends TestCase
 {
     private function data(int $day): array
     {
-        return (new ReengageContentService())->previewContent($day, 'alex@example.com');
+        return (new ReengageContentService)->previewContent($day, 'alex@example.com');
     }
 
     // ── Blade/MJML source rendering (cheap; no MJML compile) ─────────────────
@@ -80,74 +80,19 @@ class ReengageMailRenderTest extends TestCase
         $this->assertStringContainsString('common sense', $html);
     }
 
-    public function test_every_tip_is_signed_by_the_team_and_names_the_local_volunteers(): void
+    public function test_every_tip_is_signed_off_by_the_freegle_team(): void
     {
-        // The tips are written centrally, so they must not read as if a local
-        // volunteer wrote them. They are signed by the Freegle team and say who the
-        // local volunteers are, as the admin and birthday mails do.
+        // Onboarding mail carries no local identity: every tip is signed off
+        // by the Freegle team, never a named volunteer or a community.
         for ($day = 1; $day <= ReengageContentService::TIPS; $day++) {
             $html = view('emails.mjml.reengage.tip', $this->data($day))->render();
             $text = view('emails.text.reengage.tip', $this->data($day))->render();
 
             foreach (['html' => $html, 'text' => $text] as $kind => $out) {
                 $this->assertStringContainsString('The Freegle team', $out, "day {$day} {$kind} sign-off");
-                $this->assertStringContainsString('Your local volunteers at Edinburgh Freegle are Priya and Sam.', $out, "day {$day} {$kind} volunteers");
                 $this->assertStringNotContainsString('Your local Freegle volunteer', $out, "day {$day} {$kind} must not sign as a volunteer");
             }
         }
-    }
-
-    public function test_signoff_names_no_volunteers_when_there_are_none(): void
-    {
-        $data = array_merge($this->data(1), ['volunteerLine' => null]);
-
-        foreach (['emails.mjml.reengage.tip', 'emails.text.reengage.tip'] as $view) {
-            $out = view($view, $data)->render();
-
-            $this->assertStringContainsString('The Freegle team', $out);
-            $this->assertStringNotContainsString('Your local volunteer', $out);
-        }
-    }
-
-    public function test_volunteer_line_wording(): void
-    {
-        $this->assertNull(ReengageContentService::volunteerLine([]));
-        $this->assertSame('Your local volunteer is Ann.', ReengageContentService::volunteerLine(['Ann']));
-        $this->assertSame('Your local volunteers are Ann and Bob.', ReengageContentService::volunteerLine(['Ann', 'Bob']));
-        $this->assertSame('Your local volunteers are Ann, Bob and Cat.', ReengageContentService::volunteerLine(['Ann', 'Bob', 'Cat']));
-
-        // With the community, which the tip carries because nothing else in it
-        // says where the names are from.
-        $this->assertSame(
-            'Your local volunteer at Bristol Freegle is Ann.',
-            ReengageContentService::volunteerLine(['Ann'], 'Bristol Freegle')
-        );
-        $this->assertSame(
-            'Your local volunteers at Bristol Freegle are Ann and Bob.',
-            ReengageContentService::volunteerLine(['Ann', 'Bob'], 'Bristol Freegle')
-        );
-        $this->assertSame('Your local volunteer is Ann.', ReengageContentService::volunteerLine(['Ann'], '  '));
-        $this->assertNull(ReengageContentService::volunteerLine(['', '  '], 'Bristol Freegle'));
-
-        // A big team is cut to the first seven, and then the line must not claim
-        // to be the whole list.
-        $nine = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9'];
-        $this->assertSame(
-            'Your local volunteers include A1, A2, A3, A4, A5, A6 and A7.',
-            ReengageContentService::volunteerLine($nine)
-        );
-    }
-
-    public function test_volunteer_names_are_escaped_in_the_html(): void
-    {
-        $data = array_merge($this->data(1), [
-            'volunteerLine' => ReengageContentService::volunteerLine(['<b>Ann</b>', 'Bob']),
-        ]);
-
-        $html = view('emails.mjml.reengage.tip', $data)->render();
-
-        $this->assertStringContainsString('&lt;b&gt;Ann&lt;/b&gt;', $html);
-        $this->assertStringNotContainsString('<b>Ann</b>', $html);
     }
 
     public function test_template_escapes_user_supplied_content(): void
@@ -170,7 +115,7 @@ class ReengageMailRenderTest extends TestCase
 
         $this->assertStringContainsString('Offer something', $html);
         $this->assertStringContainsString('The Freegle team', $html);
-        $this->assertStringContainsString('Your local volunteers at Edinburgh Freegle are Priya and Sam.', $html);
+        $this->assertStringNotContainsString('Your local volunteers', $html, 'tips name no volunteers');
         $this->assertStringContainsString('<html', strtolower($html)); // compiled, not raw MJML
         $this->assertStringNotContainsString('<mjml>', strtolower($html));
     }

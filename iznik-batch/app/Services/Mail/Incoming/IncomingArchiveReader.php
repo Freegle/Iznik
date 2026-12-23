@@ -12,7 +12,7 @@ use Carbon\CarbonImmutable;
  * directory, iterate date folders, filter by date, iterate files, json_decode,
  * base64-decode the raw message, MIME-parse it. That traversal lived inline in
  * RecoverDroppedMergedUserMailCommand and was about to be written a second time
- * for tn:verify-email-coverage; it lives here instead.
+ * for the TN coverage checks; it lives here instead.
  *
  * Deliberately a toolkit rather than a pipeline: the two consumers filter on
  * different things (a routing outcome vs a time window and a TN header) and do

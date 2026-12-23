@@ -17,10 +17,6 @@ Getting started on Freegle - tip {{ $day }} of {{ $totalDays }}: {!! $heading !!
 
 Happy freegling,
 The Freegle team
-@if(!empty($volunteerLine))
-
-{!! $volunteerLine !!}
-@endif
 
 —
 This email was sent to {!! $email !!}.

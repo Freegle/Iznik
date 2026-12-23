@@ -16,7 +16,7 @@ func TestOpeningExistingUser2UserChatRestoresOpenersRosterRow(t *testing.T) {
 	prefix := uniquePrefix("roster_open_u2u")
 	user1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
 	user2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	chatID := CreateTestChatRoom(t, user1, &user2, nil, "User2User")
+	chatID := CreateTestChatRoom(t, user1, &user2, "User2User")
 	_, token := CreateTestSession(t, user2)
 	require.Equal(t, int64(0), rosterRowCount(chatID, user2))
 

@@ -3,11 +3,10 @@
     <div v-if="ssoError === 'notmod'">
       <p class="text-danger">
         Discourse is only available to Freegle moderators, and your ModTools
-        account isn't currently a moderator of any community.
+        account isn't currently a moderator.
       </p>
       <p>
-        If you think it should be, ask one of your community's owners to restore
-        your role, or email
+        If you think it should be, email
         <a href="mailto:geeks@ilovefreegle.org">geeks@ilovefreegle.org</a>.
       </p>
       <p><a href="/">Back to ModTools</a></p>

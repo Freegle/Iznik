@@ -47,8 +47,8 @@ A file queue at `storage/spool/mail/{pending,sending,sent,failed}` on the batch 
 A message survives a container restart, and generation is not blocked by delivery.
 
 A spool file holds the whole message: recipients, headers, text and HTML, and any attached files as
-base64 under `attachments`. Only the contact-group alerts attach files today, so a file in the
-spool is normally a few kilobytes and an alert with pictures can be a few megabytes.
+base64 under `attachments`. No mail attaches files today, so a file in the spool is normally a few
+kilobytes.
 
 Each message is built once on its way into the spool. When the caller does not name the recipient,
 the spooler reads it from the mail's `envelope()` without building the mail. A mail that names its

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
-	"github.com/freegle/iznik-server-go/rippling"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
@@ -80,192 +79,6 @@ func TestMergeEmailPreferredWinsForId2(t *testing.T) {
 	assert.Equal(t, id2PreferredEmail, preferredEmail, "id2's preferred email must remain preferred after merge")
 }
 
-func TestMergeMembershipTransferred(t *testing.T) {
-	prefix := uniquePrefix("merge_memb")
-	db := database.DBConn
-	_, adminToken := mergeAdminSetup(t, prefix)
-
-	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
-	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, id1, groupID, utils.ROLE_MEMBER)
-
-	status := mergeUsers(t, adminToken, id1, id2)
-	assert.Equal(t, 200, status, "merge request should succeed")
-
-	var role string
-	db.Raw("SELECT role FROM memberships WHERE userid = ? AND groupid = ?", id2, groupID).Scan(&role)
-	assert.Equal(t, utils.ROLE_MEMBER, role, "id2 should inherit id1's membership")
-
-	var count int64
-	db.Raw("SELECT COUNT(*) FROM memberships WHERE userid = ?", id1).Scan(&count)
-	assert.Equal(t, int64(0), count, "id1 should have no memberships after merge")
-}
-
-func TestMergeMembershipRoleTakesMax(t *testing.T) {
-	prefix := uniquePrefix("merge_role")
-	db := database.DBConn
-	_, adminToken := mergeAdminSetup(t, prefix)
-
-	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
-	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, id1, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, id2, groupID, utils.ROLE_MEMBER)
-
-	status := mergeUsers(t, adminToken, id1, id2)
-	assert.Equal(t, 200, status, "merge request should succeed")
-
-	var role string
-	db.Raw("SELECT role FROM memberships WHERE userid = ? AND groupid = ?", id2, groupID).Scan(&role)
-	assert.Equal(t, utils.ROLE_MODERATOR, role, "merged user should have the higher role")
-}
-
-func TestMergeMembershipConflictTakesOlderDate(t *testing.T) {
-	prefix := uniquePrefix("merge_date")
-	db := database.DBConn
-	_, adminToken := mergeAdminSetup(t, prefix)
-
-	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
-	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-
-	db.Exec("INSERT INTO memberships (userid, groupid, role, added) VALUES (?, ?, ?, '2013-01-01 00:00:00')", id1, groupID, utils.ROLE_MEMBER)
-	db.Exec("INSERT INTO memberships (userid, groupid, role, added) VALUES (?, ?, ?, NOW())", id2, groupID, utils.ROLE_MEMBER)
-
-	status := mergeUsers(t, adminToken, id1, id2)
-	assert.Equal(t, 200, status, "merge request should succeed")
-
-	var added string
-	db.Raw("SELECT DATE_FORMAT(added, '%Y-%m-%d') FROM memberships WHERE userid = ? AND groupid = ?", id2, groupID).Scan(&added)
-	assert.Equal(t, "2013-01-01", added, "merged user should have the older joined date")
-}
-
-// added_origin says how the row was created, so it follows the row whose added date is kept.
-// The merged membership is implicit only if both were: either account having chosen the group
-// is enough.
-func TestMergeMembershipConflictTakesTheOlderOriginAndTheLowerImplicit(t *testing.T) {
-	prefix := uniquePrefix("merge_origin")
-	db := database.DBConn
-	_, adminToken := mergeAdminSetup(t, prefix)
-
-	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
-	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-
-	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
-		"VALUES (?, ?, ?, '2013-01-01 00:00:00', 'manual', 0, 0)", id1, groupID, utils.ROLE_MEMBER)
-	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
-		"VALUES (?, ?, ?, NOW(), 'rippled', 1, 1)", id2, groupID, utils.ROLE_MEMBER)
-
-	assert.Equal(t, 200, mergeUsers(t, adminToken, id1, id2))
-
-	var origin string
-	var implicit, rippled int
-	db.Raw("SELECT added_origin, implicit, rippled FROM memberships WHERE userid = ? AND groupid = ?", id2, groupID).
-		Row().Scan(&origin, &implicit, &rippled)
-	assert.Equal(t, "manual", origin, "the older row's origin goes with its added date")
-	assert.Equal(t, 0, implicit)
-	assert.Equal(t, 0, rippled)
-	assert.Equal(t, int64(1), becameOrdinaryLogs(t, id2, groupID, "rippled"), "the ripple join became ordinary")
-}
-
-// A TrashNothing placement merged with a newer membership the member chose keeps its origin, as
-// the older row, and becomes ordinary. The log says so, as every other clear does, and says it
-// was a TrashNothing placement.
-func TestMergeMembershipConflictLogsAPlacementMadeOrdinary(t *testing.T) {
-	prefix := uniquePrefix("merge_origin_log")
-	db := database.DBConn
-	_, adminToken := mergeAdminSetup(t, prefix)
-
-	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
-	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-
-	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
-		"VALUES (?, ?, ?, '2013-01-01 00:00:00', 'tn_unaddressed', 1, 0)", id1, groupID, utils.ROLE_MEMBER)
-	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
-		"VALUES (?, ?, ?, NOW(), 'manual', 0, 0)", id2, groupID, utils.ROLE_MEMBER)
-
-	assert.Equal(t, 200, mergeUsers(t, adminToken, id1, id2))
-
-	var origin string
-	var implicit int
-	db.Raw("SELECT added_origin, implicit FROM memberships WHERE userid = ? AND groupid = ?", id2, groupID).
-		Row().Scan(&origin, &implicit)
-	assert.Equal(t, "tn_unaddressed", origin)
-	assert.Equal(t, 0, implicit)
-	assert.Equal(t, int64(1), becameOrdinaryLogs(t, id2, groupID, "tn_unaddressed"),
-		"the log says it was a TrashNothing placement")
-}
-
-// becameOrdinaryLogs counts the merge's "became ordinary" rows for a placement made with origin.
-func becameOrdinaryLogs(t *testing.T, userid, groupid uint64, origin string) int64 {
-	t.Helper()
-	var n int64
-	database.DBConn.Table("logs").
-		Where("user = ? AND groupid = ? AND type = 'Group' AND subtype = 'Joined' AND text = ?",
-			userid, groupid, rippling.BecameOrdinaryText(origin, rippling.ReasonMerged)).
-		Count(&n)
-	return n
-}
-
-// An older ripple join and a newer TN placement merge to a TN placement: a state ingestion
-// writes. The older row's origin with the lower rippled would be a ripple-origin row with
-// rippled = 0, which no writer makes and which ripple clean-up would delete.
-func TestMergeMembershipConflictOfARippleJoinAndATNPlacementIsATNPlacement(t *testing.T) {
-	prefix := uniquePrefix("merge_origin_keep")
-	db := database.DBConn
-	_, adminToken := mergeAdminSetup(t, prefix)
-
-	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
-	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-
-	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
-		"VALUES (?, ?, ?, NOW(), 'tn_unaddressed', 1, 0)", id1, groupID, utils.ROLE_MEMBER)
-	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
-		"VALUES (?, ?, ?, '2013-01-01 00:00:00', 'rippled', 1, 1)", id2, groupID, utils.ROLE_MEMBER)
-
-	assert.Equal(t, 200, mergeUsers(t, adminToken, id1, id2))
-
-	var origin string
-	var implicit, rippled int
-	db.Raw("SELECT added_origin, implicit, rippled FROM memberships WHERE userid = ? AND groupid = ?", id2, groupID).
-		Row().Scan(&origin, &implicit, &rippled)
-	assert.Equal(t, "tn_unaddressed", origin)
-	assert.Equal(t, 1, implicit, "both were implicit, so the merged row still is")
-	assert.Equal(t, 0, rippled)
-}
-
-// Two ripple joins stay a ripple join.
-func TestMergeMembershipConflictOfTwoRippleJoinsIsARippleJoin(t *testing.T) {
-	prefix := uniquePrefix("merge_origin_ripples")
-	db := database.DBConn
-	_, adminToken := mergeAdminSetup(t, prefix)
-
-	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
-	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-
-	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
-		"VALUES (?, ?, ?, NOW(), 'rippled', 1, 1)", id1, groupID, utils.ROLE_MEMBER)
-	db.Exec("INSERT INTO memberships (userid, groupid, role, added, added_origin, implicit, rippled) "+
-		"VALUES (?, ?, ?, '2013-01-01 00:00:00', 'rippled', 1, 1)", id2, groupID, utils.ROLE_MEMBER)
-
-	assert.Equal(t, 200, mergeUsers(t, adminToken, id1, id2))
-
-	var origin string
-	var implicit, rippled int
-	db.Raw("SELECT added_origin, implicit, rippled FROM memberships WHERE userid = ? AND groupid = ?", id2, groupID).
-		Row().Scan(&origin, &implicit, &rippled)
-	assert.Equal(t, "rippled", origin)
-	assert.Equal(t, 1, implicit)
-	assert.Equal(t, 1, rippled)
-	assert.Equal(t, int64(0), becameOrdinaryLogs(t, id2, groupID, "rippled"), "nothing became ordinary")
-	assert.Equal(t, int64(0), becameOrdinaryLogs(t, id2, groupID, "tn_unaddressed"))
-}
-
 // ── Section B: messages, history, chat rooms, sessions, logins ───────────────
 
 func TestMergeMessagesTransferred(t *testing.T) {
@@ -275,8 +88,7 @@ func TestMergeMessagesTransferred(t *testing.T) {
 
 	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
 	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	msgID := CreateTestMessage(t, id1, groupID, "Test offer", 55.9533, -3.1883)
+	msgID := CreateTestMessage(t, id1, "Test offer", 55.9533, -3.1883)
 
 	mergeUsers(t, adminToken, id1, id2)
 
@@ -335,7 +147,7 @@ func TestMergeChatRoomSimpleTransfer(t *testing.T) {
 	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	user3 := CreateTestUser(t, prefix+"_u3", utils.SYSTEMROLE_USER)
 
-	roomID := CreateTestChatRoom(t, id1, &user3, nil, "User2User")
+	roomID := CreateTestChatRoom(t, id1, &user3, "User2User")
 
 	mergeUsers(t, adminToken, id1, id2)
 
@@ -354,11 +166,11 @@ func TestMergeChatRoomDeduplicated(t *testing.T) {
 	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	user3 := CreateTestUser(t, prefix+"_u3", utils.SYSTEMROLE_USER)
 
-	room1 := CreateTestChatRoom(t, id1, &user3, nil, "User2User")
+	room1 := CreateTestChatRoom(t, id1, &user3, "User2User")
 	CreateTestChatMessage(t, room1, id1, "Hello from id1 a")
 	CreateTestChatMessage(t, room1, id1, "Hello from id1 b")
 
-	room2 := CreateTestChatRoom(t, id2, &user3, nil, "User2User")
+	room2 := CreateTestChatRoom(t, id2, &user3, "User2User")
 	CreateTestChatMessage(t, room2, id2, "Hello from id2")
 
 	mergeUsers(t, adminToken, id1, id2)
@@ -381,7 +193,7 @@ func TestMergeChatRosterTransferred(t *testing.T) {
 	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
 	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	user3 := CreateTestUser(t, prefix+"_u3", utils.SYSTEMROLE_USER)
-	room := CreateTestChatRoom(t, id1, &user3, nil, "User2User")
+	room := CreateTestChatRoom(t, id1, &user3, "User2User")
 	db.Exec("INSERT INTO chat_roster (chatid, userid, lastmsgseen) VALUES (?, ?, 0)", room, id1)
 
 	mergeUsers(t, adminToken, id1, id2)
@@ -514,58 +326,6 @@ func TestMergeDonationsTransferred(t *testing.T) {
 
 	db.Raw("SELECT COUNT(*) FROM users_donations WHERE userid = ?", id1).Scan(&count)
 	assert.Equal(t, int64(0), count, "no donations should remain on id1")
-}
-
-func TestMergeBansHandled(t *testing.T) {
-	prefix := uniquePrefix("merge_bans")
-	db := database.DBConn
-	_, adminToken := mergeAdminSetup(t, prefix)
-
-	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
-	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	bannerID := CreateTestUser(t, prefix+"_banner", utils.SYSTEMROLE_ADMIN)
-
-	db.Exec("INSERT INTO users_banned (userid, groupid, byuser) VALUES (?, ?, ?)", id1, groupID, bannerID)
-	CreateTestMembership(t, id2, groupID, utils.ROLE_MEMBER)
-
-	mergeUsers(t, adminToken, id1, id2)
-
-	var banCount int64
-	db.Raw("SELECT COUNT(*) FROM users_banned WHERE userid = ? AND groupid = ?", id2, groupID).Scan(&banCount)
-	assert.GreaterOrEqual(t, banCount, int64(1), "id2 should be banned after inheriting id1's ban")
-
-	var membCount int64
-	db.Raw("SELECT COUNT(*) FROM memberships WHERE userid = ? AND groupid = ?", id2, groupID).Scan(&membCount)
-	assert.Equal(t, int64(0), membCount, "id2's membership should be removed for banned group")
-}
-
-// users_banned.date updates itself on any change. A merge must move bans without re-stamping
-// them, on both sides: bans of the merged member, and bans the merged moderator made.
-func TestMergeKeepsBanDates(t *testing.T) {
-	prefix := uniquePrefix("merge_bandates")
-	db := database.DBConn
-	_, adminToken := mergeAdminSetup(t, prefix)
-
-	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
-	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	other := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	group2ID := CreateTestGroup(t, prefix+"_g2")
-	bannerID := CreateTestUser(t, prefix+"_banner", utils.SYSTEMROLE_ADMIN)
-
-	db.Exec("INSERT INTO users_banned (userid, groupid, byuser, date) VALUES (?, ?, ?, '2020-03-04 05:06:07')", id1, groupID, bannerID)
-	db.Exec("INSERT INTO users_banned (userid, groupid, byuser, date) VALUES (?, ?, ?, '2021-08-09 10:11:12')", other, group2ID, id1)
-
-	mergeUsers(t, adminToken, id1, id2)
-
-	var banned string
-	db.Raw("SELECT DATE_FORMAT(date, '%Y-%m-%d %H:%i:%s') FROM users_banned WHERE userid = ? AND groupid = ?", id2, groupID).Scan(&banned)
-	assert.Equal(t, "2020-03-04 05:06:07", banned, "the merged member's ban keeps its date")
-
-	var made string
-	db.Raw("SELECT DATE_FORMAT(date, '%Y-%m-%d %H:%i:%s') FROM users_banned WHERE userid = ? AND groupid = ? AND byuser = ?", other, group2ID, id2).Scan(&made)
-	assert.Equal(t, "2021-08-09 10:11:12", made, "a ban the merged moderator made keeps its date")
 }
 
 func TestMergeGiftaidBestPeriodKept(t *testing.T) {
@@ -805,7 +565,7 @@ func TestMergeUxPromptResponsesTransferred(t *testing.T) {
 
 // ── Chat rooms: the one merge must do what the email-verify merge learned ────
 
-// Both accounts have a User2Mod room with the same community: one room survives, holding
+// Both accounts have a User2Mod room: one room survives, holding
 // both histories.
 func TestMergeChatRoomUser2ModDeduplicated(t *testing.T) {
 	prefix := uniquePrefix("merge_u2m")
@@ -814,19 +574,18 @@ func TestMergeChatRoomUser2ModDeduplicated(t *testing.T) {
 
 	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
 	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
 
-	room1 := CreateTestChatRoom(t, id1, nil, &groupID, "User2Mod")
+	room1 := CreateTestChatRoom(t, id1, nil, "User2Mod")
 	CreateTestChatMessage(t, room1, id1, "to the mods from id1")
-	room2 := CreateTestChatRoom(t, id2, nil, &groupID, "User2Mod")
+	room2 := CreateTestChatRoom(t, id2, nil, "User2Mod")
 	CreateTestChatMessage(t, room2, id2, "to the mods from id2")
 
 	assert.Equal(t, 200, mergeUsers(t, adminToken, id1, id2))
 
 	var roomCount int64
-	db.Raw("SELECT COUNT(*) FROM chat_rooms WHERE user1 = ? AND groupid = ? AND chattype = 'User2Mod'",
-		id2, groupID).Scan(&roomCount)
-	assert.Equal(t, int64(1), roomCount, "exactly one User2Mod room should remain for id2 on the group")
+	db.Raw("SELECT COUNT(*) FROM chat_rooms WHERE user1 = ? AND chattype = 'User2Mod'",
+		id2).Scan(&roomCount)
+	assert.Equal(t, int64(1), roomCount, "exactly one User2Mod room should remain for id2")
 
 	var msgCount int64
 	db.Raw("SELECT COUNT(*) FROM chat_messages WHERE chatid = ?", room2).Scan(&msgCount)
@@ -847,7 +606,7 @@ func TestMergeChatRoomBetweenThePairIsDeleted(t *testing.T) {
 	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
 	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 
-	direct := CreateTestChatRoom(t, id1, &id2, nil, "User2User")
+	direct := CreateTestChatRoom(t, id1, &id2, "User2User")
 	CreateTestChatMessage(t, direct, id1, "talking to my other account")
 
 	assert.Equal(t, 200, mergeUsers(t, adminToken, id1, id2))
@@ -872,14 +631,13 @@ func TestMergeChatRoomDuplicateCarriesRosterAndReferences(t *testing.T) {
 	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
 	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	user3 := CreateTestUser(t, prefix+"_u3", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
 
-	room1 := CreateTestChatRoom(t, id1, &user3, nil, "User2User")
-	room2 := CreateTestChatRoom(t, id2, &user3, nil, "User2User")
+	room1 := CreateTestChatRoom(t, id1, &user3, "User2User")
+	room2 := CreateTestChatRoom(t, id2, &user3, "User2User")
 	// user3 sits in the room that will be discarded, and only there.
 	db.Exec("INSERT INTO chat_roster (chatid, userid) VALUES (?, ?)", room1, user3)
 	// A message elsewhere refers to the room that will be discarded.
-	modRoom := CreateTestChatRoom(t, user3, nil, &groupID, "User2Mod")
+	modRoom := CreateTestChatRoom(t, user3, nil, "User2Mod")
 	refMsg := CreateTestChatMessage(t, modRoom, user3, "about that chat")
 	db.Exec("UPDATE chat_messages SET refchatid = ? WHERE id = ?", room1, refMsg)
 
@@ -939,35 +697,92 @@ func TestMergeYahooidFillsBlankOnKeptAccount(t *testing.T) {
 	assert.Equal(t, yahooid, got, "the kept account should take the discarded account's yahooid")
 }
 
-// Support may merge any accounts that do not hold a higher system role than Support. A merge keeps the
-// higher system role, so merging an Admin account into a Support one would make Support an Admin.
-func TestMergeSupportCannotInvolveAnAdminAccount(t *testing.T) {
-	prefix := uniquePrefix("merge_supcap")
-	db := database.DBConn
+// A moderator cannot use a merge to take over or destroy a Support or Admin account: the merge
+// keeps the higher systemrole and deletes the other account for good.
+func TestMergeByModeratorRefusesAdminOrSupportAccount(t *testing.T) {
+	prefix := uniquePrefix("merge_mod_priv")
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+	_, modToken := CreateTestSession(t, modID)
+	adminAccount := CreateTestUser(t, prefix+"_adm", utils.SYSTEMROLE_ADMIN)
+	supportAccount := CreateTestUser(t, prefix+"_sup", utils.SYSTEMROLE_SUPPORT)
+	plain := CreateTestUser(t, prefix+"_plain", utils.SYSTEMROLE_USER)
 
-	supportID := CreateTestUser(t, prefix+"_support", utils.SYSTEMROLE_SUPPORT)
+	assert.Equal(t, 403, mergeUsers(t, modToken, adminAccount, modID), "the admin account is not merged into the moderator")
+	assert.Equal(t, 403, mergeUsers(t, modToken, modID, adminAccount))
+	assert.Equal(t, 403, mergeUsers(t, modToken, supportAccount, plain))
+	assert.Equal(t, 403, mergeUsers(t, modToken, plain, supportAccount))
+	assert.True(t, userExists(adminAccount))
+	assert.True(t, userExists(supportAccount))
+	assert.True(t, userExists(modID))
+
+	var role string
+	database.DBConn.Raw("SELECT systemrole FROM users WHERE id = ?", modID).Scan(&role)
+	assert.Equal(t, utils.SYSTEMROLE_MODERATOR, role, "the moderator is not raised to Admin")
+}
+
+// Support may merge Support and ordinary accounts but cannot reach Admin by merging an Admin
+// account into its own.
+func TestMergeBySupportRefusesAdminAccount(t *testing.T) {
+	prefix := uniquePrefix("merge_sup_adm")
+	supportID := CreateTestUser(t, prefix+"_sup", utils.SYSTEMROLE_SUPPORT)
 	_, supportToken := CreateTestSession(t, supportID)
-	adminAccount := CreateTestUser(t, prefix+"_adminacct", utils.SYSTEMROLE_ADMIN)
-	member := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
-	otherSupport := CreateTestUser(t, prefix+"_support2", utils.SYSTEMROLE_SUPPORT)
+	adminAccount := CreateTestUser(t, prefix+"_adm", utils.SYSTEMROLE_ADMIN)
+	plain := CreateTestUser(t, prefix+"_plain", utils.SYSTEMROLE_USER)
 
-	assert.Equal(t, 403, mergeUsers(t, supportToken, adminAccount, supportID), "an Admin account into Support's own")
-	assert.Equal(t, 403, mergeUsers(t, supportToken, supportID, adminAccount), "Support's own into an Admin account")
-	assert.Equal(t, 403, mergeUsers(t, supportToken, adminAccount, member), "an Admin account into a member")
+	assert.Equal(t, 403, mergeUsers(t, supportToken, adminAccount, supportID))
+	assert.Equal(t, 403, mergeUsers(t, supportToken, supportID, adminAccount))
+	assert.True(t, userExists(adminAccount))
+	assert.True(t, userExists(supportID))
 
-	var stillAdmin int64
-	db.Raw("SELECT COUNT(*) FROM users WHERE id = ? AND systemrole = ?", adminAccount, utils.SYSTEMROLE_ADMIN).Scan(&stillAdmin)
-	assert.EqualValues(t, 1, stillAdmin, "the refused merge leaves the Admin account alone")
-	var supportRole string
-	db.Raw("SELECT systemrole FROM users WHERE id = ?", supportID).Scan(&supportRole)
-	assert.Equal(t, utils.SYSTEMROLE_SUPPORT, supportRole, "Support is not raised to Admin")
+	var role string
+	database.DBConn.Raw("SELECT systemrole FROM users WHERE id = ?", supportID).Scan(&role)
+	assert.Equal(t, utils.SYSTEMROLE_SUPPORT, role, "Support is not raised to Admin")
 
-	assert.Equal(t, 200, mergeUsers(t, supportToken, member, supportID), "an ordinary member into Support")
-	member2 := CreateTestUser(t, prefix+"_member2", utils.SYSTEMROLE_USER)
-	assert.Equal(t, 200, mergeUsers(t, supportToken, otherSupport, member2), "a Support account")
+	assert.Equal(t, 200, mergeUsers(t, supportToken, plain, supportID), "Support still merges an ordinary account")
+}
 
+func TestMergeByModeratorStillMergesOrdinaryAccounts(t *testing.T) {
+	prefix := uniquePrefix("merge_mod_ok")
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+	_, modToken := CreateTestSession(t, modID)
+	id1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
+	id2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
+
+	assert.Equal(t, 200, mergeUsers(t, modToken, id1, id2))
+	assert.False(t, userExists(id1))
+	assert.True(t, userExists(id2))
+}
+
+// A restriction on the absorbed account survives the merge: PROHIBITED beats MODERATED beats
+// anything else, and a clean absorbed account does not loosen the survivor.
+func TestMergeKeepsTheStricterPostingStatus(t *testing.T) {
+	prefix := uniquePrefix("merge_poststatus")
+	db := database.DBConn
 	_, adminToken := mergeAdminSetup(t, prefix)
-	a2 := CreateTestUser(t, prefix+"_a2", utils.SYSTEMROLE_ADMIN)
-	m3 := CreateTestUser(t, prefix+"_m3", utils.SYSTEMROLE_USER)
-	assert.Equal(t, 200, mergeUsers(t, adminToken, a2, m3), "Admin may merge an Admin account")
+
+	status := func(id uint64) string {
+		var s string
+		db.Raw("SELECT COALESCE(postingstatus, '') FROM users WHERE id = ?", id).Scan(&s)
+		return s
+	}
+
+	prohibited := CreateTestUser(t, prefix+"_p", utils.SYSTEMROLE_USER)
+	clean := CreateTestUser(t, prefix+"_c", utils.SYSTEMROLE_USER)
+	db.Exec("UPDATE users SET postingstatus = ? WHERE id = ?", utils.POSTINGSTATUS_PROHIBITED, prohibited)
+	db.Exec("UPDATE users SET postingstatus = ? WHERE id = ?", utils.POSTINGSTATUS_DEFAULT, clean)
+	assert.Equal(t, 200, mergeUsers(t, adminToken, prohibited, clean))
+	assert.Equal(t, utils.POSTINGSTATUS_PROHIBITED, status(clean), "the survivor takes the restriction")
+
+	moderated := CreateTestUser(t, prefix+"_m", utils.SYSTEMROLE_USER)
+	unmoderated := CreateTestUser(t, prefix+"_u", utils.SYSTEMROLE_USER)
+	db.Exec("UPDATE users SET postingstatus = ? WHERE id = ?", utils.POSTINGSTATUS_MODERATED, moderated)
+	db.Exec("UPDATE users SET postingstatus = ? WHERE id = ?", utils.POSTINGSTATUS_UNMODERATED, unmoderated)
+	assert.Equal(t, 200, mergeUsers(t, adminToken, moderated, unmoderated))
+	assert.Equal(t, utils.POSTINGSTATUS_MODERATED, status(unmoderated))
+
+	restricted := CreateTestUser(t, prefix+"_r", utils.SYSTEMROLE_USER)
+	other := CreateTestUser(t, prefix+"_o", utils.SYSTEMROLE_USER)
+	db.Exec("UPDATE users SET postingstatus = ? WHERE id = ?", utils.POSTINGSTATUS_PROHIBITED, restricted)
+	assert.Equal(t, 200, mergeUsers(t, adminToken, other, restricted))
+	assert.Equal(t, utils.POSTINGSTATUS_PROHIBITED, status(restricted), "a clean absorbed account does not loosen the survivor")
 }

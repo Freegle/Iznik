@@ -6,8 +6,6 @@ use App\Services\Mail\Incoming\ParsedEmail;
 use App\Services\Mail\Incoming\SpamCheckService;
 use App\Services\Mail\Incoming\SpamhausDblLookup;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
-use Tests\Support\AddsConcernKeywords;
 use Tests\Support\EmailFixtures;
 use Tests\TestCase;
 
@@ -18,7 +16,6 @@ use Tests\TestCase;
  */
 class SpamCheckServiceTest extends TestCase
 {
-    use AddsConcernKeywords;
     use EmailFixtures;
 
     private SpamCheckService $service;
@@ -110,10 +107,9 @@ class SpamCheckServiceTest extends TestCase
     public function test_subject_over_threshold_returns_spam_result(): void
     {
         for ($i = 0; $i < SpamCheckService::SUBJECT_THRESHOLD + 1; $i++) {
-            $group = $this->createTestGroup();
             DB::table('messages_history')->insert([
                 'prunedsubject' => 'Spam subject line',
-                'groupid' => $group->id,
+                'msgid' => $i + 1,
                 'arrival' => now(),
             ]);
         }
@@ -128,10 +124,9 @@ class SpamCheckServiceTest extends TestCase
     public function test_subject_over_threshold_but_whitelisted_returns_null(): void
     {
         for ($i = 0; $i < SpamCheckService::SUBJECT_THRESHOLD + 1; $i++) {
-            $group = $this->createTestGroup();
             DB::table('messages_history')->insert([
                 'prunedsubject' => 'Whitelisted subject',
-                'groupid' => $group->id,
+                'msgid' => $i + 1,
                 'arrival' => now(),
             ]);
         }
@@ -147,13 +142,12 @@ class SpamCheckServiceTest extends TestCase
 
     public function test_subject_ignores_history_outside_window(): void
     {
-        // A subject reused across many groups, but all older than the history window, must not be
+        // A subject reused for many posts, but all older than the history window, must not be
         // flagged - the check used to accumulate subject history indefinitely.
         for ($i = 0; $i < SpamCheckService::SUBJECT_THRESHOLD + 1; $i++) {
-            $group = $this->createTestGroup();
             DB::table('messages_history')->insert([
                 'prunedsubject' => 'Old reused subject',
-                'groupid' => $group->id,
+                'msgid' => $i + 1,
                 'arrival' => now()->subDays(SpamCheckService::HISTORY_WINDOW_DAYS + 1),
             ]);
         }
@@ -236,120 +230,6 @@ class SpamCheckServiceTest extends TestCase
     // Keyword-Based Spam Tests
     // ========================================
 
-    public function test_spam_keyword_detected(): void
-    {
-        $this->addConcernKeyword('Western Union', 'block');
-
-        $result = $this->service->checkSpamKeywords(
-            'Please send money via Western Union',
-            [SpamCheckService::ACTION_SPAM]
-        );
-
-        $this->assertNotNull($result);
-        $this->assertEquals(SpamCheckService::REASON_KNOWN_KEYWORD, $result[1]);
-    }
-
-    public function test_review_keyword_detected(): void
-    {
-        $this->addConcernKeyword('earn money', 'flag');
-
-        $result = $this->service->checkSpamKeywords(
-            'You can earn money fast',
-            [SpamCheckService::ACTION_REVIEW]
-        );
-
-        $this->assertNotNull($result);
-    }
-
-    public function test_keyword_with_exclude_pattern_not_flagged(): void
-    {
-        $this->addConcernKeyword('free', 'block', exclude: 'freegle');
-
-        $result = $this->service->checkSpamKeywords(
-            'I love freegle free stuff',
-            [SpamCheckService::ACTION_SPAM]
-        );
-
-        // The exclude pattern 'freegle' matches, so it should NOT flag
-        $this->assertNull($result);
-    }
-
-    public function test_keyword_not_matching_action_not_flagged(): void
-    {
-        $this->addConcernKeyword('suspicious', 'flag');
-
-        $result = $this->service->checkSpamKeywords(
-            'This is suspicious',
-            [SpamCheckService::ACTION_SPAM]  // Only checking Spam, not Review
-        );
-
-        $this->assertNull($result);
-    }
-
-    public function test_html_entity_decoding_catches_obfuscated_spam(): void
-    {
-        $this->addConcernKeyword('Isis', 'block');
-
-        $result = $this->service->checkSpamKeywords(
-            'Join &#206;&#537;&#616;&#537;',  // Obfuscated "Isis"
-            [SpamCheckService::ACTION_SPAM]
-        );
-
-        $this->assertNotNull($result);
-    }
-
-    public function test_url_in_job_post_not_flagged(): void
-    {
-        $this->addConcernKeyword('click here', 'block');
-
-        $result = $this->service->checkSpamKeywords(
-            '<https://www.ilovefreegle.org/jobs/12345> click here for job details',
-            [SpamCheckService::ACTION_SPAM]
-        );
-
-        // The job URL line is stripped, so 'click here' in same line goes too
-        $this->assertNull($result);
-    }
-
-    /**
-     * The mail check once read a list of its own, so a keyword added in ModTools did nothing to mail. There
-     * is one Freegle-wide list, and no older table is left to read by mistake.
-     */
-    public function test_there_is_one_keyword_list(): void
-    {
-        $this->assertTrue(Schema::hasTable('concern_keywords'));
-        $this->assertFalse(Schema::hasTable('spam_keywords'), 'spam_keywords was replaced by concern_keywords');
-        $this->assertFalse(Schema::hasTable('worrywords'), 'worrywords was replaced by concern_keywords');
-    }
-
-    public function test_a_new_keyword_applies_to_the_next_mail(): void
-    {
-        $text = "Seasonal Gift\n\nA special prize from S&T!";
-        $this->assertNull($this->service->checkSpamKeywords($text, [SpamCheckService::ACTION_SPAM]));
-
-        $this->addConcernKeyword('A special prize from S&T');
-
-        $result = $this->service->checkSpamKeywords($text, [SpamCheckService::ACTION_SPAM]);
-        $this->assertNotNull($result);
-        $this->assertSame("Refers to keyword 'A special prize from S&T'", $result[2]);
-    }
-
-    /** These words matter in a post. In a letter they are ordinary. */
-    public function test_keywords_about_what_a_post_offers_do_not_mark_mail_as_spam(): void
-    {
-        $this->addConcernKeyword('zzcash', 'flag', 'review', 'fuzzy');
-        $this->addConcernKeyword('zzhostel', 'flag', 'safeguarding');
-        $this->addConcernKeyword('zzpoison', 'block', 'substance_regulated', 'fuzzy');
-        $both = [SpamCheckService::ACTION_SPAM, SpamCheckService::ACTION_REVIEW];
-
-        foreach (['zzcash', 'zzhostel', 'zzpoison'] as $word) {
-            $this->assertNull($this->service->checkSpamKeywords("I wanted to ask about {$word} please", $both), $word);
-        }
-
-        $this->addConcernKeyword('zzvoucher', 'flag', 'review');
-        $this->assertNotNull($this->service->checkSpamKeywords('I wanted to ask about zzvoucher please', $both));
-    }
-
     // ========================================
     // Our Domain Spoofing in URLs Tests
     // ========================================
@@ -357,8 +237,7 @@ class SpamCheckServiceTest extends TestCase
     public function test_our_domain_spoofing_in_url_detected(): void
     {
         $result = $this->service->checkSpamKeywords(
-            'Visit http://evil.groups.ilovefreegle.org/phishing',
-            [SpamCheckService::ACTION_SPAM]
+            'Visit http://evil.groups.ilovefreegle.org/phishing'
         );
 
         $this->assertNotNull($result);
@@ -370,8 +249,7 @@ class SpamCheckServiceTest extends TestCase
         $this->app->instance(SpamhausDblLookup::class, new SpamhausDblLookup(listed: ['bad.example.com']));
 
         $result = $this->service->checkSpamKeywords(
-            'Visit https://www.bad.example.com/offer now',
-            [SpamCheckService::ACTION_SPAM]
+            'Visit https://www.bad.example.com/offer now'
         );
 
         $this->assertNotNull($result);
@@ -384,8 +262,7 @@ class SpamCheckServiceTest extends TestCase
         $this->app->instance(SpamhausDblLookup::class, new SpamhausDblLookup(listed: ['bad.example.com']));
 
         $this->assertNull($this->service->checkSpamKeywords(
-            'Visit https://www.good.example.com/offer now',
-            [SpamCheckService::ACTION_SPAM]
+            'Visit https://www.good.example.com/offer now'
         ));
         $this->assertFalse($this->service->checkSpamhausDbl('not a url'));
     }
@@ -662,10 +539,9 @@ class SpamCheckServiceTest extends TestCase
         // form so the LIKE prefix match actually hits and the without-flag
         // assertion below has something to flag.
         for ($i = 0; $i < SpamCheckService::SUBJECT_THRESHOLD + 1; $i++) {
-            $group = $this->createTestGroup();
             DB::table('messages_history')->insert([
                 'prunedsubject' => 'Re: Washing Machine',
-                'groupid' => $group->id,
+                'msgid' => $i + 1,
                 'arrival' => now(),
             ]);
         }

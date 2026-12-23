@@ -20,12 +20,8 @@ use App\Mail\Message\ModStdMessageMail;
 use App\Models\BackgroundTask;
 use App\Models\ChatMessage;
 use App\Models\ChatRoom;
-use App\Models\Group;
-use App\Models\Membership;
 use App\Models\Message;
-use App\Models\MessageGroup;
 use App\Models\User;
-use App\Services\BlockedKeywordBackfillService;
 use App\Services\EmailSpoolerService;
 use App\Services\HousekeeperService;
 use App\Services\Lockdown\LockdownService;
@@ -34,6 +30,7 @@ use App\Services\UserManagementService;
 use App\Services\Ux\UxExperimentRefused;
 use App\Services\Ux\UxExperimentService;
 use App\Services\PushNotificationService;
+use App\Services\TakedownService;
 use App\Traits\GracefulShutdown;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -313,28 +310,79 @@ class ProcessBackgroundTasksCommand extends Command
             BackgroundTask::TASK_FREEBIE_ALERTS_ADD      => $this->handleFreebieAlertsAdd($data),
             BackgroundTask::TASK_FREEBIE_ALERTS_REMOVE   => $this->handleFreebieAlertsRemove($data),
             BackgroundTask::TASK_HOUSEKEEPER_NOTIFY      => $this->handleHousekeeperNotify($data),
-            BackgroundTask::TASK_CONCERN_KEYWORD_BACKFILL => $this->handleConcernKeywordBackfill($data),
             BackgroundTask::TASK_REMAP_POSTCODES         => $this->handleRemapPostcodes($data),
             BackgroundTask::TASK_USER_FORGET             => $this->handleUserForget($data),
             BackgroundTask::TASK_TN_SYNC                 => $this->handleTnSyncCommand($data),
             BackgroundTask::TASK_UX_EXPERIMENT           => $this->handleUxExperiment($data),
+            BackgroundTask::TASK_TELL_POSTER             => $this->handleTellPoster($data),
+            BackgroundTask::TASK_TELL_NEWSFEED_POSTER    => $this->handleTellNewsfeedPoster($data),
             default => throw new \RuntimeException("Unknown task type: {$taskType}"),
         };
     }
 
     /**
-     * Send push notifications to all moderators of a group.
+     * Push every moderator that there is new work. The payload may still carry a group_id
+     * from older senders; it is not needed and is ignored.
      */
     protected function handlePushNotifyGroupMods(array $data, PushNotificationService $pushService): void
     {
-        $groupId = $data['group_id'] ?? NULL;
+        $count = $pushService->notifyModerators();
+        Log::info('Notified mods', ['msgid' => $data['msgid'] ?? null, 'notified' => $count]);
+    }
 
-        if (! $groupId) {
-            throw new \RuntimeException('push_notify_group_mods requires group_id');
+    /**
+     * A moderator took a post down or put it back through PATCH /message. The Go API has
+     * already changed the post; this tells the poster, in the same words TakedownService
+     * uses when the batch makes the same decision.
+     */
+    protected function handleTellPoster(array $data): void
+    {
+        $msgId = (int) ($data['msgid'] ?? 0);
+        $message = $msgId ? Message::find($msgId) : null;
+
+        if (! $message) {
+            Log::warning('tell_poster: no such post', ['msgid' => $msgId]);
+
+            return;
         }
 
-        $count = $pushService->notifyGroupMods((int) $groupId);
-        Log::info('Notified group mods', ['group_id' => $groupId, 'notified' => $count]);
+        $takedown = app(TakedownService::class);
+
+        match ($data['action'] ?? null) {
+            'TakeDown' => $takedown->tellTakenDown($message, (string) ($data['reason'] ?? '')),
+            'Restore' => $takedown->tellRestored($message),
+            default => throw new \RuntimeException('tell_poster: unknown action '.json_encode($data['action'] ?? null)),
+        };
+    }
+
+    /**
+     * A ChitChat post was hidden, after members' reports or by a volunteer. Tell its author,
+     * as a post's poster is told, saying which.
+     */
+    protected function handleTellNewsfeedPoster(array $data): void
+    {
+        $newsfeedId = (int) ($data['newsfeedid'] ?? 0);
+        $item = $newsfeedId ? DB::table('newsfeed')->where('id', $newsfeedId)->first(['userid', 'message']) : null;
+
+        if (! $item || ! $item->userid) {
+            Log::warning('tell_newsfeed_poster: no such ChitChat post', ['newsfeedid' => $newsfeedId]);
+
+            return;
+        }
+
+        $text = trim((string) $item->message);
+        $quote = mb_strlen($text) > 60 ? mb_substr($text, 0, 57).'...' : $text;
+
+        // by: "members" (it reached the report quorum) or "volunteer"; older payloads have none.
+        $because = ($data['by'] ?? 'members') === 'volunteer'
+            ? 'because a volunteer felt it was not right for ChitChat'
+            : 'because other members reported it';
+
+        app(TakedownService::class)->tell(
+            (int) $item->userid,
+            "We've hidden your ChitChat post \"{$quote}\" {$because}. "
+            ."Please keep ChitChat friendly and about freegling. If you think this is wrong, reply here."
+        );
     }
 
     /**
@@ -469,18 +517,14 @@ class ProcessBackgroundTasksCommand extends Command
             throw new \RuntimeException("email_admin_test: user {$data['user_id']} not found");
         }
 
-        $groupName = $modsEmail = $groupShort = null;
-        $volunteers = [];
-        $group = !empty($data['groupid']) ? Group::find((int) $data['groupid']) : null;
-        if ($group) {
-            $groupName = $group->namefull ?: $group->nameshort;
-            $modsEmail = $group->nameshort ? "{$group->nameshort}-volunteers@groups.ilovefreegle.org" : null;
-            $groupShort = $group->nameshort;
-            $volunteers = ($data['volunteercredits'] ?? TRUE) ? SendAdminCommand::getLocalVolunteers($group->id) : [];
-        }
+        // One national site: the same sender name, volunteers address and volunteers as the real send,
+        // leaving the volunteers out when the ADMIN is sent for someone else.
+        $groupName = 'Freegle';
+        $modsEmail = config('freegle.mail.support_addr');
+        $groupShort = null;
+        $volunteers = ($data['volunteercredits'] ?? TRUE) ? SendAdminCommand::getVolunteers() : [];
 
         $admin = SendAdminCommand::personalise([
-            'groupid' => $group?->id,
             'subject' => $data['subject'],
             'text' => $data['text'],
             'mjml' => $data['mjml'] ?? null,
@@ -494,7 +538,7 @@ class ProcessBackgroundTasksCommand extends Command
         $mail = new AdminMail($user, $admin, $groupName, $modsEmail, $groupShort, $volunteers, $data['email']);
         $spooler->spool($mail, $data['email']);
 
-        Log::info('Sent ADMIN test', ['user_id' => $user->id, 'groupid' => $group?->id]);
+        Log::info('Sent ADMIN test', ['user_id' => $user->id]);
     }
 
     /**
@@ -613,32 +657,6 @@ class ProcessBackgroundTasksCommand extends Command
     }
 
     /**
-     * Whether a post is a TN post that was never addressed to the Freegle community it
-     * landed on, and so has a poster no moderator here may write to (MessageGroup).
-     */
-    protected function postIsUnaddressed(int $msgId): bool
-    {
-        return MessageGroup::postIsUnaddressed($msgId);
-    }
-
-    /**
-     * Whether the group's moderators may write to this user (User::modsMayContact). Support
-     * and Admin act for Freegle as a whole, so the rule does not bind them, as in
-     * modmessaging.MayContact in iznik-server-go. A user we can't find is not refused here;
-     * the sender finds no address for them anyway.
-     */
-    protected function modsMayContact(int $userId, int $groupId, int $byUser = 0): bool
-    {
-        if ($byUser > 0 && User::find($byUser)?->isSupportOrAdmin()) {
-            return TRUE;
-        }
-
-        $user = $userId > 0 ? User::find($userId) : null;
-
-        return $user === null || $user->modsMayContact($groupId);
-    }
-
-    /**
      * Handle mod standard message emails (approve, reject, reply).
      *
      * Looks up the message poster, group, and mod info, then:
@@ -656,15 +674,9 @@ class ProcessBackgroundTasksCommand extends Command
     ): void {
         $msgId = (int) ($data['msgid'] ?? 0);
         $byUser = (int) ($data['byuser'] ?? 0);
-        $groupId = (int) ($data['groupid'] ?? 0);
         $subject = $data['subject'] ?? '';
         $body = $data['body'] ?? '';
         $stdmsgId = (int) ($data['stdmsgid'] ?? 0);
-
-        // Fall back to looking up group from messages_groups if not provided.
-        if ($groupId === 0 && $msgId > 0) {
-            $groupId = (int) (DB::table('messages_groups')->where('msgid', $msgId)->value('groupid') ?? 0);
-        }
 
         if ($msgId === 0 || $byUser === 0) {
             throw new \RuntimeException("{$taskType} requires msgid and byuser");
@@ -699,61 +711,18 @@ class ProcessBackgroundTasksCommand extends Command
                 'msgid' => $msgId,
                 'user' => $posterId ?: null,
                 'byuser' => $byUser,
-                'groupid' => $groupId ?: null,
                 'stdmsgid' => $stdmsgId ?: null,
                 'text' => $subject,
             ]);
         }
 
-        // Queue push notifications to group moderators.
-        if ($groupId > 0) {
-            $pushService->notifyGroupMods($groupId);
-        }
+        // Queue push notifications to the moderators.
+        $pushService->notifyModerators();
 
         // No subject/body means no stdmsg email to send (e.g. plain approve without message).
         if ($subject === '' && $body === '') {
             Log::info("Mod action {$taskType} without stdmsg content, skipping email", [
                 'msgid' => $msgId,
-                'byuser' => $byUser,
-            ]);
-            return;
-        }
-
-        // A TN post placed on a Freegle community its poster never chose (the origin
-        // messages_groups row's mod_messaging_allowed = 0) carries no agreement to hear
-        // from that community's volunteers. ModTools offers no standard messages for these
-        // and the Go API refuses them, so a task reaching here with content came from a
-        // stale client - the log and the mods' push above still stand, but nothing is sent
-        // to the poster and no modmail thread is opened with them.
-        if ($this->postIsUnaddressed($msgId)) {
-            Log::info("Mod action {$taskType} on an unaddressed TN post, sending nothing to the poster", [
-                'msgid' => $msgId,
-                'byuser' => $byUser,
-            ]);
-            return;
-        }
-
-        // A TrashNothing poster who did not choose this group, or has left it, is not
-        // written to either (User::modsMayContact). The action and its log still stand.
-        if ($groupId > 0 && !$this->modsMayContact($posterId, $groupId, $byUser)) {
-            Log::info("Mod action {$taskType} for a TrashNothing poster who is not a member of the group, sending nothing to the poster", [
-                'msgid' => $msgId,
-                'groupid' => $groupId,
-                'byuser' => $byUser,
-            ]);
-            return;
-        }
-
-        // The acting group is a group the post RIPPLED INTO. Its moderators administer
-        // their own copy; correspondence about the post belongs to the community it was
-        // posted on (Discourse 10102). The log entry and moderator push above still
-        // happen, because the action did happen here - it is only the words to the
-        // freegler that are dropped. Absent means notify: every task queued before this
-        // existed, and every home-group action, must still reach the poster.
-        if (array_key_exists('notifyposter', $data) && (int) $data['notifyposter'] === 0) {
-            Log::info("Mod action {$taskType} on a rippled-in copy, poster not contacted", [
-                'msgid' => $msgId,
-                'groupid' => $groupId,
                 'byuser' => $byUser,
             ]);
             return;
@@ -772,18 +741,10 @@ class ProcessBackgroundTasksCommand extends Command
             return;
         }
 
-        // Look up the group info.
-        $groupName = '';
+        // There are no communities: mail comes from Freegle.
+        $groupName = config('freegle.branding.name', 'Freegle');
         $groupNameShort = '';
         $groupContactMail = null;
-        if ($groupId > 0) {
-            $group = DB::table('groups')->where('id', $groupId)->first();
-            if ($group) {
-                $groupName = $group->namefull ?: $group->nameshort ?? '';
-                $groupNameShort = $group->nameshort ?? '';
-                $groupContactMail = $group->contactmail ?: null;
-            }
-        }
 
         // Look up the mod's display name.
         $modName = DB::table('users')->where('id', $byUser)->value('fullname') ?? 'A volunteer';
@@ -810,7 +771,6 @@ class ProcessBackgroundTasksCommand extends Command
         $this->sendBccIfConfigured(
             data: $data,
             byUser: $byUser,
-            groupId: $groupId,
             groupNameShort: $groupNameShort,
             groupName: $groupName,
             subject: $subject,
@@ -826,11 +786,11 @@ class ProcessBackgroundTasksCommand extends Command
         );
 
         // Create a User2Mod chat message so the conversation appears in modtools chats.
-        if ($groupId > 0) {
-            $chatRoom = ChatRoom::getOrCreateUser2Mod($posterId, $groupId);
+        {
+            $chatRoom = ChatRoom::getOrCreateUser2Mod($posterId);
 
             if ($chatRoom) {
-                $this->recordModMail((int) $chatRoom->id, $posterId, $byUser, $groupId, $subject, $body, $msgId);
+                $this->recordModMail((int) $chatRoom->id, $posterId, $byUser, $subject, $body, $msgId);
 
                 // Reopen any closed rosters so the chat reappears in the acting
                 // mod's (and the member's) chat list, mirroring V2 CreateChatMessage
@@ -844,7 +804,6 @@ class ProcessBackgroundTasksCommand extends Command
         Log::info("Sent mod stdmsg email ({$taskType})", [
             'msgid' => $msgId,
             'byuser' => $byUser,
-            'groupid' => $groupId,
             'recipient' => $posterEmail,
         ]);
     }
@@ -864,7 +823,6 @@ class ProcessBackgroundTasksCommand extends Command
     ): void {
         $userId = (int) ($data['userid'] ?? 0);
         $byUser = (int) ($data['byuser'] ?? 0);
-        $groupId = (int) ($data['groupid'] ?? 0);
         $subject = $data['subject'] ?? '';
         $body = $data['body'] ?? '';
         $stdmsgId = (int) ($data['stdmsgid'] ?? 0);
@@ -881,40 +839,6 @@ class ProcessBackgroundTasksCommand extends Command
             return;
         }
 
-        // A TrashNothing member without a membership of this group they chose: placed on
-        // it by TrashNothing, or since left. ModTools offers nothing that would write to
-        // them and the Go API refuses it, so a task reaching here came from a stale client
-        // or was queued before they left.
-        //
-        // Reject and Delete Approved Member delete the membership before they queue this
-        // task, so the table can no longer answer. The API decides first and records it as
-        // `modsmaycontact`, which stands in for the lookup. Absent means ask the table:
-        // every action that keeps the membership, and tasks queued before the key existed.
-        $mayContact = isset($data['modsmaycontact'])
-            ? filter_var($data['modsmaycontact'], FILTER_VALIDATE_BOOLEAN)
-            : $this->modsMayContact($userId, $groupId, $byUser);
-
-        if (!$mayContact) {
-            Log::info('Mod stdmsg for a TrashNothing member who did not choose this group, sending nothing', [
-                'userid' => $userId,
-                'byuser' => $byUser,
-            ]);
-            return;
-        }
-
-        // The member's only tie to this group is a post of theirs that rippled in. The
-        // group's decision about them still stands and is logged by the API; what does not
-        // go is the message, because they never joined this community (Discourse 10102).
-        // Absent means notify, so every task queued before this existed still sends.
-        if (array_key_exists('notifyposter', $data) && (int) $data['notifyposter'] === 0) {
-            Log::info('Mod stdmsg for a member whose membership rippling created, not contacted', [
-                'userid' => $userId,
-                'groupid' => $groupId,
-                'byuser' => $byUser,
-            ]);
-            return;
-        }
-
         // Look up the member's preferred email.
         $member = User::find($userId);
         $memberEmail = $member?->email_preferred;
@@ -924,18 +848,9 @@ class ProcessBackgroundTasksCommand extends Command
             return;
         }
 
-        // Look up group info.
-        $groupName = '';
+        $groupName = config('freegle.branding.name', 'Freegle');
         $groupNameShort = '';
         $groupContactMail = null;
-        if ($groupId > 0) {
-            $group = DB::table('groups')->where('id', $groupId)->first();
-            if ($group) {
-                $groupName = $group->namefull ?: $group->nameshort ?? '';
-                $groupNameShort = $group->nameshort ?? '';
-                $groupContactMail = $group->contactmail ?: null;
-            }
-        }
 
         // Look up the mod's display name.
         $modName = DB::table('users')->where('id', $byUser)->value('fullname') ?? 'A volunteer';
@@ -959,7 +874,6 @@ class ProcessBackgroundTasksCommand extends Command
         $this->sendBccIfConfigured(
             data: $data,
             byUser: $byUser,
-            groupId: $groupId,
             groupNameShort: $groupNameShort,
             groupName: $groupName,
             subject: $subject,
@@ -975,11 +889,11 @@ class ProcessBackgroundTasksCommand extends Command
         );
 
         // Create a User2Mod chat message so the conversation appears in modtools chats.
-        if ($groupId > 0) {
-            $chatRoom = ChatRoom::getOrCreateUser2Mod($userId, $groupId);
+        {
+            $chatRoom = ChatRoom::getOrCreateUser2Mod($userId);
 
             if ($chatRoom) {
-                $this->recordModMail((int) $chatRoom->id, $userId, $byUser, $groupId, $subject, $body, null);
+                $this->recordModMail((int) $chatRoom->id, $userId, $byUser, $subject, $body, null);
 
                 // Reopen any closed rosters so the chat reappears in the acting
                 // mod's (and the member's) chat list — see reopenClosedRosters().
@@ -996,7 +910,6 @@ class ProcessBackgroundTasksCommand extends Command
                     'subtype' => 'Mailed',
                     'byuser' => $byUser,
                     'user' => $userId,
-                    'groupid' => $groupId,
                     'stdmsgid' => $stdmsgId ?: null,
                     'text' => $subject,
                 ]);
@@ -1008,7 +921,6 @@ class ProcessBackgroundTasksCommand extends Command
         Log::info('Sent mod stdmsg email to member', [
             'userid' => $userId,
             'byuser' => $byUser,
-            'groupid' => $groupId,
             'recipient' => $memberEmail,
         ]);
     }
@@ -1017,7 +929,7 @@ class ProcessBackgroundTasksCommand extends Command
      * Handle message outcome background processing.
      *
      * V1 parity with Message::backgroundMark():
-     * 1. Log the outcome to the logs table for each group the message is on.
+     * 1. Log the outcome to the logs table.
      * 2. Notify interested users (who replied but didn't get the item) by creating
      *    TYPE_COMPLETED chat messages in their User2User chat rooms.
      */
@@ -1038,21 +950,16 @@ class ProcessBackgroundTasksCommand extends Command
         // Get the message poster.
         $fromUser = (int) (DB::table('messages')->where('id', $msgId)->value('fromuser') ?? 0);
 
-        // 1. Log the outcome for each group (V1: Log::TYPE_MESSAGE, Log::SUBTYPE_OUTCOME).
-        $groups = DB::table('messages_groups')->where('msgid', $msgId)->pluck('groupid');
-
-        foreach ($groups as $groupId) {
-            DB::table('logs')->insert([
+        // 1. Log the outcome (V1: Log::TYPE_MESSAGE, Log::SUBTYPE_OUTCOME).
+        DB::table('logs')->insert([
                 'timestamp' => now(),
                 'type' => 'Message',
                 'subtype' => 'Outcome',
                 'msgid' => $msgId,
                 'user' => $fromUser ?: null,
                 'byuser' => $byUser ?: null,
-                'groupid' => $groupId,
-                'text' => trim("{$outcome} {$comment}"),
-            ]);
-        }
+            'text' => trim("{$outcome} {$comment}"),
+        ]);
 
         // The post has gone, so a reply still waiting for its sender's answer (the question Freegle asks about a
         // damaged or bulky offer) is never delivered. Done first: the chats below are chosen by what was delivered.
@@ -1106,7 +1013,6 @@ class ProcessBackgroundTasksCommand extends Command
         Log::info('Processed message outcome', [
             'msgid' => $msgId,
             'outcome' => $outcome,
-            'groups' => $groups->count(),
             'notified_chats' => count($replies),
         ]);
     }
@@ -1472,56 +1378,15 @@ class ProcessBackgroundTasksCommand extends Command
     }
 
     /**
-     * A Freegle-wide block keyword was just created: apply it to the last 24 hours
-     * of chat messages and posts, which arrived before it existed. Queued by the Go
-     * API's CreateConcernKeyword. A keyword that no longer qualifies (deleted, or
-     * not a global block) is a no-op, so a retried task cannot act on the wrong row.
-     */
-    protected function handleConcernKeywordBackfill(array $data): void
-    {
-        $keywordId = (int) ($data['keyword_id'] ?? 0);
-        if ($keywordId === 0) {
-            throw new \RuntimeException('concern_keyword_backfill requires keyword_id');
-        }
-
-        $keyword = DB::table('concern_keywords')->where('id', $keywordId)->first();
-        if (!$keyword || $keyword->action !== 'block' || $keyword->scope !== 'global') {
-            Log::info('Concern keyword backfill skipped: not a global block keyword', ['keyword_id' => $keywordId]);
-            return;
-        }
-
-        $result = app(BlockedKeywordBackfillService::class)->run(now()->subDay(), [$keywordId]);
-
-        Log::info('Concern keyword backfill complete', [
-            'keyword_id' => $keywordId,
-            'keyword' => $keyword->keyword,
-            'chat_matched' => $result['chat']['matched'],
-            'chat_changed' => $result['chat']['changed'],
-            'posts_matched' => $result['posts']['matched'],
-            'posts_changed' => $result['posts']['changed'],
-        ]);
-    }
-
-    /**
-     * The settings (mod_configs row) a moderator uses on a community. V1: ModConfig::getForGroup().
+     * The settings (mod_configs row) a moderator uses. V1: ModConfig::getForGroup(), with
+     * the moderator's own config (users.modconfigid) in place of the per-community one.
      *
-     * Their own choice for the community, else another moderator's there, else any they created,
-     * else the default.
+     * Their own config, else any they created, else the default.
      */
-    private function resolveModConfigId(int $byUser, int $groupId): ?int
+    private function resolveModConfigId(int $byUser): ?int
     {
-        $configId = DB::table('memberships')
-            ->where('userid', $byUser)
-            ->where('groupid', $groupId)
-            ->value('configid');
-
-        if (! $configId) {
-            $configId = DB::table('memberships')
-                ->where('groupid', $groupId)
-                ->whereIn('role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
-                ->whereNotNull('configid')
-                ->value('configid');
-        }
+        // Step 1: the mod's own config (users.modconfigid).
+        $configId = DB::table('users')->where('id', $byUser)->value('modconfigid');
 
         if (! $configId) {
             $configId = DB::table('mod_configs')
@@ -1555,16 +1420,15 @@ class ProcessBackgroundTasksCommand extends Command
         int $chatId,
         int $memberId,
         int $byUser,
-        int $groupId,
         string $subject,
         string $body,
         ?int $refMsgId
     ): int {
-        $configId = $this->resolveModConfigId($byUser, $groupId);
+        $configId = $this->resolveModConfigId($byUser);
         $chatsMarkedRead = $configId
             && (int) DB::table('mod_configs')->where('id', $configId)->value('chatread') === 1;
 
-        return DB::transaction(function () use ($chatId, $memberId, $byUser, $groupId, $subject, $body, $refMsgId, $chatsMarkedRead) {
+        return DB::transaction(function () use ($chatId, $memberId, $byUser, $subject, $body, $refMsgId, $chatsMarkedRead) {
             $now = now();
 
             $chatMessageId = (int) DB::table('chat_messages')->insertGetId([
@@ -1589,11 +1453,10 @@ class ProcessBackgroundTasksCommand extends Command
 
             $seenBy = [$byUser];
             if ($chatsMarkedRead) {
-                $seenBy = array_merge($seenBy, DB::table('memberships')
-                    ->where('groupid', $groupId)
-                    ->whereIn('role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
-                    ->where('userid', '!=', $memberId)
-                    ->pluck('userid')
+                $seenBy = array_merge($seenBy, DB::table('users')
+                    ->whereIn('systemrole', [User::SYSTEMROLE_MODERATOR, User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN])
+                    ->where('id', '!=', $memberId)
+                    ->pluck('id')
                     ->map(fn ($id) => (int) $id)
                     ->all());
             }
@@ -1620,18 +1483,17 @@ class ProcessBackgroundTasksCommand extends Command
      * V1 parity: ModConfig::getForGroup() + ModConfig::getBcc() + ModConfig::evalIt().
      *
      * @param int    $byUser  The moderator's user ID
-     * @param int    $groupId The group ID
      * @param string $action  The action string (Approve, Reject, Leave Approved Member, etc.)
      * @return string|null    The resolved BCC email address, or null if none configured
      */
-    private function resolveBccAddress(int $byUser, int $groupId, string $action): ?string
+    private function resolveBccAddress(int $byUser, string $action): ?string
     {
-        if ($groupId === 0 || $action === '') {
+        if ($action === '') {
             return null;
         }
 
-        // Step 1: Find the mod's config for this group.
-        $configId = $this->resolveModConfigId($byUser, $groupId);
+        // Step 1: the mod's config.
+        $configId = $this->resolveModConfigId($byUser);
 
         if (! $configId) {
             return null;
@@ -1684,7 +1546,6 @@ class ProcessBackgroundTasksCommand extends Command
     private function sendBccIfConfigured(
         array $data,
         int $byUser,
-        int $groupId,
         string $groupNameShort,
         string $groupName,
         string $subject,
@@ -1699,11 +1560,11 @@ class ProcessBackgroundTasksCommand extends Command
         bool $shouldSpool
     ): void {
         $action = $data['action'] ?? '';
-        if ($action === '' || $groupId === 0) {
+        if ($action === '') {
             return;
         }
 
-        $bccAddress = $this->resolveBccAddress($byUser, $groupId, $action);
+        $bccAddress = $this->resolveBccAddress($byUser, $action);
         if (! $bccAddress) {
             return;
         }
@@ -1733,7 +1594,6 @@ class ProcessBackgroundTasksCommand extends Command
             'action' => $action,
             'bcc' => $bccAddress,
             'byuser' => $byUser,
-            'groupid' => $groupId,
         ]);
     }
 
@@ -1826,12 +1686,7 @@ class ProcessBackgroundTasksCommand extends Command
             return null;
         }
 
-        $group = DB::table('messages_groups')
-            ->where('msgid', $msgId)
-            ->where('collection', 'Approved')
-            ->where('deleted', 0)
-            ->first();
-        if (! $group) {
+        if ($msg->collection !== 'Approved') {
             return null;
         }
 
@@ -1860,7 +1715,7 @@ class ProcessBackgroundTasksCommand extends Command
             'longitude' => $msg->lng,
             'images' => $images,
             // The partners expect "YYYY-MM-DD HH:MM:SS"; arrival comes back with microseconds.
-            'created_at' => Carbon::parse($group->arrival)->format('Y-m-d H:i:s'),
+            'created_at' => Carbon::parse($msg->arrival)->format('Y-m-d H:i:s'),
         ];
     }
 

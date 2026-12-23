@@ -189,9 +189,8 @@ Fundraising and newsletter email needs the member's yes, held in `users.marketin
   to 0, and `relevantallowed` to 0 as well.
 - **Other places that set it.** Microvolunteering and the Gift Aid form, from their own wording.
 - **Readers.** The birthday appeal (`BirthdayService`) and Newsletter ADMINs
-  (`SendAdminCommand`). A Newsletter ADMIN also skips members with donation requests off, and
-  memberships that Rippling or TrashNothing made (`memberships.rippled`, `memberships.implicit`).
-  Essential ADMINs ignore all three.
+  (`SendAdminCommand`). A Newsletter ADMIN also skips members with donation requests off.
+  Essential ADMINs ignore both marketing consent and that switch.
 
 ## Things to be careful about
 

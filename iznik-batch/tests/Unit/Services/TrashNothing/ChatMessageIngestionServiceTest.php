@@ -5,7 +5,6 @@ namespace Tests\Unit\Services\TrashNothing;
 use App\Models\ChatMessage;
 use App\Models\ChatMessageTn;
 use App\Models\ChatRoom;
-use App\Models\Membership;
 use App\Models\User;
 use App\Services\Mail\Incoming\RoutingResult;
 use App\Services\TrashNothing\Ingestion\ChatIngestPlan;
@@ -106,10 +105,10 @@ class ChatMessageIngestionServiceTest extends TestCase
         return "member-{$userId}@" . config('freegle.mail.user_domain');
     }
 
-    /** A community's volunteers address (rows 4 and 5). */
-    private function volunteers(int $groupId): string
+    /** An area's volunteers address (rows 4 and 5). */
+    private function volunteers(int $areaId): string
     {
-        $nameshort = DB::table('groups')->where('id', $groupId)->value('nameshort') ?? 'NoSuchCommunity';
+        $nameshort = DB::table('partner_areas')->where('id', $areaId)->value('nameshort') ?? 'NoSuchCommunity';
 
         return "{$nameshort}-volunteers@" . config('freegle.mail.group_domain');
     }
@@ -242,7 +241,7 @@ class ChatMessageIngestionServiceTest extends TestCase
     /** Read-only (the feed before the cutover, the parity check): TN is asked, nothing is written. */
     public function test_a_dry_run_asks_tn_about_the_sender_and_makes_no_account(): void
     {
-        $group = $this->createTestGroup();
+        $group = $this->createTestPartnerArea();
         $poster = $this->createTestUser();
         $chat = $this->createTestChatRoom($poster, $this->createTestUser());
         [$tnUserId] = $this->memberOnlyTnKnows();
@@ -395,9 +394,9 @@ class ChatMessageIngestionServiceTest extends TestCase
 
     public function test_an_automated_response_to_a_member_or_the_volunteers_is_dropped_as_route_drops_it(): void
     {
-        $group = $this->createTestGroup();
+        $group = $this->createTestPartnerArea();
         $poster = $this->createTestUser();
-        $post = $this->createTestMessage($poster, $group);
+        $post = $this->createTestMessage($poster);
         $member = $this->tnUser();
 
         $direct = $this->service->plan($this->record([
@@ -431,9 +430,8 @@ class ChatMessageIngestionServiceTest extends TestCase
 
     public function test_post_reply_is_interested_with_refmsgid_and_creates_the_chat_later(): void
     {
-        $group = $this->createTestGroup();
         $poster = $this->createTestUser();
-        $post = $this->createTestMessage($poster, $group);
+        $post = $this->createTestMessage($poster);
         $member = $this->tnUser();
 
         $plan = $this->service->plan($this->record([
@@ -456,9 +454,8 @@ class ChatMessageIngestionServiceTest extends TestCase
 
     public function test_post_reply_to_an_address_merged_away_goes_to_the_account_holding_it_now(): void
     {
-        $group = $this->createTestGroup();
         $poster = $this->createTestUser();
-        $post = $this->createTestMessage($poster, $group);
+        $post = $this->createTestMessage($poster);
         $member = $this->tnUser();
         // A merge leaves the old account's address on the survivor, as findUserByEmail() follows it.
         $old = $this->member(999_999_998);
@@ -474,9 +471,8 @@ class ChatMessageIngestionServiceTest extends TestCase
 
     public function test_post_reply_finds_an_existing_chat_in_either_user_order(): void
     {
-        $group = $this->createTestGroup();
         $poster = $this->createTestUser();
-        $post = $this->createTestMessage($poster, $group);
+        $post = $this->createTestMessage($poster);
         $member = $this->tnUser();
         $chat = $this->createTestChatRoom($member, $poster);
 
@@ -592,7 +588,7 @@ class ChatMessageIngestionServiceTest extends TestCase
 
     public function test_volunteers_message_goes_to_the_user2mod_chat(): void
     {
-        $group = $this->createTestGroup();
+        $group = $this->createTestPartnerArea();
         $member = $this->tnUser();
 
         $new = $this->service->plan($this->record([
@@ -603,12 +599,11 @@ class ChatMessageIngestionServiceTest extends TestCase
         $this->assertSame(RoutingResult::TO_VOLUNTEERS, $new->outcome);
         $this->assertNull($new->chatId);
         $this->assertSame(ChatRoom::TYPE_USER2MOD, $new->chatType);
-        $this->assertSame($group->id, $new->groupId);
         $this->assertSame($group->nameshort, $new->context['group_name']);
         $this->assertTrue($new->touchLastAccess);
         $this->assertSame('How do I change my community?', $new->text);
 
-        $chat = ChatRoom::create(['chattype' => ChatRoom::TYPE_USER2MOD, 'user1' => $member->id, 'groupid' => $group->id]);
+        $chat = ChatRoom::create(['chattype' => ChatRoom::TYPE_USER2MOD, 'user1' => $member->id]);
         $existing = $this->service->plan($this->record([
             'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->volunteers($group->id),
         ]));
@@ -617,7 +612,7 @@ class ChatMessageIngestionServiceTest extends TestCase
 
     public function test_a_report_keeps_its_transcript_and_a_volunteers_message_does_not(): void
     {
-        $group = $this->createTestGroup();
+        $group = $this->createTestPartnerArea();
         $member = $this->tnUser();
         $text = "This member is asking for money.\n> I want £50 first\n> or no deal";
 
@@ -637,7 +632,7 @@ class ChatMessageIngestionServiceTest extends TestCase
     public function test_volunteers_drops(): void
     {
         $member = $this->tnUser();
-        $group = $this->createTestGroup();
+        $group = $this->createTestPartnerArea();
 
         $this->assertSame('Volunteers message to unknown group', $this->service->plan($this->record([
             'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->volunteers(999_999_999),
@@ -670,9 +665,9 @@ class ChatMessageIngestionServiceTest extends TestCase
 
     public function test_plan_writes_nothing(): void
     {
-        $group = $this->createTestGroup();
+        $group = $this->createTestPartnerArea();
         $poster = $this->createTestUser();
-        $post = $this->createTestMessage($poster, $group);
+        $post = $this->createTestMessage($poster);
         $member = $this->tnUser();
         $before = [DB::table('chat_rooms')->count(), DB::table('chat_messages')->count(), DB::table('chat_roster')->count()];
 
@@ -762,9 +757,8 @@ class ChatMessageIngestionServiceTest extends TestCase
 
     public function test_apply_creates_the_user2user_chat_with_both_on_the_roster(): void
     {
-        $group = $this->createTestGroup();
         $poster = $this->createTestUser();
-        $post = $this->createTestMessage($poster, $group);
+        $post = $this->createTestMessage($poster);
         $member = $this->tnUser();
 
         $plan = $this->service->apply($this->service->plan($this->record([
@@ -786,9 +780,8 @@ class ChatMessageIngestionServiceTest extends TestCase
 
     public function test_apply_puts_a_volunteers_message_in_the_user2mod_chat_with_the_moderators(): void
     {
-        $group = $this->createTestGroup();
-        $moderator = $this->createTestUser();
-        $this->createMembership($moderator, $group, ['role' => Membership::ROLE_MODERATOR]);
+        $group = $this->createTestPartnerArea();
+        $moderator = $this->createTestUser(['systemrole' => User::SYSTEMROLE_MODERATOR]);
         $member = $this->tnUser();
 
         $plan = $this->service->apply($this->service->plan($this->record([

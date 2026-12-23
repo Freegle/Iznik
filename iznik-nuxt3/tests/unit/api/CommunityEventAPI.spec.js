@@ -78,32 +78,11 @@ describe('CommunityEventAPI', () => {
         body: null,
       },
       {
-        name: 'listGroup',
-        call: (api) => api.listGroup(55),
-        verb: 'GET',
-        path: '/communityevent/group/55',
-        body: null,
-      },
-      {
         name: 'save',
         call: (api) => api.save({ id: 7, title: 'Repair cafe' }),
         verb: 'PATCH',
         path: '/communityevent',
         body: { id: 7, title: 'Repair cafe', modtools: false },
-      },
-      {
-        name: 'addGroup',
-        call: (api) => api.addGroup(7, 55),
-        verb: 'PATCH',
-        path: '/communityevent',
-        body: { id: 7, groupid: 55, action: 'AddGroup', modtools: false },
-      },
-      {
-        name: 'removeGroup',
-        call: (api) => api.removeGroup(7, 55),
-        verb: 'PATCH',
-        path: '/communityevent',
-        body: { id: 7, groupid: 55, action: 'RemoveGroup', modtools: false },
       },
       {
         name: 'setPhoto',
@@ -158,23 +137,23 @@ describe('CommunityEventAPI', () => {
     it('sends params as the query string on a GET', async () => {
       mockFetch.mockResolvedValue([200, []])
 
-      await createApi().list({ groupid: 55, pending: true })
+      await createApi().list({ limit: 55, pending: true })
 
       const { url, options } = lastCall()
       expect(options.method).toBe('GET')
       expect(url.origin + url.pathname).toBe(
         'https://api.test.com/communityevent'
       )
-      expect(url.searchParams.get('groupid')).toBe('55')
+      expect(url.searchParams.get('limit')).toBe('55')
       expect(url.searchParams.get('pending')).toBe('true')
     })
 
     it('drops falsey params', async () => {
       mockFetch.mockResolvedValue([200, []])
 
-      await createApi().list({ groupid: 0, pending: true })
+      await createApi().list({ limit: 0, pending: true })
 
-      expect(lastCall().url.searchParams.has('groupid')).toBe(false)
+      expect(lastCall().url.searchParams.has('limit')).toBe(false)
     })
 
     it('returns the response data', async () => {
@@ -243,7 +222,7 @@ describe('CommunityEventAPI', () => {
     it('other patch methods report failures by default', async () => {
       mockFetch.mockResolvedValue([500, {}])
 
-      await expect(createApi().addGroup(7, 55)).rejects.toThrow()
+      await expect(createApi().setPhoto(7, 99)).rejects.toThrow()
       expect(captureMessage).toHaveBeenCalledTimes(1)
     })
   })

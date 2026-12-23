@@ -1,9 +1,9 @@
 import { defineStore } from 'pinia'
-import { runHoldAware, asHeldByOtherError } from '~/api/heldConflict'
+import { runHoldAware } from '~/api/heldConflict'
 import api from '~/api'
 import { fetchMe } from '~/composables/useMe'
 import { useUserStore } from '~/stores/user'
-import { useMemberStore } from '~/stores/member'
+import { useMemberStore } from '~/modtools/stores/member'
 
 // How many of a bulk action's requests run at once. Each member is still its own
 // request to the API, which has no bulk endpoint; this keeps fifty of them from
@@ -205,36 +205,6 @@ export const useSpammerStore = defineStore('spammer', {
       this.removeFromList(params.id)
     },
 
-    // Confirm many Pending Add reports at once. items: [{ id, userid }], where id
-    // is the spam_users row. A row held by another moderator is refused by the
-    // server with a 409 and comes back in `failed` naming the holder; the rest go
-    // through. Rows that went through leave the list.
-    //
-    async confirmMany(items) {
-      const withIds = items.filter((item) => item.id)
-
-      const result = await runInBatches(withIds, async (item) => {
-        try {
-          await api(this.config).spammers.patch({
-            id: item.id,
-            userid: item.userid,
-            collection: 'Spammer',
-          })
-        } catch (e) {
-          throw asHeldByOtherError(e) || e
-        }
-      })
-
-      result.done.forEach((item) => this.removeFromList(item.id))
-      // A hold taken since the list was fetched: the caller fetches the list
-      // again, with whatever search it is showing, so the holder appears.
-      result.heldConflict = result.failed.some((f) => f.error?.heldByOtherMod)
-
-      await fetchMe(true)
-
-      return result
-    },
-
     // Report many members to the spam team in one go, all with the same reason.
     // Always Pending Add, even for a Spam admin: the server leaves a member who
     // already has a spammer-list row alone (safelisted, held, already reported or
@@ -261,17 +231,6 @@ export const useSpammerStore = defineStore('spammer', {
       return result
     },
 
-    async requestremove(params) {
-      await api(this.config).spammers.add({
-        id: params.id,
-        userid: params.userid,
-        collection: 'PendingRemove',
-      })
-
-      this.removeFromList(params.id)
-
-      await fetchMe(true)
-    },
     async remove(params) {
       await api(this.config).spammers.del({
         id: params.id,

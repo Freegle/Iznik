@@ -31,8 +31,7 @@ func TestReplyEligibleReach(t *testing.T) {
 
 	prefix := uniquePrefix("repelig")
 	posterID := CreateTestUser(t, prefix, "Poster")
-	group := CreateTestGroup(t, prefix)
-	mid := CreateTestMessage(t, posterID, group, "OFFER: reply-eligible test", 51.5, -0.1)
+	mid := CreateTestMessage(t, posterID, "OFFER: reply-eligible test", 51.5, -0.1)
 
 	// A viewer with a known location at (51.5, -0.1) — GetLatLng reads settings.mylocation.
 	viewerID := CreateTestUser(t, prefix+"v", "Viewer")
@@ -88,15 +87,17 @@ func TestReplyEligibleReach(t *testing.T) {
 	}
 	db.Exec("DELETE FROM rippling_reach WHERE msgid = ?", mid)
 
-	// 4) Viewer banned from the post's (only) group → reply-ineligible regardless of reach
-	//    (a banned user must not interact with that group's posts).
-	db.Exec("INSERT INTO users_banned (userid, groupid) VALUES (?, ?) "+
-		"ON DUPLICATE KEY UPDATE userid = VALUES(userid)", viewerID, group)
+	// 4) A banned viewer (a ban is site-wide) -> reply-ineligible regardless of reach, and the
+	//    reply is refused.
+	db.Exec("UPDATE users SET banned = NOW() WHERE id = ?", viewerID)
 	msgs = message.GetMessagesByIds(viewerID, []string{idStr}, false)
-	if assert.Len(t, msgs, 1) && assert.NotNil(t, msgs[0].ReplyEligible, "banned → replyeligible set") {
-		assert.False(t, *msgs[0].ReplyEligible, "banned from the post's group → replyeligible=false")
+	if assert.Len(t, msgs, 1) && assert.NotNil(t, msgs[0].ReplyEligible, "banned -> replyeligible set") {
+		assert.False(t, *msgs[0].ReplyEligible, "banned -> replyeligible=false")
+		if assert.NotNil(t, msgs[0].ReplyRefused, "banned -> replyrefused set") {
+			assert.True(t, *msgs[0].ReplyRefused)
+		}
 	}
-	db.Exec("DELETE FROM users_banned WHERE userid = ? AND groupid = ?", viewerID, group)
+	db.Exec("UPDATE users SET banned = NULL WHERE id = ?", viewerID)
 }
 
 // Data-driven activation: with the RIPPLE_ENABLED master switch OFF, a post that is actually
@@ -120,8 +121,7 @@ func TestReplyEligibleReachWhenMasterSwitchOff(t *testing.T) {
 
 	prefix := uniquePrefix("repeligtrial")
 	posterID := CreateTestUser(t, prefix, "Poster")
-	group := CreateTestGroup(t, prefix)
-	mid := CreateTestMessage(t, posterID, group, "OFFER: reply-eligible trial test", 51.5, -0.1)
+	mid := CreateTestMessage(t, posterID, "OFFER: reply-eligible trial test", 51.5, -0.1)
 	viewerID := CreateTestUser(t, prefix+"v", "Viewer")
 	db.Exec("UPDATE users SET settings = JSON_SET(COALESCE(settings,'{}'), '$.mylocation', "+
 		"JSON_OBJECT('lat', 51.5, 'lng', -0.1)) WHERE id = ?", viewerID)
@@ -142,41 +142,4 @@ func TestReplyEligibleReachWhenMasterSwitchOff(t *testing.T) {
 	}
 
 	db.Exec("DELETE FROM rippling_reach WHERE msgid = ?", mid)
-}
-
-// When a post is NOT rippling at all (no rippling_reach row) and the master switch is OFF, the
-// reply-eligibility path stays dark: the field is omitted so the API is identical to pre-rippling,
-// and a ban alone — with no reach row in play — does not mark the post view-only on this path.
-func TestReplyEligibleDarkWhenNotRippling(t *testing.T) {
-	t.Setenv("RIPPLE_ENABLED", "false")
-	db := database.DBConn
-
-	db.Exec(`CREATE TABLE IF NOT EXISTS rippling_reach (
-		msgid BIGINT UNSIGNED NOT NULL PRIMARY KEY,
-		lat DOUBLE NOT NULL, lng DOUBLE NOT NULL,
-		polygon_cells MEDIUMBLOB NULL,
-		outer_bound GEOMETRY NULL,
-		status VARCHAR(16) NOT NULL DEFAULT 'expanding'
-	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
-
-	prefix := uniquePrefix("repeligoff")
-	posterID := CreateTestUser(t, prefix, "Poster")
-	group := CreateTestGroup(t, prefix)
-	mid := CreateTestMessage(t, posterID, group, "OFFER: reply-eligible dark test", 51.5, -0.1)
-	viewerID := CreateTestUser(t, prefix+"v", "Viewer")
-	db.Exec("UPDATE users SET settings = JSON_SET(COALESCE(settings,'{}'), '$.mylocation', "+
-		"JSON_OBJECT('lat', 51.5, 'lng', -0.1)) WHERE id = ?", viewerID)
-	idStr := fmt.Sprint(mid)
-
-	// No reach row for this post → not rippling. A ban alone must not set replyeligible here.
-	db.Exec("DELETE FROM rippling_reach WHERE msgid = ?", mid)
-	db.Exec("INSERT INTO users_banned (userid, groupid) VALUES (?, ?) "+
-		"ON DUPLICATE KEY UPDATE userid = VALUES(userid)", viewerID, group)
-
-	msgs := message.GetMessagesByIds(viewerID, []string{idStr}, false)
-	if assert.Len(t, msgs, 1) {
-		assert.Nil(t, msgs[0].ReplyEligible, "not rippling + master off → reply-eligibility stays dark")
-	}
-
-	db.Exec("DELETE FROM users_banned WHERE userid = ? AND groupid = ?", viewerID, group)
 }

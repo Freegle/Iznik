@@ -20,12 +20,10 @@ func TestPatchMessage_RemoveAIAttachment_OwnerRecordsMicroaction(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("ai_att_owner")
 
-	groupID := CreateTestGroup(t, prefix)
 	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
 	_, ownerToken := CreateTestSession(t, ownerID)
 
-	msgID := CreateTestMessage(t, ownerID, groupID, "Test AI Attachment Owner", 51.5, -1.0)
+	msgID := CreateTestMessage(t, ownerID, "Test AI Attachment Owner", 51.5, -1.0)
 
 	externalUID := "freegletusd-test-ai-owner-" + prefix
 	db.Exec("INSERT INTO ai_images (name, externaluid, usage_count) VALUES (?, ?, 1)",
@@ -74,14 +72,12 @@ func TestPatchMessage_RemoveAIAttachment_ModRecordsMicroaction(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("ai_att_mod")
 
-	groupID := CreateTestGroup(t, prefix)
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	PromoteTestUserToModerator(t, modID)
 	_, modToken := CreateTestSession(t, modID)
 
-	msgID := CreateTestMessage(t, posterID, groupID, "Test AI Attachment Mod", 51.5, -1.0)
+	msgID := CreateTestMessage(t, posterID, "Test AI Attachment Mod", 51.5, -1.0)
 
 	externalUID := "freegletusd-test-ai-mod-" + prefix
 	db.Exec("INSERT INTO ai_images (name, externaluid, usage_count) VALUES (?, ?, 1)",
@@ -128,12 +124,10 @@ func TestPatchMessage_RemoveNonAIAttachment_NoMicroaction(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("non_ai_att")
 
-	groupID := CreateTestGroup(t, prefix)
 	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
 	_, ownerToken := CreateTestSession(t, ownerID)
 
-	msgID := CreateTestMessage(t, ownerID, groupID, "Test Non-AI Attachment", 51.5, -1.0)
+	msgID := CreateTestMessage(t, ownerID, "Test Non-AI Attachment", 51.5, -1.0)
 	attachID := CreateTestAttachment(t, msgID)
 
 	t.Cleanup(func() {
@@ -165,12 +159,10 @@ func TestPatchMessage_RemoveAIAttachmentSubset_OnlyDeletedRecorded(t *testing.T)
 	db := database.DBConn
 	prefix := uniquePrefix("ai_att_subset")
 
-	groupID := CreateTestGroup(t, prefix)
 	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
 	_, ownerToken := CreateTestSession(t, ownerID)
 
-	msgID := CreateTestMessage(t, ownerID, groupID, "Test AI Subset", 51.5, -1.0)
+	msgID := CreateTestMessage(t, ownerID, "Test AI Subset", 51.5, -1.0)
 
 	// Create a non-AI attachment that will be kept.
 	keptAttachID := CreateTestAttachment(t, msgID)
@@ -225,11 +217,9 @@ func TestPatchMessage_RemoveBorrowedAIAttachment_RemovesAliasNotPicture(t *testi
 	db := database.DBConn
 	prefix := uniquePrefix("ai_att_alias")
 
-	groupID := CreateTestGroup(t, prefix)
 	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
 	_, ownerToken := CreateTestSession(t, ownerID)
-	msgID := CreateTestMessage(t, ownerID, groupID, "Borrowed picture "+prefix, 51.5, -1.0)
+	msgID := CreateTestMessage(t, ownerID, "Borrowed picture "+prefix, 51.5, -1.0)
 
 	var subject string
 	db.Raw("SELECT subject FROM messages WHERE id = ?", msgID).Scan(&subject)

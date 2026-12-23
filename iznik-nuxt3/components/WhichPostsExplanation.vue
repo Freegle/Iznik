@@ -11,8 +11,7 @@
     <ul>
       <li>
         <strong>Show posts from</strong> - "Nearby" shows posts that have
-        reached your area, or you can pick one of your communities to see just
-        its posts.
+        reached your area.
       </li>
       <li><strong>Show these posts</strong> - OFFERs, WANTEDs, or both.</li>
       <li>
@@ -57,10 +56,9 @@
     </p>
     <h5>Why is my post shown to only some people nearby?</h5>
     <p>
-      When your post reaches a neighbouring community, it's shown to the
-      freeglers there who are closest to you and who've chosen to see posts from
-      that far away - not necessarily everyone in that community. That keeps it
-      relevant, so it reaches the people most likely to want your item.
+      As your post spreads, it's shown to the nearest freeglers who chose to see
+      posts from that far away. That keeps it relevant, so it reaches the people
+      most likely to want your item.
     </p>
   </div>
 </template>

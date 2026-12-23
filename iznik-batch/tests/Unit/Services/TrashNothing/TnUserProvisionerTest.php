@@ -217,8 +217,6 @@ class TnUserProvisionerTest extends TestCase
         $this->assertNotNull($replyTime, 'a reply time of 0 is legitimate and is stored');
         $this->assertSame(0, (int) $replyTime->replytime);
 
-        $this->assertSame(0, DB::table('memberships')->where('userid', $user->id)->count());
-        $this->assertSame(0, DB::table('memberships_history')->where('userid', $user->id)->count());
         $this->assertSame(0, DB::table('logs')->where('user', $user->id)->where('type', 'Group')->count());
     }
 

@@ -6,8 +6,8 @@ use App\Console\Concerns\PreventsOverlapping;
 use App\Models\Rating;
 use App\Services\LokiService;
 use App\Services\TrashNothing\Sync\ChatMessageSyncer;
-use App\Services\TrashNothing\Sync\PostSyncer;
 use App\Services\TrashNothing\Sync\RatingsSyncer;
+use App\Services\TrashNothing\Sync\TrashNothingRateLimiter;
 use App\Services\TrashNothing\Sync\UserChangesSyncer;
 use App\Traits\GracefulShutdown;
 use App\Traits\LogsBatchJob;
@@ -56,7 +56,6 @@ class TNSyncCommand extends Command
     // The feeds whose failure holds the stored date, as the alert names them.
     private const FEED_RATINGS = 'ratings';
     private const FEED_USER_CHANGES = 'user changes';
-    private const FEED_POSTS = 'posts';
     private const FEED_CHAT_MESSAGES = 'chat messages';
 
     // A feed that cannot be read holds the stored date. Sentry hears once the hold has lasted
@@ -171,33 +170,6 @@ class TNSyncCommand extends Command
                 // Flag accounts that share a TN username, for a person to look at.
                 $duplicatesFlagged = $this->flagDuplicateTNUsers((bool) $this->option('full-duplicate-scan'));
 
-                // Sync posts (API-based path, off by default — flip FREEGLE_TN_INGEST_POSTS_VIA_API=true to enable).
-                $postsProcessed = 0;
-                $postsStalledAt = null;
-                if (config('freegle.trashnothing.ingest_posts_via_api') || $this->localTesting) {
-                    // makeWith() rather than new, so a test can bind a double.
-                    $postSyncer = app()->makeWith(PostSyncer::class, [
-                        'dryRun' => $this->dryRun,
-                        'localTesting' => $this->localTesting,
-                        'apiKey' => $this->publicApiKey,
-                        'apiBaseUrl' => $this->apiBaseUrl,
-                        'loki' => $this->loki,
-                    ]);
-                    [$postsProcessed, $postsMaxDate] = $postSyncer->sync($from, $to);
-                    $postsStalledAt = $postSyncer->stalledAt();
-                    // A page that could not be read (an error, or the limiter holding every TN
-                    // request after a 429 from any process) leaves posts this run never saw, so
-                    // the date ratings and user changes reached must not be stored past them.
-                    if ($postSyncer->fetchFailed()) {
-                        $failedFeeds[] = self::FEED_POSTS;
-                    }
-                    if ($postsMaxDate && (!$maxChangeDate || $postsMaxDate > $maxChangeDate)) {
-                        $maxChangeDate = $postsMaxDate;
-                    }
-                } else {
-                    Log::info('TN-SYNC-TRACE [POSTS-SKIP] reason=feature-flag-off');
-                }
-
                 // Chat messages (plans/2026-11-12-tn-api-chat-ingestion.md). Before the cutover it
                 // only plans and traces, and the email path writes the message, so a page that cannot
                 // be read loses nothing and does not hold the stored date. After it, this is the only
@@ -225,34 +197,20 @@ class TNSyncCommand extends Command
                     Log::info('TN-SYNC-TRACE [CHAT-SKIP] reason=feature-flag-off');
                 }
 
-                // The post sync stopped at a poster TN could not be asked about. Ratings and
-                // user changes may have dates later than that window, but one date is stored
-                // for all three, and the next run has to fetch that window again. The
-                // ratings and changes it fetches again are skipped as already processed.
-                if ($postsStalledAt !== null && $maxChangeDate && strtotime($maxChangeDate) > strtotime($postsStalledAt)) {
-                    Log::warning("TN-SYNC-TRACE [POSTS-STALLED] stored date held back from {$maxChangeDate} to {$postsStalledAt}");
-                    $maxChangeDate = $postsStalledAt;
-                }
-
                 // Store the max change date for next sync. A feed that could not be read
                 // has changes this run never saw, and the other feeds' dates say nothing
                 // about where they are, so the stored date stays and the next run reads the
                 // window again. What this run did apply is idempotent. That is only for
                 // FEED_HOLD_MAX_MINUTES: a feed that stays down is given up on, and the
                 // date moves on to what the other feeds saw, or to the end of this window
-                // when they saw nothing (unless the post sync stalled, which holds it).
+                // when they saw nothing.
                 if ($failedFeeds !== [] && !$this->holdStoredDate($failedFeeds)) {
                     $failedFeeds = [];
-                    $maxChangeDate ??= $postsStalledAt === null ? $to : null;
+                    $maxChangeDate ??= $to;
                 }
 
                 if ($failedFeeds !== []) {
                     Log::warning('TN-SYNC-TRACE [FEED-FAILED] feeds=' . implode(',', $failedFeeds) . ' stored date not moved');
-                } elseif ($postsStalledAt !== null && $maxChangeDate && strtotime($maxChangeDate) <= strtotime($from)) {
-                    // A stalled run has nothing to store unless it got past where this run
-                    // began: the window start it reports can be this run's own start, less
-                    // than the stored date.
-                    Log::info("No change date to store - the post sync stalled at {$postsStalledAt}");
                 } elseif ($maxChangeDate) {
                     $this->storeSyncDate($maxChangeDate);
                 } else {
@@ -263,20 +221,19 @@ class TNSyncCommand extends Command
                     $this->endFeedHold();
                 }
 
-                if ($ratingsProcessed === 0 && $changesProcessed === 0 && $postsProcessed === 0 && $chatProcessed === 0) {
+                if ($ratingsProcessed === 0 && $changesProcessed === 0 && $chatProcessed === 0) {
                     $this->alertIfSyncStale();
                 }
 
-                $this->info("TN sync complete: {$ratingsProcessed} ratings, {$changesProcessed} user changes, {$duplicatesFlagged} shared-username groups flagged, {$postsProcessed} posts, {$chatProcessed} chat messages.");
+                $this->info("TN sync complete: {$ratingsProcessed} ratings, {$changesProcessed} user changes, {$duplicatesFlagged} shared-username groups flagged, {$chatProcessed} chat messages.");
                 Log::info('TN sync complete', [
                     'ratings_processed' => $ratingsProcessed,
                     'changes_processed' => $changesProcessed,
                     'duplicates_flagged' => $duplicatesFlagged,
-                    'posts_processed' => $postsProcessed,
                     'chat_messages_processed' => $chatProcessed,
                 ]);
 
-                Log::info("TN-SYNC-TRACE [END] ratings={$ratingsProcessed} changes={$changesProcessed} flagged={$duplicatesFlagged} posts={$postsProcessed} chat={$chatProcessed} max_date=" . ($maxChangeDate ?? 'null'));
+                Log::info("TN-SYNC-TRACE [END] ratings={$ratingsProcessed} changes={$changesProcessed} flagged={$duplicatesFlagged} chat={$chatProcessed} max_date=" . ($maxChangeDate ?? 'null'));
 
                 return Command::SUCCESS;
             });
@@ -284,7 +241,7 @@ class TNSyncCommand extends Command
             return $exitCode;
         } catch (\Exception $e) {
             // Redacted: an HTTP failure quotes the request URL, key and all.
-            $errorMessage = PostSyncer::redactApiKey($e->getMessage());
+            $errorMessage = TrashNothingRateLimiter::redactApiKey($e->getMessage());
             $this->error('TN sync failed: ' . $errorMessage);
             Log::error('TN sync failed', ['error' => $errorMessage]);
             $exitCode = Command::FAILURE;

@@ -29,8 +29,8 @@
           </div>
           <h1 class="hero-title">Partner with Freegle</h1>
           <p class="hero-subtitle">
-            Your local Freegle community is a great place to ask for items,
-            promote your campaigns, find new volunteers and advertise events.
+            Freegle is a great place to ask for items, promote your campaigns,
+            find new volunteers and advertise events.
           </p>
           <p class="hero-cta-text">
             Sign up as a <strong>Charity Partner</strong> and stand out to
@@ -355,9 +355,7 @@
         <div class="individual-link">
           <p>
             Not a charity?
-            <nuxt-link no-prefetch to="/explore">
-              Sign up as an individual
-            </nuxt-link>
+            <nuxt-link no-prefetch to="/"> Sign up as an individual </nuxt-link>
           </p>
         </div>
       </div>

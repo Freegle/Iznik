@@ -304,9 +304,7 @@ class ChaseupExpectedCommandTest extends TestCase
         Mail::fake();
 
         [$expecter, , $room, $msgId] = $this->makeExpectedScenario();
-
-        $group = $this->createTestGroup();
-        $post = $this->createTestMessage($expecter, $group);
+        $post = $this->createTestMessage($expecter);
         $rowId = (int) DB::table('rippling_held_replies')->insertGetId([
             'chatid' => $room->id,
             'chatmsgid' => $msgId,

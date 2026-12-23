@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ref, nextTick } from 'vue'
 import MessagePhotosModal from '~/components/MessagePhotosModal.vue'
-import { ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER } from '~/constants'
 
 const mockMessageStore = {
   byId: vi.fn(),
@@ -11,19 +10,18 @@ vi.mock('~/stores/message', () => ({
   useMessageStore: () => mockMessageStore,
 }))
 
-// Who is looking: a moderator of one of the post's groups, or Support/Admin, may remove
-// a photo from the viewer. Plain members may not.
-const { mockAuthMember, mockSupportOrAdmin } = vi.hoisted(() => {
+// Who is looking: a Moderator, or Support/Admin, may remove a photo from the
+// viewer. Plain members may not.
+const { mockSupportOrAdmin, mockIsModerator } = vi.hoisted(() => {
   const { ref } = require('vue')
-  return { mockAuthMember: vi.fn(), mockSupportOrAdmin: ref(false) }
+  return { mockSupportOrAdmin: ref(false), mockIsModerator: ref(false) }
 })
 
-vi.mock('~/stores/auth', () => ({
-  useAuthStore: () => ({ member: mockAuthMember }),
-}))
-
 vi.mock('~/composables/useMe', () => ({
-  useMe: () => ({ supportOrAdmin: mockSupportOrAdmin }),
+  useMe: () => ({
+    supportOrAdmin: mockSupportOrAdmin,
+    isModerator: mockIsModerator,
+  }),
 }))
 
 const mockModalHistory = vi.fn()
@@ -594,10 +592,9 @@ describe('MessagePhotosModal', () => {
       mockMessageStore.patch = vi.fn().mockResolvedValue({})
       mockMessageStore.byId.mockReturnValue({
         id: 1,
-        groups: [{ groupid: 5, collection: 'Approved' }],
         attachments: makeAttachments(3),
       })
-      mockAuthMember.mockReturnValue(ROLE_MEMBER)
+      mockIsModerator.value = false
       mockSupportOrAdmin.value = false
     })
 
@@ -606,11 +603,10 @@ describe('MessagePhotosModal', () => {
       expect(wrapper.find('.remove-button').exists()).toBe(false)
     })
 
-    it('offers it to a moderator of a group the post is on', () => {
-      mockAuthMember.mockReturnValue(ROLE_MODERATOR)
+    it('offers it to a moderator', () => {
+      mockIsModerator.value = true
       const wrapper = mountForRemoval()
       expect(wrapper.find('.remove-button').exists()).toBe(true)
-      expect(mockAuthMember).toHaveBeenCalledWith(5)
     })
 
     it('offers it to Support without a membership', () => {
@@ -620,7 +616,7 @@ describe('MessagePhotosModal', () => {
     })
 
     it('never offers it for photos that are not yet a post', () => {
-      mockAuthMember.mockReturnValue(ROLE_OWNER)
+      mockIsModerator.value = true
       const wrapper = mountForRemoval({
         id: null,
         attachments: makeAttachments(2),
@@ -629,7 +625,7 @@ describe('MessagePhotosModal', () => {
     })
 
     it('asks for confirmation on an ordinary photo, then patches the rest', async () => {
-      mockAuthMember.mockReturnValue(ROLE_MODERATOR)
+      mockIsModerator.value = true
       const wrapper = mountForRemoval({ initialIndex: 1 })
       await wrapper.find('.remove-button').trigger('click')
       expect(mockMessageStore.patch).not.toHaveBeenCalled()
@@ -645,12 +641,11 @@ describe('MessagePhotosModal', () => {
     })
 
     it('asks why on an AI image and flags it when told it is bad for any post', async () => {
-      mockAuthMember.mockReturnValue(ROLE_MODERATOR)
+      mockIsModerator.value = true
       const attachments = makeAttachments(3)
       attachments[1].externalmods = JSON.stringify({ ai: true })
       mockMessageStore.byId.mockReturnValue({
         id: 1,
-        groups: [{ groupid: 5, collection: 'Approved' }],
         attachments,
       })
       const wrapper = mountForRemoval({ initialIndex: 1 })
@@ -673,10 +668,9 @@ describe('MessagePhotosModal', () => {
     })
 
     it('closes the viewer when the last photo goes', async () => {
-      mockAuthMember.mockReturnValue(ROLE_MODERATOR)
+      mockIsModerator.value = true
       mockMessageStore.byId.mockReturnValue({
         id: 1,
-        groups: [{ groupid: 5, collection: 'Approved' }],
         attachments: makeAttachments(1),
       })
       const wrapper = mountForRemoval()

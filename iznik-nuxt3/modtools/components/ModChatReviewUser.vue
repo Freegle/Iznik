@@ -33,7 +33,6 @@
     <ModCommentAddModal
       v-if="showAddCommentModal"
       :userid="userid"
-      :groupid="groupid || null"
       @added="updateComments"
       @hidden="showAddCommentModal = false"
     />
@@ -53,10 +52,6 @@ const props = defineProps({
     type: String,
     required: false,
     default: null,
-  },
-  groupid: {
-    type: Number,
-    required: true,
   },
 })
 

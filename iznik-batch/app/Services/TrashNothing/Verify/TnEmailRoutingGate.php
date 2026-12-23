@@ -8,56 +8,17 @@ use App\Services\TrashNothing\Ingestion\TnChatMessage;
 use App\Services\TrashNothing\Sync\ChatMessageSyncer;
 
 /**
- * Decides whether an inbound email should skip the legacy routing path because
- * TN posts are now ingested via the API instead.
+ * Decides whether an inbound email should skip routing because TrashNothing's chat-messages
+ * feed writes the same message (plans/2026-11-12-tn-api-chat-ingestion.md).
  *
- * This is the "switch off the email path" half of plans/tn-api-post-ingestion.md
- * section S. It lives in the *callers* of IncomingMailService (the controller and
- * the CLI command), never inside the service itself, for the same reason section
- * I gives for emitting Loki there: IncomingMailService is frozen, and the caller
- * is the correct seam for a decision about whether to route at all.
+ * It lives in the callers of IncomingMailService (the controller and the CLI command), never
+ * inside the service itself: the caller is the seam for a decision about whether to route at all.
+ * Both callers archive the raw email before routing, so skipping routing does not stop archiving,
+ * which is what makes the archive usable as an inventory for tn:verify-chat-coverage.
  *
- * Both callers archive the raw email BEFORE routing (IncomingMailController::
- * receive(), IncomingMailCommand::handle()), so skipping routing does not stop
- * archiving — which is precisely what makes the archive usable as an independent
- * inventory for tn:verify-email-coverage.
- *
- * THE PREDICATE MUST STAY NARROW: anything it matches stops being routed, so
- * matching too widely silently drops mail. It must therefore admit only what
- * route() would have delivered to handleGroupPost() — Phase 5 — and nothing an
- * earlier phase would have claimed first. claimedByAnEarlierPhase() mirrors
- * route() (IncomingMailService.php:94-176) phase by phase, in its order; the
- * cases most easily missed are:
- *
- *   - Phase 2, chat replies — isChatNotificationReply(), i.e. notify- addresses
- *     (IncomingMailService.php:118), and the separate replyto- branch
- *     (IncomingMailService.php:121). TN chat replies still arrive by email and
- *     remain in scope (section E), so this one matters most.
- *   - Phases 3/3b/3c, bounces and digest replies. These are the other exclusions
- *     with real side effects: routing a bounce records it (and can turn a
- *     member's mail off), and a digest reply gets an explanatory auto-response.
- *     Skipping either would lose that work with nothing on the API side to
- *     replace it.
- *   - Phase 4, volunteer/auto mail — isToVolunteers/isToAuto
- *     (IncomingMailService.php:176). Easy to miss: MailParserService strips the
- *     '-volunteers'/'-auto' suffix and still reports a targetGroupName, so
- *     testing targetGroupName alone would swallow these.
- *   - Phase 5, group posts — targetGroupName !== null (IncomingMailService.php:179).
- *
- * Phase 1's system addresses (readreceipt-, handover-, eventsoff-, subscribe,
- * …) are not excluded explicitly. They are unreachable for this predicate in
- * practice because TN posts are delivered to plain group addresses and never
- * carry the post header on a command address; and the TN post header
- * requirement means an ordinary member's mail to any of them is unaffected.
- *
- * The one route() check deliberately NOT mirrored is isKnownSpammer()
- * (IncomingMailService.php:289), because it is the only one that needs database
- * state — and mirroring it would buy nothing. It ends in DROPPED, so the email
- * path creates nothing either way, and the API path ingests from TN regardless
- * of what arrives by email; excluding it here could not stop a known spammer's
- * TN post going live. (If that matters it needs a spam check inside the API
- * ingestion path, which today has none.) Keeping the gate free of queries also
- * keeps ArchiveInventoryService's per-email scan query-free.
+ * The predicate must stay narrow: anything it matches stops being routed, so matching too widely
+ * silently drops mail. chatKindByRoute() follows route()'s phases in its order, and admits only
+ * what a handler the feed covers would have written.
  */
 class TnEmailRoutingGate
 {
@@ -73,24 +34,20 @@ class TnEmailRoutingGate
     public const OUTCOME_SKIPPED = 'SkippedTnApi';
 
     /**
-     * True when this email is a TN group post and the posts cutover flag is set, or a TN member's
-     * chat message of a kind the chat cutover has moved and that flag is set.
+     * True when this email is a TN member's chat message of a kind the chat cutover has moved, and
+     * that flag is set.
      *
-     * Each flag is the same one that turns its API path on (FREEGLE_TN_INGEST_POSTS_VIA_API,
-     * FREEGLE_TN_INGEST_CHAT_VIA_API): switching the email path off is one half of a single
-     * cutover, and either half alone is wrong — email-off with the API off drops the mail
-     * entirely, API-on with email still routing double-writes it. The chat kinds come from the
-     * same list ChatMessageSyncer writes (cutOverKinds()), for the same reason.
+     * The flag is the same one that turns the API path on (FREEGLE_TN_INGEST_CHAT_VIA_API):
+     * switching the email path off is one half of a single cutover, and either half alone is
+     * wrong - email-off with the API off drops the mail entirely, API-on with email still routing
+     * double-writes it. The chat kinds come from the same list ChatMessageSyncer writes
+     * (cutOverKinds()), for the same reason.
      *
      * Whatever the flag, a TN member's chat mail whose feed record the API path has already written is
      * skipped too (writtenFromFeed()), so a rollback does not write those messages a second time.
      */
     public function shouldSkipRouting(ParsedEmail $email): bool
     {
-        if (config('freegle.trashnothing.ingest_posts_via_api', false) && $this->isTrashNothingGroupPost($email)) {
-            return true;
-        }
-
         $kind = $this->trashNothingChatKind($email);
         if ($kind === null) {
             return false;
@@ -117,8 +74,9 @@ class TnEmailRoutingGate
     }
 
     /**
-     * The narrow predicate itself, flag-independent so it can be reasoned about
-     * (and tested) without config in the way.
+     * Whether this is a TN group post: one route() would hand to handleGroupPost(). TN posts
+     * arrive only by email and are never skipped; tn:chat-gate-check uses this to show that the
+     * chat predicate takes no post.
      */
     public function isTrashNothingGroupPost(ParsedEmail $email): bool
     {
@@ -256,8 +214,8 @@ class TnEmailRoutingGate
     }
 
     /**
-     * True when route() would have dealt with this email before Phase 5 ever
-     * looked at targetGroupName — see the class docblock. Ordered to match
+     * True when route() would have dealt with this email before Phase 5 (group posts) ever
+     * looked at targetGroupName. Ordered to match
      * route() itself so the two can be read side by side.
      */
     private function claimedByAnEarlierPhase(ParsedEmail $email): bool

@@ -3,7 +3,6 @@ import { setActivePinia, createPinia } from 'pinia'
 
 const mockListConfigs = vi.fn()
 const mockFetchConfig = vi.fn()
-const mockPatchConfig = vi.fn()
 const mockAddModConfig = vi.fn()
 const mockDeleteConfig = vi.fn()
 
@@ -12,7 +11,6 @@ vi.mock('~/api', () => ({
     modconfigs: {
       listConfigs: mockListConfigs,
       fetchConfig: mockFetchConfig,
-      patchConfig: mockPatchConfig,
       addModConfig: mockAddModConfig,
       deleteConfig: mockDeleteConfig,
     },
@@ -111,18 +109,6 @@ describe('modconfig store', () => {
     await store.fetchConfig({ id: 3 })
 
     expect(store.current).toEqual(config)
-  })
-
-  it('updateConfig patches then refetches', async () => {
-    const store = useModConfigStore()
-    store.init({})
-    mockPatchConfig.mockResolvedValue()
-    mockFetchConfig.mockResolvedValue({ id: 3, name: 'Updated' })
-
-    await store.updateConfig({ id: 3, name: 'Updated' })
-
-    expect(mockPatchConfig).toHaveBeenCalledWith({ id: 3, name: 'Updated' })
-    expect(mockFetchConfig).toHaveBeenCalledWith({ id: 3, configuring: true })
   })
 
   it('add creates config and returns id', async () => {

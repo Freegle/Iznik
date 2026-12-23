@@ -23,7 +23,6 @@ const mockEvent = {
       },
     },
   ],
-  groups: [1],
   image: {
     id: 1,
     path: '/test/image.jpg',
@@ -36,11 +35,6 @@ const mockEvent = {
 }
 
 const mockUser = { id: 456, displayname: 'Test User' }
-const mockGroup = {
-  id: 1,
-  namedisplay: 'Test Group',
-  settings: { communityevents: true },
-}
 
 const { mockModal } = vi.hoisted(() => {
   const { ref } = require('vue')
@@ -58,8 +52,6 @@ const mockCommunityEventStore = {
   save: vi.fn().mockResolvedValue(undefined),
   delete: vi.fn().mockResolvedValue(undefined),
   setPhoto: vi.fn().mockResolvedValue(undefined),
-  addGroup: vi.fn().mockResolvedValue(undefined),
-  removeGroup: vi.fn().mockResolvedValue(undefined),
   setDates: vi.fn().mockResolvedValue(undefined),
 }
 
@@ -70,11 +62,6 @@ const mockComposeStore = {
 const mockUserStore = {
   fetch: vi.fn().mockResolvedValue(mockUser),
   byId: vi.fn().mockReturnValue(mockUser),
-}
-
-const mockGroupStore = {
-  fetch: vi.fn().mockResolvedValue(mockGroup),
-  get: vi.fn().mockReturnValue(mockGroup),
 }
 
 const mockImageStore = {
@@ -95,10 +82,6 @@ vi.mock('~/stores/compose', () => ({
 
 vi.mock('~/stores/user', () => ({
   useUserStore: () => mockUserStore,
-}))
-
-vi.mock('~/stores/group', () => ({
-  useGroupStore: () => mockGroupStore,
 }))
 
 vi.mock('~/stores/image', () => ({
@@ -141,7 +124,6 @@ describe('CommunityEventModal', () => {
     vi.clearAllMocks()
     mockCommunityEventStore.byId.mockReturnValue({ ...mockEvent })
     mockCommunityEventStore.fetch.mockResolvedValue({ ...mockEvent })
-    mockGroupStore.get.mockReturnValue({ ...mockGroup })
   })
 
   async function createWrapper(props = {}) {
@@ -246,6 +228,14 @@ describe('CommunityEventModal', () => {
             props: ['modelValue', 'type'],
             emits: ['update:modelValue'],
           },
+          ReachPicker: {
+            props: ['modelValue', 'online'],
+            template: '<div class="reach-picker-stub" />',
+          },
+          'b-form-checkbox': {
+            props: ['modelValue'],
+            template: '<label class="b-form-checkbox"><slot /></label>',
+          },
           StartEndCollection: {
             template: '<div class="start-end-collection" />',
             props: ['modelValue', 'time'],
@@ -335,11 +325,6 @@ describe('CommunityEventModal', () => {
       const wrapper = await createWrapper()
       expect(wrapper.text()).toContain('Posted by Test User')
     })
-
-    it('shows group name', async () => {
-      const wrapper = await createWrapper()
-      expect(wrapper.text()).toContain('Test Group')
-    })
   })
 
   describe('image display', () => {
@@ -395,11 +380,6 @@ describe('CommunityEventModal', () => {
       expect(wrapper.find('#title').exists()).toBe(true)
     })
 
-    it('shows group select in edit mode', async () => {
-      const wrapper = await createWrapper({ startEdit: true })
-      expect(wrapper.find('.group-select').exists()).toBe(true)
-    })
-
     it('shows title field in edit mode', async () => {
       const wrapper = await createWrapper({ startEdit: true })
       expect(wrapper.find('#title').exists()).toBe(true)
@@ -413,6 +393,11 @@ describe('CommunityEventModal', () => {
     it('shows location field in edit mode', async () => {
       const wrapper = await createWrapper({ startEdit: true })
       expect(wrapper.find('#location').exists()).toBe(true)
+    })
+
+    it('shows the reach picker in edit mode', async () => {
+      const wrapper = await createWrapper({ startEdit: true })
+      expect(wrapper.find('.reach-picker-stub').exists()).toBe(true)
     })
 
     it('shows StartEndCollection for dates', async () => {
@@ -495,11 +480,6 @@ describe('CommunityEventModal', () => {
       await createWrapper()
       expect(mockUserStore.fetch).toHaveBeenCalled()
     })
-
-    it('fetches group after event fetch', async () => {
-      await createWrapper()
-      expect(mockGroupStore.fetch).toHaveBeenCalled()
-    })
   })
 
   describe('added state', () => {
@@ -517,19 +497,6 @@ describe('CommunityEventModal', () => {
       component.vm.added = true
       await wrapper.vm.$nextTick()
       expect(wrapper.find('.donation-button').exists()).toBe(true)
-    })
-  })
-
-  describe('community events disabled', () => {
-    it('shows warning when group has events disabled', async () => {
-      mockGroupStore.get.mockReturnValue({
-        ...mockGroup,
-        settings: { communityevents: false },
-      })
-      const wrapper = await createWrapper({ startEdit: true })
-      expect(wrapper.text()).toContain(
-        'This community has chosen not to allow Community Events'
-      )
     })
   })
 
@@ -557,11 +524,9 @@ describe('CommunityEventModal', () => {
     async function openAdd() {
       mockCommunityEventStore.byId.mockReturnValue(null)
       mockCommunityEventStore.add.mockResolvedValue(123)
-      mockCommunityEventStore.addGroup.mockResolvedValue(undefined)
       const wrapper = await createWrapper({ id: null, startEdit: true })
       const vm = wrapper.findComponent(CommunityEventModal).vm
       vm.form = { validate: async () => ({ valid: true }) }
-      vm.groupid = 1
       Object.assign(vm.event.dates[0], {
         start: '2030-01-01',
         end: '2030-01-01',
@@ -624,7 +589,8 @@ describe('CommunityEventModal', () => {
 
     it('does not create a second event when a retry follows a partial failure', async () => {
       const { vm } = await openAdd()
-      mockCommunityEventStore.addGroup.mockRejectedValueOnce(
+      vm.event.image = { id: 5 }
+      mockCommunityEventStore.setPhoto.mockRejectedValueOnce(
         new Error('network')
       )
       const first = vi.fn()

@@ -122,17 +122,4 @@ export default class ChatAPI extends BaseAPI {
     if (reason) data.reason = reason
     return this.$postv2('/chatrooms', data)
   }
-
-  commonGroups(chatid) {
-    return this.$getv2('/chat/' + chatid + '/commongroups')
-  }
-
-  reportNoGroup(chatid, reason, comment) {
-    return this.$postv2('/chatrooms', {
-      id: chatid,
-      action: 'ReportNoGroup',
-      reason,
-      comment,
-    })
-  }
 }

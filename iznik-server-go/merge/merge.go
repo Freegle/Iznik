@@ -168,10 +168,7 @@ func CreateMerge(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusUnauthorized, "Not logged in")
 	}
 
-	// Any moderator, as for a direct merge: MayMergeAccounts below decides which accounts. Checking
-	// the system role here refused a community moderator whose role had not been updated, although
-	// the Related Members list offered them the pair.
-	if !auth.IsModOfAnyGroup(myid) {
+	if !auth.IsSystemMod(myid) {
 		return fiber.NewError(fiber.StatusForbidden, "Permission denied")
 	}
 

@@ -39,14 +39,12 @@ func postChatMessageAs(t *testing.T, token string, chatID uint64, message string
 
 func TestOpeningExistingUser2ModChatRestoresMemberRosterRow(t *testing.T) {
 	prefix := uniquePrefix("roster_open")
-	groupID := CreateTestGroup(t, prefix)
 	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, memberID, groupID, utils.ROLE_MEMBER)
-	chatID := CreateTestChatRoom(t, memberID, nil, &groupID, "User2Mod")
+	chatID := CreateTestChatRoom(t, memberID, nil, "User2Mod")
 	_, token := CreateTestSession(t, memberID)
 	require.Equal(t, int64(0), rosterRowCount(chatID, memberID))
 
-	resp := putChatRoom(t, token, map[string]interface{}{"chattype": "User2Mod", "groupid": groupID})
+	resp := putChatRoom(t, token, map[string]interface{}{"chattype": "User2Mod"})
 	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
 
 	assert.Equal(t, int64(1), rosterRowCount(chatID, memberID),
@@ -55,10 +53,8 @@ func TestOpeningExistingUser2ModChatRestoresMemberRosterRow(t *testing.T) {
 
 func TestWritingInUser2ModChatRestoresMemberRosterRow(t *testing.T) {
 	prefix := uniquePrefix("roster_u2m")
-	groupID := CreateTestGroup(t, prefix)
 	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, memberID, groupID, utils.ROLE_MEMBER)
-	chatID := CreateTestChatRoom(t, memberID, nil, &groupID, "User2Mod")
+	chatID := CreateTestChatRoom(t, memberID, nil, "User2Mod")
 	_, token := CreateTestSession(t, memberID)
 
 	assert.Equal(t, fiber.StatusOK, postChatMessageAs(t, token, chatID, "Why has my post not appeared?"))
@@ -71,7 +67,7 @@ func TestWritingInUser2UserChatRestoresSenderRosterRow(t *testing.T) {
 	prefix := uniquePrefix("roster_u2u")
 	user1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
 	user2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	chatID := CreateTestChatRoom(t, user1, &user2, nil, "User2User")
+	chatID := CreateTestChatRoom(t, user1, &user2, "User2User")
 	CreateTestChatRoster(t, chatID, user1)
 	_, token := CreateTestSession(t, user2)
 
@@ -83,14 +79,10 @@ func TestWritingInUser2UserChatRestoresSenderRosterRow(t *testing.T) {
 
 func TestModWritingInMembersUser2UserChatGetsNoRosterRow(t *testing.T) {
 	prefix := uniquePrefix("roster_modu2u")
-	groupID := CreateTestGroup(t, prefix)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	user1 := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
 	user2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, user1, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, user2, groupID, utils.ROLE_MEMBER)
-	chatID := CreateTestChatRoom(t, user1, &user2, nil, "User2User")
+	chatID := CreateTestChatRoom(t, user1, &user2, "User2User")
 	_, token := CreateTestSession(t, modID)
 
 	assert.Equal(t, fiber.StatusOK, postChatMessageAs(t, token, chatID, "A note from the volunteers"))

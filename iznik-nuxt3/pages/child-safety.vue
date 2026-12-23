@@ -36,8 +36,8 @@
         <li>
           On the <NuxtLink no-prefetch to="/help">Help page</NuxtLink>, open
           <strong>Contact volunteers</strong>, choose
-          <strong>Help using Freegle</strong>, pick your community and start a
-          chat with its volunteers. You need to be signed in.
+          <strong>Help using Freegle</strong> and start a chat with the
+          volunteers. You need to be signed in.
         </li>
         <li>
           For anything else, or if you do not have an account, email

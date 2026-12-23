@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import GroupAPI from '~/api/GroupAPI'
 import SpammersAPI from '~/api/SpammersAPI'
 import StoriesAPI from '~/api/StoriesAPI'
 import VolunteeringAPI from '~/api/VolunteeringAPI'
@@ -8,7 +7,6 @@ import CommunityEventAPI from '~/api/CommunityEventAPI'
 import AuthorityAPI from '~/api/AuthorityAPI'
 import DomainAPI from '~/api/DomainAPI'
 import GiftAidAPI from '~/api/GiftAidAPI'
-import PartnershipsAPI from '~/api/PartnershipsAPI'
 import MicroVolunteeringAPI from '~/api/MicroVolunteeringAPI'
 import DashboardAPI from '~/api/DashboardAPI'
 import TeamAPI from '~/api/TeamAPI'
@@ -54,51 +52,6 @@ function make(Cls, returns = {}) {
 
 // Each row: [method, args, verb, expected call args to the verb].
 const TABLES = {
-  GroupAPI: [
-    GroupAPI,
-    [
-      ['list', [{ a: 1 }], '$getv2', ['/group', { a: 1 }]],
-      ['listMT', [{ b: 2 }], '$getv2', ['/group', { b: 2 }]],
-      [
-        'fetchGroupMT',
-        [5, true, false, true, 'k', false],
-        '$getv2',
-        [
-          '/group/5',
-          {
-            polygon: true,
-            showmods: false,
-            sponsors: true,
-            tnkey: 'k',
-            modtools: true,
-          },
-          false,
-        ],
-      ],
-      [
-        'fetchGroupsMT',
-        [[1, 2, 3], false, true, false, undefined, true],
-        '$getv2',
-        [
-          '/group/1,2,3',
-          {
-            polygon: false,
-            showmods: true,
-            sponsors: false,
-            tnkey: undefined,
-            modtools: true,
-          },
-          true,
-        ],
-      ],
-      ['fetch', [7, true], '$getv2', ['/group/7', {}, true]],
-      ['fetchBatch', [[4, 9], false], '$getv2', ['/group/4,9', {}, false]],
-      ['fetchBatch', [[4]], '$getv2', ['/group/4', {}, undefined]],
-      ['fetchMessagesForGroup', [3], '$getv2', ['/group/3/message']],
-      ['fetchWork', [], '$getv2', ['/group/work']],
-      ['patch', [{ id: 1 }], '$patchv2', ['/group', { id: 1 }]],
-    ],
-  ],
   SpammersAPI: [
     SpammersAPI,
     [
@@ -119,9 +72,6 @@ const TABLES = {
       ['fetchv2', [3, false], '$getv2', ['/story/3', {}, false]],
       ['listv2', [], '$getv2', ['/story', {}]],
       ['listv2', [{ limit: 2 }], '$getv2', ['/story', { limit: 2 }]],
-      ['byGroupv2', [4], '$getv2', ['/story/group/4']],
-      ['byGroupv2', [4, 10], '$getv2', ['/story/group/4?limit=10']],
-      ['byGroupv2', [4, 0], '$getv2', ['/story/group/4']],
       ['fetch', [{ x: 1 }], '$getv2', ['/story', { x: 1 }]],
       ['love', [6], '$postv2', ['/story/like', { id: 6 }]],
       ['unlove', [6], '$postv2', ['/story/unlike', { id: 6 }]],
@@ -353,20 +303,7 @@ for (const [name, Cls, p] of [
     ['fetch', [3], '$getv2', [p + '/3', {}, true]],
     ['fetch', [3, false], '$getv2', [p + '/3', {}, false]],
     ['list', [{ a: 1 }], '$getv2', [p, { a: 1 }]],
-    ['listGroup', [8], '$getv2', [p + '/group/8']],
     ['save', [{ id: 1 }], '$patchv2', [p, { id: 1 }, F]],
-    [
-      'addGroup',
-      [1, 2],
-      '$patchv2',
-      [p, { id: 1, groupid: 2, action: 'AddGroup' }],
-    ],
-    [
-      'removeGroup',
-      [1, 2],
-      '$patchv2',
-      [p, { id: 1, groupid: 2, action: 'RemoveGroup' }],
-    ],
     [
       'setPhoto',
       [1, 9],
@@ -438,7 +375,6 @@ describe('return value handling', () => {
   })
 
   it.each([
-    [GroupAPI, 'add', '$postv2', [{ name: 'g' }]],
     [StoriesAPI, 'add', '$putv2', [{ headline: 'h' }]],
     [VolunteeringAPI, 'add', '$postv2', [{ title: 't' }]],
     [CommunityEventAPI, 'add', '$postv2', [{ title: 't' }]],
@@ -446,8 +382,6 @@ describe('return value handling', () => {
     [ShortlinksAPI, 'add', '$postv2', [{ url: 'u' }]],
     [CommentAPI, 'add', '$postv2', [{ userid: 1 }]],
     [AdminsAPI, 'add', '$postv2', [{ subject: 's' }]],
-    [PartnershipsAPI, 'add', '$postv2', [{ name: 'p' }]],
-    [PartnershipsAPI, 'addStatsJob', '$postv2', [{ authorityid: 1 }]],
   ])('%o.%s unwraps the created id', async (Cls, m, verb, args) => {
     api = make(Cls, { [verb]: { id: 99, other: 1 } })
     expect(await api[m](...args)).toBe(99)
@@ -469,12 +403,6 @@ describe('return value handling', () => {
     expect(call[2]({ error: 409 })).toBe(false)
     expect(call[2]({ error: 500 })).toBe(true)
     expect(call[2](undefined)).toBe(true)
-  })
-
-  it('GroupAPI.add posts to /group', async () => {
-    api = make(GroupAPI, { $postv2: { id: 4 } })
-    await api.add({ name: 'g' })
-    expect(api.$postv2).toHaveBeenCalledWith('/group', { name: 'g' })
   })
 
   it('SpammersAPI.fetch returns only spammers and context', async () => {
@@ -538,11 +466,11 @@ describe('return value handling', () => {
   describe('DashboardAPI', () => {
     it('joins an array of components', async () => {
       api = make(DashboardAPI, { $getv2: { dashboard: { d: 1 } } })
-      const params = { components: ['a', 'b'], group: 1 }
+      const params = { components: ['a', 'b'], start: '30 days ago' }
       expect(await api.fetch(params)).toEqual({ d: 1 })
       expect(api.$getv2).toHaveBeenCalledWith('/dashboard', {
         components: 'a,b',
-        group: 1,
+        start: '30 days ago',
       })
     })
 
@@ -593,16 +521,10 @@ describe('return value handling', () => {
   })
 
   describe('DonationsAPI.fetch', () => {
-    it('defaults groupid to null and rounds to integers', async () => {
+    it('asks for the national figures and rounds to integers', async () => {
       api = make(DonationsAPI, { $getv2: { target: '2000.7', raised: '1500' } })
       expect(await api.fetch()).toEqual({ target: 2000, raised: 1500 })
-      expect(api.$getv2).toHaveBeenCalledWith('/donations', { groupid: null })
-    })
-
-    it('passes a groupid', async () => {
-      api = make(DonationsAPI, { $getv2: { target: 1, raised: 2 } })
-      await api.fetch(7)
-      expect(api.$getv2).toHaveBeenCalledWith('/donations', { groupid: 7 })
+      expect(api.$getv2).toHaveBeenCalledWith('/donations')
     })
 
     it('yields NaN for missing figures', async () => {
@@ -610,90 +532,6 @@ describe('return value handling', () => {
       const r = await api.fetch()
       expect(r.target).toBeNaN()
       expect(r.raised).toBeNaN()
-    })
-  })
-
-  describe('PartnershipsAPI', () => {
-    it.each([
-      ['list', [], '$getv2', { partnerships: [1] }, [1], ['/partnership']],
-      [
-        'summary',
-        [],
-        '$getv2',
-        { summary: { s: 1 } },
-        { s: 1 },
-        ['/partnership/summary'],
-      ],
-      [
-        'listStatsJobs',
-        [],
-        '$getv2',
-        { jobs: [2] },
-        [2],
-        ['/partnership/statsjob'],
-      ],
-      ['fetch', [4], '$getv2', { id: 4 }, { id: 4 }, ['/partnership/4']],
-      [
-        'patchGroups',
-        [4, { g: 1 }],
-        '$patchv2',
-        { ok: 1 },
-        { ok: 1 },
-        ['/partnership/4/group', { g: 1 }],
-      ],
-      [
-        'addPayment',
-        [4, { amount: 5 }],
-        '$postv2',
-        { id: 11 },
-        11,
-        ['/partnership/4/payment', { amount: 5 }],
-      ],
-      [
-        'edit',
-        [4, { n: 1 }],
-        '$patchv2',
-        {},
-        undefined,
-        ['/partnership/4', { n: 1 }],
-      ],
-      ['remove', [4], '$delv2', {}, undefined, ['/partnership/4']],
-      [
-        'setYears',
-        [4, [2025, 2026]],
-        '$putv2',
-        {},
-        undefined,
-        ['/partnership/4/year', { years: [2025, 2026] }],
-      ],
-      [
-        'editPayment',
-        [4, 9, { a: 1 }],
-        '$patchv2',
-        {},
-        undefined,
-        ['/partnership/4/payment/9', { a: 1 }],
-      ],
-      [
-        'removePayment',
-        [4, 9],
-        '$delv2',
-        {},
-        undefined,
-        ['/partnership/4/payment/9'],
-      ],
-      [
-        'removeStatsJob',
-        [6],
-        '$delv2',
-        {},
-        undefined,
-        ['/partnership/statsjob/6'],
-      ],
-    ])('%s', async (m, args, verb, resp, result, expected) => {
-      api = make(PartnershipsAPI, { [verb]: resp })
-      expect(await api[m](...args)).toEqual(result)
-      expect(api[verb]).toHaveBeenCalledWith(...expected)
     })
   })
 })

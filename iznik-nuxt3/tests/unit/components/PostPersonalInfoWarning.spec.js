@@ -59,7 +59,7 @@ describe('PostPersonalInfoWarning', () => {
     })
     expect(wrapper.find('.notice-message').exists()).toBe(true)
     expect(wrapper.find('.notice-message').text()).toContain(
-      'This group restricts personal info'
+      'Please keep personal details out of posts.'
     )
   })
 

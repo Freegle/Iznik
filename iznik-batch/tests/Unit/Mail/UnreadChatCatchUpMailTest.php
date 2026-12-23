@@ -9,7 +9,7 @@ use Tests\TestCase;
 /**
  * The catch-up has to send each half of the summary to the place it can be
  * read. Chats with other members live on the member site; a moderator's
- * chats with members of their groups live in ModTools, and the member site
+ * members' chats with the volunteers live in ModTools, and the member site
  * does not list them at all.
  */
 class UnreadChatCatchUpMailTest extends TestCase
@@ -72,7 +72,7 @@ class UnreadChatCatchUpMailTest extends TestCase
         $html = $mail->render();
 
         $this->assertStringContainsString('Virgin Media stopped accepting our emails on 10 September', $html);
-        $this->assertStringContainsString('you moderate', $html);
+        $this->assertStringContainsString('to the volunteers', $html);
         $this->assertStringContainsString(rtrim((string) config('freegle.sites.mod'), '/') . '/chats', $html);
         $this->assertStringNotContainsString(rtrim((string) config('freegle.sites.user'), '/') . '/chats"', $html);
     }
@@ -95,7 +95,7 @@ class UnreadChatCatchUpMailTest extends TestCase
 
         $this->assertStringContainsString('Your email provider stopped accepting our emails on 10 September', $html);
         $this->assertStringContainsString('5 messages across 2 chats', $html);
-        $this->assertStringContainsString('you moderate', $html);
+        $this->assertStringContainsString('to the volunteers', $html);
         $this->assertStringContainsString(rtrim((string) config('freegle.sites.user'), '/') . '/chats', $html);
         $this->assertStringContainsString(rtrim((string) config('freegle.sites.mod'), '/') . '/chats', $html);
     }

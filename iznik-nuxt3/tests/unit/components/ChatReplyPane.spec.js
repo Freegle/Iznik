@@ -79,7 +79,6 @@ const mockMe = ref(MEMBER)
 vi.mock('~/composables/useMe', () => ({
   useMe: () => ({
     me: mockMe,
-    myGroups: ref({ 100: { id: 100, namedisplay: 'Test Group' } }),
   }),
 }))
 

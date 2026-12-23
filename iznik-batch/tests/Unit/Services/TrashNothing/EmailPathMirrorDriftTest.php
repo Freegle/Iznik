@@ -4,7 +4,6 @@ namespace Tests\Unit\Services\TrashNothing;
 
 use App\Services\Mail\Incoming\IncomingMailService;
 use App\Services\TrashNothing\Ingestion\ChatMessageIngestionService;
-use App\Services\TrashNothing\Ingestion\GroupPostIngestionService;
 use App\Services\TrashNothing\Ingestion\TnChatAddress;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionClass;
@@ -12,32 +11,27 @@ use ReflectionMethod;
 use Tests\TestCase;
 
 /**
- * Guards the hand-maintained mirror between the two TN post-ingestion paths.
+ * Guards the hand-maintained mirror between the email path and the TN chat API path.
  *
- * GroupPostIngestionService is a deliberate line-by-line reimplementation of
- * IncomingMailService::handleGroupPost() + ::createGroupPostMessage() — see
- * that class's docblock. Nothing in the language or the type system ties the
- * two together, so a fix applied to the email path and not mirrored is
- * invisible: it compiles, the suite is green, and TN posts quietly diverge
- * from every other post on the site.
+ * ChatMessageIngestionService is a deliberate line-by-line reimplementation of the email path's
+ * chat handlers (see that class's docblock), and TnChatAddress reads an address in route()'s
+ * phase order. Nothing in the language or the type system ties the two together, so a fix applied
+ * to the email path and not mirrored is invisible: it compiles, the suite is green, and TN chat
+ * messages quietly diverge from every other chat message on the site.
  *
- * tn:parity-check is the thorough answer, but it is an on-demand command that
- * needs live TN data and a disposable database — nobody runs it on a routine
- * PR, and once the cutover flag is on it is tn:verify-email-coverage (coverage
- * only, not behaviour) that runs on a schedule. This test is the cheap
- * always-on half: it does not check that the mirror is CORRECT, only that
- * nobody changed one side without looking at the other.
+ * tn:chat-parity-check is the thorough answer, but it needs live TN data. This test is the cheap
+ * always-on half: it does not check that the mirror is CORRECT, only that nobody changed one side
+ * without looking at the other.
  *
  * WHEN THIS TEST FAILS you have edited the email path. Do this:
  *   1. Decide whether the change also applies to the API path. Most do.
- *   2. If so, make the matching change in GroupPostIngestionService.
+ *   2. If so, make the matching change in ChatMessageIngestionService (or TnChatAddress).
  *   3. Re-pin the digest below to the value the failure message prints.
- *   4. If the change was comment-only or cosmetic, just re-pin — the
+ *   4. If the change was comment-only or cosmetic, just re-pin - the
  *      normalisation below already drops whole-line // comments and blank
  *      lines, so a digest change means real code moved.
  *
- * Re-pinning without step 1 defeats the whole point. It takes ten seconds to
- * check; a silently unmirrored fix costs a lot more than that to find later.
+ * Re-pinning without step 1 defeats the whole point.
  */
 class EmailPathMirrorDriftTest extends TestCase
 {
@@ -47,79 +41,14 @@ class EmailPathMirrorDriftTest extends TestCase
      * Regenerate with the value printed by this test's failure message.
      */
     private const PINNED_DIGESTS = [
-        // Re-pinned for the merge of master, after doing step 1 above rather than
-        // skipping it. What master changed in the email path since this branch left it:
-        //
-        //  - 30fb3a827, a second delivery of the same TN email for a group is a no-op
-        //    instead of an exception logged as an error. The API path does not need it:
-        //    it already skips a post it has ingested for that group (the idempotency
-        //    check in GroupPostIngestionService::ingest, "reason=duplicate").
-        //  - 1fe4f0630, routing a cross-post email scopes its updates to that group's
-        //    own row (Discourse 10142). The API path does not need it either: it skips
-        //    TN's per-group copies outright ("reason=crosspost") and ingests only the
-        //    source post, so there is never a second arrival to race with.
-        //  - The rest are subscribe-mail and canon/backwards fixes, which are in the
-        //    address-matching path, not in post ingestion.
-        //
-        // This branch's own edit to the method is TN-SYNC-TRACE logging, which the API
-        // path already emits.
-        //
-        // Re-pinned on 25 September: the approval update now skips a copy marked
-        // messages_groups.needs_moderator, which only a moderator's Approve clears.
-        // The API mirror's approval update carries the same guard.
-        //
-        // Re-pinned for the deep review of incoming mail. Two edits, step 1 done for each:
-        //
-        //  - A member blocked from posting (PROHIBITED) is dropped before the spam, unmapped and
-        //    worry-word routes. The API path has the same fix, in the same place.
-        //  - A post that left no message behind is no longer reported as Pending or IncomingSpam:
-        //    an error when saving failed, a drop when the mail had already been saved. The API
-        //    path keeps its own outcome for this (see the messageId null branch in ingest()), which
-        //    tn:parity-check compares; it is left alone until that comparison is reviewed.
-        'handleGroupPost'         => '4e4324952c05901a35bb7e0b1746dc7ff0f6ef4ce807d8c6d070c09b7c2dd68f',
-        // Re-pinned on 21 September: createGroupPostMessage now checks that the
-        // location id the spatial index hands back still exists in `locations`
-        // before writing it to users.lastlocation, and ingests without a location
-        // when it does not. That is the guard the API mirror already had
-        // (GroupPostIngestionService, "LOCATION-STALE"); without it a stale id
-        // failed the foreign key and lost the whole post.
-        //
-        // Re-pinned on 1 October: a TN member's lastlocation is only filled in by a
-        // post when it is empty, because TN is the master for it. The API mirror makes
-        // the same check.
-        //
-        // Re-pinned for the deep review of incoming mail: the method now records that saving
-        // failed, so handleGroupPost can tell a failure from a repeat delivery. The API path
-        // reports a failed save through its own return value, so nothing is mirrored.
-        //
-        // Re-pinned for the decisions on incoming mail: the writes moved into writeGroupPost, run in
-        // one transaction that createGroupPostMessage opens, and a transient database error is
-        // thrown on. The API path writes row by row and does not mirror this; TrashNothing posts
-        // arrive through the API now, and the email path for them is not kept in step.
-        'createGroupPostMessage'  => '4df9c65810c7937ad8b621b963a880fdbc214c5dcd5b3e2d3b6042e921867270',
-        // The body of createGroupPostMessage, which holds the message, group, history and log writes.
-        'writeGroupPost'          => '21bd6517ef8b590df9a801ea6e8c2eda94e1d4abd484833883243eb5f4d698d8',
-
         // TN chat messages: mirrored in ChatMessageIngestionService (and the gate's predicate), per
-        // plans/2026-11-12-tn-api-chat-ingestion.md 4.3. Pinned when the mirror was written.
-        'handleChatNotificationReply' => '5ee34591ca68e1c9e4198be6e95f7a1fd925db4193a2ee975f61e9dd496381df',
-        'handleDirectMail'            => '3d86759d18d1b440d6d8c7b7c10143a54760315b9fcb9188c517246bbbc47974',
-        // Re-pinned on 23 December: spam from an account that belongs to no community is dropped, and a flag
-        // keyword no longer counts as spam there. The API path needs neither: it only ever flags mail to
-        // the volunteers, because its senders are all TN members, whom the email path does not drop either.
-        'handleVolunteersMessage'     => 'b012e9a5272c4cef20dcbd1d7e39ff3326486b012510a6574fcf08f477c480af',
-        //
-        // Re-pinned on 3 December for master's e3fee86219: an email delivered twice with one
-        // Message-ID is made into one chat message, not two. The API path needs no change: it is
-        // idempotent on TN's chat message id (chat_messages_tn, "reason=duplicate", plan 3.4), so a
-        // record read twice is written once.
-        //
-        // Re-pinned on 18 December for #2143: photos sent in the same email as a held reply are held
-        // with it (RippleReplyService::holdPhotos). The API path needs no change: TN chat records
-        // carry no photos that become separate chat messages.
-        'createChatMessageFromEmail'  => '44d9d95e7cf969b6dec4b5ac5bf9b815f1294de4b98af55439eff36b4af8f72f',
-        'findRefMessage'              => 'e68355ad9a5e3313b6959bc01328f2c7bbe87fb3d414a81149dc021fafdc324e',
-        'chatIsClosedToModerator'     => '8e633855b20b4c66171948de6398a2375bdb0a2dbd0f21d93f01be3fc1a105ab',
+        // plans/2026-11-12-tn-api-chat-ingestion.md 4.3. There is no closed-to-moderators rule and
+        // no community join in findRefMessage: the chat API path has neither either.
+        'handleChatNotificationReply' => 'd3984a8fc235085cf432cfc580058d6e24b8ee1817f5a8108144908b2ac6ae67',
+        'handleDirectMail'            => 'ed1a2facf9611c799e84d116d7dc5470df37407be02bd4246ddedee5f0d843ff',
+        'handleVolunteersMessage'     => 'b708a2a2d454a6587b88f09ef2483d0a928819d01a277a1143323f8c2304b81d',
+        'createChatMessageFromEmail'  => '15069d129673bf6f101a6f94a105d03c6cd6bedb16255eaf6b9e8dc30cfae7e2',
+        'findRefMessage'              => '31d82572a642cade7d350f7eeb0054aa9b39c2fa2687c2d88c896a7c36387093',
         'isUserInChat'                => 'a8cbc4861a373eee9a65bac460f9da100901337ca43356e539d0491980d3ea31',
         'trackEmailReply'             => 'c24176b0a0690f4d89fb706e7aa59f1caeb62d74a6597e6ed1d8d6024a67c687',
         'getOrCreateUserChat'         => '7170eaec0a5f8bb8c83e420103cf4b0126e45c88bdabdb5c1cac36a411b08aec',
@@ -129,16 +58,10 @@ class EmailPathMirrorDriftTest extends TestCase
         'isKnownSpammer'              => '03748f5a653ed3e37a1d0f2a66fc09babf4f7513a9e3d1b354a548c6f124d313',
         'isReadReceipt'               => 'ae56f409fa091f9959af06f8052106e8a93a10d833277ee100d3e32ef2868587',
         // How the chat feed's to_email is read: route()'s phase order (TnChatAddress), the recipient
-        // a member address names, and the community a volunteers address names.
+        // a member address names, and the partner area a volunteers address names.
         'route'                       => '5b0d0e5b57683a6a5bfbf4eed303afd91f0cea3f9165f90519a1f466685658b0',
-        //
-        // handleDirectMail, handleVolunteersMessage and findUserByEmail were re-pinned for the decisions
-        // on incoming mail, with step 1 done: a sender's From is never read as an id address, and mail to
-        // the volunteers from a stranger that is not spam makes an account and opens the chat. The chat
-        // API path takes the recipient from the address's id (that is still read) and the sender from
-        // TN's own member, so neither change applies there.
         'findUserByEmail'             => '05aec41d6c4d77dec6cfa9d2a9615702c7b6e5ec3135bef0171a36d8403eef33',
-        'findGroup'                   => '6ec3a24af58f6435baa995d5058778bfad872dab7a0dc4bfce37526aaf192b54',
+        'findGroup'                   => '35cb18a5a13c7ff12cec32311c5cf81cdb4084d46b628d5eecd30bb5bbd32393',
     ];
 
     public static function mirroredMethods(): array
@@ -150,7 +73,6 @@ class EmailPathMirrorDriftTest extends TestCase
     private static function mirrorOf(string $method): string
     {
         return match (true) {
-            in_array($method, ['handleGroupPost', 'createGroupPostMessage', 'writeGroupPost'], true) => GroupPostIngestionService::class,
             $method === 'route' => TnChatAddress::class,
             default => ChatMessageIngestionService::class,
         };
@@ -181,10 +103,6 @@ class EmailPathMirrorDriftTest extends TestCase
     {
         // A rename or removal of either side must fail loudly rather than
         // leave the digests above pinned to something nothing mirrors.
-        $this->assertTrue(
-            (new ReflectionClass(GroupPostIngestionService::class))->hasMethod('ingest'),
-            'GroupPostIngestionService::ingest() is the API-path mirror entry point.',
-        );
         $this->assertTrue(
             (new ReflectionClass(ChatMessageIngestionService::class))->hasMethod('plan'),
             'ChatMessageIngestionService::plan() is the chat mirror entry point.',

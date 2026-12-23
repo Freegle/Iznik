@@ -89,13 +89,13 @@ together, and stamps `lastsent` only when a digest went out or posts were consid
 
 A run that examined only held-back posts moves the cursor and the list and sends nothing.
 
-A member in many busy communities can have more than `DIGEST_LOAD_CAP` window rows a day.
+A member in a busy area can have more than `DIGEST_LOAD_CAP` window rows a day.
 Reading oldest first then never catches up: the cursor falls further behind each day and the
 digest is built from old posts. So when the window from the cursor fills the cap and the cursor
 is more than `DIGEST_SKIP_AHEAD_HOURS` (24) old, the window is instead the newest
 `DIGEST_LOAD_CAP` rows of the last 24 hours, and the cursor moves to the newest of them. Posts
 older than a day that were skipped are not offered, and if nothing arrived in the last day the cursor moves to the start of that day. Room is left in the cap for the carried and held-back posts. A window under the cap, or a cursor under a
-day old, is read in full as before. The immediate mode has its own group cursors and is not
+day old, is read in full as before. The immediate mode has its own cursors and is not
 changed. The daily-posts push shares this window, so it skips ahead the same way.
 
 ## Database cost of building a digest
@@ -104,12 +104,7 @@ Card details come from the database once per digest, not once per card. `Unified
 (`User::preloadProfileImages()`) and bulk items (`preloadBulkItems()`) with one query each, and
 reads the recipient's address once (`recipientEmail()`). The service reads every post author's
 distance setting with one query (`primeAuthorMaxMiles()`). `UnifiedDigestCardQueriesTest` fails if
-any of these starts to grow with the number of cards. A card for a post on several communities still
-runs its own spatial query to name the community the post is in (`groupContainingPost()`).
-
-An immediate pass over a group with no new posts reads no group row, image or sponsor. The
-`groups.*` / `groups_images` / `groups_sponsorship` queries seen on the database come from the
-Go API's group fetch, not from the digest.
+any of these starts to grow with the number of cards.
 
 ## Not covered here
 

@@ -203,7 +203,8 @@ describe('AccountSection', () => {
   describe('leave section', () => {
     it('shows unsubscribe button', () => {
       const wrapper = createWrapper()
-      expect(wrapper.text()).toContain('Unsubscribe or leave communities')
+      expect(wrapper.text()).toContain('Unsubscribe')
+      expect(wrapper.text()).not.toContain('communities')
     })
 
     it('shows trash icon', () => {

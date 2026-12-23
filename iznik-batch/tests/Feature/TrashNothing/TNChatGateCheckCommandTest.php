@@ -65,7 +65,7 @@ class TNChatGateCheckCommandTest extends TestCase
     public function test_tn_chat_is_matched_and_a_tn_group_post_is_not(): void
     {
         $this->stored($this->reply(), $this->notifyAddress($this->chat->id, $this->member->id), true);
-        $group = $this->createTestGroup();
+        $group = $this->createTestPartnerArea();
         $to = $group->nameshort . '@' . config('freegle.mail.group_domain');
         $post = "From: Member <member-g1@user.trashnothing.com>\r\nTo: {$to}\r\nSubject: OFFER: Chair (Town)\r\n"
             . "Message-ID: <p1@trashnothing.com>\r\nX-Trash-Nothing-Post-Id: 123\r\n\r\nA chair.\r\n";

@@ -50,7 +50,7 @@ measured; change either and measure again.
 | Search | Posts about exactly the item searched for rank first, and are found whatever their wording | `sameItemBoost` and `Store.ItemMatch` in `vectorsearch.go` |
 
 The Go store loads each open post's key with its embedding, and re-reads every open post's key on
-each refresh, like its groups, because the item can arrive after the post is in the store.
+each refresh, because the item can arrive after the post is in the store.
 
 ## Why
 

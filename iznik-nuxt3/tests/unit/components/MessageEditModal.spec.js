@@ -14,25 +14,12 @@ const mockMessageStore = {
     location: { name: 'AB1 2CD' },
     item: { name: 'Test Item' },
     attachments: [],
-    groups: [{ groupid: 1 }],
   })),
   patch: vi.fn().mockResolvedValue({}),
 }
 
 const mockComposeStore = {
   uploading: false,
-}
-
-const mockGroupStore = {
-  get: vi.fn(() => ({
-    id: 1,
-    settings: {
-      keywords: {
-        offer: 'OFFER',
-        wanted: 'WANTED',
-      },
-    },
-  })),
 }
 
 const mockModal = ref(null)
@@ -51,10 +38,6 @@ vi.mock('~/stores/misc', () => ({
 
 vi.mock('~/stores/compose', () => ({
   useComposeStore: () => mockComposeStore,
-}))
-
-vi.mock('~/stores/group', () => ({
-  useGroupStore: () => mockGroupStore,
 }))
 
 vi.mock('~/composables/useOurModal', () => ({
@@ -85,7 +68,6 @@ describe('MessageEditModal', () => {
       location: { name: 'AB1 2CD' },
       item: { name: 'Test Item' },
       attachments: [],
-      groups: [{ groupid: 1 }],
     })
     mockComposeStore.uploading = false
   })
@@ -296,7 +278,6 @@ describe('MessageEditModal', () => {
         location: { name: 'AB1 2CD' },
         item: { name: 'Test Item' },
         attachments: [],
-        groups: [{ groupid: 1 }],
       })
       const wrapper = createWrapper()
       expect(wrapper.find('.number-increment').exists()).toBe(false)
@@ -321,7 +302,6 @@ describe('MessageEditModal', () => {
         location: { name: 'AB1 2CD' },
         item: { name: 'Test Item' },
         attachments: [],
-        groups: [{ groupid: 1 }],
       })
       const wrapper = createWrapper()
       const textarea = wrapper.find('.b-form-textarea')
@@ -335,11 +315,6 @@ describe('MessageEditModal', () => {
     it('fetches message by id from store', () => {
       createWrapper({ id: 42 })
       expect(mockMessageStore.byId).toHaveBeenCalledWith(42)
-    })
-
-    it('fetches group from store', () => {
-      createWrapper()
-      expect(mockGroupStore.get).toHaveBeenCalled()
     })
   })
 
@@ -361,7 +336,6 @@ describe('MessageEditModal', () => {
         location: { name: 'AB1 2CD' },
         item: { name: 'Test Item' },
         attachments: [{ id: 1, path: '/test.jpg' }],
-        groups: [{ groupid: 1 }],
       })
       const wrapper = createWrapper()
       const saveBtn = wrapper.find('.spin-button')
@@ -391,7 +365,6 @@ describe('MessageEditModal', () => {
         location: null,
         item: null,
         attachments: [],
-        groups: [],
       })
       const wrapper = createWrapper()
       expect(wrapper.find('.edit-form').exists()).toBe(false)
@@ -409,7 +382,6 @@ describe('MessageEditModal', () => {
         location: null,
         item: { name: 'Widget' },
         attachments: [],
-        groups: [{ groupid: 1 }],
       })
       const wrapper = createWrapper()
       expect(wrapper.find('.edit-form').exists()).toBe(true)
@@ -429,7 +401,6 @@ describe('MessageEditModal', () => {
         location: { name: 'AB1 2CD' },
         item: null,
         attachments: [],
-        groups: [{ groupid: 1 }],
       })
       const wrapper = createWrapper()
       expect(wrapper.find('.edit-form').exists()).toBe(true)
@@ -449,7 +420,6 @@ describe('MessageEditModal', () => {
         location: { name: 'AB1 2CD' },
         item: { name: 'Preferred Name' },
         attachments: [],
-        groups: [{ groupid: 1 }],
       })
       const wrapper = createWrapper()
       const input = wrapper.find('.post-item input')
@@ -467,7 +437,6 @@ describe('MessageEditModal', () => {
         location: { name: 'EH1 1AA' },
         item: { name: '' },
         attachments: [],
-        groups: [{ groupid: 1 }],
       })
       const wrapper = createWrapper()
       const input = wrapper.find('.post-item input')
@@ -485,7 +454,6 @@ describe('MessageEditModal', () => {
         location: { name: 'SW1 1AA' },
         item: { name: '' },
         attachments: [],
-        groups: [{ groupid: 1 }],
       })
       const wrapper = createWrapper()
       const input = wrapper.find('.post-item input')
@@ -503,7 +471,6 @@ describe('MessageEditModal', () => {
         location: { name: 'AB1 2CD' },
         item: { name: '' },
         attachments: [],
-        groups: [{ groupid: 1 }],
       })
       const wrapper = createWrapper()
       const input = wrapper.find('.post-item input')
@@ -521,7 +488,6 @@ describe('MessageEditModal', () => {
         location: { name: 'AB1 2CD' },
         item: { name: '' },
         attachments: [],
-        groups: [{ groupid: 1 }],
       })
       const wrapper = createWrapper()
       const input = wrapper.find('.post-item input')
@@ -539,7 +505,6 @@ describe('MessageEditModal', () => {
         location: { name: 'N1 1AA' },
         item: null,
         attachments: [],
-        groups: [{ groupid: 1 }],
       })
       const wrapper = createWrapper()
       const input = wrapper.find('.post-item input')
@@ -548,12 +513,12 @@ describe('MessageEditModal', () => {
   })
 
   describe('type options', () => {
-    it('gets offer keyword from group settings', () => {
+    it('shows the OFFER type option', () => {
       const wrapper = createWrapper()
       expect(wrapper.text()).toContain('OFFER')
     })
 
-    it('gets wanted keyword from group settings', () => {
+    it('shows the WANTED type option', () => {
       const wrapper = createWrapper()
       expect(wrapper.text()).toContain('WANTED')
     })
@@ -574,7 +539,6 @@ describe('MessageEditModal', () => {
           { id: 1, path: '/test1.jpg' },
           { id: 2, path: '/test2.jpg' },
         ],
-        groups: [{ groupid: 1 }],
       })
       const wrapper = createWrapper()
       expect(wrapper.find('.photo-grid').exists()).toBe(true)
@@ -602,7 +566,6 @@ describe('MessageEditModal', () => {
           { id: 1, path: '/test1.jpg' },
           { id: 2, path: '/test2.jpg' },
         ],
-        groups: [{ groupid: 1 }],
       })
       const wrapper = createWrapper()
 
@@ -640,7 +603,6 @@ describe('MessageEditModal', () => {
           { id: 1, path: '/test1.jpg' },
           { id: 2, path: '/test2.jpg' },
         ],
-        groups: [{ groupid: 1 }],
       })
       const wrapper = createWrapper()
       expect(wrapper.find('.draggable').exists()).toBe(true)
@@ -660,121 +622,6 @@ describe('MessageEditModal', () => {
       wrapper.vm.dragging = false
       await flushPromises()
       expect(wrapper.find('.our-uploader').exists()).toBe(true)
-    })
-  })
-  describe('a post whose content cannot be edited', () => {
-    const NOTICE =
-      "Your community doesn't let you change the words or photos of a post once it's live."
-
-    function lockedMessage(extra = {}) {
-      return {
-        id: 1,
-        subject: 'Test Subject',
-        textbody: 'Test description',
-        type: 'Offer',
-        availablenow: 2,
-        deadline: null,
-        location: { name: 'AB1 2CD' },
-        item: { name: 'Test Item' },
-        attachments: [{ id: 5, path: '/a.jpg', paththumb: '/a.jpg' }],
-        groups: [{ groupid: 1 }],
-        canedit: false,
-        ...extra,
-      }
-    }
-
-    it('shows one notice at the top of the form', () => {
-      mockMessageStore.byId.mockReturnValue(lockedMessage())
-      const wrapper = createWrapper()
-      expect(wrapper.text()).toContain(NOTICE)
-      expect(wrapper.text()).toContain('You can still change')
-    })
-
-    it('shows no notice when canedit is absent', () => {
-      const wrapper = createWrapper()
-      expect(wrapper.text()).not.toContain(NOTICE)
-    })
-
-    it('disables the type, item, postcode and description controls', () => {
-      mockMessageStore.byId.mockReturnValue(lockedMessage())
-      const wrapper = createWrapper()
-      expect(
-        wrapper.find('.b-form-select').attributes('disabled')
-      ).toBeDefined()
-      expect(
-        wrapper.find('.b-form-textarea').attributes('disabled')
-      ).toBeDefined()
-      expect(
-        wrapper.find('.post-item').element.closest('fieldset').disabled
-      ).toBe(true)
-      expect(
-        wrapper.find('.post-code').element.closest('fieldset').disabled
-      ).toBe(true)
-    })
-
-    it('offers no way to add or remove photos', () => {
-      mockMessageStore.byId.mockReturnValue(lockedMessage())
-      const wrapper = createWrapper()
-      expect(wrapper.find('.our-uploader').exists()).toBe(false)
-      expect(
-        wrapper.find('.post-photo').element.closest('fieldset').disabled
-      ).toBe(true)
-    })
-
-    it('shows the photos with no rotate or remove control and no dragging', () => {
-      mockMessageStore.byId.mockReturnValue(lockedMessage())
-      const wrapper = createWrapper({}, { realPostPhoto: true })
-      expect(wrapper.find('.image-wrapper').exists()).toBe(true)
-      expect(wrapper.find('.topleft').exists()).toBe(false)
-      expect(wrapper.find('.topright').exists()).toBe(false)
-      expect(wrapper.find('.bottomright').exists()).toBe(false)
-      expect(wrapper.findComponent('.draggable').props('disabled')).toBe(true)
-    })
-
-    it('leaves the photo controls and dragging when canedit is absent', () => {
-      mockMessageStore.byId.mockReturnValue(
-        lockedMessage({ canedit: undefined })
-      )
-      const wrapper = createWrapper({}, { realPostPhoto: true })
-      expect(wrapper.find('.topleft').exists()).toBe(true)
-      expect(wrapper.find('.bottomright').exists()).toBe(true)
-      expect(wrapper.findComponent('.draggable').props('disabled')).toBe(false)
-    })
-
-    it('leaves the number left and the deadline editable', () => {
-      mockMessageStore.byId.mockReturnValue(lockedMessage())
-      const wrapper = createWrapper()
-      expect(wrapper.find('.b-input').attributes('disabled')).toBeUndefined()
-      expect(
-        wrapper.find('.number-increment').element.closest('fieldset')
-      ).toBeNull()
-    })
-
-    it('leaves everything editable when canedit is absent', () => {
-      const wrapper = createWrapper()
-      expect(
-        wrapper.find('.b-form-select').attributes('disabled')
-      ).toBeUndefined()
-      expect(wrapper.find('.our-uploader').exists()).toBe(true)
-      expect(wrapper.findAll('fieldset[disabled]').length).toBe(0)
-    })
-
-    it('saves with the same parameters as before', async () => {
-      mockMessageStore.byId.mockReturnValue(lockedMessage())
-      const wrapper = createWrapper()
-      await wrapper.vm.save(vi.fn())
-      expect(mockMessageStore.patch).toHaveBeenCalledWith({
-        id: 1,
-        groupid: 1,
-        msgtype: 'Offer',
-        item: 'Test Item',
-        location: 'AB1 2CD',
-        textbody: 'Test description',
-        attachments: [5],
-        availablenow: 2,
-        availableinitially: 2,
-        deadline: null,
-      })
     })
   })
   describe('a save the server refuses', () => {

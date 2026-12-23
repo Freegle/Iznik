@@ -48,12 +48,10 @@ import (
 	"github.com/freegle/iznik-server-go/communityevent"
 	"github.com/freegle/iznik-server-go/config"
 	"github.com/freegle/iznik-server-go/donations"
-	"github.com/freegle/iznik-server-go/group"
 	"github.com/freegle/iznik-server-go/housekeeper"
 	"github.com/freegle/iznik-server-go/image"
 	"github.com/freegle/iznik-server-go/job"
 	"github.com/freegle/iznik-server-go/location"
-	"github.com/freegle/iznik-server-go/membership"
 	"github.com/freegle/iznik-server-go/message"
 	"github.com/freegle/iznik-server-go/microvolunteering"
 	"github.com/freegle/iznik-server-go/misc"
@@ -342,81 +340,6 @@ type alertsResponse struct {
 	// in:body
 	Body []alert.Alert
 }
-
-// swagger:route GET /modtools/alert/pending modtools getPendingAlerts
-// Alerts awaiting my reply
-//
-// The alerts the caller, as a moderator, must reply to before ModTools lets them carry on.
-//
-// security:
-// - BearerAuth: []
-//
-// Responses:
-//
-//	200: alertsResponse
-//	401: errorResponse
-
-// swagger:route POST /modtools/alert/{id}/reply modtools replyToAlert
-// Reply to an alert that requires a reply
-//
-// Sends the reply to the alert's sender as a chat message and records it.
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: Alert ID
-//     required: true
-//     type: integer
-//     format: int64
-//
-// security:
-// - BearerAuth: []
-//
-// Responses:
-//
-//	200: alertResponse
-//	401: errorResponse
-//	404: errorResponse
-
-// swagger:route POST /modtools/alert/{id}/snooze modtools snoozeAlert
-// Sleep an alert for 30 minutes, once
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: Alert ID
-//     required: true
-//     type: integer
-//     format: int64
-//
-// security:
-// - BearerAuth: []
-//
-// Responses:
-//
-//	200: alertResponse
-//	403: errorResponse
-
-// swagger:route POST /modtools/alert/{id}/cancel modtools cancelAlert
-// Stop requiring replies to an alert
-//
-// The sender, or Support/Admin, releases every moderator.
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: Alert ID
-//     required: true
-//     type: integer
-//     format: int64
-//
-// security:
-// - BearerAuth: []
-//
-// Responses:
-//
-//	200: alertResponse
-//	403: errorResponse
 
 // swagger:route GET /modtools/alert/{id} modtools getAlert
 // Get alert by ID
@@ -1121,23 +1044,6 @@ type communityEventsResponse struct {
 	Body []communityevent.CommunityEvent
 }
 
-// swagger:route GET /communityevent/group/{id} communityevent listCommunityEventsForGroup
-// List community events for group
-//
-// Returns all community events for a specific group
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: Group ID
-//     required: true
-//     type: integer
-//     format: int64
-//
-// Responses:
-//
-//	200: communityEventsResponse
-
 // swagger:route GET /communityevent/{id} communityevent getCommunityEvent
 // Get community event by ID
 //
@@ -1628,163 +1534,6 @@ type giftAidResponse struct {
 //	401: errorResponse
 
 // ============================================================================
-// Group
-// ============================================================================
-
-// swagger:route GET /group group listGroups
-// List groups
-//
-// Returns all groups
-//
-// Parameters:
-//   + name: polygon
-//     in: query
-//     description: Include each group polygon in the response
-//     required: false
-//     type: boolean
-//   + name: modtools
-//     in: query
-//     description: ModTools view: include moderation-only fields
-//     required: false
-//     type: boolean
-//   + name: support
-//     in: query
-//     description: Support view: include support-only fields
-//     required: false
-//     type: boolean
-//
-// Responses:
-//
-//	200: groupsResponse
-//
-// groupsResponse is the response for group list
-// swagger:response groupsResponse
-type groupsResponse struct {
-	// List of groups
-	// in:body
-	Body []group.GroupEntry
-}
-
-// swagger:route GET /group/work group getGroupWork
-// Get group work counts
-//
-// Returns per-group work counts for moderators
-//
-// security:
-// - BearerAuth: []
-//
-// Responses:
-//
-//	200: groupWorkResponse
-//	401: errorResponse
-//
-// groupWorkResponse is the response for group work counts
-// swagger:response groupWorkResponse
-type groupWorkResponse struct {
-	// Group work counts
-	// in:body
-	Body []group.GroupWork
-}
-
-// swagger:route GET /group/{id} group getGroup
-// Get group by ID
-//
-// Returns a single group by ID
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: Group ID
-//     required: true
-//     type: integer
-//     format: int64
-//
-//   + name: showmods
-//     in: query
-//     description: Include the group moderator list
-//     required: false
-//     type: boolean
-//   + name: sponsors
-//     in: query
-//     description: Include group sponsors
-//     required: false
-//     type: boolean
-//   + name: polygon
-//     in: query
-//     description: Include the group polygon
-//     required: false
-//     type: boolean
-//   + name: tnkey
-//     in: query
-//     description: TrashNothing partner-key view
-//     required: false
-//     type: boolean
-//   + name: modtools
-//     in: query
-//     description: ModTools view: include moderation-only fields
-//     required: false
-//     type: boolean
-//
-// Responses:
-//
-//	200: groupResponse
-//	404: errorResponse
-//
-// groupResponse is the response for a single group
-// swagger:response groupResponse
-type groupResponse struct {
-	// Group data
-	// in:body
-	Body group.Group
-}
-
-// swagger:route POST /group group createGroup
-// Create a new group
-//
-// Creates a new freegle group
-//
-// security:
-// - BearerAuth: []
-//
-// Responses:
-//
-//	200: genericResponse
-//	400: errorResponse
-//	401: errorResponse
-
-// swagger:route GET /group/{id}/message group getGroupMessages
-// Get messages for group
-//
-// Returns messages for a specific group
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: Group ID
-//     required: true
-//     type: integer
-//     format: int64
-//
-// Responses:
-//
-//	200: messagesResponse
-
-// swagger:route PATCH /group group patchGroup
-// Update group settings
-//
-// Updates group fields. Requires mod/owner role or admin/support.
-//
-// security:
-// - BearerAuth: []
-//
-// Responses:
-//
-//	200: successResponse
-//	400: errorResponse
-//	401: errorResponse
-//	403: errorResponse
-
-// ============================================================================
 // Image
 // ============================================================================
 
@@ -2207,131 +1956,41 @@ type locationsResponse struct {
 // Membership
 // ============================================================================
 
-// swagger:route GET /memberships membership getMemberships
-// Get memberships
+// swagger:route PUT /memberships membership joinViaPartner
+// Join via TrashNothing partner
 //
-// Returns group memberships for the authenticated user or members of a group
-//
-// security:
-// - BearerAuth: []
-//
-// Responses:
-//
-//	200: membershipsResponse
-//	401: errorResponse
-//
-// membershipsResponse is the response for memberships
-// swagger:response membershipsResponse
-type membershipsResponse struct {
-	// Memberships data
-	// in:body
-	Body []membership.GetMembershipsMember
-}
-
-// swagger:route PUT /memberships membership joinGroup
-// Subscribe user to group
-//
-// Adds a user to a group. Supports three auth modes:
-// (1) Partner key auth via query params for TN integration — no JWT needed.
-// (2) Mod-add-member: JWT auth where userid in body differs from authenticated user and caller is mod of the group.
-// (3) Self-join: JWT auth where userid matches authenticated user or is omitted.
+// Gives a TrashNothing member a Freegle account and, if they have no
+// location yet, one from their TrashNothing area's centroid. Partner key
+// auth only.
 //
 // Parameters:
 //   + name: partner
 //     in: query
-//     description: Partner API key (alternative to JWT auth)
-//     required: false
+//     description: Partner API key
+//     required: true
 //     type: string
 //   + name: tnuserid
 //     in: query
-//     description: Trash Nothing user ID (partner auth only)
+//     description: Trash Nothing user ID
 //     required: false
 //     type: integer
 //   + name: email
 //     in: query
-//     description: User email address (partner auth only)
+//     description: User email address
 //     required: false
 //     type: string
 //   + name: groupid
 //     in: query
-//     description: Group ID (partner auth only; JWT auth uses request body)
+//     description: Trash Nothing area ID, resolved against partner_areas
 //     required: false
 //     type: integer
-//
-// security:
-// - BearerAuth: []
 //
 // Responses:
 //
 //	200: successResponse
 //	400: errorResponse
-//	401: errorResponse
 //	403: errorResponse
-
-// swagger:route DELETE /memberships membership leaveGroup
-// Unsubscribe user from group
-//
-// Removes a user from a group. Supports JWT auth and partner key auth for TN integration.
-//
-// Parameters:
-//   + name: partner
-//     in: query
-//     description: Partner API key (alternative to JWT auth)
-//     required: false
-//     type: string
-//   + name: tnuserid
-//     in: query
-//     description: Trash Nothing user ID (partner auth only)
-//     required: false
-//     type: integer
-//   + name: email
-//     in: query
-//     description: User email address (partner auth only)
-//     required: false
-//     type: string
-//   + name: groupid
-//     in: query
-//     description: Group ID (partner auth only; JWT auth uses request body)
-//     required: false
-//     type: integer
-//
-// security:
-// - BearerAuth: []
-//
-// Responses:
-//
-//	200: successResponse
-//	401: errorResponse
-//	403: errorResponse
-
-// swagger:route PATCH /memberships membership updateMembership
-// Update membership settings
-//
-// Updates email frequency, events allowed, volunteering allowed
-//
-// security:
-// - BearerAuth: []
-//
-// Responses:
-//
-//	200: successResponse
-//	400: errorResponse
-//	401: errorResponse
-
-// swagger:route POST /memberships membership postMemberships
-// Membership moderation actions
-//
-// Handles member moderation: approve, reject, ban, hold, spam, delete
-//
-// security:
-// - BearerAuth: []
-//
-// Responses:
-//
-//	200: successResponse
-//	400: errorResponse
-//	401: errorResponse
-//	403: errorResponse
+//	500: errorResponse
 
 // ============================================================================
 // Merge
@@ -2395,38 +2054,14 @@ type membershipsResponse struct {
 // Message
 // ============================================================================
 
-// listMessagesResponse is the response for the message list endpoint
-// swagger:response listMessagesResponse
-type listMessagesResponse struct {
-	// in:body
-	Body message.ListMessagesResponse
-}
-
 // swagger:route GET /modtools/messages modtools listMessages
 // List messages
 //
 // Returns messages with moderation queue support
 //
-// Parameters:
-//   + name: subaction
-//     in: query
-//     description: Sub-action filter (e.g. searchall)
-//     required: false
-//     type: string
-//   + name: search
-//     in: query
-//     description: Search term filter
-//     required: false
-//     type: string
-//   + name: fromuser
-//     in: query
-//     description: Filter to messages from this user id
-//     required: false
-//     type: integer
-//
 // Responses:
 //
-//	200: listMessagesResponse
+//	200: messagesResponse
 
 // swagger:route PUT /message/submit message submitMessage
 // Submit a complete post in one call
@@ -2483,25 +2118,6 @@ type listMessagesResponse struct {
 //
 //	200: messagesResponse
 
-// swagger:route GET /message/mygroups/{id} message getMessagesByGroup
-// Get messages by group
-//
-// Returns messages for user's groups, optionally filtered by group ID
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: Group ID
-//     required: true
-//     type: integer
-//
-// security:
-// - BearerAuth: []
-//
-// Responses:
-//
-//	200: messagesResponse
-
 // swagger:route GET /message/search/{term} message searchMessages
 // Search messages
 //
@@ -2534,6 +2150,7 @@ type listMessagesResponse struct {
 // Returns messages by ID (comma separated)
 //
 // Parameters:
+//
 //   + name: ids
 //     in: path
 //     description: Message IDs (comma separated)
@@ -3363,23 +2980,6 @@ type storyResponse struct {
 	Body story.Story
 }
 
-// swagger:route GET /story/group/{id} story getStoriesForGroup
-// Get stories for group
-//
-// Returns stories for a specific group
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: Group ID
-//     required: true
-//     type: integer
-//     format: int64
-//
-// Responses:
-//
-//	200: storiesResponse
-
 // swagger:route PUT /story story createStory
 // Create a story
 //
@@ -3958,23 +3558,6 @@ type volunteeringListResponse struct {
 	// in:body
 	Body []volunteering.Volunteering
 }
-
-// swagger:route GET /volunteering/group/{id} volunteering listVolunteeringForGroup
-// List volunteering opportunities for group
-//
-// Returns volunteering opportunities for a specific group
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: Group ID
-//     required: true
-//     type: integer
-//     format: int64
-//
-// Responses:
-//
-//	200: volunteeringListResponse
 
 // swagger:route GET /volunteering/{id} volunteering getVolunteering
 // Get volunteering opportunity by ID
@@ -4560,70 +4143,6 @@ type getSupportAIRunParams struct {
 //	200: successResponse
 //	401: errorResponse
 
-// swagger:route GET /chat/{id}/commongroups chat getChatCommonGroups
-// Get groups common to both chat participants
-//
-// Returns groups that both chat participants are members of.
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: Chat ID
-//     required: true
-//     type: integer
-//
-// Responses:
-//
-//	200: successResponse
-
-// swagger:route GET /config/admin/concern_keywords config listConcernKeywords
-// List concern keywords
-//
-// Returns all concern keywords (moderation keyword list, successor to worry_words and spam_keywords).
-//
-// Parameters:
-//   + name: scope
-//     in: query
-//     description: Filter by scope (global or group)
-//     required: false
-//     type: string
-//   + name: group_id
-//     in: query
-//     description: Filter by group ID
-//     required: false
-//     type: integer
-//
-// Responses:
-//
-//	200: successResponse
-
-// swagger:route POST /config/admin/concern_keywords config createConcernKeyword
-// Create concern keyword
-//
-// Creates a new concern keyword.
-//
-// Responses:
-//
-//	200: successResponse
-//	400: errorResponse
-
-// swagger:route DELETE /config/admin/concern_keywords/{id} config deleteConcernKeyword
-// Delete concern keyword
-//
-// Deletes a concern keyword by ID.
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: Concern keyword ID
-//     required: true
-//     type: integer
-//
-// Responses:
-//
-//	200: successResponse
-//	404: errorResponse
-
 // swagger:route POST /discourse/relink sso relinkDiscourse
 // Re-link a moderator's Discourse account after an account merge
 //
@@ -5089,22 +4608,6 @@ type getSupportAIRunParams struct {
 //	200: successResponse
 //	403: errorResponse
 
-// swagger:route GET /user/{id}/applied user getUserApplied
-// Get user applied jobs/events
-//
-// Returns items the user has applied to.
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: User ID
-//     required: true
-//     type: integer
-//
-// Responses:
-//
-//	200: successResponse
-
 // swagger:route GET /user/{id}/bans user getUserBans
 // Get user bans
 //
@@ -5157,22 +4660,6 @@ type getSupportAIRunParams struct {
 // Get user login history
 //
 // Returns login history for the given user.
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: User ID
-//     required: true
-//     type: integer
-//
-// Responses:
-//
-//	200: successResponse
-
-// swagger:route GET /user/{id}/membershiphistory user getUserMembershipHistory
-// Get user membership history
-//
-// Returns group membership history for the given user.
 //
 // Parameters:
 //   + name: id
@@ -5420,23 +4907,6 @@ type getSupportAIRunParams struct {
 //     description: Category: digest, events, volunteering, newsletter, relevant, chat, notifications, engagement or all
 //     required: true
 //     type: string
-//
-// Responses:
-//
-//	200: successResponse
-
-// swagger:route GET /group/{id}/message/summary group getGroupMessageSummaries
-// Get id + subject for a group's live posts
-//
-// Backs the server-rendered, crawlable post list on the community page
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: Group ID
-//     required: true
-//     type: integer
-//     format: int64
 //
 // Responses:
 //
@@ -6222,30 +5692,6 @@ type getSupportAIRunParams struct {
 //	401: errorResponse
 //	403: errorResponse
 
-// swagger:route PATCH /partnership/{id}/group partnerships patchPartnershipGroups
-// Change the groups a partnership covers
-//
-// Adds or removes a group from a partnership, or re-derives the whole list from
-// the authority boundary. Partnerships team, Support or Admin only.
-//
-// Parameters:
-//   + name: id
-//     in: path
-//     description: Partnership ID
-//     required: true
-//     type: integer
-//
-// security:
-// - BearerAuth: []
-//
-// Responses:
-//
-//	200: successResponse
-//	400: errorResponse
-//	401: errorResponse
-//	403: errorResponse
-//	404: errorResponse
-
 // swagger:route PUT /partnership/{id}/year partnerships putPartnershipYears
 // Set the financial-year split of a partnership
 //
@@ -6442,6 +5888,114 @@ type getSupportAIRunParams struct {
 //	401: errorResponse
 //	403: errorResponse
 //	404: errorResponse
+
+// swagger:route GET /modtools/members modtools listMembers
+// List members for moderation
+//
+// Returns the national member list (moderators only), filtered by collection and search.
+//
+// Responses:
+//
+//	200: successResponse
+//	403: errorResponse
+
+// swagger:route GET /modtools/members/{id} modtools getMember
+// Get a member's moderation card
+//
+// Parameters:
+//   + name: id
+//     in: path
+//     description: User ID
+//     required: true
+//     type: integer
+//
+// Responses:
+//
+//	200: successResponse
+//	403: errorResponse
+
+// swagger:route PATCH /modtools/members/{id} modtools patchMember
+// Update a member's moderation settings
+//
+// Parameters:
+//   + name: id
+//     in: path
+//     description: User ID
+//     required: true
+//     type: integer
+//
+// Responses:
+//
+//	200: successResponse
+//	403: errorResponse
+
+// swagger:route POST /modtools/members/{id}/ban modtools banMember
+// Ban a member site-wide
+//
+// Parameters:
+//   + name: id
+//     in: path
+//     description: User ID
+//     required: true
+//     type: integer
+//
+// Responses:
+//
+//	200: successResponse
+//	403: errorResponse
+
+// swagger:route DELETE /modtools/members/{id}/ban modtools unbanMember
+// Lift a member's ban
+//
+// Parameters:
+//   + name: id
+//     in: path
+//     description: User ID
+//     required: true
+//     type: integer
+//
+// Responses:
+//
+//	200: successResponse
+//	403: errorResponse
+
+// swagger:route POST /modtools/members/{id}/flag/clear modtools clearMemberFlag
+// Clear a member's review flag
+//
+// Parameters:
+//   + name: id
+//     in: path
+//     description: User ID
+//     required: true
+//     type: integer
+//
+// Responses:
+//
+//	200: successResponse
+//	403: errorResponse
+
+// swagger:route GET /modtools/outcomes modtools listOutcomes
+// List completed outcomes for review
+//
+// Responses:
+//
+//	200: successResponse
+//	403: errorResponse
+
+// swagger:route PATCH /modtools/outcomes/{id} modtools reviewOutcome
+// Mark an outcome reviewed
+//
+// Parameters:
+//   + name: id
+//     in: path
+//     description: Outcome ID
+//     required: true
+//     type: integer
+//
+// Responses:
+//
+//	200: successResponse
+//	403: errorResponse
 
 // ============================================================================
 // Lockdown

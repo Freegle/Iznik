@@ -10,8 +10,7 @@ use Illuminate\Mail\Mailables\Envelope;
 /**
  * The one mail Support gets when a moderator refers a chat to them.
  *
- * It comes from the volunteers address of the community the referral is for, so Support's reply
- * reaches moderators who can act on it. It says who referred which chat and why, and carries the AI
+ * Support's reply goes to the moderator who referred the chat. It says who referred which chat and why, and carries the AI
  * first pass, or the plain reason there is none. It never carries what was said in the chat: Support
  * read that in ModTools, through the link.
  */
@@ -27,7 +26,6 @@ class ReferToSupportMail extends MjmlMailable
         public readonly ?string $chatType,
         public readonly string $memberName,
         public readonly int $memberId,
-        public readonly ?string $groupName,
         public readonly string $fromAddress,
         public readonly string $fromName,
         public readonly string $replyToAddress,
@@ -84,7 +82,6 @@ class ReferToSupportMail extends MjmlMailable
         $data = [
             'referrerName' => $this->referrerName,
             'referrerId' => $this->referrerId,
-            'groupName' => $this->groupName,
             'memberName' => $this->memberId > 0 ? $this->memberName : null,
             'memberId' => $this->memberId,
             'chatId' => $this->chatId,
@@ -112,9 +109,6 @@ class ReferToSupportMail extends MjmlMailable
         $parts = ["{$this->referrerName} (#{$this->referrerId}) has asked Support for help."];
 
         $facts = [];
-        if ($d['groupName']) {
-            $facts[] = "Community: {$d['groupName']}";
-        }
         if ($d['memberName']) {
             $facts[] = "Member: {$d['memberName']} (#{$this->memberId})";
         }

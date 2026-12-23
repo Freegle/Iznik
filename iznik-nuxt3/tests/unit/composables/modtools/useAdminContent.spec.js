@@ -5,7 +5,6 @@ import {
   isSingleEmail,
   apiMessage,
   mjmlForLiveEditor,
-  localVolunteers,
   volunteersSentence,
   FOOTER_CHARITY,
   FOOTER_ADDRESS,
@@ -84,23 +83,6 @@ describe('useAdminContent', () => {
     expect(doc.indexOf(section)).toBeLessThan(doc.indexOf(FOOTER_CHARITY))
     expect(FOOTER_CHARITY).toContain('HMRC (ref. XT32865)')
     expect(FOOTER_ADDRESS).toContain('Ormesby')
-  })
-
-  it('names volunteers seen in the last year, by first name', () => {
-    const now = new Date('2026-10-12T00:00:00Z').getTime()
-    expect(
-      localVolunteers(
-        [
-          { displayname: 'Michael Smith', lastaccess: '2026-10-11T10:00:00Z' },
-          { displayname: 'Old Mod', lastaccess: '2025-01-01T00:00:00Z' },
-          { displayname: 'Never', lastaccess: null },
-          { displayname: '  Sunny  ', lastaccess: '2026-09-01T00:00:00Z' },
-          { displayname: '', lastaccess: '2026-09-01T00:00:00Z' },
-        ],
-        now
-      )
-    ).toEqual(['Michael', 'Sunny'])
-    expect(localVolunteers(null, now)).toEqual([])
   })
 
   it('words the volunteers as the plain-text email does', () => {

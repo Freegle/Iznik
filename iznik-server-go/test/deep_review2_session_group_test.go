@@ -22,82 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Deep review round 2: session and group.
-
-// The community page is public, so its volunteer list must not carry a volunteer's own address.
-func TestGroupShowmodsDoNotExposeEmail(t *testing.T) {
-	prefix := uniquePrefix("drshowmodmail")
-	groupID := CreateTestGroup(t, prefix)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-
-	db := database.DBConn
-	db.Exec("UPDATE users_emails SET preferred = 1 WHERE userid = ?", modID)
-
-	// No login: this is what any visitor or crawler sees.
-	resp, _ := getApp().Test(httptest.NewRequest("GET", "/api/group/"+fmt.Sprint(groupID), nil))
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var parsed struct {
-		Showmods []map[string]interface{} `json:"showmods"`
-	}
-	json.Unmarshal(rsp(resp), &parsed)
-
-	found := false
-	for _, v := range parsed.Showmods {
-		if uint64(v["id"].(float64)) == modID {
-			found = true
-			_, hasEmail := v["email"]
-			assert.False(t, hasEmail, "A volunteer's email address must not be in the public community response")
-			_, hasSettings := v["settings"]
-			assert.False(t, hasSettings, "A volunteer's membership settings must not be in the public community response")
-		}
-	}
-	assert.True(t, found, "The moderator should still be listed as a volunteer")
-}
-
-// The per-community badge must count spam on the same terms as the total in GET /session and the
-// review list: spam older than 30 days has aged out of the queue.
-func TestGroupWorkSpamAgedOutIsNotCounted(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("drspamage")
-
-	groupID := CreateTestGroup(t, prefix)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	_, token := CreateTestSession(t, modID)
-	senderID := CreateTestUser(t, prefix+"_sender", utils.SYSTEMROLE_USER)
-
-	var ids []uint64
-	for i, days := range []int{1, 40} {
-		db.Exec("INSERT INTO messages (fromuser, type, subject, textbody, message) VALUES (?, 'Offer', ?, 'Body', 'Body')",
-			senderID, fmt.Sprintf("Spam %d", i))
-		var msgID uint64
-		db.Raw("SELECT id FROM messages WHERE fromuser = ? ORDER BY id DESC LIMIT 1", senderID).Scan(&msgID)
-		db.Exec("INSERT INTO messages_groups (msgid, groupid, collection, deleted, arrival) VALUES (?, ?, 'Spam', 0, NOW() - INTERVAL ? DAY)",
-			msgID, groupID, days)
-		ids = append(ids, msgID)
-	}
-
-	resp, _ := getApp().Test(httptest.NewRequest("GET", "/api/group/work?jwt="+token, nil))
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var result []map[string]interface{}
-	json.Unmarshal(rsp(resp), &result)
-
-	var spam float64 = -1
-	for _, w := range result {
-		if uint64(w["groupid"].(float64)) == groupID {
-			spam = w["spam"].(float64)
-		}
-	}
-	assert.Equal(t, float64(1), spam, "Only the recent spam post is in the queue")
-
-	for _, id := range ids {
-		db.Exec("DELETE FROM messages_groups WHERE msgid = ?", id)
-		db.Exec("DELETE FROM messages WHERE id = ?", id)
-	}
-}
+// Deep review round 2: session.
 
 func nativeHash(password string) (string, string) {
 	salt := os.Getenv("PASSWORD_SALT")
@@ -381,43 +306,4 @@ func TestPasswordChangeEndsOtherSessions(t *testing.T) {
 
 	db.Exec("DELETE FROM users_logins WHERE userid = ?", userID)
 	db.Exec("DELETE FROM sessions WHERE userid = ?", userID)
-}
-
-// The welcome mail goes to a moderator of the community only. The modtools flag is chosen by the
-// client, so it must not reveal the mail to anyone else.
-func TestWelcomemailOnlyForModeratorsWhateverTheFlag(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("drwelcome")
-	groupID := CreateTestGroup(t, prefix)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, memberID, groupID, utils.ROLE_MEMBER)
-	_, memberToken := CreateTestSession(t, memberID)
-	db.Exec("UPDATE `groups` SET welcomemail = 'Welcome to our community' WHERE id = ?", groupID)
-
-	get := func(path string) map[string]interface{} {
-		resp, _ := getApp().Test(httptest.NewRequest("GET", path, nil), 5000)
-		assert.Equal(t, 200, resp.StatusCode)
-		var out interface{}
-		json.NewDecoder(resp.Body).Decode(&out)
-		if list, ok := out.([]interface{}); ok {
-			return list[0].(map[string]interface{})
-		}
-		return out.(map[string]interface{})
-	}
-
-	for _, single := range []bool{true, false} {
-		id := fmt.Sprint(groupID)
-		if !single {
-			id += "," + id
-		}
-		base := "/api/group/" + id
-
-		assert.Empty(t, get(base + "?modtools=true")["welcomemail"], "Anonymous with the flag")
-		assert.Empty(t, get(base + "?modtools=true&jwt=" + memberToken)["welcomemail"], "A member with the flag")
-		assert.Equal(t, "Welcome to our community", get(base + "?modtools=true&jwt=" + modToken)["welcomemail"], "A moderator with the flag")
-		assert.Equal(t, "Welcome to our community", get(base + "?jwt=" + modToken)["welcomemail"], "A moderator without the flag")
-	}
 }

@@ -90,7 +90,7 @@ class FixTNNamesCommandTest extends TestCase
     }
 
     /**
-     * A member TnUserProvisioner created from the username "mary-jane" has the display
+     * A member named from the TN username "mary-jane" has the display
      * name "Mary-Jane" and the bare address mary-jane@user.trashnothing.com. The command
      * used to take everything before the last hyphen of that address, which gave "mary",
      * and it ran daily, so the right name was undone each night.

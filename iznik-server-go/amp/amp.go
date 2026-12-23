@@ -698,6 +698,22 @@ func processDigestReply(c *fiber.Ctx, userID, messageID uint64, rawMessage strin
 		})
 	}
 
+	// The same rules as a reply on the site: a banned member cannot reply, and a frequent
+	// replier passes the reply gate first. The gate's check is on the site, so the form says
+	// where to go; the digest's submit-error template shows Message.
+	if message.ReplyRefused(db, userID, messageID) {
+		return c.Status(fiber.StatusBadRequest).JSON(ReplyResponse{
+			Success: false,
+			Message: "Sorry, you can't reply to posts on Freegle at the moment.",
+		})
+	}
+	if message.ReplyGateBlocks(db, userID, messageID) {
+		return c.Status(fiber.StatusBadRequest).JSON(ReplyResponse{
+			Success: false,
+			Message: "You've replied to a lot of posts today. Please reply on the website, where we'll ask you a quick question first.",
+		})
+	}
+
 	// Find-or-create the User2User chat via the shared helper so this
 	// handler doesn't duplicate the (user1,user2) ordering logic.
 	chatID, err := chat.GetOrCreateUser2UserChat(db, userID, fromUser)

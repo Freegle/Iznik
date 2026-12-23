@@ -6,10 +6,10 @@ use App\Models\BackgroundTask;
 use App\Models\ChatMessage;
 use App\Models\ChatRoom;
 use App\Models\ChatRoster;
-use App\Models\Membership;
-use App\Services\ContentCheckService;
-use App\Services\Lockdown\LockdownService;
+use App\Services\Judgement\Judge;
+use App\Services\Judgement\Subject;
 use App\Services\Lockdown\LockdownHoldsService;
+use App\Services\Lockdown\LockdownService;
 use App\Services\Ripple\RippleReplyService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -30,6 +30,7 @@ class ChatProcessService
 {
     // V1: ChatMessage::REVIEW_SPAM, REVIEW_FORCE, etc.
     private const REVIEW_SPAM = 'Spam';
+
     private const REVIEW_LAST = 'Last';
 
     /**
@@ -41,16 +42,13 @@ class ChatProcessService
      * ModChatReview.vue. Anything unmapped falls back to the generic 'Spam'.
      */
     private const CHECK_TO_REPORTREASON = [
-        ContentCheckService::CHECK_CONCERN_KEYWORD => 'WorryWord',
-        ContentCheckService::CHECK_PER_GROUP_WORRY => 'WorryWord',
-        ContentCheckService::CHECK_MONEY           => 'Money',
-        ContentCheckService::CHECK_URL             => 'Link',
-        ContentCheckService::CHECK_MESSAGING_LINK  => 'Link',
-        ContentCheckService::CHECK_SPAMHAUS_DBL    => 'URL on DBL',
-        ContentCheckService::CHECK_EMAIL_ADDRESS   => 'Email',
-        ContentCheckService::CHECK_LANGUAGE        => 'Language',
-        ContentCheckService::CHECK_KNOWN_SPAMMER   => 'Referenced known spammer',
-        ContentCheckService::CHECK_GREETING_SPAM   => 'Greetings spam',
+        ContentCheckService::CHECK_MONEY => 'Money',
+        ContentCheckService::CHECK_URL => 'Link',
+        ContentCheckService::CHECK_MESSAGING_LINK => 'Link',
+        ContentCheckService::CHECK_SPAMHAUS_DBL => 'URL on DBL',
+        ContentCheckService::CHECK_EMAIL_ADDRESS => 'Email',
+        ContentCheckService::CHECK_LANGUAGE => 'Language',
+        ContentCheckService::CHECK_KNOWN_SPAMMER => 'Referenced known spammer',
     ];
 
     /**
@@ -60,7 +58,39 @@ class ChatProcessService
     private function reportReasonForCheck(?array $result): string
     {
         $check = $result['check'] ?? null;
+
         return self::CHECK_TO_REPORTREASON[$check] ?? self::REVIEW_SPAM;
+    }
+
+    /**
+     * Ask the judge about a chat message the deterministic checks passed clean, and map a
+     * confident "yes" to its reportreason (ai-judgement.md, config('freegle.judgement.chat_reportreason')).
+     * Returns null when the judge found nothing to flag, INCLUDING when it was unavailable —
+     * an unavailable judge is "no signal", never a hold, so this can never turn a Fully/Moderated
+     * decision that would otherwise pass into one that fails open. Checked in config array order
+     * (free, scam, decent), first confident match wins.
+     */
+    private function reviewReasonFromJudge(string $body): ?string
+    {
+        if (trim($body) === '') {
+            return null;
+        }
+
+        $verdict = $this->judge->judge(new Subject(kind: Subject::KIND_CHAT, body: $body));
+
+        if (!$verdict->available) {
+            return null;
+        }
+
+        $threshold = (float) config('freegle.judgement.threshold', 0.8);
+
+        foreach ((array) config('freegle.judgement.chat_reportreason', []) as $questionId => $reason) {
+            if ($verdict->yesAtOrAbove($questionId, $threshold)) {
+                return $reason;
+            }
+        }
+
+        return null;
     }
 
     /** kind value lockdown_holds uses for chat rows. */
@@ -68,18 +98,19 @@ class ChatProcessService
 
     private ContentCheckService $contentCheck;
 
-    private LockdownService $lockdown;
+    private Judge $judge;
 
-    /** Messages dropped by a block keyword during the current processIncoming(). */
-    private int $dropped = 0;
+    private LockdownService $lockdown;
 
     public function __construct(
         ?ContentCheckService $contentCheck = null,
-        ?LockdownService $lockdown = null
+        ?LockdownService $lockdown = null,
+        ?Judge $judge = null
     ) {
         // Resolve from the container when not injected (keeps `new ChatProcessService()` working).
         $this->contentCheck = $contentCheck ?? app(ContentCheckService::class);
         $this->lockdown = $lockdown ?? app(LockdownService::class);
+        $this->judge = $judge ?? app(Judge::class);
     }
 
     /**
@@ -100,7 +131,6 @@ class ChatProcessService
         $this->lockdown->ack('chat-process');
 
         $count = 0;
-        $this->dropped = 0;
         $lastId = 0;
 
         while (true) {
@@ -152,6 +182,7 @@ class ChatProcessService
                     $this->processFailed((int) $message->id, ChatMessage::PROCESSFAIL_POST_GONE);
                     continue;
                 }
+
                 $this->lockdown->ack('chat-process');
 
                 if ($this->processMessage($message)) {
@@ -169,19 +200,9 @@ class ChatProcessService
             }
         }
 
-        Log::info("ChatProcess: processed {$count} messages", ['dropped' => $this->dropped]);
+        Log::info("ChatProcess: processed {$count} messages");
 
         return $count;
-    }
-
-    /**
-     * How many of the messages processed by the last processIncoming() were
-     * dropped by a block keyword. Those count as processed, so this is the
-     * figure the run summary needs alongside the total.
-     */
-    public function droppedCount(): int
-    {
-        return $this->dropped;
     }
 
     /**
@@ -268,7 +289,7 @@ class ChatProcessService
      *
      * Delivered is what the poster's chat fetch needs to show the reply: processed and successful,
      * and neither held for review (a Fully moderated sender, a Moderated sender whose text trips a
-     * check, a message after a held one) nor dropped by a block keyword. A held or dropped reply is
+     * check, a message after a held one). A held reply is
      * processed and successful too, and the poster is shown nothing of it, so its question stays
      * hidden as well, and is not emailed. If a moderator approves the reply, the Go API shows the
      * question with it (chat/replyconfirm.go, revealQuestionOfApprovedReply).
@@ -313,11 +334,9 @@ class ChatProcessService
         $chattype = $message->chattype;
         $platform = (bool) $message->platform;
 
-        // A reply to a post is refused when the sender is banned from a community the post is on and belongs to none
-        // of its other communities that has not banned them (isReplyRefusedByBan). A ban removes the membership, so
-        // the memberships the two people share cannot show it. Any other message to a person is refused when the
-        // sender is banned on every community they share with that person (isBannedInCommonGroups). A community the
-        // post rippled into counts as one of its communities for the reply rule only.
+        // A ban is a single site-wide fact about the sender (users.banned) - there is one
+        // national site, so there is no separate scope left to be banned "on" or "in
+        // common with" another member. See isBanned() below.
 
         // A message that arrived already held (IncomingMailService flags spam, content and
         // hold-chain hits on the way in) stays held with its reason. The checks below can add a
@@ -332,7 +351,7 @@ class ChatProcessService
         // opens a chat with the volunteers, and this check used to sit inside the
         // User2User branch below, so that route stayed open (Discourse 10149).
         //
-        // A ban is deliberately NOT treated this way: the banned-in-common check stays
+        // A ban is deliberately NOT treated this way: the site-wide ban check stays
         // below, for member-to-member chats only, so a banned member can still write to
         // the volunteers to appeal. That is Edward's decision on the same thread.
         //
@@ -357,46 +376,16 @@ class ChatProcessService
 
         // --- User2User review and ban checks ---
         if ($chattype === ChatRoom::TYPE_USER2USER) {
-            // Check if sender is banned on all common groups with the other user.
-            $otherId = $message->user1 == $userid ? $message->user2 : $message->user1;
+            // Check if the sender is banned (site-wide).
+            if ($this->isBanned($userid)) {
+                $this->processFailed($id, ChatMessage::PROCESSFAIL_BANNED_IN_COMMON);
 
-            $isReply = $message->type === ChatMessage::TYPE_INTERESTED && $message->refmsgid;
-            $bannedInCommon = $isReply
-                ? $this->isReplyRefusedByBan($userid, (int) $message->refmsgid)
-                : $this->isBannedInCommonGroups($userid, $otherId);
-
-            if ($bannedInCommon) {
-                $this->processFailed($id, $isReply ? ChatMessage::PROCESSFAIL_BANNED_FROM_POST : ChatMessage::PROCESSFAIL_BANNED_IN_COMMON);
-                return true;
-            }
-
-            // A photo sent straight after a reply that was refused for a ban on the post is refused with it: it has
-            // no post of its own to check, and would otherwise reach the poster on its own.
-            if ($message->type === ChatMessage::TYPE_IMAGE && $this->followsRefusedReply($chatid, $userid, $id)) {
-                $this->processFailed($id, ChatMessage::PROCESSFAIL_BANNED_FROM_POST);
                 return true;
             }
 
             // Check if sender's messages should be held for review.
             $user = DB::table('users')->where('id', $userid)->first();
             $chatmodstatus = $user?->chatmodstatus ?? 'Moderated';
-
-            // A Freegle-wide concern keyword whose action is 'block' drops the
-            // message outright: reviewrequired = 0, reviewrejected = 1, the shape a
-            // moderator's Reject writes. It is never delivered, never emailed, and
-            // never enters the Chat Review queue - a wave of scam mail must not
-            // land thousands of items on the volunteers. V1 (ChatMessage::process,
-            // Spam::checkSpam) did the same, and let a spam keyword beat 'Fully'
-            // moderation, so this runs before the hold decision for every checked
-            // sender. Unmoderated senders skip content checks altogether, as in V1.
-            if ($chatmodstatus !== 'Unmoderated' && $this->isContentCheckable($message->type)) {
-                $blockHit = $this->contentCheck->checkBlockKeywords('', (string) ($message->message ?? ''));
-                if ($blockHit !== null) {
-                    $this->dropBlocked($message, $blockHit);
-
-                    return true;
-                }
-            }
 
             if ($chatmodstatus === 'Fully') {
                 // Fully moderated: every message goes to review (shadow ban).
@@ -415,6 +404,17 @@ class ChatProcessService
                 if ($checkResult !== null) {
                     $review = 1;
                     $reviewreason = $this->reportReasonForCheck($checkResult);
+                } else {
+                    // ai-judgement.md: the deterministic checks above catch keyword-listable
+                    // abuse; the judge catches what a keyword list can't (paraphrased scams,
+                    // subtler money asks, abuse without a slur). Only asked when the cheap
+                    // checks found nothing, and only for Moderated members - Fully moderated
+                    // members are held above regardless, Unmoderated members are never
+                    // content-checked at all. Judge unavailable is "no signal", never a hold.
+                    $reviewreason = $this->reviewReasonFromJudge((string) ($message->message ?? ''));
+                    if ($reviewreason !== null) {
+                        $review = 1;
+                    }
                 }
             }
 
@@ -434,7 +434,7 @@ class ChatProcessService
             // message. It is never held, so it would stand in for the message before it and let the
             // next message through ahead of the held reply, in the arm that is asked only. It is
             // skipped here.
-            if (!$review) {
+            if (! $review) {
                 $lastReview = DB::table('chat_messages')
                     ->where('chatid', $chatid)
                     ->where('id', '<', $id)
@@ -445,9 +445,13 @@ class ChatProcessService
                             ->where('chat_prompts.kind', 'confirm_reply');
                     })
                     ->orderByDesc('id')
-                    ->value('reviewrequired');
+                    ->first(['reviewrequired', 'reportreason']);
 
-                if ($lastReview) {
+                // A previous message delivered behind a warning (warn-not-hold) is not a hold
+                // anyone is waiting on, so it does not chain a hold onto what follows.
+                if ($lastReview
+                    && $lastReview->reviewrequired
+                    && ! \App\Support\ChatWarnNotHold::deliverable(true, $lastReview->reportreason)) {
                     $review = 1;
                     $reviewreason = self::REVIEW_LAST;
                 }
@@ -477,9 +481,14 @@ class ChatProcessService
         // V1 parity: ChatMessage::process() called notifyMembers() here when the
         // message wasn't held/banned (the spam/ban paths above early-return).
         // Hand off to a background task so we don't block this cron on FCM round-trips.
-        if (!$review) {
+        // Under the warn-not-hold experiment a held message is delivered behind a warning,
+        // so the recipient is told about it and the room surfaces, exactly as for a clean
+        // message. The review flag stays set for moderators.
+        $deliverable = \App\Support\ChatWarnNotHold::deliverable((bool) $review, $reviewreason);
+
+        if ($deliverable) {
             // Reopen any CLOSED roster entries for this chat (not BLOCKED), now the message is delivered.
-            // A message held for review reopens nothing; the moderator's approval does it (chat/chatmessage.go
+            // A message held for review (and not delivered behind a warning) reopens nothing; the moderator's approval does it (chat/chatmessage.go
             // deliverApproved). Nor does a reply held by rippling, or a photo held with it: the poster is shown
             // nothing yet, and RippleReplyService::release reopens the chat when the reply is delivered.
             // A nudge is recorded as a message but does not reopen a chat the other person closed: it reopens
@@ -564,39 +573,15 @@ class ChatProcessService
     }
 
     /**
-     * Drop a message that matched a block keyword.
-     *
-     * Same row shape as a moderator's Reject in the Go API (chat/chatmessage.go
-     * rejectChatMessage): reviewrequired = 0, reviewrejected = 1; reviewedby stays
-     * NULL because nobody reviewed it. The reportreason is kept so a moderator
-     * opening the chat can see why. Processing is complete (processingsuccessful
-     * = 1) - the row is not a failure, it is a decision - but nothing that follows
-     * delivery happens: no push task, no chat_rooms.latestmessage bump, no
-     * reopening of closed rosters. The sender's own roster still moves, exactly as
-     * for any message they wrote. Because reviewrequired is 0, the hold chain that
-     * follows a held predecessor does not count a dropped message, as in V1.
+     * Check if $userId is banned. There is one national site now, so a ban is a single
+     * site-wide fact (users.banned) rather than something scoped to a community.
      */
-    private function dropBlocked(object $message, array $hit): void
+    private function isBanned(int $userId): bool
     {
-        DB::table('chat_messages')
-            ->where('id', $message->id)
-            ->update([
-                'reviewrequired' => 0,
-                'reviewrejected' => 1,
-                'reportreason' => $this->reportReasonForCheck($hit),
-                'processingrequired' => 0,
-                'processingsuccessful' => 1,
-            ]);
-
-        $this->updateSenderRoster($message->id, $message->chatid, $message->userid, (bool) $message->platform);
-
-        $this->dropped++;
-
-        Log::info('ChatProcess: message dropped by block keyword', [
-            'chatmsgid' => $message->id,
-            'userid' => $message->userid,
-            'keyword' => $hit['keyword'] ?? null,
-        ]);
+        return DB::table('users')
+            ->where('id', $userId)
+            ->whereNotNull('banned')
+            ->exists();
     }
 
     /**
@@ -614,42 +599,6 @@ class ChatProcessService
     }
 
     /**
-     * A reply to a post is refused when the replier is banned from at least one community the post is live on and is
-     * not an Approved member of any other live community of the post that has not banned them. A post with no live
-     * copy is not refused. A ban removes the membership, so this reads the post's communities, not the memberships
-     * the two people share. The Go API applies the same rule to an in-app reply.
-     */
-    private function isReplyRefusedByBan(int $userId, int $msgid): bool
-    {
-        $groups = DB::table('messages_groups')
-            ->where('msgid', $msgid)
-            ->where('deleted', 0)
-            ->distinct()
-            ->pluck('groupid');
-
-        if ($groups->isEmpty()) {
-            return false;
-        }
-
-        $banned = DB::table('users_banned')
-            ->where('userid', $userId)
-            ->whereIn('groupid', $groups)
-            ->distinct()
-            ->pluck('groupid');
-
-        if ($banned->isEmpty()) {
-            return false;
-        }
-
-        return !DB::table('memberships')
-            ->where('userid', $userId)
-            ->where('collection', Membership::COLLECTION_APPROVED)
-            ->whereIn('groupid', $groups)
-            ->whereNotIn('groupid', $banned)
-            ->exists();
-    }
-
-    /**
      * The message a photo belongs to: the sender's latest message in the chat before the photo that is not itself a
      * photo.
      */
@@ -661,7 +610,7 @@ class ChatProcessService
             ->where('id', '<', $photoId)
             ->where('type', '<>', ChatMessage::TYPE_IMAGE)
             ->orderByDesc('id')
-            ->first(['id', 'type', 'refmsgid', 'processingfailreason']);
+            ->first(['id']);
     }
 
     /**
@@ -691,48 +640,6 @@ class ChatProcessService
     }
 
     /**
-     * Does this photo belong to a reply that was refused for a ban on the post, and would a reply by the same member
-     * to that post still be refused now?
-     */
-    private function followsRefusedReply(int $chatid, int $userid, int $id): bool
-    {
-        $reply = $this->messageBeforePhoto($id, $chatid, $userid);
-
-        return $reply !== null
-            && $reply->type === ChatMessage::TYPE_INTERESTED
-            && $reply->refmsgid
-            && $reply->processingfailreason === ChatMessage::PROCESSFAIL_BANNED_FROM_POST
-            && $this->isReplyRefusedByBan($userid, (int) $reply->refmsgid);
-    }
-
-    /**
-     * Check if $userId is banned on all groups they have in common with $otherId.
-     */
-    private function isBannedInCommonGroups(int $userId, int $otherId): bool
-    {
-        // Get groups both users are members of.
-        $commonGroups = DB::table('memberships as m1')
-            ->join('memberships as m2', function ($join) use ($otherId) {
-                $join->on('m1.groupid', '=', 'm2.groupid')
-                    ->where('m2.userid', '=', $otherId);
-            })
-            ->where('m1.userid', $userId)
-            ->pluck('m1.groupid');
-
-        if ($commonGroups->isEmpty()) {
-            return false;
-        }
-
-        // Check if $userId is banned on ALL common groups.
-        $bannedCount = DB::table('users_banned')
-            ->where('userid', $userId)
-            ->whereIn('groupid', $commonGroups)
-            ->count();
-
-        return $bannedCount >= $commonGroups->count();
-    }
-
-    /**
      * Update the sender's roster entry after they sent a message.
      *
      * V1: If the message came by email (!platform), mark it seen/emailed (since the sender
@@ -740,7 +647,7 @@ class ChatProcessService
      */
     private function updateSenderRoster(int $messageId, int $chatid, int $userid, bool $platform): void
     {
-        if (!$platform) {
+        if (! $platform) {
             // Incoming email reply: only update if there are no unseen messages from the other user.
             $hasUnseen = DB::table('chat_messages as cm')
                 ->leftJoin('chat_roster as cr', function ($join) use ($userid) {

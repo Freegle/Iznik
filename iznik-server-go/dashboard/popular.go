@@ -25,27 +25,19 @@ type popularPost struct {
 // taken. Far more than the few that a deletion or repost could knock out of the top 5.
 const popularStoredCandidates = 200
 
-// getPopularPosts lists the five most-viewed posts that arrived in the range.
+// getPopularPosts lists the five most-viewed posts that arrived in the range, network-wide: there
+// are no communities, so there is no narrower scope.
 //
 // Any failed query, including the dashboardDeadline running out, gives an empty list rather than
 // the top five of whatever was counted before it stopped. A partial answer looks complete, and the
 // cache would keep it for half an hour; an empty one is kept for componentNegativeTTL.
-func getPopularPosts(groupIDs []uint64, startQ, endQ string, systemwide bool) []map[string]interface{} {
+func getPopularPosts(startQ, endQ string) []map[string]interface{} {
 	empty := []map[string]interface{}{}
-	if len(groupIDs) == 0 {
-		return empty
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), dashboardDeadline)
 	defer cancel()
 	db := database.DBConn.WithContext(ctx)
 
-	var posts []popularPost
-	var err error
-	if systemwide {
-		posts, err = popularSystemwide(db, systemwideStart(startQ, endQ), endQ)
-	} else {
-		posts, err = popularInGroups(db, groupIDs, startQ, endQ)
-	}
+	posts, err := popularSystemwide(db, systemwideStart(startQ, endQ), endQ)
 	if err != nil {
 		return empty
 	}
@@ -196,7 +188,6 @@ func popularStored(db *gorm.DB, span popularSpan) ([]popularPost, error) {
 
 // popularLiveSystemwide counts views live over a span, a week at a time (see dashboardWindowDays).
 // A post has exactly one arrival, so each window's top 5 is a superset candidate of the span's.
-// The network-wide count skips the messages_groups join: every group is included.
 func popularLiveSystemwide(db *gorm.DB, span popularSpan) ([]popularPost, error) {
 	var posts []popularPost
 	for _, win := range spanWindows(span) {
@@ -225,36 +216,6 @@ func spanWindows(span popularSpan) []arrivalWindow {
 		wins[len(wins)-1].LastInclusive = span.Inclusive
 	}
 	return wins
-}
-
-// popularInGroups counts views live for the posts that originated in the given groups.
-//
-// rippled_in = 0 restricts to each post's ORIGIN group row. Rippling-out adds an Approved
-// messages_groups row (rippled_in = 1) per group a post reaches, so without this filter a post
-// rippled into several of a moderator's groups would appear once per group (duplicates under
-// allgroups) and posts merely rippled INTO a group would pollute that group's own popular list.
-// GROUP BY mg.msgid additionally collapses genuine multi-group (crossposted) origin rows so each
-// post is listed once. A crossposted origin can straddle two windows and surface in both;
-// topPopular dedups by id.
-func popularInGroups(db *gorm.DB, groupIDs []uint64, startQ, endQ string) ([]popularPost, error) {
-	var posts []popularPost
-	for _, win := range arrivalWindows(startQ, endQ) {
-		var got []popularPost
-		err := db.Table("messages_groups mg").
-			Select("(SELECT COUNT(*) FROM messages_likes WHERE msgid = mg.msgid AND type = ?) AS views, mg.msgid AS id, MIN(m.subject) AS subject", utils.MESSAGE_LIKES_VIEW).
-			Joins("INNER JOIN messages m ON m.id = mg.msgid").
-			Where("mg.arrival >= ? AND mg.arrival "+arrivalUpper(win.LastInclusive)+" ? AND mg.groupid IN (?) AND mg.collection = ? AND mg.rippled_in = 0",
-				win.Start, win.End, groupIDs, utils.COLLECTION_APPROVED).
-			Group("mg.msgid").
-			Order("views DESC").
-			Limit(5).
-			Scan(&got).Error
-		if err != nil {
-			return nil, err
-		}
-		posts = append(posts, got...)
-	}
-	return posts, nil
 }
 
 // topPopular merges per-window or per-span candidates into the overall top n: one entry per post,

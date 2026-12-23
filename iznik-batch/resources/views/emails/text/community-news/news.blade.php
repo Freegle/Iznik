@@ -1,4 +1,4 @@
-Community News near you
+Freegle news near you
 ==============================
 
 {{ trim($intro) }}

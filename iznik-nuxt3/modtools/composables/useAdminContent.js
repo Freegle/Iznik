@@ -35,17 +35,6 @@ const FOOTER_MJML = `<mj-section background-color="#f5f5f5" padding="20px">
   </mj-column>
 </mj-section>`
 
-// The community's volunteers as the email names them, from the group's showmods (moderators with
-// "Show me as a volunteer" on). Matches iznik-batch SendAdminCommand::getLocalVolunteers, which
-// also leaves out anyone not seen for a year, and uses the first word of the name.
-export function localVolunteers(showmods, now = Date.now()) {
-  const yearAgo = now - 365 * 24 * 60 * 60 * 1000
-  return (showmods || [])
-    .filter((m) => m.lastaccess && new Date(m.lastaccess).getTime() > yearAgo)
-    .map((m) => (m.displayname || '').trim().split(/\s+/)[0])
-    .filter((name) => name)
-}
-
 // "Your local volunteers are A, B, and C." as the plain-text email words it, or null for none.
 export function volunteersSentence(names) {
   if (!names?.length) {

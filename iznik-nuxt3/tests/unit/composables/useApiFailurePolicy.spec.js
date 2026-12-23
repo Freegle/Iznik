@@ -72,6 +72,10 @@ describe('useApiFailurePolicy', () => {
       ).toBe('error')
     })
 
+    it('drops the reply gate (428), which the reply flow answers itself', () => {
+      expect(apiFailureDisposition(428)).toBe('drop')
+    })
+
     it('drops a 404 for a thing that is not there', () => {
       expect(
         apiFailureDisposition(404, { error: 404, message: 'Group not found' })

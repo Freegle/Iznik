@@ -9,8 +9,6 @@
     >
       <template #title>
         Add Note for {{ user ? user.displayname : '#' + userid }}
-        <span v-if="groupname">on</span>
-        {{ groupname }}
       </template>
       <template #default>
         <p>
@@ -25,7 +23,10 @@
         </p>
         <p>
           <!-- eslint-disable-next-line -->
-          Read more <ExternalLink href="https://wiki.ilovefreegle.org/Member_Notes">on the wiki</ExternalLink>.
+          Read more
+          <ExternalLink href="https://wiki.ilovefreegle.org/Member_Notes"
+            >on the wiki</ExternalLink
+          >.
         </p>
         <b-form-input v-model="user1" :placeholder="placeholders[1]" />
         <b-form-input v-model="user2" :placeholder="placeholders[2]" />
@@ -39,10 +40,8 @@
         <b-form-input v-model="user10" :placeholder="placeholders[10]" />
         <b-form-input v-model="user11" :placeholder="placeholders[11]" />
         <p class="mt-2">
-          You can choose for this note to be alerted to other groups, which will
-          put the member in <em>Member->Review</em>
-          if they are an existing member or join a group. Please use this only
-          for serious issues.
+          You can flag this note so that other moderators see it. Please use
+          this only for serious issues.
         </p>
         <OurToggle
           :value="flag"
@@ -52,8 +51,8 @@
           :font-size="14"
           :sync="true"
           :labels="{
-            checked: 'Will alert other groups',
-            unchecked: 'Will not alert other groups',
+            checked: 'Flagged',
+            unchecked: 'Not flagged',
           }"
           variant="modgreen"
           @change="toggleFlag"
@@ -77,16 +76,6 @@ const props = defineProps({
   userid: {
     type: Number,
     required: true,
-  },
-  groupid: {
-    type: Number,
-    required: false,
-    default: null,
-  },
-  groupname: {
-    type: String,
-    required: false,
-    default: null,
   },
 })
 
@@ -139,7 +128,6 @@ async function save() {
   // Go direct to API because comments aren't in the Store separately.
   await $api.comment.add({
     userid: props.userid,
-    groupid: props.groupid,
     user1: user1.value,
     user2: user2.value,
     user3: user3.value,

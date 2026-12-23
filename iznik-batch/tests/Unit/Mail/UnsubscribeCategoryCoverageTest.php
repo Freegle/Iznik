@@ -32,16 +32,10 @@ class UnsubscribeCategoryCoverageTest extends TestCase
     private const EXPECTED = [
         \App\Mail\AI\AIImageReviewDigestMail::class => null,
         \App\Mail\Admin\AdminMail::class => null,
-        \App\Mail\Admin\ChaseAdminMail::class => null,
-        \App\Mail\Admin\ModNotifMail::class => null,
         \App\Mail\Alert\AlertMail::class => null,
-        \App\Mail\Birthday\BirthdayMail::class => UnsubscribeService::TYPE_ENGAGEMENT,
         \App\Mail\Charity\CharitySignupMail::class => null,
-        \App\Mail\Chat\ChaseupModsMail::class => null,
         \App\Mail\Chat\ChatNotification::class => UnsubscribeService::TYPE_CHAT,
-        \App\Mail\Chat\ChatReviewPendingMail::class => null,
         \App\Mail\Chat\ReferToSupportMail::class => null,
-        \App\Mail\Chat\ChatReviewSummaryMail::class => null,
         \App\Mail\Chat\SpamWarningMail::class => null,
         // Sent once after a provider stops accepting our mail, in place of the
         // chat notifications we declined to send, so it belongs to the same
@@ -59,11 +53,6 @@ class UnsubscribeCategoryCoverageTest extends TestCase
         \App\Mail\Engage\EngageMail::class => UnsubscribeService::TYPE_ENGAGEMENT,
         \App\Mail\Event\EventsDigestMail::class => UnsubscribeService::TYPE_EVENTS,
         \App\Mail\Fbl\FblNotification::class => null,
-        \App\Mail\Group\AlertNoMessagesMail::class => null,
-        \App\Mail\Group\BoundaryErrorMail::class => null,
-        \App\Mail\Group\ClosedGroupReminderMail::class => null,
-        \App\Mail\Group\CustomisationReminderMail::class => null,
-        \App\Mail\Group\WelcomeReviewMail::class => null,
         \App\Mail\Housekeeper\HousekeeperResultsMail::class => null,
         \App\Mail\LoveJunk\TnInvoiceMail::class => null,
         \App\Mail\Matched\MatchedPosts::class => UnsubscribeService::TYPE_RELEVANT,
@@ -77,11 +66,9 @@ class UnsubscribeCategoryCoverageTest extends TestCase
         \App\Mail\Message\ModStdMessageMail::class => null,
         \App\Mail\Newsfeed\ChitchatReportMail::class => null,
         \App\Mail\Newsfeed\NewsfeedDigestMail::class => UnsubscribeService::TYPE_NOTIFICATIONS,
-        \App\Mail\Newsfeed\NewsfeedModNotifMail::class => null,
         \App\Mail\Notification\ChaseUpMail::class => UnsubscribeService::TYPE_NOTIFICATIONS,
         \App\Mail\Partnerships\SponsorshipExpiringMail::class => null,
         \App\Mail\Reengage\ReengageMail::class => UnsubscribeService::TYPE_ENGAGEMENT,
-        \App\Mail\Ripple\RippleIntroMail::class => UnsubscribeService::TYPE_ENGAGEMENT,
         \App\Mail\Session\ForgotPasswordMail::class => null,
         \App\Mail\Session\LoginLinkMail::class => null,
         \App\Mail\Session\MergeOfferMail::class => null,
@@ -95,7 +82,6 @@ class UnsubscribeCategoryCoverageTest extends TestCase
         \App\Mail\Tryst\TrystCalendarInviteMail::class => null,
         \App\Mail\Volunteering\VolunteeringDigestMail::class => UnsubscribeService::TYPE_VOLUNTEERING,
         \App\Mail\Volunteering\VolunteeringRenewMail::class => UnsubscribeService::TYPE_VOLUNTEERING,
-        \App\Mail\Welcome\GroupWelcomeMail::class => null,
         \App\Mail\Welcome\WelcomeMail::class => null,
     ];
 

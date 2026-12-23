@@ -4,19 +4,12 @@ namespace App\Services;
 
 use App\Database\Expressions\Alias;
 use App\Database\Expressions\Arithmetic;
-use App\Database\Expressions\CaseWhen;
-use App\Database\Expressions\CastAs;
 use App\Database\Expressions\Coalesce;
-use App\Database\Expressions\Comparison;
 use App\Database\Expressions\Count;
 use App\Database\Expressions\In;
 use App\Database\Expressions\Length;
 use App\Database\Expressions\Point;
-use App\Database\Expressions\StArea;
 use App\Database\Expressions\StContains;
-use App\Database\Expressions\StGeometryType;
-use App\Database\Expressions\StIntersection;
-use App\Database\Expressions\StIntersects;
 use App\Database\Expressions\StSrid;
 use App\Database\Expressions\Substring;
 use App\Database\Expressions\Sum;
@@ -31,7 +24,7 @@ use Illuminate\Support\Facades\Schema;
 /**
  * Reads the data behind the per-authority statistics report that councils
  * receive: membership, weight reused, CO2 and financial benefit, gifts made,
- * a per-postcode breakdown, shortlink clicks and member stories.
+ * a per-postcode breakdown and member stories.
  *
  * The spreadsheet rendering lives in the AuthorityStatsCommand; this service
  * returns plain arrays so the numbers can be asserted in isolation.
@@ -43,16 +36,9 @@ use Illuminate\Support\Facades\Schema;
 class AuthorityStatsService
 {
     // Stat types (match the `stats`.`type` enum).
-    public const APPROVED_MEMBER_COUNT = 'ApprovedMemberCount';
     public const WEIGHT = 'Weight';
     public const OUTCOMES = 'Outcomes';
     public const SEARCHES = 'Searches';
-
-    // Only Freegle groups, published and on the map, count towards an authority.
-    public const GROUP_FREEGLE = 'Freegle';
-
-    // A community overlaps a council significantly at this share, either way round.
-    public const SIGNIFICANT_OVERLAP = 0.05;
 
     // Fallback location (roughly the centre of the UK) used when a member's
     // location cannot be resolved any other way.
@@ -131,126 +117,40 @@ class AuthorityStatsService
      * Everything the report needs for one authority, as plain arrays.
      *
      * Weights are raw kilograms; the command applies the WRAP CO2/benefit
-     * conversions, and the fly-tipping saving on the gifts, when rendering. Members are rounded per group and then summed
-     * for the authority total.
+     * conversions, and the fly-tipping saving on the gifts, when rendering.
      *
      * @return array{
      *   name:string, quarter:int, year:string,
      *   months:array<int, array{start:string,end:string,formatted:string}>,
      *   benefitPerTonne:float, co2PerTonne:float, flyTipPerItem:float,
      *   totals:array<int, array{members:int, weight:float, outcomes:float}>,
-     *   groups:array<int, array{namedisplay:string, members:array<int,int>, weight:array<int,float>, outcomes:array<int,float>}>,
-     *   shortlinks:array<int, array{id:int, name:string, clicks:array<int,int>}>,
      *   stories:array<int, array{headline:string, story:string}>,
      *   postcodes:array<string, array{Offer:int,Wanted:int,Searches:int,Outcomes:int,Weight:float}>
      * }|null
      */
-    public function computeReport(int $authorityId, string $quarterStart, ?int $partnershipId = null): ?array
+    public function computeReport(int $authorityId, string $quarterStart): ?array
     {
         $months = $this->getMonths($quarterStart);
-        $authority = $this->getAuthority($authorityId);
-        if ($authority === null) {
+        $name = DB::table('authorities')->where('id', $authorityId)->value('name');
+        if ($name === null) {
             return null;
         }
 
-        // A council we have a deal with gets exactly the communities the Partnerships page
-        // shows for that deal, so what they are told they sponsor and what the spreadsheet
-        // reports always match. Otherwise, derive them from the boundary and keep only groups
-        // that reused more than 3 kg over the whole quarter, so trivial overlaps do not clutter
-        // the report.
-        $fromPartnership = $partnershipId !== null;
-        if ($fromPartnership) {
-            $authority['groups'] = $this->getPartnershipGroups($partnershipId);
-        }
-
-        $nontrivial = [];
-        foreach ($authority['groups'] as $group) {
-            if ($fromPartnership) {
-                $nontrivial[] = $group;
-
-                continue;
-            }
-
-            $stats = $this->getMultiStats([$group['id']], $months[0]['start'], $months[2]['end'], [self::WEIGHT]);
-            $totWeight = 0.0;
-            foreach ($stats[self::WEIGHT] as $stat) {
-                $totWeight += $stat['count'] * $group['overlap'];
-            }
-            if ($totWeight > 3) {
-                $nontrivial[] = $group;
-            }
-        }
-
-        $types = [self::APPROVED_MEMBER_COUNT, self::WEIGHT, self::OUTCOMES];
+        // Every figure is about the authority's own area: members who live inside it and
+        // posts made inside it. There are no communities to apportion by overlap.
         $totals = [];
-        $perGroup = [];
-
         for ($m = 0; $m < 3; $m++) {
-            $totals[$m] = ['members' => 0, 'weight' => 0.0, 'outcomes' => 0.0];
+            $byPostcode = $this->getByAuthority([$authorityId], $months[$m]['start'], date('Y-m-d', strtotime($months[$m]['end'] . ' -1 day')));
 
-            foreach ($nontrivial as $group) {
-                $gid = $group['id'];
-                $overlap = $group['overlap'];
-                $stats = $this->getMultiStats([$gid], $months[$m]['start'], $months[$m]['end'], $types);
-
-                // Members: the count on the latest date in the month.
-                $members = 0.0;
-                foreach ($stats[self::APPROVED_MEMBER_COUNT] as $stat) {
-                    $members = round($stat['count'] * $overlap);
-                }
-
-                // Weight and outcomes: summed across the month.
-                $weight = 0.0;
-                foreach ($stats[self::WEIGHT] as $stat) {
-                    $weight += $stat['count'] * $overlap;
-                }
-                $outcomes = 0.0;
-                foreach ($stats[self::OUTCOMES] as $stat) {
-                    $outcomes += $stat['count'] * $overlap;
-                }
-
-                $perGroup[$gid][$m] = [
-                    'members' => (int) $members,
-                    'weight' => $weight,
-                    'outcomes' => $outcomes,
-                ];
-
-                $totals[$m]['members'] += (int) $members;
-                $totals[$m]['weight'] += $weight;
-                $totals[$m]['outcomes'] += $outcomes;
-            }
-        }
-
-        // Per-group rows and shortlinks, only for groups that still have members
-        // in the final month (this drops the tiniest overlaps).
-        $groups = [];
-        $links = [];
-        foreach ($nontrivial as $group) {
-            $gid = $group['id'];
-            if (!$fromPartnership && empty($perGroup[$gid][2]['members'])) {
-                continue;
-            }
-
-            $groups[] = [
-                'namedisplay' => $group['namedisplay'] . ($group['overlap'] < 1 ? ' *' : ''),
-                'members' => [$perGroup[$gid][0]['members'], $perGroup[$gid][1]['members'], $perGroup[$gid][2]['members']],
-                'weight' => [$perGroup[$gid][0]['weight'], $perGroup[$gid][1]['weight'], $perGroup[$gid][2]['weight']],
-                'outcomes' => [$perGroup[$gid][0]['outcomes'], $perGroup[$gid][1]['outcomes'], $perGroup[$gid][2]['outcomes']],
+            $totals[$m] = [
+                'members' => $this->getMemberCount($authorityId, $months[$m]['end']),
+                'weight' => (float) array_sum(array_column($byPostcode, self::WEIGHT)),
+                'outcomes' => (float) array_sum(array_column($byPostcode, self::OUTCOMES)),
             ];
-
-            foreach ($this->getShortlinks($gid) as $link) {
-                $links[] = [
-                    'id' => $link['id'],
-                    'name' => $link['name'],
-                    'clicks' => $this->bucketClicksByMonth($this->getClickHistory($link['id']), $months),
-                ];
-            }
         }
-
-        usort($links, static fn ($a, $b) => strcmp(strtolower($a['name']), strtolower($b['name'])));
 
         return [
-            'name' => $authority['name'],
+            'name' => $name,
             'quarter' => $this->getQuarterNumber($quarterStart),
             'year' => date('Y'),
             'months' => $months,
@@ -258,211 +158,25 @@ class AuthorityStatsService
             'co2PerTonne' => $this->getCo2PerTonne(),
             'flyTipPerItem' => $this->getFlyTipSavingPerItem(),
             'totals' => $totals,
-            'groups' => $groups,
-            'shortlinks' => $links,
             'stories' => $this->getStories($authorityId, 10),
             'postcodes' => $this->getByAuthority([$authorityId], $months[0]['start'], $months[2]['end']),
         ];
     }
 
     /**
-     * Authority name plus the Freegle groups overlapping it.
-     *
-     * Each returned group: id, namedisplay, overlap (fraction of the group's
-     * area inside the authority, rounded up to 1 when above 0.95).
-     *
-     * @return array{name:string, groups:array<int, array{id:int, namedisplay:string, overlap:float}>}|null
+     * Members whose home location lies inside the authority and who had joined, and not
+     * left, before $before.
      */
-    public function getAuthority(int $id): ?array
+    public function getMemberCount(int $authorityId, string $before): int
     {
-        $auth = DB::table('authorities')->where('id', $id)->first(['id', 'name']);
-        if (!$auth) {
-            return null;
-        }
-
-        // Overlap of each group's polyindex with the authority polygon, in both
-        // directions, so we can keep any group that meaningfully intersects.
-        //
-        // Structured equivalent of the original raw CASE expressions: the outer
-        // CaseWhen guards against ST_Area() throwing on a degenerate
-        // intersection (a LINESTRING/POINT where two polygons only touch -
-        // verified empirically that ST_Area() errors, rather than returning 0,
-        // on anything but a POLYGON/MULTIPOLYGON), the inner CaseWhen shortcuts
-        // an identical-geometry join match to a clean 1.0 rather than dividing a
-        // polygon's area by itself.
-        $coalesced = fn () => new Coalesce('simplified', 'polygon');
-        $intersection = fn () => new StIntersection('polyindex', $coalesced());
-        $intersectionIsPolygonal = fn () => new In(
-            new StGeometryType($intersection()),
-            [Value::of('POLYGON'), Value::of('MULTIPOLYGON')]
-        );
-        $identicalGeometry = fn () => new Comparison('polyindex', '=', $coalesced());
-
-        $overlap = (new CaseWhen())
-            ->when($intersectionIsPolygonal())
-            ->then(
-                (new CaseWhen())
-                    ->when($identicalGeometry())->then(1)
-                    ->otherwise(new Arithmetic(new StArea($intersection()), '/', new StArea('polyindex')))
-            )
-            ->otherwise(0);
-
-        $overlap2 = (new CaseWhen())
-            ->when($intersectionIsPolygonal())
-            ->then(
-                (new CaseWhen())
-                    ->when($identicalGeometry())->then(1)
-                    ->otherwise(new Arithmetic(new StArea('polyindex'), '/', new StArea($intersection())))
-            )
-            ->otherwise(0);
-
-        // Share of the authority's own area that the group covers.
-        $coverage = (new CaseWhen())
-            ->when($intersectionIsPolygonal())
-            ->then(
-                (new CaseWhen())
-                    ->when($identicalGeometry())->then(1)
-                    ->otherwise(new Arithmetic(new StArea($intersection()), '/', new StArea($coalesced())))
-            )
-            ->otherwise(0);
-
-        $rows = DB::table('groups')
-            ->join('authorities', function ($join) use ($coalesced) {
-                $join->where(new Comparison('polyindex', '=', $coalesced()))
-                    ->orWhere(new StIntersects('polyindex', $coalesced()));
-            })
-            ->select(
-                'groups.id as id',
-                'nameshort',
-                'namefull',
-                new Alias($overlap, 'overlap'),
-                new Alias($overlap2, 'overlap2'),
-                new Alias($coverage, 'coverage'),
-            )
-            ->where('type', self::GROUP_FREEGLE)
-            ->where('publish', 1)
-            ->where('onmap', 1)
-            ->where('authorities.id', $id)
-            ->get();
-
-        $groups = [];
-        foreach ($rows as $row) {
-            $overlap = (float) $row->overlap;
-            $overlap2 = (float) $row->overlap2;
-
-            if ($overlap > 0.95) {
-                $overlap = 1.0;
-            }
-
-            // Note overlap2 is area(group) / area(intersection), which is never below 1 for a
-            // group that touches the authority, so this keeps every touching group: the stats
-            // page weights each by its share, and a sliver adds a matching sliver. That is the
-            // intended behaviour (see 55a0e407e), so do not "fix" it here; the Partnerships
-            // list narrows it with getSignificantGroups() instead.
-            if ($overlap >= 0.05 || $overlap2 >= 0.05) {
-                $groups[] = [
-                    'id' => (int) $row->id,
-                    'namedisplay' => $row->namefull ?: $row->nameshort,
-                    'overlap' => $overlap,
-                    'coverage' => (float) $row->coverage,
-                ];
-            }
-        }
-
-        return ['name' => $auth->name, 'groups' => $groups];
-    }
-
-    /**
-     * Whether a community overlaps a council enough to be listed as covered by its partnership:
-     * at least 5% of the community lies inside the boundary, or the community covers at least 5%
-     * of the council. The second leg keeps a big community that holds a small council; the first
-     * keeps a small community wholly inside a big council. Mirrors authority.Significant in Go.
-     */
-    public static function isSignificantOverlap(float $overlap, float $coverage): bool
-    {
-        return $overlap >= self::SIGNIFICANT_OVERLAP || $coverage >= self::SIGNIFICANT_OVERLAP;
-    }
-
-    /**
-     * Like getAuthority(), but only the communities that overlap the council significantly.
-     * The Partnerships page and its daily sync list these; the stats page keeps them all.
-     *
-     * @return array{name:string, groups:array<int, array{id:int, namedisplay:string, overlap:float, coverage:float}>}|null
-     */
-    public function getSignificantGroups(int $id): ?array
-    {
-        $authority = $this->getAuthority($id);
-        if ($authority === null) {
-            return null;
-        }
-
-        $authority['groups'] = array_values(array_filter(
-            $authority['groups'],
-            static fn (array $g) => self::isSignificantOverlap($g['overlap'], $g['coverage'])
-        ));
-
-        return $authority;
-    }
-
-    /**
-     * The communities a partnership covers, in the same shape as getAuthority()'s groups.
-     * One inside the boundary is weighted by how much of it lies inside; one added by hand
-     * from outside the boundary counts in full, because the council is sponsoring all of it.
-     *
-     * @return array<int, array{id:int, namedisplay:string, overlap:float}>
-     */
-    public function getPartnershipGroups(int $partnershipId): array
-    {
-        $rows = DB::table('partnerships_groups')
-            ->join('groups', 'groups.id', '=', 'partnerships_groups.groupid')
-            ->where('partnerships_groups.partnershipid', $partnershipId)
-            ->where('partnerships_groups.source', '!=', 'Removed')
-            ->orderBy('groups.nameshort')
-            ->get(['groups.id', 'groups.nameshort', 'groups.namefull', 'partnerships_groups.overlap']);
-
-        return $rows->map(static function ($row) {
-            $overlap = $row->overlap === null ? 1.0 : (float) $row->overlap;
-
-            return [
-                'id' => (int) $row->id,
-                'namedisplay' => $row->namefull ?: $row->nameshort,
-                'overlap' => $overlap > 0.95 ? 1.0 : $overlap,
-            ];
-        })->all();
-    }
-
-    /**
-     * Aggregate `stats` rows by date for the given groups over [$start, $end)
-     * (end exclusive), one entry per stat type.
-     *
-     * @param  array<int>  $groupids
-     * @param  array<string>  $types
-     * @return array<string, array<int, array{date:string, count:float}>>
-     */
-    public function getMultiStats(array $groupids, string $start, string $end, array $types): array
-    {
-        $start = date('Y-m-d', strtotime($start));
-        $end = date('Y-m-d', strtotime($end));
-
-        $ret = [];
-        foreach ($types as $type) {
-            $rows = DB::table('stats')
-                ->select('date', new Alias(new Sum('count'), 'count'))
-                ->where('date', '>=', $start)
-                ->where('date', '<', $end)
-                ->whereIn('groupid', $groupids)
-                ->where('type', $type)
-                ->groupBy('date')
-                ->orderBy('date', 'asc')
-                ->get();
-
-            $ret[$type] = array_map(static fn ($r) => [
-                'date' => $r->date,
-                'count' => (float) $r->count,
-            ], $rows->all());
-        }
-
-        return $ret;
+        return (int) (DB::selectOne(
+            'SELECT COUNT(*) AS count FROM users
+             INNER JOIN locations_spatial ON locations_spatial.locationid = users.lastlocation
+             INNER JOIN authorities ON authorities.id = ?
+             WHERE ST_Contains(authorities.polygon, locations_spatial.geometry)
+             AND users.added < ? AND (users.deleted IS NULL OR users.deleted >= ?)',
+            [$authorityId, $before, $before]
+        )->count ?? 0);
     }
 
     /**
@@ -632,37 +346,6 @@ class AuthorityStatsService
     }
 
     /**
-     * Shortlinks for a group (id + name), case-insensitively ordered.
-     *
-     * @return array<int, array{id:int, name:string}>
-     */
-    public function getShortlinks(int $groupid): array
-    {
-        return DB::table('shortlinks')
-            ->where('groupid', $groupid)
-            ->orderBy('name') // LOWER() is redundant: name is utf8mb4_unicode_ci
-            ->get(['id', 'name'])
-            ->map(static fn ($r) => ['id' => (int) $r->id, 'name' => $r->name])
-            ->all();
-    }
-
-    /**
-     * Per-day click counts for a shortlink.
-     *
-     * @return array<int, object{date:string, count:int}>
-     */
-    public function getClickHistory(int $shortlinkid): array
-    {
-        return DB::table('shortlink_clicks')
-            ->select(new Alias(new CastAs('timestamp', 'DATE'), 'date'), new Alias(new Count(), 'count'))
-            ->where('shortlinkid', $shortlinkid)
-            ->groupBy('date')
-            ->orderBy('date', 'asc')
-            ->get()
-            ->all();
-    }
-
-    /**
      * Up to $limit reviewed, public stories whose author's location falls inside
      * the authority, most recent first.
      *
@@ -718,8 +401,7 @@ class AuthorityStatsService
     /**
      * Resolve a lat/lng for each user, in priority order: an explicit location
      * in their settings, then their last known location, then the most recent
-     * message they geolocated, then their most recent group's location, then the
-     * UK-centre fallback.
+     * message they geolocated, then the UK-centre fallback.
      *
      * @param  array<int>  $userids
      * @return array<int, array{lat:float, lng:float}>
@@ -771,20 +453,7 @@ class AuthorityStatsService
             $remaining = array_values(array_diff($userids, array_keys($ret)));
         }
 
-        // 4. Most recent group membership's group location.
-        if ($remaining) {
-            $rows = DB::table('groups')
-                ->join('memberships', 'memberships.groupid', '=', 'groups.id')
-                ->whereIn('userid', $remaining)
-                ->orderBy('added')
-                ->get(['userid', 'groups.lat as lat', 'groups.lng as lng']);
-            foreach ($rows as $r) {
-                $ret[(int) $r->userid] = ['lat' => (float) $r->lat, 'lng' => (float) $r->lng];
-            }
-            $remaining = array_values(array_diff($userids, array_keys($ret)));
-        }
-
-        // 5. UK-centre fallback.
+        // 4. UK-centre fallback.
         foreach ($remaining as $uid) {
             $ret[$uid] = ['lat' => self::DEFAULT_LAT, 'lng' => self::DEFAULT_LNG];
         }
@@ -839,24 +508,9 @@ class AuthorityStatsService
         return $inside;
     }
 
-    /**
-     * Total clicks in each of the three months for a shortlink's day-by-day
-     * click history.
-     *
-     * @param  array<int, object{date:string, count:int}>  $history
-     * @param  array<int, array{start:string, end:string}>  $months
-     * @return array<int, int>
-     */
-    private function bucketClicksByMonth(array $history, array $months): array
+    /** Build a comma-separated list of `?` placeholders for an IN() clause. */
+    private function placeholders(array $values): string
     {
-        $clicks = [0, 0, 0];
-        foreach ($history as $hist) {
-            for ($i = 0; $i < 3; $i++) {
-                if ($hist->date >= $months[$i]['start'] && $hist->date < $months[$i]['end']) {
-                    $clicks[$i] += (int) $hist->count;
-                }
-            }
-        }
-        return $clicks;
+        return implode(',', array_fill(0, count($values), '?'));
     }
 }

@@ -98,235 +98,6 @@ class AuthorityStatsServiceCoverageTest extends TestCase
         $this->assertIsFloat($this->service->getCo2PerTonne());
     }
 
-    public static function significantProvider(): array
-    {
-        return [
-            'both zero' => [0.0, 0.0, false],
-            'just under in both' => [0.0499, 0.0499, false],
-            'overlap exactly at threshold' => [0.05, 0.0, true],
-            'coverage exactly at threshold' => [0.0, 0.05, true],
-            'both over' => [1.0, 1.0, true],
-            'overlap high, coverage low' => [0.9, 0.001, true],
-            'overlap low, coverage high' => [0.001, 0.9, true],
-        ];
-    }
-
-    #[DataProvider('significantProvider')]
-    public function test_is_significant_overlap_table(float $overlap, float $coverage, bool $expected): void
-    {
-        $this->assertSame($expected, AuthorityStatsService::isSignificantOverlap($overlap, $coverage));
-    }
-
-    // --- getAuthority / getSignificantGroups --------------------------------
-
-    public function test_get_authority_returns_null_for_unknown_id(): void
-    {
-        $this->assertNull($this->service->getAuthority(987654321));
-    }
-
-    public function test_get_significant_groups_returns_null_for_unknown_id(): void
-    {
-        $this->assertNull($this->service->getSignificantGroups(987654321));
-    }
-
-    public function test_get_authority_with_no_overlapping_groups(): void
-    {
-        $this->insertGeom(
-            'INSERT INTO authorities (id, name, polygon) VALUES (?, ?, ST_GeomFromText(?, 3857))',
-            [900010, 'Lonely Authority', 'POLYGON((50 50, 51 50, 51 51, 50 51, 50 50))']
-        );
-
-        $this->assertSame(['name' => 'Lonely Authority', 'groups' => []], $this->service->getAuthority(900010));
-    }
-
-    public function test_get_authority_only_keeps_published_onmap_freegle_groups(): void
-    {
-        $this->seedAuthorityScenario();
-        $wkt = 'POLYGON((-0.3 10.7, 0.3 10.7, 0.3 11.3, -0.3 11.3, -0.3 10.7))';
-
-        $this->insertGroup(900110, 'okgrp', 'Ok Group', $wkt);
-        $this->insertGroup(900111, 'unpubgrp', 'Unpublished Group', $wkt);
-        $this->insertGroup(900112, 'offmapgrp', 'Off Map Group', $wkt);
-        $this->insertGroup(900113, 'ufgrp', 'Not Freegle Group', $wkt);
-        DB::table('groups')->where('id', 900111)->update(['publish' => 0]);
-        DB::table('groups')->where('id', 900112)->update(['onmap' => 0]);
-        DB::table('groups')->where('id', 900113)->update(['type' => 'Other']);
-
-        $names = array_column($this->service->getAuthority($this->authorityId)['groups'], 'namedisplay');
-
-        $this->assertContains('Ok Group', $names);
-        $this->assertNotContains('Unpublished Group', $names);
-        $this->assertNotContains('Off Map Group', $names);
-        $this->assertNotContains('Not Freegle Group', $names);
-    }
-
-    public function test_get_authority_name_falls_back_to_short_name(): void
-    {
-        $this->seedAuthorityScenario();
-        $this->insertGroup(900114, 'shortonly', '', 'POLYGON((-0.3 10.7, 0.3 10.7, 0.3 11.3, -0.3 11.3, -0.3 10.7))');
-        DB::table('groups')->where('id', 900114)->update(['namefull' => null]);
-
-        $names = array_column($this->service->getAuthority($this->authorityId)['groups'], 'namedisplay', 'id');
-
-        $this->assertSame('shortonly', $names[900114]);
-    }
-
-    public function test_get_authority_group_with_identical_geometry_is_exactly_one(): void
-    {
-        $this->seedAuthorityScenario();
-        $this->insertGroup(900115, 'samegrp', 'Same Shape Group', 'POLYGON((-1 10, 1 10, 1 12, -1 12, -1 10))');
-
-        $groups = array_column($this->service->getAuthority($this->authorityId)['groups'], null, 'namedisplay');
-
-        $this->assertSame(1.0, $groups['Same Shape Group']['overlap']);
-        $this->assertSame(1.0, $groups['Same Shape Group']['coverage']);
-    }
-
-    public function test_get_authority_ignores_groups_that_only_share_an_edge_or_are_elsewhere(): void
-    {
-        $this->seedAuthorityScenario();
-        // Shares only the eastern edge: the intersection is a LINESTRING, not a polygon.
-        $this->insertGroup(900116, 'edgegrp', 'Edge Group', 'POLYGON((1 10, 2 10, 2 12, 1 12, 1 10))');
-        // Shares only a corner: the intersection is a POINT.
-        $this->insertGroup(900117, 'cornergrp', 'Corner Group', 'POLYGON((1 12, 2 12, 2 13, 1 13, 1 12))');
-        // Nowhere near.
-        $this->insertGroup(900118, 'fargrp', 'Far Group', 'POLYGON((30 30, 31 30, 31 31, 30 31, 30 30))');
-
-        $names = array_column($this->service->getAuthority($this->authorityId)['groups'], 'namedisplay');
-
-        $this->assertNotContains('Edge Group', $names);
-        $this->assertNotContains('Corner Group', $names);
-        $this->assertNotContains('Far Group', $names);
-    }
-
-    public function test_get_authority_overlap_just_above_ninety_five_percent_rounds_to_one(): void
-    {
-        $this->seedAuthorityScenario();
-        // 0.98 of this group's width lies inside the authority (x from 0.02 to 1).
-        $this->insertGroup(900119, 'almostgrp', 'Almost Group', 'POLYGON((0.02 10.5, 1.0408 10.5, 1.0408 11.5, 0.02 11.5, 0.02 10.5))');
-
-        $groups = array_column($this->service->getAuthority($this->authorityId)['groups'], null, 'namedisplay');
-
-        $this->assertSame(1.0, $groups['Almost Group']['overlap']);
-    }
-
-    // --- getPartnershipGroups ------------------------------------------------
-
-    private function makePartnership(): int
-    {
-        return DB::table('partnerships')->insertGetId([
-            'authorityid' => $this->authorityId,
-            'name' => 'Coverage Partnership',
-            'startdate' => '2025-01-01',
-            'enddate' => '2025-12-31',
-            'status' => 'Confirmed',
-        ]);
-    }
-
-    public function test_get_partnership_groups_empty_for_unknown_partnership(): void
-    {
-        $this->assertSame([], $this->service->getPartnershipGroups(987654321));
-    }
-
-    public function test_get_partnership_groups_ordering_names_overlap_and_removed(): void
-    {
-        $this->seedAuthorityScenario();
-        $this->insertGroup(900120, 'zzz', 'A Full Name', 'POLYGON((-0.3 10.7, 0.3 10.7, 0.3 11.3, -0.3 11.3, -0.3 10.7))');
-        $this->insertGroup(900121, 'aaa', 'Z Full Name', 'POLYGON((-0.3 10.7, 0.3 10.7, 0.3 11.3, -0.3 11.3, -0.3 10.7))');
-        $this->insertGroup(900122, 'mmm', '', 'POLYGON((-0.3 10.7, 0.3 10.7, 0.3 11.3, -0.3 11.3, -0.3 10.7))');
-        $this->insertGroup(900123, 'qqq', 'Gone Group', 'POLYGON((-0.3 10.7, 0.3 10.7, 0.3 11.3, -0.3 11.3, -0.3 10.7))');
-        $this->insertGroup(900124, 'rrr', 'Exactly Threshold', 'POLYGON((-0.3 10.7, 0.3 10.7, 0.3 11.3, -0.3 11.3, -0.3 10.7))');
-        $pid = $this->makePartnership();
-        DB::table('partnerships_groups')->insert([
-            ['partnershipid' => $pid, 'groupid' => 900120, 'source' => 'Boundary', 'overlap' => 0.5],
-            ['partnershipid' => $pid, 'groupid' => 900121, 'source' => 'Boundary', 'overlap' => 0.96],
-            ['partnershipid' => $pid, 'groupid' => 900122, 'source' => 'Added', 'overlap' => null],
-            ['partnershipid' => $pid, 'groupid' => 900123, 'source' => 'Removed', 'overlap' => 1],
-            ['partnershipid' => $pid, 'groupid' => 900124, 'source' => 'Boundary', 'overlap' => 0.95],
-        ]);
-
-        $groups = $this->service->getPartnershipGroups($pid);
-
-        // Ordered by short name (aaa, mmm, rrr, zzz); Removed is dropped.
-        $this->assertSame([900121, 900122, 900124, 900120], array_column($groups, 'id'));
-        // Full name when there is one, otherwise the short name.
-        $this->assertSame(['Z Full Name', 'mmm', 'Exactly Threshold', 'A Full Name'], array_column($groups, 'namedisplay'));
-        // Above 0.95 rounds up to 1, 0.95 itself stays, null means 1.
-        $this->assertSame([1.0, 1.0, 0.95, 0.5], array_column($groups, 'overlap'));
-        $this->assertContainsOnly('int', array_column($groups, 'id'));
-    }
-
-    // --- getMultiStats -------------------------------------------------------
-
-    public function test_get_multi_stats_empty_group_list_gives_empty_entry_per_type(): void
-    {
-        $this->seedAuthorityScenario();
-
-        $stats = $this->service->getMultiStats([], '2025-04-01', '2025-07-01', [AuthorityStatsService::WEIGHT, AuthorityStatsService::OUTCOMES]);
-
-        $this->assertSame([AuthorityStatsService::WEIGHT => [], AuthorityStatsService::OUTCOMES => []], $stats);
-    }
-
-    public function test_get_multi_stats_no_types_gives_empty_array(): void
-    {
-        $this->assertSame([], $this->service->getMultiStats([$this->groupFullId], '2025-04-01', '2025-07-01', []));
-    }
-
-    public function test_get_multi_stats_unknown_type_and_no_matching_rows(): void
-    {
-        $this->seedAuthorityScenario();
-
-        $stats = $this->service->getMultiStats([$this->groupFullId], '2025-04-01', '2025-07-01', ['NoSuchType']);
-        $this->assertSame(['NoSuchType' => []], $stats);
-
-        $none = $this->service->getMultiStats([$this->groupFullId], '2020-01-01', '2020-02-01', [AuthorityStatsService::WEIGHT]);
-        $this->assertSame([AuthorityStatsService::WEIGHT => []], $none);
-    }
-
-    public function test_get_multi_stats_sums_several_groups_by_date_in_date_order(): void
-    {
-        $this->seedAuthorityScenario();
-
-        $stats = $this->service->getMultiStats(
-            [$this->groupFullId, $this->groupHalfId, $this->groupTrivialId],
-            '2025-04-01',
-            '2025-05-01',
-            [AuthorityStatsService::WEIGHT]
-        );
-
-        // 10 Apr: full 50 + half 100 + trivial 2; 20 Apr: full 50.
-        $this->assertSame([
-            ['date' => '2025-04-10', 'count' => 152.0],
-            ['date' => '2025-04-20', 'count' => 50.0],
-        ], $stats[AuthorityStatsService::WEIGHT]);
-    }
-
-    public function test_get_multi_stats_start_is_inclusive_and_dates_are_normalised(): void
-    {
-        $this->seedAuthorityScenario();
-
-        // A stat exactly on the start day is counted; a time of day on the bounds is dropped.
-        $stats = $this->service->getMultiStats([$this->groupFullId], '2025-04-10 18:30:00', '2025-04-20 01:00:00', [AuthorityStatsService::WEIGHT]);
-
-        $this->assertSame([['date' => '2025-04-10', 'count' => 50.0]], $stats[AuthorityStatsService::WEIGHT]);
-    }
-
-    public function test_get_multi_stats_returns_each_requested_type_separately(): void
-    {
-        $this->seedAuthorityScenario();
-
-        $stats = $this->service->getMultiStats(
-            [$this->groupFullId],
-            '2025-04-01',
-            '2025-07-01',
-            [AuthorityStatsService::APPROVED_MEMBER_COUNT, AuthorityStatsService::OUTCOMES]
-        );
-
-        $this->assertSame([90.0, 100.0, 110.0, 120.0], array_column($stats[AuthorityStatsService::APPROVED_MEMBER_COUNT], 'count'));
-        $this->assertSame([5.0, 5.0, 20.0, 15.0], array_column($stats[AuthorityStatsService::OUTCOMES], 'count'));
-        $this->assertArrayNotHasKey(AuthorityStatsService::WEIGHT, $stats);
-    }
-
     // --- getByAuthority ------------------------------------------------------
 
     public function test_get_by_authority_with_unknown_authority_is_empty(): void
@@ -374,7 +145,7 @@ class AuthorityStatsServiceCoverageTest extends TestCase
         $this->seedAuthorityScenario();
 
         // A second full postcode in the same outward code, and one in a different one.
-        foreach ([[900501, 'AB1 2EF'], [900502, 'CD3 4GH']] as [$id, $name]) {
+        foreach ([[900521, 'AB1 2EF'], [900522, 'CD3 4GH']] as [$id, $name]) {
             DB::table('locations')->insert(['id' => $id, 'name' => $name, 'type' => 'Postcode', 'lat' => 11, 'lng' => 0]);
             $this->insertGeom('INSERT INTO locations_spatial (locationid, geometry) VALUES (?, ST_GeomFromText(?, 3857))', [$id, 'POINT(0.1 11)']);
         }
@@ -384,11 +155,11 @@ class AuthorityStatsServiceCoverageTest extends TestCase
         foreach ([900503, 900504] as $id) {
             $this->insertGeom('INSERT INTO locations_spatial (locationid, geometry) VALUES (?, ST_GeomFromText(?, 3857))', [$id, 'POINT(0.2 11)']);
         }
-        $this->message(900620, 'Offer', '2025-05-01 10:00:00', 900501);
-        $this->message(900621, 'Wanted', '2025-05-02 10:00:00', 900502);
+        $this->message(900620, 'Offer', '2025-05-01 10:00:00', 900521);
+        $this->message(900621, 'Wanted', '2025-05-02 10:00:00', 900522);
         $this->message(900622, 'Offer', '2025-05-03 10:00:00', 900503);
         $this->message(900623, 'Offer', '2025-05-04 10:00:00', 900504);
-        DB::table('search_history')->insert(['term' => 'lamp', 'locationid' => 900502, 'date' => '2025-05-05 12:00:00']);
+        DB::table('search_history')->insert(['term' => 'lamp', 'locationid' => 900522, 'date' => '2025-05-05 12:00:00']);
         DB::table('search_history')->insert(['term' => 'nospace', 'locationid' => 900503, 'date' => '2025-05-05 12:00:00']);
 
         $postcodes = $this->service->getByAuthority([$this->authorityId], '2025-04-01', '2025-06-30');
@@ -465,27 +236,6 @@ class AuthorityStatsServiceCoverageTest extends TestCase
         $this->assertArrayNotHasKey('EF5 6', $one);
         $this->assertSame(1, $both['EF5 6']['Offer']);
         $this->assertSame($one['AB1 2'], $both['AB1 2']);
-    }
-
-    // --- shortlinks and clicks ----------------------------------------------
-
-    public function test_get_shortlinks_for_group_without_any_is_empty_and_ids_are_ints(): void
-    {
-        $this->seedAuthorityScenario();
-
-        $this->assertSame([], $this->service->getShortlinks($this->groupTrivialId));
-        $this->assertSame([['id' => 900803, 'name' => 'Middle']], $this->service->getShortlinks($this->groupHalfId));
-    }
-
-    public function test_get_click_history_unknown_link_is_empty_and_days_are_grouped_in_order(): void
-    {
-        $this->seedAuthorityScenario();
-
-        $this->assertSame([], $this->service->getClickHistory(987654321));
-
-        $history = $this->service->getClickHistory(900802);
-        $this->assertSame(['2025-04-15', '2025-06-25'], array_column($history, 'date'));
-        $this->assertSame([1, 4], array_map('intval', array_column($history, 'count')));
     }
 
     // --- getStories ----------------------------------------------------------
@@ -587,15 +337,7 @@ class AuthorityStatsServiceCoverageTest extends TestCase
                 ['id' => $id * 10 + 1, 'type' => 'Offer', 'arrival' => '2025-01-01 10:00:00', 'fromuser' => $id, 'lat' => null, 'lng' => null, 'message' => ''],
             ]);
         });
-        // 4. Group membership location (the group sits at 11, 0): the most recently added wins.
-        $add('group membership', [], function (int $id) {
-            DB::table('groups')->where('id', $this->groupFullId)->update(['lat' => 40, 'lng' => 40]);
-            DB::table('memberships')->insert([
-                ['userid' => $id, 'groupid' => $this->groupFullId, 'added' => '2025-01-01 00:00:00'],
-                ['userid' => $id, 'groupid' => $this->groupHalfId, 'added' => '2025-02-01 00:00:00'],
-            ]);
-        });
-        // 5. Nothing at all: the UK centre, which is outside.
+        // 4. Nothing at all: the UK centre, which is outside.
         $add('nothing known', []);
         // A real point at 0,0 is treated as "no location" by getStories even when inside a polygon.
         $add('zero zero', ['settings' => json_encode(['mylocation' => ['lat' => 0, 'lng' => 0]])]);
@@ -607,7 +349,6 @@ class AuthorityStatsServiceCoverageTest extends TestCase
             'lastlocation inside',
             'setting beats lastlocation',
             'message latest wins',
-            'group membership',
         ], $inside);
     }
 
@@ -631,24 +372,6 @@ class AuthorityStatsServiceCoverageTest extends TestCase
 
     // --- computeReport -------------------------------------------------------
 
-    public function test_compute_report_drops_a_group_with_enough_weight_but_no_members_in_the_last_month(): void
-    {
-        $this->seedAuthorityScenario();
-        $this->insertGroup(900130, 'nomemgrp', 'No Members Group', 'POLYGON((-0.3 10.7, 0.3 10.7, 0.3 11.3, -0.3 11.3, -0.3 10.7))');
-        $this->stat(900130, self::WEIGHT, '2025-05-15', 40);
-        $this->stat(900130, self::AMC, '2025-04-30', 25);
-        DB::table('shortlinks')->insert(['id' => 900810, 'name' => 'Hidden link', 'type' => 'Group', 'groupid' => 900130]);
-
-        $report = $this->service->computeReport($this->authorityId, $this->quarterStart);
-
-        $names = array_column($report['groups'], 'namedisplay');
-        $this->assertNotContains('No Members Group', $names);
-        $this->assertNotContains('Hidden link', array_column($report['shortlinks'], 'name'));
-        // Its weight and earlier members still count towards the totals.
-        $this->assertSame(145, $report['totals'][0]['members']);
-        $this->assertSame(290.0, $report['totals'][1]['weight']);
-    }
-
     public function test_compute_report_for_an_empty_quarter(): void
     {
         $this->seedAuthorityScenario();
@@ -657,63 +380,12 @@ class AuthorityStatsServiceCoverageTest extends TestCase
 
         $this->assertSame(1, $report['quarter']);
         $this->assertSame(['Jan-25', 'Feb-25', 'Mar-25'], array_column($report['months'], 'formatted'));
+        // Members are counted by where they live, and the seeded ones joined in January.
         foreach ($report['totals'] as $total) {
-            $this->assertSame(['members' => 0, 'weight' => 0.0, 'outcomes' => 0.0], $total);
+            $this->assertSame(0.0, $total['weight']);
+            $this->assertSame(0.0, $total['outcomes']);
         }
-        $this->assertSame([], $report['groups']);
-        $this->assertSame([], $report['shortlinks']);
         $this->assertArrayNotHasKey('AB1 2', $report['postcodes']);
         $this->assertSame(date('Y'), $report['year']);
-    }
-
-    public function test_compute_report_for_a_partnership_with_no_communities(): void
-    {
-        $this->seedAuthorityScenario();
-        $pid = $this->makePartnership();
-
-        $report = $this->service->computeReport($this->authorityId, $this->quarterStart, $pid);
-
-        $this->assertSame([], $report['groups']);
-        $this->assertSame([], $report['shortlinks']);
-        $this->assertSame(['members' => 0, 'weight' => 0.0, 'outcomes' => 0.0], $report['totals'][1]);
-    }
-
-    public function test_compute_report_partnership_group_with_no_stats_still_gets_a_zero_row(): void
-    {
-        $this->seedAuthorityScenario();
-        $this->insertGroup(900131, 'quietgrp', 'Quiet Group', 'POLYGON((-0.3 10.7, 0.3 10.7, 0.3 11.3, -0.3 11.3, -0.3 10.7))');
-        $pid = $this->makePartnership();
-        DB::table('partnerships_groups')->insert(['partnershipid' => $pid, 'groupid' => 900131, 'source' => 'Added', 'overlap' => 0.4]);
-
-        $report = $this->service->computeReport($this->authorityId, $this->quarterStart, $pid);
-
-        $this->assertCount(1, $report['groups']);
-        $this->assertSame('Quiet Group *', $report['groups'][0]['namedisplay'], 'overlap below 1 is starred');
-        $this->assertSame([0, 0, 0], $report['groups'][0]['members']);
-        $this->assertSame([0.0, 0.0, 0.0], $report['groups'][0]['weight']);
-        $this->assertSame([0.0, 0.0, 0.0], $report['groups'][0]['outcomes']);
-    }
-
-    public function test_compute_report_uses_the_latest_member_count_in_each_month(): void
-    {
-        $this->seedAuthorityScenario();
-
-        $report = $this->service->computeReport($this->authorityId, $this->quarterStart);
-        $groups = array_column($report['groups'], null, 'namedisplay');
-
-        // April has two member counts (90 on the 1st, 100 on the 30th): the later one is used.
-        $this->assertSame(100, $groups['Full Group']['members'][0]);
-    }
-
-    public function test_compute_report_sorts_shortlinks_case_insensitively_across_groups(): void
-    {
-        $this->seedAuthorityScenario();
-        DB::table('shortlinks')->insert(['id' => 900811, 'name' => 'BANANA', 'type' => 'Group', 'groupid' => $this->groupFullId]);
-        DB::table('shortlinks')->insert(['id' => 900812, 'name' => 'cherry', 'type' => 'Group', 'groupid' => $this->groupHalfId]);
-
-        $report = $this->service->computeReport($this->authorityId, $this->quarterStart);
-
-        $this->assertSame(['apple link', 'BANANA', 'cherry', 'Middle', 'Zebra Link'], array_column($report['shortlinks'], 'name'));
-        $this->assertSame([0, 0, 0], array_column($report['shortlinks'], 'clicks', 'name')['BANANA']);
     }
 }

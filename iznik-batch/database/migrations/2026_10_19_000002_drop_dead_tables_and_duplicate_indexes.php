@@ -25,6 +25,9 @@ use Illuminate\Support\Facades\Schema;
  *
  * down() re-adding the chat_messages_ibfk_2 foreign key is a full copy of
  * chat_messages, about 11 GB on production.
+ *
+ * groups_twitter, mod_bulkops_run and stats_outcomes.groupid belong to the community
+ * model, which 2026_09_20_000001_remove_group_model removes, so they are not listed here.
  */
 return new class extends Migration
 {
@@ -39,9 +42,7 @@ return new class extends Migration
         'transport_mode_probabilities',
         'users_dashboard',
         'items_non',
-        'mod_bulkops_run',
         'ebay_favourites',
-        'groups_twitter',
         'returnpath_seedlist',
         'spatial_ref_sys',
         'users_schedules',
@@ -55,7 +56,6 @@ return new class extends Migration
         'messages_outcomes_intended' => ['msgid', 'msgid_2'],
         'shortlink_clicks' => ['shortlinkid', 'shortlinkid_2'],
         'trysts' => ['arrangedfor', 'arrangedfor_2'],
-        'stats_outcomes' => ['groupid', 'groupid_2'],
         'ratings' => ['rater', 'rater_2'],
     ];
 
@@ -104,7 +104,6 @@ return new class extends Migration
             'messages_outcomes_intended' => ['msgid'],
             'shortlink_clicks' => ['shortlinkid'],
             'trysts' => ['arrangedfor'],
-            'stats_outcomes' => ['groupid'],
             'ratings' => ['rater'],
         ];
         foreach (self::INDEXES as $table => [$index]) {

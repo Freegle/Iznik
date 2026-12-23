@@ -15,8 +15,8 @@
 import { warn } from '~/composables/useClientLog'
 import { APIError } from '~/api/APIErrors'
 
-// Statuses that are an answer, not a fault.
-const EXPECTED_STATUSES = new Set([401, 403, 404, 409, 410, 429])
+// Statuses that are an answer, not a fault. 428 is the reply gate asking for a check first.
+const EXPECTED_STATUSES = new Set([401, 403, 404, 409, 410, 428, 429])
 
 // Gateway errors mean the API did not answer, the same as no reply at all.
 const UNREACHABLE_STATUSES = new Set([502, 503, 504])

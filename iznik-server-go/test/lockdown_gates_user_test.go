@@ -31,11 +31,8 @@ func TestLockdownRefusesChatmodstatus(t *testing.T) {
 	prefix := uniquePrefix("ld_chatmod")
 	db := database.DBConn
 
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
 	_, modToken := CreateTestSession(t, modID)
 
 	// users.chatmodstatus defaults to 'Moderated' (create_users_table migration), not "" -
@@ -66,11 +63,8 @@ func TestLockdownRefusesNewsfeedmodstatus(t *testing.T) {
 	prefix := uniquePrefix("ld_newsfeedmod")
 	db := database.DBConn
 
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
 	_, modToken := CreateTestSession(t, modID)
 
 	// users.newsfeedmodstatus defaults to 'Unmoderated' (create_users_table migration), not
@@ -161,11 +155,8 @@ func TestLockdownRefusesRatingReviewed(t *testing.T) {
 	// every refusal (plan section 10.5, "Support/Admin callers are exempt from every
 	// refusal"), so a Support rater here would see 200, not 409, regardless of the gate -
 	// that would be proving the exemption, not the refusal this test is named for.
-	raterID := CreateTestUser(t, prefix+"_rater", utils.SYSTEMROLE_USER)
+	raterID := CreateTestUser(t, prefix+"_rater", utils.SYSTEMROLE_MODERATOR)
 	rateeID := CreateTestUser(t, prefix+"_ratee", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, raterID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, rateeID, groupID, utils.ROLE_MEMBER)
 	_, token := CreateTestSession(t, raterID)
 
 	db.Exec("INSERT INTO ratings (rater, ratee, rating, reason, text, timestamp, reviewrequired) VALUES (?, ?, 'Down', 'Other', 'Test', NOW(), 1)",

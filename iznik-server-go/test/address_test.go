@@ -451,7 +451,7 @@ func TestAddressChatMessageForAnotherMembersAddress(t *testing.T) {
 	senderID := CreateTestUser(t, prefix+"_sender", utils.SYSTEMROLE_USER)
 	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
 	_, senderToken := CreateTestSession(t, senderID)
-	chatID := CreateTestChatRoom(t, senderID, &otherID, nil, "User2User")
+	chatID := CreateTestChatRoom(t, senderID, &otherID, "User2User")
 
 	// The sender names an address that belongs to somebody else.
 	body, _ := json2.Marshal(map[string]interface{}{"addressid": ownerAddressID})

@@ -26,11 +26,9 @@ func TestPatchMessage_RemovingAIAttachmentWritesDeclinedRow(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("aiDeclined")
 
-	groupID := CreateTestGroup(t, prefix)
 	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
 	_, ownerToken := CreateTestSession(t, ownerID)
-	msgID := CreateTestMessage(t, ownerID, groupID, "WANTED: Chicken mesh "+prefix, 55.0, -1.0)
+	msgID := CreateTestMessage(t, ownerID, "WANTED: Chicken mesh "+prefix, 55.0, -1.0)
 
 	// Simulate the batch service having attached an AI illustration.
 	aiUID := "freegletusd-ai-" + prefix

@@ -35,48 +35,6 @@ async function assertNoErrors(page) {
 }
 
 test.describe('ModTools Dashboard', () => {
-  test('after login, groups should be visible (not empty)', async ({
-    page,
-    testEnv,
-  }) => {
-    // Issue #2/#4: groups list empty after login
-    await loginViaModTools(page, testEnv.mod.email)
-
-    await page.goto(`${MODTOOLS_URL}/messages/pending`, {
-      timeout: timeouts.navigation.initial,
-    })
-
-    await dismissAllModals(page)
-
-    const groupSelect = page.locator('#communitieslist')
-    await expect(groupSelect).toBeVisible({
-      timeout: timeouts.navigation.slowPage,
-    })
-
-    // The group dropdown should have at least one group option (value !== '0').
-    // Dismiss modals on each poll iteration as they can appear after initial page load.
-    await expect
-      .poll(
-        async () => {
-          await dismissAllModals(page)
-          const options = await groupSelect.locator('option').all()
-          let groupCount = 0
-          for (const option of options) {
-            const value = await option.getAttribute('value')
-            if (value && value !== '0') {
-              groupCount++
-            }
-          }
-          return groupCount
-        },
-        {
-          message: 'Expected at least one group in the dropdown',
-          timeout: timeouts.navigation.slowPage,
-        }
-      )
-      .toBeGreaterThan(0)
-  })
-
   test('dashboard loads without errors', async ({ page, testEnv }) => {
     await loginViaModTools(page, testEnv.mod.email)
 
@@ -86,7 +44,7 @@ test.describe('ModTools Dashboard', () => {
       errors.push(error.message)
     })
 
-    await page.goto(`${MODTOOLS_URL}/modtools/dashboard`, {
+    await page.goto(`${MODTOOLS_URL}/`, {
       timeout: timeouts.navigation.initial,
     })
 
@@ -101,7 +59,7 @@ test.describe('ModTools Dashboard', () => {
   })
 
   // Every other ModTools test logs in and leaves / at once, so the home page's
-  // async work (eight config fetches, then the dashboard, and ModYesterday's
+  // async work (the config fetches, then the dashboard sections, and ModYesterday's
   // backup check) finished on some CI runs and not others and its coverage
   // moved with no code change. This test waits for that work and ends on /.
   test('home dashboard renders and the test ends on /', async ({
@@ -133,11 +91,19 @@ test.describe('ModTools Dashboard', () => {
     // testEnv.mod is seeded as Admin, which ModYesterday needs.
     await loginViaModTools(page, testEnv.mod.email)
 
-    // The heading sits under v-if="start && end", set only after onMounted's
-    // config fetches finish and update() runs.
-    await expect(
-      page.getByRole('heading', { name: /Active Freeglers/ })
-    ).toBeVisible({ timeout: timeouts.navigation.slowPage })
+    // The page renders once the moderator is known, but its sections fill in only after
+    // onMounted's config fetches finish and refreshAll() has run. The last section is
+    // Spammers; wait for it, let the requests settle, then for Refresh to be enabled, which
+    // it is only when no section is still loading.
+    await expect(page.getByRole('heading', { name: 'Spammers' })).toBeVisible({
+      timeout: timeouts.navigation.slowPage,
+    })
+    await page.waitForLoadState('networkidle', {
+      timeout: timeouts.navigation.slowPage,
+    })
+    await expect(page.getByRole('button', { name: /Refresh/ })).toBeEnabled({
+      timeout: timeouts.navigation.slowPage,
+    })
 
     // ModYesterday shows its alert only once both of its fetches have settled.
     const yesterday = page.locator('.alert', {

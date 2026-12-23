@@ -1,117 +1,109 @@
 <template>
-  <div v-if="!me" class="landing-page">
-    <LazyBreakpointFettler hydrate-on-idle />
+  <div>
+    <!-- One stable root element: a root that flips between a comment (signed in) and an element
+         gives the page transition a stale anchor when sign-in lands mid-navigation to Browse, which
+         throws insertBefore errors. -->
+    <div v-if="!me" class="landing-page">
+      <LazyBreakpointFettler hydrate-on-idle />
 
-    <!-- Main Layout (all breakpoints) -->
-    <div class="main-layout">
-      <!-- Hero: Full viewport photo mosaic with CTA overlay -->
-      <div class="hero-viewport">
-        <FreeglerPhotoGrid />
-        <div class="hero-overlay">
-          <div class="hero-glass-card">
-            <h1 class="hero-slogan">
-              <span class="slogan-line1">Share the love.</span>
-              <span class="slogan-line2">Love the share.</span>
-            </h1>
-            <p class="hero-subtitle">Give and get stuff locally for free.</p>
-            <div class="action-buttons">
-              <NuxtLink
-                to="/give"
-                class="action-btn action-btn--give"
-                @click="clicked('give')"
-              >
-                <v-icon icon="gift" class="action-btn__icon" />
-                <span>Give</span>
-              </NuxtLink>
-              <NuxtLink
-                to="/ask"
-                class="action-btn action-btn--ask"
-                @click="clicked('ask')"
-              >
-                <v-icon icon="shopping-cart" class="action-btn__icon" />
-                <span>Ask</span>
-              </NuxtLink>
+      <!-- Main Layout (all breakpoints) -->
+      <div class="main-layout">
+        <!-- Hero: Full viewport photo mosaic with CTA overlay -->
+        <div class="hero-viewport">
+          <FreeglerPhotoGrid />
+          <div class="hero-overlay">
+            <div class="hero-glass-card">
+              <h1 class="hero-slogan">
+                <span class="slogan-line1">Share the love.</span>
+                <span class="slogan-line2">Love the share.</span>
+              </h1>
+              <p class="hero-subtitle">Give and get stuff locally for free.</p>
+              <div class="action-buttons">
+                <NuxtLink
+                  to="/give"
+                  class="action-btn action-btn--give"
+                  @click="clicked('give')"
+                >
+                  <v-icon icon="gift" class="action-btn__icon" />
+                  <span>Give</span>
+                </NuxtLink>
+                <NuxtLink
+                  to="/ask"
+                  class="action-btn action-btn--ask"
+                  @click="clicked('ask')"
+                >
+                  <v-icon icon="shopping-cart" class="action-btn__icon" />
+                  <span>Ask</span>
+                </NuxtLink>
+              </div>
+              <p class="photo-credit">
+                Photos of real freeglers by
+                <ExternalLink href="https://www.alexbamford.com/"
+                  >Alex Bamford</ExternalLink
+                >
+              </p>
             </div>
-            <p class="browse-label">
-              <v-icon icon="map-marker-alt" class="browse-icon" />
-              Just browsing? See what's near you.
-            </p>
-            <PlaceAutocomplete
-              class="browse-input"
-              input-id="placeautocomplete-mobile"
-              labeltext=""
-              labeltext-sr="Enter your location"
-              @selected="explorePlace($event)"
+          </div>
+        </div>
+
+        <!-- Sample Offers -->
+        <div class="sample-section sample-stack">
+          <div class="loading-grid-ssr">
+            <div v-for="i in 8" :key="i" class="loading-card-ssr">
+              <div class="loading-shimmer-ssr"></div>
+            </div>
+          </div>
+          <LazyMobileVisualiseList hydrate-on-visible class="sample-grid" />
+        </div>
+
+        <!-- App Download -->
+        <div v-if="!isApp" class="app-section">
+          <a
+            href="https://play.google.com/store/apps/details?id=org.ilovefreegle.direct"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Get it on Google Play"
+          >
+            <ProxyImage
+              alt="Get it on Google Play"
+              class="app-badge"
+              src="/en-play-badge.png"
+              loading="lazy"
+              :width="201"
+              :height="60"
+              sizes="100px"
             />
-            <p class="photo-credit">
-              Photos of real freeglers by
-              <ExternalLink href="https://www.alexbamford.com/"
-                >Alex Bamford</ExternalLink
-              >
-            </p>
-          </div>
+          </a>
+          <a
+            href="https://itunes.apple.com/gb/app/freegle/id970045029?ls=1&amp;mt=8"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Download on the App Store"
+          >
+            <ProxyImage
+              alt="Download on the App Store"
+              class="app-badge"
+              src="/app-store-black-sm.png"
+              loading="lazy"
+              :width="203"
+              :height="60"
+              sizes="100px"
+            />
+          </a>
         </div>
-      </div>
 
-      <!-- Sample Offers -->
-      <div class="sample-section sample-stack">
-        <div class="loading-grid-ssr">
-          <div v-for="i in 8" :key="i" class="loading-card-ssr">
-            <div class="loading-shimmer-ssr"></div>
-          </div>
-        </div>
-        <LazyMobileVisualiseList hydrate-on-visible class="sample-grid" />
+        <!-- Footer -->
+        <LazyMainFooter hydrate-on-visible class="thefooter" />
       </div>
-
-      <!-- App Download -->
-      <div v-if="!isApp" class="app-section">
-        <a
-          href="https://play.google.com/store/apps/details?id=org.ilovefreegle.direct"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Get it on Google Play"
-        >
-          <ProxyImage
-            alt="Get it on Google Play"
-            class="app-badge"
-            src="/en-play-badge.png"
-            loading="lazy"
-            :width="201"
-            :height="60"
-            sizes="100px"
-          />
-        </a>
-        <a
-          href="https://itunes.apple.com/gb/app/freegle/id970045029?ls=1&amp;mt=8"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Download on the App Store"
-        >
-          <ProxyImage
-            alt="Download on the App Store"
-            class="app-badge"
-            src="/app-store-black-sm.png"
-            loading="lazy"
-            :width="203"
-            :height="60"
-            sizes="100px"
-          />
-        </a>
-      </div>
-
-      <!-- Footer -->
-      <LazyMainFooter hydrate-on-visible class="thefooter" />
     </div>
   </div>
 </template>
 <script setup>
-import { explorePlaceLocation } from '~/composables/useExplorePlace'
 import { buildHead } from '~/composables/useBuildHead'
 import { useMiscStore } from '~/stores/misc'
 import { useAuthStore } from '~/stores/auth'
 import { useMobileStore } from '@/stores/mobile'
 import { useMessageStore } from '~/stores/message'
-import { useGroupStore } from '~/stores/group'
 import FreeglerPhotoGrid from '~/components/FreeglerPhotoGrid.vue'
 import ProxyImage from '~/components/ProxyImage.vue'
 import {
@@ -127,7 +119,6 @@ import {
 } from '#imports'
 import Api from '~/api'
 
-import PlaceAutocomplete from '~/components/PlaceAutocomplete.vue'
 import ExternalLink from '~/components/ExternalLink.vue'
 
 // Setup
@@ -138,7 +129,6 @@ const router = useRouter()
 const miscStore = useMiscStore()
 const mobileStore = useMobileStore()
 const messageStore = useMessageStore()
-const groupStore = useGroupStore()
 const userWatch = ref(null)
 const type = ref('landing')
 
@@ -156,14 +146,12 @@ const head = buildHead(
 
 useHead(head)
 
-// The landing data cascade: group list → message inbounds → message details.
+// The landing data cascade: message inbounds → message details.
 // On the web this is an SSR prefetch so the landing page arrives fully
 // rendered. In the app build (ssr: false) these used to be top-level awaits,
-// blocking the app's first paint on three sequential API round trips - even
+// blocking the app's first paint on sequential API round trips - even
 // for logged-in users, who are redirected to /browse and never see this data.
 async function fetchLandingData() {
-  await groupStore.fetch()
-
   try {
     const list = await messageStore.fetchInBounds(
       49.45,
@@ -252,25 +240,11 @@ async function clicked(button) {
   })
 }
 
-async function explorePlace(place) {
-  await api.bandit.chosen({
-    uid: 'landing',
-    variant: type.value,
-  })
-
-  await api.bandit.chosen({
-    uid: 'landing-button',
-    variant: type.value + '-place',
-  })
-
-  router.push(explorePlaceLocation(place))
-}
-
 // The landing and its buttons only count as shown when a logged-out visitor is looking at them.
 function recordLandingShown() {
   api.bandit.shown({ uid: 'landing', variant: type.value })
 
-  for (const button of ['give', 'ask', 'place']) {
+  for (const button of ['give', 'ask']) {
     api.bandit.shown({
       uid: 'landing-button',
       variant: type.value + '-' + button,
@@ -432,68 +406,6 @@ onBeforeUnmount(() => {
   justify-content: center;
   position: relative;
   top: -1px;
-}
-
-.browse-label {
-  font-size: 0.8rem;
-  font-weight: 500;
-  color: var(--color-gray-600);
-  margin: 0.75rem 0 0.4rem 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.3rem;
-}
-
-.browse-icon {
-  color: $color-success;
-  font-size: 0.85rem;
-}
-
-.browse-input {
-  :deep(label) {
-    display: none !important;
-  }
-
-  :deep(.autocomplete-wrap) {
-    border: 1px solid $color-gray--light !important;
-    border-radius: var(--radius-md, 0.5rem);
-  }
-
-  :deep(.autocomplete-wrap-focus) {
-    border-color: $color-success !important;
-    box-shadow: 0 0 0 2px rgba($color-success, 0.15);
-  }
-
-  :deep(.form-control) {
-    border: none !important;
-    padding: 0.6rem 0.75rem;
-    font-size: 0.9rem;
-    background: rgba(255, 255, 255, 0.9);
-    text-align: center;
-
-    &::placeholder {
-      color: $color-gray--normal;
-      text-align: center;
-    }
-
-    &:focus {
-      background: $color-white;
-      box-shadow: none;
-    }
-  }
-
-  :deep(.input-group-text),
-  :deep(.btn),
-  :deep(.autocomplete-clear) {
-    display: none !important;
-  }
-
-  @include media-breakpoint-up(md) {
-    max-width: 400px;
-    margin-left: auto;
-    margin-right: auto;
-  }
 }
 
 .photo-credit {

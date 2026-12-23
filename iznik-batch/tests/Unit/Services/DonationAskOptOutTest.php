@@ -2,13 +2,11 @@
 
 namespace Tests\Unit\Services;
 
-use App\Models\Membership;
 use App\Mail\Chat\ChatNotification;
 use App\Mail\Digest\UnifiedDigest;
 use App\Mail\Volunteering\VolunteeringDigestMail;
 use App\Models\ChatRoom;
 use App\Models\User;
-use App\Services\BirthdayService;
 use App\Services\DonationService;
 use App\Services\UnifiedDigestService;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +16,7 @@ use Tests\TestCase;
 /**
  * A donor can ask never to be asked to donate again (users.settings.nodonationasks), from
  * their own Settings or through support. That has to stop every donation ask we send by
- * email: the ask email itself, the birthday appeal, and the donate buttons that ride along
+ * email: the ask email itself and the donate buttons that ride along
  * in the digest, chat notification and volunteering digest.
  */
 class DonationAskOptOutTest extends TestCase
@@ -106,31 +104,6 @@ class DonationAskOptOutTest extends TestCase
             DB::table('users_donations_asks')->where('userid', $optedOut->id)->exists(),
             'a donor who asked not to be asked must not get the ask email'
         );
-    }
-
-    public function test_birthday_appeal_skips_opted_out_member(): void
-    {
-        $group = $this->createTestGroup();
-        DB::table('groups')->where('id', $group->id)->update([
-            'type' => 'Freegle',
-            'publish' => 1,
-            'onmap' => 1,
-            'founded' => now()->subYear()->format('Y-m-d H:i:s'),
-        ]);
-
-        $asked = $this->makeBirthdayRecipient([]);
-        $optedOut = $this->makeBirthdayRecipient(['nodonationasks' => TRUE]);
-
-        foreach ([$asked, $optedOut] as $user) {
-            DB::table('memberships')->insert([
-                'userid' => $user->id, 'groupid' => $group->id,
-                'role' => Membership::ROLE_MEMBER, 'collection' => 'Approved', 'rippled' => 0, 'added' => now(),
-            ]);
-        }
-
-        $count = (new BirthdayService())->sendBirthdayEmails(NULL, [$group->id], dryRun: TRUE);
-
-        $this->assertSame(1, $count, 'only the member who has not opted out gets the birthday appeal');
     }
 
     public function test_digest_has_no_donate_url_for_opted_out_member(): void
@@ -226,14 +199,11 @@ class DonationAskOptOutTest extends TestCase
 
     private function digestData(User $user): array
     {
-        $group = $this->createTestGroup();
-        $this->createMembership($user, $group);
         $poster = $this->createTestUser();
-        $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group, ['subject' => 'OFFER: Sofa (London)']);
+        $message = $this->createTestMessage($poster, ['subject' => 'OFFER: Sofa (London)']);
 
         $mail = new UnifiedDigest($user, collect([
-            ['message' => $message, 'postedToGroups' => [$group->id]],
+            ['message' => $message],
         ]), UnifiedDigestService::MODE_DAILY);
         $mail->build();
 
@@ -285,30 +255,10 @@ class DonationAskOptOutTest extends TestCase
         return $mail->render();
     }
 
-    /** A user who passes every birthday gate: consenting, active, contactable, no recent appeal. */
-    private function makeBirthdayRecipient(array $extraSettings): User
-    {
-        $user = $this->createTestUser();
-        $this->createTestUserEmail($user);
-        DB::table('users')->where('id', $user->id)->update([
-            'marketingconsent' => 1,
-            'bouncing' => 0,
-            'deleted' => NULL,
-            'onholidaytill' => NULL,
-            'lastaccess' => now(),
-            'settings' => json_encode(array_merge(['notifications' => ['email' => TRUE]], $extraSettings)),
-        ]);
-
-        return $user;
-    }
-
     /** A member who received someone's offer within yesterday-17:00 to today-17:00. */
     private function giveRecentlyReceivedItem(User $recipient): void
     {
         $sender = $this->createTestUser();
-        $group = $this->createTestGroup();
-        $this->createMembership($sender, $group);
-        $this->createMembership($recipient, $group);
 
         $message = \App\Models\Message::create([
             'type' => \App\Models\Message::TYPE_OFFER,
@@ -317,12 +267,7 @@ class DonationAskOptOutTest extends TestCase
             'source' => 'Platform',
             'date' => now()->subDays(5),
             'arrival' => now()->subDays(5),
-        ]);
-        \App\Models\MessageGroup::create([
-            'msgid' => $message->id,
-            'groupid' => $group->id,
-            'collection' => \App\Models\MessageGroup::COLLECTION_APPROVED,
-            'arrival' => now()->subDays(5),
+            'collection' => \App\Models\Message::COLLECTION_APPROVED,
         ]);
 
         $room = \App\Models\ChatRoom::create([

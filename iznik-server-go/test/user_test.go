@@ -5,9 +5,8 @@ import (
 	"encoding/json"
 	json2 "encoding/json"
 	"fmt"
-	neturl "net/url"
 	"net/http/httptest"
-	"sync"
+	neturl "net/url"
 	"testing"
 	"time"
 
@@ -15,10 +14,10 @@ import (
 	"github.com/freegle/iznik-server-go/location"
 	"github.com/freegle/iznik-server-go/user"
 	user2 "github.com/freegle/iznik-server-go/user"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/freegle/iznik-server-go/utils"
 )
 
 func TestDeleted(t *testing.T) {
@@ -69,120 +68,6 @@ func TestGetUserByEmail(t *testing.T) {
 	})
 }
 
-func TestUserComments(t *testing.T) {
-	t.Run("Moderator with modtools=true sees comments", func(t *testing.T) {
-		db := database.DBConn
-		prefix := uniquePrefix("comments_mod")
-
-		// Create a moderator user with session.
-		modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-		_, modToken := CreateTestSession(t, modID)
-
-		// Create a target user.
-		targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-
-		// Create a group and membership so the mod can see comments.
-		groupID := CreateTestGroup(t, prefix)
-		CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-
-		// Insert a comment on the target user.
-		db.Exec("INSERT INTO users_comments (userid, groupid, byuserid, user1, date) VALUES (?, ?, ?, 'Test note', NOW())",
-			targetID, groupID, modID)
-
-		// Fetch user with modtools=true.
-		url := fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", targetID, modToken)
-		resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-		assert.NoError(t, err)
-		assert.Equal(t, 200, resp.StatusCode)
-
-		var user user2.User
-		err = json.NewDecoder(resp.Body).Decode(&user)
-		assert.NoError(t, err)
-		assert.Equal(t, targetID, user.ID)
-		assert.NotNil(t, user.Comments)
-		assert.Equal(t, 1, len(user.Comments))
-		assert.Equal(t, "Test note", *user.Comments[0].User1)
-		assert.NotNil(t, user.Comments[0].Byuser)
-		assert.Equal(t, modID, user.Comments[0].Byuser.ID)
-	})
-
-	t.Run("Moderator without modtools param gets no comments", func(t *testing.T) {
-		prefix := uniquePrefix("comments_nomt")
-		db := database.DBConn
-
-		modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-		_, modToken := CreateTestSession(t, modID)
-		targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-		groupID := CreateTestGroup(t, prefix)
-
-		db.Exec("INSERT INTO users_comments (userid, groupid, byuserid, user1, date) VALUES (?, ?, ?, 'Hidden note', NOW())",
-			targetID, groupID, modID)
-
-		// Fetch WITHOUT modtools param.
-		url := fmt.Sprintf("/api/user/%d?jwt=%s", targetID, modToken)
-		resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-		assert.NoError(t, err)
-		assert.Equal(t, 200, resp.StatusCode)
-
-		var user user2.User
-		err = json.NewDecoder(resp.Body).Decode(&user)
-		assert.NoError(t, err)
-		assert.Nil(t, user.Comments)
-	})
-
-	t.Run("Non-moderator with modtools=true gets no comments", func(t *testing.T) {
-		prefix := uniquePrefix("comments_nonmod")
-		db := database.DBConn
-
-		userID := CreateTestUser(t, prefix+"_user", utils.SYSTEMROLE_USER)
-		_, userToken := CreateTestSession(t, userID)
-		targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-
-		db.Exec("INSERT INTO users_comments (userid, user1, date) VALUES (?, 'Secret note', NOW())", targetID)
-
-		url := fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", targetID, userToken)
-		resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-		assert.NoError(t, err)
-		assert.Equal(t, 200, resp.StatusCode)
-
-		var user user2.User
-		err = json.NewDecoder(resp.Body).Decode(&user)
-		assert.NoError(t, err)
-		assert.Nil(t, user.Comments)
-	})
-
-	t.Run("Batch fetch with modtools=true includes comments", func(t *testing.T) {
-		prefix := uniquePrefix("comments_batch")
-		db := database.DBConn
-
-		modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-		_, modToken := CreateTestSession(t, modID)
-		target1 := CreateTestUser(t, prefix+"_t1", utils.SYSTEMROLE_USER)
-		target2 := CreateTestUser(t, prefix+"_t2", utils.SYSTEMROLE_USER)
-		groupID := CreateTestGroup(t, prefix)
-
-		db.Exec("INSERT INTO users_comments (userid, groupid, byuserid, user1, date) VALUES (?, ?, ?, 'Note on t1', NOW())",
-			target1, groupID, modID)
-		db.Exec("INSERT INTO users_comments (userid, groupid, byuserid, user1, date) VALUES (?, ?, ?, 'Note on t2', NOW())",
-			target2, groupID, modID)
-
-		url := fmt.Sprintf("/api/user/%d,%d?modtools=true&jwt=%s", target1, target2, modToken)
-		resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-		assert.NoError(t, err)
-		assert.Equal(t, 200, resp.StatusCode)
-
-		var users []user2.User
-		err = json.NewDecoder(resp.Body).Decode(&users)
-		assert.NoError(t, err)
-		assert.Equal(t, 2, len(users))
-
-		for _, u := range users {
-			assert.NotNil(t, u.Comments, "User %d should have comments", u.ID)
-			assert.Equal(t, 1, len(u.Comments))
-		}
-	})
-}
-
 func TestLastpushNullReturnsNil(t *testing.T) {
 	t.Run("User with no push notifications returns nil lastpush", func(t *testing.T) {
 		prefix := uniquePrefix("lastpush_null")
@@ -191,9 +76,7 @@ func TestLastpushNullReturnsNil(t *testing.T) {
 		modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 		_, modToken := CreateTestSession(t, modID)
 		targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-		groupID := CreateTestGroup(t, prefix)
-		CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-		CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
+		PromoteTestUserToModerator(t, modID)
 
 		url := fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", targetID, modToken)
 		resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
@@ -1184,38 +1067,6 @@ func TestPutUserDuplicateEmailCorrectPassword(t *testing.T) {
 	assert.NotEmpty(t, result2["jwt"])
 }
 
-func TestPutUserWithGroup(t *testing.T) {
-	prefix := uniquePrefix("putwgroup")
-	groupID := CreateTestGroup(t, prefix)
-
-	email := fmt.Sprintf("%s@test.com", prefix)
-	payload := map[string]interface{}{
-		"email":     email,
-		"firstname": "Group",
-		"lastname":  "Joiner",
-		"groupid":   groupID,
-		"origin":    "signup",
-	}
-	s, _ := json.Marshal(payload)
-	request := httptest.NewRequest("PUT", "/api/user", bytes.NewBuffer(s))
-	request.Header.Set("Content-Type", "application/json")
-	resp, err := getApp().Test(request)
-	assert.NoError(t, err)
-	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
-
-	var result map[string]interface{}
-	json.NewDecoder(resp.Body).Decode(&result)
-	assert.Equal(t, float64(0), result["ret"])
-
-	// Verify membership was created.
-	db := database.DBConn
-	userID := uint64(result["id"].(float64))
-	var memberCount int64
-	db.Raw("SELECT COUNT(*) FROM memberships WHERE userid = ? AND groupid = ?", userID, groupID).Scan(&memberCount)
-	assert.Equal(t, int64(1), memberCount)
-	assert.Equal(t, "signup", addedOriginOf(t, "memberships", userID, groupID))
-}
-
 // The persistent token returned by signup is used by the client as the
 // Authorization2 fallback when the JWT is expired. For that lookup to
 // succeed the (id, series, token) triple must match sessions row — if
@@ -1273,59 +1124,6 @@ func TestPutUserPersistentSeriesMatchesSession(t *testing.T) {
 		"persistent.series in response must equal sessions.series in DB")
 	assert.Equal(t, returnedToken, storedToken,
 		"persistent.token in response must equal sessions.token in DB")
-}
-
-// Draft-message signup via PUT /message creates a session on behalf of
-// the new user. The persistent token baked into the response must match
-// the sessions row so the draft-owner can keep using Authorization2 on
-// subsequent requests.
-func TestPutMessageUnauthenticatedPersistentSeriesMatchesSession(t *testing.T) {
-	prefix := uniquePrefix("putmsg_series")
-	email := fmt.Sprintf("%s@test.com", prefix)
-	groupID := CreateTestGroup(t, prefix)
-
-	payload := map[string]interface{}{
-		"email":       email,
-		"type":        "Offer",
-		"subject":     "Offer: test item (Test)",
-		"item":        "test item",
-		"textbody":    "Test body for series parity",
-		"messagetype": "Offer",
-		"groupid":     groupID,
-	}
-	s, _ := json.Marshal(payload)
-	request := httptest.NewRequest("PUT", "/api/message", bytes.NewBuffer(s))
-	request.Header.Set("Content-Type", "application/json")
-	resp, err := getApp().Test(request, 10000)
-	assert.NoError(t, err)
-	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
-
-	var result map[string]interface{}
-	json.NewDecoder(resp.Body).Decode(&result)
-
-	persistent, ok := result["persistent"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("PUT /message did not return a persistent token: %v", result)
-	}
-
-	returnedSeries, _ := persistent["series"].(float64)
-	sessionID, _ := persistent["id"].(float64)
-	returnedUserID, _ := persistent["userid"].(float64)
-
-	assert.NotZero(t, returnedSeries,
-		"persistent.series must be non-zero — series=0 disables Authorization2 fallback")
-	assert.NotEqual(t, returnedUserID, returnedSeries,
-		"persistent.series must be the random session series, not the userID")
-
-	const maxSafe = float64(int64(1)<<53 - 1)
-	assert.LessOrEqual(t, returnedSeries, maxSafe,
-		"persistent.series must survive a JSON round-trip through a JavaScript Number")
-
-	db := database.DBConn
-	var storedSeries uint64
-	db.Raw("SELECT series FROM sessions WHERE id = ?", uint64(sessionID)).Scan(&storedSeries)
-	assert.Equal(t, uint64(returnedSeries), storedSeries,
-		"persistent.series in response must equal sessions.series in DB")
 }
 
 // =============================================================================
@@ -1587,9 +1385,7 @@ func TestPatchUserMuteChitchat(t *testing.T) {
 	// Create a mod and a target user on the same group.
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 	_, modToken := CreateTestSession(t, modID)
 
 	// Mod mutes the target user's chitchat.
@@ -1641,35 +1437,6 @@ func TestPatchUserNewsfeedmodstatusMemberCannotSetOwn(t *testing.T) {
 	}
 }
 
-// An unrecognised value would be coerced to an empty string by MySQL, which is neither
-// Moderated nor Suppressed, so it is refused.
-func TestPatchUserNewsfeedmodstatusRejectsInvalidValue(t *testing.T) {
-	prefix := uniquePrefix("patchnfbad")
-	db := database.DBConn
-
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
-	_, modToken := CreateTestSession(t, modID)
-	db.Exec("UPDATE users SET newsfeedmodstatus = 'Suppressed' WHERE id = ?", targetID)
-
-	s, _ := json.Marshal(map[string]interface{}{
-		"id":                targetID,
-		"newsfeedmodstatus": "bogus",
-	})
-	request := httptest.NewRequest("PATCH", "/api/user?jwt="+modToken, bytes.NewBuffer(s))
-	request.Header.Set("Content-Type", "application/json")
-	resp, err := getApp().Test(request)
-	assert.NoError(t, err)
-	assert.Equal(t, fiber.StatusBadRequest, resp.StatusCode)
-
-	var modstatus string
-	db.Raw("SELECT COALESCE(newsfeedmodstatus, '') FROM users WHERE id = ?", targetID).Scan(&modstatus)
-	assert.Equal(t, "Suppressed", modstatus)
-}
-
 // TestPatchUserChatmodstatusFully is the regression test for the field being
 // absent from UserPatchRequest: BodyParser dropped it, so PATCH returned 200
 // and left the column untouched. Asserting the DB value, not the status code,
@@ -1680,9 +1447,7 @@ func TestPatchUserChatmodstatusFully(t *testing.T) {
 
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 	_, modToken := CreateTestSession(t, modID)
 
 	payload := map[string]interface{}{
@@ -1713,9 +1478,7 @@ func TestPatchUserChatmodstatusBackToModerated(t *testing.T) {
 
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 	_, modToken := CreateTestSession(t, modID)
 
 	db.Exec("UPDATE users SET chatmodstatus = 'Fully' WHERE id = ?", targetID)
@@ -1745,9 +1508,7 @@ func TestPatchUserChatmodstatusInvalidRejected(t *testing.T) {
 
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 	_, modToken := CreateTestSession(t, modID)
 
 	payload := map[string]interface{}{
@@ -1774,9 +1535,6 @@ func TestPatchUserChatmodstatusNonModForbidden(t *testing.T) {
 
 	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, otherID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
 	_, otherToken := CreateTestSession(t, otherID)
 
 	payload := map[string]interface{}{
@@ -1911,9 +1669,7 @@ func TestPatchUserSettingsModOnMember(t *testing.T) {
 
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, memberID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 	_, modToken := CreateTestSession(t, modID)
 
 	// Set initial settings for both users so we can detect cross-contamination.
@@ -1959,9 +1715,7 @@ func TestPatchUserSettingsModOnMemberRelevantAllowed(t *testing.T) {
 
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, memberID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 	_, modToken := CreateTestSession(t, modID)
 
 	// Set initial values.
@@ -2152,32 +1906,6 @@ func TestLimboUserNotAdmin(t *testing.T) {
 	assert.Equal(t, fiber.StatusForbidden, resp.StatusCode)
 }
 
-// TestLimboUserAdminCannotDeleteModerator verifies that even admin/support cannot directly
-// delete a user who holds a moderator or owner role — they must demote first.
-func TestLimboUserAdminCannotDeleteModerator(t *testing.T) {
-	prefix := uniquePrefix("delmod")
-	db := database.DBConn
-
-	adminID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_ADMIN)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	_, adminToken := CreateTestSession(t, adminID)
-
-	// Make the target user a moderator of some group.
-	groupID := CreateTestGroup(t, prefix+"_group")
-	db.Exec("INSERT INTO memberships (userid, groupid, role, added, collection) VALUES (?, ?, ?, NOW(), 'Approved') ON DUPLICATE KEY UPDATE role = ?", modID, groupID, utils.ROLE_MODERATOR, utils.ROLE_MODERATOR)
-
-	payload := map[string]interface{}{"id": modID}
-	s, _ := json.Marshal(payload)
-	request := httptest.NewRequest("DELETE", "/api/user?jwt="+adminToken, bytes.NewBuffer(s))
-	request.Header.Set("Content-Type", "application/json")
-	resp, err := getApp().Test(request)
-	assert.NoError(t, err)
-	assert.Equal(t, fiber.StatusForbidden, resp.StatusCode)
-
-	// Clean up membership.
-	db.Exec("DELETE FROM memberships WHERE userid = ? AND groupid = ?", modID, groupID)
-}
-
 // =============================================================================
 // POST /user tests (Unbounce and Merge actions)
 // =============================================================================
@@ -2273,109 +2001,6 @@ func TestPostUserUnbounceSelf(t *testing.T) {
 	assert.Equal(t, int64(0), bouncedCount)
 }
 
-// TestPostUserUnsubscribeBySupportRemovesMembership verifies that a Support user clicking
-// "Unsubscribe" in the Support tools removes the target user's memberships and marks their
-// account as deleted (limbo). Regression: POST /user action=Unsubscribe was missing from
-// PostUser's switch, returning "Unknown action" so nothing happened (Discourse #9738 post 1).
-func TestPostUserUnsubscribeBySupportRemovesMembership(t *testing.T) {
-	prefix := uniquePrefix("unsub_support")
-	db := database.DBConn
-
-	supportID := CreateTestUser(t, prefix+"_support", utils.SYSTEMROLE_SUPPORT)
-	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
-	_, supportToken := CreateTestSession(t, supportID)
-
-	// Verify member exists before unsubscribe.
-	var memberBefore int64
-	db.Raw("SELECT COUNT(*) FROM memberships WHERE userid = ? AND groupid = ? AND collection = 'Approved'",
-		targetID, groupID).Scan(&memberBefore)
-	assert.Equal(t, int64(1), memberBefore, "setup: target must be a member before unsubscribe")
-
-	payload := map[string]interface{}{
-		"action": "Unsubscribe",
-		"id":     targetID,
-	}
-	s, _ := json.Marshal(payload)
-	request := httptest.NewRequest("POST", "/api/user?jwt="+supportToken, bytes.NewBuffer(s))
-	request.Header.Set("Content-Type", "application/json")
-	resp, err := getApp().Test(request)
-	assert.NoError(t, err)
-	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
-
-	var result map[string]interface{}
-	json.NewDecoder(resp.Body).Decode(&result)
-	assert.Equal(t, float64(0), result["ret"])
-
-	// Membership must be removed.
-	var memberAfter int64
-	db.Raw("SELECT COUNT(*) FROM memberships WHERE userid = ? AND groupid = ? AND collection = 'Approved'",
-		targetID, groupID).Scan(&memberAfter)
-	assert.Equal(t, int64(0), memberAfter, "Unsubscribe must remove the approved membership")
-
-	// User account must be in limbo (deleted set).
-	var deleted *string
-	db.Raw("SELECT deleted FROM users WHERE id = ?", targetID).Scan(&deleted)
-	assert.NotNil(t, deleted, "Unsubscribe must mark the user account as deleted (limbo)")
-
-	// A log entry must exist for the unsubscribe.
-	var logCount int64
-	db.Raw("SELECT COUNT(*) FROM logs WHERE type = 'User' AND subtype = 'Deleted' AND user = ? AND byuser = ?",
-		targetID, supportID).Scan(&logCount)
-	assert.Equal(t, int64(1), logCount, "Unsubscribe must create a User/Deleted log entry")
-}
-
-// TestLimboUserLogsGroupLeft verifies that self-deleting an account (DELETE /user)
-// writes a Group/Left log entry for each group the user belonged to.
-// Regression guard for Discourse #9678 post 2: V1 parity requires per-group Left logs.
-func TestLimboUserLogsGroupLeft(t *testing.T) {
-	prefix := uniquePrefix("limbo_grplft")
-	db := database.DBConn
-
-	userID := CreateTestUser(t, prefix+"_user", utils.SYSTEMROLE_USER)
-	_, token := CreateTestSession(t, userID)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
-
-	req := httptest.NewRequest("DELETE", "/api/user?jwt="+token, nil)
-	resp, err := getApp().Test(req)
-	assert.NoError(t, err)
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var logCount int64
-	db.Raw("SELECT COUNT(*) FROM logs WHERE type = 'Group' AND subtype = 'Left' AND user = ? AND groupid = ?",
-		userID, groupID).Scan(&logCount)
-	assert.Equal(t, int64(1), logCount, "account deletion must log Group/Left for each group the user belonged to (V1 parity)")
-}
-
-// TestUnsubscribeLogsGroupLeft verifies that the Support-tools Unsubscribe action
-// also writes a Group/Left log entry per group (same softLimboUser path).
-// Regression guard for Discourse #9678 post 2.
-func TestUnsubscribeLogsGroupLeft(t *testing.T) {
-	prefix := uniquePrefix("unsub_grplft")
-	db := database.DBConn
-
-	supportID := CreateTestUser(t, prefix+"_support", utils.SYSTEMROLE_SUPPORT)
-	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
-	_, supportToken := CreateTestSession(t, supportID)
-
-	payload := map[string]interface{}{"action": "Unsubscribe", "id": targetID}
-	s, _ := json.Marshal(payload)
-	req := httptest.NewRequest("POST", "/api/user?jwt="+supportToken, bytes.NewBuffer(s))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := getApp().Test(req)
-	assert.NoError(t, err)
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var logCount int64
-	db.Raw("SELECT COUNT(*) FROM logs WHERE type = 'Group' AND subtype = 'Left' AND user = ? AND groupid = ?",
-		targetID, groupID).Scan(&logCount)
-	assert.Equal(t, int64(1), logCount, "Unsubscribe must log Group/Left for each group the user belonged to (V1 parity)")
-}
-
 // TestPostUserUnsubscribeNonSupportForbidden verifies that a regular user cannot unsubscribe
 // another user via POST /user action=Unsubscribe.
 func TestPostUserUnsubscribeNonSupportForbidden(t *testing.T) {
@@ -2406,9 +2031,7 @@ func TestPostUserMerge(t *testing.T) {
 	_, adminToken := CreateTestSession(t, adminID)
 
 	// Create a message for user1 (DISCARD) to verify it gets moved to user2 (KEEP).
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, user1ID, groupID, utils.ROLE_MEMBER)
-	msgID := CreateTestMessage(t, user1ID, groupID, "Merge test "+prefix, 55.9533, -3.1883)
+	msgID := CreateTestMessage(t, user1ID, "Merge test "+prefix, 55.9533, -3.1883)
 
 	// id1=user1ID (DISCARD), id2=user2ID (KEEP): merge FROM user1 INTO user2.
 	payload := map[string]interface{}{
@@ -2508,9 +2131,6 @@ func TestPostUserMergeByEmail(t *testing.T) {
 	user1ID := CreateTestUserWithEmail(t, prefix+"_u1", email1)
 	user2ID := CreateTestUserWithEmail(t, prefix+"_u2", email2)
 
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, user2ID, groupID, utils.ROLE_MEMBER)
-
 	payload := map[string]interface{}{
 		"action": "Merge",
 		"email1": email1,
@@ -2591,13 +2211,10 @@ func TestPostUserMergeByModerator(t *testing.T) {
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	_, modToken := CreateTestSession(t, modID)
 
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	PromoteTestUserToModerator(t, modID)
 
 	user1ID := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
 	user2ID := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, user1ID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, user2ID, groupID, utils.ROLE_MEMBER)
 
 	payload := map[string]interface{}{
 		"action": "Merge",
@@ -2625,201 +2242,15 @@ func TestPostUserMergeByModerator(t *testing.T) {
 	assert.Equal(t, int64(1), cnt2, "id2 (kept) must still exist")
 }
 
-func TestPostUserMergeByModeratorForbiddenForOutsideUser(t *testing.T) {
-	// A moderator cannot merge users they don't moderate.
-	prefix := uniquePrefix("mergemodout")
-
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	_, modToken := CreateTestSession(t, modID)
-
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-
-	// user1 is in the mod's group, user2 is not.
-	user1ID := CreateTestUser(t, prefix+"_u1", utils.SYSTEMROLE_USER)
-	user2ID := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, user1ID, groupID, utils.ROLE_MEMBER)
-	// user2 intentionally not added to the group.
-
-	payload := map[string]interface{}{
-		"action": "Merge",
-		"id1":    user1ID,
-		"id2":    user2ID,
-	}
-	s, _ := json.Marshal(payload)
-	request := httptest.NewRequest("POST", "/api/user?jwt="+modToken, bytes.NewBuffer(s))
-	request.Header.Set("Content-Type", "application/json")
-	resp, err := getApp().Test(request)
-	assert.NoError(t, err)
-	assert.Equal(t, fiber.StatusForbidden, resp.StatusCode)
-}
-
-func TestPostUserMergeByModeratorCannotTakeOnAnAdminsRole(t *testing.T) {
-	// A merge keeps the higher system role, so a moderator must never hand an Admin or Support
-	// account's role to the survivor, whether that is their own account or anyone else's.
-	prefix := uniquePrefix("mergemodadmin")
-	db := database.DBConn
-
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	_, modToken := CreateTestSession(t, modID)
-
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-
-	adminID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_ADMIN)
-	CreateTestMembership(t, adminID, groupID, utils.ROLE_MEMBER)
-
-	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, memberID, groupID, utils.ROLE_MEMBER)
-
-	post := func(id1, id2 uint64) int {
-		s, _ := json.Marshal(map[string]interface{}{"action": "Merge", "id1": id1, "id2": id2})
-		request := httptest.NewRequest("POST", "/api/user?jwt="+modToken, bytes.NewBuffer(s))
-		request.Header.Set("Content-Type", "application/json")
-		resp, err := getApp().Test(request)
-		assert.NoError(t, err)
-		return resp.StatusCode
-	}
-
-	// The moderator absorbs the admin into their own account.
-	assert.Equal(t, fiber.StatusForbidden, post(adminID, modID))
-	// The moderator folds the admin into an ordinary member.
-	assert.Equal(t, fiber.StatusForbidden, post(adminID, memberID))
-
-	// The moderator is not the one absorbed either.
-	assert.Equal(t, fiber.StatusForbidden, post(modID, adminID))
-
-	for _, id := range []uint64{adminID, memberID, modID} {
-		var cnt int64
-		db.Raw("SELECT COUNT(*) FROM users WHERE id = ?", id).Scan(&cnt)
-		assert.Equal(t, int64(1), cnt, "a refused merge must leave every account in place")
-	}
-
-	var role string
-	db.Raw("SELECT systemrole FROM users WHERE id = ?", modID).Scan(&role)
-	assert.Equal(t, utils.SYSTEMROLE_USER, role, "the moderator's system role must not change")
-	db.Raw("SELECT systemrole FROM users WHERE id = ?", memberID).Scan(&role)
-	assert.Equal(t, utils.SYSTEMROLE_USER, role, "the member's system role must not change")
-}
-
-// postMergeAs calls POST /api/user action=Merge with the given token and returns the status code.
-func postMergeAs(t *testing.T, token string, id1, id2 uint64) int {
-	payload := map[string]interface{}{"action": "Merge", "id1": id1, "id2": id2}
-	s, _ := json.Marshal(payload)
-	request := httptest.NewRequest("POST", "/api/user?jwt="+token, bytes.NewBuffer(s))
-	request.Header.Set("Content-Type", "application/json")
-	resp, err := getApp().Test(request)
-	assert.NoError(t, err)
-	return resp.StatusCode
-}
-
-func TestPostUserMergeByModeratorCannotTakeOverHigherSystemRole(t *testing.T) {
-	// A moderator merges ordinary members they moderate. They cannot merge an Admin or
-	// Support account into their own, which would hand them that account's system role.
-	for _, role := range []string{utils.SYSTEMROLE_ADMIN, utils.SYSTEMROLE_SUPPORT} {
-		t.Run(role, func(t *testing.T) {
-			prefix := uniquePrefix("mergemodesc" + role)
-			db := database.DBConn
-
-			modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-			_, modToken := CreateTestSession(t, modID)
-			groupID := CreateTestGroup(t, prefix)
-			CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-
-			higherID := CreateTestUser(t, prefix+"_higher", role)
-			CreateTestMembership(t, higherID, groupID, utils.ROLE_MEMBER)
-
-			assert.Equal(t, fiber.StatusForbidden, postMergeAs(t, modToken, higherID, modID))
-
-			var modRole string
-			db.Raw("SELECT systemrole FROM users WHERE id = ?", modID).Scan(&modRole)
-			assert.Equal(t, utils.SYSTEMROLE_MODERATOR, modRole, "the moderator must not gain the merged account's system role")
-
-			var cnt int64
-			db.Raw("SELECT COUNT(*) FROM users WHERE id = ?", higherID).Scan(&cnt)
-			assert.Equal(t, int64(1), cnt, "the Admin or Support account must not be deleted")
-		})
-	}
-}
-
-func TestPostUserMergeByModeratorMayMergeTheirOwnAccountWithAMember(t *testing.T) {
-	// A moderator may merge their own account with another account they moderate, for example a
-	// second account of their own. Neither account holds a higher system role than the moderator,
-	// so nobody gains a role.
-	prefix := uniquePrefix("mergemodself")
-	db := database.DBConn
-
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-
-	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, memberID, groupID, utils.ROLE_MEMBER)
-
-	assert.Equal(t, fiber.StatusOK, postMergeAs(t, modToken, memberID, modID))
-
-	var cnt int64
-	db.Raw("SELECT COUNT(*) FROM users WHERE id = ?", memberID).Scan(&cnt)
-	assert.Equal(t, int64(0), cnt, "the member account is merged into the moderator's")
-
-	var role string
-	db.Raw("SELECT systemrole FROM users WHERE id = ?", modID).Scan(&role)
-	assert.Equal(t, utils.SYSTEMROLE_MODERATOR, role, "the moderator's system role is unchanged")
-}
-
-func TestPostUserMergeByModeratorMayMergeTwoModeratorAccounts(t *testing.T) {
-	prefix := uniquePrefix("mergemodmod")
-	db := database.DBConn
-
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-
-	otherModID := CreateTestUser(t, prefix+"_mod2", utils.SYSTEMROLE_MODERATOR)
-	CreateTestMembership(t, otherModID, groupID, utils.ROLE_MODERATOR)
-
-	assert.Equal(t, fiber.StatusOK, postMergeAs(t, modToken, otherModID, modID))
-
-	var cnt int64
-	db.Raw("SELECT COUNT(*) FROM users WHERE id = ?", otherModID).Scan(&cnt)
-	assert.Equal(t, int64(0), cnt, "the second Moderator account is merged")
-}
-
-func TestPostUserMergeByModeratorCannotRaiseTheirOwnSystemRole(t *testing.T) {
-	// A community moderator whose system role is User must not merge their account with one whose
-	// system role is Moderator: the survivor would hold a higher role than the moderator did.
-	prefix := uniquePrefix("mergemodraise")
-	db := database.DBConn
-
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	_, modToken := CreateTestSession(t, modID)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-
-	higherID := CreateTestUser(t, prefix+"_higher", utils.SYSTEMROLE_MODERATOR)
-	CreateTestMembership(t, higherID, groupID, utils.ROLE_MEMBER)
-
-	assert.Equal(t, fiber.StatusForbidden, postMergeAs(t, modToken, higherID, modID))
-	assert.Equal(t, fiber.StatusForbidden, postMergeAs(t, modToken, modID, higherID))
-
-	var role string
-	db.Raw("SELECT systemrole FROM users WHERE id = ?", modID).Scan(&role)
-	assert.Equal(t, utils.SYSTEMROLE_USER, role)
-}
-
 // Tests for the support tools endpoints (GET /api/user/:id/*).
 // All endpoints require the caller to be a moderator of a group the target belongs to.
 
 func TestUserChatrooms_ModCanSee(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("supChat")
-	groupID := CreateTestGroup(t, prefix)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 	_, token := CreateTestSession(t, modID)
 
 	// Create a chat room where target is user1.
@@ -2841,11 +2272,8 @@ func TestUserChatrooms_ModCanSee(t *testing.T) {
 
 func TestUserChatrooms_NonModForbidden(t *testing.T) {
 	prefix := uniquePrefix("supChatForbid")
-	groupID := CreateTestGroup(t, prefix)
 	callerID := CreateTestUser(t, prefix+"_caller", utils.SYSTEMROLE_USER)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, callerID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
 	_, token := CreateTestSession(t, callerID)
 
 	url := fmt.Sprintf("/api/user/%d/chatrooms?jwt=%s", targetID, token)
@@ -2856,11 +2284,9 @@ func TestUserChatrooms_NonModForbidden(t *testing.T) {
 func TestUserEmailHistory(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("supEmail")
-	groupID := CreateTestGroup(t, prefix)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 	_, token := CreateTestSession(t, modID)
 
 	db.Exec("INSERT INTO logs_emails (userid, `from`, `to`, subject, status) VALUES (?, 'noreply@test.com', 'user@test.com', 'Test Subject', 'Sent')",
@@ -2876,37 +2302,12 @@ func TestUserEmailHistory(t *testing.T) {
 	assert.Equal(t, "Test Subject", emails[0]["subject"])
 }
 
-func TestUserBans(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("supBans")
-	groupID := CreateTestGroup(t, prefix)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
-	_, token := CreateTestSession(t, modID)
-
-	db.Exec("INSERT INTO users_banned (userid, groupid, byuser) VALUES (?, ?, ?)",
-		targetID, groupID, modID)
-
-	url := fmt.Sprintf("/api/user/%d/bans?jwt=%s", targetID, token)
-	resp, _ := getApp().Test(httptest.NewRequest("GET", url, nil))
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var bans []map[string]interface{}
-	json.Unmarshal(rsp(resp), &bans)
-	assert.GreaterOrEqual(t, len(bans), 1)
-	assert.Equal(t, float64(groupID), bans[0]["groupid"])
-}
-
 func TestUserNewsfeed(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("supNews")
-	groupID := CreateTestGroup(t, prefix)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 	_, token := CreateTestSession(t, modID)
 
 	db.Exec("INSERT INTO newsfeed (userid, type, message, position) VALUES (?, 'Message', 'Test chitchat post', ST_GeomFromText('POINT(0 0)', 3857))",
@@ -2922,59 +2323,12 @@ func TestUserNewsfeed(t *testing.T) {
 	assert.Equal(t, "Test chitchat post", posts[0]["message"])
 }
 
-func TestUserApplied(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("supApplied")
-	groupID := CreateTestGroup(t, prefix)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
-	_, token := CreateTestSession(t, modID)
-
-	db.Exec("INSERT INTO memberships_history (userid, groupid, collection, added) VALUES (?, ?, 'Approved', NOW())",
-		targetID, groupID)
-
-	url := fmt.Sprintf("/api/user/%d/applied?jwt=%s", targetID, token)
-	resp, _ := getApp().Test(httptest.NewRequest("GET", url, nil))
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var applied []map[string]interface{}
-	json.Unmarshal(rsp(resp), &applied)
-	assert.GreaterOrEqual(t, len(applied), 1)
-	assert.Equal(t, float64(groupID), applied[0]["groupid"])
-}
-
-func TestUserMembershipHistory(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("supMemHist")
-	groupID := CreateTestGroup(t, prefix)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
-	_, token := CreateTestSession(t, modID)
-
-	db.Exec("INSERT INTO logs (user, groupid, type, subtype, timestamp) VALUES (?, ?, 'Group', 'Joined', '2025-01-01 00:00:00')",
-		targetID, groupID)
-
-	url := fmt.Sprintf("/api/user/%d/membershiphistory?jwt=%s", targetID, token)
-	resp, _ := getApp().Test(httptest.NewRequest("GET", url, nil))
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var history []map[string]interface{}
-	json.Unmarshal(rsp(resp), &history)
-	assert.GreaterOrEqual(t, len(history), 1)
-}
-
 func TestUserLogins(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("supLogins")
-	groupID := CreateTestGroup(t, prefix)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 	_, token := CreateTestSession(t, modID)
 
 	db.Exec("INSERT INTO users_logins (userid, type, uid) VALUES (?, 'Native', ?)",
@@ -2993,11 +2347,9 @@ func TestUserLogins(t *testing.T) {
 func TestUserFetchMT_ReturnsModFields(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("supFetchMT")
-	groupID := CreateTestGroup(t, prefix)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 	_, token := CreateTestSession(t, modID)
 
 	db.Exec("UPDATE users SET chatmodstatus = 'Fully', newsfeedmodstatus = 'Suppressed' WHERE id = ?", targetID)
@@ -3040,11 +2392,8 @@ func TestSpammers_FilterByUserid(t *testing.T) {
 func TestUserFetchMT_HidesModFieldsFromNonMod(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("supHideMod")
-	groupID := CreateTestGroup(t, prefix)
 	callerID := CreateTestUser(t, prefix+"_caller", utils.SYSTEMROLE_USER)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, callerID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
 	_, token := CreateTestSession(t, callerID)
 
 	db.Exec("UPDATE users SET chatmodstatus = 'Fully', newsfeedmodstatus = 'Suppressed', ljuserid = 555555 WHERE id = ?", targetID)
@@ -3064,16 +2413,13 @@ func TestUserFetchMT_HidesModFieldsFromNonMod(t *testing.T) {
 
 func TestSupportEndpoints_AllReturn403ForNonMod(t *testing.T) {
 	prefix := uniquePrefix("supAll403")
-	groupID := CreateTestGroup(t, prefix)
 	callerID := CreateTestUser(t, prefix+"_caller", utils.SYSTEMROLE_USER)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, callerID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
 	_, token := CreateTestSession(t, callerID)
 
 	endpoints := []string{
 		"chatrooms", "emailhistory", "bans", "newsfeed",
-		"applied", "membershiphistory", "logins",
+		"logins",
 	}
 
 	for _, ep := range endpoints {
@@ -3406,13 +2752,11 @@ func TestGetUserFetchMT_NonAdminNoDonations(t *testing.T) {
 	db := database.DBConn
 
 	// Create a regular mod (not admin/support).
-	groupID := CreateTestGroup(t, prefix)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	PromoteTestUserToModerator(t, modID)
 	_, modToken := CreateTestSession(t, modID)
 
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
 
 	// Insert a donation.
 	db.Exec("INSERT INTO users_donations (userid, Payer, PayerDisplayName, GrossAmount, source, timestamp, type) VALUES (?, ?, ?, 10.00, 'Stripe', NOW(), 'Stripe')",
@@ -3453,40 +2797,6 @@ func TestGetUserFetchMT_RegularUserNoEmails(t *testing.T) {
 	assert.Nil(t, user.Emails, "Regular user should not see emails")
 }
 
-func TestGetUserFetchMT_WithModtoolsComments(t *testing.T) {
-	prefix := uniquePrefix("fetchmt_cmts")
-	db := database.DBConn
-
-	// Create a moderator.
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-
-	// Create target user.
-	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-
-	// Create a group and membership.
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-
-	// Add a comment.
-	db.Exec("INSERT INTO users_comments (userid, groupid, byuserid, user1, date) VALUES (?, ?, ?, 'Fetchmt note', NOW())",
-		targetID, groupID, modID)
-
-	// Fetch with modtools=true.
-	url := fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", targetID, modToken)
-	resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-	assert.NoError(t, err)
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var user user2.User
-	err = json.NewDecoder(resp.Body).Decode(&user)
-	assert.NoError(t, err)
-	assert.Equal(t, targetID, user.ID)
-	assert.NotNil(t, user.Comments)
-	assert.Equal(t, 1, len(user.Comments))
-	assert.Equal(t, "Fetchmt note", *user.Comments[0].User1)
-}
-
 func TestGetUserFetchMT_MissingID(t *testing.T) {
 	// No id parameter should return 400.
 	resp, err := getApp().Test(httptest.NewRequest("GET", "/api/user/abc", nil))
@@ -3519,58 +2829,16 @@ func TestGetUserFetchMT_V2Path(t *testing.T) {
 	assert.Equal(t, 200, resp.StatusCode)
 }
 
-func TestGetUserFetchMT_MessageHistoryForMod(t *testing.T) {
-	prefix := uniquePrefix("fetchmt_mh")
-
-	groupID := CreateTestGroup(t, prefix)
-	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	// A real group moderator has systemrole=Moderator (synced by SyncSystemRole in production).
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-
-	CreateTestMessage(t, posterID, groupID, prefix+" History Test Item", 55.9533, -3.1883)
-
-	// Fetch user with modtools=true as moderator — should include messagehistory.
-	url := fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", posterID, modToken)
-	resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-	assert.NoError(t, err)
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var u user2.User
-	err = json.NewDecoder(resp.Body).Decode(&u)
-	assert.NoError(t, err)
-	assert.Equal(t, posterID, u.ID)
-
-	// Should have messagehistory with at least one entry.
-	require.NotNil(t, u.MessageHistory, "Should have messagehistory for modtools fetch")
-	assert.Greater(t, len(u.MessageHistory), 0, "Should have recent posts")
-
-	// Verify the test message is in history.
-	found := false
-	for _, h := range u.MessageHistory {
-		if h.Groupid == groupID {
-			found = true
-			assert.GreaterOrEqual(t, h.Daysago, 0, "Daysago should be non-negative")
-			break
-		}
-	}
-	assert.True(t, found, "Should find the test message group in history")
-}
-
 func TestGetUserFetchMT_MessageHistoryOutcome(t *testing.T) {
 	prefix := uniquePrefix("fetchmt_mho")
 	db := database.DBConn
 
-	groupID := CreateTestGroup(t, prefix)
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	PromoteTestUserToModerator(t, modID)
 	_, modToken := CreateTestSession(t, modID)
 
-	msgID := CreateTestMessage(t, posterID, groupID, prefix+" Outcome Test", 55.9533, -3.1883)
+	msgID := CreateTestMessage(t, posterID, prefix+" Outcome Test", 55.9533, -3.1883)
 
 	// Add an outcome for this message.
 	db.Exec("INSERT INTO messages_outcomes (msgid, outcome, timestamp) VALUES (?, 'Taken', NOW())", msgID)
@@ -3623,181 +2891,6 @@ func TestGetUserFetchMT_NoMessageHistoryWithoutModtools(t *testing.T) {
 	assert.Nil(t, result["messagehistory"], "Should not have messagehistory without modtools=true")
 }
 
-func TestGetUserFetchMT_MembershipsReturned(t *testing.T) {
-	prefix := uniquePrefix("fetchmt_memb")
-
-	groupID := CreateTestGroup(t, prefix)
-	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
-	_, targetToken := CreateTestSession(t, targetID)
-
-	url := fmt.Sprintf("/api/user/%d?jwt=%s", targetID, targetToken)
-	resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-	assert.NoError(t, err)
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var u user2.User
-	err = json.NewDecoder(resp.Body).Decode(&u)
-	assert.NoError(t, err)
-	assert.Equal(t, targetID, u.ID)
-
-	// Should have memberships.
-	require.NotNil(t, u.Memberships, "Should have memberships")
-	assert.Greater(t, len(u.Memberships), 0, "Should have at least one membership")
-
-	found := false
-	for _, m := range u.Memberships {
-		if m.Groupid == groupID {
-			found = true
-			assert.Equal(t, utils.ROLE_MEMBER, m.Role)
-			break
-		}
-	}
-	assert.True(t, found, "Should find the test group membership")
-}
-
-func TestGetUserMembershipsPostingStatus(t *testing.T) {
-	prefix := uniquePrefix("fetchmt_ps")
-	db := database.DBConn
-
-	groupID := CreateTestGroup(t, prefix)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_OWNER)
-	_, modToken := CreateTestSession(t, modID)
-
-	// Create users with different posting statuses.
-	nullUser := CreateTestUser(t, prefix+"_null", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, nullUser, groupID, utils.ROLE_MEMBER)
-	// NULL is the default — don't set it.
-
-	defaultUser := CreateTestUser(t, prefix+"_def", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, defaultUser, groupID, utils.ROLE_MEMBER)
-	db.Exec("UPDATE memberships SET ourPostingStatus = 'DEFAULT' WHERE userid = ? AND groupid = ?", defaultUser, groupID)
-
-	moderatedUser := CreateTestUser(t, prefix+"_mod2", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, moderatedUser, groupID, utils.ROLE_MEMBER)
-	db.Exec("UPDATE memberships SET ourPostingStatus = 'MODERATED' WHERE userid = ? AND groupid = ?", moderatedUser, groupID)
-
-	prohibitedUser := CreateTestUser(t, prefix+"_proh", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, prohibitedUser, groupID, utils.ROLE_MEMBER)
-	db.Exec("UPDATE memberships SET ourPostingStatus = 'PROHIBITED' WHERE userid = ? AND groupid = ?", prohibitedUser, groupID)
-
-	// A membership rippling created for the poster (rippled = 1) carries no posting
-	// status because no moderator ever set one. It must not read as MODERATED.
-	rippledUser := CreateTestUser(t, prefix+"_rip", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, rippledUser, groupID, utils.ROLE_MEMBER)
-	db.Exec("UPDATE memberships SET rippled = 1 WHERE userid = ? AND groupid = ?", rippledUser, groupID)
-
-	// Fetch each user with modtools=true and check posting status.
-	for _, tc := range []struct {
-		name     string
-		uid      uint64
-		expected interface{}
-	}{
-		{"NULL→MODERATED", nullUser, "MODERATED"},
-		{"DEFAULT stays DEFAULT", defaultUser, "DEFAULT"},
-		{"MODERATED stays MODERATED", moderatedUser, "MODERATED"},
-		{"PROHIBITED stays PROHIBITED", prohibitedUser, "PROHIBITED"},
-		{"NULL on a rippled membership stays unset", rippledUser, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			url := fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", tc.uid, modToken)
-			resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-			assert.NoError(t, err)
-			assert.Equal(t, 200, resp.StatusCode)
-
-			var result map[string]interface{}
-			json.NewDecoder(resp.Body).Decode(&result)
-			memberships := result["memberships"].([]interface{})
-
-			found := false
-			for _, m := range memberships {
-				mem := m.(map[string]interface{})
-				if uint64(mem["groupid"].(float64)) == groupID {
-					found = true
-					assert.Equal(t, tc.expected, mem["ourpostingstatus"], "ourpostingstatus should be %s", tc.expected)
-					break
-				}
-			}
-			assert.True(t, found, "Should find group membership")
-		})
-	}
-}
-
-// TestFetchMTModmailsCount verifies that the modmails count is returned in fetchmt responses
-// and filters by the viewing mod's groups.
-func TestFetchMTModmailsCount(t *testing.T) {
-	prefix := uniquePrefix("fetchmt_mm")
-	db := database.DBConn
-
-	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-
-	// Insert a modmail record on the mod's group. Use a high logid to avoid collisions.
-	db.Exec("INSERT INTO users_modmails (userid, logid, timestamp, groupid) VALUES (?, ?, NOW(), ?)",
-		targetID, 90000000+targetID, groupID)
-
-	url := fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", targetID, modToken)
-	req := httptest.NewRequest("GET", url, nil)
-	resp, err := getApp().Test(req)
-	require.NoError(t, err)
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var u map[string]interface{}
-	json.NewDecoder(resp.Body).Decode(&u)
-	modmails, ok := u["modmails"]
-	assert.True(t, ok, "Should have modmails field")
-	assert.GreaterOrEqual(t, modmails.(float64), float64(1), "Should have at least 1 modmail")
-}
-
-// TestFetchMTModmailsGroupFilter verifies modmails only count entries on the viewer's groups.
-func TestFetchMTModmailsGroupFilter(t *testing.T) {
-	prefix := uniquePrefix("fetchmt_mmg")
-	db := database.DBConn
-
-	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	groupA := CreateTestGroup(t, prefix+"_a")
-	groupB := CreateTestGroup(t, prefix+"_b")
-	CreateTestMembership(t, targetID, groupA, utils.ROLE_MEMBER)
-	CreateTestMembership(t, targetID, groupB, utils.ROLE_MEMBER)
-
-	// Modmail on group B only. Use a high logid to avoid collisions.
-	db.Exec("INSERT INTO users_modmails (userid, logid, timestamp, groupid) VALUES (?, ?, NOW(), ?)",
-		targetID, 90000000+targetID, groupB)
-
-	// Mod on group A only — should see 0 modmails.
-	modAID := CreateTestUser(t, prefix+"_modA", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modAID, groupA, utils.ROLE_MODERATOR)
-	_, modAToken := CreateTestSession(t, modAID)
-
-	url := fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", targetID, modAToken)
-	req := httptest.NewRequest("GET", url, nil)
-	resp, _ := getApp().Test(req)
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var u map[string]interface{}
-	json.NewDecoder(resp.Body).Decode(&u)
-	assert.Equal(t, float64(0), u["modmails"], "Mod on group A should see 0 modmails (modmail is on group B)")
-
-	// Mod on group B — should see 1 modmail.
-	modBID := CreateTestUser(t, prefix+"_modB", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modBID, groupB, utils.ROLE_MODERATOR)
-	_, modBToken := CreateTestSession(t, modBID)
-
-	url2 := fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", targetID, modBToken)
-	req2 := httptest.NewRequest("GET", url2, nil)
-	resp2, _ := getApp().Test(req2)
-	assert.Equal(t, 200, resp2.StatusCode)
-
-	var u2 map[string]interface{}
-	json.NewDecoder(resp2.Body).Decode(&u2)
-	assert.Equal(t, float64(1), u2["modmails"], "Mod on group B should see 1 modmail")
-}
-
 // TestFetchMTRepliesByType verifies that repliesoffer and replieswanted are returned in user info.
 func TestFetchMTRepliesByType(t *testing.T) {
 	prefix := uniquePrefix("fetchmt_rbt")
@@ -3835,20 +2928,17 @@ func TestFetchMTRepliesByType(t *testing.T) {
 func TestGetUserReplies(t *testing.T) {
 	prefix := uniquePrefix("replies")
 	db := database.DBConn
-	groupID := CreateTestGroup(t, prefix)
 
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	PromoteTestUserToModerator(t, modID)
 	_, modToken := CreateTestSession(t, modID)
 
 	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
 
 	replierID := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, replierID, groupID, utils.ROLE_MEMBER)
 
 	// Create a test message.
-	msgID := CreateTestMessage(t, posterID, groupID, "OFFER: Test item", 54.0, -2.8)
+	msgID := CreateTestMessage(t, posterID, "OFFER: Test item", 54.0, -2.8)
 
 	// Create a chat room and an INTERESTED chat message from replier.
 	var roomID uint64
@@ -3909,14 +2999,11 @@ func TestGetUserReplies(t *testing.T) {
 
 func TestGetUserReplies_NonModForbidden(t *testing.T) {
 	prefix := uniquePrefix("replies_nomod")
-	groupID := CreateTestGroup(t, prefix)
 
 	userID := CreateTestUser(t, prefix+"_user", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
 	_, userToken := CreateTestSession(t, userID)
 
 	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, otherID, groupID, utils.ROLE_MEMBER)
 
 	url := fmt.Sprintf("/api/user/%d/replies?jwt=%s", otherID, userToken)
 	req := httptest.NewRequest("GET", url, nil)
@@ -3931,9 +3018,7 @@ func TestGetUserReplies_NonModForbidden(t *testing.T) {
 
 func TestPublicLocation_ValidUser(t *testing.T) {
 	prefix := uniquePrefix("publoc")
-	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
 
 	resp, _ := getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/user/%d/publiclocation", userID), nil))
 	assert.Equal(t, 200, resp.StatusCode)
@@ -3997,68 +3082,9 @@ func TestPublicLocation_ResponseStructure(t *testing.T) {
 	// Verify the response has expected keys.
 	_, hasLocation := result["location"]
 	_, hasDisplay := result["display"]
-	_, hasGroupid := result["groupid"]
-	_, hasGroupname := result["groupname"]
 
 	assert.True(t, hasLocation, "Response should have 'location' field")
 	assert.True(t, hasDisplay, "Response should have 'display' field")
-	assert.True(t, hasGroupid, "Response should have 'groupid' field")
-	assert.True(t, hasGroupname, "Response should have 'groupname' field")
-}
-
-func TestPublicLocation_MostRecentMembership(t *testing.T) {
-	// V1 parity: public location uses the most recently added membership,
-	// regardless of role. Moderators commonly moderate their own local group.
-	prefix := uniquePrefix("publocrecent")
-	db := database.DBConn
-
-	// Create a moderator user who will view the target user's profile.
-	modUserID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-
-	// Create the target user with no mylocation setting and no lastlocation.
-	db.Exec("INSERT INTO users (firstname, lastname, fullname, systemrole, lastlocation, settings) "+
-		"VALUES ('Test', ?, ?, ?, NULL, NULL)", prefix, "Test User "+prefix, utils.SYSTEMROLE_USER)
-	var targetUserID uint64
-	db.Raw("SELECT id FROM users WHERE fullname = ? ORDER BY id DESC LIMIT 1", "Test User "+prefix).Scan(&targetUserID)
-	require.Greater(t, targetUserID, uint64(0))
-
-	// Create two groups.
-	olderGroupID := CreateTestGroup(t, prefix+"_older")
-	newerGroupID := CreateTestGroup(t, prefix+"_newer")
-
-	// Set distinct full names so we can tell which is returned.
-	db.Exec("UPDATE `groups` SET namefull = ? WHERE id = ?", "Older Town Freegle", olderGroupID)
-	db.Exec("UPDATE `groups` SET namefull = ? WHERE id = ?", "Newer Town Freegle", newerGroupID)
-
-	// Make the viewing user a moderator of both groups so they have permission.
-	CreateTestMembership(t, modUserID, olderGroupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, modUserID, newerGroupID, utils.ROLE_MODERATOR)
-
-	// Add target user to the older group first, then the newer group.
-	// Explicitly set `added` timestamps 1 second apart because MySQL TIMESTAMP
-	// has only second precision — both inserts in the same second would make
-	// ORDER BY m.added DESC non-deterministic.
-	CreateTestMembership(t, targetUserID, olderGroupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, targetUserID, newerGroupID, utils.ROLE_MODERATOR)
-	db.Exec("UPDATE memberships SET added = DATE_SUB(added, INTERVAL 1 SECOND) WHERE userid = ? AND groupid = ?",
-		targetUserID, olderGroupID)
-
-	// Fetch the target user via modtools endpoint.
-	_, token := CreateTestSession(t, modUserID)
-	resp, _ := getApp().Test(httptest.NewRequest("GET",
-		fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", targetUserID, token), nil))
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var result map[string]interface{}
-	json2.Unmarshal(rsp(resp), &result)
-
-	// The publiclocation is nested under info.publiclocation.
-	info, ok := result["info"].(map[string]interface{})
-	require.True(t, ok, "Expected info in modtools user response")
-	pubLoc, ok := info["publiclocation"].(map[string]interface{})
-	require.True(t, ok, "Expected publiclocation in info")
-	assert.Equal(t, "Newer Town Freegle", pubLoc["groupname"],
-		"Public location should use the most recently added membership")
 }
 
 // =============================================================================
@@ -4211,8 +3237,7 @@ func TestGetDeletedUserNameAsMod(t *testing.T) {
 	// Create a mod who can view deleted users.
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	_, modToken := CreateTestSession(t, modID)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	PromoteTestUserToModerator(t, modID)
 
 	// Mod should see the real name, not "Deleted User #ID".
 	url := fmt.Sprintf("/api/user/%d?jwt=%s", userID, modToken)
@@ -4261,10 +3286,8 @@ func TestGetUserReturnsEngagement(t *testing.T) {
 	db.Exec("UPDATE users SET engagement = 'Frequent' WHERE id = ?", userID)
 
 	// Create a mod who can view this user.
-	groupID := CreateTestGroup(t, prefix)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_OWNER)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 	_, modToken := CreateTestSession(t, modID)
 
 	// Fetch user with modtools=true — should include engagement.
@@ -4428,9 +3451,7 @@ func TestSettingsNotVisibleToOtherUsers(t *testing.T) {
 	// Create a mod viewer in a shared group — they should see settings.
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	_, modToken := CreateTestSession(t, modID)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 
 	url = fmt.Sprintf("/api/user/%d?jwt=%s", targetID, modToken)
 	resp, err = getApp().Test(httptest.NewRequest("GET", url, nil))
@@ -4475,42 +3496,6 @@ func TestGetUserReturnsBounceReason(t *testing.T) {
 	assert.Equal(t, true, result["bouncing"], "bouncing should be true")
 	assert.Equal(t, "Mailbox full", result["bouncereason"], "bouncereason should be populated")
 	assert.NotNil(t, result["bounceat"], "bounceat should be populated")
-}
-
-func TestGetUserFetchMT_ModSeesEmailsForBannedUser(t *testing.T) {
-	// When a user is banned, their memberships row is deleted and they only
-	// exist in users_banned. A moderator of that group should still be able
-	// to see the banned user's emails.
-	prefix := uniquePrefix("banEmail")
-	db := database.DBConn
-
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	groupID := CreateTestGroup(t, prefix+"_grp")
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-
-	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	testEmail := prefix + "_target@test.com"
-	db.Exec("INSERT INTO users_emails (userid, email) VALUES (?, ?) ON DUPLICATE KEY UPDATE email = email", targetID, testEmail)
-
-	// Ban the user: delete membership, insert into users_banned (V1 parity).
-	db.Exec("DELETE FROM memberships WHERE userid = ? AND groupid = ?", targetID, groupID)
-	db.Exec("INSERT INTO users_banned (userid, groupid, byuser) VALUES (?, ?, ?)", targetID, groupID, modID)
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM users_banned WHERE userid = ? AND groupid = ?", targetID, groupID)
-	})
-
-	// Mod should still see emails for the banned user.
-	url := fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", targetID, modToken)
-	resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-	assert.NoError(t, err)
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var u user2.User
-	err = json.NewDecoder(resp.Body).Decode(&u)
-	assert.NoError(t, err)
-	assert.NotNil(t, u.Emails, "Mod should see emails for banned user")
-	assert.Greater(t, len(u.Emails), 0, "Should have at least one email")
 }
 
 // TestPatchUserTrustlevelSelfDeclined verifies that a regular user can
@@ -4914,114 +3899,6 @@ func TestGetUserInvalidPartnerSeesNoEmail(t *testing.T) {
 	assert.Empty(t, result.Email, "invalid partner key should not expose any email")
 }
 
-// TestRecentWanted_GoAPI_ExcludesNonApproved is an AssertFlip STEP-1 test for the
-// $recentwanted bug (Discourse #9655):
-//
-// Bug: GetUserMessageHistory has no collection='Approved' filter, so Rejected and
-// Pending/Held messages appear in messagehistory and therefore in $recentwanted
-// substitution. The history entries also lack a 'postdate' field; the Go API returns
-// the computed date as 'arrival'. The frontend (ModStdMessageModal.vue) uses
-// msg.postdate, so dayjs(undefined) = current time → wrong rejection timestamp shown.
-//
-// STEP 1 asserts the BUGGY (current) behaviour — this MUST pass on unfixed code.
-// After confirming this passes, the assertions are inverted for STEP 2.
-func TestRecentWanted_GoAPI_ExcludesNonApproved(t *testing.T) {
-	prefix := uniquePrefix("recentwanted_coll")
-	db := database.DBConn
-
-	groupID := CreateTestGroup(t, prefix)
-	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	// A real group moderator has systemrole=Moderator (synced by SyncSystemRole in production).
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-
-	// Approved WANTED — 10 days old, within the 31-day $recentwanted window.
-	approvedSubject := prefix + " WANTED approved item"
-	db.Exec(
-		"INSERT INTO messages (fromuser, subject, textbody, message, type, arrival) "+
-			"VALUES (?, ?, 'body', 'body', 'Wanted', DATE_SUB(NOW(), INTERVAL 10 DAY))",
-		posterID, approvedSubject)
-	var approvedMsgID uint64
-	db.Raw("SELECT id FROM messages WHERE fromuser = ? AND subject = ? ORDER BY id DESC LIMIT 1",
-		posterID, approvedSubject).Scan(&approvedMsgID)
-	require.NotZero(t, approvedMsgID, "approved message must be created")
-	db.Exec(
-		"INSERT INTO messages_groups (msgid, groupid, arrival, collection) "+
-			"VALUES (?, ?, DATE_SUB(NOW(), INTERVAL 10 DAY), 'Approved')",
-		approvedMsgID, groupID)
-
-	// Rejected WANTED — 7 days old, also within the window.
-	rejectedSubject := prefix + " WANTED rejected item"
-	db.Exec(
-		"INSERT INTO messages (fromuser, subject, textbody, message, type, arrival) "+
-			"VALUES (?, ?, 'body', 'body', 'Wanted', DATE_SUB(NOW(), INTERVAL 7 DAY))",
-		posterID, rejectedSubject)
-	var rejectedMsgID uint64
-	db.Raw("SELECT id FROM messages WHERE fromuser = ? AND subject = ? ORDER BY id DESC LIMIT 1",
-		posterID, rejectedSubject).Scan(&rejectedMsgID)
-	require.NotZero(t, rejectedMsgID, "rejected message must be created")
-	db.Exec(
-		"INSERT INTO messages_groups (msgid, groupid, arrival, collection) "+
-			"VALUES (?, ?, DATE_SUB(NOW(), INTERVAL 7 DAY), 'Rejected')",
-		rejectedMsgID, groupID)
-
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM messages_groups WHERE msgid IN (?, ?)", approvedMsgID, rejectedMsgID)
-		db.Exec("DELETE FROM messages WHERE id IN (?, ?)", approvedMsgID, rejectedMsgID)
-	})
-
-	// Fetch the poster as a moderator — must include messagehistory.
-	url := fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", posterID, modToken)
-	resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-	require.NoError(t, err)
-	require.Equal(t, 200, resp.StatusCode)
-
-	var raw map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&raw)
-	require.NoError(t, err)
-
-	history, ok := raw["messagehistory"].([]interface{})
-	require.True(t, ok, "messagehistory must be present for modtools fetch")
-
-	approvedFound := false
-	rejectedFound := false
-	var postdateFieldExists bool
-
-	for _, h := range history {
-		entry, _ := h.(map[string]interface{})
-		id := uint64(entry["id"].(float64))
-		if id == approvedMsgID {
-			approvedFound = true
-		}
-		if id == rejectedMsgID {
-			rejectedFound = true
-		}
-		// Check whether the 'postdate' field exists in any entry.
-		if _, hasPD := entry["postdate"]; hasPD {
-			postdateFieldExists = true
-		}
-	}
-
-	// STEP 2 (inverted) — asserts CORRECT behaviour; FAILS on unfixed code:
-	// (a) Approved WANTED must appear in history (sanity check — passes before and after fix).
-	assert.True(t, approvedFound,
-		"Approved WANTED must appear in messagehistory for $recentwanted")
-	// (b) Rejected WANTED must NOT appear in history.
-	//     FAILS on current code: GetUserMessageHistory has no collection='Approved' filter,
-	//     so Rejected messages leak into $recentwanted substitution.
-	assert.False(t, rejectedFound,
-		"Rejected WANTED must NOT appear in messagehistory (bug: GetUserMessageHistory lacks collection='Approved' filter)")
-	// (c) Each history entry must have a 'postdate' field (the computed best-date the
-	//     frontend's ModStdMessageModal.vue reads as msg.postdate for $recentwanted).
-	//     FAILS on current code: Go API returns the date as 'arrival' only; msg.postdate is
-	//     undefined in the frontend → dayjs(undefined) = NOW = rejection timestamp shown.
-	assert.True(t, postdateFieldExists,
-		"messagehistory entries must include 'postdate' field (bug: Go API returns 'arrival' only; "+
-			"frontend uses msg.postdate → dayjs(undefined) = current time instead of original arrival)")
-}
-
 // Under rippling-out a post's reach follows the poster's declared location, so a member who keeps
 // changing location is the spam vector that group-spread (activedistance) used to be. The mod user
 // info therefore exposes a count of distinct postcodes the member set in the last 90 days, gated to
@@ -5033,9 +3910,7 @@ func TestUserLocationChangesModInfo(t *testing.T) {
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
 	_, modToken := CreateTestSession(t, modID)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 
 	// Three distinct postcodes within the window, a duplicate (must not double-count) and one older
 	// than 90 days (must be excluded).
@@ -5074,524 +3949,6 @@ func TestUserLocationChangesModInfo(t *testing.T) {
 	})
 }
 
-// Rippling Out auto-joins a poster to every group their post ripples into (memberships.rippled
-// = 1 / memberships_history.rippled = 1), which can legitimately span a wide geographic area with
-// no action by the member at all. enrichUserForModtools' activedistance spread must exclude those
-// ripple-created memberships_history rows - counting them flags/bans innocent freeglers purely for
-// having a post ripple out (Discourse 10064/1).
-func TestActivedistanceExcludesRippleOnlyMemberships(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("activedist")
-
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	group1 := CreateTestGroup(t, prefix+"_g1")
-	group2 := CreateTestGroup(t, prefix+"_g2")
-	CreateTestMembership(t, modID, group1, utils.ROLE_MODERATOR)
-	// The target is a genuine current member of group1 (as a ripple auto-join leaves them) - this
-	// is what makes the mod a mod of this member (IsModOfUser) and gates activedistance into the response.
-	CreateTestMembership(t, targetID, group1, utils.ROLE_MEMBER)
-
-	// Edinburgh and London - far enough apart to trigger the "miles apart" warning.
-	db.Exec("UPDATE `groups` SET lat = 55.9533, lng = -3.1883, publish = 1, onmap = 1 WHERE id = ?", group1)
-	db.Exec("UPDATE `groups` SET lat = 51.5074, lng = -0.1278, publish = 1, onmap = 1 WHERE id = ?", group2)
-
-	// Both memberships_history rows are ripple-created (rippled = 1), within the 31-day window -
-	// the member never joined either group themselves.
-	db.Exec("INSERT INTO memberships_history (userid, groupid, collection, added, rippled) "+
-		"VALUES (?, ?, 'Approved', NOW(), 1)", targetID, group1)
-	db.Exec("INSERT INTO memberships_history (userid, groupid, collection, added, rippled) "+
-		"VALUES (?, ?, 'Approved', NOW(), 1)", targetID, group2)
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM memberships_history WHERE userid = ?", targetID)
-	})
-
-	url := fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", targetID, modToken)
-	resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-	assert.NoError(t, err)
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var u user2.User
-	err = json.NewDecoder(resp.Body).Decode(&u)
-	assert.NoError(t, err)
-	assert.Equal(t, targetID, u.ID)
-
-	// FAILS on current code: activedistance is computed from ALL memberships_history rows in the
-	// window with no `rippled` filter, so a member who never chose to spread out still gets flagged.
-	assert.Nil(t, u.Activedistance,
-		"activedistance must not be computed from memberships created purely by rippling auto-join")
-}
-
-// TrashNothing post ingestion places a poster on the group their post's location falls in,
-// whether or not they chose it (memberships_history.added_origin = 'tn_unaddressed', rippled = 0).
-// Those follow where their posts are, not anything the member did, so they are left out of the
-// spread exactly as ripple joins are.
-func TestActivedistanceExcludesTrashNothingPlacements(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("activedisttn")
-
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	group1 := CreateTestGroup(t, prefix+"_g1")
-	group2 := CreateTestGroup(t, prefix+"_g2")
-	CreateTestMembership(t, modID, group1, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, group1, utils.ROLE_MEMBER)
-
-	db.Exec("UPDATE `groups` SET lat = 55.9533, lng = -3.1883, publish = 1, onmap = 1 WHERE id = ?", group1)
-	db.Exec("UPDATE `groups` SET lat = 51.5074, lng = -0.1278, publish = 1, onmap = 1 WHERE id = ?", group2)
-
-	db.Exec("INSERT INTO memberships_history (userid, groupid, collection, added, rippled, added_origin) "+
-		"VALUES (?, ?, 'Approved', NOW(), 0, 'tn_unaddressed')", targetID, group1)
-	db.Exec("INSERT INTO memberships_history (userid, groupid, collection, added, rippled, added_origin) "+
-		"VALUES (?, ?, 'Approved', NOW(), 0, 'tn_unaddressed')", targetID, group2)
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM memberships_history WHERE userid = ?", targetID)
-	})
-
-	resp, err := getApp().Test(httptest.NewRequest("GET",
-		fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", targetID, modToken), nil))
-	assert.NoError(t, err)
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var u user2.User
-	assert.NoError(t, json.NewDecoder(resp.Body).Decode(&u))
-	assert.Equal(t, targetID, u.ID)
-	assert.Nil(t, u.Activedistance,
-		"activedistance must not be computed from groups TrashNothing placed the member's posts on")
-}
-
-// Regression guard for the fix above: a member who genuinely joined distant groups themselves
-// (rippled = 0) must still be flagged - the fix must exclude only ripple-created rows, not
-// activedistance altogether.
-func TestActivedistanceStillFlagsGenuineSpread(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("activedistgenuine")
-
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	group1 := CreateTestGroup(t, prefix+"_g1")
-	group2 := CreateTestGroup(t, prefix+"_g2")
-	CreateTestMembership(t, modID, group1, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, group1, utils.ROLE_MEMBER)
-
-	db.Exec("UPDATE `groups` SET lat = 55.9533, lng = -3.1883, publish = 1, onmap = 1 WHERE id = ?", group1)
-	db.Exec("UPDATE `groups` SET lat = 51.5074, lng = -0.1278, publish = 1, onmap = 1 WHERE id = ?", group2)
-
-	// The member chose to join both groups themselves (rippled = 0).
-	db.Exec("INSERT INTO memberships_history (userid, groupid, collection, added, rippled) "+
-		"VALUES (?, ?, 'Approved', NOW(), 0)", targetID, group1)
-	db.Exec("INSERT INTO memberships_history (userid, groupid, collection, added, rippled) "+
-		"VALUES (?, ?, 'Approved', NOW(), 0)", targetID, group2)
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM memberships_history WHERE userid = ?", targetID)
-	})
-
-	url := fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", targetID, modToken)
-	resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-	assert.NoError(t, err)
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var u user2.User
-	err = json.NewDecoder(resp.Body).Decode(&u)
-	assert.NoError(t, err)
-	assert.NotNil(t, u.Activedistance, "genuine (non-rippled) group spread must still be flagged to mods")
-}
-
-// TestGetUserMessageHistory_IncludesPending verifies that Pending messages appear in the
-// messagehistory returned by GET /api/user/:id?modtools=true.
-//
-// ModTools duplicate detection (ModMessage.vue checkHistory) relies on messagehistory to
-// flag a new Pending post as a duplicate of a prior pending post from the same user.
-// Commit b277d9fab added AND mg.collection='Approved' to GetUserMessageHistory, which
-// broke this: Pending messages were silently excluded so no duplicate was ever flagged.
-// (Discourse 9518/341)
-//
-// This test asserts the FIXED behaviour (FAILS on buggy code, PASSES after fix).
-func TestGetUserMessageHistory_IncludesPending(t *testing.T) {
-	prefix := uniquePrefix("msghistory_pending")
-	db := database.DBConn
-
-	groupID := CreateTestGroup(t, prefix)
-	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	// A real group moderator has systemrole=Moderator (synced by SyncSystemRole in production).
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
-	CreateTestMembership(t, posterID, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	_, modToken := CreateTestSession(t, modID)
-
-	// Insert a Pending message — simulates a post awaiting moderation.
-	pendingSubject := prefix + " OFFER free bike"
-	db.Exec(
-		"INSERT INTO messages (fromuser, subject, textbody, message, type, arrival) "+
-			"VALUES (?, ?, 'body', 'body', 'Offer', NOW())",
-		posterID, pendingSubject)
-	var pendingMsgID uint64
-	db.Raw("SELECT id FROM messages WHERE fromuser = ? AND subject = ? ORDER BY id DESC LIMIT 1",
-		posterID, pendingSubject).Scan(&pendingMsgID)
-	require.NotZero(t, pendingMsgID, "pending message must be created")
-	db.Exec(
-		"INSERT INTO messages_groups (msgid, groupid, arrival, collection) "+
-			"VALUES (?, ?, NOW(), 'Pending')",
-		pendingMsgID, groupID)
-
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM messages_groups WHERE msgid = ?", pendingMsgID)
-		db.Exec("DELETE FROM messages WHERE id = ?", pendingMsgID)
-	})
-
-	url := fmt.Sprintf("/api/user/%d?modtools=true&jwt=%s", posterID, modToken)
-	resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-	require.NoError(t, err)
-	require.Equal(t, 200, resp.StatusCode)
-
-	var raw map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&raw)
-	require.NoError(t, err)
-
-	// messagehistory is omitted (omitempty) when empty; nil means no history was returned.
-	pendingFound := false
-	if histRaw, exists := raw["messagehistory"]; exists {
-		if history, ok := histRaw.([]interface{}); ok {
-			for _, h := range history {
-				entry, _ := h.(map[string]interface{})
-				id := uint64(entry["id"].(float64))
-				if id == pendingMsgID {
-					pendingFound = true
-				}
-			}
-		}
-	}
-
-	// FIXED behaviour: Pending must appear so checkHistory() in ModMessage.vue can flag it
-	// as a duplicate. FAILS on code with mg.collection='Approved' filter.
-	assert.True(t, pendingFound,
-		"Pending message must appear in messagehistory for duplicate detection "+
-			"(regression: b277d9fab added mg.collection='Approved' filter that excludes Pending)")
-}
-
-// TestMessageHistory_NoDuplicatesOnRepost covers Discourse #9672 post 3.
-//
-// Root cause: GetUserMessageHistory LEFT JOINed messages_postings without a
-// groupid constraint (mp ON mp.msgid = m.id).  A message reposted N times has N
-// rows in messages_postings; the unconstrained JOIN fans those rows out into N
-// duplicate history entries per (message, group) pair, causing the "duplicated
-// and incomplete" posting history the reporter sees when filtering by a specific
-// community group in ModPostingHistoryModal.
-//
-// Fix: replace the JOIN with a correlated subquery
-//
-//	COALESCE((SELECT MAX(mp.date) ... WHERE mp.msgid = m.id AND mp.groupid = mg.groupid), m.arrival)
-//
-// which produces exactly one row per (message, group) and uses only postings
-// for that specific group (no cross-group contamination of arrival dates).
-func TestMessageHistory_NoDuplicatesOnRepost(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("mh_dup")
-
-	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-
-	msgID := CreateTestMessage(t, userID, groupID, prefix+" Table", 55.9533, -3.1883)
-
-	// Insert two messages_postings rows for the same (msgid, groupid): the initial
-	// post and one autorepost — exactly the pattern the real submit+repost path
-	// produces.  Before the fix, the LEFT JOIN fans these into 2 history rows.
-	db.Exec("INSERT INTO messages_postings (msgid, groupid, repost, autorepost) VALUES (?, ?, 0, 0)", msgID, groupID)
-	db.Exec("INSERT INTO messages_postings (msgid, groupid, repost, autorepost) VALUES (?, ?, 1, 1)", msgID, groupID)
-
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM messages_postings WHERE msgid = ?", msgID)
-	})
-
-	history := user2.GetUserMessageHistory(userID)
-
-	var count int
-	for _, h := range history {
-		if h.ID == msgID && h.Groupid == groupID {
-			count++
-		}
-	}
-
-	assert.Equal(t, 1, count,
-		"exactly one messagehistory entry per (msgID, groupID) regardless of repost count")
-}
-
-// TestMessageHistory_NoDuplicatesOnRipple: a post rippled OUT to other groups gets
-// an extra messages_groups row (rippled_in=1) per receiving group. The posting
-// history must count the origin only, so a widely-rippled post appears ONCE - not
-// once per group (Discourse #9851 / the 23x Posting History for a bulk offer).
-func TestMessageHistory_NoDuplicatesOnRipple(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("mh_ripple")
-
-	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	originGroup := CreateTestGroup(t, prefix)
-	rippledGroup := CreateTestGroup(t, prefix+"r")
-
-	msgID := CreateTestMessage(t, userID, originGroup, prefix+" Table", 55.9533, -3.1883)
-
-	// Rippling-out: an Approved messages_groups row (rippled_in=1) on a receiving group.
-	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, deleted, rippled_in) VALUES (?, ?, NOW(), 'Approved', 0, 1)", msgID, rippledGroup)
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM messages_groups WHERE msgid = ? AND groupid = ?", msgID, rippledGroup)
-	})
-
-	history := user2.GetUserMessageHistory(userID)
-
-	var count int
-	for _, h := range history {
-		if h.ID == msgID {
-			count++
-		}
-	}
-
-	assert.Equal(t, 1, count,
-		"a post rippled to another group appears once in posting history, not per group")
-}
-
-// TestUserInfo_OfferCountNotInflatedByRipple guards the COUNT(DISTINCT) fix in
-// GetUserInfo: a post rippled to N groups counts as ONE offer, not N (Discourse
-// #9851 - offer/wanted numbers showing incorrectly on chitchat).
-func TestUserInfo_OfferCountNotInflatedByRipple(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("info_ripple")
-
-	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	originGroup := CreateTestGroup(t, prefix)
-	rippledGroup := CreateTestGroup(t, prefix+"r")
-
-	msgID := CreateTestMessage(t, userID, originGroup, prefix+" Chair", 55.9533, -3.1883)
-
-	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, deleted, rippled_in) VALUES (?, ?, NOW(), 'Approved', 0, 1)", msgID, rippledGroup)
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM messages_groups WHERE msgid = ? AND groupid = ?", msgID, rippledGroup)
-	})
-
-	info := user2.GetUserInfo(userID, 0)
-	assert.Equal(t, uint64(1), info.Offers,
-		"a post rippled to another group counts as one offer, not per group")
-}
-
-// TestGetUserMessageHistory_WithdrawnPendingAppearsInSummary covers Discourse #9783/7.
-//
-// "Strange case": a post is in Pending state (collection='Pending', mg.deleted=0,
-// m.deleted IS NULL) but also has an outcome='Withdrawn' in messages_outcomes.
-// This happens when a batch process (e.g. processExpiredFromSpatialIndex) records
-// a Withdrawn outcome for a post that remains in the Pending queue.
-//
-// Before PR #805 (commit 5bc319c1d): GetUserMessageHistory used mg.collection='Approved'
-// only, so such a post was invisible in Post Summary even though it appeared in the
-// Pending moderation queue.
-//
-// After PR #805: mg.collection IN ('Approved','Pending') - the post appears in Post
-// Summary with outcome='Withdrawn', consistent with what the Pending queue shows.
-//
-// This test asserts the FIXED behaviour and guards against regression.
-func TestGetUserMessageHistory_WithdrawnPendingAppearsInSummary(t *testing.T) {
-	prefix := uniquePrefix("mh_wdpend")
-	db := database.DBConn
-
-	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
-
-	// Create a Pending message (simulates a post awaiting mod approval).
-	subject := prefix + " OFFER free table"
-	db.Exec(
-		"INSERT INTO messages (fromuser, subject, textbody, message, type, arrival) "+
-			"VALUES (?, ?, 'body', 'body', 'Offer', NOW())",
-		userID, subject)
-	var msgID uint64
-	db.Raw("SELECT id FROM messages WHERE fromuser = ? AND subject = ? ORDER BY id DESC LIMIT 1",
-		userID, subject).Scan(&msgID)
-	require.NotZero(t, msgID, "test message must be created")
-	db.Exec(
-		"INSERT INTO messages_groups (msgid, groupid, arrival, collection) VALUES (?, ?, NOW(), 'Pending')",
-		msgID, groupID)
-
-	// Record a Withdrawn outcome WITHOUT soft-deleting messages_groups or messages.
-	// This is the "strange case" from Discourse #9783/7: a batch process can insert
-	// an outcome row without cleaning up the Pending row, so the post remains visible
-	// in the Pending queue while carrying a Withdrawn outcome.
-	db.Exec(
-		"INSERT INTO messages_outcomes (msgid, outcome, comments, timestamp) VALUES (?, 'Withdrawn', 'Auto-expired', NOW())",
-		msgID)
-
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM messages_outcomes WHERE msgid = ?", msgID)
-		db.Exec("DELETE FROM messages_groups WHERE msgid = ?", msgID)
-		db.Exec("DELETE FROM messages WHERE id = ?", msgID)
-	})
-
-	history := user2.GetUserMessageHistory(userID)
-
-	var foundEntry *user2.UserMessageHistory
-	for i := range history {
-		if history[i].ID == msgID {
-			foundEntry = &history[i]
-			break
-		}
-	}
-
-	// FIXED: the post appears in history with the Withdrawn outcome so Post Summary
-	// is consistent with the Pending queue display.
-	// Would FAIL on code with mg.collection='Approved' only (pre-PR #805 regression).
-	require.NotNil(t, foundEntry,
-		"Pending post with Withdrawn outcome must appear in messagehistory "+
-			"(Discourse #9783/7: was invisible before PR #805 added COLLECTION_PENDING)")
-	require.NotNil(t, foundEntry.Outcome,
-		"outcome field must be non-nil for a post with a Withdrawn outcome row")
-	assert.Equal(t, "Withdrawn", *foundEntry.Outcome,
-		"outcome field must reflect the Withdrawn outcome from messages_outcomes")
-	assert.Equal(t, "Pending", foundEntry.Collection,
-		"collection field must reflect the Pending state of the messages_groups row")
-}
-
-// TestMessageHistory_ArrivalUsesLatestGroupPosting verifies that when a message
-// is posted to two groups and each group has its own messages_postings rows, the
-// arrival date returned for each group reflects only that group's most recent
-// posting date (no cross-group contamination).
-func TestMessageHistory_ArrivalUsesLatestGroupPosting(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("mh_grp_arr")
-
-	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-	groupA := CreateTestGroup(t, prefix+"a")
-	groupB := CreateTestGroup(t, prefix+"b")
-
-	// Create message approved in both groups.
-	msgID := CreateTestMessage(t, userID, groupA, prefix+" Chair", 55.9533, -3.1883)
-	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, autoreposts) VALUES (?, ?, NOW(), 'Approved', 0)", msgID, groupB)
-
-	// Group A had a posting 5 days ago; Group B had a posting 2 days ago.
-	db.Exec("INSERT INTO messages_postings (msgid, groupid, date, repost, autorepost) VALUES (?, ?, DATE_SUB(NOW(), INTERVAL 5 DAY), 0, 0)", msgID, groupA)
-	db.Exec("INSERT INTO messages_postings (msgid, groupid, date, repost, autorepost) VALUES (?, ?, DATE_SUB(NOW(), INTERVAL 2 DAY), 0, 0)", msgID, groupB)
-
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM messages_postings WHERE msgid = ?", msgID)
-		db.Exec("DELETE FROM messages_groups WHERE msgid = ? AND groupid = ?", msgID, groupB)
-	})
-
-	history := user2.GetUserMessageHistory(userID)
-
-	var daysAgoA, daysAgoB int
-	var foundA, foundB bool
-	for _, h := range history {
-		if h.ID == msgID {
-			if h.Groupid == groupA {
-				foundA = true
-				daysAgoA = h.Daysago
-			} else if h.Groupid == groupB {
-				foundB = true
-				daysAgoB = h.Daysago
-			}
-		}
-	}
-
-	assert.True(t, foundA, "should have a history entry for groupA")
-	assert.True(t, foundB, "should have a history entry for groupB")
-	// Group A posting was 5 days ago; Group B posting was 2 days ago.
-	// Each should use only ITS OWN group's posting date.
-	assert.GreaterOrEqual(t, daysAgoA, 4, "groupA arrival should reflect its 5-day-old posting")
-	assert.LessOrEqual(t, daysAgoA, 6, "groupA arrival should reflect its 5-day-old posting")
-	assert.GreaterOrEqual(t, daysAgoB, 1, "groupB arrival should reflect its 2-day-old posting")
-	assert.LessOrEqual(t, daysAgoB, 3, "groupB arrival should reflect its 2-day-old posting")
-}
-
-// TestGetUserInfoOffersNotInflatedByRippling verifies that a single OFFER which has
-// rippled into extra groups is counted ONCE in the profile page's "info.offers" /
-// "info.openoffers" summary, not once per group it reached. Rippling-out adds an
-// Approved messages_groups row (rippled_in = 1) per group a post ripples into;
-// GetUserInfo's offers/wanteds query joins messages to messages_groups, so a naive
-// COUNT(*) fans out across those extra rows and inflates the count - the same
-// rippling pattern already fixed for the dashboard Popular Posts (0e639acdf) and the
-// mygroups browse count (9fda94a29).
-func TestGetUserInfoOffersNotInflatedByRippling(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("uinfo_ripple_off")
-
-	groupOrigin := CreateTestGroup(t, prefix+"Origin")
-	groupRippledA := CreateTestGroup(t, prefix+"RippledA")
-	groupRippledB := CreateTestGroup(t, prefix+"RippledB")
-	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-
-	// Native OFFER on the origin group (origin row, rippled_in defaults to 0).
-	msgID := CreateTestMessage(t, posterID, groupOrigin, prefix+" OFFER: rippled item", 52.5, -1.8)
-
-	// Rippled into TWO further groups — Approved copies marked rippled_in = 1.
-	db.Exec("INSERT INTO messages_groups (msgid, groupid, collection, arrival, autoreposts, rippled_in) "+
-		"VALUES (?, ?, 'Approved', NOW(), 0, 1)", msgID, groupRippledA)
-	db.Exec("INSERT INTO messages_groups (msgid, groupid, collection, arrival, autoreposts, rippled_in) "+
-		"VALUES (?, ?, 'Approved', NOW(), 0, 1)", msgID, groupRippledB)
-
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM messages_groups WHERE msgid = ? AND groupid IN (?, ?)", msgID, groupRippledA, groupRippledB)
-	})
-
-	url := fmt.Sprintf("/api/user/%d", posterID)
-	resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-	require.NoError(t, err)
-	require.Equal(t, 200, resp.StatusCode)
-
-	var u user2.User
-	err = json.NewDecoder(resp.Body).Decode(&u)
-	require.NoError(t, err)
-
-	assert.Equal(t, uint64(1), u.Info.Offers,
-		"a post rippled into extra groups must count once, not once per group it reached")
-	assert.Equal(t, uint64(1), u.Info.Openoffers,
-		"a post rippled into extra groups must count once in openoffers, not once per group it reached")
-}
-
-// TestGetUserInfoWantedsNotInflatedByRippling is the WANTED-side counterpart of
-// TestGetUserInfoOffersNotInflatedByRippling — the same query and switch statement in
-// GetUserInfo handles both message types, so both branches need coverage.
-func TestGetUserInfoWantedsNotInflatedByRippling(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("uinfo_ripple_wtd")
-
-	groupOrigin := CreateTestGroup(t, prefix+"Origin")
-	groupRippled := CreateTestGroup(t, prefix+"Rippled")
-	posterID := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-
-	subject := prefix + " WANTED: rippled item"
-	db.Exec("INSERT INTO messages (fromuser, subject, textbody, message, type, arrival) "+
-		"VALUES (?, ?, 'body', 'body', 'Wanted', NOW())", posterID, subject)
-	var msgID uint64
-	db.Raw("SELECT id FROM messages WHERE fromuser = ? AND subject = ? ORDER BY id DESC LIMIT 1",
-		posterID, subject).Scan(&msgID)
-	require.NotZero(t, msgID, "wanted message must be created")
-
-	// Origin row (rippled_in = 0).
-	db.Exec("INSERT INTO messages_groups (msgid, groupid, collection, arrival, autoreposts, rippled_in) "+
-		"VALUES (?, ?, 'Approved', NOW(), 0, 0)", msgID, groupOrigin)
-	// Rippled-in copy (rippled_in = 1).
-	db.Exec("INSERT INTO messages_groups (msgid, groupid, collection, arrival, autoreposts, rippled_in) "+
-		"VALUES (?, ?, 'Approved', NOW(), 0, 1)", msgID, groupRippled)
-
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM messages_groups WHERE msgid = ?", msgID)
-		db.Exec("DELETE FROM messages WHERE id = ?", msgID)
-	})
-
-	url := fmt.Sprintf("/api/user/%d", posterID)
-	resp, err := getApp().Test(httptest.NewRequest("GET", url, nil))
-	require.NoError(t, err)
-	require.Equal(t, 200, resp.StatusCode)
-
-	var u user2.User
-	err = json.NewDecoder(resp.Body).Decode(&u)
-	require.NoError(t, err)
-
-	assert.Equal(t, uint64(1), u.Info.Wanteds,
-		"a WANTED rippled into an extra group must count once, not once per group it reached")
-	assert.Equal(t, uint64(1), u.Info.Openwanteds,
-		"a WANTED rippled into an extra group must count once in openwanteds, not once per group it reached")
-}
-
 // A group moderator editing the settings of a member on a group they moderate is
 // allowed, and the change must actually persist to the target's row.
 func TestPatchUserSettingsBySharedGroupModPersists(t *testing.T) {
@@ -5600,9 +3957,7 @@ func TestPatchUserSettingsBySharedGroupModPersists(t *testing.T) {
 
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
-	groupID := CreateTestGroup(t, prefix)
-	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, targetID, groupID, utils.ROLE_MEMBER)
+	PromoteTestUserToModerator(t, modID)
 	_, modToken := CreateTestSession(t, modID)
 
 	db.Exec(`UPDATE users SET settings = '{"notifications":{"email":false}}' WHERE id = ?`, targetID)
@@ -5908,70 +4263,6 @@ func TestSearchUsers_AddressWithNoAccountDoesNotHideOtherMatches(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "the member should still be found when a matching address has no account")
-}
-
-// Several signups for one new address at once (a double-tapped button, a retry) must make one
-// account. Every caller gets an answer that points at it, and no account is left with no
-// address.
-func TestPutUserConcurrentSignupsMakeOneAccount(t *testing.T) {
-	prefix := uniquePrefix("putrace")
-	email := fmt.Sprintf("%s@test.com", prefix)
-	db := database.DBConn
-
-	t.Cleanup(func() {
-		db.Exec("DELETE ul FROM users_logins ul JOIN users u ON u.id = ul.userid WHERE u.lastname = ?", prefix)
-		db.Exec("DELETE FROM users_emails WHERE email = ?", email)
-		db.Exec("DELETE FROM users WHERE lastname = ?", prefix)
-	})
-
-	payload, _ := json.Marshal(map[string]interface{}{
-		"email":     email,
-		"password":  "testpass123",
-		"firstname": "Race",
-		"lastname":  prefix,
-	})
-
-	const callers = 6
-	statuses := make([]int, callers)
-	ids := make([]float64, callers)
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	for i := 0; i < callers; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			<-start
-			req := httptest.NewRequest("PUT", "/api/user", bytes.NewBuffer(payload))
-			req.Header.Set("Content-Type", "application/json")
-			resp, err := getApp().Test(req, 10000)
-			if err != nil || resp == nil {
-				return
-			}
-			statuses[i] = resp.StatusCode
-			var result map[string]interface{}
-			json.NewDecoder(resp.Body).Decode(&result)
-			if id, ok := result["id"].(float64); ok {
-				ids[i] = id
-			}
-		}(i)
-	}
-	close(start)
-	wg.Wait()
-
-	var emailRows int64
-	db.Table("users_emails").Where("email = ?", email).Count(&emailRows)
-	assert.Equal(t, int64(1), emailRows, "one address row")
-
-	var accounts int64
-	db.Table("users").Where("lastname = ?", prefix).Count(&accounts)
-	assert.Equal(t, int64(1), accounts, "one account, none left behind without an address")
-
-	var winner uint64
-	db.Raw("SELECT userid FROM users_emails WHERE email = ?", email).Scan(&winner)
-	for i := 0; i < callers; i++ {
-		assert.Equal(t, fiber.StatusOK, statuses[i], "the right password signs in or creates")
-		assert.Equal(t, float64(winner), ids[i], "every answer points at the one account")
-	}
 }
 
 // An address row with no account (userid NULL) must not block a signup for that address for

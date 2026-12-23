@@ -15,7 +15,7 @@ func TestNudgeGivesTheSenderARosterRow(t *testing.T) {
 	prefix := uniquePrefix("nudge_roster")
 	sender := CreateTestUser(t, prefix+"_sender", utils.SYSTEMROLE_USER)
 	other := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
-	chatID := CreateTestChatRoom(t, sender, &other, nil, "User2User")
+	chatID := CreateTestChatRoom(t, sender, &other, "User2User")
 	CreateTestChatRoster(t, chatID, other)
 	_, token := CreateTestSession(t, sender)
 	require.Equal(t, int64(0), rosterRowCount(chatID, sender))
