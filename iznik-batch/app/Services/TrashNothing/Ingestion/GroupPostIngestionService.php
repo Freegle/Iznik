@@ -1066,15 +1066,6 @@ class GroupPostIngestionService
     /**
      * Duplicate of IncomingMailService::containsWorryWords (subject + body).
      * Kept separate per plan: no extraction until email path parity is proven.
-     *
-     * Reads concern_keywords (scope=global) rather than the legacy 'worrywords'
-     * table, for the same reason the email path was changed in ac3f80c82:
-     * worrywords is a one-time migration snapshot (see MigrateConcernKeywordsCommand)
-     * that is never written to again, so every keyword/whitelist edit made via the
-     * current admin UI (ModSupportConcernKeywords) only reaches concern_keywords.
-     * Reading worrywords here meant a moderator whitelisting a phrase (e.g.
-     * 'Cashes Green', Discourse #9944) had no effect on posts arriving via the TN
-     * API - identical content was held here but let through by email.
      */
     private function subjectContainsWorryWords(string $subject, string $body): bool
     {

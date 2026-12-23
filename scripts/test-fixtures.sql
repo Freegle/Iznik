@@ -883,12 +883,6 @@ INSERT  IGNORE INTO `spam_countries` (`id`, `country`) VALUES (1,'Cameroon');
 /*!40000 ALTER TABLE `spam_countries` ENABLE KEYS */;
 UNLOCK TABLES;
 
-LOCK TABLES `spam_keywords` WRITE;
-/*!40000 ALTER TABLE `spam_keywords` DISABLE KEYS */;
-INSERT  IGNORE INTO `spam_keywords` (`id`, `word`, `exclude`, `action`, `type`) VALUES (8,'viagra',NULL,'Spam','Literal'),(76,'weight loss',NULL,'Spam','Literal'),(77,'spamspamspam',NULL,'Review','Literal'),(272,'(?<!\\bwater\\W)\\bbutt\\b(?!\\s+rd)',NULL,'Review','Regex');
-/*!40000 ALTER TABLE `spam_keywords` ENABLE KEYS */;
-UNLOCK TABLES;
-
 LOCK TABLES `spam_users` WRITE;
 /*!40000 ALTER TABLE `spam_users` DISABLE KEYS */;
 INSERT  IGNORE INTO `spam_users` (`id`, `userid`, `byuserid`, `added`, `addedby`, `collection`, `reason`, `heldby`, `heldat`) VALUES (1,67,66,'2026-07-09 10:01:57',NULL,'PendingAdd','Playwright test spammer',NULL,NULL),(2,68,66,'2026-07-09 10:01:57',NULL,'PendingAdd','Playwright test spammer',NULL,NULL);
@@ -1202,10 +1196,6 @@ INSERT  IGNORE INTO `weights` (`name`, `simplename`, `weight`, `source`) VALUES 
 /*!40000 ALTER TABLE `weights` ENABLE KEYS */;
 UNLOCK TABLES;
 
-LOCK TABLES `worrywords` WRITE;
-/*!40000 ALTER TABLE `worrywords` DISABLE KEYS */;
-/*!40000 ALTER TABLE `worrywords` ENABLE KEYS */;
-UNLOCK TABLES;
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
 
 /*!40101 SET SQL_MODE=@OLD_SQL_MODE */;

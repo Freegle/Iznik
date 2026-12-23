@@ -413,6 +413,15 @@ build, not by bisecting the boundary.
   answer for ten minutes, so a page opened before the rows were back went on showing zeros after
   they were. Re-seed, then restart `apiv2` to drop the cached answers.
 
+## A merged PR that never reached master
+
+GitHub says "Merged" for a PR merged into any branch. A PR stacked on a feature branch and merged after
+that branch went to master changes nothing on master: PR #386 made the mail spam check read the current
+keyword list, was merged into its parent branch a day late, and the fault stayed live for seven months.
+Before trusting that something was fixed, check the commit is on master:
+`git merge-base --is-ancestor <commit> origin/master`. Retarget a stacked PR to master as soon as its
+parent merges.
+
 ## See also
 
 - `docs/developers/testing.md` - the four suites and how to run them.
@@ -431,14 +440,12 @@ step that actually goes red and prints the output. A job where the parallel suit
 coverage the join is `Wait for Go coverage upload`; a Coveralls job count one short means that
 upload did not finish or did not upload, and its own step's log says which.
 
-## `set -e` does nothing in a block followed by `|| RC=$?`
-
-`( set -e; run-suite; echo passed ) || RC=$?` prints "passed" and leaves `RC` at 0 when the suite
-fails. Bash ignores `set -e` in a command to the left of `||`, and setting it again inside the brackets
-makes no difference. The monitor-fsm background step was written this way, so from the day it moved to
-the background no failure in it could fail a build. Turn `set -e` off around the block and read `$?` on
-the next line, or end each command in it with `|| exit 1`. To check a step, run its script with a
-stand-in that fails and look at the `.result` file.
+**A step that records its result must not use `( set -e; ... ) || RC=$?`.** Bash ignores `set -e` in
+a command to the left of `||`, so a failing line does not stop the block, the last `echo` succeeds,
+and the failure is recorded as `pass`. The monitor-fsm check did this until December 2026. Keep
+`set -e` inside the block, but turn it off outside, run the block, read `$?` on the next line, then
+turn it on again. A result that cannot be known, for
+example because the status container is gone, is a `fail` too.
 
 ## "Coveralls grouped 0 parallel job(s)" on a build that has all four
 

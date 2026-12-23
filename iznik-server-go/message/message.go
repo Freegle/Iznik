@@ -724,6 +724,10 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 				db.Table("chat_messages").
 					Select("DISTINCT chat_messages.id, refmsgid, chat_messages.date, userid, fromuser, "+
 						"CASE WHEN users.fullname IS NOT NULL THEN users.fullname ELSE CONCAT(users.firstname, ' ', users.lastname) END AS displayname").
+					// A report of the post is an Interested message too, in the reporter's chat with the
+					// volunteers. Only a member-to-member chat holds a reply: without this the poster is
+					// shown the name of whoever reported them.
+					Joins("INNER JOIN chat_rooms ON chat_rooms.id = chat_messages.chatid AND chat_rooms.chattype = ?", utils.CHAT_TYPE_USER2USER).
 					Joins("INNER JOIN messages ON messages.id = chat_messages.refmsgid").
 					Joins("INNER JOIN messages_groups ON messages_groups.msgid = messages.id").
 					Joins("INNER JOIN users ON users.id = chat_messages.userid").
@@ -767,7 +771,11 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				db.Table("chat_messages").Select("DISTINCT(chatid)").Where("refmsgid = ?", id).Pluck("chatid", &refchatids)
+				// Member-to-member chats only: the poster is not told that a chat with the volunteers
+				// is about their post, because that is a report.
+				db.Table("chat_messages").Select("DISTINCT(chat_messages.chatid)").
+					Joins("INNER JOIN chat_rooms ON chat_rooms.id = chat_messages.chatid AND chat_rooms.chattype = ?", utils.CHAT_TYPE_USER2USER).
+					Where("chat_messages.refmsgid = ?", id).Pluck("chatid", &refchatids)
 			}()
 
 			// Fetch pending edits (mod-only, for edit review page).

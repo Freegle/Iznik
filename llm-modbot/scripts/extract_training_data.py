@@ -84,7 +84,9 @@ def clean_text(text):
 def _get_worry_words(conn):
     """Load all worry words for matching against message text."""
     with conn.cursor() as cur:
-        cur.execute("SELECT keyword, type FROM worrywords")
+        cur.execute(
+            "SELECT keyword, category AS type FROM concern_keywords WHERE scope = 'global' AND category != 'allowed'"
+        )
         return cur.fetchall()
 
 

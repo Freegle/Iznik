@@ -1207,7 +1207,7 @@ class ContentCheckService
     }
 
     // -------------------------------------------------------------------------
-    // Concern keywords — unified table replacing worrywords + spam_keywords.
+    // Concern keywords — the only Freegle-wide keyword list.
     // Supports match_mode (fuzzy/literal/regex), global + per-group scope,
     // exclude patterns, category-specific frontend guidance, and action
     // (flag = keep pending for review; block = move to Spam collection).
@@ -1321,6 +1321,32 @@ class ContentCheckService
     public function checkBlockKeywords(string $subject, string $textbody, ?array $keywordIds = null): ?array
     {
         return $this->matchKeywords($this->globalBlockKeywords($keywordIds), $subject, $textbody, 0);
+    }
+
+    /**
+     * Does this mail match a Freegle-wide keyword that marks spam?
+     *
+     * Used by SpamCheckService for incoming mail. Asked about the scam keywords, and the review keywords
+     * that are matched as written. Left out are the loosely matched review words ('cash', 'sell', 'pound')
+     * and the substance and safeguarding ones: those say something about what a post offers, but in a letter
+     * to the volunteers or a chat reply they are ordinary words.
+     *
+     * @param  string[]  $actions  The keyword actions to match: 'block', 'flag' or both.
+     */
+    public function checkMailKeywords(string $text, array $actions = ['block', 'flag']): ?array
+    {
+        $keywords = DB::table('concern_keywords')
+            ->where('scope', 'global')
+            ->whereIn('action', $actions)
+            ->where(function ($q) {
+                $q->where('category', 'scam')
+                  ->orWhere(function ($q2) {
+                      $q2->where('category', 'review')->where('match_mode', '!=', 'fuzzy');
+                  });
+            })
+            ->get();
+
+        return $this->matchKeywords($keywords, '', $text, 0);
     }
 
     /**

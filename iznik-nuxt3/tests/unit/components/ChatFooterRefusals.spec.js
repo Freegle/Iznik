@@ -219,6 +219,15 @@ describe('ChatFooter when the server refuses', () => {
       expect(wrapper.find('#chatmessage').element.value).toBe('')
     })
 
+    it('stops the SpinButton once the message has gone, however slow the refresh is', async () => {
+      const finishSpy = vi.fn()
+      const wrapper = await mountFooter(finishSpy)
+      mockChatStore.fetchMessages.mockReturnValueOnce(new Promise(() => {}))
+      await sendText(wrapper, 'hello')
+      expect(mockChatStore.send).toHaveBeenCalledWith(123, 'hello')
+      expect(finishSpy).toHaveBeenCalledTimes(1)
+    })
+
     it('stops the SpinButton when the chat-list refresh fails', async () => {
       const finishSpy = vi.fn()
       const wrapper = await mountFooter(finishSpy)

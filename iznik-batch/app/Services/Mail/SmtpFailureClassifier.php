@@ -5,6 +5,9 @@ namespace App\Services\Mail;
 use App\Models\UserEmail;
 use App\Services\Mail\Incoming\BounceService;
 use Illuminate\Support\Facades\Log;
+use Symfony\Component\Mime\Address;
+use Symfony\Component\Mime\Encoder\IdnAddressEncoder;
+use Symfony\Component\Mime\Exception\ExceptionInterface;
 
 /**
  * Classifies SMTP / mailer exceptions and records permanent bounces.
@@ -54,6 +57,17 @@ class SmtpFailureClassifier
         // mail:engage — the address would never deliver, so mark bouncing
         // and skip instead of crashing the per-user loop.
         '/does not comply with addr-spec of RFC 2822/i',
+        ...self::UNNAMED_ADDRESS_PATTERNS,
+    ];
+
+    /**
+     * Symfony refusing an address without saying which one. It may be the recipient's, or the From or
+     * Reply-To: a community's own contact address, say, on an email to every member of it.
+     */
+    private const UNNAMED_ADDRESS_PATTERNS = [
+        '/cannot be converted to an ASCII representation/i',
+        '/Email address contains control characters/i',
+        '/Invalid addresses: non-ASCII characters/i',
     ];
 
     /**
@@ -90,6 +104,57 @@ class SmtpFailureClassifier
             }
         }
         return false;
+    }
+
+    /**
+     * The recipient a permanent failure is about, or null when it is not about any of them. One
+     * permanent bounce stops all mail to a member, so this must never name a member whose own
+     * address is good.
+     *
+     * @param string[] $recipients the addresses the email was going to, the main one first
+     */
+    public function offendingRecipient(string $errorMessage, array $recipients): ?string
+    {
+        // It names the address, which can have quotes in it. When that is the sender's, no member is found for it.
+        if (preg_match('/Email "(.+)" does not comply with addr-spec/is', $errorMessage, $m)) {
+            return $m[1];
+        }
+
+        if (preg_match('/Invalid sender "/i', $errorMessage)) {
+            return null;
+        }
+
+        // Only the answer to RCPT TO is about the recipient, and only there does Symfony expect these codes.
+        // To MAIL FROM and to the message itself it expects 250 alone.
+        if (preg_match('~Expected response code "([\d/]+)"~', $errorMessage, $m) && $m[1] !== '250/251/252') {
+            return null;
+        }
+
+        foreach (self::UNNAMED_ADDRESS_PATTERNS as $pattern) {
+            if (preg_match($pattern, $errorMessage)) {
+                foreach ($recipients as $address) {
+                    if (! $this->canBeAddressed($address)) {
+                        return $address;
+                    }
+                }
+
+                return null;
+            }
+        }
+
+        return $recipients[0] ?? null;
+    }
+
+    private function canBeAddressed(string $address): bool
+    {
+        try {
+            (new IdnAddressEncoder())->encodeString((new Address($address))->getAddress());
+
+            // The relay takes only ASCII before the @.
+            return ! preg_match('/[^\x00-\x7F].*@/', $address);
+        } catch (ExceptionInterface) {
+            return false;
+        }
     }
 
     public function isTransient(string $errorMessage): bool

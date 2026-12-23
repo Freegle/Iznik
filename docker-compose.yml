@@ -1620,6 +1620,7 @@ services:
       start_period: 900s  # 15 minutes for npm run build
     environment:
       - IZNIK_API_V2=${PROD_MT_API_V2:-http://apiv2.localhost:${PORT_TRAEFIK_HTTP:-80}/api}
+      - SPATIAL_SERVER_URL=http://spatial.localhost:${PORT_TRAEFIK_HTTP:-80}
       - IMAGE_DELIVERY=http://delivery.localhost:${PORT_TRAEFIK_HTTP:-80}
       - TUS_UPLOADER=http://tusd.localhost:${PORT_TRAEFIK_HTTP:-80}/tus/
       - IMAGE_BASE_URL=http://tusd:8080/tus

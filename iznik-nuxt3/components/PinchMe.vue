@@ -8,8 +8,11 @@
       Math.round(height * 0.95) +
       'px'
     "
-    @dblclick="handleDoubleTap"
+    @mousedown="handleMouseDown"
+    @click="handleClick"
+    @touchstart.passive="handleTouchStart"
     @touchend="handleTouchEnd"
+    @touchcancel="handleTouchCancel"
   >
     <zoom-pinch
       ref="zoompinchRef"
@@ -77,28 +80,82 @@ const props = defineProps({
 const zoompinchRef = ref(null)
 const transform = ref({ x: 0, y: 0, scale: 1, rotate: 0 })
 
-// Double-tap detection for touch devices
-const lastTapTime = ref(0)
+// A click with a mouse, or a double tap with a finger, zooms in on that spot. Doing it again
+// zooms back out. A press that moves is a drag or a swipe, and does neither.
+const TAP_SCALE = 2.5
+const MOVED_PX = 10
 const DOUBLE_TAP_DELAY = 300
+// Browsers send a click after a tap, so a click this soon after a touch is not a mouse.
+const TOUCH_CLICK_MS = 500
+
+let pressedAt = null
+let lastTapTime = 0
+let lastTouchTime = 0
+
+function moved(point) {
+  return (
+    !pressedAt ||
+    Math.hypot(point.clientX - pressedAt.x, point.clientY - pressedAt.y) >
+      MOVED_PX
+  )
+}
+
+function handleMouseDown(e) {
+  pressedAt = { x: e.clientX, y: e.clientY }
+}
+
+function handleClick(e) {
+  if (Date.now() - lastTouchTime < TOUCH_CLICK_MS) return
+  // The second click of a double click would undo the first.
+  if (e.detail > 1 || moved(e)) return
+
+  toggleZoom(e)
+}
+
+function handleTouchStart(e) {
+  lastTouchTime = Date.now()
+  pressedAt =
+    e.touches.length === 1
+      ? { x: e.touches[0].clientX, y: e.touches[0].clientY }
+      : null
+}
 
 function handleTouchEnd(e) {
-  // Only handle single-finger taps
-  if (e.touches.length > 0) return
+  lastTouchTime = Date.now()
 
-  const now = Date.now()
-  if (now - lastTapTime.value < DOUBLE_TAP_DELAY) {
-    // Double tap detected
-    handleDoubleTap()
-    lastTapTime.value = 0
+  if (e.touches.length > 0 || moved(e.changedTouches[0])) {
+    lastTapTime = 0
+    return
+  }
+
+  if (lastTouchTime - lastTapTime < DOUBLE_TAP_DELAY) {
+    toggleZoom(e.changedTouches[0])
+    lastTapTime = 0
   } else {
-    lastTapTime.value = now
+    lastTapTime = lastTouchTime
   }
 }
 
-function handleDoubleTap() {
+function handleTouchCancel() {
+  pressedAt = null
+  lastTapTime = 0
+}
+
+function toggleZoom({ clientX, clientY }) {
   if (isZoomed.value) {
     resetTransform()
+    return
   }
+
+  const pinch = zoompinchRef.value
+  const { x, y, width, height } = pinch?.wrapperBounds || {}
+  if (!width || !height) return
+
+  pinch.applyTransform(
+    TAP_SCALE,
+    [(clientX - x) / width, (clientY - y) / height],
+    pinch.normalizeMatrixCoordinates(clientX, clientY)
+  )
 }
 
 // Expose whether image is zoomed for parent component
@@ -140,15 +197,6 @@ function fit() {
 }
 
 onMounted(() => {
-  console.log('[PINCHME] Mounted, width:', props.width, 'height:', props.height)
-  console.log(
-    '[PINCHME] attachment:',
-    JSON.stringify({
-      ouruid: props.attachment?.ouruid,
-      externaluid: props.attachment?.externaluid,
-      path: props.attachment?.path,
-    })
-  )
   setTimeout(() => fit(true))
 })
 
@@ -162,7 +210,6 @@ watch(
 watch(
   () => props.zoom,
   (newVal) => {
-    console.log('Zoom to', newVal)
     transform.value.scale = newVal
   }
 )
@@ -208,7 +255,6 @@ function getNaturalSizes() {
 }
 
 onMounted(() => {
-  console.log('zl', zoompinchRef)
   getNaturalSizes()
   fit()
 })
@@ -224,6 +270,7 @@ onBeforeUnmount(() => {
   cursor: move;
 
   &.not-zoomed {
+    cursor: zoom-in;
     touch-action: pan-x pan-y;
   }
 }
