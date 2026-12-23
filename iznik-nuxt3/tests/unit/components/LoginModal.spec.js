@@ -453,7 +453,7 @@ describe('LoginModal', () => {
       mockForceLogin.value = true
       const wrapper = createWrapper()
       await flushPromises()
-      expect(wrapper.text()).toContain('Join the Reuse Revolution!')
+      expect(wrapper.text()).toContain('Join Freegle')
     })
 
     it('shows welcome back title when user has logged in before', async () => {
@@ -596,7 +596,7 @@ describe('LoginModal', () => {
       const wrapper = createWrapper()
       await flushPromises()
 
-      expect(wrapper.text()).toContain('Join the Reuse Revolution!')
+      expect(wrapper.text()).toContain('Join Freegle')
 
       const loginButton = wrapper.find('.test-already-a-freegler')
       await loginButton.trigger('click')
@@ -619,7 +619,7 @@ describe('LoginModal', () => {
       await joinButton.trigger('click')
       await flushPromises()
 
-      expect(wrapper.text()).toContain('Join the Reuse Revolution!')
+      expect(wrapper.text()).toContain('Join Freegle')
     })
   })
 
@@ -636,6 +636,7 @@ describe('LoginModal', () => {
       expect(Object.keys(refs).sort()).toEqual([
         'forceLogin',
         'loggedIn',
+        'missingFields',
         'nativeLoginError',
         'showModal',
         'signUp',
@@ -723,7 +724,7 @@ describe('LoginModal', () => {
       await flushPromises()
 
       expect(wrapper.find('.alert').exists()).toBe(true)
-      expect(wrapper.text()).toContain('Please fill out the form')
+      expect(wrapper.text()).toContain('Please enter your email address.')
     })
 
     it('shows form error when password is empty', async () => {
@@ -742,7 +743,7 @@ describe('LoginModal', () => {
       await flushPromises()
 
       expect(wrapper.find('.alert').exists()).toBe(true)
-      expect(wrapper.text()).toContain('Please fill out the form')
+      expect(wrapper.text()).toContain('Please enter your password.')
     })
   })
 
@@ -750,6 +751,23 @@ describe('LoginModal', () => {
     beforeEach(() => {
       mockLoggedInEver.value = false
       mockForceLogin.value = true
+    })
+
+    it('lists every empty box in one message', async () => {
+      const wrapper = createWrapper()
+      await flushPromises()
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+      expect(wrapper.text()).toContain(
+        'Please enter your name, email address and password.'
+      )
+      expect(mockSignUp).not.toHaveBeenCalled()
+
+      // Above the first box, which is where the form goes.
+      const html = wrapper.find('form').html()
+      const message = html.indexOf('Please enter your name')
+      expect(message).toBeGreaterThan(-1)
+      expect(message).toBeLessThan(html.indexOf('name="fullname"'))
     })
 
     it('calls authStore.signUp with displayname, email and password', async () => {
@@ -1663,7 +1681,7 @@ describe('LoginModal', () => {
       })
       await flushPromises()
 
-      expect(wrapper.text()).toContain('Please fill out the form.')
+      expect(wrapper.text()).toContain('Please enter your password.')
       expect(wrapper.vm.loginType).toBe('Google')
     })
 

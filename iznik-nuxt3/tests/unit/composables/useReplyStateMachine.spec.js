@@ -2774,6 +2774,53 @@ describe('flow telemetry', () => {
     expect(flowCalls.calls).toContainEqual(['back', 'COMPOSING'])
   })
 
+  it('names the collection time when that is the only box missing', async () => {
+    const { result } = mountComposable()
+    result.startTyping()
+    result.setRefs({
+      form: {
+        validate: vi.fn().mockResolvedValue({
+          valid: false,
+          errors: { collect: 'Please say when you could collect.' },
+        }),
+      },
+    })
+    await result.submit()
+    await flushPromises()
+    expect(flowCalls.calls).toContainEqual([
+      'validationFailed',
+      'collect',
+      'invalid',
+    ])
+  })
+
+  it('checks the email address too when the message is missing, so both show at once', async () => {
+    const { result } = mountComposable()
+    const validate = vi.fn().mockResolvedValue(false)
+    result.startTyping()
+    result.setRefs({ form: makeFormRef(false), emailValidator: { validate } })
+    result.emailValid.value = false
+    await result.submit()
+    await flushPromises()
+    expect(validate).toHaveBeenCalled()
+    expect(result.state.value).toBe(ReplyState.COMPOSING)
+  })
+
+  it('still goes back to the form when the email check itself fails', async () => {
+    const { result } = mountComposable()
+    result.startTyping()
+    result.setRefs({
+      form: makeFormRef(false),
+      emailValidator: { validate: vi.fn().mockRejectedValue(new Error('dns')) },
+    })
+    result.emailValid.value = false
+    const callback = vi.fn()
+    await result.submit(callback)
+    await flushPromises()
+    expect(result.state.value).toBe(ReplyState.COMPOSING)
+    expect(callback).toHaveBeenCalled()
+  })
+
   it('reports an invalid email against the email field', async () => {
     const { result } = mountComposable()
     result.startTyping()
