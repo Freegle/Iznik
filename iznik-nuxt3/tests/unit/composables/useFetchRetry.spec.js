@@ -99,6 +99,27 @@ describe('useFetchRetry', () => {
       vi.useRealTimers()
     })
 
+    it('should reject on 501 Not Implemented without retry, and keep the status', async () => {
+      // The caller tells "not switched on yet" from a fault by the status, which ten retries would lose.
+      const errorData = { message: 'Not switched on yet' }
+      mockFetch.mockResolvedValue({
+        status: 501,
+        statusText: 'Not Implemented',
+        json: vi.fn().mockResolvedValue(errorData),
+      })
+
+      vi.useFakeTimers()
+      const retryFetch = fetchRetry(mockFetch)
+      const errorPromise = retryFetch('http://test.com').catch((e) => e)
+      await vi.advanceTimersByTimeAsync(55000)
+
+      const error = await errorPromise
+      expect(error.response.status).toBe(501)
+      expect(error.data).toEqual(errorData)
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      vi.useRealTimers()
+    })
+
     it('should include response data in FetchError for 4xx errors', async () => {
       const errorData = { message: 'Bad request', code: 'INVALID_INPUT' }
       mockFetch.mockResolvedValueOnce({

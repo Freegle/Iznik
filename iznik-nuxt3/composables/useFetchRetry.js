@@ -147,7 +147,11 @@ export function fetchRetry(fetch) {
 
     // Retry on network errors or server errors (5xx).  Don't retry client errors (4xx) - these are legitimate
     // API responses (e.g. 400 Bad Request, 401 Unauthorized, 403 Forbidden, 404 Not Found, 409 Conflict).
-    if (error !== null || response?.status >= 500) {
+    // A 501 is an answer too: the server does not do this, and asking again will not change that.
+    if (
+      error !== null ||
+      (response?.status >= 500 && response?.status !== 501)
+    ) {
       return await waitThenRetry(
         `Error - retry ${error?.message ?? ''} ${response?.status ?? ''}`
       )
@@ -173,7 +177,7 @@ export function fetchRetry(fetch) {
         return await waitThenRetry('Bad JSON body - retry')
       }
     } else {
-      // Client error (4xx) that we aren't supposed to retry.  Parse the response body if available
+      // Client error (4xx) or a 501 that we aren't supposed to retry.  Parse the response body if available
       // so callers can access error details.
       let responseData = null
 

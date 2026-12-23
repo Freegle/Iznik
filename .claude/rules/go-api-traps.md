@@ -125,7 +125,7 @@ Never confirm a write by reading it again unless you have pinned the read to the
 
 ## A 5xx on a slow query is ten slow queries
 
-The web and ModTools clients retry every 5xx up to ten times (`useFetchRetry`, with a
+The web and ModTools clients retry every 5xx except a 501 up to ten times (`useFetchRetry`, with a
 one-second-per-attempt delay), and a query that hit `MAX_EXECUTION_TIME` will hit it again
 on the retry. So a handler that turns a 20-second abort into a 500 has multiplied it by ten
 on the read node, one copy after another, for a request that was never going to succeed.

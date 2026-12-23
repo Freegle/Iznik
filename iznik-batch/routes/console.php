@@ -656,6 +656,31 @@ Schedule::command('ux:experiments-tick')
     ->appendOutputTo(cronLog('ux:experiments-tick'))
     ->runInBackground();
 
+// Daily top-up of the UX ideas backlog: asks the support helper for ideas for any funnel with fewer
+// than UX_IDEAS_MIN_OPEN open ones. Daily because it does nothing when every funnel has enough, so
+// it costs nothing most days and a thin backlog is refilled within a day. 05:47 is after the rollup
+// has the previous day's figures and after the data-node maintenance window (04:47 to 05:30 UTC),
+// which holds the scheduler, so the run is not skipped.
+//
+// The helper generates one funnel at a time and may take up to 16 minutes over each, so seven
+// funnels can take two hours, long done before the next day's run. The three-hour overlap lock counts
+// only when LOCK_STORE is a cache store; the default file lock goes when schedule:run exits. What stops
+// a run started by hand meanwhile from spending the subscription twice is the helper, which refuses a
+// second request while one is going.
+Schedule::command('ux:ideas-refresh')
+    ->dailyAt('05:47')
+    ->withoutOverlapping(180)
+    ->appendOutputTo(cronLog('ux:ideas-refresh'))
+    ->runInBackground();
+
+// Hourly: bring each queued or running idea in line with its experiment. It is not in the
+// backup-drain always_run list: a skipped hour only delays an idea's status by an hour.
+Schedule::command('ux:ideas-sync')
+    ->hourlyAt(29)
+    ->withoutOverlapping(50)
+    ->appendOutputTo(cronLog('ux:ideas-sync'))
+    ->runInBackground();
+
 // Monday morning: the five biggest week-on-week changes in step conversion, friction and regret,
 // led by any telemetry that looks broken, mailed to geeks@ with a link to the ModTools UX tab.
 Schedule::command('ux:weekly-report')
