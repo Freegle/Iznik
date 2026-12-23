@@ -6,7 +6,7 @@
       label-class="mt-0"
       :state="true"
     >
-      <VeeForm ref="form" as="">
+      <VeeForm ref="form" v-slot="{ errors }" as="">
         <Field
           :id="uniqueId"
           ref="email"
@@ -16,7 +16,7 @@
           name="email"
           :class="[
             'email form-control input-' + size + ' ' + inputClass,
-            { 'is-invalid': invalid },
+            { 'is-invalid': !!errors?.email },
           ]"
           :center="center"
           autocomplete="username email"
@@ -97,10 +97,6 @@ const domainStore = useDomainStore()
 const currentEmail = ref(props.email)
 const suggestedDomains = ref([])
 const form = ref(null)
-// Drives the red invalid border. Set whenever validateEmail runs so the field
-// turns red as soon as validation fails (including when the parent calls
-// validate() on submit without the user having touched the field).
-const invalid = ref(false)
 
 // Create a domain validation cache outside of the component instance
 const domainValidationCache = new Map()
@@ -255,21 +251,21 @@ async function checkValidDomain(value) {
   return isValidDomain
 }
 
+// vee-validate also runs this silently, when the field appears and as the member types, to
+// know whether the form is valid. So it must not change what the member sees: the red border
+// comes from the form's errors, which are only set when a message is on show.
 async function validateEmail(value) {
   if (!value && !props.required) {
-    invalid.value = false
     emit('update:valid', true)
-    return
+    return true
   }
 
   if (!value) {
-    invalid.value = true
     emit('update:valid', false)
     return 'Please enter an email address.'
   }
 
   if (!new RegExp(EMAIL_REGEX).test(value)) {
-    invalid.value = true
     emit('update:valid', false)
     return 'Please enter a valid email address.'
   }
@@ -281,15 +277,10 @@ async function validateEmail(value) {
       checkValidDomain
     )
 
-    invalid.value = !isValidDomain
     emit('update:valid', isValidDomain)
-    return (
-      isValidDomain ||
-      "Please check your email domain - maybe you've made a typo?"
-    )
+    return isValidDomain || 'Please check the part after the @.'
   } catch (error) {
     console.warn('Domain validation failed:', error)
-    invalid.value = true
     emit('update:valid', false)
     return 'Unable to validate email domain - please check your connection.'
   }

@@ -143,19 +143,72 @@ describe('CommunityEvent', () => {
   })
 
   describe('summary mode', () => {
-    it('renders summary content in summary mode', async () => {
+    it('is one compact row with the title, when and where', async () => {
       const wrapper = await createWrapper({ summary: true })
-      expect(wrapper.find('.event-card__summary').exists()).toBe(true)
+      const row = wrapper.find('.feature-row')
+      expect(row.exists()).toBe(true)
+      expect(wrapper.find('.event-card').exists()).toBe(false)
+      expect(row.find('.feature-row__title').text()).toBe(
+        'Test Community Event'
+      )
+      expect(row.findAll('.feature-row__meta').length).toBe(2)
     })
 
-    it('shows description in summary mode', async () => {
+    it('leaves out the description, the ID and the More info button', async () => {
       const wrapper = await createWrapper({ summary: true })
-      expect(wrapper.find('.event-card__desc').exists()).toBe(true)
-    })
-
-    it('does not show event ID in summary mode', async () => {
-      const wrapper = await createWrapper({ summary: true })
+      expect(wrapper.text()).not.toContain('More info')
       expect(wrapper.find('.event-card__id').exists()).toBe(false)
+      expect(wrapper.find('.read-more').exists()).toBe(false)
+    })
+
+    it('reads when and where as part of the row, with no label hiding them', async () => {
+      const wrapper = await createWrapper({ summary: true })
+      const row = wrapper.find('.feature-row')
+      expect(row.attributes('aria-label')).toBeUndefined()
+      expect(row.text()).toContain('Test Location')
+    })
+
+    it('uses the small copy of an older photo, and the icon if it fails', async () => {
+      mockCommunityEventStore.byId.mockReturnValue({
+        ...mockEvent,
+        image: { path: '/cimg_1.jpg', paththumb: '/tcimg_1.jpg' },
+      })
+      const wrapper = await createWrapper({ summary: true })
+      const img = wrapper.find('.feature-row__thumb img')
+      expect(img.attributes('src')).toBe('/tcimg_1.jpg')
+
+      await img.trigger('error')
+      expect(wrapper.find('.feature-row__thumb img').exists()).toBe(false)
+      expect(
+        wrapper.find('.feature-row__thumb .v-icon').attributes('data-icon')
+      ).toBe('calendar-alt')
+    })
+
+    it('opens the details from anywhere on the row', async () => {
+      const wrapper = await createWrapper({ summary: true })
+      expect(wrapper.find('.community-event-modal').exists()).toBe(false)
+      await wrapper.find('.feature-row').trigger('click')
+      expect(wrapper.find('.community-event-modal').exists()).toBe(true)
+    })
+
+    it('uses the photo as the thumbnail, or a calendar when there is none', async () => {
+      mockCommunityEventStore.byId.mockReturnValue({
+        ...mockEvent,
+        image: { ouruid: 'abc', externalmods: {} },
+      })
+      let wrapper = await createWrapper({ summary: true })
+      expect(
+        wrapper.find('.feature-row__thumb .our-uploaded-image').exists()
+      ).toBe(true)
+
+      mockCommunityEventStore.byId.mockReturnValue({
+        ...mockEvent,
+        image: null,
+      })
+      wrapper = await createWrapper({ summary: true })
+      expect(
+        wrapper.find('.feature-row__thumb .v-icon').attributes('data-icon')
+      ).toBe('calendar-alt')
     })
   })
 

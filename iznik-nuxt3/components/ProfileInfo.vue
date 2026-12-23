@@ -57,14 +57,27 @@
           <span class="stats-box-title-text">IN THE LAST 90 DAYS</span>
         </div>
         <div class="stats-row">
-          <div class="stat-item stat-offers">
-            <span class="stat-value">{{ user.info?.offers || 0 }}</span>
-            <span class="stat-label">OFFERs</span>
-          </div>
-          <div class="stat-item stat-wanteds">
-            <span class="stat-value">{{ user.info?.wanteds || 0 }}</span>
-            <span class="stat-label">WANTEDs</span>
-          </div>
+          <!-- These two open the posts they count. Replies and collections are
+               about other people's posts, so those stay as plain numbers. -->
+          <component
+            :is="stat.count ? 'button' : 'div'"
+            v-for="stat in postStats"
+            :key="stat.type"
+            class="stat-item"
+            :class="[stat.class, { 'stat-item--button': stat.count }]"
+            :type="stat.count ? 'button' : null"
+            :aria-expanded="stat.count ? String(openPosts === stat.type) : null"
+            @click="stat.count && togglePosts(stat.type)"
+          >
+            <span class="stat-value">{{ stat.count }}</span>
+            <span class="stat-label">
+              {{ stat.label }}
+              <v-icon
+                v-if="stat.count"
+                :icon="openPosts === stat.type ? 'chevron-up' : 'chevron-down'"
+              />
+            </span>
+          </component>
           <div class="stat-item stat-replies">
             <span class="stat-value">{{ user.info?.replies || 0 }}</span>
             <span class="stat-label">Replies</span>
@@ -116,6 +129,30 @@
 
     <!-- Content Section -->
     <div class="content-section">
+      <!-- The posts behind the number that was tapped -->
+      <div v-if="openPosts" ref="countedSection" class="posts-section counted">
+        <div class="section-header">
+          <v-icon
+            :icon="openPosts === 'Offer' ? 'gift' : 'shopping-cart'"
+            :class="['section-icon', openPosts.toLowerCase()]"
+          />
+          <span
+            >{{ openPosts === 'Offer' ? 'OFFERs' : 'WANTEDs' }} in the last 90
+            days</span
+          >
+        </div>
+        <div v-if="countedFailed" class="no-posts">
+          Sorry, these posts didn't load. Please try again.
+        </div>
+        <div v-else-if="!countedPosts" class="no-posts">Loading...</div>
+        <ProfilePostList
+          v-else-if="countedOpen.length"
+          :key="openPosts"
+          :posts="countedOpen"
+        />
+        <div v-else class="no-posts">None to show</div>
+      </div>
+
       <!-- Supporter Notice -->
       <div v-if="user.supporter" class="supporter-notice">
         <v-icon icon="heart" />
@@ -171,7 +208,7 @@
 
 <script setup>
 import pluralize from 'pluralize'
-import { ref, computed, defineAsyncComponent } from 'vue'
+import { ref, computed, defineAsyncComponent, nextTick } from 'vue'
 import { useUserStore } from '~/stores/user'
 import { milesAway } from '~/composables/useDistance'
 import { DISTANCE_TOOLTIP, DISTANCE_TOOLTIP_ROAD } from '~/constants'
@@ -184,6 +221,7 @@ import ProfileImage from '~/components/ProfileImage'
 import UserRatings from '~/components/UserRatings'
 import ChatButton from '~/components/ChatButton'
 import PostSelectionModal from '~/components/PostSelectionModal'
+import ProfilePostList from '~/components/ProfilePostList'
 
 const MessageList = defineAsyncComponent(
   () => import('~/components/MessageList.vue')
@@ -227,6 +265,67 @@ function active(type) {
     }
   }
   return ret
+}
+
+// The OFFERs and WANTEDs counts open the posts they count, finished ones too.
+const DAYS_COUNTED = 90
+const postStats = computed(() => [
+  {
+    type: 'Offer',
+    label: 'OFFERs',
+    class: 'stat-offers',
+    count: user.value?.info?.offers || 0,
+  },
+  {
+    type: 'Wanted',
+    label: 'WANTEDs',
+    class: 'stat-wanteds',
+    count: user.value?.info?.wanteds || 0,
+  },
+])
+const openPosts = ref(null)
+const countedPosts = ref(null)
+const countedFailed = ref(false)
+const countedSection = ref(null)
+
+// The number (GetUserInfo) goes by messages.arrival, which the API does not send. `date` stands in for it:
+// on live data it gave the same total for all but one of 1,497 members. The `arrival` it does send is the
+// group's, which a repost moves.
+const countedOpen = computed(() => {
+  const day = new Date(Date.now() - DAYS_COUNTED * 24 * 60 * 60 * 1000)
+  const since = Date.parse(day.toISOString().substring(0, 10))
+
+  // Our own list also has posts waiting for a moderator, which are not counted.
+  return (countedPosts.value || [])
+    .filter(
+      (post) =>
+        post.type === openPosts.value &&
+        (!post.collection || post.collection === 'Approved') &&
+        Date.parse(post.date) > since
+    )
+    .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
+})
+
+async function togglePosts(type) {
+  if (openPosts.value === type) {
+    openPosts.value = null
+    return
+  }
+
+  openPosts.value = type
+
+  if (!countedPosts.value) {
+    countedFailed.value = false
+
+    try {
+      countedPosts.value = await messageStore.fetchAllByUser(props.id)
+    } catch (e) {
+      countedFailed.value = true
+    }
+  }
+
+  await nextTick()
+  countedSection.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
 }
 
 const activeOffers = computed(() => active('Offer'))
@@ -573,6 +672,11 @@ const replyTimeText = computed(() => {
   flex: 1;
   padding: 0.6rem 0.5rem;
   border-radius: var(--radius-md, 0.5rem);
+}
+
+.stat-item--button {
+  border: 0;
+  cursor: pointer;
 }
 
 .stat-offers {
