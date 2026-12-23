@@ -50,7 +50,7 @@ test.describe('Explore Page Tests', () => {
 
     // After clicking Join, wait for either Leave (success) or login modal (auth lost)
     const loginModal = page.locator(
-      '#loginModal, .modal-dialog:has-text("Join the Reuse Revolution")'
+      '#loginModal, .modal-dialog:has-text("Join Freegle")'
     )
     await expect(leaveButton.or(loginModal)).toBeVisible({
       timeout: timeouts.ui.appearance,

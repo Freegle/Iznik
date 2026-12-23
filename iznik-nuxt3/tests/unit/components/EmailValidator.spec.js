@@ -227,7 +227,7 @@ describe('EmailValidator', () => {
       lookup(3)
       const wrapper = createWrapper()
       const result = await wrapper.vm.validateEmail('a@nonexistent-domain.test')
-      expect(result).toContain('check your email domain')
+      expect(result).toBe('Please check the part after the @.')
     })
 
     it('accepts the email when the lookup itself failed (SERVFAIL)', async () => {
@@ -238,49 +238,64 @@ describe('EmailValidator', () => {
     })
   })
 
+  // With the real vee-validate: it runs the rule silently when the field appears, which is
+  // what used to turn the box red before anybody had typed.
   describe('invalid (red border) state', () => {
-    it('has no is-invalid class before any validation runs', () => {
-      const wrapper = createWrapper({ required: true })
-      expect(wrapper.find('.field-input').classes()).not.toContain('is-invalid')
+    async function mountReal(props = {}) {
+      const wrapper = mount(EmailValidator, {
+        props,
+        global: {
+          stubs: {
+            'b-form-group': { template: '<div><slot /></div>' },
+          },
+        },
+      })
+      await flushPromises()
+      await flushPromises()
+      return wrapper
+    }
+    const box = (wrapper) => wrapper.find('input')
+
+    it('is not red when the form opens, though an empty address is not valid', async () => {
+      const wrapper = await mountReal({ required: true })
+      expect(wrapper.emitted('update:valid').at(-1)).toEqual([false])
+      expect(box(wrapper).classes()).not.toContain('is-invalid')
+      expect(wrapper.text()).not.toContain('Please enter')
     })
 
-    it('adds the is-invalid class when a required email is empty', async () => {
-      const wrapper = createWrapper({ required: true })
-
-      await wrapper.vm.validateEmail('')
+    it('goes red with a message when the form is checked and it is empty', async () => {
+      const wrapper = await mountReal({ required: true })
+      expect(await wrapper.vm.validate()).toBe(false)
       await flushPromises()
-
-      expect(wrapper.find('.field-input').classes()).toContain('is-invalid')
+      expect(box(wrapper).classes()).toContain('is-invalid')
+      expect(wrapper.text()).toContain('Please enter an email address.')
     })
 
-    it('adds the is-invalid class for a badly formatted email', async () => {
-      const wrapper = createWrapper({ required: true })
-
-      await wrapper.vm.validateEmail('not-an-email')
+    it('goes red with a message when the member leaves a badly formatted address', async () => {
+      const wrapper = await mountReal({ required: true })
+      await box(wrapper).setValue('not-an-email')
+      await box(wrapper).trigger('blur')
       await flushPromises()
-
-      expect(wrapper.find('.field-input').classes()).toContain('is-invalid')
+      expect(box(wrapper).classes()).toContain('is-invalid')
+      expect(wrapper.text()).toContain('Please enter a valid email address.')
     })
 
-    it('clears the is-invalid class once a valid email is entered', async () => {
-      const wrapper = createWrapper({ required: true })
-
-      await wrapper.vm.validateEmail('')
+    it('stops being red once the address is right', async () => {
+      const wrapper = await mountReal({ required: true })
+      await wrapper.vm.validate()
       await flushPromises()
-      expect(wrapper.find('.field-input').classes()).toContain('is-invalid')
-
-      await wrapper.vm.validateEmail('good@example.com')
+      await box(wrapper).setValue('good@example.com')
       await flushPromises()
-      expect(wrapper.find('.field-input').classes()).not.toContain('is-invalid')
+      await flushPromises()
+      expect(box(wrapper).classes()).not.toContain('is-invalid')
+      expect(wrapper.emitted('update:valid').at(-1)).toEqual([true])
     })
 
-    it('does not mark an empty optional email as invalid', async () => {
-      const wrapper = createWrapper({ required: false })
-
-      await wrapper.vm.validateEmail('')
+    it('does not mark an empty optional address', async () => {
+      const wrapper = await mountReal({ required: false })
+      expect(await wrapper.vm.validate()).toBe(true)
       await flushPromises()
-
-      expect(wrapper.find('.field-input').classes()).not.toContain('is-invalid')
+      expect(box(wrapper).classes()).not.toContain('is-invalid')
     })
   })
 

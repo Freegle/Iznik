@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-23
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
@@ -1411,7 +1411,7 @@ Group setting `groups.onlovejunk` controls whether offers are syndicated (defaul
 
 1. **Removal Notifications**: TN users ALWAYS receive email notification when removed/banned from a group (native users get optional notification). This prevents confusion when users are subscribed on both platforms.
 
-2. **Spam Filtering**: TN email addresses (`@trashnothing.com`) are excluded from some spam checks since messages are already vetted by TN.
+2. **Spam Filtering**: TN email addresses (`@trashnothing.com`) are excluded from some spam checks since messages are already vetted by TN. Spam to the volunteers from an account in no community is dropped, but never for a TN member: theirs is only flagged.
 
 3. **Profile Images**: Retrieved from TN API: `https://trashnothing.com/api/users/{username}/profile-image`
 

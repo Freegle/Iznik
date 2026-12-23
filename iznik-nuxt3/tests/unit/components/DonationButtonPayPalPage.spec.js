@@ -86,6 +86,28 @@ describe('DonationButton where PayPal cannot open its pop-up', () => {
     vi.restoreAllMocks()
   })
 
+  it('opens PayPal donate page when PayPal script does not load', async () => {
+    const failed = document.createElement('script')
+    failed.setAttribute(
+      'src',
+      'https://www.paypalobjects.com/donate/sdk/donate-sdk.js'
+    )
+    document.body.appendChild(failed)
+    // The browser rejects with an Event, not an Error.
+    mockLoadScript.mockRejectedValueOnce(new Event('error'))
+    const wrapper = await mountButton()
+
+    await wrapper.find('button').trigger('click')
+    expect(window.open).toHaveBeenCalledWith(
+      expect.stringContaining('https://www.paypal.com/donate/'),
+      '_blank'
+    )
+    expect(paypalButton).not.toHaveBeenCalled()
+    // Left in, the next button would wait for ever on a script that has already failed.
+    expect(document.querySelector('script[src*="donate-sdk"]')).toBeNull()
+    wrapper.unmount()
+  })
+
   it('opens PayPal donate page from the app, without PayPal script', async () => {
     mockMobileStore.isApp = true
     const wrapper = await mountButton()

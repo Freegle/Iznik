@@ -2,9 +2,24 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import PinchMe from '~/components/PinchMe.vue'
 
+// Stands in for the zoompinch library: a size on screen, and the zoom it is told to do.
+const pinch = vi.hoisted(() => ({
+  size: { width: 200, height: 400 },
+  applyTransform: null,
+}))
+
 vi.mock('zoompinch', () => ({
   Zoompinch: {
     template: '<div class="zoom-pinch"><slot name="canvas" /></div>',
+    emits: ['update:transform'],
+    data: () => ({ wrapperBounds: { x: 100, y: 0, ...pinch.size } }),
+    methods: {
+      normalizeMatrixCoordinates: () => [0.3, 0.7],
+      applyTransform(scale, ...args) {
+        pinch.applyTransform(scale, ...args)
+        this.$emit('update:transform', { x: 1, y: 1, scale, rotate: 0 })
+      },
+    },
     props: [
       'rotation',
       'bounds',
@@ -56,21 +71,6 @@ describe('PinchMe', () => {
           'b-img': {
             template: '<img class="b-img" :src="src" :title="title" />',
             props: ['src', 'title', 'lazy'],
-          },
-          'zoom-pinch': {
-            template: '<div class="zoom-pinch"><slot name="canvas" /></div>',
-            props: [
-              'rotation',
-              'bounds',
-              'mouse',
-              'touch',
-              'wheel',
-              'gesture',
-              'minScale',
-              'maxScale',
-              'width',
-              'height',
-            ],
           },
         },
       },
@@ -158,17 +158,86 @@ describe('PinchMe', () => {
     })
   })
 
-  describe('double tap event binding', () => {
-    it('has dblclick handler on pinchwrapper', () => {
+  describe('zooming with a click or a double tap', () => {
+    function setup(size = { width: 200, height: 400 }) {
+      pinch.size = size
+      pinch.applyTransform = vi.fn()
       const wrapper = createWrapper()
-      const pinchwrapper = wrapper.find('.pinchwrapper')
-      expect(pinchwrapper.exists()).toBe(true)
+      return { wrapper, photo: wrapper.find('.pinchwrapper') }
+    }
+
+    async function click(photo, { from = [150, 100], to = from, detail = 1 }) {
+      await photo.trigger('mousedown', { clientX: from[0], clientY: from[1] })
+      await photo.trigger('click', { clientX: to[0], clientY: to[1], detail })
+    }
+
+    async function tap(photo, { from = [150, 100], to = from } = {}) {
+      const at = ([clientX, clientY]) => [{ clientX, clientY }]
+      await photo.trigger('touchstart', { touches: at(from) })
+      await photo.trigger('touchend', { touches: [], changedTouches: at(to) })
+      // What a browser sends after a tap.
+      await photo.trigger('click', { clientX: to[0], clientY: to[1] })
+    }
+
+    it('zooms in on the spot that was clicked, and back out on the next click', async () => {
+      const { wrapper, photo } = setup()
+      await click(photo, {})
+      expect(pinch.applyTransform).toHaveBeenCalledWith(
+        2.5,
+        [0.25, 0.25],
+        [0.3, 0.7]
+      )
+      expect(wrapper.vm.isZoomed).toBe(true)
+
+      await click(photo, {})
+      expect(wrapper.vm.isZoomed).toBe(false)
     })
 
-    it('has touchend handler on pinchwrapper', () => {
-      const wrapper = createWrapper()
-      const pinchwrapper = wrapper.find('.pinchwrapper')
-      expect(pinchwrapper.exists()).toBe(true)
+    it('stays zoomed after a double click', async () => {
+      const { wrapper, photo } = setup()
+      await click(photo, { detail: 1 })
+      await click(photo, { detail: 2 })
+      expect(wrapper.vm.isZoomed).toBe(true)
+    })
+
+    it('does not zoom out when a zoomed photo is dragged', async () => {
+      const { wrapper, photo } = setup()
+      await click(photo, {})
+      await click(photo, { from: [150, 100], to: [190, 100] })
+      expect(wrapper.vm.isZoomed).toBe(true)
+    })
+
+    it('ignores one tap, and zooms in on a double tap', async () => {
+      const { wrapper, photo } = setup()
+      await tap(photo)
+      expect(wrapper.vm.isZoomed).toBe(false)
+      vi.advanceTimersByTime(150)
+      await tap(photo)
+      expect(wrapper.vm.isZoomed).toBe(true)
+      expect(pinch.applyTransform).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not take two quick swipes for a double tap', async () => {
+      const { wrapper, photo } = setup()
+      await tap(photo, { from: [250, 100], to: [120, 100] })
+      vi.advanceTimersByTime(150)
+      await tap(photo, { from: [250, 100], to: [120, 100] })
+      expect(wrapper.vm.isZoomed).toBe(false)
+    })
+
+    it('forgets a tap that the browser cancelled', async () => {
+      const { wrapper, photo } = setup()
+      await tap(photo)
+      await photo.trigger('touchcancel')
+      vi.advanceTimersByTime(150)
+      await tap(photo)
+      expect(wrapper.vm.isZoomed).toBe(false)
+    })
+
+    it('does nothing until the photo has a size', async () => {
+      const { photo } = setup({ width: 0, height: 0 })
+      await click(photo, {})
+      expect(pinch.applyTransform).not.toHaveBeenCalled()
     })
   })
 
