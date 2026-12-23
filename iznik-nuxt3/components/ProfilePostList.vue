@@ -25,7 +25,7 @@
 // leaves out taken posts and records what it shows as browsing.
 import { computed, ref } from 'vue'
 import { useMessageStore } from '~/stores/message'
-import { dateshort } from '~/composables/useTimeFormat'
+import { dateshortNoYear } from '~/composables/useTimeFormat'
 
 const PAGE = 20
 
@@ -70,7 +70,7 @@ const rows = computed(() =>
       messageStore.byId(post.id)?.subject ||
       (post.type === 'Offer' ? 'An OFFER' : 'A WANTED'),
     state: state(post),
-    date: dateshort(post.date),
+    date: dateshortNoYear(post.date),
   }))
 )
 

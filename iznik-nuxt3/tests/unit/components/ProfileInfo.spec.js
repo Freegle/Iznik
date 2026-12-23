@@ -36,7 +36,7 @@ vi.mock('~/composables/useTwem', () => ({
 // Mock useTimeFormat
 vi.mock('~/composables/useTimeFormat', () => ({
   dateonly: (date) => 'January 2020',
-  dateshort: (date) => 'Dec 1',
+  dateshortNoYear: (date) => 'Dec 1',
 }))
 
 // Mock pluralize
