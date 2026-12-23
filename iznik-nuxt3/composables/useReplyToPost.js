@@ -80,8 +80,17 @@ export function useReplyToPost() {
     if (replyToSend.value) {
       // Double-click can result in coming through here after the reply has been sent and cleared.
 
-      // Create the chat and send the first message.
       const replySent = replyToSend.value.replyMsgId
+
+      // They turned out to be the poster once they logged in. There is no chat with yourself, and a
+      // reply left in the store is tried again on every page load for a day.
+      if (replyToUser.value && replyToUser.value === me.value?.id) {
+        replyStore.clearStoredReply()
+        action('reply_to_own_post', { message_id: replySent })
+        return null
+      }
+
+      // Create the chat and send the first message.
 
       console.log(
         'Now open chat',

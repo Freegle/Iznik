@@ -534,6 +534,16 @@ export function useReplyStateMachine(messageId, options = {}) {
     callback?.()
   }
 
+  // The poster wrote a reply while logged out, then logged in. There is no chat with yourself, so
+  // drop the reply: kept, it would be tried again on every page they open.
+  function handleOwnPost(callback) {
+    disarmFailedReply()
+    transitionTo(ReplyState.ERROR, { event: ReplyEvent.ERROR_OCCURRED })
+    error.value = "This is your own post, so you can't reply to it."
+    action('reply_to_own_post', { message_id: messageId })
+    callback?.()
+  }
+
   // Show the graceful reach explanation and keep the typed text; do NOT force a re-login.
   function handleNotInReach(callback) {
     transitionTo(ReplyState.ERROR, { event: ReplyEvent.ERROR_OCCURRED })
@@ -1170,6 +1180,11 @@ export function useReplyStateMachine(messageId, options = {}) {
       // Fetch message to get group info
       const msg = await messageStore.fetch(messageId, true)
       log('Message fetched:', { id: msg?.id, groups: msg?.groups?.length })
+
+      if (msg?.fromuser === myid.value) {
+        handleOwnPost(callback)
+        return
+      }
 
       if (!msg?.groups || msg.groups.length === 0) {
         logError('No groups on message', null, state.value, messageId)

@@ -2203,6 +2203,31 @@ describe('closestGroupToReplier edge cases', () => {
 // ============================================================
 
 describe('handleJoinGroup guards', () => {
+  it('tells a poster who logs in to reply to their own post that they cannot, and drops the reply', async () => {
+    mockMeValue = { id: 10 }
+    mockMyidValue = 10
+    mockMessageFetch.mockResolvedValue({
+      id: MSG_ID,
+      fromuser: 10,
+      groups: [{ groupid: 200 }],
+    })
+    const { result } = mountComposable()
+    result.setRefs({ form: makeFormRef(true), chatButton: makeChatButtonRef() })
+    result.startTyping()
+    result.replyText.value = 'Sorry, these have gone'
+    const cb = vi.fn()
+    await result.submit(cb)
+    await flushPromises()
+    expect(result.state.value).toBe(ReplyState.ERROR)
+    expect(result.error.value).toBe(
+      "This is your own post, so you can't reply to it."
+    )
+    expect(mockReplyToPostFn).not.toHaveBeenCalled()
+    expect(mockAuthStore.joinGroup).not.toHaveBeenCalled()
+    expect(mockReplyMsgId).toBeNull()
+    expect(cb).toHaveBeenCalledTimes(1)
+  })
+
   it('no myid: handleAuthError and callback', async () => {
     mockMeValue = { id: 10 }
     mockMyidValue = null
