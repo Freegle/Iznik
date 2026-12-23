@@ -127,9 +127,12 @@ const othermodname = computed(() => {
 // Methods
 // Load chatMessageUser data
 onMounted(async () => {
-  if (chatmessage.value?.userid) {
-    await userStore.fetch(chatmessage.value.userid)
-    chatMessageUser.value = userStore.byId(chatmessage.value.userid)
+  // The message can go while we wait, when the moderator moves to another chat.
+  const userid = chatmessage.value?.userid
+
+  if (userid) {
+    await userStore.fetch(userid)
+    chatMessageUser.value = userStore.byId(userid)
   }
 })
 </script>

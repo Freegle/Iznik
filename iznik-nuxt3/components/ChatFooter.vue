@@ -905,7 +905,9 @@ const send = async (callback) => {
         return
       }
 
-      await _updateAfterSend()
+      // The message has gone, so the button is finished. The refresh can take longer than the
+      // send on a slow connection, and it does not need the member to wait.
+      _updateAfterSend()
 
       if (needRSVP) {
         RSVP.value = true

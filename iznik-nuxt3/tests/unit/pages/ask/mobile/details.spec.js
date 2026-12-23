@@ -171,6 +171,7 @@ describe('pages/ask/mobile/details.vue', () => {
       await pressNext(wrapper)
       expect(mockSetDescription).not.toHaveBeenCalled()
       expect(mockRouterPush).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain("Please say what you'd like.")
     })
 
     it('a real photo and no description goes on without using the item name', async () => {

@@ -82,6 +82,18 @@ describe('useReplyToPost', () => {
     vi.useRealTimers()
   })
 
+  it('drops a reply to their own post, rather than try it on every page', async () => {
+    mockMessageStore = freshMessageStore({
+      byId: vi.fn().mockReturnValue({ id: 42, fromuser: 1 }),
+    })
+    mockReplyStore.clearStoredReply = vi.fn()
+    const chatButton = { openChat: vi.fn() }
+    const { replyToPost } = useReplyToPost()
+    expect(await replyToPost(chatButton)).toBeNull()
+    expect(chatButton.openChat).not.toHaveBeenCalled()
+    expect(mockReplyStore.clearStoredReply).toHaveBeenCalledTimes(1)
+  })
+
   // ── replyToSend ────────────────────────────────────────────────────────────
 
   describe('replyToSend', () => {

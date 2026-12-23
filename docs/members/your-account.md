@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-23
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/settings/**
@@ -109,6 +109,8 @@ You can change any of it, or turn everything off, on the Settings page.
 - Other members can leave you **ratings** (a thank-you and thumbs up or down) on your
   public profile at `/profile/<id>`. Being reliable and polite keeps your ratings good,
   which helps people choose to give to you.
+- A profile shows how many **OFFERs** and **WANTEDs** the person posted in the last 90 days. Tap
+  either number to see those posts, including ones that are finished.
 
 If Freegle is in the middle of a security incident, profile changes are paused for
 everyone for a few hours. You will see a message explaining why if you try to change

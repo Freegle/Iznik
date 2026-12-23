@@ -56,9 +56,14 @@
           maxlength="60"
           size="lg"
           :state="itemState"
+          :aria-describedby="itemError ? 'item-name-error' : null"
           @blur="onItemBlur"
         />
-        <div v-if="itemError" class="invalid-feedback d-block">
+        <div
+          v-if="itemError"
+          id="item-name-error"
+          class="invalid-feedback d-block"
+        >
           {{ itemError }}
         </div>
         <PostItemWarning :item="item" type="Offer" />
@@ -75,8 +80,15 @@
           placeholder="Condition, size, why you're giving it away..."
           rows="4"
           :state="descriptionState"
+          :aria-describedby="
+            descriptionState === false ? 'description-error' : null
+          "
         />
-        <div v-if="descriptionState === false" class="invalid-feedback d-block">
+        <div
+          v-if="descriptionState === false"
+          id="description-error"
+          class="invalid-feedback d-block"
+        >
           {{ descriptionError }}
         </div>
       </div>
@@ -119,6 +131,8 @@ import OurUploadedImage from '~/components/OurUploadedImage'
 import PostItemWarning from '~/components/PostItemWarning'
 import api from '~/api'
 import { fetchAiIllustration as fetchAiIllustrationImpl } from '~/composables/useAiIllustration'
+import { reportValidationFailure } from '~/composables/useComposeTelemetry'
+import { focusProblem } from '~/composables/useFocusProblem'
 import {
   isUnpostableItem,
   isNumericOnlyBody,
@@ -185,7 +199,12 @@ const itemState = computed(() => {
 
 // Error message shown under the item field. A bare number or a content-free
 // catch-all ("anything") is never a valid item, so we flag it as it's typed.
-const itemError = computed(() => unpostableItemMessage(item.value))
+const itemError = computed(() => {
+  if (showItemError.value && !item.value?.trim()) {
+    return "Please say what you're giving away."
+  }
+  return unpostableItemMessage(item.value)
+})
 
 // With no real photo the description has to say something: composeStore.messageValid needs at
 // least this many characters, so the same rule is applied here before the member moves on.
@@ -338,12 +357,12 @@ function onItemBlur() {
 function validateAndNext() {
   if (!item.value || !item.value.trim() || isUnpostableItem(item.value)) {
     showItemError.value = true
-    nextTick(() => {
-      const input = document.getElementById('item-name')
-      if (input) {
-        input.focus()
-      }
-    })
+    reportValidationFailure(
+      'Offer',
+      'item',
+      item.value?.trim() ? 'unpostable' : 'missing'
+    )
+    nextTick(() => focusProblem(document.getElementById('item-name')))
     return
   }
 
@@ -361,12 +380,8 @@ function validateAndNext() {
 
   if (!hasDescription && !hasRealPhotos) {
     showDescriptionError.value = true
-    nextTick(() => {
-      const textarea = document.getElementById('description')
-      if (textarea) {
-        textarea.focus()
-      }
-    })
+    reportValidationFailure('Offer', 'description', 'missing')
+    nextTick(() => focusProblem(document.getElementById('description')))
     return
   }
 
