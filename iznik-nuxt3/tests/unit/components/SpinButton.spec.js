@@ -190,6 +190,19 @@ describe('SpinButton', () => {
     })
   })
 
+  describe('a confirmed action that finishes straight away', () => {
+    it('is not reported as forgotten', async () => {
+      const wrapper = createWrapper({
+        confirm: true,
+        onHandle: (finish) => finish(),
+      })
+      await wrapper.find('button').trigger('click')
+      await wrapper.findComponent('.confirm-modal').vm.$emit('confirm')
+      await vi.advanceTimersByTimeAsync(21000)
+      expect(Sentry.captureException).not.toHaveBeenCalled()
+    })
+  })
+
   describe('loading state', () => {
     it('starts not loading', () => {
       const wrapper = createWrapper()

@@ -836,6 +836,7 @@ async function loginFacebook() {
 
   try {
     let response = null
+    const openedAt = Date.now()
     const promise = new Promise(function (resolve) {
       window.FB.login(
         function (ret) {
@@ -859,9 +860,19 @@ async function loginFacebook() {
       // We are now logged in.
       pleaseShowModal.value = false
     } else {
+      // Facebook answers without a login when its window is closed or the member says no. Logged,
+      // so that a rise in these can still be seen, but only reported when it came too quickly
+      // for a person to have done it.
+      const waited = Date.now() - openedAt
+      action('facebook_login_not_completed', {
+        status: response.status ?? null,
+        waited_ms: waited,
+      })
       socialLoginFailed(
         'facebook',
-        'Facebook response is unexpected.  Please try later.'
+        "You haven't been logged in with Facebook. Please try again, or log in another way.",
+        null,
+        waited >= FACEBOOK_FASTEST_PERSON_MS
       )
     }
   } catch (e) {
@@ -1014,6 +1025,7 @@ function forgot() {
 // heard about it only because he wrote in. Check the space afterwards, ask
 // again a few times, and if it is still empty say so and report it. Measuring
 // the width covers a button drawn too small as well as one never drawn.
+const FACEBOOK_FASTEST_PERSON_MS = 1000
 const GOOGLE_DRAW_ATTEMPTS = 4
 const GOOGLE_DRAW_CHECK_MS = 1500
 // For a first-time visitor we hold Google's script back until the browser is
@@ -1111,9 +1123,9 @@ function drawGoogleButton(attempt) {
 
   clearTimeout(googleRenderTimer)
   googleRenderTimer = setTimeout(() => {
-    if (!showModal.value) {
-      // Closed while we were waiting. A hidden div measures zero, which is not
-      // the same as Google having failed.
+    if (!showModal.value || loggedIn.value) {
+      // Closed while we were waiting, or logged in, which takes the whole modal off the page. A
+      // hidden div measures zero, which is not the same as Google having failed.
       return
     }
 

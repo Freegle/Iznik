@@ -56,7 +56,7 @@ export default defineNuxtConfig({
       TUS_UPLOADER: 'https://uploads.ilovefreegle.org:8080',
       IMAGE_DELIVERY: 'https://delivery.ilovefreegle.org',
       SPATIAL_SERVER_URL:
-        process.env.SPATIAL_SERVER_URL || 'http://localhost:8196',
+        process.env.SPATIAL_SERVER_URL || 'https://spatial.ilovefreegle.org',
     },
   },
   vite: {
