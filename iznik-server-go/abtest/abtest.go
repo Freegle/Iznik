@@ -1,6 +1,7 @@
 package abtest
 
 import (
+	"math"
 	"math/rand"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -14,12 +15,31 @@ type GetABTestRequest struct {
 }
 
 type PostABTestRequest struct {
-	UID     string `json:"uid"`
-	Variant string `json:"variant"`
-	Shown   *bool  `json:"shown"`
-	Action  *bool  `json:"action"`
-	Score   *int   `json:"score"`
-	App     *bool  `json:"app"`
+	UID     string   `json:"uid"`
+	Variant string   `json:"variant"`
+	Shown   *bool    `json:"shown"`
+	Action  *bool    `json:"action"`
+	Score   *float64 `json:"score"`
+	App     *bool    `json:"app"`
+}
+
+// maxScore keeps a nonsense score from overflowing the count. It is far above any donation.
+const maxScore = 1000000
+
+// actionScore is what one action adds to a variant's count: 1, or the score sent with it. A
+// donation ask sends the amount in pounds, which can be 0.50 or 1.50, and the count is a whole
+// number. The pence are rounded up or down at random, in proportion, so £1.50 adds 1 half the
+// time and 2 the other half. Always rounding one way would make the amounts with pence look
+// better or worse than they are, and the variant to show is chosen by comparing them.
+func actionScore(score *float64, randFloat func() float64) int {
+	if score == nil || *score <= 0 {
+		return 1
+	}
+	whole, part := math.Modf(math.Min(*score, maxScore))
+	if randFloat() < part {
+		whole++
+	}
+	return int(whole)
 }
 
 type ABTestVariant struct {
@@ -113,10 +133,7 @@ func PostABTest(c *fiber.Ctx) error {
 	}
 
 	if req.Action != nil && *req.Action {
-		score := 1
-		if req.Score != nil && *req.Score > 0 {
-			score = *req.Score
-		}
+		score := actionScore(req.Score, rand.Float64)
 		// Same reasoning as
 		// 7e75c8eb601d above: rate reads action, which this statement also
 		// assigns, so action must stay first in an explicit ordered Set.

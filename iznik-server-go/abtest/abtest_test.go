@@ -331,7 +331,7 @@ func TestABTestVariant_JSONTagsRoundTrip(t *testing.T) {
 func TestPostABTestRequest_JSONTagsRoundTrip(t *testing.T) {
 	shown := true
 	action := false
-	score := 5
+	score := 5.0
 	appFlag := false
 
 	req := PostABTestRequest{
@@ -438,4 +438,38 @@ func TestGetABTest_MissingUID_ErrorMessage(t *testing.T) {
 	var m map[string]interface{}
 	require.NoError(t, json.Unmarshal(body, &m))
 	assert.Contains(t, m["error"].(string), "uid is required")
+}
+
+func TestActionScore(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	for _, tc := range []struct {
+		name  string
+		score *float64
+		roll  float64
+		want  int
+	}{
+		{"none sent", nil, 0, 1},
+		{"zero", f(0), 0, 1},
+		{"negative", f(-3), 0, 1},
+		{"50p, low roll", f(0.5), 0.49, 1},
+		{"50p, high roll", f(0.5), 0.5, 0},
+		{"£1.50, low roll", f(1.5), 0.49, 2},
+		{"£1.50, high roll", f(1.5), 0.5, 1},
+		{"whole pounds never round up", f(10), 0, 10},
+		{"nonsense", f(1e30), 0, maxScore},
+	} {
+		got := actionScore(tc.score, func() float64 { return tc.roll })
+		assert.Equal(t, tc.want, got, tc.name)
+	}
+}
+
+// Over many donations the count comes to the pounds given.
+func TestActionScoreIsFairToPence(t *testing.T) {
+	const donations = 1000
+	score := 1.5
+	total := 0
+	for i := 0; i < donations; i++ {
+		total += actionScore(&score, func() float64 { return float64(i) / donations })
+	}
+	assert.Equal(t, 1500, total)
 }
