@@ -17,9 +17,9 @@ class MessageSpatialService
 {
     // How long a post stays in messages_spatial (and so on Browse) after its last live
     // arrival. 90 days, the default maxagetoshow: expiry (MessageExpiryService) withdraws a
-    // post at max(repost interval x (max + 1), maxagetoshow), so with a 90-day window each
-    // community's own settings decide when a post leaves Browse, up to 90 days. A few
-    // communities' settings give longer (mostly WANTEDs); Browse still stops at 90. It was 31 days, V1's
+    // post at max(repost interval x (max + 1), maxagetoshow), and the repost settings are the
+    // same everywhere (RepostSettings), so with a 90-day window each community's maxagetoshow
+    // decides when a post leaves Browse, up to 90 days. A longer one still stops at 90. It was 31 days, V1's
     // MessageCollection::RECENTPOSTS, which overrode every community that had asked for more.
     public const RECENT_DAYS = 90;
 

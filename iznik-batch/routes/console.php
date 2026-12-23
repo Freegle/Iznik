@@ -414,7 +414,7 @@ Schedule::command('messages:auto-approve')
     ->appendOutputTo(cronLog('messages:auto-approve'))
     ->runInBackground();
 
-// Auto-repost messages based on group repost settings.
+// Auto-repost messages that are due, on the system-wide repost settings.
 // V1: cron/autorepost.php
 Schedule::command('messages:auto-repost')
     ->hourly()
@@ -1849,7 +1849,7 @@ Schedule::command('groups:check-boundaries')
     ->appendOutputTo(cronLog('groups:check-boundaries'))
     ->runInBackground();
 
-// Update group stats: fix repost settings, polyindex, activity/funding, mod counts, stats_outcomes.
+// Update group stats: polyindex, activity/funding, mod counts, stats_outcomes.
 // V1: cron/group_stats.php (daily at 02:00) — metadata-maintenance portion only.
 // The per-day per-type Stats::generate() rows come from stats:generate-daily below.
 // TrashNothing group sync is intentionally not migrated (V1 keyed off TNKEY constant).

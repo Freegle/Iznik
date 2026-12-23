@@ -17,12 +17,12 @@ class UpdateStatsCommand extends Command
 
     const CRON_TAB_CATEGORY = 'Groups & Chats';
 
-    const CRON_TAB_DESCRIPTION = 'Daily group stats: repost settings, polyindex, activity/funding, mod counts, stats_outcomes';
+    const CRON_TAB_DESCRIPTION = 'Daily group stats: polyindex, activity/funding, mod counts, stats_outcomes';
 
     protected $signature = 'groups:update-stats
                             {--dry-run : Show what would be updated without making changes}';
 
-    protected $description = 'Update group stats: repost settings, polyindex, activity/funding, moderation counts, and stats_outcomes';
+    protected $description = 'Update group stats: polyindex, activity/funding, moderation counts, and stats_outcomes';
 
     public function handle(GroupStatsService $service): int
     {
@@ -38,7 +38,6 @@ class UpdateStatsCommand extends Command
 
         $verb = $dryRun ? 'Would update' : 'Updated';
         $this->info("{$verb}:");
-        $this->line(sprintf('  reposts_fixed:            %d', $result['reposts_fixed']));
         $this->line(sprintf('  polyindex_fixed:          %d', $result['polyindex_fixed']));
         $this->line(sprintf('  activity_updated:         %d (groups)', $result['activity_updated']));
         $this->line(sprintf('  last_moderated_updated:   %d (groups)', $result['last_moderated_updated']));

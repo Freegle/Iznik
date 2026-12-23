@@ -540,7 +540,6 @@ class MessageExpiryServiceTest extends TestCase
         $group = $this->createTestGroup([
             'settings' => [
                 'maxagetoshow' => 45,
-                'reposts' => ['offer' => 3, 'wanted' => 7, 'max' => 5, 'chaseups' => 5],
             ],
         ]);
         $this->createMembership($user, $group);
@@ -566,7 +565,6 @@ class MessageExpiryServiceTest extends TestCase
         $group = $this->createTestGroup([
             'settings' => [
                 'maxagetoshow' => 90,
-                'reposts' => ['offer' => 3, 'wanted' => 7, 'max' => 5, 'chaseups' => 5],
             ],
         ]);
         $this->createMembership($user, $group);
@@ -583,11 +581,10 @@ class MessageExpiryServiceTest extends TestCase
     {
         $user = $this->createTestUser();
 
-        // Group with maxagetoshow=30 and reposts that yield 3*(5+1)=18 → expiretime = 30.
+        // Group with maxagetoshow=30 and reposts that yield 3*(3+1)=12 → expiretime = 30.
         $group = $this->createTestGroup([
             'settings' => [
                 'maxagetoshow' => 30,
-                'reposts' => ['offer' => 3, 'wanted' => 7, 'max' => 5, 'chaseups' => 5],
             ],
         ]);
         $this->createMembership($user, $group);
@@ -625,7 +622,9 @@ class MessageExpiryServiceTest extends TestCase
     {
         $user = $this->createTestUser();
 
-        // maxagetoshow=0 means reposts-based expiry alone: 4*(5+1) = 24 days for Offer.
+        // maxagetoshow=0 means reposts-based expiry alone. That is the system setting, 3 days
+        // for an OFFER and 3 reposts: 3*(3+1) = 12 days. The community's own reposts setting
+        // (4 days, 5 reposts, which would be 24) is ignored.
         $group = $this->createTestGroup([
             'settings' => [
                 'maxagetoshow' => 0,
@@ -636,11 +635,11 @@ class MessageExpiryServiceTest extends TestCase
 
         $youngMsg = $this->createTestMessage($user, $group, [
             'type' => Message::TYPE_OFFER,
-            'arrival' => now()->subDays(20),
+            'arrival' => now()->subDays(10),
         ]);
         $oldMsg = $this->createTestMessage($user, $group, [
             'type' => Message::TYPE_OFFER,
-            'arrival' => now()->subDays(25),
+            'arrival' => now()->subDays(14),
         ]);
 
         foreach ([$youngMsg, $oldMsg] as $m) {
@@ -662,6 +661,26 @@ class MessageExpiryServiceTest extends TestCase
         ]);
     }
 
+    public function test_the_system_row_sets_the_repost_lifetime(): void
+    {
+        $user = $this->createTestUser();
+        $group = $this->createTestGroup(['settings' => ['maxagetoshow' => 0]]);
+        $this->createMembership($user, $group);
+
+        $offer = $this->createTestMessage($user, $group, ['type' => Message::TYPE_OFFER, 'arrival' => now()->subDays(14)]);
+        $wanted = $this->createTestMessage($user, $group, ['type' => Message::TYPE_WANTED, 'arrival' => now()->subDays(14)]);
+
+        // 3 days and 3 reposts: an OFFER lasts 12 days, a WANTED (7 days) lasts 28. Only the OFFER is out.
+        $this->assertEquals(1, $this->service->processExpiredFromSpatialIndex());
+        $this->assertDatabaseHas('messages_outcomes', ['msgid' => $offer->id, 'comments' => 'Auto-expired']);
+        $this->assertDatabaseMissing('messages_outcomes', ['msgid' => $wanted->id]);
+
+        // Change the row and the lifetime follows: a WANTED now lasts 4*(1+1) = 8 days, so at 14 it is out.
+        DB::table('config')->where('key', 'reposts')->update(['value' => json_encode(['offer' => 3, 'wanted' => 4, 'max' => 1, 'chaseups' => 5])]);
+        $this->assertEquals(1, $this->service->processExpiredFromSpatialIndex());
+        $this->assertDatabaseHas('messages_outcomes', ['msgid' => $wanted->id, 'comments' => 'Auto-expired']);
+    }
+
     public function test_process_expired_from_spatial_index_skips_when_recent_chat_reply(): void
     {
         $user = $this->createTestUser();
@@ -669,7 +688,6 @@ class MessageExpiryServiceTest extends TestCase
         $group = $this->createTestGroup([
             'settings' => [
                 'maxagetoshow' => 30,
-                'reposts' => ['offer' => 3, 'wanted' => 7, 'max' => 5, 'chaseups' => 5],
             ],
         ]);
         $this->createMembership($user, $group);
@@ -712,7 +730,6 @@ class MessageExpiryServiceTest extends TestCase
         $group = $this->createTestGroup([
             'settings' => [
                 'maxagetoshow' => 30,
-                'reposts' => ['offer' => 3, 'wanted' => 7, 'max' => 5, 'chaseups' => 5],
             ],
         ]);
         $this->createMembership($user, $group);
@@ -744,7 +761,6 @@ class MessageExpiryServiceTest extends TestCase
         $group = $this->createTestGroup([
             'settings' => [
                 'maxagetoshow' => 30,
-                'reposts' => ['offer' => 3, 'wanted' => 7, 'max' => 5, 'chaseups' => 5],
             ],
         ]);
         $this->createMembership($user, $group);
@@ -801,24 +817,19 @@ class MessageExpiryServiceTest extends TestCase
      * Regression: WANTED posts older than maxagetoshow must expire.
      *
      * V1 applies the same formula symmetrically to both types: interval × (max+1).
-     * The bug was that the batch SQL fallback defaults used V1 Message::getPublic()'s
-     * own incorrect fallbacks (wanted=14, max=10) instead of Group::defaultSettings
-     * (wanted=7, max=5). For groups without stored reposts settings this inflated the
-     * WANTED threshold from GREATEST(90, 7*6)=90 to GREATEST(90, 14*11)=154, leaving
-     * posts hidden from display for months before auto-expiry.
-     *
-     * Fix: SQL fallbacks now match Group::defaultSettings (wanted=7, max=5).
-     * With those defaults: WANTED threshold = GREATEST(90, 7*(5+1)) = 90 days.
+     * The batch once fell back to wanted=14, max=10, which made the WANTED threshold
+     * GREATEST(90, 14*11)=154 and left posts hidden from display for months before
+     * auto-expiry. The repost values are system-wide now (RepostSettings: wanted=7,
+     * max=3), so the WANTED threshold is GREATEST(90, 7*(3+1)) = 90 days.
      */
     public function test_wanted_post_expires_after_maxagetoshow_threshold(): void
     {
         $user = $this->createTestUser();
-        // Default group (no custom settings) → maxagetoshow=90, reposts.offer=3,
-        // reposts.wanted=7, max=5 (Group::defaultSettings).
+        // Default group (no custom settings) → maxagetoshow=90.
         $group = $this->createTestGroup();
         $this->createMembership($user, $group);
 
-        // Both posts are 95 days old — past GREATEST(90, 7*(5+1))=90 threshold.
+        // Both posts are 95 days old — past GREATEST(90, 7*(3+1))=90 threshold.
         $arrival = now()->subDays(95);
 
         $offer = $this->createTestMessage($user, $group, [
@@ -861,26 +872,25 @@ class MessageExpiryServiceTest extends TestCase
     /**
      * Regression: expiry must use the MOST GENEROUS group, matching the
      * expiresat the Go API shows the poster. A rippled-in copy on a group
-     * with maxagetoshow=0 (18-day threshold) must not expire a message whose
+     * with maxagetoshow=0 (12-day threshold) must not expire a message whose
      * home group still gives it 90 days.
      */
     public function test_most_generous_group_governs_expiry(): void
     {
         $user = $this->createTestUser();
 
-        // Home group: default settings → threshold GREATEST(90, 3*(5+1)) = 90 days.
+        // Home group: default settings → threshold GREATEST(90, 3*(3+1)) = 90 days.
         $home = $this->createTestGroup();
-        // Rippled-into group: maxagetoshow=0 → threshold 3*(5+1) = 18 days.
+        // Rippled-into group: maxagetoshow=0 → threshold 3*(3+1) = 12 days.
         $short = $this->createTestGroup([
             'settings' => [
                 'maxagetoshow' => 0,
-                'reposts' => ['offer' => 3, 'wanted' => 7, 'max' => 5, 'chaseups' => 5],
             ],
         ]);
         $this->createMembership($user, $home);
         $this->createMembership($user, $short);
 
-        // 25 days old on both groups: past the short group's 18-day threshold,
+        // 25 days old on both groups: past the short group's 12-day threshold,
         // well within the home group's 90.
         $message = $this->createTestMessage($user, $home, ['arrival' => now()->subDays(25)]);
         DB::table('messages_groups')->insert([
@@ -929,13 +939,11 @@ class MessageExpiryServiceTest extends TestCase
         $home = $this->createTestGroup([
             'settings' => [
                 'maxagetoshow' => 30,
-                'reposts' => ['offer' => 3, 'wanted' => 7, 'max' => 5, 'chaseups' => 5],
             ],
         ]);
         $other = $this->createTestGroup([
             'settings' => [
                 'maxagetoshow' => 30,
-                'reposts' => ['offer' => 3, 'wanted' => 7, 'max' => 5, 'chaseups' => 5],
             ],
         ]);
         $this->createMembership($user, $home);
