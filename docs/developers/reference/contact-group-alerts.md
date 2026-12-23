@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-26
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - iznik-server-go/alert/alert.go
