@@ -29,6 +29,8 @@ class UserChangesSyncerTest extends TestCase
 
     private const TN_DOMAIN = '@user.trashnothing.com';
 
+    private const PICTURE = 'https://gravatar.com/avatar/';
+
     /** @var array<int, array> */
     private array $changes = [];
 
@@ -50,6 +52,12 @@ class UserChangesSyncerTest extends TestCase
     /** @var array<int, string> */
     private array $logged = [];
 
+    /** @var array<string, string> username => the address TN sends its picture to; it knows no other */
+    private array $pictures = [];
+
+    /** What TN answers for a picture: a redirect, another status, or null for no answer at all. */
+    private ?int $pictureStatus = 302;
+
     private LokiService|\Mockery\MockInterface $loki;
 
     protected function setUp(): void
@@ -66,6 +74,16 @@ class UserChangesSyncerTest extends TestCase
                 }
 
                 return Http::response(['results' => []], 200);
+            }
+
+            if (str_contains($request->url(), '/profile-image')) {
+                if ($this->pictureStatus === null) {
+                    throw new \Illuminate\Http\Client\ConnectionException('timed out');
+                }
+
+                $address = $this->pictures[explode('/', $request->url())[5]] ?? self::PICTURE . '0?d=mp';
+
+                return Http::response('', $this->pictureStatus, $this->pictureStatus === 302 ? ['Location' => $address] : []);
             }
 
             // TN's own rule, on every test here, so nothing can pass by asking for more than it allows.
@@ -1204,6 +1222,137 @@ class UserChangesSyncerTest extends TestCase
         $this->assertSame($before, $this->emailsOf($user->fresh()));
         $this->assertSame('Test Member', $user->fresh()->fullname);
         $this->assertCount(0, $sentry->calls, json_encode($sentry->calls));
+    }
+
+    /** @return list<string> the usernames TN was asked for a picture of, in order */
+    private function picturesAsked(): array
+    {
+        return Http::recorded(fn (Request $request) => str_contains($request->url(), '/profile-image'))
+            ->map(fn ($sent) => explode('/', $sent[0]->url())[5])
+            ->values()
+            ->all();
+    }
+
+    /** The account's own member takes their other username, which moves the preferred address. */
+    private function takeOtherUsername(User $user, string $other, string $date = '2026-10-01T10:00:00'): void
+    {
+        $this->syncChanges([[
+            'fd_user_id' => $user->id,
+            'tn_user_id' => (int) $user->tnuserid,
+            'username'   => $other,
+            'date'       => $date,
+        ]]);
+    }
+
+    /** TN shows one member behind both usernames, so nobody has to look at the account. */
+    public function test_a_rename_tn_shows_as_one_member_is_not_reported(): void
+    {
+        $sentry = $this->recordSentry();
+        [$user, $preferred, $other] = $this->accountWithTwoUsernames(99140010);
+        $this->pictures = [$preferred => self::PICTURE . 'aaa?s=90', $other => self::PICTURE . 'aaa?s=90'];
+
+        $this->takeOtherUsername($user, $other);
+
+        $this->assertSame("{$other}-g2" . self::TN_DOMAIN, $user->fresh()->email_preferred);
+        $this->assertSame([], $sentry->calls);
+        $this->assertCount(2, $this->picturesAsked());
+    }
+
+    public function test_two_members_tn_shows_apart_are_reported_as_two(): void
+    {
+        $sentry = $this->recordSentry();
+        [$user, $preferred, $other] = $this->accountWithTwoUsernames(99140011);
+        $this->pictures = [$preferred => self::PICTURE . 'aaa?s=90', $other => self::PICTURE . 'bbb?s=90'];
+
+        $this->takeOtherUsername($user, $other);
+
+        $this->assertCount(1, $sentry->calls, json_encode($sentry->calls));
+        $this->assertStringContainsString("user {$user->id}", $sentry->calls[0]);
+        $this->assertStringContainsString('TN shows another member', $sentry->calls[0]);
+    }
+
+    /** One username TN shows apart is enough, wherever it comes among the others. */
+    public function test_a_third_username_tn_shows_apart_is_reported(): void
+    {
+        $sentry = $this->recordSentry();
+        [$user, $preferred, $other] = $this->accountWithTwoUsernames(99140012);
+        $third = $this->username('third');
+        UserEmail::create(['userid' => $user->id, 'email' => "{$third}-g3" . self::TN_DOMAIN, 'preferred' => 0]);
+        $this->pictures = [
+            $preferred => self::PICTURE . 'aaa',
+            $other     => self::PICTURE . 'aaa',
+            $third     => self::PICTURE . 'bbb',
+        ];
+
+        $this->takeOtherUsername($user, $other);
+
+        $this->assertCount(1, $sentry->calls, json_encode($sentry->calls));
+        $this->assertStringContainsString('TN shows another member', $sentry->calls[0]);
+    }
+
+    /** TN sends every username it does not know to one stock picture, which must not read as a match. */
+    public function test_usernames_tn_does_not_know_are_not_taken_for_one_member(): void
+    {
+        $sentry = $this->recordSentry();
+        [$user, , $other] = $this->accountWithTwoUsernames(99140013);
+
+        $this->takeOtherUsername($user, $other);
+
+        $this->assertCount(1, $sentry->calls, json_encode($sentry->calls));
+        $this->assertStringContainsString('could not say', $sentry->calls[0]);
+    }
+
+    /** The picture only decides what is reported: with TN unable to answer, the rename still goes in. */
+    public function test_a_picture_tn_cannot_serve_is_reported_and_stops_nothing(): void
+    {
+        $sentry = $this->recordSentry();
+
+        foreach ([500, 200, null] as $i => $status) {
+            [$user, , $other] = $this->accountWithTwoUsernames(99140014 + $i);
+            $this->pictureStatus = $status;
+
+            $this->syncChanges([[
+                'fd_user_id' => $user->id,
+                'tn_user_id' => 99140014 + $i,
+                'username'   => $other,
+                'reply_time' => 55,
+                'date'       => '2026-10-01T10:00:00',
+            ]]);
+
+            $this->assertSame("{$other}-g2" . self::TN_DOMAIN, $user->fresh()->email_preferred);
+            $this->assertSame(55, (int) UserReplyTime::where('userid', $user->id)->value('replytime'));
+            $this->assertCount($i + 1, $sentry->calls, json_encode($sentry->calls));
+            $this->assertStringContainsString('could not say', $sentry->calls[$i]);
+        }
+    }
+
+    /** The address of the picture could be used to recognise the member elsewhere, so it goes nowhere. */
+    public function test_the_address_of_a_picture_is_never_logged_or_reported(): void
+    {
+        $sentry = $this->recordSentry();
+
+        foreach (['aaa', 'bbb'] as $i => $second) {
+            [$user, $preferred, $other] = $this->accountWithTwoUsernames(99140020 + $i);
+            $this->pictures = [$preferred => self::PICTURE . 'aaa', $other => self::PICTURE . $second];
+            $this->takeOtherUsername($user, $other);
+        }
+
+        $this->assertStringNotContainsString('gravatar', json_encode([$this->logged, $this->lokiEvents, $sentry->calls]));
+    }
+
+    /** A blocked rename is reported to a person, and a dry run tells nobody anything. */
+    public function test_a_dry_run_does_not_report_a_blocked_rename(): void
+    {
+        $sentry = $this->recordSentry();
+        [$user] = $this->accountWithTwoUsernames(null);
+        $change = [['fd_user_id' => $user->id, 'username' => $this->username('new.name'), 'date' => '2026-10-01T10:00:00']];
+
+        $this->syncChanges($change, dryRun: true);
+        $this->assertSame([], $sentry->calls);
+
+        // Nor does it use up the day's report.
+        $this->syncChanges($change);
+        $this->assertCount(1, $sentry->calls, json_encode($sentry->calls));
     }
 
     /** A window is read more than once, so a skipped removal comes round again. */

@@ -234,6 +234,26 @@ class TnUserProvisioner
     }
 
     /**
+     * The username TN gives this member now, by their TN user id, or null with the reason set. It
+     * only asks: no account is looked for, made or changed.
+     */
+    public function currentUsername(int $tnUserId): ?string
+    {
+        $this->lastFailureReason = null;
+        $this->tnPostId = null;
+
+        $tnUser = $this->fetchTnUser($tnUserId);
+        if ($tnUser === null) {
+            // fetchTnUser() set the reason.
+            return null;
+        }
+
+        $username = trim((string) ($tnUser['username'] ?? ''));
+
+        return $username === '' ? $this->fail(self::REASON_NOT_FOUND) : $username;
+    }
+
+    /**
      * TN has just said this id has this username, so the bare address is this member's, and
      * users_emails.email is unique: it moves here from whichever account holds it. A deleted one
      * proves no more than a live one, and only keeps an address until it is forgotten.
@@ -448,8 +468,8 @@ class TnUserProvisioner
         $this->trace($tnUserId, 'refused status=' . $status);
 
         if (Cache::add(self::REFUSED_REPORTED_KEY_PREFIX . $status, true, now()->addDay())) {
-            $this->report("TrashNothing refused the lookup of a poster with HTTP {$status} (TN user {$tnUserId}):"
-                . ' that is final for the poster, so their posts are skipped. Reported once a day for each status');
+            $this->report("TrashNothing refused the lookup of a member with HTTP {$status} (TN user {$tnUserId}):"
+                . ' that is final for the member, so any posts of theirs are skipped. Reported once a day for each status');
         }
 
         return $this->failFinal($tnUserId, self::REASON_LOOKUP_REFUSED);
