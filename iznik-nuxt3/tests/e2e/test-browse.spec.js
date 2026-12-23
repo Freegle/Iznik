@@ -82,7 +82,7 @@ async function signUpAndJoinGroup(page, testEmail, userName, groupName) {
   // After navigation, session may not have persisted. If a login modal appears,
   // complete the login with the same credentials before proceeding.
   const loginModal = page.locator(
-    '#loginModal, .modal-dialog:has-text("Join the Reuse Revolution")'
+    '#loginModal, .modal-dialog:has-text("Join Freegle")'
   )
   try {
     await loginModal.waitFor({ state: 'visible', timeout: 3000 })

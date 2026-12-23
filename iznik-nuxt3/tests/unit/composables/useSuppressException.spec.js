@@ -48,6 +48,17 @@ describe('suppressException', () => {
     expect(logSpy).toHaveBeenCalledWith('Leaflet in stack - ignore')
   })
 
+  it.each(['chart element property', 'charts lib property'])(
+    'suppresses the GChart %s error in Safari, whose stack leaves the message out',
+    (what) => {
+      const err = {
+        message: `please, provide ${what}`,
+        stack: 'b@capacitor://ilovefreegle.org/_nuxt/CDNVHZvd2.js:1:200',
+      }
+      expect(suppressException(err)).toBe(true)
+    }
+  )
+
   it('suppresses GChart errors via stack containing "chart element"', () => {
     expect(suppressException({ stack: 'GChart chart element render' })).toBe(
       true
@@ -219,6 +230,47 @@ describe('suppressException', () => {
 })
 
 describe('suppressSentryEvent', () => {
+  const PAGE = 'https://www.ilovefreegle.org/message/123'
+  const minified = (value, frames, type = 'Error') => ({
+    exception: { values: [{ type, value, stacktrace: { frames } }] },
+  })
+
+  it('drops a minified error from a script the iOS Google app put in the page', () => {
+    const frames = [
+      { filename: '/message/123', abs_path: PAGE, function: 'Ei' },
+      { filename: '/message/123', abs_path: PAGE },
+    ]
+    expect(suppressSentryEvent(minified('Ma', frames))).toBe(true)
+    // Anything we would write says more than two letters.
+    expect(suppressSentryEvent(minified('Max', frames))).toBe(false)
+    expect(suppressSentryEvent(minified('Ma', frames, 'TypeError'))).toBe(false)
+    expect(suppressSentryEvent(minified('Ma', []))).toBe(false)
+  })
+
+  it('keeps a minified error that passes through our own code', () => {
+    const frames = [
+      { filename: '/message/123', abs_path: PAGE },
+      {
+        filename: '/_nuxt/abc.js',
+        abs_path: 'https://www.ilovefreegle.org/_nuxt/abc.js',
+      },
+    ]
+    expect(suppressSentryEvent(minified('Ma', frames))).toBe(false)
+  })
+
+  it('drops an advert failing to resize its own frame, and only that', () => {
+    const value = "Cannot read properties of null (reading 'document')"
+    const ad = (fn, filename = '<anonymous>') =>
+      minified(value, [{ filename, function: fn }], 'TypeError')
+    expect(suppressSentryEvent(ad('CrossScreenBannerFormat._render'))).toBe(
+      true
+    )
+    expect(suppressSentryEvent(ad('OurThing._render'))).toBe(false)
+    expect(
+      suppressSentryEvent(ad('CrossScreenBannerFormat._render', '/_nuxt/a.js'))
+    ).toBe(false)
+  })
+
   function overflow(frames) {
     return {
       exception: {

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-22
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/composables/useFlowTelemetry.js
@@ -96,6 +96,12 @@ constants (`FlowName`, `FlowEvent`). Each is a `/clientlog` entry with **`event_
 | `flow_abandon` | `reason` (`navigated`, `closed`, `hidden`, `idle`), `last_step`, `dwell_ms` |
 | `flow_resume` | `age_ms`; `reason=idle` when it brings back an instance the idle timer ended |
 | `help_sought` | (the live `flow` and `step` are in the envelope) |
+
+`validation_failed` names the box that stopped the member: `reply`, `collect` or `email` in the reply
+flow, `name`, `email` or `password` in login (one event for each empty box), `item` or `description`
+on the phone details step of give and ask. Until 22 December 2026 an empty collection time was counted
+as `reply`, login sent a single `form`, and the details step sent nothing, so do not compare those
+fields across that date.
 
 **Never** a field value typed by a member: names, kinds, rules and counts only. The vitest suite
 for the composable asserts this. The field helpers take no value arguments, and a field, rule,

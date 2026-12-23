@@ -74,9 +74,11 @@ vi.mock('~/stores/auth', () => ({
   useAuthStore: () => ({ forceLogin: false }),
 }))
 
+const MEMBER = { id: 1 }
+const mockMe = ref(MEMBER)
 vi.mock('~/composables/useMe', () => ({
   useMe: () => ({
-    me: ref({ id: 1 }),
+    me: mockMe,
     myGroups: ref({ 100: { id: 100, namedisplay: 'Test Group' } }),
   }),
 }))
@@ -131,9 +133,11 @@ describe('ChatReplyPane', () => {
     mockReplyStateMachine.showWelcomeModal.value = false
     mockReplyStateMachine.replyImage.value = null
     mockReplyStateMachine.collectText.value = ''
+    mockMe.value = MEMBER
   })
 
-  async function createWrapper(props = {}) {
+  // realForm: use the real vee-validate form, for what its messages do as somebody types.
+  async function createWrapper(props = {}, { realForm = false } = {}) {
     const TestWrapper = defineComponent({
       setup() {
         return () =>
@@ -271,6 +275,11 @@ describe('ChatReplyPane', () => {
             template: '<a class="nuxt-link" :href="to"><slot /></a>',
             props: ['to'],
           },
+          ...(realForm && {
+            Field: false,
+            ErrorMessage: false,
+            VeeForm: false,
+          }),
         },
         directives: {
           // Record what v-b-tooltip was given so the chips' tooltips can be asserted.
@@ -700,12 +709,90 @@ describe('ChatReplyPane', () => {
     })
   })
 
+  // The boxes scroll on their own above a fixed Send button, so a refusal has to bring the
+  // box that needs something into view.
+  describe('when Send is refused', () => {
+    async function sendWith(errors, { emailValid = true, email = false } = {}) {
+      // Before mounting: a later change would re-render and put the real form ref back.
+      mockReplyStateMachine.emailValid.value = emailValid
+      const wrapper = await createWrapper()
+      const comp = wrapper.findComponent(ChatReplyPane)
+      const focused = []
+      const spy = vi
+        .spyOn(HTMLElement.prototype, 'focus')
+        .mockImplementation(function () {
+          focused.push(this.id || this.className)
+        })
+      for (const id of ['replytomessage-1', 'replytomessage2-1']) {
+        const el = document.createElement('textarea')
+        el.id = id
+        document.body.appendChild(el)
+      }
+      if (email) {
+        const input = document.createElement('input')
+        input.id = 'the-email'
+        wrapper.find('.email-validator').element.appendChild(input)
+      }
+      comp.vm.form = { getErrors: () => errors }
+      await comp.vm.handleSend(() => {})
+      await flushPromises()
+      spy.mockRestore()
+      document.querySelectorAll('body > textarea').forEach((e) => e.remove())
+      return focused
+    }
+
+    it('goes to the message when that is missing', async () => {
+      expect(await sendWith({ reply: 'x', collect: 'y' })).toEqual([
+        'replytomessage-1',
+      ])
+    })
+
+    it('goes to the collection time when only that is missing', async () => {
+      expect(await sendWith({ collect: 'y' })).toEqual(['replytomessage2-1'])
+    })
+
+    it('goes to the email address first for a visitor who has not given one', async () => {
+      mockMe.value = null
+      expect(
+        await sendWith({ reply: 'x' }, { emailValid: false, email: true })
+      ).toEqual(['the-email'])
+    })
+
+    it('goes to the email address when that is the only thing wrong', async () => {
+      mockMe.value = null
+      expect(await sendWith({}, { emailValid: false, email: true })).toEqual([
+        'the-email',
+      ])
+    })
+
+    it('takes the message away as soon as the box is filled in, and not before', async () => {
+      const wrapper = await createWrapper({}, { realForm: true })
+      const comp = wrapper.findComponent(ChatReplyPane)
+      const time = wrapper.find('#replytomessage2-1')
+
+      await time.setValue('')
+      expect(wrapper.text()).not.toContain('Please say when you could collect.')
+
+      await comp.vm.form.validate()
+      await flushPromises()
+      expect(wrapper.text()).toContain('Please say when you could collect.')
+
+      await time.setValue('Tuesday')
+      await flushPromises()
+      expect(wrapper.text()).not.toContain('Please say when you could collect.')
+    })
+
+    it('leaves the focus alone when nothing is missing', async () => {
+      expect(await sendWith({})).toEqual([])
+    })
+  })
+
   describe('validateReply', () => {
     it('returns error when reply is empty', async () => {
       const wrapper = await createWrapper()
       const comp = wrapper.findComponent(ChatReplyPane)
       const result = comp.vm.validateReply('')
-      expect(result).toBe('Please fill out your reply.')
+      expect(result).toBe('Please write a message.')
     })
 
     it('returns true for valid reply', async () => {
@@ -737,9 +824,7 @@ describe('ChatReplyPane', () => {
       const wrapper = await createWrapper()
       const comp = wrapper.findComponent(ChatReplyPane)
       const result = comp.vm.validateCollect('')
-      expect(result).toBe(
-        'Please suggest some days and times when you could collect.'
-      )
+      expect(result).toBe('Please say when you could collect.')
     })
 
     it('returns true for valid collect text', async () => {

@@ -407,14 +407,18 @@ const props = defineProps({
 })
 
 let cleanup = null
+let unmounted = false
 onMounted(async () => {
   cleanup = await setupRipplingExplorer({
     props,
     legendMode,
     catchmentLegend,
   })
+  // Closed while the map was still loading, so nothing else will take it down.
+  if (unmounted) cleanup()
 })
 onUnmounted(() => {
+  unmounted = true
   if (cleanup) cleanup()
 })
 </script>

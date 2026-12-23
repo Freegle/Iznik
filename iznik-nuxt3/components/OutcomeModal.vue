@@ -44,7 +44,7 @@
           </p>
         </div>
       </NoticeMessage>
-      <div v-if="type === 'Taken'">
+      <div v-if="type === 'Taken'" ref="takenSection">
         <OutcomeBy
           :availablenow="
             typeof message.availablenow === 'number' ? message.availablenow : 1
@@ -240,7 +240,7 @@
   </b-modal>
 </template>
 <script setup>
-import { ref, computed, useId } from 'vue'
+import { ref, computed, nextTick, useId } from 'vue'
 import OutcomeBy from './OutcomeBy'
 import MessageAvailability from './MessageAvailability'
 import SpinButton from './SpinButton'
@@ -250,6 +250,7 @@ import NoticeMessage from '~/components/NoticeMessage'
 import { useOurModal } from '~/composables/useOurModal'
 import { FlowName, useFlowTelemetry } from '~/composables/useFlowTelemetry'
 import { isAutoSplit, isClearance } from '~/composables/useAutoSplit'
+import { focusProblem } from '~/composables/useFocusProblem'
 
 // Unique per instance so label/for pairs never clash when the component renders twice.
 const formId = useId()
@@ -290,6 +291,7 @@ const tookUsers = ref([])
 const chooseError = ref(false)
 const submittedWithNoSelectedUser = ref(false)
 const completionMessage = ref(null)
+const takenSection = ref(null)
 
 // Marking a post TAKEN usually means it has all gone, so that is where this
 // starts; the choice below is how you say otherwise.
@@ -418,6 +420,15 @@ async function submit(callback) {
     chooseError.value = true
     submittedWithNoSelectedUser.value = true
     callback()
+
+    // The question is at the top and the button is at the bottom, so on a phone the message
+    // appears off the top of the screen. OutcomeBy has a list for each width: use the one shown.
+    await nextTick()
+    focusProblem(
+      [...(takenSection.value?.querySelectorAll('select') || [])].find(
+        (el) => el.offsetParent !== null
+      )
+    )
     return
   } else {
     chooseError.value = false

@@ -49,6 +49,7 @@
             :width="width"
             :height="height"
             :zoom="zoom"
+            @scale-change="(scale) => index === slide && (zoom = scale)"
           />
         </div>
       </b-carousel-slide>

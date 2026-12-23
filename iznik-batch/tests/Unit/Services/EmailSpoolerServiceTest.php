@@ -1057,6 +1057,84 @@ class EmailSpoolerServiceTest extends TestCase
         $this->assertEquals(1, $user->bouncing);
     }
 
+    /** Puts an email straight into pending/ and returns its file. */
+    private function pendingEmail(string $to, string $from, int $queuedMinutesAgo = 0): string
+    {
+        $id = 'test_pending_' . uniqid();
+        $file = $this->testSpoolDir . '/pending/' . $id . '.json';
+        file_put_contents($file, json_encode([
+            'id' => $id,
+            'to' => [['address' => $to, 'name' => '']],
+            'from' => [['address' => $from, 'name' => 'Freegle']],
+            'subject' => 'Test Subject',
+            'html' => '<p>Test</p>',
+            'text' => 'Test',
+            'headers' => [],
+            'reply_to' => [],
+            'cc' => [],
+            'bcc' => [],
+            'created_at' => now()->subMinutes($queuedMinutesAgo)->toIso8601String(),
+            'attempts' => 0,
+            'last_attempt' => null,
+            'last_error' => null,
+        ]));
+
+        return $file;
+    }
+
+    public function test_emails_that_keep_failing_raise_one_alert_and_not_again_for_five_minutes(): void
+    {
+        $noreply = $this->uniqueEmail('noreply');
+        // Queued for hours behind a digest, which is not being stuck.
+        $files = [
+            $this->pendingEmail($this->uniqueEmail('stuck1'), $noreply, 180),
+            $this->pendingEmail($this->uniqueEmail('stuck2'), $noreply, 180),
+        ];
+        \Illuminate\Support\Facades\Mail::shouldReceive('html')->andThrow(new \Exception('Connection refused'));
+        $reports = [];
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Log\Events\MessageLogged::class, function ($event) use (&$reports) {
+            if ($event->level === 'error' && str_contains($event->message, 'stuck in the spool')) {
+                $reports[] = $event->context['count'];
+            }
+        });
+
+        $this->assertSame(0, $this->spooler->processSpool()['stuck_alerts'], 'one failure is not being stuck');
+
+        $this->travel(6)->minutes();
+        $this->assertSame(2, $this->spooler->processSpool()['stuck_alerts']);
+        $this->assertSame([2], $reports, 'one report for both');
+        $this->assertSame(0, $this->spooler->processSpool()['stuck_alerts'], 'not again straight away');
+
+        $this->travel(6)->minutes();
+        $this->assertSame(2, $this->spooler->processSpool()['stuck_alerts'], 'again after five minutes');
+        foreach ($files as $file) {
+            $this->assertFileExists($file, 'it stays in the queue');
+        }
+    }
+
+    public function test_a_bad_sender_address_does_not_mark_the_recipient_as_bouncing(): void
+    {
+        $user = $this->createTestUser();
+        $good = UserEmail::where('userid', $user->id)->where('preferred', 1)->value('email');
+        $file = $this->pendingEmail($good, "group@example.com\nBcc: x@example.com");
+
+        $this->spooler->processSpool();
+
+        $this->assertFileDoesNotExist($file, 'it can never be sent, so it is not kept in the queue');
+        $this->assertFileExists(str_replace('/pending/', '/failed/', $file));
+        $this->assertEquals(0, $user->refresh()->bouncing);
+    }
+
+    public function test_backlog_stats_say_how_long_the_oldest_email_has_waited(): void
+    {
+        file_put_contents($this->testSpoolDir . '/pending/old.json', json_encode(['created_at' => now()->subMinutes(90)->toIso8601String()]));
+
+        $stats = $this->spooler->getBacklogStats();
+
+        $this->assertSame(90, $stats['oldest_pending_age_minutes']);
+        $this->assertSame('critical', $stats['status']);
+    }
+
     /**
      * Test that transient SMTP failures still retry (move back to pending/).
      */

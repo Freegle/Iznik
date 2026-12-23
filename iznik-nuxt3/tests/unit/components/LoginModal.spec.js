@@ -136,7 +136,7 @@ vi.mock('~/composables/useMe', () => ({
       return ref(mockMe.value)
     },
     get loggedIn() {
-      return ref(mockLoggedIn.value)
+      return mockLoggedIn.live || ref(mockLoggedIn.value)
     },
   }),
 }))
@@ -453,7 +453,7 @@ describe('LoginModal', () => {
       mockForceLogin.value = true
       const wrapper = createWrapper()
       await flushPromises()
-      expect(wrapper.text()).toContain('Join the Reuse Revolution!')
+      expect(wrapper.text()).toContain('Join Freegle')
     })
 
     it('shows welcome back title when user has logged in before', async () => {
@@ -596,7 +596,7 @@ describe('LoginModal', () => {
       const wrapper = createWrapper()
       await flushPromises()
 
-      expect(wrapper.text()).toContain('Join the Reuse Revolution!')
+      expect(wrapper.text()).toContain('Join Freegle')
 
       const loginButton = wrapper.find('.test-already-a-freegler')
       await loginButton.trigger('click')
@@ -619,7 +619,7 @@ describe('LoginModal', () => {
       await joinButton.trigger('click')
       await flushPromises()
 
-      expect(wrapper.text()).toContain('Join the Reuse Revolution!')
+      expect(wrapper.text()).toContain('Join Freegle')
     })
   })
 
@@ -636,6 +636,7 @@ describe('LoginModal', () => {
       expect(Object.keys(refs).sort()).toEqual([
         'forceLogin',
         'loggedIn',
+        'missingFields',
         'nativeLoginError',
         'showModal',
         'signUp',
@@ -723,7 +724,7 @@ describe('LoginModal', () => {
       await flushPromises()
 
       expect(wrapper.find('.alert').exists()).toBe(true)
-      expect(wrapper.text()).toContain('Please fill out the form')
+      expect(wrapper.text()).toContain('Please enter your email address.')
     })
 
     it('shows form error when password is empty', async () => {
@@ -742,7 +743,7 @@ describe('LoginModal', () => {
       await flushPromises()
 
       expect(wrapper.find('.alert').exists()).toBe(true)
-      expect(wrapper.text()).toContain('Please fill out the form')
+      expect(wrapper.text()).toContain('Please enter your password.')
     })
   })
 
@@ -750,6 +751,23 @@ describe('LoginModal', () => {
     beforeEach(() => {
       mockLoggedInEver.value = false
       mockForceLogin.value = true
+    })
+
+    it('lists every empty box in one message', async () => {
+      const wrapper = createWrapper()
+      await flushPromises()
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+      expect(wrapper.text()).toContain(
+        'Please enter your name, email address and password.'
+      )
+      expect(mockSignUp).not.toHaveBeenCalled()
+
+      // Above the first box, which is where the form goes.
+      const html = wrapper.find('form').html()
+      const message = html.indexOf('Please enter your name')
+      expect(message).toBeGreaterThan(-1)
+      expect(message).toBeLessThan(html.indexOf('name="fullname"'))
     })
 
     it('calls authStore.signUp with displayname, email and password', async () => {
@@ -903,6 +921,77 @@ describe('LoginModal', () => {
       await flushPromises()
       const googleButton = wrapper.find('.social-button--google-app')
       expect(googleButton.exists()).toBe(true)
+    })
+  })
+
+  describe('checking that Google drew its button', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+      Sentry.captureException.mockClear()
+      mockLoggedInEver.value = true
+      mockForceLogin.value = true
+      mockLoggedIn.live = ref(false)
+    })
+
+    afterEach(() => {
+      mockLoggedIn.live = null
+      vi.useRealTimers()
+    })
+
+    const waitOutTheChecks = () => vi.advanceTimersByTimeAsync(20000)
+
+    it('reports a button that never drew', async () => {
+      createWrapper()
+      await waitOutTheChecks()
+      expect(Sentry.captureException).toHaveBeenCalledTimes(1)
+    })
+
+    it('reports nothing once they have logged in another way, which removes the button', async () => {
+      createWrapper()
+      await vi.advanceTimersByTimeAsync(1000)
+      mockLoggedIn.live.value = true
+      await waitOutTheChecks()
+      expect(Sentry.captureException).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Facebook login on the web', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+      Sentry.captureException.mockClear()
+      mockLoggedInEver.value = true
+      mockForceLogin.value = true
+    })
+
+    afterEach(() => vi.useRealTimers())
+
+    async function facebookAnswersAfter(ms) {
+      window.FB.login = vi.fn((cb) =>
+        setTimeout(() => cb({ authResponse: null, status: 'unknown' }), ms)
+      )
+      const wrapper = createWrapper()
+      await flushPromises()
+      await wrapper.find('.social-button--facebook').trigger('click')
+      await vi.advanceTimersByTimeAsync(ms)
+      await flushPromises()
+      expect(wrapper.text()).toContain(
+        "You haven't been logged in with Facebook"
+      )
+    }
+
+    const facebookReports = () =>
+      Sentry.captureException.mock.calls.filter(([e]) =>
+        e.message.includes('Facebook')
+      )
+
+    it('does not report a member closing the Facebook window as a fault', async () => {
+      await facebookAnswersAfter(3000)
+      expect(facebookReports()).toHaveLength(0)
+    })
+
+    it('still reports Facebook refusing before anyone could have closed it', async () => {
+      await facebookAnswersAfter(50)
+      expect(facebookReports()).toHaveLength(1)
     })
   })
 
@@ -1592,7 +1681,7 @@ describe('LoginModal', () => {
       })
       await flushPromises()
 
-      expect(wrapper.text()).toContain('Please fill out the form.')
+      expect(wrapper.text()).toContain('Please enter your password.')
       expect(wrapper.vm.loginType).toBe('Google')
     })
 
