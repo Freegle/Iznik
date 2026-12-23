@@ -134,11 +134,16 @@ What a match does depends on the keyword's action and on where the mail was goin
 
 - **A community's volunteers.** A block keyword drops mail from someone who belongs to no community,
   whether or not they have an account, and so does anything else the spam checks catch from them. A
-  member's is delivered and flagged, because members forward spam to their volunteers to report it. A
-  flag keyword only ever flags.
+  member's is delivered and flagged, because members forward spam to their volunteers to report it. So is
+  mail from Freegle's own accounts, such as `support@`, which are in no community and quote the spam they
+  answer about. A flag keyword only ever flags.
 - **A chat reply** goes to Chat Review, for either action.
 - **A post** with a block keyword goes to the community's moderators as spam. One with a flag keyword
   is held for them like any other flagged post.
+
+**Choose a block keyword that only the spam uses.** One of ten or more letters also matches with up to
+three spaces or symbols between its letters, so `MarksSpencer` matches every post that says "Marks &
+Spencer". Preview it first with `content:reject-blocked-keyword --dry-run`.
 
 ### Flag and block keywords
 
