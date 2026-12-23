@@ -36,6 +36,7 @@ vi.mock('~/composables/useTwem', () => ({
 // Mock useTimeFormat
 vi.mock('~/composables/useTimeFormat', () => ({
   dateonly: (date) => 'January 2020',
+  dateshortNoYear: (date) => 'Dec 1',
 }))
 
 // Mock pluralize
@@ -49,6 +50,7 @@ const mockUserById = vi.fn()
 const mockPublicLocationById = vi.fn()
 const mockFetchPublicLocation = vi.fn()
 const mockFetchByUser = vi.fn()
+const mockFetchAllByUser = vi.fn()
 const mockMessageFetch = vi.fn()
 
 vi.mock('~/stores/user', () => ({
@@ -60,12 +62,15 @@ vi.mock('~/stores/user', () => ({
 }))
 
 const mockMessageById = vi.fn()
+const mockFetchMultiple = vi.fn()
 
 vi.mock('~/stores/message', () => ({
   useMessageStore: () => ({
     fetchByUser: mockFetchByUser,
+    fetchAllByUser: mockFetchAllByUser,
     fetch: mockMessageFetch,
     byId: mockMessageById,
+    fetchMultiple: mockFetchMultiple,
   }),
 }))
 
@@ -164,6 +169,7 @@ describe('ProfileInfo', () => {
       return m ? { ...m, subject: mockSubjects[id] } : null
     })
     mockFetchPublicLocation.mockResolvedValue()
+    mockFetchMultiple.mockResolvedValue()
 
     const TestWrapper = defineComponent({
       setup() {
@@ -316,6 +322,97 @@ describe('ProfileInfo', () => {
       await flushPromises()
       const statValues = wrapper.findAll('.stat-value')
       expect(statValues[0].text()).toBe('0')
+    })
+
+    describe('opening the posts behind a number', () => {
+      const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString()
+      const post = (id, type, days, extra = {}) => ({
+        id,
+        type,
+        date: daysAgo(days),
+        arrival: daysAgo(days),
+        collection: 'Approved',
+        ...extra,
+      })
+      const history = [
+        post(12, 'Offer', 60, { successful: true, hasoutcome: true }),
+        post(16, 'Offer', 30, { hasoutcome: true }),
+        post(11, 'Offer', 2, { promised: true }),
+        // Reposted this week, but first posted too long ago to be counted.
+        post(13, 'Offer', 120, { arrival: daysAgo(3) }),
+        post(14, 'Offer', 1, { collection: 'Pending' }),
+        post(15, 'Wanted', 3),
+      ]
+      const listed = (wrapper) =>
+        wrapper.findAll('.counted .post-row').map((a) => a.attributes('href'))
+
+      it('OFFERs opens the ones from the last 90 days, finished ones too', async () => {
+        mockFetchAllByUser.mockResolvedValue(history)
+        const wrapper = createWrapper()
+        await flushPromises()
+        expect(wrapper.find('.counted').exists()).toBe(false)
+
+        await wrapper.find('button.stat-offers').trigger('click')
+        await flushPromises()
+
+        expect(mockFetchAllByUser).toHaveBeenCalledWith(42)
+        expect(wrapper.find('.counted').text()).toContain(
+          'OFFERs in the last 90 days'
+        )
+        expect(listed(wrapper)).toEqual([
+          '/message/11?noguard=true',
+          '/message/16?noguard=true&showtaken=1',
+          '/message/12?noguard=true&showtaken=1',
+        ])
+        expect(
+          wrapper.findAll('.counted .post-detail').map((d) => d.text())
+        ).toEqual(['Promised · Dec 1', 'Closed · Dec 1', 'Taken · Dec 1'])
+        expect(mockFetchMultiple).toHaveBeenCalledWith([11, 16, 12])
+        expect(
+          wrapper.find('button.stat-offers').attributes('aria-expanded')
+        ).toBe('true')
+      })
+
+      it('WANTEDs swaps the list without asking again, and a second tap closes it', async () => {
+        mockFetchAllByUser.mockResolvedValue(history)
+        const wrapper = createWrapper()
+        await flushPromises()
+        await wrapper.find('button.stat-offers').trigger('click')
+        await flushPromises()
+        await wrapper.find('button.stat-wanteds').trigger('click')
+        await flushPromises()
+
+        expect(listed(wrapper)).toEqual(['/message/15?noguard=true'])
+        expect(mockFetchAllByUser).toHaveBeenCalledTimes(1)
+
+        await wrapper.find('button.stat-wanteds').trigger('click')
+        expect(wrapper.find('.counted').exists()).toBe(false)
+      })
+
+      it('says so when they do not load, and tries again on the next tap', async () => {
+        mockFetchAllByUser.mockRejectedValueOnce(new Error('offline'))
+        const wrapper = createWrapper()
+        await flushPromises()
+        await wrapper.find('button.stat-offers').trigger('click')
+        await flushPromises()
+        expect(wrapper.find('.counted').text()).toContain("didn't load")
+
+        mockFetchAllByUser.mockResolvedValue(history)
+        await wrapper.find('button.stat-wanteds').trigger('click')
+        await flushPromises()
+        expect(listed(wrapper)).toEqual(['/message/15?noguard=true'])
+      })
+
+      it('a zero is not a button', async () => {
+        const wrapper = createWrapper(
+          {},
+          { ...mockUser, info: { offers: 0, wanteds: 2 } }
+        )
+        await flushPromises()
+        expect(wrapper.find('button.stat-offers').exists()).toBe(false)
+        expect(wrapper.find('div.stat-offers').exists()).toBe(true)
+        expect(wrapper.find('button.stat-wanteds').exists()).toBe(true)
+      })
     })
   })
 

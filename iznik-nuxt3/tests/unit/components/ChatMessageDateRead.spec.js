@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import ChatMessageDateRead from '~/components/ChatMessageDateRead.vue'
 
 const {
@@ -74,6 +74,26 @@ describe('ChatMessageDateRead', () => {
       mailedtoall: false,
     }
     mockMessageIsFromCurrentUser.value = false
+  })
+
+  it('copes with the chat being cleared while it fetches who sent the message', async () => {
+    let finish
+    mockUserStore.fetch.mockReturnValue(
+      new Promise((resolve) => (finish = resolve))
+    )
+    const errorHandler = vi.fn()
+    mount(ChatMessageDateRead, {
+      props: { chatid: 1, id: 100 },
+      global: {
+        config: { errorHandler },
+        stubs: { 'v-icon': true, 'b-badge': true },
+      },
+    })
+    mockChatmessage.value = undefined
+    finish()
+    await flushPromises()
+    expect(errorHandler).not.toHaveBeenCalled()
+    expect(mockUserStore.byId).toHaveBeenCalledWith(2)
   })
 
   function createWrapper(props = {}) {

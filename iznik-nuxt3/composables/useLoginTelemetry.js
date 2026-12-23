@@ -6,8 +6,6 @@
 import { onScopeDispose, watch } from 'vue'
 import { FlowName, useFlowTelemetry } from '~/composables/useFlowTelemetry'
 
-const INCOMPLETE = 'Please fill out the form.'
-
 // A login closes the modal, and can tear it down, before the member record has arrived. Wait this
 // long for the member before calling that a dismissal.
 const SETTLE_MS = 5000
@@ -20,6 +18,7 @@ export function useLoginTelemetry({
   loggedIn,
   nativeLoginError,
   socialLoginError,
+  missingFields,
 }) {
   const flow = useFlowTelemetry(FlowName.LOGIN)
   const pane = () => (signUp.value ? 'signup' : 'signin')
@@ -85,8 +84,10 @@ export function useLoginTelemetry({
 
   watch(nativeLoginError, (error) => {
     if (!error || !flow.isLive()) return
-    if (error === INCOMPLETE) {
-      flow.validationFailed('form', 'incomplete')
+    if (missingFields.value.length) {
+      missingFields.value.forEach((field) =>
+        flow.validationFailed(field, 'missing')
+      )
     } else {
       flow.submitResult(false, null, 'rejected')
     }

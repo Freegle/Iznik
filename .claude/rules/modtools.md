@@ -152,6 +152,12 @@ Concern keywords were meant to replace worry words, but the old per-community se
 consulted, so both lists are live and they disagree. Changing one does not change behaviour the
 way you expect.
 
+The Freegle-wide lists did the same for months. `concern_keywords` replaced `spam_keywords` and
+`worrywords`, ModTools wrote only to the new table, and three separate pieces of incoming-mail code
+went on reading the old ones, each found and fixed on its own. Both old tables are now gone. When a
+table is replaced, find every reader and drop the old table in the same piece of work: a reader left
+behind gives no error, only an answer that never changes.
+
 Separately, TrashNothing re-subscribes its members by mail, which can reinstate someone who was
 banned.
 

@@ -2655,6 +2655,7 @@ export async function setupRipplingExplorer({
     prepareRippleUI(btn)
 
     const scheduleResp = await fetchRippleSchedule()
+    if (destroyed) return
     if (
       !scheduleResp ||
       !scheduleResp.schedule ||
@@ -2691,6 +2692,7 @@ export async function setupRipplingExplorer({
     // Fetch all freeglers reachable at the maximum drive time so the dots
     // are loaded before the animation needs them.
     await fetchFreeglers(RIPPLE_FRAMES * RIPPLE_STEP_MINS)
+    if (destroyed) return
     drawFreeglersLayer()
     ensureMorphLayer()
 

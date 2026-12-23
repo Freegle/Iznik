@@ -21,12 +21,7 @@ class SafeMailTest extends TestCase
      */
     public function test_permanent_failure_marks_recipient_bouncing_and_returns_false(): void
     {
-        $user = $this->createTestUser();
-        $email = $user->emails->first()->email;
-        $emailId = $user->emails->first()->id;
-
-        // Ensure starting bounced=0 so we can detect the increment.
-        DB::table('users_emails')->where('id', $emailId)->update(['bounced' => 0]);
+        [$email, $emailId] = $this->memberWithAddress('jörg.' . uniqid() . '@example.com');
 
         // Stub Mail::to(...)->send() to throw the same exception Symfony Mailer
         // throws for non-ASCII local-part addresses.
@@ -46,14 +41,40 @@ class SafeMailTest extends TestCase
 
         $this->assertFalse($delivered, 'permanent failure must return false, not throw');
 
-        // Bounce was recorded against this users_emails row.
-        $bounced = DB::table('users_emails')->where('id', $emailId)->value('bounced');
-        $this->assertGreaterThan(0, $bounced, 'bounced counter should have incremented');
+        $this->assertNotNull($this->bouncedAt($emailId), 'the bounce is recorded against their address');
 
         // Logged at warning level (so it does NOT escalate to Sentry as error).
         Log::shouldHaveReceived('warning')
-            ->withArgs(fn ($msg, $ctx = []) => str_contains((string) $msg, 'permanent-failure recipient'));
+            ->withArgs(fn ($msg, $ctx = []) => str_contains((string) $msg, 'can never be sent'));
         Log::shouldNotHaveReceived('error');
+    }
+
+    /** The same words are used when it is the sender's address that cannot be used. */
+    public function test_a_bad_sender_address_does_not_count_against_the_recipient(): void
+    {
+        [$email, $emailId] = $this->memberWithAddress('good.' . uniqid() . '@example.com');
+
+        Mail::shouldReceive('to')->once()->andReturnSelf();
+        Mail::shouldReceive('send')->once()->andThrow(new SymfonyInvalidArgumentException(
+            'Invalid addresses: non-ASCII characters not supported in local-part of email.'
+        ));
+
+        $this->assertFalse(SafeMail::send($this->makeFakeMailable(), $email));
+        $this->assertNull($this->bouncedAt($emailId));
+    }
+
+    /** @return array{0: string, 1: int} the address and its users_emails id, not bouncing */
+    private function memberWithAddress(string $address): array
+    {
+        $emailId = $this->createTestUser()->emails->first()->id;
+        DB::table('users_emails')->where('id', $emailId)->update(['email' => $address, 'bounced' => null]);
+
+        return [$address, $emailId];
+    }
+
+    private function bouncedAt(int $emailId): ?string
+    {
+        return DB::table('users_emails')->where('id', $emailId)->value('bounced');
     }
 
     /**
@@ -98,25 +119,17 @@ class SafeMailTest extends TestCase
      */
     public function test_rfc2822_compliance_failure_is_treated_permanent(): void
     {
-        $user = $this->createTestUser();
-        $email = $user->emails->first()->email;
-        $emailId = $user->emails->first()->id;
-
-        DB::table('users_emails')->where('id', $emailId)->update(['bounced' => 0]);
+        [$email, $emailId] = $this->memberWithAddress("\u{200F}member." . uniqid() . '@example.com');
 
         Mail::shouldReceive('to')->once()->andReturnSelf();
         Mail::shouldReceive('send')->once()->andThrow(new SymfonyRfcComplianceException(
-            'Email "‏member-abc@gmail.com" does not comply with addr-spec of RFC 2822.'
+            'Email "' . $email . '" does not comply with addr-spec of RFC 2822.'
         ));
 
         $delivered = SafeMail::send($this->makeFakeMailable(), $email);
 
         $this->assertFalse($delivered, 'RFC 2822 failure must be classified permanent, not re-thrown');
-        $this->assertGreaterThan(
-            0,
-            DB::table('users_emails')->where('id', $emailId)->value('bounced'),
-            'RFC 2822 non-compliance is permanent — should mark bouncing',
-        );
+        $this->assertNotNull($this->bouncedAt($emailId), 'RFC 2822 non-compliance is permanent, so it marks them bouncing');
     }
 
     /**

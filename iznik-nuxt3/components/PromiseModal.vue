@@ -56,7 +56,8 @@
           />
         </div>
 
-        <div class="form-section">
+        <!-- Someone who isn't a member can't be reminded. -->
+        <div v-if="currentlySelected !== -1" class="form-section">
           <div class="section-header">
             <v-icon icon="calendar-alt" class="section-icon" />
             <span class="section-title">Handover Arrangement</span>
@@ -369,10 +370,11 @@ async function promise(callback) {
           ? dayjs(date.value + ' ' + time.value).toISOString()
           : null
 
-      if (arrangedfor) {
+      // "Someone else" is not a member here, so there is nobody to send the handover time to.
+      if (arrangedfor && userid) {
         if (!tryst.value) {
           // No arrangement yet.
-          await trystStore.add(myid, currentlySelected.value, arrangedfor)
+          await trystStore.add(myid, userid, arrangedfor)
         } else {
           // Update
           await trystStore.edit(tryst.value.id, arrangedfor)
