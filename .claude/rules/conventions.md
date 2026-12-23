@@ -21,6 +21,15 @@ Not in code, not in test fixtures, not in the description, not in a commit messa
 includes partner API keys and mail credentials. A pull request is shared and cached, so a secret
 committed once is leaked even after it is removed.
 
+## Never commit anything about a real person
+
+The repository is public. Mail archives, database dumps, logs and exports stay out of it, wherever the
+folder is. Do not use `git add -A` or `git commit -a`: add the files you mean by name.
+
+Use made-up names and `example.com` addresses in tests, fixtures and comments. An address or a user id
+copied from a log, a mail or a support case belongs to a person, even when it is there to show a fault.
+Say what was wrong with it, and make one up with the same fault.
+
 ## Somebody's "home community" is geographic, not their membership
 
 For any spatial question - proximity, coverage, boundary populations - work out the home

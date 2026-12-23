@@ -101,8 +101,18 @@ const emit = defineEmits(['clicked'])
 const paypalbutton = ref(null)
 const nuxtApp = useNuxtApp()
 
+const PAYPAL_SDK = 'https://www.paypalobjects.com/donate/sdk/donate-sdk.js'
+let payPalFailed = false
+
 if (!needsPayPalPage) {
-  await loadScript('https://www.paypalobjects.com/donate/sdk/donate-sdk.js')
+  try {
+    await loadScript(PAYPAL_SDK)
+  } catch (e) {
+    // Blocked, or the connection dropped. The member can still donate on PayPal's own page. Take
+    // the failed script out, as another button would wait on it for ever rather than try again.
+    payPalFailed = true
+    document.querySelector(`script[src="${PAYPAL_SDK}"]`)?.remove()
+  }
 }
 
 // Computed properties
@@ -201,7 +211,7 @@ function clicked() {
 
 // Lifecycle hooks
 onMounted(() => {
-  usePayPalPage.value = needsPayPalPage
+  usePayPalPage.value = needsPayPalPage || payPalFailed
 
   if (!usePayPalPage.value) {
     checkPayPalLoaded()

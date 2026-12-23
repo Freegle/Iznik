@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-22
+last_reviewed: 2026-12-23
 owner: Freegle ops
 covers:
   - conf/postfix
@@ -105,8 +105,7 @@ Reference data lives in its own tables, each with a moderator-facing editor in M
 
 | Table | What it holds |
 |---|---|
-| `concern_keywords` | Phrases that flag or block a post or chat message, Freegle-wide (`scope = global`) or for one community. `category = allowed` rows are the whitelist: phrases such as place and shop names that must never feed a match. `category = safeguarding` rows (refuge, domestic abuse, hostel and the like) flag a post that may show where someone escaping abuse lives; a moderator checks the location before approving, and approval then proceeds as for any post |
-| `worrywords` | Words that signal a safeguarding or welfare concern rather than spam - these route to people, not to a bin |
+| `concern_keywords` | Phrases that flag or block a post, a chat message or incoming mail, Freegle-wide (`scope = global`) or for one community. `category = allowed` rows are the whitelist: phrases such as place and shop names that must never feed a match. `category = safeguarding` rows (refuge, domestic abuse, hostel and the like) flag a post that may show where someone escaping abuse lives; a moderator checks the location before approving, and approval then proceeds as for any post |
 | `spam_users` | Known bad accounts, shared across communities |
 | `spam_countries` | Country-level signals |
 | `spam_whitelist_ips`, `spam_whitelist_links`, `spam_whitelist_subjects` | Explicit exemptions, because a blunt keyword list catches real posts |
@@ -119,6 +118,32 @@ the whitelist path is still honoured.
 Matching is deliberately fuzzy (inflections, Damerau-Levenshtein distance) because
 spammers misspell on purpose. That also means it produces false positives, which is why
 the outcome for a **flag** keyword is "hold for a moderator", not "delete".
+
+`concern_keywords` is the only Freegle-wide keyword list, and `ContentCheckService` is the only
+code that matches it. Anything new that needs keywords calls that service; it does not read the
+table, and it does not keep a list of its own.
+
+### Keywords in incoming mail
+
+`SpamCheckService` asks `ContentCheckService::checkMailKeywords()` about the text of a mail. It uses
+the `scam` keywords, and the `review` keywords matched as written (literal or regex). The loosely
+matched `review` words ("cash", "sell") and the substance and safeguarding ones are left out: they
+say something about what a post offers, but in a letter they are ordinary words.
+
+What a match does depends on the keyword's action and on where the mail was going:
+
+- **A community's volunteers.** A block keyword drops mail from someone who belongs to no community,
+  whether or not they have an account, and so does anything else the spam checks catch from them. A
+  member's is delivered and flagged, because members forward spam to their volunteers to report it. So is
+  mail from Freegle's own accounts, such as `support@`, which are in no community and quote the spam they
+  answer about. A flag keyword only ever flags.
+- **A chat reply** goes to Chat Review, for either action.
+- **A post** with a block keyword goes to the community's moderators as spam. One with a flag keyword
+  is held for them like any other flagged post.
+
+**Choose a block keyword that only the spam uses.** One of ten or more letters also matches with up to
+three spaces or symbols between its letters, so `MarksSpencer` matches every post that says "Marks &
+Spencer". Preview it first with `content:reject-blocked-keyword --dry-run`.
 
 ### Flag and block keywords
 

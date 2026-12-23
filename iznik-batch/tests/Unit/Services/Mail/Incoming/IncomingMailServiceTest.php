@@ -15,6 +15,7 @@ use App\Services\Mail\Incoming\RoutingResult;
 use Illuminate\Support\Facades\DB;
 use App\Mail\Fbl\FblNotification;
 use Illuminate\Support\Facades\Mail;
+use Tests\Support\AddsConcernKeywords;
 use Tests\Support\EmailFixtures;
 use Tests\TestCase;
 
@@ -28,6 +29,7 @@ class IncomingMailServiceTest extends TestCase
 {
     use \Tests\Support\SeedsReachCells;
 
+    use AddsConcernKeywords;
     use EmailFixtures;
 
     private IncomingMailService $service;
@@ -2227,29 +2229,6 @@ class IncomingMailServiceTest extends TestCase
         return $this->parser->parse($email, 'sender@example.com', 'testgroup@groups.ilovefreegle.org');
     }
 
-    public function test_contains_worry_words_ignores_stale_legacy_worrywords_table(): void
-    {
-        // Regression guard (Discourse #9944/7): containsWorryWords() used to read the
-        // legacy 'worrywords' table, which is a one-time migration snapshot that is
-        // never written to again (see MigrateConcernKeywordsCommand). A row inserted
-        // only there (never migrated into concern_keywords) must NOT be able to flag
-        // a post - if it does, this method is checking the wrong table again.
-        DB::table('worrywords')->insert([
-            'keyword' => 'puppy',
-            'type' => 'Review',
-        ]);
-
-        $parsed = $this->parseEmailWithBody(
-            'OFFER: Free puppy (London)',
-            'Adorable puppy needs a good home.'
-        );
-
-        $method = new \ReflectionMethod(IncomingMailService::class, 'containsWorryWords');
-        $method->setAccessible(true);
-
-        $this->assertFalse($method->invoke($this->service, $parsed));
-    }
-
     public function test_contains_worry_words_flags_concern_keyword(): void
     {
         // Sanity check: a genuine (non-whitelisted) concern keyword still flags,
@@ -2273,25 +2252,12 @@ class IncomingMailServiceTest extends TestCase
 
     public function test_contains_worry_words_respects_whitelisted_phrase_despite_contained_keyword(): void
     {
-        // Discourse #9944/7: 'Cashes Green' was whitelisted via the concern_keywords
-        // 'allowed' category (the current admin UI), but posts arriving BY EMAIL kept
-        // getting held because containsWorryWords() read the legacy 'worrywords' table,
-        // which never received the new whitelist row.
+        // Discourse #9944/7: a post arriving by email near a whitelisted 'Cashes Green' was held.
         //
         // containsWorryWords()'s single-word check is EXACT match only (levenshtein
         // distance < 1, unlike ContentCheckService's fuzzy/inflection matching), so
         // this reproduces the bug with a keyword that is a whole word contained in the
         // whitelisted phrase ('green' inside 'Cashes Green') rather than an inflection.
-        //
-        // Also seed the legacy table with the same 'green' keyword (but NOT the
-        // whitelist row, which only ever existed in concern_keywords) so this test
-        // actually fails against the pre-fix code - otherwise the legacy table has no
-        // matching keyword at all and containsWorryWords() would return false for the
-        // wrong reason (nothing to match on, not a working whitelist).
-        DB::table('worrywords')->insert([
-            'keyword' => 'green',
-            'type' => 'Review',
-        ]);
         DB::table('concern_keywords')->insert([
             'keyword' => 'green',
             'category' => 'review',
@@ -2334,15 +2300,7 @@ class IncomingMailServiceTest extends TestCase
         $userEmail = $user->emails->first()->email;
 
         // Seed a spam keyword so the spam checker can detect it
-        DB::table('spam_keywords')->insert([
-            'word' => 'Western Union',
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-
-        // Recreate service to pick up the newly inserted keyword
-        // (SpamCheckService caches keywords on first access)
-        $this->service = app(IncomingMailService::class);
+        $this->addConcernKeyword('Western Union', 'block');
 
         // Use known spam patterns
         $email = $this->createMinimalEmail([
@@ -2377,15 +2335,7 @@ class IncomingMailServiceTest extends TestCase
         $userEmail = $user->emails->first()->email;
 
         // Seed a spam keyword
-        DB::table('spam_keywords')->insert([
-            'word' => 'Nigerian Prince',
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-
-        // Recreate service to pick up the newly inserted keyword
-        // (SpamCheckService caches keywords on first access)
-        $this->service = app(IncomingMailService::class);
+        $this->addConcernKeyword('Nigerian Prince', 'block');
 
         $email = $this->createMinimalEmail([
             'From' => $userEmail,
@@ -2495,15 +2445,7 @@ class IncomingMailServiceTest extends TestCase
         $userEmail = $user->emails->first()->email;
 
         // Seed spam keyword
-        DB::table('spam_keywords')->insert([
-            'word' => 'Lottery Winner',
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-
-        // Recreate service to pick up the newly inserted keyword
-        // (SpamCheckService caches keywords on first access)
-        $this->service = app(IncomingMailService::class);
+        $this->addConcernKeyword('Lottery Winner', 'block');
 
         $email = $this->createMinimalEmail([
             'From' => $userEmail,
@@ -2691,14 +2633,7 @@ class IncomingMailServiceTest extends TestCase
 
     public function test_volunteers_with_spam_keyword_detected_as_spam(): void
     {
-        DB::table('spam_keywords')->insert([
-            'word' => 'Western Union',
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-
-        // Recreate service to pick up the newly inserted keyword
-        $this->service = app(IncomingMailService::class);
+        $this->addConcernKeyword('Western Union', 'block');
 
         $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('volspammer')]);
         $group = $this->createTestGroup();
@@ -3026,14 +2961,7 @@ class IncomingMailServiceTest extends TestCase
     public function test_chat_reply_with_spam_keyword_flagged_for_review(): void
     {
         // Seed a spam keyword
-        DB::table('spam_keywords')->insert([
-            'word' => 'Western Union',
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-
-        // Recreate service to pick up the newly inserted keyword
-        $this->service = app(IncomingMailService::class);
+        $this->addConcernKeyword('Western Union', 'block');
 
         $user1 = $this->createTestUser(['email_preferred' => $this->uniqueEmail('sender')]);
         $user2 = $this->createTestUser(['email_preferred' => $this->uniqueEmail('recipient')]);
@@ -3178,14 +3106,7 @@ class IncomingMailServiceTest extends TestCase
     public function test_direct_mail_with_spam_flagged_for_review(): void
     {
         // Seed a spam keyword
-        DB::table('spam_keywords')->insert([
-            'word' => 'Western Union',
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-
-        // Recreate service to pick up the newly inserted keyword
-        $this->service = app(IncomingMailService::class);
+        $this->addConcernKeyword('Western Union', 'block');
 
         $sender = $this->createTestUser(['email_preferred' => $this->uniqueEmail('sender')]);
         $recipient = $this->createTestUser(['email_preferred' => $this->uniqueEmail('recipient')]);
@@ -3400,14 +3321,7 @@ class IncomingMailServiceTest extends TestCase
         $this->createMembership($user, $group);
 
         // Seed spam keyword
-        DB::table('spam_keywords')->insert([
-            'word' => 'Western Union',
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-
-        // Recreate service to pick up the newly inserted keyword
-        $this->service = app(IncomingMailService::class);
+        $this->addConcernKeyword('Western Union', 'block');
 
         $userEmail = $user->emails->first()->email;
         $groupName = $group->nameshort;
@@ -5473,12 +5387,8 @@ class IncomingMailServiceTest extends TestCase
             'lastlocation' => $this->createLocation(51.5, -0.1),
         ]);
 
-        DB::table('spam_keywords')->insert([
-            'word' => 'SpamLogTest' . uniqid(),
-            'action' => 'Spam',
-            'type' => 'Literal',
-        ]);
-        $spamWord = DB::table('spam_keywords')->orderBy('id', 'desc')->first()->word;
+        $spamWord = 'SpamLogTest' . uniqid();
+        $this->addConcernKeyword($spamWord);
 
         $this->service = app(IncomingMailService::class);
 
@@ -6483,6 +6393,112 @@ class IncomingMailServiceTest extends TestCase
 
         $this->assertEquals(RoutingResult::DROPPED, $result);
         $this->assertFalse(DB::table('users_emails')->where('email', $from)->exists(), 'no account for spam');
+    }
+
+    private function prizeMail(string $from, string $groupName): ParsedEmail
+    {
+        $this->addConcernKeyword('A special prize from S&T');
+        $to = "{$groupName}-volunteers@groups.ilovefreegle.org";
+        $email = $this->createMinimalEmail([
+            'From' => $from,
+            'To' => $to,
+            'Subject' => 'Your gift is waiting',
+        ], "Seasonal Gift\n\nA special prize from S&T!\n\nA delicious selection of treats.");
+
+        return $this->parser->parse($email, $from, $to);
+    }
+
+    public function test_volunteers_mail_from_an_unknown_sender_matching_a_keyword_is_dropped(): void
+    {
+        $group = $this->createTestGroup();
+        $from = $this->uniqueEmail('prize');
+
+        $result = $this->service->route($this->prizeMail($from, $group->nameshort));
+
+        $this->assertEquals(RoutingResult::DROPPED, $result);
+        $this->assertFalse(DB::table('users_emails')->where('email', $from)->exists(), 'no account for spam');
+    }
+
+    /**
+     * The first letter a stranger gets through makes an account. That does not make them a member, so
+     * their spam is still dropped and an ordinary letter still arrives.
+     */
+    public function test_spam_to_the_volunteers_from_an_account_in_no_community_is_dropped(): void
+    {
+        $first = $this->createTestGroup();
+        $second = $this->createTestGroup();
+        $from = $this->uniqueEmail('stranger');
+        $this->assertEquals(RoutingResult::TO_VOLUNTEERS, $this->service->route($this->volunteersMail($from, $first->nameshort)));
+        $userId = (int) DB::table('users_emails')->where('email', $from)->value('userid');
+        $this->assertFalse(DB::table('memberships')->where('userid', $userId)->exists());
+
+        $this->assertEquals(RoutingResult::DROPPED, $this->service->route($this->prizeMail($from, $second->nameshort)));
+        $this->assertSame(1, DB::table('chat_messages')->where('userid', $userId)->count(), 'only the ordinary letter');
+
+        $this->assertEquals(RoutingResult::TO_VOLUNTEERS, $this->service->route($this->volunteersMail($from, $second->nameshort)));
+    }
+
+    /** A flag keyword asks a person to look, so it never loses a stranger's letter. */
+    public function test_a_flag_keyword_does_not_drop_a_strangers_letter_to_the_volunteers(): void
+    {
+        $this->addConcernKeyword('mattress', 'flag');
+        $group = $this->createTestGroup();
+        $from = $this->uniqueEmail('charity');
+        $to = "{$group->nameshort}-volunteers@groups.ilovefreegle.org";
+        $email = $this->createMinimalEmail([
+            'From' => $from,
+            'To' => $to,
+            'Subject' => 'Can you help our group?',
+        ], 'Hello, we run a support group and need a mattress.');
+
+        $result = $this->service->route($this->parser->parse($email, $from, $to));
+
+        $this->assertEquals(RoutingResult::TO_VOLUNTEERS, $result);
+        $userId = DB::table('users_emails')->where('email', $from)->value('userid');
+        $message = DB::table('chat_messages')->where('userid', $userId)->first();
+        $this->assertSame(1, (int) $message->reviewrequired);
+        $this->assertSame(\App\Services\Mail\Incoming\SpamCheckService::REASON_KNOWN_KEYWORD, $message->reportreason);
+    }
+
+    public function test_a_flag_keyword_in_the_subject_flags_a_letter_to_the_volunteers(): void
+    {
+        $this->addConcernKeyword('mattress', 'flag');
+        $group = $this->createTestGroup();
+        $from = $this->uniqueEmail('subject');
+
+        // The keyword is in the subject of this letter, not in its text.
+        $result = $this->service->route($this->volunteersMail($from, $group->nameshort));
+
+        $this->assertEquals(RoutingResult::TO_VOLUNTEERS, $result);
+        $userId = DB::table('users_emails')->where('email', $from)->value('userid');
+        $this->assertSame(1, (int) DB::table('chat_messages')->where('userid', $userId)->value('reviewrequired'));
+    }
+
+    /** Support answers volunteers about spam, and quotes it. Its account is in no community. */
+    public function test_mail_to_the_volunteers_from_a_freegle_address_is_flagged_not_dropped(): void
+    {
+        $group = $this->createTestGroup();
+        $domain = substr(strrchr(config('freegle.mail.support_addr'), '@'), 1);
+        $from = 'office'.uniqid().'@'.$domain;
+        $office = $this->createTestUser(['email_preferred' => $from]);
+        $this->assertFalse(DB::table('memberships')->where('userid', $office->id)->exists());
+
+        $result = $this->service->route($this->prizeMail($from, $group->nameshort));
+
+        $this->assertEquals(RoutingResult::TO_VOLUNTEERS, $result);
+        $this->assertSame(1, (int) DB::table('chat_messages')->where('userid', $office->id)->value('reviewrequired'));
+    }
+
+    public function test_spam_to_the_volunteers_from_a_member_is_flagged_not_dropped(): void
+    {
+        $group = $this->createTestGroup();
+        $member = $this->createTestUser(['email_preferred' => $this->uniqueEmail('reporter')]);
+        $this->createMembership($member, $group);
+
+        $result = $this->service->route($this->prizeMail($member->emails->first()->email, $group->nameshort));
+
+        $this->assertEquals(RoutingResult::TO_VOLUNTEERS, $result);
+        $this->assertSame(1, (int) DB::table('chat_messages')->where('userid', $member->id)->value('reviewrequired'));
     }
 
     public function test_volunteers_mail_from_one_of_our_own_id_addresses_does_not_make_an_account(): void

@@ -61,9 +61,14 @@
         size="lg"
         :class="'fw-bold ' + (chooseError ? 'text-danger' : '')"
         :state="chooseError || invalid ? false : null"
+        :aria-describedby="chooseError || invalid ? `${errorId}-wide` : null"
       />
-      <p v-if="chooseError || invalid" class="invalid-feedback">
-        Please select someone from the list above.
+      <p
+        v-if="chooseError || invalid"
+        :id="`${errorId}-wide`"
+        class="invalid-feedback"
+      >
+        {{ chooseMessage }}
       </p>
     </div>
     <div class="d-block d-md-none">
@@ -74,9 +79,14 @@
         size="lg"
         :class="'fw-bold ' + (chooseError ? 'text-danger' : '')"
         :state="chooseError || invalid ? false : null"
+        :aria-describedby="chooseError || invalid ? `${errorId}-narrow` : null"
       />
-      <p v-if="chooseError || invalid" class="invalid-feedback">
-        Please select someone from the list above.
+      <p
+        v-if="chooseError || invalid"
+        :id="`${errorId}-narrow`"
+        class="invalid-feedback"
+      >
+        {{ chooseMessage }}
       </p>
     </div>
     <p class="mt-2 text-muted small">
@@ -86,7 +96,7 @@
   </div>
 </template>
 <script setup>
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick, useId } from 'vue'
 import UserRatings from './UserRatings'
 import NumberIncrementDecrement from './NumberIncrementDecrement'
 import { useMessageStore } from '~/stores/message'
@@ -128,6 +138,8 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['tookUsers'])
+
+const errorId = useId()
 
 const messageStore = useMessageStore()
 const userStore = useUserStore()
@@ -226,6 +238,13 @@ const availableUsers = computed(() => {
 
   return ret
 })
+
+// The question above asks who took it. Items often go to someone who never replied here, so
+// what is missing is which choice covers that.
+const chooseMessage = computed(
+  () =>
+    `Not in the list? Choose "${several.value ? 'Other people' : 'Someone else'}".`
+)
 
 const moreUsersToSelect = computed(() => {
   // We show the choose if there are some left and we have not got all users plus someone else.

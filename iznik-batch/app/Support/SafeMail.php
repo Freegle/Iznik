@@ -62,11 +62,15 @@ class SafeMail
             if ($classifier->isPermanent($msg)) {
                 // Bad address (non-ASCII local-part, 5xx etc) — mark bouncing
                 // and skip. Log::warning so it doesn't escalate to Sentry.
-                $classifier->recordPermanentBounce($email, $msg);
+                $offending = $classifier->offendingRecipient($msg, [$email]);
+                if ($offending !== null) {
+                    $classifier->recordPermanentBounce($offending, $msg);
+                }
 
-                Log::warning('Skipped permanent-failure recipient and marked as bouncing', [
+                Log::warning('Skipped an email that can never be sent', [
                     'mailable'  => get_class($mailable),
                     'recipient' => $email,
+                    'bouncing'  => $offending,
                     'error'     => $msg,
                 ]);
 

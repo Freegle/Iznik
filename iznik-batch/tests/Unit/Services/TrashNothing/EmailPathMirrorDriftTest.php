@@ -111,7 +111,10 @@ class EmailPathMirrorDriftTest extends TestCase
         // plans/2026-11-12-tn-api-chat-ingestion.md 4.3. Pinned when the mirror was written.
         'handleChatNotificationReply' => '5ee34591ca68e1c9e4198be6e95f7a1fd925db4193a2ee975f61e9dd496381df',
         'handleDirectMail'            => '3d86759d18d1b440d6d8c7b7c10143a54760315b9fcb9188c517246bbbc47974',
-        'handleVolunteersMessage'     => '1eb6598d396f58b2a1d9cdc2ca5b12ae0d574d36fda43ef79a307b471067a7f5',
+        // Re-pinned on 23 December: spam from an account that belongs to no community is dropped, and a flag
+        // keyword no longer counts as spam there. The API path needs neither: it only ever flags mail to
+        // the volunteers, because its senders are all TN members, whom the email path does not drop either.
+        'handleVolunteersMessage'     => 'b012e9a5272c4cef20dcbd1d7e39ff3326486b012510a6574fcf08f477c480af',
         //
         // Re-pinned on 3 December for master's e3fee86219: an email delivered twice with one
         // Message-ID is made into one chat message, not two. The API path needs no change: it is

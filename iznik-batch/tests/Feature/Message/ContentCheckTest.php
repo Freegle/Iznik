@@ -35,7 +35,7 @@ class ContentCheckTest extends TestCase
     }
 
     // -------------------------------------------------------------------------
-    // checkConcernKeywords — unified keyword check (replaces worrywords + spam_keywords)
+    // checkConcernKeywords — the Freegle-wide and per-community keyword list
     // -------------------------------------------------------------------------
 
     public function test_concern_keyword_match_returns_reason(): void

@@ -309,14 +309,18 @@ describe('OutcomeBy', () => {
       expect(select.classes()).toContain('text-danger')
     })
 
-    it('shows invalid feedback when chooseError is true', async () => {
+    it('says what to choose if they are not listed, and ties that to the list', async () => {
       const wrapper = await createWrapper({ chooseError: true })
-      expect(wrapper.text()).toContain('Please select someone')
+      const message = wrapper.find('.invalid-feedback')
+      expect(message.text()).toBe('Not in the list? Choose "Someone else".')
+      expect(
+        wrapper.find('.b-form-select').attributes('aria-describedby')
+      ).toBe(message.attributes('id'))
     })
 
     it('shows invalid feedback when invalid is true', async () => {
       const wrapper = await createWrapper({ invalid: true })
-      expect(wrapper.text()).toContain('Please select someone')
+      expect(wrapper.text()).toContain('Not in the list?')
     })
   })
 

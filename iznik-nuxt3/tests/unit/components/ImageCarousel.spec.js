@@ -65,6 +65,7 @@ describe('ImageCarousel', () => {
             template:
               '<div class="pinch-me" :data-zoom="zoom" :data-width="width" :data-height="height" />',
             props: ['attachment', 'width', 'height', 'zoom'],
+            emits: ['scale-change'],
           },
           Teleport: {
             template: '<div class="teleport"><slot /></div>',
@@ -236,6 +237,20 @@ describe('ImageCarousel', () => {
       const pinchMe = wrapper.find('.pinch-me')
       expect(pinchMe.attributes('data-zoom')).toBe('2.5')
     })
+  })
+
+  // Clicking, pinching and the wheel zoom inside PinchMe, so the buttons have to start from
+  // where the photo is now, not from where the buttons last left it.
+  it('zooms on from where the photo is now', async () => {
+    const wrapper = createWrapper()
+    const photos = wrapper.findAllComponents('.pinch-me')
+    photos[0].vm.$emit('scale-change', 2.5)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.zoom).toBe(2.5)
+
+    photos[1].vm.$emit('scale-change', 1)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.zoom).toBe(2.5)
   })
 
   describe('carousel props', () => {
