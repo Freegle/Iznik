@@ -145,14 +145,11 @@
           Sorry, these posts didn't load. Please try again.
         </div>
         <div v-else-if="!countedPosts" class="no-posts">Loading...</div>
-        <div v-else-if="countedOpen.length" class="posts-grid">
-          <MessageList
-            :key="openPosts"
-            :messages-for-list="countedOpen"
-            :selected-type="openPosts"
-            :jobs="false"
-          />
-        </div>
+        <ProfilePostList
+          v-else-if="countedOpen.length"
+          :key="openPosts"
+          :posts="countedOpen"
+        />
         <div v-else class="no-posts">None to show</div>
       </div>
 
@@ -224,6 +221,7 @@ import ProfileImage from '~/components/ProfileImage'
 import UserRatings from '~/components/UserRatings'
 import ChatButton from '~/components/ChatButton'
 import PostSelectionModal from '~/components/PostSelectionModal'
+import ProfilePostList from '~/components/ProfilePostList'
 
 const MessageList = defineAsyncComponent(
   () => import('~/components/MessageList.vue')
@@ -290,16 +288,21 @@ const countedPosts = ref(null)
 const countedFailed = ref(false)
 const countedSection = ref(null)
 
+// Chosen as the server counts them (GetUserInfo), so the list has as many posts as the number says: by the
+// day it was first posted, not the arrival date, which a repost moves.
 const countedOpen = computed(() => {
-  const since = Date.now() - DAYS_COUNTED * 24 * 60 * 60 * 1000
+  const day = new Date(Date.now() - DAYS_COUNTED * 24 * 60 * 60 * 1000)
+  const since = Date.parse(day.toISOString().substring(0, 10))
 
   // Our own list also has posts waiting for a moderator, which are not counted.
-  return (countedPosts.value || []).filter(
-    (post) =>
-      post.type === openPosts.value &&
-      (!post.collection || post.collection === 'Approved') &&
-      new Date(post.arrival).getTime() >= since
-  )
+  return (countedPosts.value || [])
+    .filter(
+      (post) =>
+        post.type === openPosts.value &&
+        (!post.collection || post.collection === 'Approved') &&
+        Date.parse(post.date) > since
+    )
+    .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
 })
 
 async function togglePosts(type) {

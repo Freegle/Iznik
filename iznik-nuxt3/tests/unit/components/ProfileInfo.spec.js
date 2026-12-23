@@ -36,6 +36,7 @@ vi.mock('~/composables/useTwem', () => ({
 // Mock useTimeFormat
 vi.mock('~/composables/useTimeFormat', () => ({
   dateonly: (date) => 'January 2020',
+  dateshort: (date) => 'Dec 1',
 }))
 
 // Mock pluralize
@@ -61,6 +62,7 @@ vi.mock('~/stores/user', () => ({
 }))
 
 const mockMessageById = vi.fn()
+const mockFetchMultiple = vi.fn()
 
 vi.mock('~/stores/message', () => ({
   useMessageStore: () => ({
@@ -68,6 +70,7 @@ vi.mock('~/stores/message', () => ({
     fetchAllByUser: mockFetchAllByUser,
     fetch: mockMessageFetch,
     byId: mockMessageById,
+    fetchMultiple: mockFetchMultiple,
   }),
 }))
 
@@ -322,30 +325,25 @@ describe('ProfileInfo', () => {
 
     describe('opening the posts behind a number', () => {
       const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString()
+      const post = (id, type, days, extra = {}) => ({
+        id,
+        type,
+        date: daysAgo(days),
+        arrival: daysAgo(days),
+        collection: 'Approved',
+        ...extra,
+      })
       const history = [
-        { id: 11, type: 'Offer', arrival: daysAgo(2), collection: 'Approved' },
-        {
-          id: 12,
-          type: 'Offer',
-          arrival: daysAgo(60),
-          collection: 'Approved',
-          successful: true,
-        },
-        {
-          id: 13,
-          type: 'Offer',
-          arrival: daysAgo(120),
-          collection: 'Approved',
-        },
-        { id: 14, type: 'Offer', arrival: daysAgo(1), collection: 'Pending' },
-        { id: 15, type: 'Wanted', arrival: daysAgo(3), collection: 'Approved' },
+        post(12, 'Offer', 60, { successful: true, hasoutcome: true }),
+        post(16, 'Offer', 30, { hasoutcome: true }),
+        post(11, 'Offer', 2, { promised: true }),
+        // Reposted this week, but first posted too long ago to be counted.
+        post(13, 'Offer', 120, { arrival: daysAgo(3) }),
+        post(14, 'Offer', 1, { collection: 'Pending' }),
+        post(15, 'Wanted', 3),
       ]
       const listed = (wrapper) =>
-        wrapper
-          .find('.counted')
-          .findComponent({ name: 'MessageList' })
-          .props('messagesForList')
-          .map((m) => m.id)
+        wrapper.findAll('.counted .post-row').map((a) => a.attributes('href'))
 
       it('OFFERs opens the ones from the last 90 days, finished ones too', async () => {
         mockFetchAllByUser.mockResolvedValue(history)
@@ -360,7 +358,15 @@ describe('ProfileInfo', () => {
         expect(wrapper.find('.counted').text()).toContain(
           'OFFERs in the last 90 days'
         )
-        expect(listed(wrapper)).toEqual([11, 12])
+        expect(listed(wrapper)).toEqual([
+          '/message/11',
+          '/message/16',
+          '/message/12',
+        ])
+        expect(
+          wrapper.findAll('.counted .post-detail').map((d) => d.text())
+        ).toEqual(['Promised · Dec 1', 'Closed · Dec 1', 'Taken · Dec 1'])
+        expect(mockFetchMultiple).toHaveBeenCalledWith([11, 16, 12])
         expect(
           wrapper.find('button.stat-offers').attributes('aria-expanded')
         ).toBe('true')
@@ -375,7 +381,7 @@ describe('ProfileInfo', () => {
         await wrapper.find('button.stat-wanteds').trigger('click')
         await flushPromises()
 
-        expect(listed(wrapper)).toEqual([15])
+        expect(listed(wrapper)).toEqual(['/message/15'])
         expect(mockFetchAllByUser).toHaveBeenCalledTimes(1)
 
         await wrapper.find('button.stat-wanteds').trigger('click')
@@ -393,7 +399,7 @@ describe('ProfileInfo', () => {
         mockFetchAllByUser.mockResolvedValue(history)
         await wrapper.find('button.stat-wanteds').trigger('click')
         await flushPromises()
-        expect(listed(wrapper)).toEqual([15])
+        expect(listed(wrapper)).toEqual(['/message/15'])
       })
 
       it('a zero is not a button', async () => {
