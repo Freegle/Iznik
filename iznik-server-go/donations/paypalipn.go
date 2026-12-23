@@ -41,18 +41,24 @@ func PayPalIPN(c *fiber.Ctx) error {
 		return c.SendStatus(fiber.StatusOK)
 	}
 
+	// Every payment has a transaction id. A notification with an amount and no id is about a
+	// payment that was not made (subscr_failed), so it is not a donation. PayPal resends
+	// anything that does not get a 200, for days.
+	if strings.TrimSpace(txnID) == "" {
+		log.Printf("[PayPalIPN] No txn_id for txn_type=%s, not a payment, ignoring", txnType)
+		return c.SendStatus(fiber.StatusOK)
+	}
+
 	gdb := database.DBConn
 
 	// PayPal resends an IPN until it gets a 200. A transaction already recorded is
 	// acknowledged, not inserted again: TransactionID is unique, so the insert would
 	// fail and the 500 would keep PayPal retrying for days.
-	if txnID != "" {
-		var existing int64
-		gdb.Table("users_donations").Where("TransactionID = ?", txnID).Count(&existing)
-		if existing > 0 {
-			log.Printf("[PayPalIPN] txn_id=%s already recorded, acknowledging", txnID)
-			return c.SendStatus(fiber.StatusOK)
-		}
+	var existing int64
+	gdb.Table("users_donations").Where("TransactionID = ?", txnID).Count(&existing)
+	if existing > 0 {
+		log.Printf("[PayPalIPN] txn_id=%s already recorded, acknowledging", txnID)
+		return c.SendStatus(fiber.StatusOK)
 	}
 
 	// Try to identify the user.

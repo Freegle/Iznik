@@ -305,9 +305,22 @@ class UserChangesSyncerTest extends TestCase
         {
             public array $calls = [];
 
+            /** The fingerprint each message was sent with, in the same order as $calls. */
+            public array $fingerprints = [];
+
+            private ?\Sentry\State\Scope $scope = null;
+
+            public function withScope(callable $callback): void
+            {
+                $this->scope = new \Sentry\State\Scope();
+                $callback($this->scope);
+                $this->scope = null;
+            }
+
             public function captureMessage($message, $severity = null): void
             {
                 $this->calls[] = (string) $message;
+                $this->fingerprints[] = $this->scope?->applyToEvent(\Sentry\Event::createEvent())?->getFingerprint() ?? [];
             }
         };
         $this->app->instance('sentry', $sentry);
@@ -352,6 +365,10 @@ class UserChangesSyncerTest extends TestCase
         }
 
         $this->assertCount(2, $sentry->calls, json_encode($sentry->calls));
+
+        // Two members, one Sentry issue: neither the member nor the address is in the fingerprint.
+        $this->assertSame(['tn-user-changes', 'rename-email-clash'], $sentry->fingerprints[0]);
+        $this->assertSame($sentry->fingerprints[0], $sentry->fingerprints[1]);
     }
 
     /**
@@ -857,6 +874,7 @@ class UserChangesSyncerTest extends TestCase
         $this->assertSame('Old Account', $old->fresh()->fullname);
         $this->assertCount(1, $this->skipEvents('tn-user-id-held-elsewhere'), 'the old account is reported, not dropped in silence');
         $this->assertCount(1, $sentry->calls, json_encode($sentry->calls));
+        $this->assertSame([['tn-user-changes', 'removal-tn-user-id-held-elsewhere']], $sentry->fingerprints);
     }
 
     /** Another member took the bare address this account had. Its TN id still says who it is. */

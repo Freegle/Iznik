@@ -1829,9 +1829,22 @@ class TNSyncCommandTest extends TestCase
         {
             public array $calls = [];
 
+            /** The fingerprint each message was sent with, in the same order as $calls. */
+            public array $fingerprints = [];
+
+            private ?\Sentry\State\Scope $scope = null;
+
+            public function withScope(callable $callback): void
+            {
+                $this->scope = new \Sentry\State\Scope();
+                $callback($this->scope);
+                $this->scope = null;
+            }
+
             public function captureMessage($message, $severity = null): void
             {
                 $this->calls[] = (string) $message;
+                $this->fingerprints[] = $this->scope?->applyToEvent(\Sentry\Event::createEvent())?->getFingerprint() ?? [];
             }
         };
         $this->app->instance('sentry', $sentry);
