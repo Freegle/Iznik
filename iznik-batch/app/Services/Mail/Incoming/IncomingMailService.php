@@ -2606,9 +2606,8 @@ class IncomingMailService
             return $this->dropped("Auto-reply to auto address dropped");
         }
 
-        // Spam checks for volunteers messages: flag for review, never reject.
-        // Users may be reporting spam to volunteers, so we don't want to block
-        // the message. Instead, flag it so volunteers can see it was detected.
+        // Spam checks. A member's letter is flagged so the volunteers can see it was detected, and never
+        // blocked: members report spam to them. A stranger's is dropped, below.
         $spamDetected = false;
         $spamReason = null;
 
@@ -2626,9 +2625,9 @@ class IncomingMailService
             ]);
         }
 
-        // Our own spam checks
+        // Our own spam checks. Flag keywords come later: they must not lose a stranger's letter.
         if (! $spamDetected) {
-            $spamResult = $this->spamCheck->checkMessage($email);
+            $spamResult = $this->spamCheck->checkMessage($email, keywordActions: [SpamCheckService::ACTION_SPAM]);
             if ($spamResult !== null) {
                 [, $reason, $detail] = $spamResult;
                 $spamDetected = true;
@@ -2643,18 +2642,30 @@ class IncomingMailService
         // Note: Known spammer check is not needed here because spammers are
         // dropped unconditionally before routing (matching legacy behavior).
 
-        if ($user === null) {
-            // Spam from a stranger makes no account: nearly all mail to the volunteers from an unknown
-            // sender is spam.
-            if ($spamDetected) {
-                Log::info('Volunteers message from unknown user flagged as spam - dropping', [
-                    'from' => $email->fromAddress,
-                    'reason' => $spamReason,
-                ]);
+        // Spam from a stranger is dropped and makes no account. Someone who belongs to no community is still
+        // a stranger, account or not: the first letter that gets through makes an account, and one sender
+        // then reached the volunteers of over 300 communities as a "known" user. A member's is only flagged,
+        // because members forward spam to their volunteers to report it.
+        if ($spamDetected && ($user === null || $this->belongsToNoCommunity($email, (int) $user->id))) {
+            Log::info('Volunteers message from a stranger flagged as spam - dropping', [
+                'from' => $email->fromAddress,
+                'user_id' => $user?->id,
+                'reason' => $spamReason,
+            ]);
 
-                return $this->dropped("Volunteers message from unknown user (spam)");
+            return $this->dropped("Volunteers message from a stranger (spam)");
+        }
+
+        // createChatMessageFromEmail looks for flag keywords in the text, but not in the subject.
+        if (! $spamDetected) {
+            $flagged = $this->spamCheck->checkSpamKeywords($email->subject ?? '', [SpamCheckService::ACTION_REVIEW]);
+            if ($flagged !== null) {
+                $spamDetected = true;
+                $spamReason = $flagged[1];
             }
+        }
 
+        if ($user === null) {
             // An address on our own domains is never a person writing in: it is a forged
             // From, or one of our own addresses.
             // An address with a row but no user behind it is a broken state: users_emails.email is
@@ -2709,6 +2720,16 @@ class IncomingMailService
         ]);
 
         return RoutingResult::TO_VOLUNTEERS;
+    }
+
+    /**
+     * Whether this sender's account belongs to no community. TrashNothing vouches for its own members, who
+     * may not have joined one here, so theirs never counts.
+     */
+    private function belongsToNoCommunity(ParsedEmail $email, int $userId): bool
+    {
+        return ! $email->isFromTrashNothing()
+            && ! DB::table('memberships')->where('userid', $userId)->exists();
     }
 
     /**
@@ -3705,7 +3726,8 @@ class IncomingMailService
      */
     private function checkForSpam(ParsedEmail $email): array
     {
-        $result = $this->spamCheck->checkMessage($email);
+        // A post with a flag keyword is held by containsWorryWords and the content check, not filed as spam.
+        $result = $this->spamCheck->checkMessage($email, keywordActions: [SpamCheckService::ACTION_SPAM]);
 
         if ($result !== null) {
             [, $reason, $detail] = $result;
@@ -3759,15 +3781,6 @@ class IncomingMailService
      * - safeguarding: posts that may show where someone escaping abuse lives
      * - review / scam: Just needs looking at
      * - allowed: Exclusions (removed from text before checking)
-     *
-     * Reads concern_keywords rather than the legacy 'worrywords' table:
-     * worrywords was a one-time migration snapshot (see
-     * MigrateConcernKeywordsCommand) and is never written to again — every
-     * keyword/whitelist edit made via the current admin UI (ModSupportConcernKeywords)
-     * only reaches concern_keywords, so reading worrywords here meant a moderator
-     * whitelisting a phrase (e.g. 'Cashes Green', Discourse #9944) had no effect
-     * on posts arriving by email even after ac3f80c82 fixed the chat/post-content-check
-     * paths, which already read concern_keywords.
      */
     private function containsWorryWords(ParsedEmail $email): bool
     {
