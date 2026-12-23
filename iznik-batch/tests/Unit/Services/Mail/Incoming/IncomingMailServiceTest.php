@@ -6459,6 +6459,20 @@ class IncomingMailServiceTest extends TestCase
         $this->assertSame(\App\Services\Mail\Incoming\SpamCheckService::REASON_KNOWN_KEYWORD, $message->reportreason);
     }
 
+    public function test_a_flag_keyword_in_the_subject_flags_a_letter_to_the_volunteers(): void
+    {
+        $this->addConcernKeyword('mattress', 'flag');
+        $group = $this->createTestGroup();
+        $from = $this->uniqueEmail('subject');
+
+        // The keyword is in the subject of this letter, not in its text.
+        $result = $this->service->route($this->volunteersMail($from, $group->nameshort));
+
+        $this->assertEquals(RoutingResult::TO_VOLUNTEERS, $result);
+        $userId = DB::table('users_emails')->where('email', $from)->value('userid');
+        $this->assertSame(1, (int) DB::table('chat_messages')->where('userid', $userId)->value('reviewrequired'));
+    }
+
     public function test_spam_to_the_volunteers_from_a_member_is_flagged_not_dropped(): void
     {
         $group = $this->createTestGroup();

@@ -2606,9 +2606,8 @@ class IncomingMailService
             return $this->dropped("Auto-reply to auto address dropped");
         }
 
-        // Spam checks for volunteers messages: flag for review, never reject.
-        // Users may be reporting spam to volunteers, so we don't want to block
-        // the message. Instead, flag it so volunteers can see it was detected.
+        // Spam checks. A member's letter is flagged so the volunteers can see it was detected, and never
+        // blocked: members report spam to them. A stranger's is dropped, below.
         $spamDetected = false;
         $spamReason = null;
 
@@ -2626,8 +2625,7 @@ class IncomingMailService
             ]);
         }
 
-        // Our own spam checks. A flag keyword is left to createChatMessageFromEmail, which flags the message:
-        // it must not lose a stranger's letter.
+        // Our own spam checks. Flag keywords come later: they must not lose a stranger's letter.
         if (! $spamDetected) {
             $spamResult = $this->spamCheck->checkMessage($email, keywordActions: [SpamCheckService::ACTION_SPAM]);
             if ($spamResult !== null) {
@@ -2656,6 +2654,15 @@ class IncomingMailService
             ]);
 
             return $this->dropped("Volunteers message from a stranger (spam)");
+        }
+
+        // createChatMessageFromEmail looks for flag keywords in the text, but not in the subject.
+        if (! $spamDetected) {
+            $flagged = $this->spamCheck->checkSpamKeywords($email->subject ?? '', [SpamCheckService::ACTION_REVIEW]);
+            if ($flagged !== null) {
+                $spamDetected = true;
+                $spamReason = $flagged[1];
+            }
         }
 
         if ($user === null) {

@@ -107,7 +107,7 @@ class EmailPathMirrorDriftTest extends TestCase
         // Re-pinned on 23 December: spam from an account that belongs to no community is dropped, and a flag
         // keyword no longer counts as spam there. The API path needs neither: it only ever flags mail to
         // the volunteers, because its senders are all TN members, whom the email path does not drop either.
-        'handleVolunteersMessage'     => 'b3304cc6d04b00af2aad6eb1814a38132d8522cb2f9380e357c5a74cc8ae6ba9',
+        'handleVolunteersMessage'     => 'b012e9a5272c4cef20dcbd1d7e39ff3326486b012510a6574fcf08f477c480af',
         //
         // Re-pinned on 3 December for master's e3fee86219: an email delivered twice with one
         // Message-ID is made into one chat message, not two. The API path needs no change: it is
