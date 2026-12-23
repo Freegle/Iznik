@@ -280,6 +280,7 @@ func postTNAgain(tx *gorm.DB, msgID, fromuser, home, target uint64) error {
 	// the post arrives there Pending, for the content check, like any new TN post. Either way it
 	// is a community the member did not choose, so no consent to moderator messages: a rippled
 	// copy takes the column default, which reads as "chosen".
+	// keep-raw: an insert-or-update through GORM's own clause; on PostgreSQL the translation layer adds the unique key.
 	if err := tx.Table("messages_groups").Clauses(clause.OnConflict{
 		DoUpdates: clause.Assignments(map[string]interface{}{"rippled_in": 0, "mod_messaging_allowed": 0}),
 	}).Create(map[string]interface{}{

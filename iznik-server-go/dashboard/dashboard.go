@@ -644,6 +644,8 @@ func getModeratorsActive(groupIDs []uint64) []map[string]interface{} {
 	defer cancel()
 
 	var mods []ModRow
+	// keep-raw: FORCE INDEX names a MySQL index and HAVING reads a select-list alias; the PostgreSQL translator
+	// drops the hint and moves the alias test into WHERE (pgtranslate_test "last active seek").
 	db.WithContext(ctx).Table("memberships").
 		Select("userid, (SELECT messages_groups.arrival FROM messages_groups FORCE INDEX (lastapproved) "+
 			"WHERE messages_groups.approvedby = memberships.userid AND messages_groups.groupid = memberships.groupid "+

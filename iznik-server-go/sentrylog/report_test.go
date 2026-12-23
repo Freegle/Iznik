@@ -10,6 +10,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	logger2 "gorm.io/gorm/logger"
 )
@@ -41,6 +42,10 @@ func TestIsDeadlock(t *testing.T) {
 	assert.False(t, IsDeadlock(errors.New("Error 1213 (40001): Deadlock found")))
 	assert.False(t, IsDeadlock(&mysql.MySQLError{Number: 1062, Message: "Duplicate entry 'deadlock' for key 'email'"}))
 	assert.False(t, IsDeadlock(context.DeadlineExceeded))
+	// PostgreSQL, by code.
+	assert.True(t, IsDeadlock(&pgconn.PgError{Code: "40P01", Message: "deadlock detected"}))
+	assert.True(t, IsDeadlock(fmt.Errorf("wrapped: %w", &pgconn.PgError{Code: "55P03", Message: "canceling statement due to lock timeout"})))
+	assert.False(t, IsDeadlock(&pgconn.PgError{Code: "23505", Message: "duplicate key value mentions deadlock"}))
 	assert.False(t, IsDeadlock(nil))
 }
 
@@ -127,4 +132,20 @@ func TestWithTagsMerges(t *testing.T) {
 	ctx := WithTags(context.Background(), map[string]string{"a": "1"})
 	ctx = WithTags(ctx, map[string]string{"b": "2"})
 	assert.Equal(t, map[string]string{"a": "1", "b": "2"}, TagsFrom(ctx))
+}
+
+// A PostgreSQL duplicate on the expected unique index, and a missing member on a userid foreign key,
+// are expected the same way the MySQL errors are.
+func TestExpectedErrorsOnPostgres(t *testing.T) {
+	dup := ExpectDuplicate(context.Background(), "users_emails", "email")
+	assert.True(t, duplicateExpected(dup, &pgconn.PgError{Code: "23505", ConstraintName: "users_emails_email"}))
+	assert.False(t, duplicateExpected(dup, &pgconn.PgError{Code: "23505", ConstraintName: "users_emails_canon"}))
+	assert.False(t, duplicateExpected(dup, &pgconn.PgError{Code: "23503", ConstraintName: "users_emails_email"}))
+	assert.False(t, duplicateExpected(context.Background(), &pgconn.PgError{Code: "23505", ConstraintName: "users_emails_email"}))
+
+	gone := ExpectMemberGone(context.Background())
+	member := &pgconn.PgError{Code: "23503", Detail: `Key (userid)=(5) is not present in table "users".`}
+	assert.True(t, memberGoneExpected(gone, member))
+	assert.False(t, memberGoneExpected(gone, &pgconn.PgError{Code: "23503", Detail: `Key (groupid)=(5) is not present in table "groups".`}))
+	assert.False(t, memberGoneExpected(context.Background(), member))
 }

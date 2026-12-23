@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-13
+last_reviewed: 2026-12-23
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/UnsubscribeService.php

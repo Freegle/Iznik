@@ -91,7 +91,7 @@ class ResultParityTest extends TestCase
             // Deliberately wrong: coalesces NULL to a literal date, which
             // must be detected as a real divergence from the true NULL.
             fn () => DB::table('users')
-                ->selectRaw('id, COALESCE(onholidaytill, "1970-01-01") as onholidaytill')
+                ->selectRaw("id, COALESCE(onholidaytill, '1970-01-01') as onholidaytill")
                 ->where('id', $user->id)
         );
 

@@ -915,7 +915,7 @@ func rippledOutSection(db *gorm.DB, start, end, stratumSQL string) Section3Rippl
 			SELECT COUNT(*) AS replies,
 			       SUM(rippled) AS rippled_replies,
 			       SUM(is_taker) AS takers,
-			       SUM(rippled AND is_taker) AS rippled_takers,
+			       SUM(rippled = 1 AND is_taker = 1) AS rippled_takers,
 			       SUM(client_rippled) AS client_rippled
 			FROM (
 			    SELECT

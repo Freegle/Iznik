@@ -1941,6 +1941,18 @@ func markExpiredMessages(db *gorm.DB, msgs []MessageSummary) {
 	}
 }
 
+// searchHistoryGroup is what search_history.groups, an integer column, keeps of a groupids filter: the first id in
+// the list, or 0 for no filter. That is the number MySQL reads off the start of the text, as it is not run in strict
+// mode; PostgreSQL refuses the text, and the search would go unrecorded.
+func searchHistoryGroup(groupids string) int64 {
+	end := 0
+	for end < len(groupids) && groupids[end] >= '0' && groupids[end] <= '9' {
+		end++
+	}
+	id, _ := strconv.ParseInt(groupids[:end], 10, 32)
+	return id
+}
+
 func Search(c *fiber.Ctx) error {
 	db := database.DBConn
 	term, _ := url.QueryUnescape(c.Params("term"))
@@ -2006,7 +2018,7 @@ func Search(c *fiber.Ctx) error {
 
 		if myid > 0 {
 			db.Table("search_history").Create(map[string]interface{}{
-				"userid": myid, "term": term, "locationid": nil, "groups": c.Query("groupids", ""),
+				"userid": myid, "term": term, "locationid": nil, "groups": searchHistoryGroup(c.Query("groupids", "")),
 			})
 
 			db.Table("users_searches").Create(map[string]interface{}{
@@ -2014,7 +2026,7 @@ func Search(c *fiber.Ctx) error {
 			})
 		} else {
 			db.Table("search_history").Create(map[string]interface{}{
-				"userid": gorm.Expr("NULL"), "term": term, "locationid": nil, "groups": c.Query("groupids", ""),
+				"userid": gorm.Expr("NULL"), "term": term, "locationid": nil, "groups": searchHistoryGroup(c.Query("groupids", "")),
 			})
 		}
 	}()
@@ -3215,7 +3227,7 @@ func ClipReachForRejectedGroup(db *gorm.DB, msgid, gid uint64) {
 	// Dedup the id; ignored (best-effort) if the rejected_groups column is not present yet.
 	db.Table("rippling_reach").
 		Where("msgid = ? AND (rejected_groups IS NULL OR JSON_CONTAINS(rejected_groups, CAST(? AS JSON)) = 0)", msgid, gid).
-		Update("rejected_groups", gorm.Expr("JSON_ARRAY_APPEND(COALESCE(rejected_groups, JSON_ARRAY()), '$', ?)", gid))
+		Update("rejected_groups", gorm.Expr("JSON_ARRAY_APPEND(COALESCE(rejected_groups, JSON_ARRAY()), '$', CAST(? AS JSON))", gid))
 
 	// The whole clip is grid arithmetic - read the row's cells and the
 	// group's area, subtract and write back; the row is deleted only when
@@ -3324,6 +3336,7 @@ func moderatedMembersMayNotEdit(db *gorm.DB, posterid uint64, msgids []uint64) m
 		Closed    string
 		Ps        *string
 	}
+	// keep-raw: community settings are JSON in a text column, read with the JSON functions both engines have.
 	db.Table("messages_groups mg").
 		Select("mg.msgid AS msgid, "+postingFlagsSelect+", ms.ourPostingStatus AS ps").
 		Joins("JOIN `groups` g ON g.id = mg.groupid").

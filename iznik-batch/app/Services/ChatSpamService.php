@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Database\Sql;
 use App\Models\Membership;
 use App\Mail\Chat\SpamWarningMail;
 use App\Models\ChatMessage;
@@ -134,7 +135,7 @@ class ChatSpamService
         // date index reads only the window (about 289,000 rows) and took 2.8s for the same rows.
         $users = DB::select(
             "SELECT DISTINCT chat_messages.userid, COUNT(*) AS count
-             FROM chat_messages FORCE INDEX (date)
+             FROM chat_messages" . Sql::forceIndex('date') . "
              LEFT JOIN spam_users ON spam_users.userid = chat_messages.userid
              INNER JOIN users ON users.id = chat_messages.userid
              WHERE chat_messages.date >= ?
@@ -146,7 +147,7 @@ class ChatSpamService
                AND (spam_users.collection IS NULL OR spam_users.collection != 'Whitelisted')
                AND users.systemrole = ?
              GROUP BY chat_messages.userid
-             HAVING count > ?
+             HAVING COUNT(*) > ?
              ORDER BY count DESC",
             [$start, ChatReviewPendingService::SYSTEM_MOD_EMAIL, User::SYSTEMROLE_USER, self::AUTO_MARK_THRESHOLD]
         );

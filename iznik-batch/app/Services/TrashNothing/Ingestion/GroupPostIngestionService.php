@@ -2,6 +2,8 @@
 
 namespace App\Services\TrashNothing\Ingestion;
 
+use App\Database\Expressions\Point;
+use App\Database\Expressions\StSrid;
 use App\Models\Group;
 use App\Models\Membership;
 use App\Models\Message;
@@ -15,8 +17,10 @@ use App\Services\Ripple\ReachMemberQueueService;
 use App\Services\Ripple\RippleEngagementService;
 use App\Services\SpatialQueryService;
 use App\Services\TusService;
+use App\Support\Savepoint;
 use App\Support\TransactionPolicy;
 use App\Support\TrashNothingPicLinks;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -856,7 +860,8 @@ class GroupPostIngestionService
             ]));
 
             if (!$this->dryRun) {
-                $message = Message::create($msgData);
+                // Under a savepoint when a transaction is open: PostgreSQL ends the transaction a refused insert is in.
+                $message = Savepoint::around(fn () => Message::create($msgData));
                 if (!$message || !$message->id) {
                     Log::error('TN post ingestion: failed to create message record');
                     $this->createFailed = true;
@@ -932,7 +937,7 @@ class GroupPostIngestionService
         } catch (\Exception $e) {
             $this->abandonHalfMadeMessage($message, $postId);
 
-            if (str_contains($e->getMessage(), 'Duplicate entry')) {
+            if ($e instanceof UniqueConstraintViolationException) {
                 Log::info('TN post ingestion: duplicate messageid, skipping', ['tnpostid' => $postId]);
                 return null;
             }
@@ -1152,13 +1157,17 @@ class GroupPostIngestionService
         $msgType = $message->type;
 
         try {
-            DB::statement(
-                "INSERT INTO messages_spatial (msgid, point, groupid, msgtype, arrival)
-                 VALUES (?, ST_GeomFromText('POINT({$message->lng} {$message->lat})', ?), ?, ?, ?)
-                 ON DUPLICATE KEY UPDATE
-                 point = ST_GeomFromText('POINT({$message->lng} {$message->lat})', ?),
-                 groupid = ?, msgtype = ?, arrival = ?",
-                [$messageId, $srid, $groupId, $msgType, $arrival, $srid, $groupId, $msgType, $arrival]
+            // lat/lng are DECIMAL columns, which PDO returns as strings: cast so Point() renders literals.
+            DB::table('messages_spatial')->upsert(
+                [[
+                    'msgid'   => $messageId,
+                    'point'   => new StSrid(new Point((float) $message->lng, (float) $message->lat), $srid),
+                    'groupid' => $groupId,
+                    'msgtype' => $msgType,
+                    'arrival' => $arrival,
+                ]],
+                ['msgid'],
+                ['point', 'groupid', 'msgtype', 'arrival']
             );
         } catch (\Exception $e) {
             Log::warning('TN post ingestion: failed to add to spatial index', [

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-18
+last_reviewed: 2026-12-23
 owner: Freegle dev team
 covers:
   - iznik-server-go/chat/chatroom.go

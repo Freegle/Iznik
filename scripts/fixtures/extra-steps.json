@@ -1,0 +1,64 @@
+[
+{
+  "op": "insert",
+  "table": "users",
+  "mode": "ignore",
+  "columns": ["id","firstname","lastname","fullname","added","systemrole"],
+  "rows": [
+    [990001,"Freegle",null,"Freegle",{"now":0},"User"]
+  ]
+},
+{
+  "op": "insert",
+  "table": "users_emails",
+  "mode": "ignore",
+  "columns": ["userid","email","preferred","added"],
+  "rows": [
+    [990001,"freegle@ilovefreegle.org",1,{"now":0}]
+  ]
+},
+{
+  "op": "insert",
+  "table": "messages",
+  "mode": "upsert",
+  "key": ["id"],
+  "update": ["subject","message","textbody"],
+  "columns": ["id","arrival","date","source","fromip","message","fromuser","fromname","fromaddr","subject","type","textbody","lat","lng","locationid","availableinitially","availablenow","deliverypossible"],
+  "rows": [
+    [990101,"2026-07-09 10:02:15","2035-08-25 13:14:51","Email","","Child car seat, group 1. Some wear on the straps.",93,"Test User","pw_replytochat_mod@test.com","OFFER: Child car seat (EX1 1SR)","Offer","Child car seat, group 1. Some wear on the straps.",50.7236,-3.5275,1687427,1,1,0]
+  ]
+},
+{
+  "op": "insert",
+  "table": "messages_groups",
+  "mode": "ignore",
+  "columns": ["msgid","groupid","arrival","collection","autoreposts"],
+  "rows": [
+    [990101,61,"2026-07-09 10:02:15","Approved",0]
+  ]
+},
+{
+  "op": "insert",
+  "table": "messages_spatial",
+  "mode": "ignore",
+  "columns": ["msgid","point","successful","groupid","arrival","msgtype"],
+  "rows": [
+    [990101,{"geom":"3857:0101000000b81e85eb51380cc05bb1bfec9e5c4940"},1,61,"2026-07-09 10:02:15","Offer"]
+  ]
+},
+{
+  "op": "delete",
+  "table": "ux_experiments",
+  "where": {"name":"interested-button","title":"Fixture: offer the button to everyone"}
+},
+{
+  "op": "delete",
+  "table": "ux_experiments",
+  "where": {"name":"confirm-reply","title":"Fixture: ask every replier"}
+},
+{
+  "op": "delete",
+  "table": "config",
+  "where": {"key":"ux_experiments","value":"{\"interested-button\":{\"arms\":{\"button\":[0,99]},\"adopted\":true}}"}
+}
+]

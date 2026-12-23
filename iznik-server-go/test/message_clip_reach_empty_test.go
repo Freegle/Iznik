@@ -44,7 +44,7 @@ func reachRowCount(mid uint64) int64 {
 
 func rejectedRecorded(mid, gid uint64) int {
 	var recorded int
-	database.DBConn.Raw("SELECT COALESCE(JSON_CONTAINS(rejected_groups, CAST(? AS JSON)), 0) FROM rippling_reach WHERE msgid = ?", gid, mid).Scan(&recorded)
+	database.DBConn.Raw("SELECT COUNT(*) FROM rippling_reach WHERE msgid = ? AND JSON_CONTAINS(rejected_groups, CAST(? AS JSON))", mid, gid).Scan(&recorded)
 	return recorded
 }
 

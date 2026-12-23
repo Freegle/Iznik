@@ -191,7 +191,7 @@ func populationAverageWeight(db *gorm.DB) float64 {
 		Average *float64 `gorm:"column:average"`
 	}
 
-	db.Table("items").Select("SUM(popularity*weight)/SUM(popularity) AS average").Where("weight IS NOT NULL AND weight != 0").Scan(&result)
+	db.Table("items").Select("SUM(popularity*weight)/NULLIF(SUM(popularity), 0) AS average").Where("weight IS NOT NULL AND weight != 0").Scan(&result)
 
 	if result.Average == nil {
 		return 0

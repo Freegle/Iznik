@@ -3,6 +3,11 @@
 namespace App\Console\Commands\Support;
 
 use App\Console\Concerns\PreventsOverlapping;
+use App\Database\Expressions\Arithmetic;
+use App\Database\Expressions\Greatest;
+use App\Database\Expressions\JsonRemove;
+use App\Database\Expressions\Now;
+use App\Database\Sql;
 use App\Models\BackgroundTask;
 use App\Services\EmailSpoolerService;
 use App\Services\Support\FirstPassFailure;
@@ -129,7 +134,7 @@ class SupportFirstPassCommand extends Command
             // The free text goes: nothing will mail it, and a failed row is never tidied later.
             unset($data['reason'], $data['brief']);
             DB::table('background_tasks')->where('id', $task->id)->update([
-                'failed_at' => DB::raw('NOW()'), 'error_message' => 'refer_to_support requires chatid and userid',
+                'failed_at' => new Now, 'error_message' => 'refer_to_support requires chatid and userid',
                 'data' => json_encode($data),
             ]);
 
@@ -200,7 +205,7 @@ class SupportFirstPassCommand extends Command
             if ($f->failureCode === 'BUSY' || $f->failureCode === 'UNREACHABLE') {
                 // No model ran: the attempt is given back. An unreachable helper leaves its reason, so
                 // that is what the mail says if it stays away for the hour.
-                $update = ['attempts' => DB::raw('GREATEST(attempts, 1) - 1')];
+                $update = ['attempts' => new Arithmetic(new Greatest('attempts', 1), '-', 1)];
                 if ($f->failureCode === 'UNREACHABLE') {
                     $update['error_message'] = $f->reason;
                 }
@@ -241,8 +246,8 @@ class SupportFirstPassCommand extends Command
     private function pastMaxAge(int $taskId): bool
     {
         return DB::table('background_tasks')->where('id', $taskId)
-            // keep-raw: NOW() must be the database's clock, which also stamps rows queued by the Go API; the builder binds a PHP time instead.
-            ->whereRaw('created_at < NOW() - INTERVAL ? MINUTE', [(int) $this->cfg('max_age_minutes', 60)])
+            // keep-raw: compares with the database's clock, which also stamps rows queued by the Go API; the builder would bind a PHP time instead.
+            ->whereRaw('created_at < '.Sql::nowMinus('?', 'MINUTE'), [(int) $this->cfg('max_age_minutes', 60)])
             ->exists();
     }
 
@@ -302,8 +307,8 @@ class SupportFirstPassCommand extends Command
 
         try {
             DB::table('background_tasks')->where('id', $task->id)->update([
-                'processed_at' => DB::raw('NOW()'),
-                'data' => DB::raw("JSON_REMOVE(data, '$.reason', '$.brief', '$.mailfails')"),
+                'processed_at' => new Now,
+                'data' => new JsonRemove('data', ['$.reason', '$.brief', '$.mailfails']),
             ]);
         } catch (\Throwable $e) {
             // The mail has gone but the task still looks unsent, so the next run sends it again.

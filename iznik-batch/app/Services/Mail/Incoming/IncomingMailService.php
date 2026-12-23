@@ -19,6 +19,7 @@ use App\Services\ItemService;
 use App\Services\Ripple\RippleReplyService;
 use App\Services\SpatialQueryService;
 use App\Services\UnsubscribeService;
+use App\Support\Savepoint;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -3127,7 +3128,7 @@ class IncomingMailService
             }
 
             // Check for duplicate message ID (can happen if message is resent)
-            if (str_contains($e->getMessage(), 'Duplicate entry')) {
+            if ($e instanceof UniqueConstraintViolationException) {
                 // If we lost a race for the same TN post, attach this group to the winner
                 // rather than dropping it.
                 if ($tnPostId !== null) {
@@ -3175,6 +3176,7 @@ class IncomingMailService
      * Whether a database error is one a retry can cure: the connection is refused or lost, the
      * server has too many connections, a lock timed out or the transaction was a deadlock victim.
      * Checks the driver's own code as well as the exception's, which for MySQL is the SQLSTATE.
+     * PostgreSQL's driver code is always 7, so there the SQLSTATE says which error it is.
      */
     public static function isTransientDatabaseError(\Throwable $e): bool
     {
@@ -3189,7 +3191,14 @@ class IncomingMailService
                 return true;
             }
 
-            if (in_array((int) ($err->errorInfo[1] ?? 0), $transientCodes, true)) {
+            $driverCode = (int) ($err->errorInfo[1] ?? 0);
+            if (in_array($driverCode, $transientCodes, true)) {
+                return true;
+            }
+
+            // Class 08 is a refused or lost connection and class 57P a server going down or not up yet; then too many
+            // connections, a deadlock and a lock timeout.
+            if ($driverCode === 7 && preg_match('/^(08|57P|53300|40P01|55P03)/', (string) ($err->errorInfo[0] ?? ''))) {
                 return true;
             }
         }
@@ -3226,6 +3235,14 @@ class IncomingMailService
         $tnPostId = $this->normaliseTnPostId($email->getTrashNothingPostId());
 
         if ($tnPostId !== null) {
+            if (DB::connection()->getDriverName() === 'pgsql') {
+                // The locking read after the message is created waits, on MySQL, for a message another email has
+                // written and not yet committed. PostgreSQL's does not see that message at all, so two emails
+                // arriving together would both keep theirs. There the emails of one post take turns from here.
+                // keep-raw: PostgreSQL only; an advisory lock has no builder form.
+                DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ["tnpost:{$tnPostId}"]);
+            }
+
             $existingId = $this->findLiveTnMessage($tnPostId);
 
             if ($existingId !== null) {
@@ -3516,10 +3533,9 @@ class IncomingMailService
 
             // INSERT IGNORE: a redelivery of the same email for the same group must be a
             // no-op, not an error. (msgid, groupid) is unique on messages_groups.
-            DB::statement(
-                'INSERT IGNORE INTO messages_groups (msgid, groupid, msgtype, collection, arrival) VALUES (?, ?, ?, ?, ?)',
-                [$msgid, $group->id, $type, $collection, now()]
-            );
+            DB::table('messages_groups')->insertOrIgnore([
+                'msgid' => $msgid, 'groupid' => $group->id, 'msgtype' => $type, 'collection' => $collection, 'arrival' => now(),
+            ]);
 
             $messageId = ($email->messageId ?? (microtime(true).'@'.config('freegle.mail.user_domain', 'users.ilovefreegle.org'))).'-'.$group->id;
 
@@ -3692,8 +3708,11 @@ class IncomingMailService
         }
 
         try {
-            $user->tnuserid = $tnUserId;
-            $user->save();
+            // Under a savepoint: PostgreSQL ends the transaction a refused statement is in.
+            Savepoint::around(function () use ($user, $tnUserId) {
+                $user->tnuserid = $tnUserId;
+                $user->save();
+            });
         } catch (UniqueConstraintViolationException) {
             $user->tnuserid = null;
             Log::warning('TN user id on a Subscribe mail is held by another account', [

@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Services\FirstReply;
 
+use App\Database\Spatial;
 use App\Models\ChatMessage;
 use App\Models\Message;
 use App\Models\User;
@@ -61,7 +62,7 @@ class EngagementServiceTest extends TestCase
 
         DB::statement(
             'INSERT INTO messages_spatial (msgid, point, successful, promised, groupid, msgtype, arrival)
-             VALUES (?, ST_SRID(POINT(?, ?), 3857), 0, 0, ?, ?, NOW())',
+             VALUES (?, ' . Spatial::point('?', '?', config('freegle.srid')) . ', 0, 0, ?, ?, NOW())',
             [
                 $message->id, $group->lng, $group->lat, $group->id,
                 $attributes['type'] ?? Message::TYPE_OFFER,
@@ -414,6 +415,28 @@ class EngagementServiceTest extends TestCase
             $before,
             DB::table('chat_prompts')->where('chatmsgid', $chatmsgid)->value('expires_at')
         );
+    }
+
+    public function test_a_question_answered_while_its_posts_are_being_judged_is_left_alone(): void
+    {
+        [, , $posts] = $this->seedMemberWithPosts(1);
+        $this->service()->run();
+        $chatmsgid = DB::table('chat_prompts')->orderByDesc('chatmsgid')->value('chatmsgid');
+        $before = DB::table('chat_prompts')->where('chatmsgid', $chatmsgid)->value('expires_at');
+        DB::table('messages_outcomes')->insert(['msgid' => $posts[0]->id, 'outcome' => 'Taken', 'timestamp' => now()]);
+
+        // The member answers after the sweep has read their question and before it writes.
+        $answered = false;
+        DB::listen(function ($query) use (&$answered, $chatmsgid) {
+            if (! $answered && preg_match('/^select .*\bfrom .chat_prompts. where .answered_at. is null/', $query->sql)) {
+                $answered = true;
+                DB::table('chat_prompts')->where('chatmsgid', $chatmsgid)->update(['answer' => 'add', 'answered_at' => now()]);
+            }
+        });
+        $this->service()->run();
+
+        $this->assertTrue($answered, 'the sweep read the open questions');
+        $this->assertSame($before, DB::table('chat_prompts')->where('chatmsgid', $chatmsgid)->value('expires_at'));
     }
 
     // --- Shape of what is sent --------------------------------------------------

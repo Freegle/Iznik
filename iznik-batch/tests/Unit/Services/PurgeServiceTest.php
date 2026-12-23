@@ -122,6 +122,31 @@ class PurgeServiceTest extends TestCase
         $this->assertGreaterThanOrEqual($veryOld, $this->spamWatermark());
     }
 
+    /**
+     * The purge asks for the newest message before a date, out of tens of millions of rows. The date index gives it
+     * in one step as long as MySQL is asked for nothing but the date order: with the id as well it sorts them all.
+     */
+    public function test_the_newest_message_before_a_date_is_read_off_the_date_index(): void
+    {
+        if (! $this->mySqlOnly('what MySQL can read from its (date, seenbyall) index; PostgreSQL sorts within a date')) {
+            return;
+        }
+
+        $sent = [];
+        DB::listen(function ($query) use (&$sent) {
+            if (preg_match('/^select `id` from `chat_messages` where `date` < \? order by .* limit 1$/', $query->sql)) {
+                $sent[] = $query;
+            }
+        });
+        $this->service->purgeSpamChatMessages(dryRun: true);
+
+        $this->assertCount(2, $sent, 'the cutoff and the watermark trail');
+        foreach ($sent as $query) {
+            $plan = DB::selectOne('EXPLAIN '.$query->sql, $query->bindings);
+            $this->assertStringNotContainsString('filesort', (string) $plan->Extra);
+        }
+    }
+
     public function test_spam_purge_does_not_rescan_below_the_watermark(): void
     {
         [$user, $room] = $this->spamTestRoom();
@@ -182,7 +207,7 @@ class PurgeServiceTest extends TestCase
 
         $deletes = 0;
         DB::listen(function ($query) use (&$deletes) {
-            if (stripos($query->sql, 'delete from `chat_messages`') === 0) {
+            if (stripos(str_replace(['`', '"'], '', $query->sql), 'delete from chat_messages') === 0) {
                 $deletes++;
             }
         });
@@ -765,13 +790,32 @@ class PurgeServiceTest extends TestCase
         $this->assertDatabaseMissing('logs', ['id' => $logId]);
     }
 
+    /**
+     * A blank subtype is what the non-strict MySQL ENUM stores for a value it does not know. PostgreSQL refuses
+     * such a row, so there is never one to purge there, and the purge must still run and find nothing of ours.
+     */
     public function test_purge_blank_subtype_logs(): void
     {
-        $logId = DB::table('logs')->insertGetId([
+        $insert = fn () => DB::table('logs')->insertGetId([
             'type' => 'User',
             'subtype' => '',
             'timestamp' => now()->subDays(60),
         ]);
+
+        if ($this->onPostgres()) {
+            try {
+                // In a transaction of its own, so the refusal does not end the test's transaction.
+                DB::transaction($insert);
+                $this->fail('PostgreSQL accepted a blank subtype');
+            } catch (\Illuminate\Database\QueryException $e) {
+                $this->assertSame('23514', $e->getCode(), $e->getMessage());
+            }
+            $this->assertSame(0, $this->service->purgeBlankSubtypeLogs());
+
+            return;
+        }
+
+        $logId = $insert();
 
         $count = $this->service->purgeBlankSubtypeLogs();
 
@@ -1093,7 +1137,7 @@ class PurgeServiceTest extends TestCase
         $watermarks = [];
         foreach ($chunkSelects as $select) {
             $this->assertMatchesRegularExpression(
-                '/`?chat_rooms`?\.`?id`?\s*>\s*\?/i',
+                '/[`"]?chat_rooms[`"]?\.[`"]?id[`"]?\s*>\s*\?/i',
                 $select['sql'],
                 'each chunk must be bounded by an id watermark so it resumes instead of rescanning'
             );

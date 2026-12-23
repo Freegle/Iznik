@@ -227,3 +227,27 @@ func TestAPISearch_OriginOnlyExcludesRippledIn(t *testing.T) {
 	assert.Len(t, search(fmt.Sprintf("groupids=%d&originonly=true", origin)), 1,
 		"the origin group's own post survives the filter")
 }
+
+// Each signed-in search is kept in search_history with the first community it was limited to, or 0 for none. The
+// write is not checked by the handler, so a value the column refuses would lose every search with no sign of it.
+func TestSearchIsRecordedWithItsCommunity(t *testing.T) {
+	prefix := uniquePrefix("searchhistory")
+	userID, token := CreateFullTestUser(t, prefix)
+	groupID := CreateTestGroup(t, prefix+"_grp")
+	otherID := CreateTestGroup(t, prefix+"_grp2")
+
+	for query, want := range map[string]uint64{
+		"":                                   0,
+		fmt.Sprintf("&groupids=%d", groupID): groupID,
+		fmt.Sprintf("&groupids=%d,%d", otherID, groupID): otherID,
+	} {
+		term := fmt.Sprintf("wardrobe%d", want)
+		resp, err := getApp().Test(httptest.NewRequest("GET", "/api/message/search/"+term+"?jwt="+token+query, nil), 60000)
+		assert.NoError(t, err)
+		assert.Equal(t, 200, resp.StatusCode)
+
+		var groups []uint64
+		database.DBConn.Table("search_history").Where("userid = ? AND term = ?", userID, term).Pluck("`groups`", &groups)
+		assert.Equal(t, []uint64{want}, groups, "searching with %q", query)
+	}
+}

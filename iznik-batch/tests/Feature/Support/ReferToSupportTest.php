@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Support;
 
+use App\Database\Expressions\JsonRemove;
+use App\Database\Sql;
 use App\Mail\Chat\ReferToSupportMail;
 use App\Models\BackgroundTask;
 use App\Models\User;
@@ -282,7 +284,7 @@ class ReferToSupportTest extends TestCase
         $member = $this->createTestUser();
         $group = $this->createTestGroup();
         $chat = DB::table('chat_rooms')->insertGetId(['chattype' => 'User2User', 'user1' => $member->id, 'user2' => $referrer->id, 'groupid' => $group->id, 'created' => now()]);
-        $c = $this->refer(['referrer' => $referrer, 'member' => $member, 'group' => $group, 'chat' => $chat, 'data' => ['reason' => 'Help'], 'task' => ['created_at' => DB::raw('NOW() - INTERVAL 5 MINUTE')]]);
+        $c = $this->refer(['referrer' => $referrer, 'member' => $member, 'group' => $group, 'chat' => $chat, 'data' => ['reason' => 'Help'], 'task' => ['created_at' => DB::raw(Sql::nowMinus('5', 'MINUTE'))]]);
         $other = $this->createTestUser();
         $this->chatMessage($chat, $member->id, 'member says hello');
         $this->chatMessage($chat, $referrer->id, 'mod replies');
@@ -525,7 +527,7 @@ class ReferToSupportTest extends TestCase
         $this->assertCount(2, $this->helperRequests, 'asked again on each run');
 
         // After an hour Support is told anyway, with the plain reason rather than "busy".
-        DB::table('background_tasks')->where('id', $c['task'])->update(['created_at' => DB::raw('NOW() - INTERVAL 90 MINUTE')]);
+        DB::table('background_tasks')->where('id', $c['task'])->update(['created_at' => DB::raw(Sql::nowMinus('90', 'MINUTE'))]);
         $this->runPass();
         $this->assertCount(2, $this->helperRequests);
         $this->assertCount(1, $this->mailsFrom($c['referrer']));
@@ -567,8 +569,8 @@ class ReferToSupportTest extends TestCase
     public function test_a_referral_older_than_the_limit_is_mailed_without_a_pass_and_keeps_an_earlier_reason(): void
     {
         Mail::fake();
-        $plain = $this->refer(['task' => ['created_at' => DB::raw('NOW() - INTERVAL 2 HOUR')]]);
-        $failed = $this->refer(['task' => ['created_at' => DB::raw('NOW() - INTERVAL 2 HOUR'), 'attempts' => 1, 'error_message' => FirstPassService::REASON_CREDIT]]);
+        $plain = $this->refer(['task' => ['created_at' => DB::raw(Sql::nowMinus('2', 'HOUR'))]]);
+        $failed = $this->refer(['task' => ['created_at' => DB::raw(Sql::nowMinus('2', 'HOUR')), 'attempts' => 1, 'error_message' => FirstPassService::REASON_CREDIT]]);
 
         $this->runPass();
 
@@ -775,7 +777,7 @@ class ReferToSupportTest extends TestCase
         $this->assertSame('Please look', $kept['reason']);
 
         // Once it has also waited past the limit, Support is told with the plainest mail.
-        DB::table('background_tasks')->where('id', $c['task'])->update(['created_at' => DB::raw('NOW() - INTERVAL 90 MINUTE')]);
+        DB::table('background_tasks')->where('id', $c['task'])->update(['created_at' => DB::raw(Sql::nowMinus('90', 'MINUTE'))]);
         $this->runPass();
 
         $mail = $this->mailsFrom($c['referrer'])->first();
@@ -816,7 +818,7 @@ class ReferToSupportTest extends TestCase
         $this->app->instance(\App\Services\EmailSpoolerService::class, $spooler);
         // The pass takes minutes. While it runs, the member is forgotten and the reason leaves the row.
         $this->onHelperCall = fn () => DB::table('background_tasks')->where('id', $c['task'])
-            ->update(['data' => DB::raw("JSON_REMOVE(data, '$.reason', '$.reasonhash')")]);
+            ->update(['data' => new JsonRemove('data', ['$.reason', '$.reasonhash'])]);
 
         $this->artisan('support:first-pass')->assertSuccessful();
 
@@ -929,7 +931,7 @@ class ReferToSupportTest extends TestCase
         $mod = $this->createTestUser();
         $run = fn (string $kind, string $age) => DB::table('support_ai_runs')->insertGetId([
             'modid' => $mod->id, 'kind' => $kind, 'query' => 'q', 'analysis' => 'found', 'transcript' => 't', 'status' => 'Success',
-            'created_at' => DB::raw("NOW() - INTERVAL {$age}"),
+            'created_at' => DB::raw(Sql::nowMinus(...explode(' ', $age))),
         ]);
         $old = $run('FirstPass', '13 MONTH');
         $recent = $run('FirstPass', '11 MONTH');

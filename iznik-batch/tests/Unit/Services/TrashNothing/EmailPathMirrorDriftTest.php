@@ -96,9 +96,16 @@ class EmailPathMirrorDriftTest extends TestCase
         // one transaction that createGroupPostMessage opens, and a transient database error is
         // thrown on. The API path writes row by row and does not mirror this; TrashNothing posts
         // arrive through the API now, and the email path for them is not kept in step.
-        'createGroupPostMessage'  => '4df9c65810c7937ad8b621b963a880fdbc214c5dcd5b3e2d3b6042e921867270',
+        //
+        // Re-pinned for PostgreSQL: a repeat delivery is recognised by the exception's class, which is the
+        // same on both engines, and not by the words of MySQL's message. GroupPostIngestionService has the
+        // same change.
+        'createGroupPostMessage'  => '283e02cb565e3f7093af0d6fbe883e91bf1bf72f533d3abdeeeff39bb5cc979b',
         // The body of createGroupPostMessage, which holds the message, group, history and log writes.
-        'writeGroupPost'          => '21bd6517ef8b590df9a801ea6e8c2eda94e1d4abd484833883243eb5f4d698d8',
+        //
+        // Re-pinned for PostgreSQL: the emails of one post take turns there by a lock on the post id. The API
+        // path needs no change: it reads one source post, once, in one run at a time.
+        'writeGroupPost'          => '04ad1ef7286957052f5a820217bb5d6fd257fcc8697ee2c17abcab5ef9f7de36',
 
         // TN chat messages: mirrored in ChatMessageIngestionService (and the gate's predicate), per
         // plans/2026-11-12-tn-api-chat-ingestion.md 4.3. Pinned when the mirror was written.

@@ -1,7 +1,6 @@
 package message
 
 import (
-	"errors"
 	"log"
 	"sort"
 	"strings"
@@ -10,7 +9,6 @@ import (
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
-	"github.com/go-sql-driver/mysql"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -131,7 +129,7 @@ func MarkSeen(c *fiber.Ctx) error {
 		// to messages, so one purged post would otherwise fail the whole statement and lose the
 		// posts around it, with a success answer. The per-row insert then fails for that id alone.
 		if err := insertViewBatch(db, chunk, myid, source); err != nil &&
-			(database.IsDeadlockOrLockTimeout(err) || isMissingParentError(err)) {
+			(database.IsDeadlockOrLockTimeout(err) || database.IsMissingParent(err)) {
 			log.Printf("markseen: batch of %d failed, marking one at a time: %v", len(chunk), err)
 			for _, msgID := range chunk {
 				// No id is
@@ -218,10 +216,4 @@ func dedupeSortedIDs(in []uint64) []uint64 {
 		}
 	}
 	return out
-}
-
-// isMissingParentError is true for MySQL error 1452, a row naming a parent that does not exist.
-func isMissingParentError(err error) bool {
-	var me *mysql.MySQLError
-	return errors.As(err, &me) && me.Number == 1452
 }

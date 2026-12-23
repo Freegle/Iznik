@@ -468,11 +468,24 @@ class SyncRestartProjectCommandTest extends TestCase
         // first, so a start we cannot read must never match anything.
         $events = app(\App\Services\CommunityEventService::class);
         $eid = $events->createEvent(null, 'Repair Cafe: Ghost Session', 'Nowhere', null, null, null, null, 'd', 'Restart-40001');
-        DB::table('communityevents_dates')->insert([
+        $zeroDate = fn () => DB::table('communityevents_dates')->insert([
             'eventid' => $eid,
             'start'   => '0000-00-00 00:00:00',
             'end'     => '0000-00-00 00:00:00',
         ]);
+        if ($this->onPostgres()) {
+            // Only MySQL can store a zero date. PostgreSQL refuses it, so the row here has no date at all,
+            // which is the other way a start can be unreadable.
+            try {
+                // In a transaction of its own, so the refusal does not end the test's transaction.
+                DB::transaction($zeroDate);
+                $this->fail('PostgreSQL accepted a zero date');
+            } catch (\Illuminate\Database\QueryException $e) {
+                $this->assertSame('22008', $e->getCode(), $e->getMessage());
+            }
+        } else {
+            $zeroDate();
+        }
 
         $this->assertNull($events->findSameOccurrence('Restart-', 'Repair Cafe: Ghost Session', 'Nowhere', 'not a date'));
     }

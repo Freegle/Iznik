@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-08
+last_reviewed: 2026-12-22
 covers:
   - iznik-routing-go/graph.go
   - iznik-routing-go/dijkstra.go

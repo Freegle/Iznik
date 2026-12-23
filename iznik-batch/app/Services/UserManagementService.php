@@ -7,6 +7,7 @@ use App\Database\Expressions\Coalesce;
 use App\Database\Expressions\Comparison;
 use App\Database\Expressions\Count;
 use App\Database\Expressions\Greatest;
+use App\Database\Expressions\JsonRemove;
 use App\Database\Expressions\TimestampDiff;
 use App\Database\Expressions\Value;
 use App\Helpers\MailHelper;
@@ -403,7 +404,8 @@ class UserManagementService
         foreach ($messageIds as $msgId) {
             DB::table('messages')->where('id', $msgId)->update([
                 'fromip' => NULL,
-                'message' => NULL,
+                // NOT NULL column: MySQL stores its implicit default for a NULL here.
+                'message' => '',
                 'envelopefrom' => NULL,
                 'fromname' => NULL,
                 'fromaddr' => NULL,
@@ -481,7 +483,7 @@ class UserManagementService
         // perhaps a finished first pass, on its task row. Both go; the referral itself still reaches Support.
         DB::table('background_tasks')->where('task_type', \App\Models\BackgroundTask::TASK_REFER_TO_SUPPORT)
             ->where('data->memberid', $userId)
-            ->update(['data' => DB::raw("JSON_REMOVE(data, '$.reason', '$.brief', '$.reasonhash')")]);
+            ->update(['data' => new JsonRemove('data', ['$.reason', '$.brief', '$.reasonhash'])]);
         DB::table('support_ai_runs')->where('userid', $userId)->update(['analysis' => NULL, 'transcript' => NULL]);
 
         // Mark as forgotten and clear TN user ID.

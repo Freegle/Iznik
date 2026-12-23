@@ -92,8 +92,8 @@ class ReachMemberReconcileServiceTest extends TestCase
         (new ReachMemberReconcileService())->reconcile();
 
         $this->assertSame(
-            $movedAt->toDateTimeString(),
-            DB::table('rippling_reach_member_pending')->where('userid', $user->id)->value('added'),
+            $movedAt->timestamp,
+            \Illuminate\Support\Carbon::parse(DB::table('rippling_reach_member_pending')->where('userid', $user->id)->value('added'))->timestamp,
             'the latest move, not the time of the re-queue'
         );
     }
