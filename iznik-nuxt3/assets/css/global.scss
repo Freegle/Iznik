@@ -66,6 +66,12 @@ body {
   corner-shape: squircle;
 }
 
+// A squircle at this size is a square with rounded corners, so a choice of one looked like a
+// tick-box, which means choose as many as you like.
+.form-check-input[type='radio'] {
+  corner-shape: round;
+}
+
 // Default radius for all buttons — modern design expects rounded interactive elements.
 // Input-group children are excluded (Bootstrap handles their first/last child radius).
 // Override with border-radius: 0 only when intentionally square (e.g. toolbar flush buttons).
