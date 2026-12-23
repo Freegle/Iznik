@@ -1909,6 +1909,7 @@ func TestForgetPartnerFlow(t *testing.T) {
 	assert.NotZero(t, result.RowsAffected)
 	assert.NotZero(t, msgID)
 	db.Exec("INSERT INTO messages_groups (msgid, groupid, arrival, collection, autoreposts) VALUES (?, ?, NOW(), 'Approved', 0)", msgID, groupID)
+	insertAutomodRow(t, msgID, groupID, "hold", 5)
 
 	body, _ := json.Marshal(map[string]interface{}{
 		"action":  "Forget",
@@ -1957,6 +1958,11 @@ func TestForgetPartnerFlow(t *testing.T) {
 	var mgDeleted int
 	db.Raw("SELECT deleted FROM messages_groups WHERE msgid = ?", msgID).Scan(&mgDeleted)
 	assert.Equal(t, 1, mgDeleted, "partner forget should flip messages_groups.deleted=1")
+
+	// Automated review's record of the post quotes the member's words.
+	var reviews int64
+	db.Raw("SELECT COUNT(*) FROM messages_automod WHERE msgid = ?", msgID).Scan(&reviews)
+	assert.Equal(t, int64(0), reviews, "partner forget should delete automated review's record of the post")
 }
 
 // ---------------------------------------------------------------------------

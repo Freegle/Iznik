@@ -421,6 +421,9 @@ class UserManagementService
             DB::table('messages_outcomes')->where('msgid', $msgId)->update([
                 'comments' => NULL,
             ]);
+
+            // Automated review's record of the post quotes its words, a phone number included.
+            DB::table('messages_automod')->where('msgid', $msgId)->delete();
         }
 
         // Remove content of all chat messages sent by this user.

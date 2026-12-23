@@ -2125,6 +2125,12 @@ class User extends Model implements Auditable
                 }
             }
 
+            // Automated review's record of the post quotes its words, a phone number included.
+            Logger::info("TN-SYNC-TRACE [WRITE] table=messages_automod op=delete where=msgid={$msgId}");
+            if (!$dryRun) {
+                MessageAutomod::where('msgid', $msgId)->delete();
+            }
+
             // Withdraw if no outcome has been recorded yet.
             if (!$message->hasOutcome()) {
                 $message->withdraw('Withdrawn on user unsubscribe', NULL, NULL, $dryRun);

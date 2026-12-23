@@ -371,6 +371,40 @@ class UserManagementServiceTest extends TestCase
     }
 
     /**
+     * Automated review keeps the words of a post that decided its answer, so an erasure that
+     * blanks the post has to take that record too. Both ways of forgetting a member do.
+     */
+    public function test_forgetting_a_member_deletes_automated_reviews_record_of_their_posts_and_nobody_elses(): void
+    {
+        $ways = [
+            'forgetUser' => fn (User $user) => $this->service->forgetUser($user->id, 'Test reason'),
+            'User::forget' => fn (User $user) => $user->fresh()->forget('Test reason'),
+        ];
+
+        foreach ($ways as $label => $forget) {
+            $group = $this->createTestGroup();
+            $posts = [];
+            foreach (['leaving', 'staying'] as $who) {
+                $user = $this->createTestUser();
+                $this->createMembership($user, $group);
+                $message = $this->createTestMessage($user, $group);
+                DB::table('messages_automod')->insert([
+                    'msgid' => $message->id, 'groupid' => $group->id, 'mode' => 'shadow', 'chart_version' => 'test',
+                    'verdict' => 'hold', 'end_node' => 'HOLD_PERSONAL_INFO', 'reason' => 'It contains a phone number.',
+                    'path' => json_encode([['node' => 'PERSONAL_INFO', 'answer' => 'yes', 'evidence' => '01632 960000']]),
+                    'created' => now(),
+                ]);
+                $posts[$who] = [$user, $message];
+            }
+
+            $forget($posts['leaving'][0]);
+
+            $this->assertDatabaseMissing('messages_automod', ['msgid' => $posts['leaving'][1]->id]);
+            $this->assertSame(1, DB::table('messages_automod')->where('msgid', $posts['staying'][1]->id)->count(), $label);
+        }
+    }
+
+    /**
      * A reply that waits for its sender to confirm it, the question Freegle asked them about it, and the row that ties
      * the two to the replier.
      *
