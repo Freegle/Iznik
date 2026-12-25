@@ -14,7 +14,8 @@ const asPost = (r) => ({ post: r.post, author: r.user, at: r.at, text: rawToPart
 /**
  * @param archive  parsed archive rows
  * @param outcomes parsed replay output lines
- * @returns one case per outcome: `decision` is 'suggested' or 'silent' (with the reason)
+ * @returns one case per outcome: `decision` is 'suggested' or 'silent' (with the reason).
+ *          `fault` is the question a fault card would have carried, if one was raised
  */
 export function buildCases(archive, outcomes) {
   const byTopic = new Map()
@@ -34,6 +35,8 @@ export function buildCases(archive, outcomes) {
       outcome: o.outcome,
       kind: o.kind,
       suggestion: o.suggestion,
+      fault: o.fault ?? null,
+      faultPost: o.faultPost ?? null,
       notes: o.notes,
       warnings: o.warnings,
       tokens: o.tokens,

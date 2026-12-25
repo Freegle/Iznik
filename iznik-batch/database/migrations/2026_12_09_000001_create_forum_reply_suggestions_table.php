@@ -6,7 +6,8 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * One row per reply the forum helper has drafted for a forum post, for a person to read, edit and
- * send, discard or copy in the ModTools Support tab. It is a work queue and not an archive: the
+ * send, discard or copy in the ModTools Support tab. A row of kind Fault is not a reply: its suggestion
+ * is a question for the AI Support Helper about a fault somebody reported, and it is never posted. It is a work queue and not an archive: the
  * forum helper service deposits a row through the Go API, and discourse:purge-suggestions deletes
  * rows once they are older than the retention period (31 days by default).
  *
@@ -16,7 +17,8 @@ use Illuminate\Support\Facades\Schema;
  *
  * status: Pending waits for a person. Sending means a send was started and is in flight, or its
  * outcome is unknown. Sent, Discarded (by a person) and Superseded (replaced by a newer suggestion
- * for the topic, or withdrawn because the conversation moved on) are final.
+ * for the topic, or withdrawn because the conversation moved on) are final, and so is Done, which a
+ * person gives a fault once it has been dealt with.
  *
  * Production SQL: 2026_12_09_000001_create_forum_reply_suggestions_table_migration.sql
  */
@@ -41,10 +43,13 @@ return new class extends Migration
             // Forum username of the poster, and whether they are on the support team or the Geeks.
             $table->string('author', 80);
             $table->boolean('authorteam')->default(false);
+            // The poster's Freegle account, when the forum could say, so the tab can tell somebody that a
+            // reply is to their own post. No foreign key: the id comes from the forum.
+            $table->unsignedBigInteger('authorid')->nullable();
             $table->text('excerpt');
-            // A short safe extract of the post, quoted in the reply.
+            // A short safe extract of the post, quoted in the reply. Empty for a fault.
             $table->string('quote', 400);
-            $table->enum('kind', ['Answer', 'Question', 'Escalate']);
+            $table->enum('kind', ['Answer', 'Question', 'Escalate', 'Fault']);
             $table->text('suggestion');
             // The helper's note to the reviewer.
             $table->text('notes')->nullable();
@@ -52,7 +57,7 @@ return new class extends Migration
             $table->text('sources')->nullable();
             // JSON list of strings: things to check before sending.
             $table->text('warnings')->nullable();
-            $table->enum('status', ['Pending', 'Sending', 'Sent', 'Discarded', 'Superseded'])->default('Pending');
+            $table->enum('status', ['Pending', 'Sending', 'Sent', 'Discarded', 'Superseded', 'Done'])->default('Pending');
             $table->string('statusreason', 255)->nullable();
             // The text actually sent, which may differ from the suggestion.
             $table->text('reply')->nullable();
@@ -63,7 +68,8 @@ return new class extends Migration
             $table->timestamp('created_at')->useCurrent();
             $table->timestamp('updated_at')->useCurrent()->useCurrentOnUpdate();
 
-            $table->unique('postid', 'forum_reply_suggestions_postid_unique');
+            // One post can have both a reply and a fault.
+            $table->unique(['postid', 'kind'], 'forum_reply_suggestions_postid_kind_unique');
             $table->index(['status', 'created_at'], 'forum_reply_suggestions_status_created');
             $table->index('topicid', 'forum_reply_suggestions_topicid');
             $table->index('created_at', 'forum_reply_suggestions_created_at');

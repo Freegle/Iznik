@@ -115,6 +115,15 @@ describe('ForumReplyAPI', () => {
     expect(JSON.parse(init.body)).toMatchObject({ id: 9, action: 'Discard' })
   })
 
+  it('marks a fault as done with PATCH /forumreply', async () => {
+    mockFetch.mockResolvedValue([200, { ret: 0, done: true }])
+    await createApi().done(7)
+    const [url, opts] = mockFetch.mock.calls[0]
+    expect(url).toContain('/forumreply')
+    expect(opts.method).toBe('PATCH')
+    expect(JSON.parse(opts.body)).toMatchObject({ id: 7, action: 'Done' })
+  })
+
   it('rejects on a 409 so the caller can handle it after the await', async () => {
     mockFetch.mockResolvedValue([409, { ret: 409, status: 'Already sent' }])
 

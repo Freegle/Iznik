@@ -1,9 +1,9 @@
 <template>
   <div class="p-2">
     <p class="text-muted small">
-      The forum helper reads new posts on the volunteer forum and suggests
-      replies. Nothing is posted until you send it. Suggestions are kept for a
-      month.
+      The forum helper reads new posts on the volunteer forum. It suggests
+      replies, and points out faults that somebody should look into. Nothing is
+      posted until you send it. Suggestions are kept for a month.
     </p>
     <NoticeMessage
       v-if="loaded && !error && helperStale"
@@ -49,8 +49,8 @@
     >
       {{
         filter === 'Pending'
-          ? 'No suggested replies are waiting.'
-          : 'No suggested replies in the last month.'
+          ? 'Nothing is waiting.'
+          : 'Nothing was suggested in the last month.'
       }}
     </p>
 
@@ -60,6 +60,7 @@
       :suggestion="s"
       :cansend="cansend"
       @decided="decided"
+      @ask="emit('ask', $event)"
     />
 
     <div v-if="more" class="text-center mt-3">
@@ -82,7 +83,7 @@ import { timeago } from '~/composables/useTimeFormat'
 const PAGE = 50
 const STALE_MS = 30 * 60 * 1000
 
-const emit = defineEmits(['count'])
+const emit = defineEmits(['count', 'ask'])
 
 const runtimeConfig = useRuntimeConfig()
 const apiInstance = api(runtimeConfig)

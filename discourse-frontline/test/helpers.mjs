@@ -64,6 +64,9 @@ export function form(over = {}) {
     reply: 'Sorry about that. Which community was it on, and has it happened every time since this morning?',
     answers: null,
     keep_waiting: false,
+    fault: null,
+    fault_post: null,
+    keep_fault: false,
     kind: 'question',
     notes: 'The report does not say which community or since when.',
     sources: [],
@@ -72,7 +75,7 @@ export function form(over = {}) {
   }
 }
 
-export const NO_REPLY = { reply: null, answers: null, keep_waiting: false, kind: 'none', notes: 'People are chatting.', sources: [], confidence: 'high' }
+export const NO_REPLY = { reply: null, answers: null, keep_waiting: false, fault: null, fault_post: null, keep_fault: false, kind: 'none', notes: 'People are chatting.', sources: [], confidence: 'high' }
 
 /** A forum holding a list of posts that a test can add to. Counts the calls it gets. */
 export function fakeForum({ posts = [], categories = CATEGORIES, topics = {}, searchHits = [] } = {}) {
@@ -180,8 +183,8 @@ export function fakeSink(over = {}) {
       sink.deposits.push(payload)
       return { id: 500 + sink.deposits.length, state: 'Pending' }
     },
-    async withdraw(topicId, reason) {
-      sink.withdrawals.push({ topicId, reason })
+    async withdraw(topicId, reason, only) {
+      sink.withdrawals.push({ topicId, reason, ...(only ? { only } : {}) })
       return { withdrawn: 1 }
     },
     async poster(userId) {

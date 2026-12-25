@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS post (
   version INTEGER NOT NULL DEFAULT 1,
   topic_title TEXT,
   text TEXT NOT NULL,
+  -- What the post quotes: a JSON list of {author, post, topic, text}.
+  quoted TEXT NOT NULL DEFAULT '[]',
   has_image INTEGER NOT NULL DEFAULT 0,
   category_id INTEGER,
   -- context | own | waiting | merged | none | suggested | dropped:<why> | capped | error
@@ -45,9 +47,11 @@ CREATE INDEX IF NOT EXISTS post_created ON post(created_at);
 CREATE VIRTUAL TABLE IF NOT EXISTS post_fts USING fts5(title, body, tokenize='porter unicode61');
 
 -- What the service suggested, and what became of it. payload is exactly what was deposited.
+-- fault is 0 for a reply and 1 for a fault to look into. A topic may have one of each open.
 CREATE TABLE IF NOT EXISTS suggestion (
   id INTEGER PRIMARY KEY,
-  post_id INTEGER NOT NULL UNIQUE,
+  post_id INTEGER NOT NULL,
+  fault INTEGER NOT NULL DEFAULT 0,
   topic_id INTEGER NOT NULL,
   post_number INTEGER NOT NULL,
   last_post_number INTEGER NOT NULL,
@@ -64,7 +68,8 @@ CREATE TABLE IF NOT EXISTS suggestion (
   reason TEXT,
   remote_id INTEGER,
   remote_state TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  UNIQUE (post_id, fault)
 );
 CREATE INDEX IF NOT EXISTS suggestion_topic ON suggestion(topic_id, state);
 
@@ -104,11 +109,19 @@ export function openDb(path) {
     db.close()
     throw new Error(`${path} was made by an earlier version of this service and is not migrated: point FRONTLINE_STATE_DIR at a new, empty directory`)
   }
+  const columns = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name)
+  // A store made before fault cards allowed one suggestion a post. The table is made again and refilled.
+  const before = columns('suggestion')
+  const rebuild = before.length > 0 && !before.includes('fault')
+  if (rebuild) db.exec('DROP INDEX IF EXISTS suggestion_topic; ALTER TABLE suggestion RENAME TO suggestion_before')
   db.exec(SCHEMA)
+  if (rebuild) db.exec(`INSERT INTO suggestion (${before.join(', ')}) SELECT ${before.join(', ')} FROM suggestion_before; DROP TABLE suggestion_before`)
   // A store made before suggestions carried a reason gets the column.
-  if (!db.prepare('PRAGMA table_info(suggestion)').all().some((c) => c.name === 'reason')) db.exec('ALTER TABLE suggestion ADD COLUMN reason TEXT')
+  if (!columns('suggestion').includes('reason')) db.exec('ALTER TABLE suggestion ADD COLUMN reason TEXT')
   // A store made before posts carried the model's reason for staying quiet gets the column.
-  if (!db.prepare('PRAGMA table_info(post)').all().some((c) => c.name === 'note')) db.exec('ALTER TABLE post ADD COLUMN note TEXT')
+  if (!columns('post').includes('note')) db.exec('ALTER TABLE post ADD COLUMN note TEXT')
+  // And one made before posts kept what they quote.
+  if (!columns('post').includes('quoted')) db.exec("ALTER TABLE post ADD COLUMN quoted TEXT NOT NULL DEFAULT '[]'")
   return db
 }
 

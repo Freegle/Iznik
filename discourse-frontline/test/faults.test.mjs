@@ -1,0 +1,182 @@
+// A fault reported on the forum is raised in ModTools as a private card: a question for the AI Support
+// Helper, never a reply. It has a place of its own beside a suggested reply for the same thread.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { OUTPUT_SCHEMA, SYSTEM, buildUserMessage, checkForm } from '../src/llm/prompt.mjs'
+import { openDb } from '../src/db.mjs'
+import { ModelUnavailable } from '../src/llm/agent.mjs'
+import { NO_REPLY, fakeSink, form, harness, post } from './helpers.mjs'
+
+const ASK = 'Approving a pending post on ModTools leaves the spinner going for ever, reported by Robin_Example on Chrome. What do the logs show for that moderator?'
+const fault = (over = {}) => ({ ...NO_REPLY, notes: 'A clear fault nobody has taken up.', fault: ASK, ...over })
+
+async function settled(h, minutes) {
+  h.at(minutes)
+  const r = await h.pipeline.lap()
+  assert.equal(h.model.overruns, 0, 'the model was called more often than the test scripted')
+  return r
+}
+function started(script, sink = fakeSink()) {
+  const h = harness({ script, sink })
+  h.start(999)
+  h.forum.add(post(1))
+  return h
+}
+const states = (h) => h.suggestions().map((s) => [s.kind, s.state])
+
+test('a fault with no reply is deposited as a fault card that carries the question and quotes nothing', async () => {
+  const h = started([fault()])
+  const r = await settled(h, 12)
+  assert.equal(r.faults, 1)
+  assert.equal(r.suggested, 0)
+  assert.equal(h.sink.deposits.length, 1)
+  const d = h.sink.deposits[0]
+  assert.deepEqual([d.kind, d.suggestion, d.quote, d.postid, d.postnumber, d.author], ['Fault', ASK, '', 1001, 1, 'Robin_Example'])
+  assert.match(d.notes, /clear fault/)
+  assert.equal(h.disposition(1001), 'suggested')
+})
+
+test('a reply and a fault from one look are two cards, and neither replaces the other', async () => {
+  const h = started([form({ fault: ASK })])
+  await settled(h, 12)
+  assert.deepEqual(h.sink.deposits.map((d) => d.kind).sort(), ['Fault', 'Question'])
+  assert.deepEqual(states(h).sort(), [['Fault', 'deposited'], ['Question', 'deposited']])
+})
+
+test('a later reply in the thread leaves a waiting fault alone when the model keeps it', async () => {
+  const h = started([fault(), form({ keep_fault: true })])
+  await settled(h, 12)
+  h.forum.add(post(2, { at: 20, author: 'Sam_Sample', text: 'How do I see which posts are pending?' }))
+  await settled(h, 40)
+  assert.deepEqual(states(h), [['Fault', 'deposited'], ['Question', 'deposited']])
+  assert.equal(h.sink.withdrawals.length, 0)
+  assert.equal(h.sink.deposits.filter((d) => d.kind === 'Fault').at(-1).lastpostnumber, 2, 'the kept fault knows about the newer post')
+})
+
+test('a fault that no longer needs looking into is taken back, and the waiting reply stays', async () => {
+  const h = started([form({ fault: ASK }), { ...NO_REPLY, keep_waiting: true, keep_fault: false }])
+  await settled(h, 12)
+  h.forum.add(post(2, { at: 20, author: 'Sam_Sample', text: 'I have passed this to the Geeks and they are on it now.' }))
+  await settled(h, 40)
+  assert.deepEqual(h.sink.withdrawals, [{ topicId: 1, reason: 'It no longer needs looking into', only: 'fault' }])
+  assert.deepEqual(states(h).sort(), [['Fault', 'withdrawn'], ['Question', 'deposited']])
+})
+
+test('a reply that is no longer needed is taken back, and the waiting fault stays', async () => {
+  const h = started([form({ fault: ASK }), { ...NO_REPLY, keep_waiting: false, keep_fault: true }])
+  await settled(h, 12)
+  h.forum.add(post(2, { at: 20, author: 'Sam_Sample', text: 'It was Norwich, and it has done it all morning.' }))
+  await settled(h, 40)
+  assert.deepEqual(h.sink.withdrawals.map((w) => w.only), ['reply'])
+  assert.deepEqual(states(h).sort(), [['Fault', 'deposited'], ['Question', 'withdrawn']])
+})
+
+test('the helper account posting in a topic ends the waiting reply and not the fault', async () => {
+  const h = started([form({ fault: ASK })])
+  await settled(h, 12)
+  h.forum.add(post(2, { at: 20, author: 'helper', text: 'Which community was it on?' }))
+  await settled(h, 40)
+  assert.deepEqual(states(h).sort(), [['Fault', 'deposited'], ['Question', 'withdrawn']])
+})
+
+test('a topic that is gone takes both cards with it', async () => {
+  const h = started([form({ fault: ASK })])
+  await settled(h, 12)
+  h.forum.add(post(2, { at: 20, text: 'It is still doing it on every post I try.' }))
+  await settled(h, 22)
+  h.forum.topics[1] = null
+  await settled(h, 40)
+  assert.deepEqual(h.suggestions().map((s) => s.state), ['withdrawn', 'withdrawn'])
+})
+
+test('the fault names the post that reports it, not the post that was looked at', async () => {
+  const h = started([fault({ fault_post: 1 })])
+  h.forum.add(post(2, { at: 2, author: 'Sam_Sample', userId: 78, text: 'Me too, since this morning.' }))
+  await settled(h, 14)
+  const d = h.sink.deposits[0]
+  assert.deepEqual([d.postid, d.postnumber, d.author, d.authorforumid], [1002, 1, 'Robin_Example', 77])
+})
+
+test('a question for the AI Support Helper that breaks the text rules is not raised, and the reply still is', async () => {
+  const h = started([form({ fault: 'Look at http://evil.example/x and say what is there.' })])
+  const r = await settled(h, 12)
+  assert.equal(r.faults, 0)
+  assert.deepEqual(h.sink.deposits.map((d) => d.kind), ['Question'])
+  assert.ok(h.logged.some((l) => l.event === 'fault-dropped' && l.why === 'link-not-allowed'))
+})
+
+test('a fault a volunteer has dealt with is shown to the model as settled, and is not shown as waiting', async () => {
+  const sink = fakeSink()
+  const h = started([fault(), (args) => {
+    assert.match(args.user, /A volunteer has dealt with a fault you raised in this thread, reported in post 1:/)
+    assert.doesNotMatch(args.user, /A fault you raised is waiting/)
+    return NO_REPLY
+  }], sink)
+  await settled(h, 12)
+  sink.deposit = async () => ({ id: 501, state: 'Done' })
+  h.forum.add(post(2, { at: 20, author: 'Sam_Sample', text: 'Mine has started doing the same thing now.' }))
+  await settled(h, 40)
+  assert.equal(h.model.calls.length, 2)
+  assert.deepEqual([h.suggestions()[0].state, h.suggestions()[0].remote_state], ['withdrawn', 'Done'])
+})
+
+test('a waiting fault is shown to the model with the post it is about', () => {
+  const m = buildUserMessage({ post: { author: 'Sam', topicTitle: 'T', text: 'Same here.' }, category: 'Tech', thread: [], supportAddress: 's@ilovefreegle.org', now: Date.UTC(2026, 11, 9), openFault: { postNumber: 4, text: ASK } })
+  assert.match(m, /A fault you raised is waiting for a volunteer to look into, reported in post 4:\n\n<<waiting fault ([0-9a-f]+)>>\n[^<]+\n<<end waiting fault \1>>/)
+})
+
+test('the form has a fault, the post that reports it and whether a waiting one stays', () => {
+  for (const k of ['fault', 'fault_post', 'keep_fault']) assert.ok(OUTPUT_SCHEMA.required.includes(k), k)
+  const f = checkForm(fault({ fault: `  ${ASK} `, fault_post: 3, keep_fault: true }))
+  assert.deepEqual([f.fault, f.faultPost, f.keepFault, f.reply], [ASK, 3, true, null])
+  assert.equal(checkForm(fault({ fault: '   ' })).fault, null)
+  assert.equal(checkForm(NO_REPLY).fault, null)
+  assert.throws(() => checkForm(fault({ fault: 7 })), /fault/)
+  // Notes and sources belong to whichever card is made, so a fault on its own keeps them.
+  assert.equal(checkForm(fault({ sources: [{ title: 'a.go', url: '' }] })).sources.length, 1)
+})
+
+test('the prompt does not count on anybody reading the forum, and reads the code before an old thread', () => {
+  assert.doesNotMatch(SYSTEM, /developers read this forum/i)
+  assert.match(SYSTEM, /Nobody is sure to be reading this forum for faults/)
+  assert.match(SYSTEM, /exact error/)
+  assert.match(SYSTEM, /AI Support Helper/)
+})
+
+test('a post left waiting by a long outage gets no late reply, and its fault is still raised', async () => {
+  const down = () => { throw new ModelUnavailable('429') }
+  const h = started([down, form({ fault: ASK })])
+  await settled(h, 12)
+  assert.equal(h.disposition(1001), 'waiting')
+  const r = await settled(h, 60 * 72)
+  assert.deepEqual(h.sink.deposits.map((d) => d.kind), ['Fault'])
+  assert.equal(r.suggested, 0)
+  assert.ok(h.logged.some((l) => l.event === 'too-old-to-answer' && l.postId === 1001))
+})
+
+test('a post still fresh when the model comes back is answered as usual', async () => {
+  const down = () => { throw new ModelUnavailable('429') }
+  const h = started([down, form()])
+  await settled(h, 12)
+  await settled(h, 60 * 40)
+  assert.deepEqual(h.sink.deposits.map((d) => d.kind), ['Question'])
+})
+
+test('a store from before fault cards is brought up to date and keeps its suggestions', async () => {
+  const { mkdtempSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { DatabaseSync } = await import('node:sqlite')
+  const path = join(mkdtempSync(join(tmpdir(), 'frontline-old-')), 'frontline.db')
+  const old = new DatabaseSync(path)
+  old.exec(`CREATE TABLE suggestion (id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL UNIQUE, topic_id INTEGER NOT NULL, post_number INTEGER NOT NULL,
+    last_post_number INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', sources TEXT NOT NULL DEFAULT '[]',
+    warnings TEXT NOT NULL DEFAULT '[]', payload TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, remote_id INTEGER, remote_state TEXT, created_at TEXT NOT NULL);
+    INSERT INTO suggestion (post_id, topic_id, post_number, last_post_number, kind, body, payload, state, created_at) VALUES (5, 1, 1, 1, 'Answer', 'b', '{}', 'held', '2026-12-01T00:00:00Z')`)
+  old.close()
+  const db = openDb(path)
+  const add = db.prepare("INSERT INTO suggestion (post_id, topic_id, post_number, last_post_number, kind, body, payload, state, created_at, fault) VALUES (5, 1, 1, 1, 'Fault', 'q', '{}', 'held', '2026-12-01T00:00:00Z', 1)")
+  add.run()
+  assert.deepEqual(db.prepare('SELECT kind, fault FROM suggestion ORDER BY id').all().map((r) => [r.kind, r.fault]), [['Answer', 0], ['Fault', 1]])
+  assert.throws(() => add.run(), /UNIQUE/)
+})

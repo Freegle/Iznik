@@ -7,7 +7,7 @@
 
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { safeQuote } from './text.mjs'
+import { PHONE, safeQuote } from './text.mjs'
 
 export const MAX_REPLY_CHARS = 1500
 
@@ -43,7 +43,6 @@ const PATH_END = /[\t\n\f\r\v <>[\]"']/u
 const EMAIL_SHAPE = /^[^@]+@[^@]+\.[^@.]{2,}$/u
 const EDGE_PUNCTUATION = /^[<>()[\]"',;:.!?]+|[<>()[\]"',;:.!?]+$/gu
 const MENTION = /@[\p{L}\p{Nd}_]/u
-const PHONE = /(?:\+44[\t\n\f\r ()-]*|\b0)\d(?:[\t\n\f\r ()-]*\d){8,10}\b/u
 const SUPPORT_PHRASES = [
   /\b(e-?mail|mail|contact|write to|get in touch with|ask|message|tell|drop|forward (?:it|this|that|them) to|pass (?:it|this|that|them) (?:on )?to|send (?:it|this|that|them|the details|details) to|raise (?:it|this|that) with|report (?:it|this|that) to|refer (?:it|this|that) to)\s+(?:the\s+)?support\b/iu,
   /\bsupport\s+(mailbox|team|address|inbox|email|e-mail|line|desk|volunteers)\b/iu,
@@ -271,10 +270,21 @@ export function softWarnings(text, { seen = new Set(), cfg }) {
   if (words > MAX_WORDS) warnings.push(`Long: ${words} words`)
   if (PROMISES.some((p) => p.test(text))) warnings.push('Promises something')
   if (FILE_NAME.test(text)) warnings.push('Names a file')
-  if (LONG_NUMBER.test(text)) warnings.push('Contains a long number')
+  // A member's or a post's number, that is: the number in a link is the forum's own.
+  if (LONG_NUMBER.test(text.replace(URL_RE, ' '))) warnings.push('Contains a long number')
   const lower = text.toLowerCase()
   for (const phrase of STOCK) if (lower.includes(phrase.toLowerCase())) warnings.push(`Stock phrase: ${phrase}`)
   return warnings
+}
+
+/**
+ * Check the question a fault card carries. It goes to the AI Support Helper and is never posted, but it
+ * was written from forum text, so it keeps to the same rules: no links but ours, no addresses, no markup.
+ */
+export function checkFault({ text, cfg }) {
+  const clean = normalise(text)
+  const drop = hardFailure(clean, { cfg })
+  return drop ? { ok: false, drop, text: clean } : { ok: true, text: clean }
 }
 
 /**

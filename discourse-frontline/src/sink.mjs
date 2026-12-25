@@ -44,9 +44,9 @@ export function createSink(cfg, { fetchFn = fetch } = {}) {
       return { id: data.id, state: data.state }
     },
 
-    /** Take back the open suggestions for a topic. */
-    async withdraw(topicId, reason) {
-      const data = await call('POST', '/forumreply/withdraw', { topicid: topicId, reason })
+    /** Take back what is open for a topic: everything, or `only` its 'reply' or its 'fault'. */
+    async withdraw(topicId, reason, only) {
+      const data = await call('POST', '/forumreply/withdraw', { topicid: topicId, reason, ...(only ? { only } : {}) })
       return { withdrawn: data.withdrawn ?? 0 }
     },
 

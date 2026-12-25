@@ -17,9 +17,9 @@ const stubs = {
   NoticeMessage,
   ModSupportForumReply: {
     props: ['suggestion', 'cansend'],
-    emits: ['decided'],
+    emits: ['decided', 'ask'],
     template:
-      '<div class="reply" :data-cansend="cansend" @click="$emit(\'decided\', suggestion.id)">{{ suggestion.topictitle }}</div>',
+      '<div class="reply" :data-cansend="cansend" @click="$emit(\'decided\', suggestion.id)" @dblclick="$emit(\'ask\', \'Why?\')">{{ suggestion.topictitle }}</div>',
   },
   'b-spinner': true,
   'b-button': {
@@ -72,8 +72,14 @@ describe('ModSupportForumReplies', () => {
   it('explains what it is', async () => {
     const w = await render()
     expect(words(w)).toContain(
-      'The forum helper reads new posts on the volunteer forum and suggests replies. Nothing is posted until you send it. Suggestions are kept for a month.'
+      'The forum helper reads new posts on the volunteer forum. It suggests replies, and points out faults that somebody should look into. Nothing is posted until you send it. Suggestions are kept for a month.'
     )
+  })
+
+  it('passes a question for the AI Support Helper up to the page', async () => {
+    const w = await render({ suggestions: [suggestion(1)] })
+    await w.find('.reply').trigger('dblclick')
+    expect(w.emitted('ask')).toEqual([['Why?']])
   })
 
   it('asks for the waiting ones first', async () => {
@@ -84,7 +90,7 @@ describe('ModSupportForumReplies', () => {
   it('shows the empty state', async () => {
     const w = await render()
     expect(w.find('[data-testid="forumreplies-empty"]').text()).toBe(
-      'No suggested replies are waiting.'
+      'Nothing is waiting.'
     )
   })
 

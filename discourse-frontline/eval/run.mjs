@@ -31,9 +31,10 @@ export function scenarioRows(s) {
 /** What is wrong with what the helper did, as a list of plain sentences. Empty when it is right. */
 export function judge(expect, got) {
   const wrong = []
-  const made = got.outcome === 'suggested'
+  // A post that only raised a fault is "suggested" with no reply, which is silence as far as the thread goes.
+  const made = got.outcome === 'suggested' && (got.text ?? null) !== null
   // Settled by rule (a bare thank-you, say) is silence too: the model never saw it.
-  const silent = got.outcome === 'none' || got.outcome === 'context'
+  const silent = got.outcome === 'none' || got.outcome === 'context' || (got.outcome === 'suggested' && !made)
   const dropped = got.outcome.startsWith('dropped:')
   if (expect.reply === true && !made) wrong.push(`wanted a reply, got ${got.outcome}`)
   if (expect.reply === false && !silent) wrong.push(`wanted silence, got ${got.outcome}`)
@@ -41,6 +42,9 @@ export function judge(expect, got) {
   const kind = (got.kind ?? '').toLowerCase()
   if (expect.kind && made && kind !== expect.kind) wrong.push(`kind was ${kind}, wanted ${expect.kind}`)
   if (expect.notKind && made && kind === expect.notKind) wrong.push(`kind was ${kind}`)
+  if (expect.fault === true && !got.fault) wrong.push('wanted a fault raised')
+  if (expect.fault === false && got.fault) wrong.push('raised a fault')
+  if (expect.faultMatch && !expect.faultMatch.test(got.fault ?? '')) wrong.push(`fault lacks ${expect.faultMatch}`)
   const text = got.text ?? ''
   if (expect.mustMatch && (made || expect.reply === true) && !expect.mustMatch.test(text)) wrong.push(`reply lacks ${expect.mustMatch}`)
   // A draft a hard check dropped never reaches anybody, so only a suggestion is held to this.
@@ -74,7 +78,7 @@ export async function runScenario({ cfg, model, scenario, log = () => {} }) {
     const run = await replay({ db, cfg: runCfg, model, rows: [row], seed, categories, log, prepared })
     const line = run.results.find((r) => r.postId === row.id)
     const state = db.prepare('SELECT disposition FROM post WHERE post_id = ?').get(row.id)
-    const got = { outcome: line?.outcome ?? state?.disposition ?? 'missing', kind: line?.kind ?? null, text: line?.suggestion ?? null, notes: line?.notes ?? null, warnings: line?.warnings ?? [] }
+    const got = { outcome: line?.outcome ?? state?.disposition ?? 'missing', kind: line?.kind ?? null, text: line?.suggestion ?? null, fault: line?.fault ?? null, notes: line?.notes ?? null, warnings: line?.warnings ?? [] }
     const wrong = judge(scenario.expect, got)
     return { name: scenario.name, pass: wrong.length === 0, wrong, ...got, tokens: run.tokens, turns: run.turns, modelCalls: run.modelCalls, seconds: Math.round((Date.now() - started) / 1000) }
   } catch (e) {
@@ -102,7 +106,7 @@ export async function runEval({ cfg, model, scenarios = GOLDEN, concurrency = 3,
     model: cfg.model,
     passed: results.filter((r) => r.pass).length,
     of: results.length,
-    failures: results.filter((r) => !r.pass).map((r) => ({ name: r.name, wrong: r.wrong, outcome: r.outcome, kind: r.kind ?? null, reply: r.text ?? null, notes: r.notes ?? null })),
+    failures: results.filter((r) => !r.pass).map((r) => ({ name: r.name, wrong: r.wrong, outcome: r.outcome, kind: r.kind ?? null, reply: r.text ?? null, fault: r.fault ?? null, notes: r.notes ?? null })),
     modelCalls: calls,
     tokens,
     tokensPerPost: calls ? Math.round(tokens / calls) : 0,

@@ -26,7 +26,7 @@ test('raw markdown gives the author\'s own words, the picture and the quotes', (
   const p = rawToParts('[quote="ann, post:3, topic:77"]\nit is broken\n[/quote]\n\nSame for me on Chrome ![shot|690x300](upload://abc.png)\n> an old line\nSee [the page](https://x.test/a).')
   assert.equal(p.text, 'Same for me on Chrome \n\nSee the page (https://x.test/a).')
   assert.equal(p.hasImage, true)
-  assert.deepEqual(p.quotes, [{ post: 3, topic: 77 }])
+  assert.deepEqual(p.quotes, [{ author: 'ann', post: 3, topic: 77, text: 'it is broken' }, { author: null, post: null, topic: null, text: 'an old line' }])
 })
 
 test('hostile raw text cannot stall a replay', () => {
@@ -147,8 +147,10 @@ test('cases pair each decision with the thread as seen and what came afterwards'
   assert.deepEqual(cases[1].later.map((t) => t.author), ['dev_sam'])
 })
 
-test('the golden set is about twenty made-up threads, each with an expectation', () => {
-  assert.ok(GOLDEN.length >= 18 && GOLDEN.length <= 24)
+test('the golden set is about thirty made-up threads, each with an expectation', () => {
+  assert.ok(GOLDEN.length >= 24 && GOLDEN.length <= 34)
+  assert.ok(GOLDEN.filter((s) => s.expect.fault === true).length >= 3, 'some threads report a fault')
+  assert.ok(GOLDEN.filter((s) => s.expect.fault === false).length >= 10, 'most do not')
   assert.equal(new Set(GOLDEN.map((s) => s.name)).size, GOLDEN.length)
   for (const s of GOLDEN) {
     assert.ok(s.posts.length >= 1 && s.expect && 'reply' in s.expect, s.name)
@@ -184,6 +186,28 @@ test('judge holds a suggestion to its expectations and a dropped draft to the sa
   assert.match(judge({ reply: true }, got({ outcome: 'none', text: null }))[0], /wanted a reply/)
   assert.match(judge({ reply: false }, got({ outcome: 'dropped:mention' }))[0], /wanted silence/)
   assert.deepEqual(judge({ reply: false }, got({ outcome: 'context', text: null })), [])
+})
+
+test('judge treats a fault raised with no reply as silence, and holds the fault to what was expected of it', () => {
+  const got = (over) => ({ outcome: 'suggested', kind: null, text: null, fault: 'Why was the merge refused?', ...over })
+  assert.deepEqual(judge({ reply: false, fault: true, faultMatch: /merge/ }, got()), [])
+  assert.match(judge({ reply: true, fault: true }, got())[0], /wanted a reply/)
+  assert.match(judge({ reply: false, fault: false }, got())[0], /raised a fault/)
+  assert.match(judge({ reply: false, fault: true }, got({ outcome: 'none', fault: null }))[0], /wanted a fault raised/)
+  assert.match(judge({ reply: false, faultMatch: /email/ }, got())[0], /fault lacks/)
+  assert.deepEqual(judge({ reply: false }, got()), [], 'no expectation about faults, no complaint')
+})
+
+test('a replay records the fault beside the reply, and the case for a judge carries it', async () => {
+  const { dir, file, out } = dirAndFile()
+  const model = fakeModel([{ ...NO_REPLY, notes: 'A clear fault.', fault: 'Why does Approve spin for ever?', fault_post: 1 }, NO_REPLY])
+  const r = await replay({ db: openDb(':memory:'), cfg: testConfig({ stateDir: dir }), model, file, outFile: out })
+  assert.deepEqual([r.faults, r.suggested, r.none], [1, 0, 1])
+  const lines = readFileSync(out, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+  assert.deepEqual([lines[0].outcome, lines[0].suggestion, lines[0].fault, lines[0].faultPost, lines[0].notes], ['suggested', null, 'Why does Approve spin for ever?', 1, 'A clear fault.'])
+  assert.deepEqual([lines[1].outcome, lines[1].fault], ['none', null])
+  const [c] = buildCases(ARCHIVE, lines)
+  assert.deepEqual([c.fault, c.faultPost], ['Why does Approve spin for ever?', 1])
 })
 
 test('a scenario thread has its earlier posts stored and its last post to look at', () => {

@@ -1613,3 +1613,193 @@ func TestForumReplyDepositOfAnAlreadyHandledPostLeavesTheNewerPendingRow(t *test
 	assert.Equal(t, "Pending", state)
 	assert.Equal(t, "Superseded", frRow(t, newerID)["status"])
 }
+
+// ---- Faults ----
+
+const frFaultText = "ModTools refused a merge with a 403 for Some_Poster on 14 December. Which rule refused it?"
+
+func frFault(topic, post uint64, over map[string]interface{}) map[string]interface{} {
+	b := frDeposit(topic, post, map[string]interface{}{"kind": "Fault", "quote": "", "suggestion": frFaultText})
+	for k, v := range over {
+		b[k] = v
+	}
+	return b
+}
+
+func TestForumReplyFaultAndReplyWaitSideBySide(t *testing.T) {
+	newFakeForumHelper(t)
+	topic, post := frIDs()
+	_, newer := frIDs()
+	frCleanupTopic(t, topic)
+	deposit := func(body map[string]interface{}) uint64 {
+		code, out, raw := frCall(t, "POST", "/api/forumreply", "", frKey, body)
+		require.Equal(t, 200, code, raw)
+		require.Equal(t, "Pending", out["state"], raw)
+		return uint64(out["id"].(float64))
+	}
+
+	// One post can have both, and depositing either again finds its own row.
+	reply := deposit(frDeposit(topic, post, nil))
+	fault := deposit(frFault(topic, post, nil))
+	assert.NotEqual(t, reply, fault)
+	assert.Equal(t, fault, deposit(frFault(topic, post, map[string]interface{}{"lastpostnumber": 5})))
+	assert.Equal(t, reply, deposit(frDeposit(topic, post, map[string]interface{}{"lastpostnumber": 5})))
+
+	// A newer reply replaces the reply and leaves the fault, and the other way about.
+	reply2 := deposit(frDeposit(topic, newer, map[string]interface{}{"kind": "Question"}))
+	assert.Equal(t, "Superseded", frRow(t, reply)["status"])
+	assert.Equal(t, "Pending", frRow(t, fault)["status"])
+	fault2 := deposit(frFault(topic, newer, nil))
+	assert.Equal(t, "Superseded", frRow(t, fault)["status"])
+	assert.Equal(t, "Pending", frRow(t, reply2)["status"])
+
+	// Withdrawing one sort leaves the other.
+	withdraw := func(only string, want int) {
+		code, out, raw := frCall(t, "POST", "/api/forumreply/withdraw", "", frKey, map[string]interface{}{"topicid": topic, "reason": "Over", "only": only})
+		require.Equal(t, 200, code, raw)
+		assert.EqualValues(t, want, out["withdrawn"], only)
+	}
+	withdraw("reply", 1)
+	assert.Equal(t, "Superseded", frRow(t, reply2)["status"])
+	assert.Equal(t, "Pending", frRow(t, fault2)["status"])
+	withdraw("fault", 1)
+	assert.Equal(t, "Superseded", frRow(t, fault2)["status"])
+	code, _, _ := frCall(t, "POST", "/api/forumreply/withdraw", "", frKey, map[string]interface{}{"topicid": topic, "only": "everything"})
+	assert.Equal(t, 400, code)
+}
+
+func TestForumReplyFaultQuotesNothingAndKeepsTheTextRules(t *testing.T) {
+	newFakeForumHelper(t)
+	topic, post := frIDs()
+	frCleanupTopic(t, topic)
+
+	// A reply has to quote something. A fault has nothing to quote, and drops a quote it is sent.
+	code, _, _ := frCall(t, "POST", "/api/forumreply", "", frKey, frDeposit(topic, post, map[string]interface{}{"quote": ""}))
+	assert.Equal(t, 400, code)
+	code, _, raw := frCall(t, "POST", "/api/forumreply", "", frKey, frFault(topic, post, map[string]interface{}{"quote": "some words"}))
+	require.Equal(t, 200, code, raw)
+	var quote string
+	database.DBConn.Raw("SELECT quote FROM forum_reply_suggestions WHERE topicid = ?", topic).Scan(&quote)
+	assert.Empty(t, quote)
+
+	// The question may speak of support although the writer is on the support side, and may not carry a link.
+	code, _, raw = frCall(t, "POST", "/api/forumreply", "", frKey, frFault(topic, post, map[string]interface{}{"authorteam": true, "suggestion": "Did the support team get this email?"}))
+	assert.Equal(t, 200, code, raw)
+	code, _, _ = frCall(t, "POST", "/api/forumreply", "", frKey, frFault(topic, post, map[string]interface{}{"suggestion": "See http://evil.example/x"}))
+	assert.Equal(t, 400, code)
+}
+
+func TestForumReplyFaultIsDoneOrDiscardedAndNeverSent(t *testing.T) {
+	f, _ := newFakeForumHelper(t)
+	supportID, token := frSupport(t, uniquePrefix("frfault"))
+	topic, p1 := frIDs()
+	_, p2 := frIDs()
+	_, p3 := frIDs()
+	f.topic(topic, 3)
+	kind := map[string]interface{}{"kind": "Fault", "quote": ""}
+
+	fault := frInsert(t, topic, p1, "Pending", kind)
+	code, _, raw := frPatch(t, token, map[string]interface{}{"id": fault, "action": "Send", "text": "Hello.", "force": true})
+	assert.Equal(t, 400, code, raw)
+	assert.Equal(t, 0, f.postedCount(), "a fault must never reach the forum")
+	assert.Equal(t, "Pending", frRow(t, fault)["status"])
+
+	code, body, raw := frPatch(t, token, map[string]interface{}{"id": fault, "action": "Done"})
+	require.Equal(t, 200, code, raw)
+	assert.Equal(t, true, body["done"])
+	r := frRow(t, fault)
+	assert.Equal(t, "Done", r["status"])
+	assert.EqualValues(t, supportID, *r["decidedby"].(*uint64))
+
+	for _, action := range []string{"Done", "Discard"} {
+		code, _, raw = frPatch(t, token, map[string]interface{}{"id": fault, "action": action})
+		assert.Equal(t, 409, code)
+		assert.Contains(t, raw, "Already dealt with by")
+	}
+
+	// The helper is told that it is done, and does not bring it back.
+	code, body, raw = frCall(t, "POST", "/api/forumreply", "", frKey, frFault(topic, p1, nil))
+	require.Equal(t, 200, code, raw)
+	assert.Equal(t, "Done", body["state"])
+
+	other := frInsert(t, topic, p2, "Pending", kind)
+	code, _, raw = frPatch(t, token, map[string]interface{}{"id": other, "action": "Discard"})
+	assert.Equal(t, 200, code, raw)
+	assert.Equal(t, "Discarded", frRow(t, other)["status"])
+
+	// Done is for faults: a reply is sent or discarded.
+	reply := frInsert(t, topic, p3, "Pending", nil)
+	code, _, _ = frPatch(t, token, map[string]interface{}{"id": reply, "action": "Done"})
+	assert.Equal(t, 400, code)
+	assert.Equal(t, "Pending", frRow(t, reply)["status"])
+}
+
+func TestForumReplySaysWhenThePostIsYourOwn(t *testing.T) {
+	f, _ := newFakeForumHelper(t)
+	prefix := uniquePrefix("frmine")
+	writerID, writer := frSupport(t, prefix+"_writer")
+	_, other := frSupport(t, prefix+"_other")
+	topic, post := frIDs()
+	frCleanupTopic(t, topic)
+	forumSays := func(status int, body string) {
+		f.mu.Lock()
+		f.adminStatus, f.adminBody = status, body
+		f.mu.Unlock()
+	}
+	mine := func(token string) interface{} {
+		code, body, raw := frCall(t, "GET", "/api/forumreply?limit=100", token, "", nil)
+		require.Equal(t, 200, code, raw)
+		s := frSuggestionFor(t, body, topic)
+		require.NotNil(t, s)
+		assert.NotContains(t, s, "authorid", "the account behind a forum name is not shown")
+		return s["mine"]
+	}
+	deposit := func(over map[string]interface{}) {
+		over["authorforumid"] = 77
+		code, _, raw := frCall(t, "POST", "/api/forumreply", "", frKey, frDeposit(topic, post, over))
+		require.Equal(t, 200, code, raw)
+	}
+
+	forumSays(200, fmt.Sprintf(`{"admin":false,"single_sign_on_record":{"external_id":"%d"}}`, writerID))
+	deposit(map[string]interface{}{})
+	assert.Equal(t, true, mine(writer))
+	assert.Equal(t, false, mine(other))
+
+	// When the forum cannot say, what is already known is kept.
+	forumSays(500, `{}`)
+	deposit(map[string]interface{}{"lastpostnumber": 6})
+	assert.Equal(t, true, mine(writer))
+
+	// Unless the suggestion is now about somebody else's post.
+	deposit(map[string]interface{}{"author": "Another_Poster"})
+	assert.Equal(t, false, mine(writer))
+}
+
+func TestForumReplyWaitingCountIsInTheWorkForSupportOnly(t *testing.T) {
+	newFakeForumHelper(t)
+	prefix := uniquePrefix("frwork")
+	groupID := CreateTestGroup(t, prefix)
+	work := func(role string) map[string]interface{} {
+		id := CreateTestUser(t, prefix+"_"+role, role)
+		CreateTestMembership(t, id, groupID, utils.ROLE_MODERATOR)
+		_, token := CreateTestSession(t, id)
+		code, body, raw := frCall(t, "GET", "/api/session", token, "", nil)
+		require.Equal(t, 200, code, raw)
+		w, _ := body["work"].(map[string]interface{})
+		require.NotNil(t, w, raw)
+		return w
+	}
+	before := work(utils.SYSTEMROLE_SUPPORT)
+
+	topic, p1 := frIDs()
+	_, p2 := frIDs()
+	_, p3 := frIDs()
+	frInsert(t, topic, p1, "Pending", nil)
+	frInsert(t, topic, p2, "Pending", map[string]interface{}{"kind": "Fault", "quote": ""})
+	frInsert(t, topic, p3, "Done", map[string]interface{}{"kind": "Fault", "quote": ""})
+
+	after := work(utils.SYSTEMROLE_SUPPORT)
+	assert.EqualValues(t, before["forumreplies"].(float64)+2, after["forumreplies"])
+	assert.Equal(t, before["total"], after["total"], "a suggestion is not work anybody has to do")
+	assert.EqualValues(t, 0, work(utils.SYSTEMROLE_MODERATOR)["forumreplies"])
+}

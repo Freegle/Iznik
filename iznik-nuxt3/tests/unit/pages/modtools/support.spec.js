@@ -133,14 +133,17 @@ describe('support/[[id]].vue page', () => {
             template: '<div class="mod-incoming-email-charts" />',
           },
           ModSupportAIAssistant: {
-            template: '<div class="mod-support-ai-assistant" />',
+            props: ['question'],
+            template:
+              '<div class="mod-support-ai-assistant">{{ question?.text }}</div>',
           },
           ModSupportConcernKeywords: {
             template: '<div class="mod-support-concern-keywords" />',
           },
           ModSupportForumReplies: {
-            template: '<div class="mod-support-forum-replies" />',
-            emits: ['count'],
+            template:
+              '<div class="mod-support-forum-replies" @click.stop="$emit(\'ask\', \'Why was it refused?\')" />',
+            emits: ['count', 'ask'],
           },
           ModSupportLockdown: {
             template: '<div class="mod-support-lockdown" />',
@@ -224,6 +227,22 @@ describe('support/[[id]].vue page', () => {
       await tab.trigger('click')
       await flushPromises()
       expect(wrapper.find('.mod-support-forum-replies').exists()).toBe(true)
+    })
+
+    it('takes a question about a fault to the AI Support Helper', async () => {
+      const wrapper = mountComponent()
+      await wrapper
+        .findAll('.b-tab')
+        .find((t) => t.text().includes('Forum replies'))
+        .trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.mod-support-ai-assistant').exists()).toBe(false)
+      await wrapper.find('.mod-support-forum-replies').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.mod-support-ai-assistant').text()).toBe(
+        'Why was it refused?'
+      )
+      expect(wrapper.vm.activeTab).toBe(3)
     })
 
     it('shows the number waiting on the tab title', async () => {

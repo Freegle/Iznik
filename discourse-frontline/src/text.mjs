@@ -20,15 +20,60 @@ export function hasImage(cooked) {
   return POST_IMAGE.test(cooked ?? '')
 }
 
-/** Post numbers this post quotes, from Discourse's own quote markup. */
-export function quotedPosts(cooked) {
-  const out = []
-  for (const m of (cooked ?? '').matchAll(/<aside\b[^>]*class="[^"]*\bquote\b[^"]*"[^>]*>/gi)) {
-    const post = /data-post="(\d+)"/.exec(m[0])
-    const topic = /data-topic="(\d+)"/.exec(m[0])
-    if (post) out.push({ post: Number(post[1]), topic: topic ? Number(topic[1]) : null })
+// A phone number as people in the UK write one. checks.mjs refuses one in a reply.
+export const PHONE = /(?:\+44[\t\n\f\r ()-]*|\b0)\d(?:[\t\n\f\r ()-]*\d){8,10}\b/u
+const PHONES = new RegExp(PHONE.source, 'gu')
+const EMAILS = /[\w.+%'-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g
+
+/**
+ * The text with email addresses and phone numbers masked. Volunteers paste members' details into
+ * posts, and nothing here needs them. Our own addresses are not personal and stay.
+ */
+export function maskContacts(s) {
+  return String(s ?? '')
+    .replace(EMAILS, (m, domain) => (/(^|\.)ilovefreegle\.org$/i.test(domain) ? m : '(email address)'))
+    .replace(PHONES, '(phone number)')
+}
+
+const QUOTES_MAX = 4
+const QUOTE_CLIP = 600
+
+// Quotes are peeled from the inside out, each leaving a mark where it stood. One whose mark is inside
+// another was quoted by the person being quoted, and is left out.
+const mark = (i) => `\u0001${i}\u0001`
+function outerQuotes(found) {
+  const inner = new Set(found.flatMap((q) => [...q.text.matchAll(/\u0001(\d+)\u0001/g)].map((m) => Number(m[1]))))
+  return found
+    .filter((q, i) => !inner.has(i))
+    .map((q) => ({ ...q, text: clip(q.clean(q.text.replace(/\u0001\d+\u0001/g, ' ')), QUOTE_CLIP) }))
+    .map(({ clean, ...q }) => q)
+    .filter((q) => q.text)
+    .slice(0, QUOTES_MAX)
+}
+
+/**
+ * What a post quotes, as `[{author, post, topic, text}]`. A plain quoted passage, such as an email
+ * pasted in, has no author, post or topic.
+ */
+export function quotedParts(cooked) {
+  let s = cooked ?? ''
+  const found = []
+  for (let i = 0; i < 6 && /<aside\b[^>]*\bquote\b/i.test(s); i++) {
+    s = s.replace(/<aside\b[^>]*\bquote\b[^>]*>(?:(?!<aside\b)[\s\S])*?<\/aside>/gi, (m) => {
+      const tag = /^<[^>]*>/.exec(m)[0]
+      const attr = (name) => new RegExp(`data-${name}="([^"]*)"`, 'i').exec(tag)?.[1]
+      const text = /<blockquote\b[^>]*>([\s\S]*)<\/blockquote>/i.exec(m)?.[1] ?? ''
+      found.push({ author: attr('username') ? decodeEntities(attr('username')) : null, post: Number(attr('post')) || null, topic: Number(attr('topic')) || null, text, clean: cookedToText })
+      return mark(found.length - 1)
+    })
   }
-  return out
+  for (let i = 0; i < 6 && /<blockquote\b/i.test(s); i++) {
+    s = s.replace(/<blockquote\b[^>]*>((?:(?!<blockquote\b)[\s\S])*?)<\/blockquote>/gi, (_, text) => {
+      found.push({ author: null, post: null, topic: null, text, clean: cookedToText })
+      return mark(found.length - 1)
+    })
+  }
+  return outerQuotes(found)
 }
 
 /** The author's own words as plain text. Quotes, code fences and markup are gone. */
@@ -45,6 +90,7 @@ export function cookedToText(cooked) {
     .replace(/<img\b[^>]*\bclass="[^"]*\bemoji\b[^>]*>/gi, '')
     .replace(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, (_, href, label) => {
       const t = label.replace(/<[^>]+>/g, '').trim()
+      if (/^mailto:/i.test(href)) return t || href.slice(7)
       return !t || t === href || href.startsWith('#') || href.startsWith('/u/') ? (t || href) : `${t} (${href})`
     })
     .replace(/<li\b[^>]*>/gi, '\n- ')
@@ -54,6 +100,17 @@ export function cookedToText(cooked) {
   return decodeEntities(s).replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
+// Raw markdown as plain text, once the quotes are out.
+function rawToText(s) {
+  const plain = s
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\(mailto:[^)]*\)/gi, '$1')
+    .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1 ($2)')
+    // Real tags only. "a < b and c > d" and "<anonymous>" in a pasted error are theirs.
+    .replace(/<\/?(?:p|br|div|span|b|i|u|em|strong|small|a|img|details|summary|kbd|sub|sup|hr)\b[^<>]{0,300}>/gi, '')
+  return decodeEntities(plain).replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+}
+
 /**
  * The same three readings from a post's raw markdown, for an archive that kept the
  * raw text and not the rendered page.
@@ -61,17 +118,20 @@ export function cookedToText(cooked) {
 export function rawToParts(raw) {
   // Long enough for any real post. A cap keeps a pathological one from stalling a replay.
   let s = (raw ?? '').slice(0, 30000)
-  const quotes = []
-  for (const m of s.matchAll(/\[quote="[^"\]]*?post:(\d+),\s*topic:(\d+)[^"\]]*"\]/gi)) quotes.push({ post: Number(m[1]), topic: Number(m[2]) })
-  for (let i = 0; i < 6 && /\[quote/i.test(s); i++) s = s.replace(/\[quote[^\][]*\](?:(?!\[quote)[\s\S])*?\[\/quote\]/gi, ' ')
+  const found = []
+  for (let i = 0; i < 6 && /\[quote/i.test(s); i++) {
+    s = s.replace(/\[quote([^\][]*)\]((?:(?!\[quote)[\s\S])*?)\[\/quote\]/gi, (_, attrs, text) => {
+      const at = /^="?([^",]*)(?:.*?post:(\d+))?(?:.*?topic:(\d+))?/i.exec(attrs)
+      found.push({ author: at?.[1]?.trim() || null, post: Number(at?.[2]) || null, topic: Number(at?.[3]) || null, text, clean: rawToText })
+      return mark(found.length - 1)
+    })
+  }
+  s = s.replace(/^>.*(?:\n>.*)*$/gm, (m) => {
+    found.push({ author: null, post: null, topic: null, text: m.replace(/^> ?/gm, ''), clean: rawToText })
+    return mark(found.length - 1)
+  })
   const image = /!\[[^\]]*\]\((?:upload:|https?:)[^)]*\)|<img\b/i.test(s)
-  s = s
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1 ($2)')
-    .replace(/^>.*$/gm, '')
-    // Real tags only. "a < b and c > d" and "<anonymous>" in a pasted error are theirs.
-    .replace(/<\/?(?:p|br|div|span|b|i|u|em|strong|small|a|img|details|summary|kbd|sub|sup|hr)\b[^<>]{0,300}>/gi, '')
-  return { text: decodeEntities(s).replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim(), hasImage: image, quotes }
+  return { text: rawToText(s.replace(/\u0001\d+\u0001/g, '')), hasImage: image, quotes: outerQuotes(found) }
 }
 
 export function wordCount(s) {

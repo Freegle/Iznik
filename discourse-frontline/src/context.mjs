@@ -20,6 +20,9 @@ export function categoryName(db, id) {
   return cats.find((c) => c.id === id)?.name ?? ''
 }
 
+// What a post quotes that the model cannot already see in the thread it is shown.
+const unseenQuotes = (quotes, topicId, shown) => (quotes ?? []).filter((q) => q.topic !== topicId || !shown.has(q.post))
+
 export const topicUrl = (cfg, topicId, postNumber) => `${cfg.discourseBase}/t/${topicId}${postNumber ? `/${postNumber}` : ''}`
 
 /**
@@ -74,7 +77,8 @@ export function buildContext({ db, cfg, post, insider, now }) {
 
   const rows = db.prepare('SELECT * FROM post WHERE topic_id = ? ORDER BY post_number').all(post.topicId)
   const shown = rows.length > THREAD_FIRST + THREAD_LAST ? [...rows.slice(0, THREAD_FIRST), ...rows.slice(-THREAD_LAST)] : rows
-  const thread = shown.map((r) => ({ postNumber: r.post_number, author: r.author, role: roleOf(r), createdAt: r.created_at, hasImage: Boolean(r.has_image), text: clip(r.text, POST_CLIP) }))
+  const numbers = new Set(shown.map((r) => r.post_number))
+  const thread = shown.map((r) => ({ postNumber: r.post_number, author: r.author, role: roleOf(r), createdAt: r.created_at, hasImage: Boolean(r.has_image), text: clip(r.text, POST_CLIP), quotes: unseenQuotes(JSON.parse(r.quoted), post.topicId, numbers) }))
   const helperReplies = rows.filter((r) => roleOf(r) === 'helper').length
 
   const related = searchStored(db, cfg, `${post.topicTitle ?? ''} ${post.text ?? ''}`, { excludeTopic: post.topicId, sinceIso })
@@ -95,7 +99,7 @@ export function buildContext({ db, cfg, post, insider, now }) {
     .map((r) => ({ topicId: r.topic_id, title: r.topic_title ?? '', category: categoryName(db, r.category_id), posts: r.posts, lastAt: r.last_at, url: topicUrl(cfg, r.topic_id) }))
 
   return {
-    post,
+    post: { ...post, quotes: unseenQuotes(post.quotes, post.topicId, numbers) },
     category: categoryName(db, post.categoryId),
     authorInsider: Boolean(insider),
     thread,

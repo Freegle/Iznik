@@ -13,7 +13,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { createPipeline, storePost } from '../src/pipeline.mjs'
 import { prefilter } from '../src/prefilter.mjs'
-import { rawToParts } from '../src/text.mjs'
+import { maskContacts, rawToParts } from '../src/text.mjs'
 import { getKv, setKv } from '../src/db.mjs'
 
 export function archivePost(r, userId = null) {
@@ -29,13 +29,13 @@ export function archivePost(r, userId = null) {
     userId,
     forumStaff: Boolean(r.staff),
     postType: r.type ?? 1,
-    topicTitle: r.title ?? null,
+    topicTitle: r.title ? maskContacts(r.title) : null,
     categoryId: r.cat ?? null,
     archetype: 'regular',
-    text: parts.text,
+    text: maskContacts(parts.text),
     hasImage: parts.hasImage,
     hidden: Boolean(r.hidden),
-    quotes: parts.quotes,
+    quotes: parts.quotes.map((q) => ({ ...q, text: maskContacts(q.text) })),
   }
 }
 
@@ -129,23 +129,24 @@ export async function replay({ db, cfg, model, file, rows: given, seed: givenSee
   setKv(db, 'cursor', rows[0] ? rows[0].id - 1 : 0)
 
   const reported = new Set()
-  const totals = { posts: rows.length, laps: 0, looked: 0, suggested: 0, none: 0, dropped: 0, capped: 0, errors: 0 }
+  const totals = { posts: rows.length, laps: 0, looked: 0, suggested: 0, faults: 0, none: 0, dropped: 0, capped: 0, errors: 0 }
   const results = []
   let stoppedRun = 0
   const last = rows.at(-1)
   for (let guard = 0; last && guard < 200000; guard++) {
     const res = await pipeline.lap()
     totals.laps++
-    for (const k of ['looked', 'suggested', 'none', 'dropped', 'capped', 'errors']) totals[k] += res[k] ?? 0
+    for (const k of ['looked', 'suggested', 'faults', 'none', 'dropped', 'capped', 'errors']) totals[k] += res[k] ?? 0
     for (const p of db.prepare(`SELECT * FROM post WHERE ${DECIDED} ORDER BY id`).all()) {
       if (reported.has(p.id)) continue
       reported.add(p.id)
-      const s = db.prepare('SELECT * FROM suggestion WHERE post_id = ?').get(p.post_id)
+      const s = db.prepare('SELECT * FROM suggestion WHERE post_id = ? AND fault = 0').get(p.post_id)
+      const f = db.prepare('SELECT * FROM suggestion WHERE post_id = ? AND fault = 1').get(p.post_id)
       const u = db.prepare('SELECT SUM(input_tokens + cache_read + cache_write + output_tokens) AS tokens, SUM(turns) AS turns FROM usage WHERE post_id = ?').get(p.post_id)
       const line = {
         topic: p.topic_id, post: p.post_number, postId: p.post_id, at: clock.toISOString(), outcome: p.disposition,
-        kind: s?.kind ?? null, suggestion: s?.body ?? dropped.get(p.post_id) ?? null, notes: s ? s.notes : (p.note ?? null),
-        sources: s ? JSON.parse(s.sources) : [], warnings: s ? JSON.parse(s.warnings) : [],
+        kind: s?.kind ?? null, suggestion: s?.body ?? dropped.get(p.post_id) ?? null, fault: f?.body ?? null, faultPost: f?.post_number ?? null,
+        notes: s?.notes ?? f?.notes ?? p.note ?? null, sources: JSON.parse((s ?? f)?.sources ?? '[]'), warnings: s ? JSON.parse(s.warnings) : [],
         tokens: u.tokens ?? 0, turns: u.turns ?? 0,
       }
       results.push(line)

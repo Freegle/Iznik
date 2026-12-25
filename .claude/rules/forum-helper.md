@@ -29,6 +29,19 @@ percent escape or a control character. A rule written as one regular expression 
 the two sides twice. The bare-domain and forum-markup checks are done in plain code on both sides
 for that reason; keep them that way.
 
+## The prompt must not say that somebody reads the forum
+
+The prompt once told the model that developers read the forum. It then stayed silent on every clear
+fault report and gave that as its reason, while nobody was reading. Nothing failed: a silence looks the
+same as a quiet week. The model raises a fault as a private card instead, and the made-up threads in
+`eval/golden.mjs` with `fault: true` fail if that stops.
+
+## A fault and a reply are separate, and share a table
+
+A topic can have one of each waiting. A query on open suggestions that forgets `fault` (in the service)
+or the kind (in the API) lets a passing reply withdraw a fault, with no error and nothing in the tab to
+show that it was ever there.
+
 ## The two forum usernames are one account
 
 `FRONTLINE_BOT_USERNAME` (the service) and `DISCOURSE_HELPER_USERNAME` (the API) must name the same

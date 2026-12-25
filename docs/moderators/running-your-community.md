@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-22
+last_reviewed: 2026-12-25
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/settings/**
@@ -206,7 +206,18 @@ These pages are only available to volunteers with the Support or Admin system ro
 The **Forum replies** tab on the Support page shows replies that the forum helper has suggested
 for posts on the volunteer forum. The helper reads new posts and drafts a short, friendly reply
 when one might help. It is only a suggestion. **Nothing is posted to the forum until you press
-Send.** Suggestions are kept for a month and then removed.
+Send.** Suggestions are kept for a month and then removed. A blue number beside **Support** in the menu
+says how many are waiting.
+
+It also points out **faults**. When somebody reports something going wrong and nobody has taken it up,
+a card marked "Fault to look into" appears. It is private and is never posted. It holds a question for
+the AI Support Helper:
+
+- **Ask the AI Support Helper** opens that tab with the question ready. Choose the member it is about,
+  or whoever reported it, read the question through, and ask it.
+- **Done** says it has been dealt with, for instance because you have the answer or have passed it to
+  the Geeks. **Discard** is for something that is not a fault. The helper does not raise the same one
+  again after either.
 
 Each card shows the topic, who wrote the post, an extract of it, the short quote the reply will
 carry, and the suggested reply in a box you can edit. If other posts followed the one it answers,
@@ -216,7 +227,8 @@ trying to do, and links show where it looked. A label says whether the reply ans
 discarded or replaced.
 If the writer is on the support team or the Geeks, the card says so. The helper will not point
 them at the mailbox, but may still reply, because they may be asking about their own community or
-may have something wrong.
+may have something wrong. If the post is your own, the card says that too, and leaves sending the reply
+to somebody else.
 
 - **Send** posts your text to the forum, as the helper's account, with a short quote of the post
   it answers. It checks your text again first, so you cannot add a link to a site that is not Freegle's,

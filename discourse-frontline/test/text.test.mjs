@@ -1,11 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { clip, cookedToText, hasImage, quotedPosts, safeQuote } from '../src/text.mjs'
+import { clip, cookedToText, hasImage, quotedParts, safeQuote } from '../src/text.mjs'
 
 test('a quote of somebody else is not the author\'s words', () => {
   const cooked = '<aside class="quote" data-post="3" data-topic="77"><div class="title">ann:</div><blockquote><p>it is broken on Android</p></blockquote></aside><p>Works for me &amp; my co-mod.</p>'
   assert.equal(cookedToText(cooked), 'Works for me & my co-mod.')
-  assert.deepEqual(quotedPosts(cooked), [{ post: 3, topic: 77 }])
+  assert.deepEqual(quotedParts(cooked), [{ author: null, post: 3, topic: 77, text: 'it is broken on Android' }])
 })
 
 test('nested quotes all come out', () => {

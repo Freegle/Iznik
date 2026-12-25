@@ -1,6 +1,6 @@
 import BaseAPI from '@/api/BaseAPI'
 
-// Suggested replies from the forum helper, for Support and Admin in ModTools.
+// Replies and faults suggested by the forum helper, for Support and Admin in ModTools.
 export default class ForumReplyAPI extends BaseAPI {
   // params: status ('Pending' or 'All'), before (id), limit.
   fetch(params) {
@@ -26,5 +26,10 @@ export default class ForumReplyAPI extends BaseAPI {
 
   discard(id) {
     return this.$patchv2('/forumreply', { id, action: 'Discard' })
+  }
+
+  // Say that a fault has been dealt with.
+  done(id) {
+    return this.$patchv2('/forumreply', { id, action: 'Done' })
   }
 }

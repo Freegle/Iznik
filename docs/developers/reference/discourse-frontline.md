@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-22
+last_reviewed: 2026-12-25
 owner: Freegle dev team
 covers:
   - discourse-frontline/Dockerfile
@@ -48,14 +48,16 @@ It does:
 - Ask a question when a report lacks something, and follow a conversation when the writer answers.
 - Steer towards a resolution. When a problem needs someone who can see an account, point at the
   support mailbox.
+- Raise a fault that nobody has taken up, as a private card for the support volunteers. It carries a
+  question to put to the AI Support Helper, which can look at live data.
 - Stay silent when a reply would not help: chatter, thanks, a vote, a question meant for other
   volunteers, a topic already answered.
 
 It does not:
 
 - Post to the forum. Only the Go API posts, and only when a person presses Send.
-- Keep cases, reports or promises. It is not a ticketing system, and it never says it will come
-  back.
+- Keep cases or promises. It is not a ticketing system, and it never says it will come back. A fault
+  card has no owner and no history, and is deleted after a month like a suggested reply.
 - Reach the production database, logs, error tracking, mail or any member's account.
 - Point a writer on the support team or the Geeks at the support mailbox, because they answer it.
   It may still reply to them: they may be asking as the moderator of their own community, or may
@@ -63,14 +65,16 @@ It does not:
 
 ## The boundary
 
-The service holds no live data, so there is nothing for a hostile post to steal.
+The service holds no live data. What it does hold is a month of forum posts, and those can name members
+and give their id numbers. Email addresses, other than Freegle's own, and phone numbers are masked as a
+post is read (`maskContacts` in `src/text.mjs`), so they reach neither the store, the model nor MySQL.
 
 | It can reach | It cannot reach |
 |---|---|
 | The forum, read only, in categories anybody may read | Private messages and restricted categories |
 | The wiki's public API | The database, logs, error tracking, mail |
 | A copy of the code and guides exported from the public repository | A repository checkout or any `.env` file |
-| Its own SQLite file | Member data |
+| Its own SQLite file | Members' accounts, posts and chats |
 | The Go API's `/forumreply` routes, through `src/sink.mjs` | Any other Freegle route |
 
 The model works as an agent with read-only tools: `forum_search`, `forum_topic` and `kb_search`
@@ -81,6 +85,10 @@ also attaches any file named as `@path` in what it is given, with no tool call f
 agent's child process gets a named list of environment variables, never the forum key or the API key.
 `test/boundary.test.mjs` fails if the service gains a way to post to the forum, to reach a
 database, to call another Freegle route, or to start a program outside `src/kb/code.mjs`.
+
+The question on a fault card is written from forum text and may end up in the AI Support Helper, which
+can read live data. So it keeps to the same text rules as a reply, a person reads it, and nothing is
+asked until that person presses Analyze.
 
 The container holds the service and nothing else (`discourse-frontline/Dockerfile`): no repository
 checkout, no `.env`, a non-root user. The code tree is exported into the state volume at run time.
@@ -113,15 +121,17 @@ The lap is in `src/pipeline.mjs`, and the README lists its steps. In short:
    API. If nobody can say, the writer counts as support for that draft, so an unknown writer is
    never sent to the mailbox.
 6. One agent run builds the reply from the thread and what the tools find (`src/context.mjs`,
-   `src/llm/prompt.mjs`). The model says which post in the thread its reply answers, so the quote,
+   `src/llm/prompt.mjs`). What a post quotes from another topic is shown above it, marked as quoted, so
+   the helper does not repeat what somebody has just pointed out. The model says which post in the thread its reply answers, so the quote,
    the writer and the support-side check follow that post. It may also decide that a reply already
    waiting for a volunteer should stay, in which case that suggestion is refreshed rather than
    replaced.
+   Beside the reply the model may raise a fault. See [Faults](#faults).
 7. `src/checks.mjs` tests the draft. Hard failures drop it. Soft ones become warnings the volunteer
    sees.
-8. The suggestion is deposited with the API. A newer one for the same topic replaces an older one,
-   and a post that is looked at again replaces its own earlier suggestion. When the helper account
-   posts in the topic, or the model decides there is nothing to say, an open suggestion is
+8. The suggestion is deposited with the API. A newer one for the same topic replaces an older one of
+   the same sort, and a post that is looked at again replaces its own earlier suggestion. When the
+   helper account posts in the topic, or the model decides there is nothing to say, an open reply is
    withdrawn. When it decides to say nothing, its reason is kept with the post (`note`) and the
    replay output shows it, so a silence can be judged.
 
@@ -138,12 +148,34 @@ is. With an API set up, a `held` row that has not reached it within a day become
 `FRONTLINE_MODE=off` the process stays up and idle, so a restart policy does not loop, and it
 still stops promptly on SIGTERM.
 
+## Faults
+
+Nobody is certain to be reading the forum for faults, so the prompt does not assume that anybody is.
+When a thread reports something going wrong in Freegle, with enough to start looking, and nobody in it
+has found the cause or passed it to the Geeks, the model raises a fault. It sets `fault` to a question
+that makes sense on its own, and `fault_post` to the post that reports it.
+
+- A fault is a row of kind `Fault`, and its `suggestion` is the question. It quotes nothing.
+- It has a place of its own. A topic can have one reply and one fault waiting, one post can have both,
+  and a newer reply, a withdrawn reply or a post by the helper account leaves the fault alone. In MySQL
+  the unique key is the post and the kind; in the service's store it is the post and `fault`.
+- The model is shown a waiting fault and says whether it stays (`keep_fault`). It is taken back when
+  somebody in the thread finds the cause or passes it on.
+- The API never posts it. Send on a fault is refused with a 400. A volunteer marks it `Done`, or
+  discards it. Either way the model is shown it as settled and does not raise it again.
+- **Ask the AI Support Helper** on the card opens that tab with the question in the box. The volunteer
+  chooses the member, checks the question and asks it.
+
+A post that has waited longer than `FRONTLINE_FRESH_HOURS`, because the model could not be reached, gets
+no reply. A fault in it is still raised.
+
 ## Where suggestions live and for how long
 
 - **MySQL:** the `forum_reply_suggestions` table, written only by the Go API
   ([`iznik-server-go/forumreply`](../../../iznik-server-go/forumreply/forumreply.go)). One row per
   post looked at, kept 31 days. Its status is `Pending` (waiting for a person), `Sending` (a send
-  has started, or its outcome is unknown), `Sent`, `Discarded` (by a person) or `Superseded`
+  has started, or its outcome is unknown), `Sent`, `Discarded` (by a person), `Done` (a fault a person
+  has dealt with) or `Superseded`
   (replaced by a newer suggestion for the topic, or withdrawn because the conversation moved on).
   The batch command `discourse:purge-suggestions` deletes older rows daily
   (`PurgeSuggestionsCommand.php`, retention in the `forum_helper` block of `config/freegle.php`).
@@ -212,14 +244,23 @@ API's answer to `GET /forumreply/poster`. The API links the forum user to the Fr
 says yes for the Support and Admin roles and for members of the Freegle teams named in
 `FORUM_HELPER_TEAMS` (default: Support and Geeks). It says "unknown" when it cannot tell.
 
+The API makes the same lookup when a suggestion is deposited, from the writer's forum id, and keeps the
+Freegle account in `authorid`. The list never shows the account. It only says `mine` when the person
+looking wrote the post, since most of the people who can send a reply also write on the forum.
+
 ## What the ModTools tab shows
+
+The number waiting shows as a blue count beside **Support** in the ModTools menu, for Support and Admin
+(`forumreplies` in the session's work counts), so nobody has to open the tab to find out. It is not part
+of the total that asks for a moderator's attention.
 
 `ModSupportForumReplies.vue` lists suggestions waiting, or the last month, 50 at a time, and says
 when the helper last looked at the forum, with a warning after half an hour of silence. Each
 card (`ModSupportForumReply.vue`) shows the topic, the writer and an extract of the post, the
 short quote that the reply will carry, how many later posts there were when it was written, the
 reply in a box to edit, the helper's note, its sources and any warnings. It offers Send (when the
-API can post), Discard and Copy. If the API refuses a Send or Discard because another volunteer
+API can post), Discard and Copy. A reply to the volunteer's own post says so and offers no Send, which
+is left to somebody else. A fault offers Ask the AI Support Helper, Done, Discard and Copy. If the API refuses a Send or Discard because another volunteer
 has already sent or discarded the suggestion, or it has been replaced or is gone, the card shows
 the API's message, offers nothing more to do, and the waiting count drops by one. It tells those
 refusals by the opening words of the message (`conflictMessage` in `forumreply.go`). Any other
@@ -266,6 +307,10 @@ card as it is.
   suggestions. Compose lets the first follow the second when it is left blank.
 - **Never repeat an attempt whose outcome is unknown** until the topic has been checked.
 - **Keep the 31 days.** A new table or file for this feature needs a purge, and a test of it.
-- **Do not turn it into a ticketing system.** No case ids, no follow-up promises, no reminders.
+- **Do not turn it into a ticketing system.** No case ids, no owners, no follow-up promises, no reminders.
+- **Do not tell the model that somebody reads the forum for faults.** It stays silent on every clear
+  report if it believes that.
+- **A fault and a reply never end each other.** Anything that closes or replaces a suggestion says which
+  sort it means (`only` on the withdraw route, `fault` in the store).
 - **Swagger.** The six routes are described in `iznik-server-go/swagger/swagger.go`; regenerate
   `swagger.json` from a current build, not from an older container image.

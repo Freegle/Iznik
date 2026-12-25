@@ -7,6 +7,10 @@
 // that the topic has not moved on, and posts as the helper's own forum account. Rows are not kept
 // for more than 31 days: the batch command discourse:purge-suggestions removes them.
 //
+// A suggestion of kind Fault is not a reply. Its text is a question for the AI Support Helper about a fault
+// somebody reported on the forum. It is never posted: a volunteer looks into it and marks it Done, or
+// discards it. A topic may have one reply and one fault waiting, and neither replaces the other.
+//
 // A reply is posted at most once. A post whose outcome is unknown (the connection dropped, the forum
 // answered 5xx) leaves the row in Sending with the reason "unconfirmed", and it is not tried again
 // until the topic has been checked for the helper's own post.
@@ -55,6 +59,9 @@ const (
 
 	supersededReason = "Replaced by a newer suggestion"
 
+	// kindFault is the kind of a row that is a fault to look into and not a reply.
+	kindFault = "Fault"
+
 	// queuedReason is on a Sent row whose reply the forum is holding for approval, so it has no post id.
 	queuedReason = "The forum is holding it for a moderator to approve"
 )
@@ -85,6 +92,7 @@ type Suggestion struct {
 	Category       *string    `json:"category"`
 	Author         string     `json:"author"`
 	Authorteam     bool       `json:"authorteam"`
+	Authorid       *uint64    `json:"-"`
 	Excerpt        string     `json:"excerpt"`
 	Quote          string     `json:"quote"`
 	Kind           string     `json:"kind"`
@@ -112,7 +120,8 @@ type Source struct {
 	URL   string `json:"url"`
 }
 
-// ListedSuggestion is a suggestion as the ModTools tab shows it.
+// ListedSuggestion is a suggestion as the ModTools tab shows it. Mine is true when the post is by the
+// volunteer who is looking.
 type ListedSuggestion struct {
 	ID             uint64     `json:"id"`
 	Topicid        uint64     `json:"topicid"`
@@ -123,6 +132,7 @@ type ListedSuggestion struct {
 	Category       *string    `json:"category"`
 	Author         string     `json:"author"`
 	Authorteam     bool       `json:"authorteam"`
+	Mine           bool       `json:"mine"`
 	Excerpt        string     `json:"excerpt"`
 	Quote          string     `json:"quote"`
 	Kind           string     `json:"kind"`
@@ -165,7 +175,7 @@ type DecideRequest struct {
 	Newposts uint64 `json:"newposts"`
 }
 
-// DepositRequest is the body of POST /forumreply.
+// DepositRequest is the body of POST /forumreply. Authorforumid is the writer's user id on the forum.
 type DepositRequest struct {
 	Topicid        int64    `json:"topicid"`
 	Postid         int64    `json:"postid"`
@@ -175,6 +185,7 @@ type DepositRequest struct {
 	Category       string   `json:"category"`
 	Author         string   `json:"author"`
 	Authorteam     bool     `json:"authorteam"`
+	Authorforumid  uint64   `json:"authorforumid"`
 	Excerpt        string   `json:"excerpt"`
 	Quote          string   `json:"quote"`
 	Kind           string   `json:"kind"`
@@ -184,10 +195,12 @@ type DepositRequest struct {
 	Warnings       []string `json:"warnings"`
 }
 
-// WithdrawRequest is the body of POST /forumreply/withdraw.
+// WithdrawRequest is the body of POST /forumreply/withdraw. Only is "reply" or "fault" to withdraw one
+// sort and leave the other; empty withdraws both.
 type WithdrawRequest struct {
 	Topicid int64  `json:"topicid"`
 	Reason  string `json:"reason"`
+	Only    string `json:"only"`
 }
 
 // ---- environment, read at call time ----
@@ -285,6 +298,14 @@ func isUnconfirmed(s *Suggestion, now time.Time) bool {
 	return s.Status == "Sending" && s.DecidedAt != nil && s.DecidedAt.Before(now.Add(-unconfirmedAfter))
 }
 
+// sameSort limits a query to faults, or to replies of every kind.
+func sameSort(q *gorm.DB, fault bool) *gorm.DB {
+	if fault {
+		return q.Where("kind = ?", kindFault)
+	}
+	return q.Where("kind <> ?", kindFault)
+}
+
 func writeDB() *gorm.DB {
 	return database.DBConn.Clauses(dbresolver.Write)
 }
@@ -314,14 +335,16 @@ func nameFor(id *uint64) string {
 }
 
 // conflictMessage says why a suggestion can no longer be changed. The ModTools card reads the opening
-// words to tell a finished suggestion ("Already sent", "Already discarded", "This suggestion was
-// replaced") from one that is being sent right now and may yet come back, so keep the openings.
+// words to tell a finished suggestion ("Already sent", "Already discarded", "Already dealt with",
+// "This suggestion was replaced") from one that is being sent right now and may yet come back, so keep the openings.
 func conflictMessage(s *Suggestion) string {
 	switch s.Status {
 	case "Sent":
 		return "Already sent by " + nameFor(s.Decidedby)
 	case "Discarded":
 		return "Already discarded by " + nameFor(s.Decidedby)
+	case "Done":
+		return "Already dealt with by " + nameFor(s.Decidedby)
 	case "Superseded":
 		return "This suggestion was replaced by a newer one"
 	case "Sending":
@@ -337,10 +360,11 @@ func decodeList(raw *string, into interface{}) {
 	_ = json.Unmarshal([]byte(*raw), into)
 }
 
-func listed(r Suggestion, names map[uint64]string, now time.Time) ListedSuggestion {
+func listed(r Suggestion, names map[uint64]string, myid uint64, now time.Time) ListedSuggestion {
 	l := ListedSuggestion{
 		ID: r.ID, Topicid: r.Topicid, Postid: r.Postid, Postnumber: r.Postnumber, Lastpostnumber: r.Lastpostnumber,
 		Topictitle: r.Topictitle, Category: r.Category, Author: r.Author, Authorteam: r.Authorteam,
+		Mine:    r.Authorid != nil && *r.Authorid == myid,
 		Excerpt: r.Excerpt, Quote: r.Quote, Kind: r.Kind, Suggestion: r.Suggestion, Notes: r.Notes,
 		Sources: []Source{}, Warnings: []string{}, Status: r.Status, Statusreason: r.Statusreason,
 		Reply: r.Reply, Decidedby: r.Decidedby, DecidedAt: r.DecidedAt, Forumpostid: r.Forumpostid,
@@ -398,6 +422,14 @@ func pendingScope(q *gorm.DB, now time.Time) *gorm.DB {
 	return q.Where("(s.status = 'Pending' OR (s.status = 'Sending' AND s.decided_at < ?))", now.Add(-unconfirmedAfter))
 }
 
+// WaitingCount is how many suggestions are waiting for a volunteer. ModTools shows it beside Support in
+// the menu, so that nobody has to open the tab to find out.
+func WaitingCount() int64 {
+	var n int64
+	pendingScope(database.DBConn.Table("forum_reply_suggestions s"), time.Now()).Count(&n)
+	return n
+}
+
 // ---- GET /forumreply ----
 
 // List returns suggestions, newest first, for the Forum replies tab.
@@ -406,7 +438,8 @@ func pendingScope(q *gorm.DB, now time.Time) *gorm.DB {
 // @Tags forumreply
 // @Router /forumreply [get]
 func List(c *fiber.Ctx) error {
-	if _, err := requireSupport(c); err != nil {
+	myid, err := requireSupport(c)
+	if err != nil {
 		return err
 	}
 
@@ -441,7 +474,7 @@ func List(c *fiber.Ctx) error {
 	names := decidedNames(rows)
 	out := make([]ListedSuggestion, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, listed(r, names, now))
+		out = append(out, listed(r, names, myid, now))
 	}
 
 	var helper json.RawMessage
@@ -459,9 +492,9 @@ func List(c *fiber.Ctx) error {
 
 // ---- PATCH /forumreply ----
 
-// Decide sends or discards a suggestion.
+// Decide sends or discards a suggestion, or marks a fault as dealt with.
 //
-// @Summary Send or discard a suggested forum reply
+// @Summary Send or discard a suggested forum reply, or mark a fault as done
 // @Tags forumreply
 // @Router /forumreply [patch]
 func Decide(c *fiber.Ctx) error {
@@ -480,20 +513,27 @@ func Decide(c *fiber.Ctx) error {
 
 	switch req.Action {
 	case "Discard":
-		return discard(c, myid, req)
+		return finish(c, myid, req, "Discarded")
+	case "Done":
+		return finish(c, myid, req, "Done")
 	case "Send":
 		return send(c, myid, req)
 	}
-	return fiber.NewError(fiber.StatusBadRequest, "action must be Send or Discard")
+	return fiber.NewError(fiber.StatusBadRequest, "action must be Send, Discard or Done")
 }
 
-func discard(c *fiber.Ctx, myid uint64, req DecideRequest) error {
+// finish ends a suggestion without posting anything: status is Discarded, or Done for a fault.
+func finish(c *fiber.Ctx, myid uint64, req DecideRequest, status string) error {
 	row, found, err := loadRow(req.ID)
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to load suggestion")
 	}
 	if !found {
 		return fiber.NewError(fiber.StatusNotFound, "Suggestion not found")
+	}
+
+	if status == "Done" && row.Kind != kindFault {
+		return fiber.NewError(fiber.StatusBadRequest, "Only a fault can be marked as done")
 	}
 
 	now := time.Now()
@@ -503,15 +543,15 @@ func discard(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 
 	res := database.DBConn.Model(&Suggestion{}).
 		Where("id = ? AND (status = 'Pending' OR (status = 'Sending' AND decided_at < ?))", req.ID, now.Add(-unconfirmedAfter)).
-		Updates(map[string]interface{}{"status": "Discarded", "decidedby": myid, "decided_at": now, "statusreason": nil})
+		Updates(map[string]interface{}{"status": status, "decidedby": myid, "decided_at": now, "statusreason": nil})
 	if res.Error != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, "Failed to discard suggestion")
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to update suggestion")
 	}
 	if res.RowsAffected == 0 {
 		return fiber.NewError(fiber.StatusConflict, "This suggestion has just been dealt with")
 	}
 
-	return c.JSON(ok(fiber.Map{"discarded": true}))
+	return c.JSON(ok(fiber.Map{"discarded": status == "Discarded", "done": status == "Done"}))
 }
 
 type topicState struct {
@@ -614,6 +654,10 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 	}
 	if !found {
 		return fiber.NewError(fiber.StatusNotFound, "Suggestion not found")
+	}
+
+	if row.Kind == kindFault {
+		return fiber.NewError(fiber.StatusBadRequest, "A fault is not posted to the forum")
 	}
 
 	now := time.Now()
@@ -832,18 +876,23 @@ func Deposit(c *fiber.Ctx) error {
 		return badField("author", "is not a forum username")
 	}
 	switch req.Kind {
-	case "Answer", "Question", "Escalate":
+	case "Answer", "Question", "Escalate", kindFault:
 	default:
-		return badField("kind", "must be Answer, Question or Escalate")
+		return badField("kind", "must be Answer, Question, Escalate or Fault")
 	}
+	fault := req.Kind == kindFault
 
+	// A fault is never posted, so it quotes nothing.
 	quote := NeutraliseQuote(req.Quote)
-	if quote == "" {
+	if fault {
+		quote = ""
+	} else if quote == "" {
 		return badField("quote", "is empty")
 	}
 
 	suggestion := NormaliseReplyText(req.Suggestion)
-	if good, why := CheckReplyText(suggestion, req.Authorteam, forumHost(), supportAddr()); !good {
+	// A fault's question goes to the support side, so the rule that keeps the mailbox from them is not for it.
+	if good, why := CheckReplyText(suggestion, req.Authorteam && !fault, forumHost(), supportAddr()); !good {
 		return badField("suggestion", why)
 	}
 
@@ -880,6 +929,12 @@ func Deposit(c *fiber.Ctx) error {
 		Category: nullable(clipRunes(req.Category, 80)), Author: req.Author, Authorteam: req.Authorteam,
 		Excerpt: clipRunes(req.Excerpt, 4000), Quote: quote, Kind: req.Kind, Suggestion: suggestion,
 		Notes: nullable(clipRunes(req.Notes, 2000)), Sources: sourcesJSON, Warnings: warningsJSON,
+	}
+
+	if req.Authorforumid > 0 {
+		if u, known := lookupForumUser(req.Authorforumid, req.Author); known && u.freegleID > 0 {
+			fields.Authorid = &u.freegleID
+		}
 	}
 
 	var id uint64
@@ -922,20 +977,22 @@ func isRetryable(err error) bool {
 	return errors.Is(err, gorm.ErrDuplicatedKey)
 }
 
-// storeSuggestion supersedes the topic's other pending suggestions and then inserts the post's row, or
+// storeSuggestion supersedes the topic's other pending suggestions of the same sort (replies, or faults)
+// and then inserts the post's row, or
 // refreshes it when it is still pending, in one transaction. The cap on pending rows applies only when
 // a new row would be added.
 func storeSuggestion(fields *Suggestion) (id uint64, state string, err error) {
+	fault := fields.Kind == kindFault
 	err = database.DBConn.Transaction(func(tx *gorm.DB) error {
 		var existing []Suggestion
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("postid = ?", fields.Postid).Limit(1).Find(&existing).Error; err != nil {
+		if err := sameSort(tx.Clauses(clause.Locking{Strength: "UPDATE"}), fault).Where("postid = ?", fields.Postid).Limit(1).Find(&existing).Error; err != nil {
 			return err
 		}
 
 		// Other pending suggestions of the topic are superseded only when this post's own row is new or
 		// still pending; a post that was already sent, discarded or superseded touches nothing.
 		if len(existing) == 0 || existing[0].Status == "Pending" {
-			if err := tx.Model(&Suggestion{}).
+			if err := sameSort(tx.Model(&Suggestion{}), fault).
 				Where("topicid = ? AND postid <> ? AND status = 'Pending'", fields.Topicid, fields.Postid).
 				Updates(map[string]interface{}{"status": "Superseded", "statusreason": supersededReason}).Error; err != nil {
 				return err
@@ -958,13 +1015,19 @@ func storeSuggestion(fields *Suggestion) (id uint64, state string, err error) {
 			id, state = fields.ID, "Pending"
 		case existing[0].Status == "Pending":
 			id, state = existing[0].ID, "Pending"
-			return tx.Model(&Suggestion{}).Where("id = ?", id).Updates(map[string]interface{}{
+			upd := map[string]interface{}{
 				"topicid": fields.Topicid, "postnumber": fields.Postnumber, "lastpostnumber": fields.Lastpostnumber,
 				"topictitle": fields.Topictitle, "category": fields.Category, "author": fields.Author,
 				"authorteam": fields.Authorteam, "excerpt": fields.Excerpt, "quote": fields.Quote,
 				"kind": fields.Kind, "suggestion": fields.Suggestion, "notes": fields.Notes,
 				"sources": fields.Sources, "warnings": fields.Warnings,
-			}).Error
+			}
+			// The forum could not always say who the writer is. What an earlier deposit learned is kept,
+			// unless the row is now about somebody else's post.
+			if fields.Authorid != nil || existing[0].Author != fields.Author {
+				upd["authorid"] = fields.Authorid
+			}
+			return tx.Model(&Suggestion{}).Where("id = ?", id).Updates(upd).Error
 		default:
 			id, state = existing[0].ID, existing[0].Status
 		}
@@ -975,7 +1038,8 @@ func storeSuggestion(fields *Suggestion) (id uint64, state string, err error) {
 
 // ---- POST /forumreply/withdraw ----
 
-// Withdraw marks a topic's Pending suggestions Superseded, for when the topic has moved on.
+// Withdraw marks a topic's Pending suggestions Superseded, for when the topic has moved on: all of them,
+// or only its replies or its faults.
 //
 // @Summary Withdraw a topic's pending suggestions (forum helper key)
 // @Tags forumreply
@@ -993,12 +1057,21 @@ func Withdraw(c *fiber.Ctx) error {
 		return badField("topicid", "must be a positive number")
 	}
 
+	q := database.DBConn.Model(&Suggestion{})
+	switch req.Only {
+	case "":
+	case "reply", "fault":
+		q = sameSort(q, req.Only == "fault")
+	default:
+		return badField("only", "must be reply or fault")
+	}
+
 	reason := clipRunes(strings.TrimSpace(req.Reason), 255)
 	if reason == "" {
 		reason = "Withdrawn"
 	}
 
-	res := database.DBConn.Model(&Suggestion{}).Where("topicid = ? AND status = 'Pending'", req.Topicid).
+	res := q.Where("topicid = ? AND status = 'Pending'", req.Topicid).
 		Updates(map[string]interface{}{"status": "Superseded", "statusreason": reason})
 	if res.Error != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to withdraw suggestions")
@@ -1028,10 +1101,40 @@ func Poster(c *fiber.Ctx) error {
 		return badField("username", "is not a forum username")
 	}
 
+	u, known := lookupForumUser(userid, username)
+	if !known {
+		return c.JSON(ok(fiber.Map{"insider": nil}))
+	}
+	if u.admin {
+		return c.JSON(ok(fiber.Map{"insider": true}))
+	}
+	if u.freegleID == 0 {
+		return c.JSON(ok(fiber.Map{"insider": false}))
+	}
+
+	insider, err := isInsider(u.freegleID)
+	if err != nil {
+		log.Printf("[ForumReply] could not look up user %d: %v", u.freegleID, err)
+		return c.JSON(ok(fiber.Map{"insider": nil}))
+	}
+	return c.JSON(ok(fiber.Map{"insider": insider}))
+}
+
+// forumUser is what the forum says about one of its users: the Freegle account they sign in with, 0 when
+// there is none, and whether they are a forum admin.
+type forumUser struct {
+	freegleID uint64
+	admin     bool
+}
+
+// lookupForumUser asks the forum about a user. It returns false when the forum could not say; a user the
+// forum does not know is an answer.
+func lookupForumUser(userid uint64, username string) (forumUser, bool) {
+	var u forumUser
 	api := strings.TrimRight(os.Getenv("DISCOURSE_API"), "/")
 	apikey := os.Getenv("DISCOURSE_APIKEY")
 	if api == "" || apikey == "" {
-		return c.JSON(ok(fiber.Map{"insider": nil}))
+		return u, false
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), posterTimeout)
@@ -1039,7 +1142,7 @@ func Poster(c *fiber.Ctx) error {
 	req, err := http.NewRequestWithContext(ctx, "GET",
 		fmt.Sprintf("%s/admin/users/%d/%s.json", api, userid, url.PathEscape(username)), nil)
 	if err != nil {
-		return c.JSON(ok(fiber.Map{"insider": nil}))
+		return u, false
 	}
 	req.Header.Set("Api-Key", apikey)
 	req.Header.Set("Api-Username", "system")
@@ -1047,15 +1150,15 @@ func Poster(c *fiber.Ctx) error {
 
 	resp, err := forumClient.Do(req)
 	if err != nil {
-		return c.JSON(ok(fiber.Map{"insider": nil}))
+		return u, false
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return c.JSON(ok(fiber.Map{"insider": false}))
+		return u, true
 	}
 	if resp.StatusCode != http.StatusOK {
-		return c.JSON(ok(fiber.Map{"insider": nil}))
+		return u, false
 	}
 
 	var body struct {
@@ -1066,34 +1169,21 @@ func Poster(c *fiber.Ctx) error {
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil || json.Unmarshal(raw, &body) != nil {
-		return c.JSON(ok(fiber.Map{"insider": nil}))
+		return u, false
 	}
 
-	if body.Admin {
-		return c.JSON(ok(fiber.Map{"insider": true}))
-	}
-
-	var freegleID uint64
+	u.admin = body.Admin
 	if body.SingleSignOnRecord != nil {
 		switch v := body.SingleSignOnRecord.ExternalID.(type) {
 		case string:
-			freegleID, _ = strconv.ParseUint(strings.TrimSpace(v), 10, 64)
+			u.freegleID, _ = strconv.ParseUint(strings.TrimSpace(v), 10, 64)
 		case float64:
 			if v > 0 {
-				freegleID = uint64(v)
+				u.freegleID = uint64(v)
 			}
 		}
 	}
-	if freegleID == 0 {
-		return c.JSON(ok(fiber.Map{"insider": false}))
-	}
-
-	insider, err := isInsider(freegleID)
-	if err != nil {
-		log.Printf("[ForumReply] could not look up user %d: %v", freegleID, err)
-		return c.JSON(ok(fiber.Map{"insider": nil}))
-	}
-	return c.JSON(ok(fiber.Map{"insider": insider}))
+	return u, true
 }
 
 // isInsider is true for Support and Admin accounts and for members of the configured teams. An error

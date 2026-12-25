@@ -285,7 +285,7 @@ test.describe('ModTools Support Tools', () => {
     // fixtures, which the endpoint needs.
     await expect(
       page
-        .getByText('No suggested replies are waiting.')
+        .getByText('Nothing is waiting.')
         .or(page.getByTestId('forumreply-card').first())
     ).toBeVisible({ timeout: timeouts.ui.appearance })
     await expect(

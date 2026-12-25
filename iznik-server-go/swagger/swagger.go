@@ -4410,7 +4410,7 @@ type getSupportAIRunParams struct {
 // swagger:route GET /forumreply forumreply listForumReplySuggestions
 // List suggested forum replies
 //
-// Returns the forum helper's suggested replies, newest first, with the count waiting, whether Send is set up and the helper's last status. Support/Admin only.
+// Returns the replies and faults the forum helper has suggested, newest first, with the count waiting, whether Send is set up and the helper's last status. Support/Admin only.
 //
 // security:
 // - BearerAuth: []
@@ -4422,9 +4422,9 @@ type getSupportAIRunParams struct {
 //	403: errorResponse
 
 // swagger:route PATCH /forumreply forumreply decideForumReplySuggestion
-// Send or discard a suggested forum reply
+// Send or discard a suggested forum reply, or mark a fault as done
 //
-// Send checks the text and the topic again, then posts to the forum as the helper account; Discard drops the suggestion. Support/Admin only.
+// Send checks the text and the topic again, then posts to the forum as the helper account; Discard drops the suggestion; Done says a fault has been dealt with. A fault is never posted. Support/Admin only.
 //
 // security:
 // - BearerAuth: []
@@ -4441,7 +4441,7 @@ type getSupportAIRunParams struct {
 // swagger:route POST /forumreply forumreply depositForumReplySuggestion
 // Deposit a suggested forum reply
 //
-// Stores a suggestion from the forum helper, replacing earlier pending ones for the topic. Needs the forum helper key in the X-Forum-Helper-Key header.
+// Stores a reply or a fault from the forum helper, replacing an earlier pending one of the same sort for the topic. Needs the forum helper key in the X-Forum-Helper-Key header.
 //
 // Responses:
 //
@@ -4453,7 +4453,7 @@ type getSupportAIRunParams struct {
 // swagger:route POST /forumreply/withdraw forumreply withdrawForumReplySuggestions
 // Withdraw a topic's suggested forum replies
 //
-// Marks the pending suggestions for a topic as superseded. Needs the forum helper key in the X-Forum-Helper-Key header.
+// Marks the pending suggestions for a topic as superseded: all of them, or only its replies or its faults. Needs the forum helper key in the X-Forum-Helper-Key header.
 //
 // Responses:
 //

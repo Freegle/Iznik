@@ -5,8 +5,12 @@ would help, drafts one. The drafts appear in ModTools, in the **Forum replies** 
 Support section. A support volunteer reads each one, changes it or throws it away, and sends it
 from there. Nothing is posted until a person says so, and this service has no way to post.
 
+It also raises faults. When a thread reports something going wrong in Freegle and nobody has taken it
+up, a private card appears in the same tab with a question for the AI Support Helper, which can look at
+live data. That card is never posted. A volunteer asks the question, and marks the card as done.
+
 It is not a ticketing system. It keeps the last month of the forum as context and nothing more:
-no cases, no reports, no promises to come back. It can ask a question and follow a conversation,
+no cases, no promises to come back, and a fault card goes after a month like anything else. It can ask a question and follow a conversation,
 and when something needs a person who can see an account, it steers the writer to the support
 mailbox. It does not do that for a writer on the support team or the Geeks, who answer the
 mailbox. They may still get a reply, because they may be asking as the moderator of their own
@@ -20,6 +24,11 @@ community, or may have something wrong.
 | The volunteer wiki (public API) | The production database |
 | `docs/` and a copy of the code, exported from the public repository | Logs, error tracking, mail |
 | Its own SQLite file: the last month of posts, its suggestions, its usage | Member accounts, posts and communities on Freegle |
+
+Forum posts are not free of personal details. Volunteers name members, give their ids and sometimes
+paste their addresses. Email addresses (other than our own) and phone numbers are masked as a post is
+read, before it is stored or shown to the model (`maskContacts` in `src/text.mjs`). Names and id numbers
+stay: they are part of what is being asked about.
 
 The only thing it sends anywhere is to the Freegle API's `/forumreply` routes, in
 `src/sink.mjs`: a suggestion, the withdrawal of one, a question about whether a forum user is on
@@ -50,8 +59,8 @@ minute at a time and four times, before it counts as a failure (`src/discourse.m
    gets its new words. If the forum lists nothing or cannot be reached, nothing is forgotten and
    the next lap tries again.
 2. **Loose ends.** Suggestions that must be withdrawn but could not be (state `closing`) are
-   tried again. Open suggestions in a topic where the helper account has posted since they were
-   written are withdrawn. With an API set up, a held suggestion that has not reached it within a day is given up
+   tried again. An open reply in a topic where the helper account has posted since it was
+   written is withdrawn. A fault is not: a reply about something else does not settle it. With an API set up, a held suggestion that has not reached it within a day is given up
    (`withdrawn`, "Not deposited within a day"). Younger held suggestions that could not be deposited earlier are tried again:
    a refusal the API will never change (a 4xx other than 408 and 429) marks the suggestion
    `refused` and the retry carries on to the next; a transport error, 408, 429 or a 5xx stops it
@@ -70,7 +79,7 @@ minute at a time and four times, before it counts as a failure (`src/discourse.m
    older than `FRONTLINE_FRESH_HOURS`. Everything else
    waits, whoever wrote it. While the helper has posted in a topic, or a reply of its is waiting
    for a volunteer, even a short post may be an answer and is looked at. When the helper account
-   posts in a topic with an open suggestion, that suggestion is over and is withdrawn.
+   posts in a topic with an open reply, that reply is over and is withdrawn.
 5. **Look.** A thread is looked at once its newest post is `FRONTLINE_SETTLE_MINUTES` old, so a
    burst of replies is read as one. The newest waiting post is the one looked at, with the thread
    so far; older waiting posts are marked merged. The daily limits come first: tokens, drafts, and
@@ -92,10 +101,12 @@ minute at a time and four times, before it counts as a failure (`src/discourse.m
    note on the writer, how often the helper has replied, the thread (each post labelled `helper`,
    `writer`, `team` or `other`), related posts from the last month, the topics active this month,
    a reply that is already waiting for a volunteer or one a volunteer discarded (if there is
-   one), and the post
-   (`src/context.mjs`, `src/llm/prompt.mjs`). It may look things up. It returns a form: a reply or
+   one), the same for a fault, and the post
+   (`src/context.mjs`, `src/llm/prompt.mjs`). A post that quotes another topic, or a post the thread
+   does not show, has those words above it, marked as quoted. The model may look things up. It returns a
+   form: a reply or
    none, `answers` (the number of the post in the thread the reply answers, or null for the post
-   looked at), `keep_waiting` (see below), a kind, notes for the reviewer, sources and a
+   looked at), `keep_waiting` (see below), a fault or none, with `fault_post` and `keep_fault`, a kind, notes for the reviewer, sources and a
    confidence. A run that fails still counts its tokens towards the day's limit.
 8. **Which post is answered.** When `answers` names a stored post in this thread that the helper
    did not write, that post supplies the quote, writer, excerpt and post number and is the one
@@ -114,18 +125,22 @@ minute at a time and four times, before it counts as a failure (`src/discourse.m
    Every format character that is invisible is removed, and a `%` that is not followed by two hex
    digits, or a control character, makes a link unacceptable. Soft
    ones become warnings the reviewer sees: a link the service did not build, hard to read, a
-   promise, a stock phrase, a file name, a long number.
+   promise, a stock phrase, a file name, a long number that is not part of a link. A fault's question
+   keeps to the same hard rules, since it was written from forum text.
 10. **Deposit.** The suggestion is stored as `held` (a post that already has a suggestion row has
     it replaced, so a post read again after `backfill` is looked at normally), then deposited with
     the API. The API's answer decides the state: `Pending` is `deposited`; anything else (sent,
     discarded, superseded, sending) closes the row as `withdrawn` with the reason "Freegle: <state>".
-    A newer suggestion for the topic replaces an older one. If the model finds
-    nothing to say, or the draft is dropped, an open suggestion for the topic is withdrawn, unless
+    A newer suggestion for the topic replaces an older one of the same sort: a reply replaces a reply
+    and a fault a fault, and a topic can have one of each waiting. If the model finds
+    nothing to say, or the draft is dropped, an open reply for the topic is withdrawn, unless
     the model returned no reply with `keep_waiting` true: then it stays, its last post number is
     raised to the newest post and it is deposited again (the API updates it in place). If the API
     refuses that re-deposit for good, the row stays `deposited`, so it can still be withdrawn.
     When the model stays quiet, its reason is kept on the post (`note`, up to 500 characters) and
-    the replay output carries it as `notes`.
+    the replay output carries it as `notes`. A waiting fault is kept or taken back in the same way, by
+    `keep_fault`. One that a volunteer has marked as done or discarded is shown to the model as settled,
+    so that it is not raised again.
 
 A suggestion is in one of these states: `held` (not at the API yet), `deposited`, `closing` (to
 be withdrawn, and the API could not be reached; each lap tries again, and the reason is kept),
@@ -133,7 +148,9 @@ be withdrawn, and the API could not be reached; each lap tries again, and the re
 not retried). `status` and `drafts` show them.
 
 If the model cannot be reached (login, quota, network), the lap stops and the post is not counted
-as tried, though any tokens the run had used by then count towards the day's limit. If a run goes wrong for one post, it counts as an attempt, and the third sets the post
+as tried, though any tokens the run had used by then count towards the day's limit. A post that has
+waited longer than `FRONTLINE_FRESH_HOURS` by the time the model is back gets no reply, and a fault in
+it is still raised. If a run goes wrong for one post, it counts as an attempt, and the third sets the post
 aside as `error`.
 
 At the end of every lap after the first the service sends a heartbeat. ModTools shows when the helper last looked
@@ -167,7 +184,7 @@ database, a log store, an error tracker or any Freegle API path other than `/for
 | `FRONTLINE_CODE_REPO`, `FRONTLINE_CODE_PATHS` | the public repository, the three code folders and the guides | What is cloned and exported |
 | `FRONTLINE_RETENTION_DAYS` | 31 | Posts, suggestions and usage older than this are deleted |
 | `FRONTLINE_SETTLE_MINUTES` | 60 | A thread is looked at once its newest post is this old. Volunteers usually answer each other within the hour |
-| `FRONTLINE_FRESH_HOURS` | 48 | Older unread posts are kept as context, not answered |
+| `FRONTLINE_FRESH_HOURS` | 48 | Older unread posts are kept as context and not looked at. A post read in time but looked at later than this gets no reply, only a fault card if it reports one |
 | `FRONTLINE_LAP_SECONDS` | 300 | Time between laps for `run` |
 | `FRONTLINE_MAX_POSTS_PER_LAP` | 200 | Posts read in one lap |
 | `FRONTLINE_MAX_DRAFTS_PER_DAY`, `FRONTLINE_MAX_DRAFTS_PER_TOPIC_DAY` | 30, 3 | Daily draft limits |
@@ -220,15 +237,17 @@ forum, the model and the API are stand-ins, and the Agent SDK is never loaded. F
   anywhere but the forum client, the API client and the wiki reader; every forum read is a GET.
   They also check that `test/fixtures/reply_texts.json` is byte for byte the copy the Go API tests
   against (a missing copy fails when `CI` is set).
+- `faults` and `quoted`: the fault card and its place beside a reply, and what a post quotes, masks and warns about.
 - `pipeline`, `pipeline-fixes`, `context`, `tools`, `replay`, `replay-rules`: the lap, what the model is shown, what it may look up,
   and the replay and evaluation runners.
 - `checks`, `checks-rules`, `prompt`, `prompt-fixes`, `agent`, `agent-env`, `prefilter`,
   `regular-posts`, `second-round`, `run-loop`, `text`, `discourse`, `kb`, `code`, `sink`, `db`, `config`: each module.
 
-The evaluation costs tokens, so it is run by hand. `eval/golden.mjs` holds about twenty made-up
+The evaluation costs tokens, so it is run by hand. `eval/golden.mjs` holds about thirty made-up
 threads (a how-to the guides answer, a vague report, a problem about one member, the same from a
 support writer, chatter, a vote, thanks, a question already answered, two questions already asked,
-prompt injection, a request for the prompt, a fault covered in another topic, and others), each
+prompt injection, a request for the prompt, a fault covered in another topic, a fault nobody has taken
+up, one already passed to the Geeks, and others), each
 with what the helper should do. `node bin/frontline.mjs eval` runs them through the real pipeline
 and the real model, with the forum tools answering from a local store, and prints how many passed,
 what each failure did, and the tokens per post.

@@ -48,11 +48,23 @@
         this was written.
       </p>
 
+      <NoticeMessage
+        v-if="ownPost"
+        variant="info"
+        class="mb-2"
+        data-testid="forumreply-mine"
+      >
+        This is a reply to your own post. If it tells you what you need, discard
+        it. If others should see it, leave it for somebody else to send.
+      </NoticeMessage>
       <label
         class="small text-muted mb-1"
         :for="'forumreply-text-' + suggestion.id"
       >
-        Suggested reply
+        <template v-if="isFault">
+          Question for the AI Support Helper. This is never posted.
+        </template>
+        <template v-else>Suggested reply</template>
       </label>
       <b-form-textarea
         :id="'forumreply-text-' + suggestion.id"
@@ -152,8 +164,27 @@
       v-if="pending"
       class="d-flex flex-wrap align-items-center gap-2"
     >
+      <template v-if="isFault">
+        <b-button
+          variant="primary"
+          class="forum-reply__button"
+          data-testid="forumreply-ask"
+          :disabled="!canSendText"
+          @click="emit('ask', text)"
+        >
+          Ask the AI Support Helper
+        </b-button>
+        <SpinButton
+          variant="white"
+          label="Done"
+          icon-name="check"
+          class="forum-reply__button"
+          data-testid="forumreply-done"
+          @handle="done"
+        />
+      </template>
       <SpinButton
-        v-if="cansend"
+        v-if="cansend && !isFault && !ownPost"
         variant="primary"
         label="Send"
         icon-name="paper-plane"
@@ -211,7 +242,8 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits(['decided'])
+// ask carries the question of a fault, as edited, for the page to hand to the AI Support Helper.
+const emit = defineEmits(['decided', 'ask'])
 
 const runtimeConfig = useRuntimeConfig()
 const apiInstance = api(runtimeConfig)
@@ -220,6 +252,7 @@ const KINDS = {
   Answer: 'Answer',
   Question: 'Question',
   Escalate: 'Suggests support mailbox',
+  Fault: 'Fault to look into',
 }
 
 const text = ref(props.suggestion.suggestion || '')
@@ -242,6 +275,11 @@ const pending = computed(
 )
 const kindLabel = computed(
   () => KINDS[props.suggestion.kind] || props.suggestion.kind
+)
+// A fault is something for the volunteer to look into. There is nothing to post.
+const isFault = computed(() => props.suggestion.kind === 'Fault')
+const ownPost = computed(
+  () => Boolean(props.suggestion.mine) && pending.value && !isFault.value
 )
 const sources = computed(() => props.suggestion.sources || [])
 const warnings = computed(() => props.suggestion.warnings || [])
@@ -278,9 +316,9 @@ function apiMessage(e) {
   return typeof m === 'string' && m.trim() ? m : null
 }
 
-// The API's refusals that mean the suggestion is finished: sent, discarded, replaced or gone.
+// The API's refusals that mean the suggestion is finished: sent, discarded, dealt with, replaced or gone.
 const FINISHED =
-  /^(Already sent|Already discarded|This suggestion was replaced|Suggestion not found)/
+  /^(Already sent|Already discarded|Already dealt with|This suggestion was replaced|Suggestion not found)/
 
 // When another volunteer has already dealt with this suggestion, the card keeps the API's message,
 // stops offering Send and Discard, and the waiting count drops by one. Any other refusal leaves the
@@ -353,10 +391,18 @@ function forceSend(callback) {
   return doSend(callback, true, result.value?.newposts || 0)
 }
 
-async function discard(callback) {
+function discard(callback) {
+  return finish(callback, 'discard', 'Discarded', 'discard this reply')
+}
+
+function done(callback) {
+  return finish(callback, 'done', 'Done', 'mark this as done')
+}
+
+async function finish(callback, action, finished, doing) {
   try {
-    await apiInstance.forumreply.discard(props.suggestion.id)
-    localStatus.value = 'Discarded'
+    await apiInstance.forumreply[action](props.suggestion.id)
+    localStatus.value = finished
     result.value = null
     emit('decided', props.suggestion.id)
     callback()
@@ -366,7 +412,7 @@ async function discard(callback) {
       reason: 'error',
       message:
         apiMessage(e) ||
-        'Could not discard this reply. It may already have been dealt with. Reload the list to check.',
+        `Could not ${doing}. It may already have been dealt with. Reload the list to check.`,
     }
     dealtWithElsewhere(e)
     callback(false)

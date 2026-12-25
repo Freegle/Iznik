@@ -35,7 +35,7 @@ test('a topic moved to a private category is forgotten within a day, and its sug
   assert.equal(h.row(1001), undefined)
   assert.ok(h.row(1002), 'the other topic is untouched')
   assert.equal(count(h, 'post_fts'), 1)
-  assert.deepEqual(h.sink.withdrawals, [{ topicId: 1, reason: 'The post is no longer available' }])
+  assert.deepEqual(h.sink.withdrawals, [{ topicId: 1, reason: 'The post is no longer available', only: 'reply' }])
   assert.equal(h.suggestions()[0].state, 'withdrawn')
 })
 

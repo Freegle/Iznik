@@ -4,10 +4,11 @@ import ModSupportForumReply from '~/modtools/components/ModSupportForumReply.vue
 
 const mockSend = vi.fn()
 const mockDiscard = vi.fn()
+const mockDone = vi.fn()
 
 vi.mock('~/api', () => ({
   default: () => ({
-    forumreply: { send: mockSend, discard: mockDiscard },
+    forumreply: { send: mockSend, discard: mockDiscard, done: mockDone },
   }),
 }))
 
@@ -104,6 +105,87 @@ describe('ModSupportForumReply', () => {
   beforeEach(() => {
     mockSend.mockReset()
     mockDiscard.mockReset()
+    mockDone.mockReset()
+  })
+
+  describe('a fault', () => {
+    const fault = {
+      kind: 'Fault',
+      quote: '',
+      suggestion: 'Why was the merge refused with a 403?',
+    }
+
+    it('is a question for the AI Support Helper, with no way to post it', () => {
+      const w = make(fault)
+      expect(w.find('[data-testid="forumreply-kind"]').text()).toBe(
+        'Fault to look into'
+      )
+      expect(words(w)).toContain('Question for the AI Support Helper')
+      expect(words(w)).toContain('This is never posted.')
+      expect(words(w)).not.toContain('Suggested reply')
+      expect(words(w)).not.toContain('Will be quoted')
+      expect(w.find('.spin[data-label="Send"]').exists()).toBe(false)
+      expect(w.find('.spin[data-label="Done"]').exists()).toBe(true)
+      expect(w.find('.spin[data-label="Discard"]').exists()).toBe(true)
+    })
+
+    it('hands the question over as the volunteer has edited it', async () => {
+      const w = make(fault)
+      await w.find('textarea').setValue('Who may merge these two?')
+      await w.find('[data-testid="forumreply-ask"]').trigger('click')
+      expect(w.emitted('ask')).toEqual([['Who may merge these two?']])
+      expect(w.emitted('decided')).toBeUndefined()
+    })
+
+    it('is marked as done', async () => {
+      mockDone.mockResolvedValue({ ret: 0, done: true })
+      const w = make(fault)
+      await press(w, 'Done')
+      expect(mockDone).toHaveBeenCalledWith(1)
+      expect(w.emitted('decided')).toEqual([[1]])
+      finished('Done').toHaveBeenCalled()
+      expect(w.find('[data-testid="forumreply-readonly"]').text()).toContain(
+        'Done'
+      )
+    })
+
+    it('says who got there first, and stops offering buttons', async () => {
+      mockDone.mockRejectedValue({
+        response: {
+          status: 409,
+          data: { message: 'Already dealt with by Jo' },
+        },
+      })
+      const w = make(fault)
+      await press(w, 'Done')
+      expect(words(w)).toContain('Already dealt with by Jo')
+      expect(w.find('.spin').exists()).toBe(false)
+      expect(w.emitted('decided')).toEqual([[1]])
+    })
+  })
+
+  describe('a reply to your own post', () => {
+    it('says so and leaves sending to somebody else', () => {
+      const w = make({ mine: true })
+      expect(w.find('[data-testid="forumreply-mine"]').text()).toContain(
+        'This is a reply to your own post.'
+      )
+      expect(w.find('.spin[data-label="Send"]').exists()).toBe(false)
+      expect(w.find('.spin[data-label="Discard"]').exists()).toBe(true)
+      expect(w.find('[data-testid="forumreply-copy"]').exists()).toBe(true)
+    })
+
+    it('is not said of anybody else’s, of a fault, or once it is finished', () => {
+      for (const over of [
+        { mine: false },
+        { mine: true, kind: 'Fault' },
+        { mine: true, status: 'Sent' },
+      ]) {
+        expect(
+          make(over).find('[data-testid="forumreply-mine"]').exists()
+        ).toBe(false)
+      }
+    })
   })
 
   it('shows the topic, kind, author, excerpt as text, reason and sources', () => {

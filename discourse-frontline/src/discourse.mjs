@@ -4,7 +4,7 @@
 // exactly like a quiet day, and the service would sit there doing nothing while
 // reports went unread. So an error here stops the lap and the cursor does not move.
 
-import { cookedToText, hasImage, quotedPosts } from './text.mjs'
+import { cookedToText, hasImage, maskContacts, quotedParts } from './text.mjs'
 
 export class DiscourseError extends Error {
   constructor(message, status) {
@@ -13,7 +13,7 @@ export class DiscourseError extends Error {
   }
 }
 
-/** A post in the shape the rest of the service uses. */
+/** A post in the shape the rest of the service uses, with email addresses and phone numbers masked. */
 export function normalisePost(p) {
   return {
     postId: p.id,
@@ -28,12 +28,12 @@ export function normalisePost(p) {
     postType: p.post_type ?? 1,
     // Marked hidden by the forum, or deleted by a moderator or by its author.
     hidden: Boolean(p.hidden || p.deleted_at || p.user_deleted),
-    topicTitle: p.topic_title ?? p.topic?.title ?? null,
+    topicTitle: p.topic_title || p.topic?.title ? maskContacts(p.topic_title ?? p.topic?.title) : null,
     categoryId: p.category_id ?? null,
     archetype: p.archetype ?? null,
-    text: cookedToText(p.cooked ?? ''),
+    text: maskContacts(cookedToText(p.cooked ?? '')),
     hasImage: hasImage(p.cooked ?? ''),
-    quotes: quotedPosts(p.cooked ?? ''),
+    quotes: quotedParts(p.cooked ?? '').map((q) => ({ ...q, text: maskContacts(q.text) })),
   }
 }
 
@@ -164,7 +164,7 @@ export function createDiscourse(cfg, { fetchFn = fetch, sleep = (ms) => new Prom
       if (total > shown) take(await request(`/t/${id}/last.json`))
       return {
         topicId: first.id ?? id,
-        title: first.title ?? '',
+        title: maskContacts(first.title ?? ''),
         categoryId: first.category_id ?? null,
         archetype: first.archetype ?? null,
         closed: Boolean(first.closed),
@@ -187,13 +187,13 @@ export function createDiscourse(cfg, { fetchFn = fetch, sleep = (ms) => new Prom
         const t = topics.get(p.topic_id) ?? {}
         return {
           topicId: p.topic_id,
-          title: t.title ?? '',
+          title: maskContacts(t.title ?? ''),
           categoryId: t.category_id ?? null,
           archetype: t.archetype ?? null,
           postNumber: p.post_number,
           author: p.username,
           createdAt: p.created_at,
-          blurb: p.blurb ?? '',
+          blurb: maskContacts(p.blurb ?? ''),
         }
       })
     },
