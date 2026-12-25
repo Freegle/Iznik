@@ -18,6 +18,54 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# ---------------------------------------------------------------------------
+# FACTS
+#
+# On 2026-12-25 a reply told a volunteer how rippling joins people, in Freegle's name, and left out
+# the part that mattered. Its wording had passed the check below. Nobody had checked that it was true.
+#
+# So a post is refused until somebody other than its author has tried to prove it wrong. That is
+# recorded against the exact words: change a word and it has to be checked again. The record is a
+# line in forum-fact-checked, in the git directory all worktrees share.
+#
+# Only the author's own words count, without the [quote] blocks and whatever the line breaks.
+own_words_id() {
+  perl -0777 -pe 's/\[quote=.*?\[\/quote\]//gs' | tr -s '[:space:]' ' ' | sed -E 's/^ //; s/ $//' | sha256sum | cut -c1-16
+}
+
+# The id of a text, to record once it has been checked: check-discourse-post.sh --id < reply.md
+if [ "${1:-}" = "--id" ]; then
+  own_words_id
+  exit 0
+fi
+
+FACT_FILE="${FORUM_FACT_CHECK_FILE:-$(git -C "$SCRIPT_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/forum-fact-checked}"
+
+check_facts() {
+  local id
+  id=$(printf '%s' "$1" | own_words_id)
+  grep -q "^$id\b" "$FACT_FILE" 2>/dev/null && return 0
+
+  cat >&2 <<EOF
+STOP. Nobody has tried to prove this forum post wrong yet.
+
+It goes out in Freegle's name, and volunteers act on it. Before it is posted:
+
+  1. Give the exact text to an independent agent. Tell it to assume the author was careless, and to try
+     to disprove every statement against the code, the guides and the live data. That includes the
+     numbers, "every", "usually" and "nobody", the reasons given for what somebody did, what a reader who
+     does not know the system would take from it, and any important fact that is left out. Do not
+     tell it what you concluded.
+  2. Put right what it finds, and have the new text checked too.
+  3. Record it, in a command of its own, and post again:
+
+       echo "$id <who checked it, and against what>" >> "$FACT_FILE"
+
+A different word needs a new check. Do not record a text that has not been checked.
+EOF
+  exit 2
+}
+
 INPUT=$(cat)
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 [ -z "$COMMAND" ] && exit 0
@@ -57,7 +105,7 @@ echo "$COMMAND" | grep -qiE "($HOSTS)" || exit 0
 # the lesson check-pr-text.sh learned the hard way, that a hook which silently
 # inspects nothing is worse than no hook.
 check_plain_english() {
-  local text f
+  local text f words
   # Heredoc bodies: everything between <<'TAG' and the closing TAG.
   text=$(echo "$COMMAND" | awk '
     tag != "" { if ($0 ~ ("^[[:space:]]*" tag "[[:space:]]*$")) { tag=""; next } print; next }
@@ -65,6 +113,7 @@ check_plain_english() {
       t = substr($0, RSTART, RLENGTH); sub(/^<<-?/, "", t); gsub(/["'"'"']/, "", t); tag = t
     }
   ')
+  words="$text"
   # Any @file a data flag points at (unexpanded shell vars simply will not exist).
   for ref in $(echo "$COMMAND" | grep -oE '@[^[:space:]"'"'"']+'); do
     f="${ref#@}"
@@ -72,6 +121,9 @@ check_plain_english() {
     text="$text
 $(jq -r '.raw // .post.raw // empty' "$f" 2>/dev/null || cat "$f" 2>/dev/null)"
   done
+
+  # What will be posted: the heredoc written in this command, or else the file it sends.
+  [ -n "$(printf '%s' "$words" | tr -d '[:space:]')" ] || words="$text"
 
   # Strip what is not my prose: quoted blocks, code fences, bare URLs, list bullets.
   text=$(printf '%s\n' "$text" \
@@ -98,7 +150,10 @@ EOF
   local problems
   problems=$(printf '%s\n' "$text" \
     | PROSE_MAX_GRADE=11 PROSE_MAX_SENTENCE_WORDS=30 node "$SCRIPT_DIR/pr-complexity.mjs" 2>/dev/null)
-  [ -z "$problems" ] && return 0
+  if [ -z "$problems" ]; then
+    check_facts "$words"
+    return 0
+  fi
 
   cat >&2 <<EOF
 STOP. This Discourse post is not plain enough for the people who will read it.

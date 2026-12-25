@@ -7,6 +7,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$SCRIPT_DIR/check-discourse-post.sh"
 PASS=0
 FAIL=0
+export FORUM_FACT_CHECK_FILE="$(mktemp)"
+trap 'rm -f "$FORUM_FACT_CHECK_FILE"' EXIT
+
+# Record a text as checked, as somebody who has checked it does.
+checked() { echo "$(printf '%s' "$1" | bash "$HOOK" --id) tests" >> "$FORUM_FACT_CHECK_FILE"; }
 
 run_case() {
   local name="$1" want="$2" cmd="$3"
@@ -25,6 +30,18 @@ run_case() {
 HD="'BODY'"
 PLAIN='No. She is only joined to a community when her own post travels there. That is what lets people there write back to her. Taking something from someone else never joins her to anything.'
 DENSE='The outbound distance-preference resolution chain consults the member-scoped myPostsMaxDistance key before falling back to browseMaxDistance, deliberately excluding the inbound-only density-band default, so that a band-derived radius cannot propagate into the author-side reach cap enforcement clause.'
+
+# Nobody has tried to prove it wrong yet, so it is refused, however plain it is.
+CREATE="$(printf 'cat > /tmp/r.md <<%s\n[quote="X, post:4, topic:1"]\nthe report\n[/quote]\n\n%s\nBODY\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
+run_case "facts: an unchecked reply" 2 "$CREATE"
+run_case "facts: an unchecked edit" 2 "$(printf 'cat > /tmp/r.md <<%s\n%s\nBODY\ncurl -X PUT https://discourse.ilovefreegle.org/posts/68528.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
+checked "$PLAIN"
+run_case "facts: the same reply once it is checked" 0 "$CREATE"
+run_case "facts: one word changed since" 2 "${CREATE/never joins/always joins}"
+run_case "facts: only the line breaks changed" 0 "${CREATE/. That is/.
+That is}"
+LINKED="$PLAIN See https://discourse.ilovefreegle.org/t/rippling-feedback-leaving-groups-request/10157/4 for the thread."
+checked "$LINKED"
 
 # A create with a quote and readable plain prose is fine.
 run_case "create: quoted, plain" 0 "$(printf 'cat > /tmp/r.md <<%s\n[quote="X, post:4, topic:1"]\nthe report\n[/quote]\n\n%s\nBODY\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
