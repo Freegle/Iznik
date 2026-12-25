@@ -140,8 +140,7 @@ const membership = computed(() => {
   return ret
 })
 
-// The memberships are here, if only as an empty list or null, and this community is not among them: a
-// post that rippled in from somebody who posted on Trash Nothing without choosing a community, usually.
+// The memberships are here, if only as an empty list or null, and this community is not among them.
 const notAMember = computed(
   () =>
     Boolean(props.groupid) &&
