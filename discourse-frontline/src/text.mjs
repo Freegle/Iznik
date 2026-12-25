@@ -22,16 +22,20 @@ export function hasImage(cooked) {
 
 // A phone number as people in the UK write one. checks.mjs refuses one in a reply.
 export const PHONE = /(?:\+44[\t\n\f\r ()-]*|\b0)\d(?:[\t\n\f\r ()-]*\d){8,10}\b/u
-const PHONES = new RegExp(PHONE.source, 'gu')
-const EMAILS = /[\w.+%'-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g
+// For masking, a number has to look like one: 0 and at least two more digits together, so a date is left alone.
+const PHONES = /(?:\+44[ ()-]*\d|\b0[1-37-9]\d)(?:[ ()-]*\d){7,9}\b/g
+// The last part of the domain is letters, so a package version such as vue@3.4.21 is left alone.
+const EMAILS = /[\w.+%'-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})\b/g
+// Role and community addresses. A member's own address, at users.ilovefreegle.org, is personal.
+const OUR_DOMAINS = new Set(['ilovefreegle.org', 'groups.ilovefreegle.org'])
 
 /**
  * The text with email addresses and phone numbers masked. Volunteers paste members' details into
- * posts, and nothing here needs them. Our own addresses are not personal and stay.
+ * posts, and nothing here needs them. Our role and community addresses are not personal and stay.
  */
 export function maskContacts(s) {
   return String(s ?? '')
-    .replace(EMAILS, (m, domain) => (/(^|\.)ilovefreegle\.org$/i.test(domain) ? m : '(email address)'))
+    .replace(EMAILS, (m, domain) => (OUR_DOMAINS.has(domain.toLowerCase()) ? m : '(email address)'))
     .replace(PHONES, '(phone number)')
 }
 

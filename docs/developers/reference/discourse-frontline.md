@@ -158,7 +158,8 @@ that makes sense on its own, and `fault_post` to the post that reports it.
 - A fault is a row of kind `Fault`, and its `suggestion` is the question. It quotes nothing.
 - It has a place of its own. A topic can have one reply and one fault waiting, one post can have both,
   and a newer reply, a withdrawn reply or a post by the helper account leaves the fault alone. In MySQL
-  the unique key is the post and the kind; in the service's store it is the post and `fault`.
+  the unique key is the post and `isfault`, which MySQL works out from the kind, so one post can never
+  have two replies to send. In the service's store it is the post and `fault`.
 - The model is shown a waiting fault and says whether it stays (`keep_fault`). It is taken back when
   somebody in the thread finds the cause or passes it on.
 - The API never posts it. Send on a fault is refused with a 400. A volunteer marks it `Done`, or

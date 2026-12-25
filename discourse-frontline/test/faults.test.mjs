@@ -107,16 +107,15 @@ test('a question for the AI Support Helper that breaks the text rules is not rai
 
 test('a fault a volunteer has dealt with is shown to the model as settled, and is not shown as waiting', async () => {
   const sink = fakeSink()
-  const h = started([fault(), (args) => {
-    assert.match(args.user, /A volunteer has dealt with a fault you raised in this thread, reported in post 1:/)
-    assert.doesNotMatch(args.user, /A fault you raised is waiting/)
-    return NO_REPLY
-  }], sink)
+  const h = started([fault(), NO_REPLY], sink)
   await settled(h, 12)
   sink.deposit = async () => ({ id: 501, state: 'Done' })
   h.forum.add(post(2, { at: 20, author: 'Sam_Sample', text: 'Mine has started doing the same thing now.' }))
   await settled(h, 40)
   assert.equal(h.model.calls.length, 2)
+  // Checked out here: the pipeline would take a failure inside the stand-in model for a fault of its own.
+  assert.match(h.model.calls[1].user, /A volunteer has dealt with a fault you raised in this thread, reported in post 1:/)
+  assert.doesNotMatch(h.model.calls[1].user, /A fault you raised is waiting/)
   assert.deepEqual([h.suggestions()[0].state, h.suggestions()[0].remote_state], ['withdrawn', 'Done'])
 })
 
@@ -205,4 +204,70 @@ test('a thread that is still going keeps a waiting reply the model still wants',
 test('the prompt says to stay quiet once the moment has passed', () => {
   assert.match(SYSTEM, /The moment has passed/)
   assert.match(SYSTEM, /Compare the dates/)
+})
+
+test('closing a topic ends the waiting reply and not the fault', async () => {
+  const h = started([form({ fault: ASK })])
+  await settled(h, 12)
+  h.forum.add(post(2, { at: 20, author: 'Sam_Sample', text: 'It is doing it for me as well, on two communities.' }))
+  await settled(h, 22)
+  h.forum.topics[1] = { ...(await h.forum.topic(1)), closed: true }
+  await settled(h, 40)
+  assert.deepEqual(h.sink.withdrawals, [{ topicId: 1, reason: 'The topic is closed', only: 'reply' }])
+  assert.deepEqual(states(h).sort(), [['Fault', 'deposited'], ['Question', 'withdrawn']])
+})
+
+test('the daily limit for a topic counts looks, not cards', async () => {
+  const both = () => form({ fault: ASK })
+  const h = started([both(), both(), both()])
+  for (const n of [1, 2, 3, 4]) {
+    if (n > 1) h.forum.add(post(n, { at: n * 70, author: 'Sam_Sample', text: `It happened again just now, that is ${n} times today.` }))
+    const r = await settled(h, n * 70 + 12)
+    assert.equal(r.capped, n === 4 ? 1 : 0, `look ${n}`)
+  }
+  assert.equal(h.model.calls.length, 3)
+})
+
+test('a fault outlives the me-too post it was looked at for, and goes with the post that reports it', async () => {
+  const h = started([fault({ fault_post: 1 })])
+  h.forum.add(post(2, { at: 2, author: 'Sam_Sample', text: 'Me too, since this morning.' }))
+  await settled(h, 14)
+  h.forum.posts.splice(1, 1)
+  await settled(h, 60 * 26)
+  assert.equal(h.row(1002), undefined, 'the me-too post has been forgotten')
+  assert.deepEqual(states(h), [['Fault', 'deposited']])
+  h.forum.posts.splice(0, 1, post(9, { topicId: 7, postId: 7009, at: 60 * 40, text: 'Thanks!' }))
+  await settled(h, 60 * 52)
+  assert.deepEqual(states(h), [['Fault', 'withdrawn']])
+})
+
+test('a fault a volunteer dealt with is still remembered after a later one was taken back', async () => {
+  const sink = fakeSink()
+  const h = started([
+    fault(),
+    fault({ fault: 'Why does the member list jump to the top?' }),
+    NO_REPLY,
+    NO_REPLY,
+  ], sink)
+  await settled(h, 12)
+  const deposit = sink.deposit
+  let first = true
+  sink.deposit = async (p) => { if (first) { first = false; return { id: 501, state: 'Done' } } return deposit(p) }
+  for (const n of [2, 3, 4]) {
+    h.forum.add(post(n, { at: n * 70, author: 'Sam_Sample', text: `Here is something else I noticed, number ${n} on my list.` }))
+    if (n === 4) h.state.now += 24 * 60 * 60000
+    await settled(h, n === 4 ? n * 70 + 1440 : n * 70 + 12)
+  }
+  assert.equal(h.model.calls.length, 4)
+  assert.match(h.model.calls[3].user, /A volunteer has dealt with a fault you raised in this thread/)
+  assert.ok(h.model.calls[3].user.includes(ASK), 'it is the one that was dealt with')
+})
+
+test('a waiting reply is judged by the posts of an outage, not withdrawn before they are read', async () => {
+  const h = started([form(), { ...NO_REPLY, keep_waiting: true }])
+  await settled(h, 12)
+  h.forum.add(post(2, { at: 60 * 71, author: 'Sam_Sample', text: 'I would still like to know the answer to this one.' }))
+  await settled(h, 60 * 73)
+  assert.deepEqual(states(h), [['Question', 'deposited']])
+  assert.equal(h.sink.withdrawals.length, 0)
 })

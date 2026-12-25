@@ -68,8 +68,10 @@ return new class extends Migration
             $table->timestamp('created_at')->useCurrent();
             $table->timestamp('updated_at')->useCurrent()->useCurrentOnUpdate();
 
-            // One post can have both a reply and a fault.
-            $table->unique(['postid', 'kind'], 'forum_reply_suggestions_postid_kind_unique');
+            // One post can have a reply and a fault, and never two of either: two replies could both be sent.
+            // MySQL works this out from kind, so nothing can store the two out of step.
+            $table->boolean('isfault')->storedAs("`kind` = 'Fault'");
+            $table->unique(['postid', 'isfault'], 'forum_reply_suggestions_postid_isfault_unique');
             $table->index(['status', 'created_at'], 'forum_reply_suggestions_status_created');
             $table->index('topicid', 'forum_reply_suggestions_topicid');
             $table->index('created_at', 'forum_reply_suggestions_created_at');

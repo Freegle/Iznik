@@ -161,9 +161,10 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
   const botName = cfg.botUsername
 
   const tokensToday = () => db.prepare('SELECT COALESCE(SUM(input_tokens + cache_read + cache_write + output_tokens), 0) AS n FROM usage WHERE at >= ?').get(startOfToday()).n
+  // Looks that made something. One look can make a reply and a fault, and counts once.
   const draftsToday = (topicId) => (topicId == null
-    ? db.prepare('SELECT COUNT(*) AS n FROM suggestion WHERE created_at >= ?').get(startOfToday()).n
-    : db.prepare('SELECT COUNT(*) AS n FROM suggestion WHERE created_at >= ? AND topic_id = ?').get(startOfToday(), topicId).n)
+    ? db.prepare('SELECT COUNT(DISTINCT post_id) AS n FROM suggestion WHERE created_at >= ?').get(startOfToday()).n
+    : db.prepare('SELECT COUNT(DISTINCT post_id) AS n FROM suggestion WHERE created_at >= ? AND topic_id = ?').get(startOfToday(), topicId).n)
 
   /** Delete what is older than the retention window, and the cached poster answers with it. */
   function prune() {
@@ -285,7 +286,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     const topics = db.prepare(`
       SELECT DISTINCT topic_id, fault FROM suggestion s
       WHERE state IN ('held', 'deposited') AND post_id <= ?
-        AND NOT EXISTS (SELECT 1 FROM post p WHERE p.post_id = s.post_id)`).all(getKv(db, 'cursor', 0) ?? 0)
+        AND NOT EXISTS (SELECT 1 FROM post p WHERE p.post_id = s.post_id OR (s.fault = ${FAULT} AND p.topic_id = s.topic_id AND p.post_number = s.post_number))`).all(getKv(db, 'cursor', 0) ?? 0)
     for (const { topic_id: topicId, fault } of topics) await closeOpen(topicId, 'The post is no longer available', fault)
   }
 
@@ -545,7 +546,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       if (fresh.status === 'closed') {
         db.prepare("UPDATE post SET disposition = 'none', note = 'The topic is closed' WHERE id = ?").run(target.id)
         counts.none++
-        await closeOpen(topicId, 'The topic is closed')
+        await closeOpen(topicId, 'The topic is closed', REPLY)
         return null
       }
       target = fresh.target
@@ -574,8 +575,8 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     // The same for a fault: one that is waiting, or one a volunteer has dealt with or thrown away.
     const openFault = openOne.get(topicId, FAULT)
     if (openFault) ctx.openFault = { postNumber: openFault.post_number, text: openFault.body }
-    const settled = openFault ? null : newestAtFreegle.get(topicId, FAULT)
-    if (['Done', 'Discarded'].includes(settled?.remote_state)) ctx.settledFault = { postNumber: settled.post_number, text: settled.body, done: settled.remote_state === 'Done' }
+    const settled = openFault ? null : db.prepare("SELECT post_number, body, remote_state FROM suggestion WHERE topic_id = ? AND fault = ? AND remote_state IN ('Done', 'Discarded') ORDER BY created_at DESC, id DESC LIMIT 1").get(topicId, FAULT)
+    if (settled) ctx.settledFault = { postNumber: settled.post_number, text: settled.body, done: settled.remote_state === 'Done' }
     const tools = buildTools({ db, cfg, discourse, allowed, seen, live, now })
 
     let drafted
@@ -661,7 +662,6 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     await retryClosing()
     await closeAfterHelper()
     await closeForgotten()
-    await closeQuiet()
     expireHeld()
     await retryHeld(counts)
 
@@ -704,6 +704,9 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       counts.read++
       if (ownTopic !== null) await closeOpen(ownTopic, 'The helper account posted in the topic', REPLY)
     }
+
+    // After READ, so that posts made while this service was down count towards how quiet a thread is.
+    await closeQuiet()
 
     // LOOK
     const settledBefore = now().getTime() - cfg.settleMinutes * MINUTE

@@ -114,7 +114,7 @@ test('a topic that is closed gets no model run, and a suggestion waiting for it 
   assert.equal(h.model.calls.length, 1, 'only the first look')
   assert.equal(r.none, 1)
   assert.equal(h.disposition(1003), 'none')
-  assert.deepEqual(h.sink.withdrawals, [{ topicId: 1, reason: 'The topic is closed' }])
+  assert.deepEqual(h.sink.withdrawals, [{ topicId: 1, reason: 'The topic is closed', only: 'reply' }])
 })
 
 test('reading back says when its page limit stopped it, and only then', async () => {

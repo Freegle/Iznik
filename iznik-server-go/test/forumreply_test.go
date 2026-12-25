@@ -1843,3 +1843,16 @@ func TestForumReplySendAnywayNeedsARecentSuggestionWhenTheTopicCannotBeChecked(t
 	assert.Equal(t, "quiet", body["reason"])
 	assert.Equal(t, 0, s.f.postedCount())
 }
+
+func TestForumReplyAPostCanNeverHaveTwoReplies(t *testing.T) {
+	topic, post := frIDs()
+	frCleanupTopic(t, topic)
+	add := func(kind string) error {
+		return database.DBConn.Exec("INSERT INTO forum_reply_suggestions (topicid, postid, postnumber, lastpostnumber, topictitle, author, excerpt, quote, kind, suggestion) VALUES (?, ?, 1, 1, 't', 'A_B', 'e', 'q', ?, 's')", topic, post, kind).Error
+	}
+	require.NoError(t, add("Answer"))
+	require.NoError(t, add("Fault"))
+	for _, kind := range []string{"Question", "Escalate", "Answer", "Fault"} {
+		assert.Error(t, add(kind), "a second "+kind+" for one post could be sent as well as the first")
+	}
+}

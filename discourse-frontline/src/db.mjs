@@ -113,9 +113,9 @@ export function openDb(path) {
   // A store made before fault cards allowed one suggestion a post. The table is made again and refilled.
   const before = columns('suggestion')
   const rebuild = before.length > 0 && !before.includes('fault')
-  if (rebuild) db.exec('DROP INDEX IF EXISTS suggestion_topic; ALTER TABLE suggestion RENAME TO suggestion_before')
+  if (rebuild) db.exec('BEGIN IMMEDIATE; DROP INDEX IF EXISTS suggestion_topic; ALTER TABLE suggestion RENAME TO suggestion_before')
   db.exec(SCHEMA)
-  if (rebuild) db.exec(`INSERT INTO suggestion (${before.join(', ')}) SELECT ${before.join(', ')} FROM suggestion_before; DROP TABLE suggestion_before`)
+  if (rebuild) db.exec(`INSERT INTO suggestion (${before.join(', ')}) SELECT ${before.join(', ')} FROM suggestion_before; DROP TABLE suggestion_before; COMMIT`)
   // A store made before suggestions carried a reason gets the column.
   if (!columns('suggestion').includes('reason')) db.exec('ALTER TABLE suggestion ADD COLUMN reason TEXT')
   // A store made before posts carried the model's reason for staying quiet gets the column.
