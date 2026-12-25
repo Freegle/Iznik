@@ -110,7 +110,6 @@
           :userid="interestedInOthersUserId"
         />
         <RatingNudge />
-        <HostingAd />
         <!-- Height detection divs -->
         <div ref="mobileTallDetector" class="mobile-tall-detector" />
         <div ref="desktopTallDetector" class="desktop-tall-detector" />
@@ -162,9 +161,6 @@ const InterestedInOthersModal = defineAsyncComponent(
 )
 const RatingNudge = defineAsyncComponent(
   () => import('~/components/RatingNudge.vue')
-)
-const HostingAd = defineAsyncComponent(
-  () => import('~/components/HostingAd.vue')
 )
 const DeletedRestore = defineAsyncComponent(
   () => import('~/components/DeletedRestore.vue')
