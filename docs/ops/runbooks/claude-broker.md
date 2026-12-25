@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-25
 owner: Freegle dev team
 covers:
   - docker-compose.yml
