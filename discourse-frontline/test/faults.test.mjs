@@ -201,6 +201,12 @@ test('a thread that is still going keeps a waiting reply the model still wants',
   assert.deepEqual(states(h), [['Question', 'withdrawn']])
 })
 
+test('the prompt knows the forum is private, and never asks for members\' details to be taken out', () => {
+  assert.match(SYSTEM, /private to volunteers, so posts may hold members' names/)
+  assert.match(SYSTEM, /Do not repeat a full name, an email address or an id number in a reply/)
+  assert.doesNotMatch(SYSTEM, /editing them out|not to post personal details/)
+})
+
 test('the prompt says to stay quiet once the moment has passed', () => {
   assert.match(SYSTEM, /The moment has passed/)
   assert.match(SYSTEM, /Compare the dates/)

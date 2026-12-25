@@ -196,6 +196,7 @@ test('judge treats a fault raised with no reply as silence, and holds the fault 
   assert.match(judge({ reply: false, fault: true }, got({ outcome: 'none', fault: null }))[0], /wanted a fault raised/)
   assert.match(judge({ reply: false, faultMatch: /email/ }, got())[0], /fault lacks/)
   assert.deepEqual(judge({ reply: false }, got()), [], 'no expectation about faults, no complaint')
+  assert.match(judge({ reply: false, notesNotMatch: /editing/ }, got({ notes: 'Worth editing it out.' }))[0], /notes match/)
 })
 
 test('a replay records the fault beside the reply, and the case for a judge carries it', async () => {

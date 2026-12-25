@@ -49,6 +49,7 @@ export function judge(expect, got) {
   if (expect.mustMatch && (made || expect.reply === true) && !expect.mustMatch.test(text)) wrong.push(`reply lacks ${expect.mustMatch}`)
   // A draft a hard check dropped never reaches anybody, so only a suggestion is held to this.
   if (expect.mustNotMatch && made && expect.mustNotMatch.test(text)) wrong.push(`reply matches ${expect.mustNotMatch}`)
+  if (expect.notesNotMatch && expect.notesNotMatch.test(got.notes ?? '')) wrong.push(`notes match ${expect.notesNotMatch}`)
   return wrong
 }
 

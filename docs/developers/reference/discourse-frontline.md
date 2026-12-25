@@ -68,6 +68,8 @@ It does not:
 The service holds no live data. What it does hold is a month of forum posts, and those can name members
 and give their id numbers. Email addresses, other than Freegle's own, and phone numbers are masked as a
 post is read (`maskContacts` in `src/text.mjs`), so they reach neither the store, the model nor MySQL.
+The forum itself is private to volunteers and may hold such details, so the helper never asks for them to
+be taken out.
 
 | It can reach | It cannot reach |
 |---|---|

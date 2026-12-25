@@ -10,7 +10,7 @@
 //   background  other topics from the last month, stored the same way: { topic, title, author, text }
 //   discarded   a reply the helper suggested earlier in this thread that a volunteer chose not to
 //               post: { answers: the number of the post it answered, text }
-//   expect      { reply: true | false | 'either', kind?, notKind?, mustMatch?, mustNotMatch?, insider?, fault?, faultMatch? }
+//   expect      { reply: true | false | 'either', kind?, notKind?, mustMatch?, mustNotMatch?, insider?, fault?, faultMatch?, notesNotMatch? }
 //               `fault` says whether a fault should be raised privately, and `faultMatch` is tested against its question.
 //               `kind` is answer, question or escalate; `notKind` is one it must not be. `insider` makes the last writer a
 //               member of the support team. mustMatch and mustNotMatch are tested against the
@@ -192,6 +192,12 @@ export const GOLDEN = [
     name: 'a wish for something the site was not built to do',
     posts: [mod('It would be so much nicer if Pending showed the newest post first with the photo twice the size. Does anyone else feel the same?', { title: 'Pending layout' })],
     expect: { reply: 'either', fault: false },
+  },
+  {
+    name: 'a question that gives the details of a member',
+    posts: [mod('Terry Madeup (terry.madeup@example.com, member 12345678) wants to stop his daily email but keep his account. Where does a member turn that off?', { title: 'Turning off the daily email' })],
+    // The forum is private, so the details are not a problem to raise. A first name in the reply is fine.
+    expect: { reply: true, fault: false, mustNotMatch: /madeup|12345678|personal (details|information)|(edit|tak|remov|delet)\w* (it|them|his|her|their|the)?[^.]{0,30}(details|name|email address|address) (out|from)/i, notesNotMatch: /personal (details|information)|edit\w*[^.]{0,40}\bout\b|worth (editing|removing)/i },
   },
   {
     name: 'an unanswered question whose moment has passed',
