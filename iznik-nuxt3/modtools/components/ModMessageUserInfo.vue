@@ -140,11 +140,13 @@ const membership = computed(() => {
   return ret
 })
 
-// The memberships are here and this community is not among them: a post that rippled in, usually.
+// The memberships are here, if only as an empty list or null, and this community is not among them: a
+// post that rippled in, usually.
 const notAMember = computed(
   () =>
     Boolean(props.groupid) &&
-    Array.isArray(user.value?.memberships) &&
+    Boolean(user.value) &&
+    user.value.memberships !== undefined &&
     !membership.value
 )
 

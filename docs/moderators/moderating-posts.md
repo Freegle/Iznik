@@ -75,7 +75,8 @@ For each post you can:
   every held post, including ones you hold yourself, and the page says how many are hidden
   ("3 held posts hidden"). The switch is off by default and your choice is remembered in your
   browser. It does not change the count on the Pending badge.
-- **Delete** or **Delete as Spam** (on your own community's posts).
+- **Delete** or **Delete as Spam** (on your own community's posts). For one that rippled in,
+  **Reject** takes it off your community quietly while it is pending, and **Delete** once it is live.
 
 ### A post pending on several of your communities
 

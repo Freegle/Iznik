@@ -241,6 +241,17 @@ describe('ModMessageUserInfo', () => {
       )
     })
 
+    it.each([[[]], [null]])(
+      'says so for a poster who belongs to no community at all (%j)',
+      (memberships) => {
+        const wrapper = mountComponent(
+          { modinfo: true, groupid: 111 },
+          { memberships }
+        )
+        expect(wrapper.find('[data-testid="not-a-member"]').exists()).toBe(true)
+      }
+    )
+
     it('does not say so for a member, or before the memberships have loaded', () => {
       const member = mountComponent({ modinfo: true, groupid: 789 })
       expect(member.find('[data-testid="not-a-member"]').exists()).toBe(false)
