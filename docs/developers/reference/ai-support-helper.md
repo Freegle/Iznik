@@ -255,7 +255,7 @@ settings matter more than how fast any one tool is.
   answers 503 when no account is free, so that was a three-minute wait for an error. `agentEnv()`
   sets `CLAUDE_CODE_MAX_RETRIES=2` unless the environment already sets it, and the error comes back
   in seconds.
-- **A question can arrive ready written.** A fault card in Forum replies
+- **A question can arrive ready written.** A fault card in Discourse
   ([discourse-frontline.md](discourse-frontline.md#faults)) opens this tab with its question in the box
   (the `question` prop). Nothing is asked until a member is picked and the volunteer presses Analyze,
   and a conversation already on screen is left as it is.

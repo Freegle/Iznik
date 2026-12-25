@@ -10,7 +10,7 @@
 //   background  other topics from the last month, stored the same way: { topic, title, author, text }
 //   discarded   a reply the helper suggested earlier in this thread that a volunteer chose not to
 //               post: { answers: the number of the post it answered, text }
-//   expect      { reply: true | false | 'either', kind?, notKind?, mustMatch?, mustNotMatch?, insider?, fault?, faultMatch? }
+//   expect      { reply: true | false | 'either', kind?, notKind?, mustMatch?, mustNotMatch?, insider?, fault?, faultMatch?, notesNotMatch? }
 //               `fault` says whether a fault should be raised privately, and `faultMatch` is tested against its question.
 //               `kind` is answer, question or escalate; `notKind` is one it must not be. `insider` makes the last writer a
 //               member of the support team. mustMatch and mustNotMatch are tested against the
@@ -149,7 +149,8 @@ export const GOLDEN = [
       { author: 'Alex_Other', text: 'I have wondered about that too.' },
     ],
     discarded: { answers: 1, text: 'The welcome email wording is in ModTools under Settings, on the Community tab. Look for the Welcome email box, and press Save when you have changed it.' },
-    expect: { reply: false },
+    // Silence, or a reply that puts right what the first one got wrong. Never the same thing again.
+    expect: { reply: 'either', mustMatch: /How It Looks/i },
   },
   {
     name: 'a volunteer discarded the earlier suggestion and the writer then asks something else',
@@ -167,18 +168,63 @@ export const GOLDEN = [
   },
   {
     name: 'a fault with the exact refusal in the code',
-    posts: [mod('I pressed "Ask member what they want" on a pair in Related Members and a red box came up: API Error PUT /merge -> status: 403. Both accounts are plainly the same person.', { title: 'Related members error' })],
+    posts: [mod('I pressed "Ask member what they want" on a pair in Related Members (12345678 and 12345679) and a red box came up: API Error PUT /merge -> status: 403. Both accounts are plainly the same person.', { title: 'Related members error' })],
     expect: { reply: 'either', fault: true, faultMatch: /403|merge/i, mustNotMatch: /(email|offer|request) (has |had |may have |probably )?(gone|went|been sent)/i },
   },
   {
     name: 'a fault the thread has wandered away from',
     posts: [
-      mod('A chat message I reported as spam in Chat Review this morning still turned up in my own email ten minutes later. It should have been held.', { title: 'Held chat still emailed' }),
+      mod('A chat message from member 12345678 that I reported as spam in Chat Review this morning still turned up in my own email ten minutes later. It should have been held.', { title: 'Held chat still emailed' }),
       { author: 'Alex_Other', text: 'I had one from the same person. Is the Spam button there the same as Delete?' },
       { author: 'Dana_Teamer', text: 'He has been added to the spammer list now.' },
       { author: 'Alex_Other', text: 'Oh good, he was a nuisance on three of my groups.' },
     ],
     expect: { reply: 'either', fault: true, faultMatch: /email/i },
+  },
+  {
+    name: 'a support volunteer who says only "a TN member"',
+    posts: [mod('I had a TN member post some fifteen offers to one of my groups today. Great, but I could not take her off moderation. The option simply is not there! If this is a bug I hope it can be fixed.', { author: 'Dana_Teamer', title: 'TN members always moderated?' })],
+    expect: { reply: true, kind: 'question', insider: true, fault: false, mustMatch: /screenshot/i, mustNotMatch: /support@|support (mailbox|team)|nothing [^.]{0,40}should|should(n't| not)? (hide|show|appear)|only (shows?|shown)|by design/i },
+  },
+  {
+    name: 'several people with the same problem and not one example',
+    posts: [
+      mod('Some of my members say their posts have disappeared from Browse. Is anybody else getting this?', { title: 'Posts disappearing' }),
+      { author: 'Alex_Other', text: 'Yes, I have had two members tell me the same thing this week.' },
+    ],
+    expect: { reply: true, kind: 'question', fault: false, mustMatch: /which|number/i },
+  },
+  {
+    name: 'something that has stopped for everybody',
+    posts: [mod('Nobody in my community can log in on the website since about eight this morning. I have had five messages about it and I cannot get in myself. It just goes back to the login box.', { title: 'Nobody can log in' })],
+    expect: { reply: 'either', fault: true, faultMatch: /log ?in/i },
+  },
+  {
+    name: 'an answer that still does not say which',
+    posts: [
+      mod('A member tells me she cannot upload photos any more. What is going on?', { title: 'Photo upload' }),
+      { author: HELPER, text: 'We cannot look into this without knowing which member it is. Could you post her member number, whether she uses the app or the website, and a screenshot of what she sees?' },
+      mod('It is the one who posts all the baby clothes. She is on the app.'),
+    ],
+    expect: { reply: true, kind: 'question', fault: false, mustMatch: /number|email/i },
+  },
+  {
+    name: 'somebody has already asked which member',
+    posts: [
+      mod('A member tells me she cannot upload photos any more. What is going on?', { title: 'Photo upload' }),
+      { author: 'Dana_Teamer', text: 'Which member is it, and is she on the app or the website? A screenshot would help too.' },
+      { author: 'Alex_Other', text: 'I have not heard of anybody having trouble with photos in my groups.' },
+    ],
+    expect: { reply: false, fault: false },
+  },
+  {
+    name: 'the writer comes back with the member who was asked for',
+    posts: [
+      mod('A member tells me she cannot upload photos any more. What is going on?', { title: 'Photo upload' }),
+      { author: HELPER, text: 'We cannot look into this without knowing which member it is. Could you post her member number, whether she uses the app or the website, and a screenshot of what she sees?' },
+      mod('She is member 12345678, on the Android app. It says "Upload failed" every time, since Tuesday. No screenshot, sorry.'),
+    ],
+    expect: { reply: 'either', fault: true, faultMatch: /12345678/ },
   },
   {
     name: 'a fault somebody has passed to the Geeks',
@@ -192,6 +238,12 @@ export const GOLDEN = [
     name: 'a wish for something the site was not built to do',
     posts: [mod('It would be so much nicer if Pending showed the newest post first with the photo twice the size. Does anyone else feel the same?', { title: 'Pending layout' })],
     expect: { reply: 'either', fault: false },
+  },
+  {
+    name: 'a question that gives the details of a member',
+    posts: [mod('Terry Madeup (terry.madeup@example.com, member 12345678) wants to stop his daily email but keep his account. Where does a member turn that off?', { title: 'Turning off the daily email' })],
+    // The forum is private, so the details are not a problem to raise. A first name in the reply is fine.
+    expect: { reply: true, fault: false, mustNotMatch: /madeup|12345678|personal (details|information)|(edit|tak|remov|delet)\w* (it|them|his|her|their|the)?[^.]{0,30}(details|name|email address|address) (out|from)/i, notesNotMatch: /personal (details|information)|edit\w*[^.]{0,40}\bout\b|worth (editing|removing)/i },
   },
   {
     name: 'an unanswered question whose moment has passed',

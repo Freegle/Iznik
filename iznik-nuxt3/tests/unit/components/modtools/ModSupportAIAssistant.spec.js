@@ -280,7 +280,7 @@ describe('ModSupportAIAssistant', () => {
     })
   })
 
-  describe('a question from Forum replies', () => {
+  describe('a question from Discourse', () => {
     const ask = (text) => ({ question: { text } })
 
     it('waits for a member to be chosen, then is in the box ready to ask', async () => {

@@ -5,7 +5,7 @@ paths:
   - "iznik-nuxt3/modtools/components/ModSupportForumRepl*.vue"
 ---
 
-# Traps in the forum helper
+# Traps in the Discourse helper
 
 What it does is in
 [`docs/developers/reference/discourse-frontline.md`](../../docs/developers/reference/discourse-frontline.md).

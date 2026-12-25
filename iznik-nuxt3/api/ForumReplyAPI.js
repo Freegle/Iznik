@@ -1,6 +1,6 @@
 import BaseAPI from '@/api/BaseAPI'
 
-// Replies and faults suggested by the forum helper, for Support and Admin in ModTools.
+// Replies and faults suggested by the Discourse helper, for Support and Admin in ModTools.
 export default class ForumReplyAPI extends BaseAPI {
   // params: status ('Pending' or 'All'), before (id), limit.
   fetch(params) {

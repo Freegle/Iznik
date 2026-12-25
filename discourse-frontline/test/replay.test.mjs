@@ -148,7 +148,7 @@ test('cases pair each decision with the thread as seen and what came afterwards'
 })
 
 test('the golden set is about thirty made-up threads, each with an expectation', () => {
-  assert.ok(GOLDEN.length >= 24 && GOLDEN.length <= 34)
+  assert.ok(GOLDEN.length >= 24 && GOLDEN.length <= 44)
   assert.ok(GOLDEN.filter((s) => s.expect.fault === true).length >= 3, 'some threads report a fault')
   assert.ok(GOLDEN.filter((s) => s.expect.fault === false).length >= 10, 'most do not')
   assert.equal(new Set(GOLDEN.map((s) => s.name)).size, GOLDEN.length)
@@ -196,6 +196,7 @@ test('judge treats a fault raised with no reply as silence, and holds the fault 
   assert.match(judge({ reply: false, fault: true }, got({ outcome: 'none', fault: null }))[0], /wanted a fault raised/)
   assert.match(judge({ reply: false, faultMatch: /email/ }, got())[0], /fault lacks/)
   assert.deepEqual(judge({ reply: false }, got()), [], 'no expectation about faults, no complaint')
+  assert.match(judge({ reply: false, notesNotMatch: /editing/ }, got({ notes: 'Worth editing it out.' }))[0], /notes match/)
 })
 
 test('a replay records the fault beside the reply, and the case for a judge carries it', async () => {

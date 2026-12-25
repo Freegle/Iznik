@@ -19,7 +19,7 @@ const stubs = {
     props: ['suggestion', 'cansend'],
     emits: ['decided', 'ask'],
     template:
-      '<div class="reply" :data-cansend="cansend" @click="$emit(\'decided\', suggestion.id)" @dblclick="$emit(\'ask\', \'Why?\')">{{ suggestion.topictitle }}</div>',
+      '<div class="reply" :data-cansend="cansend" @click="$emit(\'decided\', suggestion.id)" @dblclick="$emit(\'ask\', \'Why?\')" @contextmenu="$emit(\'decided\', suggestion.id, true)">{{ suggestion.topictitle }}</div>',
   },
   'b-spinner': true,
   'b-button': {
@@ -72,8 +72,44 @@ describe('ModSupportForumReplies', () => {
   it('explains what it is', async () => {
     const w = await render()
     expect(words(w)).toContain(
-      'The forum helper reads new posts on the volunteer forum. It suggests replies, and points out faults that somebody should look into. Nothing is posted until you send it. Suggestions are kept for a month.'
+      'The Discourse helper reads new posts on Discourse. It suggests replies, and points out faults that somebody should look into. Nothing is posted until you send it. Suggestions are kept for a month.'
     )
+  })
+
+  it('takes a discarded card off the waiting list at once', async () => {
+    const w = await render({
+      suggestions: [suggestion(2), suggestion(1)],
+      pending: 2,
+    })
+    await w.findAll('.reply')[0].trigger('contextmenu')
+    expect(w.findAll('.reply').map((r) => r.text())).toEqual(['Topic 1'])
+    expect(w.emitted('count').at(-1)).toEqual([1])
+    await w.find('.reply').trigger('contextmenu')
+    expect(words(w)).toContain('Nothing is waiting.')
+  })
+
+  it('leaves a sent card where it is, so that its link can be followed', async () => {
+    const w = await render({ suggestions: [suggestion(1)], pending: 1 })
+    await w.find('.reply').trigger('click')
+    expect(w.findAll('.reply')).toHaveLength(1)
+    expect(w.emitted('count').at(-1)).toEqual([0])
+  })
+
+  it('keeps a discarded card in the Last month view, which shows what became of it', async () => {
+    const w = await render({ suggestions: [suggestion(1)], pending: 1 })
+    await w.find('[data-value="All"]').trigger('click')
+    await flushPromises()
+    await w.find('.reply').trigger('contextmenu')
+    expect(w.findAll('.reply')).toHaveLength(1)
+  })
+
+  it('fetches the next page when the last card on this one has gone', async () => {
+    const full = Array.from({ length: 50 }, (_, i) => suggestion(100 - i))
+    const w = await render({ suggestions: full, pending: 51 })
+    mockFetch.mockResolvedValue({ suggestions: [suggestion(7)], pending: 1 })
+    for (let i = 0; i < 50; i++) await w.find('.reply').trigger('contextmenu')
+    await flushPromises()
+    expect(w.findAll('.reply').map((r) => r.text())).toEqual(['Topic 7'])
   })
 
   it('passes a question for the AI Support Helper up to the page', async () => {
@@ -116,7 +152,7 @@ describe('ModSupportForumReplies', () => {
     const w = await render({ helper: { lastlap: '2026-12-09T10:00:00Z' } })
     const warn = w.find('[data-testid="forumreplies-stale"]')
     expect(warn.attributes('data-variant')).toBe('warning')
-    expect(warn.text()).toContain('The forum helper has not run since')
+    expect(warn.text()).toContain('The Discourse helper has not run since')
   })
 
   it("goes by when the API heard from the helper, not by the helper's own clock", async () => {
@@ -157,7 +193,7 @@ describe('ModSupportForumReplies', () => {
     const w = mount(ModSupportForumReplies, { global: { stubs } })
     await flushPromises()
     expect(w.find('[data-testid="forumreplies-error"]').text()).toBe(
-      'Forum replies are not available at the moment.'
+      'Discourse suggestions are not available at the moment.'
     )
     expect(w.find('[data-testid="forumreplies-empty"]').exists()).toBe(false)
     expect(w.find('[data-testid="forumreplies-stale"]').exists()).toBe(false)

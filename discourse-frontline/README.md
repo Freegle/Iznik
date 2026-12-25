@@ -1,7 +1,7 @@
 # discourse-frontline
 
 A helper for the volunteer forum. It reads new Discourse posts, and for the few that a reply
-would help, drafts one. The drafts appear in ModTools, in the **Forum replies** tab of the
+would help, drafts one. The drafts appear in ModTools, in the **Discourse** tab of the
 Support section. A support volunteer reads each one, changes it or throws it away, and sends it
 from there. Nothing is posted until a person says so, and this service has no way to post.
 

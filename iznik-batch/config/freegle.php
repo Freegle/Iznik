@@ -2104,10 +2104,10 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Forum helper
+    | Discourse helper
     |--------------------------------------------------------------------------
     |
-    | The forum helper drafts replies to forum posts for a person to review in ModTools Support. Its
+    | The Discourse helper drafts replies to forum posts for a person to review in ModTools Support. Its
     | suggestions are a work queue, not an archive: discourse:purge-suggestions deletes a row once it
     | is older than retention_days.
     |

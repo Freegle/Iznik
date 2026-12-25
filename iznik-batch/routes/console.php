@@ -733,7 +733,7 @@ Schedule::command('support:purge-runs')
     ->appendOutputTo(cronLog('support:purge-runs'))
     ->runInBackground();
 
-// Retention for the forum helper's drafted replies: rows older than the retention period (31 days)
+// Retention for the Discourse helper's drafted replies: rows older than the retention period (31 days)
 // are deleted. 02:50 is clear of the backup drain window.
 Schedule::command('discourse:purge-suggestions')
     ->dailyAt('02:50')

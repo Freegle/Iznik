@@ -1,9 +1,9 @@
 <template>
   <div class="p-2">
     <p class="text-muted small">
-      The forum helper reads new posts on the volunteer forum. It suggests
-      replies, and points out faults that somebody should look into. Nothing is
-      posted until you send it. Suggestions are kept for a month.
+      The Discourse helper reads new posts on Discourse. It suggests replies,
+      and points out faults that somebody should look into. Nothing is posted
+      until you send it. Suggestions are kept for a month.
     </p>
     <NoticeMessage
       v-if="loaded && !error && helperStale"
@@ -12,9 +12,9 @@
       data-testid="forumreplies-stale"
     >
       <template v-if="lastLap">
-        The forum helper has not run since {{ timeago(lastLap) }}.
+        The Discourse helper has not run since {{ timeago(lastLap) }}.
       </template>
-      <template v-else>The forum helper has not run yet.</template>
+      <template v-else>The Discourse helper has not run yet.</template>
     </NoticeMessage>
     <p
       v-else-if="loaded && !error && lastLap"
@@ -37,7 +37,7 @@
     </div>
 
     <NoticeMessage v-if="error" variant="info" data-testid="forumreplies-error">
-      Forum replies are not available at the moment.
+      Discourse suggestions are not available at the moment.
     </NoticeMessage>
     <div v-else-if="loading && !suggestions.length" class="text-center p-4">
       <b-spinner />
@@ -161,11 +161,16 @@ function reload() {
   load()
 }
 
-// A card was sent or discarded: the waiting count drops by one.
-function decided() {
+// A card was dealt with: the waiting count drops by one. One that was discarded or done leaves the waiting
+// list. One that was sent stays until the list is next loaded, because it holds the link to the reply.
+function decided(id, finished) {
   if (typeof pending.value === 'number' && pending.value > 0) {
     pending.value--
     emit('count', pending.value)
+  }
+  if (finished && filter.value === 'Pending') {
+    suggestions.value = suggestions.value.filter((s) => s.id !== id)
+    if (!suggestions.value.length && more.value) load()
   }
 }
 
