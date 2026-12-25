@@ -34,7 +34,7 @@ covers:
 # Suggested replies on the volunteer forum (discourse-frontline)
 
 A small service reads new posts on the volunteer forum and drafts a friendly, humble reply for a
-few of them. The drafts appear in ModTools, in the **Forum replies** tab of the Support page. A
+few of them. The drafts appear in ModTools, in the **Discourse** tab of the Support page. A
 support volunteer reads each one, edits it, and sends or discards it. How to run it and its
 settings are in [`discourse-frontline/README.md`](../../../discourse-frontline/README.md). This page
 explains how the pieces fit and what must not change.
@@ -68,6 +68,8 @@ It does not:
 The service holds no live data. What it does hold is a month of forum posts, and those can name members
 and give their id numbers. Email addresses, other than Freegle's own, and phone numbers are masked as a
 post is read (`maskContacts` in `src/text.mjs`), so they reach neither the store, the model nor MySQL.
+The forum itself is private to volunteers and may hold such details, so the helper never asks for them to
+be taken out.
 
 | It can reach | It cannot reach |
 |---|---|
@@ -151,7 +153,12 @@ still stops promptly on SIGTERM.
 ## Faults
 
 Nobody is certain to be reading the forum for faults, so the prompt does not assume that anybody is.
-When a thread reports something going wrong in Freegle, with enough to start looking, and nobody in it
+Volunteers often report a problem without saying which member or post it is ("a TN member"). Nobody can
+look into that, so the first reply is always a question. It asks which, and for everything else that is
+missing, in one go and with a screenshot if there is one. That goes for writers on the support side too.
+A fault is not raised until the thread has a particular example.
+
+When a thread reports something going wrong in Freegle, with an example to look at, and nobody in it
 has found the cause or passed it to the Geeks, the model raises a fault. It sets `fault` to a question
 that makes sense on its own, and `fault_post` to the post that reports it.
 

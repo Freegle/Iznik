@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 
-echo "=== Forum helper starting as $(id -un) ==="
+echo "=== Discourse helper starting as $(id -un) ==="
 
 # The model login has two modes, both through the same SDK call:
 #   subscription - CLAUDE_CODE_OAUTH_TOKEN, from `claude setup-token`. On live this is the

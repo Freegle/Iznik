@@ -2,7 +2,17 @@
   <b-container fluid class="bg-white">
     <b-card no-body class="mb-2">
       <b-card-body>
-        <h4>Escalated clearance conversations</h4>
+        <div class="d-flex flex-wrap justify-content-between gap-2">
+          <h4>Escalated clearance conversations</h4>
+          <b-button
+            variant="link"
+            class="p-0"
+            data-testid="helper-flow-open"
+            @click="showFlow = true"
+          >
+            How the Helper handles a conversation
+          </b-button>
+        </div>
         <p v-if="!rows.length" class="mt-2 fw-bold">
           No escalated clearance conversations.
         </p>
@@ -28,6 +38,7 @@
         </div>
       </b-card-body>
     </b-card>
+    <ModHelperFlowModal v-if="showFlow" @hidden="showFlow = false" />
   </b-container>
 </template>
 
@@ -39,6 +50,7 @@ const authStore = useAuthStore()
 const runtimeConfig = useRuntimeConfig()
 
 const rows = ref([])
+const showFlow = ref(false)
 
 onMounted(async () => {
   const apiBase = runtimeConfig.public.APIv2

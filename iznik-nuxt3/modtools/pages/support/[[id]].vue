@@ -112,11 +112,11 @@
             <ModSupportConcernKeywords />
           </b-tab>
 
-          <!-- Forum replies: the forum helper's suggested replies. Mounted on first open. -->
+          <!-- Discourse: the Discourse helper's suggested replies. Mounted on first open. -->
           <b-tab @click="onForumTab">
             <template #title>
               <h2 class="ms-2 me-2">
-                Forum replies
+                Discourse
                 <b-badge
                   v-if="forumPending"
                   variant="info"
@@ -190,7 +190,7 @@ const communitySubTab = ref(0)
 const apiInstance = api(useRuntimeConfig())
 const showForum = ref(false)
 const forumPending = ref(0)
-// A question handed over from Forum replies. A new object each time, so asking the same thing twice works.
+// A question handed over from Discourse. A new object each time, so asking the same thing twice works.
 const aiQuestion = ref(null)
 
 // Tab name to index mapping
@@ -200,6 +200,8 @@ const topTabMap = {
   message: 2,
   ai: 3,
   spam: 4,
+  discourse: 5,
+  // The tab's first name, in links already sent.
   forum: 5,
   lockdown: 6,
 }
@@ -258,7 +260,7 @@ onMounted(() => {
         onAITab()
       } else if (tabParam === 'spam') {
         onSpamTab()
-      } else if (tabParam === 'forum') {
+      } else if (tabParam === 'discourse' || tabParam === 'forum') {
         onForumTab()
       }
     })

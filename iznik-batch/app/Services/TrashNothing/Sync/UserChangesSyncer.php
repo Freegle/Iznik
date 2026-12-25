@@ -323,15 +323,17 @@ class UserChangesSyncer
      * member who renamed on TN and whose new aliases arrived before the change, and without it
      * their posts and mail keep the old username. Making an address preferred clears its bounce
      * state, as choosing a preferred address does anywhere. The account still holds the other
-     * username, which may be another member sharing it, so that is reported once a month for a
-     * person to split or tidy. Any other rename there is reported daily.
+     * username, which may be another member sharing it: see reportOtherUsername(). Any other rename
+     * there is reported daily.
+     *
+     * @return string 'already-right', 'applied' or 'blocked'
      */
-    private function applyUsername(User $user, string $newUsername, int $tnId): void
+    private function applyUsername(User $user, string $newUsername, int $tnId): string
     {
         $oldUsername = User::tnUsernameFromEmail($user->email_preferred ?? '');
 
         if ($oldUsername === null || $oldUsername === strtolower($newUsername)) {
-            return;
+            return 'already-right';
         }
 
         if ($this->holdsTwoUsernames($user)) {
@@ -340,24 +342,23 @@ class UserChangesSyncer
                 Log::info('TN-SYNC-TRACE [PREFERRED-CHANGE] fd_user_id=' . $user->id . ' old=' . $oldUsername . ' new=' . $newUsername);
                 $user->fullname = User::tnDisplayName($newUsername);
                 $user->addEmail($held, primary: 1, dryRun: $this->dryRun);
-                $this->loki->logEvent('tn-sync', 'user-preferred-username', [
-                    'user_id'      => $user->id,
-                    'old_username' => $oldUsername,
-                    'new_username' => $newUsername,
-                ]);
-
-                if (!$this->dryRun && Cache::add('tn-sync:preferred-moved:' . $user->id, true, now()->addDays(30)) && app()->bound('sentry')) {
-                    $this->reportToSentry('preferred-moved', "TN user {$tnId} on user {$user->id} now uses their username {$newUsername}; the account"
-                        . ' still holds another TN username: split it if that is another member, or remove the old addresses');
+                if (!$this->dryRun) {
+                    $this->loki->logEvent('tn-sync', 'user-preferred-username', [
+                        'user_id'      => $user->id,
+                        'old_username' => $oldUsername,
+                        'new_username' => $newUsername,
+                    ]);
                 }
 
-                return;
+                $this->reportOtherUsername($user, $newUsername, $tnId);
+
+                return 'applied';
             }
 
             $this->renameBlocked($user, $oldUsername, $newUsername, 'two-usernames',
                 "TN rename of user {$user->id} to {$newUsername} not applied: the account holds two TN usernames");
 
-            return;
+            return 'blocked';
         }
 
         // Each old address keeps whatever follows the username ("-g123@user.trashnothing.com"
@@ -376,7 +377,7 @@ class UserChangesSyncer
                 $this->renameBlocked($user, $oldUsername, $newUsername, 'invalid-address=' . $newEmail,
                     "TN rename of user {$user->id} to {$newEmail} is not a valid address");
 
-                return;
+                return 'blocked';
             }
         }
 
@@ -389,7 +390,7 @@ class UserChangesSyncer
                 $this->renameBlocked($user, $oldUsername, $newUsername, 'email-clash=' . $newEmail . ' held_by=' . $holder,
                     "TN rename of user {$user->id} to {$newEmail} clashes with user {$holder}");
 
-                return;
+                return 'blocked';
             }
         }
 
@@ -409,18 +410,48 @@ class UserChangesSyncer
                 'new_email' => $newEmail,
             ]);
         }
+
+        return 'applied';
+    }
+
+    /**
+     * The member now goes by one of the account's TN usernames, and it still holds another. That is
+     * their old one, or a second member's, so a person is told once a month, to split or tidy it.
+     * Not when TN shows one member behind them all: then it is a rename, and there is nothing to do.
+     */
+    private function reportOtherUsername(User $user, string $newUsername, int $tnId): void
+    {
+        if ($this->dryRun || !Cache::add('tn-sync:preferred-moved:' . $user->id, true, now()->addDays(30))) {
+            return;
+        }
+
+        $pictures = new TnProfilePicture($this->rateLimiter ?? app(TrashNothingRateLimiter::class));
+        $oneMember = $this->localTesting ? null : $pictures->oneMember($user->tnUsernames());
+        if ($oneMember === true) {
+            Log::info('TN-SYNC-TRACE [PREFERRED-CHANGE] fd_user_id=' . $user->id . ' other-username=same-member');
+
+            return;
+        }
+
+        if (app()->bound('sentry')) {
+            $this->reportToSentry('preferred-moved', "TN user {$tnId} on user {$user->id} now uses their username {$newUsername}; the account"
+                . ' still holds another TN username, ' . ($oneMember === false
+                    ? 'and TN shows another member behind it: split it'
+                    : 'and TN could not say whose it is: split it if that is another member, or remove the old addresses'));
+        }
     }
 
     /**
      * A rename that cannot be applied. Every change event for the member carries their
      * username, so the same rename is met again on each later event: it is logged each
-     * time and reported to Sentry once per member per day.
+     * time and reported to Sentry once per member per day. A dry run applies nothing, so it
+     * reports nothing.
      */
     private function renameBlocked(User $user, string $oldUsername, string $newUsername, string $why, string $report): void
     {
         Log::info('TN-SYNC-TRACE [NAME-CHANGE] fd_user_id=' . $user->id . ' old=' . $oldUsername . ' new=' . $newUsername . ' ' . $why);
 
-        if (Cache::add('tn-sync:rename-blocked:' . $user->id, true, now()->addDay()) && app()->bound('sentry')) {
+        if (!$this->dryRun && Cache::add('tn-sync:rename-blocked:' . $user->id, true, now()->addDay()) && app()->bound('sentry')) {
             // $why can name the address or account after an "=", which is not part of the kind.
             $this->reportToSentry('rename-' . strtok($why, '='), $report);
         }
@@ -640,6 +671,25 @@ class UserChangesSyncer
         $this->stampTnId($user, $tnId);
 
         return 'stamped';
+    }
+
+    /**
+     * Apply the username TN gives for this account's own TN user id, asked for at $askedAt. For
+     * TnUsernameChecker, because the feed does not tell us of every rename. Unlike sync(), it saves.
+     *
+     * @return string 'already-right', 'applied' or 'blocked'
+     */
+    public function applyCurrentUsername(User $user, string $username, \DateTimeInterface $askedAt): string
+    {
+        $outcome = $this->applyUsername($user, $username, (int) $user->tnuserid);
+        if ($outcome === 'applied' && !$this->dryRun) {
+            $user->save();
+
+            // A change made before TN answered is older than the answer, however late the feed is read.
+            $this->markApplied(self::FIELD_USERNAME, $user->id, $askedAt->format(\DateTimeInterface::ATOM));
+        }
+
+        return $outcome;
     }
 
     /**

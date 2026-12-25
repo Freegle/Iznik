@@ -388,14 +388,6 @@ Schedule::command('items:backfill-popularity')
     ->appendOutputTo(cronLog('items:backfill-popularity'))
     ->runInBackground();
 
-// Look at the web domains in active members' email addresses for the Krystal hosting ad. A few
-// hundred a night, one page fetch each, outside the backup drain window.
-Schedule::command('hosting:scan-domains --limit=300')
-    ->dailyAt('02:20')
-    ->withoutOverlapping(180)
-    ->appendOutputTo(cronLog('hosting:scan-domains'))
-    ->runInBackground();
-
 // Link accounts that gave the same mobile number or street address in chat, so they show up
 // in ModTools Related Members. Daily rather than hourly: nothing here is urgent, and a
 // duplicate account that has sat unnoticed for years does not need spotting within the hour.
@@ -741,7 +733,7 @@ Schedule::command('support:purge-runs')
     ->appendOutputTo(cronLog('support:purge-runs'))
     ->runInBackground();
 
-// Retention for the forum helper's drafted replies: rows older than the retention period (31 days)
+// Retention for the Discourse helper's drafted replies: rows older than the retention period (31 days)
 // are deleted. 02:50 is clear of the backup drain window.
 Schedule::command('discourse:purge-suggestions')
     ->dailyAt('02:50')
@@ -949,6 +941,16 @@ Schedule::command('tn:verify-chat-coverage')
     ->withoutOverlapping(60)
     ->when(fn () => (bool) config('freegle.trashnothing.ingest_chat_via_api', false))
     ->appendOutputTo(cronLog('tn:verify-chat-coverage'))
+    ->runInBackground();
+
+// Ask TN for the username of each member whose account holds two. The user-changes feed does not
+// mention every rename, so tn:sync alone leaves some members under a username they have given up. It
+// uses the public API, so it is gated on the switch that needs that key.
+Schedule::command('tn:check-usernames')
+    ->dailyAt('05:57')
+    ->withoutOverlapping(60)
+    ->when(fn () => (bool) config('freegle.trashnothing.ingest_posts_via_api', false))
+    ->appendOutputTo(cronLog('tn:check-usernames'))
     ->runInBackground();
 
 // Give a recent TN API post's poster the membership ingestion failed to write. Each repair is

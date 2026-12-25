@@ -1926,7 +1926,7 @@ class ContentCheckService
     // -------------------------------------------------------------------------
     // Per-group worry words — comma-separated list in groups.settings JSON
     // under the path $.spammers.worrywords (V1 WorryWords.php parity).
-    // Uses the same fuzzy matching as global concern keywords.
+    // This is where a community's own words live: ModTools edits them here.
     // -------------------------------------------------------------------------
 
     public function checkPerGroupWorryWords(string $subject, string $textbody, int $groupid, array $near = []): ?array
@@ -1943,16 +1943,17 @@ class ContentCheckService
         // Same whitelist cleaning as checkConcernKeywords: an allowed phrase
         // must neutralise per-group worry words too (the Go display path
         // applies Allowed removal to the combined global+group list).
-        $haystack = strtolower($this->removeAllowedKeywords($subject . ' ' . $textbody, $groupid));
+        $haystack = $this->removeAllowedKeywords(KeywordTextNormalizer::normalize($subject . ' ' . $textbody), $groupid);
 
         foreach ($words as $word) {
-            if ($word === '') {
+            $needle = KeywordTextNormalizer::normalize($word);
+            if ($needle === '') {
                 continue;
             }
-            if ($this->matchesFuzzy($haystack, $word)) {
+            if ($this->matchesWorryWord($haystack, $needle)) {
                 if (!empty($near)) {
-                    $withoutPlaces = $this->stripNearbyPlaceNames($haystack, strtolower($word), $near);
-                    if ($withoutPlaces !== $haystack && !$this->matchesFuzzy($withoutPlaces, $word)) {
+                    $withoutPlaces = $this->stripNearbyPlaceNames($haystack, $needle, $near);
+                    if ($withoutPlaces !== $haystack && !$this->matchesWorryWord($withoutPlaces, $needle)) {
                         continue;
                     }
                 }
@@ -1967,6 +1968,17 @@ class ContentCheckService
         }
 
         return null;
+    }
+
+    /**
+     * Both ways a Freegle-wide flag keyword can be matched. A moderator types a word and is not
+     * asked how to match it, and each way finds what the other misses: the fuzzy one "cats" and a
+     * misspelling, and the one as written the "cat" in "cat/dog", which the fuzzy one, comparing
+     * whole space-separated words, does not see. Both take text and word already normalised.
+     */
+    private function matchesWorryWord(string $haystack, string $needle): bool
+    {
+        return $this->matchesLiteral($haystack, $needle) || $this->matchesFuzzy($haystack, $needle);
     }
 
     // -------------------------------------------------------------------------

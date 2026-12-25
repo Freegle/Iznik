@@ -35,4 +35,5 @@ return [
     ['name' => 'outcome-taker-preselect', 'cleanup_pr' => 'https://github.com/Freegle/Iznik/pull/2155'],
     ['name' => 'reply-collect-chips', 'cleanup_pr' => 'https://github.com/Freegle/Iznik/pull/2155'],
     ['name' => 'mobile-web-app-interstitial', 'cleanup_pr' => 'https://github.com/Freegle/Iznik/pull/2155'],
+    ['name' => 'krystal-hosting-ad', 'cleanup_pr' => 'https://github.com/Freegle/Iznik/pull/2173'],
 ];

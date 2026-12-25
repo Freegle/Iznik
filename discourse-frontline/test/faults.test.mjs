@@ -201,6 +201,20 @@ test('a thread that is still going keeps a waiting reply the model still wants',
   assert.deepEqual(states(h), [['Question', 'withdrawn']])
 })
 
+test('the prompt knows the forum is private, and never asks for members\' details to be taken out', () => {
+  assert.match(SYSTEM, /private to volunteers, so posts may hold members' names/)
+  assert.match(SYSTEM, /Do not repeat a full name, an email address or an id number in a reply/)
+  assert.doesNotMatch(SYSTEM, /editing them out|not to post personal details/)
+})
+
+test('the prompt asks which, for everything at once, of anybody, before it raises a fault', () => {
+  assert.match(SYSTEM, /"a TN member"/)
+  assert.match(SYSTEM, /ask which/i)
+  assert.match(SYSTEM, /a screenshot/)
+  assert.match(SYSTEM, /whoever wrote it, however experienced, and on the support side too/)
+  assert.doesNotMatch(SYSTEM, /Two at most, never three|ask for the one thing that matters most/)
+})
+
 test('the prompt says to stay quiet once the moment has passed', () => {
   assert.match(SYSTEM, /The moment has passed/)
   assert.match(SYSTEM, /Compare the dates/)
@@ -270,4 +284,14 @@ test('a waiting reply is judged by the posts of an outage, not withdrawn before 
   await settled(h, 60 * 73)
   assert.deepEqual(states(h), [['Question', 'deposited']])
   assert.equal(h.sink.withdrawals.length, 0)
+})
+
+test('the helper is told to ask after a fault was thrown away only until it has had a go at asking', () => {
+  const ctx = (over) => buildUserMessage({ post: { author: 'Sam', topicTitle: 'T', text: 'Same here.' }, category: 'Tech', thread: [], supportAddress: 's@ilovefreegle.org', now: Date.UTC(2026, 11, 9), settledFault: { postNumber: 1, text: ASK, done: false }, ...over })
+  const told = /ask for that now, in a reply that answers post 1/
+  assert.match(ctx({}), told)
+  assert.doesNotMatch(ctx({ settledFault: { postNumber: 1, text: ASK, done: true } }), told, 'a volunteer dealt with it')
+  assert.doesNotMatch(ctx({ helperReplies: 1 }), told, 'the helper has already posted here')
+  assert.doesNotMatch(ctx({ openSuggestion: { postNumber: 1, text: 'Which member was it?' } }), told, 'its question is waiting to be sent')
+  assert.doesNotMatch(ctx({ discardedSuggestion: { postNumber: 1, text: 'Which member was it?' } }), told, 'a volunteer did not want its question')
 })
