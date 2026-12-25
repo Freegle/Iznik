@@ -634,10 +634,10 @@ moderated and would hold the poster's posts:
 
 - **Unaddressed:** an **implicit** membership (`implicit = 1`, `added_origin =
   'tn_unaddressed'`) with mail off (`emailfrequency`, `eventsallowed` and `volunteeringallowed`
-  all 0). A ripple join copies the poster's settings from their home group instead, but a ripple
-  poster is told by the intro mail and a TN poster is told nothing; digests already skip TN
+  all 0), because the poster is told nothing; digests already skip TN
   users, and the events and volunteering roundups would otherwise mail them from a group they
-  never chose. The join log is `TrashNothing unaddressed`, made by nobody.
+  never chose. When the post ripples they are joined to the communities it reaches in the same
+  quiet way, with no intro mail ([rippling-algorithm.md](rippling-algorithm.md)). The join log is `TrashNothing unaddressed`, made by nobody.
 - **Addressed:** an ordinary one (`added_origin = 'partner'`) with the column's mail defaults,
   the same as TN's own partner add, logged `via partner` by the member.
 
@@ -645,7 +645,8 @@ Both write a `memberships_history` row with the same origin, in one transaction 
 membership and the log. `memberships:process` sends no per-group welcome for a
 `tn_unaddressed` row and leaves those joins out of the "seen on many groups" check, as it does
 for a ripple join; birthday appeals, the volunteers named in the onboarding tips and the story feeds leave out
-`implicit = 1` memberships. Freegle's own mailings, the Stories newsletter, the engage mails
+`implicit = 1` memberships, and a TrashNothing member is asked for their story only as a member of a community
+they chose (`User::choseAnyOf`). Freegle's own mailings, the Stories newsletter, the engage mails
 and Community News, leave out TrashNothing members altogether, whatever memberships they hold
 (`User::scopeNotTrashNothing`, `User::isTrashNothingAccount`). A moderator cannot add a
 TrashNothing member through `PUT /memberships`: they join through TrashNothing, and the add would

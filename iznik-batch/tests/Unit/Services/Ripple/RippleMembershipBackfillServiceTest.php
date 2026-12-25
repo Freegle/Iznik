@@ -56,6 +56,26 @@ class RippleMembershipBackfillServiceTest extends TestCase
         );
     }
 
+    /** A TrashNothing poster is told about rippling only if they chose a community they posted on. */
+    public function test_the_intro_goes_to_a_tn_poster_only_when_they_chose_the_community_they_posted_on(): void
+    {
+        foreach ([[1, 0], [0, 1]] as [$implicit, $intros]) {
+            [$userId] = $this->seedPreMitigationRippledMember();
+            DB::table('users')->where('id', $userId)->update(['tnuserid' => $userId]);
+            $home = $this->createTestGroup();
+            $this->createTestMessage(\App\Models\User::find($userId), $home);
+            DB::table('memberships')->insert([
+                'userid' => $userId, 'groupid' => $home->id, 'role' => Membership::ROLE_MEMBER,
+                'collection' => Membership::COLLECTION_APPROVED, 'implicit' => $implicit, 'added' => now(),
+            ]);
+
+            $stats = $this->service()->backfill($userId, 0, send: true);
+
+            $this->assertSame(1, $stats['memberships'], 'the membership is still put right');
+            $this->assertSame($intros, $stats['intros'], $implicit ? 'never chose it' : 'chose it');
+        }
+    }
+
     public function test_send_flags_downgrades_and_sends_intro_once(): void
     {
         [$userId, $groupId] = $this->seedPreMitigationRippledMember();

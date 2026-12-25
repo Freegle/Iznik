@@ -74,8 +74,10 @@ class StoriesAskService
                 ]);
             }
 
-            // Only send if user is a member of at least one Freegle group with stories enabled
-            $storiesEnabled = DB::table('memberships')
+            // Only send if user is a member of at least one Freegle group with stories enabled. For a
+            // TrashNothing member it has to be one they chose (User::choseAnyOf), not one their post was
+            // placed on or rippled into.
+            $storiesGroups = DB::table('memberships')
                 ->join('groups', 'groups.id', '=', 'memberships.groupid')
                 ->where('memberships.userid', $userId)
                 ->where('groups.type', Group::TYPE_FREEGLE)
@@ -88,9 +90,9 @@ class StoriesAskService
                     $q->whereNull('groups.settings')
                         ->orWhereRaw("COALESCE(JSON_EXTRACT(groups.settings, '$.stories'), 1) != 0");
                 })
-                ->exists();
+                ->pluck('groups.id');
 
-            if (!$storiesEnabled) {
+            if ($storiesGroups->isEmpty() || !\App\Models\User::find($userId)?->choseAnyOf($storiesGroups)) {
                 continue;
             }
 
