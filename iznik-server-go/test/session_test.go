@@ -338,8 +338,8 @@ func TestGetSessionSupporterIgnoresHiddenBadge(t *testing.T) {
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	_, token := CreateTestSession(t, userID)
 
-	db.Exec("INSERT INTO microactions (actiontype, userid, version, comments, timestamp, score_negative) VALUES ('Invite', ?, 4, 'Test', NOW(), 0)", userID)
-	db.Exec("UPDATE users SET settings = JSON_OBJECT('hidesupporter', true) WHERE id = ?", userID)
+	assert.NoError(t, db.Exec("INSERT INTO microactions (actiontype, userid, version, comments, timestamp, score_negative) VALUES ('Invite', ?, 4, 'Test', NOW(), 0)", userID).Error)
+	assert.NoError(t, db.Exec("UPDATE users SET settings = JSON_OBJECT('hidesupporter', true) WHERE id = ?", userID).Error)
 
 	resp, _ := getApp().Test(httptest.NewRequest("GET", "/api/session?jwt="+token, nil))
 	assert.Equal(t, 200, resp.StatusCode)
