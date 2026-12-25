@@ -505,6 +505,15 @@ class SendAdminCommand extends Command
                 continue;
             }
 
+            // Filter: a TrashNothing member who uses an address of their own here hears from a community
+            // only if they chose it, however essential the ADMIN. The same test stops its moderators
+            // writing to them. Rippling and TrashNothing put them on others.
+            if (!$user->modsMayContact((int) $admin->groupid)) {
+                $stats['skipped_not_chosen']++;
+
+                continue;
+            }
+
             // Filter: skip simplemail=None for non-essential admins.
             if (!$admin->essential && $user->getSimpleMail() === User::SIMPLE_MAIL_NONE) {
                 $stats['skipped_simplemail']++;

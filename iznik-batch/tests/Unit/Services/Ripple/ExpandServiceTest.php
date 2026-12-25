@@ -3111,6 +3111,7 @@ class ExpandServiceTest extends TestCase
             'no intro mail'
         );
         $this->assertFalse(User::find($posterId)->modsMayContact($groupB->id), 'and the moderators may not write to them');
+        $this->assertSame(0, DB::table('rippling_reach_member_pending')->where('userid', $posterId)->count(), 'nor queued for reach mail');
     }
 
     /** Their other memberships say nothing about this one: a chosen one on daily mail does not start mail here. */

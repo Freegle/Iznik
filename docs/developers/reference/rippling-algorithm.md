@@ -790,6 +790,7 @@ the communities they posted on, which is the test that already stops moderators 
 
 - all mail for the new membership is off, whatever they have set on a community elsewhere;
 - they are not sent the intro email, by the engine or by `ripple:backfill-memberships`;
+- an ADMIN of that community does not go to them, an essential one included (`SendAdminCommand`);
 - the posting status is `DEFAULT` and not blank, as on the community where the post was placed. Blank reads as
   moderated, and would hold the next post placed there.
 

@@ -2400,7 +2400,9 @@ class ExpandService
             // keeps the join quiet: all mail off whatever they have set elsewhere, and no intro mail.
             // Their posting status is DEFAULT and not blank, as where the post was placed
             // (GroupPostIngestionService::writeMembership): blank reads as moderated, and would hold
-            // the next post placed on this community.
+            // the next post placed on this community. One who did choose is left as any ripple join is.
+            // With no home community left on the post, or no membership of it, they count as not having
+            // chosen, which is the quieter mistake.
             $chose = true;
             if ($targets !== []) {
                 $poster = User::find($posterId);
@@ -2438,8 +2440,11 @@ class ExpandService
                     $addedThisCall++;
                     $stats['memberships_added'] = ($stats['memberships_added'] ?? 0) + 1;
                     // A rippled-in membership is a join like any other for reach mail: the
-                    // poster may now be inside the reach of other posts on this group.
-                    ReachMemberQueueService::enqueue((int) $posterId, ReachMemberQueueService::REASON_JOINED);
+                    // poster may now be inside the reach of other posts on this group. Not a quiet one,
+                    // which is sent none.
+                    if ($chose) {
+                        ReachMemberQueueService::enqueue((int) $posterId, ReachMemberQueueService::REASON_JOINED);
+                    }
                     // memberships_history with rippled=1: abuse detection still runs (processingrequired=1),
                     // but MembershipsProcessingService reads rippled to SUPPRESS the per-group welcome -
                     // a single bundled intro email (RippleIntroMail) is sent below instead.

@@ -118,7 +118,8 @@ class RippleMembershipBackfillService
                 $user = User::find($uid);
                 // The same test as the live path: a TrashNothing poster hears about rippling only if they
                 // chose a community they posted on.
-                if ($user && $user->email_preferred && $user->choseAnyOf($this->communitiesPostedOn($uid))) {
+                if ($user && $user->email_preferred
+                    && (!$user->isTrashNothingAccount() || $user->choseAnyOf($this->communitiesPostedOn($uid)))) {
                     $stats['intros']++;
                     if ($send) {
                         $this->sendIntro($user);
