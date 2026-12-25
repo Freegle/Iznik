@@ -100,6 +100,7 @@
             <ModSupportAIAssistant
               v-if="showAIAssistant"
               :key="'aiassistant-' + aiAssistantBump"
+              :question="aiQuestion"
             />
           </b-tab>
 
@@ -109,6 +110,28 @@
               <h2 class="ms-2 me-2">Spam</h2>
             </template>
             <ModSupportConcernKeywords />
+          </b-tab>
+
+          <!-- Forum replies: the forum helper's suggested replies. Mounted on first open. -->
+          <b-tab @click="onForumTab">
+            <template #title>
+              <h2 class="ms-2 me-2">
+                Forum replies
+                <b-badge
+                  v-if="forumPending"
+                  variant="info"
+                  class="ms-1"
+                  data-testid="forum-tab-count"
+                >
+                  {{ forumPending }}
+                </b-badge>
+              </h2>
+            </template>
+            <ModSupportForumReplies
+              v-if="showForum"
+              @count="forumPending = $event"
+              @ask="askAIAssistant"
+            />
           </b-tab>
 
           <!-- Lockdown Tab: in red - see plans/active/2026-09-27-lockdown-switch.md
@@ -140,6 +163,7 @@ import { useChatStore } from '~/stores/chat'
 import { useMessageStore } from '~/stores/message'
 import { useLockdownStore } from '~/stores/lockdown'
 import { useMe } from '~/composables/useMe'
+import api from '~/api'
 
 // Stores
 const chatStore = useChatStore()
@@ -163,6 +187,11 @@ const id = ref('id' in route.params ? parseInt(route.params.id) : 0)
 const showAIAssistant = ref(false)
 const aiAssistantBump = ref(0)
 const communitySubTab = ref(0)
+const apiInstance = api(useRuntimeConfig())
+const showForum = ref(false)
+const forumPending = ref(0)
+// A question handed over from Forum replies. A new object each time, so asking the same thing twice works.
+const aiQuestion = ref(null)
 
 // Tab name to index mapping
 const topTabMap = {
@@ -171,7 +200,8 @@ const topTabMap = {
   message: 2,
   ai: 3,
   spam: 4,
-  lockdown: 5,
+  forum: 5,
+  lockdown: 6,
 }
 
 // Support Tools opens on Lockdown while a lockdown is on, or when the link asks for it
@@ -203,6 +233,8 @@ messageStore.clear()
 
 // Lifecycle
 onMounted(() => {
+  fetchForumCount()
+
   // Handle tab query parameter after component is mounted.
   const tabParam = route.query.tab
   const subTabParam = route.query.subtab
@@ -226,6 +258,8 @@ onMounted(() => {
         onAITab()
       } else if (tabParam === 'spam') {
         onSpamTab()
+      } else if (tabParam === 'forum') {
+        onForumTab()
       }
     })
   }
@@ -312,6 +346,27 @@ function onAIAssistantTab() {
 }
 
 function onSpamTab() {}
+
+function onForumTab() {
+  // Mount on first open and leave it mounted.
+  showForum.value = true
+}
+
+function askAIAssistant(text) {
+  aiQuestion.value = { text }
+  activeTab.value = topTabMap.ai
+  onAITab()
+}
+
+// The number waiting, for the badge on the tab. No badge if it cannot be had.
+async function fetchForumCount() {
+  try {
+    const ret = await apiInstance.forumreply.count()
+    if (typeof ret?.pending === 'number') forumPending.value = ret.pending
+  } catch (e) {
+    // Leave the badge off.
+  }
+}
 </script>
 
 <style scoped>

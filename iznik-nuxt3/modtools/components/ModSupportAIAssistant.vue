@@ -139,6 +139,22 @@
       </div>
     </div>
 
+    <NoticeMessage
+      v-if="forumQuestion"
+      variant="info"
+      class="m-3 mb-0"
+      data-testid="ai-forum-question"
+    >
+      <template v-if="selectedUser">
+        The question from Forum replies is in the box. Check that this is the
+        right member before you ask it.
+      </template>
+      <template v-else>
+        The question from Forum replies is ready. Choose the member it is about,
+        or whoever reported it.
+      </template>
+    </NoticeMessage>
+
     <!-- Member selection (mandatory) -->
     <div v-if="!selectedUser" class="log-analysis-step p-3">
       <h6>Select a member to investigate</h6>
@@ -559,7 +575,7 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, watch } from 'vue'
 import { marked } from 'marked'
 import DOMPurify from 'isomorphic-dompurify'
 import { useUserStore } from '~/stores/user'
@@ -570,6 +586,14 @@ import {
   forHelper,
   MAX_SCREENSHOTS,
 } from '~/modtools/composables/useSupportScreenshots'
+
+const props = defineProps({
+  // {text}: a question to put in the box, ready to ask once a member is chosen.
+  question: {
+    type: Object,
+    default: null,
+  },
+})
 
 // AI support helper for Claude integration. Talks directly to the log
 // analysis endpoint - the backend has its own moderator/admin auth and
@@ -619,6 +643,18 @@ const deviceError = ref('')
 
 // Query input
 const query = ref('')
+// A question handed over from Forum replies that has not been asked yet. It goes in the box, and the
+// member and any conversation stay as they are.
+const forumQuestion = ref('')
+watch(
+  () => props.question,
+  (q) => {
+    if (!q?.text) return
+    forumQuestion.value = q.text
+    query.value = q.text
+  },
+  { immediate: true }
+)
 const {
   screenshots,
   screenshotError,
@@ -739,7 +775,7 @@ function changeUser() {
   // conversation, and any session/debug state tied to it.
   selectedUser.value = null
   messages.value = []
-  query.value = ''
+  query.value = forumQuestion.value
   claudeSessionId.value = null
   transcript.value = []
   activity.value = null
@@ -928,6 +964,7 @@ async function submitQuery() {
 
   const queryText = query.value
   query.value = ''
+  forumQuestion.value = ''
   const attached = takeScreenshots()
 
   messages.value.push({

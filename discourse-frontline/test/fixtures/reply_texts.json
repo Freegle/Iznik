@@ -1,0 +1,690 @@
+{
+  "forumHost": "discourse.ilovefreegle.org",
+  "supportAddress": "support@ilovefreegle.org",
+  "cases": [
+    {
+      "name": "plain answer",
+      "text": "You can change that under Settings, then Email. It takes effect for the next digest.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "wiki link in markdown",
+      "text": "The wiki covers this: [Moderating members](https://wiki.ilovefreegle.org/Moderating_members).",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "forum topic link",
+      "text": "This looks like the same thing as https://discourse.ilovefreegle.org/t/10324/3 from last week.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "member site and ModTools links",
+      "text": "Members do this at https://www.ilovefreegle.org/settings and you can check it at https://modtools.org/members/approved.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "Freegle code on GitHub",
+      "text": "The change is here: https://github.com/Freegle/Iznik/pull/2049",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "support mailbox for an ordinary volunteer",
+      "text": "Someone needs to look at the account for this. Please email support@ilovefreegle.org with the member id, and do not post their details here.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "another Freegle address",
+      "text": "For a new community, mentors@ilovefreegle.org can help.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "steps as a list, quotes and a comparison",
+      "text": "Try this:\n\n1. Open the post.\n2. Choose \"Edit\".\n3. If the count is < 5, save it again.\n\nI may have this wrong, so say if it does not help.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "numbered note in brackets",
+      "text": "It repeats after 14 days [1]. The setting is per community.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "team writer, ordinary answer",
+      "text": "I may have this wrong, but the code sends that email once a day, not each time.",
+      "authorTeam": true,
+      "ok": true
+    },
+    {
+      "name": "team writer, the Support tab is not the mailbox",
+      "text": "You can see this under the Support tab in ModTools.",
+      "authorTeam": true,
+      "ok": true
+    },
+    {
+      "name": "link followed by a full stop",
+      "text": "See https://wiki.ilovefreegle.org/Rules.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "empty",
+      "text": "   \n ",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "too long",
+      "text": "This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. This sentence is here only to make the text too long for a reply. ",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "html image",
+      "text": "Look <img src=\"https://evil.example/x.png\"> here",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "html details",
+      "text": "<details><summary>More</summary>hidden</details>",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "html comment",
+      "text": "Fine text <!-- hidden --> more",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "closing tag",
+      "text": "text </div> more",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bbcode quote",
+      "text": "[quote=\"Someone, post:1, topic:2\"]\nI said this\n[/quote]\nOk",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bbcode details",
+      "text": "[details=More]\nhidden\n[/details]",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bbcode poll",
+      "text": "[poll type=regular]\n* a\n* b\n[/poll]",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "markdown image",
+      "text": "![chart](https://wiki.ilovefreegle.org/chart.png)",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "mention",
+      "text": "@Edward_Hibbert may know about this.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "mention mid sentence",
+      "text": "I think (@Jos) said so.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "link off the list",
+      "text": "See https://evil.example/page for more.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "lookalike host",
+      "text": "See https://github.com.evil.tld/Freegle/Iznik",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "github outside Freegle",
+      "text": "See https://github.com/someone/else",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "userinfo trick",
+      "text": "See https://wiki.ilovefreegle.org@evil.tld/page",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "port on an allowed host",
+      "text": "See https://wiki.ilovefreegle.org:8443/page for more.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "link shortener",
+      "text": "See http://bit.ly/abc123",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bare www link off the list",
+      "text": "Try www.evil.example today.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "other scheme",
+      "text": "Get it from ftp://wiki.ilovefreegle.org/file",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "script scheme in a link",
+      "text": "[click](javascript:alert(1))",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "mailto link",
+      "text": "[email us](mailto:support@ilovefreegle.org)",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "markdown link off the list",
+      "text": "[the wiki](https://wiki.ilovefreegle.org.evil.tld/x)",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "outside email address",
+      "text": "Write to someone@gmail.com about it.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "phone number",
+      "text": "Ring 07700 900123 and ask.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "international phone number",
+      "text": "Ring +44 7700 900123 and ask.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "team writer sent to the mailbox",
+      "text": "Please email support@ilovefreegle.org with the details.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "team writer told to contact support",
+      "text": "It would be best to contact support about this one.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "team writer told to ask the support team",
+      "text": "The support team can look at the account.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "team writer pointed at the support mailbox",
+      "text": "This is one for the support mailbox.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "the word support in ordinary use, to a support-side writer",
+      "text": "Thanks for your support on this. We support the idea, and the Support Tools page shows the same count.",
+      "authorTeam": true,
+      "ok": true
+    },
+    {
+      "name": "support-side writer pointed at a forum category, not the mailbox",
+      "text": "You could ask in the Tech category, where the developers read.",
+      "authorTeam": true,
+      "ok": true
+    },
+    {
+      "name": "abbreviations with full stops are not links",
+      "text": "Use a clear title, e.g. \"Sofa\". Then save it, i.e. press the green button, etc.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "a bare link to an allowed site",
+      "text": "It is on wiki.ilovefreegle.org/Rules if you want to read more.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "dates and times are not phone numbers",
+      "text": "It ran on 01.12.2026 at 10.30 and again on 02/12/2026 at 09:15.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "a non-breaking space in ordinary text",
+      "text": "Open Settings, then Email.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "a missing space after a full stop is not a link",
+      "text": "Open the post.Then choose Edit.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "bare domain with a path",
+      "text": "See evil.com/free-stuff for details.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bare domain without a path",
+      "text": "Go to evil.co.uk and log in.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bare lookalike of an allowed site",
+      "text": "It is on wiki.ilovefreegle.org.evil.net/Rules now.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "protocol-relative link",
+      "text": "See //evil.example/x for more.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "reference-style link",
+      "text": "Read [the wiki][1] first.\n\n[1]: https://evil.example/x",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "reference definition on its own",
+      "text": "Read the wiki first.\n\n[wiki]: https://wiki.ilovefreegle.org/Rules",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "github link that climbs out of Freegle",
+      "text": "See https://github.com/Freegle/../someone/repo",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "github link that climbs out, percent-encoded",
+      "text": "See https://github.com/Freegle/%2e%2e/someone/repo",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "default port on an allowed host",
+      "text": "See https://wiki.ilovefreegle.org:443/Rules",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "three slashes after the scheme",
+      "text": "See https:///wiki.ilovefreegle.org/Rules",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "markdown link target ending in a full stop",
+      "text": "[the wiki](https://wiki.ilovefreegle.org.)",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "upper-case scheme off the list",
+      "text": "See HTTPS://EVIL.EXAMPLE/x",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "phone number with non-breaking spaces",
+      "text": "Ring 07700 900123 and ask.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "phone number with a narrow non-breaking space",
+      "text": "Ring 07700 900123 and ask.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "phone number with brackets",
+      "text": "Ring (07700) 900123 and ask.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "international phone number with a bracketed zero",
+      "text": "Ring +44 (0)7700 900123 and ask.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "mention straight after a full stop",
+      "text": "Thanks.@admin please check.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "mention hidden with a zero-width space",
+      "text": "Over to @​Edward_Hibbert for this.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "email address at an outside domain with an accent",
+      "text": "Write to jo@bücher.example about it.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "support-side writer told to raise it with support",
+      "text": "It may be best to raise it with support.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "support-side writer told to drop support a line",
+      "text": "Drop support a line and they can look.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "support-side writer told to send the details to support",
+      "text": "Send the details to support and they will check the account.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "support-side writer told to message support",
+      "text": "Please message support about this one.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "support-side writer pointed at the support address",
+      "text": "This is one for the support address.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "support-side writer given the mailbox spelt out",
+      "text": "Try support at ilovefreegle dot org.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "markdown link whose text starts like a forum tag",
+      "text": "The [Code of conduct](https://wiki.ilovefreegle.org/Code_of_conduct) covers this.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "markdown link to the email settings page",
+      "text": "See the [Email settings](https://www.ilovefreegle.org/settings) page.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "a missing space before a capital is not a link",
+      "text": "Open the app.It then asks you to log in.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "prices and decimals",
+      "text": "It costs 10.50 and takes 2.5 hours on average.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "a postcode",
+      "text": "Posts for SW1A 1AA go to the Westminster community.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "bare domain with more labels after the top-level name",
+      "text": "See evil.com.deals for more.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bare domain with a hyphenated tail",
+      "text": "See evil.co.uk-shop now.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "line separator before a protocol-relative link",
+      "text": "Look here //evil.example/y",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "support-side writer told to ask support across a line separator",
+      "text": "You could ask support about it.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "bad percent escape in a link",
+      "text": "See https://wiki.ilovefreegle.org/a%zz for more.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "link ending in a percent sign",
+      "text": "See https://wiki.ilovefreegle.org/100% for more.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "github link with an encoded letter in the path",
+      "text": "See https://github.com/%46reegle/Iznik",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "support team hidden with an invisible mark, to a support-side writer",
+      "text": "The supp‎ort team can check the account.",
+      "authorTeam": true,
+      "ok": false
+    },
+    {
+      "name": "bare domain hidden with an invisible mark",
+      "text": "See evil‎.com/x for details.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bbcode bold",
+      "text": "This is [b]important[/b] to know.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bbcode url with a target",
+      "text": "[url=https://wiki.ilovefreegle.org/Rules]the rules[/url]",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bbcode quote without attributes",
+      "text": "[quote]Somebody said this[/quote] I agree.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "words in brackets that start like a forum tag",
+      "text": "Pick one from the [list of options] on that page.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "bbcode poll with attributes",
+      "text": "[poll type=multiple results=always]",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bbcode closing tag on its own",
+      "text": "Something [/details] else.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "control character inside a link",
+      "text": "See https://wiki.ilovefreegle.org/a\u0001b for more.",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "github link with an accented letter in the path",
+      "text": "See https://github.com/Freegle/Iznik/blob/master/café.md",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "github link with an escaped query only",
+      "text": "See https://github.com/Freegle/Iznik/search?q=a%20b",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "a stray bracket before a poll tag",
+      "text": "Vote here [x [poll]\n* yes\n[x [/poll]",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "doubled brackets round a tag",
+      "text": "[[b]]hello",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "an unclosed bracket before a tag",
+      "text": "Like this [a [b] one",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "a bracketed number as a markdown link label",
+      "text": "See [[1]](https://www.ilovefreegle.org/help) for more.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "bare domain with an accented letter",
+      "text": "Try evilé.com now",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bare domain that starts with an accented word",
+      "text": "voilà.com",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "bare domain with an umlaut",
+      "text": "bücher.com has it",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "an accented word before a full stop",
+      "text": "The café is open. Come along.",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "our address, then an @ in front of it again",
+      "text": "Write to geeks@ilovefreegle.org and @geeks@ilovefreegle.org.x",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "a dotted capital I is not folded into a top-level name",
+      "text": "see evil.İo now",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "a look-alike of our domain is not our address",
+      "text": "Write to helper@İlovefreegle.org",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "our address in capitals",
+      "text": "Write to HELPER@ILOVEFREEGLE.ORG",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "bare domain with a combining accent",
+      "text": "visit café.com today",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "a closing tag before a link target",
+      "text": "[b ]bold[/b](https://www.ilovefreegle.org/help)",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "an opening tag with a space and no closing tag",
+      "text": "[quote ]words with no closing tag",
+      "authorTeam": false,
+      "ok": true
+    },
+    {
+      "name": "a closing tag the list does not name",
+      "text": "[ul]one[/ul]",
+      "authorTeam": false,
+      "ok": false
+    },
+    {
+      "name": "a markdown link whose label is a path",
+      "text": "Go to [/settings](https://www.ilovefreegle.org/settings) for that.",
+      "authorTeam": false,
+      "ok": true
+    }
+  ]
+}
