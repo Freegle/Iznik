@@ -23,7 +23,7 @@ export function hasImage(cooked) {
 // A phone number as people in the UK write one. checks.mjs refuses one in a reply.
 export const PHONE = /(?:\+44[\t\n\f\r ()-]*|\b0)\d(?:[\t\n\f\r ()-]*\d){8,10}\b/u
 // For masking, a number has to look like one: 0 and at least two more digits together, so a date is left alone.
-const PHONES = /(?:\+44[ ()-]*\d|\b0[1-37-9]\d)(?:[ ()-]*\d){7,9}\b/g
+const PHONES = /(?:(?:\+|\b00)44[ ()-]*(?:0[ ()-]*)?\d|\b0[1-9]\d)(?:[ ()-]*\d){7,9}\b/g
 // The last part of the domain is letters, so a package version such as vue@3.4.21 is left alone.
 const EMAILS = /[\w.+%'-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})\b/g
 // Role and community addresses. A member's own address, at users.ilovefreegle.org, is personal.

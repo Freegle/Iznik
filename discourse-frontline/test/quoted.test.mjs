@@ -65,7 +65,7 @@ test('email addresses and phone numbers are masked, except our own addresses', (
   // A member's own Freegle address says who they are, so it is masked like any other.
   assert.equal(maskContacts('bob-g123@users.ilovefreegle.org'), '(email address)')
   for (const s of ['vue@3.4.21 and @sentry/vue@8.0', 'the meeting on 05 12 2026 10:30', 'at 01 12 2026 10:30', 'message 123039318', 'version 0.1.2']) assert.equal(maskContacts(s), s)
-  for (const s of ['020 7946 0958', '(01632) 960001', '+44 7700 900123', '07700900123']) assert.match(maskContacts(s), /^\(?\(phone number\)$/, s)
+  for (const s of ['020 7946 0958', '(01632) 960001', '+44 7700 900123', '07700900123', '+44 (0)7700 900123', '+44 (0) 20 7946 0958', '0044 7700 900123', '0560 123 4567']) assert.match(maskContacts(s), /^\(?\(phone number\)$/, s)
 })
 
 test('a post is masked as it is read, in its words, its title and what it quotes', () => {
