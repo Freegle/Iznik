@@ -116,7 +116,9 @@ class RippleMembershipBackfillService
 
             if (!$alreadySent) {
                 $user = User::find($uid);
-                if ($user && $user->email_preferred) {
+                // The same test as the live path: a TrashNothing poster hears about rippling only if they
+                // chose a community they posted on.
+                if ($user && $user->email_preferred && $user->choseAnyOf($this->communitiesPostedOn($uid))) {
                     $stats['intros']++;
                     if ($send) {
                         $this->sendIntro($user);
@@ -126,6 +128,17 @@ class RippleMembershipBackfillService
         }
 
         return $stats;
+    }
+
+    /** The communities this member posted on themselves, rather than ones a post of theirs rippled into. */
+    private function communitiesPostedOn(int $userId): \Illuminate\Support\Collection
+    {
+        return DB::table('messages as m')
+            ->join('messages_groups as mg', 'mg.msgid', '=', 'm.id')
+            ->where('m.fromuser', $userId)
+            ->where('mg.rippled_in', 0)
+            ->distinct()
+            ->pluck('mg.groupid');
     }
 
     private function sendIntro(User $user): void

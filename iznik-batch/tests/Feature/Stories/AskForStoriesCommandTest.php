@@ -103,6 +103,22 @@ class AskForStoriesCommandTest extends TestCase
         Mail::assertSentCount(1);
     }
 
+    /** A TrashNothing member is asked only as a member of a community they chose. */
+    public function test_asks_a_trashnothing_member_only_when_they_chose_a_community(): void
+    {
+        foreach ([[1, 0, 0], [1, 1, 0], [0, 0, 1]] as [$implicit, $rippled, $mails]) {
+            Mail::fake();
+            $group = $this->createTestGroup();
+            $user = $this->makeUserWithMessages($group, 6);
+            DB::table('users')->where('id', $user->id)->update(['tnuserid' => $user->id]);
+            DB::table('memberships')->where('userid', $user->id)->update(['implicit' => $implicit, 'rippled' => $rippled]);
+
+            $this->artisan('stories:ask')->assertExitCode(0);
+
+            Mail::assertSentCount($mails);
+        }
+    }
+
     public function test_sends_email_when_outcomes_exceed_threshold(): void
     {
         $group = $this->createTestGroup();

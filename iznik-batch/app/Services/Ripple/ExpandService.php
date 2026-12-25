@@ -25,7 +25,7 @@ use App\Database\Expressions\StX;
 use App\Database\Expressions\StY;
 use App\Database\Expressions\Value;
 use App\Models\Membership;
-use App\Models\MessageGroup;
+use App\Models\User;
 use App\Services\ContentCheckService;
 use App\Services\MessageSpatialService;
 use App\Support\GreatCircle;
@@ -2293,7 +2293,8 @@ class ExpandService
  * Banned row - are left untouched (INSERT IGNORE
      * + NOT EXISTS), and a group whose most recent join was a ripple-join the poster then LEFT is
      * never re-joined ("most recent join wins"; an ordinary last membership they left does not block
-     * rippling).
+     * rippling). A TrashNothing poster who never chose a community is joined with all mail off and sent no
+     * intro (User::choseAnyOf).
      * Writes a memberships_history row (rippled=1) so abuse detection still runs while the per-group
      * welcome is suppressed, and sends one bundled intro email per post. Best-effort: never breaks
      * the expander.
@@ -2304,14 +2305,6 @@ class ExpandService
             $msg = DB::table('messages')->where('id', $msgid)->first(['fromuser']);
             $posterId = $msg->fromuser ?? null;
             if (!$posterId) {
-                return;
-            }
-
-            // A TN post placed on a community its poster never chose comes from someone who
-            // has not opted in to hearing from Freegle communities. The post still ripples, but
-            // the poster is not joined anywhere it reaches: a membership is what Freegle's mail
-            // goes by, and this one would also send the intro mail below.
-            if (MessageGroup::postIsUnaddressed($msgid)) {
                 return;
             }
 
@@ -2401,6 +2394,27 @@ class ExpandService
                 [$msgid, $posterId, $posterId]
             );
 
+            // A TrashNothing poster who chose none of the communities they posted on is joined like
+            // anybody else, so that each community has a member to moderate, but has not asked to hear
+            // from Freegle. So the same test that stops moderators writing to them (User::choseAnyOf)
+            // keeps the join quiet: all mail off whatever they have set elsewhere, and no intro mail.
+            // Their posting status is DEFAULT and not blank, as where the post was placed
+            // (GroupPostIngestionService::writeMembership): blank reads as moderated, and would hold
+            // the next post placed on this community.
+            $chose = true;
+            if ($targets !== []) {
+                $poster = User::find($posterId);
+                $homes = DB::table('messages_groups')->where('msgid', $msgid)->where('rippled_in', 0)->pluck('groupid');
+                $chose = $poster === null || $poster->choseAnyOf($homes);
+            }
+            $quietly = [];
+            if (!$chose) {
+                $emailfrequency = Membership::EMAIL_FREQUENCY_NEVER;
+                $eventsallowed = 0;
+                $volunteeringallowed = 0;
+                $quietly = ['ourPostingStatus' => Membership::POSTING_STATUS_DEFAULT];
+            }
+
             $addedThisCall = 0;
             foreach ($targets as $t) {
                 $origin = Membership::addedOriginForInsert(
@@ -2419,7 +2433,7 @@ class ExpandService
                     'implicit' => 1,
                     'added_origin' => $origin,
                     'added' => now(),
-                ]]);
+                ] + $quietly]);
                 if ($added > 0) {
                     $addedThisCall++;
                     $stats['memberships_added'] = ($stats['memberships_added'] ?? 0) + 1;
@@ -2458,7 +2472,7 @@ class ExpandService
             // One bundled intro email per post, the first time the poster is actually auto-joined
             // anywhere off this post. Explains what happened, the email defaults we applied, and how
             // to change them. Replaces the per-group welcome storm (suppressed above).
-            if ($addedThisCall > 0) {
+            if ($addedThisCall > 0 && $chose) {
                 $this->maybeSendRippleIntro($posterId, $msgid);
             }
         } catch (\Throwable $e) {

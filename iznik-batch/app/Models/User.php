@@ -1062,6 +1062,28 @@ class User extends Model implements Auditable
     }
 
     /**
+     * Whether this user chose any of these communities, so that mail about their being on Freegle may go to
+     * them: the intro to rippling, say, or a request for their story. It is modsMayContact() asked of several
+     * communities. Anyone who is not a TrashNothing member did, by joining Freegle.
+     *
+     * @param  iterable<int>  $groupIds
+     */
+    public function choseAnyOf(iterable $groupIds): bool
+    {
+        if (!$this->isTrashNothingAccount()) {
+            return TRUE;
+        }
+
+        foreach ($groupIds as $groupId) {
+            if ($this->modsMayContact((int) $groupId)) {
+                return TRUE;
+            }
+        }
+
+        return FALSE;
+    }
+
+    /**
      * Determine if user wants digest emails based on their simplemail setting.
      * Falls back to checking per-group emailfrequency if simplemail is not set.
      *
