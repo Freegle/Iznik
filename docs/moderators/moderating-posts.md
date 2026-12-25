@@ -126,8 +126,9 @@ ModTools tells you *why* a post needs a look, right on the post:
 - **The member's posting status.** A member can be **Moderated** (every post needs
   approval - typical for new or flagged members) or **blocked from posting**. A moderated
   member's posts arrive here; a blocked member's Approve button is disabled. Somebody who is not a
-  member of your community, as with most posts that ripple in, has no posting status for you to
-  change, and ModTools says so beside their name.
+  member of your community has no posting status for you to change, and ModTools says so beside
+  their name. That is mostly people whose post rippled in and who posted on Trash Nothing without
+  choosing a community. Rippling joins other posters to your community.
 - **Duplicate and cross-post detection** warns when the same subject was posted recently,
   or appears on another community.
 - **Rippling banners** explain when a post has rippled in from a neighbouring community

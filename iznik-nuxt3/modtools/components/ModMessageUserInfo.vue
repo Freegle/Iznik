@@ -141,7 +141,7 @@ const membership = computed(() => {
 })
 
 // The memberships are here, if only as an empty list or null, and this community is not among them: a
-// post that rippled in, usually.
+// post that rippled in from somebody who posted on Trash Nothing without choosing a community, usually.
 const notAMember = computed(
   () =>
     Boolean(props.groupid) &&

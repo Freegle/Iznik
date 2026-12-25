@@ -419,8 +419,10 @@ If you reject a post that rippled in from another community, two things happen:
 community and nowhere else, and the poster is not told. Do not send it Back to Pending first. That
 sends every other community's copy back as well, and each of them has to approve it again.
 
-The poster is usually not a member of your community, so there is no posting status for you to
-change, and ModTools says so beside their name.
+Rippling normally joins the poster to your community, so you can see and change their posting
+status. It does not join somebody who posted on Trash Nothing without choosing a community (see
+[How posters appear in your community](#how-posters-appear-in-your-community)). They have no
+posting status for you to change, and ModTools says so beside their name.
 
 A secondary rejection is low-stakes: it quietly removes the post from your area and
 nobody is upset. Use it if a post genuinely is not suitable locally - but not simply
