@@ -1,4 +1,4 @@
-# The forum helper: Node, the Agent SDK, and this service's own code. Nothing else.
+# The Discourse helper: Node, the Agent SDK, and this service's own code. Nothing else.
 # No repository checkout and no .env are copied in. The code tree the model may read is
 # exported at run time into the state volume (`bin/frontline.mjs sync code`), from the public
 # repository, so it is always current and never part of the image.

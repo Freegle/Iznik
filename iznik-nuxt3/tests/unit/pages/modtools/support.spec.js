@@ -208,11 +208,11 @@ describe('support/[[id]].vue page', () => {
       expect(titles.some((t) => t.includes('Cases'))).toBe(false)
     })
 
-    it('puts the Forum replies tab after Spam and before Lockdown', () => {
+    it('puts the Discourse tab after Spam and before Lockdown', () => {
       const wrapper = mountComponent()
       const titles = wrapper.findAll('.b-tab').map((t) => t.text())
       const spam = titles.findIndex((t) => t.includes('Spam'))
-      const forum = titles.findIndex((t) => t.includes('Forum replies'))
+      const forum = titles.findIndex((t) => t.includes('Discourse'))
       const lockdown = titles.findIndex((t) => t.includes('Lockdown'))
       expect(forum).toBe(spam + 1)
       expect(lockdown).toBe(forum + 1)
@@ -223,7 +223,7 @@ describe('support/[[id]].vue page', () => {
       expect(wrapper.find('.mod-support-forum-replies').exists()).toBe(false)
       const tab = wrapper
         .findAll('.b-tab')
-        .find((t) => t.text().includes('Forum replies'))
+        .find((t) => t.text().includes('Discourse'))
       await tab.trigger('click')
       await flushPromises()
       expect(wrapper.find('.mod-support-forum-replies').exists()).toBe(true)
@@ -233,7 +233,7 @@ describe('support/[[id]].vue page', () => {
       const wrapper = mountComponent()
       await wrapper
         .findAll('.b-tab')
-        .find((t) => t.text().includes('Forum replies'))
+        .find((t) => t.text().includes('Discourse'))
         .trigger('click')
       await flushPromises()
       expect(wrapper.find('.mod-support-ai-assistant').exists()).toBe(false)

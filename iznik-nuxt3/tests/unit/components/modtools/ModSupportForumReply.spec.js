@@ -313,7 +313,7 @@ describe('ModSupportForumReply', () => {
     await press(w, 'Send')
     const res = w.find('[data-testid="forumreply-result"]')
     expect(words(res)).toBe(
-      'Sent. The forum is holding it for a moderator to approve.'
+      'Sent. Discourse is holding it for a moderator to approve.'
     )
     expect(res.find('a').exists()).toBe(false)
     expect(w.find('.spin[data-label="Send"]').exists()).toBe(false)
@@ -348,7 +348,7 @@ describe('ModSupportForumReply', () => {
     ['closed', 'The topic is closed.'],
     [
       'unconfirmed',
-      'The forum did not confirm this reply. Look at the topic before trying again.',
+      'Discourse did not confirm this reply. Look at the topic before trying again.',
     ],
     [
       'not-set-up',

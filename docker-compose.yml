@@ -723,7 +723,7 @@ services:
       retries: 3
       start_period: 30s
 
-  # The forum helper: reads the volunteer forum and drafts suggested replies for ModTools. It holds
+  # The Discourse helper: reads the volunteer forum and drafts suggested replies for ModTools. It holds
   # no live data and cannot post. Off unless the forum-helper profile is enabled AND FRONTLINE_MODE
   # is "suggest". See docs/developers/reference/discourse-frontline.md.
   discourse-frontline:
@@ -925,7 +925,7 @@ services:
       - USERDUMP_API_KEY=${USERDUMP_API_KEY:-}
       # Dedicated key for the support first pass, accepted in the X-Dump-Key header only (blank = disabled)
       - USERDUMP_INTERNAL_KEY=${USERDUMP_INTERNAL_KEY:-}
-      # Forum replies (iznik-server-go/forumreply). The key is shared with the discourse-frontline
+      # Discourse (iznik-server-go/forumreply). The key is shared with the discourse-frontline
       # service, which deposits suggestions with it. DISCOURSE_APIKEY (an admin key) lets the API say
       # whether a forum writer is on the support team. The helper account is the forum user Send posts
       # as. Any left blank, the routes refuse and Send says the forum is not set up.
@@ -1146,7 +1146,7 @@ services:
       - USERDUMP_API_KEY=${USERDUMP_API_KEY:-}
       # Dedicated key for the support first pass, accepted in the X-Dump-Key header only (blank = disabled)
       - USERDUMP_INTERNAL_KEY=${USERDUMP_INTERNAL_KEY:-}
-      # Forum replies (iznik-server-go/forumreply). The key is shared with the discourse-frontline
+      # Discourse (iznik-server-go/forumreply). The key is shared with the discourse-frontline
       # service, which deposits suggestions with it. DISCOURSE_APIKEY (an admin key) lets the API say
       # whether a forum writer is on the support team. The helper account is the forum user Send posts
       # as. Any left blank, the routes refuse and Send says the forum is not set up.
@@ -2205,7 +2205,7 @@ volumes:
     driver: local   # Grafana Alloy positions/WAL (edge log shipping)
   wiki-elastic-data:
     driver: local   # Elasticsearch index for the wiki's CirrusSearch (edge)
-  # The forum helper's own store. Rows and files older than FRONTLINE_RETENTION_DAYS are deleted.
+  # The Discourse helper's own store. Rows and files older than FRONTLINE_RETENTION_DAYS are deleted.
   discourse-frontline-state:
     driver: local
   ai-support-audit:

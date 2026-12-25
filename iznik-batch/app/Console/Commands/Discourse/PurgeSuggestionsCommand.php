@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
- * Retention for the forum helper's drafted replies: a row is deleted once it is older than
+ * Retention for the Discourse helper's drafted replies: a row is deleted once it is older than
  * freegle.forum_helper.retention_days (31 by default), whatever its status. The table is a work
  * queue for the ModTools Support tab, not an archive.
  */
@@ -25,7 +25,7 @@ class PurgeSuggestionsCommand extends Command
 
     protected $signature = 'discourse:purge-suggestions';
 
-    protected $description = 'Delete forum helper reply suggestions older than the retention period';
+    protected $description = 'Delete Discourse helper reply suggestions older than the retention period';
 
     public function handle(): int
     {

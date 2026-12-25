@@ -148,7 +148,7 @@ test('cases pair each decision with the thread as seen and what came afterwards'
 })
 
 test('the golden set is about thirty made-up threads, each with an expectation', () => {
-  assert.ok(GOLDEN.length >= 24 && GOLDEN.length <= 34)
+  assert.ok(GOLDEN.length >= 24 && GOLDEN.length <= 44)
   assert.ok(GOLDEN.filter((s) => s.expect.fault === true).length >= 3, 'some threads report a fault')
   assert.ok(GOLDEN.filter((s) => s.expect.fault === false).length >= 10, 'most do not')
   assert.equal(new Set(GOLDEN.map((s) => s.name)).size, GOLDEN.length)

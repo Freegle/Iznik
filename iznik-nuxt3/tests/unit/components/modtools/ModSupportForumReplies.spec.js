@@ -72,7 +72,7 @@ describe('ModSupportForumReplies', () => {
   it('explains what it is', async () => {
     const w = await render()
     expect(words(w)).toContain(
-      'The forum helper reads new posts on the volunteer forum. It suggests replies, and points out faults that somebody should look into. Nothing is posted until you send it. Suggestions are kept for a month.'
+      'The Discourse helper reads new posts on Discourse. It suggests replies, and points out faults that somebody should look into. Nothing is posted until you send it. Suggestions are kept for a month.'
     )
   })
 
@@ -152,7 +152,7 @@ describe('ModSupportForumReplies', () => {
     const w = await render({ helper: { lastlap: '2026-12-09T10:00:00Z' } })
     const warn = w.find('[data-testid="forumreplies-stale"]')
     expect(warn.attributes('data-variant')).toBe('warning')
-    expect(warn.text()).toContain('The forum helper has not run since')
+    expect(warn.text()).toContain('The Discourse helper has not run since')
   })
 
   it("goes by when the API heard from the helper, not by the helper's own clock", async () => {
@@ -193,7 +193,7 @@ describe('ModSupportForumReplies', () => {
     const w = mount(ModSupportForumReplies, { global: { stubs } })
     await flushPromises()
     expect(w.find('[data-testid="forumreplies-error"]').text()).toBe(
-      'Forum replies are not available at the moment.'
+      'Discourse suggestions are not available at the moment.'
     )
     expect(w.find('[data-testid="forumreplies-empty"]').exists()).toBe(false)
     expect(w.find('[data-testid="forumreplies-stale"]').exists()).toBe(false)

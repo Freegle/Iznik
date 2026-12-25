@@ -197,13 +197,13 @@ service. It is useful for understanding why a post turned up where it did.
 These pages are only available to volunteers with the Support or Admin system role:
 
 - **Support** (`/support`) - look up a user, community or message, the AI Support Helper,
-  suggested forum replies and spam keyword configuration.
+  suggested replies for Discourse and spam keyword configuration.
 - **Images** (`/images`) - review and regenerate AI-generated item images that volunteers
   have flagged.
 
-### Forum replies
+### Discourse
 
-The **Forum replies** tab on the Support page shows replies that the forum helper has suggested
+The **Discourse** tab on the Support page shows replies that the Discourse helper has suggested
 for posts on the volunteer forum. The helper reads new posts and drafts a short, friendly reply
 when one might help. It is only a suggestion. **Nothing is posted to the forum until you press
 Send.** Suggestions are kept for a month and then removed. A blue number beside **Support** in the menu
@@ -254,7 +254,7 @@ say whether the reply went out. Open the topic and look before you try again, so
 twice. Send is switched off on that card for a minute, to give the forum time to catch up. If the
 helper itself posts in a topic, or the conversation moves on, the suggestion is removed from the
 waiting list. A post that is looked at again gets a fresh suggestion in place of the old one. If
-the tab says the forum helper has not run for a while, no new suggestions are arriving. Tell the
+the tab says the Discourse helper has not run for a while, no new suggestions are arriving. Tell the
 developers.
 
 This one is for the Admin system role only, and is not in the menu for anyone else:

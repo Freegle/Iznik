@@ -34,7 +34,7 @@ covers:
 # Suggested replies on the volunteer forum (discourse-frontline)
 
 A small service reads new posts on the volunteer forum and drafts a friendly, humble reply for a
-few of them. The drafts appear in ModTools, in the **Forum replies** tab of the Support page. A
+few of them. The drafts appear in ModTools, in the **Discourse** tab of the Support page. A
 support volunteer reads each one, edits it, and sends or discards it. How to run it and its
 settings are in [`discourse-frontline/README.md`](../../../discourse-frontline/README.md). This page
 explains how the pieces fit and what must not change.

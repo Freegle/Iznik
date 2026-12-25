@@ -146,12 +146,12 @@
       data-testid="ai-forum-question"
     >
       <template v-if="selectedUser">
-        The question from Forum replies is in the box. Check that this is the
-        right member before you ask it.
+        The question from Discourse is in the box. Check that this is the right
+        member before you ask it.
       </template>
       <template v-else>
-        The question from Forum replies is ready. Choose the member it is about,
-        or whoever reported it.
+        The question from Discourse is ready. Choose the member it is about, or
+        whoever reported it.
       </template>
     </NoticeMessage>
 
@@ -643,7 +643,7 @@ const deviceError = ref('')
 
 // Query input
 const query = ref('')
-// A question handed over from Forum replies that has not been asked yet. It goes in the box, and the
+// A question handed over from Discourse that has not been asked yet. It goes in the box, and the
 // member and any conversation stay as they are.
 const forumQuestion = ref('')
 watch(

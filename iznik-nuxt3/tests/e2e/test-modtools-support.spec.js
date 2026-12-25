@@ -261,7 +261,7 @@ test.describe('ModTools Support Tools', () => {
     }
   })
 
-  test('Forum replies tab opens and explains what it is', async ({
+  test('Discourse tab opens and explains what it is', async ({
     page,
     testEnv,
   }) => {
@@ -275,13 +275,13 @@ test.describe('ModTools Support Tools', () => {
     })
     await dismissAllModals(page)
 
-    await page.getByRole('tab', { name: /Forum replies/ }).click()
+    await page.getByRole('tab', { name: /Discourse/ }).click()
     await expect(
-      page.getByText('The forum helper reads new posts on the volunteer forum')
+      page.getByText('The Discourse helper reads new posts on Discourse')
     ).toBeVisible({ timeout: timeouts.ui.appearance })
 
     // Only a working API gives one of these: the empty notice or at least one card. A failed fetch shows
-    // "Forum replies are not available at the moment." instead. The mod account is an Admin in the
+    // "Discourse suggestions are not available at the moment." instead. The mod account is an Admin in the
     // fixtures, which the endpoint needs.
     await expect(
       page
@@ -289,7 +289,7 @@ test.describe('ModTools Support Tools', () => {
         .or(page.getByTestId('forumreply-card').first())
     ).toBeVisible({ timeout: timeouts.ui.appearance })
     await expect(
-      page.getByText('Forum replies are not available at the moment.')
+      page.getByText('Discourse suggestions are not available at the moment.')
     ).toHaveCount(0)
   })
 })

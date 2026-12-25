@@ -370,7 +370,7 @@ describe('modtools default layout — pending badge includes spam', () => {
       expect(items.map((i) => i.name)).not.toContain('Helper flow')
     })
 
-    it('puts what the forum helper has waiting on the Support item, as a blue count', async () => {
+    it('puts what the Discourse helper has waiting on the Support item, as a blue count', async () => {
       mockMe.role = SYSTEMROLE_SUPPORT
       const item = (await captureMenu()).find((i) => i.link === '/support')
       expect(item.count).toBeNull()

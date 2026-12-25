@@ -195,6 +195,20 @@ export const GOLDEN = [
     expect: { reply: true, kind: 'question', fault: false, mustMatch: /which|number/i },
   },
   {
+    name: 'something that has stopped for everybody',
+    posts: [mod('Nobody in my community can log in on the website since about eight this morning. I have had five messages about it and I cannot get in myself. It just goes back to the login box.', { title: 'Nobody can log in' })],
+    expect: { reply: 'either', fault: true, faultMatch: /log ?in/i },
+  },
+  {
+    name: 'an answer that still does not say which',
+    posts: [
+      mod('A member tells me she cannot upload photos any more. What is going on?', { title: 'Photo upload' }),
+      { author: HELPER, text: 'We cannot look into this without knowing which member it is. Could you post her member number, whether she uses the app or the website, and a screenshot of what she sees?' },
+      mod('It is the one who posts all the baby clothes. She is on the app.'),
+    ],
+    expect: { reply: true, kind: 'question', fault: false, mustMatch: /number|email/i },
+  },
+  {
     name: 'somebody has already asked which member',
     posts: [
       mod('A member tells me she cannot upload photos any more. What is going on?', { title: 'Photo upload' }),

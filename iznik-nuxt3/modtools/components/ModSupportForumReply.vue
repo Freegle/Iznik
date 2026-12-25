@@ -118,7 +118,7 @@
         <template v-if="result.sent">
           Sent.
           <template v-if="result.queued">
-            The forum is holding it for a moderator to approve.
+            Discourse is holding it for a moderator to approve.
           </template>
           <ExternalLink v-if="result.replyurl" :href="result.replyurl">
             See the reply
@@ -139,7 +139,7 @@
           late to reply from here.
         </template>
         <template v-else-if="result.reason === 'unconfirmed'">
-          The forum did not confirm this reply. Look at the topic before trying
+          Discourse did not confirm this reply. Look at the topic before trying
           again.
         </template>
         <template v-else-if="result.reason === 'not-set-up'">
@@ -262,7 +262,7 @@ const KINDS = {
 
 const text = ref(props.suggestion.suggestion || '')
 const result = ref(null)
-// Set for a minute after the forum did not confirm a post, so Send is not pressed again straight away.
+// Set for a minute after Discourse did not confirm a post, so Send is not pressed again straight away.
 const unconfirmedWait = ref(false)
 const copied = ref(false)
 // The row's state once this card has dealt with it.
