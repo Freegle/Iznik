@@ -114,8 +114,8 @@ The lap is in `src/pipeline.mjs`, and the README lists its steps. In short:
    quotes it is withdrawn.
 4. A thread is looked at once its newest post has settled (`FRONTLINE_SETTLE_MINUTES`), so a burst
    of replies is read as one, and volunteers have time to answer each other. When the helper's own question
-   still stands there, waiting to be sent or sent, it looks after `FRONTLINE_ANSWER_MINUTES` instead,
-   whoever answered (`askedLast` in `src/pipeline.mjs`). First the thread is refreshed from the forum: a topic that is gone or
+   still stands there, waiting to be sent or sent, it looks after `FRONTLINE_ANSWER_MINUTES` instead at a post by the
+   person who was asked, or by the only person to have posted since (`answersTheHelper` in `src/pipeline.mjs`). First the thread is refreshed from the forum: a topic that is gone or
    no longer readable is forgotten, a closed topic is left alone, edited posts are updated, and a post the forum no longer lists
    is deleted if it is gone or hidden. If the forum cannot be reached, or anything unexpected goes
    wrong with the thread, the post counts as an attempt, the error is logged and the lap goes on to
@@ -233,7 +233,7 @@ ModTools calls `PATCH /forumreply` with the volunteer's text. The Go API, in ord
 5. Claims the row with a single conditional update, `Pending` to `Sending`. Only one request wins.
 6. Posts to the forum as the helper account, quoting the post it answers. The forum gives all our keys one
    allowance of requests, so it may answer 429 and say how many seconds to wait. It has then done nothing, so
-   the API waits and asks again, for up to 15 seconds (`askForum`), and after that says Discourse is busy. Then it marks the row
+   the API waits and asks again, for up to 12 seconds (`askForum`), and after that says Discourse is busy. Then it marks the row
    `Sent` with the forum's post id. If the forum refuses with a 4xx, the row goes back to `Pending`
    and the reason is shown, and logged. If the forum accepts the reply but holds it for a moderator to approve,
    the row is `Sent` with no post id and a reason that says so, because sending it again would leave

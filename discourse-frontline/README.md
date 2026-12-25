@@ -84,8 +84,9 @@ minute at a time and four times, before it counts as a failure (`src/discourse.m
    posts in a topic with an open reply, that reply is over and is withdrawn.
 5. **Look.** A thread is looked at once its newest post is `FRONTLINE_SETTLE_MINUTES` old, so a
    burst of replies is read as one. When the last thing the helper did there was ask a question, and it is
-   waiting to be sent or has been sent, `FRONTLINE_ANSWER_MINUTES` is enough: people are waiting for the
-   helper, not for each other. The newest waiting post is the one looked at, with the thread
+   waiting to be sent or has been sent, `FRONTLINE_ANSWER_MINUTES` is enough for a post by the person who
+   was asked, or by the only person to have posted since: they are waiting for the helper, not for each
+   other. The newest waiting post is the one looked at, with the thread
    so far; older waiting posts are marked merged. The daily limits come first: tokens, drafts, and
    drafts for one topic. Then the thread is brought up to date from the forum: a topic that is
    gone, is not a regular one or has left the readable categories is forgotten (its posts and

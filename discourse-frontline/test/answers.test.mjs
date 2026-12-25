@@ -106,6 +106,27 @@ test('once the helper has acted on the answer, the thread goes back to the full 
   assert.equal(h.model.calls.length, 3)
 })
 
+test('talk among other people after a question goes back to the full wait', async () => {
+  const h = await after(form(), NO_REPLY, NO_REPLY)
+  h.forum.add(own(2, 65), post(3, { at: 70, author: 'Pat_Fictional', userId: 88, text: 'I get this too, I think.' }))
+  await lap(h, 76)
+  assert.equal(h.model.calls.length, 2, 'the first thing anybody says may be the answer')
+  h.forum.add(post(4, { at: 80, author: 'Sam_Sample', userId: 89, text: 'It has been a long week for everybody.' }))
+  await lap(h, 90)
+  assert.equal(h.model.calls.length, 2)
+  await lap(h, 141)
+  assert.equal(h.model.calls.length, 3)
+})
+
+test('the person who was asked is still read promptly when others have talked in between', async () => {
+  const h = await after(form(), NO_REPLY, NO_REPLY)
+  h.forum.add(own(2, 65), post(3, { at: 70, author: 'Pat_Fictional', userId: 88, text: 'I get this too, I think.' }))
+  await lap(h, 76)
+  h.forum.add(post(4, { at: 80, text: 'It was Exampleton, post 12345.' }))
+  await lap(h, 86)
+  assert.equal(h.model.calls.length, 3)
+})
+
 test('the shorter wait is never longer than the ordinary one', async () => {
   const h = harness({ script: [form(), NO_REPLY], sink: fakeSink(), cfg: testConfig({ env: { FRONTLINE_SETTLE_MINUTES: '2', FRONTLINE_ANSWER_MINUTES: '30' } }) })
   h.start(999)

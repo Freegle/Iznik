@@ -357,15 +357,24 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
   }
 
   /**
-   * Whether the last thing the helper did in a topic was to ask a question that still stands: it is
-   * waiting for a volunteer to send, or it was sent, so the helper account has posted since. One that a
-   * volunteer threw away was never asked. Raising a fault, or suggesting anything else, ends it.
+   * Whether the newest post in a topic looks like the answer to a question of the helper's.
+   *
+   * The question must still stand: it is the last thing the helper suggested there, and it is waiting for a
+   * volunteer to send or it was sent, so the helper account has posted since. One that a volunteer threw
+   * away was never asked, and a later look that raises a fault or suggests something else ends it.
+   *
+   * The post must be from the person who was asked, or from the only person to have posted since, who may
+   * have the example. Once several people are talking it is their conversation, and it gets the full wait.
    */
-  function askedLast(topicId) {
-    const last = db.prepare('SELECT kind, state, last_post_number FROM suggestion WHERE topic_id = ? ORDER BY created_at DESC, fault, id DESC LIMIT 1').get(topicId)
+  function answersTheHelper(topicId) {
+    const last = db.prepare('SELECT kind, state, post_number, last_post_number FROM suggestion WHERE topic_id = ? ORDER BY created_at DESC, fault, id DESC LIMIT 1').get(topicId)
     if (last?.kind !== KIND.question) return false
-    if (last.state === 'held' || last.state === 'deposited') return true
-    return Boolean(db.prepare("SELECT 1 FROM post WHERE topic_id = ? AND disposition = 'own' AND post_number > ?").get(topicId, last.last_post_number))
+    const since = db.prepare('SELECT author, disposition FROM post WHERE topic_id = ? AND post_number > ? ORDER BY post_number').all(topicId, last.last_post_number)
+    const sent = since.some((p) => p.disposition === 'own')
+    if (!sent && last.state !== 'held' && last.state !== 'deposited') return false
+    const writers = since.filter((p) => p.disposition !== 'own').map((p) => p.author.toLowerCase())
+    const asked = db.prepare('SELECT author FROM post WHERE topic_id = ? AND post_number = ?').get(topicId, last.post_number)?.author.toLowerCase()
+    return writers.length > 0 && (writers.at(-1) === asked || new Set(writers).size === 1)
   }
 
   const bumpAttempt = (target) => {
@@ -729,7 +738,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       FROM post w WHERE w.disposition = 'waiting' GROUP BY w.topic_id ORDER BY oldest`).all()
     for (const t of topics) {
       const quiet = now().getTime() - Date.parse(t.newest)
-      if (quiet < answerMs || (quiet < settleMs && !askedLast(t.topic_id))) continue
+      if (quiet < answerMs || (quiet < settleMs && !answersTheHelper(t.topic_id))) continue
       if (tokensToday() >= cfg.maxTokensPerDay) {
         counts.stopped = 'token-cap'
         break

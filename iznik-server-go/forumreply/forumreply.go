@@ -76,7 +76,7 @@ const (
 	// How long Send waits, in all, for a busy forum: for the check of the topic, inside topicCheckTimeout, and
 	// for the post. With the timeouts it comes to less than the 50 seconds HAProxy gives a request.
 	topicBusyWait = 8 * time.Second
-	postBusyWait  = 15 * time.Second
+	postBusyWait  = 12 * time.Second
 )
 
 // The forum clients have timeouts, and do not follow redirects, so that a key is never sent
@@ -88,7 +88,7 @@ var (
 			return http.ErrUseLastResponse
 		},
 	}
-	topicCheckTimeout = 10 * time.Second
+	topicCheckTimeout = 12 * time.Second
 	posterTimeout     = 10 * time.Second
 )
 
@@ -245,7 +245,9 @@ func askForum(maxWait time.Duration, build func() (*http.Request, error)) (*http
 // askedToWait reads how long a 429 says to wait: from the header, or from the body, where the forum often
 // gives it instead. At least a second.
 func askedToWait(resp *http.Response) time.Duration {
-	seconds, _ := strconv.ParseFloat(resp.Header.Get("Retry-After"), 64)
+	// A whole number of seconds, or a date, which is not read and leaves the body to say.
+	header, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+	seconds := float64(header)
 	if seconds <= 0 {
 		var body struct {
 			Extras struct {
