@@ -32,9 +32,9 @@ PLAIN='No. She is only joined to a community when her own post travels there. Th
 DENSE='The outbound distance-preference resolution chain consults the member-scoped myPostsMaxDistance key before falling back to browseMaxDistance, deliberately excluding the inbound-only density-band default, so that a band-derived radius cannot propagate into the author-side reach cap enforcement clause.'
 
 # Nobody has tried to prove it wrong yet, so it is refused, however plain it is.
-CREATE="$(printf 'cat > /tmp/r.md <<%s\n[quote="X, post:4, topic:1"]\nthe report\n[/quote]\n\n%s\nBODY\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
+CREATE="$(printf 'cat > /tmp/r.md <<%s\n[quote="X, post:4, topic:1"]\nthe report\n[/quote]\n\n%s\nBODY\njq -n --rawfile raw /tmp/r.md "{raw:$raw}" > /tmp/p.json\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
 run_case "facts: an unchecked reply" 2 "$CREATE"
-run_case "facts: an unchecked edit" 2 "$(printf 'cat > /tmp/r.md <<%s\n%s\nBODY\ncurl -X PUT https://discourse.ilovefreegle.org/posts/68528.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
+run_case "facts: an unchecked edit" 2 "$(printf 'cat > /tmp/r.md <<%s\n%s\nBODY\njq -n --rawfile raw /tmp/r.md "{raw:$raw}" > /tmp/p.json\ncurl -X PUT https://discourse.ilovefreegle.org/posts/68528.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
 checked "$PLAIN"
 run_case "facts: the same reply once it is checked" 0 "$CREATE"
 run_case "facts: one word changed since" 2 "${CREATE/never joins/always joins}"
@@ -89,6 +89,37 @@ KEY=\$(jq -r .k ~/profile.json)
 jq -n --rawfile raw \"\$SP/r.md\" '{topic_id:1, reply_to_post_number:2, raw:\$raw}' > \"\$SP/p.json\"
 for i in 1 2; do C=\$(curl -s -o \"\$SP/out.json\" -w '%{http_code}' -X POST -H \"Api-Key: \$KEY\" -d @\"\$SP/p.json\" https://discourse.ilovefreegle.org/posts.json); done
 jq -r .id \"\$SP/out.json\""
+BACK="$(printf 'cat <<%s > "$SP/r.md"\n%s\n%s\nBODY' "$HD" "$QUOTE" "$PLAIN")"
+run_case "facts: the file named after the heredoc tag" 0 "$BACK
+$JQ
+$SEND"
+run_case "facts: jq -nc" 0 "$HEREDOC
+${JQ/jq -n/jq -nc}
+$SEND"
+run_case "facts: jq with -n later on" 0 "$HEREDOC
+jq --rawfile raw \"\$SP/r.md\" -n '{topic_id:1, raw:\$raw}' > \"\$SP/p.json\"
+$SEND"
+run_case "facts: jq over two lines, after another jq" 0 "$HEREDOC
+KEY=\$(jq -r .k ~/profile.json | cut -d, -f1 | tr -d ' '); jq -n --rawfile raw \"\$SP/r.md\" \\
+  '{topic_id:1,
+    raw:\$raw}' > \"\$SP/p.json\"
+$SEND"
+run_case "facts: an old payload piped in" 2 "$HEREDOC
+cat $DIR/stale.json | curl -X POST https://discourse.ilovefreegle.org/posts.json -d @-"
+run_case "facts: a payload that is not there yet" 2 "$HEREDOC
+node make.js
+curl -X POST https://discourse.ilovefreegle.org/posts.json -d @$DIR/none.json"
+run_case "facts: an old payload, with no space after the flag" 2 "$HEREDOC
+curl -X POST https://discourse.ilovefreegle.org/posts.json -d@$DIR/stale.json"
+run_case "facts: no sign of what it sends" 2 "$HEREDOC
+curl -X POST https://discourse.ilovefreegle.org/posts.json -K $DIR/curl.conf"
+run_case "facts: another command writes over the payload jq was making" 2 "$HEREDOC
+jq -n --rawfile raw \"\$SP/r.md\" '{raw:\$raw}' | cat $DIR/stale.json > \"\$SP/p.json\"
+$SEND"
+run_case "facts: the payload is made, then written over" 2 "$HEREDOC
+$JQ
+cp $DIR/stale.json \"\$SP/p.json\"
+$SEND"
 run_case "facts: a file holding the checked text is sent" 0 "curl -X POST https://discourse.ilovefreegle.org/posts.json -d @$DIR/good.json"
 run_case "facts: a second heredoc that nobody checked" 2 "$HEREDOC
 $(printf 'cat > "$SP/s.md" <<%s\n%s\nBODY' "$HD" "$OTHER")
@@ -112,26 +143,26 @@ $SEND"
 run_case "facts: the id of a payload is the id of its words" 0 "$(checked_id="$(bash "$HOOK" --id < "$DIR/good.json")"; [ "$checked_id" = "$(printf '%s' "$PLAIN" | bash "$HOOK" --id)" ] && echo true || echo "curl -X POST https://discourse.ilovefreegle.org/posts.json -d x")"
 
 # A create with a quote and readable plain prose is fine.
-run_case "create: quoted, plain" 0 "$(printf 'cat > /tmp/r.md <<%s\n[quote="X, post:4, topic:1"]\nthe report\n[/quote]\n\n%s\nBODY\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
+run_case "create: quoted, plain" 0 "$(printf 'cat > /tmp/r.md <<%s\n[quote="X, post:4, topic:1"]\nthe report\n[/quote]\n\n%s\nBODY\njq -n --rawfile raw /tmp/r.md "{raw:$raw}" > /tmp/p.json\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
 
 # A create with no quote is blocked, as before.
-run_case "create: no quote" 2 "$(printf 'cat > /tmp/r.md <<%s\n%s\nBODY\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
+run_case "create: no quote" 2 "$(printf 'cat > /tmp/r.md <<%s\n%s\nBODY\njq -n --rawfile raw /tmp/r.md "{raw:$raw}" > /tmp/p.json\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
 
 # A create whose prose is dense is blocked even though it is quoted.
-run_case "create: quoted but dense" 2 "$(printf 'cat > /tmp/r.md <<%s\n[quote="X, post:4, topic:1"]\nthe report\n[/quote]\n\n%s\nBODY\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$DENSE")"
+run_case "create: quoted but dense" 2 "$(printf 'cat > /tmp/r.md <<%s\n[quote="X, post:4, topic:1"]\nthe report\n[/quote]\n\n%s\nBODY\njq -n --rawfile raw /tmp/r.md "{raw:$raw}" > /tmp/p.json\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$DENSE")"
 
 # The quoted block is the other person's words, so a dense QUOTE must not fail my plain reply.
-run_case "create: dense quote, plain reply" 0 "$(printf 'cat > /tmp/r.md <<%s\n[quote="X, post:4, topic:1"]\n%s\n[/quote]\n\n%s\nBODY\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$DENSE" "$PLAIN")"
+run_case "create: dense quote, plain reply" 0 "$(printf 'cat > /tmp/r.md <<%s\n[quote="X, post:4, topic:1"]\n%s\n[/quote]\n\n%s\nBODY\njq -n --rawfile raw /tmp/r.md "{raw:$raw}" > /tmp/p.json\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$DENSE" "$PLAIN")"
 
 # A create with a body flag but no resolvable text blocks rather than passing silently.
 run_case "create: unresolvable body" 2 'curl -X POST https://discourse.ilovefreegle.org/posts.json -d @"$SP/payload.json"'
 
 # Edits are checked for prose but carry no quote obligation.
-run_case "edit: plain, unquoted" 0 "$(printf 'cat > /tmp/r.md <<%s\n%s\nBODY\ncurl -X PUT https://discourse.ilovefreegle.org/posts/68528.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
-run_case "edit: dense" 2 "$(printf 'cat > /tmp/r.md <<%s\n%s\nBODY\ncurl -X PUT https://discourse.ilovefreegle.org/posts/68528.json -d @/tmp/p.json\n' "$HD" "$DENSE")"
+run_case "edit: plain, unquoted" 0 "$(printf 'cat > /tmp/r.md <<%s\n%s\nBODY\njq -n --rawfile raw /tmp/r.md "{raw:$raw}" > /tmp/p.json\ncurl -X PUT https://discourse.ilovefreegle.org/posts/68528.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
+run_case "edit: dense" 2 "$(printf 'cat > /tmp/r.md <<%s\n%s\nBODY\njq -n --rawfile raw /tmp/r.md "{raw:$raw}" > /tmp/p.json\ncurl -X PUT https://discourse.ilovefreegle.org/posts/68528.json -d @/tmp/p.json\n' "$HD" "$DENSE")"
 
 # A link in the reply is not prose either: its slug must not read as a coined compound.
-run_case "create: plain reply carrying a link" 0 "$(printf 'cat > /tmp/r.md <<%s\n[quote="X, post:4, topic:1"]\nthe report\n[/quote]\n\n%s See https://discourse.ilovefreegle.org/t/rippling-feedback-leaving-groups-request/10157/4 for the thread.\nBODY\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
+run_case "create: plain reply carrying a link" 0 "$(printf 'cat > /tmp/r.md <<%s\n[quote="X, post:4, topic:1"]\nthe report\n[/quote]\n\n%s See https://discourse.ilovefreegle.org/t/rippling-feedback-leaving-groups-request/10157/4 for the thread.\nBODY\njq -n --rawfile raw /tmp/r.md "{raw:$raw}" > /tmp/p.json\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
 
 # Reads are untouched.
 run_case "read: topic json" 0 'curl -s https://discourse.ilovefreegle.org/t/10157.json -o /tmp/t.json'

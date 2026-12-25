@@ -109,15 +109,27 @@ check_everything_sent() {
     if (/<<-?\s*[A-Za-z_]/ && !/<<</) { print "refuse the shell may change a heredoc whose tag has no quotes\n"; exit }
     my (%typed, %made);
     $typed{$1} = 1 while /(?:^|[\n;&]\s*)cat\s*>\s*$path\s*<<-?["\x27]\w+["\x27]/g;
-    while (/\bjq\s+-n\s([^\n]*?)(?<![>])>\s*$path/g) {
+    $typed{$1} = 1 while /(?:^|[\n;&]\s*)cat\s*<<-?["\x27]\w+["\x27]\s*>\s*$path/g;
+    # The rest of one command: up to a new line, a pipe or the like that is not in quotes.
+    my $rest = qr/(?:"(?:\\.|[^"\\])*"|\x27[^\x27]*\x27|\\\n|[^"\x27\n|;&>])*/s;
+    while (/\bjq\s($rest)>(?!>)\s*$path/g) {
       my ($args, $out) = ($1, $2);
       my @from = $args =~ /--rawfile\s+\S+\s+$path/g;
       next if !@from || grep { !$typed{$_} } @from;
+      next if $args !~ /(?:^|\s)(?:-[a-zA-Z]*n[a-zA-Z]*|--null-input)(?=\s)/ || $args =~ /\binputs?\b/;
       next if $args =~ /\$\(|`|--arg\s|--slurpfile|--args|--jsonargs/;
       $made{$out} = 1;
     }
-    while (/(?:^|\s)(?:-d|--data(?:-raw|-binary|-urlencode|-ascii)?|--json|-F|--form(?:-string)?|-T|--upload-file)(?:\s+|=)((?:"[^"]*"|\x27[^\x27]*\x27|[^\s"\x27])+)/g) {
-      my $v = $1; $v =~ s/["\x27)]//g;
+    # Only jq may write it.
+    for my $out (keys %made) {
+      my $n = () = /$q\Q$out\E$q(?=[\s;&)]|\z)/g;
+      my $sent = () = /\@$q\Q$out\E$q(?=[\s;&)]|\z)/g;
+      delete $made{$out} if $n - $sent > 1;
+    }
+    my $curls = join "\n", /\bcurl\b($rest)/g;
+    my $seen = 0;
+    while ($curls =~ /(?:^|\s)(?:-[dFT](?:\s+|=)?|(?:--data(?:-raw|-binary|-urlencode|-ascii)?|--json|--form(?:-string)?|--upload-file)(?:\s+|=))((?:"[^"]*"|\x27[^\x27]*\x27|[^\s"\x27])+)/g) {
+      my $v = $1; $v =~ s/["\x27)]//g; $seen = 1;
       if ($v !~ /^\@(.+)$/s) { print "refuse some of what it sends is typed into the command itself\n"; exit }
       my $f = $1;
       next if $made{$f};
@@ -125,13 +137,16 @@ check_everything_sent() {
       if ($f =~ /\$/) { print "refuse it does not write $f, and I cannot read that\n"; exit }
       print "file $f\n";
     }
+    if (!$seen) { print "refuse I can see nothing that it sends\n"; exit }
     print "done\n";')
   # It says done, or refuses, last of all. Anything else means it did not finish reading the command.
   case "$verdict" in *done|*'refuse '*) ;; *) cannot_tell 'I could not read it' ;; esac
   while IFS= read -r line; do
     case "$line" in
       'refuse '*) cannot_tell "${line#refuse }" ;;
-      'file '*) [ -f "${line#file }" ] && { check_facts "$(cat "${line#file }")" || exit 2; } ;;
+      'file '*)
+        [ -f "${line#file }" ] || cannot_tell "it sends ${line#file }, which I cannot read"
+        check_facts "$(cat "${line#file }")" || exit 2 ;;
     esac
   done <<< "$verdict"
   return 0
