@@ -514,6 +514,40 @@ class SendAdminCommandTest extends TestCase
         Mail::assertNothingSent();
     }
 
+    /**
+     * A TrashNothing member who uses an address of their own here is reached by an essential ADMIN only from a
+     * community they chose, by the test that stops its moderators writing to them. For anybody else an
+     * essential ADMIN still goes to every member, joined by rippling or not.
+     */
+    public function test_essential_reaches_a_trashnothing_member_only_where_they_chose_the_community(): void
+    {
+        config(['freegle.mail.enabled_types' => 'Admin']);
+        Mail::fake();
+
+        $group = $this->createTestGroup();
+        $member = function (bool $tn, array $membership) use ($group): User {
+            $user = $this->createTestUser(['lastaccess' => now()]);
+            if ($tn) {
+                DB::table('users')->where('id', $user->id)->update(['tnuserid' => $user->id]);
+            }
+            $this->createMembership($user, $group, $membership);
+
+            return $user;
+        };
+        $member(true, ['implicit' => 1]);
+        $member(true, ['implicit' => 1, 'rippled' => 1]);
+        $chose = $member(true, []);
+        $freegler = $member(false, ['implicit' => 1, 'rippled' => 1]);
+
+        $adminId = $this->createAdmin($group, ['essential' => true]);
+        $this->artisan('mail:admin:send', ['--id' => $adminId])->assertSuccessful();
+
+        Mail::assertSent(AdminMail::class, 2);
+        foreach ([$chose, $freegler] as $user) {
+            Mail::assertSent(AdminMail::class, fn (AdminMail $mail) => $mail->user->id === $user->id);
+        }
+    }
+
     public function test_essential_ignores_marketing_consent_and_donation_requests(): void
     {
         config(['freegle.mail.enabled_types' => 'Admin']);

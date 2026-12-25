@@ -58,16 +58,16 @@ It is not a relationship with your community, though, and it does not make the p
 yours to write to. They posted somewhere else and may never have heard of you - see
 [Talking to the poster](#talking-to-the-poster) below.
 
-The exception is a Trash Nothing post whose poster didn't choose the community it was placed
-on. That post still ripples, but the poster isn't joined to the communities it reaches and
-isn't sent the intro email.
+That includes somebody who posted on Trash Nothing without choosing a community. They haven't asked
+to hear from Freegle, so it is done quietly. All their emails for your community are off, they
+aren't sent the intro email, and you can't write to them. You can still change their posting status.
 
 What this means in practice:
 
 - You moderate their post exactly as you would any other: approve it, or take it off
   your community.
-- The poster appears in your member list, and you can contact them from there as you
-  would any member: **Chat**, **Mail** and the member standard messages all work. Taking
+- The poster appears in your member list. Unless they are one of those who chose no community,
+  you can contact them from there as you would any member: **Chat**, **Mail** and the member standard messages all work. Taking
   them off your community or banning them works as usual too, with the message you choose.
   Only replies about the rippled post itself stay with the community they posted it on (see
   below).
@@ -330,8 +330,9 @@ settings for that community are set as follows:
 - **Daily digest or no emails** - preserved exactly as-is.
 - **Community events and volunteering** - copied from their home community settings (no extra emails).
 - **No community at all** - a poster who has left every community starts with all emails off, rather than on a daily digest.
+- **Posted on Trash Nothing without choosing a community** - all emails off.
 
-The poster receives one bundled intro email explaining all of this, rather than a separate
+Apart from those last ones, the poster receives one bundled intro email explaining all of this, rather than a separate
 welcome email from each community they were joined to.
 
 Because rippling moves more members onto the daily digest and joins them to more

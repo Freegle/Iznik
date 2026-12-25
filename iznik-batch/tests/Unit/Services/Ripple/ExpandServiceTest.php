@@ -3058,47 +3058,109 @@ class ExpandServiceTest extends TestCase
     }
 
     /**
-     * A TrashNothing post placed on a community its poster never chose (the origin row's
-     * mod_messaging_allowed = 0) still ripples, but the poster is not joined to the communities
-     * it reaches and is not sent the intro mail: they have not opted in to hearing from Freegle
-     * communities, and a membership is what Freegle's mail goes by.
+     * A TrashNothing post in reach of a second community. When the poster named no community, it was placed on
+     * the first one: a quiet membership they never chose. Otherwise theirs is an ordinary one, on daily mail.
+     *
+     * @return array{int, int, object} the post, its poster and the second community
      */
-    public function test_unaddressed_tn_post_ripples_without_joining_or_mailing_the_poster(): void
+    private function seedTnPostInReachOfAnotherCommunity(bool $chosen): array
     {
         $this->fakeRouting(3);
         $msgid = $this->seedSpatialPost(now()->subMinutes(30));
         $posterId = (int) DB::table('messages')->where('id', $msgid)->value('fromuser');
         $originGid = (int) DB::table('messages_groups')->where('msgid', $msgid)->value('groupid');
 
+        DB::table('users')->where('id', $posterId)->update(['tnuserid' => $posterId]);
+        DB::table('messages')->where('id', $msgid)->update(['tnpostid' => 'tn' . $msgid]);
         DB::table('messages_groups')->where('msgid', $msgid)->where('groupid', $originGid)
-            ->update(['mod_messaging_allowed' => 0]);
+            ->update(['mod_messaging_allowed' => $chosen ? 1 : 0]);
         DB::table('memberships')->insert([
             'userid' => $posterId, 'groupid' => $originGid, 'role' => Membership::ROLE_MEMBER,
-            'collection' => Membership::COLLECTION_APPROVED, 'emailfrequency' => 0, 'implicit' => 1,
-            'added_origin' => Membership::ADDED_ORIGIN_TN_UNADDRESSED, 'added' => now(),
+            'collection' => Membership::COLLECTION_APPROVED,
+            'emailfrequency' => $chosen ? 24 : 0, 'eventsallowed' => $chosen ? 1 : 0, 'volunteeringallowed' => $chosen ? 1 : 0,
+            'implicit' => $chosen ? 0 : 1,
+            'added_origin' => $chosen ? Membership::ADDED_ORIGIN_PARTNER : Membership::ADDED_ORIGIN_TN_UNADDRESSED,
+            'added' => now(),
         ]);
 
-        $groupB = $this->createTestGroup();
-        DB::statement(
-            "UPDATE `groups` SET publish = 1, polyindex = ST_GeomFromText(?, ?) WHERE id = ?",
-            ['POLYGON((-0.18 51.52,-0.12 51.52,-0.12 51.58,-0.18 51.58,-0.18 51.52))', 3857, $groupB->id]
-        );
+        return [$msgid, $posterId, $this->seedGroupInReach()];
+    }
+
+    /**
+     * Somebody who named no community on TrashNothing is joined where their post ripples, as everybody is, so
+     * its moderators have a member to moderate. They have not chosen a Freegle community, so nothing is sent to
+     * them because of it: no intro mail, all mail off, and the moderators may not write to them.
+     */
+    public function test_a_tn_poster_who_chose_no_community_is_joined_quietly_where_the_post_ripples(): void
+    {
+        [$msgid, $posterId, $groupB] = $this->seedTnPostInReachOfAnotherCommunity(chosen: false);
 
         $this->service()->process(false, 500);
 
         $this->assertNotNull(
             DB::table('messages_groups')->where('msgid', $msgid)->where('groupid', $groupB->id)->first(),
-            'the post itself still ripples into group B'
+            'the post ripples into group B'
         );
-        $this->assertNull(
-            DB::table('memberships')->where('userid', $posterId)->where('groupid', $groupB->id)->first(),
-            'the poster is not joined to a community they never chose'
-        );
+        $m = DB::table('memberships')->where('userid', $posterId)->where('groupid', $groupB->id)->first();
+        $this->assertNotNull($m, 'and its poster is joined there');
+        $this->assertSame([1, 1, Membership::ADDED_ORIGIN_RIPPLED], [(int) $m->rippled, (int) $m->implicit, $m->added_origin]);
+        $this->assertSame([0, 0, 0], [(int) $m->emailfrequency, (int) $m->eventsallowed, (int) $m->volunteeringallowed], 'all mail off');
         $this->assertSame(
             0,
             (int) DB::table('rippling_reach')->where('msgid', $msgid)->value('ripple_intro_sent'),
-            'no intro mail to a poster who has not opted in'
+            'no intro mail'
         );
+        $this->assertFalse(User::find($posterId)->modsMayContact($groupB->id), 'and the moderators may not write to them');
+        $this->assertSame(0, DB::table('rippling_reach_member_pending')->where('userid', $posterId)->count(), 'nor queued for reach mail');
+    }
+
+    /** Their other memberships say nothing about this one: a chosen one on daily mail does not start mail here. */
+    public function test_a_tn_poster_who_chose_no_community_gets_no_mail_from_a_setting_held_elsewhere(): void
+    {
+        [$msgid, $posterId, $groupB] = $this->seedTnPostInReachOfAnotherCommunity(chosen: false);
+        DB::table('memberships')->where('userid', $posterId)->delete();
+        DB::table('memberships')->insert([
+            'userid' => $posterId, 'groupid' => $this->createTestGroup()->id, 'role' => Membership::ROLE_MEMBER,
+            'collection' => Membership::COLLECTION_APPROVED, 'emailfrequency' => 24, 'added' => now(),
+        ]);
+
+        $this->service()->process(false, 500);
+
+        $m = DB::table('memberships')->where('userid', $posterId)->where('groupid', $groupB->id)->first();
+        $this->assertNotNull($m);
+        $this->assertSame([0, 0, 0], [(int) $m->emailfrequency, (int) $m->eventsallowed, (int) $m->volunteeringallowed]);
+        $this->assertSame(0, (int) DB::table('rippling_reach')->where('msgid', $msgid)->value('ripple_intro_sent'));
+    }
+
+    /**
+     * A blank posting status reads as moderated, so left blank the join would hold the next post that
+     * TrashNothing places on that community, which went live before there was a membership.
+     */
+    public function test_joining_a_tn_poster_who_chose_no_community_does_not_make_them_moderated(): void
+    {
+        [$msgid, $posterId, $groupB] = $this->seedTnPostInReachOfAnotherCommunity(chosen: false);
+
+        $this->service()->process(false, 500);
+
+        $this->assertSame(
+            Membership::POSTING_STATUS_DEFAULT,
+            DB::table('memberships')->where('userid', $posterId)->where('groupid', $groupB->id)->value('ourPostingStatus')
+        );
+        $this->assertFalse(app(\App\Services\ContentCheckService::class)->isUserModerated($msgid, $groupB->id, $posterId));
+    }
+
+    /** One who did choose the community they posted on is told, and keeps their own mail settings, as before. */
+    public function test_a_tn_poster_who_chose_the_community_still_gets_the_intro_and_their_own_settings(): void
+    {
+        [$msgid, $posterId, $groupB] = $this->seedTnPostInReachOfAnotherCommunity(chosen: true);
+
+        $this->service()->process(false, 500);
+
+        $m = DB::table('memberships')->where('userid', $posterId)->where('groupid', $groupB->id)->first();
+        $this->assertNotNull($m);
+        $this->assertSame([24, 1, 1], [(int) $m->emailfrequency, (int) $m->eventsallowed, (int) $m->volunteeringallowed]);
+        $this->assertNull($m->ourPostingStatus);
+        $this->assertSame(1, (int) DB::table('rippling_reach')->where('msgid', $msgid)->value('ripple_intro_sent'));
     }
 
     /** The bundled intro email carries each rippled-into community's own welcome text. */

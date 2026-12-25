@@ -780,13 +780,22 @@ other live message to match, and the post ripples like any other. So the exclusi
 self-limiting rather than permanent, but it is only as short-lived as the merge backlog - and
 the merge is run by hand on the batch host, not scheduled.
 
-### 4c. A TrashNothing poster who never chose the community is not joined
+### 4c. A TrashNothing poster who never chose the community is joined quietly
 
-A TN post placed on a community its poster never addressed (the origin row's
-`messages_groups.mod_messaging_allowed = 0`, see `MessageGroup::postIsUnaddressed`) ripples
-like any other post, but `addPosterMembershipToRippledGroups` does not join the poster to the
-communities it reaches and sends no intro email. The poster has not opted in to hearing from
-Freegle communities, and a membership is what Freegle's mail goes by.
+A TN post can be placed on a community its poster never chose. It ripples like any other post, and
+`addPosterMembershipToRippledGroups` joins the poster to the communities it reaches like anybody else, so that
+each has a member to moderate. What differs is what is sent. `User::choseAnyOf` asks whether they chose any of
+the communities they posted on, which is the test that already stops moderators writing to them
+(`User::modsMayContact`). If not:
+
+- all mail for the new membership is off, whatever they have set on a community elsewhere;
+- they are not sent the intro email, by the engine or by `ripple:backfill-memberships`;
+- an ADMIN of that community does not go to them, an essential one included (`SendAdminCommand`);
+- the posting status is `DEFAULT` and not blank, as on the community where the post was placed. Blank reads as
+  moderated, and would hold the next post placed there.
+
+Any new mail that goes to somebody because of a community they are on has to ask the same question. Do not stop
+the join instead: without it a moderator has no posting status to change (Discourse 10398).
 
 Because a post sitting out is otherwise invisible, each one is counted as
 `tn_duplicate_sat_out` in the run stats, which `ripple:expand complete` logs. A cutover window
