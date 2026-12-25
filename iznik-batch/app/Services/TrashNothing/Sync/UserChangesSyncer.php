@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Sentry\State\Scope;
 
 class UserChangesSyncer
 {
@@ -346,7 +347,7 @@ class UserChangesSyncer
                 ]);
 
                 if (!$this->dryRun && Cache::add('tn-sync:preferred-moved:' . $user->id, true, now()->addDays(30)) && app()->bound('sentry')) {
-                    app('sentry')->captureMessage("TN user {$tnId} on user {$user->id} now uses their username {$newUsername}; the account"
+                    $this->reportToSentry('preferred-moved', "TN user {$tnId} on user {$user->id} now uses their username {$newUsername}; the account"
                         . ' still holds another TN username: split it if that is another member, or remove the old addresses');
                 }
 
@@ -420,8 +421,22 @@ class UserChangesSyncer
         Log::info('TN-SYNC-TRACE [NAME-CHANGE] fd_user_id=' . $user->id . ' old=' . $oldUsername . ' new=' . $newUsername . ' ' . $why);
 
         if (Cache::add('tn-sync:rename-blocked:' . $user->id, true, now()->addDay()) && app()->bound('sentry')) {
-            app('sentry')->captureMessage($report);
+            // $why can name the address or account after an "=", which is not part of the kind.
+            $this->reportToSentry('rename-' . strtok($why, '='), $report);
         }
+    }
+
+    /**
+     * One Sentry issue for each kind of report, not one for each member: the message names the
+     * member, and Sentry would otherwise open a new issue for every one. Each member is still
+     * an event in it.
+     */
+    private function reportToSentry(string $kind, string $message): void
+    {
+        app('sentry')->withScope(function (Scope $scope) use ($kind, $message): void {
+            $scope->setFingerprint(['tn-user-changes', $kind]);
+            app('sentry')->captureMessage($message);
+        });
     }
 
     /**
@@ -697,7 +712,7 @@ class UserChangesSyncer
     private function reportRemoval(string $key, string $message): void
     {
         if (!$this->dryRun && Cache::add("tn-sync:removal-skipped:{$key}", true, now()->addDay()) && app()->bound('sentry')) {
-            app('sentry')->captureMessage($message);
+            $this->reportToSentry('removal-' . strtok($key, ':'), $message);
         }
     }
 

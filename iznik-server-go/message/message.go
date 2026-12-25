@@ -5170,7 +5170,8 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 		// messages.subject without touching the shared dictionary.
 		if itemID > 0 {
 			db.Table("messages_items").Where("msgid = ?", req.ID).Delete(nil)
-			db.Table("messages_items").Create(map[string]interface{}{"msgid": req.ID, "itemid": itemID})
+			// IGNORE: two saves of one edit can run together, and both add the same row.
+			db.Table("messages_items").Clauses(clause.Insert{Modifier: "IGNORE"}).Create(map[string]interface{}{"msgid": req.ID, "itemid": itemID})
 		}
 	}
 
