@@ -156,7 +156,8 @@ export function ago(now, then) {
   if (!Number.isFinite(minutes) || minutes < 2) return 'just now'
   if (minutes < 90) return `${minutes} minutes ago`
   if (minutes < 36 * 60) return `${Math.round(minutes / 60)} hours ago`
-  return `${Math.round(minutes / 1440)} days ago`
+  // The date as well: a question about a fault gives it to somebody who will search the logs by it.
+  return `${Math.round(minutes / 1440)} days ago on ${new Date(then).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'Europe/London' })}`
 }
 
 // A forum name as it may be shown outside a marker block: the forum only allows these characters.

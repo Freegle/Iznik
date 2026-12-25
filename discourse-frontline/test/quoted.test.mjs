@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { maskContacts, quotedParts, rawToParts } from '../src/text.mjs'
 import { normalisePost } from '../src/discourse.mjs'
 import { softWarnings } from '../src/checks.mjs'
+import { ago } from '../src/llm/prompt.mjs'
 import { archivePost } from '../eval/replay.mjs'
 import { NO_REPLY, harness, post, testConfig } from './helpers.mjs'
 
@@ -80,4 +81,10 @@ test('the number in a link is not a long number', () => {
   const seen = new Set([url])
   assert.deepEqual(softWarnings(`There is a thread about this: ${url}`, { seen, cfg }), [])
   assert.deepEqual(softWarnings(`Member 12345678 is in this thread: ${url}`, { seen, cfg }), ['Contains a long number'])
+})
+
+test('a post from days ago is shown with its date, so that nobody has to work it out', () => {
+  const now = new Date('2026-12-28T09:00:00Z')
+  assert.equal(ago(now, '2026-12-20T06:35:00Z'), '8 days ago on 20 December')
+  assert.equal(ago(now, '2026-12-28T06:00:00Z'), '3 hours ago')
 })
