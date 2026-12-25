@@ -1127,8 +1127,12 @@ func GetSession(c *fiber.Ctx) error {
 	go func() {
 		defer wg.Done()
 		start := time.Now().AddDate(0, 0, -utils.SUPPORTER_PERIOD).Format("2006-01-02")
+		// Here supporter means "has earned the badge", whether or not they have
+		// hidden it. Settings uses it to offer "Show to others" again, so it must
+		// ignore hidesupporter. What other members see comes from user.go and
+		// chatroom.go, which do honour it.
 		db.Table("users").
-			Select("(CASE WHEN ((users.systemrole != ? OR EXISTS(SELECT id FROM users_donations WHERE userid = ? AND users_donations.timestamp >= ?) OR EXISTS(SELECT id FROM microactions WHERE userid = ? AND microactions.timestamp >= ?)) AND (CASE WHEN JSON_EXTRACT(users.settings, '$.hidesupporter') IS NULL THEN 0 ELSE JSON_EXTRACT(users.settings, '$.hidesupporter') END) = 0) THEN 1 ELSE 0 END) AS supporter, (SELECT MAX(timestamp) FROM users_donations WHERE userid = ?) AS donated, (SELECT type FROM users_donations WHERE userid = ? ORDER BY timestamp DESC LIMIT 1) AS donatedtype",
+			Select("(CASE WHEN (users.systemrole != ? OR EXISTS(SELECT id FROM users_donations WHERE userid = ? AND users_donations.timestamp >= ?) OR EXISTS(SELECT id FROM microactions WHERE userid = ? AND microactions.timestamp >= ?)) THEN 1 ELSE 0 END) AS supporter,(SELECT MAX(timestamp) FROM users_donations WHERE userid = ?) AS donated, (SELECT type FROM users_donations WHERE userid = ? ORDER BY timestamp DESC LIMIT 1) AS donatedtype",
 				utils.SYSTEMROLE_USER, myid, start, myid, start, myid, myid).
 			Where("users.id = ?", myid).
 			Scan(&supporterInfo)

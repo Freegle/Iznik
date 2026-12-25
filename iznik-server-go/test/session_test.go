@@ -329,6 +329,36 @@ func TestGetSessionReturnsDonorFields(t *testing.T) {
 	db.Exec("DELETE FROM users_donations WHERE userid = ?", userID)
 }
 
+func TestGetSessionSupporterIgnoresHiddenBadge(t *testing.T) {
+	// A microvolunteer who hides their badge must still be told they qualify
+	// for it, or Settings drops the "Show to others" link and they cannot get
+	// it back. Other members must still not see the hidden badge.
+	prefix := uniquePrefix("sess_hidesup")
+	db := database.DBConn
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+
+	db.Exec("INSERT INTO microactions (actiontype, userid, version, comments, timestamp, score_negative) VALUES ('Invite', ?, 4, 'Test', NOW(), 0)", userID)
+	db.Exec("UPDATE users SET settings = JSON_OBJECT('hidesupporter', true) WHERE id = ?", userID)
+
+	resp, _ := getApp().Test(httptest.NewRequest("GET", "/api/session?jwt="+token, nil))
+	assert.Equal(t, 200, resp.StatusCode)
+
+	var result map[string]interface{}
+	json.NewDecoder(resp.Body).Decode(&result)
+	me, ok := result["me"].(map[string]interface{})
+	assert.True(t, ok, "me should be a map")
+	assert.Equal(t, true, me["supporter"], "me.supporter should stay true when the badge is hidden")
+
+	resp, _ = getApp().Test(httptest.NewRequest("GET", "/api/user/"+fmt.Sprint(userID), nil))
+	assert.Equal(t, 200, resp.StatusCode)
+	var other map[string]interface{}
+	json.NewDecoder(resp.Body).Decode(&other)
+	assert.Equal(t, false, other["supporter"], "other members must not see a hidden badge")
+
+	db.Exec("DELETE FROM microactions WHERE userid = ?", userID)
+}
+
 func TestGetSessionReturnsEngagementLevel(t *testing.T) {
 	// Session endpoint must return engagementlevel so the frontend can
 	// personalise the suggested donation amount without a separate API call.
