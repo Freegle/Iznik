@@ -134,6 +134,10 @@
         <template v-else-if="result.reason === 'closed'">
           The topic is closed.
         </template>
+        <template v-else-if="result.reason === 'quiet'">
+          Nobody has posted in this topic for more than two days, so it is too
+          late to reply from here.
+        </template>
         <template v-else-if="result.reason === 'unconfirmed'">
           The forum did not confirm this reply. Look at the topic before trying
           again.

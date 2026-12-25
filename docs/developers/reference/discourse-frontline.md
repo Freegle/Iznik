@@ -166,6 +166,11 @@ that makes sense on its own, and `fault_post` to the post that reports it.
 - **Ask the AI Support Helper** on the card opens that tab with the question in the box. The volunteer
   chooses the member, checks the question and asks it.
 
+A reply is only for a thread that is still going. The prompt tells the model to stay quiet once the moment
+has passed, such as an event that is over. The service takes a waiting reply back once its thread has been
+quiet for `FRONTLINE_FRESH_HOURS`. The API refuses to send to a thread quiet for two days, in case the
+service is not running. A fault stays, because it still needs looking into.
+
 A post that has waited longer than `FRONTLINE_FRESH_HOURS`, because the model could not be reached, gets
 no reply. A fault in it is still raised.
 
@@ -209,7 +214,8 @@ ModTools calls `PATCH /forumreply` with the volunteer's text. The Go API, in ord
 4. Asks the forum about the topic, as the helper account. If it cannot tell, nothing is posted
    (a volunteer may send anyway on a first attempt, but never on an unconfirmed one). If the topic
    is closed or archived, nothing is posted. If newer posts have arrived since the suggestion was
-   made, nothing is posted and the volunteer is told how many. They can send anyway, which covers
+   made, nothing is posted and the volunteer is told how many. If nobody has posted for two days
+   (`maxQuiet`), nothing is posted and there is no way round it. They can send over new posts, which covers
    that many new posts and no more: if others have arrived meanwhile, they are told again.
 5. Claims the row with a single conditional update, `Pending` to `Sending`. Only one request wins.
 6. Posts to the forum as the helper account, quoting the post it answers, then marks the row

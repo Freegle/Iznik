@@ -164,6 +164,16 @@ describe('ModSupportForumReply', () => {
     })
   })
 
+  it('says a thread has gone quiet, and does not offer to send anyway', async () => {
+    mockSend.mockResolvedValue({ sent: false, reason: 'quiet' })
+    const w = make()
+    await press(w, 'Send')
+    expect(words(w)).toContain(
+      'Nobody has posted in this topic for more than two days'
+    )
+    expect(w.find('[data-testid="forumreply-force"]').exists()).toBe(false)
+  })
+
   describe('a reply to your own post', () => {
     it('says so and leaves sending to somebody else', () => {
       const w = make({ mine: true })

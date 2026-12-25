@@ -235,7 +235,8 @@ to somebody else.
   an email address other than a Freegle one, an `@` mention or a phone number. It also checks that the topic is open
   and that nobody has posted in it since the suggestion was written. If they have, you are told
   how many new posts there are, and you can look at the topic and use **Send anyway**. If more
-  posts arrive while you are looking, you are told again.
+  posts arrive while you are looking, you are told again. A reply goes from the list once nobody has
+  posted in its topic for two days, and cannot be sent after that.
 - **Discard** throws the suggestion away. Do this for anything that is wrong or not needed. The
   helper is told the next time it reads that topic, and does not offer the same thing again
   unless a later post needs something different.

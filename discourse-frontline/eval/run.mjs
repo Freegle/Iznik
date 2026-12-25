@@ -23,7 +23,7 @@ export function scenarioRows(s) {
   const title = s.posts[0].title ?? 'A question'
   const thread = s.posts.map((p, i) => ({
     id: 1000 + i, topic, post: i + 1, title, cat: CATEGORY, user: p.author,
-    at: new Date(BASE + i * 60000).toISOString(), raw: p.text,
+    at: new Date(BASE - (p.daysAgo ?? 0) * 86400000 + i * 60000).toISOString(), raw: p.text,
   }))
   return { seed: [...background, ...thread.slice(0, -1)], row: thread.at(-1) }
 }

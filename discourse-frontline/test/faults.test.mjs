@@ -180,3 +180,29 @@ test('a store from before fault cards is brought up to date and keeps its sugges
   assert.deepEqual(db.prepare('SELECT kind, fault FROM suggestion ORDER BY id').all().map((r) => [r.kind, r.fault]), [['Answer', 0], ['Fault', 1]])
   assert.throws(() => add.run(), /UNIQUE/)
 })
+
+test('a reply nobody has sent is taken back once its thread has been quiet for two days, and a fault stays', async () => {
+  const h = started([form({ fault: ASK })])
+  await settled(h, 12)
+  await settled(h, 60 * 47)
+  assert.deepEqual(states(h).sort(), [['Fault', 'deposited'], ['Question', 'deposited']])
+  await settled(h, 60 * 49)
+  assert.deepEqual(h.sink.withdrawals, [{ topicId: 1, reason: 'The thread has gone quiet', only: 'reply' }])
+  assert.deepEqual(states(h).sort(), [['Fault', 'deposited'], ['Question', 'withdrawn']])
+})
+
+test('a thread that is still going keeps a waiting reply the model still wants', async () => {
+  const h = started([form(), { ...NO_REPLY, keep_waiting: true }])
+  await settled(h, 12)
+  h.forum.add(post(2, { at: 60 * 40, author: 'Sam_Sample', text: 'I would like to know the answer to this as well.' }))
+  await settled(h, 60 * 42)
+  await settled(h, 60 * 60)
+  assert.deepEqual(states(h), [['Question', 'deposited']], 'counted from the newest post, not from when it was written')
+  await settled(h, 60 * 90)
+  assert.deepEqual(states(h), [['Question', 'withdrawn']])
+})
+
+test('the prompt says to stay quiet once the moment has passed', () => {
+  assert.match(SYSTEM, /The moment has passed/)
+  assert.match(SYSTEM, /Compare the dates/)
+})

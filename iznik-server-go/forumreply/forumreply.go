@@ -52,6 +52,10 @@ const (
 
 	maxHeartbeatBytes = 2000
 
+	// maxQuiet is how long a thread may have been quiet and still be sent a reply. The helper takes a reply
+	// back after the same time; this holds when the helper is not running to do it.
+	maxQuiet = 48 * time.Hour
+
 	// maxSourceURLBytes is the longest source link kept. The service sends nothing longer.
 	maxSourceURLBytes = 500
 
@@ -559,6 +563,7 @@ type topicState struct {
 	archived     bool
 	highest      uint64
 	helperPostID uint64 // the helper's own newest post after the suggestion's last post, 0 when none
+	lastPosted   time.Time
 }
 
 type forumPost struct {
@@ -621,6 +626,7 @@ func checkTopic(row *Suggestion) (topicState, bool) {
 		Closed            bool   `json:"closed"`
 		Archived          bool   `json:"archived"`
 		HighestPostNumber uint64 `json:"highest_post_number"`
+		LastPostedAt      string `json:"last_posted_at"`
 		PostStream        struct {
 			Posts []forumPost `json:"posts"`
 		} `json:"post_stream"`
@@ -631,6 +637,7 @@ func checkTopic(row *Suggestion) (topicState, bool) {
 	}
 
 	st.closed, st.archived, st.highest = body.Closed, body.Archived, body.HighestPostNumber
+	st.lastPosted, _ = time.Parse(time.RFC3339Nano, body.LastPostedAt)
 	helper := os.Getenv("DISCOURSE_HELPER_USERNAME")
 	for _, p := range body.PostStream.Posts {
 		if row.DecidedAt == nil || !strings.EqualFold(p.Username, helper) || p.PostNumber <= lastpostnumber || p.ID <= st.helperPostID {
@@ -686,6 +693,9 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 		if !req.Force {
 			return c.JSON(ok(fiber.Map{"sent": false, "reason": "unchecked"}))
 		}
+		if row.CreatedAt.Before(now.Add(-maxQuiet)) {
+			return c.JSON(ok(fiber.Map{"sent": false, "reason": "quiet"}))
+		}
 	} else {
 		if unconfirmed && st.helperPostID > 0 {
 			// A helper post could belong to another suggestion of this topic that is being sent right now and
@@ -710,6 +720,15 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 		}
 		if st.closed || st.archived {
 			return c.JSON(ok(fiber.Map{"sent": false, "reason": "closed"}))
+		}
+		// A thread everybody has left is not started up again. When the forum gives no time, the age of the
+		// suggestion stands in for it.
+		quietSince := st.lastPosted
+		if quietSince.IsZero() {
+			quietSince = row.CreatedAt
+		}
+		if quietSince.Before(now.Add(-maxQuiet)) {
+			return c.JSON(ok(fiber.Map{"sent": false, "reason": "quiet"}))
 		}
 		if st.highest > row.Lastpostnumber {
 			if newposts := st.highest - row.Lastpostnumber; !req.Force || newposts > req.Newposts {

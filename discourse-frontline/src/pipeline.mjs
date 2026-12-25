@@ -225,6 +225,21 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
   }
 
   /**
+   * Take back a waiting reply once its thread has been quiet for `freshHours`. By then the moment has
+   * usually passed, and a reply to a thread everybody has left is not wanted. A fault stays: it still
+   * needs looking into. The API refuses to send such a reply too, for when this service is not running.
+   */
+  async function closeQuiet() {
+    // With no API nobody can send it, and held is where it rests.
+    if (!sink?.configured) return
+    const quiet = db.prepare(`
+      SELECT DISTINCT s.topic_id AS topic_id FROM suggestion s
+      WHERE s.fault = ${REPLY} AND s.state IN ('held', 'deposited')
+        AND COALESCE((SELECT MAX(p.created_at) FROM post p WHERE p.topic_id = s.topic_id), s.created_at) < ?`).all(iso(now().getTime() - cfg.freshHours * HOUR))
+    for (const { topic_id: topicId } of quiet) await closeOpen(topicId, 'The thread has gone quiet', REPLY)
+  }
+
+  /**
    * Once a day, ask the forum for the month again and forget what it no longer shows to everybody: a
    * post that was deleted or hidden, a topic that was unlisted or moved to a private category. An edit
    * since replaces the stored words. Without this a stored copy would stay in front of the model, and
@@ -646,6 +661,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     await retryClosing()
     await closeAfterHelper()
     await closeForgotten()
+    await closeQuiet()
     expireHeld()
     await retryHeld(counts)
 

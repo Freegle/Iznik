@@ -60,7 +60,9 @@ minute at a time and four times, before it counts as a failure (`src/discourse.m
    the next lap tries again.
 2. **Loose ends.** Suggestions that must be withdrawn but could not be (state `closing`) are
    tried again. An open reply in a topic where the helper account has posted since it was
-   written is withdrawn. A fault is not: a reply about something else does not settle it. With an API set up, a held suggestion that has not reached it within a day is given up
+   written is withdrawn. A fault is not: a reply about something else does not settle it. An open reply
+   whose thread has been quiet for `FRONTLINE_FRESH_HOURS` is withdrawn too, so that a volunteer is not
+   offered a reply to a thread that is over. With an API set up, a held suggestion that has not reached it within a day is given up
    (`withdrawn`, "Not deposited within a day"). Younger held suggestions that could not be deposited earlier are tried again:
    a refusal the API will never change (a 4xx other than 408 and 429) marks the suggestion
    `refused` and the retry carries on to the next; a transport error, 408, 429 or a 5xx stops it
@@ -184,7 +186,7 @@ database, a log store, an error tracker or any Freegle API path other than `/for
 | `FRONTLINE_CODE_REPO`, `FRONTLINE_CODE_PATHS` | the public repository, the three code folders and the guides | What is cloned and exported |
 | `FRONTLINE_RETENTION_DAYS` | 31 | Posts, suggestions and usage older than this are deleted |
 | `FRONTLINE_SETTLE_MINUTES` | 60 | A thread is looked at once its newest post is this old. Volunteers usually answer each other within the hour |
-| `FRONTLINE_FRESH_HOURS` | 48 | Older unread posts are kept as context and not looked at. A post read in time but looked at later than this gets no reply, only a fault card if it reports one |
+| `FRONTLINE_FRESH_HOURS` | 48 | Older unread posts are kept as context and not looked at. A post read in time but looked at later than this gets no reply, only a fault card if it reports one. A waiting reply is taken back once its thread has been quiet this long |
 | `FRONTLINE_LAP_SECONDS` | 300 | Time between laps for `run` |
 | `FRONTLINE_MAX_POSTS_PER_LAP` | 200 | Posts read in one lap |
 | `FRONTLINE_MAX_DRAFTS_PER_DAY`, `FRONTLINE_MAX_DRAFTS_PER_TOPIC_DAY` | 30, 3 | Daily draft limits |

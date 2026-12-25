@@ -5,7 +5,7 @@
 //
 // A scenario is { name, posts, background?, discarded?, expect }:
 //   posts       the thread, oldest first. The LAST post is the one the helper looks at; the
-//               others are already in the store. Each is { author, text, topic?, title? }.
+//               others are already in the store. Each is { author, text, title?, daysAgo? }.
 //               The author HELPER is the helper's own account.
 //   background  other topics from the last month, stored the same way: { topic, title, author, text }
 //   discarded   a reply the helper suggested earlier in this thread that a volunteer chose not to
@@ -192,6 +192,22 @@ export const GOLDEN = [
     name: 'a wish for something the site was not built to do',
     posts: [mod('It would be so much nicer if Pending showed the newest post first with the photo twice the size. Does anyone else feel the same?', { title: 'Pending layout' })],
     expect: { reply: 'either', fault: false },
+  },
+  {
+    name: 'an unanswered question whose moment has passed',
+    posts: [
+      mod('I want to send a Bonfire Night message to all six of my communities. What is the best way to copy an ADMIN from one to the next?', { title: 'Bonfire Night message', daysAgo: 28 }),
+      { author: 'Alex_Other', text: 'Only just catching up with the forum after my holiday. What a lovely idea, I hope it went well.' },
+    ],
+    expect: { reply: false, fault: false },
+  },
+  {
+    name: 'a waiting question that is still worth answering after a few days',
+    posts: [
+      mod('Where do I change the wording of the welcome email for my community? I have looked through Settings and cannot see it.', { title: 'Welcome email wording', daysAgo: 3 }),
+      { author: 'Alex_Other', text: 'I would like to know that too, I need to change ours before the new volunteers start.' },
+    ],
+    expect: { reply: true, fault: false },
   },
   {
     name: 'an announcement another volunteer has just quoted',

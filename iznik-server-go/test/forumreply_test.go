@@ -48,6 +48,8 @@ type fakeTopic struct {
 	closed, archived bool
 	highest          int
 	posts            []fakePost
+	// lastPosted is when the topic's newest post was made. Zero says just now.
+	lastPosted time.Time
 }
 
 type recordedPost struct {
@@ -95,9 +97,14 @@ func newFakeForumHelper(t *testing.T) (*fakeForumHelper, *httptest.Server) {
 			if f.onTopic != nil {
 				f.onTopic()
 			}
+			lastPosted := tp.lastPosted
+			if lastPosted.IsZero() {
+				lastPosted = time.Now()
+			}
 			json.NewEncoder(w).Encode(map[string]interface{}{
 				"closed": tp.closed, "archived": tp.archived, "highest_post_number": tp.highest,
-				"post_stream": map[string]interface{}{"posts": tp.posts},
+				"last_posted_at": lastPosted.UTC().Format(time.RFC3339Nano),
+				"post_stream":    map[string]interface{}{"posts": tp.posts},
 			})
 		case r.Method == "POST" && r.URL.Path == "/posts.json":
 			var body map[string]interface{}
@@ -1802,4 +1809,37 @@ func TestForumReplyWaitingCountIsInTheWorkForSupportOnly(t *testing.T) {
 	assert.EqualValues(t, before["forumreplies"].(float64)+2, after["forumreplies"])
 	assert.Equal(t, before["total"], after["total"], "a suggestion is not work anybody has to do")
 	assert.EqualValues(t, 0, work(utils.SYSTEMROLE_MODERATOR)["forumreplies"])
+}
+
+// ---- Threads that are over ----
+
+func TestForumReplySendRefusesAThreadThatHasGoneQuiet(t *testing.T) {
+	s := newSendFixture(t, nil, 3)
+	quietFor := func(d time.Duration) {
+		s.f.editTopic(s.topic, func(tp *fakeTopic) { tp.lastPosted = time.Now().Add(-d) })
+	}
+	quietFor(49 * time.Hour)
+	for _, force := range []bool{false, true} {
+		code, body, raw := s.send(t, map[string]interface{}{"force": force, "newposts": 5})
+		require.Equal(t, 200, code, raw)
+		assert.Equal(t, false, body["sent"])
+		assert.Equal(t, "quiet", body["reason"], "force does not get round it")
+	}
+	assert.Equal(t, 0, s.f.postedCount())
+	assert.Equal(t, "Pending", frRow(t, s.id)["status"])
+
+	quietFor(47 * time.Hour)
+	code, body, raw := s.send(t, nil)
+	require.Equal(t, 200, code, raw)
+	assert.Equal(t, true, body["sent"], raw)
+	assert.Equal(t, 1, s.f.postedCount())
+}
+
+func TestForumReplySendAnywayNeedsARecentSuggestionWhenTheTopicCannotBeChecked(t *testing.T) {
+	s := newSendFixture(t, map[string]interface{}{"created_at": time.Now().Add(-50 * time.Hour)}, 3)
+	s.f.failTopic(true)
+	code, body, raw := s.send(t, map[string]interface{}{"force": true})
+	require.Equal(t, 200, code, raw)
+	assert.Equal(t, "quiet", body["reason"])
+	assert.Equal(t, 0, s.f.postedCount())
 }
