@@ -1042,9 +1042,26 @@ share of posters who saw no dead reply on their first eligible offer within 7 da
 replier was not promised the item or recorded as taking it.
 
 It was adopted on 24 November 2026: 16.6% of 175 posters with the question saw no dead reply against 12.4% of 170
-without. The switch and its counting code are gone, and every replier to an eligible offer is now asked
+without, which made the question 88% likely to be an improvement.
+
+What to take from it: the extra step does not seem to have made things worse, and it is too soon to say whether it helps.
+Items were taken within 7 days just as often with the question (53%) as without (49%). The gain in dead replies is small
+and rests on 10 of the 175 posters with the question (5.7%) who were passed no reply at all, because the only replies
+they had were withdrawn or never confirmed. Without those 10 the two are level (19 of 165 against 21 of 170).
+
+The switch and its counting code are gone, and every replier to an eligible offer is now asked
 ([chat-prompts.md](chat-prompts.md#confirming-a-reply)). The figures stay on its page in the Experiments section of the
 SysAdmin UX tab.
+
+What it is for: people who say they want something and then go quiet or do not turn up. In the year to 25 December 2026,
+4,201 of the 5,197 thumbs down that gave a reason (81%) gave one of those two. It is worse for bigger items, which is why
+only those and damaged ones are asked about. On Freegle offers posted from 15 July to 11 October 2026, before any
+question was asked, a promise was taken back for 14.3% of 4,354 promises of small items, 16.6% of 3,255 of medium ones and
+19.1% of 4,300 of items that need a car or van (sizes from the photo check, `messages_eee`; promises from
+`messages_promises` and `messages_reneged`). Trash Nothing posts are left out, because they record no withdrawn promises.
+
+Most people answer it. From 25 November to 20 December 2026, leaving out 180 where the item went first and child car
+seats, 1,116 repliers were asked: 966 said yes (87%), 32 said no and 118 never answered.
 
 ### An I'm interested button
 

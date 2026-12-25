@@ -46,6 +46,9 @@ It does:
 - Reply from context: the thread, related posts from the last month, the wiki, the guides in
   `docs/` and a copy of the code.
 - Ask a question when a report lacks something, and follow a conversation when the writer answers.
+- Say why Freegle does something when volunteers object to it and nobody has given the reason: what it is
+  for and what was measured, from [ux-experiments.md](ux-experiments.md) and the guides. It gives the facts and
+  does not argue for or against.
 - Steer towards a resolution. When a problem needs someone who can see an account, point at the
   support mailbox.
 - Raise a fault that nobody has taken up, as a private card for the support volunteers. It carries a
@@ -110,7 +113,9 @@ The lap is in `src/pipeline.mjs`, and the README lists its steps. In short:
    follows it: what the forum no longer shows to everybody is forgotten, and a suggestion that
    quotes it is withdrawn.
 4. A thread is looked at once its newest post has settled (`FRONTLINE_SETTLE_MINUTES`), so a burst
-   of replies is read as one. First the thread is refreshed from the forum: a topic that is gone or
+   of replies is read as one, and volunteers have time to answer each other. When the helper's own question
+   still stands there, waiting to be sent or sent, it looks after `FRONTLINE_ANSWER_MINUTES` instead,
+   whoever answered (`askedLast` in `src/pipeline.mjs`). First the thread is refreshed from the forum: a topic that is gone or
    no longer readable is forgotten, a closed topic is left alone, edited posts are updated, and a post the forum no longer lists
    is deleted if it is gone or hidden. If the forum cannot be reached, or anything unexpected goes
    wrong with the thread, the post counts as an attempt, the error is logged and the lap goes on to
@@ -226,9 +231,11 @@ ModTools calls `PATCH /forumreply` with the volunteer's text. The Go API, in ord
    (`maxQuiet`), nothing is posted and there is no way round it. They can send over new posts, which covers
    that many new posts and no more: if others have arrived meanwhile, they are told again.
 5. Claims the row with a single conditional update, `Pending` to `Sending`. Only one request wins.
-6. Posts to the forum as the helper account, quoting the post it answers, then marks the row
+6. Posts to the forum as the helper account, quoting the post it answers. The forum gives all our keys one
+   allowance of requests, so it may answer 429 and say how many seconds to wait. It has then done nothing, so
+   the API waits and asks again, for up to 15 seconds (`askForum`), and after that says Discourse is busy. Then it marks the row
    `Sent` with the forum's post id. If the forum refuses with a 4xx, the row goes back to `Pending`
-   and the reason is shown. If the forum accepts the reply but holds it for a moderator to approve,
+   and the reason is shown, and logged. If the forum accepts the reply but holds it for a moderator to approve,
    the row is `Sent` with no post id and a reason that says so, because sending it again would leave
    two to approve.
 

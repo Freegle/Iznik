@@ -60,16 +60,20 @@ type recordedPost struct {
 }
 
 type fakeForumHelper struct {
-	mu          sync.Mutex
-	topics      map[uint64]*fakeTopic
-	posted      []recordedPost
-	postMode    string // ok, refuse, drop, fivexx, redirect, noid, queue
-	topicFail   bool
-	nextPost    uint64
-	lookups     []http.Header
-	adminStatus int
-	adminBody   string
-	topicKeys   []string
+	mu        sync.Mutex
+	topics    map[uint64]*fakeTopic
+	posted    []recordedPost
+	postMode  string // ok, refuse, drop, fivexx, redirect, noid, queue
+	topicFail bool
+	// busyTopic and busyPost are how many more topic checks and posts are answered with "too many requests,
+	// wait busyWait seconds" before the fake does what it was asked. Those posts are counted in turnedAway.
+	busyTopic, busyPost, busyWait int
+	turnedAway                    int
+	nextPost                      uint64
+	lookups                       []http.Header
+	adminStatus                   int
+	adminBody                     string
+	topicKeys                     []string
 	// onTopic, when set, runs as a topic check is answered, before the answer is sent.
 	onTopic func()
 }
@@ -83,6 +87,11 @@ func newFakeForumHelper(t *testing.T) (*fakeForumHelper, *httptest.Server) {
 		switch {
 		case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/t/") && strings.HasSuffix(r.URL.Path, "/last.json"):
 			f.topicKeys = append(f.topicKeys, r.Header.Get("Api-Key")+"|"+r.Header.Get("Api-Username"))
+			if f.busyTopic > 0 {
+				f.busyTopic--
+				f.tooMany(w)
+				return
+			}
 			if f.topicFail {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
@@ -107,6 +116,12 @@ func newFakeForumHelper(t *testing.T) (*fakeForumHelper, *httptest.Server) {
 				"post_stream":    map[string]interface{}{"posts": tp.posts},
 			})
 		case r.Method == "POST" && r.URL.Path == "/posts.json":
+			if f.busyPost > 0 {
+				f.busyPost--
+				f.turnedAway++
+				f.tooMany(w)
+				return
+			}
 			var body map[string]interface{}
 			raw, _ := io.ReadAll(r.Body)
 			json.Unmarshal(raw, &body)
@@ -157,6 +172,25 @@ func newFakeForumHelper(t *testing.T) (*fakeForumHelper, *httptest.Server) {
 	t.Setenv("FORUM_HELPER_KEY", frKey)
 	t.Cleanup(srv.Close)
 	return f, srv
+}
+
+// tooMany answers as the forum does when it has had too many requests. The wait is in the body only.
+func (f *fakeForumHelper) tooMany(w http.ResponseWriter) {
+	w.WriteHeader(http.StatusTooManyRequests)
+	fmt.Fprintf(w, `{"errors":["You've performed this action too many times. Please wait %d seconds before trying again."],"error_type":"rate_limit","extras":{"wait_seconds":%d}}`, f.busyWait, f.busyWait)
+}
+
+// setBusy makes the fake turn away the next topic checks and posts, asking for a wait of so many seconds.
+func (f *fakeForumHelper) setBusy(topics, posts, wait int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.busyTopic, f.busyPost, f.busyWait = topics, posts, wait
+}
+
+func (f *fakeForumHelper) turnedAwayCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.turnedAway
 }
 
 func (f *fakeForumHelper) topic(id uint64, highest int) *fakeTopic {
@@ -1064,6 +1098,36 @@ func TestForumReplySendBackToPendingWhenTheForumRefuses(t *testing.T) {
 
 	// And it can be sent once the forum is happy.
 	s.f.setMode("ok")
+	_, body, raw = s.send(t, nil)
+	assert.Equal(t, true, body["sent"], raw)
+}
+
+func TestForumReplySendWaitsWhenTheForumSaysItIsBusy(t *testing.T) {
+	s := newSendFixture(t, nil, 3)
+	s.f.setBusy(1, 2, 1)
+
+	_, body, raw := s.send(t, nil)
+
+	assert.Equal(t, true, body["sent"], raw)
+	assert.Equal(t, 2, s.f.turnedAwayCount())
+	assert.Equal(t, 1, s.f.postedCount(), "posted once, however often it was turned away")
+	assert.Equal(t, "Sent", frRow(t, s.id)["status"])
+}
+
+func TestForumReplySendSaysSoWhenTheForumStaysBusy(t *testing.T) {
+	s := newSendFixture(t, nil, 3)
+	s.f.setBusy(0, 1, 120)
+
+	started := time.Now()
+	_, body, raw := s.send(t, nil)
+
+	assert.Less(t, time.Since(started), 5*time.Second, "a wait longer than a person would sit through is not started")
+	assert.Equal(t, false, body["sent"], raw)
+	assert.Equal(t, "forum-refused", body["reason"])
+	assert.Equal(t, "Discourse is busy, so nothing was posted. Try again in a minute.", body["message"])
+	assert.Zero(t, s.f.postedCount())
+	assert.Equal(t, "Pending", frRow(t, s.id)["status"], "it can be sent again")
+
 	_, body, raw = s.send(t, nil)
 	assert.Equal(t, true, body["sent"], raw)
 }

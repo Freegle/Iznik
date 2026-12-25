@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"math/rand"
 	"net/http"
 	"net/url"
@@ -68,6 +69,14 @@ const (
 
 	// queuedReason is on a Sent row whose reply the forum is holding for approval, so it has no post id.
 	queuedReason = "The forum is holding it for a moderator to approve"
+
+	// busyMessage is what the volunteer is told when the forum has had too many requests for longer than Send waits.
+	busyMessage = "Discourse is busy, so nothing was posted. Try again in a minute."
+
+	// How long Send waits, in all, for a busy forum: for the check of the topic, inside topicCheckTimeout, and
+	// for the post. With the timeouts it comes to less than the 50 seconds HAProxy gives a request.
+	topicBusyWait = 8 * time.Second
+	postBusyWait  = 15 * time.Second
 )
 
 // The forum clients have timeouts, and do not follow redirects, so that a key is never sent
@@ -208,6 +217,47 @@ type WithdrawRequest struct {
 }
 
 // ---- environment, read at call time ----
+
+// askForum makes a request to the forum and makes it again while the forum answers 429, which means it has had too
+// many requests and did nothing with this one. The forum says how long to wait. All our keys share one
+// allowance, so a request can be turned away because of what something else is doing. build makes a fresh
+// request each time. When the wait asked for is longer than what is left of maxWait, the 429 is returned.
+func askForum(maxWait time.Duration, build func() (*http.Request, error)) (*http.Response, error) {
+	deadline := time.Now().Add(maxWait)
+	for {
+		req, err := build()
+		if err != nil {
+			return nil, err
+		}
+		resp, err := forumClient.Do(req)
+		if err != nil || resp.StatusCode != http.StatusTooManyRequests {
+			return resp, err
+		}
+		pause := askedToWait(resp)
+		if time.Now().Add(pause).After(deadline) {
+			return resp, nil
+		}
+		resp.Body.Close()
+		time.Sleep(pause)
+	}
+}
+
+// askedToWait reads how long a 429 says to wait: from the header, or from the body, where the forum often
+// gives it instead. At least a second.
+func askedToWait(resp *http.Response) time.Duration {
+	seconds, _ := strconv.ParseFloat(resp.Header.Get("Retry-After"), 64)
+	if seconds <= 0 {
+		var body struct {
+			Extras struct {
+				WaitSeconds float64 `json:"wait_seconds"`
+			} `json:"extras"`
+		}
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		_ = json.Unmarshal(raw, &body)
+		seconds = body.Extras.WaitSeconds
+	}
+	return time.Duration(math.Min(math.Max(seconds, 1), 3600) * float64(time.Second))
+}
 
 func forumBase() string {
 	if b := strings.TrimRight(os.Getenv("DISCOURSE_API"), "/"); b != "" {
@@ -606,14 +656,15 @@ func checkTopic(row *Suggestion) (topicState, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), topicCheckTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/t/%d/last.json", forumBase(), topicid), nil)
-	if err != nil {
-		return st, false
-	}
-	req.Header.Set("Api-Key", os.Getenv("DISCOURSE_HELPER_APIKEY"))
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := forumClient.Do(req)
+	resp, err := askForum(topicBusyWait, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/t/%d/last.json", forumBase(), topicid), nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Api-Key", os.Getenv("DISCOURSE_HELPER_APIKEY"))
+		req.Header.Set("Accept", "application/json")
+		return req, nil
+	})
 	if err != nil {
 		return st, false
 	}
@@ -814,19 +865,24 @@ func postReply(row *Suggestion, text string) (postID uint64, queued bool, defini
 	}
 	body, _ := json.Marshal(payload)
 
-	req, err := http.NewRequest("POST", forumBase()+"/posts.json", strings.NewReader(string(body)))
-	if err != nil {
-		return 0, false, false, ""
-	}
-	req.Header.Set("Api-Key", os.Getenv("DISCOURSE_HELPER_APIKEY"))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := forumClient.Do(req)
+	resp, err := askForum(postBusyWait, func() (*http.Request, error) {
+		req, err := http.NewRequest("POST", forumBase()+"/posts.json", strings.NewReader(string(body)))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Api-Key", os.Getenv("DISCOURSE_HELPER_APIKEY"))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		return req, nil
+	})
 	if err != nil {
 		return 0, false, false, ""
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		log.Printf("[ForumReply] the forum was too busy to take suggestion %d", row.ID)
+		return 0, false, true, busyMessage
+	}
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 
 	if resp.StatusCode >= 400 && resp.StatusCode < 500 {
@@ -838,6 +894,7 @@ func postReply(row *Suggestion, text string) (postID uint64, queued bool, defini
 		if msg == "" {
 			msg = "The forum refused the post"
 		}
+		log.Printf("[ForumReply] the forum refused suggestion %d with HTTP %d: %s", row.ID, resp.StatusCode, clipRunes(msg, 300))
 		return 0, false, true, clipRunes(msg, 300)
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {

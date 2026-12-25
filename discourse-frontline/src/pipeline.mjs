@@ -356,6 +356,18 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     return answer
   }
 
+  /**
+   * Whether the last thing the helper did in a topic was to ask a question that still stands: it is
+   * waiting for a volunteer to send, or it was sent, so the helper account has posted since. One that a
+   * volunteer threw away was never asked. Raising a fault, or suggesting anything else, ends it.
+   */
+  function askedLast(topicId) {
+    const last = db.prepare('SELECT kind, state, last_post_number FROM suggestion WHERE topic_id = ? ORDER BY created_at DESC, fault, id DESC LIMIT 1').get(topicId)
+    if (last?.kind !== KIND.question) return false
+    if (last.state === 'held' || last.state === 'deposited') return true
+    return Boolean(db.prepare("SELECT 1 FROM post WHERE topic_id = ? AND disposition = 'own' AND post_number > ?").get(topicId, last.last_post_number))
+  }
+
   const bumpAttempt = (target) => {
     const attempts = target.attempts + 1
     db.prepare('UPDATE post SET attempts = ?, disposition = ? WHERE id = ?').run(attempts, attempts >= MAX_ATTEMPTS ? 'error' : 'waiting', target.id)
@@ -709,13 +721,15 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     await closeQuiet()
 
     // LOOK
-    const settledBefore = now().getTime() - cfg.settleMinutes * MINUTE
+    const settleMs = cfg.settleMinutes * MINUTE
+    const answerMs = Math.min(cfg.answerMinutes * MINUTE, settleMs)
     const topics = db.prepare(`
       SELECT w.topic_id AS topic_id, MIN(w.created_at) AS oldest,
              (SELECT MAX(created_at) FROM post p WHERE p.topic_id = w.topic_id) AS newest
       FROM post w WHERE w.disposition = 'waiting' GROUP BY w.topic_id ORDER BY oldest`).all()
     for (const t of topics) {
-      if (Date.parse(t.newest) > settledBefore) continue
+      const quiet = now().getTime() - Date.parse(t.newest)
+      if (quiet < answerMs || (quiet < settleMs && !askedLast(t.topic_id))) continue
       if (tokensToday() >= cfg.maxTokensPerDay) {
         counts.stopped = 'token-cap'
         break

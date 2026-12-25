@@ -10,6 +10,8 @@ test('the defaults are a suggesting service with no API configured', () => {
   assert.equal(cfg.retentionDays, 31)
   // An hour of quiet before a thread is looked at.
   assert.equal(cfg.settleMinutes, 60)
+  // Five minutes when the helper asked and somebody has answered.
+  assert.equal(cfg.answerMinutes, 5)
   assert.equal(cfg.supportAddress, 'support@ilovefreegle.org')
   assert.equal(cfg.codeDir, 'state/code')
   assert.deepEqual(cfg.docsDirs, ['state/code/docs/members', 'state/code/docs/moderators'])

@@ -68,6 +68,9 @@ export function loadConfig(env = process.env) {
     // Half of first posts get an answer from another volunteer within 45 minutes, so the helper waits
     // for an hour of quiet before it looks.
     settleMinutes: int(env.FRONTLINE_SETTLE_MINUTES, 60),
+    // The hour is for other volunteers to answer. When the helper asked the question, it is the helper
+    // that people are waiting for, so an answer waits only long enough for the rest of it to be posted.
+    answerMinutes: int(env.FRONTLINE_ANSWER_MINUTES, 5),
     // Unread posts older than this are kept as context and not answered.
     freshHours: int(env.FRONTLINE_FRESH_HOURS, 48),
     lapSeconds: int(env.FRONTLINE_LAP_SECONDS, 300),
