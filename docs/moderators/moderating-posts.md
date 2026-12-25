@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-25
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/messages/**
@@ -124,7 +124,9 @@ ModTools tells you *why* a post needs a look, right on the post:
   content, or specific keywords, so you can check them.
 - **The member's posting status.** A member can be **Moderated** (every post needs
   approval - typical for new or flagged members) or **blocked from posting**. A moderated
-  member's posts arrive here; a blocked member's Approve button is disabled.
+  member's posts arrive here; a blocked member's Approve button is disabled. Somebody who is not a
+  member of your community, as with most posts that ripple in, has no posting status for you to
+  change, and ModTools says so beside their name.
 - **Duplicate and cross-post detection** warns when the same subject was posted recently,
   or appears on another community.
 - **Rippling banners** explain when a post has rippled in from a neighbouring community
@@ -316,6 +318,8 @@ network-wide:
   back. When it is a moderator of the post's **home** community, the copies on the
   communities it rippled into are withdrawn instead of going to Pending, and it never
   ripples again; a rippled-in copy that community's moderator approved by hand still stays.
+  If you only want a live post that rippled in off your own community, use **Delete** instead. It leaves the other
+  communities' copies alone, so nobody has to approve them again.
 
 A copy moved **Back to Pending** (other than by the home community) waits for a moderator of
 that community. Nothing approves it
