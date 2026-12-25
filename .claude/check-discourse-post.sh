@@ -120,8 +120,10 @@ check_everything_sent() {
       next if $args =~ /\$\(|`|--arg\s++(?!title\s)|--slurpfile|--args|--jsonargs/;
       $made{$out} = 1;
     }
-    # Only jq may write it. These commands do no more than read, send or remove a file, up to any ">".
-    (my $writes = $_) =~ s/\b(?:cat|curl|head|jq|ls|rm|wc)\b$rest//g;
+    # Only jq may write it. These commands do no more than read or remove a file, up to any ">", and
+    # @file sends it. curl can also save over it, with -o.
+    (my $writes = $_) =~ s/\b(?:cat|head|jq|ls|rm|wc)\b$rest//g;
+    $writes =~ s/\@$path//g;
     for my $out (keys %made) {
       my $n = () = $writes =~ /$q\Q$out\E$q(?=[\s;&)]|\z)/g;
       delete $made{$out} if $n > 1;

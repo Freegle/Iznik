@@ -136,6 +136,10 @@ run_case "facts: the payload is made, then cat writes over it" 2 "$HEREDOC
 $JQ
 cat $DIR/stale.json > \"\$SP/p.json\"
 $SEND"
+run_case "facts: the payload is made, then curl saves a post over it" 2 "$HEREDOC
+$JQ
+curl -s https://discourse.ilovefreegle.org/posts/5.json -o \"\$SP/p.json\"
+curl -s -X PUT https://discourse.ilovefreegle.org/posts/5.json -d @\"\$SP/p.json\""
 run_case "facts: a file holding the checked text is sent" 0 "curl -X POST https://discourse.ilovefreegle.org/posts.json -d @$DIR/good.json"
 run_case "facts: a second heredoc that nobody checked" 2 "$HEREDOC
 $(printf 'cat > "$SP/s.md" <<%s\n%s\nBODY' "$HD" "$OTHER")
