@@ -96,20 +96,7 @@ type ServerSwitchMetric struct {
 // ux.ExperimentArm call adds its entry in the same commit, and a test fails when a call has no
 // entry, when an entry has no call, or when an entry is older than 30 days unless KeepUntil is
 // ahead (docs/developers/reference/ux-experiments.md, "Switch lists and corpse control").
-var ServerSwitches = map[string]ServerSwitch{
-	// Started on production on 2026-12-07 for a 14 day run. KeepUntil is two weeks after the run:
-	// the week a cleanup is given, and the holiday week. Clean it up by then.
-	"krystal-hosting-ad": {
-		Name:      "krystal-hosting-ad",
-		Opened:    "2026-10-30",
-		KeepUntil: "2027-01-04",
-		Channel:   "server",
-		Type:      "hosting_ad",
-		Varies:    "step",
-		Arms:      []string{"control", "ad"},
-		Metric:    ServerSwitchMetric{Source: "hosting_ad_click", WindowHours: 168},
-	},
-}
+var ServerSwitches = map[string]ServerSwitch{}
 
 var serverSwitchMu sync.RWMutex
 
