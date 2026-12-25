@@ -380,6 +380,15 @@ describe('support/[[id]].vue page', () => {
       expect(wrapper.vm.activeTab).toBe(5)
       expect(wrapper.find('.mod-support-forum-replies').exists()).toBe(true)
     })
+
+    it('sets activeTab to 5 and mounts the forum replies for the discourse tab, its name now', async () => {
+      mockRouteQuery.value = { tab: 'discourse' }
+      const wrapper = mountComponent()
+      await wrapper.vm.$nextTick()
+      await flushPromises()
+      expect(wrapper.vm.activeTab).toBe(5)
+      expect(wrapper.find('.mod-support-forum-replies').exists()).toBe(true)
+    })
   })
 
   // Support cases are gone: there is no Cases tab, and no count moves the page off User.

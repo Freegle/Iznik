@@ -45,7 +45,7 @@ It shows:
 The **red badges** next to the menu items are your work list: pending posts, chat review,
 spam reports, stories and so on. They update automatically, so the numbers tell you where
 attention is needed. A **blue badge** is for information. Support and Admin have one beside
-**Support**: [replies and faults from the volunteer forum](running-your-community.md#forum-replies)
+**Support**: [replies and faults from the volunteer forum](running-your-community.md#discourse)
 that are waiting for somebody to look at them.
 
 ## Roles and permissions
