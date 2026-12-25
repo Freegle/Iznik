@@ -120,6 +120,22 @@ run_case "facts: the payload is made, then written over" 2 "$HEREDOC
 $JQ
 cp $DIR/stale.json \"\$SP/p.json\"
 $SEND"
+run_case "facts: the payload is looked at, sent and removed" 0 "$HEREDOC
+$JQ
+cat \"\$SP/p.json\"; $SEND; rm -f \"\$SP/p.json\""
+run_case "facts: a new topic with its title given to jq" 0 "$HEREDOC
+jq -n --arg title 'Button fixed' --rawfile raw \"\$SP/r.md\" '{title:\$title, category:5, raw:\$raw}' > \"\$SP/p.json\"
+$SEND"
+run_case "facts: the words given to jq, not the title" 2 "$HEREDOC
+jq -n --arg raw '$OTHER' --rawfile x \"\$SP/r.md\" '{topic_id:1, raw:\$raw}' > \"\$SP/p.json\"
+$SEND"
+run_case "facts: a title read from another file" 2 "$HEREDOC
+jq -n --arg title \"\$(cat $DIR/other.md)\" --rawfile raw \"\$SP/r.md\" '{title:\$title, raw:\$raw}' > \"\$SP/p.json\"
+$SEND"
+run_case "facts: the payload is made, then cat writes over it" 2 "$HEREDOC
+$JQ
+cat $DIR/stale.json > \"\$SP/p.json\"
+$SEND"
 run_case "facts: a file holding the checked text is sent" 0 "curl -X POST https://discourse.ilovefreegle.org/posts.json -d @$DIR/good.json"
 run_case "facts: a second heredoc that nobody checked" 2 "$HEREDOC
 $(printf 'cat > "$SP/s.md" <<%s\n%s\nBODY' "$HD" "$OTHER")

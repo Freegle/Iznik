@@ -71,11 +71,11 @@ STOP. Nobody has tried to prove this forum post wrong yet.
 
 It goes out in Freegle's name, and volunteers act on it. Before it is posted:
 
-  1. Give the exact text, in a file, to an independent agent. Tell it to assume the author was careless, and to try
-     to disprove every statement against the code, the guides and the live data. That includes the
-     numbers, "every", "usually" and "nobody", the reasons given for what somebody did, what a reader who
-     does not know the system would take from it, and any important fact that is left out. Do not
-     tell it what you concluded.
+  1. Give the exact text, in a file, to an independent agent, with the title if it is a new topic. Tell
+     it to assume the author was careless, and to try to disprove every statement against the code, the
+     guides and the live data. That includes the numbers, "every", "usually" and "nobody", the reasons
+     given for what somebody did, what a reader who does not know the system would take from it, and
+     any important fact that is left out. Do not tell it what you concluded.
   2. Put right what it finds, and have the new text checked too.
   3. Record it, in a command of its own, and post again:
 
@@ -117,14 +117,14 @@ check_everything_sent() {
       my @from = $args =~ /--rawfile\s+\S+\s+$path/g;
       next if !@from || grep { !$typed{$_} } @from;
       next if $args !~ /(?:^|\s)(?:-[a-zA-Z]*n[a-zA-Z]*|--null-input)(?=\s)/ || $args =~ /\binputs?\b/;
-      next if $args =~ /\$\(|`|--arg\s|--slurpfile|--args|--jsonargs/;
+      next if $args =~ /\$\(|`|--arg\s++(?!title\s)|--slurpfile|--args|--jsonargs/;
       $made{$out} = 1;
     }
-    # Only jq may write it.
+    # Only jq may write it. These commands do no more than read, send or remove a file, up to any ">".
+    (my $writes = $_) =~ s/\b(?:cat|curl|head|jq|ls|rm|wc)\b$rest//g;
     for my $out (keys %made) {
-      my $n = () = /$q\Q$out\E$q(?=[\s;&)]|\z)/g;
-      my $sent = () = /\@$q\Q$out\E$q(?=[\s;&)]|\z)/g;
-      delete $made{$out} if $n - $sent > 1;
+      my $n = () = $writes =~ /$q\Q$out\E$q(?=[\s;&)]|\z)/g;
+      delete $made{$out} if $n > 1;
     }
     my $curls = join "\n", /\bcurl\b($rest)/g;
     my $seen = 0;
