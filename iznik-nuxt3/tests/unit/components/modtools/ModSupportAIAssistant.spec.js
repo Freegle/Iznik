@@ -280,6 +280,61 @@ describe('ModSupportAIAssistant', () => {
     })
   })
 
+  describe('a question from Forum replies', () => {
+    const ask = (text) => ({ question: { text } })
+
+    it('waits for a member to be chosen, then is in the box ready to ask', async () => {
+      const wrapper = mountComponent(ask('Why was the merge refused?'))
+      expect(
+        wrapper.find('[data-testid="ai-forum-question"]').text()
+      ).toContain('Choose the member it is about, or whoever reported it.')
+      wrapper.vm.selectUser({ id: 1, displayname: 'Pat' })
+      await nextTick()
+      expect(wrapper.find('textarea').element.value).toBe(
+        'Why was the merge refused?'
+      )
+      expect(
+        wrapper.find('[data-testid="ai-forum-question"]').text()
+      ).toContain('Check that this is the right member')
+      expect(
+        mockFetch.mock.calls.some(([u]) => u.includes('log-analysis'))
+      ).toBe(false)
+    })
+
+    it('survives changing the member, and goes once it has been asked', async () => {
+      const wrapper = mountComponent(ask('Why was the merge refused?'))
+      wrapper.vm.selectUser({ id: 1 })
+      wrapper.vm.changeUser()
+      expect(wrapper.vm.query).toBe('Why was the merge refused?')
+      wrapper.vm.selectUser({ id: 2 })
+      await wrapper.vm.submitQuery()
+      await flushPromises()
+      expect(wrapper.find('[data-testid="ai-forum-question"]').exists()).toBe(
+        false
+      )
+      wrapper.vm.changeUser()
+      expect(wrapper.vm.query).toBe('')
+    })
+
+    it('takes a second question, and leaves the conversation as it is', async () => {
+      const wrapper = mountComponent(ask('First?'))
+      wrapper.vm.selectUser({ id: 1 })
+      wrapper.vm.messages = [{ role: 'user', content: 'Hello' }]
+      await wrapper.setProps(ask('Second?'))
+      expect(wrapper.vm.query).toBe('Second?')
+      expect(wrapper.vm.messages).toHaveLength(1)
+      expect(wrapper.vm.selectedUser.id).toBe(1)
+    })
+
+    it('says nothing when there is no question', () => {
+      const wrapper = mountComponent()
+      expect(wrapper.find('[data-testid="ai-forum-question"]').exists()).toBe(
+        false
+      )
+      expect(wrapper.vm.query).toBe('')
+    })
+  })
+
   describe('user search', () => {
     it('has a search input field', () => {
       const wrapper = mountComponent()

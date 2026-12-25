@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-18
+last_reviewed: 2026-12-25
 owner: Freegle dev team
 covers:
   - claude-agent-sdk/support-agent.js
@@ -255,6 +255,10 @@ settings matter more than how fast any one tool is.
   answers 503 when no account is free, so that was a three-minute wait for an error. `agentEnv()`
   sets `CLAUDE_CODE_MAX_RETRIES=2` unless the environment already sets it, and the error comes back
   in seconds.
+- **A question can arrive ready written.** A fault card in Forum replies
+  ([discourse-frontline.md](discourse-frontline.md#faults)) opens this tab with its question in the box
+  (the `question` prop). Nothing is asked until a member is picked and the volunteer presses Analyze,
+  and a conversation already on screen is left as it is.
 - **The member's dump starts when they are picked.** `ModSupportAIAssistant.vue` calls
   `POST /api/prefetch-dump` beside the device summary. It is Support/Admin only and audited as
   `prefetch_user_dump`, and it answers without waiting for the download. `get_user_dump` then reuses

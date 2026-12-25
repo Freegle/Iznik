@@ -242,6 +242,7 @@
           v-if="supportOrAdmin"
           link="/support"
           name="Support"
+          :othercount="['forumreplies']"
           @mobilehidemenu="mobilehidemenu"
         />
         <ModMenuItemLeft

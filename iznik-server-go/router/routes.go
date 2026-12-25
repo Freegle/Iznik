@@ -60,6 +60,7 @@ import (
 	"github.com/freegle/iznik-server-go/merge"
 	"github.com/freegle/iznik-server-go/message"
 
+	"github.com/freegle/iznik-server-go/forumreply"
 	"github.com/freegle/iznik-server-go/microvolunteering"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/modconfig"
@@ -1988,6 +1989,21 @@ func SetupRoutes(app *fiber.App) {
 		rg.Post("/supportai/runs", supportai.Record)
 		rg.Patch("/supportai/runs", supportai.Rate)
 		rg.Get("/supportai/runs/:id", supportai.Get)
+
+		// Replies the forum helper suggests for forum posts. GET and PATCH are for Support/Admin;
+		// the other routes take the forum helper's key in X-Forum-Helper-Key.
+		// @Router /forumreply [get]
+		// @Summary List the forum helper's suggested replies
+		// @Tags forumreply
+		// @Produce json
+		// @Security BearerAuth
+		// @Success 200 {object} forumreply.ListResponse
+		rg.Get("/forumreply", forumreply.List)
+		rg.Patch("/forumreply", forumreply.Decide)
+		rg.Post("/forumreply", forumreply.Deposit)
+		rg.Post("/forumreply/withdraw", forumreply.Withdraw)
+		rg.Get("/forumreply/poster", forumreply.Poster)
+		rg.Post("/forumreply/heartbeat", forumreply.Heartbeat)
 
 		// GDPR Data Export
 		rg.Post("/export", export.PostExport)

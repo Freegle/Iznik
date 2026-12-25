@@ -364,10 +364,11 @@ describe('modtools default layout — pending badge includes spam', () => {
       expect(links).toContain('/images')
     })
 
-    it('puts no count on the Support item', async () => {
+    it('puts what the forum helper has waiting on the Support item, as a blue count', async () => {
       mockMe.role = SYSTEMROLE_SUPPORT
       const item = (await captureMenu()).find((i) => i.link === '/support')
       expect(item.count).toBeNull()
+      expect(item.othercount).toEqual(['forumreplies'])
     })
 
     it('gives Admin the SysAdmin item with every SysAdmin count', async () => {

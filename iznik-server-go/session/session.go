@@ -16,6 +16,7 @@ import (
 
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/forumreply"
 	"github.com/freegle/iznik-server-go/housekeeper"
 	log2 "github.com/freegle/iznik-server-go/log"
 	"github.com/freegle/iznik-server-go/maildeferral"
@@ -1200,6 +1201,7 @@ func GetSession(c *fiber.Ctx) error {
 		var emailin, emailout int64
 		var maildeferrals int64
 		var helperEscalated int64
+		var forumreplies int64
 
 		var wg2 sync.WaitGroup
 
@@ -1639,6 +1641,16 @@ func GetSession(c *fiber.Ctx) error {
 			}
 		}()
 
+		// --- Forum replies and faults waiting for a volunteer (Support and Admin) ---
+		// Informational, like happiness: a blue count beside Support, not part of the total.
+		if userRow.Systemrole == utils.SYSTEMROLE_ADMIN || userRow.Systemrole == utils.SYSTEMROLE_SUPPORT {
+			wg2.Add(1)
+			go func() {
+				defer wg2.Done()
+				forumreplies = forumreply.WaitingCount()
+			}()
+		}
+
 		// --- UX experiments with a verdict that nobody has closed (Admin only) ---
 		// What is waiting is developer work: adopted ones to confirm and take the switch out of,
 		// ended ones whose variant code is still in. Like every SysAdmin count, it is Admin only,
@@ -1726,6 +1738,7 @@ func GetSession(c *fiber.Ctx) error {
 			"chatreviewother":          chatreviewother,
 			"newsletterstories":        newsletterstories,
 			"helperEscalated":          helperEscalated,
+			"forumreplies":             forumreplies,
 			"giftaid":                  giftaid,
 			"happiness":                happiness,
 			"relatedmembers":           relatedmembers,
