@@ -64,6 +64,14 @@
       :membership="membership"
       class="order-2 order-md-3 order-lg-4"
     />
+    <!-- Without this the control is simply missing, and it looks like a fault (Discourse 10398). -->
+    <div
+      v-if="modinfo && notAMember"
+      class="order-2 order-md-3 order-lg-4 small text-muted"
+      data-testid="not-a-member"
+    >
+      Not a member of this community, so there's no posting status to change.
+    </div>
     <ModPostingHistory
       v-if="modinfo"
       :userid="userid"
@@ -131,6 +139,14 @@ const membership = computed(() => {
 
   return ret
 })
+
+// The memberships are here and this community is not among them: a post that rippled in, usually.
+const notAMember = computed(
+  () =>
+    Boolean(props.groupid) &&
+    Array.isArray(user.value?.memberships) &&
+    !membership.value
+)
 
 const joinedAge = computed(() => {
   if (membership.value) {

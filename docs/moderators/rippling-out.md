@@ -130,8 +130,9 @@ post was made on, where a moderator may have approved it knowing exactly what it
 this catches the thing **your** community bans and others allow - which is the case worth
 keeping your group's word list up to date for.
 
-You can still reject it for the usual reasons (spam, breaks the rules, wrong sort of
-thing) - see "Rejecting a rippled-in post" below.
+You can still take it off your community for the usual reasons (spam, breaks the rules, wrong
+sort of thing): **Delete** if it is live, **Reject** if it is pending. See "Rejecting a
+rippled-in post" below.
 
 (If your instance is configured with a mod-veto window - `RIPPLE_RIPPLED_IN_PENDING_HOURS`
 set above zero - a rippled-in post instead waits in your pending list for that many hours
@@ -413,6 +414,13 @@ If you reject a post that rippled in from another community, two things happen:
    "not for us" is not something they need to hear about.
 2. **The post stops showing in your community's area.** It carries on being visible
    everywhere else it has been approved. Your rejection simply trims your patch off the map.
+
+**If the post is already live, use Delete.** It does the same two things: the post comes off your
+community and nowhere else, and the poster is not told. Do not send it Back to Pending first. That
+sends every other community's copy back as well, and each of them has to approve it again.
+
+The poster is usually not a member of your community, so there is no posting status for you to
+change, and ModTools says so beside their name.
 
 A secondary rejection is low-stakes: it quietly removes the post from your area and
 nobody is upset. Use it if a post genuinely is not suitable locally - but not simply

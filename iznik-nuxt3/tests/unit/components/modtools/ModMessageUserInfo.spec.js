@@ -233,6 +233,25 @@ describe('ModMessageUserInfo', () => {
       expect(wrapper.find('i.hashtag').exists()).toBe(true)
     })
 
+    it('says why there is no posting status when the poster is not a member of this community', () => {
+      const wrapper = mountComponent({ modinfo: true, groupid: 111 })
+      expect(wrapper.find('.mod-moderation').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="not-a-member"]').text()).toBe(
+        "Not a member of this community, so there's no posting status to change."
+      )
+    })
+
+    it('does not say so for a member, or before the memberships have loaded', () => {
+      const member = mountComponent({ modinfo: true, groupid: 789 })
+      expect(member.find('[data-testid="not-a-member"]').exists()).toBe(false)
+
+      const loading = mountComponent(
+        { modinfo: true, groupid: 111 },
+        { memberships: undefined }
+      )
+      expect(loading.find('[data-testid="not-a-member"]').exists()).toBe(false)
+    })
+
     it('shows ModModeration component when modinfo is true', () => {
       const wrapper = mountComponent({
         modinfo: true,
