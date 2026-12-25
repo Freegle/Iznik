@@ -880,7 +880,7 @@ wrote the row, and `UxArm::retract` deletes the row of a member and subject, for
 | `promise` | `messages_promises.id` |
 | `view` | `messages.id`: a post the member opened, in the rows `interested-button` left |
 | `post` | `messages.id`: in the rows `familiar-poster` left, a new post the member was, or in control would have been, told about; in the rows `confirm-reply-post` left, the poster's own eligible offer |
-| `hosting_ad` | in the rows `krystal-hosting-ad` left, the id of the member's email domain in a table since dropped |
+| `hosting_ad` | in the rows `krystal-hosting-ad` left, the id of the member's email domain in that experiment's own table |
 
 `detail` holds ids and numbers only. No text, address or copy is ever stored, and a value longer than its
 column is skipped and logged, not cut. Rows are kept 90 days: the hourly tick deletes older ones an
