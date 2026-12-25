@@ -1454,4 +1454,36 @@ class TnUserProvisionerTest extends TestCase
         $this->assertSame(TnUserProvisioner::REASON_NOT_FOUND, $provisioner->lastFailureReason());
         Http::assertNothingSent();
     }
+
+    /** tn:check-usernames asks about members we already have, so nothing may be found or made. */
+    public function test_the_current_username_is_read_and_nothing_is_written(): void
+    {
+        $tnId = $this->tnId();
+        $username = $this->uniqueUsername('current');
+        $this->tnUsers[$tnId] = [200, $this->tnUser($username)];
+        $users = User::max('id');
+
+        $provisioner = $this->provisioner();
+
+        $this->assertSame($username, $provisioner->currentUsername($tnId));
+        $this->assertNull($provisioner->lastFailureReason());
+        $this->assertSame($users, User::max('id'));
+        $this->assertSame(0, UserEmail::where('email', 'like', "{$username}%")->count());
+    }
+
+    /** An answer, "no such member", must not be taken for a failure to answer, nor the other way round. */
+    public function test_a_current_username_tn_does_not_give_says_why(): void
+    {
+        $provisioner = $this->provisioner();
+        [$gone, $nameless, $down] = [$this->tnId(), $this->tnId(), $this->tnId()];
+        $this->tnUsers[$nameless] = [200, $this->tnUser(' ')];
+        $this->tnUsers[$down] = [503, 'Service Unavailable'];
+
+        $this->assertNull($provisioner->currentUsername($gone));
+        $this->assertSame(TnUserProvisioner::REASON_NOT_FOUND, $provisioner->lastFailureReason());
+        $this->assertNull($provisioner->currentUsername($nameless));
+        $this->assertSame(TnUserProvisioner::REASON_NOT_FOUND, $provisioner->lastFailureReason());
+        $this->assertNull($provisioner->currentUsername($down));
+        $this->assertSame(TnUserProvisioner::REASON_LOOKUP_FAILED, $provisioner->lastFailureReason());
+    }
 }

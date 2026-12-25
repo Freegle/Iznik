@@ -951,6 +951,16 @@ Schedule::command('tn:verify-chat-coverage')
     ->appendOutputTo(cronLog('tn:verify-chat-coverage'))
     ->runInBackground();
 
+// Ask TN for the username of each member whose account holds two. The user-changes feed does not
+// mention every rename, so tn:sync alone leaves some members under a username they have given up. It
+// uses the public API, so it is gated on the switch that needs that key.
+Schedule::command('tn:check-usernames')
+    ->dailyAt('05:57')
+    ->withoutOverlapping(60)
+    ->when(fn () => (bool) config('freegle.trashnothing.ingest_posts_via_api', false))
+    ->appendOutputTo(cronLog('tn:check-usernames'))
+    ->runInBackground();
+
 // Give a recent TN API post's poster the membership ingestion failed to write. Each repair is
 // reported to Sentry, since it means a write failed. Only TN API posts are read, so it is gated
 // on the same switch as the API path.

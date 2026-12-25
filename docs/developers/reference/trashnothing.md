@@ -332,6 +332,7 @@ and `tn:parity-check`, neither of which needs the email path switched off. On, i
 | Effect | Where |
 |---|---|
 | `tn:sync` ingests posts from the TN API | `TNSyncCommand` |
+| `tn:check-usernames` runs daily (it uses the same public API key) | `routes/console.php` |
 | The email path stops **routing** TN group posts (it still **archives** them) | `TnEmailRoutingGate`, called by `IncomingMailController` / `IncomingMailCommand` |
 | `tn:verify-email-coverage` starts running hourly | `routes/console.php`, and the command's own guard |
 | The `tn:sync (posts)` scheduled-outcome check goes live | `ScheduledOutcomeRegistry` |
@@ -1176,7 +1177,7 @@ requests (four once `FREEGLE_TN_READ_CHAT_FEED` reads the chat feed), which
 `TrashNothingRateLimiter` spaces 750ms apart; that is about a fifth of the two requests a second
 TN allows a key. The limiter keeps the time of the last request in a file under
 `storage/framework`, locked with `flock()`, so anything else using the key on the same host
-(`tn:chat-parity-check`, `tn:verify-chat-coverage`, `tn:backfill-user-ids`) waits its turn
+(`tn:chat-parity-check`, `tn:verify-chat-coverage`, `tn:check-usernames`, `tn:backfill-user-ids`) waits its turn
 rather than adding to the rate. A 429 from either of TN's APIs holds every TN request on the host
 back for the response's `Retry-After`, or `FREEGLE_TN_BACK_OFF_SECONDS` (60) without one, and never
 longer than `FREEGLE_TN_MAX_BACK_OFF_SECONDS` (600). That is kept under the 15 minutes after which a
@@ -1257,9 +1258,27 @@ account already holds addresses for the username it gives, those are that member
 the preferred address (the bare one if held, else the newest alias) and the display name follows; no
 address is renamed or removed. That is what a member who renamed on TN looks like when their new alias
 arrived before the change, and without it their posts and mail kept the old username (eight such
-accounts were reported in the week after 25 November 2026). The account still holds the other
-username, which may be a second member, so it is reported once a month for a person to split it or
-remove the old addresses.
+accounts were reported in the week after 25 November 2026).
+
+The account still holds the other username, which may be a second member's, so TN is asked whether it
+shows one member behind them all (`TnProfilePicture`). `/api/users/{username}/profile-image` redirects
+to that member's picture, and a username they have given up still goes to the same one. When every
+username goes to one picture it was a rename, and nothing is reported. Otherwise a person is told once
+a month, with what TN showed: another member, or no answer. Tried on 2026-12-23 on 72 pairs TN had
+already told us about, it was never wrong: 21 pairs of two members had different pictures, and 42 of
+the 43 renames the same one. TN did not know one name in the last. A picture is evidence, not a TN user
+id, so it decides only whether a person is told, never what happens to an account. Its address
+could be used to recognise the member elsewhere, so it is never logged or stored.
+
+**The feed does not mention every rename.** Two members found in December 2026 had been getting
+addresses under a new username for weeks, and the feed held nothing about either. A rename that was
+blocked is also met again only with the member's next change. On 2026-12-23, 177 of the 345 accounts
+holding two usernames were still under the one their member had given up. So `tn:check-usernames`
+(`TnUsernameChecker`, daily while the API path is on) looks up each account holding two usernames by the
+TN user id it holds, and applies the username TN gives as the sync would have. An account with no TN
+id is not looked up. After five lookups in a row with no answer it leaves the rest to the next day.
+`--dry-run` still asks TN, but writes nothing. As with any change of preferred address, an account that
+was bouncing starts to get mail again.
 
 **A skipped removal needs a person.** The sync date moves past a skipped change and it is not
 retried, so a member who has left TN keeps their data here until someone acts. Each skipped removal
