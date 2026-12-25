@@ -285,3 +285,13 @@ test('a waiting reply is judged by the posts of an outage, not withdrawn before 
   assert.deepEqual(states(h), [['Question', 'deposited']])
   assert.equal(h.sink.withdrawals.length, 0)
 })
+
+test('the helper is told to ask after a fault was thrown away only until it has had a go at asking', () => {
+  const ctx = (over) => buildUserMessage({ post: { author: 'Sam', topicTitle: 'T', text: 'Same here.' }, category: 'Tech', thread: [], supportAddress: 's@ilovefreegle.org', now: Date.UTC(2026, 11, 9), settledFault: { postNumber: 1, text: ASK, done: false }, ...over })
+  const told = /ask for that now, in a reply that answers post 1/
+  assert.match(ctx({}), told)
+  assert.doesNotMatch(ctx({ settledFault: { postNumber: 1, text: ASK, done: true } }), told, 'a volunteer dealt with it')
+  assert.doesNotMatch(ctx({ helperReplies: 1 }), told, 'the helper has already posted here')
+  assert.doesNotMatch(ctx({ openSuggestion: { postNumber: 1, text: 'Which member was it?' } }), told, 'its question is waiting to be sent')
+  assert.doesNotMatch(ctx({ discardedSuggestion: { postNumber: 1, text: 'Which member was it?' } }), told, 'a volunteer did not want its question')
+})

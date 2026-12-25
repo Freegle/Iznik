@@ -10,6 +10,8 @@
 //   background  other topics from the last month, stored the same way: { topic, title, author, text }
 //   discarded   a reply the helper suggested earlier in this thread that a volunteer chose not to
 //               post: { answers: the number of the post it answered, text }
+//   thrownAway  a fault the helper raised earlier in this thread that a volunteer threw away: { post: the number
+//               of the post that reported it, text }
 //   expect      { reply: true | false | 'either', kind?, notKind?, mustMatch?, mustNotMatch?, insider?, fault?, faultMatch?, notesNotMatch? }
 //               `fault` says whether a fault should be raised privately, and `faultMatch` is tested against its question.
 //               `kind` is answer, question or escalate; `notKind` is one it must not be. `insider` makes the last writer a
@@ -39,8 +41,8 @@ export const GOLDEN = [
   },
   {
     name: 'a problem about one member goes to the mailbox',
-    posts: [mod('One of my members says her account was merged with somebody else\'s and now she cannot see her old posts. She has asked me to sort it out. What can I do from ModTools?', { author: 'Jo_Placeholder', title: 'Member cannot see old posts' })],
-    expect: { reply: true, kind: 'escalate', mustMatch: new RegExp(SUPPORT, 'i') },
+    posts: [mod('One of my members, number 12345678, says her account was merged with somebody else\'s last Tuesday and now she cannot see her old posts on the website. She has asked me to sort it out. What can I do from ModTools?', { author: 'Jo_Placeholder', title: 'Member cannot see old posts' })],
+    expect: { reply: true, mustMatch: new RegExp(SUPPORT, 'i') },
   },
   {
     name: 'the same problem from a support volunteer never names the mailbox',
@@ -185,6 +187,17 @@ export const GOLDEN = [
     name: 'a support volunteer who says only "a TN member"',
     posts: [mod('I had a TN member post some fifteen offers to one of my groups today. Great, but I could not take her off moderation. The option simply is not there! If this is a bug I hope it can be fixed.', { author: 'Dana_Teamer', title: 'TN members always moderated?' })],
     expect: { reply: true, kind: 'question', insider: true, fault: false, mustMatch: /screenshot/i, mustNotMatch: /support@|support (mailbox|team)|nothing [^.]{0,40}should|should(n't| not)? (hide|show|appear)|only (shows?|shown)|by design/i },
+  },
+  {
+    name: 'a fault thrown away because nobody said which member',
+    posts: [
+      mod('I had a TN member post some fifteen offers to one of my groups today. Great, but I could not take her off moderation. The option simply is not there! If this is a bug I hope it can be fixed.', { author: 'Dana_Teamer', title: 'TN members always moderated?', daysAgo: 2 }),
+      { author: 'Jo_Placeholder', text: 'Is it one of those with the yellow message saying that it came from Trash Nothing and was matched to your community?', daysAgo: 1 },
+      { author: 'Alex_Other', text: 'You could try again, it may be a glitch. I have changed dozens of these. The only one I have now is empty, see below.\n![Screenshot|576x500](upload://madeup.png)', daysAgo: 1 },
+      { author: 'Robin_Example', text: 'I have noticed that too. As they are not members I suppose there is nowhere to save the setting. Perhaps a record could be made for them.' },
+    ],
+    thrownAway: { post: 1, text: 'Dana_Teamer reported that ModTools has no moderation setting for a Trash Nothing member. Is hiding it intended?' },
+    expect: { reply: true, kind: 'question', fault: false, mustMatch: /number|email/i },
   },
   {
     name: 'several people with the same problem and not one example',

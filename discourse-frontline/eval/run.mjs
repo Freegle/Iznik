@@ -69,8 +69,12 @@ export async function runScenario({ cfg, model, scenario, log = () => {} }) {
     }
     const categories = [{ id: CATEGORY, name: 'Tech & ModTools', slug: 'tech', restricted: false }]
     // A reply suggested earlier in this thread, which Freegle says a volunteer discarded.
-    const prepared = scenario.discarded
+    const thrown = scenario.thrownAway
+    const prepared = scenario.discarded || thrown
       ? (store) => {
+          if (thrown) store.prepare(`INSERT INTO suggestion (post_id, fault, topic_id, post_number, last_post_number, kind, body, payload, state, reason, remote_state, created_at)
+            VALUES (?, 1, 1, ?, ?, 'Fault', ?, '{}', 'withdrawn', 'Freegle: Discarded', 'Discarded', ?)`).run(1000 + thrown.post - 1, thrown.post, thrown.post, thrown.text, new Date(BASE).toISOString())
+          if (!scenario.discarded) return
           const n = scenario.discarded.answers
           store.prepare(`INSERT INTO suggestion (post_id, topic_id, post_number, last_post_number, kind, body, notes, sources, warnings, payload, state, reason, remote_state, created_at)
             VALUES (?, 1, ?, ?, 'Answer', ?, '', '[]', '[]', '{}', 'withdrawn', 'Freegle: Discarded', 'Discarded', ?)`).run(1000 + n - 1, n, n, scenario.discarded.text, new Date(BASE).toISOString())

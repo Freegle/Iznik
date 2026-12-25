@@ -223,6 +223,20 @@ test('a scenario thread has its earlier posts stored and its last post to look a
   assert.ok(two.seed.every((r) => r.id < two.row.id))
 })
 
+test('a scenario with a fault that was thrown away shows it to the model, with what to do about it', async () => {
+  const scenario = GOLDEN.find((s) => s.name === 'a fault thrown away because nobody said which member')
+  const cfg = testConfig()
+  const { mkdirSync } = await import('node:fs')
+  mkdirSync(join(cfg.codeDir, 'docs/members'), { recursive: true })
+  writeFileSync(join(cfg.codeDir, 'docs/members/page.md'), '# A page\n\nSome words about giving things away, written for this test and long enough to keep.\n')
+  const model = fakeModel([NO_REPLY])
+  await runScenario({ cfg, model, scenario })
+  const { user } = model.calls[0]
+  assert.match(user, /A volunteer has thrown away a fault you raised in this thread, reported in post 1/)
+  assert.match(user, /If nobody in the thread has said which member or post it was, that is probably why\. Unless somebody has already asked which, ask for that now/)
+  assert.ok(user.includes(scenario.thrownAway.text))
+})
+
 test('a scenario with a discarded reply shows it to the model', async () => {
   const scenario = GOLDEN.find((s) => s.name === 'a volunteer discarded the earlier suggestion and nothing has changed')
   const seen = []
