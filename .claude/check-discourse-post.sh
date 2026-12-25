@@ -12,8 +12,7 @@
 #
 # What is blocked: a POST that CREATES a post on an existing topic (a reply) whose
 # payload lacks a [quote= block.
-# What is allowed: posts that include a [quote= block; new-TOPIC creates (a title,
-# nothing to quote); post EDITS (PUT /posts/<id>.json — used to add a missing
+# What is allowed without one: new-TOPIC creates (a title, nothing to quote); post EDITS (PUT /posts/<id>.json — used to add a missing
 # quote retroactively); anything not touching the Discourse host.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,13 +23,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # On 2026-12-25 a reply told a volunteer how rippling joins people, in Freegle's name, and left out
 # the part that mattered. Its wording had passed the check below. Nobody had checked that it was true.
 #
-# So a post is refused until somebody other than its author has tried to prove it wrong. That is
-# recorded against the exact words: change a word and it has to be checked again. The record is a
-# line in forum-fact-checked, in the git directory all worktrees share.
+# So a post is refused until there is a record that somebody other than its author tried to prove it
+# wrong. The record is against the exact words: change a word and it has to be checked again. It is a
+# line in forum-fact-checked, in the git directory all worktrees share. The hook cannot tell who wrote
+# the line. It makes skipping the check something you have to do on purpose.
 #
 # Only the author's own words count, without the [quote] blocks and whatever the line breaks.
 own_words_id() {
-  perl -0777 -pe 's/\[quote=.*?\[\/quote\]//gs' | tr -s '[:space:]' ' ' | sed -E 's/^ //; s/ $//' | sha256sum | cut -c1-16
+  local t
+  t=$(cat)
+  # A payload stands for the words in it.
+  case "$t" in '{'*) t=$(printf '%s' "$t" | jq -r '.raw // .post.raw // empty' 2>/dev/null || true) ;; esac
+  printf '%s' "$t" | perl -0777 -pe 's/\[quote=.*?\[\/quote\]//gs' | tr -s '[:space:]' ' ' | sed -E 's/^ //; s/ $//' | sha256sum | cut -c1-16
 }
 
 # The id of a text, to record once it has been checked: check-discourse-post.sh --id < reply.md
@@ -39,7 +43,23 @@ if [ "${1:-}" = "--id" ]; then
   exit 0
 fi
 
-FACT_FILE="${FORUM_FACT_CHECK_FILE:-$(git -C "$SCRIPT_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/forum-fact-checked}"
+GIT_SHARED="$(git -C "$SCRIPT_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+FACT_FILE="${FORUM_FACT_CHECK_FILE:-${GIT_SHARED:-$HOME/.claude}/forum-fact-checked}"
+
+cannot_tell() {
+  cat >&2 <<EOF
+STOP. I cannot tell what this command would post: $1.
+
+In one command: type the reply in a heredoc with a quoted tag, make the payload from it, and send that.
+
+  cat > "\$SP/reply.md" <<'BODY'
+  ...
+  BODY
+  jq -n --rawfile raw "\$SP/reply.md" '{topic_id:N, raw:\$raw}' > "\$SP/payload.json"
+  curl ... -d @"\$SP/payload.json"
+EOF
+  exit 2
+}
 
 check_facts() {
   local id
@@ -51,7 +71,7 @@ STOP. Nobody has tried to prove this forum post wrong yet.
 
 It goes out in Freegle's name, and volunteers act on it. Before it is posted:
 
-  1. Give the exact text to an independent agent. Tell it to assume the author was careless, and to try
+  1. Give the exact text, in a file, to an independent agent. Tell it to assume the author was careless, and to try
      to disprove every statement against the code, the guides and the live data. That includes the
      numbers, "every", "usually" and "nobody", the reasons given for what somebody did, what a reader who
      does not know the system would take from it, and any important fact that is left out. Do not
@@ -64,6 +84,57 @@ It goes out in Freegle's name, and volunteers act on it. Before it is posted:
 A different word needs a new check. Do not record a text that has not been checked.
 EOF
   exit 2
+}
+
+# There are two ways to post, and anything else is refused, because listing the ways to send some other
+# text by accident never ends:
+#   - type the words in heredocs, make the payload from those with jq -n --rawfile, and send it, all in this
+#     command. Each heredoc has to have been checked.
+#   - send a file that is already there. The words in it have to have been checked.
+check_everything_sent() {
+  local body verdict line
+  while IFS= read -r -d $'\x1e' body; do
+    [ -n "$(printf '%s' "$body" | tr -d '[:space:]')" ] && { check_facts "$body" || exit 2; }
+  done < <(echo "$COMMAND" | awk '
+    tag != "" { if ($0 ~ ("^[[:space:]]*" tag "[[:space:]]*$")) { tag=""; printf "\036"; next } print; next }
+    match($0, /<<-?["'"'"'][A-Za-z_][A-Za-z0-9_]*["'"'"']/) {
+      t = substr($0, RSTART, RLENGTH); sub(/^<<-?/, "", t); gsub(/["'"'"']/, "", t); tag = t
+    }
+  ')
+
+  verdict=$(printf '%s\n' "$COMMAND" | perl -0777 -ne '
+    my $q = "[\"\x27]?"; my $path = qr/$q([^\s"\x27<>|;&()]+)$q/;
+    # What is in a heredoc is words, not commands.
+    s/(<<-?["\x27](\w+)["\x27][^\n]*\n).*?\n[ \t]*\2[ \t]*(?=\n|\z)/$1/sg;
+    if (/<<-?\s*[A-Za-z_]/ && !/<<</) { print "refuse the shell may change a heredoc whose tag has no quotes\n"; exit }
+    my (%typed, %made);
+    $typed{$1} = 1 while /(?:^|[\n;&]\s*)cat\s*>\s*$path\s*<<-?["\x27]\w+["\x27]/g;
+    while (/\bjq\s+-n\s([^\n]*?)(?<![>])>\s*$path/g) {
+      my ($args, $out) = ($1, $2);
+      my @from = $args =~ /--rawfile\s+\S+\s+$path/g;
+      next if !@from || grep { !$typed{$_} } @from;
+      next if $args =~ /\$\(|`|--arg\s|--slurpfile|--args|--jsonargs/;
+      $made{$out} = 1;
+    }
+    while (/(?:^|\s)(?:-d|--data(?:-raw|-binary|-urlencode|-ascii)?|--json|-F|--form(?:-string)?|-T|--upload-file)(?:\s+|=)((?:"[^"]*"|\x27[^\x27]*\x27|[^\s"\x27])+)/g) {
+      my $v = $1; $v =~ s/["\x27)]//g;
+      if ($v !~ /^\@(.+)$/s) { print "refuse some of what it sends is typed into the command itself\n"; exit }
+      my $f = $1;
+      next if $made{$f};
+      if (/>\s*$q\Q$f\E$q(?=[\s;&)]|\z)/) { print "refuse it does not make $f from the heredoc with jq -n --rawfile\n"; exit }
+      if ($f =~ /\$/) { print "refuse it does not write $f, and I cannot read that\n"; exit }
+      print "file $f\n";
+    }
+    print "done\n";')
+  # It says done, or refuses, last of all. Anything else means it did not finish reading the command.
+  case "$verdict" in *done|*'refuse '*) ;; *) cannot_tell 'I could not read it' ;; esac
+  while IFS= read -r line; do
+    case "$line" in
+      'refuse '*) cannot_tell "${line#refuse }" ;;
+      'file '*) [ -f "${line#file }" ] && { check_facts "$(cat "${line#file }")" || exit 2; } ;;
+    esac
+  done <<< "$verdict"
+  return 0
 }
 
 INPUT=$(cat)
@@ -105,7 +176,7 @@ echo "$COMMAND" | grep -qiE "($HOSTS)" || exit 0
 # the lesson check-pr-text.sh learned the hard way, that a hook which silently
 # inspects nothing is worse than no hook.
 check_plain_english() {
-  local text f words
+  local text f
   # Heredoc bodies: everything between <<'TAG' and the closing TAG.
   text=$(echo "$COMMAND" | awk '
     tag != "" { if ($0 ~ ("^[[:space:]]*" tag "[[:space:]]*$")) { tag=""; next } print; next }
@@ -113,7 +184,6 @@ check_plain_english() {
       t = substr($0, RSTART, RLENGTH); sub(/^<<-?/, "", t); gsub(/["'"'"']/, "", t); tag = t
     }
   ')
-  words="$text"
   # Any @file a data flag points at (unexpanded shell vars simply will not exist).
   for ref in $(echo "$COMMAND" | grep -oE '@[^[:space:]"'"'"']+'); do
     f="${ref#@}"
@@ -121,9 +191,6 @@ check_plain_english() {
     text="$text
 $(jq -r '.raw // .post.raw // empty' "$f" 2>/dev/null || cat "$f" 2>/dev/null)"
   done
-
-  # What will be posted: the heredoc written in this command, or else the file it sends.
-  [ -n "$(printf '%s' "$words" | tr -d '[:space:]')" ] || words="$text"
 
   # Strip what is not my prose: quoted blocks, code fences, bare URLs, list bullets.
   text=$(printf '%s\n' "$text" \
@@ -151,7 +218,7 @@ EOF
   problems=$(printf '%s\n' "$text" \
     | PROSE_MAX_GRADE=11 PROSE_MAX_SENTENCE_WORDS=30 node "$SCRIPT_DIR/pr-complexity.mjs" 2>/dev/null)
   if [ -z "$problems" ]; then
-    check_facts "$words"
+    check_everything_sent
     return 0
   fi
 
@@ -199,9 +266,11 @@ for ref in $(echo "$COMMAND" | grep -oE '@[^[:space:]"'"'"']+'); do
 $(cat "$f" 2>/dev/null)"
 done
 
-# New-TOPIC creation has a title and no reply target — nothing to quote, allow it.
+# New-TOPIC creation has a title and no reply target, so nothing to quote. More people read it than a
+# reply, so it is checked like one in every other way.
 if echo "$PAYLOAD" | grep -qiE '("title"[[:space:]]*:|[^a-z0-9_]title=)' && \
    ! echo "$PAYLOAD" | grep -qiE 'reply_to_post_number'; then
+  check_plain_english
   exit 0
 fi
 

@@ -43,6 +43,74 @@ That is}"
 LINKED="$PLAIN See https://discourse.ilovefreegle.org/t/rippling-feedback-leaving-groups-request/10157/4 for the thread."
 checked "$LINKED"
 
+# What is sent has to be what was checked. These all carry the checked text somewhere and send another.
+DIR="$(mktemp -d)"
+trap 'rm -rf "$FORUM_FACT_CHECK_FILE" "$DIR"' EXIT
+QUOTE='[quote="X, post:4, topic:1"]
+the report
+[/quote]
+'
+OTHER='She is joined to every community there is. That is how it has always been.'
+jq -n --arg raw "$QUOTE$OTHER" '{topic_id:1, raw:$raw}' > "$DIR/stale.json"
+jq -n --arg raw "$QUOTE$PLAIN" '{topic_id:1, raw:$raw}' > "$DIR/good.json"
+printf '%s' "$QUOTE$OTHER" > "$DIR/other.md"
+HEREDOC="$(printf 'cat > "$SP/r.md" <<%s\n%s\n%s\nBODY' "$HD" "$QUOTE" "$PLAIN")"
+JQ='jq -n --rawfile raw "$SP/r.md" '"'"'{topic_id:1, raw:$raw}'"'"' > "$SP/p.json"'
+SEND='curl -X POST https://discourse.ilovefreegle.org/posts.json -d @"$SP/p.json"'
+run_case "facts: the usual three steps" 0 "$HEREDOC
+$JQ
+$SEND"
+run_case "facts: a file left from an earlier post is sent" 2 "$HEREDOC
+curl -X POST https://discourse.ilovefreegle.org/posts.json -d @$DIR/stale.json"
+run_case "facts: a file this command does not write, by a variable" 2 "$HEREDOC
+$SEND"
+run_case "facts: the payload is made from another file" 2 "$HEREDOC
+jq -n --rawfile raw $DIR/other.md '{topic_id:1, raw:\$raw}' > \"\$SP/p.json\"
+$SEND"
+run_case "facts: jq -Rs makes the payload from an old file" 2 "$HEREDOC
+jq -Rs '{topic_id:1,raw:.}' $DIR/other.md > \"\$SP/p.json\"
+$SEND"
+run_case "facts: jq takes the words from cat" 2 "$HEREDOC
+jq -n --arg raw \"\$(cat $DIR/other.md)\" --rawfile x \"\$SP/r.md\" '{topic_id:1,raw:\$raw}' > \"\$SP/p.json\"
+$SEND"
+run_case "facts: a form field read from a file" 2 "$HEREDOC
+curl -X POST https://discourse.ilovefreegle.org/posts.json -d topic_id=1 --data-urlencode raw@$DIR/other.md"
+run_case "facts: words typed into the command beside a checked heredoc" 2 "$HEREDOC
+curl -X POST https://discourse.ilovefreegle.org/posts.json -d '{\"topic_id\":1,\"raw\":\"[quote=x]y[/quote] $OTHER\"}'"
+run_case "facts: checked words added to an old file" 2 "$(printf 'cat >> %s <<%s\n%s\nBODY' "$DIR/other.md" "$HD" "$QUOTE$PLAIN")
+jq -n --rawfile raw $DIR/other.md '{topic_id:1, raw:\$raw}' > \"\$SP/p.json\"
+$SEND"
+run_case "facts: something else writes the payload" 2 "$HEREDOC
+node make.js > \"\$SP/p.json\"
+$SEND"
+run_case "facts: the steps as they are really written, with a retry" 0 "SP=/tmp/x
+$HEREDOC
+KEY=\$(jq -r .k ~/profile.json)
+jq -n --rawfile raw \"\$SP/r.md\" '{topic_id:1, reply_to_post_number:2, raw:\$raw}' > \"\$SP/p.json\"
+for i in 1 2; do C=\$(curl -s -o \"\$SP/out.json\" -w '%{http_code}' -X POST -H \"Api-Key: \$KEY\" -d @\"\$SP/p.json\" https://discourse.ilovefreegle.org/posts.json); done
+jq -r .id \"\$SP/out.json\""
+run_case "facts: a file holding the checked text is sent" 0 "curl -X POST https://discourse.ilovefreegle.org/posts.json -d @$DIR/good.json"
+run_case "facts: a second heredoc that nobody checked" 2 "$HEREDOC
+$(printf 'cat > "$SP/s.md" <<%s\n%s\nBODY' "$HD" "$OTHER")
+$JQ
+$SEND"
+checked "$OTHER"
+run_case "facts: two heredocs, each checked" 0 "$HEREDOC
+$(printf 'cat > "$SP/s.md" <<%s\n%s\nBODY' "$HD" "$OTHER")
+$JQ
+$SEND"
+run_case "facts: the shell may change an unquoted heredoc" 2 "$(printf 'cat > "$SP/r.md" <<BODY\n%s\n%s\nBODY' "$QUOTE" "$PLAIN")
+$JQ
+$SEND"
+TOPIC='jq -n --rawfile raw "$SP/r.md" '"'"'{"title":"News", raw:$raw}'"'"' > "$SP/p.json"'
+run_case "facts: a new topic nobody checked" 2 "$(printf 'cat > "$SP/r.md" <<%s\n%s\nBODY' "$HD" "Everybody is joined to every community from today.")
+$TOPIC
+$SEND"
+run_case "facts: a new topic that was checked" 0 "$(printf 'cat > "$SP/r.md" <<%s\n%s\nBODY' "$HD" "$PLAIN")
+$TOPIC
+$SEND"
+run_case "facts: the id of a payload is the id of its words" 0 "$(checked_id="$(bash "$HOOK" --id < "$DIR/good.json")"; [ "$checked_id" = "$(printf '%s' "$PLAIN" | bash "$HOOK" --id)" ] && echo true || echo "curl -X POST https://discourse.ilovefreegle.org/posts.json -d x")"
+
 # A create with a quote and readable plain prose is fine.
 run_case "create: quoted, plain" 0 "$(printf 'cat > /tmp/r.md <<%s\n[quote="X, post:4, topic:1"]\nthe report\n[/quote]\n\n%s\nBODY\ncurl -X POST https://discourse.ilovefreegle.org/posts.json -d @/tmp/p.json\n' "$HD" "$PLAIN")"
 
