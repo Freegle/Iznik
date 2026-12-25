@@ -246,6 +246,7 @@ const props = defineProps({
   },
 })
 
+// decided carries the id, and true when the volunteer has finished with the card here, so the list can drop it.
 // ask carries the question of a fault, as edited, for the page to hand to the AI Support Helper.
 const emit = defineEmits(['decided', 'ask'])
 
@@ -408,8 +409,9 @@ async function finish(callback, action, finished, doing) {
     await apiInstance.forumreply[action](props.suggestion.id)
     localStatus.value = finished
     result.value = null
-    emit('decided', props.suggestion.id)
+    // The list may take this card away on the event, so the button is finished with first.
     callback()
+    emit('decided', props.suggestion.id, true)
   } catch (e) {
     result.value = {
       sent: false,

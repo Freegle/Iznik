@@ -161,11 +161,16 @@ function reload() {
   load()
 }
 
-// A card was sent or discarded: the waiting count drops by one.
-function decided() {
+// A card was dealt with: the waiting count drops by one. One that was discarded or done leaves the waiting
+// list. One that was sent stays until the list is next loaded, because it holds the link to the reply.
+function decided(id, finished) {
   if (typeof pending.value === 'number' && pending.value > 0) {
     pending.value--
     emit('count', pending.value)
+  }
+  if (finished && filter.value === 'Pending') {
+    suggestions.value = suggestions.value.filter((s) => s.id !== id)
+    if (!suggestions.value.length && more.value) load()
   }
 }
 

@@ -188,9 +188,9 @@ service. It is useful for understanding why a post turned up where it did.
   *Asked, no reply* list, below the boxes for recording a donation and pasting from Xero,
   shows every donor still waiting, how many times they were asked, and when. It starts
   folded; open it with *Show the donors waiting for a reply*.
-- **Freegle Helper / Clearances** (`/helper-escalated` and the helper flow, Clearance
-  permission) - the queue for the AI concierge that manages replies to bulk clearance
-  offers, plus a read-only explainer of how it works.
+- **Freegle Helper / Clearances** (`/helper-escalated`, Clearance permission) - the queue for
+  the AI concierge that manages replies to bulk clearance offers. *How the Helper handles a
+  conversation*, on that page, opens a read-only explainer.
 
 ## Support and sysadmin tools
 
@@ -217,7 +217,7 @@ the AI Support Helper:
   or whoever reported it, read the question through, and ask it.
 - **Done** says it has been dealt with, for instance because you have the answer or have passed it to
   the Geeks. **Discard** is for something that is not a fault. The helper does not raise the same one
-  again after either.
+  again after either, and the card goes from the list straight away.
 
 Each card shows the topic, who wrote the post, an extract of it, the short quote the reply will
 carry, and the suggested reply in a box you can edit. If other posts followed the one it answers,
@@ -237,7 +237,7 @@ to somebody else.
   how many new posts there are, and you can look at the topic and use **Send anyway**. If more
   posts arrive while you are looking, you are told again. A reply goes from the list once nobody has
   posted in its topic for two days, and cannot be sent after that.
-- **Discard** throws the suggestion away. Do this for anything that is wrong or not needed. The
+- **Discard** throws the suggestion away, and it goes from the list. Do this for anything that is wrong or not needed. The
   helper is told the next time it reads that topic, and does not offer the same thing again
   unless a later post needs something different.
 - **Copy** copies the text so you can post it yourself, for instance if you want to answer under

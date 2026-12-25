@@ -142,7 +142,7 @@ describe('ModSupportForumReply', () => {
       const w = make(fault)
       await press(w, 'Done')
       expect(mockDone).toHaveBeenCalledWith(1)
-      expect(w.emitted('decided')).toEqual([[1]])
+      expect(w.emitted('decided')).toEqual([[1, true]])
       finished('Done').toHaveBeenCalled()
       expect(w.find('[data-testid="forumreply-readonly"]').text()).toContain(
         'Done'

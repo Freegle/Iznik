@@ -364,6 +364,12 @@ describe('modtools default layout — pending badge includes spam', () => {
       expect(links).toContain('/images')
     })
 
+    it('has no Helper flow item: it opens from the Clearances page', async () => {
+      mockMe.role = SYSTEMROLE_ADMIN
+      const items = await captureMenu()
+      expect(items.map((i) => i.name)).not.toContain('Helper flow')
+    })
+
     it('puts what the forum helper has waiting on the Support item, as a blue count', async () => {
       mockMe.role = SYSTEMROLE_SUPPORT
       const item = (await captureMenu()).find((i) => i.link === '/support')

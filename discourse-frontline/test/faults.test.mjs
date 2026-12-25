@@ -207,6 +207,14 @@ test('the prompt knows the forum is private, and never asks for members\' detail
   assert.doesNotMatch(SYSTEM, /editing them out|not to post personal details/)
 })
 
+test('the prompt asks which, for everything at once, of anybody, before it raises a fault', () => {
+  assert.match(SYSTEM, /"a TN member"/)
+  assert.match(SYSTEM, /ask which/i)
+  assert.match(SYSTEM, /a screenshot/)
+  assert.match(SYSTEM, /whoever wrote it, however experienced, and on the support side too/)
+  assert.doesNotMatch(SYSTEM, /Two at most, never three|ask for the one thing that matters most/)
+})
+
 test('the prompt says to stay quiet once the moment has passed', () => {
   assert.match(SYSTEM, /The moment has passed/)
   assert.match(SYSTEM, /Compare the dates/)

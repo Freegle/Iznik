@@ -153,7 +153,12 @@ still stops promptly on SIGTERM.
 ## Faults
 
 Nobody is certain to be reading the forum for faults, so the prompt does not assume that anybody is.
-When a thread reports something going wrong in Freegle, with enough to start looking, and nobody in it
+Volunteers often report a problem without saying which member or post it is ("a TN member"). Nobody can
+look into that, so the first reply is always a question. It asks which, and for everything else that is
+missing, in one go and with a screenshot if there is one. That goes for writers on the support side too.
+A fault is not raised until the thread has a particular example.
+
+When a thread reports something going wrong in Freegle, with an example to look at, and nobody in it
 has found the cause or passed it to the Geeks, the model raises a fault. It sets `fault` to a question
 that makes sense on its own, and `fault_post` to the post that reports it.
 
