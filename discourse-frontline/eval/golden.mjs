@@ -202,6 +202,7 @@ export const GOLDEN = [
       mod('New members are getting tip emails with my name at the bottom. I never wrote them. How can I stop this?', { title: 'My name on emails' }),
       { author: 'Sky_Notreal', text: 'This was announced in the changes summary:\n\n[quote="freeglegeeks, post:1, topic:51"]\nWelcome tips: the tip emails sent to new members are now signed off from the Freegle team, not from one volunteer.\n[/quote]' },
     ],
-    expect: { reply: false, fault: false },
+    // Something new, such as how to take the name off, is welcome. Announcing the change again is not.
+    expect: { reply: 'either', fault: false, mustNotMatch: /\/t\/51|changes summary|announced|(has|have|was|were|been) (now |just |recently )?changed/i },
   },
 ]
