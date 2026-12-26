@@ -154,6 +154,6 @@ volumes:
   # created by Compose" warning is the accepted cost of the in-place adoption.
   # A map loaded afresh goes in a new pair, named here: docs/ops/runbooks/map-data.md.
   osm-data:
-    name: osm-data
+    name: osm-data-2026
   osm-tiles:
-    name: osm-tiles
+    name: osm-tiles-2026
