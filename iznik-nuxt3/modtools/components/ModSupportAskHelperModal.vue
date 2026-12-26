@@ -1,5 +1,5 @@
 <template>
-  <b-modal ref="modal" :title="title" size="xl" scrollable>
+  <b-modal ref="modal" :title="title" size="xl" scrollable @hidden="hide">
     <template #default>
       <ModSupportAIAssistant :question="question" />
     </template>
@@ -13,7 +13,8 @@ import ModSupportAIAssistant from '~/modtools/components/ModSupportAIAssistant.v
 import { useOurModal } from '~/composables/useOurModal'
 
 // Puts a question to the AI Support Helper without leaving the page. It opens as soon as it is made. Closing
-// it leaves the conversation as it is, so show() goes back to it.
+// it leaves the conversation as it is, so show() goes back to it. It stays on the page once closed, so however it
+// was closed useOurModal has to be told, or it would stop the next change of page.
 defineProps({
   title: {
     type: String,

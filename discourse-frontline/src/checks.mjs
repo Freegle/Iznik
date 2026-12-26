@@ -38,8 +38,12 @@ const DOMAIN_PREFIX = /[A-Za-z0-9@._%+/:-]/u
 const PATH_END = /[\t\n\f\r\v <>[\]"']/u
 const EMAIL_SHAPE = /^[^@]+@[^@]+\.[^@.]{2,}$/u
 const EDGE_PUNCTUATION = /^[<>()[\]"',;:.!?]+|[<>()[\]"',;:.!?]+$/gu
-// An "@" directly before a letter, digit or underscore tags somebody. The group is the forum name that follows.
-const TAG = /@(?=[\p{L}\p{Nd}_])([A-Za-z0-9_.-]*)/gu
+// An "@" directly before a letter, digit or underscore tags somebody. The first group is the forum name that
+// follows. The second is set when the name does not end there: the forum drops a backslash, so "@Bob\_x" is
+// "@Bob_x" to it, and it may take an accented letter as part of the name.
+const TAG = /@(?=[\p{L}\p{Nd}_\\])([A-Za-z0-9_.-]*)([\p{L}\p{M}\p{N}\\]?)/gu
+// A character written as a code, which the forum turns back into the character: "&#64;" is "@".
+const CHARACTER_CODE = /&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]*);/
 const SUPPORT_PHRASES = [
   /\b(e-?mail|mail|contact|write to|get in touch with|ask|message|tell|drop|forward (?:it|this|that|them) to|pass (?:it|this|that|them) (?:on )?to|send (?:it|this|that|them|the details|details) to|raise (?:it|this|that) with|report (?:it|this|that) to|refer (?:it|this|that) to)\s+(?:the\s+)?support\b/iu,
   /\bsupport\s+(mailbox|team|address|inbox|email|e-mail|line|desk|volunteers)\b/iu,
@@ -161,9 +165,9 @@ function bareDomainCandidates(text) {
   return out
 }
 
-/** The forum names tagged with "@", as written. A tag that starts with a letter no forum name has is ''. */
+/** The forum names tagged with "@", as written. A tag that could be read as some other name is ''. */
 export function tagsIn(text) {
-  return [...text.matchAll(TAG)].map((m) => m[1].replace(/[.-]+$/, ''))
+  return [...text.matchAll(TAG)].map((m) => (m[2] ? '' : m[1].replace(/[.-]+$/, '')))
 }
 
 /** Whether `name` is one of `people`. The forum ignores capitals in a name. */
@@ -177,7 +181,7 @@ export function hardFailure(text, { authorInsider = false, people = [], cfg }) {
   const length = [...text].length
   if (length < 1) return 'empty'
   if (length > MAX_REPLY_CHARS) return 'too-long'
-  if (/<[A-Za-z/!]/.test(text)) return 'html'
+  if (/<[A-Za-z/!]/.test(text) || CHARACTER_CODE.test(text)) return 'html'
   if (hasForumMarkup(text)) return 'bbcode'
   if (text.includes('![')) return 'image'
   if (REF_DEFINITION.test(text) || REF_USE.test(text)) return 'reference-link'
@@ -276,9 +280,11 @@ export function checkFault({ text, cfg }) {
 
 /**
  * The reply with the writer it answers tagged at the start, unless it tags them already. A tag is what tells
- * somebody that they have been answered. `people` are those who may be tagged.
+ * somebody that they have been answered. `people` are those who may be tagged. An underscore the model has
+ * escaped in a tag, as markdown allows, is put back.
  */
-export function tagWriter(text, writer, people) {
+export function tagWriter(reply, writer, people) {
+  const text = reply.replace(/@[A-Za-z0-9_.\\-]+/g, (tag) => tag.replaceAll('\\_', '_'))
   if (!writer || !isOneOf(people, writer) || isOneOf(tagsIn(text), writer)) return text
   return `@${writer} ${text}`
 }

@@ -218,8 +218,8 @@ The same rules run in the service (`src/checks.mjs`) when it drafts, in the API
 (`iznik-server-go/forumreply/rules.go`) when it keeps a suggestion, and again when a person presses
 Send. The text is normalised first: line endings, invisible characters and odd space characters
 are tidied and the ends are trimmed, and the tidied text is what is stored and posted. Then the
-first failing rule refuses it. In words, the text must not be empty or too long, hold HTML, forum
-markup, images or reference-style links, or link anywhere but the forum, the wiki, the Freegle and
+first failing rule refuses it. In words, the text must not be empty or too long, hold HTML, a
+character written as a code (`&#64;`), forum markup, images or reference-style links, or link anywhere but the forum, the wiki, the Freegle and
 ModTools sites and the project's repository. That covers links with or without a scheme, bare
 domains, and protocol-relative links. It must not name an email address other than a Freegle one,
 hold a phone number, or tag anybody with `@` who has not posted in the topic. The patterns are in the two source

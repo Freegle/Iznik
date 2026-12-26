@@ -27,8 +27,9 @@ function make() {
       stubs: {
         'b-modal': {
           props: ['title'],
+          emits: ['hidden'],
           template:
-            '<div class="modal" :data-title="title"><slot /><slot name="footer" /></div>',
+            '<div class="modal" :data-title="title" @keyup.esc="$emit(\'hidden\')"><slot /><slot name="footer" /></div>',
         },
         'b-button': {
           template: '<button @click="$emit(\'click\')"><slot /></button>',
@@ -57,5 +58,11 @@ describe('ModSupportAskHelperModal', () => {
     expect(mockHide).toHaveBeenCalledTimes(1)
     w.vm.show()
     expect(mockShow).toHaveBeenCalledTimes(1)
+  })
+
+  it('says it is closed however it was closed, so that the next change of page is not stopped', async () => {
+    const w = make()
+    await w.find('.modal').trigger('keyup.esc')
+    expect(mockHide).toHaveBeenCalledTimes(1)
   })
 })

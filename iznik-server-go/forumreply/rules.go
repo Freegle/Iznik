@@ -29,10 +29,12 @@ var (
 	// "(" and its content is one of the three shapes below: a bare tag, a tag with a value, or a tag with
 	// attributes (a space, then something holding "="). Words in brackets such as "[list of options]" are not
 	// markup.
-	bracketRe     = regexp.MustCompile(`\[[^\[\]\n]*\]`)
-	bbBareRe      = regexp.MustCompile(`(?i)^/?(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)$`)
-	bbValueRe     = regexp.MustCompile(`(?i)^(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)=`)
-	bbAttributeRe = regexp.MustCompile(`(?i)^(quote|details|poll|wrap|spoiler|date|img|url|list|size|color) [^=]*=`)
+	bracketRe = regexp.MustCompile(`\[[^\[\]\n]*\]`)
+	// A character written as a code, which the forum turns back into the character: "&#64;" is "@".
+	characterCodeRe = regexp.MustCompile(`&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]*);`)
+	bbBareRe        = regexp.MustCompile(`(?i)^/?(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)$`)
+	bbValueRe       = regexp.MustCompile(`(?i)^(quote|details|poll|wrap|spoiler|code|date|img|url|email|b|i|u|s|size|color|center|right|left|list|table|tr|td)=`)
+	bbAttributeRe   = regexp.MustCompile(`(?i)^(quote|details|poll|wrap|spoiler|date|img|url|list|size|color) [^=]*=`)
 	// bbCloseAnyRe is a closing tag of any name, which is how the forum writes one: a tag it knows only
 	// through a plugin is caught by its closing tag too.
 	bbCloseAnyRe = regexp.MustCompile(`^/[A-Za-z]+$`)
@@ -220,7 +222,8 @@ func maskAllowedAddresses(text string) (masked string, outside bool) {
 }
 
 // TagsIn returns the forum names tagged with an @ directly before a letter, digit or underscore, as written.
-// A Freegle email address is not a tag. A tag that starts with a letter no forum name has comes back empty.
+// A Freegle email address is not a tag. A tag that could be read as some other name comes back empty: the forum
+// drops a backslash, so "@Bob\_x" is "@Bob_x" to it, and it may take an accented letter as part of the name.
 func TagsIn(text string) []string {
 	var names []string
 	masked, _ := maskAllowedAddresses(text)
@@ -230,14 +233,18 @@ func TagsIn(text string) []string {
 			continue
 		}
 		n := runes[i+1]
-		if n != '_' && !unicode.IsLetter(n) && !unicode.IsDigit(n) {
+		if n != '_' && n != '\\' && !unicode.IsLetter(n) && !unicode.IsDigit(n) {
 			continue
 		}
 		end := i + 1
 		for end < len(runes) && isForumNameRune(runes[end]) {
 			end++
 		}
-		names = append(names, strings.TrimRight(string(runes[i+1:end]), ".-"))
+		name := strings.TrimRight(string(runes[i+1:end]), ".-")
+		if end < len(runes) && (runes[end] == '\\' || unicode.IsLetter(runes[end]) || unicode.IsMark(runes[end]) || unicode.IsNumber(runes[end])) {
+			name = ""
+		}
+		names = append(names, name)
 	}
 	return names
 }
@@ -266,7 +273,11 @@ func UnknownTag(names []string, people []string) (string, bool) {
 
 // strangerTagged is the reason given when a reply tags somebody it may not.
 func strangerTagged(name string) string {
-	return "Only somebody who has posted in this topic can be tagged with @, and @" + name + " has not"
+	why := "Only somebody who has posted in this topic can be tagged with @"
+	if name != "" {
+		why += ", and @" + name + " was not found in it"
+	}
+	return why
 }
 
 // hasForumMarkup is true when text holds a forum markup tag in square brackets. A group followed by "("
@@ -340,7 +351,7 @@ func CheckReplyText(text string, authorTeam bool, people []string, forumHost str
 		return false, "The reply is too long"
 	}
 
-	if htmlRe.MatchString(text) {
+	if htmlRe.MatchString(text) || characterCodeRe.MatchString(text) {
 		return false, "The reply contains HTML"
 	}
 	if hasForumMarkup(text) {

@@ -830,6 +830,96 @@
         "Derek_Sample"
       ],
       "ok": false
+    },
+    {
+      "name": "tag written with a numbered character",
+      "text": "@Bob, over to &#64;moderators.",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample",
+        "Bob"
+      ],
+      "ok": false
+    },
+    {
+      "name": "tag written with a hexadecimal character",
+      "text": "@Bob, over to &#x40;moderators.",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample",
+        "Bob"
+      ],
+      "ok": false
+    },
+    {
+      "name": "tag written with a named character",
+      "text": "@Bob, over to &commat;moderators.",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample",
+        "Bob"
+      ],
+      "ok": false
+    },
+    {
+      "name": "tag with a coded letter in the name",
+      "text": "@Bob, over to @&#109;oderators.",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample",
+        "Bob"
+      ],
+      "ok": false
+    },
+    {
+      "name": "an ampersand in ordinary words",
+      "text": "@Bob, that is under Chat & Email; R&D have their own.",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample",
+        "Bob"
+      ],
+      "ok": true
+    },
+    {
+      "name": "tag for a longer name with an escaped underscore",
+      "text": "@Bob\\_Moderators, can you look?",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample",
+        "Bob"
+      ],
+      "ok": false
+    },
+    {
+      "name": "tag that starts with an escaped underscore",
+      "text": "@Bob, over to @\\_moderators.",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample",
+        "Bob"
+      ],
+      "ok": false
+    },
+    {
+      "name": "known name run on into an accented letter",
+      "text": "@Bobé, can you look?",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample",
+        "Bob"
+      ],
+      "ok": false
+    },
+    {
+      "name": "known name followed by an apostrophe",
+      "text": "@Bob's post is still there.",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample",
+        "Bob"
+      ],
+      "ok": true
     }
   ]
 }

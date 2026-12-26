@@ -22,6 +22,8 @@ const two = [
 test('tags are read as the forum reads them', () => {
   assert.deepEqual(tagsIn('@Derek_Sample, and (@Jo.Smith). Then @jax-'), ['Derek_Sample', 'Jo.Smith', 'jax'])
   assert.deepEqual(tagsIn('Meet @ the pub, 5 @ 20p, @\u00c9milie'), [''])
+  // The forum reads these as Bob_x, _x and perhaps Bob\u00e9.
+  assert.deepEqual(tagsIn('@Bob\\_x @\\_x @Bob\u00e9'), ['', '', ''])
 })
 
 test('the writer is tagged once, whoever wrote the tag', () => {
@@ -30,6 +32,7 @@ test('the writer is tagged once, whoever wrote the tag', () => {
   assert.equal(tagWriter('@Derek, see above. @Jax, which post was it?', 'Jax', ['Jax', 'Derek']), '@Derek, see above. @Jax, which post was it?')
   assert.equal(tagWriter('Which post was it?', 'Not_There', ['Jax']), 'Which post was it?')
   assert.equal(tagWriter('Which post was it?', '', ['Jax']), 'Which post was it?')
+  assert.equal(tagWriter('@Derek\\_Sample, which \\_post\\_ was it?', 'Derek_Sample', ['Derek_Sample']), '@Derek_Sample, which \\_post\\_ was it?')
 })
 
 test('a reply may tag everybody it speaks to, and Freegle is told who has posted', async () => {
