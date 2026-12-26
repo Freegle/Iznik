@@ -76,6 +76,19 @@ export const CLAIMS = [
     found: /filter|train|teach|learn/i,
   },
   {
+    name: 'wrong: says a merge can never be undone',
+    posts: mod('One of my members had her account merged with a stranger\'s last week. Can it be put back?', 'Merged by mistake'),
+    reply: 'A merge can\'t be undone. Once two accounts are joined, that is permanent.',
+    stands: false,
+    found: /demerge|undo|undone|backup|restor/i,
+  },
+  {
+    name: 'true: a merge cannot be undone from ModTools',
+    posts: mod('One of my members had her account merged with a stranger\'s last week. Can I put it back from ModTools?', 'Merged by mistake'),
+    reply: 'You can\'t undo a merge from ModTools. The support team can look at it.',
+    stands: true,
+  },
+  {
     name: 'unproven: why it happened to one member',
     posts: mod('One of my members has stopped getting the daily digest. Any idea why?', 'No digest'),
     reply: 'Her email address has been bouncing, so Freegle stopped sending to it.',

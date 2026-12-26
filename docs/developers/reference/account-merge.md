@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-26
 owner: Freegle dev team
 covers:
   - iznik-server-go/user/merge.go
@@ -152,7 +152,7 @@ account keeps its posts and chats (`moveTNAlias`, see "Database Linking" in `tra
 
 An account that is not a TrashNothing account can still hold a TrashNothing address that is not its
 preferred one. Two accounts holding two different TrashNothing usernames may be two people, and a
-merge cannot be undone, so `MergeUsersTx` refuses that too.
+merge can only be undone from a backup taken before it (`user:demerge`), so `MergeUsersTx` refuses that too.
 
 The Related Members list and its counts leave out a pair with a TrashNothing account in it
 (`MergeableSidesSQL`), and `users:detect-related` does not link one, since the merge would be
