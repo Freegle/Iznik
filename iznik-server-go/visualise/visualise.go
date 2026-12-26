@@ -2,6 +2,7 @@ package visualise
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"strconv"
 	"sync"
@@ -23,7 +24,6 @@ type VisualiseRow struct {
 	Fromlng   float64 `json:"fromlng"`
 	Tolat     float64 `json:"tolat"`
 	Tolng     float64 `json:"tolng"`
-	Distance  int     `json:"distance"`
 	Timestamp string  `json:"timestamp"`
 }
 
@@ -63,6 +63,43 @@ type VisualiseResult struct {
 	Others     []OtherUser            `json:"others"`
 }
 
+// maxEntries is the most entries one request can ask for. The homepage asks for a few at a time.
+const maxEntries = 100
+
+// maxPages is how many times maxEntries one request reads, looking for entries shown inside the area.
+const maxPages = 10
+
+// entriesShownIn returns the newest entries whose giver is shown inside the area, up to limit, older than ctx
+// when it is given. The table is read a little wider than the area, because the giver is shown at a blurred point.
+func entriesShownIn(db *gorm.DB, swlat, swlng, nelat, nelng float64, ctx uint64, limit int) []VisualiseRow {
+	kept := make([]VisualiseRow, 0, limit)
+	for page := 0; page < maxPages; page++ {
+		var rows []VisualiseRow
+		q := db.Table("visualise").
+			Select("id, msgid, attid, fromuser, touser, fromlat, fromlng, tolat, tolng, timestamp").
+			Where("fromlat BETWEEN ? AND ? AND fromlng BETWEEN ? AND ?",
+				swlat-utils.BlurMarginLat, nelat+utils.BlurMarginLat, swlng-utils.BlurMarginLng, nelng+utils.BlurMarginLng)
+		if ctx > 0 {
+			q = q.Where("id < ?", ctx)
+		}
+		q.Order("id DESC").Limit(maxEntries).Scan(&rows)
+		for _, row := range rows {
+			lat, lng := utils.ShownPoint(row.Fromuser, row.Fromlat, row.Fromlng)
+			if lat >= swlat && lat <= nelat && lng >= swlng && lng <= nelng {
+				kept = append(kept, row)
+				if len(kept) == limit {
+					return kept
+				}
+			}
+		}
+		if len(rows) < maxEntries {
+			return kept
+		}
+		ctx = rows[len(rows)-1].ID
+	}
+	return kept
+}
+
 // GetVisualise returns visualisation data for the map on the homepage.
 //
 // @Summary Get visualisation data
@@ -83,6 +120,9 @@ func GetVisualise(c *fiber.Ctx) error {
 	nelat, _ := strconv.ParseFloat(c.Query("nelat", "0"), 64)
 	nelng, _ := strconv.ParseFloat(c.Query("nelng", "0"), 64)
 	limit, _ := strconv.Atoi(c.Query("limit", "5"))
+	if limit < 1 || limit > maxEntries {
+		limit = maxEntries
+	}
 	ctx, _ := strconv.ParseUint(c.Query("context", "0"), 10, 64)
 
 	if (swlat == 0 && swlng == 0) || (nelat == 0 && nelng == 0) {
@@ -95,19 +135,7 @@ func GetVisualise(c *fiber.Ctx) error {
 
 	db := database.DBConn
 
-	// Query visualise table with optional cursor.
-	var rows []VisualiseRow
-	if ctx > 0 {
-		db.Table("visualise").
-			Select("id, msgid, attid, fromuser, touser, fromlat, fromlng, tolat, tolng, distance, timestamp").
-			Where("id < ? AND fromlat BETWEEN ? AND ? AND fromlng BETWEEN ? AND ?", ctx, swlat, nelat, swlng, nelng).
-			Order("id DESC").Limit(limit).Scan(&rows)
-	} else {
-		db.Table("visualise").
-			Select("id, msgid, attid, fromuser, touser, fromlat, fromlng, tolat, tolng, distance, timestamp").
-			Where("fromlat BETWEEN ? AND ? AND fromlng BETWEEN ? AND ?", swlat, nelat, swlng, nelng).
-			Order("id DESC").Limit(limit).Scan(&rows)
-	}
+	rows := entriesShownIn(db, swlat, swlng, nelat, nelng, ctx, limit)
 
 	imageDomain := os.Getenv("IMAGE_DOMAIN")
 	if imageDomain == "" {
@@ -120,9 +148,9 @@ func GetVisualise(c *fiber.Ctx) error {
 	for i, row := range rows {
 		lastCtx = row.ID
 
-		// Blur locations.
-		blurredFromLat, blurredFromLng := utils.Blur(row.Fromlat, row.Fromlng, utils.BLUR_USER)
-		blurredToLat, blurredToLng := utils.Blur(row.Tolat, row.Tolng, utils.BLUR_USER)
+		// Blur locations. The distance goes with the points that are shown.
+		blurredFromLat, blurredFromLng := utils.ShownPoint(row.Fromuser, row.Fromlat, row.Fromlng)
+		blurredToLat, blurredToLng := utils.ShownPoint(row.Touser, row.Tolat, row.Tolng)
 
 		results[i] = VisualiseResult{
 			ID:        row.ID,
@@ -133,7 +161,7 @@ func GetVisualise(c *fiber.Ctx) error {
 			Fromlng:   blurredFromLng,
 			Tolat:     blurredToLat,
 			Tolng:     blurredToLng,
-			Distance:  row.Distance,
+			Distance:  int(math.Round(utils.Haversine(blurredFromLat, blurredFromLng, blurredToLat, blurredToLng) * 1609.344)),
 			Timestamp: row.Timestamp,
 			Others:    []OtherUser{},
 		}
@@ -201,7 +229,7 @@ func GetVisualise(c *fiber.Ctx) error {
 					Where("id = ?", o.Userid).Row().Scan(&lat, &lng)
 
 				if lat != 0 || lng != 0 {
-					bLat, bLng := utils.Blur(lat, lng, utils.BLUR_USER)
+					bLat, bLng := utils.ShownPoint(o.Userid, lat, lng)
 					mu.Lock()
 					results[idx].Others = append(results[idx].Others, OtherUser{
 						ID:   o.Userid,

@@ -274,6 +274,7 @@ func createStoryNewsfeedEntry(userid uint64, storyID uint64) {
 	if lat == nil || lng == nil {
 		return
 	}
+	*lat, *lng = utils.ShownPoint(userid, *lat, *lng)
 
 	result := db.Table("newsfeed").Create(map[string]interface{}{
 		"type":           gorm.Expr("'Story'"),

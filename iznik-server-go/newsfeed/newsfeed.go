@@ -1517,6 +1517,7 @@ func createPost(c *fiber.Ctx, db *gorm.DB, myid uint64, req PostRequest) error {
 		// No location - can't create non-alert posts without location
 		return c.JSON(fiber.Map{"id": 0})
 	}
+	lat, lng = utils.ShownPoint(myid, lat, lng)
 
 	// Duplicate prevention: check last post by user. Deletes are soft (the deleted
 	// column is set), so a deleted post must not count or a member who removes a
@@ -1695,8 +1696,7 @@ func notifyThreadContributors(db *gorm.DB, posterUserid uint64, newPostID uint64
 func createRefer(db *gorm.DB, myid uint64, nfID uint64, referType string, msgid uint64) {
 	// Get user's location
 	latlng := user.GetLatLng(myid)
-	lat := float64(latlng.Lat)
-	lng := float64(latlng.Lng)
+	lat, lng := utils.ShownPoint(myid, float64(latlng.Lat), float64(latlng.Lng))
 
 	// The WKT text is built exactly as
 	// before (fmt.Sprintf("POINT(%f %f)", ...), unchanged) - only WHERE it goes

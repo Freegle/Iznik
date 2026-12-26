@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-26
 covers:
   - iznik-server-go/chat/chatprompt.go
   - iznik-server-go/chat/replyconfirm.go

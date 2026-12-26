@@ -6,7 +6,6 @@ import (
 
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/rippling"
-	"github.com/freegle/iznik-server-go/roadblur"
 	"github.com/freegle/iznik-server-go/utils"
 	"gorm.io/gorm"
 	"strconv"
@@ -99,6 +98,7 @@ type SearchResult struct {
 	Groupid   uint64    `json:"groupid"`
 	Lat       float64   `json:"lat"`
 	Lng       float64   `json:"lng"`
+	Fromuser  uint64    `json:"-"` // Whose location it is, for the blur. Never sent.
 	Tag       string    `json:"-"`
 	Word      string    `json:"word"`
 	Type      string    `json:"type"`
@@ -348,7 +348,8 @@ func SearchByMsgID(db *gorm.DB, msgid uint64, groupids []uint64) []SearchResult 
 	}
 
 	db.Table("messages_spatial").
-		Select("messages_spatial.msgid, messages_spatial.groupid, messages_spatial.arrival, messages_spatial.msgtype AS type, ST_Y(point) AS lat, ST_X(point) AS lng").
+		Select("messages_spatial.msgid, messages_spatial.groupid, messages_spatial.arrival, messages_spatial.msgtype AS type, ST_Y(point) AS lat, ST_X(point) AS lng, messages.fromuser").
+		Joins("INNER JOIN messages ON messages.id = messages_spatial.msgid").
 		Where(whereSQL, whereArgs...).
 		Limit(1).
 		Scan(&results)
@@ -370,7 +371,7 @@ func SearchModeratedByMsgID(db *gorm.DB, myid uint64, msgid uint64, groupids []u
 
 	// The same rows the Approved listing shows: a live post by a poster who still exists.
 	q := db.Table("messages_groups mg").
-		Select("mg.msgid, mg.groupid, mg.arrival, m.type AS type, COALESCE(m.lat, 0) AS lat, COALESCE(m.lng, 0) AS lng").
+		Select("mg.msgid, mg.groupid, mg.arrival, m.type AS type, COALESCE(m.lat, 0) AS lat, COALESCE(m.lng, 0) AS lng, m.fromuser").
 		Joins("INNER JOIN messages m ON m.id = mg.msgid").
 		Joins("INNER JOIN users u ON u.id = m.fromuser").
 		Where("mg.msgid = ? AND mg.collection = ? AND mg.deleted = 0 AND m.deleted IS NULL AND u.deleted IS NULL",
@@ -397,17 +398,9 @@ func SearchModeratedByMsgID(db *gorm.DB, myid uint64, msgid uint64, groupids []u
 func asIDMatch(results []SearchResult, msgid uint64) []SearchResult {
 	// Protect the anonymity of the poster: expose the same blurred point as the
 	// message record, the feed and the vector search.
-	blurCoords := make([][2]float64, 0, len(results))
-	for _, r := range results {
-		if r.Lat != 0 || r.Lng != 0 {
-			blurCoords = append(blurCoords, [2]float64{r.Lat, r.Lng})
-		}
-	}
-	roadblur.RoadBlurPrewarm(blurCoords, utils.BLUR_USER)
-
 	for i := range results {
 		if results[i].Lat != 0 || results[i].Lng != 0 {
-			results[i].Lat, results[i].Lng = roadblur.RoadBlur(results[i].Lat, results[i].Lng, utils.BLUR_USER)
+			results[i].Lat, results[i].Lng = utils.ShownPoint(results[i].Fromuser, results[i].Lat, results[i].Lng)
 		}
 		results[i].Matchedon = Matchedon{Type: "id", Word: strconv.FormatUint(msgid, 10)}
 	}

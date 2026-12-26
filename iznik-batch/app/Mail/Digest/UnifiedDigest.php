@@ -1264,11 +1264,7 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         $arrivalIso = $arrival->toIso8601String();
 
         // Calculate distance from user.
-        $distanceText = $this->roadDistanceText((int) $message->id);
-        if ($distanceText === null && $userLat !== null && $userLng !== null && $message->lat && $message->lng) {
-            $miles = $this->haversineDistance($userLat, $userLng, (float) $message->lat, (float) $message->lng);
-            $distanceText = $miles < 1 ? '< 1 mile' : round($miles) . ' miles';
-        }
+        $distanceText = $this->distanceText($userLat, $userLng, $message);
 
         $posterUser = $message->relationLoaded('fromUser') ? $message->fromUser : null;
         // Compact form: type 'u' preset 2 (avatar) -> handler reconstructs the
@@ -1512,19 +1508,6 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         }
 
         return null;
-    }
-
-    /**
-     * Haversine distance in miles between two lat/lng points.
-     */
-    protected function haversineDistance(float $lat1, float $lng1, float $lat2, float $lng2): float
-    {
-        $earthRadiusMiles = 3959;
-        $dLat = deg2rad($lat2 - $lat1);
-        $dLng = deg2rad($lng2 - $lng1);
-        $a = sin($dLat / 2) ** 2 + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * sin($dLng / 2) ** 2;
-
-        return $earthRadiusMiles * 2 * atan2(sqrt($a), sqrt(1 - $a));
     }
 
     /**

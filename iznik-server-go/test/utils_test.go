@@ -24,7 +24,7 @@ func TestTidyName(t *testing.T) {
 
 func TestBlurBasic(t *testing.T) {
 	// Test that blur returns different coordinates when blurring.
-	lat, lng := utils.Blur(51.5074, -0.1278, 1000)
+	lat, lng := utils.ShownPoint(7, 51.5074, -0.1278)
 
 	// Should not be exactly the same.
 	assert.NotEqual(t, 51.5074, lat)
@@ -33,32 +33,24 @@ func TestBlurBasic(t *testing.T) {
 
 func TestBlurDeterministic(t *testing.T) {
 	// Same input should produce same output.
-	lat1, lng1 := utils.Blur(51.5074, -0.1278, 1000)
-	lat2, lng2 := utils.Blur(51.5074, -0.1278, 1000)
+	lat1, lng1 := utils.ShownPoint(7, 51.5074, -0.1278)
+	lat2, lng2 := utils.ShownPoint(7, 51.5074, -0.1278)
 
 	assert.Equal(t, lat1, lat2)
 	assert.Equal(t, lng1, lng2)
 }
 
-func TestBlurZeroDistance(t *testing.T) {
-	// Zero blur distance should return approximately the same coordinates.
-	lat, lng := utils.Blur(51.5074, -0.1278, 0)
-
-	assert.InDelta(t, 51.507, lat, 0.001)
-	assert.InDelta(t, -0.128, lng, 0.001)
-}
-
 func TestBlurInvalidCoordinates(t *testing.T) {
 	// Invalid coordinates should return Dunsop Bridge (center of Britain).
-	lat, lng := utils.Blur(200, 500, 0)
+	lat, lng := utils.ShownPoint(7, 200, 500)
 
-	assert.InDelta(t, 53.945, lat, 0.001)
-	assert.InDelta(t, -2.521, lng, 0.001)
+	assert.InDelta(t, 53.945, lat, utils.BlurMarginLat)
+	assert.InDelta(t, -2.521, lng, utils.BlurMarginLng)
 }
 
 func TestBlurPrecision(t *testing.T) {
 	// Should return coordinates with limited precision (3 decimal places).
-	lat, lng := utils.Blur(51.5074567890, -0.127812345, 100)
+	lat, lng := utils.ShownPoint(7, 51.5074567890, -0.127812345)
 
 	// Check it's rounded.
 	latRounded := math.Round(lat*1000) / 1000

@@ -6,7 +6,6 @@ import (
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/embedding"
-	"github.com/freegle/iznik-server-go/roadblur"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 )
@@ -186,7 +185,7 @@ func PostMatches(c *fiber.Ctx) error {
 		if blocked[cnd.Msgid] {
 			continue
 		}
-		lat, lng := roadblur.RoadBlur(cnd.Lat, cnd.Lng, utils.BLUR_USER)
+		lat, lng := utils.ShownPoint(cnd.Fromuser, cnd.Lat, cnd.Lng)
 		out = append(out, SimilarResult{
 			Msgid:   cnd.Msgid,
 			Groupid: cnd.Groupid,

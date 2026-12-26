@@ -236,10 +236,10 @@ func TestVectorSearchStopWordQuerySkipsKeywordBoost(t *testing.T) {
 }
 
 // TestVectorSearchBlursReturnedCoordinates covers the
-// `lat, lng := utils.Blur(vr.Lat, vr.Lng, utils.BLUR_USER)` line:
+// `lat, lng := utils.ShownPoint(vr.Fromuser, vr.Lat, vr.Lng)` line:
 // returned lat/lng must differ from the stored precise coordinates.
 // The public API exposes these as privacy-preserving approximations
-// (±400m), and no existing test pins that invariant for vector search.
+// (200 to 600 metres away), and no existing test pins that invariant for vector search.
 func TestVectorSearchBlursReturnedCoordinates(t *testing.T) {
 	query := makeTestVec(1.0)
 
@@ -266,7 +266,7 @@ func TestVectorSearchBlursReturnedCoordinates(t *testing.T) {
 	require.Len(t, results, 1)
 
 	// Privacy invariant: precise coordinates must not leak. Blur applies
-	// ≥400m displacement and rounds to 3 dp, so neither axis can equal
+	// a displacement of 200m or more and rounds to 3 dp, so neither axis can equal
 	// the stored value.
 	assert.NotEqual(t, preciseLat, results[0].Lat,
 		"lat must be blurred before leaving the API")
@@ -274,7 +274,7 @@ func TestVectorSearchBlursReturnedCoordinates(t *testing.T) {
 		"lng must be blurred before leaving the API")
 
 	// Blurred result must still be within a reasonable radius of the
-	// real location (sanity bound — Blur uses BLUR_USER = 400m).
+	// real location (sanity bound — a point moves at most 600m).
 	dist := utils.Haversine(preciseLat, preciseLng, results[0].Lat, results[0].Lng)
 	assert.Less(t, dist, 2.0, "blurred location should stay within ~2 miles of source")
 }
