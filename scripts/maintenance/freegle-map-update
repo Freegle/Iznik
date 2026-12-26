@@ -1,0 +1,66 @@
+#!/bin/bash
+#
+# freegle-map-update - once a week, bring the map's data up to date from OpenStreetMap.
+# Runs on the Docker host, from freegle-map-update.timer.
+#
+#   freegle-map-update            apply the changes since last time, and report
+#   freegle-map-update --check    only say how old the map's data is
+#
+# The changes are Geofabrik's daily files for Britain and Ireland, applied with
+# osm2pgsql-replication, which is in the tile image and keeps its place in the database. The
+# tiles they touch are marked, and drawn again when somebody next looks. The image's own
+# every-minute updater is switched off (UPDATES=disabled): it cannot read these files, and
+# when it fails it says nothing.
+#
+# The result goes to the Cron Jobs tab as "freegle-map-update". It shows as failed when an
+# update fails or the data is more than MAP_MAX_AGE_DAYS old, and as overdue when this stops
+# running at all.
+#
+# Procedure: docs/ops/runbooks/map-data.md.
+#
+set -uo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# shellcheck source=lib/common.sh
+. "$HERE/lib/common.sh"
+
+MAP_CONTAINER="${MAP_CONTAINER:-freegledocker-tile-server}"
+MAP_MAX_AGE_DAYS="${MAP_MAX_AGE_DAYS:-21}"
+
+[ "${1:-}" = --check ] && MAINT_CRON_REPORT=0
+STARTED=$(date +%s)
+LOG=$(mktemp); trap 'rm -f "$LOG"' EXIT
+
+# Runs as the user who owns the map's database.
+inside() { docker exec --user renderer "$MAP_CONTAINER" sh -c "$1"; }
+
+finish() {  # <success|failure> <summary>
+  echo "$1: $2"
+  tail -n 60 "$LOG" | cron_record "freegle-map-update" "$1" "$2" --started="@$STARTED"
+  [ "$1" = success ]
+  exit $?
+}
+
+[ "$(docker inspect -f '{{.State.Running}}' "$MAP_CONTAINER" 2>/dev/null)" = true ] \
+  || finish failure "The map server is not running."
+
+if [ "${1:-}" != --check ]; then
+  # Two updates at once can damage the map. One that was stopped from outside can still be
+  # going inside the container, so the lock is not enough.
+  exec 9> /var/lock/freegle-map-update.lock
+  flock -n 9 || { echo "Another update is running."; exit 75; }
+  inside 'pgrep ^osm2pgsql > /dev/null' && finish failure "An earlier update is still going inside the map server, so this one did not start."
+  # These options must match how the map was loaded (docs/ops/runbooks/map-data.md).
+  inside "osm2pgsql-replication update -d gis --max-diff-size 200 -- -G --hstore \
+    --tag-transform-script /data/style/openstreetmap-carto.lua -S /data/style/openstreetmap-carto.style \
+    --number-processes 2 -C 1024 -e10-20 -o /data/database/dirty_tiles" >> "$LOG" 2>&1 \
+    || finish failure "The update failed. The map still works, with older data."
+  # Left in place when this fails, so that the next run marks these tiles as well.
+  inside "[ ! -s /data/database/dirty_tiles ] || { render_expired --map=default --min-zoom=10 --touch-from=10 \
+    --delete-from=19 --max-zoom=20 -s /run/renderd/renderd.sock < /data/database/dirty_tiles && rm /data/database/dirty_tiles; }" >> "$LOG" 2>&1 \
+    || finish failure "The new data is in, but the tiles it touches could not be marked, so they still show the old map."
+fi
+
+read -r age upto <<< "$(inside "psql -d gis -Atc \"SELECT date_part('day', now() - importdate) || ' ' || to_char(importdate, 'FMDD FMMonth YYYY') FROM planet_osm_replication_status\"" 2>> "$LOG")"
+[[ "$age" =~ ^[0-9]+$ ]] || finish failure "The map has no record of how far its data goes, so it cannot be updated."
+[ "$age" -le "$MAP_MAX_AGE_DAYS" ] || finish failure "The map's data is $age days old: it goes up to $upto."
+finish success "The map's data goes up to $upto."
