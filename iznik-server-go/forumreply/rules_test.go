@@ -8,10 +8,11 @@ import (
 )
 
 type replyCase struct {
-	Name       string `json:"name"`
-	Text       string `json:"text"`
-	AuthorTeam bool   `json:"authorTeam"`
-	OK         bool   `json:"ok"`
+	Name       string   `json:"name"`
+	Text       string   `json:"text"`
+	AuthorTeam bool     `json:"authorTeam"`
+	People     []string `json:"people"`
+	OK         bool     `json:"ok"`
 }
 
 type replyFixture struct {
@@ -39,7 +40,7 @@ func TestCheckReplyTextMatchesSharedFixture(t *testing.T) {
 	f := loadFixture(t)
 	for _, c := range f.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			ok, why := CheckReplyText(c.Text, c.AuthorTeam, f.ForumHost, f.SupportAddress)
+			ok, why := CheckReplyText(c.Text, c.AuthorTeam, c.People, f.ForumHost, f.SupportAddress)
 			if ok != c.OK {
 				t.Fatalf("verdict %v (%q), fixture says %v", ok, why, c.OK)
 			}
@@ -52,14 +53,14 @@ func TestCheckReplyTextMatchesSharedFixture(t *testing.T) {
 
 func TestCheckReplyTextLimits(t *testing.T) {
 	host, addr := DefaultForumHost, DefaultSupportAddr
-	if ok, _ := CheckReplyText(strings.Repeat("a", MaxReplyRunes), false, host, addr); !ok {
+	if ok, _ := CheckReplyText(strings.Repeat("a", MaxReplyRunes), false, nil, host, addr); !ok {
 		t.Fatal("exactly the limit should pass")
 	}
-	if ok, _ := CheckReplyText(strings.Repeat("a", MaxReplyRunes+1), false, host, addr); ok {
+	if ok, _ := CheckReplyText(strings.Repeat("a", MaxReplyRunes+1), false, nil, host, addr); ok {
 		t.Fatal("over the limit should fail")
 	}
 	// Characters are counted, not bytes.
-	if ok, _ := CheckReplyText(strings.Repeat("é", MaxReplyRunes), false, host, addr); !ok {
+	if ok, _ := CheckReplyText(strings.Repeat("é", MaxReplyRunes), false, nil, host, addr); !ok {
 		t.Fatal("multi-byte characters count once")
 	}
 }
@@ -157,11 +158,11 @@ func TestCheckReplyTextNormalisesFirst(t *testing.T) {
 		"See https://evil\u200b.example/x",
 		"See evil.\u200bcom/x",
 	} {
-		if ok, _ := CheckReplyText(bad, false, host, addr); ok {
+		if ok, _ := CheckReplyText(bad, false, nil, host, addr); ok {
 			t.Errorf("%q should be refused", bad)
 		}
 	}
-	if ok, why := CheckReplyText("\u200b  \u00a0 ", false, host, addr); ok || why == "" {
+	if ok, why := CheckReplyText("\u200b  \u00a0 ", false, nil, host, addr); ok || why == "" {
 		t.Error("text that is only invisible characters is empty")
 	}
 }
@@ -198,7 +199,7 @@ func TestCheckReplyTextEdges(t *testing.T) {
 		{"a team writer and the support volunteers", "The support volunteers can check.", true, false},
 	}
 	for _, c := range cases {
-		if ok, why := CheckReplyText(c.text, c.team, host, addr); ok != c.ok {
+		if ok, why := CheckReplyText(c.text, c.team, nil, host, addr); ok != c.ok {
 			t.Errorf("%s: %q gave %v (%q), want %v", c.name, c.text, ok, why, c.ok)
 		}
 	}
@@ -304,7 +305,7 @@ func TestCheckReplyTextForumMarkup(t *testing.T) {
 		{"[bold]", true},
 	}
 	for _, c := range cases {
-		if ok, why := CheckReplyText(c.text, false, host, addr); ok != c.ok {
+		if ok, why := CheckReplyText(c.text, false, nil, host, addr); ok != c.ok {
 			t.Errorf("%q gave %v (%q), want %v", c.text, ok, why, c.ok)
 		}
 	}
@@ -332,7 +333,7 @@ func TestCheckReplyTextBareDomainLabels(t *testing.T) {
 		{"see a.evil.org", false},
 	}
 	for _, c := range cases {
-		if ok, why := CheckReplyText(c.text, false, host, addr); ok != c.ok {
+		if ok, why := CheckReplyText(c.text, false, nil, host, addr); ok != c.ok {
 			t.Errorf("%q gave %v (%q), want %v", c.text, ok, why, c.ok)
 		}
 	}
@@ -354,7 +355,7 @@ func TestCheckReplyTextFoldsOnlyASCIICase(t *testing.T) {
 		{"You could email SUPPORT@ILOVEFREEGLE.ORG about it.", true, false},
 	}
 	for _, c := range cases {
-		if ok, why := CheckReplyText(c.text, c.team, host, addr); ok != c.ok {
+		if ok, why := CheckReplyText(c.text, c.team, nil, host, addr); ok != c.ok {
 			t.Errorf("%q gave %v (%q), want %v", c.text, ok, why, c.ok)
 		}
 	}
@@ -399,16 +400,39 @@ func TestNormaliseReplyTextFormatCharacters(t *testing.T) {
 	}
 
 	host, addr := DefaultForumHost, DefaultSupportAddr
-	if ok, _ := CheckReplyText("Tell the supp\u200eort team", true, host, addr); ok {
+	if ok, _ := CheckReplyText("Tell the supp\u200eort team", true, nil, host, addr); ok {
 		t.Error("a bidi mark inside support team must not hide it")
 	}
-	if ok, _ := CheckReplyText("see evil\u200e.com", false, host, addr); ok {
+	if ok, _ := CheckReplyText("see evil\u200e.com", false, nil, host, addr); ok {
 		t.Error("a bidi mark inside a domain must not hide it")
 	}
-	if ok, _ := CheckReplyText("x\u2028//evil.com", false, host, addr); ok {
+	if ok, _ := CheckReplyText("x\u2028//evil.com", false, nil, host, addr); ok {
 		t.Error("a line separator before // must read as a space")
 	}
-	if ok, _ := CheckReplyText("ask\u2028support", true, host, addr); ok {
+	if ok, _ := CheckReplyText("ask\u2028support", true, nil, host, addr); ok {
 		t.Error("a line separator is a space for the support phrases")
+	}
+}
+
+func TestTagsIn(t *testing.T) {
+	for text, want := range map[string]string{
+		"@Derek_Sample, and (@Jo.Smith). Then @jax-":    "Derek_Sample|Jo.Smith|jax",
+		"Meet @ the pub, 5 @ 20p":                       "",
+		"Write to mentors@ilovefreegle.org about @Jax.": "Jax",
+		"@Émilie": "",
+	} {
+		if got := strings.Join(TagsIn(text), "|"); got != want {
+			t.Errorf("%q gave %q, want %q", text, got, want)
+		}
+	}
+	if n := len(TagsIn("@Émilie")); n != 1 {
+		t.Errorf("a tag no forum name can match must still count as one, got %d", n)
+	}
+}
+
+func TestARefusedTagIsNamed(t *testing.T) {
+	_, why := CheckReplyText("@Jax and @moderators, can you look?", false, []string{"jax"}, DefaultForumHost, DefaultSupportAddr)
+	if !strings.Contains(why, "@moderators") || strings.Contains(why, "@Jax") {
+		t.Errorf("the reason should name the tag that was refused: %q", why)
 	}
 }

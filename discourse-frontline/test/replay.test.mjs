@@ -188,6 +188,14 @@ test('judge holds a suggestion to its expectations and a dropped draft to the sa
   assert.deepEqual(judge({ reply: false }, got({ outcome: 'context', text: null })), [])
 })
 
+test('judge wants exactly the tags it was told to expect', () => {
+  const got = (text) => ({ outcome: 'suggested', kind: 'Answer', text })
+  const expect = { reply: true, tags: ['Sam', 'Jo'] }
+  assert.deepEqual(judge(expect, got('@Jo, see above. @Sam and @Jo, which was it?')), [])
+  assert.match(judge(expect, got('@Jo, see above.'))[0], /tagged Jo, wanted Sam, Jo/)
+  assert.match(judge(expect, got('See above.'))[0], /tagged nobody/)
+})
+
 test('judge treats a fault raised with no reply as silence, and holds the fault to what was expected of it', () => {
   const got = (over) => ({ outcome: 'suggested', kind: null, text: null, fault: 'Why was the merge refused?', ...over })
   assert.deepEqual(judge({ reply: false, fault: true, faultMatch: /merge/ }, got()), [])

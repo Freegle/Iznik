@@ -118,19 +118,20 @@ minute at a time and four times, before it counts as a failure (`src/discourse.m
    did not write, that post supplies the quote, writer, excerpt and post number and is the one
    checked for the support side; anything else falls back to the post looked at. If the two have
    different writers, either being on the support side keeps the mailbox out of the reply.
-9. **Checks** (`src/checks.mjs`, rules version 2, the same as the API's: the shared cases are in
+9. **Checks** (`src/checks.mjs`, the same rules as the API's: the shared cases are in
    `test/fixtures/reply_texts.json`). The text is first normalised (line endings, invisible
    characters, odd spaces, the ends trimmed; for style, dashes become commas and blank runs
    shrink), and the normalised text is what is stored and posted. Hard failures drop the draft:
    too long, markup, a reference-style link, a link or a bare domain anywhere not listed, an
-   address that is not ours, an `@name`, a phone number, the mailbox for a support writer. Forum
+   address that is not ours, a tag (`@name`) for anybody who has not posted in the topic, a phone number,
+   the mailbox for a support writer. Forum
    markup means a real tag in square brackets (`[quote]`, `[url=...]`, `[poll type=multiple]`),
    not a markdown link label or ordinary words in brackets. A closing tag of any name
    (`[/quote]`, `[/ul]`) is always markup, since the forum shows no tag without one.
    Bare domains are read label by label, so `evil.com.deals` is refused and `post.Then` is not.
    Every format character that is invisible is removed, and a `%` that is not followed by two hex
    digits, or a control character, makes a link unacceptable. Soft
-   ones become warnings the reviewer sees: a link the service did not build, hard to read, a
+   ones become warnings the reviewer sees: a link the service did not build, a
    promise, a stock phrase, a file name, a long number that is not part of a link. A fault's question
    keeps to the same hard rules, since it was written from forum text.
 10. **Fact check** (`src/llm/factcheck.mjs`). A separate run, with the same tools and twice the steps, is shown the thread

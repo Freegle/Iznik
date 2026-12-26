@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-26
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/settings/**
@@ -213,14 +213,16 @@ It also points out **faults**. When somebody reports something going wrong and n
 a card marked "Fault to look into" appears. It is private and is never posted. It holds a question for
 the AI Support Helper:
 
-- **Ask the AI Support Helper** opens that tab with the question ready. Choose the member it is about,
-  or whoever reported it, read the question through, and ask it.
+- **Ask the AI Support Helper** asks the question and shows you the answer in a pop-up. Read the question
+  through first: you can change it on the card. You can ask more there, or refer it to the Geeks. If you close the
+  pop-up, the same button takes you back to it.
 - **Done** says it has been dealt with, for instance because you have the answer or have passed it to
   the Geeks. **Discard** is for something that is not a fault. The helper does not raise the same one
   again after either, and the card goes from the list straight away.
 
 Each card shows the topic, who wrote the post, an extract of it, the short quote the reply will
-carry, and the suggested reply in a box you can edit. If other posts followed the one it answers,
+carry, and the suggested reply in a box you can edit. The reply starts with an `@` tag for the person it
+answers, so that Discourse tells them. If it speaks to anybody else in the topic, it tags them too. If other posts followed the one it answers,
 the card says how many there were when the suggestion was written. Under the box, "Why" says what the helper was
 trying to do, and links show where it looked. A label says whether the reply answers, asks a question or suggests the support mailbox. The
 **Waiting** view shows what needs a decision, and **Last month** also shows what was sent,
@@ -231,8 +233,9 @@ may have something wrong. If the post is your own, the card says that too, and l
 to somebody else.
 
 - **Send** posts your text to the forum, as the helper's account, with a short quote of the post
-  it answers. It checks your text again first, so you cannot add a link to a site that is not Freegle's,
-  an email address other than a Freegle one, an `@` mention or a phone number. It also checks that the topic is open
+  it answers. The card then goes from the list, and a line above it links to your reply. It checks your text
+  again first, so you cannot add a link to a site that is not Freegle's, an email address other than a Freegle
+  one, a phone number, or an `@` tag for a group or anybody who has not posted in the topic. It also checks that the topic is open
   and that nobody has posted in it since the suggestion was written. If they have, you are told
   how many new posts there are, and you can look at the topic and use **Send anyway**. If more
   posts arrive while you are looking, you are told again. A reply goes from the list once nobody has
@@ -243,12 +246,12 @@ to somebody else.
 - **Copy** copies the text so you can post it yourself, for instance if you want to answer under
   your own name.
 
-If another volunteer has already sent or discarded a suggestion, pressing Send or Discard shows
-a message saying so, the card stops offering buttons, and the number of waiting replies goes down.
+If another volunteer has already sent or discarded a suggestion, pressing Send or Discard takes the card
+from the list, a line above the list says what happened, and the number of waiting replies goes down.
 If someone is sending it at that very moment, the card says so and stays as it is.
 
 A yellow warning on a card means the helper is not sure about something: a link it did not
-check, a reply that is hard to read, something that sounds like a promise, or a stock phrase. Read
+check, something that sounds like a promise, or a stock phrase. Read
 those carefully. A note that an earlier attempt to send was not confirmed means the forum did not
 say whether the reply went out. Open the topic and look before you try again, so it is not posted
 twice. Send is switched off on that card for a minute, to give the forum time to catch up. If the

@@ -36,6 +36,26 @@
       />
     </div>
 
+    <NoticeMessage
+      v-if="outcome"
+      :variant="outcome.sent ? 'primary' : 'warning'"
+      class="forum-replies__outcome mb-3"
+      data-testid="forumreplies-outcome"
+    >
+      <strong>{{ outcome.title }}</strong
+      >:
+      <template v-if="outcome.sent">
+        reply sent.
+        <template v-if="outcome.queued">
+          Discourse is holding it for a moderator to approve.
+        </template>
+        <ExternalLink v-if="outcome.replyurl" :href="outcome.replyurl">
+          See the reply
+        </ExternalLink>
+      </template>
+      <template v-else>{{ outcome.message }}</template>
+    </NoticeMessage>
+
     <NoticeMessage v-if="error" variant="info" data-testid="forumreplies-error">
       Discourse suggestions are not available at the moment.
     </NoticeMessage>
@@ -60,7 +80,6 @@
       :suggestion="s"
       :cansend="cansend"
       @decided="decided"
-      @ask="emit('ask', $event)"
     />
 
     <div v-if="more" class="text-center mt-3">
@@ -83,7 +102,7 @@ import { timeago } from '~/composables/useTimeFormat'
 const PAGE = 50
 const STALE_MS = 30 * 60 * 1000
 
-const emit = defineEmits(['count', 'ask'])
+const emit = defineEmits(['count'])
 
 const runtimeConfig = useRuntimeConfig()
 const apiInstance = api(runtimeConfig)
@@ -102,6 +121,8 @@ const more = ref(false)
 const cansend = ref(false)
 const helper = ref(null)
 const pending = ref(null)
+// What became of the last card that left the waiting list, when there is something to say about it.
+const outcome = ref(null)
 
 // When the API last heard from the helper, by the API's own clock. The helper's own
 // time is the fallback for a record made before the API stamped it.
@@ -158,17 +179,20 @@ function reload() {
   suggestions.value = []
   more.value = false
   error.value = false
+  outcome.value = null
   load()
 }
 
-// A card was dealt with: the waiting count drops by one. One that was discarded or done leaves the waiting
-// list. One that was sent stays until the list is next loaded, because it holds the link to the reply.
-function decided(id, finished) {
+// A card was dealt with: the waiting count drops by one and the card leaves the waiting list. What became of
+// it is said above the list, with the link to a reply that was sent.
+function decided(id, what) {
   if (typeof pending.value === 'number' && pending.value > 0) {
     pending.value--
     emit('count', pending.value)
   }
-  if (finished && filter.value === 'Pending') {
+  if (filter.value === 'Pending') {
+    const title = suggestions.value.find((s) => s.id === id)?.topictitle
+    outcome.value = what.sent || what.message ? { ...what, title } : null
     suggestions.value = suggestions.value.filter((s) => s.id !== id)
     if (!suggestions.value.length && more.value) load()
   }
@@ -176,3 +200,11 @@ function decided(id, finished) {
 
 onMounted(load)
 </script>
+<style scoped lang="scss">
+/* The card may have been well down the list, so the line follows the page. */
+.forum-replies__outcome {
+  position: sticky;
+  top: 75px;
+  z-index: 2;
+}
+</style>

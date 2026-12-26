@@ -99,7 +99,7 @@ test('a later referral about the same member gets Re: and the same base subject'
 
 test('referralSubject still works with no reference and no conversation', () => {
   assert.strictEqual(referralSubject({ member: { displayname: 'Sam', id: 7 }, messages: [], note: 'odd bounce' }), 'Support referral: Sam (7)')
-  assert.strictEqual(referralSubject({ member: {}, messages: [] }), 'Support referral: a member')
+  assert.strictEqual(referralSubject({ member: {}, messages: [] }), 'Support referral: no member chosen')
 })
 
 test('thread headers: one anchor per member, the newest earlier referral is replied to', () => {
@@ -325,4 +325,12 @@ test('buildReferralText falls back to the HTML when there is no markdown source'
     messages: [{ role: 'assistant', html: '<p>Answer <em>here</em></p>' }],
   })
   assert.ok(t.includes('Answer here'))
+})
+
+test('a referral with no member says so, and offers no link to one', () => {
+  const referral = { ref: 'SR-1', member: {}, note: 'Please look', messages: [{ role: 'user', content: 'Why are these still showing?' }] }
+  const html = buildReferralMjml(referral)
+  assert.match(html, /<strong>no member chosen<\/strong>/)
+  assert.doesNotMatch(html, /Open this member in ModTools/)
+  assert.match(buildReferralText(referral), /^Member: no member chosen$/m)
 })

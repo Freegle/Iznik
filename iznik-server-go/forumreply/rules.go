@@ -192,8 +192,8 @@ func isAddressEdge(r rune) bool {
 }
 
 // maskAllowedAddresses finds every word that has the shape of an email address. It reports whether any of
-// them is not a Freegle address, and returns the text with the Freegle ones blanked out, so a mention
-// check does not trip over them.
+// them is not a Freegle address, and returns the text with the Freegle ones blanked out, so they are
+// not taken for tags.
 func maskAllowedAddresses(text string) (masked string, outside bool) {
 	var b strings.Builder
 	last := 0
@@ -219,19 +219,54 @@ func maskAllowedAddresses(text string) (masked string, outside bool) {
 	return b.String(), outside
 }
 
-// hasMention is true when an @ is directly followed by a letter, digit or underscore.
-func hasMention(text string) bool {
-	runes := []rune(text)
+// TagsIn returns the forum names tagged with an @ directly before a letter, digit or underscore, as written.
+// A Freegle email address is not a tag. A tag that starts with a letter no forum name has comes back empty.
+func TagsIn(text string) []string {
+	var names []string
+	masked, _ := maskAllowedAddresses(text)
+	runes := []rune(masked)
 	for i, r := range runes {
 		if r != '@' || i+1 >= len(runes) {
 			continue
 		}
 		n := runes[i+1]
-		if n == '_' || unicode.IsLetter(n) || unicode.IsDigit(n) {
-			return true
+		if n != '_' && !unicode.IsLetter(n) && !unicode.IsDigit(n) {
+			continue
+		}
+		end := i + 1
+		for end < len(runes) && isForumNameRune(runes[end]) {
+			end++
+		}
+		names = append(names, strings.TrimRight(string(runes[i+1:end]), ".-"))
+	}
+	return names
+}
+
+func isForumNameRune(r rune) bool {
+	return r == '_' || r == '.' || r == '-' || (r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z')
+}
+
+// UnknownTag returns the first of names that is not one of people, and whether there is one. The forum
+// ignores capitals in a name.
+func UnknownTag(names []string, people []string) (string, bool) {
+	for _, name := range names {
+		known := false
+		for _, p := range people {
+			if name != "" && asciiLower(p) == asciiLower(name) {
+				known = true
+				break
+			}
+		}
+		if !known {
+			return name, true
 		}
 	}
-	return false
+	return "", false
+}
+
+// strangerTagged is the reason given when a reply tags somebody it may not.
+func strangerTagged(name string) string {
+	return "Only somebody who has posted in this topic can be tagged with @, and @" + name + " has not"
 }
 
 // hasForumMarkup is true when text holds a forum markup tag in square brackets. A group followed by "("
@@ -291,9 +326,10 @@ func bareDomainCandidates(text string) []string {
 // CheckReplyText applies the hard rules to a reply before it is stored or posted. It returns false and
 // a short reason on the first rule broken. authorTeam is true when the post being answered was
 // written by someone on the support side (the support team or the Geeks), who must never be pointed at
-// the support mailbox. The text is normalised first (NormaliseReplyText). The same rules, with the same
+// the support mailbox. people are the forum names it may tag: a tag for anybody else is refused, so a reply
+// can never call on a whole group. The text is normalised first (NormaliseReplyText). The same rules, with the same
 // verdicts, are in discourse-frontline/src/checks.mjs, and testdata/reply_texts.json pins both.
-func CheckReplyText(text string, authorTeam bool, forumHost string, supportAddr string) (bool, string) {
+func CheckReplyText(text string, authorTeam bool, people []string, forumHost string, supportAddr string) (bool, string) {
 	text = NormaliseReplyText(text)
 
 	n := utf8.RuneCountInString(text)
@@ -348,12 +384,11 @@ func CheckReplyText(text string, authorTeam bool, forumHost string, supportAddr 
 		}
 	}
 
-	masked, outside := maskAllowedAddresses(text)
-	if outside {
+	if _, outside := maskAllowedAddresses(text); outside {
 		return false, "The reply contains an email address that is not a Freegle one"
 	}
-	if hasMention(masked) {
-		return false, "The reply mentions someone with @"
+	if name, unknown := UnknownTag(TagsIn(text), people); unknown {
+		return false, strangerTagged(name)
 	}
 	if phoneRe.MatchString(text) {
 		return false, "The reply contains a phone number"

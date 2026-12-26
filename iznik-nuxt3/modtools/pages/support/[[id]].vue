@@ -100,7 +100,6 @@
             <ModSupportAIAssistant
               v-if="showAIAssistant"
               :key="'aiassistant-' + aiAssistantBump"
-              :question="aiQuestion"
             />
           </b-tab>
 
@@ -130,7 +129,6 @@
             <ModSupportForumReplies
               v-if="showForum"
               @count="forumPending = $event"
-              @ask="askAIAssistant"
             />
           </b-tab>
 
@@ -190,8 +188,6 @@ const communitySubTab = ref(0)
 const apiInstance = api(useRuntimeConfig())
 const showForum = ref(false)
 const forumPending = ref(0)
-// A question handed over from Discourse. A new object each time, so asking the same thing twice works.
-const aiQuestion = ref(null)
 
 // Tab name to index mapping
 const topTabMap = {
@@ -352,12 +348,6 @@ function onSpamTab() {}
 function onForumTab() {
   // Mount on first open and leave it mounted.
   showForum.value = true
-}
-
-function askAIAssistant(text) {
-  aiQuestion.value = { text }
-  activeTab.value = topTabMap.ai
-  onAITab()
 }
 
 // The number waiting, for the badge on the tab. No badge if it cannot be had.

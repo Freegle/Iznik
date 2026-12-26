@@ -1,4 +1,4 @@
-// Text rules, version 2: what is normalised, what is refused, and the new reviewer notes.
+// Text rules: what is normalised, what is refused, and the new reviewer notes.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { allowedUrl, checkDraft, hardFailure, normalise, softWarnings } from '../src/checks.mjs'
@@ -113,12 +113,4 @@ test('soft notes: a file name, a long number and a wider promise', () => {
     assert.ok(warnings(t).includes('Promises something'), t)
   }
   assert.ok(!warnings('The team looks at it daily.').includes('Promises something'))
-})
-
-test('a long reply is flagged for the reviewer, a short one is not', () => {
-  const cfg = { linkHosts: ['wiki.ilovefreegle.org'], supportAddress: 'support@ilovefreegle.org', codeDir: '/nonexistent' }
-  const short = 'You can change that under Settings. It takes effect straight away.'
-  const long = Array.from({ length: 20 }, () => 'This is one more plain sentence.').join(' ')
-  assert.deepEqual(softWarnings(short, { cfg }).filter((w) => w.startsWith('Long:')), [])
-  assert.deepEqual(softWarnings(long, { cfg }).filter((w) => w.startsWith('Long:')), ['Long: 120 words'])
 })

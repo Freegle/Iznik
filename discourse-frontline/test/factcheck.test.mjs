@@ -16,7 +16,9 @@ const passes = { statements: [right()], misleading: null }
 const fails = { statements: [right('It is under Messages.'), wrong()], misleading: null }
 
 const answer = (reply = 'That page lists every post. It is under Messages.', over = {}) => form({ kind: 'answer', reply, notes: 'SECRET REASONING', sources: [{ title: 'SECRET SOURCE', url: '' }], ...over })
-const better = answer('That page lists posts from the last month.')
+// Forum and model text is shown with a space after each @.
+const shown = (text) => text.replace('@', '@ ')
+const better = answer('@Robin_Example, that page lists posts from the last month.')
 
 async function looked(script, checks, over = {}) {
   const h = harness({ script, checks, sink: fakeSink(), ...over })
@@ -43,7 +45,7 @@ test('the check sees the thread and the reply, and not why the author thinks it 
   assert.equal(system, CHECK_SYSTEM)
   assert.equal(schema, CHECK_SCHEMA)
   assert.match(user, /spinner goes round for ever/)
-  assert.ok(user.includes(better.reply))
+  assert.ok(user.includes(shown(better.reply)))
   assert.doesNotMatch(user, /SECRET/)
   assert.deepEqual(tools.map((t) => t.name), h.model.calls[0].tools.map((t) => t.name))
 })
@@ -55,7 +57,7 @@ test('a reply found wrong is written again with what was found, and that version
   assert.match(h.model.calls[1].user, /That page lists every post\. It is under Messages\./)
   assert.match(h.model.calls[1].user, /It stops at 31 days/)
   assert.doesNotMatch(h.model.calls[1].user, /docs\/moderators\/a\.md/, 'what was right needs no answer')
-  assert.ok(h.model.checks[1].user.includes(better.reply))
+  assert.ok(h.model.checks[1].user.includes(shown(better.reply)))
   assert.doesNotMatch(h.model.checks[1].user, /It stops at 31 days/, 'the second check starts afresh')
   assert.equal(h.sink.deposits.length, 1)
   assert.equal(h.sink.deposits[0].suggestion, better.reply)

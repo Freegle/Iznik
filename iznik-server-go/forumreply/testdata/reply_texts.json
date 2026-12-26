@@ -685,6 +685,151 @@
       "text": "Go to [/settings](https://www.ilovefreegle.org/settings) for that.",
       "authorTeam": false,
       "ok": true
+    },
+    {
+      "name": "tag for the person being answered",
+      "text": "@Derek_Sample, which post was it?",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample"
+      ],
+      "ok": true
+    },
+    {
+      "name": "tags for two people",
+      "text": "@Derek_Sample, that is under Settings. @Jax, which community is yours?",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample",
+        "Jax"
+      ],
+      "ok": true
+    },
+    {
+      "name": "tag in other letters than the name was given in",
+      "text": "Thanks @derek_sample.",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample"
+      ],
+      "ok": true
+    },
+    {
+      "name": "tag at the end of a sentence",
+      "text": "That was found by @Jo.Smith-Test.",
+      "authorTeam": false,
+      "people": [
+        "Jo.Smith-Test"
+      ],
+      "ok": true
+    },
+    {
+      "name": "tag for somebody who has not posted",
+      "text": "@Somebody_Else, can you look?",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample"
+      ],
+      "ok": false
+    },
+    {
+      "name": "one tag that is known and one that is not",
+      "text": "@Derek_Sample and @Somebody_Else, can you look?",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample"
+      ],
+      "ok": false
+    },
+    {
+      "name": "tag for a whole group",
+      "text": "@moderators, can you look?",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample"
+      ],
+      "ok": false
+    },
+    {
+      "name": "tag for everybody in the topic",
+      "text": "@here can you look?",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample"
+      ],
+      "ok": false
+    },
+    {
+      "name": "tag that starts with a known name",
+      "text": "@Derek_Sample2, can you look?",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample"
+      ],
+      "ok": false
+    },
+    {
+      "name": "tag joined to a known name by a dot",
+      "text": "@Derek_Sample.moderators can you look?",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample"
+      ],
+      "ok": false
+    },
+    {
+      "name": "tag that is only part of a known name",
+      "text": "@Derek can you look?",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample"
+      ],
+      "ok": false
+    },
+    {
+      "name": "tag with a space after the at sign",
+      "text": "@ Derek_Sample, which post was it?",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample"
+      ],
+      "ok": true
+    },
+    {
+      "name": "known tag with a zero-width space in it",
+      "text": "@​Derek_Sample, which post was it?",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample"
+      ],
+      "ok": true
+    },
+    {
+      "name": "tag in letters that only look like the name",
+      "text": "@Dеrek_Sample, which post was it?",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample"
+      ],
+      "ok": false
+    },
+    {
+      "name": "tag that lower-cases to a known name only outside ASCII",
+      "text": "@Kim, which post was it?",
+      "authorTeam": false,
+      "people": [
+        "kim"
+      ],
+      "ok": false
+    },
+    {
+      "name": "address of a known name",
+      "text": "Write to Derek_Sample@example.com.",
+      "authorTeam": false,
+      "people": [
+        "Derek_Sample"
+      ],
+      "ok": false
     }
   ]
 }

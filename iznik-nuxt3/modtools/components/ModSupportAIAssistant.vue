@@ -47,9 +47,12 @@
     >
       <p class="small text-muted">
         This sends everything on screen to
-        <strong>geeks@ilovefreegle.org</strong>: the member, their recent
-        devices, and every question and answer in this investigation, with any
-        screenshots you attached. Replies come back to the support mailbox.
+        <strong>geeks@ilovefreegle.org</strong>:
+        <template v-if="selectedUser">
+          the member, their recent devices, and
+        </template>
+        every question and answer in this investigation, with any screenshots
+        you attached. Replies come back to the support mailbox.
       </p>
       <p v-if="conversationScreenshots.length" class="small">
         <v-icon icon="camera" />
@@ -139,24 +142,8 @@
       </div>
     </div>
 
-    <NoticeMessage
-      v-if="forumQuestion"
-      variant="info"
-      class="m-3 mb-0"
-      data-testid="ai-forum-question"
-    >
-      <template v-if="selectedUser">
-        The question from Discourse is in the box. Check that this is the right
-        member before you ask it.
-      </template>
-      <template v-else>
-        The question from Discourse is ready. Choose the member it is about, or
-        whoever reported it.
-      </template>
-    </NoticeMessage>
-
-    <!-- Member selection (mandatory) -->
-    <div v-if="!selectedUser" class="log-analysis-step p-3">
+    <!-- Member selection. Needed unless the page has given a question to ask. -->
+    <div v-if="!canAsk" class="log-analysis-step p-3">
       <h6>Select a member to investigate</h6>
       <p class="text-muted small mb-2">
         Choose the member you want to investigate. The chat is unlocked once a
@@ -210,7 +197,7 @@
       </NoticeMessage>
     </div>
 
-    <!-- Chat area (only once a member has been selected) -->
+    <!-- Chat area -->
     <template v-else>
       <!-- Debug Panel -->
       <div v-if="debugMode && debugLog.length > 0" class="debug-panel p-3">
@@ -575,7 +562,7 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick, watch } from 'vue'
+import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { marked } from 'marked'
 import DOMPurify from 'isomorphic-dompurify'
 import { useUserStore } from '~/stores/user'
@@ -588,7 +575,7 @@ import {
 } from '~/modtools/composables/useSupportScreenshots'
 
 const props = defineProps({
-  // {text}: a question to put in the box, ready to ask once a member is chosen.
+  // {text}: a question to ask at once. It says for itself who or what it is about, so no member is chosen.
   question: {
     type: Object,
     default: null,
@@ -643,18 +630,16 @@ const deviceError = ref('')
 
 // Query input
 const query = ref('')
-// A question handed over from Discourse that has not been asked yet. It goes in the box, and the
-// member and any conversation stay as they are.
-const forumQuestion = ref('')
-watch(
-  () => props.question,
-  (q) => {
-    if (!q?.text) return
-    forumQuestion.value = q.text
-    query.value = q.text
-  },
-  { immediate: true }
-)
+const canAsk = computed(() => Boolean(selectedUser.value || props.question))
+// The page's question. A later one carries on the same conversation, and waits in the box while an
+// earlier one is being answered.
+function askGiven() {
+  if (!props.question?.text) return
+  query.value = props.question.text
+  return submitQuery()
+}
+onMounted(askGiven)
+watch(() => props.question, askGiven)
 const {
   screenshots,
   screenshotError,
@@ -775,7 +760,7 @@ function changeUser() {
   // conversation, and any session/debug state tied to it.
   selectedUser.value = null
   messages.value = []
-  query.value = forumQuestion.value
+  query.value = ''
   claudeSessionId.value = null
   transcript.value = []
   activity.value = null
@@ -960,11 +945,10 @@ function addDebugEntry(type, label, data) {
 }
 
 async function submitQuery() {
-  if (!query.value.trim() || isProcessing.value || !selectedUser.value) return
+  if (!query.value.trim() || isProcessing.value || !canAsk.value) return
 
   const queryText = query.value
   query.value = ''
-  forumQuestion.value = ''
   const attached = takeScreenshots()
 
   messages.value.push({
@@ -1389,6 +1373,8 @@ function formatDate(dateStr) {
 }
 
 .message-content {
+  overflow-wrap: anywhere;
+
   :deep(p) {
     margin-bottom: 0.5rem;
 

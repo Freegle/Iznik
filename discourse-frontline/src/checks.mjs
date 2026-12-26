@@ -11,10 +11,6 @@ import { PHONE, safeQuote } from './text.mjs'
 
 export const MAX_REPLY_CHARS = 1500
 
-// The house reading limits for text a volunteer reads on a phone (.claude/pr-complexity.mjs).
-export const MAX_GRADE = 11
-export const MAX_SENTENCE_WORDS = 30
-
 // Each innermost bracket group is read, so a stray "[" earlier on the line cannot hide a tag. A
 // group is forum markup when the character after it is not "(" (so a markdown link label
 // never counts) and its content is a bare tag, a tag with a value, or a tag with attributes (a space,
@@ -42,7 +38,8 @@ const DOMAIN_PREFIX = /[A-Za-z0-9@._%+/:-]/u
 const PATH_END = /[\t\n\f\r\v <>[\]"']/u
 const EMAIL_SHAPE = /^[^@]+@[^@]+\.[^@.]{2,}$/u
 const EDGE_PUNCTUATION = /^[<>()[\]"',;:.!?]+|[<>()[\]"',;:.!?]+$/gu
-const MENTION = /@[\p{L}\p{Nd}_]/u
+// An "@" directly before a letter, digit or underscore tags somebody. The group is the forum name that follows.
+const TAG = /@(?=[\p{L}\p{Nd}_])([A-Za-z0-9_.-]*)/gu
 const SUPPORT_PHRASES = [
   /\b(e-?mail|mail|contact|write to|get in touch with|ask|message|tell|drop|forward (?:it|this|that|them) to|pass (?:it|this|that|them) (?:on )?to|send (?:it|this|that|them|the details|details) to|raise (?:it|this|that) with|report (?:it|this|that) to|refer (?:it|this|that) to)\s+(?:the\s+)?support\b/iu,
   /\bsupport\s+(mailbox|team|address|inbox|email|e-mail|line|desk|volunteers)\b/iu,
@@ -84,21 +81,6 @@ export function normalise(text) {
     .replace(/[ \t]+$/gm, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
-}
-
-/** Reading grade and longest sentence, by the same measures as the house prose check. */
-export function readability(text) {
-  const prose = text.replace(/<[^>]+>/g, ' ').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, ' ')
-  const sentences = prose.split(/(?<=[.!?:])\s+|\n+/).map((s) => s.trim()).filter((s) => /[a-z]/i.test(s))
-  const words = prose.match(/[A-Za-z][A-Za-z'-]*/g) ?? []
-  if (!words.length || !sentences.length) return { grade: 0, longest: 0 }
-  const syll = (w) => {
-    const g = (w.toLowerCase().match(/[aeiouy]+/g) ?? []).length
-    return Math.max(1, w.length > 3 && /[^l]e$/i.test(w) ? g - 1 : g)
-  }
-  const grade = 0.39 * (words.length / sentences.length) + 11.8 * (words.reduce((n, w) => n + syll(w), 0) / words.length) - 15.59
-  const longest = Math.max(...sentences.map((s) => (s.match(/\S+/g) ?? []).length))
-  return { grade, longest }
 }
 
 /** What a reply quotes of the post it answers. Empty when the post has nothing to quote. */
@@ -179,8 +161,19 @@ function bareDomainCandidates(text) {
   return out
 }
 
-/** The first hard failure in the (already normalised) text, or null. */
-export function hardFailure(text, { authorInsider = false, cfg }) {
+/** The forum names tagged with "@", as written. A tag that starts with a letter no forum name has is ''. */
+export function tagsIn(text) {
+  return [...text.matchAll(TAG)].map((m) => m[1].replace(/[.-]+$/, ''))
+}
+
+/** Whether `name` is one of `people`. The forum ignores capitals in a name. */
+const isOneOf = (people, name) => people.some((p) => asciiLower(p) === asciiLower(name))
+
+/**
+ * The first hard failure in the (already normalised) text, or null. `people` are the forum names the text
+ * may tag. A tag for anybody else fails, so a reply can never call on a whole group.
+ */
+export function hardFailure(text, { authorInsider = false, people = [], cfg }) {
   const length = [...text].length
   if (length < 1) return 'empty'
   if (length > MAX_REPLY_CHARS) return 'too-long'
@@ -196,7 +189,7 @@ export function hardFailure(text, { authorInsider = false, cfg }) {
   for (const cand of bareDomainCandidates(text)) if (!allowedUrl(`https://${cand}`, cfg.linkHosts)) return 'link-not-allowed'
 
   // Addresses: any token that looks like one must be ours. The ones that are ours are blanked
-  // before the @name check, so that a mailbox address is not read as a mention.
+  // before the tags are read, so that a mailbox address is not taken for one.
   // Only the address's own place in the text is blanked, as the Go checker does it.
   let rest = ''
   let last = 0
@@ -211,7 +204,7 @@ export function hardFailure(text, { authorInsider = false, cfg }) {
     last = at + bare.length
   }
   rest += text.slice(last)
-  if (MENTION.test(rest)) return 'mention'
+  if (tagsIn(rest).some((name) => !isOneOf(people, name))) return 'mention'
   if (PHONE.test(text)) return 'phone-number'
   if (authorInsider) {
     if (cfg.supportAddress && asciiLower(text).includes(asciiLower(cfg.supportAddress))) return 'support-to-insider'
@@ -254,8 +247,6 @@ function pageExists(url, cfg) {
 }
 
 /** Notes for the reviewer. None of these stops a draft. */
-const MAX_WORDS = 90
-
 export function softWarnings(text, { seen = new Set(), cfg }) {
   const warnings = []
   const links = new Set()
@@ -263,11 +254,6 @@ export function softWarnings(text, { seen = new Set(), cfg }) {
   for (const link of links) {
     if (!seen.has(link) && !pageExists(link, cfg)) warnings.push(`Check this link: ${link}`)
   }
-  const { grade, longest } = readability(text)
-  if (grade > MAX_GRADE || longest > MAX_SENTENCE_WORDS) warnings.push('Long or hard to read')
-  // A reply here is two to four sentences. Much more than that is a lecture.
-  const words = (text.match(/\S+/g) ?? []).length
-  if (words > MAX_WORDS) warnings.push(`Long: ${words} words`)
   if (PROMISES.some((p) => p.test(text))) warnings.push('Promises something')
   if (FILE_NAME.test(text)) warnings.push('Names a file')
   // A member's or a post's number, that is: the number in a link is the forum's own.
@@ -280,6 +266,7 @@ export function softWarnings(text, { seen = new Set(), cfg }) {
 /**
  * Check the question a fault card carries. It goes to the AI Support Helper and is never posted, but it
  * was written from forum text, so it keeps to the same rules: no links but ours, no addresses, no markup.
+ * It tags nobody.
  */
 export function checkFault({ text, cfg }) {
   const clean = normalise(text)
@@ -288,13 +275,23 @@ export function checkFault({ text, cfg }) {
 }
 
 /**
- * Check one draft. `drop` names the hard check that failed; `text` is the normalised
- * draft either way, and `warnings` are the soft notes for the reviewer.
+ * The reply with the writer it answers tagged at the start, unless it tags them already. A tag is what tells
+ * somebody that they have been answered. `people` are those who may be tagged.
  */
-export function checkDraft({ text, post, authorInsider = false, seen = new Set(), cfg }) {
+export function tagWriter(text, writer, people) {
+  if (!writer || !isOneOf(people, writer) || isOneOf(tagsIn(text), writer)) return text
+  return `@${writer} ${text}`
+}
+
+/**
+ * Check one draft. `drop` names the hard check that failed; `text` is the normalised
+ * draft either way, and `warnings` are the soft notes for the reviewer. `people` are the forum
+ * names it may tag.
+ */
+export function checkDraft({ text, post, authorInsider = false, people = [], seen = new Set(), cfg }) {
   const clean = normalise(text)
   if (!quoteFor(post)) return { ok: false, drop: 'nothing-to-quote', text: clean, warnings: [] }
-  const drop = hardFailure(clean, { authorInsider, cfg })
+  const drop = hardFailure(clean, { authorInsider, people, cfg })
   if (drop) return { ok: false, drop, text: clean, warnings: [] }
   return { ok: true, text: clean, warnings: softWarnings(clean, { seen, cfg }) }
 }
