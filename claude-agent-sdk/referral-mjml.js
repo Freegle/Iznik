@@ -149,6 +149,10 @@ function formatWhen(iso) {
   })
 }
 
+// A question about a fault on Discourse is asked without choosing a member.
+const NO_MEMBER = 'no member chosen'
+const memberName = (m) => m.displayname || (m.id ? 'Member' : NO_MEMBER)
+
 /**
  * Subject line. The tracking reference leads, so a referral can be found,
  * quoted and replied about without anyone having to describe it; then who it is
@@ -156,7 +160,7 @@ function formatWhen(iso) {
  */
 function referralSubject(referral) {
   const m = referral.member || {}
-  const who = m.displayname || (m.id ? `user ${m.id}` : 'a member')
+  const who = m.displayname || (m.id ? `user ${m.id}` : NO_MEMBER)
   const id = m.id ? ` (${m.id})` : ''
   // The same subject every time for one member, with "Re: " once an earlier referral has gone, so Gmail
   // (which groups by subject as well as by References) keeps a member's referrals in one conversation.
@@ -396,7 +400,7 @@ function buildReferralMjml(referral, nowMs = Date.now()) {
 
   const memberChip =
     `<span style="display:inline-block;background:${C.chip};border-radius:14px;padding:3px 10px;">` +
-    `<strong>${escapeHtml(member.displayname || 'Member')}</strong>` +
+    `<strong>${escapeHtml(memberName(member))}</strong>` +
     (member.id ? `<span style="color:${C.muted};font-size:12px;"> (ID: ${escapeHtml(member.id)})</span>` : '') +
     (member.email ? `<span style="color:${C.muted};"> ${escapeHtml(member.email)}</span>` : '') +
     `</span>`
@@ -533,7 +537,7 @@ function buildReferralText(referral) {
   if (referral.replyTo) lines.push(`Reply to: ${referral.replyTo}`)
   lines.push(`When: ${formatWhen(referral.generatedAt)}`)
   lines.push(
-    `Member: ${member.displayname || 'Member'}${member.id ? ` (ID: ${member.id})` : ''}${
+    `Member: ${memberName(member)}${member.id ? ` (ID: ${member.id})` : ''}${
       member.email ? ` ${member.email}` : ''
     }`
   )

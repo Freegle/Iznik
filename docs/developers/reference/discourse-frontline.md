@@ -27,6 +27,7 @@ covers:
   - iznik-server-go/test/forumreply_test.go
   - iznik-nuxt3/modtools/components/ModSupportForumReplies.vue
   - iznik-nuxt3/modtools/components/ModSupportForumReply.vue
+  - iznik-nuxt3/modtools/components/ModSupportAskHelperModal.vue
   - iznik-nuxt3/api/ForumReplyAPI.js
   - iznik-batch/app/Console/Commands/Discourse/PurgeSuggestionsCommand.php
   - iznik-batch/database/migrations/2026_12_09_000001_create_forum_reply_suggestions_table.php
@@ -93,8 +94,8 @@ agent's child process gets a named list of environment variables, never the foru
 database, to call another Freegle route, or to start a program outside `src/kb/code.mjs`.
 
 The question on a fault card is written from forum text and may end up in the AI Support Helper, which
-can read live data. So it keeps to the same text rules as a reply, a person reads it, and nothing is
-asked until that person presses Analyze.
+can read live data. So it keeps to the same text rules as a reply and tags nobody, a person reads it on
+the card, and nothing is asked until that person presses **Ask the AI Support Helper**.
 
 The container holds the service and nothing else (`discourse-frontline/Dockerfile`): no repository
 checkout, no `.env`, a non-root user. The code tree is exported into the state volume at run time.
@@ -183,8 +184,10 @@ that makes sense on its own, and `fault_post` to the post that reports it.
   somebody in the thread finds the cause or passes it on.
 - The API never posts it. Send on a fault is refused with a 400. A volunteer marks it `Done`, or
   discards it. Either way the model is shown it as settled and does not raise it again.
-- **Ask the AI Support Helper** on the card opens that tab with the question in the box. The volunteer
-  chooses the member, checks the question and asks it.
+- **Ask the AI Support Helper** on the card opens a pop-up (`ModSupportAskHelperModal.vue`) and asks the question
+  there, as the volunteer has edited it, with a link to the post. No member is chosen, because the question says
+  for itself what it is about. The volunteer can ask more in the same conversation or refer it to the Geeks.
+  Closing the pop-up keeps the conversation, and the button goes back to it.
 
 A reply is only for a thread that is still going. The prompt tells the model to stay quiet once the moment
 has passed, such as an event that is over. The service takes a waiting reply back once its thread has been
@@ -215,21 +218,40 @@ The same rules run in the service (`src/checks.mjs`) when it drafts, in the API
 (`iznik-server-go/forumreply/rules.go`) when it keeps a suggestion, and again when a person presses
 Send. The text is normalised first: line endings, invisible characters and odd space characters
 are tidied and the ends are trimmed, and the tidied text is what is stored and posted. Then the
-first failing rule refuses it. In words, the text must not be empty or too long, hold HTML, forum
-markup, images or reference-style links, or link anywhere but the forum, the wiki, the Freegle and
+first failing rule refuses it. In words, the text must not be empty or too long, hold HTML, a
+character written as a code (`&#64;`), forum markup, images or reference-style links, or link anywhere but the forum, the wiki, the Freegle and
 ModTools sites and the project's repository. That covers links with or without a scheme, bare
 domains, and protocol-relative links. It must not name an email address other than a Freegle one,
-mention a forum user with `@`, or hold a phone number. The patterns are in the two source
+hold a phone number, or tag anybody with `@` who has not posted in the topic. The patterns are in the two source
 files. They are tested against one shared set of cases, `reply_texts.json`, kept as a copy in
 `discourse-frontline/test/fixtures` and another in `iznik-server-go/forumreply/testdata`. Both
 sides must pass every case, and `test/boundary.test.mjs` fails if the copies differ.
+
+## Who a reply tags
+
+A tag (`@` and a forum name) is what tells somebody that they have been answered, so a reply starts with one
+for the writer it answers. It tags anybody else in the thread that it speaks to, and nobody that it only
+mentions. The prompt asks for this. If the model leaves out the writer, `tagWriter` in `src/checks.mjs` puts the
+tag in.
+
+A tag for a group would reach everybody in it, so only people who have posted in the topic can be tagged:
+
+- The service allows the writers of the posts it holds from the topic, less the helper and the forum's own
+  accounts. It sends that list with the suggestion, as `people`.
+- At deposit the API allows those and the writer of the post answered. An older service that sends no list can
+  still tag the writer.
+- At Send the API allows the writer, anybody the suggestion tagged, and everybody the forum shows in the
+  topic when it is checked. So a volunteer can add a tag for one of them.
+
+A fault tags nobody.
 
 ## How Send works, and why a reply is never posted twice
 
 ModTools calls `PATCH /forumreply` with the volunteer's text. The Go API, in order:
 
 1. Checks the volunteer has the Support or Admin role.
-2. Normalises the text and checks it with the rules above. Text that fails is not posted.
+2. Normalises the text and checks it with the rules above. Text that fails is not posted. Who it tags is
+   judged after step 4, once the forum has said who is in the topic.
 3. Checks the forum is set up for posting. If not, the volunteer is told to copy the text.
 4. Asks the forum about the topic, as the helper account. If it cannot tell, nothing is posted
    (a volunteer may send anyway on a first attempt, but never on an unconfirmed one). If the topic
@@ -288,9 +310,12 @@ card (`ModSupportForumReply.vue`) shows the topic, the writer and an extract of 
 short quote that the reply will carry, how many later posts there were when it was written, the
 reply in a box to edit, the helper's note, its sources and any warnings. It offers Send (when the
 API can post), Discard and Copy. A reply to the volunteer's own post says so and offers no Send, which
-is left to somebody else. A fault offers Ask the AI Support Helper, Done, Discard and Copy. If the API refuses a Send or Discard because another volunteer
-has already sent or discarded the suggestion, or it has been replaced or is gone, the card shows
-the API's message, offers nothing more to do, and the waiting count drops by one. It tells those
+is left to somebody else. A fault offers Ask the AI Support Helper, Done, Discard and Copy.
+
+A card leaves the Waiting list as soon as it is finished with, and the waiting count drops by one. A line above
+the list says that a reply was sent, with a link to it. The same happens if the API refuses a Send or Discard because another volunteer
+has already sent or discarded the suggestion, or it has been replaced or is gone: the line then gives
+the API's message. The card tells those
 refusals by the opening words of the message (`conflictMessage` in `forumreply.go`). Any other
 refusal, such as one saying someone is sending it at that moment, shows the message and leaves the
 card as it is.

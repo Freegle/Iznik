@@ -280,58 +280,63 @@ describe('ModSupportAIAssistant', () => {
     })
   })
 
-  describe('a question from Discourse', () => {
+  describe('a question given by the page', () => {
     const ask = (text) => ({ question: { text } })
+    const asked = () =>
+      mockFetch.mock.calls
+        .filter(([u]) => u.includes('log-analysis'))
+        .map(([, o]) => JSON.parse(o.body))
 
-    it('waits for a member to be chosen, then is in the box ready to ask', async () => {
-      const wrapper = mountComponent(ask('Why was the merge refused?'))
-      expect(
-        wrapper.find('[data-testid="ai-forum-question"]').text()
-      ).toContain('Choose the member it is about, or whoever reported it.')
-      wrapper.vm.selectUser({ id: 1, displayname: 'Pat' })
-      await nextTick()
-      expect(wrapper.find('textarea').element.value).toBe(
-        'Why was the merge refused?'
+    it('is asked at once, with no member to choose', async () => {
+      mockFetch.mockResolvedValue(
+        sseResponse([
+          { type: 'result', analysis: 'They are held.', claudeSessionId: 's1' },
+        ])
       )
-      expect(
-        wrapper.find('[data-testid="ai-forum-question"]').text()
-      ).toContain('Check that this is the right member')
-      expect(
-        mockFetch.mock.calls.some(([u]) => u.includes('log-analysis'))
-      ).toBe(false)
-    })
-
-    it('survives changing the member, and goes once it has been asked', async () => {
       const wrapper = mountComponent(ask('Why was the merge refused?'))
-      wrapper.vm.selectUser({ id: 1 })
-      wrapper.vm.changeUser()
-      expect(wrapper.vm.query).toBe('Why was the merge refused?')
-      wrapper.vm.selectUser({ id: 2 })
-      await wrapper.vm.submitQuery()
       await flushPromises()
-      expect(wrapper.find('[data-testid="ai-forum-question"]').exists()).toBe(
-        false
-      )
-      wrapper.vm.changeUser()
+      expect(asked()).toEqual([
+        { query: 'Why was the merge refused?', userId: 0 },
+      ])
+      expect(wrapper.text()).not.toContain('Select a member')
+      expect(wrapper.text()).toContain('Why was the merge refused?')
+      expect(wrapper.text()).toContain('They are held.')
       expect(wrapper.vm.query).toBe('')
     })
 
-    it('takes a second question, and leaves the conversation as it is', async () => {
+    it('is followed by more questions in the same conversation, typed or given', async () => {
+      const answer = () =>
+        sseResponse([{ type: 'result', analysis: 'A.', claudeSessionId: 's1' }])
+      mockFetch.mockImplementation(() => Promise.resolve(answer()))
       const wrapper = mountComponent(ask('First?'))
-      wrapper.vm.selectUser({ id: 1 })
-      wrapper.vm.messages = [{ role: 'user', content: 'Hello' }]
-      await wrapper.setProps(ask('Second?'))
-      expect(wrapper.vm.query).toBe('Second?')
-      expect(wrapper.vm.messages).toHaveLength(1)
-      expect(wrapper.vm.selectedUser.id).toBe(1)
+      await flushPromises()
+      wrapper.vm.query = 'Second?'
+      await wrapper.vm.submitQuery()
+      await wrapper.setProps(ask('Third?'))
+      await flushPromises()
+      expect(asked().map((b) => [b.query, b.claudeSessionId])).toEqual([
+        ['First?', undefined],
+        ['Second?', 's1'],
+        ['Third?', 's1'],
+      ])
     })
 
-    it('says nothing when there is no question', () => {
+    it('waits in the box while an earlier one is being answered', async () => {
+      mockFetch.mockResolvedValue(sseResponseHeld([]))
+      const wrapper = mountComponent(ask('First?'))
+      await flushPromises()
+      await wrapper.setProps(ask('Second?'))
+      expect(asked()).toHaveLength(1)
+      expect(wrapper.vm.query).toBe('Second?')
+    })
+
+    it('is not needed: without one, a member is chosen first', async () => {
       const wrapper = mountComponent()
-      expect(wrapper.find('[data-testid="ai-forum-question"]').exists()).toBe(
-        false
-      )
-      expect(wrapper.vm.query).toBe('')
+      await flushPromises()
+      expect(wrapper.text()).toContain('Select a member')
+      wrapper.vm.query = 'Anything?'
+      await wrapper.vm.submitQuery()
+      expect(asked()).toHaveLength(0)
     })
   })
 

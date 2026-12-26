@@ -14,10 +14,12 @@ test('a selected member is named, and the agent is told not to ask who', () => {
   assert.doesNotMatch(p, /No member selected/)
 })
 
-test('with no member selected the agent is told to identify one first', () => {
+test('with no member selected the agent starts from what the question gives, and asks nobody who it is about', () => {
   const p = systemPrompt(0, CODEBASE)
   assert.match(p, /No member selected/)
-  assert.match(p, /identify_user/)
+  assert.match(p, /resolve them with identify_user first/)
+  assert.match(p, /Do NOT ask the volunteer who the member is/)
+  assert.match(p, /a post, a community or how something/)
   assert.doesNotMatch(p, /The member under investigation/)
 })
 

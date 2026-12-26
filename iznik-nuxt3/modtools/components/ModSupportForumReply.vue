@@ -174,9 +174,13 @@
           class="forum-reply__button"
           data-testid="forumreply-ask"
           :disabled="!canSendText"
-          @click="emit('ask', text)"
+          @click="ask"
         >
-          Ask the AI Support Helper
+          {{
+            asked
+              ? 'Back to the AI Support Helper'
+              : 'Ask the AI Support Helper'
+          }}
         </b-button>
         <SpinButton
           variant="white"
@@ -228,6 +232,12 @@
         >See the reply</ExternalLink
       >
     </b-card-footer>
+    <ModSupportAskHelperModal
+      v-if="question"
+      ref="helper"
+      :title="suggestion.topictitle"
+      :question="question"
+    />
   </b-card>
 </template>
 <script setup>
@@ -246,9 +256,10 @@ const props = defineProps({
   },
 })
 
-// decided carries the id, and true when the volunteer has finished with the card here, so the list can drop it.
-// ask carries the question of a fault, as edited, for the page to hand to the AI Support Helper.
-const emit = defineEmits(['decided', 'ask'])
+// decided says that this card is finished with. It carries the id and what became of it, for the list to show:
+// {sent, queued, replyurl} for a reply that was sent, {message} when another volunteer got there first, and
+// {} for one that was discarded or done.
+const emit = defineEmits(['decided'])
 
 const runtimeConfig = useRuntimeConfig()
 const apiInstance = api(runtimeConfig)
@@ -265,6 +276,9 @@ const result = ref(null)
 // Set for a minute after Discourse did not confirm a post, so Send is not pressed again straight away.
 const unconfirmedWait = ref(false)
 const copied = ref(false)
+// What the AI Support Helper was last asked about this fault, and the pop-up it answers in.
+const question = ref(null)
+const helper = ref(null)
 // The row's state once this card has dealt with it.
 const localStatus = ref(null)
 const localReplyUrl = ref(null)
@@ -283,6 +297,7 @@ const kindLabel = computed(
 )
 // A fault is something for the volunteer to look into. There is nothing to post.
 const isFault = computed(() => props.suggestion.kind === 'Fault')
+const asked = computed(() => question.value?.asked === text.value.trim())
 const ownPost = computed(
   () => Boolean(props.suggestion.mine) && pending.value && !isFault.value
 )
@@ -334,7 +349,21 @@ function dealtWithElsewhere(e) {
   if (code !== 409 && code !== 404) return
   if (!FINISHED.test(apiMessage(e) || '')) return
   localStatus.value = 'Dealt with'
-  emit('decided', props.suggestion.id)
+  emit('decided', props.suggestion.id, { message: apiMessage(e) })
+}
+
+// Puts the question, as edited, to the AI Support Helper in a pop-up on this page. Asking the same thing again
+// goes back to the answer.
+function ask() {
+  if (!asked.value) {
+    const q = text.value.trim()
+    question.value = {
+      asked: q,
+      text: `${q}\n\nReported on Discourse: ${props.suggestion.url}`,
+    }
+  }
+  // The pop-up opens itself the first time.
+  helper.value?.show()
 }
 
 async function doSend(callback, force, newposts) {
@@ -369,9 +398,16 @@ async function doSend(callback, force, newposts) {
     if (result.value.sent) {
       localStatus.value = 'Sent'
       localReplyUrl.value = result.value.replyurl || null
-      emit('decided', props.suggestion.id)
     }
+    // The list takes this card away on the event, so the button is finished with first.
     callback(!!result.value.sent)
+    if (result.value.sent) {
+      emit('decided', props.suggestion.id, {
+        sent: true,
+        queued: !!result.value.queued,
+        replyurl: result.value.replyurl || null,
+      })
+    }
   } catch (e) {
     // A 4xx rejects: another volunteer has usually dealt with it already.
     result.value = {
@@ -381,8 +417,8 @@ async function doSend(callback, force, newposts) {
         apiMessage(e) ||
         'Could not send this reply. It may already have been dealt with. Reload the list to check.',
     }
-    dealtWithElsewhere(e)
     callback(false)
+    dealtWithElsewhere(e)
   }
 }
 
@@ -409,9 +445,8 @@ async function finish(callback, action, finished, doing) {
     await apiInstance.forumreply[action](props.suggestion.id)
     localStatus.value = finished
     result.value = null
-    // The list may take this card away on the event, so the button is finished with first.
     callback()
-    emit('decided', props.suggestion.id, true)
+    emit('decided', props.suggestion.id, {})
   } catch (e) {
     result.value = {
       sent: false,
@@ -420,8 +455,8 @@ async function finish(callback, action, finished, doing) {
         apiMessage(e) ||
         `Could not ${doing}. It may already have been dealt with. Reload the list to check.`,
     }
-    dealtWithElsewhere(e)
     callback(false)
+    dealtWithElsewhere(e)
   }
 }
 

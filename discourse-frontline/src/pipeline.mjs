@@ -7,12 +7,12 @@
 // kept in the store and deposited with Freegle for a person to read. Nothing here posts to the forum.
 
 import { getKv, setKv, tx, prune as pruneStore } from './db.mjs'
-import { prefilter } from './prefilter.mjs'
+import { FORUM_ACCOUNTS, prefilter } from './prefilter.mjs'
 import { buildContext } from './context.mjs'
 import { buildTools } from './tools.mjs'
 import { SYSTEM, OUTPUT_SCHEMA, buildUserMessage, checkForm } from './llm/prompt.mjs'
 import { CHECK_SYSTEM, CHECK_SCHEMA, buildCheckMessage, buildRewriteMessage, checkNote, readCheck } from './llm/factcheck.mjs'
-import { allowedUrl, checkDraft, checkFault, quoteFor } from './checks.mjs'
+import { allowedUrl, checkDraft, checkFault, quoteFor, tagWriter } from './checks.mjs'
 import { ModelFailed, ModelUnavailable } from './llm/agent.mjs'
 import { clip } from './text.mjs'
 import { statSync } from 'node:fs'
@@ -27,6 +27,8 @@ const MAX_ATTEMPTS = 3
 const MAX_VERSIONS = 3
 // What the API keeps of the notes on a suggestion.
 const NOTES_LIMIT = 2000
+// How many forum names the API takes with a suggestion.
+const MOST_PEOPLE = 100
 // An answer the API will never change its mind about: a client error other than "too slow" and "too many".
 const isPermanent = (status) => status >= 400 && status < 500 && status !== 408 && status !== 429
 const KIND = { answer: 'Answer', question: 'Question', escalate: 'Escalate' }
@@ -455,7 +457,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
    * Store a suggestion made while looking at `target` and deposit it. `about` is the row of the post it
    * answers, or that reports the fault. It takes the place of an open one of the same sort in the topic.
    */
-  async function propose({ target, about, fault, kind, text, quote, authorTeam, notes, sources, warnings = [], category }, counts) {
+  async function propose({ target, about, fault, kind, text, quote, authorTeam, people = [], notes, sources, warnings = [], category }, counts) {
     const topicId = target.topic_id
     // Sources go to the reviewer as links. A source that is a file in the code tree has no address
     // of its own, so it is given the file's page in the public repository; one that names no real
@@ -472,6 +474,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       author: about.author,
       authorforumid: about.user_id,
       authorteam: authorTeam,
+      people,
       excerpt: clip(about.text, 4000),
       quote,
       kind,
@@ -645,7 +648,8 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       let authorTeam = insider
       if (answeredRow !== target && answeredRow.author.toLowerCase() !== target.author.toLowerCase()) authorTeam = insider || (await isInsider(answeredRow))
 
-      const checked = checkDraft({ text: form.reply, post: answered, authorInsider: authorTeam, seen, cfg })
+      const people = postersIn(topicId)
+      const checked = checkDraft({ text: tagWriter(form.reply, answeredRow.author, people), post: answered, authorInsider: authorTeam, people, seen, cfg })
       if (!checked.ok) return drop(target, checked.drop, checked.text, counts)
 
       if (overBudget()) return giveUp(checked.text)
@@ -669,7 +673,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
         const found = checkNote(check.value, earlier)
         await propose({
           target, about: answeredRow, fault: REPLY, kind: KIND[form.kind] ?? 'Answer', text: checked.text, quote: quoteFor(answered),
-          authorTeam, notes: `${clip(form.notes, NOTES_LIMIT - found.length - 10)}\n${found}`, sources: form.sources, warnings: checked.warnings, category: ctx.category,
+          authorTeam, people, notes: `${clip(form.notes, NOTES_LIMIT - found.length - 10)}\n${found}`, sources: form.sources, warnings: checked.warnings, category: ctx.category,
         }, counts)
         counts.suggested++
         return null
@@ -688,6 +692,19 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
         return null
       }
     }
+  }
+
+  /**
+   * Who a reply in this thread may tag: everybody who has posted in it, the latest first. The helper and the
+   * forum's own accounts are left out.
+   */
+  function postersIn(topicId) {
+    const found = new Map()
+    for (const { author } of db.prepare("SELECT author FROM post WHERE topic_id = ? AND disposition <> 'own' ORDER BY post_number DESC").all(topicId)) {
+      const key = author.toLowerCase()
+      if (key !== cfg.botUsername && !FORUM_ACCOUNTS.has(key) && !found.has(key)) found.set(key, author)
+    }
+    return [...found.values()].slice(0, MOST_PEOPLE)
   }
 
   /** A reply that is not offered to anybody. An open one in the thread goes with it. */

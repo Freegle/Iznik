@@ -16,6 +16,9 @@ const PROBLEM = /\b(?:error|bug|broken|glitch|crash\w*|fail(?:s|ed|ing)?|stuck|s
 
 export const soundsBroken = (text) => PROBLEM.test(text)
 
+// The forum's own accounts, which nobody reads replies on.
+export const FORUM_ACCOUNTS = new Set(['system', 'discobot'])
+
 const RESOLVED = /\b((?:now |all )?(?:working|works|fixed|sorted|resolved)(?: now| again)?|that(?:'s| has| is) (?:fixed|sorted|done|worked)|all good|problem solved)\b/i
 
 /**
@@ -38,7 +41,7 @@ export function prefilter(post, cfg, { allowed, helperInTopic = false } = {}) {
 
   const author = (post.author ?? '').toLowerCase()
   if (cfg.botUsername && author === cfg.botUsername) return { store: true, look: false, why: 'own' }
-  if (author === 'system' || author === 'discobot') return { store: true, look: false, why: 'system' }
+  if (FORUM_ACCOUNTS.has(author)) return { store: true, look: false, why: 'system' }
 
   const text = post.text ?? ''
   const words = wordCount(text)

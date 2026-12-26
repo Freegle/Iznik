@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { assertFixtureMatchesGoCopy } from './helpers.mjs'
-import { checkDraft, normalise, readability, quoteFor, allowedUrl, MAX_REPLY_CHARS } from '../src/checks.mjs'
+import { checkDraft, checkFault, normalise, quoteFor, allowedUrl, MAX_REPLY_CHARS } from '../src/checks.mjs'
 
 const fixture = JSON.parse(fs.readFileSync(new URL('./fixtures/reply_texts.json', import.meta.url), 'utf8'))
 const cfg = {
@@ -17,7 +17,7 @@ const post = { text: 'Approving spins for ages.' }
 // (1500 here, 2000 there), which the "too long" text exceeds on both.
 for (const c of fixture.cases) {
   test(`shared case: ${c.name}`, () => {
-    const r = checkDraft({ text: c.text, post, authorInsider: c.authorTeam, cfg })
+    const r = checkDraft({ text: c.text, post, authorInsider: c.authorTeam, people: c.people, cfg })
     assert.equal(r.ok, c.ok, `${c.name}: ${r.drop}`)
   })
 }
@@ -51,6 +51,7 @@ test('drops name the check that failed', () => {
   assert.equal(drop('[a](javascript:x)').drop, 'link-not-allowed')
   assert.equal(drop('Ask a@gmail.com').drop, 'email-address')
   assert.equal(drop('Hello @sam').drop, 'mention')
+  assert.equal(drop('Hello @sam', { people: ['Sam'] }).ok, true)
   assert.equal(drop('Ring 07700 900123').drop, 'phone-number')
   assert.equal(drop('Email support@ilovefreegle.org', { authorInsider: true }).drop, 'support-to-insider')
   assert.equal(drop('Email support@ilovefreegle.org').ok, true)
@@ -70,12 +71,14 @@ test('links and hosts', () => {
   assert.equal(allowedUrl('not a url', cfg.linkHosts), false)
 })
 
-test('soft warnings: unseen link, hard reading, promise and stock phrase', () => {
+test('a fault question tags nobody, whoever has posted', () => {
+  assert.equal(checkFault({ text: '@Sam says it stopped.', people: ['Sam'], cfg }).drop, 'mention')
+})
+
+test('soft warnings: unseen link, promise and stock phrase', () => {
   const link = 'https://wiki.ilovefreegle.org/Moderating_members'
   assert.deepEqual(drop(`See ${link}.`, { seen: new Set([link]) }).warnings, [])
   assert.deepEqual(drop(`See ${link}.`).warnings, [`Check this link: ${link}`])
-  const hard = 'Notwithstanding the aforementioned considerations, administrators occasionally experience complications. '.repeat(2)
-  assert.ok(drop(hard).warnings.includes('Long or hard to read'))
   assert.ok(drop('I will tell you soon. I’ll let you know.').warnings.includes('Promises something'))
   assert.ok(drop('It will be fixed.').warnings.includes('Promises something'))
   assert.ok(drop('I hope this helps.').warnings.includes('Stock phrase: I hope this helps'))
@@ -101,9 +104,7 @@ test('a link to a page that exists in the code tree needs no check', () => {
   }
 })
 
-test('readability scores short plain text low and tangled text high', () => {
-  assert.ok(readability('Open the post. Choose Edit.').grade < 5)
-  assert.ok(readability('Notwithstanding the aforementioned considerations, administrators occasionally experience complications.').grade > 11)
-  assert.deepEqual(readability(''), { grade: 0, longest: 0 })
-  assert.equal(readability('One two three. Four five.').longest, 3)
+test('a volunteer is not warned about how long or how hard to read a reply is', () => {
+  const tangled = 'Notwithstanding the aforementioned considerations, administrators occasionally experience complications, which they and everybody else who looks after a community of any size would in the ordinary way of things prefer to do without. '
+  assert.deepEqual(drop(tangled.repeat(4)).warnings, [])
 })

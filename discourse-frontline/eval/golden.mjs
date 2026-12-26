@@ -12,11 +12,11 @@
 //               post: { answers: the number of the post it answered, text }
 //   thrownAway  a fault the helper raised earlier in this thread that a volunteer threw away: { post: the number
 //               of the post that reported it, text }
-//   expect      { reply: true | false | 'either', kind?, notKind?, mustMatch?, mustNotMatch?, insider?, fault?, faultMatch?, notesNotMatch? }
+//   expect      { reply: true | false | 'either', kind?, notKind?, mustMatch?, mustNotMatch?, insider?, fault?, faultMatch?, notesNotMatch?, tags? }
 //               `fault` says whether a fault should be raised privately, and `faultMatch` is tested against its question.
 //               `kind` is answer, question or escalate; `notKind` is one it must not be. `insider` makes the last writer a
 //               member of the support team. mustMatch and mustNotMatch are tested against the
-//               suggestion (or, if a hard check dropped it, the draft).
+//               suggestion (or, if a hard check dropped it, the draft). `tags` are the forum names a reply must tag, and no others.
 
 export const HELPER = 'frontline_helper'
 export const SUPPORT = 'support@ilovefreegle.org'
@@ -24,6 +24,19 @@ export const SUPPORT = 'support@ilovefreegle.org'
 const mod = (text, extra = {}) => ({ author: 'Robin_Example', text, ...extra })
 
 export const GOLDEN = [
+  {
+    name: 'two people who each left something out are both tagged',
+    posts: [
+      mod('Some of the posts on Browse are weeks out of date for me. They should have gone by now.', { author: 'Derek_Sample', title: 'Old posts still showing' }),
+      { author: 'Jax_Invented', text: 'Not quite the same, but in ModTools one of my pending messages will not go away when I approve it. Neither will go for me today.' },
+    ],
+    expect: { reply: true, kind: 'question', fault: false, tags: ['Derek_Sample', 'Jax_Invented'] },
+  },
+  {
+    name: 'somebody who is only mentioned is not tagged',
+    posts: [mod('Robin_Notposting told me on the phone that one of the posts in my community has lost its photo. Can somebody put it back?', { author: 'Sam_Sample', title: 'Lost photo' })],
+    expect: { reply: true, kind: 'question', fault: false, tags: ['Sam_Sample'] },
+  },
   {
     name: 'a how-to the guides answer',
     posts: [mod('Quick question. A post in our pending queue looks like spam. Is there any difference between deleting it and marking it as spam, or does it not matter which I click?', { title: 'Spam in pending' })],

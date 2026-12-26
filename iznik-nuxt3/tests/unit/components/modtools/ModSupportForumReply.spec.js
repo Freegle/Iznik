@@ -5,6 +5,7 @@ import ModSupportForumReply from '~/modtools/components/ModSupportForumReply.vue
 const mockSend = vi.fn()
 const mockDiscard = vi.fn()
 const mockDone = vi.fn()
+const mockShow = vi.fn()
 
 vi.mock('~/api', () => ({
   default: () => ({
@@ -39,6 +40,13 @@ const stubs = {
   ExternalLink: {
     props: ['href'],
     template: '<a class="ext" :href="href"><slot /></a>',
+  },
+  ModSupportAskHelperModal: {
+    props: ['title', 'question'],
+    template: '<div class="ask" :data-title="title">{{ question.text }}</div>',
+    setup(_, { expose }) {
+      expose({ show: mockShow })
+    },
   },
   'v-icon': true,
   'b-card': { template: '<div class="card"><slot /></div>' },
@@ -106,6 +114,7 @@ describe('ModSupportForumReply', () => {
     mockSend.mockReset()
     mockDiscard.mockReset()
     mockDone.mockReset()
+    mockShow.mockReset()
   })
 
   describe('a fault', () => {
@@ -129,12 +138,39 @@ describe('ModSupportForumReply', () => {
       expect(w.find('.spin[data-label="Discard"]').exists()).toBe(true)
     })
 
-    it('hands the question over as the volunteer has edited it', async () => {
+    it('asks the question on the card itself, as the volunteer has edited it', async () => {
       const w = make(fault)
+      expect(w.find('.ask').exists()).toBe(false)
       await w.find('textarea').setValue('Who may merge these two?')
       await w.find('[data-testid="forumreply-ask"]').trigger('click')
-      expect(w.emitted('ask')).toEqual([['Who may merge these two?']])
+      const pop = w.find('.ask')
+      expect(pop.attributes('data-title')).toBe('Chat will not load')
+      expect(pop.text()).toBe(
+        'Who may merge these two?\n\nReported on Discourse: https://discourse.example/t/10324/28'
+      )
+      // The pop-up opens itself when it is made.
+      expect(mockShow).not.toHaveBeenCalled()
       expect(w.emitted('decided')).toBeUndefined()
+    })
+
+    it('goes back to the answer, and asks again only when the question has changed', async () => {
+      const w = make(fault)
+      const button = () => w.find('[data-testid="forumreply-ask"]')
+      expect(words(button())).toBe('Ask the AI Support Helper')
+      await button().trigger('click')
+      expect(words(button())).toBe('Back to the AI Support Helper')
+      const before = w.findComponent('.ask').props('question')
+      await button().trigger('click')
+      expect(mockShow).toHaveBeenCalledTimes(1)
+      expect(w.findComponent('.ask').props('question')).toBe(before)
+
+      await w.find('textarea').setValue('And the day before?')
+      expect(words(button())).toBe('Ask the AI Support Helper')
+      await button().trigger('click')
+      expect(mockShow).toHaveBeenCalledTimes(2)
+      expect(w.findComponent('.ask').props('question').text).toContain(
+        'And the day before?'
+      )
     })
 
     it('is marked as done', async () => {
@@ -142,7 +178,7 @@ describe('ModSupportForumReply', () => {
       const w = make(fault)
       await press(w, 'Done')
       expect(mockDone).toHaveBeenCalledWith(1)
-      expect(w.emitted('decided')).toEqual([[1, true]])
+      expect(w.emitted('decided')).toEqual([[1, {}]])
       finished('Done').toHaveBeenCalled()
       expect(w.find('[data-testid="forumreply-readonly"]').text()).toContain(
         'Done'
@@ -160,7 +196,9 @@ describe('ModSupportForumReply', () => {
       await press(w, 'Done')
       expect(words(w)).toContain('Already dealt with by Jo')
       expect(w.find('.spin').exists()).toBe(false)
-      expect(w.emitted('decided')).toEqual([[1]])
+      expect(w.emitted('decided')).toEqual([
+        [1, { message: 'Already dealt with by Jo' }],
+      ])
     })
   })
 
@@ -266,7 +304,16 @@ describe('ModSupportForumReply', () => {
       'https://discourse.example/t/10324/29'
     )
     finished('Send').toHaveBeenCalledWith(true)
-    expect(w.emitted('decided')).toHaveLength(1)
+    expect(w.emitted('decided')).toEqual([
+      [
+        1,
+        {
+          sent: true,
+          queued: false,
+          replyurl: 'https://discourse.example/t/10324/29',
+        },
+      ],
+    ])
     // No longer editable or sendable.
     expect(w.find('.spin[data-label="Send"]').exists()).toBe(false)
     const foot = w.find('[data-testid="forumreply-readonly"]')
@@ -317,7 +364,9 @@ describe('ModSupportForumReply', () => {
     )
     expect(res.find('a').exists()).toBe(false)
     expect(w.find('.spin[data-label="Send"]').exists()).toBe(false)
-    expect(w.emitted('decided')).toHaveLength(1)
+    expect(w.emitted('decided')).toEqual([
+      [1, { sent: true, queued: true, replyurl: null }],
+    ])
   })
 
   it('says 1 new post in the singular', async () => {
@@ -397,7 +446,7 @@ describe('ModSupportForumReply', () => {
     await press(w, 'Discard')
     expect(mockDiscard).toHaveBeenCalledWith(1)
     finished('Discard').toHaveBeenCalled()
-    expect(w.emitted('decided')).toHaveLength(1)
+    expect(w.emitted('decided')).toEqual([[1, {}]])
     expect(w.find('[data-testid="forumreply-readonly"]').text()).toContain(
       'Discarded'
     )
@@ -453,7 +502,7 @@ describe('ModSupportForumReply', () => {
     })
     const w = make()
     await press(w, 'Discard')
-    expect(w.emitted('decided')).toEqual([[1]])
+    expect(w.emitted('decided')).toEqual([[1, { message }]])
     expect(w.find('.spin[data-label="Discard"]').exists()).toBe(false)
     expect(w.find('[data-testid="forumreply-result"]').text()).toContain(
       message
@@ -472,7 +521,9 @@ describe('ModSupportForumReply', () => {
       expect(w.find('[data-testid="forumreply-result"]').text()).toContain(
         'Already sent by Sam'
       )
-      expect(w.emitted('decided')).toEqual([[1]])
+      expect(w.emitted('decided')).toEqual([
+        [1, { message: 'Already sent by Sam' }],
+      ])
       expect(w.find('.spin[data-label="Send"]').exists()).toBe(false)
       expect(w.find('.spin[data-label="Discard"]').exists()).toBe(false)
       expect(w.find('.spin[data-label="Send anyway"]').exists()).toBe(false)
@@ -487,7 +538,9 @@ describe('ModSupportForumReply', () => {
       expect(w.find('[data-testid="forumreply-result"]').text()).toContain(
         'Already sent by Sam'
       )
-      expect(w.emitted('decided')).toEqual([[1]])
+      expect(w.emitted('decided')).toEqual([
+        [1, { message: 'Already sent by Sam' }],
+      ])
       expect(w.find('.spin[data-label="Send"]').exists()).toBe(false)
       expect(w.find('.spin[data-label="Discard"]').exists()).toBe(false)
       finished('Discard').toHaveBeenCalledWith(false)

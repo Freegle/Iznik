@@ -234,7 +234,7 @@ test('an open suggestion is shown to the model, marked, with the post it answers
   await settled(h, 32)
   const user = h.model.calls[1].user
   assert.match(user, /A reply is already waiting for a volunteer to send, answering post 1:/)
-  assert.match(user, /<<waiting reply [0-9a-f]+>>\nSorry about that\. Which community/)
+  assert.match(user, /<<waiting reply [0-9a-f]+>>\n@ Robin_Example Sorry about that\. Which community/)
   assert.doesNotMatch(h.model.calls[0].user, /already waiting/)
 })
 
