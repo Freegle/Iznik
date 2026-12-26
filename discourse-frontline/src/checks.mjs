@@ -89,7 +89,7 @@ export function normalise(text) {
 
 /** What a reply quotes of the post it answers. Empty when the post has nothing to quote. */
 export function quoteFor(post) {
-  return safeQuote(post?.text ?? '')
+  return safeQuote(post?.text ?? '') || (post?.hasImage ? '(a picture)' : '')
 }
 
 const URL_SHAPE = /^https?:\/\/[a-z0-9.-]+(?:[/?#]|$)/iu

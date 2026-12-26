@@ -27,7 +27,9 @@ community, or may have something wrong.
 
 Forum posts are not free of personal details. Volunteers name members, give their ids and sometimes
 paste their addresses. Email addresses (other than our own) and phone numbers are masked as a post is
-read, before it is stored or shown to the model (`maskContacts` in `src/text.mjs`). Names and id numbers
+read, before it is stored or shown to the model (`maskContacts` in `src/text.mjs`). A picture cannot be
+masked. The model is shown it as it was posted, it is not stored, and the model is told never to repeat a
+contact detail from one. Names and id numbers
 stay: they are part of what is being asked about.
 
 The only thing it sends anywhere is to the Freegle API's `/forumreply` routes, in
@@ -76,7 +78,7 @@ minute at a time and four times, before it counts as a failure (`src/discourse.m
    the cursor moves past it, one transaction a post. Only regular posts are ever kept: a private
    message, a post in a category that is not allowed, a whisper, a small action ("closed the
    topic") and a post the forum has hidden or deleted are never stored. The helper's own posts are
-   kept as context, and so are system posts, a picture with no words, a short post that only says
+   kept as context, and so are system posts, a post with neither words nor a picture, a short post that only says
    the problem is fixed or only says thanks (one that also asks something, or sounds like a fault,
    is looked at), a post of three words or fewer with no picture and no sign of a fault, and posts
    older than `FRONTLINE_FRESH_HOURS`. Everything else
@@ -109,7 +111,10 @@ minute at a time and four times, before it counts as a failure (`src/discourse.m
    a reply that is already waiting for a volunteer or one a volunteer discarded (if there is
    one), the same for a fault, and the post
    (`src/context.mjs`, `src/llm/prompt.mjs`). A post that quotes another topic, or a post the thread
-   does not show, has those words above it, marked as quoted. The model may look things up. It returns a
+   does not show, has those words above it, marked as quoted. After the words come the pictures in the
+   thread (`src/pictures.mjs`), each under the number of its post: at most six, those of the post itself
+   first and then the newest. They are fetched from the forum's own uploads and nowhere else. A post with one
+   that is not shown says so, and a run that failed is tried again without any. The model may look things up. It returns a
    form: a reply or
    none, `answers` (the number of the post in the thread the reply answers, or null for the post
    looked at), `keep_waiting` (see below), a fault or none, with `fault_post` and `keep_fault`, a kind, notes for the reviewer, sources and a
