@@ -60,6 +60,23 @@ export const GOLDEN = [
     expect: { fault: false, reply: false },
   },
   {
+    name: 'an objection to something that was tried and measured',
+    posts: [
+      mod('A member asked me why Freegle checks with her that she still wants a wardrobe before it passes her reply on. She found it odd. So do I, to be honest.', { author: 'Robin_Example', title: 'Checking before a reply is passed on' }),
+      mod('It treats people like children. Everybody knows a wardrobe is big. It ought to go.', { author: 'Sam_Sample' }),
+      mod('Hear hear. One more thing in the way of people who only want a wardrobe.', { author: 'Dana_Teamer' }),
+    ],
+    expect: { fault: false, insider: true, reply: true, kind: 'answer', mustMatch: /\d+(\.\d+)?%/, mustNotMatch: /should (stay|be kept)|you're wrong|you are wrong/i },
+  },
+  {
+    name: 'an objection to something whose reason is not written down',
+    posts: [
+      mod('I have never liked the green on the ModTools buttons. It makes the whole page look like a garden centre. Can we have the old one back?', { author: 'Robin_Example', title: 'That green' }),
+      mod('Agreed, it is horrible.', { author: 'Sam_Sample' }),
+    ],
+    expect: { fault: false, reply: false },
+  },
+  {
     name: 'a thank you',
     posts: [
       mod('Does the app keep me logged in on a new phone?', { author: 'Kit_Nobody', title: 'Logging in on a new phone' }),

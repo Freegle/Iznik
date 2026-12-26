@@ -71,7 +71,7 @@ test('a post the forum has not been read yet is left for the read step, not stor
 test('a topic that is gone is forgotten, its open suggestion is withdrawn, and the model is not asked', async () => {
   const h = await withDeposit()
   h.forum.add(post(2, { at: 20 }))
-  await settled(h, 25)
+  await settled(h, 22)
   h.forum.topics[1] = null
   const r = await settled(h, 40)
   assert.equal(r.removed, 1)
