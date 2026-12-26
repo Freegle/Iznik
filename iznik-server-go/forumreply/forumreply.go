@@ -1050,19 +1050,11 @@ func Deposit(c *fiber.Ctx) error {
 
 	var id uint64
 	var state string
-	var err error
-	// Two deposits of the same new post can collide on the insert, as a duplicate key or a deadlock.
-	// A loser tries again, after a short jittered pause, and finds the winner's row.
-	for attempt := 0; attempt < depositAttempts; attempt++ {
-		if attempt > 0 {
-			time.Sleep(time.Duration(attempt)*10*time.Millisecond + time.Duration(rand.Intn(20))*time.Millisecond)
-		}
+	err := whileColliding(time.Sleep, func() (err error) {
 		fields.ID = 0
 		id, state, err = storeSuggestion(&fields)
-		if err == nil || !isRetryable(err) {
-			break
-		}
-	}
+		return err
+	})
 	if errors.Is(err, errTooManyPending) {
 		return fiber.NewError(fiber.StatusTooManyRequests, "Too many suggestions are waiting")
 	}
@@ -1079,6 +1071,22 @@ const maxPeople = 100
 
 // depositAttempts is how many times a deposit tries the insert when it collides with another.
 const depositAttempts = 4
+
+// whileColliding runs store, and runs it again when it collided with another deposit. Two deposits of the
+// same new post can collide on the insert, as a duplicate key or a deadlock. A loser tries again, after a
+// short jittered pause, and finds the winner's row.
+func whileColliding(pause func(time.Duration), store func() error) error {
+	var err error
+	for attempt := 0; attempt < depositAttempts; attempt++ {
+		if attempt > 0 {
+			pause(time.Duration(attempt)*10*time.Millisecond + time.Duration(rand.Intn(20))*time.Millisecond)
+		}
+		if err = store(); err == nil || !isRetryable(err) {
+			break
+		}
+	}
+	return err
+}
 
 var errTooManyPending = errors.New("too many pending suggestions")
 
@@ -1123,10 +1131,9 @@ func storeSuggestion(fields *Suggestion) (id uint64, state string, err error) {
 				return errTooManyPending
 			}
 			fields.Status = "Pending"
-			if err := tx.Create(fields).Error; err != nil {
-				return err
-			}
+			err := tx.Create(fields).Error
 			id, state = fields.ID, "Pending"
+			return err
 		case existing[0].Status == "Pending":
 			id, state = existing[0].ID, "Pending"
 			upd := map[string]interface{}{
