@@ -3,14 +3,15 @@
 // Reading costs nothing: each new post is kept or set aside by rule, and the cursor moves
 // past it in the same transaction. Looking costs a model call, so it waits until a thread
 // has settled, looks at its newest post once with the whole thread in view, and stays
-// within a daily budget. A suggestion is checked, kept in the store, and deposited with
-// Freegle for a person to read. Nothing here posts to the forum.
+// within a daily budget. A reply is checked by a second run that tries to prove it wrong, then
+// kept in the store and deposited with Freegle for a person to read. Nothing here posts to the forum.
 
 import { getKv, setKv, tx, prune as pruneStore } from './db.mjs'
 import { prefilter } from './prefilter.mjs'
 import { buildContext } from './context.mjs'
 import { buildTools } from './tools.mjs'
 import { SYSTEM, OUTPUT_SCHEMA, buildUserMessage, checkForm } from './llm/prompt.mjs'
+import { CHECK_SYSTEM, CHECK_SCHEMA, buildCheckMessage, buildRewriteMessage, checkNote, readCheck } from './llm/factcheck.mjs'
 import { allowedUrl, checkDraft, checkFault, quoteFor } from './checks.mjs'
 import { ModelFailed, ModelUnavailable } from './llm/agent.mjs'
 import { clip } from './text.mjs'
@@ -21,6 +22,11 @@ const MINUTE = 60000
 const HOUR = 3600000
 const DAY = 24 * HOUR
 const MAX_ATTEMPTS = 3
+// How many times a reply may be written for one look at a thread: the first, and two more if the fact check
+// finds something. Each go is two runs of the model, and a reply not right by then is not worth more.
+const MAX_VERSIONS = 3
+// What the API keeps of the notes on a suggestion.
+const NOTES_LIMIT = 2000
 // An answer the API will never change its mind about: a client error other than "too slow" and "too many".
 const isPermanent = (status) => status >= 400 && status < 500 && status !== 408 && status !== 429
 const KIND = { answer: 'Answer', question: 'Question', escalate: 'Escalate' }
@@ -160,6 +166,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
   const startOfToday = () => `${now().toISOString().slice(0, 10)}T00:00:00.000Z`
   const botName = cfg.botUsername
 
+  const tokensOn = (postId) => db.prepare('SELECT COALESCE(SUM(input_tokens + cache_read + cache_write + output_tokens), 0) AS n FROM usage WHERE post_id = ?').get(postId).n
   const tokensToday = () => db.prepare('SELECT COALESCE(SUM(input_tokens + cache_read + cache_write + output_tokens), 0) AS n FROM usage WHERE at >= ?').get(startOfToday()).n
   // Looks that made something. One look can make a reply and a fault, and counts once.
   const draftsToday = (topicId) => (topicId == null
@@ -469,7 +476,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       quote,
       kind,
       suggestion: text,
-      notes: clip(notes, 2000),
+      notes: clip(notes, NOTES_LIMIT),
       sources: linked.map((s) => ({ title: s.title, url: s.url })),
       warnings: warnings.slice(0, 8).map((w) => clip(w, 200)),
     }
@@ -600,34 +607,10 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     if (settled) ctx.settledFault = { postNumber: settled.post_number, text: settled.body, done: settled.remote_state === 'Done' }
     const tools = buildTools({ db, cfg, discourse, allowed, seen, live, now })
 
-    let drafted
-    try {
-      drafted = await model.draft({ system: SYSTEM, user: buildUserMessage(ctx), schema: OUTPUT_SCHEMA, tools, codeDir: cfg.codeDir })
-    } catch (e) {
-      // A run that failed still spent what it spent, however it failed.
-      if (e?.usage) recordUsage(target.post_id, e.usage, e.turns)
-      if (e instanceof ModelUnavailable) {
-        log({ event: 'model-unavailable', error: e.message })
-        return 'model-unavailable'
-      }
-      if (!(e instanceof ModelFailed)) throw e
-      const attempts = bumpAttempt(target)
-      log({ event: 'model-failed', postId: target.post_id, attempts, error: e.message })
-      counts.errors++
-      return 'model-failed'
-    }
-    counts.looked++
-    recordUsage(target.post_id, drafted.usage, drafted.turns)
-
-    let form
-    try {
-      form = checkForm(drafted.form)
-    } catch (e) {
-      const attempts = bumpAttempt(target)
-      log({ event: 'form-rejected', postId: target.post_id, attempts, error: e.message })
-      counts.errors++
-      return 'model-failed'
-    }
+    const user = buildUserMessage(ctx)
+    const first = await ask('draft', { system: SYSTEM, user, schema: OUTPUT_SCHEMA, tools, codeDir: cfg.codeDir }, checkForm, target, counts, () => counts.looked++)
+    if (first.stop) return first.stop
+    let form = first.value
 
     // A post can wait for days when the model cannot be reached. A reply that late is not wanted; a fault
     // still is.
@@ -646,29 +629,100 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       return null
     }
 
-    // The reply answers the post the model named, when that is somebody else's post in this thread;
-    // otherwise the post that was looked at. If the two have different writers, either being on the
-    // support side keeps the mailbox out of the reply.
-    const answeredRow = postNamed(topicId, form.answers, target)
-    const answered = rowToPost(answeredRow)
-    let authorTeam = insider
-    if (answeredRow !== target && answeredRow.author.toLowerCase() !== target.author.toLowerCase()) authorTeam = insider || (await isInsider(answeredRow))
+    // A reply that does not stand up to the fact check is written again, and checked again.
+    const earlier = []
+    for (let version = 1; ; version++) {
+      // The reply answers the post the model named, when that is somebody else's post in this thread;
+      // otherwise the post that was looked at. If the two have different writers, either being on the
+      // support side keeps the mailbox out of the reply.
+      const answeredRow = postNamed(topicId, form.answers, target)
+      const answered = rowToPost(answeredRow)
+      let authorTeam = insider
+      if (answeredRow !== target && answeredRow.author.toLowerCase() !== target.author.toLowerCase()) authorTeam = insider || (await isInsider(answeredRow))
 
-    const checked = checkDraft({ text: form.reply, post: answered, authorInsider: authorTeam, seen, cfg })
-    if (!checked.ok) {
-      setDisposition(target.id, `dropped:${checked.drop}`)
-      counts.dropped++
-      log({ event: 'dropped', postId: target.post_id, why: checked.drop, text: checked.text })
-      await closeOpen(topicId, 'The conversation moved on', REPLY)
-      return null
+      const checked = checkDraft({ text: form.reply, post: answered, authorInsider: authorTeam, seen, cfg })
+      if (!checked.ok) return drop(target, checked.drop, checked.text, counts)
+
+      // The check is shown the thread and the reply, and nothing the author said about it. Its tools note
+      // the links they return somewhere else, so a link the author made up does not become a known one.
+      const check = await ask('check', {
+        // It looks up every statement in the reply, where the author looked for one answer.
+        maxTurns: cfg.maxTurns * 2,
+        system: CHECK_SYSTEM,
+        user: buildCheckMessage(buildUserMessage({ ...ctx, openSuggestion: null, discardedSuggestion: null, openFault: null, settledFault: null }), checked.text, answeredRow.post_number),
+        schema: CHECK_SCHEMA,
+        tools: buildTools({ db, cfg, discourse, allowed, seen: new Set(), live, now }),
+        codeDir: cfg.codeDir,
+      }, readCheck, target, counts)
+      if (check.stop) return check.stop
+      const { problems } = check.value
+
+      if (!problems.length) {
+        // The author's notes give way to what the check found.
+        const found = checkNote(check.value, earlier)
+        await propose({
+          target, about: answeredRow, fault: REPLY, kind: KIND[form.kind] ?? 'Answer', text: checked.text, quote: quoteFor(answered),
+          authorTeam, notes: `${clip(form.notes, NOTES_LIMIT - found.length - 10)}\n${found}`, sources: form.sources, warnings: checked.warnings, category: ctx.category,
+        }, counts)
+        counts.suggested++
+        return null
+      }
+      log({ event: 'fact-check-failed', postId: target.post_id, version, problems, text: checked.text })
+      if (version === MAX_VERSIONS || tokensOn(target.post_id) >= cfg.maxTokensPerPost) return drop(target, 'unproven', checked.text, counts, problems.join(' '))
+
+      const again = await ask('draft', { system: SYSTEM, user: buildRewriteMessage(user, checked.text, problems, earlier), schema: OUTPUT_SCHEMA, tools, codeDir: cfg.codeDir }, checkForm, target, counts)
+      if (again.stop) return again.stop
+      form = again.value
+      earlier.push(...problems)
+      if (form.reply === null) {
+        db.prepare('UPDATE post SET disposition = ?, note = ? WHERE id = ?').run(raised ? 'suggested' : 'none', clip(`Nothing was left to say after the fact check. ${problems.join(' ')}`, 500), target.id)
+        if (!raised) counts.none++
+        await closeOpen(topicId, 'The conversation moved on', REPLY)
+        return null
+      }
     }
+  }
 
-    await propose({
-      target, about: answeredRow, fault: REPLY, kind: KIND[form.kind] ?? 'Answer', text: checked.text, quote: quoteFor(answered),
-      authorTeam, notes: form.notes, sources: form.sources, warnings: checked.warnings, category: ctx.category,
-    }, counts)
-    counts.suggested++
+  /** A reply that is not offered to anybody. An open one in the thread goes with it. */
+  async function drop(target, why, text, counts, note = null) {
+    db.prepare('UPDATE post SET disposition = ?, note = COALESCE(?, note) WHERE id = ?').run(`dropped:${why}`, note && clip(note, 500), target.id)
+    counts.dropped++
+    log({ event: 'dropped', postId: target.post_id, why, text })
+    await closeOpen(target.topic_id, 'The conversation moved on', REPLY)
     return null
+  }
+
+  /**
+   * One run of the model (`draft` or `check`) for a post, with what it used written down. `read` turns the form
+   * into a value and throws when it is not one. Gives `{ value }`, or `{ stop }` when the lap should end here.
+   */
+  async function ask(method, args, read, target, counts, ran = () => {}) {
+    const failed = (event, e) => {
+      const attempts = bumpAttempt(target)
+      log({ event, run: method, postId: target.post_id, attempts, error: e.message })
+      counts.errors++
+      return { stop: 'model-failed' }
+    }
+    let run
+    try {
+      run = await model[method](args)
+    } catch (e) {
+      // A run that failed still spent what it spent, however it failed.
+      if (e?.usage) recordUsage(target.post_id, e.usage, e.turns)
+      if (e instanceof ModelUnavailable) {
+        log({ event: 'model-unavailable', error: e.message })
+        return { stop: 'model-unavailable' }
+      }
+      if (!(e instanceof ModelFailed)) throw e
+      return failed('model-failed', e)
+    }
+    ran()
+    recordUsage(target.post_id, run.usage, run.turns)
+    try {
+      return { value: read(run.form) }
+    } catch (e) {
+      return failed('form-rejected', e)
+    }
   }
 
   async function lap() {

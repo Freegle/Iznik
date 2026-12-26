@@ -42,7 +42,8 @@ and `.env` paths. The SDK would also attach any file that a post names as `@path
 call, so that is switched off in its environment and an `@` in forum text is followed by a space
 before the model is given it. The agent's child process gets a named list of environment variables,
 never the forum key or the API key. Text from a hostile post can make a draft wrong, and that is all
-it can do: `src/checks.mjs` tests the draft, the API tests it again, and a person reads it.
+it can do: `src/checks.mjs` tests the draft, a second run tries to prove it wrong, the API tests it again, and a
+person reads it.
 
 Nothing is kept longer than 31 days, in this store or in the API's table.
 
@@ -132,7 +133,18 @@ minute at a time and four times, before it counts as a failure (`src/discourse.m
    ones become warnings the reviewer sees: a link the service did not build, hard to read, a
    promise, a stock phrase, a file name, a long number that is not part of a link. A fault's question
    keeps to the same hard rules, since it was written from forum text.
-10. **Deposit.** The suggestion is stored as `held` (a post that already has a suggestion row has
+10. **Fact check** (`src/llm/factcheck.mjs`). A separate run, with the same tools and twice the steps, is shown the thread
+    and the reply and asked to prove it wrong. It is not shown the author's notes or sources. It lists every
+    statement of fact as right, usually right, wrong or unproven, with what it read, and says if a reader would be
+    misled. One that is right with an exception is let through, and the exception goes in the volunteer's notes. A statement it can find no evidence for counts against the reply, and so does one that is wrong
+    but says it is unsure. If anything is found, the author is shown it and writes the reply again, twice at most, and each
+    new version goes through steps 8 to 10 afresh. If the last one fails too the draft is dropped as
+    `dropped:unproven`, with what was found kept on the post (`note`) and logged (`fact-check-failed`). The
+    volunteer sees a line in the notes saying how many statements were looked up, and what was wrong with an
+    earlier version. A check that cannot be made is not a pass: the post counts as an attempt, or waits
+    if the model cannot be reached. A fault is not checked, since it is a question that is never posted, and it is
+    raised whatever happens to the reply.
+11. **Deposit.** The suggestion is stored as `held` (a post that already has a suggestion row has
     it replaced, so a post read again after `backfill` is looked at normally), then deposited with
     the API. The API's answer decides the state: `Pending` is `deposited`; anything else (sent,
     discarded, superseded, sending) closes the row as `withdrawn` with the reason "Freegle: <state>".
@@ -195,6 +207,7 @@ database, a log store, an error tracker or any Freegle API path other than `/for
 | `FRONTLINE_MAX_POSTS_PER_LAP` | 200 | Posts read in one lap |
 | `FRONTLINE_MAX_DRAFTS_PER_DAY`, `FRONTLINE_MAX_DRAFTS_PER_TOPIC_DAY` | 30, 3 | Daily draft limits |
 | `FRONTLINE_MAX_TOKENS_PER_DAY` | 2000000 | Daily token limit; a lap stops when it is reached |
+| `FRONTLINE_MAX_TOKENS_PER_POST` | 750000 | A reply that fails the fact check is not written again once its post has used this many tokens, over all its attempts |
 
 The model's own login comes from the machine (`claude` login) or from `CLAUDE_CODE_OAUTH_TOKEN`,
 `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` in the environment.
@@ -227,7 +240,7 @@ end `run` promptly: a lap in progress finishes, and no sleep or further lap is s
 | `search <words>` | Try the wiki and docs index. Costs nothing |
 | `backfill <n>` | Move the cursor back `n` posts and forget the stored copies of them, so they are read again as new |
 | `replay <archive> <out>` | Run past posts through the same lap on a simulated clock |
-| `eval [results.json]` | Run the made-up threads through the real model and score them |
+| `eval [results.json]` | Run the made-up threads through the real model and score them. `--claims` runs the made-up replies instead |
 
 In a container it is the `discourse-frontline` service in `docker-compose.yml`, profile
 `forum-helper`, with its state in a named volume.
@@ -257,6 +270,11 @@ up, one already passed to the Geeks, and others), each
 with what the helper should do. `node bin/frontline.mjs eval` runs them through the real pipeline
 and the real model, with the forum tools answering from a local store, and prints how many passed,
 what each failure did, and the tokens per post.
+
+`node bin/frontline.mjs eval --claims` measures the fact check on its own. `eval/claims.mjs` holds made-up
+replies, some true and some wrong, misleading or beyond what anybody could know, and each goes through
+the real check. When a true one is refused, read what the check found before changing its
+instructions: the guide the reply came from may be what is wrong.
 
 To judge the helper against history, `replay` an archive (one JSON object per line:
 `{id, topic, post, title, cat, user, at, reply_to, type, raw, staff}`) and turn the output into

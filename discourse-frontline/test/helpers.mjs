@@ -147,12 +147,19 @@ export function fakeForum({ posts = [], categories = CATEGORIES, topics = {}, se
 /**
  * A model that takes the next scripted answer for each call. An entry is a form, a function
  * from the call to a form, or an Error to throw. Calls are recorded in `calls`.
+ *
+ * `checkScript` does the same for the fact check, recorded in `checks`. A test that leaves it out is not
+ * about the check, and every reply passes.
  */
-export function fakeModel(script = []) {
+export function fakeModel(script = [], checkScript = null) {
   const calls = []
+  const checks = []
+  const usage = { model: 'fake', input: 100, cacheRead: 900, cacheWrite: 0, output: 50 }
   const model = {
     calls,
     script,
+    checks,
+    checkScript,
     // How many calls came after the script had run out. A test asserts it is zero.
     overruns: 0,
     async draft(args) {
@@ -164,7 +171,18 @@ export function fakeModel(script = []) {
       }
       if (next instanceof Error) throw next
       const f = typeof next === 'function' ? await next(args) : next
-      return { form: f, usage: { model: 'fake', input: 100, cacheRead: 900, cacheWrite: 0, output: 50 }, turns: 2 }
+      return { form: f, usage, turns: 2 }
+    },
+    async check(args) {
+      checks.push(args)
+      if (!checkScript) return { form: { statements: [], misleading: null }, usage: null, turns: 0 }
+      const next = checkScript.shift()
+      if (next === undefined) {
+        model.overruns++
+        throw new Error('a reply was checked more often than the test expected')
+      }
+      if (next instanceof Error) throw next
+      return { form: next, usage, turns: 2 }
     },
   }
   return model
@@ -199,9 +217,9 @@ export function fakeSink(over = {}) {
 }
 
 /** The real pipeline over an in-memory store, with stand-ins around it and a clock to move. */
-export function harness({ posts = [], script = [], cfg = testConfig(), forum = fakeForum({ posts }), sink = fakeSink(), live = true, log } = {}) {
+export function harness({ posts = [], script = [], checks = null, cfg = testConfig(), forum = fakeForum({ posts }), sink = fakeSink(), live = true, log } = {}) {
   const db = openDb(':memory:')
-  const model = fakeModel(script)
+  const model = fakeModel(script, checks)
   const logged = []
   const state = { now: T0 }
   const pipeline = createPipeline({
