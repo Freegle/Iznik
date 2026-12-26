@@ -35,11 +35,13 @@ test('run with the mode off stays alive, and ends with code 0 on SIGTERM', async
     stdio: ['ignore', 'ignore', 'pipe'],
   })
   let err = ''
-  child.stderr.on('data', (d) => { err += d })
   let exited = null
   const ended = new Promise((resolve) => child.on('exit', (code, signal) => { exited = { code, signal }; resolve() }))
+  // It listens for the signal by the time it says that it is off, however long it takes to start.
+  const off = new Promise((resolve) => child.stderr.on('data', (d) => { err += d; if (err.includes('"event":"off"')) resolve() }))
   try {
-    await new Promise((r) => setTimeout(r, 1500))
+    await Promise.race([off, ended])
+    await new Promise((r) => setTimeout(r, 300))
     assert.equal(exited, null, `the process ended on its own: ${err}`)
     child.kill('SIGTERM')
     await ended

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-26
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/members/**
@@ -44,7 +44,7 @@ From here you can:
 - **Add** a member by email (this sends the standard welcome). A TrashNothing member cannot be
   added this way: you are told so, and nothing happens. They join communities through TrashNothing.
 - **Ban** a member by id, with a reason.
-- **Merge** two accounts that are the same person (irreversible; you choose which email
+- **Merge** two accounts that are the same person (you cannot undo it yourself; you choose which email
   survives). A TrashNothing account can't be merged, with another TrashNothing account or with a
   Freegle one, so the Related Members list never suggests it. Add a note to each account instead.
 - Change a member's **role** (Member, Moderator, Owner).

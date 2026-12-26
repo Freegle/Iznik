@@ -344,7 +344,7 @@ test('sources reach the reviewer as links: a code file as its page in the reposi
     { title: 'Moderating posts', url: 'https://github.com/Freegle/Iznik/blob/master/docs/moderators/moderating-posts.md' },
     { title: 'iznik-nuxt3/modtools/pages/settings.vue', url: 'https://github.com/Freegle/Iznik/blob/master/iznik-nuxt3/modtools/pages/settings.vue' },
   ])
-  assert.equal(d.notes, 'Checked the guide.')
+  assert.match(d.notes, /^Checked the guide\.\nFact check: /)
 })
 
 test('a thread the helper account has already answered is not looked at again', async () => {

@@ -13,7 +13,7 @@ import { syncCode } from '../src/kb/code.mjs'
 import { createModel } from '../src/llm/agent.mjs'
 import { createPipeline, refreshCategories, rewind } from '../src/pipeline.mjs'
 import { runLoop } from '../src/run-loop.mjs'
-import { runEval } from '../eval/run.mjs'
+import { runClaims, runEval } from '../eval/run.mjs'
 import { replay } from '../eval/replay.mjs'
 
 const [cmd, ...args] = process.argv.slice(2)
@@ -139,11 +139,14 @@ const commands = {
   },
 
   /**
-   * Run the made-up threads through the real model and score them: eval [results.json].
+   * Run the made-up threads through the real model and score them: eval [results.json]. With --claims it
+   * runs the made-up replies instead, which measure the fact check on its own.
    * It works in a state directory of its own. The code tree comes from FRONTLINE_CODE_DIR when
    * that names one that exists, and is otherwise fetched there.
    */
   async eval() {
+    const claims = args.includes('--claims')
+    const file = args.find((a) => !a.startsWith('--'))
     const dir = mkdtempSync(join(tmpdir(), 'frontline-eval-'))
     const env = { ...process.env, FRONTLINE_STATE_DIR: dir, FRONTLINE_MODE: 'suggest' }
     const evalCfg = loadConfig(env)
@@ -158,12 +161,12 @@ const commands = {
       const r = await syncCode(evalCfg)
       if (!r.ok) throw new Error(`the code tree could not be fetched: ${r.error}`)
     }
-    const report = await runEval({
+    const report = await (claims ? runClaims : runEval)({
       cfg: evalCfg,
       model: createModel(evalCfg),
       onResult: (r) => log({ event: r.pass ? 'pass' : 'FAIL', scenario: r.name, outcome: r.outcome, tokens: r.tokens, seconds: r.seconds, wrong: r.wrong }),
     })
-    if (args[0]) writeFileSync(args[0], JSON.stringify(report, null, 2))
+    if (file) writeFileSync(file, JSON.stringify(report, null, 2))
     const { results, ...summary } = report
     out(summary)
     if (summary.passed < summary.of) process.exitCode = 1
