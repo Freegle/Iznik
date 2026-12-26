@@ -28,7 +28,7 @@ use App\Models\Membership;
 use App\Models\User;
 use App\Services\ContentCheckService;
 use App\Services\MessageSpatialService;
-use App\Support\GreatCircle;
+use App\Support\LocationBlur;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -72,8 +72,6 @@ class ExpandService
 
     private const SRID = 3857;
 
-    /** Metres to blur a poster's origin before it drives the reach (matches Utils::BLUR_USER). */
-    private const BLUR_USER = 400;
 
     /** Maintains the sandwich-bounds columns alongside every polygon write. */
     private ReachBoundsService $bounds;
@@ -1309,22 +1307,23 @@ class ExpandService
         // ── Phase 1: compute reach schedules CONCURRENTLY, deduped by blurred origin ──
         //
         // computeSchedule is a deterministic function of the blurred origin (and config), so
-        // posts sharing a blurred origin (e.g. the same postcode centroid - measured ~2.6x on
-        // prod) need the routing server hit only ONCE. We blur every post, collapse to the set
+        // posts sharing a blurred origin (one member's posts from one place, about half of all posts
+        // on prod) need the routing server hit only ONCE. We blur every post, collapse to the set
         // of DISTINCT origins, and fan those out across the routing server with Http::pool (one
         // Dijkstra per request, CPU-bound on the routing host - cap the fan-out near its core
         // count). This is the only parallelised part; the DB writes below stay strictly serial.
         //
-        // Blur (~400m, BLUR_USER) keeps the reach no more precise than the location Freegle
+        // Blur (LocationBlur, a few hundred metres) keeps the reach no more precise than the location Freegle
         // already exposes elsewhere, so the reach polygon is not a location oracle (#privacy);
-        // it is deterministic per location, which is exactly what makes the de-dup exact.
+        // it is the same for a poster and place every time, which is what makes the de-dup exact.
+        $posters = DB::table('messages')->whereIn('id', array_map(fn ($r) => (int) $r->msgid, $rows))->pluck('fromuser', 'id');
         $blurredByRow = [];   // row index => ['lat'=>, 'lng'=>]
         $distinctOrigins = []; // "lat,lng" => ['lat'=>, 'lng'=>]
         foreach ($rows as $i => $row) {
             if ($row->arrival === null) {
                 continue; // handled (with the warning) in Phase 2
             }
-            [$lat, $lng] = $this->blurOrigin((float) $row->lat, (float) $row->lng);
+            [$lat, $lng] = LocationBlur::point((int) ($posters[$row->msgid] ?? 0), (float) $row->lat, (float) $row->lng);
             $blurredByRow[$i] = ['lat' => $lat, 'lng' => $lng, 'key' => $lat . ',' . $lng];
             $distinctOrigins[$lat . ',' . $lng] = ['lat' => $lat, 'lng' => $lng];
         }
@@ -1354,7 +1353,7 @@ class ExpandService
         // already has a real computed reach, copy its schedule rather than hit the routing server
         // again. This covers "same user posting again from home" and any co-located posts; on the
         // same-origin batch (many posts share a postcode/home) it removes the bulk of routing calls.
-        // Exact because blurOrigin quantises to 4dp and only the blurred origin + global config feed
+        // Exact because LocationBlur quantises to 4dp and only the blurred origin + global config feed
         // the schedule. If that config (curve/max_minutes/extent) ever changes, set
         // freegle.ripple.reuse_reach=false to disable if stale reuse is ever suspected.
         if (config('freegle.ripple.reuse_reach', true) && !empty($distinctOrigins)) {
@@ -1474,9 +1473,9 @@ class ExpandService
                     // The blurred origin can snap to a DISCONNECTED routing node (a driveway stub
                     // or isolated segment) whose drive-isochrone reaches almost nothing, so the
                     // schedule comes back empty -> the post is skipped on EVERY run and never
-                    // ripples. Because blurOrigin is deterministic this is permanent: ~16% of live
+                    // ripples. Because the blur is the same every time this is permanent: ~16% of live
                     // candidates were stranded this way. Fall back to the post's RAW origin, which
-                    // is geocoded onto the connected road network. A ~400m blur is imperceptible
+                    // is geocoded onto the connected road network. A blur of a few hundred metres is imperceptible
                     // against a 30-min drive isochrone (the innermost tick is already km-scale), so
                     // this does not meaningfully reduce origin privacy - it only rescues the posts
                     // the blur would otherwise lose. Costs one extra routing call per stranded post.
@@ -3215,29 +3214,6 @@ class ExpandService
         }
 
         return $bytes;
-    }
-
-    /**
-     * Blur a poster's origin by ~400m (BLUR_USER) before it drives the reach polygon, so the
-     * reach is no more precise than the location Freegle exposes elsewhere. Same algorithm and
-     * geodesic engine (App\Support\GreatCircle) as the legacy V1 PHP Utils::blur / Go utils.Blur:
-     * a deterministic, location-derived direction (so the reach doesn't jitter across recomputes)
-     * and a final 4-dp round.
-     *
-     * @return array{0:float,1:float} [lat, lng]
-     */
-    private function blurOrigin(float $lat, float $lng): array
-    {
-        // Guard against invalid stored coordinates so GreatCircle can't yield NaN.
-        if ($lat > 90 || $lat < -90 || $lng > 180 || $lng < -180) {
-            $lat = 53.945;  // centre of Britain (Dunsop Bridge), as utils.Blur falls back to
-            $lng = -2.5209;
-        }
-
-        $dir = ($lat * 1000 + $lng * 1000) % 360;            // deterministic per location (V1 parity)
-        $pos = GreatCircle::getPositionByDistance(self::BLUR_USER, $dir, $lat, $lng);
-
-        return [round($pos['lat'], 4), round($pos['lng'], 4)];
     }
 
     private function inActiveHours(): bool

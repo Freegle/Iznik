@@ -881,7 +881,7 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 				}
 
 				// Protect anonymity of poster a bit.
-				message.Lat, message.Lng = roadblur.RoadBlur(message.Lat, message.Lng, utils.BLUR_USER)
+				message.Lat, message.Lng = utils.ShownPoint(message.Fromuser, message.Lat, message.Lng)
 
 				// source/fromip/fromcountry are mod-only fields.
 				if !isMod {
@@ -1723,15 +1723,9 @@ func GetMessagesForUser(c *fiber.Ctx) error {
 				markExpiredMessages(db, msgs)
 			}
 
-			// One batched routing call resolves every location's road-aware blur.
-			blurCoords := make([][2]float64, 0, len(msgs))
-			for _, r := range msgs {
-				blurCoords = append(blurCoords, [2]float64{float64(r.Lat), float64(r.Lng)})
-			}
-			roadblur.RoadBlurPrewarm(blurCoords, utils.BLUR_USER)
 			for ix, r := range msgs {
 				// Protect anonymity of poster a bit.
-				msgs[ix].Lat, msgs[ix].Lng = roadblur.RoadBlur(r.Lat, r.Lng, utils.BLUR_USER)
+				msgs[ix].Lat, msgs[ix].Lng = utils.ShownPoint(id, r.Lat, r.Lng)
 			}
 
 			return c.JSON(msgs)

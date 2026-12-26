@@ -90,7 +90,7 @@ type reachCandidateRow struct {
 	ReachCells []byte `gorm:"column:reach_cells"`
 }
 
-// blurredDistanceMiles blurs this post's real coordinates (roadblur.RoadBlur, deterministic —
+// blurredDistanceMiles blurs this post's real coordinates (utils.ShownPoint, deterministic —
 // the same post always yields the same blurred point, and the SAME point the full message
 // record exposes, so the feed summary and the card badge can never disagree) and returns the
 // great-circle distance from the viewer to that BLURRED point, in miles, alongside the blurred
@@ -100,7 +100,7 @@ type reachCandidateRow struct {
 // about which posts are within a given limit — a real bug class this replaces (two
 // independently-written distance calcs drifting at the boundary).
 func (r reachCandidateRow) blurredDistanceMiles(viewerLat, viewerLng float64) (blurLat, blurLng, distanceMiles float64) {
-	blurLat, blurLng = roadblur.RoadBlur(r.Lat, r.Lng, utils.BLUR_USER)
+	blurLat, blurLng = utils.ShownPoint(r.Fromuser, r.Lat, r.Lng)
 	distanceMiles = utils.Haversine(viewerLat, viewerLng, blurLat, blurLng)
 	return
 }
@@ -286,7 +286,7 @@ func filterProbed(cands []reachCandidateRow, probe *reachProbe) []reachCandidate
 func reachCandidatePoints(db *gorm.DB, myid uint64, latlng utils.LatLng, f browsecount.Filter) []reachCandidateRow {
 	var candidates []reachCandidateRow
 	query, probe := reachCandidateQuery(db, myid, latlng, true)
-	sel := "ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id"
+	sel := "ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id, m.fromuser AS fromuser"
 	if probe != nil {
 		sel += ", " + rippling.ReachCellsExpr(db) + " AS reach_cells"
 	}
@@ -501,13 +501,6 @@ func Messages(c *fiber.Ctx) error {
 		// `unseen`), so unseenOnly is false; nearbyCount uses the same helper with
 		// unseenOnly=true so the two can never disagree on what "in reach" means.
 		reachCands := fetchReachCandidates(db, myid, latlng, false)
-		// One batched routing call resolves every candidate's road-aware blur;
-		// the per-row calls inside toSummary are then cache hits.
-		blurCoords := make([][2]float64, 0, len(reachCands))
-		for _, cand := range reachCands {
-			blurCoords = append(blurCoords, [2]float64{float64(cand.Lat), float64(cand.Lng)})
-		}
-		roadblur.RoadBlurPrewarm(blurCoords, utils.BLUR_USER)
 		// Road drive metrics for the whole feed in ONE routing call, BEFORE
 		// summarising: the relevance score's close term uses the drive time
 		// (the reference formula), and the same values are stamped on each
@@ -774,11 +767,6 @@ func myGroupsMessages(c *fiber.Ctx, db *gorm.DB, myid uint64) error {
 			viewerLat, viewerLng := float64(latlng.Lat), float64(latlng.Lng)
 			weights := LoadScoreWeights()
 			env := LoadScoreEnv()
-			blurCoords := make([][2]float64, 0, len(candidates))
-			for _, cand := range candidates {
-				blurCoords = append(blurCoords, [2]float64{float64(cand.Lat), float64(cand.Lng)})
-			}
-			roadblur.RoadBlurPrewarm(blurCoords, utils.BLUR_USER)
 			// Metrics BEFORE summarising, exactly as the nearby arm: the close
 			// term scores by drive time when known, and the summaries carry the
 			// same numbers the client filters and sorts by.
@@ -798,9 +786,8 @@ func myGroupsMessages(c *fiber.Ctx, db *gorm.DB, myid uint64) error {
 			// No known location: distance/score can't be measured, so keep the prior behaviour
 			// (blurred coords, Distance/Score left at zero). The distance slider is hidden
 			// client-side without a location, so nothing here depends on Distance.
-			prewarmCandidateBlur(candidates)
 			for _, cand := range candidates {
-				blurLat, blurLng := roadblur.RoadBlur(cand.Lat, cand.Lng, utils.BLUR_USER)
+				blurLat, blurLng := utils.ShownPoint(cand.Fromuser, cand.Lat, cand.Lng)
 				res = append(res, message.MessageSummary{
 					ID:           cand.ID,
 					Successful:   cand.Successful,
@@ -924,7 +911,8 @@ func myGroupsCount(db *gorm.DB, myid uint64, maxDistanceMiles float64, maxMinute
 	var candidates []reachCandidateRow
 	memberFilter, memberArgs := message.ApprovedInMyGroups(db, "ms.msgid", myid)
 	narrow(db.Table("messages_spatial ms"), f).
-		Select("ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id").
+		Select("ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id, m.fromuser AS fromuser").
+		Joins("INNER JOIN messages m ON m.id = ms.msgid").
 		Joins("LEFT JOIN messages_likes ml ON ml.msgid = ms.msgid AND ml.userid = ? AND ml.type = ?", myid, utils.MESSAGE_LIKES_VIEW).
 		Where("ms.successful = 0 AND ml.msgid IS NULL AND ms.id > "+
 			strconv.FormatUint(browseClearedWatermark(db, myid), 10)+" AND "+memberFilter+
@@ -1089,7 +1077,6 @@ func resolveMaxMinutes(c *fiber.Ctx, db *gorm.DB, myid uint64) float64 {
 // feed's routing client and circuit breaker — a routing outage degrades every post to the
 // crow rule, never an error.
 func countWithinBudget(cands []reachCandidateRow, viewerLat, viewerLng, maxDistanceMiles, maxMinutes float64) uint64 {
-	prewarmCandidateBlur(cands)
 
 	type blurredPoint struct {
 		lat, lng, crow float64
@@ -1247,7 +1234,7 @@ func nearbyCount(myid uint64, maxDistanceMiles float64, maxMinutes float64, f br
 			return 0, nil
 		}
 		narrow(reachCandidateQueryFromIDs(db, myid, latlng, spatialIn, spatialPartial, ringAdmitted), f).
-			Select("ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id").
+			Select("ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id, m.fromuser AS fromuser").
 			Scan(&cands)
 	} else {
 		cands = reachCandidatePoints(db, myid, latlng, f)
@@ -1255,17 +1242,6 @@ func nearbyCount(myid uint64, maxDistanceMiles float64, maxMinutes float64, f br
 
 	viewerLat, viewerLng := float64(latlng.Lat), float64(latlng.Lng)
 	return countWithinBudget(cands, viewerLat, viewerLng, maxDistanceMiles, maxMinutes), nil
-}
-
-// prewarmCandidateBlur resolves every candidate's road-aware blur in one
-// batched routing call, so per-row blurredDistanceMiles calls are cache hits
-// instead of one network round trip each.
-func prewarmCandidateBlur(cands []reachCandidateRow) {
-	coords := make([][2]float64, 0, len(cands))
-	for _, c := range cands {
-		coords = append(coords, [2]float64{float64(c.Lat), float64(c.Lng)})
-	}
-	roadblur.RoadBlurPrewarm(coords, utils.BLUR_USER)
 }
 
 // addSummaryRoadMetrics delegates to message.AddSummaryRoadMetrics — the definition moved

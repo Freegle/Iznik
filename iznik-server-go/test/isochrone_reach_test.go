@@ -160,8 +160,8 @@ func TestNearbyCountDistanceLimit(t *testing.T) {
 	db.Exec("UPDATE users SET settings = JSON_SET(COALESCE(settings,'{}'), '$.mylocation', "+
 		"JSON_OBJECT('lat', 51.5, 'lng', -0.1)) WHERE id = ?", viewerID)
 
-	// 'near': origin == viewer -> blurred distance is a small fraction of a mile (BLUR_USER is
-	// only 400m).
+	// 'near': origin == viewer -> blurred distance is a small fraction of a mile (at most
+	// 600m).
 	db.Exec("INSERT INTO rippling_reach (msgid, lat, lng, polygon_cells, outer_bound, status) VALUES (?, 51.5, -0.1, ?, "+
 		"ST_Envelope(ST_GeomFromText('POLYGON((-0.2 51.4, 0.0 51.4, 0.0 51.6, -0.2 51.6, -0.2 51.4))', 3857)), 'expanding') "+
 		"ON DUPLICATE KEY UPDATE polygon_cells = VALUES(polygon_cells)", near, mustRasterize(t, "POLYGON((-0.2 51.4, 0.0 51.4, 0.0 51.6, -0.2 51.6, -0.2 51.4))"))

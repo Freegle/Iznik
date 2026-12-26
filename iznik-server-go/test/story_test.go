@@ -480,6 +480,14 @@ func TestPatchStoryMakesPublic(t *testing.T) {
 	var nfCount int64
 	db.Raw("SELECT COUNT(*) FROM newsfeed WHERE type = 'Story' AND storyid = ? AND userid = ?", storyID, ownerID).Scan(&nfCount)
 	assert.Equal(t, int64(1), nfCount, "Expected a newsfeed entry to be created when story becomes reviewed+public")
+
+	// It is kept at the member's shown point, like anything else in ChitChat.
+	var home, at struct{ Lat, Lng float64 }
+	db.Raw("SELECT l.lat, l.lng FROM users u JOIN locations l ON l.id = u.lastlocation WHERE u.id = ?", ownerID).Scan(&home)
+	db.Raw("SELECT ST_Y(position) AS lat, ST_X(position) AS lng FROM newsfeed WHERE type = 'Story' AND storyid = ?", storyID).Scan(&at)
+	wantLat, wantLng := utils.ShownPoint(ownerID, home.Lat, home.Lng)
+	assert.InDelta(t, wantLat, at.Lat, 1e-6)
+	assert.InDelta(t, wantLng, at.Lng, 1e-6)
 }
 
 func TestPatchStoryMakesPublicNotFromNewsfeed(t *testing.T) {

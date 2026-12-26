@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-26
 covers:
   - iznik-batch/app/Services/Ripple/**
   - iznik-batch/tests/Unit/Services/Ripple/ResumedReachTest.php
@@ -438,7 +438,7 @@ returns an `ok` flag; and `nearbyCount` answers 503 on `!ok` and caches nothing,
 client keeps the number it has. A routing server with no reach engine at all (no `REACH_DIR`:
 dev, CI) answers every reach endpoint 501, which apiv2 treats as answered-with-nothing and fails
 open on - only a configured engine's 503 is retried and then refused. The shared routing breaker
-(`roadblur.MarkRoutingFailureFor`) opens only on a server fault (5xx other than 501/503): blur,
+(`roadblur.MarkRoutingFailureFor`) opens only on a server fault (5xx other than 501/503):
 drive-metrics, leaves and labels all apply that one rule, because a 503 from drive-metrics in an
 engine-less environment used to open it and the badge then refused for 30 seconds after every feed load. The feed keeps its degraded empty page on the same failure
 (the client's in-flight guard cannot recover from a rejected fetch until reload).
@@ -703,7 +703,7 @@ ever leave the server.
 `iznik-routing-go/reachable_groups.go` drives off that table's spatial index and joins
 outwards, so a member with no row there is invisible to targeting whatever their postcode
 says. That table is a cache, refreshed nightly by `users:update-approx-locs`
-(`UserApproxLocService`), holding one ~400m-blurred point per member active in the last six
+(`UserApproxLocService`), holding one blurred point (a few hundred metres away) per member active in the last six
 months. Nothing else notices when the refresh stops: reach still computes, still looks
 plausible, and just quietly stops seeing newer members. It went unwritten from V1's removal
 until 2026-08-10, by which point 38,325 of 112,548 active members (34%) had no row. If reach
@@ -1863,7 +1863,7 @@ Measured on eight real isochrones (2026-08-25): 640 containment probes, 88 diffe
 beyond a cell, exterior 0/80. The 87 are `ST_Contains` excluding a point lying ON the
 boundary while the grid includes the cell whose centre is inside; the one is the opposite
 direction, so the grid does occasionally miss a point the polygon covered - by eight
-metres, against a 33m lattice and the ~400m of location blur every origin carries. Reach
+metres, against a 33m lattice and the few hundred metres every origin is moved. Reach
 radius worst 0.63%. Traced coverage identical on all eight. Group intersects/within agreed
 15/15 both ways. And the clip - `ST_Difference` then rasterise against grid `Subtract` -
 came out with **zero** cells of symmetric difference, so the two implementations of the

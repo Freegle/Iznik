@@ -34,6 +34,7 @@ class ExpandServiceTest extends TestCase
         parent::setUp();
         // Rippling is OFF by default (ships dark); enable it so the engine actually does work here.
         config(['freegle.ripple.enabled' => true]);
+        config(['freegle.location_blur_key' => 'a key for the tests']);
         // Short, deterministic hazard schedule (3 ticks) + always-active window.
         config(['freegle.ripple.hazard_hours' => [1, 3, 6]]);
         config(['freegle.ripple.active_start_hour' => 0]);
@@ -196,7 +197,8 @@ class ExpandServiceTest extends TestCase
         // but it describes where the post IS, not how far it goes.
         $this->assertSame('dense', $row->density_band);
         $this->assertSame(45.0, (float) $row->max_minutes_cap);
-        $this->assertEqualsWithDelta(1.0, (float) $row->density_radius_miles, 0.05);
+        // Measured from the blurred origin, which is up to 600 metres from the post.
+        $this->assertEqualsWithDelta(1.0, (float) $row->density_radius_miles, 0.4);
     }
 
     public function test_a_countryside_post_ripples_to_the_ceiling_too(): void
@@ -442,7 +444,7 @@ class ExpandServiceTest extends TestCase
     }
 
     /**
-     * BUG FIX: blurOrigin can snap a post's origin onto a DISCONNECTED routing node (a driveway
+     * BUG FIX: the blur can snap a post's origin onto a DISCONNECTED routing node (a driveway
      * stub / isolated segment) whose drive-isochrone reaches almost nothing, so the blurred origin
      * returns an EMPTY schedule and the post is skipped on EVERY run. Because the blur is
      * deterministic this is permanent - ~16% of live candidates were stranded this way. initialiseNew
@@ -3271,9 +3273,10 @@ class ExpandServiceTest extends TestCase
     {
         $this->fakeRouting(3);
 
-        // Two posts at the SAME origin -> one blurred origin -> one routing call.
+        // Two posts by one member at the SAME origin -> one blurred origin -> one routing call.
         $a = $this->seedSpatialPost(now()->subMinutes(30), 51.5, -0.1);
         $b = $this->seedSpatialPost(now()->subMinutes(30), 51.5, -0.1);
+        DB::table('messages')->where('id', $b)->update(['fromuser' => DB::table('messages')->where('id', $a)->value('fromuser')]);
         // A third at a DIFFERENT origin -> a second routing call.
         $c = $this->seedSpatialPost(now()->subMinutes(30), 52.2, -1.5);
 

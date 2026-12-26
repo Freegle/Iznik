@@ -11,7 +11,6 @@ import (
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/message"
-	"github.com/freegle/iznik-server-go/roadblur"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
 )
@@ -93,7 +92,7 @@ func TestSearchByMsgID_BlursThePostersLocation(t *testing.T) {
 
 	if assert.Len(t, results, 1) {
 		// Every other read surface blurs the poster's location to protect their anonymity.
-		wantLat, wantLng := roadblur.RoadBlur(rawLat, rawLng, utils.BLUR_USER)
+		wantLat, wantLng := utils.ShownPoint(userID, rawLat, rawLng)
 		assert.InDelta(t, wantLat, results[0].Lat, 0.0001, "the id search should return the blurred latitude")
 		assert.InDelta(t, wantLng, results[0].Lng, 0.0001, "the id search should return the blurred longitude")
 		assert.False(t, results[0].Lat == rawLat && results[0].Lng == rawLng,

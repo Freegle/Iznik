@@ -5,7 +5,7 @@ namespace Tests\Unit\Services;
 use App\Models\Group;
 use App\Models\User;
 use App\Services\UserApproxLocService;
-use App\Support\GreatCircle;
+use App\Support\LocationBlur;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -24,6 +24,7 @@ class UserApproxLocServiceTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['freegle.location_blur_key' => 'a key for the tests']);
         $this->service = new UserApproxLocService();
         $this->group = $this->createTestGroup();
     }
@@ -91,7 +92,7 @@ class UserApproxLocServiceTest extends TestCase
 
         $row = $this->row($user);
         $this->assertNotNull($row);
-        [$expectedLat, $expectedLng] = $this->blurred(53.4084, -2.9916);
+        [$expectedLat, $expectedLng] = LocationBlur::point($user->id, 53.4084, -2.9916);
         $this->assertEquals($expectedLat, (float) $row->lat);
         $this->assertEquals($expectedLng, (float) $row->lng);
     }
@@ -105,7 +106,7 @@ class UserApproxLocServiceTest extends TestCase
 
         $this->service->updateLocations();
 
-        [$expectedLat, $expectedLng] = $this->blurred(51.5010, -0.1416);
+        [$expectedLat, $expectedLng] = LocationBlur::point($user->id, 51.5010, -0.1416);
         $row = $this->row($user);
         $this->assertEquals($expectedLat, (float) $row->lat);
         $this->assertEquals($expectedLng, (float) $row->lng);
@@ -121,7 +122,7 @@ class UserApproxLocServiceTest extends TestCase
 
         $this->service->updateLocations();
 
-        [$expectedLat, $expectedLng] = $this->blurred(53.4084, -2.9916);
+        [$expectedLat, $expectedLng] = LocationBlur::point($user->id, 53.4084, -2.9916);
         $row = $this->row($user);
         $this->assertEquals($expectedLat, (float) $row->lat);
         $this->assertEquals($expectedLng, (float) $row->lng);
@@ -136,7 +137,7 @@ class UserApproxLocServiceTest extends TestCase
 
         $this->service->updateLocations();
 
-        [$expectedLat, $expectedLng] = $this->blurred(53.4084, -2.9916);
+        [$expectedLat, $expectedLng] = LocationBlur::point($user->id, 53.4084, -2.9916);
         $row = $this->row($user);
         $this->assertNotNull($row);
         $this->assertEquals($expectedLat, (float) $row->lat);
@@ -260,13 +261,13 @@ class UserApproxLocServiceTest extends TestCase
         $this->service->updateLocations();
 
         $this->assertEquals(1, DB::table('users_approxlocs')->where('userid', $user->id)->count());
-        [$expectedLat] = $this->blurred(53.4084, -2.9916);
+        [$expectedLat] = LocationBlur::point($user->id, 53.4084, -2.9916);
         $this->assertEquals($expectedLat, (float) $this->row($user)->lat);
     }
 
-    // --- Blur parity with V1 Utils::blur ---
+    // --- Blur ---
 
-    public function test_blur_offsets_the_point_by_about_400_metres(): void
+    public function test_blur_offsets_the_point_by_between_200_and_600_metres(): void
     {
         $user = $this->activeMember();
         $this->setMyLocation($user, ['lat' => 51.5010, 'lng' => -0.1416]);
@@ -275,8 +276,8 @@ class UserApproxLocServiceTest extends TestCase
 
         $row = $this->row($user);
         $metres = $this->distanceMetres(51.5010, -0.1416, (float) $row->lat, (float) $row->lng);
-        $this->assertGreaterThan(350, $metres);
-        $this->assertLessThan(450, $metres);
+        $this->assertGreaterThan(190, $metres);
+        $this->assertLessThan(610, $metres);
     }
 
     public function test_blur_is_deterministic_so_the_point_does_not_jitter(): void
@@ -372,20 +373,6 @@ class UserApproxLocServiceTest extends TestCase
     }
 
     // --- Helpers ---
-
-    /**
-     * The expected blurred point, derived the V1 way: deterministic direction from the raw
-     * coordinates, 400 m along a great circle, rounded to 4 dp.
-     *
-     * @return array{0:float,1:float}
-     */
-    private function blurred(float $lat, float $lng): array
-    {
-        $dir = ($lat * 1000 + $lng * 1000) % 360;
-        $pos = GreatCircle::getPositionByDistance(UserApproxLocService::BLUR_USER, $dir, $lat, $lng);
-
-        return [round($pos['lat'], 4), round($pos['lng'], 4)];
-    }
 
     private function distanceMetres(float $lat1, float $lng1, float $lat2, float $lng2): float
     {

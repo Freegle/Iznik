@@ -27,7 +27,6 @@ import (
 	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/reachqueue"
 	"github.com/freegle/iznik-server-go/rippling"
-	"github.com/freegle/iznik-server-go/roadblur"
 	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
 	"github.com/freegle/iznik-server-go/sso"
 	"github.com/freegle/iznik-server-go/utils"
@@ -819,7 +818,7 @@ func GetUserById(id uint64, myid uint64) User {
 		latlng := GetLatLng(id)
 
 		if (latlng.Lat != 0) || (latlng.Lng != 0) {
-			lat, lng = roadblur.RoadBlur((float64)(latlng.Lat), (float64)(latlng.Lng), utils.BLUR_USER)
+			lat, lng = utils.ShownPoint(id, (float64)(latlng.Lat), (float64)(latlng.Lng))
 		}
 	}()
 

@@ -13,7 +13,6 @@ import (
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/message"
-	"github.com/freegle/iznik-server-go/roadblur"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -101,7 +100,7 @@ func TestSearchModeratedByMsgID_OwnersAndSupportToo(t *testing.T) {
 func TestSearchModeratedByMsgID_BlursThePostersLocation(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("searchModBlur")
-	groupID, _, msgID := withdrawnPost(t, prefix)
+	groupID, userID, msgID := withdrawnPost(t, prefix)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
 	const rawLat, rawLng = 55.95, -3.19
@@ -109,7 +108,7 @@ func TestSearchModeratedByMsgID_BlursThePostersLocation(t *testing.T) {
 
 	results := message.SearchModeratedByMsgID(db, modID, msgID, nil)
 	if assert.Len(t, results, 1) {
-		wantLat, wantLng := roadblur.RoadBlur(rawLat, rawLng, utils.BLUR_USER)
+		wantLat, wantLng := utils.ShownPoint(userID, rawLat, rawLng)
 		assert.InDelta(t, wantLat, results[0].Lat, 0.0001, "the id search returns the blurred latitude")
 		assert.InDelta(t, wantLng, results[0].Lng, 0.0001, "the id search returns the blurred longitude")
 		assert.False(t, results[0].Lat == rawLat && results[0].Lng == rawLng,
