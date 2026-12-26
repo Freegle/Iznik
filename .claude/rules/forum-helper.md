@@ -23,6 +23,10 @@ dropped.
 (`iznik-server-go/forumreply/testdata/` and `discourse-frontline/test/fixtures/`), and each suite
 runs every case. Change a rule by adding cases to both copies first, then make both sides pass.
 
+A rule that is loosened goes live on the API first. The service takes a refused deposit as final, so a
+new service with an old API loses each such reply after paying for it, and only its log says so. A rule
+that is tightened goes live on the service first.
+
 JavaScript and Go disagree in ways that matter here: Go's regular expressions have no lookahead,
 its `\s` matches ASCII spaces only, and `url.Parse` and `new URL` give different answers for a bad
 percent escape or a control character. A rule written as one regular expression drifted between

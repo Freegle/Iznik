@@ -210,7 +210,7 @@ test('a reply a volunteer discarded is shown to the model the next time the thre
   const shown = h.model.calls[1].user
   assert.doesNotMatch(shown, /already waiting/)
   assert.match(shown, /A volunteer discarded a reply you suggested earlier in this thread, answering post 1:/)
-  assert.ok(shown.includes(first.body), 'the discarded text is shown')
+  assert.ok(shown.includes(first.body.replace('@', '@ ')), 'the discarded text is shown')
   assert.deepEqual([h.suggestions()[0].state, h.suggestions()[0].reason], ['withdrawn', 'Freegle: Discarded'])
   assert.equal(h.pipeline && sink.deposits.length, 2, 'the first deposit and the one that asks what became of it')
 })

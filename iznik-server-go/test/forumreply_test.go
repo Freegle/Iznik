@@ -48,6 +48,7 @@ type fakeTopic struct {
 	closed, archived bool
 	highest          int
 	posts            []fakePost
+	people           []string // who else has posted, as the forum lists them beside the posts
 	// lastPosted is when the topic's newest post was made. Zero says just now.
 	lastPosted time.Time
 }
@@ -110,8 +111,13 @@ func newFakeForumHelper(t *testing.T) (*fakeForumHelper, *httptest.Server) {
 			if lastPosted.IsZero() {
 				lastPosted = time.Now()
 			}
+			participants := []map[string]string{}
+			for _, name := range tp.people {
+				participants = append(participants, map[string]string{"username": name})
+			}
 			json.NewEncoder(w).Encode(map[string]interface{}{
-				"closed": tp.closed, "archived": tp.archived, "highest_post_number": tp.highest,
+				"details": map[string]interface{}{"participants": participants},
+				"closed":  tp.closed, "archived": tp.archived, "highest_post_number": tp.highest,
 				"last_posted_at": lastPosted.UTC().Format(time.RFC3339Nano),
 				"post_stream":    map[string]interface{}{"posts": tp.posts},
 			})
@@ -522,6 +528,76 @@ func TestForumReplyDepositValidation(t *testing.T) {
 	var n int64
 	database.DBConn.Raw("SELECT COUNT(*) FROM forum_reply_suggestions WHERE topicid = ?", topic).Scan(&n)
 	assert.EqualValues(t, 1, n)
+}
+
+func TestForumReplyDepositMayTagWhoeverHasPosted(t *testing.T) {
+	newFakeForumHelper(t)
+	topic, post := frIDs()
+	frCleanupTopic(t, topic)
+	deposit := func(text string, people interface{}) (int, string) {
+		over := map[string]interface{}{"suggestion": text}
+		if people != nil {
+			over["people"] = people
+		}
+		code, _, raw := frCall(t, "POST", "/api/forumreply", "", frKey, frDeposit(topic, post, over))
+		return code, raw
+	}
+
+	// The writer can always be tagged, whether or not the helper says who else has posted.
+	code, raw := deposit("@some_poster, which post was it?", nil)
+	assert.Equal(t, 200, code, raw)
+	code, raw = deposit("@Some_Poster, that is under Settings. @Jax, which community is yours?", []string{"Jax", "not a name"})
+	assert.Equal(t, 200, code, raw)
+
+	for _, text := range []string{"@Jax, which post was it?", "@Some_Poster and @moderators, can you look?", "@not, which post was it?"} {
+		code, raw = deposit(text, []string{"not a name"})
+		assert.Equal(t, 400, code, text)
+		assert.Contains(t, raw, "suggestion", text)
+	}
+
+	// A fault goes to nobody, so it tags nobody.
+	code, _, raw = frCall(t, "POST", "/api/forumreply", "", frKey, frDeposit(topic, post, map[string]interface{}{
+		"kind": "Fault", "suggestion": "@Some_Poster says the merge was refused. Why?", "people": []string{"Some_Poster"}}))
+	assert.Equal(t, 400, code, raw)
+}
+
+func TestForumReplySendMayTagWhoeverHasPosted(t *testing.T) {
+	s := newSendFixture(t, map[string]interface{}{"suggestion": "@Some_Poster, see above. @Early_Bird, which post was it?"}, 3)
+	s.f.editTopic(s.topic, func(tp *fakeTopic) {
+		tp.posts = []fakePost{{ID: 1, Username: "Late_Comer", Number: 3}}
+		tp.people = []string{"In_The_Middle"}
+	})
+
+	// A group, or somebody who has not posted, is refused and nothing is posted.
+	for _, name := range []string{"moderators", "Somebody_Else", "here"} {
+		_, body, raw := s.send(t, map[string]interface{}{"text": "@Some_Poster and @" + name + ", can you look?"})
+		assert.Equal(t, "text-refused", body["reason"], raw)
+		assert.Contains(t, body["message"], "@"+name)
+	}
+	assert.Zero(t, s.f.postedCount())
+	assert.Equal(t, "Pending", frRow(t, s.id)["status"])
+
+	// When the topic cannot be checked, only the writer and those the suggestion tagged are known.
+	s.f.failTopic(true)
+	_, body, _ := s.send(t, map[string]interface{}{"text": "@Late_Comer, can you look?", "force": true})
+	assert.Equal(t, "text-refused", body["reason"])
+	assert.Zero(t, s.f.postedCount())
+	s.f.failTopic(false)
+
+	// A volunteer may tag anybody the forum shows in the topic, and an address is not a tag.
+	text := "@Late_Comer, @in_the_middle, @Early_Bird and @Some_Poster, please write to support@ilovefreegle.org."
+	_, body, raw := s.send(t, map[string]interface{}{"text": text})
+	assert.Equal(t, true, body["sent"], raw)
+	require.Equal(t, 1, s.f.postedCount())
+	assert.Contains(t, s.f.postedAt(0).body["raw"], text)
+}
+
+func TestForumReplySendAnywayKeepsTheTagsOfTheSuggestion(t *testing.T) {
+	s := newSendFixture(t, map[string]interface{}{"suggestion": "@Some_Poster, see above. @Early_Bird, which post was it?"}, 3)
+	s.f.failTopic(true)
+	_, body, raw := s.send(t, map[string]interface{}{"force": true})
+	assert.Equal(t, true, body["sent"], raw)
+	assert.Equal(t, 1, s.f.postedCount())
 }
 
 func TestForumReplyDepositClipsAndCleans(t *testing.T) {

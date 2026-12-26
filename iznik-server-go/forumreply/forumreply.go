@@ -188,7 +188,8 @@ type DecideRequest struct {
 	Newposts uint64 `json:"newposts"`
 }
 
-// DepositRequest is the body of POST /forumreply. Authorforumid is the writer's user id on the forum.
+// DepositRequest is the body of POST /forumreply. Authorforumid is the writer's user id on the forum. People
+// are the forum names of those who have posted in the topic, whom the suggestion may tag as well as Author.
 type DepositRequest struct {
 	Topicid        int64    `json:"topicid"`
 	Postid         int64    `json:"postid"`
@@ -203,6 +204,7 @@ type DepositRequest struct {
 	Quote          string   `json:"quote"`
 	Kind           string   `json:"kind"`
 	Suggestion     string   `json:"suggestion"`
+	People         []string `json:"people"`
 	Notes          string   `json:"notes"`
 	Sources        []Source `json:"sources"`
 	Warnings       []string `json:"warnings"`
@@ -616,6 +618,7 @@ type topicState struct {
 	highest      uint64
 	helperPostID uint64 // the helper's own newest post after the suggestion's last post, 0 when none
 	lastPosted   time.Time
+	people       []string // the forum names of those who have posted in the topic
 }
 
 type forumPost struct {
@@ -683,6 +686,11 @@ func checkTopic(row *Suggestion) (topicState, bool) {
 		PostStream        struct {
 			Posts []forumPost `json:"posts"`
 		} `json:"post_stream"`
+		Details struct {
+			Participants []struct {
+				Username string `json:"username"`
+			} `json:"participants"`
+		} `json:"details"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil || json.Unmarshal(raw, &body) != nil {
@@ -692,7 +700,11 @@ func checkTopic(row *Suggestion) (topicState, bool) {
 	st.closed, st.archived, st.highest = body.Closed, body.Archived, body.HighestPostNumber
 	st.lastPosted, _ = time.Parse(time.RFC3339Nano, body.LastPostedAt)
 	helper := os.Getenv("DISCOURSE_HELPER_USERNAME")
+	for _, p := range body.Details.Participants {
+		st.people = append(st.people, p.Username)
+	}
 	for _, p := range body.PostStream.Posts {
+		st.people = append(st.people, p.Username)
 		if row.DecidedAt == nil || !strings.EqualFold(p.Username, helper) || p.PostNumber <= lastpostnumber || p.ID <= st.helperPostID {
 			continue
 		}
@@ -730,7 +742,11 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 	if text == "" {
 		text = NormaliseReplyText(row.Suggestion)
 	}
-	if good, why := CheckReplyText(text, row.Authorteam, forumHost(), supportAddr()); !good {
+	// Who the text tags is judged once the forum has said who is in the topic. The suggestion's own tags were
+	// judged when it was stored.
+	tagged := TagsIn(text)
+	people := append([]string{row.Author}, TagsIn(row.Suggestion)...)
+	if good, why := CheckReplyText(text, row.Authorteam, tagged, forumHost(), supportAddr()); !good {
 		return c.JSON(ok(fiber.Map{"sent": false, "reason": "text-refused", "message": why}))
 	}
 
@@ -788,6 +804,10 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 				return c.JSON(ok(fiber.Map{"sent": false, "reason": "overtaken", "newposts": newposts}))
 			}
 		}
+	}
+
+	if name, unknown := UnknownTag(tagged, append(people, st.people...)); unknown {
+		return c.JSON(ok(fiber.Map{"sent": false, "reason": "text-refused", "message": strangerTagged(name)}))
 	}
 
 	// Claim the row, so two people pressing Send together cannot both post.
@@ -970,7 +990,20 @@ func Deposit(c *fiber.Ctx) error {
 
 	suggestion := NormaliseReplyText(req.Suggestion)
 	// A fault's question goes to the support side, so the rule that keeps the mailbox from them is not for it.
-	if good, why := CheckReplyText(suggestion, req.Authorteam && !fault, forumHost(), supportAddr()); !good {
+	// Nor does it tag anybody.
+	var people []string
+	if !fault {
+		people = append(people, req.Author)
+		for _, p := range req.People {
+			if len(people) > maxPeople {
+				break
+			}
+			if authorRe.MatchString(p) {
+				people = append(people, p)
+			}
+		}
+	}
+	if good, why := CheckReplyText(suggestion, req.Authorteam && !fault, people, forumHost(), supportAddr()); !good {
 		return badField("suggestion", why)
 	}
 
@@ -1040,6 +1073,9 @@ func Deposit(c *fiber.Ctx) error {
 
 	return c.JSON(ok(fiber.Map{"id": id, "state": state}))
 }
+
+// maxPeople is how many of the topic's writers a deposit may name.
+const maxPeople = 100
 
 // depositAttempts is how many times a deposit tries the insert when it collides with another.
 const depositAttempts = 4

@@ -5,6 +5,7 @@
 // its own, holding the docs index and the thread. The forum is a stand-in, the forum tools
 // answer from that store only, and nothing is deposited.
 
+import { tagsIn } from '../src/checks.mjs'
 import { openDb } from '../src/db.mjs'
 import { ingestDocs } from '../src/kb/index.mjs'
 import { CLAIMS } from './claims.mjs'
@@ -50,6 +51,8 @@ export function judge(expect, got) {
   if (expect.mustMatch && (made || expect.reply === true) && !expect.mustMatch.test(text)) wrong.push(`reply lacks ${expect.mustMatch}`)
   // A draft a hard check dropped never reaches anybody, so only a suggestion is held to this.
   if (expect.mustNotMatch && made && expect.mustNotMatch.test(text)) wrong.push(`reply matches ${expect.mustNotMatch}`)
+  const tags = [...new Set(tagsIn(text))]
+  if (expect.tags && made && [...tags].sort().join() !== [...expect.tags].sort().join()) wrong.push(`tagged ${tags.join(', ') || 'nobody'}, wanted ${expect.tags.join(', ')}`)
   if (expect.foundMatch && !expect.foundMatch.test((got.refused ?? []).flatMap((r) => r.found).join(' '))) wrong.push(`the fact check did not find ${expect.foundMatch}`)
   if (expect.notesNotMatch && expect.notesNotMatch.test(got.notes ?? '')) wrong.push(`notes match ${expect.notesNotMatch}`)
   return wrong

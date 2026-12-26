@@ -17,9 +17,13 @@ const stubs = {
   NoticeMessage,
   ModSupportForumReply: {
     props: ['suggestion', 'cansend'],
-    emits: ['decided', 'ask'],
+    emits: ['decided'],
     template:
-      '<div class="reply" :data-cansend="cansend" @click="$emit(\'decided\', suggestion.id)" @dblclick="$emit(\'ask\', \'Why?\')" @contextmenu="$emit(\'decided\', suggestion.id, true)">{{ suggestion.topictitle }}</div>',
+      '<div class="reply" :data-cansend="cansend">{{ suggestion.topictitle }}</div>',
+  },
+  ExternalLink: {
+    props: ['href'],
+    template: '<a class="ext" :href="href"><slot /></a>',
   },
   'b-spinner': true,
   'b-button': {
@@ -58,6 +62,15 @@ async function render(response) {
   return w
 }
 
+// The card at this place in the list says that it is finished with, and what became of it.
+async function decide(w, n, what = {}) {
+  const card = w.findAllComponents('.reply')[n]
+  card.vm.$emit('decided', card.props('suggestion').id, what)
+  await flushPromises()
+}
+
+const outcome = (w) => w.find('[data-testid="forumreplies-outcome"]')
+
 describe('ModSupportForumReplies', () => {
   beforeEach(() => {
     mockFetch.mockReset()
@@ -81,41 +94,63 @@ describe('ModSupportForumReplies', () => {
       suggestions: [suggestion(2), suggestion(1)],
       pending: 2,
     })
-    await w.findAll('.reply')[0].trigger('contextmenu')
+    await decide(w, 0)
     expect(w.findAll('.reply').map((r) => r.text())).toEqual(['Topic 1'])
     expect(w.emitted('count').at(-1)).toEqual([1])
-    await w.find('.reply').trigger('contextmenu')
+    await decide(w, 0)
     expect(words(w)).toContain('Nothing is waiting.')
+    expect(outcome(w).exists()).toBe(false)
   })
 
-  it('leaves a sent card where it is, so that its link can be followed', async () => {
+  it('takes a sent card off the waiting list, and says so with a link to the reply', async () => {
+    const w = await render({
+      suggestions: [suggestion(2), suggestion(1)],
+      pending: 2,
+    })
+    await decide(w, 1, { sent: true, replyurl: 'https://x.test/p/9' })
+    expect(w.findAll('.reply').map((r) => r.text())).toEqual(['Topic 2'])
+    expect(w.emitted('count').at(-1)).toEqual([1])
+    expect(words(outcome(w))).toBe('Topic 1: reply sent. See the reply')
+    expect(outcome(w).find('a').attributes('href')).toBe('https://x.test/p/9')
+    // It is about the last card dealt with, and goes when there is nothing to say about the next.
+    await decide(w, 0)
+    expect(outcome(w).exists()).toBe(false)
+  })
+
+  it('says when Discourse is holding a sent reply for a moderator', async () => {
     const w = await render({ suggestions: [suggestion(1)], pending: 1 })
-    await w.find('.reply').trigger('click')
-    expect(w.findAll('.reply')).toHaveLength(1)
-    expect(w.emitted('count').at(-1)).toEqual([0])
+    await decide(w, 0, { sent: true, queued: true, replyurl: null })
+    expect(words(outcome(w))).toBe(
+      'Topic 1: reply sent. Discourse is holding it for a moderator to approve.'
+    )
+    expect(outcome(w).find('a').exists()).toBe(false)
   })
 
-  it('keeps a discarded card in the Last month view, which shows what became of it', async () => {
+  it('takes away a card somebody else has dealt with, and says who', async () => {
+    const w = await render({ suggestions: [suggestion(1)], pending: 1 })
+    await decide(w, 0, { message: 'Already sent by Sam' })
+    expect(w.findAll('.reply')).toHaveLength(0)
+    expect(words(outcome(w))).toBe('Topic 1: Already sent by Sam')
+    expect(outcome(w).attributes('data-variant')).toBe('warning')
+    await w.find('[data-value="All"]').trigger('click')
+    expect(outcome(w).exists()).toBe(false)
+  })
+
+  it('keeps a finished card in the Last month view, which shows what became of it', async () => {
     const w = await render({ suggestions: [suggestion(1)], pending: 1 })
     await w.find('[data-value="All"]').trigger('click')
     await flushPromises()
-    await w.find('.reply').trigger('contextmenu')
+    await decide(w, 0, { sent: true, replyurl: 'https://x.test/p/9' })
     expect(w.findAll('.reply')).toHaveLength(1)
+    expect(outcome(w).exists()).toBe(false)
   })
 
   it('fetches the next page when the last card on this one has gone', async () => {
     const full = Array.from({ length: 50 }, (_, i) => suggestion(100 - i))
     const w = await render({ suggestions: full, pending: 51 })
     mockFetch.mockResolvedValue({ suggestions: [suggestion(7)], pending: 1 })
-    for (let i = 0; i < 50; i++) await w.find('.reply').trigger('contextmenu')
-    await flushPromises()
+    for (let i = 0; i < 50; i++) await decide(w, 0)
     expect(w.findAll('.reply').map((r) => r.text())).toEqual(['Topic 7'])
-  })
-
-  it('passes a question for the AI Support Helper up to the page', async () => {
-    const w = await render({ suggestions: [suggestion(1)] })
-    await w.find('.reply').trigger('dblclick')
-    expect(w.emitted('ask')).toEqual([['Why?']])
   })
 
   it('asks for the waiting ones first', async () => {
@@ -184,7 +219,7 @@ describe('ModSupportForumReplies', () => {
       pending: 2,
       suggestions: [suggestion(2), suggestion(1)],
     })
-    await w.find('.reply').trigger('click')
+    await decide(w, 0, { sent: true })
     expect(w.emitted('count')).toEqual([[2], [1]])
   })
 

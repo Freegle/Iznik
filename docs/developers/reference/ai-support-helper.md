@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-26
 owner: Freegle dev team
 covers:
   - claude-agent-sdk/support-agent.js
@@ -256,9 +256,11 @@ settings matter more than how fast any one tool is.
   sets `CLAUDE_CODE_MAX_RETRIES=2` unless the environment already sets it, and the error comes back
   in seconds.
 - **A question can arrive ready written.** A fault card in Discourse
-  ([discourse-frontline.md](discourse-frontline.md#faults)) opens this tab with its question in the box
-  (the `question` prop). Nothing is asked until a member is picked and the volunteer presses Analyze,
-  and a conversation already on screen is left as it is.
+  ([discourse-frontline.md](discourse-frontline.md#faults)) shows this component in a pop-up and gives it the
+  question (the `question` prop). The volunteer has read it on the card and pressed the button, so it is asked
+  at once. No member is picked: `userId` is 0, and the prompt tells the agent to start from what the question
+  gives and to look up any member it names. A referral made there says that no member was chosen. The
+  tab itself still needs a member before anything can be asked.
 - **The member's dump starts when they are picked.** `ModSupportAIAssistant.vue` calls
   `POST /api/prefetch-dump` beside the device summary. It is Support/Admin only and audited as
   `prefetch_user_dump`, and it answers without waiting for the download. `get_user_dump` then reuses
