@@ -149,14 +149,14 @@ test('when the check cannot be made nothing is offered, and the thread is looked
 
 test('a post that has cost a lot already is not written again, and nothing is offered', async () => {
   // Each scripted run counts 1,050 tokens.
-  const h = await looked([answer(), answer()], [fails, fails], { cfg: { ...testConfig(), maxTokensPerPost: 3000 } })
-  assert.equal(h.model.calls.length, 2, 'the third version would have passed 3,000')
+  const h = await looked([answer(), answer()], [fails, fails], { cfg: { ...testConfig(), maxTokensPerPost: 4000 } })
+  assert.equal(h.model.calls.length, 2, 'the third version would have passed 4,000')
   assert.equal(h.disposition(1001), 'dropped:unproven')
   assert.equal(h.sink.deposits.length, 0)
 })
 
 test('what a post cost in an earlier attempt counts too', async () => {
-  const h = await looked([answer(), answer()], [fails, new ModelFailed('error_max_turns', { usage: { model: 'fake', input: 2000 }, turns: 16 })], { cfg: { ...testConfig(), maxTokensPerPost: 5000 } })
+  const h = await looked([answer(), answer()], [fails, new ModelFailed('error_max_turns', { usage: { model: 'fake', input: 2000 }, turns: 16 })], { cfg: { ...testConfig(), maxTokensPerPost: 7000 } })
   assert.equal(h.disposition(1001), 'waiting')
   h.model.script.push(answer())
   h.model.checkScript.push(fails)
@@ -164,6 +164,26 @@ test('what a post cost in an earlier attempt counts too', async () => {
   await h.pipeline.lap()
   assert.equal(h.model.overruns, 0)
   assert.equal(h.disposition(1001), 'dropped:unproven')
+})
+
+test('a post whose runs keep failing is given up at the limit, not started again', async () => {
+  const ranOut = () => new ModelFailed('error_max_turns', { usage: { model: 'fake', input: 2000 }, turns: 32 })
+  const h = await looked([answer()], [ranOut()], { cfg: { ...testConfig(), maxTokensPerPost: 3000 } })
+  assert.equal(h.disposition(1001), 'waiting')
+  h.at(40)
+  const r = await h.pipeline.lap()
+  assert.equal(h.model.overruns, 0)
+  assert.equal(h.model.calls.length, 1, 'no second draft')
+  assert.equal(h.disposition(1001), 'dropped:over-budget')
+  assert.equal(r.stopped, null, 'the other threads still get their turn')
+})
+
+test('a rewrite that takes a post over the limit is not checked, so it is not offered', async () => {
+  const h = await looked([answer(), better], [fails], { cfg: { ...testConfig(), maxTokensPerPost: 3000 } })
+  assert.equal(h.model.calls.length, 2)
+  assert.equal(h.model.checks.length, 1)
+  assert.equal(h.disposition(1001), 'dropped:over-budget')
+  assert.equal(h.sink.deposits.length, 0)
 })
 
 test('every run counts towards the limit on tokens', async () => {

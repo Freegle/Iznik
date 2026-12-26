@@ -78,8 +78,8 @@ export function loadConfig(env = process.env) {
     maxDraftsPerDay: int(env.FRONTLINE_MAX_DRAFTS_PER_DAY, 30),
     maxDraftsPerTopicDay: int(env.FRONTLINE_MAX_DRAFTS_PER_TOPIC_DAY, 3),
     maxTokensPerDay: int(env.FRONTLINE_MAX_TOKENS_PER_DAY, 2000000),
-    // A reply that keeps failing the fact check is given up once its post has used this much, so that one
-    // post cannot use up the day. A reply written and checked three times takes about 600,000.
+    // No run is started for a post that has used this much, over all its attempts, so that one post cannot
+    // use up the day. A reply written and checked three times takes about 600,000.
     maxTokensPerPost: int(env.FRONTLINE_MAX_TOKENS_PER_POST, 750000),
     // Hosts a suggestion may link to. github.com is further limited to /Freegle/ by the checks.
     linkHosts: [

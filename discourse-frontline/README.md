@@ -207,7 +207,7 @@ database, a log store, an error tracker or any Freegle API path other than `/for
 | `FRONTLINE_MAX_POSTS_PER_LAP` | 200 | Posts read in one lap |
 | `FRONTLINE_MAX_DRAFTS_PER_DAY`, `FRONTLINE_MAX_DRAFTS_PER_TOPIC_DAY` | 30, 3 | Daily draft limits |
 | `FRONTLINE_MAX_TOKENS_PER_DAY` | 2000000 | Daily token limit; a lap stops when it is reached |
-| `FRONTLINE_MAX_TOKENS_PER_POST` | 750000 | A reply that fails the fact check is not written again once its post has used this many tokens, over all its attempts |
+| `FRONTLINE_MAX_TOKENS_PER_POST` | 750000 | No run is started for a post that has used this many tokens, over all its attempts: it is dropped as `dropped:over-budget` |
 
 The model's own login comes from the machine (`claude` login) or from `CLAUDE_CODE_OAUTH_TOKEN`,
 `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` in the environment.

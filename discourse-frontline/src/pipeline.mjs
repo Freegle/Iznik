@@ -607,6 +607,11 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     if (settled) ctx.settledFault = { postNumber: settled.post_number, text: settled.body, done: settled.remote_state === 'Done' }
     const tools = buildTools({ db, cfg, discourse, allowed, seen, live, now })
 
+    // Tested before every run and over all attempts, so that a post whose runs keep failing cannot use up the day.
+    const overBudget = () => tokensOn(target.post_id) >= cfg.maxTokensPerPost
+    const giveUp = (text = null) => drop(target, 'over-budget', text, counts, `It had used ${tokensOn(target.post_id)} tokens with nothing fit to offer.`)
+    if (overBudget()) return giveUp()
+
     const user = buildUserMessage(ctx)
     const first = await ask('draft', { system: SYSTEM, user, schema: OUTPUT_SCHEMA, tools, codeDir: cfg.codeDir }, checkForm, target, counts, () => counts.looked++)
     if (first.stop) return first.stop
@@ -643,6 +648,8 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       const checked = checkDraft({ text: form.reply, post: answered, authorInsider: authorTeam, seen, cfg })
       if (!checked.ok) return drop(target, checked.drop, checked.text, counts)
 
+      if (overBudget()) return giveUp(checked.text)
+
       // The check is shown the thread and the reply, and nothing the author said about it. Its tools note
       // the links they return somewhere else, so a link the author made up does not become a known one.
       const check = await ask('check', {
@@ -668,7 +675,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
         return null
       }
       log({ event: 'fact-check-failed', postId: target.post_id, version, problems, text: checked.text })
-      if (version === MAX_VERSIONS || tokensOn(target.post_id) >= cfg.maxTokensPerPost) return drop(target, 'unproven', checked.text, counts, problems.join(' '))
+      if (version === MAX_VERSIONS || overBudget()) return drop(target, 'unproven', checked.text, counts, problems.join(' '))
 
       const again = await ask('draft', { system: SYSTEM, user: buildRewriteMessage(user, checked.text, problems, earlier), schema: OUTPUT_SCHEMA, tools, codeDir: cfg.codeDir }, checkForm, target, counts)
       if (again.stop) return again.stop
