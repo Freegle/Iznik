@@ -28,6 +28,7 @@ use App\Models\Membership;
 use App\Models\User;
 use App\Services\ContentCheckService;
 use App\Services\MessageSpatialService;
+use App\Support\GreatCircle;
 use App\Support\LocationBlur;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -1213,6 +1214,33 @@ class ExpandService
         return $carried;
     }
 
+    /**
+     * A schedule from a fixed set of places round a shown point: the first that has one, in this order. One is
+     * tried by itself, which is enough about half the time, and then the rest together. Never the stored location: the
+     * reach is drawn from the origin, and members can find its edge by moving their own location across it.
+     *
+     * @return array{0:?array,1:float,2:float} the schedule or null, and its origin
+     */
+    private function scheduleNear(float $lat, float $lng, float $ceiling): array
+    {
+        $places = [];
+        foreach ([300, 1000] as $metres) {
+            foreach ([0, 90, 180, 270] as $direction) {
+                $to = GreatCircle::getPositionByDistance($metres, $direction, $lat, $lng);
+                $places[] = ['lat' => round($to['lat'], 4), 'lng' => round($to['lng'], 4), 'max_minutes' => $ceiling];
+            }
+        }
+        foreach ([array_slice($places, 0, 1), array_slice($places, 1)] as $batch) {
+            foreach ($this->reach->computeSchedulesBatch($batch) as $i => $schedule) {
+                if ($schedule !== null) {
+                    return [$schedule, $batch[$i]['lat'], $batch[$i]['lng']];
+                }
+            }
+        }
+
+        return [null, $lat, $lng];
+    }
+
     private function initialiseNew(bool $dryRun, int $limit, array &$stats, ?int $onlyMsgid = null, ?string $withinPolyWkt = null): void
     {
         // Go-live flood guard: only posts that arrived on or after the configured
@@ -1470,25 +1498,14 @@ class ExpandService
 
                 $schedule = $scheduleByKey[$blurredByRow[$i]['key']] ?? null;
                 if ($schedule === null) {
-                    // The blurred origin can snap to a DISCONNECTED routing node (a driveway stub
-                    // or isolated segment) whose drive-isochrone reaches almost nothing, so the
-                    // schedule comes back empty -> the post is skipped on EVERY run and never
-                    // ripples. Because the blur is the same every time this is permanent: ~16% of live
-                    // candidates were stranded this way. Fall back to the post's RAW origin, which
-                    // is geocoded onto the connected road network. A blur of a few hundred metres is imperceptible
-                    // against a 30-min drive isochrone (the innermost tick is already km-scale), so
-                    // this does not meaningfully reduce origin privacy - it only rescues the posts
-                    // the blur would otherwise lose. Costs one extra routing call per stranded post.
-                    $schedule = $this->reach->computeSchedule(
-                        (float) $row->lat, (float) $row->lng, $ceiling
-                    );
-                    if ($schedule !== null) {
-                        $lat = (float) $row->lat;
-                        $lng = (float) $row->lng;
-                    }
+                    // The road point nearest to the shown point can lead almost nowhere (a driveway,
+                    // a cut-off lane), and the schedule from there is empty. The shown point is the
+                    // same every time, so the post would never ripple. Start from a point near the
+                    // shown one instead.
+                    [$schedule, $lat, $lng] = $this->scheduleNear($lat, $lng, $ceiling);
                 }
                 if ($schedule === null) {
-                    // Genuinely unreachable (raw origin off-graph too) — retry next run.
+                    // Nothing near the shown point is on the roads either: try again next run.
                     $stats['skipped']++;
                     continue;
                 }

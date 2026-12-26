@@ -139,6 +139,40 @@ func TestInboundsHoldsThePostsShownThere(t *testing.T) {
 	assert.Equal(t, [2]float64{wide.Lat, wide.Lng}, [2]float64{byID[0].Lat, byID[0].Lng}, "the search by number")
 }
 
+func TestACouncilAreaListsThePostsShownInIt(t *testing.T) {
+	t.Setenv(utils.BlurKeyEnv, shownKey)
+	db := database.DBConn
+	prefix := uniquePrefix("AuthShown")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	const lat, lng = 55.9533, -3.1883
+	msgID := CreateTestMessage(t, userID, CreateTestGroup(t, prefix), "OFFER: Lamp "+prefix, lat, lng)
+	shownLat, shownLng := utils.ShownPoint(userID, lat, lng)
+
+	// A square with a notch in it, so that the outline is used and not only the box round it.
+	area := func(name string, lat, lng float64) *shownAt {
+		const by = 0.0004
+		wkt := fmt.Sprintf("POLYGON((%f %f, %f %f, %f %f, %f %f, %f %f, %f %f))",
+			lng-by, lat-by, lng+by, lat-by, lng+by, lat+by, lng, lat+by/2, lng-by, lat+by, lng-by, lat-by)
+		require.NoError(t, db.Exec("INSERT INTO authorities (name, polygon) VALUES (?, ST_GeomFromText(?, ?))", prefix+name, wkt, utils.SRID).Error)
+		var id uint64
+		db.Raw("SELECT id FROM authorities WHERE name = ?", prefix+name).Scan(&id)
+		t.Cleanup(func() { db.Exec("DELETE FROM authorities WHERE id = ?", id) })
+		var list []shownAt
+		getJSON(t, fmt.Sprintf("/api/authority/%d/message", id), &list)
+		for i := range list {
+			if list[i].ID == msgID {
+				return &list[i]
+			}
+		}
+		return nil
+	}
+	got := area(" shown", shownLat, shownLng)
+	require.NotNil(t, got, "the area with the shown point in it has the post")
+	assert.Equal(t, [2]float64{shownLat, shownLng}, [2]float64{got.Lat, got.Lng})
+	assert.Nil(t, area(" stored", lat, lng), "the area with only the stored location in it does not")
+	assert.Nil(t, area(" notch", shownLat-0.0003, shownLng), "nor does one that has the shown point in its box and not in its outline")
+}
+
 func TestChitChatIsKeptAtTheWritersShownPoint(t *testing.T) {
 	prefix := uniquePrefix("NfShown")
 	userID, token := CreateFullTestUser(t, prefix)
