@@ -1,0 +1,12 @@
+# The weekly map update (scripts/maintenance/freegle-map-update). It has no host slot in
+# freegle-maint, because it takes nothing out of service.
+[Unit]
+Description=Freegle map data update
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/var/www/FreegleDocker/scripts/maintenance/freegle-map-update
+TimeoutStartSec=6h

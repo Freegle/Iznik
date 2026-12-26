@@ -478,15 +478,10 @@ services:
       # confident_curran ALLOW_CORS=enabled double-CORS). frontend-nginx takes
       # over the same single-ACAO role in a later stage.
       - ALLOW_CORS=disabled
-      # Operational config carried over verbatim from the standalone prod tile
-      # container (confident_curran) so the swap is behaviour-for-behaviour:
-      # keep serving the already-imported osm-data AND keep applying minutely
-      # OSM replication so tiles don't go stale after adoption. (The merged
-      # def, written for a fresh VM import, omitted these — adopting without
-      # them would silently freeze tile updates.)
-      - UPDATES=enabled
-      - REPLICATION_URL=https://planet.openstreetmap.org/replication/minute/
-      - MAX_INTERVAL_SECONDS=60
+      # The map's data is brought up to date once a week by
+      # scripts/maintenance/freegle-map-update (docs/ops/runbooks/map-data.md),
+      # not by the image's own every-minute updater, which fails without saying so.
+      - UPDATES=disabled
       - THREADS=100
       - OSM2PGSQL_EXTRA_ARGS=-C 4096
       - AUTOVACUUM=on

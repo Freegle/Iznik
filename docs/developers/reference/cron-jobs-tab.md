@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-26
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Console/Concerns/OnCronJobsTab.php
@@ -23,7 +23,7 @@ schedules the jobs, so a new job shows without anyone remembering to add it.
   (`tests/Feature/Monitoring/CronTabRegistryTest.php`) reads every command `routes/console.php`
   names, including ones scheduled only when a feature is on, and fails when one lacks it. One
   that slips through is still listed, under its command name, with a warning in the log.
-- **Other jobs.** The host maintenance timers, patch freshness and "Code Deployed" are not
+- **Other jobs.** The host maintenance timers, the weekly map update, patch freshness and "Code Deployed" are not
   scheduled commands. They are in `iznik-batch/config/cron_tab.php`, and record their own runs
   (`artisan cron:record`, `HostPatchTracker`, `deploy:check-lag`).
 - **Publishing.** `cron:publish-tab` writes both into `cron_job_registry`. It runs when the

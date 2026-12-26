@@ -152,6 +152,7 @@ volumes:
   # via `name:` rather than `external: true` — the base file declares these with
   # `driver: local`, and external+driver is a hard conflict. The benign "not
   # created by Compose" warning is the accepted cost of the in-place adoption.
+  # A map loaded afresh goes in a new pair, named here: docs/ops/runbooks/map-data.md.
   osm-data:
     name: osm-data
   osm-tiles:
