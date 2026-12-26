@@ -1081,6 +1081,8 @@ Its page in the Experiments section still shows how many members marked a post a
 - **What a mark does.** `POST /message/:id/interested` writes a `messages_interested` row (one per member and post)
   and the member sees "Saved. Find it in My Posts." with an Undo. My Posts lists open marks under **Posts you're
   interested in** with Reply and Remove (`components/MyPostsInterested.vue`, from `GET /message/interested`).
+  My Posts is kept in memory, so it reads the list again on each new visit and whenever a post is marked or
+  unmarked.
 - **The chase-up.** `messages:interested-chaseup` runs hourly. A mark at least 24 hours old and at most 7 days old,
   with no reply from the member to that post, on a post still open and not promised, is named in one email per member
   (`App\Mail\Message\InterestedChaseUp`, a Reply button per post opening the reply pane). Each mark is named once:

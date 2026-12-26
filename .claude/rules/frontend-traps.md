@@ -286,6 +286,23 @@ silent ways to fail, and a unit test with one mounted copy catches neither:
   instead, and keep the request somewhere outside the component (a module-level ref) until the copy
   that opens it is the one on the new page.
 
+## My Posts is kept in memory, so nothing on it is mounted twice
+
+`pages/myposts.vue` sets `keepalive: true`. While the member is on another page with the same layout
+(chats, browse, ChitChat, settings) it is parked, not unmounted. Three things then go wrong with no
+error, and a test that mounts the page once sees none of them:
+
+- **A part that loads in `onMounted` or in setup never loads again.** Someone marks a post on Browse,
+  taps My Posts and does not see it. Take the `visit` prop, as `MyPostsInterested` does, and load when
+  it goes up. A return with Back is meant to leave the page as it was, so `visit` does not change then.
+- **Anything drawn at the end of `<body>` stays on screen.** Vue leaves teleported content where it is
+  when it parks a page, so an open modal covers the next page. `useOurModal` and
+  `MessagePhotosModal` close themselves in `onDeactivated`; a new overlay must too.
+- **Another page can empty a store this one is showing.** `messageStore.search()` resets the whole
+  message store. My Posts checks for that when it is shown again.
+
+Timers and listeners set up in a component also keep running until it is unmounted.
+
 ## A page a crawler has to read must not be inside `<client-only>`
 
 `/terms`, `/privacy`, `/disclaimer`, `/help`, `/about` and `/security` wrap their whole body

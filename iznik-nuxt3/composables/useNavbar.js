@@ -114,6 +114,12 @@ export function updateScrollTime() {
   lastScrollTime = Date.now()
 }
 
+// Vue Router keeps the previous entry's full path in history.state.back.
+export function cameFromMyPosts() {
+  const back = window.history.state?.back
+  return typeof back === 'string' && /^\/myposts([?#]|$)/.test(back)
+}
+
 export function useNavbar() {
   const authStore = useAuthStore()
   const miscStore = useMiscStore()
@@ -286,9 +292,13 @@ export function useNavbar() {
 
   const backButton = () => {
     const currentPath = router?.currentRoute?.value?.path
-    if (currentPath?.includes('/chats/')) {
-      // From a single chat we should always go back to the chat list.  This can happen if we've clicked on an
-      // email notification and then clicked back.
+    if (currentPath?.includes('/chats/') && cameFromMyPosts()) {
+      // A chat opened from My Posts goes back there. That page is kept alive,
+      // so Back lands on the same post with the same replies open.
+      router.back()
+    } else if (currentPath?.includes('/chats/')) {
+      // Otherwise a single chat goes to the chat list, for example after
+      // arriving from an email notification, where there is nothing to go back to.
       router.push('/chats')
     } else if (currentPath === '/chats') {
       // From the chat list we should go home since there's no home button on mobile.

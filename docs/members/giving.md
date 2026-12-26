@@ -104,6 +104,10 @@ Posts** (`/myposts`).
 In My Posts, tap a post's title to read what you wrote, and tap it again to close it. Your post's own page
 always shows it.
 
+Tap **Chat** on a reply to read it. Going back, with the arrow at the top or your phone's back button,
+returns you to the same reply in My Posts, briefly highlighted. The first time back after opening Freegle
+straight onto My Posts still starts at the top.
+
 From My Posts, or from the post itself, you can:
 
 - **Promise** the item to a particular person, so others know it is spoken for. If it

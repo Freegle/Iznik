@@ -3,13 +3,18 @@ import { mount, flushPromises } from '@vue/test-utils'
 
 import MyPostsInterested from '~/components/MyPostsInterested.vue'
 
-const { mockList, mockRemove, mockFetch } = vi.hoisted(() => ({
-  mockList: vi.fn(),
-  mockRemove: vi.fn(),
-  mockFetch: vi.fn(),
-}))
+const { mockList, mockRemove, mockFetch, mockChanges } = vi.hoisted(() => {
+  const { ref } = require('vue')
+  return {
+    mockList: vi.fn(),
+    mockRemove: vi.fn(),
+    mockFetch: vi.fn(),
+    mockChanges: ref(0),
+  }
+})
 
 vi.mock('~/composables/useInterested', () => ({
+  interestedChanges: mockChanges,
   listInterested: (...a) => mockList(...a),
   removeInterested: (...a) => mockRemove(...a),
 }))
@@ -60,6 +65,37 @@ describe('MyPostsInterested', () => {
     ])
     expect(mockFetch).toHaveBeenCalledWith(7)
     expect(mockFetch).not.toHaveBeenCalledWith(3)
+  })
+
+  it('reads the list again on a new visit, as My Posts is kept and not mounted again', async () => {
+    mockList.mockResolvedValue([{ msgid: 7, open: true }])
+    const w = mountIt()
+    await flushPromises()
+
+    // Marked on Browse since.
+    mockList.mockResolvedValue([
+      { msgid: 9, open: true },
+      { msgid: 7, open: true },
+    ])
+    await w.setProps({ visit: 1 })
+    await flushPromises()
+
+    expect(w.findAll('.summary').map((s) => s.attributes('data-id'))).toEqual([
+      '9',
+      '7',
+    ])
+  })
+
+  it('reads the list again when a post is marked elsewhere, for a member who comes Back', async () => {
+    mockList.mockResolvedValue([])
+    const w = mountIt()
+    await flushPromises()
+
+    mockList.mockResolvedValue([{ msgid: 9, open: true }])
+    mockChanges.value++
+    await flushPromises()
+
+    expect(w.find('[data-testid="interested-row-9"]').exists()).toBe(true)
   })
 
   it('removes a mark and drops its row', async () => {

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, KeepAlive, ref, nextTick } from 'vue'
 
 // Import the REAL composable via a relative path. ~/composables/useOurModal is
 // aliased to a no-op mock in vitest.config.mts, so a normal import would test
@@ -189,6 +189,108 @@ describe('useOurModal', () => {
       const next = vi.fn()
       guard()({ query: {} }, {}, next)
       expect(next).toHaveBeenCalledWith()
+    })
+  })
+
+  describe('on a page kept alive while the member is elsewhere', () => {
+    let hideSpy
+    let show
+
+    function guard() {
+      return mockBeforeEach.mock.calls[mockBeforeEach.mock.calls.length - 1][0]
+    }
+
+    function mountParkable() {
+      hideSpy = vi.fn()
+      const StubModal = defineComponent({
+        setup(_, { expose }) {
+          expose({ show: vi.fn(), hide: hideSpy })
+          return () => h('div')
+        },
+      })
+      const Page = defineComponent({
+        name: 'ParkablePage',
+        components: { StubModal },
+        setup() {
+          const ours = useOurModal()
+          show = ours.show
+          return { modal: ours.modal }
+        },
+        template: '<StubModal ref="modal" />',
+      })
+      const Other = defineComponent({
+        name: 'OtherPage',
+        render: () => h('div'),
+      })
+      const onPage = ref(true)
+      const wrapper = mount(
+        defineComponent({
+          render: () =>
+            h(KeepAlive, null, {
+              default: () => h(onPage.value ? Page : Other),
+            }),
+        })
+      )
+      mountedWrappers.push(wrapper)
+      return onPage
+    }
+
+    it('does not stop navigation while the page is parked', async () => {
+      const onPage = mountParkable()
+      await flushPromises()
+      onPage.value = false
+      await nextTick()
+
+      const next = vi.fn()
+      guard()({ query: {} }, {}, next)
+
+      expect(next).toHaveBeenCalledWith()
+    })
+
+    // The modal is drawn at the end of <body>, so parking the page leaves it there.
+    it('closes when the page is parked, so it does not sit over the next page', async () => {
+      const onPage = mountParkable()
+      await flushPromises()
+
+      // Message in a member's profile leaves with the modal still open.
+      const next = vi.fn()
+      guard()({ query: { noguard: true } }, {}, next)
+      expect(next).toHaveBeenCalledWith()
+      expect(hideSpy).not.toHaveBeenCalled()
+
+      onPage.value = false
+      await nextTick()
+
+      expect(hideSpy).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not stop the first navigation once the page is back on screen', async () => {
+      const onPage = mountParkable()
+      await flushPromises()
+      onPage.value = false
+      await nextTick()
+      onPage.value = true
+      await nextTick()
+
+      const next = vi.fn()
+      guard()({ query: {} }, {}, next)
+
+      expect(next).toHaveBeenCalledWith()
+    })
+
+    it('guards again when it is shown on the page that is back on screen', async () => {
+      const onPage = mountParkable()
+      await flushPromises()
+      onPage.value = false
+      await nextTick()
+      onPage.value = true
+      await nextTick()
+      show()
+
+      const next = vi.fn()
+      guard()({ query: {} }, {}, next)
+
+      expect(next).toHaveBeenCalledWith(false)
     })
   })
 

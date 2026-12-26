@@ -1,7 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { ref, computed, defineComponent, Suspense, h, nextTick } from 'vue'
+import {
+  ref,
+  computed,
+  defineComponent,
+  Suspense,
+  KeepAlive,
+  h,
+  nextTick,
+} from 'vue'
 
 import MyPostsPage from '~/pages/myposts.vue'
 
@@ -23,6 +31,12 @@ vi.mock('~/components/MyPostsPostsList.vue', () => ({
     template: '<div class="my-posts-list" />',
     props: ['posts', 'postIds', 'loading', 'defaultExpanded', 'show'],
     emits: ['load-more'],
+  },
+}))
+vi.mock('~/components/MyPostsInterested.vue', () => ({
+  default: {
+    template: '<div class="interested-stub" :data-visit="visit" />',
+    props: ['visit'],
   },
 }))
 vi.mock('~/components/MyPostsSearchesList.vue', () => ({
@@ -78,11 +92,13 @@ vi.mock('~/stores/tryst', () => ({
   }),
 }))
 
+const mockMiscStore = vi.hoisted(() => ({ pageTitle: null }))
 vi.mock('~/stores/misc', () => ({
-  useMiscStore: () => ({
-    get: vi.fn(),
-    set: vi.fn(),
-  }),
+  useMiscStore: () => {
+    mockMiscStore.get ??= vi.fn()
+    mockMiscStore.set ??= vi.fn()
+    return mockMiscStore
+  },
 }))
 
 // Mock useMe
@@ -101,8 +117,9 @@ vi.mock('~/composables/useBuildHead', () => ({
   buildHead: () => ({}),
 }))
 
+const { mockFavoritePage } = vi.hoisted(() => ({ mockFavoritePage: vi.fn() }))
 vi.mock('~/composables/useFavoritePage', () => ({
-  useFavoritePage: () => ({ isFavorite: ref(false), toggleFavorite: vi.fn() }),
+  useFavoritePage: (...args) => mockFavoritePage(...args),
 }))
 
 // Mock as sync to avoid async setup
@@ -155,6 +172,24 @@ globalThis.useHead = vi.fn()
 globalThis.useRuntimeConfig = () => ({ public: { BUILD_DATE: '2026-01-01' } })
 globalThis.defineAsyncComponent = (fn) => ({ template: '<div />' })
 
+const pageStubs = {
+  'client-only': { template: '<div><slot /></div>' },
+  'b-container': { template: '<div><slot /></div>' },
+  'b-row': { template: '<div><slot /></div>' },
+  'b-col': { template: '<div><slot /></div>' },
+  'b-tabs': { template: '<div><slot /></div>' },
+  'b-tab': { template: '<div><slot /></div>' },
+  'b-button': { template: '<button><slot /></button>' },
+  'v-icon': { template: '<i />' },
+  InfiniteLoading: {
+    template: '<div class="infinite-loading" />',
+    props: ['identifier', 'distance'],
+    emits: ['infinite'],
+  },
+  GlobalMessage: { template: '<div />' },
+  AppUpdateAvailable: { template: '<div />' },
+}
+
 describe('myposts.vue loadMore', () => {
   // Wrap in Suspense since myposts has async setup (top-level await)
   function mountComponent() {
@@ -167,23 +202,7 @@ describe('myposts.vue loadMore', () => {
     return mount(Wrapper, {
       global: {
         plugins: [createPinia()],
-        stubs: {
-          'client-only': { template: '<div><slot /></div>' },
-          'b-container': { template: '<div><slot /></div>' },
-          'b-row': { template: '<div><slot /></div>' },
-          'b-col': { template: '<div><slot /></div>' },
-          'b-tabs': { template: '<div><slot /></div>' },
-          'b-tab': { template: '<div><slot /></div>' },
-          'b-button': { template: '<button><slot /></button>' },
-          'v-icon': { template: '<i />' },
-          InfiniteLoading: {
-            template: '<div class="infinite-loading" />',
-            props: ['identifier', 'distance'],
-            emits: ['infinite'],
-          },
-          GlobalMessage: { template: '<div />' },
-          AppUpdateAvailable: { template: '<div />' },
-        },
+        stubs: pageStubs,
       },
     })
   }
@@ -348,5 +367,260 @@ describe('myposts.vue loadMore', () => {
     expect(wrapper.find('.donation-ask-stub').exists()).toBe(false)
 
     window.history.replaceState({}, '')
+  })
+})
+
+// The page is kept alive (definePageMeta keepalive) so that Back from a chat
+// opened on it lands where the member was. These drive it the way the router
+// does: shown, parked while elsewhere, shown again.
+describe('myposts.vue kept alive', () => {
+  const PageHost = defineComponent({
+    name: 'PageHost',
+    setup() {
+      return () => h(Suspense, null, { default: () => h(MyPostsPage) })
+    },
+  })
+  const Elsewhere = defineComponent({
+    name: 'ElsewherePage',
+    setup() {
+      return () => h('div', { class: 'elsewhere' })
+    },
+  })
+
+  function mountKeptAlive(config = {}) {
+    const onPage = ref(true)
+    const Host = defineComponent({
+      setup() {
+        return () =>
+          h(KeepAlive, null, {
+            default: () => h(onPage.value ? PageHost : Elsewhere),
+          })
+      },
+    })
+    const wrapper = mount(Host, {
+      global: { plugins: [createPinia()], stubs: pageStubs, config },
+    })
+    return { wrapper, onPage }
+  }
+
+  async function settle() {
+    await flushPromises()
+    await nextTick()
+  }
+
+  async function leaveAndReturn(onPage, whileAway = () => {}) {
+    onPage.value = false
+    await settle()
+    whileAway()
+    onPage.value = true
+    await settle()
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setActivePinia(createPinia())
+    mockMe.value = { id: 1, displayname: 'Test User', settings: {} }
+    mockMessageStore.byUserList = {}
+    mockMessageStore.list = {
+      8: { id: 8, subject: 'table', lat: 55.9533, lng: -3.1883 },
+      7: { id: 7, subject: 'sofa', lat: 55.9533, lng: -3.1883 },
+    }
+    mockMessageStore.byId = vi.fn(() => null)
+    // As the real store does: the answer is what the page then shows.
+    mockMessageStore.fetchByUser = vi.fn((userid) => {
+      mockMessageStore.byUserList[userid] = []
+      return Promise.resolve([])
+    })
+    mockMessageStore.fetch = vi.fn().mockResolvedValue({})
+    mockSearchStore.fetch = vi.fn().mockResolvedValue([])
+    window.history.replaceState({}, '')
+    window.scrollTo = vi.fn()
+    window.scrollBy = vi.fn()
+  })
+
+  function pageMeta() {
+    return globalThis.definePageMeta.mock.calls.at(-1)[0]
+  }
+
+  it('lets the router scroll on a first visit', async () => {
+    mountKeptAlive()
+    await settle()
+    window.history.replaceState({}, '')
+
+    expect(pageMeta().scrollToTop()).toBe(true)
+  })
+
+  it('takes the scroll from the router on a return to its own entry', async () => {
+    const { onPage } = mountKeptAlive()
+    await settle()
+
+    await leaveAndReturn(onPage)
+
+    expect(pageMeta().scrollToTop()).toBe(false)
+    expect(window.scrollTo).toHaveBeenCalled()
+  })
+
+  it('starts at the top when an entry it showed before is shown by a rebuilt page', async () => {
+    window.history.replaceState({ myPostsArrival: 'from-before' }, '')
+
+    mountKeptAlive()
+    await settle()
+
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 0)
+  })
+
+  it('puts its title back in the phone header when shown again', async () => {
+    const { onPage } = mountKeptAlive()
+    await settle()
+
+    await leaveAndReturn(onPage, () => {
+      mockMiscStore.pageTitle = 'Someone in a chat'
+    })
+
+    expect(mockMiscStore.pageTitle).toBe('My Posts')
+  })
+
+  it('asks Nuxt to keep it alive', async () => {
+    mountKeptAlive()
+    await settle()
+
+    expect(globalThis.definePageMeta).toHaveBeenCalledWith(
+      expect.objectContaining({ keepalive: true })
+    )
+  })
+
+  it('marks the history entry it arrived on', async () => {
+    mountKeptAlive()
+    await settle()
+
+    expect(window.history.state.myPostsArrival).toBeTruthy()
+  })
+
+  it('comes back to the same entry exactly as it was left, without refetching', async () => {
+    window.history.replaceState({ type: 'Offer', ids: [8] }, '')
+    const { wrapper, onPage } = mountKeptAlive()
+    await settle()
+    expect(wrapper.find('.donation-ask-stub').exists()).toBe(true)
+    const fetchesBefore = mockMessageStore.fetchByUser.mock.calls.length
+
+    // Away in a chat; Back returns to the same history entry, token and all.
+    await leaveAndReturn(onPage)
+
+    expect(wrapper.find('.donation-ask-stub').exists()).toBe(true)
+    expect(mockMessageStore.fetchByUser.mock.calls.length).toBe(fetchesBefore)
+  })
+
+  it('treats a new visit as a fresh arrival and refreshes the posts', async () => {
+    window.history.replaceState({ type: 'Offer', ids: [8] }, '')
+    const { wrapper, onPage } = mountKeptAlive()
+    await settle()
+    expect(wrapper.find('.donation-ask-stub').exists()).toBe(true)
+    const fetchesBefore = mockMessageStore.fetchByUser.mock.calls.length
+
+    // A new history entry, as after posting a WANTED: no token of ours on it.
+    await leaveAndReturn(onPage, () =>
+      window.history.replaceState({ type: 'Wanted', ids: [7] }, '')
+    )
+
+    expect(wrapper.find('.donation-ask-stub').exists()).toBe(false)
+    expect(wrapper.find('.wanted-matches-stub').exists()).toBe(true)
+    expect(mockMessageStore.fetchByUser.mock.calls.length).toBeGreaterThan(
+      fetchesBefore
+    )
+  })
+
+  // Reading the active posts first would drop the old ones for a moment, and the
+  // infinite scroll of a member who has them open would stop at the short list.
+  it('reads old and active posts in one go on a new visit', async () => {
+    const { onPage } = mountKeptAlive()
+    await settle()
+    mockMessageStore.fetchByUser.mockClear()
+
+    await leaveAndReturn(onPage, () => window.history.replaceState({}, ''))
+
+    expect(mockMessageStore.fetchByUser.mock.calls).toEqual([[1, false, true]])
+  })
+
+  it('tells the parts that load themselves about a new visit, not a return', async () => {
+    const { wrapper, onPage } = mountKeptAlive()
+    await settle()
+    const visit = () =>
+      wrapper.find('.interested-stub').attributes('data-visit')
+    expect(visit()).toBe('0')
+
+    await leaveAndReturn(onPage)
+    expect(visit()).toBe('0')
+
+    await leaveAndReturn(onPage, () => window.history.replaceState({}, ''))
+    expect(visit()).toBe('1')
+  })
+
+  // messageStore.search() resets the store, and Browse shares it with this page.
+  it('reads the posts again on a return after a search has emptied the store', async () => {
+    const { onPage } = mountKeptAlive()
+    await settle()
+    mockMessageStore.fetchByUser.mockClear()
+
+    await leaveAndReturn(onPage, () => {
+      mockMessageStore.byUserList = {}
+    })
+
+    expect(mockMessageStore.fetchByUser).toHaveBeenCalledWith(1, false, true)
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 0)
+  })
+
+  it('is the page to open next time again when it is shown again', async () => {
+    const { onPage } = mountKeptAlive()
+    await settle()
+    mockFavoritePage.mockClear()
+
+    await leaveAndReturn(onPage)
+
+    expect(mockFavoritePage).toHaveBeenCalledWith('myposts')
+  })
+
+  it('tells the member when the posts cannot be read', async () => {
+    const failure = new Error('no reply')
+    mockMessageStore.fetchByUser = vi.fn().mockRejectedValue(failure)
+    const errorHandler = vi.fn()
+
+    mountKeptAlive({ errorHandler })
+    await settle()
+
+    // The app's handler is what shows the notice; an unhandled rejection does not reach it.
+    expect(errorHandler.mock.calls.map(([err]) => err)).toContain(failure)
+  })
+
+  it('forgets the last member arrival when a different member logs in', async () => {
+    window.history.replaceState({ type: 'Offer', ids: [8] }, '')
+    const { wrapper } = mountKeptAlive()
+    await settle()
+    expect(wrapper.find('.donation-ask-stub').exists()).toBe(true)
+
+    mockMe.value = { id: 2, displayname: 'Someone Else', settings: {} }
+    await settle()
+
+    expect(wrapper.find('.donation-ask-stub').exists()).toBe(false)
+    expect(mockMessageStore.fetchByUser).toHaveBeenCalledWith(2, true, true)
+  })
+
+  it('keeps the router fields when it clears the arrival state', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      window.history.replaceState(
+        { type: 'Offer', ids: [8], back: '/give', position: 4 },
+        ''
+      )
+      mountKeptAlive()
+      await settle()
+
+      vi.advanceTimersByTime(5000)
+
+      expect(window.history.state.type).toBe(null)
+      expect(window.history.state.back).toBe('/give')
+      expect(window.history.state.position).toBe(4)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
