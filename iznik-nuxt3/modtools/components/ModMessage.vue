@@ -260,9 +260,9 @@
                   <strong>rippled in</strong> from a neighbouring community and
                   automatically approved onto
                   <strong>{{ currentGroupName || 'this group' }}</strong> to
-                  keep moderation load low. You don't need to do anything; you
-                  can still reject it for the usual reasons (spam, breaks the
-                  rules), just not for being "out of area".
+                  keep moderation load low. You don't need to do anything. You
+                  can still delete it from your community for the usual reasons
+                  (spam, breaks the rules), just not for being "out of area".
                 </span>
                 <span
                   v-if="canMessagePoster"
@@ -1299,7 +1299,7 @@ function copyNames(rows) {
 // Whether the copy being administered is one the member posted DIRECTLY (rippled_in = 0),
 // as opposed to one rippling created. Per row, not "the single earliest group": a
 // TrashNothing cross-post has several direct copies and every one of them is home
-// (Discourse 10115). Delete and Delete as Spam (which remove the post itself) are only
+// (Discourse 10115). Delete as Spam and the outcomes, which are about the post itself, are only
 // offered here, not on a rippled-in copy, and only a home copy's removal tells the poster.
 const isHomeGroup = computed(() =>
   isHomeGroupRow(message.value?.groups, currentGroupid.value)
@@ -1307,7 +1307,7 @@ const isHomeGroup = computed(() =>
 
 // Whether this community may write to the poster: its home, or one the post rippled into
 // where the poster is an ordinary member (Discourse 10239). Decides the buttons whose only
-// effect is a message; outcomes and whole-post deletes still go by isHomeGroup.
+// effect is a message; outcomes and Delete as Spam still go by isHomeGroup.
 const canMessagePoster = computed(() =>
   canMessagePosterRow(message.value?.groups, currentGroupid.value)
 )

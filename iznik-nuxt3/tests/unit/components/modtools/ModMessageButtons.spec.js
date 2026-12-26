@@ -112,6 +112,7 @@ describe('ModMessageButtons', () => {
         class="mod-message-button"
         :data-stdmsgid="String(stdmsgid)"
         :data-no-member-message="String(noMemberMessage)"
+        :data-can-message-poster="String(canMessagePoster)"
         :data-groupids="groupids ? groupids.join(',') : ''"
         :class="{
           [variant]: true,
@@ -142,6 +143,7 @@ describe('ModMessageButtons', () => {
         'revertedits',
         'leave',
         'isHomeGroup',
+        'canMessagePoster',
         'noMemberMessage',
         'groupids',
       ],
@@ -585,12 +587,51 @@ describe('ModMessageButtons', () => {
       expect(labels(wrapper)).toContain('Delete')
     })
 
-    it('offers no Delete on a copy where the poster cannot be written to', () => {
+    it('offers no Delete on a pending copy where the poster cannot be written to', () => {
       const wrapper = mountComponent({
         isHomeGroup: false,
         canMessagePoster: false,
       })
+      // Reject says nothing to the poster there, so it already takes the post off quietly.
+      expect(labels(wrapper)).toContain('Reject')
       expect(labels(wrapper)).not.toContain('Delete')
+    })
+
+    // An approved copy has no Reject. With no Delete either, the only way to take the post off
+    // this community was Back to Pending, which sends every other community's copy back as well
+    // (Discourse 10398).
+    it('offers a plain Delete on an approved copy where the poster cannot be written to', () => {
+      const wrapper = mountComponent(
+        { isHomeGroup: false, canMessagePoster: false },
+        approvedOffer
+      )
+      expect(labels(wrapper)).toContain('Delete')
+      expect(labels(wrapper)).not.toContain('Delete as Spam')
+    })
+
+    // The button explains itself where the poster cannot be written to: the post stays on the
+    // community it was first posted on. A home post keeps the ordinary confirmation.
+    it('tells that Delete when the poster cannot be written to, on a rippled-in copy only', () => {
+      const told = (props) =>
+        mountComponent(props, approvedOffer)
+          .find('.mod-message-button.delete')
+          .attributes('data-can-message-poster')
+      expect(told({ isHomeGroup: false, canMessagePoster: false })).toBe(
+        'false'
+      )
+      expect(told({ isHomeGroup: true, canMessagePoster: false })).toBe('true')
+    })
+
+    it('offers it for a Trash Nothing post whose poster never joined Freegle', () => {
+      const wrapper = mountComponent(
+        {
+          isHomeGroup: false,
+          canMessagePoster: false,
+          modMessagingAllowed: false,
+        },
+        approvedOffer
+      )
+      expect(labels(wrapper)).toContain('Delete')
     })
   })
 

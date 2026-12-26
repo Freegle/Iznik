@@ -83,7 +83,10 @@ minute at a time and four times, before it counts as a failure (`src/discourse.m
    for a volunteer, even a short post may be an answer and is looked at. When the helper account
    posts in a topic with an open reply, that reply is over and is withdrawn.
 5. **Look.** A thread is looked at once its newest post is `FRONTLINE_SETTLE_MINUTES` old, so a
-   burst of replies is read as one. The newest waiting post is the one looked at, with the thread
+   burst of replies is read as one. When the last thing the helper did there was ask a question, and it is
+   waiting to be sent or has been sent, `FRONTLINE_ANSWER_MINUTES` is enough for a post by the person who
+   was asked, or by the only person to have posted since: they are waiting for the helper, not for each
+   other. The newest waiting post is the one looked at, with the thread
    so far; older waiting posts are marked merged. The daily limits come first: tokens, drafts, and
    drafts for one topic. Then the thread is brought up to date from the forum: a topic that is
    gone, is not a regular one or has left the readable categories is forgotten (its posts and
@@ -186,6 +189,7 @@ database, a log store, an error tracker or any Freegle API path other than `/for
 | `FRONTLINE_CODE_REPO`, `FRONTLINE_CODE_PATHS` | the public repository, the three code folders and the guides | What is cloned and exported |
 | `FRONTLINE_RETENTION_DAYS` | 31 | Posts, suggestions and usage older than this are deleted |
 | `FRONTLINE_SETTLE_MINUTES` | 60 | A thread is looked at once its newest post is this old. Volunteers usually answer each other within the hour |
+| `FRONTLINE_ANSWER_MINUTES` | 5 | The same, in a thread where the helper's own question still stands. Long enough for an answer that comes in several posts. Never longer than `FRONTLINE_SETTLE_MINUTES` |
 | `FRONTLINE_FRESH_HOURS` | 48 | Older unread posts are kept as context and not looked at. A post read in time but looked at later than this gets no reply, only a fault card if it reports one. A waiting reply is taken back once its thread has been quiet this long |
 | `FRONTLINE_LAP_SECONDS` | 300 | Time between laps for `run` |
 | `FRONTLINE_MAX_POSTS_PER_LAP` | 200 | Posts read in one lap |

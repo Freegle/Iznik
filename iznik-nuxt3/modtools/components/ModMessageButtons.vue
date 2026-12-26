@@ -107,10 +107,16 @@
         leave
         label="Blank Reply"
       />
+      <!-- An approved copy has no Reject, so Delete is always here: without it the only way
+           to take a post off this community is Back to Pending, which sends every other
+           community's copy back as well (Discourse 10398). On a copy that rippled in it
+           acts on this community alone and says nothing to the poster. -->
       <ModMessageButton
-        v-if="(isHomeGroup || messagesPoster) && !modsHeld"
+        v-if="!modsHeld"
         :messageid="message.id"
         :groupid="groupid"
+        :is-home-group="isHomeGroup"
+        :can-message-poster="isHomeGroup || messagesPoster"
         variant="danger"
         icon="trash-alt"
         delete
