@@ -485,6 +485,29 @@ describe('ModChatPane', () => {
 
         expect(pane.vm.loaded).toBe(true)
       })
+
+      it('changes nothing once everything is loaded and shown', async () => {
+        // Seeing the top again starts the timer again, so this runs after loading too. The other
+        // tests reach it only if the component's own timer happens to fire before they end.
+        mockChatStore.messagesById.mockReturnValue(
+          Array.from({ length: 5 }, (_, i) => ({ id: i + 1 }))
+        )
+
+        const wrapper = await mountComponent()
+        await flushPromises()
+        const pane = getModChatPane(wrapper)
+        clearTimeout(pane.vm.scrollTimer)
+
+        pane.vm.topVisible = true
+        pane.vm.messagesToShow = 5
+        pane.vm.loaded = true
+
+        pane.vm.checkScroll()
+
+        expect(pane.vm.messagesToShow).toBe(5)
+        expect(pane.vm.loaded).toBe(true)
+        expect(pane.vm.scrollTimer).toBeNull()
+      })
     })
   })
 
