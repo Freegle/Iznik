@@ -47,6 +47,9 @@ func CreateNewsfeedEntry(nfType string, userid uint64, groupid uint64, eventid *
 			Scan(&ul)
 		lat = ul.Lat
 		lng = ul.Lng
+		if lat != nil && lng != nil {
+			*lat, *lng = utils.ShownPoint(userid, *lat, *lng)
+		}
 	}
 
 	// Fall back to group location.

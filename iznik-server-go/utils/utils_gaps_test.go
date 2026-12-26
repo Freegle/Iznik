@@ -64,7 +64,7 @@ func TestNilIfZero_One(t *testing.T) {
 
 func TestBlur_SouthernAndWesternHemisphere(t *testing.T) {
 	// Buenos Aires: lat≈-34.6, lng≈-58.4
-	lat, lng := Blur(-34.6, -58.4, 400)
+	lat, lng := ShownPoint(7, -34.6, -58.4)
 	// Should stay in the same vicinity; blurring by 400m moves at most ~0.01°
 	assert.InDelta(t, -34.6, lat, 0.05)
 	assert.InDelta(t, -58.4, lng, 0.05)
@@ -75,7 +75,7 @@ func TestBlur_SouthernAndWesternHemisphere(t *testing.T) {
 
 func TestBlur_NorthernAndEasternHemisphere(t *testing.T) {
 	// Tokyo: lat≈35.7, lng≈139.7
-	lat, lng := Blur(35.7, 139.7, 400)
+	lat, lng := ShownPoint(7, 35.7, 139.7)
 	assert.InDelta(t, 35.7, lat, 0.05)
 	assert.InDelta(t, 139.7, lng, 0.05)
 }

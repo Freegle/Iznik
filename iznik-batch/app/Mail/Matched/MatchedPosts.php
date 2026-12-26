@@ -196,11 +196,7 @@ class MatchedPosts extends MjmlMailable implements DescribesMemberContent
         $subject = html_entity_decode($message->subject ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8');
         [, , $locationName] = SubjectParser::parse($subject);
 
-        $distanceText = $this->roadDistanceText((int) $message->id);
-        if ($distanceText === null && $userLat !== null && $userLng !== null && $message->lat && $message->lng) {
-            $miles = $this->haversineMiles($userLat, $userLng, (float) $message->lat, (float) $message->lng);
-            $distanceText = $miles < 1 ? '< 1 mile' : round($miles) . ' miles';
-        }
+        $distanceText = $this->distanceText($userLat, $userLng, $message);
 
         $posterUser = $message->relationLoaded('fromUser') ? $message->fromUser : null;
         $groupName = null;
@@ -252,15 +248,5 @@ class MatchedPosts extends MjmlMailable implements DescribesMemberContent
         $base = rtrim(config('freegle.delivery.base_url', 'https://delivery.ilovefreegle.org'), '/');
 
         return $base . '/?url=' . urlencode($source) . '&w=' . $width . '&h=' . $height . '&fit=cover';
-    }
-
-    private function haversineMiles(float $lat1, float $lng1, float $lat2, float $lng2): float
-    {
-        $earth = 3958.8; // miles
-        $dLat = deg2rad($lat2 - $lat1);
-        $dLng = deg2rad($lng2 - $lng1);
-        $a = sin($dLat / 2) ** 2 + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * sin($dLng / 2) ** 2;
-
-        return $earth * 2 * asin(min(1.0, sqrt($a)));
     }
 }

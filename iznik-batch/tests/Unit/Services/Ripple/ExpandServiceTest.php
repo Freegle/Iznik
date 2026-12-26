@@ -2,6 +2,8 @@
 
 namespace Tests\Unit\Services\Ripple;
 
+use App\Support\LocationBlur;
+use App\Support\GreatCircle;
 use App\Models\ChatMessage;
 use App\Models\Group;
 use App\Models\Membership;
@@ -34,6 +36,7 @@ class ExpandServiceTest extends TestCase
         parent::setUp();
         // Rippling is OFF by default (ships dark); enable it so the engine actually does work here.
         config(['freegle.ripple.enabled' => true]);
+        config(['freegle.location_blur_key' => 'a key for the tests']);
         // Short, deterministic hazard schedule (3 ticks) + always-active window.
         config(['freegle.ripple.hazard_hours' => [1, 3, 6]]);
         config(['freegle.ripple.active_start_hour' => 0]);
@@ -196,7 +199,8 @@ class ExpandServiceTest extends TestCase
         // but it describes where the post IS, not how far it goes.
         $this->assertSame('dense', $row->density_band);
         $this->assertSame(45.0, (float) $row->max_minutes_cap);
-        $this->assertEqualsWithDelta(1.0, (float) $row->density_radius_miles, 0.05);
+        // Measured from the blurred origin, which is up to 600 metres from the post.
+        $this->assertEqualsWithDelta(1.0, (float) $row->density_radius_miles, 0.4);
     }
 
     public function test_a_countryside_post_ripples_to_the_ceiling_too(): void
@@ -441,31 +445,19 @@ class ExpandServiceTest extends TestCase
         $this->assertSame(1, $stats['initialized']);
     }
 
-    /**
-     * BUG FIX: blurOrigin can snap a post's origin onto a DISCONNECTED routing node (a driveway
-     * stub / isolated segment) whose drive-isochrone reaches almost nothing, so the blurred origin
-     * returns an EMPTY schedule and the post is skipped on EVERY run. Because the blur is
-     * deterministic this is permanent - ~16% of live candidates were stranded this way. initialiseNew
-     * must fall back to the post's RAW origin (geocoded onto the connected network) so it still ripples.
-     */
-    public function test_blurred_origin_off_graph_falls_back_to_raw_origin(): void
+    /** One post, whose schedule is empty wherever $connected says so. Returns its id and every place that was asked about. */
+    private function rippleWhere(callable $connected): array
     {
-        $rawLat = 51.5;
-        $rawLng = -0.1;
-        $msgid = $this->seedSpatialPost(now()->subMinutes(30), $rawLat, $rawLng);
-
+        config(['freegle.location_blur_key' => 'a key for the tests']);
+        $msgid = $this->seedSpatialPost(now()->subMinutes(30), 51.5, -0.1);
         $polygon = [
             'type' => 'Feature',
             'geometry' => ['type' => 'Polygon', 'coordinates' => [[
                 [-0.10, 51.50], [-0.20, 51.50], [-0.20, 51.60], [-0.10, 51.60], [-0.10, 51.50],
             ]]],
         ];
-        $validSchedule = [['tick' => 1, 'drive_min' => 5.0, 'cumulative_users' => 30, 'polygon' => $polygon]];
-
-        // Routing returns an EMPTY schedule for the (off-graph) blurred origin but a valid one for
-        // the raw coordinates. initialiseNew hits the blurred origin first, gets nothing, and must
-        // retry with the raw origin (which differs by ~0.0006 lat / ~0.006 lng for this point).
-        Http::fake(function ($request) use ($rawLat, $rawLng, $validSchedule) {
+        $asked = new \ArrayObject();
+        Http::fake(function ($request) use ($connected, $polygon, $asked) {
             if (str_contains($request->url(), 'reach/rasterize')) {
                 return null; // the real rasteriser answers
             }
@@ -473,22 +465,60 @@ class ExpandServiceTest extends TestCase
                 return Http::response([], 200);
             }
             parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $q);
-            $isRaw = abs((float) ($q['lat'] ?? 0) - $rawLat) < 3e-4 && abs((float) ($q['lng'] ?? 0) - $rawLng) < 3e-4;
+            $asked[] = [(float) $q['lat'], (float) $q['lng']];
 
-            return Http::response($isRaw
-                ? ['total_freeglers' => 90, 'max_drive_min' => 30, 'schedule' => $validSchedule]
+            return Http::response($connected((float) $q['lat'], (float) $q['lng'])
+                ? ['total_freeglers' => 90, 'max_drive_min' => 30, 'schedule' => [['tick' => 1, 'drive_min' => 5.0, 'cumulative_users' => 30, 'polygon' => $polygon]]]
                 : ['total_freeglers' => 0, 'max_drive_min' => 30, 'schedule' => []], 200);
         });
-
         $stats = $this->service()->process(false, 500);
 
-        $this->assertSame(1, $stats['initialized'], 'post ripples via raw-origin fallback when the blurred origin is off-graph');
-        $this->assertSame(0, $stats['skipped'], 'not skipped once the raw origin is tried');
+        return [$msgid, $asked->getArrayCopy(), $stats];
+    }
+
+    private function shownOrigin(int $msgid): array
+    {
+        return LocationBlur::point((int) DB::table('messages')->where('id', $msgid)->value('fromuser'), 51.5, -0.1);
+    }
+
+    /**
+     * The road point nearest to a shown point can lead almost nowhere (a driveway, a cut-off lane), and the
+     * schedule from there is empty. The post must still ripple, from a point near the SHOWN one. Going back to
+     * the stored location would draw the reach round where the poster lives.
+     */
+    public function test_a_shown_point_that_leads_nowhere_is_replaced_by_one_near_it(): void
+    {
+        $first = null;
+        [$msgid, $asked, $stats] = $this->rippleWhere(function ($lat, $lng) use (&$first) {
+            $first ??= [$lat, $lng];
+
+            return [$lat, $lng] !== $first;
+        });
+
+        $this->assertSame(1, $stats['initialized'], 'it ripples');
+        $this->assertSame(0, $stats['skipped']);
+        [$lat, $lng] = $this->shownOrigin($msgid);
+        $this->assertEqualsWithDelta($lat, $asked[0][0], 1e-6, 'the shown point is tried first');
+        $this->assertCount(2, $asked, 'one more is enough');
         $row = DB::table('rippling_reach')->where('msgid', $msgid)->first();
-        $this->assertNotNull($row, 'a reach row is written');
-        // The stored origin is the RAW location (the fallback path), not the off-graph blurred point.
-        $this->assertEqualsWithDelta($rawLat, (float) $row->lat, 3e-4);
-        $this->assertEqualsWithDelta($rawLng, (float) $row->lng, 3e-4);
+        $this->assertEqualsWithDelta(300, GreatCircle::distanceMiles($lat, $lng, (float) $row->lat, (float) $row->lng) * 1609.344, 20);
+        $this->assertEqualsWithDelta($asked[1][0], (float) $row->lat, 1e-4, 'the origin kept is the one that was used');
+        $this->assertEqualsWithDelta($asked[1][1], (float) $row->lng, 1e-4);
+    }
+
+    public function test_further_points_are_tried_and_never_the_stored_location(): void
+    {
+        [$msgid, $asked, $stats] = $this->rippleWhere(fn () => false);
+
+        $this->assertSame(0, $stats['initialized']);
+        $this->assertSame(1, $stats['skipped'], 'left for the next run');
+        $this->assertCount(9, $asked);
+        [$lat, $lng] = $this->shownOrigin($msgid);
+        foreach ($asked as $i => [$a, $b]) {
+            $this->assertGreaterThan(1e-6, abs($a - 51.5) + abs($b + 0.1), 'the stored location is not asked about');
+            $this->assertLessThan(1050, GreatCircle::distanceMiles($lat, $lng, $a, $b) * 1609.344, "place {$i} is near the shown point");
+        }
+
     }
 
     public function test_enabled_at_cutoff_excludes_posts_that_arrived_before_it(): void
@@ -766,7 +796,7 @@ class ExpandServiceTest extends TestCase
 
     public function test_blurs_poster_origin_for_reach(): void
     {
-        // The reach origin (and stored centre) must be blurred ~400m like the locations
+        // The reach origin (and stored centre) must be blurred like the locations
         // Freegle exposes elsewhere, so the reach polygon is not a precise location oracle.
         $this->fakeRouting(3);
         $msgid = $this->seedSpatialPost(now()->subMinutes(30)); // exact origin 51.5, -0.1
@@ -3271,9 +3301,10 @@ class ExpandServiceTest extends TestCase
     {
         $this->fakeRouting(3);
 
-        // Two posts at the SAME origin -> one blurred origin -> one routing call.
+        // Two posts by one member at the SAME origin -> one blurred origin -> one routing call.
         $a = $this->seedSpatialPost(now()->subMinutes(30), 51.5, -0.1);
         $b = $this->seedSpatialPost(now()->subMinutes(30), 51.5, -0.1);
+        DB::table('messages')->where('id', $b)->update(['fromuser' => DB::table('messages')->where('id', $a)->value('fromuser')]);
         // A third at a DIFFERENT origin -> a second routing call.
         $c = $this->seedSpatialPost(now()->subMinutes(30), 52.2, -1.5);
 

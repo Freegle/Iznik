@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -80,6 +81,7 @@ func TestBlurredDistanceMilesDeterministic(t *testing.T) {
 }
 
 func TestToSummary(t *testing.T) {
+	t.Setenv(utils.BlurKeyEnv, "a key for the tests")
 	w := ScoreWeights{Close: 1, Fresh: 1, Budget: 1, Anchor: 0}
 	env := ScoreEnv{WindowHours: 48, BudgetDecay: 10, DefaultReachM: 30000, MaxMinutes: 30}
 	now := time.Now()

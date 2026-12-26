@@ -8,7 +8,6 @@ import (
 
 	"github.com/freegle/iznik-server-go/embedding"
 	"github.com/freegle/iznik-server-go/misc"
-	"github.com/freegle/iznik-server-go/roadblur"
 	"github.com/freegle/iznik-server-go/utils"
 )
 
@@ -64,6 +63,21 @@ type scoredResult struct {
 	score  float32
 }
 
+// searchAreaSlack is how far outside the map, in degrees, a search still shows a post.
+const searchAreaSlack = 0.02
+
+// inSearchArea says whether a post shown at this point belongs in a search of the area. Always, when no area was
+// given.
+func inSearchArea(lat, lng float64, swlat, swlng, nelat, nelng float32) bool {
+	if swlat == 0 && swlng == 0 && nelat == 0 && nelng == 0 {
+		return true
+	}
+	return shownArea{
+		float64(swlat) - searchAreaSlack, float64(swlng) - searchAreaSlack,
+		float64(nelat) + searchAreaSlack, float64(nelng) + searchAreaSlack,
+	}.contains(lat, lng)
+}
+
 // VectorSearch performs semantic search with subject-first tiering and keyword
 // re-ranking. Subject-tier hits (subjectCos ≥ MinVectorScore) come first;
 // body-tier hits (only bodyCos ≥ MinBodyVectorScore) follow. Within each tier,
@@ -102,16 +116,8 @@ func VectorSearch(term string, limit int, groupids []uint64, allowedIDs map[uint
 	queryWords := GetWords(term)
 	termItemKey := utils.ItemKey(term)
 
-	// One batched routing call resolves every candidate's road-aware blur -
-	// the per-row RoadBlur below is then a cache hit. Search must expose the
-	// SAME blurred point as the feed and the message record for a given post,
+	// Search must expose the SAME blurred point as the feed and the message record for a given post,
 	// or its distance (and pin) disagrees with the badge members just saw.
-	blurCoords := make([][2]float64, 0, len(vecResults))
-	for _, vr := range vecResults {
-		blurCoords = append(blurCoords, [2]float64{vr.Lat, vr.Lng})
-	}
-	roadblur.RoadBlurPrewarm(blurCoords, utils.BLUR_USER)
-
 	var subjectTier []scoredResult
 	var bodyTier []scoredResult
 
@@ -141,7 +147,10 @@ func VectorSearch(term string, limit int, groupids []uint64, allowedIDs map[uint
 			keywordScore = float32(matched) / float32(len(queryWords))
 		}
 
-		lat, lng := roadblur.RoadBlur(vr.Lat, vr.Lng, utils.BLUR_USER)
+		lat, lng := utils.ShownPoint(vr.Fromuser, vr.Lat, vr.Lng)
+		if !inSearchArea(lat, lng, swlat, swlng, nelat, nelng) {
+			continue
+		}
 		sr := SearchResult{
 			Msgid:   vr.Msgid,
 			Arrival: vr.Arrival,
@@ -197,7 +206,10 @@ func VectorSearch(term string, limit int, groupids []uint64, allowedIDs map[uint
 				continue
 			}
 			seen[lr.Msgid] = true
-			lat, lng := utils.Blur(lr.Lat, lr.Lng, utils.BLUR_USER)
+			lat, lng := utils.ShownPoint(lr.Fromuser, lr.Lat, lr.Lng)
+			if !inSearchArea(lat, lng, swlat, swlng, nelat, nelng) {
+				continue
+			}
 			subjectTier = append(subjectTier, scoredResult{
 				result: SearchResult{
 					Msgid:   lr.Msgid,

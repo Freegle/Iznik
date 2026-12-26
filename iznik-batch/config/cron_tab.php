@@ -26,6 +26,7 @@ return [
         $job('freegle-maint docker', 'OS Patching: Docker Host', 'Patches and, when needed, reboots this Docker host; the run is recorded after the reboot', 'Weekly (Wed 11:35pm UTC)', 10080, 'Host Maintenance'),
         $job('freegle-maint arbitrator', 'OS Patching: Arbitrator', 'Patches and, when needed, reboots the Galera arbitrator (db1), stopping garbd first', 'Weekly (Fri 4:40am UTC)', 10080, 'Host Maintenance'),
         $job('freegle-maint reach', 'Road Map Refresh', "Carries the week's new road map into every routing server: builds the road network and regions, stages every post's notes, switches one server at a time", 'Weekly (Thu 1am UTC)', 10080, 'Host Maintenance'),
+        $job('freegle-map-update', 'Map Data Update', "Brings the map's data up to date from OpenStreetMap. Red when an update fails or the data is more than three weeks old", 'Weekly (Mon 1:30am UTC)', 10080, 'Host Maintenance'),
         $job('freegle-maint rollout', 'OS Patching: Turn On Every Host', 'Which hosts are live and which still dry runs; overdue when no host has been made live for 14 days', 'When the live hosts change', 20160, 'Host Maintenance'),
 
         // Patch freshness: written by the batch host monitor (HostPatchTracker), not by freegle-maint,

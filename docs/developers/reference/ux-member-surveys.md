@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-26
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/Ux/UxPromptService.php

@@ -136,17 +136,11 @@ back to crow-flies automatically wherever the engine is not deployed. The
 far-away warning when replying deliberately still uses crow-flies: it is a
 logic threshold, and road distance over blurred coordinates can exaggerate.
 
-Displayed locations are BLURRED for privacy, and a few hundred metres of
-circular blur can put a point on the wrong side of a river — a tiny crow-flies
-error but a huge road-distance one. Member and post display blurring is
-therefore road-aware now: apiv2 blurs every displayed location through
-`POST /v1/blur-batch` (one batched call per list response, cached — blur is
-deterministic per location), which picks a pseudo-random road point between
-R/2 and 3R/2 ROAD metres away and at least R/4 crow-flies metres away, so a
-blurred location stays on its own bank by construction and a hairpin lane
-cannot leave it deceptively close. Output keeps the classic 3-decimal-place
-rounding. When the routing server cannot answer, the classic circular blur is
-the automatic fallback — behaviour degrades to exactly what it was before.
+Displayed locations are BLURRED for privacy, by 200 to 600 metres
+(`utils.ShownPoint` in apiv2), and distances are measured from the shown point.
+It can be on the other side of a river, where the road distance is longer. That
+is deliberate: a point chosen with the help of the road network round the real
+location says something about where the real location is.
 
 ## Fairness is untouched
 

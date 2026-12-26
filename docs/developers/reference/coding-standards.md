@@ -32,7 +32,7 @@
 Follow existing patterns in iznik-server-go. Structure: AUTH → PARSE → DB → PRIVACY → RESPOND.
 - Auth: `myid := user.WhoAmI(c)` (0 if anonymous). Role: `c.Locals("userRole")`.
 - Parallel: `sync.WaitGroup` + `sync.Mutex` for 2+ independent queries. See `message/message.go`.
-- Privacy: Regex-replace emails/phones for non-owners. `utils.Blur()` for locations.
+- Privacy: Regex-replace emails/phones for non-owners. `utils.ShownPoint()` for locations, with the member they belong to. There is one shown point for a person and place, on every page, and it depends on nothing else. An area search keeps what is shown inside the area (`keepShownInside` in `message/bounds.go`), and any distance shown is worked out from the shown points.
 - Errors: `fiber.NewError(statusCode, message)`. Empty arrays: `make([]T, 0)` not `nil`.
 - Swagger: Add annotations, run `./generate-swagger.sh`. Register both `/api/` and `/apiv2/` routes.
 - Prefer `db.Raw()` over GORM for performance. Struct tags: `json:"field"`, `json:"-"`, `gorm:"-"`.

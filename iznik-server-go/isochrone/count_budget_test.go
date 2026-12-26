@@ -11,35 +11,12 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// stubRoutingServer answers both endpoints countWithinBudget touches: identity blur (so the
-// crow distances stay exactly the Haversine of the candidate coordinates) and drive metrics
+// stubRoutingServer answers the one endpoint countWithinBudget touches: drive metrics
 // with a fixed minutes answer per target id — nil (absent) ids get no answer, exercising the
 // crow-miles fallback branch.
 func stubRoutingServer(t *testing.T, minsByID map[int64]float64) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/v1/blur-batch":
-			var req struct {
-				Points []struct {
-					ID  int64   `json:"id"`
-					Lat float64 `json:"lat"`
-					Lng float64 `json:"lng"`
-				} `json:"points"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				t.Errorf("blur decode: %v", err)
-			}
-			type res struct {
-				ID    int64   `json:"id"`
-				Lat   float64 `json:"lat"`
-				Lng   float64 `json:"lng"`
-				Roadm float64 `json:"roadm"`
-			}
-			out := []res{}
-			for _, p := range req.Points {
-				out = append(out, res{ID: p.ID, Lat: p.Lat, Lng: p.Lng, Roadm: 0})
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"results": out})
 		case "/v1/drive-metrics":
 			var req struct {
 				Targets []struct {

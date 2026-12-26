@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-23
+last_reviewed: 2026-12-26
 owner: Freegle dev team
 covers:
   - docs/ops/reference/database-read-write-split.md

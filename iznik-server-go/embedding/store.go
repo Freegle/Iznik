@@ -406,6 +406,11 @@ func (s *Store) Evict(msgid uint64) bool {
 	return false
 }
 
+// StoreSlack is how far outside the area asked for, in degrees, the store still returns a post. It is wider than
+// message.VectorSearch keeps, by more than a blurred point can be from the real one: that is what decides, from the
+// point that is shown.
+const StoreSlack = 0.04
+
 // VectorSearchResult from vector search. SubjectCos and BodyCos are the pure
 // per-field cosines; HasBody distinguishes "body exists but cosine is 0" from
 // "no body embedding" (BodyCos is 0 in both cases). The caller decides how to
@@ -492,7 +497,7 @@ func (s *Store) Search(query []float32, limit int, msgtype string, groupids []ui
 		if hasBoxFilter {
 			lat := float32(e.Lat)
 			lng := float32(e.Lng)
-			if lat < swlat-0.02 || lat > nelat+0.02 || lng < swlng-0.02 || lng > nelng+0.02 {
+			if lat < swlat-StoreSlack || lat > nelat+StoreSlack || lng < swlng-StoreSlack || lng > nelng+StoreSlack {
 				continue
 			}
 		}
@@ -661,7 +666,7 @@ func (s *Store) scanInScope(msgtype string, groupids []uint64, allowedIDs map[ui
 		if hasBoxFilter {
 			lat := float32(e.Lat)
 			lng := float32(e.Lng)
-			if lat < swlat-0.02 || lat > nelat+0.02 || lng < swlng-0.02 || lng > nelng+0.02 {
+			if lat < swlat-StoreSlack || lat > nelat+StoreSlack || lng < swlng-StoreSlack || lng > nelng+StoreSlack {
 				continue
 			}
 		}

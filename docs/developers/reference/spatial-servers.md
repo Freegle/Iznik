@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-08
+last_reviewed: 2026-12-26
 covers:
   - iznik-routing-go/graph.go
   - iznik-routing-go/dijkstra.go
@@ -231,13 +231,15 @@ the two as a pair, and three things enforce it (`reach_server.go`):
 `/health` reports `reach_partition_fp` so an operator can see every node serving
 the same layout as the notes.
 
-The road network also fixed a small unfairness in privacy blurring: locations
-shown to other members are deliberately made approximate, and the old circular
-blur could accidentally move a point across a river it has no bridge over —
-which matters now that distances are road distances. Blurring is road-aware
-now: the approximate point is chosen along the roads, so it always stays on
-its own side of the water, and if the travel-time mapper is unavailable the
-old blur is used automatically.
+The road network also fixed a small unfairness in how we protect people's locations. We never
+show where somebody is: we show a point a few hundred metres away. A straight-line move
+could put that point across a river with no bridge over it, which matters now that distances
+are road distances. So the shown point is now a real spot on the road network, on the same
+side of the water. If the travel-time mapper is unavailable, the point is a straight-line move
+again.
+
+Which point is shown depends on a secret that only our servers hold (`LOCATION_BLUR_KEY`),
+and it is always the same for the same person and place.
 
 The full plain-English walkthrough, with the measurements and the
 multi-million-check verification against both a plain road search and

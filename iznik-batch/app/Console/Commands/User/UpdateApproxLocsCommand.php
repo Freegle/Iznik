@@ -22,7 +22,7 @@ class UpdateApproxLocsCommand extends Command
 
     const CRON_TAB_CATEGORY = 'User Management';
 
-    const CRON_TAB_DESCRIPTION = 'Refreshes users_approxlocs, the ~400m-blurred point cloud of recently-active members that drives the rippling reach query; prunes members inactive for 6 months';
+    const CRON_TAB_DESCRIPTION = 'Refreshes users_approxlocs, the blurred point cloud of recently-active members that drives the rippling reach query; prunes members inactive for 6 months';
 
     use LogsBatchJob;
 

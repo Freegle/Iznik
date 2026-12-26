@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-11
+last_reviewed: 2026-12-26
 owner: Freegle dev team
 ---
 
@@ -166,6 +166,13 @@ The AI support helper and Community News reach Freegle's Claude accounts through
 container, `claude-broker`, rather than holding a token themselves.
 
 - Full steps: **[claude-broker.md](claude-broker.md)**.
+
+## The map is out of date, or needs loading again
+
+The map on the site is brought up to date every Monday. **Map Data Update** on the SysAdmin
+Cron Jobs tab goes red when that fails.
+
+- Weekly update, loading a map from scratch, and switching to it: **[map-data.md](map-data.md)**.
 
 ## Adding a runbook
 

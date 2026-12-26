@@ -983,6 +983,10 @@ return [
         'grow_from' => (string) EnvSetting::env('BROWSE_WINDOW_GROW_FROM', '2026-12-09'),
     ],
 
+    // The secret that decides where a blurred location goes (App\Support\LocationBlur). The API servers have the
+    // same value. Never commit it.
+    'location_blur_key' => EnvSetting::env('LOCATION_BLUR_KEY', ''),
+
     // Rippling-out reach engine parameters (ripple:expand / ReachService).
     'ripple' => [
         // Master activation switch for the whole rippling-out feature. Ships DARK (false) so all the

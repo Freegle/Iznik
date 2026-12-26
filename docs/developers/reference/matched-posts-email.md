@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-03
+last_reviewed: 2026-12-26
 owner: Freegle dev team
 covers:
   - iznik-server-go/message/postmatches.go

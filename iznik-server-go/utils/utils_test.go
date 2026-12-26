@@ -250,31 +250,24 @@ func TestNilIfZero_NonZero(t *testing.T) {
 
 func TestBlur_ReturnsValidCoords(t *testing.T) {
 	// A well-known location (London) blurred by 400m should stay in England.
-	lat, lng := Blur(51.5, -0.1, 400)
+	lat, lng := ShownPoint(7, 51.5, -0.1)
 	assert.InDelta(t, 51.5, lat, 0.05)
 	assert.InDelta(t, -0.1, lng, 0.05)
 }
 
 func TestBlur_InvalidLatFallsBackToBritain(t *testing.T) {
 	// Out-of-range lat/lng should snap to the center-of-Britain fallback.
-	lat, lng := Blur(999, 999, 400)
+	lat, lng := ShownPoint(7, 999, 999)
 	// Dunsop Bridge is at ~53.945, -2.521; blurred by 400m stays near there.
 	assert.InDelta(t, 53.945, lat, 0.1)
 	assert.InDelta(t, -2.5209, lng, 0.1)
 }
 
 func TestBlur_RoundedTo3DecimalPlaces(t *testing.T) {
-	lat, lng := Blur(51.123456, -0.654321, 400)
+	lat, lng := ShownPoint(7, 51.123456, -0.654321)
 	// After math.Round(x*1000)/1000 the value has at most 3 dp.
 	assert.Equal(t, math.Round(lat*1000)/1000, lat)
 	assert.Equal(t, math.Round(lng*1000)/1000, lng)
-}
-
-func TestBlur_ZeroDistanceNoChange(t *testing.T) {
-	// Blurring by 0 metres should leave the point essentially unchanged.
-	lat, lng := Blur(51.5, -0.1, 0)
-	assert.InDelta(t, 51.5, lat, 0.001)
-	assert.InDelta(t, -0.1, lng, 0.001)
 }
 
 func TestBlur_ZeroZeroIsNotFabricated(t *testing.T) {
@@ -283,7 +276,7 @@ func TestBlur_ZeroZeroIsNotFabricated(t *testing.T) {
 	// point. Blurring must leave it at exactly (0,0) rather than stepping off Null
 	// Island to ~(0.004, 0) - which would fabricate a fake location that then reads
 	// as "outside the UK" and hides the "add a postcode" prompt (Discourse #9865).
-	lat, lng := Blur(0, 0, BLUR_USER)
+	lat, lng := ShownPoint(7, 0, 0)
 	assert.Equal(t, 0.0, lat)
 	assert.Equal(t, 0.0, lng)
 }
@@ -632,34 +625,25 @@ func TestRandomUint64_DistributionRange(t *testing.T) {
 
 func TestBlur_EdgeLatitude(t *testing.T) {
 	// Test with boundary latitude values
-	lat, _ := Blur(90, 0, 400)
+	lat, _ := ShownPoint(7, 90, 0)
 	assert.Greater(t, lat, 0.0)
 	assert.Less(t, lat, 91.0)
 }
 
 func TestBlur_NegativeLatitude(t *testing.T) {
-	lat, _ := Blur(-45.5, 120.5, 400)
+	lat, _ := ShownPoint(7, -45.5, 120.5)
 	assert.Less(t, lat, 0.0)
 	assert.InDelta(t, -45.5, lat, 0.1)
 }
 
 func TestBlur_EdgitudeLongitude(t *testing.T) {
-	_, lng := Blur(0, 180, 400)
+	_, lng := ShownPoint(7, 0, 180)
 	assert.GreaterOrEqual(t, lng, -180.0)
 	assert.LessOrEqual(t, lng, 180.0)
 }
 
 func TestBlur_NegativeLongitude(t *testing.T) {
-	_, lng := Blur(0, -180, 400)
-	assert.GreaterOrEqual(t, lng, -180.0)
-	assert.LessOrEqual(t, lng, 180.0)
-}
-
-func TestBlur_LargeDistance(t *testing.T) {
-	lat, lng := Blur(51.5, -0.1, 50000)
-	// Blurring by 50km should still produce valid coordinates
-	assert.GreaterOrEqual(t, lat, -90.0)
-	assert.LessOrEqual(t, lat, 90.0)
+	_, lng := ShownPoint(7, 0, -180)
 	assert.GreaterOrEqual(t, lng, -180.0)
 	assert.LessOrEqual(t, lng, 180.0)
 }

@@ -3,11 +3,11 @@ package message
 import (
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/rippling"
-	"github.com/freegle/iznik-server-go/roadblur"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
+	"math"
 	"sort"
 	"strconv"
 	"sync"
@@ -214,6 +214,33 @@ func whenVisible(db *gorm.DB, ids []uint64) map[uint64]whenVisibleRow {
 	return when
 }
 
+// shownArea is an area of the map, as it was asked for.
+type shownArea struct{ swlat, swlng, nelat, nelng float64 }
+
+func (a shownArea) contains(lat, lng float64) bool {
+	return lat >= a.swlat && lat <= a.nelat && lng >= a.swlng && lng <= a.nelng
+}
+
+// blurSummaries replaces each location with its blurred point.
+func blurSummaries(msgs []MessageSummary) {
+	for ix, m := range msgs {
+		// Protect anonymity of poster a bit.
+		msgs[ix].Lat, msgs[ix].Lng = utils.ShownPoint(m.Fromuser, m.Lat, m.Lng)
+	}
+}
+
+// keepShownInside keeps the posts whose blurred point is in the area. The locations are left as they are.
+func keepShownInside(msgs []MessageSummary, area shownArea) []MessageSummary {
+	kept := make([]MessageSummary, 0, len(msgs))
+	for _, m := range msgs {
+		if !area.contains(utils.ShownPoint(m.Fromuser, m.Lat, m.Lng)) {
+			continue
+		}
+		kept = append(kept, m)
+	}
+	return kept
+}
+
 func Bounds(c *fiber.Ctx) error {
 	db := database.DBConn
 
@@ -227,6 +254,16 @@ func Bounds(c *fiber.Ctx) error {
 	limit64, _ := strconv.ParseUint(limit, 10, 64)
 
 	msgs := []MessageSummary{}
+
+	// The posts that belong in an area are the ones shown in it. Both queries below read a little more
+	// than was asked for, and keepShownInside picks from that, so that the answer goes with the map.
+	area := shownArea{math.Min(swlat, nelat), math.Min(swlng, nelng), math.Max(swlat, nelat), math.Max(swlng, nelng)}
+	if area.swlat == area.nelat || area.swlng == area.nelng {
+		// No area at all, which is also what a request with nothing in it asks for.
+		return c.JSON(msgs)
+	}
+	swlat, swlng, nelat, nelng = area.swlat, area.swlng, area.nelat, area.nelng
+	swlat, swlng, nelat, nelng = swlat-utils.BlurMarginLat, swlng-utils.BlurMarginLng, nelat+utils.BlurMarginLat, nelng+utils.BlurMarginLng
 
 	// Groups used to be able to restrict visibility to viewers inside a moderator-drawn
 	// postvisibility polygon. That's gone: how far a freegler sees is now their own choice,
@@ -253,8 +290,10 @@ func Bounds(c *fiber.Ctx) error {
 		"messages_spatial.promised, "+
 		"messages_spatial.groupid, "+
 		"messages_spatial.msgtype AS type, "+
-		"messages_spatial.arrival "+
+		"messages_spatial.arrival, "+
+		"messages.fromuser "+
 		"FROM messages_spatial "+
+		"INNER JOIN messages ON messages.id = messages_spatial.msgid "+
 		// The groups join no longer filters on visibility, but is kept so that a post whose
 		// group has been deleted doesn't show up.
 		"INNER JOIN `groups` ON groups.id = messages_spatial.groupid "+
@@ -269,6 +308,7 @@ func Bounds(c *fiber.Ctx) error {
 		swlng, swlat,
 		utils.SRID,
 	).Scan(&msgs)
+	msgs = keepShownInside(msgs, area)
 
 	// unseen used to come from a LEFT JOIN against messages_likes on every matched
 	// messages_spatial row. For a viewport-scale polygon that's a handful of rows and is cheap,
@@ -299,7 +339,7 @@ func Bounds(c *fiber.Ctx) error {
 	// order mirrors clause build order: Select's own two binds (the IN list),
 	// then the bound messages_likes Joins ON clause, then Where.
 	db.Table("messages").
-		Select("messages.lat, messages.lng, messages.id, "+
+		Select("messages.lat, messages.lng, messages.id, messages.fromuser, "+
 			"ANY_VALUE(CASE WHEN messages_outcomes.outcome IN (?, ?) THEN 1 ELSE 0 END) AS successful, "+
 			PromisedSQL("messages.id", "messages.availablenow")+" AS promised, "+
 			"MIN(messages_groups.groupid) AS groupid, "+
@@ -319,6 +359,7 @@ func Bounds(c *fiber.Ctx) error {
 			myid, start, swlng, swlat, swlng, nelat, nelng, nelat, nelng, swlat, swlng, swlat, utils.SRID, utils.SRID).
 		Group("messages.id").
 		Scan(&ownMsgs)
+	ownMsgs = keepShownInside(ownMsgs, area)
 
 	// Drop own posts that have aged out, and note their ids so they don't linger via the spatial arm
 	// either (before the daily batch has pruned their spatial row).
@@ -396,16 +437,7 @@ func Bounds(c *fiber.Ctx) error {
 		stampWhenVisible(db, msgs)
 	}
 
-	// One batched routing call resolves every location's road-aware blur.
-	blurCoords := make([][2]float64, 0, len(msgs))
-	for _, r := range msgs {
-		blurCoords = append(blurCoords, [2]float64{float64(r.Lat), float64(r.Lng)})
-	}
-	roadblur.RoadBlurPrewarm(blurCoords, utils.BLUR_USER)
-	for ix, r := range msgs {
-		// Protect anonymity of poster a bit.
-		msgs[ix].Lat, msgs[ix].Lng = roadblur.RoadBlur(r.Lat, r.Lng, utils.BLUR_USER)
-	}
+	blurSummaries(msgs)
 
 	return c.JSON(msgs)
 }

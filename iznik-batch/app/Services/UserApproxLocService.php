@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Support\GreatCircle;
+use App\Support\LocationBlur;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\Log;
  *   - iznik-routing-go/cmd/rippleextract — ripple simulator extract
  *   - iznik-server-go/userdump — GDPR user dump
  *
- * Each row is a member's location blurred by ~400m, so nothing here is precise enough to identify
+ * Each row is a member's location moved by a few hundred metres (LocationBlur), so nothing here is precise enough to identify
  * a household; the readers treat it as an approximate point cloud, not an address book.
  */
 class UserApproxLocService
@@ -30,9 +30,6 @@ class UserApproxLocService
      * within this window is "inactive" and drops out of the point cloud.
      */
     public const USER_INACTIVE_SECONDS = 365 * 24 * 60 * 60 / 2;
-
-    /** V1 Utils::BLUR_USER — metres to blur a member's location by. */
-    public const BLUR_USER = 400;
 
     /** Members read per SELECT. */
     private const READ_CHUNK = 2000;
@@ -114,7 +111,7 @@ class UserApproxLocService
                     continue;
                 }
 
-                [$lat, $lng] = $this->blur($point[0], $point[1]);
+                [$lat, $lng] = LocationBlur::point((int) $member->id, $point[0], $point[1]);
                 $pending[] = [(int) $member->id, $lat, $lng, $member->lastaccess];
                 $stats['upserted']++;
             }
@@ -194,24 +191,6 @@ class UserApproxLocService
         }
 
         return null;
-    }
-
-    /**
-     * Blur a point by BLUR_USER metres, V1 Utils::blur: the direction is derived from the
-     * coordinates themselves so it is deterministic (the point must not jitter between runs,
-     * or members would appear to move around the map), and the result is rounded to 4 dp.
-     *
-     * The same algorithm lives in Go as utils.Blur and in ExpandService::blurOrigin for the
-     * poster's origin; all three must agree, so change them together.
-     *
-     * @return array{0:float,1:float}
-     */
-    private function blur(float $lat, float $lng): array
-    {
-        $dir = ($lat * 1000 + $lng * 1000) % 360;
-        $pos = GreatCircle::getPositionByDistance(self::BLUR_USER, $dir, $lat, $lng);
-
-        return [round($pos['lat'], 4), round($pos['lng'], 4)];
     }
 
     /**

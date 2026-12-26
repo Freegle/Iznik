@@ -11,8 +11,8 @@ import (
 // is inside the polygon (even-odd rule) - a definite rule, not raster.go's
 // approximate/needs-fallback one, because there is no fallback: this is the
 // only stored form. At a 0.0003-degree cell that is at most ~33m of
-// boundary ambiguity, well inside the ~400m location blur every reach
-// origin already carries (App\Support\UserApproxLocService::BLUR_USER) and
+// boundary ambiguity, well inside the few hundred metres every reach
+// origin is moved by (App\Support\LocationBlur) and
 // the routing server's own approximation - not a new source of error.
 func FromPolygonWKT(wkt string) (*CellSet, error) {
 	g, err := geom.UnmarshalWKT(wkt, geom.NoValidate{})

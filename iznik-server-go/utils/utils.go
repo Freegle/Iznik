@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"io"
-	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -131,10 +130,6 @@ const ADFREE_GRACE_PERIOD = 10 // Extra days for external (bank transfer) donati
 const RATINGS_PERIOD = 182
 const RATING_UP = "Up"
 const RATING_DOWN = "Down"
-
-const BLUR_NONE = 0
-const BLUR_USER = 400
-const BLUR_1K = 1000
 
 const SRID = 3857
 
@@ -318,33 +313,6 @@ func NilIfZero(v uint64) interface{} {
 		return nil
 	}
 	return v
-}
-
-func Blur(lat float64, lng float64, dist float64) (float64, float64) {
-	var dlat, dlng float64
-
-	// (0,0) is not a real location - it's what an unset/unresolved lat/lng (e.g. an
-	// email post whose subject location couldn't be geocoded, stored NULL and read
-	// back as 0) collapses to. Blurring it would step off Null Island to ~(0.004, 0),
-	// fabricating a fake location that then reads as "outside the UK" (ModMessage.vue
-	// outsideUK bbox check) and hides the "add a postcode" edit prompt. Leave it at
-	// (0,0) so downstream can treat it as "no location known" (Discourse #9865).
-	if lat == 0 && lng == 0 {
-		return 0, 0
-	}
-
-	// Some old posts have invalid lat/lng values, which would result in us returning NaN.
-	if lat > 90 || lat < -90 || lng > 180 || lng < -180 {
-		// Use the center of Britain.  Dunsop Bridge has lovely ducks.
-		lat = 53.945
-		lng = -2.5209
-	}
-
-	var dir = (float64)(((int)(lat*1000) + (int)(lng*1000)) % 360)
-	geodesic.WGS84.Direct(lat, lng, dir, dist, &dlat, &dlng, nil)
-
-	// Don"t return pointless precision.
-	return math.Round(dlat*1000) / 1000, math.Round(dlng*1000) / 1000
 }
 
 // Haversine returns the great-circle distance in miles between two lat/lng points.
