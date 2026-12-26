@@ -35,9 +35,10 @@ WORKDIR /app
 # /app/codebase/<name>, minus secrets (.env is gitignored). The old standalone repos were
 # retired in Apr 2026 and now carry only a "redirect to monorepo" commit.
 
-# Copy package files and install dependencies
-COPY --chown=claude:claude package*.json ./
-RUN npm install
+# Install exactly what package-lock.json lists, not whatever is newest on the day of a rebuild. Before
+# changing mysql2, read "Packages are pinned" in docs/developers/reference/ai-support-helper.md.
+COPY --chown=claude:claude package.json package-lock.json ./
+RUN npm ci
 
 # Copy application code
 COPY --chown=claude:claude . .
