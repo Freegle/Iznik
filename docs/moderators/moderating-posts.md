@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-26
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/messages/**
@@ -297,9 +297,10 @@ by subject as well as to the plain list.
 
 ## Marking as spam versus deleting
 
-If a post really is spam, use **Delete as Spam** rather than a plain delete. Marking it as
-spam feeds Freegle's spam filters so similar posts are caught in future; a plain delete
-does not. You can also **Report Spammer** straight from a post - see
+If a post really is spam, use **Delete as Spam** rather than a plain delete. If it came by
+email and the same email arrives again, it is dropped instead of coming back into Pending,
+which a plain delete does not do. It does not teach a filter, so other posts like it can
+still turn up. You can also **Report Spammer** straight from a post - see
 [managing members](managing-members.md).
 
 ## Reports and "Back to Pending" across communities

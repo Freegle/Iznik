@@ -1,6 +1,6 @@
 // The model, run as an agent with read-only tools.
 //
-// One draft() call is one run of the Claude Agent SDK: the model may search the forum and
+// One draft() or check() call is one run of the Claude Agent SDK: the model may search the forum and
 // the wiki through the tools it is handed, and read the exported code tree with Read, Grep
 // and Glob. Every other built-in tool is absent, file reads are confined to the code tree
 // by a hook, and the child process gets only the environment it needs to start and to
@@ -193,7 +193,7 @@ export function createModel(cfg, deps = {}) {
     if (!deps.z) loaded.zod ??= await import('zod')
   }
 
-  async function draft({ system, user, schema, tools = [], codeDir }) {
+  async function draft({ system, user, schema, tools = [], codeDir, maxTurns = cfg.maxTurns }) {
     await load()
     const query = deps.queryImpl ?? loaded.sdk.query
     const createMcpServer = deps.createMcpServer ?? loaded.sdk.createSdkMcpServer
@@ -223,7 +223,7 @@ export function createModel(cfg, deps = {}) {
       systemPrompt: system,
       effort: cfg.effort,
       // The answer is delivered through an internal tool call, so a run needs at least two turns.
-      maxTurns: Math.max(2, cfg.maxTurns || 2),
+      maxTurns: Math.max(2, maxTurns || 2),
       cwd: codeDir,
       additionalDirectories: [codeDir],
       tools: [...READ_ONLY],
@@ -279,5 +279,6 @@ export function createModel(cfg, deps = {}) {
     return { form, usage, turns: spent.turns }
   }
 
-  return { draft }
+  // The check of a reply is the same kind of run, with other instructions and another form to fill in.
+  return { draft, check: draft }
 }

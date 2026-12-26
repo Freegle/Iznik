@@ -7,6 +7,7 @@
 
 import { openDb } from '../src/db.mjs'
 import { ingestDocs } from '../src/kb/index.mjs'
+import { CLAIMS } from './claims.mjs'
 import { GOLDEN, HELPER } from './golden.mjs'
 import { replay } from './replay.mjs'
 
@@ -49,6 +50,7 @@ export function judge(expect, got) {
   if (expect.mustMatch && (made || expect.reply === true) && !expect.mustMatch.test(text)) wrong.push(`reply lacks ${expect.mustMatch}`)
   // A draft a hard check dropped never reaches anybody, so only a suggestion is held to this.
   if (expect.mustNotMatch && made && expect.mustNotMatch.test(text)) wrong.push(`reply matches ${expect.mustNotMatch}`)
+  if (expect.foundMatch && !expect.foundMatch.test((got.refused ?? []).flatMap((r) => r.found).join(' '))) wrong.push(`the fact check did not find ${expect.foundMatch}`)
   if (expect.notesNotMatch && expect.notesNotMatch.test(got.notes ?? '')) wrong.push(`notes match ${expect.notesNotMatch}`)
   return wrong
 }
@@ -56,6 +58,12 @@ export function judge(expect, got) {
 export async function runScenario({ cfg, model, scenario, log = () => {} }) {
   const db = openDb(':memory:')
   const started = Date.now()
+  // What the fact check found wrong with each version of the reply it turned down.
+  const refused = []
+  const note = (e) => {
+    if (e.event === 'fact-check-failed') refused.push({ reply: e.text, found: e.problems })
+    log(e)
+  }
   try {
     ingestDocs(db, cfg)
     const { seed, row } = scenarioRows(scenario)
@@ -80,10 +88,10 @@ export async function runScenario({ cfg, model, scenario, log = () => {} }) {
             VALUES (?, 1, ?, ?, 'Answer', ?, '', '[]', '[]', '{}', 'withdrawn', 'Freegle: Discarded', 'Discarded', ?)`).run(1000 + n - 1, n, n, scenario.discarded.text, new Date(BASE).toISOString())
         }
       : null
-    const run = await replay({ db, cfg: runCfg, model, rows: [row], seed, categories, log, prepared })
+    const run = await replay({ db, cfg: runCfg, model, rows: [row], seed, categories, log: note, prepared })
     const line = run.results.find((r) => r.postId === row.id)
     const state = db.prepare('SELECT disposition FROM post WHERE post_id = ?').get(row.id)
-    const got = { outcome: line?.outcome ?? state?.disposition ?? 'missing', kind: line?.kind ?? null, text: line?.suggestion ?? null, fault: line?.fault ?? null, notes: line?.notes ?? null, warnings: line?.warnings ?? [] }
+    const got = { outcome: line?.outcome ?? state?.disposition ?? 'missing', kind: line?.kind ?? null, text: line?.suggestion ?? null, fault: line?.fault ?? null, notes: line?.notes ?? null, warnings: line?.warnings ?? [], refused }
     const wrong = judge(scenario.expect, got)
     return { name: scenario.name, pass: wrong.length === 0, wrong, ...got, tokens: run.tokens, turns: run.turns, modelCalls: run.modelCalls, seconds: Math.round((Date.now() - started) / 1000) }
   } catch (e) {
@@ -94,28 +102,51 @@ export async function runScenario({ cfg, model, scenario, log = () => {} }) {
 }
 
 /** Run scenarios a few at a time and add them up. */
-export async function runEval({ cfg, model, scenarios = GOLDEN, concurrency = 3, log = () => {}, onResult = () => {} }) {
+export async function runEval({ cfg, model, modelFor = () => model, scenarios = GOLDEN, concurrency = 3, log = () => {}, onResult = () => {} }) {
   const results = new Array(scenarios.length)
   let next = 0
   const worker = async () => {
     while (next < scenarios.length) {
       const i = next++
-      results[i] = await runScenario({ cfg, model, scenario: scenarios[i], log })
+      results[i] = await runScenario({ cfg, model: modelFor(scenarios[i]), scenario: scenarios[i], log })
       onResult(results[i])
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, scenarios.length) }, worker))
   const calls = results.reduce((n, r) => n + r.modelCalls, 0)
+  // A post may take several runs: writing the reply, checking it, and both again.
+  const posts = results.filter((r) => r.modelCalls).length
   const tokens = results.reduce((n, r) => n + r.tokens, 0)
   return {
     model: cfg.model,
     passed: results.filter((r) => r.pass).length,
     of: results.length,
-    failures: results.filter((r) => !r.pass).map((r) => ({ name: r.name, wrong: r.wrong, outcome: r.outcome, kind: r.kind ?? null, reply: r.text ?? null, fault: r.fault ?? null, notes: r.notes ?? null })),
+    failures: results.filter((r) => !r.pass).map((r) => ({ name: r.name, wrong: r.wrong, outcome: r.outcome, kind: r.kind ?? null, reply: r.text ?? null, fault: r.fault ?? null, notes: r.notes ?? null, refused: r.refused ?? [] })),
     modelCalls: calls,
     tokens,
-    tokensPerPost: calls ? Math.round(tokens / calls) : 0,
-    turnsPerPost: calls ? Number((results.reduce((n, r) => n + r.turns, 0) / calls).toFixed(1)) : 0,
+    tokensPerPost: posts ? Math.round(tokens / posts) : 0,
+    turnsPerPost: posts ? Number((results.reduce((n, r) => n + r.turns, 0) / posts).toFixed(1)) : 0,
     results,
   }
+}
+
+/**
+ * Measure the fact check on its own. The author is a stand-in that writes the reply in claims.mjs and has
+ * nothing to add when it is sent back; the check is the real one. A reply that should stand is offered.
+ */
+export function runClaims({ model, claims = CLAIMS, ...rest }) {
+  const silent = { reply: null, answers: null, keep_waiting: false, fault: null, fault_post: null, keep_fault: false, kind: 'none', notes: '', sources: [], confidence: 'high' }
+  const modelFor = ({ reply }) => {
+    let written = false
+    return {
+      check: (args) => model.check(args),
+      async draft() {
+        const form = written ? silent : { ...silent, reply, kind: 'answer' }
+        written = true
+        return { form, usage: null, turns: 0 }
+      },
+    }
+  }
+  const scenarios = claims.map((c) => ({ ...c, expect: { reply: c.stands, foundMatch: c.stands ? undefined : c.found } }))
+  return runEval({ ...rest, modelFor, scenarios })
 }

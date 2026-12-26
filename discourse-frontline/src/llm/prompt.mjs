@@ -186,7 +186,7 @@ function withQuotes(text, quotes, topicId) {
 // The Agent SDK attaches the file named by an "@path" in its input, before any tool runs, so the hook that
 // confines reads never sees it. A space after the @ stops that. An @ between a letter or digit and
 // another, as in an email address, is left alone: the SDK does not read that as a path.
-const breakAts = (s) => s.replace(/(?<![\w%+-])@(?=\S)|@(?=[^\w\s])/g, '@ ')
+export const breakAts = (s) => s.replace(/(?<![\w%+-])@(?=\S)|@(?=[^\w\s])/g, '@ ')
 
 /**
  * The part that changes with each post, in a fixed order: the date, the category and

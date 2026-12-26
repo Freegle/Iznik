@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-26
 owner: Freegle dev team
 covers:
   - discourse-frontline/Dockerfile
@@ -15,6 +15,7 @@ covers:
   - discourse-frontline/src/config.mjs
   - discourse-frontline/src/llm/agent.mjs
   - discourse-frontline/src/llm/prompt.mjs
+  - discourse-frontline/src/llm/factcheck.mjs
   - discourse-frontline/src/kb/index.mjs
   - discourse-frontline/src/kb/code.mjs
   - discourse-frontline/src/run-loop.mjs
@@ -136,7 +137,13 @@ The lap is in `src/pipeline.mjs`, and the README lists its steps. In short:
    Beside the reply the model may raise a fault. See [Faults](#faults).
 7. `src/checks.mjs` tests the draft. Hard failures drop it. Soft ones become warnings the volunteer
    sees.
-8. The suggestion is deposited with the API. A newer one for the same topic replaces an older one of
+8. A second agent run tries to prove the draft wrong (`src/llm/factcheck.mjs`). It sees the thread and the draft,
+   and not the author's reasons, because somebody who is told why a thing is true tends to agree. A
+   statement that is wrong, or that it can find no evidence for, or a draft that would mislead,
+   goes back to the author, twice at most. If the last version fails too, no volunteer sees it and what was found
+   is kept with the post. The notes beside a reply say how many statements were looked up. A fault is not
+   checked: it is a question, and it is never posted. `eval/claims.mjs` measures this check on made-up replies.
+9. The suggestion is deposited with the API. A newer one for the same topic replaces an older one of
    the same sort, and a post that is looked at again replaces its own earlier suggestion. When the
    helper account posts in the topic, or the model decides there is nothing to say, an open reply is
    withdrawn. When it decides to say nothing, its reason is kept with the post (`note`) and the

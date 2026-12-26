@@ -62,7 +62,7 @@ test('a replay runs the same lap on a simulated clock and deposits nothing', asy
     globalThis.fetch = real
   }
   assert.equal(r.posts, 4)
-  assert.equal(r.modelCalls, 2)
+  assert.equal(r.modelCalls, 4, 'two replies, each written and then checked')
   assert.equal(r.suggested, 2)
   assert.ok(r.laps < 40, `a quiet stretch is skipped, not stepped through (${r.laps} laps)`)
   const lines = readFileSync(out, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
