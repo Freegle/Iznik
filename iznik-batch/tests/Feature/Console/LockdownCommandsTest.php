@@ -292,6 +292,10 @@ class LockdownCommandsTest extends TestCase
         $group = $this->createTestGroup();
         $this->createMembership($sender, $group);
         $room = $this->createTestChatRoom($sender, $this->createTestUser());
+
+        // Pressed first: only messages sent since the press, to the second, are recorded.
+        $this->lockdown->press(null, 'test reason');
+        $this->travel(1)->seconds();
         DB::table('chat_messages')->insert([
             'chatid' => $room->id,
             'userid' => $sender->id,
@@ -300,8 +304,6 @@ class LockdownCommandsTest extends TestCase
             'type' => 'Default',
             'processingrequired' => 1,
         ]);
-
-        $this->lockdown->press(null, 'test reason');
 
         $this->artisan('lockdown:tick')->assertSuccessful();
 
