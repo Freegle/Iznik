@@ -180,6 +180,12 @@ class BirthdayService
             return false;
         }
 
+        // Email level Off, or "Encouragement emails" off, which is the category this mail's
+        // Unsubscribe turns off.
+        if (!User::settingsAllowEngagementMail($user->settings)) {
+            return false;
+        }
+
         $settings = $user->settings ? json_decode($user->settings, true) : [];
 
         return $settings['notifications']['email'] ?? true;

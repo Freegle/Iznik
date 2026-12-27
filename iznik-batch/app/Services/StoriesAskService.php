@@ -92,7 +92,14 @@ class StoriesAskService
                 })
                 ->pluck('groups.id');
 
-            if ($storiesGroups->isEmpty() || !\App\Models\User::find($userId)?->choseAnyOf($storiesGroups)) {
+            $member = $storiesGroups->isEmpty() ? null : \App\Models\User::find($userId);
+            if (!$member?->choseAnyOf($storiesGroups)) {
+                continue;
+            }
+
+            // Email level Off, or "Encouragement emails" off, which is the category this mail's
+            // Unsubscribe turns off.
+            if (!$member->wantsEngagementMail()) {
                 continue;
             }
 

@@ -811,10 +811,27 @@ class User extends Model implements Auditable
      *
      * Backs the "Encouragement emails" toggle in Settings (users.settings.engagement) and
      * the `engagement` unsubscribe category. Absent means on, as for the other settings.
+     *
+     * An email level of Off wins over the toggle: Settings saves the level on its own, so
+     * someone who chose Off normally still has the toggle on.
      */
     public function wantsEngagementMail(): bool
     {
-        $settings = $this->settings ?? [];
+        return self::settingsAllowEngagementMail($this->settings);
+    }
+
+    /**
+     * The same check for a raw users.settings value, for queries that do not load a model.
+     */
+    public static function settingsAllowEngagementMail(array|string|null $settings): bool
+    {
+        if (is_string($settings)) {
+            $settings = json_decode($settings, TRUE);
+        }
+
+        if (($settings['simplemail'] ?? NULL) === self::SIMPLE_MAIL_NONE) {
+            return FALSE;
+        }
 
         return ($settings['engagement'] ?? TRUE) !== FALSE;
     }

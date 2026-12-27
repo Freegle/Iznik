@@ -238,4 +238,17 @@ class AskForStoriesCommandTest extends TestCase
 
         Mail::assertNothingSent();
     }
+
+    public function test_does_not_ask_a_member_who_turned_these_emails_off(): void
+    {
+        foreach ([['simplemail' => User::SIMPLE_MAIL_NONE], ['engagement' => false]] as $settings) {
+            $user = $this->makeUserWithMessages($this->createTestGroup(), offerCount: 6);
+            $user->settings = $settings;
+            $user->save();
+        }
+
+        $this->artisan('stories:ask')->assertExitCode(0);
+
+        Mail::assertNothingSent();
+    }
 }

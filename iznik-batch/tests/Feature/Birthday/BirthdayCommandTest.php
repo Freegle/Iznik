@@ -423,4 +423,15 @@ class BirthdayCommandTest extends TestCase
 
         $this->assertStringContainsString('Your local volunteer is Ann.', $html);
     }
+
+    public function test_skips_member_who_turned_these_emails_off(): void
+    {
+        $group = $this->createTestGroup(['founded' => now()->subYear()->format('Y-m-d')]);
+        $this->createMemberInGroup($group->id, ['settings' => ['simplemail' => 'None', 'engagement' => true]]);
+        $this->createMemberInGroup($group->id, ['settings' => ['engagement' => false]]);
+
+        (new BirthdayService())->sendBirthdayEmails();
+
+        Mail::assertNothingSent();
+    }
 }

@@ -678,6 +678,19 @@ class GiftAidClaimServiceTest extends TestCase
         });
     }
 
+    public function test_chaseup_skips_donor_with_email_level_off(): void
+    {
+        $user = $this->createTestUser(['settings' => ['simplemail' => 'None', 'engagement' => true]]);
+        $this->insertDonation($user->id);
+
+        \Illuminate\Support\Facades\Mail::fake();
+        $this->service->sendGiftAidChaseUps();
+
+        \Illuminate\Support\Facades\Mail::assertNotQueued(\App\Mail\Donation\GiftAidChaseUp::class, function ($mail) use ($user) {
+            return $mail->user->id === $user->id;
+        });
+    }
+
     public function test_chaseup_sends_only_one_email_per_user(): void
     {
         $user = $this->createTestUser();

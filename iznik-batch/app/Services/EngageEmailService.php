@@ -31,7 +31,7 @@ class EngageEmailService
         $atRiskSent = 0;
         $inactiveSent = 0;
 
-        // "At risk" — users who will become inactive in 7 days (send even if they've opted out of regular emails)
+        // "At risk" — users who will become inactive in 7 days (sent whatever their individual email settings, unless their email level is Off)
         $atRiskDate = now()->subSeconds(self::USER_INACTIVE_SECONDS)->addDays(self::AT_RISK_WARNING_DAYS)->toDateString();
         $atRiskUserIds = DB::table('users')
             ->whereDate('lastaccess', '=', $atRiskDate)
@@ -68,6 +68,18 @@ class EngageEmailService
             // Not for TrashNothing members, whatever memberships they hold, and even when
             // forced: TrashNothing keeps in touch with its own members.
             if ($user->isTrashNothingAccount()) {
+                continue;
+            }
+
+            // Email level Off means no mail from us, even when forced: the at-risk mail
+            // says we will stop emailing them, and they have already asked us to.
+            $emailLevel = $user->getSimpleMail();
+            if ($emailLevel === User::SIMPLE_MAIL_NONE) {
+                continue;
+            }
+
+            // Settings tells members on Basic that they get no reminders to freegle again.
+            if (!$force && $emailLevel === User::SIMPLE_MAIL_BASIC) {
                 continue;
             }
 
