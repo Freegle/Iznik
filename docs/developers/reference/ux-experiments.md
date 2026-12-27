@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-27
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/Ux/UxExperimentService.php
@@ -1074,9 +1074,11 @@ Its page in the Experiments section still shows how many members marked a post a
 (`ModSysAdminUxInterestedDetail`, from the stored result).
 
 - **Who.** A signed-in member who opens an Offer or Wanted they could reply to: not their own, not deleted, no
-  outcome, still approved on a community, and neither member a TrashNothing account. `GET /message/:id/interested`
-  (`iznik-server-go/message/interested.go`) answers `eligible` and `interested`. An eligible post shows an
-  outlined **I'm interested** button beside Reply (`components/MessageInterested.vue`,
+  outcome and still approved on a community. The post may be a TrashNothing member's, because a Freegle member replies
+  to it on Freegle as to any other. A TrashNothing account cannot mark posts: its replies travel through TrashNothing.
+  During the experiment the button was not offered on TrashNothing members' posts.
+  `GET /message/:id/interested` (`iznik-server-go/message/interested.go`) answers `eligible` and `interested`. An
+  eligible post shows an outlined **I'm interested** button beside Reply (`components/MessageInterested.vue`,
   `composables/useInterested.js`).
 - **What a mark does.** `POST /message/:id/interested` writes a `messages_interested` row (one per member and post)
   and the member sees "Saved. Find it in My Posts." with an Undo. My Posts lists open marks under **Posts you're

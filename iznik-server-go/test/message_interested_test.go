@@ -190,13 +190,27 @@ func TestInterested_NotEligibleCases(t *testing.T) {
 		code, _ := f.set(t, true)
 		assert.Equal(t, 400, code)
 	})
+}
 
-	t.Run("poster is TrashNothing", func(t *testing.T) {
-		f := newInterestedFixture(t, "inttnposter")
-		database.DBConn.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", f.posterID, f.posterID)
+// A Freegle member replies to a TrashNothing member's post on Freegle, as to any other, so they may mark it.
+func TestInterested_TrashNothingMembersPostIsOffered(t *testing.T) {
+	f := newInterestedFixture(t, "inttnposter")
+	require.NoError(t, database.DBConn.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", f.posterID, f.posterID).Error)
 
-		assert.Equal(t, false, f.state(t, nil)["eligible"])
-	})
+	assert.Equal(t, true, f.state(t, nil)["eligible"])
+
+	code, obj := f.set(t, true)
+	assert.Equal(t, 200, code)
+	assert.Equal(t, true, obj["interested"])
+	assert.Equal(t, true, f.state(t, nil)["interested"])
+
+	code, _, marks := interestedCall(t, "GET", "/api/message/interested", f.token, "", nil)
+	require.Equal(t, 200, code)
+	require.Len(t, marks, 1)
+	mark := marks[0].(map[string]interface{})
+	assert.EqualValues(t, f.msgID, mark["msgid"])
+	assert.Equal(t, true, mark["open"])
+	assert.Equal(t, false, mark["replied"])
 }
 
 func TestInterested_MarkAndRemove(t *testing.T) {

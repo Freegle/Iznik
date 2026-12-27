@@ -72,6 +72,19 @@ class InterestedChaseUpCommandTest extends TestCase
         $this->assertNotNull($mark->fresh()->chasedat);
     }
 
+    public function test_a_mark_on_a_trashnothing_members_post_is_chased(): void
+    {
+        $post = $this->openPost();
+        User::whereKey($post->fromuser)->update(['tnuserid' => $post->fromuser]);
+        $mark = $this->mark($this->member(), $post);
+
+        $this->run_();
+
+        $this->assertCount(1, $this->spooled);
+        $this->assertSame([$post->id], $this->spooled[0]->about()['messages']);
+        $this->assertNotNull($mark->fresh()->chasedat);
+    }
+
     public function test_the_age_window_is_respected(): void
     {
         $member = $this->member();
