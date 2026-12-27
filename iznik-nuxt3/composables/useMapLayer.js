@@ -20,7 +20,9 @@ let askedAt = 0
 function whichMap(address) {
   if (!answer || Date.now() - askedAt > KEEP_MS) {
     askedAt = Date.now()
-    answer = ask(address).catch(() => null)
+    // The limit covers the drawing code too, so that a slow connection does not leave an empty box.
+    const late = new Promise((resolve) => setTimeout(resolve, WAIT_MS, null))
+    answer = Promise.race([ask(address), late]).catch(() => null)
   }
   return answer
 }
@@ -68,24 +70,18 @@ export function mapBackground({ add, remove }) {
 }
 
 async function ask(address) {
-  const stop = new AbortController()
-  const timer = setTimeout(() => stop.abort(), WAIT_MS)
-  try {
-    const response = await fetch(address, { signal: stop.signal })
-    const { map, maxzoom } = response.ok ? await response.json() : {}
-    if (!/^[\w-]+$/.test(map ?? '')) return null
-    // Fetched only when there is a map to draw.
-    const [pm, { mapStyle }] = await Promise.all([
-      import('protomaps-leaflet'),
-      import('~/composables/mapStyle'),
-    ])
-    return {
-      tiles: `${new URL('.', address).href}${map}`,
-      maxzoom: maxzoom ?? 14,
-      layer: (options) => pm.leafletLayer({ ...options, ...mapStyle(pm) }),
-    }
-  } finally {
-    clearTimeout(timer)
+  const response = await fetch(address)
+  const { map, maxzoom } = response.ok ? await response.json() : {}
+  if (!/^[\w-]+$/.test(map ?? '')) return null
+  // Fetched only when there is a map to draw.
+  const [pm, { mapStyle }] = await Promise.all([
+    import('protomaps-leaflet'),
+    import('~/composables/mapStyle'),
+  ])
+  return {
+    tiles: `${new URL('.', address).href}${map}`,
+    maxzoom: maxzoom ?? 14,
+    layer: (options) => pm.leafletLayer({ ...options, ...mapStyle(pm) }),
   }
 }
 

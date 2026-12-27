@@ -5,13 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const leafletLayer = vi.fn((options) => ({ drawn: true, options }))
 vi.mock('protomaps-leaflet', () => ({ leafletLayer }))
-vi.mock('~/composables/mapStyle', () => ({
+const STYLE = vi.hoisted(() => ({
   mapStyle: () => ({
     paintRules: ['p'],
     labelRules: ['l'],
     backgroundColor: 'blue',
   }),
 }))
+vi.mock('~/composables/mapStyle', () => STYLE)
 
 const ADDRESS = 'https://tiles.test/map/current.json'
 const PICTURES = 'https://tiles.test/tile/{z}/{x}/{y}.png'
@@ -52,6 +53,7 @@ describe('mapBackground', () => {
   })
   afterEach(() => {
     delete globalThis.__testRuntimeConfig
+    vi.doMock('~/composables/mapStyle', () => STYLE)
     vi.unstubAllGlobals()
     vi.useRealTimers()
   })
@@ -175,19 +177,19 @@ describe('mapBackground', () => {
     expect(leafletLayer).not.toHaveBeenCalled()
   })
 
-  it('does not wait more than three seconds', async () => {
+  it.each([
+    ['the answer', () => new Promise(() => {}), {}],
+    [
+      'the drawing code',
+      () => json({ map: 'uk-20261227' }),
+      new Promise(() => {}),
+    ],
+  ])('waits no more than three seconds for %s', async (_, says, style) => {
     vi.useFakeTimers()
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        (_, { signal }) =>
-          new Promise((resolve, reject) => {
-            signal.addEventListener('abort', () =>
-              reject(new DOMException('stopped', 'AbortError'))
-            )
-          })
-      )
-    )
+    vi.doMock('~/composables/mapStyle', () => style)
+    vi.resetModules()
+    ;({ mapBackground } = await import('~/composables/useMapLayer'))
+    vi.stubGlobal('fetch', server(says))
     const { map } = show()
     await vi.advanceTimersByTimeAsync(2900)
     expect(map).toEqual([])
