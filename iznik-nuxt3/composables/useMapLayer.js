@@ -113,7 +113,10 @@ function drawn({ tiles, maxzoom, pm }, giveUp) {
         answer = came ? null : Promise.resolve(null)
         giveUp()
       }
-      throw e
+      // As if it had been stopped. The library then leaves the tile blank, and asks again if it goes off
+      // the screen and comes back, as happens with the pictures. Any other error it writes to the
+      // console, which goes to Sentry: one for every tile on everybody's map, if the map server were down.
+      throw new DOMException(e.message, 'AbortError')
     }
   }
 

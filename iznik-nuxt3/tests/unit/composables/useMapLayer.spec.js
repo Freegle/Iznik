@@ -210,7 +210,11 @@ describe('mapBackground', () => {
     const { map } = show()
     await flushPromises()
     const { getZxy } = map[0].options.url
-    await expect(getZxy(9, 1, 1)).rejects.toThrow('502')
+    // The one kind of error that the library does not write to the console, and so to Sentry.
+    await expect(getZxy(9, 1, 1)).rejects.toMatchObject({
+      name: 'AbortError',
+      message: 'Map data: HTTP 502',
+    })
     await expect(getZxy(9, 1, 2)).rejects.toThrow('502')
     expect(map.map((l) => l.url)).toEqual([PICTURES])
     const next = show()

@@ -93,8 +93,9 @@ The land cover on zoomed-out maps comes from ESA WorldCover, whose licence asks 
 "ESA" in the corner of the map, with the full words in `NOTICE`.
 
 The style is in `iznik-nuxt3/composables/mapStyle.js`. It follows the colours of the picture tiles. It has
-no shops, house numbers or bus stops. Members cannot zoom in far enough to see those on the picture tiles
-either. ModTools can, and there the drawn map shows streets and buildings only.
+no shops, house numbers or bus stops, and names fewer streets. That shows on ModTools, whose maps go in to
+zoom 17 and 19, and a little on the map in a member's address book, which is at zoom 16. The other maps
+stop at 14.
 
 ### Before the tile server is retired
 

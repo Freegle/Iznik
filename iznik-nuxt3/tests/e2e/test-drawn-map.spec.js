@@ -56,11 +56,13 @@ async function mapServer(page, says, tileStatus = 200) {
 
 const pictures = (page) => page.locator('.leaflet-tile-pane img')
 const canvases = (page) => page.locator('.leaflet-tile-pane canvas')
+const newCanvases = (page) =>
+  page.locator('.leaflet-tile-pane canvas:not([data-old])')
 
 // How many tiles have woodland on them, in the colour that mapStyle.js gives it. None on a blank map,
 // or one in another style. Tiles that were there before `markOld` do not count.
 const drawnTiles = (page) =>
-  page.locator('.leaflet-tile-pane canvas:not([data-old])').evaluateAll((all) =>
+  newCanvases(page).evaluateAll((all) =>
     all.reduce((n, c) => {
       if (!c.width || !c.height) return n
       const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height)
@@ -84,7 +86,8 @@ const asked = (page, what) =>
 test.describe('Maps drawn by the browser', () => {
   test('the map is drawn, and drawn again closer in', async ({ page }) => {
     await mapServer(page, { map: 'uk-20261227', maxzoom: 14 })
-    await page.gotoAndVerify('/explore')
+    // Not Explore, which zooms itself out again when there are few posts.
+    await page.gotoAndVerify('/stats/heatmap')
 
     await expect
       .poll(() => drawnTiles(page), { timeout: timeouts.ui.appearance })
@@ -94,10 +97,22 @@ test.describe('Maps drawn by the browser', () => {
       'OpenStreetMap contributors, ESA'
     )
 
-    await markOld(page)
-    const closer = asked(page, /\.mvt$/)
-    await page.locator('.leaflet-control-zoom-in').click()
-    await closer
+    // In to the closest this map goes, where there are smaller roads, buildings and villages to draw.
+    const closer = page.locator('.leaflet-control-zoom-in')
+    const steps = 20
+    for (let i = 0; i < steps; i++) {
+      // Leaflet takes no notice of a click while the last one is still moving the map.
+      await expect(page.locator('.leaflet-zoom-anim')).toHaveCount(0)
+      if (/leaflet-disabled/.test((await closer.getAttribute('class')) ?? '')) {
+        break
+      }
+      await markOld(page)
+      await closer.click()
+      await expect(newCanvases(page).first()).toBeAttached({
+        timeout: timeouts.ui.appearance,
+      })
+    }
+    await expect(closer).toHaveClass(/leaflet-disabled/)
     await expect
       .poll(() => drawnTiles(page), { timeout: timeouts.ui.appearance })
       .toBeGreaterThan(1)
@@ -117,7 +132,10 @@ test.describe('Maps drawn by the browser', () => {
   })
 
   test('the pictures take over when the map has no data', async ({ page }) => {
-    page.addAllowedErrorPattern(/status of 502|Map data: HTTP 502/)
+    // The browser's own line for each failed request. Our code must add none: they go to Sentry.
+    page.addAllowedErrorPattern(/status of 502/)
+    const errors = []
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
     await mapServer(page, { map: 'uk-20261227', maxzoom: 14 }, 502)
     const data = asked(page, /\.mvt$/)
     await page.gotoAndVerify('/explore')
@@ -127,5 +145,6 @@ test.describe('Maps drawn by the browser', () => {
       timeout: timeouts.ui.appearance,
     })
     await expect(canvases(page)).toHaveCount(0)
+    expect(errors.filter((e) => /Map data/.test(e))).toEqual([])
   })
 })
