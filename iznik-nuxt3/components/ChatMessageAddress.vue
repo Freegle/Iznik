@@ -32,7 +32,7 @@
                     :options="mapOptions"
                     :style="'width: 100%; height: 200px'"
                   >
-                    <LazyMapBackground />
+                    <MapBackground />
                     <l-marker
                       :lat-lng="[address.lat, address.lng]"
                       :interactive="false"
@@ -98,7 +98,7 @@
                     :options="mapOptions"
                     :style="'width: 100%; height: 200px'"
                   >
-                    <LazyMapBackground />
+                    <MapBackground />
                     <l-marker
                       :lat-lng="[address.lat, address.lng]"
                       :interactive="false"

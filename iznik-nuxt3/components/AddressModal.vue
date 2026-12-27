@@ -49,7 +49,7 @@
                     selectedAddressObject.lng,
                   ]"
                 >
-                  <LazyMapBackground />
+                  <MapBackground />
                   <l-marker
                     :lat-lng="markerLatLng"
                     draggable

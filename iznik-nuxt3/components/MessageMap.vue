@@ -7,7 +7,7 @@
     :options="mapOptions"
     @ready="idle"
   >
-    <LazyMapBackground />
+    <MapBackground />
     <l-marker v-if="home" :lat-lng="home">
       <l-icon>
         <HomeIcon />

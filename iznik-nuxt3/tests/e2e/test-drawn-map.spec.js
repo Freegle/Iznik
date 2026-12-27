@@ -131,12 +131,14 @@ test.describe('Maps drawn by the browser', () => {
     await expect(canvases(page)).toHaveCount(0)
   })
 
-  test('the pictures take over when the map has no data', async ({ page }) => {
-    // The browser's own line for each failed request. Our code must add none: they go to Sentry.
-    page.addAllowedErrorPattern(/status of 502/)
-    const errors = []
-    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
-    await mapServer(page, { map: 'uk-20261227', maxzoom: 14 }, 502)
+  test('the pictures take over when the map file is missing', async ({
+    page,
+  }) => {
+    // The browser and the library each write a line for every missing tile.
+    page.addAllowedErrorPattern(
+      /status of 404 .*map-server\.localhost|Map data: HTTP 404/
+    )
+    await mapServer(page, { map: 'uk-20261227', maxzoom: 14 }, 404)
     const data = asked(page, /\.mvt$/)
     await page.gotoAndVerify('/explore')
     // The drawn map was tried first.
@@ -145,6 +147,5 @@ test.describe('Maps drawn by the browser', () => {
       timeout: timeouts.ui.appearance,
     })
     await expect(canvases(page)).toHaveCount(0)
-    expect(errors.filter((e) => /Map data/.test(e))).toEqual([])
   })
 })

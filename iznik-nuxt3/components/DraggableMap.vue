@@ -26,7 +26,7 @@
             @ready="ready"
             @moveend="idle"
           >
-            <LazyMapBackground />
+            <MapBackground />
             <l-marker :lat-lng="center" :interactive="false" />
           </l-map>
         </client-only>

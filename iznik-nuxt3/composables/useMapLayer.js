@@ -8,7 +8,6 @@
 // map in it, no answer in time, or no data when it is asked for, the pictures are used. How the map is made
 // and switched: docs/ops/runbooks/map-data.md.
 import { attribution, osmtile } from '~/composables/useMap'
-import { mapStyle } from '~/composables/mapStyle'
 
 const WAIT_MS = 3000
 // The app can stay open for days, so the answer does not last for ever.
@@ -75,17 +74,22 @@ async function ask(address) {
     const response = await fetch(address, { signal: stop.signal })
     const { map, maxzoom } = response.ok ? await response.json() : {}
     if (!/^[\w-]+$/.test(map ?? '')) return null
+    // Fetched only when there is a map to draw.
+    const [pm, { mapStyle }] = await Promise.all([
+      import('protomaps-leaflet'),
+      import('~/composables/mapStyle'),
+    ])
     return {
       tiles: `${new URL('.', address).href}${map}`,
       maxzoom: maxzoom ?? 14,
-      pm: await import('protomaps-leaflet'),
+      layer: (options) => pm.leafletLayer({ ...options, ...mapStyle(pm) }),
     }
   } finally {
     clearTimeout(timer)
   }
 }
 
-function drawn({ tiles, maxzoom, pm }, giveUp) {
+function drawn({ tiles, maxzoom, layer }, giveUp) {
   let came = false
   let gaveUp = false
 
@@ -113,19 +117,15 @@ function drawn({ tiles, maxzoom, pm }, giveUp) {
         answer = came ? null : Promise.resolve(null)
         giveUp()
       }
-      // As if it had been stopped. The library then leaves the tile blank, and asks again if it goes off
-      // the screen and comes back, as happens with the pictures. Any other error it writes to the
-      // console, which goes to Sentry: one for every tile on everybody's map, if the map server were down.
-      throw new DOMException(e.message, 'AbortError')
+      throw e
     }
   }
 
-  return pm.leafletLayer({
+  return layer({
     url: { getZxy },
     maxDataZoom: maxzoom,
     attribution: credit(),
     // Sharper than this cannot be seen, and costs an old phone a lot of memory.
     devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
-    ...mapStyle(pm),
   })
 }

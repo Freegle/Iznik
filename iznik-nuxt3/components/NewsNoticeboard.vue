@@ -27,7 +27,7 @@
       :center="[info.lat, info.lng]"
       :style="'width: 100%; height: 200px'"
     >
-      <LazyMapBackground />
+      <MapBackground />
       <l-marker :lat-lng="[info.lat, info.lng]" :interactive="false" />
     </l-map>
     <div class="mt-2 d-flex flex-wrap justify-content-between">

@@ -105,7 +105,7 @@
           :options="mapOptions"
           :style="'width: 100%; height: 200px'"
         >
-          <LazyMapBackground />
+          <MapBackground />
           <l-marker :lat-lng="[lat, lng]" :interactive="false" />
         </l-map>
         <div class="small text-muted">

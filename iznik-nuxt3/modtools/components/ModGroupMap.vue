@@ -86,7 +86,7 @@
             @moveend="idle"
           >
             <!-- centre on Dunsop Bridge so caretaker map loads -->
-            <LazyMapBackground />
+            <MapBackground />
             <div v-if="cga" id="cgahere">
               <l-geo-json
                 v-for="(c, i) in CGAs"

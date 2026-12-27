@@ -22,7 +22,7 @@
             @moveend="idle"
             @dragend="dragEnd"
           >
-            <LazyMapBackground />
+            <MapBackground />
             <div v-if="showMessages">
               <ClusterMarker
                 v-if="messagesForMap.length"

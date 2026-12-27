@@ -15,7 +15,7 @@
       @moveend="moveend"
       @ready="idle"
     >
-      <LazyMapBackground />
+      <MapBackground />
       <div v-if="item">
         <VisualiseUser
           v-if="showFrom && item"

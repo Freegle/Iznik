@@ -290,7 +290,7 @@
                   :max-zoom="maxZoom"
                   @ready="idle"
                 >
-                  <LazyMapBackground />
+                  <MapBackground />
                   <GroupMarker
                     v-for="g in markers"
                     :key="'marker-' + g.id + '-' + zoom"

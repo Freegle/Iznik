@@ -28,7 +28,7 @@
           :min-zoom="minZoom"
           :max-zoom="maxZoom"
         >
-          <LazyMapBackground />
+          <MapBackground />
           <LeafletHeatmap
             v-if="weightedData?.length && zoom"
             :lat-lngs="weightedData"
