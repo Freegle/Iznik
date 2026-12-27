@@ -1,20 +1,18 @@
 // Finds the reply in an answer from the AI Support Helper, and gets it ready for Discourse.
 
-const REPLY_HEADING = /^\s*(#{1,6}\s*)?(\*\*|__)?\s*suggested reply\b.*$/i
-const ANY_HEADING = /^\s*(#{1,6}\s+\S.*|\*\*[^*]+\*\*:?|__[^_]+__:?|-{3,})\s*$/
+// A heading: a line that starts with the words in bold or after hashes, or that is only the words. A sentence that
+// happens to start with them is part of the analysis.
+const REPLY_HEADING =
+  /^\s*((#{1,6}\s*(\*\*|__)?|\*\*|__)\s*suggested reply\b.*|suggested reply:?\s*)$/i
+const ANY_HEADING = /^\s*(#{1,6}\s|\*\*|__|-{3,})/
 const QUOTED = /^\s{0,3}>\s?/
 
-// The words after a heading: the blockquote that follows it, which is how the helper is told to write a reply,
-// or everything up to the next heading when it has not used one.
+// The blockquote straight after a heading, without its marks, which is how the helper is told to write a reply.
+// Anything else after the heading could be analysis meant only for the volunteer, so it is not guessed at.
 function under(lines) {
   const start = lines.findIndex((l) => l.trim())
-  if (start < 0) return ''
+  if (start < 0 || !QUOTED.test(lines[start])) return ''
   const rest = lines.slice(start)
-
-  if (!QUOTED.test(rest[0])) {
-    const end = rest.findIndex((l) => ANY_HEADING.test(l))
-    return (end < 0 ? rest : rest.slice(0, end)).join('\n').trim()
-  }
 
   const words = []
   for (let i = 0; i < rest.length; i++) {

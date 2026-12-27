@@ -202,6 +202,9 @@ that makes sense on its own, and `fault_post` to the post that reports it.
   fault's own text is a question. Nothing is quoted. A topic that has been quiet for two days gives a warning that the
   volunteer can go past, because looking into a fault can take longer than that. The row ends as `Done` and not
   `Sent`, with the reply and its post id, because `Done` is what the service reads as settled.
+  As with any post by the helper account, a suggested reply still waiting in the topic is then withdrawn.
+- The reply is taken only from a blockquote straight after a **Suggested reply** heading (`useSuggestedReply.js`). The
+  rest of an answer is analysis for the volunteer and may hold member details, so anything else gets no button.
 
 A reply is only for a thread that is still going. The prompt tells the model to stay quiet once the moment
 has passed, such as an event that is over. The service takes a waiting reply back once its thread has been
@@ -285,7 +288,8 @@ ModTools calls `PATCH /forumreply` with the volunteer's text. The Go API, in ord
 If the outcome is unknown (the connection dropped, the forum answered 5xx), the row stays in
 `Sending` and ModTools says so. Send is not offered again for a minute. After that the API looks in
 the topic for a post by the helper account made after the suggestion's last post and no earlier
-than the attempt, that no other row has already recorded. If it finds one, the row is marked
+than the attempt, that no other row has already recorded. While another row of the topic has no post recorded, because
+it is being sent or the forum held it for approval, nothing is decided. If it finds one, the row is marked
 `Sent` with that post's id and nothing is posted. If the topic cannot be read, nothing is posted.
 A second volunteer pressing Send on a row already `Sent` or being sent is told who got there
 first.

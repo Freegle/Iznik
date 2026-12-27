@@ -2110,3 +2110,42 @@ func TestForumReplyAnswerToAFaultHeldForApprovalIsDone(t *testing.T) {
 	assert.Equal(t, "Done", r["status"])
 	assert.Contains(t, *r["statusreason"].(*string), "moderator to approve")
 }
+
+func TestForumReplyAnswerIsNotCreditedWithAReplyTheForumHadHeld(t *testing.T) {
+	s := newFaultFixture(t, nil, 3)
+	frUnconfirmed(t, s, nil)
+	// A reply sent to the same topic earlier was held for approval, so its row has no post id. It has just been approved.
+	_, otherPost := frIDs()
+	held := frInsert(t, s.topic, otherPost, "Sent", map[string]interface{}{"postnumber": 2, "lastpostnumber": 3,
+		"decided_at": time.Now().Add(-time.Hour), "decidedby": s.userID, "reply": "Held for approval."})
+	s.f.setPosts(s.topic, []fakePost{{ID: 99, Username: frHelper, Number: 4,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}})
+
+	_, body, raw := s.reply(t, nil)
+	assert.Equal(t, false, body["sent"], raw)
+	assert.Equal(t, "unconfirmed", body["reason"], raw)
+	assert.Zero(t, s.f.postedCount())
+	assert.Equal(t, "Sending", frRow(t, s.id)["status"])
+
+	// Once that reply is known to be the post, the fault's own can be told apart.
+	database.DBConn.Exec("UPDATE forum_reply_suggestions SET forumpostid = 99 WHERE id = ?", held)
+	s.f.setPosts(s.topic, []fakePost{
+		{ID: 99, Username: frHelper, Number: 4, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		{ID: 100, Username: frHelper, Number: 5, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}})
+	_, body, raw = s.reply(t, nil)
+	assert.Equal(t, true, body["recovered"], raw)
+	assert.EqualValues(t, 100, body["forumpostid"])
+	assert.Equal(t, "Done", frRow(t, s.id)["status"])
+}
+
+func TestForumReplyAnswerToAnOldFaultWhenTheTopicCannotBeChecked(t *testing.T) {
+	s := newFaultFixture(t, map[string]interface{}{"created_at": time.Now().Add(-100 * time.Hour)}, 3)
+	s.f.failTopic(true)
+	_, body, raw := s.reply(t, nil)
+	assert.Equal(t, "unchecked", body["reason"], raw)
+	assert.Equal(t, 0, s.f.postedCount())
+
+	_, body, raw = s.reply(t, map[string]interface{}{"force": true})
+	assert.Equal(t, true, body["sent"], raw)
+	assert.Equal(t, 1, s.f.postedCount())
+}

@@ -35,12 +35,30 @@ describe('suggestedReply', () => {
     ).toBe('It is fixed\nas of today.')
   })
 
-  it('takes everything up to the next heading when there is no blockquote', () => {
-    expect(
-      suggestedReply(
-        '**Suggested reply**\nHi\n\nIt is fixed.\n\n**Fact check**\n- Yes.'
+  it('never offers the analysis: a reply has a heading, and is the blockquote straight after it', () => {
+    for (const answer of [
+      'Suggested reply should not name them. The cause is account 1234.\n\n> a line from the logs',
+      'I have left out the suggested reply.\n> a line from the logs',
+      '**Suggested reply**\nAccount 1234 bounced.\n\n> a line from the logs',
+      '**Suggested reply:** Hi Pat, it is fixed.\n\nAccount 1234 bounced.',
+    ]) {
+      expect(suggestedReply(answer)).toBe('')
+    }
+  })
+
+  it('reads the headings the helper uses', () => {
+    for (const heading of [
+      '**Suggested reply**',
+      '**Suggested reply:**',
+      '### Suggested reply',
+      '## **Suggested reply**',
+      '**Suggested reply** (to Pat)',
+      'Suggested reply:',
+    ]) {
+      expect(suggestedReply(`${heading}\n\n> It is fixed.\n\nNotes.`)).toBe(
+        'It is fixed.'
       )
-    ).toBe('Hi\n\nIt is fixed.')
+    }
   })
 
   it('takes the last one when there are several', () => {

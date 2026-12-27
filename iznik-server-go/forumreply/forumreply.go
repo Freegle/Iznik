@@ -780,11 +780,12 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 		}
 	} else {
 		if unconfirmed && st.helperPostID > 0 {
-			// A helper post could belong to another suggestion of this topic that is being sent right now and
-			// has not recorded its post yet, so nothing is credited while one is in flight.
-			var inFlight int64
+			// A helper post could belong to another suggestion of this topic that has no post recorded: one being
+			// sent right now, or one the forum held for approval. So nothing is credited while there is one.
+			var unplaced int64
 			if err := writeDB().Table("forum_reply_suggestions").
-				Where("topicid = ? AND id <> ? AND status = 'Sending'", row.Topicid, row.ID).Count(&inFlight).Error; err != nil || inFlight > 0 {
+				Where("topicid = ? AND id <> ? AND (status = 'Sending' OR (status IN ('Sent', 'Done') AND reply IS NOT NULL AND forumpostid IS NULL))",
+					row.Topicid, row.ID).Count(&unplaced).Error; err != nil || unplaced > 0 {
 				return c.JSON(ok(fiber.Map{"sent": false, "reason": "unconfirmed"}))
 			}
 			// The earlier attempt did arrive. Record it and do not post again.
