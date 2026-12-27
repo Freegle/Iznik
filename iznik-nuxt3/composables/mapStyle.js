@@ -1,6 +1,6 @@
 // How our own map looks when the browser draws it: close to the OpenStreetMap map that people are used to.
 //
-// The data is Protomaps' basemap (https://docs.protomaps.com/basemaps/layers): each feature has a kind and
+// The data is laid out as Protomaps lays it out (https://docs.protomaps.com/basemaps/layers): each feature has a kind and
 // usually a kind_detail. Rules are drawn in the order they are listed. Labels are placed in the order they
 // are listed too, and one that would touch a label already placed is left out, so the first matter most.
 

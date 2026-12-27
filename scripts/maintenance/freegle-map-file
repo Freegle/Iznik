@@ -141,12 +141,13 @@ wrong_with() {  # <file> <the file in use, or nothing>
   [ "$(zoom_of "$1")" = "$MAP_ZOOM" ] \
     || { echo "it does not go down to zoom $MAP_ZOOM"; return; }
   if [ -n "$2" ]; then
-    count=$(tool show "/data/$1" | sed -n 's/^addressed tiles count: //p')
-    before=$(tool show "/data/$2" | sed -n 's/^addressed tiles count: //p')
+    # Tiles that are not the same as another. All of them would be no use: where land is missing, there is sea.
+    count=$(tool show "/data/$1" | sed -n 's/^tile contents count: //p')
+    before=$(tool show "/data/$2" | sed -n 's/^tile contents count: //p')
     [ -n "$count" ] || { echo "its tiles could not be counted"; return; }
     # A file in use that cannot be read, or that goes down to another zoom, is no reason to refuse a good one.
     [ -z "$before" ] || [ "$(zoom_of "$2")" != "$MAP_ZOOM" ] || { [ $(( count * 100 )) -ge $(( before * 95 )) ] && [ $(( count * 100 )) -le $(( before * 105 )) ]; } \
-      || { echo "it has $count tiles, and the one in use has $before"; return; }
+      || { echo "it has $count different tiles, and the one in use has $before"; return; }
   fi
   for place in $MAP_PLACES; do
     IFS=: read -r name lat lng <<< "$place"

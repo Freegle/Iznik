@@ -51,7 +51,7 @@ file here, from OpenStreetMap's data for Britain and Ireland:
    `scripts/maintenance/map-build/Dockerfile`. The first run builds the program, and so does the first run
    after that file changes.
 4. The new map is checked before it is used: that it is whole, goes down to zoom 15, has about as many
-   tiles as the last one, and has ten places from Lerwick to Penzance on it. If anything is wrong the old
+   different tiles as the last one, and has ten places from Lerwick to Penzance on it. If anything is wrong the old
    map stays in use. The one before is always kept.
 
 That takes about half an hour, 6 processors, 9 GB of memory and 20 GB of disk while it runs. It gives way
@@ -69,7 +69,8 @@ are not here: the program's source, from GitHub, and the land cover, which has n
 
 ### Setting it up
 
-1. Make the first file: `scripts/maintenance/freegle-map-file`. It says "ready, but the site is using the
+1. Make the first file: `scripts/maintenance/freegle-map-file`. Allow an hour, at a quiet time: the first run
+   also builds the program and fetches another 2.5 GB. At the end it says "ready, but the site is using the
    picture tiles".
 2. Start the container that hands it out: `docker compose up -d map-data`.
 3. Put this in the first `server` block of `/etc/nginx/sites-available/maps`, above `location /`, then
