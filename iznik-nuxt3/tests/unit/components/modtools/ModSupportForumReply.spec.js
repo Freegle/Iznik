@@ -42,8 +42,10 @@ const stubs = {
     template: '<a class="ext" :href="href"><slot /></a>',
   },
   ModSupportAskHelperModal: {
-    props: ['title', 'question'],
-    template: '<div class="ask" :data-title="title">{{ question.text }}</div>',
+    props: ['suggestion', 'question', 'cansend'],
+    emits: ['decided'],
+    template:
+      '<div class="ask" :data-title="suggestion.topictitle">{{ question.text }}</div>',
     setup(_, { expose }) {
       expose({ show: mockShow })
     },
@@ -146,8 +148,9 @@ describe('ModSupportForumReply', () => {
       const pop = w.find('.ask')
       expect(pop.attributes('data-title')).toBe('Chat will not load')
       expect(pop.text()).toBe(
-        'Who may merge these two?\n\nReported on Discourse: https://discourse.example/t/10324/28'
+        'Who may merge these two?\n\nReported on Discourse by Pat: https://discourse.example/t/10324/28\n\nPlease include a suggested reply to Pat, to post in that topic. It is for them, not for a member.'
       )
+      expect(w.findComponent('.ask').props('cansend')).toBe(true)
       // The pop-up opens itself when it is made.
       expect(mockShow).not.toHaveBeenCalled()
       expect(w.emitted('decided')).toBeUndefined()
@@ -171,6 +174,30 @@ describe('ModSupportForumReply', () => {
       expect(w.findComponent('.ask').props('question').text).toContain(
         'And the day before?'
       )
+    })
+
+    it('is done once the suggested reply has been posted from the pop-up', async () => {
+      const w = make(fault)
+      await w.find('[data-testid="forumreply-ask"]').trigger('click')
+      const what = { sent: true, queued: false, replyurl: 'https://d/p/9' }
+      await w.findComponent('.ask').vm.$emit('decided', what)
+      expect(w.emitted('decided')).toEqual([[1, what]])
+      expect(w.find('[data-testid="forumreply-readonly"]').text()).toContain(
+        'Done'
+      )
+      expect(
+        w.find('[data-testid="forumreply-result"] a').attributes('href')
+      ).toBe('https://d/p/9')
+      expect(w.find('.spin').exists()).toBe(false)
+    })
+
+    it('says who got there first when that is found out in the pop-up', async () => {
+      const w = make(fault)
+      await w.find('[data-testid="forumreply-ask"]').trigger('click')
+      const what = { message: 'Already dealt with by Jo' }
+      await w.findComponent('.ask').vm.$emit('decided', what)
+      expect(words(w)).toContain('Already dealt with by Jo')
+      expect(w.emitted('decided')).toEqual([[1, what]])
     })
 
     it('is marked as done', async () => {

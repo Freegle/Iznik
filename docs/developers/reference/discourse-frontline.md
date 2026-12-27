@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-27
 owner: Freegle dev team
 covers:
   - discourse-frontline/Dockerfile
@@ -28,6 +28,10 @@ covers:
   - iznik-nuxt3/modtools/components/ModSupportForumReplies.vue
   - iznik-nuxt3/modtools/components/ModSupportForumReply.vue
   - iznik-nuxt3/modtools/components/ModSupportAskHelperModal.vue
+  - iznik-nuxt3/modtools/components/ModSupportFaultReply.vue
+  - iznik-nuxt3/modtools/components/ModSupportForumReplyResult.vue
+  - iznik-nuxt3/modtools/composables/useForumReplySend.js
+  - iznik-nuxt3/modtools/composables/useSuggestedReply.js
   - iznik-nuxt3/api/ForumReplyAPI.js
   - iznik-batch/app/Console/Commands/Discourse/PurgeSuggestionsCommand.php
   - iznik-batch/database/migrations/2026_12_09_000001_create_forum_reply_suggestions_table.php
@@ -60,7 +64,7 @@ It does:
 
 It does not:
 
-- Post to the forum. Only the Go API posts, and only when a person presses Send.
+- Post to the forum. Only the Go API posts, and only when a person presses Send, or **Post to Discourse** for a fault.
 - Keep cases or promises. It is not a ticketing system, and it never says it will come back. A fault
   card has no owner and no history, and is deleted after a month like a suggested reply.
 - Reach the production database, logs, error tracking, mail or any member's account.
@@ -185,16 +189,23 @@ that makes sense on its own, and `fault_post` to the post that reports it.
   have two replies to send. In the service's store it is the post and `fault`.
 - The model is shown a waiting fault and says whether it stays (`keep_fault`). It is taken back when
   somebody in the thread finds the cause or passes it on.
-- The API never posts it. Send on a fault is refused with a 400. A volunteer marks it `Done`, or
-  discards it. Either way the model is shown it as settled and does not raise it again.
+- The API never posts the question. Send on a fault is refused with a 400. A volunteer marks it `Done`,
+  discards it, or posts an answer. Each way the model is shown it as settled and does not raise it again.
 - **Ask the AI Support Helper** on the card opens a pop-up (`ModSupportAskHelperModal.vue`) and asks the question
   there, as the volunteer has edited it, with a link to the post. No member is chosen, because the question says
   for itself what it is about. The volunteer can ask more in the same conversation or refer it to the Geeks.
   Closing the pop-up keeps the conversation, and the button goes back to it.
+- The question also asks for a suggested reply to the person who posted. When an answer has one, **Edit and post**
+  appears under it (`ModSupportFaultReply.vue`). It opens the reply in a box, tagged for that person and without the
+  sign-off of an email. **Post to Discourse** sends the volunteer's text with the action `Reply`.
+- `Reply` goes through the same steps as Send, with these differences. The text must be given, because the
+  fault's own text is a question. Nothing is quoted. A topic that has been quiet for two days gives a warning that the
+  volunteer can go past, because looking into a fault can take longer than that. The row ends as `Done` and not
+  `Sent`, with the reply and its post id, because `Done` is what the service reads as settled.
 
 A reply is only for a thread that is still going. The prompt tells the model to stay quiet once the moment
 has passed, such as an event that is over. The service takes a waiting reply back once its thread has been
-quiet for `FRONTLINE_FRESH_HOURS`. The API refuses to send to a thread quiet for two days, in case the
+quiet for `FRONTLINE_FRESH_HOURS`. The API refuses to send a suggested reply to a thread quiet for two days, in case the
 service is not running. A fault stays, because it still needs looking into.
 
 A post that has waited longer than `FRONTLINE_FRESH_HOURS`, because the model could not be reached, gets
@@ -313,7 +324,8 @@ card (`ModSupportForumReply.vue`) shows the topic, the writer and an extract of 
 short quote that the reply will carry, how many later posts there were when it was written, the
 reply in a box to edit, the helper's note, its sources and any warnings. It offers Send (when the
 API can post), Discard and Copy. A reply to the volunteer's own post says so and offers no Send, which
-is left to somebody else. A fault offers Ask the AI Support Helper, Done, Discard and Copy.
+is left to somebody else. A fault offers Ask the AI Support Helper, Done, Discard and Copy, and its pop-up offers
+Edit and post.
 
 A card leaves the Waiting list as soon as it is finished with, and the waiting count drops by one. A line above
 the list says that a reply was sent, with a link to it. The same happens if the API refuses a Send or Discard because another volunteer

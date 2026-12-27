@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-27
 owner: Freegle dev team
 covers:
   - claude-agent-sdk/support-agent.js
@@ -260,7 +260,9 @@ settings matter more than how fast any one tool is.
   question (the `question` prop). The volunteer has read it on the card and pressed the button, so it is asked
   at once. No member is picked: `userId` is 0, and the prompt tells the agent to start from what the question
   gives and to look up any member it names. A referral made there says that no member was chosen. The
-  tab itself still needs a member before anything can be asked.
+  tab itself still needs a member before anything can be asked. The pop-up also fills the component's `answer` slot,
+  which is given the markdown of each answer. It finds the draft by its **Suggested reply** heading
+  (`useSuggestedReply.js`) to offer it for posting, so keep that heading and the blockquote if the prompt changes.
 - **The member's dump starts when they are picked.** `ModSupportAIAssistant.vue` calls
   `POST /api/prefetch-dump` beside the device summary. It is Support/Admin only and audited as
   `prefetch_user_dump`, and it answers without waiting for the download. `get_user_dump` then reuses
