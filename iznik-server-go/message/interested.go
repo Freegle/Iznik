@@ -48,13 +48,14 @@ const postStillOpenSQL = "m.deleted IS NULL AND NOT EXISTS (SELECT 1 FROM messag
 	"AND EXISTS (SELECT 1 FROM messages_groups mg WHERE mg.msgid = m.id AND mg.collection = 'Approved' AND mg.deleted = 0)"
 
 // interestedEligible says whether the member could mark this post: an open Offer or Wanted that is not
-// theirs, with neither side a TrashNothing member (their replies travel through TrashNothing, so a
-// reminder would lead nowhere). Read on the primary, because a mark may be seconds old.
+// theirs. A TrashNothing member may not mark, because their replies travel through TrashNothing and a
+// reminder would lead nowhere. Their posts may be marked: a Freegle member replies to them on Freegle.
+// Read on the primary, because a mark may be seconds old.
 func interestedEligible(myid uint64, msgid uint64) bool {
 	var count int64
 	database.DBConn.Clauses(dbresolver.Write).Table("messages m").
 		Where("m.id = ? AND m.type IN ('Offer', 'Wanted') AND m.fromuser <> ? AND "+postStillOpenSQL, msgid, myid).
-		Where("NOT EXISTS (SELECT 1 FROM users u WHERE u.id IN (?, m.fromuser) AND "+user.TrashNothingSQL("u")+")", myid).
+		Where("NOT EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND "+user.TrashNothingSQL("u")+")", myid).
 		Count(&count)
 
 	return count > 0
