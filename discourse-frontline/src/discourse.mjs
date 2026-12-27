@@ -4,7 +4,18 @@
 // exactly like a quiet day, and the service would sit there doing nothing while
 // reports went unread. So an error here stops the lap and the cursor does not move.
 
-import { cookedToText, hasImage, maskContacts, quotedParts } from './text.mjs'
+import { cookedToText, maskContacts, picturesIn, quotedParts } from './text.mjs'
+
+const PICTURE_BYTES = 3.5 * 1024 * 1024
+
+// What a file is, by its first bytes. These are the kinds the model can read.
+function pictureType(b) {
+  if (b.length > 8 && b.readUInt32BE(0) === 0x89504e47) return 'image/png'
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg'
+  if (b.length > 6 && /^GIF8[79]a$/.test(b.toString('latin1', 0, 6))) return 'image/gif'
+  if (b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'image/webp'
+  return null
+}
 
 export class DiscourseError extends Error {
   constructor(message, status) {
@@ -15,6 +26,7 @@ export class DiscourseError extends Error {
 
 /** A post in the shape the rest of the service uses, with email addresses and phone numbers masked. */
 export function normalisePost(p) {
+  const pictures = picturesIn(p.cooked ?? '')
   return {
     postId: p.id,
     topicId: p.topic_id,
@@ -32,7 +44,8 @@ export function normalisePost(p) {
     categoryId: p.category_id ?? null,
     archetype: p.archetype ?? null,
     text: maskContacts(cookedToText(p.cooked ?? '')),
-    hasImage: hasImage(p.cooked ?? ''),
+    hasImage: pictures.length > 0,
+    pictures,
     quotes: quotedParts(p.cooked ?? '').map((q) => ({ ...q, text: maskContacts(q.text) })),
   }
 }
@@ -119,6 +132,33 @@ export function createDiscourse(cfg, { fetchFn = fetch, sleep = (ms) => new Prom
 
     async post(postId) {
       return normalisePost(await request(`/posts/${postId}.json`))
+    },
+
+    /**
+     * A picture from a post, as `{mediaType, data}` with the bytes in base64, or null when it cannot be had.
+     * Only the forum's own uploads are asked for. A post can name any address, and this service must not
+     * be sent to one.
+     */
+    async picture(url) {
+      try {
+        const u = new URL(url, `${cfg.discourseBase}/`)
+        if (u.origin !== new URL(cfg.discourseBase).origin || !u.pathname.startsWith('/uploads/')) return null
+        const resp = await fetchFn(u.href, { headers: { ...headers(), Accept: 'image/*' }, redirect: 'error', signal: AbortSignal.timeout(20000) })
+        if (!resp.ok || Number(resp.headers.get('content-length')) > PICTURE_BYTES) return null
+        // Not every answer says how long it is, so this stops reading once there is too much.
+        const parts = []
+        let size = 0
+        for await (const part of resp.body) {
+          size += part.length
+          if (size > PICTURE_BYTES) return null
+          parts.push(part)
+        }
+        const bytes = Buffer.concat(parts)
+        const mediaType = pictureType(bytes)
+        return mediaType && { mediaType, data: bytes.toString('base64') }
+      } catch {
+        return null
+      }
     },
 
     /** The categories the forum lists, with whether each is restricted. A subcategory of a restricted category is restricted. */

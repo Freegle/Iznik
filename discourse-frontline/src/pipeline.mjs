@@ -9,6 +9,7 @@
 import { getKv, setKv, tx, prune as pruneStore } from './db.mjs'
 import { FORUM_ACCOUNTS, prefilter } from './prefilter.mjs'
 import { buildContext } from './context.mjs'
+import { countPictures, fetchPictures, pickPictures } from './pictures.mjs'
 import { buildTools } from './tools.mjs'
 import { SYSTEM, OUTPUT_SCHEMA, buildUserMessage, checkForm } from './llm/prompt.mjs'
 import { CHECK_SYSTEM, CHECK_SCHEMA, buildCheckMessage, buildRewriteMessage, checkNote, readCheck } from './llm/factcheck.mjs'
@@ -398,7 +399,8 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
    * closed. Otherwise each post the forum returns is kept up to date (a post not yet read stays
    * for the READ step), and the post to look at is checked to still exist.
    * A closed or archived topic is reported as such: nobody could send a reply to it.
-   * @returns {Promise<{status: 'ok'|'gone'|'closed'|'failed', target?: object}>}
+   * @returns {Promise<{status: 'ok'|'gone'|'closed'|'failed', target?: object, posts?: object[]}>} `posts` as the
+   *   forum gave them, which says where their pictures are
    */
   async function refreshThread(topicId, target, allowed) {
     let t
@@ -427,6 +429,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     })
     if (removed.has(target.post_id)) return { status: 'gone' }
     if (t.closed || t.archived) return { status: 'closed' }
+    const posts = [...t.posts]
     if (!t.posts.some((p) => p.postId === target.post_id)) {
       let p
       try {
@@ -442,8 +445,9 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
         tx(db, () => deletePosts(db, 'post_id = ?', target.post_id))
         return { status: 'gone' }
       }
+      posts.push(p)
     }
-    return { status: 'ok', target: db.prepare('SELECT * FROM post WHERE post_id = ?').get(target.post_id) }
+    return { status: 'ok', posts, target: db.prepare('SELECT * FROM post WHERE post_id = ?').get(target.post_id) }
   }
 
   function recordUsage(postId, usage, turns) {
@@ -475,7 +479,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       authorforumid: about.user_id,
       authorteam: authorTeam,
       people,
-      excerpt: clip(about.text, 4000),
+      excerpt: clip(about.text || '(a picture)', 4000),
       quote,
       kind,
       suggestion: text,
@@ -564,6 +568,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       counts.capped++
       return null
     }
+    let posts = []
     if (live) {
       const fresh = await refreshThread(topicId, target, allowed)
       if (fresh.status === 'gone') {
@@ -581,6 +586,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
         return null
       }
       target = fresh.target
+      posts = fresh.posts
     }
     // Ask Freegle what became of a reply that is waiting, so one a volunteer has sent or discarded is
     // not shown to the model as still waiting.
@@ -615,8 +621,15 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
     const giveUp = (text = null) => drop(target, 'over-budget', text, counts, `It had used ${tokensOn(target.post_id)} tokens with nothing fit to offer.`)
     if (overBudget()) return giveUp()
 
+    // A run that failed is tried again without the pictures, in case one of them was why.
+    const picked = pickPictures(posts, target.post_number)
+    if (target.attempts && picked.length) log({ event: 'pictures-left-out', postId: target.post_id, pictures: picked.splice(0).length, why: 'the last run failed' })
+    const { pictures, shown } = await fetchPictures(discourse, picked, (p) => log({ event: 'picture-not-shown', postId: target.post_id, ...p }))
+    ctx.picturesShown = shown
+    ctx.picturesIn = countPictures(posts)
+
     const user = buildUserMessage(ctx)
-    const first = await ask('draft', { system: SYSTEM, user, schema: OUTPUT_SCHEMA, tools, codeDir: cfg.codeDir }, checkForm, target, counts, () => counts.looked++)
+    const first = await ask('draft', { system: SYSTEM, user, pictures, schema: OUTPUT_SCHEMA, tools, codeDir: cfg.codeDir }, checkForm, target, counts, () => counts.looked++)
     if (first.stop) return first.stop
     let form = first.value
 
@@ -661,6 +674,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
         maxTurns: cfg.maxTurns * 2,
         system: CHECK_SYSTEM,
         user: buildCheckMessage(buildUserMessage({ ...ctx, openSuggestion: null, discardedSuggestion: null, openFault: null, settledFault: null }), checked.text, answeredRow.post_number),
+        pictures,
         schema: CHECK_SCHEMA,
         tools: buildTools({ db, cfg, discourse, allowed, seen: new Set(), live, now }),
         codeDir: cfg.codeDir,
@@ -681,7 +695,7 @@ export function createPipeline({ db, cfg, discourse, sink, model, now = () => ne
       log({ event: 'fact-check-failed', postId: target.post_id, version, problems, text: checked.text })
       if (version === MAX_VERSIONS || overBudget()) return drop(target, 'unproven', checked.text, counts, problems.join(' '))
 
-      const again = await ask('draft', { system: SYSTEM, user: buildRewriteMessage(user, checked.text, problems, earlier), schema: OUTPUT_SCHEMA, tools, codeDir: cfg.codeDir }, checkForm, target, counts)
+      const again = await ask('draft', { system: SYSTEM, user: buildRewriteMessage(user, checked.text, problems, earlier), pictures, schema: OUTPUT_SCHEMA, tools, codeDir: cfg.codeDir }, checkForm, target, counts)
       if (again.stop) return again.stop
       form = again.value
       earlier.push(...problems)

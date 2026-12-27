@@ -27,8 +27,9 @@ test('the rules keep nothing but regular posts: whispers, small actions and hidd
   assert.equal(run({ author: 'helper', postType: 4 }).store, false)
 })
 
-test('a picture with no words is context and costs no model call', () => {
-  assert.deepEqual(run({ text: '', hasImage: true }), { store: true, look: false, why: 'empty' })
+test('a post with neither words nor a picture is context and costs no model call', () => {
+  assert.deepEqual(run({ text: '', hasImage: false }), { store: true, look: false, why: 'empty' })
+  assert.deepEqual(run({ text: '', hasImage: true }), { store: true, look: true })
 })
 
 test('a thank-you that also asks something is looked at', () => {

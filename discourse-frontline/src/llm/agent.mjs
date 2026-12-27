@@ -180,6 +180,13 @@ function zodShape(z, params = {}) {
   return shape
 }
 
+// The words and then the pictures, each under its label, as the one message of the run.
+async function* withPictures(user, pictures) {
+  const content = [{ type: 'text', text: user }]
+  for (const p of pictures) content.push({ type: 'text', text: p.label }, { type: 'image', source: { type: 'base64', media_type: p.mediaType, data: p.data } })
+  yield { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null }
+}
+
 const RUN_LIMIT_MS = 10 * 60 * 1000
 
 /**
@@ -193,7 +200,7 @@ export function createModel(cfg, deps = {}) {
     if (!deps.z) loaded.zod ??= await import('zod')
   }
 
-  async function draft({ system, user, schema, tools = [], codeDir, maxTurns = cfg.maxTurns }) {
+  async function draft({ system, user, pictures = [], schema, tools = [], codeDir, maxTurns = cfg.maxTurns }) {
     await load()
     const query = deps.queryImpl ?? loaded.sdk.query
     const createMcpServer = deps.createMcpServer ?? loaded.sdk.createSdkMcpServer
@@ -246,7 +253,7 @@ export function createModel(cfg, deps = {}) {
     const sent = new Map()
     const timer = setTimeout(() => abort.abort(), deps.runLimitMs ?? RUN_LIMIT_MS)
     try {
-      for await (const message of query({ prompt: user, options })) {
+      for await (const message of query({ prompt: pictures.length ? withPictures(user, pictures) : user, options })) {
         if (message?.type === 'assistant' && message.error) assistantError = String(message.error)
         else if (message?.type === 'assistant' && message.message?.id && message.message.usage) sent.set(message.message.id, message.message.usage)
         if (message?.type === 'result') result = message

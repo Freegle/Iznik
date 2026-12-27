@@ -73,6 +73,7 @@ It does not:
 The service holds no live data. What it does hold is a month of forum posts, and those can name members
 and give their id numbers. Email addresses, other than Freegle's own, and phone numbers are masked as a
 post is read (`maskContacts` in `src/text.mjs`), so they reach neither the store, the model nor MySQL.
+A picture cannot be masked: the model is shown it as it was posted, and it is not kept.
 The forum itself is private to volunteers and may hold such details, so the helper never asks for them to
 be taken out.
 
@@ -131,7 +132,9 @@ The lap is in `src/pipeline.mjs`, and the README lists its steps. In short:
    never sent to the mailbox.
 6. One agent run builds the reply from the thread and what the tools find (`src/context.mjs`,
    `src/llm/prompt.mjs`). What a post quotes from another topic is shown above it, marked as quoted, so
-   the helper does not repeat what somebody has just pointed out. The model says which post in the thread its reply answers, so the quote,
+   the helper does not repeat what somebody has just pointed out. The pictures in the thread come after
+   the words, up to six of them (`src/pictures.mjs`), because a screenshot often holds the post number or the
+   error that nobody typed out. The model says which post in the thread its reply answers, so the quote,
    the writer and the support-side check follow that post. It may also decide that a reply already
    waiting for a volunteer should stay, in which case that suggestion is refreshed rather than
    replaced.

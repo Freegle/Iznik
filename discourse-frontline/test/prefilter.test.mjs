@@ -46,8 +46,8 @@ test('three words or fewer that name a problem are looked at', () => {
   assert.deepEqual(run('app keeps crashing'), { store: true, look: true })
 })
 
-test('a picture with no words is context and is not looked at', () => {
-  assert.deepEqual(run('', { hasImage: true }), { store: true, look: false, why: 'empty' })
+test('a picture is looked at, with words or without', () => {
+  assert.deepEqual(run('', { hasImage: true }), { store: true, look: true })
   assert.deepEqual(run('Here is the screenshot of the error.', { hasImage: true }), { store: true, look: true })
 })
 

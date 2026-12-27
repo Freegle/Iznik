@@ -13,11 +13,36 @@ export function decodeEntities(s) {
     .replace(/&([a-z]+);/gi, (m, name) => ENTITIES[name.toLowerCase()] ?? m)
 }
 
-// An uploaded picture. Emoji are images too, and say nothing.
-const POST_IMAGE = /<img\b(?![^>]*\bclass="[^"]*\bemoji\b)[^>]*>|class="lightbox"/i
+// Emoji, people's faces and the icon beside a link are images too, and say nothing.
+const NOT_A_PICTURE = /\bclass="[^"]*\b(?:emoji|avatar|site-icon)\b/i
+
+/**
+ * The addresses of the pictures the writer put in a post. One in a quote or a link preview is somebody
+ * else's. The forum offers each in several sizes, up to about 1400 pixels wide: the largest is given,
+ * which is as much as the model can make use of. The original can be any size.
+ */
+export function picturesIn(cooked) {
+  let s = cooked ?? ''
+  for (const tag of ['aside', 'blockquote']) {
+    const innermost = new RegExp(`<${tag}\\b[^>]*>(?:(?!<${tag}\\b)[\\s\\S])*?</${tag}>`, 'gi')
+    for (let i = 0; i < 6 && innermost.test(s); i++) s = s.replace(innermost, ' ')
+  }
+  const out = []
+  for (const [img] of s.matchAll(/<img\b[^>]*>/gi)) {
+    if (NOT_A_PICTURE.test(img)) continue
+    const attr = (name) => decodeEntities(new RegExp(`\\s${name}="([^"]*)"`, 'i').exec(img)?.[1] ?? '')
+    let url = attr('src')
+    let most = 1
+    for (const [, sized, times] of attr('srcset').matchAll(/(\S+)\s+([\d.]+)x/g)) {
+      if (Number(times) > most) [url, most] = [sized, Number(times)]
+    }
+    if (url && !out.includes(url)) out.push(url)
+  }
+  return out
+}
 
 export function hasImage(cooked) {
-  return POST_IMAGE.test(cooked ?? '')
+  return picturesIn(cooked).length > 0
 }
 
 // A phone number as people in the UK write one. checks.mjs refuses one in a reply.

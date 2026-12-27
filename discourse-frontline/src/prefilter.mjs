@@ -45,8 +45,8 @@ export function prefilter(post, cfg, { allowed, helperInTopic = false } = {}) {
 
   const text = post.text ?? ''
   const words = wordCount(text)
-  // A picture with no words has nothing to quote and the model cannot see it.
-  if (words === 0) return { store: true, look: false, why: 'empty' }
+  // A picture with no words is often the screenshot somebody was asked for.
+  if (words === 0 && !post.hasImage) return { store: true, look: false, why: 'empty' }
 
   // Once the helper has spoken in a topic, even a short reply may answer its question.
   if (!helperInTopic) {

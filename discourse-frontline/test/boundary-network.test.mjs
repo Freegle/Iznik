@@ -47,6 +47,7 @@ test('every read of the forum is a GET with no body', async () => {
     ['categories', () => d.categories()],
     ['topic', () => d.topic(1)],
     ['search', () => d.search('spinner')],
+    ['picture', () => d.picture('/uploads/a.png')],
   ]
   for (const [name, call] of calls) {
     const before = seen.length
