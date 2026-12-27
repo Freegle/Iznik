@@ -133,13 +133,20 @@ describe('mapBackground', () => {
     expect(next.map[0].drawn).toBe(true)
   })
 
-  it('is no sharper than twice, however sharp the screen', async () => {
-    vi.stubGlobal('fetch', server(on))
-    vi.stubGlobal('devicePixelRatio', 3.5)
-    const { map } = show()
-    await flushPromises()
-    expect(map[0].options.devicePixelRatio).toBe(2)
-  })
+  it.each([
+    [3.5, 2],
+    [1.5, 1.5],
+    [undefined, 1],
+  ])(
+    'on a screen %s times as sharp, draws %s times as sharp',
+    async (screen, drawn) => {
+      vi.stubGlobal('fetch', server(on))
+      vi.stubGlobal('devicePixelRatio', screen)
+      const { map } = show()
+      await flushPromises()
+      expect(map[0].options.devicePixelRatio).toBe(drawn)
+    }
+  )
 
   it.each([
     ['switched off', () => json({})],
