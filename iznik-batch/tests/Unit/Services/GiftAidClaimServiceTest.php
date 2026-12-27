@@ -682,9 +682,15 @@ class GiftAidClaimServiceTest extends TestCase
     {
         $user = $this->createTestUser(['settings' => ['simplemail' => 'None', 'engagement' => true]]);
         $this->insertDonation($user->id);
+        $on = $this->createTestUser(['settings' => ['simplemail' => 'Full', 'engagement' => true]]);
+        $this->insertDonation($on->id);
 
         \Illuminate\Support\Facades\Mail::fake();
         $this->service->sendGiftAidChaseUps();
+
+        \Illuminate\Support\Facades\Mail::assertQueued(\App\Mail\Donation\GiftAidChaseUp::class, function ($mail) use ($on) {
+            return $mail->user->id === $on->id;
+        });
 
         \Illuminate\Support\Facades\Mail::assertNotQueued(\App\Mail\Donation\GiftAidChaseUp::class, function ($mail) use ($user) {
             return $mail->user->id === $user->id;

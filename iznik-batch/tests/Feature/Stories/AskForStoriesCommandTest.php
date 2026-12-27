@@ -241,14 +241,21 @@ class AskForStoriesCommandTest extends TestCase
 
     public function test_does_not_ask_a_member_who_turned_these_emails_off(): void
     {
-        foreach ([['simplemail' => User::SIMPLE_MAIL_NONE], ['engagement' => false]] as $settings) {
+        $considered = [];
+        foreach ([['simplemail' => User::SIMPLE_MAIL_NONE], ['engagement' => false], ['simplemail' => User::SIMPLE_MAIL_FULL]] as $settings) {
             $user = $this->makeUserWithMessages($this->createTestGroup(), offerCount: 6);
             $user->settings = $settings;
             $user->save();
+            $considered[] = $user->id;
         }
 
         $this->artisan('stories:ask')->assertExitCode(0);
 
-        Mail::assertNothingSent();
+        Mail::assertSentCount(1);
+        // Only the member who was asked is recorded, so the others can be asked if they turn these emails on.
+        $this->assertSame(
+            [$considered[2]],
+            DB::table('users_stories_requested')->whereIn('userid', $considered)->pluck('userid')->all()
+        );
     }
 }

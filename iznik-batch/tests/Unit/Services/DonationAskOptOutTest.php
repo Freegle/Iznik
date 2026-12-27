@@ -357,9 +357,14 @@ class DonationAskOptOutTest extends TestCase
         $off->settings = ['simplemail' => User::SIMPLE_MAIL_NONE, 'engagement' => TRUE];
         $off->save();
         $this->giveRecentlyReceivedItem($off);
+        $on = $this->createTestUser();
+        $on->settings = ['simplemail' => User::SIMPLE_MAIL_FULL, 'engagement' => TRUE];
+        $on->save();
+        $this->giveRecentlyReceivedItem($on);
 
         app(DonationService::class)->askForDonations();
 
         $this->assertFalse(DB::table('users_donations_asks')->where('userid', $off->id)->exists());
+        $this->assertTrue(DB::table('users_donations_asks')->where('userid', $on->id)->exists());
     }
 }

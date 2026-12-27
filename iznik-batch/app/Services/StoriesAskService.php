@@ -65,6 +65,13 @@ class StoriesAskService
                 continue;
             }
 
+            // Email level Off, or "Encouragement emails" off, which is the category this mail's
+            // Unsubscribe turns off. Not recorded below, so they can be asked if they turn it on.
+            $member = \App\Models\User::find($userId);
+            if ($member && !$member->wantsEngagementMail()) {
+                continue;
+            }
+
             // Record that we've considered this user — prevents repeated consideration
             // even if we don't end up sending (e.g. no groups with stories enabled)
             if (!$dryRun) {
@@ -92,14 +99,7 @@ class StoriesAskService
                 })
                 ->pluck('groups.id');
 
-            $member = $storiesGroups->isEmpty() ? null : \App\Models\User::find($userId);
-            if (!$member?->choseAnyOf($storiesGroups)) {
-                continue;
-            }
-
-            // Email level Off, or "Encouragement emails" off, which is the category this mail's
-            // Unsubscribe turns off.
-            if (!$member->wantsEngagementMail()) {
+            if ($storiesGroups->isEmpty() || !$member?->choseAnyOf($storiesGroups)) {
                 continue;
             }
 

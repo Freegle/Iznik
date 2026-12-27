@@ -429,9 +429,11 @@ class BirthdayCommandTest extends TestCase
         $group = $this->createTestGroup(['founded' => now()->subYear()->format('Y-m-d')]);
         $this->createMemberInGroup($group->id, ['settings' => ['simplemail' => 'None', 'engagement' => true]]);
         $this->createMemberInGroup($group->id, ['settings' => ['engagement' => false]]);
+        $on = $this->createMemberInGroup($group->id, ['settings' => ['simplemail' => 'Full', 'engagement' => true]]);
 
         (new BirthdayService())->sendBirthdayEmails();
 
-        Mail::assertNothingSent();
+        Mail::assertSent(BirthdayMail::class, 1);
+        Mail::assertSent(BirthdayMail::class, fn (BirthdayMail $mail) => $mail->hasTo($on->email_preferred));
     }
 }

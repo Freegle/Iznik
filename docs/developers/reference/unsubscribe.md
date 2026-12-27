@@ -71,7 +71,7 @@ mailable declares its category with `unsubscribeType()`; both arms of the header
 | `relevant` | matched/suggested posts | `users.relevantallowed = 0` |
 | `chat` | chat message notifications | `settings.notifications.email = false` |
 | `notifications` | ChitChat digest, [notification chase-ups](./notification-chaseup-email.md) | `settings.notificationmails = false` |
-| `engagement` | donation asks, gift-aid chase-ups, birthday appeals, story requests, re-engagement | `settings.engagement = false` |
+| `engagement` | donation asks, gift-aid chase-ups, birthday appeals, story requests, re-engagement, but not the [notice that mail is about to stop](#the-email-level-in-settings) | `settings.engagement = false` |
 | `all` | everything above | all of the above |
 | `allexceptreplies` | everything above **except `chat`** | all of the above bar chat |
 
