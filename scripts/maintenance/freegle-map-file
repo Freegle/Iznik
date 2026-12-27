@@ -8,7 +8,8 @@
 #   freegle-map-file off        have them go back to the picture tiles
 #   freegle-map-file --check    only say what is in use, how old it is and whether the site can get it
 #
-# The file is cut out of Protomaps' free daily map of the world, which is made from OpenStreetMap.
+# The file is made here from OpenStreetMap's data, as Geofabrik packs it for Britain and Ireland, by the
+# program in map-build/. It takes about 25 minutes, 6 processors, 9 GB of memory and 20 GB of disk while it runs.
 # It is checked before it is used, and the one before stays in use if anything is wrong with it.
 # The container map-data hands out its tiles. current.json tells the site which file to use:
 # with no map in it, or no current.json, the site uses the picture tiles.
@@ -26,16 +27,21 @@ HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 MAP_FILE_DIR="${MAP_FILE_DIR:-/var/lib/freegle-map}"
 MAP_MAX_AGE_DAYS="${MAP_MAX_AGE_DAYS:-21}"
-MAP_BUILDS="${MAP_BUILDS:-https://build-metadata.protomaps.dev/builds.json}"
-MAP_SOURCE="${MAP_SOURCE:-https://build.protomaps.com}"
+# This leads to the newest one, which has its date in its name: britain-and-ireland-261227.osm.pbf.
+MAP_SOURCE="${MAP_SOURCE:-https://download.geofabrik.de/europe/britain-and-ireland/britain-and-ireland-latest.osm.pbf}"
+# Where the map is made. What is in sources/ is kept from week to week, all but the OpenStreetMap data.
+MAP_WORK_DIR="${MAP_WORK_DIR:-/var/lib/freegle-map-build}"
 # Where the site and the app look for it.
 MAP_URL="${MAP_URL:-https://tiles.ilovefreegle.org/map}"
 MAP_BOX="${MAP_BOX:--11,49,2.2,61.2}"
-# The site zooms to 14 and ModTools to 19. Past 14 the lines are drawn larger from the same data.
-MAP_ZOOM=14
+# The closest data there is. It is the first with shops, bus stops and house numbers, which ModTools shows from
+# zoom 17. Past 15 the lines are drawn larger from the same data.
+MAP_ZOOM=15
 # go-pmtiles 1.31.2, BSD-3-Clause. The same as map-data in docker-compose.yml.
 MAP_TOOL="${MAP_TOOL:-protomaps/go-pmtiles@sha256:06574f01f55a78f78f887bc7ebf729a5c093c0d6e17d9876300cfcb0758b59d3}"
-MAP_MIN_FREE_GB="${MAP_MIN_FREE_GB:-10}"
+MAP_MIN_FREE_GB="${MAP_MIN_FREE_GB:-30}"
+MAP_MIN_MEMORY_GB="${MAP_MIN_MEMORY_GB:-12}"
+MAP_BUILD_NAME="${MAP_BUILD_NAME:-freegle-map-build}"
 # Places whose name must be in the tile they are in, from one end of the map to the other.
 MAP_PLACES="Lerwick:60.155:-1.145 Stornoway:58.209:-6.387 Inverness:57.478:-4.225 Belfast:54.597:-5.930
 Galway:53.271:-9.057 Leeds:53.800:-1.549 Aberystwyth:52.415:-4.083 Norwich:52.630:1.297 London:51.507:-0.128
@@ -43,7 +49,7 @@ Penzance:50.119:-5.537"
 
 STARTED=$(date +%s)
 LOG=$(mktemp); trap 'rm -f "$LOG"' EXIT
-tool() { docker run --rm --user "$(id -u):$(id -g)" --network "${NET:-none}" -v "$MAP_FILE_DIR:/data" "$MAP_TOOL" "$@"; }
+tool() { docker run --rm --user "$(id -u):$(id -g)" --network none -v "$MAP_FILE_DIR:/data" "$MAP_TOOL" "$@"; }
 
 finish() {  # <success|failure> <summary>
   echo "$1: $2"
@@ -66,11 +72,62 @@ tell() {  # <map name, or nothing for the picture tiles>
 # Why the site cannot get the map it has been told to use, or nothing. It shows the picture tiles then.
 unreachable() {  # <file>
   local name="${1%.pmtiles}" bytes
-  curl -fsS -m 20 --retry 2 "$MAP_URL/current.json" 2>> "$LOG" | grep -qF "\"$name\"" \
+  grep -qF "\"$name\"" <<< "$(curl -fsS -m 20 --retry 2 "$MAP_URL/current.json" 2>> "$LOG")" \
     || { echo "$MAP_URL/current.json does not name it"; return; }
   # London, zoom 9.
   bytes=$(curl -fsS -m 20 --retry 2 -o /dev/null -w '%{size_download}' "$MAP_URL/$name/9/255/170.mvt" 2>> "$LOG")
   [ "${bytes:-0}" -gt 1000 ] || echo "its tiles do not come"
+}
+
+# Fetches something the map is made from, unless it is here and new enough. When it cannot be had, the one
+# from before will do.
+fetch() {  # <address> <days it stays good for, or nothing for always>
+  local file="$MAP_WORK_DIR/sources/${1##*/}"
+  [ ! -s "$file" ] || { [ -n "${2:-}" ] && [ -n "$(find "$file" -mtime "+$2")" ]; } || return 0
+  if curl -fsSL --retry 3 --connect-timeout 30 --speed-time 120 --speed-limit 1000 -o "$file.part" "$1" 2>> "$LOG"; then
+    mv "$file.part" "$file"
+  else
+    rm -f "$file.part"; echo "Could not fetch $1" >> "$LOG"; [ -s "$file" ]
+  fi
+}
+
+# Makes <file> in MAP_FILE_DIR from the OpenStreetMap data at <address>. Says what went wrong, or nothing.
+build() {  # <file> <address>
+  local sources="$MAP_WORK_DIR/sources" osm image one
+  # Named after what it is made from, so that a change to it is picked up.
+  image="freegle-map-build:$(sha256sum "$HERE/map-build/Dockerfile" | cut -c1-12)"
+  docker image inspect "$image" > /dev/null 2>&1 || docker build -q -t "$image" "$HERE/map-build" >> "$LOG" 2>&1 \
+    || { echo "the program that makes it could not be built"; return; }
+  # Coastlines from OpenStreetMap, which change a little; the world far off, from Natural Earth; land cover
+  # from ESA WorldCover; which places are best known, from QRank; and letter shapes that the program asks for.
+  for one in "https://osmdata.openstreetmap.de/download/land-polygons-split-3857.zip 30" \
+             "https://osmdata.openstreetmap.de/download/water-polygons-split-3857.zip 30" \
+             "https://naciscdn.org/naturalearth/packages/natural_earth_vector.gpkg.zip" \
+             "https://r2-public.protomaps.com/datasets/daylight-landcover.gpkg" \
+             "https://qrank.toolforge.org/download/qrank.csv.gz" \
+             "https://wipfli.github.io/pgf-encoding/pgf-encoding.zip"; do
+    # shellcheck disable=SC2086
+    fetch $one || { one=${one%% *}; echo "${one##*/} could not be fetched"; return; }
+  done
+  osm="$sources/region.osm.pbf"
+  curl -fsSL --retry 3 --connect-timeout 30 --speed-time 120 --speed-limit 1000 -o "$osm" "$2" 2>> "$LOG" \
+    || { echo "OpenStreetMap's data could not be fetched"; return; }
+  [ "$(curl -fsSL -m 60 --retry 3 "$2.md5" 2>> "$LOG" | cut -d' ' -f1)" = "$(md5sum "$osm" | cut -d' ' -f1)" ] \
+    || { echo "OpenStreetMap's data did not arrive whole"; return; }
+  # Everything else on the host comes first. Where each point is has to be kept in memory: on disk, this is many
+  # times slower. The program may use 8 GB of the 10 for itself (map-build/Dockerfile).
+  docker run --rm --name "$MAP_BUILD_NAME" --user "$(id -u):$(id -g)" --network none \
+    --cpus 6 --cpu-shares 128 --memory 10g --memory-swap 10g --oom-score-adj 1000 \
+    -v "$MAP_WORK_DIR:/tiles/data" -v "$MAP_FILE_DIR:/out" "$image" \
+    --area=region --bounds="$MAP_BOX" --maxzoom="$MAP_ZOOM" --output="/out/$1" --force \
+    --nodemap-type=sparsearray --nodemap-storage=ram --storage=mmap >> "$LOG" 2>&1 \
+    || echo "the program that makes it failed"
+}
+
+# Leaves nothing behind but what the next run can use, even when stopped half way.
+clear_up() {
+  docker rm -f "$MAP_BUILD_NAME" > /dev/null 2>&1
+  rm -rf "$MAP_WORK_DIR/tmp" "$MAP_WORK_DIR/sources/region.osm.pbf" "$MAP_WORK_DIR"/sources/*.part "$MAP_FILE_DIR"/part-*.pmtiles
 }
 
 # What is wrong with a new file, or nothing.
@@ -111,27 +168,33 @@ case "${1:-}" in
     tell "" && echo "Off. The site uses the picture tiles. A map already on the screen stays as it is."
     exit $?;;
   --check|"") ;;
-  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 64;;
+  *) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 64;;
 esac
 
 if [ "${1:-}" != --check ]; then
   exec 9> "$MAP_FILE_DIR/.lock"
   flock -n 9 || { echo "Another run is making the map."; exit 75; }
-  build=$(curl -fsS -m 60 --retry 3 "$MAP_BUILDS" 2>> "$LOG" | grep -oE '[0-9]{8}\.pmtiles' | sort | tail -1)
-  [ -n "$build" ] || finish failure "Could not find out what the newest map is."
-  new="uk-$build"
+  newest=$(curl -fsSLI -m 60 --retry 3 -o /dev/null -w '%{url_effective}' "$MAP_SOURCE" 2>> "$LOG")
+  day=$(sed -nE 's/.*-([0-9]{6})\.osm\.pbf$/20\1/p' <<< "$newest")
+  [ -n "$day" ] || finish failure "Could not find out what the newest map is."
+  new="uk-$day.pmtiles"
   if [ "$new" != "$have" ]; then
-    free=$(df --output=avail -BG "$MAP_FILE_DIR" | tail -1 | tr -dc 0-9)
-    [ "$free" -ge "$MAP_MIN_FREE_GB" ] || finish failure "There is only ${free} GB of disk left, so no new map was made."
-    rm -f "$MAP_FILE_DIR"/part-*.pmtiles
-    NET=bridge tool extract "$MAP_SOURCE/$build" "/data/part-$build" --bbox="$MAP_BOX" --maxzoom="$MAP_ZOOM" >> "$LOG" 2>&1 \
-      || finish failure "The new map could not be made. The one in use has not changed."
-    fault=$(wrong_with "part-$build" "$have")
-    if [ -n "$fault" ]; then
-      rm -f "$MAP_FILE_DIR/part-$build"
-      finish failure "The map of $(said "$build") was not used, because $fault. The one in use has not changed."
-    fi
-    chmod 644 "$MAP_FILE_DIR/part-$build" && mv "$MAP_FILE_DIR/part-$build" "$MAP_FILE_DIR/$new" || finish failure "The new map could not be put in place."
+    mkdir -p "$MAP_WORK_DIR/sources" || finish failure "Could not make $MAP_WORK_DIR."
+    clear_up
+    for dir in "$MAP_FILE_DIR" "$MAP_WORK_DIR"; do
+      free=$(df --output=avail -BG "$dir" | tail -1 | tr -dc 0-9)
+      [ "$free" -ge "$MAP_MIN_FREE_GB" ] || finish failure "There is only ${free} GB of disk left, so no new map was made."
+    done
+    free=$(awk '/^MemAvailable/{print int($2/1048576)}' /proc/meminfo)
+    [ "$free" -ge "$MAP_MIN_MEMORY_GB" ] || finish failure "There is only ${free} GB of memory to spare, so no new map was made."
+    trap 'clear_up; rm -f "$LOG"' EXIT
+    trap 'exit 143' TERM INT
+    part="part-$day.pmtiles"
+    fault=$(build "$part" "$newest")
+    [ -z "$fault" ] || finish failure "No new map was made, because $fault. The one in use has not changed."
+    fault=$(wrong_with "$part" "$have")
+    [ -z "$fault" ] || finish failure "The map of $(said "$new") was not used, because $fault. The one in use has not changed."
+    chmod 644 "$MAP_FILE_DIR/$part" && mv "$MAP_FILE_DIR/$part" "$MAP_FILE_DIR/$new" || finish failure "The new map could not be put in place."
     # On stays on, and off stays off.
     ! grep -q '"map"' "$MAP_FILE_DIR/current.json" 2>/dev/null || tell "${new%.pmtiles}" || finish failure "The new map is there, but the site could not be told."
     have=$new

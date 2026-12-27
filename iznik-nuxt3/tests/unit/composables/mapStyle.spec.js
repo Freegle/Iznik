@@ -3,9 +3,9 @@ import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import * as pm from 'protomaps-leaflet'
-import { atZoom, mapStyle, roadClass } from '~/composables/mapStyle'
+import { atZoom, mapStyle, roadClass, straighter } from '~/composables/mapStyle'
 
-// Real tiles of our map: Chipping in Lancashire, and northern Britain with Ireland.
+// Real tiles of our map: Chipping in Lancashire, northern Britain with Ireland, and Silverdale close up.
 const tile = (z, x, y) => ({
   z,
   x,
@@ -18,6 +18,7 @@ const tile = (z, x, y) => ({
 })
 const VILLAGE = tile(13, 4037, 2634)
 const NORTH = tile(6, 31, 20)
+const STREETS = tile(15, 16126, 10495)
 
 // A canvas that writes down what it is asked to draw.
 function canvas() {
@@ -57,7 +58,7 @@ async function draw(zoom, { z, x, y, data } = VILLAGE, part = [0, 0]) {
   const [view] = pm
     .sourcesToViews({
       url: 'https://map.test/{z}/{x}/{y}.mvt',
-      maxDataZoom: 14,
+      maxDataZoom: Math.max(z, 14),
     })
     .values()
   const by = 2 ** (zoom - z)
@@ -144,6 +145,86 @@ describe('mapStyle', () => {
     }
     expect(await font(15)).toContain('10px')
     expect(await font(16)).toContain('11px')
+  })
+
+  describe('close up', () => {
+    // All of the tile, as a list of [what, text or colour, colour of the text].
+    const everything = async (zoom) => {
+      const across = [...Array(2 ** (zoom - 15)).keys()]
+      const parts = across.flatMap((x) => across.map((y) => [x, y]))
+      const drawn = await Promise.all(parts.map((p) => draw(zoom, STREETS, p)))
+      return drawn.flat()
+    }
+    let at16, at17
+    beforeAll(async () => {
+      at16 = await everything(16)
+      at17 = await everything(17)
+    })
+    const colourOf = (drawn, word) =>
+      drawn.find((d) => d[0] === 'text' && d[1].includes(word))?.[2]
+    const busStops = (drawn) =>
+      drawn.filter((d) => d[0] === 'fill' && d[1] === '#0092da').length
+    const numbers = (drawn) =>
+      drawn.filter((d) => d[0] === 'text' && /^\d+[a-z]?$/i.test(d[1])).length
+
+    it('shows shops, food and health in their own colours', () => {
+      expect(colourOf(at17, 'Beach Garage')).toBe('#8a2f8a')
+      expect(colourOf(at17, 'Cinnamon Spice')).toBe('#a05a10')
+      expect(colourOf(at17, 'Pharmacy')).toBe('#bf0000')
+    })
+
+    it('shows bus stops and house numbers', () => {
+      expect(busStops(at17)).toBeGreaterThan(0)
+      expect(numbers(at17)).toBeGreaterThan(0)
+    })
+
+    it('has none of them from further away', () => {
+      expect(colourOf(at16, 'Beach Garage')).toBeUndefined()
+      expect(busStops(at16)).toBe(0)
+      expect(numbers(at16)).toBe(0)
+    })
+
+    it('leaves the smallest shops until closer still', () => {
+      const shown = (z, props) =>
+        mapStyle(pm).labelRules.some(
+          (r) =>
+            r.dataLayer === 'pois' && z >= r.minzoom && r.filter(z, { props })
+        )
+      const butcher = { kind: 'butcher', name: 'FW Burrow', min_zoom: 17 }
+      expect([17, 18].map((z) => shown(z, butcher))).toEqual([false, true])
+      expect(shown(17, { ...butcher, min_zoom: 16 })).toBe(true)
+      expect(shown(18, { ...butcher, name: undefined })).toBe(false)
+      expect(shown(18, { ...butcher, kind: 'vacant' })).toBe(false)
+    })
+
+    it('does not take a house number for a building', () => {
+      const { filter } = mapStyle(pm).paintRules.find(
+        (r) => r.dataLayer === 'buildings'
+      )
+      expect(filter(17, { geomType: pm.GeomType.Polygon })).toBe(true)
+      expect(filter(17, { geomType: pm.GeomType.Point })).toBe(false)
+    })
+  })
+
+  it('names a street that bends a little, which the library would not', () => {
+    // 6 degrees, and never more than 3 pixels from the straight line between the ends.
+    const bend = [
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+      { x: 100, y: 5 },
+    ]
+    const layout = { zoom: 17, scratch: canvas(), overzoom: 0 }
+    const street = {
+      props: { kind: 'minor_road', kind_detail: 'residential', name: 'Low St' },
+      bbox: { minX: 0, minY: 0, maxX: 100, maxY: 5 },
+    }
+    const { symbolizer } = mapStyle(pm).labelRules.find(
+      (r) =>
+        r.symbolizer instanceof pm.LineLabelSymbolizer && r.filter(17, street)
+    )
+    const theirs = pm.LineLabelSymbolizer.prototype.place
+    expect(theirs.call(symbolizer, layout, [bend], street)).toBeUndefined()
+    expect(symbolizer.place(layout, [bend], street)).toHaveLength(1)
   })
 
   it('brings in smaller cities, and then towns, as the map comes closer', () => {
@@ -268,6 +349,26 @@ describe('roadClass', () => {
     [{ kind: 'other', kind_detail: 'living_street' }, 'minor_road'],
   ])('%o is %s', (props, expected) => {
     expect(roadClass(props)).toBe(expected)
+  })
+})
+
+describe('straighter', () => {
+  const line = (...points) => points.map(([x, y]) => ({ x, y }))
+
+  it('leaves out bends that are within the distance given', () => {
+    const wavy = line([0, 0], [10, 2], [20, -2], [30, 1], [40, 0])
+    expect(straighter(wavy, 3)).toEqual(line([0, 0], [40, 0]))
+    expect(straighter(wavy, 1).length).toBeGreaterThan(2)
+  })
+
+  it('keeps a corner, and the ends', () => {
+    const corner = line([0, 0], [20, 1], [40, 0], [41, 20], [40, 40])
+    expect(straighter(corner, 3)).toEqual(line([0, 0], [40, 0], [40, 40]))
+  })
+
+  it('copes with a loop, which ends where it starts', () => {
+    const loop = line([0, 0], [20, 0], [20, 20], [0, 20], [0, 0])
+    expect(straighter(loop, 3)).toEqual(loop)
   })
 })
 

@@ -85,7 +85,7 @@ const asked = (page, what) =>
 
 test.describe('Maps drawn by the browser', () => {
   test('the map is drawn, and drawn again closer in', async ({ page }) => {
-    await mapServer(page, { map: 'uk-20261227', maxzoom: 14 })
+    await mapServer(page, { map: 'uk-20261227', maxzoom: 15 })
     // Not Explore, which zooms itself out again when there are few posts.
     await page.gotoAndVerify('/stats/heatmap')
 
@@ -138,7 +138,7 @@ test.describe('Maps drawn by the browser', () => {
     page.addAllowedErrorPattern(
       /status of 404 .*map-server\.localhost|Map data: HTTP 404/
     )
-    await mapServer(page, { map: 'uk-20261227', maxzoom: 14 }, 404)
+    await mapServer(page, { map: 'uk-20261227', maxzoom: 15 }, 404)
     const data = asked(page, /\.mvt$/)
     await page.gotoAndVerify('/explore')
     // The drawn map was tried first.

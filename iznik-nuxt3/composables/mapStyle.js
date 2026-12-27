@@ -146,6 +146,59 @@ const ROADS = [
   },
 ]
 
+// Shops and other places with a name, which are a dot and the name once the map is this close. Shops are purple,
+// as is anything not listed.
+const CLOSE_UP = 17
+const FOOD_AND_CULTURE = [
+  'arts_centre',
+  'bar',
+  'biergarten',
+  'cafe',
+  'cinema',
+  'community_centre',
+  'fast_food',
+  'food_court',
+  'ice_cream',
+  'library',
+  'pub',
+  'restaurant',
+  'theatre',
+]
+const HEALTH = [
+  'chemist',
+  'clinic',
+  'dentist',
+  'doctors',
+  'hospital',
+  'pharmacy',
+  'veterinary',
+]
+// Shown in some other way, or no help in finding an address.
+const NOT_IN_CLOSE_UP = [
+  'administrative',
+  'bus_stop',
+  'crossing',
+  'elevator',
+  'entrance',
+  'forest',
+  'golf_course',
+  'nature_reserve',
+  'park',
+  'parking_entrance',
+  'station',
+  'stop',
+  'tree',
+  'vacant',
+  'wood',
+]
+
+const placeColour = ({ kind }) =>
+  HEALTH.includes(kind)
+    ? '#bf0000'
+    : FOOD_AND_CULTURE.includes(kind)
+      ? '#a05a10'
+      : '#8a2f8a'
+
 const ZOOMS = [8, 10, 12, 14, 17]
 const FONT = 'system-ui, "Noto Sans", Roboto, Arial, sans-serif'
 
@@ -169,6 +222,31 @@ export function roadClass({ kind, kind_detail: detail }) {
   if (detail === 'pedestrian') return detail
   if (detail === 'living_street') return 'minor_road'
   return kind
+}
+
+// A line with fewer bends that is never more than `off` pixels from this one.
+export function straighter(line, off) {
+  const a = line[0]
+  const b = line.at(-1)
+  const length = Math.hypot(b.x - a.x, b.y - a.y)
+  let furthest = 0
+  let at = 0
+  for (let i = 1; i < line.length - 1; i++) {
+    const { x, y } = line[i]
+    const distance = length
+      ? Math.abs((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)) / length
+      : Math.hypot(x - a.x, y - a.y)
+    if (distance > furthest) {
+      furthest = distance
+      at = i
+    }
+  }
+  return furthest > off
+    ? [
+        ...straighter(line.slice(0, at + 1), off),
+        ...straighter(line.slice(at), off).slice(1),
+      ]
+    : [a, b]
 }
 
 // A road's number on a plate, in the middle of its longest stretch.
@@ -269,6 +347,8 @@ export function mapStyle(pm) {
         fill: '#d5cbc3',
         opacity: (z) => (z < 14 ? 0.5 : 0.85),
       }),
+      // The points among them are house numbers.
+      filter: (z, f) => f.geomType === pm.GeomType.Polygon,
     },
     // Edges, then the roads over them, so that junctions join up.
     ...ROADS.filter((r) => r.edge).map((r) => ({
@@ -331,6 +411,13 @@ export function mapStyle(pm) {
 
 function labels(pm) {
   const NAME = ['name:en', 'name']
+  // The library writes a name only where the road does not bend by 4 degrees, which would leave out many streets.
+  class RoadName extends pm.LineLabelSymbolizer {
+    place(layout, lines, feature) {
+      const straight = lines.map((line) => straighter(line, 3))
+      return super.place(layout, straight, feature)
+    }
+  }
   const place = (size, options = {}) =>
     new pm.CenteredTextSymbolizer({
       labelProps: NAME,
@@ -355,7 +442,7 @@ function labels(pm) {
   const along = (kinds, minzoom, size) => ({
     dataLayer: 'roads',
     minzoom,
-    symbolizer: new pm.LineLabelSymbolizer({
+    symbolizer: new RoadName({
       labelProps: NAME,
       fill: '#333333',
       stroke: 'rgba(255, 255, 255, 0.85)',
@@ -467,6 +554,58 @@ function labels(pm) {
         ['park', 'wood', 'forest', 'golf_course', 'nature_reserve'].includes(
           f.props.kind
         ),
+    },
+    {
+      dataLayer: 'pois',
+      minzoom: CLOSE_UP,
+      symbolizer: new pm.CircleSymbolizer({
+        radius: 3.5,
+        fill: '#0092da',
+        stroke: '#ffffff',
+        width: 1,
+      }),
+      filter: (z, f) => f.props.kind === 'bus_stop',
+    },
+    {
+      dataLayer: 'pois',
+      minzoom: CLOSE_UP,
+      symbolizer: new pm.GroupSymbolizer([
+        new pm.CircleSymbolizer({
+          radius: 2.5,
+          fill: (z, f) => placeColour(f?.props ?? {}),
+          stroke: '#ffffff',
+          width: 1,
+        }),
+        new pm.OffsetTextSymbolizer({
+          labelProps: ['name'],
+          fill: (z, f) => placeColour(f?.props ?? {}),
+          stroke: 'rgba(255, 255, 255, 0.85)',
+          width: 2.5,
+          lineHeight: 1.2,
+          offsetX: 5,
+          offsetY: 5,
+          font: `400 10px ${FONT}`,
+        }),
+      ]),
+      // The smallest wait until the map is closer still.
+      filter: (z, f) =>
+        Boolean(f.props.name) &&
+        z > (f.props.min_zoom ?? 0) &&
+        !NOT_IN_CLOSE_UP.includes(f.props.kind),
+      // Where two want the same space, the better known has it.
+      sort: (a, b) => (a.min_zoom ?? 99) - (b.min_zoom ?? 99),
+    },
+    {
+      dataLayer: 'buildings',
+      minzoom: CLOSE_UP,
+      symbolizer: new pm.CenteredTextSymbolizer({
+        labelProps: ['addr_housenumber'],
+        fill: '#6b6257',
+        stroke: 'rgba(255, 255, 255, 0.8)',
+        width: 1,
+        font: `400 9px ${FONT}`,
+      }),
+      filter: (z, f) => Boolean(f.props.addr_housenumber),
     },
   ]
 }

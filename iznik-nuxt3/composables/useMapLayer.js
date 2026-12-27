@@ -4,7 +4,7 @@
 //   pictures tiles drawn in advance by the tile server.
 //
 // The map server decides, not the build, so that the site and the app can change over, and go back, without
-// a release. OSM_MAP is the address of a small file that says {"map": "uk-20261227", "maxzoom": 14}. With no
+// a release. OSM_MAP is the address of a small file that says {"map": "uk-20261227", "maxzoom": 15}. With no
 // map in it, no answer in time, or no data when it is asked for, the pictures are used. How the map is made
 // and switched: docs/ops/runbooks/map-data.md.
 import { attribution, osmtile } from '~/composables/useMap'
