@@ -56,7 +56,8 @@ file here, from OpenStreetMap's data for Britain and Ireland:
 
 That takes about half an hour, 6 processors, 9 GB of memory and 20 GB of disk while it runs. It gives way
 to everything else on the host, and does not start when there is too little memory or disk to spare.
-What it keeps between runs, about 2.3 GB, is in `/var/lib/freegle-map-build`.
+Between runs it keeps two maps, about 6 GB, in `/var/lib/freegle-map`, and about 2.3 GB of what they are made
+from in `/var/lib/freegle-map-build`.
 
 The result is on the SysAdmin Cron Jobs tab as **Map File**. It is red when a new file could not be made,
 the one in use is more than three weeks old, or the site cannot get it. It is overdue when the script has

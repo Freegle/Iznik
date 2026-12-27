@@ -81,9 +81,9 @@ unreachable() {  # <file>
 
 # Fetches something the map is made from, unless it is here and new enough. When it cannot be had, the one
 # from before will do.
-fetch() {  # <address> <days it stays good for, or nothing for always>
+fetch() {  # <address> <days it stays good for>
   local file="$MAP_WORK_DIR/sources/${1##*/}"
-  [ ! -s "$file" ] || { [ -n "${2:-}" ] && [ -n "$(find "$file" -mtime "+$2")" ]; } || return 0
+  [ ! -s "$file" ] || [ -n "$(find "$file" -mtime "+$2")" ] || return 0
   if curl -fsSL --retry 3 --connect-timeout 30 --speed-time 120 --speed-limit 1000 -o "$file.part" "$1" 2>> "$LOG"; then
     mv "$file.part" "$file"
   else
@@ -102,10 +102,10 @@ build() {  # <file> <address>
   # from ESA WorldCover; which places are best known, from QRank; and letter shapes that the program asks for.
   for one in "https://osmdata.openstreetmap.de/download/land-polygons-split-3857.zip 30" \
              "https://osmdata.openstreetmap.de/download/water-polygons-split-3857.zip 30" \
-             "https://naciscdn.org/naturalearth/packages/natural_earth_vector.gpkg.zip" \
-             "https://r2-public.protomaps.com/datasets/daylight-landcover.gpkg" \
-             "https://qrank.toolforge.org/download/qrank.csv.gz" \
-             "https://wipfli.github.io/pgf-encoding/pgf-encoding.zip"; do
+             "https://naciscdn.org/naturalearth/packages/natural_earth_vector.gpkg.zip 3650" \
+             "https://r2-public.protomaps.com/datasets/daylight-landcover.gpkg 3650" \
+             "https://qrank.toolforge.org/download/qrank.csv.gz 3650" \
+             "https://wipfli.github.io/pgf-encoding/pgf-encoding.zip 3650"; do
     # shellcheck disable=SC2086
     fetch $one || { one=${one%% *}; echo "${one##*/} could not be fetched"; return; }
   done
@@ -120,28 +120,32 @@ build() {  # <file> <address>
     --cpus 6 --cpu-shares 128 --memory 10g --memory-swap 10g --oom-score-adj 1000 \
     -v "$MAP_WORK_DIR:/tiles/data" -v "$MAP_FILE_DIR:/out" "$image" \
     --area=region --bounds="$MAP_BOX" --maxzoom="$MAP_ZOOM" --output="/out/$1" --force \
-    --nodemap-type=sparsearray --nodemap-storage=ram --storage=mmap >> "$LOG" 2>&1 \
-    || echo "the program that makes it failed"
+    --tmpdir=data/building --nodemap-type=sparsearray --nodemap-storage=ram --storage=mmap >> "$LOG" 2>&1 \
+    || { echo "the program that makes it failed"
+         # In case it was one of these: next time they are fetched again, if they can still be had.
+         touch -d @0 "$sources"/*; }
 }
 
 # Leaves nothing behind but what the next run can use, even when stopped half way.
 clear_up() {
   docker rm -f "$MAP_BUILD_NAME" > /dev/null 2>&1
-  rm -rf "$MAP_WORK_DIR/tmp" "$MAP_WORK_DIR/sources/region.osm.pbf" "$MAP_WORK_DIR"/sources/*.part "$MAP_FILE_DIR"/part-*.pmtiles
+  rm -rf "$MAP_WORK_DIR/building" "$MAP_WORK_DIR/sources/region.osm.pbf" "$MAP_WORK_DIR"/sources/*.part "$MAP_FILE_DIR"/part-*.pmtiles
 }
+
+zoom_of() { tool show "/data/$1" --header-json 2>> "$LOG" | grep -oE '"maxzoom": *[0-9]+' | grep -oE '[0-9]+'; }
 
 # What is wrong with a new file, or nothing.
 wrong_with() {  # <file> <the file in use, or nothing>
   local count before place name lat lng tile
   tool verify "/data/$1" >> "$LOG" 2>&1 || { echo "it is damaged"; return; }
-  [ "$(tool show "/data/$1" --header-json | grep -oE '"maxzoom": *[0-9]+' | grep -oE '[0-9]+')" = "$MAP_ZOOM" ] \
+  [ "$(zoom_of "$1")" = "$MAP_ZOOM" ] \
     || { echo "it does not go down to zoom $MAP_ZOOM"; return; }
   if [ -n "$2" ]; then
     count=$(tool show "/data/$1" | sed -n 's/^addressed tiles count: //p')
     before=$(tool show "/data/$2" | sed -n 's/^addressed tiles count: //p')
     [ -n "$count" ] || { echo "its tiles could not be counted"; return; }
-    # A file in use that cannot be read is no reason to refuse a good one.
-    [ -z "$before" ] || { [ $(( count * 100 )) -ge $(( before * 95 )) ] && [ $(( count * 100 )) -le $(( before * 105 )) ]; } \
+    # A file in use that cannot be read, or that goes down to another zoom, is no reason to refuse a good one.
+    [ -z "$before" ] || [ "$(zoom_of "$2")" != "$MAP_ZOOM" ] || { [ $(( count * 100 )) -ge $(( before * 95 )) ] && [ $(( count * 100 )) -le $(( before * 105 )) ]; } \
       || { echo "it has $count tiles, and the one in use has $before"; return; }
   fi
   for place in $MAP_PLACES; do
@@ -188,7 +192,7 @@ if [ "${1:-}" != --check ]; then
     free=$(awk '/^MemAvailable/{print int($2/1048576)}' /proc/meminfo)
     [ "$free" -ge "$MAP_MIN_MEMORY_GB" ] || finish failure "There is only ${free} GB of memory to spare, so no new map was made."
     trap 'clear_up; rm -f "$LOG"' EXIT
-    trap 'exit 143' TERM INT
+    trap 'finish failure "Stopped part way. The map in use has not changed."' TERM INT
     part="part-$day.pmtiles"
     fault=$(build "$part" "$newest")
     [ -z "$fault" ] || finish failure "No new map was made, because $fault. The one in use has not changed."

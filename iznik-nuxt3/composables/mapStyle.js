@@ -226,6 +226,7 @@ export function roadClass({ kind, kind_detail: detail }) {
 
 // A line with fewer bends that is never more than `off` pixels from this one.
 export function straighter(line, off) {
+  if (line.length < 3) return line
   const a = line[0]
   const b = line.at(-1)
   const length = Math.hypot(b.x - a.x, b.y - a.y)
