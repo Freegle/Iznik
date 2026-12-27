@@ -1,0 +1,271 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { flushPromises } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const leafletLayer = vi.fn((options) => ({ drawn: true, options }))
+vi.mock('protomaps-leaflet', () => ({ leafletLayer }))
+vi.mock('~/composables/mapStyle', () => ({
+  mapStyle: () => ({
+    paintRules: ['p'],
+    labelRules: ['l'],
+    backgroundColor: 'blue',
+  }),
+}))
+
+const ADDRESS = 'https://tiles.test/map/current.json'
+const PICTURES = 'https://tiles.test/tile/{z}/{x}/{y}.png'
+const json = (body, ok = true) => ({
+  ok,
+  status: ok ? 200 : 404,
+  json: async () => body,
+})
+const tile = (status = 200) => ({
+  ok: status < 400,
+  status,
+  arrayBuffer: async () => 'data',
+})
+// The map server: what it says about the map, and what it gives when asked for a tile.
+const server = (says, gives = () => tile()) =>
+  vi.fn(async (url) => (url === ADDRESS ? says() : gives(url)))
+
+describe('mapBackground', () => {
+  let config, mapBackground, on
+  const show = () => {
+    const map = []
+    const stop = mapBackground({
+      add: (layer) => map.push(layer),
+      remove: (layer) => map.splice(map.indexOf(layer), 1),
+    })
+    return { map, stop }
+  }
+
+  beforeEach(async () => {
+    vi.resetModules()
+    leafletLayer.mockClear()
+    config = { OSM_MAP: ADDRESS, OSM_TILE: PICTURES }
+    globalThis.__testRuntimeConfig = () => ({ public: config })
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: config }))
+    window.L = { tileLayer: vi.fn((url, options) => ({ url, options })) }
+    ;({ mapBackground } = await import('~/composables/useMapLayer'))
+    on = () => json({ map: 'uk-20261227' })
+  })
+  afterEach(() => {
+    delete globalThis.__testRuntimeConfig
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('draws the map that the map server names, from the same place', async () => {
+    vi.stubGlobal(
+      'fetch',
+      server(() => json({ map: 'uk-20261227', maxzoom: 13 }))
+    )
+    const { map } = show()
+    await flushPromises()
+    expect(map).toHaveLength(1)
+    const { options } = map[0]
+    expect(options.maxDataZoom).toBe(13)
+    expect(options.attribution).toContain('OpenStreetMap')
+    expect(options.paintRules).toEqual(['p'])
+    expect(await options.url.getZxy(9, 8, 7)).toEqual({ data: 'data' })
+    expect(fetch.mock.calls.at(-1)[0]).toBe(
+      'https://tiles.test/map/uk-20261227/9/8/7.mvt'
+    )
+  })
+
+  it('asks once for all the maps in a page view', async () => {
+    vi.stubGlobal('fetch', server(on))
+    show()
+    show()
+    await flushPromises()
+    show()
+    await flushPromises()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(leafletLayer).toHaveBeenCalledTimes(3)
+    expect(leafletLayer.mock.calls[0][0].maxDataZoom).toBe(14)
+  })
+
+  it('asks again after five minutes, for an app that stays open', async () => {
+    vi.useFakeTimers()
+    let says = on
+    vi.stubGlobal(
+      'fetch',
+      server(() => says())
+    )
+    show()
+    await flushPromises()
+    says = () => json({})
+    vi.advanceTimersByTime(4 * 60 * 1000)
+    const soon = show()
+    await flushPromises()
+    expect(soon.map[0].drawn).toBe(true)
+    vi.advanceTimersByTime(2 * 60 * 1000)
+    const later = show()
+    await flushPromises()
+    expect(later.map.map((l) => l.url)).toEqual([PICTURES])
+  })
+
+  it('credits both of the sources it draws from', async () => {
+    vi.stubGlobal('fetch', server(on))
+    const { map } = show()
+    await flushPromises()
+    expect(map[0].options.attribution).toMatch(/OpenStreetMap.*ESA/)
+  })
+
+  it('puts the pictures in its place when its file has been replaced, and draws the next map', async () => {
+    let gives = () => tile()
+    vi.stubGlobal(
+      'fetch',
+      server(on, () => gives())
+    )
+    const { map } = show()
+    await flushPromises()
+    const { getZxy } = map[0].options.url
+    await getZxy(9, 1, 1)
+    gives = () => tile(404)
+    await expect(getZxy(9, 1, 2)).rejects.toThrow('404')
+    await expect(getZxy(9, 1, 3)).rejects.toThrow('404')
+    expect(map.map((l) => l.url)).toEqual([PICTURES])
+    expect(window.L.tileLayer).toHaveBeenCalledTimes(1)
+    const next = show()
+    await flushPromises()
+    expect(next.map[0].drawn).toBe(true)
+  })
+
+  it('is no sharper than twice, however sharp the screen', async () => {
+    vi.stubGlobal('fetch', server(on))
+    vi.stubGlobal('devicePixelRatio', 3.5)
+    const { map } = show()
+    await flushPromises()
+    expect(map[0].options.devicePixelRatio).toBe(2)
+  })
+
+  it.each([
+    ['switched off', () => json({})],
+    ['not there', () => json('<html>', false)],
+    ['naming somewhere else', () => json({ map: '../../elsewhere.test/x' })],
+    [
+      'not JSON',
+      () => ({
+        ok: true,
+        json: async () => {
+          throw new SyntaxError('x')
+        },
+      }),
+    ],
+    [
+      'out of reach',
+      () => {
+        throw new TypeError('Failed to fetch')
+      },
+    ],
+  ])('uses the pictures when the answer is %s', async (_, says) => {
+    vi.stubGlobal('fetch', server(says))
+    const { map } = show()
+    await flushPromises()
+    expect(map.map((l) => l.url)).toEqual([PICTURES])
+    expect(leafletLayer).not.toHaveBeenCalled()
+  })
+
+  it('does not wait more than three seconds', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_, { signal }) =>
+          new Promise((resolve, reject) => {
+            signal.addEventListener('abort', () =>
+              reject(new DOMException('stopped', 'AbortError'))
+            )
+          })
+      )
+    )
+    const { map } = show()
+    await vi.advanceTimersByTimeAsync(2900)
+    expect(map).toEqual([])
+    await vi.advanceTimersByTimeAsync(200)
+    expect(map.map((l) => l.url)).toEqual([PICTURES])
+  })
+
+  it('shows the pictures at once, and asks nobody, when there is no address', () => {
+    config.OSM_MAP = ''
+    vi.stubGlobal('fetch', vi.fn())
+    expect(show().map.map((l) => l.url)).toEqual([PICTURES])
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('puts the pictures in its place when there is no data, on this map and the next', async () => {
+    vi.stubGlobal(
+      'fetch',
+      server(on, () => tile(502))
+    )
+    const { map } = show()
+    await flushPromises()
+    const { getZxy } = map[0].options.url
+    await expect(getZxy(9, 1, 1)).rejects.toThrow('502')
+    await expect(getZxy(9, 1, 2)).rejects.toThrow('502')
+    expect(map.map((l) => l.url)).toEqual([PICTURES])
+    const next = show()
+    await flushPromises()
+    expect(next.map.map((l) => l.url)).toEqual([PICTURES])
+  })
+
+  it('keeps the drawn map when one tile fails later, is stopped, or lies beyond the edge', async () => {
+    let gives = () => {
+      throw new DOMException('stopped', 'AbortError')
+    }
+    vi.stubGlobal(
+      'fetch',
+      server(on, () => gives())
+    )
+    const { map } = show()
+    await flushPromises()
+    const [layer] = map
+    const { getZxy } = layer.options.url
+    await expect(getZxy(9, 1, 1)).rejects.toThrow('stopped')
+    gives = () => tile(204)
+    expect(await getZxy(9, 1, 1)).toBe(undefined)
+    gives = () => tile(502)
+    await expect(getZxy(9, 1, 2)).rejects.toThrow('502')
+    expect(map).toEqual([layer])
+  })
+
+  it('takes the map away again, and adds nothing to one that has gone', async () => {
+    vi.stubGlobal('fetch', server(on))
+    const early = show()
+    early.stop()
+    const late = show()
+    await flushPromises()
+    expect(early.map).toEqual([])
+    expect(late.map).toHaveLength(1)
+    late.stop()
+    expect(late.map).toEqual([])
+  })
+})
+
+// A map with its own l-tile-layer would keep needing the tile server, and nobody would notice until it had gone.
+describe('every map', () => {
+  const ROOT = join(__dirname, '../../..')
+  const files = (dir) =>
+    readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name)
+      if (['node_modules', '.nuxt', '.output', 'dist', 'tests'].includes(name))
+        return []
+      if (statSync(path).isDirectory()) return files(path)
+      return /\.(vue|js)$/.test(name) ? [path] : []
+    })
+
+  it('takes its background from mapBackground', () => {
+    const own = ['components', 'composables', 'modtools', 'pages']
+      .flatMap((d) => files(join(ROOT, d)))
+      .filter((f) =>
+        /<l-tile-layer|\.tileLayer\(|osmtile\(/.test(readFileSync(f, 'utf8'))
+      )
+      .map((f) => relative(ROOT, f))
+    expect([...new Set(own)].sort()).toEqual([
+      'composables/useMap.js',
+      'composables/useMapLayer.js',
+    ])
+  })
+})

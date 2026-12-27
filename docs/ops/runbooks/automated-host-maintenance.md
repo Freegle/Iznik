@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-27
 owner: Freegle ops
 covers:
   - scripts/maintenance/**
@@ -52,8 +52,8 @@ outside its start window.
 | `arbitrator` | Friday 04:40 | db1 | Three days clear of the data-node slot. |
 | `reach` | Thursday 01:00 (start window 00:30–06:00) | every routing server | The night after `spatial:update-data` downloads the week's map (Wednesday 03:00), and after the Docker host's Wednesday 23:35 slot. See [Road map refresh](#road-map-refresh-reach). |
 
-The map's own weekly update (Monday 01:30) is not a slot here, because it takes nothing out of
-service. See [Map data](map-data.md).
+The map's own weekly jobs (Monday 01:30 and 02:30) are not slots here, because they take nothing
+out of service. See [Map data](map-data.md).
 
 Nothing runs at the weekend, the busiest time.
 Slots start at least 21 hours apart. A host run refuses when the last live host run

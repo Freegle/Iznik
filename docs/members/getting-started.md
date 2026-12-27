@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-22
+last_reviewed: 2026-12-27
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/index.vue

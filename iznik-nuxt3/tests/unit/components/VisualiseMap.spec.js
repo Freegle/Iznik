@@ -31,8 +31,6 @@ vi.mock('~/api', () => ({
 }))
 
 vi.mock('~/composables/useMap', () => ({
-  attribution: () => '© OpenStreetMap',
-  osmtile: () => 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
   getDistance: vi.fn(() => 1000),
 }))
 
@@ -82,10 +80,6 @@ describe('VisualiseMap', () => {
             template: '<div class="l-map"><slot /></div>',
             props: ['zoom', 'center', 'options', 'minZoom', 'maxZoom'],
             emits: ['moveend', 'ready', 'update:zoom', 'update:center'],
-          },
-          'l-tile-layer': {
-            template: '<div class="l-tile-layer" />',
-            props: ['url', 'attribution'],
           },
           VisualiseUser: {
             template: '<div class="visualise-user" />',

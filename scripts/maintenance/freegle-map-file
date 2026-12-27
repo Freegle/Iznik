@@ -1,0 +1,153 @@
+#!/bin/bash
+#
+# freegle-map-file - the map that browsers draw for themselves: one file for Britain and Ireland.
+# Runs on the Docker host, from freegle-map-file.timer.
+#
+#   freegle-map-file            make a new file if there is a newer map, and report
+#   freegle-map-file on         have the site and the app draw the map
+#   freegle-map-file off        have them go back to the picture tiles
+#   freegle-map-file --check    only say what is in use, how old it is and whether the site can get it
+#
+# The file is cut out of Protomaps' free daily map of the world, which is made from OpenStreetMap.
+# It is checked before it is used, and the one before stays in use if anything is wrong with it.
+# The container map-data hands out its tiles. current.json tells the site which file to use:
+# with no map in it, or no current.json, the site uses the picture tiles.
+#
+# The result goes to the Cron Jobs tab as "freegle-map-file". It shows as failed when a new file
+# cannot be made, the one in use is more than MAP_MAX_AGE_DAYS old or the site cannot get it, and as
+# overdue when this stops running at all.
+#
+# Procedure: docs/ops/runbooks/map-data.md.
+#
+set -uo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# shellcheck source=lib/common.sh
+. "$HERE/lib/common.sh"
+
+MAP_FILE_DIR="${MAP_FILE_DIR:-/var/lib/freegle-map}"
+MAP_MAX_AGE_DAYS="${MAP_MAX_AGE_DAYS:-21}"
+MAP_BUILDS="${MAP_BUILDS:-https://build-metadata.protomaps.dev/builds.json}"
+MAP_SOURCE="${MAP_SOURCE:-https://build.protomaps.com}"
+# Where the site and the app look for it.
+MAP_URL="${MAP_URL:-https://tiles.ilovefreegle.org/map}"
+MAP_BOX="${MAP_BOX:--11,49,2.2,61.2}"
+# The site zooms to 14 and ModTools to 19. Past 14 the lines are drawn larger from the same data.
+MAP_ZOOM=14
+# go-pmtiles 1.31.2, BSD-3-Clause. The same as map-data in docker-compose.yml.
+MAP_TOOL="${MAP_TOOL:-protomaps/go-pmtiles@sha256:06574f01f55a78f78f887bc7ebf729a5c093c0d6e17d9876300cfcb0758b59d3}"
+MAP_MIN_FREE_GB="${MAP_MIN_FREE_GB:-10}"
+# Places whose name must be in the tile they are in, from one end of the map to the other.
+MAP_PLACES="Lerwick:60.155:-1.145 Stornoway:58.209:-6.387 Inverness:57.478:-4.225 Belfast:54.597:-5.930
+Galway:53.271:-9.057 Leeds:53.800:-1.549 Aberystwyth:52.415:-4.083 Norwich:52.630:1.297 London:51.507:-0.128
+Penzance:50.119:-5.537"
+
+STARTED=$(date +%s)
+LOG=$(mktemp); trap 'rm -f "$LOG"' EXIT
+tool() { docker run --rm --user "$(id -u):$(id -g)" --network "${NET:-none}" -v "$MAP_FILE_DIR:/data" "$MAP_TOOL" "$@"; }
+
+finish() {  # <success|failure> <summary>
+  echo "$1: $2"
+  tail -n 60 "$LOG" | cron_record "freegle-map-file" "$1" "$2" --started="@$STARTED"
+  [ "$1" = success ]
+  exit $?
+}
+
+newest_here() { find "$MAP_FILE_DIR" -maxdepth 1 -name 'uk-[0-9]*.pmtiles' -printf '%f\n' | sort | tail -n "${1:-1}"; }
+day_of() { grep -oE '[0-9]{8}' <<< "$1"; }
+said() { date -u -d "$(day_of "$1")" '+%-d %B %Y'; }
+
+# Tells the site what to use. A rename, so that nobody reads half of it.
+tell() {  # <map name, or nothing for the picture tiles>
+  local new="$MAP_FILE_DIR/.current.json.new"
+  if [ -n "$1" ]; then printf '{"map":"%s","maxzoom":%d}\n' "$1" "$MAP_ZOOM" > "$new"; else echo '{}' > "$new"; fi
+  chmod 644 "$new" && mv "$new" "$MAP_FILE_DIR/current.json"
+}
+
+# Why the site cannot get the map it has been told to use, or nothing. It shows the picture tiles then.
+unreachable() {  # <file>
+  local name="${1%.pmtiles}" bytes
+  curl -fsS -m 20 --retry 2 "$MAP_URL/current.json" 2>> "$LOG" | grep -qF "\"$name\"" \
+    || { echo "$MAP_URL/current.json does not name it"; return; }
+  # London, zoom 9.
+  bytes=$(curl -fsS -m 20 --retry 2 -o /dev/null -w '%{size_download}' "$MAP_URL/$name/9/255/170.mvt" 2>> "$LOG")
+  [ "${bytes:-0}" -gt 1000 ] || echo "its tiles do not come"
+}
+
+# What is wrong with a new file, or nothing.
+wrong_with() {  # <file> <the file in use, or nothing>
+  local count before place name lat lng tile
+  tool verify "/data/$1" >> "$LOG" 2>&1 || { echo "it is damaged"; return; }
+  [ "$(tool show "/data/$1" --header-json | grep -oE '"maxzoom": *[0-9]+' | grep -oE '[0-9]+')" = "$MAP_ZOOM" ] \
+    || { echo "it does not go down to zoom $MAP_ZOOM"; return; }
+  if [ -n "$2" ]; then
+    count=$(tool show "/data/$1" | sed -n 's/^addressed tiles count: //p')
+    before=$(tool show "/data/$2" | sed -n 's/^addressed tiles count: //p')
+    [ -n "$count" ] || { echo "its tiles could not be counted"; return; }
+    # A file in use that cannot be read is no reason to refuse a good one.
+    [ -z "$before" ] || { [ $(( count * 100 )) -ge $(( before * 95 )) ] && [ $(( count * 100 )) -le $(( before * 105 )) ]; } \
+      || { echo "it has $count tiles, and the one in use has $before"; return; }
+  fi
+  for place in $MAP_PLACES; do
+    IFS=: read -r name lat lng <<< "$place"
+    tile=$(awk -v z=12 -v la="$lat" -v ln="$lng" 'BEGIN{p=atan2(0,-1);r=la*p/180;m=2^z;printf "%d %d %d",z,(ln+180)/360*m,(1-log(sin(r)/cos(r)+1/cos(r))/p)/2*m}')
+    # Counted, not grep -q: that stops at the first one, and pipefail takes the rest being cut off for a fault.
+    # shellcheck disable=SC2086
+    [ "$(tool tile "/data/$1" $tile 2>> "$LOG" | gunzip 2>> "$LOG" | grep -ac "$name")" -gt 0 ] || { echo "$name is not on it"; return; }
+  done
+}
+
+mkdir -p "$MAP_FILE_DIR" || finish failure "Could not make $MAP_FILE_DIR."
+have=$(newest_here)
+
+case "${1:-}" in
+  on)
+    [ -n "$have" ] || { echo "There is no map file yet. Run this with nothing after it first." >&2; exit 1; }
+    tell "${have%.pmtiles}" || exit 1
+    why=$(unreachable "$have")
+    [ -z "$why" ] || { echo "On, but the site cannot get the map yet, because $why. It shows the picture tiles until it can." >&2; exit 1; }
+    echo "On. The site draws the map of $(said "$have"). A map already on the screen stays as it is."
+    exit 0;;
+  off)
+    tell "" && echo "Off. The site uses the picture tiles. A map already on the screen stays as it is."
+    exit $?;;
+  --check|"") ;;
+  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 64;;
+esac
+
+if [ "${1:-}" != --check ]; then
+  exec 9> "$MAP_FILE_DIR/.lock"
+  flock -n 9 || { echo "Another run is making the map."; exit 75; }
+  build=$(curl -fsS -m 60 --retry 3 "$MAP_BUILDS" 2>> "$LOG" | grep -oE '[0-9]{8}\.pmtiles' | sort | tail -1)
+  [ -n "$build" ] || finish failure "Could not find out what the newest map is."
+  new="uk-$build"
+  if [ "$new" != "$have" ]; then
+    free=$(df --output=avail -BG "$MAP_FILE_DIR" | tail -1 | tr -dc 0-9)
+    [ "$free" -ge "$MAP_MIN_FREE_GB" ] || finish failure "There is only ${free} GB of disk left, so no new map was made."
+    rm -f "$MAP_FILE_DIR"/part-*.pmtiles
+    NET=bridge tool extract "$MAP_SOURCE/$build" "/data/part-$build" --bbox="$MAP_BOX" --maxzoom="$MAP_ZOOM" >> "$LOG" 2>&1 \
+      || finish failure "The new map could not be made. The one in use has not changed."
+    fault=$(wrong_with "part-$build" "$have")
+    if [ -n "$fault" ]; then
+      rm -f "$MAP_FILE_DIR/part-$build"
+      finish failure "The map of $(said "$build") was not used, because $fault. The one in use has not changed."
+    fi
+    chmod 644 "$MAP_FILE_DIR/part-$build" && mv "$MAP_FILE_DIR/part-$build" "$MAP_FILE_DIR/$new" || finish failure "The new map could not be put in place."
+    # On stays on, and off stays off.
+    ! grep -q '"map"' "$MAP_FILE_DIR/current.json" 2>/dev/null || tell "${new%.pmtiles}" || finish failure "The new map is there, but the site could not be told."
+    have=$new
+    # The one before is kept for pages that are open now, and to go back to.
+    find "$MAP_FILE_DIR" -maxdepth 1 -name 'uk-[0-9]*.pmtiles' | grep -vFf <(newest_here 2) | xargs -r rm -f
+  fi
+fi
+
+[ -n "$have" ] || finish failure "There is no map file."
+age=$(( ( $(date +%s) - $(date -u -d "$(day_of "$have")" +%s) ) / 86400 ))
+if grep -q '"map"' "$MAP_FILE_DIR/current.json" 2>/dev/null; then
+  use="in use"
+  why=$(unreachable "$have")
+  [ -z "$why" ] || finish failure "The site cannot get the map of $(said "$have"), because $why. People see the picture tiles."
+else
+  use="ready, but the site is using the picture tiles"
+fi
+[ "$age" -le "$MAP_MAX_AGE_DAYS" ] || finish failure "The map is $age days old: it is of $(said "$have")."
+finish success "The map of $(said "$have") is $use."

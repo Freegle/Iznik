@@ -50,10 +50,7 @@ vi.mock('~/composables/usePAF', () => ({
 }))
 
 // Mock useMap composable
-vi.mock('~/composables/useMap', () => ({
-  attribution: () => 'Map attribution',
-  osmtile: () => 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-}))
+vi.mock('~/composables/useMap', () => ({}))
 
 describe('AddressModal', () => {
   beforeEach(() => {
@@ -92,7 +89,6 @@ describe('AddressModal', () => {
           'b-row': { template: '<div class="row"><slot /></div>' },
           'b-col': { template: '<div class="col"><slot /></div>' },
           'l-map': { template: '<div class="map"><slot /></div>' },
-          'l-tile-layer': { template: '<div class="tile-layer" />' },
           'l-marker': { template: '<div class="marker" />' },
           'v-icon': true,
           SpinButton: {

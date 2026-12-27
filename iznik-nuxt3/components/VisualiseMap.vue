@@ -15,7 +15,7 @@
       @moveend="moveend"
       @ready="idle"
     >
-      <l-tile-layer :url="mapTile" :attribution="mapAttribution" />
+      <LazyMapBackground />
       <div v-if="item">
         <VisualiseUser
           v-if="showFrom && item"
@@ -88,16 +88,13 @@ import VisualiseUser from './VisualiseUser'
 import VisualiseMessage from './VisualiseMessage'
 import { ref, computed, onBeforeUnmount, useRuntimeConfig } from '#imports'
 import api from '~/api'
-import { attribution, osmtile, getDistance } from '~/composables/useMap'
+import { getDistance } from '~/composables/useMap'
 
 // We can only render this on the client. Pre-render fails, and vue-leaflet doesn't seem to render the map in
 // any case. See https://github.com/vue-leaflet/vue-leaflet/discussions/208.
 if (import.meta.client) {
   await import('leaflet/dist/leaflet-src.esm')
 }
-
-const mapTile = osmtile()
-const mapAttribution = attribution()
 
 const mapcont = ref(null)
 const map = ref(null)

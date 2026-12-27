@@ -264,6 +264,10 @@ test.describe('Browse Page Tests', () => {
     await expect(page.locator('.leaflet-container')).toBeVisible({
       timeout: timeouts.ui.appearance,
     })
+    // With a map behind the posts, of whichever kind is in use.
+    await expect(
+      page.locator('.leaflet-tile-pane').locator('img, canvas').first()
+    ).toBeAttached({ timeout: timeouts.ui.appearance })
 
     // Clean up
     await withdrawPost({ item: result.item })

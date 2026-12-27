@@ -22,7 +22,7 @@
             @moveend="idle"
             @dragend="dragEnd"
           >
-            <l-tile-layer :url="osmtile()" :attribution="attribution()" />
+            <LazyMapBackground />
             <div v-if="showMessages">
               <ClusterMarker
                 v-if="messagesForMap.length"
@@ -107,12 +107,7 @@ import BrowseHomeIcon from './BrowseHomeIcon'
 import ClusterMarker from './ClusterMarker'
 import { useGroupStore } from '~/stores/group'
 import { useMessageStore } from '~/stores/message'
-import {
-  calculateMapHeight,
-  loadLeaflet,
-  attribution,
-  osmtile,
-} from '~/composables/useMap'
+import { calculateMapHeight, loadLeaflet } from '~/composables/useMap'
 import { useMiscStore } from '~/stores/misc'
 import { useNearbyStore } from '~/stores/nearby'
 import { useAuthorityStore } from '~/stores/authority'

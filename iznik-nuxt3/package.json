@@ -163,6 +163,7 @@
     "pluralize": "^8.0.0",
     "postcss": "^8.5.6",
     "postman-paf": "^1.0.1",
+    "protomaps-leaflet": "^5.1.0",
     "qr-code-styling": "^1.9.2",
     "read-excel-file": "^9.3.5",
     "resize-observer-polyfill": "^1.5.1",

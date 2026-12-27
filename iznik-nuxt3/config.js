@@ -79,6 +79,11 @@ const CONFIG = {
     process.env.OSM_TILE ||
     'https://tiles.ilovefreegle.org/tile/{z}/{x}/{y}.png',
 
+  // Says whether the browser should draw the map itself, and from what (composables/useMapLayer.js).
+  // Set it to nothing to use the picture tiles above.
+  OSM_MAP:
+    process.env.OSM_MAP ?? 'https://tiles.ilovefreegle.org/map/current.json',
+
   // Geocode server
   GEOCODE: process.env.GEOCODE || 'https://geocode.ilovefreegle.org/api',
 

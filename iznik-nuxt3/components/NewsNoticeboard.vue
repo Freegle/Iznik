@@ -27,7 +27,7 @@
       :center="[info.lat, info.lng]"
       :style="'width: 100%; height: 200px'"
     >
-      <l-tile-layer :url="mapTile" :attribution="mapAttribution" />
+      <LazyMapBackground />
       <l-marker :lat-lng="[info.lat, info.lng]" :interactive="false" />
     </l-map>
     <div class="mt-2 d-flex flex-wrap justify-content-between">
@@ -55,7 +55,6 @@ import { twem } from '~/composables/useTwem'
 import NewsUserIntro from '~/components/NewsUserIntro'
 import NewsLoveComment from '~/components/NewsLoveComment'
 import NoticeMessage from '~/components/NoticeMessage'
-import { attribution, osmtile } from '~/composables/useMap'
 import { MAX_MAP_ZOOM } from '~/constants'
 
 const NewsShareModal = defineAsyncComponent(
@@ -84,8 +83,6 @@ if (import.meta.client) {
 
 // Map properties
 const maxZoom = computed(() => MAX_MAP_ZOOM)
-const mapTile = osmtile()
-const mapAttribution = attribution()
 
 // Computed properties
 const newsfeed = computed(() => {

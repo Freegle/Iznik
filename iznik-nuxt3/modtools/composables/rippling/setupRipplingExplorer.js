@@ -12,7 +12,8 @@
 //   legendMode   — ref ('outbound' | 'inbound' | 'catchment') set by the tab/direction
 //                  toggles, so the key on the map matches what is drawn
 import { watch } from 'vue'
-import { attribution, loadLeaflet, osmtile } from '~/composables/useMap'
+import { loadLeaflet } from '~/composables/useMap'
+import { mapBackground } from '~/composables/useMapLayer'
 import {
   chaikinSmooth,
   geoToLeaflet,
@@ -82,10 +83,12 @@ export async function setupRipplingExplorer({
   ]
 
   map = L.map('rippling-map', { zoomControl: true }).setView([52.5, -1.8], 7)
-  L.tileLayer(osmtile(), {
-    attribution: attribution(),
-    maxZoom: 19,
-  }).addTo(map)
+  cleanupFns.push(
+    mapBackground({
+      add: (layer) => layer.addTo(map),
+      remove: (layer) => layer.remove(),
+    })
+  )
 
   // The ACTUAL stored reach outline (per-post reach modal only): what the engine actually
   // holds, as opposed to what the schedule says it should - the two diverge when a reach is

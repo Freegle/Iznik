@@ -105,7 +105,7 @@
           :options="mapOptions"
           :style="'width: 100%; height: 200px'"
         >
-          <l-tile-layer :url="osmtile()" :attribution="attribution()" />
+          <LazyMapBackground />
           <l-marker :lat-lng="[lat, lng]" :interactive="false" />
         </l-map>
         <div class="small text-muted">
@@ -125,7 +125,7 @@ import {
 import { ref, computed, onMounted } from '#imports'
 import ProfileImage from '~/components/ProfileImage'
 import { MAX_MAP_ZOOM, POSTCODE_REGEX } from '~/constants'
-import { attribution, osmtile, INLINE_MAP_OPTIONS } from '~/composables/useMap'
+import { INLINE_MAP_OPTIONS } from '~/composables/useMap'
 import { useLocationStore } from '~/stores/location'
 import { useMiscStore } from '~/stores/misc'
 

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-27
 owner: Freegle dev team
 ---
 
@@ -169,9 +169,10 @@ container, `claude-broker`, rather than holding a token themselves.
 
 ## The map is out of date, or needs loading again
 
-The map on the site is brought up to date every Monday. **Map Data Update** on the SysAdmin
-Cron Jobs tab goes red when that fails.
+The map on the site is brought up to date every Monday. **Map Data Update** or **Map File** on
+the SysAdmin Cron Jobs tab goes red when that fails.
 
+- To go back to the picture tiles at once: `scripts/maintenance/freegle-map-file off`.
 - Weekly update, loading a map from scratch, and switching to it: **[map-data.md](map-data.md)**.
 
 ## Adding a runbook

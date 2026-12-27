@@ -247,6 +247,8 @@ config.global.mocks = {
 // GLOBAL STUBS (applied to all tests)
 // ============================================
 config.global.stubs = {
+  // The map behind what a map shows: see MapBackground.spec.js for what it does.
+  LazyMapBackground: { template: '<div class="map-background" />' },
   // Stub bootstrap-vue-next components
   'b-button': {
     template: '<button :disabled="disabled" :class="variant"><slot /></button>',
