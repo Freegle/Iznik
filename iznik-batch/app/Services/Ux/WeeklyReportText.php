@@ -10,8 +10,9 @@ use Carbon\Carbon;
  * The mail is read on a phone by people who do not know how the figures are made, so:
  *
  * - The first lines say how many things got worse and how many got better.
- * - What got worse comes first. Each change is one plain sentence with this week's share and the week
- *   before's, and names the page and the part of it as a member would.
+ * - What got worse comes first, and the biggest change first in that. Each change is one plain sentence with
+ *   this week's share and the week before's, and names the page and the part of it as a member would.
+ * - The same part of the site changing the same way on several pages is one change, not several.
  * - A device that did not change is not mentioned, and nor is a statistic, a code name or an HTML tag.
  * - Shares and relative changes only, never counts: how many people came depends on the weather and the news.
  */
@@ -26,6 +27,9 @@ final class WeeklyReportText
     /** What was clicked is named only when it had at least this share of the trouble. */
     private const NAMED_SHARE = 0.25;
 
+    /** Trouble that still happens to at least this share of the people, though it got better, is said to. */
+    private const MOST = 0.5;
+
     /** The same titles as FLOW_TITLES in iznik-nuxt3/modtools/composables/useUxFlows.js. */
     public const FLOW_TITLES = [
         'give' => 'Offering something', 'ask' => 'Asking for something', 'reply' => 'Replying to a post',
@@ -35,13 +39,13 @@ final class WeeklyReportText
 
     /** Steps whose name is not a page. A step that is a page takes its name from PAGE_TITLES. */
     private const STEP_TITLES = [
-        'login/signup' => 'Joining Freegle', 'login/signin' => 'Logging in', 'login/forgot' => 'Forgotten password',
+        'login/signup' => 'Signing up to Freegle', 'login/signin' => 'Logging in', 'login/forgot' => 'Forgotten password',
         'chat_promise/choose' => 'Promising an item: choosing who gets it',
         'chat_outcome/choose' => 'Saying what happened to a post',
         'settings/settings' => 'Settings: saving a change',
         'reply/COMPOSING' => 'Replying to a post: writing the reply',
         'reply/VALIDATING' => 'Replying to a post: the check on what was typed',
-        'reply/AUTHENTICATING' => 'Replying to a post: logging in or joining',
+        'reply/AUTHENTICATING' => 'Replying to a post: logging in or signing up',
         'reply/JOINING_GROUP' => 'Replying to a post: joining the community',
         'reply/CREATING_CHAT' => 'Replying to a post: starting the chat',
         'reply/SHOWING_WELCOME' => 'Replying to a post: the welcome for new members',
@@ -52,7 +56,7 @@ final class WeeklyReportText
     private const PAGE_TITLES = [
         'index' => 'Home page', 'browse' => 'Browse', 'browse-term' => 'Browse', 'message-id' => 'The page for one post',
         'myposts' => 'My Posts', 'mypost-id-action' => 'My Posts, from a link in an email', 'chats' => 'Chats',
-        'chats-id' => 'Chats', 'chitchat' => 'ChitChat', 'chitchat-id' => 'ChitChat, one thread',
+        'chats-id' => 'Chats', 'chitchat' => 'ChitChat', 'chitchat-id' => 'A thread in ChitChat',
         'settings' => 'Settings', 'help' => 'Help', 'post' => 'Making a post',
         'give' => 'Offering something: the first page', 'give-mobile' => 'Offering something: the first page',
         'give-mobile-photos' => 'Offering something: adding photos',
@@ -68,9 +72,9 @@ final class WeeklyReportText
         'ask-whereami' => 'Asking for something: saying where you are',
         'ask-mobile-whereami' => 'Asking for something: saying where you are',
         'ask-whoami' => 'Asking for something: giving your email address',
-        'explore' => 'Explore', 'explore-id' => 'Explore, one community', 'explore-groupid-msgid' => 'A post opened from Explore',
-        'explore-join-id' => 'Joining a community', 'explore-region-region' => 'Explore, one region',
-        'explore-place-place' => 'Explore, one place', 'unsubscribe-id' => 'Unsubscribe', 'adsoff' => 'Turning off ads',
+        'explore' => 'Explore', 'explore-id' => "A community's page in Explore", 'explore-groupid-msgid' => 'A post opened from Explore',
+        'explore-join-id' => 'Joining a community', 'explore-region-region' => "A region's page in Explore",
+        'explore-place-place' => "A place's page in Explore", 'unsubscribe-id' => 'The Unsubscribe page', 'adsoff' => 'Turning off ads',
         'donate' => 'Donate', 'jobs' => 'Jobs', 'job-id' => 'A job advert', 'profile-id' => "A member's profile",
         'communityevent-id' => 'A community event', 'communityevents-groupid' => 'Community events',
         'volunteering-id' => 'A volunteering opportunity', 'volunteerings-groupid' => 'Volunteering',
@@ -82,7 +86,7 @@ final class WeeklyReportText
 
     /** Parts of a page, by component name. Any other component prints as its name in words. */
     private const PART_TITLES = [
-        'AccountSection' => 'Account Settings', 'AutoComplete' => 'the postcode or place box',
+        'AccountSection' => 'Account Settings', 'AutoComplete' => 'the box for a postcode or town',
         'ChatButton' => 'the button that opens a chat', 'ChatFooter' => 'the box for typing a message',
         'ChatListEntry' => 'a chat in the list', 'ChatMessage' => 'a message', 'ChatMessageAddress' => 'an address somebody sent',
         'ChatMessageCard' => 'the post a chat is about', 'ChatMessageImage' => 'a photo somebody sent',
@@ -103,7 +107,7 @@ final class WeeklyReportText
         'PinchMe' => 'zooming in on a photo', 'PostCard' => 'a post card', 'PostCode' => 'the postcode box',
         'PostFilters' => 'the filters', 'PostItem' => 'the "What is it?" box', 'PostMap' => 'the map',
         'PostMapAndList' => 'the map and the list of posts', 'PostMessageTablet' => 'the form', 'ProfileImage' => "a member's picture",
-        'ProfileInfo' => "a member's details", 'ProfileSection' => 'your profile', 'ReadMore' => 'the "Read more" link',
+        'ProfileInfo' => "a member's profile pop-up", 'ProfileSection' => 'your profile', 'ReadMore' => 'the "Read more" link',
         'SettingsGroup' => 'the settings for one community', 'SidebarLeft' => 'the column at the side',
         'SidebarRight' => 'the column at the side', 'StripeDonate' => 'the donate buttons',
         'UserRatings' => "a member's thumbs up and down",
@@ -119,12 +123,12 @@ final class WeeklyReportText
         'app-android' => ['Android app', 'in the Android app'],
     ];
 
-    /** A regret signal as a title, and what it is a share of. */
+    /** A regret signal as a title, what it is a share of, and what happened to them. */
     private const REGRET_TITLES = [
-        'withdrawn_24h' => ['Posts withdrawn within a day', 'posts'],
-        'duplicate_10m' => ['The same post made twice within ten minutes', 'posts'],
-        'promise_reneged' => ['Promises taken back', 'promises'],
-        'reply_after_taken' => ['Replies to a post that had already gone', 'replies'],
+        'withdrawn_24h' => ['Posts withdrawn within a day', 'posts', 'were withdrawn within a day'],
+        'duplicate_10m' => ['The same post made twice', 'posts', 'were made again within ten minutes'],
+        'promise_reneged' => ['Promises taken back', 'promises', 'were taken back'],
+        'reply_after_taken' => ['Replies to a post that had already gone', 'replies', 'were to a post that had already gone'],
     ];
 
     /** What each rollup table's changes are called when the table cannot be compared. */
@@ -143,16 +147,31 @@ final class WeeklyReportText
             ?? (self::FLOW_TITLES[$flow] ?? $flow).': the "'.$step.'" step';
     }
 
-    /** A part of a page: "Browse: a member's details", or just "Browse" when the part says nothing. */
+    /** A part of a page: "Browse: the filters", or just "Browse" when the component says nothing about where. */
     public static function partTitle(string $page, string $component): string
     {
-        $where = self::PAGE_TITLES[$page] ?? 'The page /'.str_replace('-', '/', $page);
+        $part = self::part($component);
+
+        return self::page($page, $component).($part === null ? '' : ': '.$part);
+    }
+
+    /** A page's title. ModTools has some routes of the same name as the member site, and its components start "Mod". */
+    private static function page(string $page, string $component): string
+    {
+        $title = self::PAGE_TITLES[$page] ?? 'The page /'.str_replace('-', '/', $page);
+
+        return preg_match('/^Mod[A-Z]/', $component) && ! str_starts_with($title, 'ModTools') ? 'ModTools: '.lcfirst($title) : $title;
+    }
+
+    /** A component as a member would say it, or null when it only holds the rest of the page. */
+    private static function part(string $component): ?string
+    {
         if (in_array($component, self::WHOLE_PAGE, true) || str_contains($component, '/')) {
-            return $where;
+            return null;
         }
 
-        return $where.': '.(self::PART_TITLES[$component]
-            ?? 'the "'.strtolower(trim((string) preg_replace('/(?<=[a-z0-9])(?=[A-Z])/', ' ', $component))).'" part');
+        return self::PART_TITLES[$component]
+            ?? 'the "'.strtolower(trim((string) preg_replace('/(?<=[a-z0-9])(?=[A-Z])/', ' ', $component))).'" part';
     }
 
     public static function regretTitle(string $signal): string
@@ -163,11 +182,10 @@ final class WeeklyReportText
     /** "Freegle last week: 2 things got worse, 3 got better (21 to 27 December)". */
     public function subject(array $changes, array $cur): string
     {
-        $n = array_count_values(array_map(fn ($c) => $this->verdict($c)['word'], $changes));
         $said = [];
         foreach (['worse' => 'got worse', 'better' => 'got better', 'mixed' => 'changed both ways'] as $word => $did) {
-            if (isset($n[$word])) {
-                $said[] = $n[$word].($said ? ' ' : ($n[$word] === 1 ? ' thing ' : ' things ')).$did;
+            if ($n = count($this->items($changes)[$word])) {
+                $said[] = $n.($said ? ' ' : ($n === 1 ? ' thing ' : ' things ')).$did;
             }
         }
 
@@ -182,30 +200,31 @@ final class WeeklyReportText
     public function body(array $r): string
     {
         $cur = $r['cur'];
-        $groups = ['worse' => [], 'mixed' => [], 'better' => []];
-        foreach ($r['changes'] as $c) {
-            $groups[$this->verdict($c)['word']][] = $c;
-        }
+        $groups = $this->items($r['changes']);
 
-        $body = sprintf("How easy Freegle was to use last week (%s), compared with the week before.\n", $this->dates($cur));
+        $body = sprintf("Where people got stuck on Freegle last week (%s), compared with the week before.\n", $this->dates($cur));
         $body .= $this->summary(array_map(count(...), $groups))."\n";
-        if ($care = $this->takeCare($r['unhealthy'])) {
+        if ($care = $this->takeCare($r['unhealthy'], $r['changes'])) {
             $body .= "\n".$care."\n";
         }
 
         $n = 0;
         $headings = ['worse' => 'GOT WORSE', 'mixed' => 'BETTER FOR SOME, WORSE FOR OTHERS', 'better' => 'GOT BETTER'];
-        foreach ($groups as $word => $changes) {
-            if ($changes) {
+        foreach ($groups as $word => $items) {
+            if ($items) {
                 $body .= "\n".$headings[$word]."\n";
             }
-            foreach ($changes as $c) {
-                $body .= "\n".$this->change(++$n, $c, $cur);
+            foreach ($items as $same) {
+                $body .= "\n".(++$n).'. '.(count($same) > 1 ? $this->onSeveralPages($same, $word) : $this->change($same[0], $cur));
             }
         }
 
         if ($notes = $this->notes($r)) {
             $body .= "\nALSO\n\n- ".implode("\n- ", $notes)."\n";
+        }
+
+        if ($n) {
+            $body .= "\nOnly the changes we are surest of are here. If a device is not named, it did not clearly change or too few people used it to tell.\n";
         }
 
         return $body."\nAll the figures, in ModTools: ".$this->link($cur, [])."\n";
@@ -214,12 +233,43 @@ final class WeeklyReportText
     /** "Two people made 85% of the clicks" when two people made half of them or more, else null. */
     public function fewPeople(array $detail, float $share): ?string
     {
-        if (! is_int($detail['people']) || $detail['topTwo'] === null || ! $detail['total'] || $detail['topTwo'] / $detail['total'] < $share) {
+        if (! is_int($detail['people']) || $detail['topTwo'] === null || ! $detail['total'] || $share > $detail['topTwo'] / $detail['total']) {
             return null;
         }
 
         return sprintf('%s made %d%% of the clicks', $detail['people'] <= 2 ? 'one or two people' : 'two people',
             (int) round(100 * $detail['topTwo'] / $detail['total']));
+    }
+
+    /**
+     * What the mail lists: the changes under worse, mixed and better, the biggest first. Each item is a list of
+     * changes, which has more than one when the same part of the site changed the same way on several pages.
+     *
+     * @return array{worse: array, mixed: array, better: array}
+     */
+    private function items(array $changes): array
+    {
+        $groups = ['worse' => [], 'mixed' => [], 'better' => []];
+        foreach ($changes as $i => $c) {
+            $word = $this->verdict($c)['word'];
+            $part = $word !== 'mixed' && $c['kind'] === 'friction' ? self::part($c['component']) : null;
+            $groups[$word][$part ?? '#'.$i][] = $c;
+        }
+
+        return array_map(function (array $items) {
+            $items = array_values($items);
+            usort($items, fn ($a, $b) => max(array_map($this->size(...), $b)) <=> max(array_map($this->size(...), $a)));
+
+            return $items;
+        }, $groups);
+    }
+
+    /** How far a change moved: the furthest of the devices that changed, or of all of them together. */
+    private function size(array $c): float
+    {
+        ['better' => $better, 'worse' => $worse] = $this->verdict($c);
+
+        return max(array_map(fn ($d) => abs($d['rateNow'] - $d['rateBefore']), array_merge($better, $worse) ?: [$c]));
     }
 
     /** "Two things got worse and three got better." */
@@ -239,7 +289,7 @@ final class WeeklyReportText
      * One warning when the site recorded far more or far less than usual, because then a change may come from
      * that and not from the site. The figures behind it are on the UX tab.
      */
-    private function takeCare(iterable $unhealthy): ?string
+    private function takeCare(iterable $unhealthy, array $changes): ?string
     {
         $days = ['less' => [], 'more' => [], 'starts' => []];
         foreach ($unhealthy as $h) {
@@ -247,22 +297,23 @@ final class WeeklyReportText
             $kind = str_starts_with((string) $h->metric, 'flow_start:') ? 'starts' : ((float) $h->ratio < 1 ? 'less' : 'more');
             $days[$kind][(string) $h->date] = Carbon::parse($h->date);
         }
-        $days['starts'] = array_diff_key($days['starts'], $days['less'], $days['more']);
-
+        // A day that was low in one way and high in another is said once.
+        $days['more'] = array_diff_key($days['more'], $days['less']);
         $said = [];
-        foreach (['less' => 'much less than usual on ', 'more' => 'much more than usual on '] as $kind => $what) {
-            if ($days[$kind]) {
-                $said[] = $what.$this->days($days[$kind]);
-            }
+        if ($days['less']) {
+            $christmas = array_filter($days['less'], fn ($d) => in_array($d->format('md'), ['1224', '1225', '1226', '1227', '1228', '1229', '1230', '1231', '0101'], true));
+            $said[] = 'far less happened on the site than usual on '.$this->days($days['less'])
+                .(count($christmas) === count($days['less']) ? ', probably because of Christmas' : ', or our counting missed some of it');
         }
-        $out = $said ? 'the site recorded '.implode(', and ', $said) : '';
-        if ($days['starts']) {
-            $out .= ($out ? '. The figures for people starting to offer or ask for something also look odd on '
-                : 'the figures for people starting to offer or ask for something look odd on ').$this->days($days['starts']);
+        if ($days['more']) {
+            $said[] = 'far more was recorded than usual on '.$this->days($days['more']).', which is often a new release or a fault in the counting';
+        }
+        // Only matters to somebody reading about offering or asking.
+        if ($days['starts'] && array_filter($changes, fn ($c) => in_array($c['link']['ux_flow'] ?? '', ['give', 'ask'], true))) {
+            $said[] = 'the figures for offering and asking look odd on '.$this->days($days['starts']);
         }
 
-        return $out === '' ? null : "Take care with this week: $out. "
-            .'That can be a holiday, a new release or a fault in the counting, so some of these changes may not be real.';
+        return $said ? 'These figures may be off: '.implode('. Also, ', $said).'. Some of the changes below may come from that.' : null;
     }
 
     /**
@@ -296,24 +347,27 @@ final class WeeklyReportText
         return ['word' => $word, 'better' => $better, 'worse' => $worse];
     }
 
-    private function change(int $n, array $c, array $cur): string
+    private function change(array $c, array $cur): string
     {
         ['word' => $word, 'better' => $better, 'worse' => $worse] = $this->verdict($c);
         $moved = array_merge($better, $worse);
         $one = count($moved) === 1 ? $moved[0] : null;
+        $shown = count($moved) > 1 ? $moved : [$one ?? $c];
 
-        $out = sprintf("%d. %s%s\n", $n, $c['name'], $one ? ', '.$this->device($one['device'])[1] : '');
+        $out = $c['name'].($one ? ', '.$this->device($one['device'])[1] : '')."\n";
         [$what, $of] = $this->sentence($c, $word);
         if (count($moved) > 1) {
-            $out .= sprintf("   %sOf the %s:\n", $what ? $what.'. ' : '', $of);
+            $out .= sprintf("   %s. Of %s:\n", $what, $of);
             foreach ($moved as $d) {
                 $out .= sprintf("   - %s: %s%s\n", $this->device($d['device'])[0], $this->fromTo($d['rateBefore'], $d['rateNow']),
                     $word === 'mixed' ? (in_array($d, $better, true) ? ' (better)' : ' (worse)') : '');
             }
+        } elseif ($c['kind'] === 'regret') {
+            $out .= sprintf("   %s the week before.\n", $this->fromTo($c['rateBefore'], $c['rateNow'], " of $of $what"));
         } else {
-            $out .= sprintf("   %s%s the week before.\n", $what ? $what.'. It was ' : '',
-                $this->fromTo(($one ?? $c)['rateBefore'], ($one ?? $c)['rateNow'], ' of the '.$of));
+            $out .= sprintf("   %s: %s the week before.\n", $what, $this->fromTo($shown[0]['rateBefore'], $shown[0]['rateNow'], " of $of"));
         }
+        $out .= $this->still($c, $word, $shown);
 
         if ($c['base'] >= self::MOVED || $c['base'] <= 1 / self::MOVED) {
             $out .= '   '.ucfirst($this->howMany($c['base'], $this->arrivals($c))).".\n";
@@ -325,41 +379,62 @@ final class WeeklyReportText
             $out .= $this->clicked($c['detail']);
         }
         if (isset($c['link'])) {
-            $out .= '   Look closer: '.$this->link($cur, $c['link'])."\n";
+            $out .= '   See the details: '.$this->link($cur, $c['link'])."\n";
         }
 
         return $out;
     }
 
+    /** One part of the site that changed the same way on several pages: a line for each page, all devices together. */
+    private function onSeveralPages(array $same, string $word): string
+    {
+        [$what, $of] = $this->sentence($same[0], $word);
+        $out = sprintf("%s, on several pages\n   %s. Of %s:\n", ucfirst((string) self::part($same[0]['component'])), $what, $of);
+        foreach ($same as $c) {
+            $out .= sprintf("   - %s: %s\n", self::page($c['page'], $c['component']), $this->fromTo($c['rateBefore'], $c['rateNow']));
+        }
+
+        return $out.$this->still($same[0], $word, $same);
+    }
+
+    /** Said under trouble that got better but still happens to most people, so that nobody takes it for solved. */
+    private function still(array $c, string $word, array $shown): string
+    {
+        return $c['kind'] === 'friction' && $word === 'better' && min(array_column($shown, 'rateNow')) >= self::MOST
+            ? '   It still happens to most of '.$this->sentence($c, $word)[1].".\n" : '';
+    }
+
     /**
-     * What happened, and what the figures after it are a share of. What happened is empty when the title
-     * says it already.
+     * What happened, and what the figures after it are a share of.
      *
      * @return array{0: string, 1: string}
      */
     private function sentence(array $c, string $word): array
     {
         if ($c['kind'] === 'regret') {
-            return ['', self::REGRET_TITLES[$c['key']][1] ?? 'total'];
+            [, $of, $what] = self::REGRET_TITLES[$c['key']] ?? ['', 'the total', 'were like this'];
+
+            return [$what, $of];
         }
         // More people getting through is better; more clicks that do nothing is worse.
         $more = $word === 'mixed' ? null : (($word === 'better') === $c['higherIsBetter'] ? 'More' : 'Fewer');
         if ($c['kind'] === 'conversion') {
             return $c['people']
-                ? [($more ? "$more people" : 'This is how many people').' got through this step', 'people who came to it']
-                : [($more ? "$more visits" : 'This is how many visits').' got through this step', 'visits to it'];
+                ? [($more ? "$more people" : 'This is how many people').' got through this step', 'those who reached it']
+                : [($more ? "$more visits" : 'This is how many visits').' got through this step', 'the visits to it'];
         }
+        $it = self::part($c['component']) === null ? 'a click on this page' : 'clicking it';
 
         return $c['people']
-            ? [($more ? "$more people" : 'This is how many people').' found that a click here did nothing, or had to click again', 'people who clicked']
-            : [($more ? "$more clicks" : 'This is how many clicks').' here did nothing, or had to be repeated', 'clicks'];
+            ? [($more ? "$more people" : 'This is how many people')." found that $it did nothing, or had to click again", 'those who clicked']
+            : [($more ? "$more clicks" : 'This is how many clicks').' here did nothing, or had to be repeated', 'all the clicks'];
     }
 
-    /** "people came to this step", for "3 times as many ... as the week before". */
+    /** "people reached this step", for "3 times as many ... as the week before". */
     private function arrivals(array $c): string
     {
         return match (true) {
-            $c['kind'] === 'conversion' => $c['people'] ? 'people came to this step' : 'visits came to this step',
+            $c['kind'] === 'conversion' => $c['people'] ? 'people reached this step' : 'visits reached this step',
             $c['kind'] === 'friction' => $c['people'] ? 'people clicked here' : 'clicks were made here',
             default => (self::REGRET_TITLES[$c['key']][1] ?? 'of them').' were made',
         };
@@ -448,7 +523,7 @@ final class WeeklyReportText
         return self::DEVICES[$device] ?? [ucfirst($device), 'on '.$device];
     }
 
-    /** "29% of the people who came to it, down from 39%", with a decimal when whole percents would read the same. */
+    /** "29% of those who reached it, down from 39%", with a decimal when whole percents would read the same. */
     private function fromTo(float $before, float $now, string $of = ''): string
     {
         [$a, $b] = [$this->pct($before), $this->pct($now)];
@@ -467,7 +542,7 @@ final class WeeklyReportText
         return $p > 0 && $p < 1 ? sprintf('%.1f%%', $p) : sprintf('%d%%', (int) round($p));
     }
 
-    /** "39% fewer people came to this step than the week before", "3 times as many people ... as the week before". */
+    /** "39% fewer people reached this step than the week before", "3 times as many people ... as the week before". */
     private function howMany(float $ratio, string $what): string
     {
         if ($ratio >= 1.95) {

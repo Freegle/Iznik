@@ -264,11 +264,13 @@ the five clearest week-on-week changes to `config('freegle.ux.report_to')` every
 `WeeklyReportCommand` works out what changed and `App\Services\Ux\WeeklyReportText` puts it into words. It is
 written for somebody who has never seen the figures, so keep to this when you change it:
 
-- The subject and the first lines say how many things got worse and how many got better. What got worse comes first.
+- The subject and the first lines say how many things got worse and how many got better. What got worse comes first,
+  and the biggest change first within that.
+- The same part of the site changing the same way on several pages is one item, with a line for each page.
 - Each change names the page and the part of it as a member would, says what happened in one sentence, and gives
   this week's share and the week before's. When a component or page that people use has no plain name, add one to
   `PART_TITLES` or `PAGE_TITLES`.
-- A device that did not change is not mentioned. What was clicked is named only when it has words on it and at
+- A device that did not change is not mentioned, and one line at the end says so. What was clicked is named only when it has words on it and at
   least a quarter of the trouble.
 - When the site recorded far more or less than usual, one sentence says on which days. The figures are on the UX tab.
 
@@ -303,8 +305,8 @@ mail; the test `assertNoJargon` holds that.
 
 | Part of the mail | What it says |
 |---|---|
-| Take care with this week | the days when a health row was outside 0.7 to 1.3: recorded much less than usual, much more, or, when nothing else was wrong that day, an odd share of people starting a form. Said once, before the changes |
-| GOT WORSE, GOT BETTER, BETTER FOR SOME, WORSE FOR OTHERS | at most five changes in all: getting through a form step, clicks where nothing happened, and posts withdrawn or promises taken back. Each is compared device by device, on devices with 20 people in both weeks and 50 in all. The five are the ones least likely to be chance (a two-proportion z score, not printed), and need a score of 2 or more. Each device has its own score and is named only at 2 or more; when no device moved on its own the totals decide and no device is named. A form step links to its funnel on the tab for the same week (`ux_period=custom`) |
+| These figures may be off | the days when a health row was outside 0.7 to 1.3: far less than usual (Christmas is named when it explains all of them), far more, or, when an offer or an ask is one of the changes, an odd share of people starting one. Said once, before the changes |
+| GOT WORSE, GOT BETTER, BETTER FOR SOME, WORSE FOR OTHERS | at most five changes in all: getting through a form step, clicks where nothing happened, and posts withdrawn or promises taken back. Each is compared device by device, on devices with 20 people in both weeks and 50 in all. The five are the ones least likely to be chance (a two-proportion z score, not printed), and need a score of 2 or more. The week before's share is worked out at this week's mix of devices when the devices are taken together. Each device has its own score and is named only at 2 or more; when no device moved on its own the totals decide and no device is named. A form step links to its funnel on the tab for the same week (`ux_period=custom`) |
 | Most often it was | under a clicks change, from Loki: what the most problem clicks were on, when it has words on it and at least a quarter of them. Loki not answering is said, not skipped |
 | ALSO | what was left out and why: a clicks change where two people made half the clicks or more, so the next change takes its place (at most 10 are looked up); a form step where only the arrivals moved; a device whose clicks moved by half or more, or that started or stopped sending (an app release is the usual cause); the tables compared per visit or click because a week has no people counts; and a table whose week has fewer than 7 days of figures |
 

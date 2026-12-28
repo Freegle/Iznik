@@ -149,12 +149,12 @@ class WeeklyReportCommandTest extends TestCase
         $text = $mails[0]->getOriginalMessage()->getTextBody();
         $this->assertSame('ux-test@example.org', $mails[0]->getEnvelope()->getRecipients()[0]->getAddress());
         $this->assertSame('Freegle last week: 5 things got worse (2 to 8 March)', $mails[0]->getOriginalMessage()->getSubject());
-        $this->assertStringStartsWith("How easy Freegle was to use last week (2 to 8 March), compared with the week before.\nFive things got worse.\n\nGOT WORSE\n\n1. ", $text);
+        $this->assertStringStartsWith("Where people got stuck on Freegle last week (2 to 8 March), compared with the week before.\nFive things got worse.\n\nGOT WORSE\n\n1. ", $text);
         // The link opens the UX tab. A bare /sysadmin opens Housekeeping.
         $this->assertStringContainsString('https://mod.example.org/sysadmin?tab=ux', $text);
-        $this->assertStringContainsString("1. Offering something: the \"give-photos\" step\n   Fewer people got through this step. It was 40% of the people who came to it, down from 80% the week before.", $text);
-        $this->assertStringContainsString("2. Browse: a post card\n   More people found that a click here did nothing, or had to click again. It was 11% of the people who clicked, up from 1% the week before.", $text);
-        $this->assertStringContainsString("3. Posts withdrawn within a day\n   12% of the posts, up from 2% the week before.", $text);
+        $this->assertStringContainsString("1. Offering something: the \"give-photos\" step\n   Fewer people got through this step: 40% of those who reached it, down from 80% the week before.", $text);
+        $this->assertStringContainsString("2. Browse: a post card\n   More people found that clicking it did nothing, or had to click again: 11% of those who clicked, up from 1% the week before.", $text);
+        $this->assertStringContainsString("3. Posts withdrawn within a day\n   12% of posts were withdrawn within a day, up from 2% the week before.", $text);
         $this->assertStringNotContainsString('withdrawn_24h', $text);
         $this->assertStringNotContainsString('PostCard', $text);
         $this->assertStringNotContainsString('browse-term', $this->prose());
@@ -163,7 +163,7 @@ class WeeklyReportCommandTest extends TestCase
         // Five and only five: the smallest drifts (give-a, give-b) are left out.
         $this->assertSame(5, preg_match_all('/^\d\. /m', $text));
         $this->assertStringNotContainsString('give-a', $text);
-        $this->assertStringNotContainsString('Take care', $text);
+        $this->assertStringNotContainsString('may be off', $text);
         $this->assertStringNotContainsString('GOT BETTER', $text);
         $this->assertStringNotContainsString('ALSO', $text);
         $this->assertNoCounts();
@@ -184,7 +184,7 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString("1. Offering something: the \"give-details\" step\n   Fewer people got through this step. It was 30% of the people who came to it, down from 60% the week before.", $text);
+        $this->assertStringContainsString("1. Offering something: the \"give-details\" step\n   Fewer people got through this step: 30% of those who reached it, down from 60% the week before.", $text);
         // Nothing changed for the people on the photos step, so it is not listed at all.
         $this->assertStringNotContainsString('give-photos', $text);
         $this->assertStringNotContainsString(' 2%', $text);
@@ -204,9 +204,9 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString("ALSO\n\n- Joining Freegle, on computers: 14 times as many people came to this step as the week before, but about the same number got through. That is usually robots, or people from a mailing.", $text);
+        $this->assertStringContainsString("ALSO\n\n- Signing up to Freegle, on computers: 14 times as many people reached this step as the week before, but about the same number got through. That is usually robots, or people from a mailing.", $text);
         // Only phones are compared.
-        $this->assertStringContainsString("1. Joining Freegle, in web browsers on phones\n   Fewer people got through this step. It was 40% of the people who came to it, down from 50% the week before.", $text);
+        $this->assertStringContainsString("1. Signing up to Freegle, in web browsers on phones\n   Fewer people got through this step: 40% of those who reached it, down from 50% the week before.", $text);
         $this->assertStringNotContainsString('Computers: ', $text);
         // The changes come first; what was left out after them.
         $this->assertLessThan(strpos($text, 'usually robots'), strpos($text, 'GOT WORSE'));
@@ -223,7 +223,7 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('- Joining Freegle, on computers: 14 times as many people came to this step', $text);
+        $this->assertStringContainsString('- Signing up to Freegle, on computers: 14 times as many people reached this step', $text);
         $this->assertStringContainsString('Nothing changed by more than luck would explain.', $text);
         $this->assertSame('Freegle last week: no clear change (2 to 8 March)', $this->mails()[0]->getOriginalMessage()->getSubject());
     }
@@ -238,7 +238,7 @@ class WeeklyReportCommandTest extends TestCase
 
         $text = $this->text();
         $this->assertStringNotContainsString('usually robots', $text);
-        $this->assertStringContainsString("GOT BETTER\n\n1. Browse: the \"card\" part\n   Fewer people found that a click here did nothing, or had to click again. It was 7% of the people who clicked, down from 20% the week before.\n   3 times as many people clicked here as the week before.", $text);
+        $this->assertStringContainsString("GOT BETTER\n\n1. Browse: the \"card\" part\n   Fewer people found that clicking it did nothing, or had to click again: 7% of those who clicked, down from 20% the week before.\n   3 times as many people clicked here as the week before.", $text);
     }
 
     public function test_only_the_five_biggest_moves_in_traffic_are_listed(): void
@@ -253,7 +253,7 @@ class WeeklyReportCommandTest extends TestCase
 
         $text = $this->text();
         $this->assertSame(5, preg_match_all('/the "step\d" step, on computers: /', $text));
-        $this->assertStringContainsString('- Offering something: the "step8" step, on computers: 8 times as many people came to this step as the week before, but about the same number got through.', $text);
+        $this->assertStringContainsString('- Offering something: the "step8" step, on computers: 8 times as many people reached this step as the week before, but about the same number got through.', $text);
         $this->assertStringNotContainsString('"step3"', $text);
         $this->assertStringContainsString('- The same happened, by less, at some other steps.', $text);
         $this->assertLessThan(strpos($text, '"step4"'), strpos($text, '"step8"'));
@@ -270,7 +270,7 @@ class WeeklyReportCommandTest extends TestCase
 
         $text = $this->text();
         $this->assertStringNotContainsString('usually robots', $text);
-        $this->assertStringContainsString("Joining Freegle, on computers\n   Fewer people got through this step. It was 27% of the people who came to it, down from 50% the week before.\n   50% more people came to this step than the week before.", $text);
+        $this->assertStringContainsString("Signing up to Freegle, on computers\n   Fewer people got through this step: 27% of those who reached it, down from 50% the week before.\n   50% more people reached this step than the week before.", $text);
     }
 
     public function test_more_members_finishing_than_addresses_arriving_is_capped_and_still_compared(): void
@@ -283,8 +283,8 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('Joining Freegle, in web browsers on phones', $text);
-        $this->assertStringContainsString('It was 60% of the people who came to it, down from 100% the week before.', $text);
+        $this->assertStringContainsString('Signing up to Freegle, in web browsers on phones', $text);
+        $this->assertStringContainsString('60% of those who reached it, down from 100% the week before.', $text);
         $this->assertStringNotContainsString('120%', $text);
     }
 
@@ -299,7 +299,7 @@ class WeeklyReportCommandTest extends TestCase
 
         $text = $this->text();
         $this->assertStringNotContainsString('usually robots', $text);
-        $this->assertStringContainsString("1. Joining Freegle, on computers\n   Fewer people got through this step. It was 10% of the people who came to it, down from 40% the week before.\n   Twice as many people came to this step as the week before.", $text);
+        $this->assertStringContainsString("1. Signing up to Freegle, on computers\n   Fewer people got through this step: 10% of those who reached it, down from 40% the week before.\n   Twice as many people reached this step as the week before.", $text);
     }
 
     public function test_weeks_rolled_up_before_people_were_counted_are_compared_in_events_and_the_mail_says_so(): void
@@ -313,7 +313,7 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString("1. Offering something: the \"give-photos\" step\n   More visits got through this step. It was 94% of the visits to it, up from 80% the week before.\n   60% more visits came to this step than the week before.", $text);
+        $this->assertStringContainsString("1. Offering something: the \"give-photos\" step\n   More visits got through this step: 94% of the visits to it, up from 80% the week before.\n   60% more visits reached this step than the week before.", $text);
         $this->assertStringContainsString('- The figures for getting through each step and clicks where nothing happened count visits or clicks this week, not people, so one person trying again and again can move them.', $text);
         $this->assertNoCounts();
         $this->assertNoJargon();
@@ -349,8 +349,10 @@ class WeeklyReportCommandTest extends TestCase
             $this->health($date, 'event:page_view', 0.5);
         }
         $this->health('2026-03-08', 'event:interaction', 1.4);
+        // Low in one way and high in another: said once, as low.
+        $this->health('2026-03-07', 'event:interaction', 1.5);
         $this->health('2026-03-05', 'event:page_view', 1.0);
-        // Starts of a form are named only for a day that nothing else is wrong with.
+        // An offer is one of the changes, so the figures for starting one matter to it.
         $this->health('2026-03-04', 'flow_start:give', 1.6);
         $this->health('2026-03-06', 'flow_start:ask', 0.4);
         // The week before does not count.
@@ -359,23 +361,42 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('Take care with this week: the site recorded much less than usual on 2 to 4 and 7 March, and much more than usual on 8 March. '
-            .'The figures for people starting to offer or ask for something also look odd on 6 March. '
-            .'That can be a holiday, a new release or a fault in the counting, so some of these changes may not be real.', $text);
-        $this->assertSame(1, substr_count($text, 'Take care'));
-        $this->assertLessThan(strpos($text, 'GOT WORSE'), strpos($text, 'Take care'));
+        $this->assertStringContainsString('These figures may be off: far less happened on the site than usual on 2 to 4 and 7 March, or our counting missed some of it. '
+            .'Also, far more was recorded than usual on 8 March, which is often a new release or a fault in the counting. '
+            .'Also, the figures for offering and asking look odd on 4 and 6 March. Some of the changes below may come from that.', $text);
+        $this->assertSame(1, substr_count($text, 'may be off'));
+        $this->assertLessThan(strpos($text, 'GOT WORSE'), strpos($text, 'may be off'));
         $this->assertNoCounts();
         $this->assertNoJargon();
     }
 
-    public function test_only_starts_that_look_odd_are_said_by_themselves(): void
+    public function test_odd_figures_for_starting_an_offer_are_left_out_when_no_offer_is_listed(): void
     {
         $this->fullWeeks();
         $this->health('2026-03-04', 'flow_start:give', 0.4);
+        $this->step('2026-02-24', 'signup', 1000, 500, 'login');
+        $this->step('2026-03-03', 'signup', 1000, 400, 'login');
 
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
-        $this->assertStringContainsString('Take care with this week: the figures for people starting to offer or ask for something look odd on 4 March.', $this->text());
+        $this->assertStringContainsString('Signing up to Freegle', $this->text());
+        $this->assertStringNotContainsString('may be off', $this->text());
+    }
+
+    public function test_a_quiet_christmas_is_called_christmas(): void
+    {
+        Carbon::setTestNow('2026-12-28 07:40:00');
+        foreach (['24', '25', '26', '27'] as $day) {
+            $this->health('2026-12-'.$day, 'event:page_view', 0.5);
+        }
+        $this->artisan('ux:weekly-report')->assertExitCode(0);
+        $this->assertStringContainsString('far less happened on the site than usual on 24 to 27 December, probably because of Christmas. Some', $this->text());
+
+        // One quiet day earlier in the week is not explained by it.
+        Mail::purge('array');
+        $this->health('2026-12-22', 'event:page_view', 0.5);
+        $this->artisan('ux:weekly-report')->assertExitCode(0);
+        $this->assertStringNotContainsString('Christmas', $this->text());
     }
 
     public function test_dates_that_cross_a_month_name_both(): void
@@ -388,7 +409,7 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $this->assertStringContainsString('last week (23 February to 1 March)', $this->text());
-        $this->assertStringContainsString('much less than usual on 24 February and 28 February to 1 March.', $this->text());
+        $this->assertStringContainsString('than usual on 24 February and 28 February to 1 March, or our counting missed some of it.', $this->text());
     }
 
     public function test_a_partial_week_is_not_compared_and_the_mail_says_how_many_days_each_has(): void
@@ -422,7 +443,7 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString('the site recorded much less than usual on 8 March. ', $text);
+        $this->assertStringContainsString('far less happened on the site than usual on 8 March, ', $text);
         $this->assertStringNotContainsString('4 March', $text);
     }
 
@@ -435,20 +456,23 @@ class WeeklyReportCommandTest extends TestCase
         $this->assertCount(1, $this->mails());
     }
 
-    public function test_a_change_is_ranked_by_how_sure_it_is_not_by_how_many_points(): void
+    public function test_the_five_are_picked_by_how_sure_they_are_not_by_how_many_points(): void
     {
         $this->fullWeeks();
-        // 40 points among 60 people is less sure than 10 points among 2,000.
+        // 40 points among 60 people is less sure than 10 points among 2,000, so it is the one left out.
         $this->clickRow('2026-02-24', 'Small', 60, 30);
         $this->clickRow('2026-03-03', 'Small', 60, 6);
-        $this->clickRow('2026-02-24', 'Big', 2000, 600);
-        $this->clickRow('2026-03-03', 'Big', 2000, 400);
+        foreach (range(1, 5) as $i) {
+            $this->clickRow('2026-02-24', 'Big'.$i, 2000, 600);
+            $this->clickRow('2026-03-03', 'Big'.$i, 2000, 400);
+        }
 
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertLessThan(strpos($text, 'the "small" part'), strpos($text, 'the "big" part'));
-        $this->assertStringContainsString("1. Browse: the \"big\" part\n   Fewer people found that a click here did nothing, or had to click again. It was 20% of the people who clicked, down from 30% the week before.", $text);
+        $this->assertSame(5, preg_match_all('/^\d\. Browse: the "big\d" part$/m', $text));
+        $this->assertStringNotContainsString('"small"', $text);
+        $this->assertStringContainsString("   Fewer people found that clicking it did nothing, or had to click again: 20% of those who clicked, down from 30% the week before.\n", $text);
         $this->assertNoCounts();
     }
 
@@ -464,7 +488,7 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString("1. Browse: the \"chat\" part, in web browsers on phones\n   Fewer people found that a click here did nothing, or had to click again. It was 40% of the people who clicked, down from 60% the week before.", $text);
+        $this->assertStringContainsString("1. Browse: the \"chat\" part, in web browsers on phones\n   Fewer people found that clicking it did nothing, or had to click again: 40% of those who clicked, down from 60% the week before.", $text);
         $this->assertStringContainsString('   This leaves out the iPhone app, which had no figures the week before.', $text);
         $this->assertStringNotContainsString('13%', $text);
         $this->assertNoCounts();
@@ -489,7 +513,7 @@ class WeeklyReportCommandTest extends TestCase
 
         $text = $this->text();
         $this->assertStringContainsString("1. Asking for something: adding photos: the photo box, in web browsers on phones\n"
-            ."   Fewer people found that a click here did nothing, or had to click again. It was 9% of the people who clicked, down from 84% the week before.\n"
+            ."   Fewer people found that clicking it did nothing, or had to click again: 9% of those who clicked, down from 84% the week before.\n"
             ."   Most often it was the words \"What should it look like?\".\n\n", $text);
         $this->assertStringNotContainsString('iPhone', $text);
         $this->assertStringNotContainsString('PhotoUploader', $text);
@@ -513,7 +537,7 @@ class WeeklyReportCommandTest extends TestCase
 
         $text = $this->text();
         $this->assertStringContainsString('1. Asking for something: describing the item: the "some widget" part, on watch', $text);
-        $this->assertStringContainsString('It was 60% of the people who clicked, up from 10% the week before.', $text);
+        $this->assertStringContainsString('60% of those who clicked, up from 10% the week before.', $text);
         // Most of the trouble was with a button that has no words on it, so there is nothing to name.
         $this->assertStringNotContainsString('Most often', $text);
     }
@@ -531,9 +555,9 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString("One thing got better for some people and worse for others.", $text);
+        $this->assertStringContainsString('One thing got better for some people and worse for others.', $text);
         $this->assertStringContainsString("BETTER FOR SOME, WORSE FOR OTHERS\n\n1. Browse: the \"card\" part\n"
-            ."   This is how many people found that a click here did nothing, or had to click again. Of the people who clicked:\n"
+            ."   This is how many people found that clicking it did nothing, or had to click again. Of those who clicked:\n"
             ."   - Web browsers on phones: 10%, down from 40% (better)\n"
             ."   - iPhone app: 20%, up from 5% (worse)\n", $text);
         $this->assertStringNotContainsString('ablets', $text);
@@ -672,7 +696,7 @@ class WeeklyReportCommandTest extends TestCase
 
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
-        $this->assertStringContainsString('   Look closer: https://mod.example.org/sysadmin?tab=ux&ux_section=funnels&ux_flow=give&ux_step=give-photos&ux_period=custom&ux_from=2026-03-02&ux_to=2026-03-08', $this->text());
+        $this->assertStringContainsString('   See the details: https://mod.example.org/sysadmin?tab=ux&ux_section=funnels&ux_flow=give&ux_step=give-photos&ux_period=custom&ux_from=2026-03-02&ux_to=2026-03-08', $this->text());
     }
 
     public function test_a_step_that_is_a_page_is_named_as_the_page(): void
@@ -704,8 +728,9 @@ class WeeklyReportCommandTest extends TestCase
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
         $text = $this->text();
-        $this->assertStringContainsString("\nOne thing got worse and one got better.\n\nGOT WORSE\n\n1. Joining Freegle\n", $text);
-        $this->assertStringContainsString("\nGOT BETTER\n\n2. Browse: a member's details\n", $text);
+        $this->assertStringContainsString("\nOne thing got worse and one got better.\n\nGOT WORSE\n\n1. Signing up to Freegle\n", $text);
+        $this->assertStringContainsString("\nGOT BETTER\n\n2. Browse: a member's profile pop-up\n", $text);
+        $this->assertStringNotContainsString('It still happens', $text);
         $this->assertSame('Freegle last week: 1 thing got worse, 1 got better (2 to 8 March)', $this->mails()[0]->getOriginalMessage()->getSubject());
     }
 
@@ -717,6 +742,69 @@ class WeeklyReportCommandTest extends TestCase
 
         $this->artisan('ux:weekly-report')->assertExitCode(0);
 
-        $this->assertStringContainsString("1. Unsubscribe\n", $this->text());
+        $this->assertStringContainsString("1. The Unsubscribe page\n   More people found that a click on this page did nothing, or had to click again: 30% of those who clicked, up from 10% the week before.\n", $this->text());
+    }
+
+    public function test_the_same_part_changing_the_same_way_on_several_pages_is_one_item(): void
+    {
+        $this->fullWeeks();
+        foreach (['browse-term' => 600, 'chats-id' => 800] as $page => $now) {
+            $this->clickRow('2026-02-24', 'ProfileInfo', 1000, 1000, 0, 0, null, null, $page);
+            $this->clickRow('2026-03-03', 'ProfileInfo', 1000, $now, 0, 0, null, null, $page);
+        }
+        // The same part getting worse somewhere else is not folded in.
+        $this->clickRow('2026-02-24', 'ProfileInfo', 1000, 100, 0, 0, null, null, 'message-id');
+        $this->clickRow('2026-03-03', 'ProfileInfo', 1000, 300, 0, 0, null, null, 'message-id');
+
+        $this->artisan('ux:weekly-report')->assertExitCode(0);
+
+        $text = $this->text();
+        $this->assertStringContainsString("GOT WORSE\n\n1. The page for one post: a member's profile pop-up\n", $text);
+        $this->assertStringContainsString("GOT BETTER\n\n2. A member's profile pop-up, on several pages\n"
+            ."   Fewer people found that clicking it did nothing, or had to click again. Of those who clicked:\n"
+            ."   - Browse: 60%, down from 100%\n"
+            ."   - Chats: 80%, down from 100%\n"
+            ."   It still happens to most of those who clicked.\n", $text);
+        $this->assertSame('Freegle last week: 1 thing got worse, 1 got better (2 to 8 March)', $this->mails()[0]->getOriginalMessage()->getSubject());
+        $this->assertNoCounts();
+        $this->assertNoJargon();
+    }
+
+    public function test_the_biggest_change_comes_first_and_the_mail_says_how_the_list_was_chosen(): void
+    {
+        $this->fullWeeks();
+        // The small one is surer, because far more people are behind it.
+        $this->clickRow('2026-02-24', 'PostFilters', 50000, 5000);
+        $this->clickRow('2026-03-03', 'PostFilters', 50000, 7500);
+        $this->clickRow('2026-02-24', 'PostMap', 200, 20);
+        $this->clickRow('2026-03-03', 'PostMap', 200, 80);
+
+        $this->artisan('ux:weekly-report')->assertExitCode(0);
+
+        $text = $this->text();
+        $this->assertLessThan(strpos($text, 'Browse: the filters'), strpos($text, 'Browse: the map'));
+        $this->assertStringContainsString("Only the changes we are surest of are here. If a device is not named, it did not clearly change or too few people used it to tell.\n", $text);
+    }
+
+    public function test_a_modtools_part_on_a_page_both_sites_have_is_named_as_modtools(): void
+    {
+        $this->fullWeeks();
+        $this->clickRow('2026-02-24', 'ModChatHeader', 1000, 100, 0, 0, null, null, 'chats-id');
+        $this->clickRow('2026-03-03', 'ModChatHeader', 1000, 300, 0, 0, null, null, 'chats-id');
+
+        $this->artisan('ux:weekly-report')->assertExitCode(0);
+
+        $this->assertStringContainsString('1. ModTools: chats: the "mod chat header" part', $this->text());
+    }
+
+    public function test_fewer_promises_taken_back_is_better(): void
+    {
+        $this->fullWeeks();
+        DB::table('ux_regret_daily')->insert(['date' => '2026-02-24', 'signal' => 'promise_reneged', 'count' => 100, 'base' => 1000]);
+        DB::table('ux_regret_daily')->insert(['date' => '2026-03-03', 'signal' => 'promise_reneged', 'count' => 60, 'base' => 1000]);
+
+        $this->artisan('ux:weekly-report')->assertExitCode(0);
+
+        $this->assertStringContainsString("GOT BETTER\n\n1. Promises taken back\n   6% of promises were taken back, down from 10% the week before.\n", $this->text());
     }
 }
