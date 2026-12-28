@@ -457,6 +457,28 @@ services:
       retries: 3
       start_period: 10s
 
+  map-data:
+    # The map that browsers draw for themselves. Hands out its tiles from the one file that
+    # scripts/maintenance/freegle-map-file makes every week (docs/ops/runbooks/map-data.md).
+    # go-pmtiles 1.31.2, BSD-3-Clause: the same image as in that script.
+    image: protomaps/go-pmtiles@sha256:06574f01f55a78f78f887bc7ebf729a5c093c0d6e17d9876300cfcb0758b59d3
+    container_name: ${COMPOSE_PROJECT_NAME:-freegle}-map-data
+    profiles:
+      - edge
+    networks:
+      - default
+    command: serve /data --port=8080
+    volumes:
+      - ${MAP_FILE_DIR:-/var/lib/freegle-map}:/data:ro
+    mem_limit: 256m
+    restart: "no"
+    # It writes a line for every tile. Nginx has those already.
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "2"
+
   tile-server:
     # Pinned to the EXACT image the prod host's standalone tile container
     # (confident_curran) runs, so adopting its existing osm-data volume works:

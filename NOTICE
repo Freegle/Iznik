@@ -20,6 +20,21 @@ licence file in its own directory, says otherwise. Code in node_modules,
 vendor and other third-party directories keeps its own licence.
 
 
+Map data
+
+Maps contain information from OpenStreetMap, which is made available under
+the Open Database License: https://www.openstreetmap.org/copyright
+
+The map file is made with Protomaps' basemap builder (BSD-3-Clause,
+https://github.com/protomaps/basemaps), and is not a Protomaps product. The
+world far off comes from Natural Earth, which is in the public domain.
+
+The colours of the countryside on zoomed-out maps come from ESA WorldCover
+(CC BY 4.0): (c) ESA WorldCover project 2020 / Contains modified Copernicus
+Sentinel data (2020) processed by ESA WorldCover consortium.
+https://esa-worldcover.org/
+
+
 Additional permission under GNU AGPL version 3 section 7
 
 If you modify this Program, or any covered work, by linking or combining

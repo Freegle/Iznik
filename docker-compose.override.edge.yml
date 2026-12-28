@@ -50,6 +50,12 @@ services:
       # interactive image serving (800) and outranks batch (25).
       - THREADS=4
 
+  map-data:
+    # Native nginx `maps` vhost hands /map/ to this: see docs/ops/runbooks/map-data.md.
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8089:8080"
+
   spatial-knn:
     # Native nginx `geocode` vhost fronts geocode.ilovefreegle.org; its
     # proxy_pass target moves from Photon (127.0.0.1:2322) to the places /api

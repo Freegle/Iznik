@@ -1,19 +1,125 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-28
 owner: Freegle ops
 covers:
   - scripts/maintenance/freegle-map-update
   - scripts/maintenance/systemd/freegle-map-update.*
+  - scripts/maintenance/freegle-map-file
+  - scripts/maintenance/systemd/freegle-map-file.*
+  - scripts/maintenance/map-build/**
 ---
 
 # Map data
 
-The maps on the site come from our own tile server (`tile-server`, on the Docker host). It
-holds OpenStreetMap's data for Britain and Ireland in a database, and draws each tile from
-that. This is separate from the road map that routing uses, which has
-[its own refresh](automated-host-maintenance.md).
+There are two ways for the site to show a map, and both come from the Docker host:
+
+- **The drawn map.** One file of about 3 GB holds the map's data. The container `map-data`
+  hands out pieces of it, and the visitor's browser draws them. See [The drawn map](#the-drawn-map).
+- **The picture tiles.** `tile-server` holds OpenStreetMap's data in a database of about 70 GB and
+  draws each tile as a picture. The rest of this page, from [Weekly update](#weekly-update), is
+  about that.
+
+The site asks the map server which to use, so changing over needs no release of the site or the
+app. When there is no answer, or no data, it uses the picture tiles. Both are separate from the road
+map that routing uses, which has [its own refresh](automated-host-maintenance.md).
+
+## The drawn map
+
+`https://tiles.ilovefreegle.org/map/current.json` says which file to draw, for example
+`{"map":"uk-20261227","maxzoom":15}`. With `{}`, or nothing there, the site uses the picture tiles.
+
+On the Docker host:
+
+```bash
+scripts/maintenance/freegle-map-file --check   # what is in use, how old it is, and whether the site can get it
+scripts/maintenance/freegle-map-file on        # the site draws the map
+scripts/maintenance/freegle-map-file off       # back to the picture tiles
+```
+
+Maps follow within ten minutes, in the app too. One that is already on somebody's screen stays as it is
+until they open another.
+
+`freegle-map-file.timer` runs the script with nothing after it on Mondays at 02:30 UTC. It makes the
+file here, from OpenStreetMap's data for Britain and Ireland:
+
+1. It fetches the newest data from Geofabrik, about 2.7 GB, and checks that it arrived whole.
+2. It fetches the coastlines again when they are more than 30 days old. The other things the map is made
+   from are kept: the world far off, land cover, letter shapes, and a list of well-known places.
+3. A program makes the map from them. It is Protomaps' open source one, kept at one version in
+   `scripts/maintenance/map-build/Dockerfile`. The first run builds the program, and so does the first run
+   after that file changes.
+4. The new map is checked before it is used: that it is whole, goes down to zoom 15, has about as many
+   different tiles as the last one, and has ten places from Lerwick to Penzance on it. If anything is wrong the old
+   map stays in use. The one before is always kept.
+
+That takes about half an hour, 6 processors, 9 GB of memory and 20 GB of disk while it runs. It gives way
+to everything else on the host, and does not start when there is too little memory or disk to spare.
+Between runs it keeps two maps, about 6 GB, in `/var/lib/freegle-map`, and about 2.3 GB of what they are made
+from in `/var/lib/freegle-map-build`.
+
+The result is on the SysAdmin Cron Jobs tab as **Map File**. It is red when a new file could not be made,
+the one in use is more than three weeks old, or the site cannot get it. It is overdue when the script has
+stopped running.
+
+Nothing from Protomaps is needed from week to week. Two things came from them and are only fetched when they
+are not here: the program's source, from GitHub, and the land cover, which has not changed since 2024. **Keep
+`/var/lib/freegle-map-build/sources/daylight-landcover.gpkg` when the host is rebuilt.**
+
+### Setting it up
+
+1. Make the first file: `scripts/maintenance/freegle-map-file`. Allow an hour, at a quiet time: the first run
+   also builds the program and fetches another 2.5 GB. At the end it says "ready, but the site is using the
+   picture tiles".
+2. Start the container that hands it out: `docker compose up -d map-data`.
+3. Put this in the first `server` block of `/etc/nginx/sites-available/maps`, above `location /`, then
+   run `nginx -t && systemctl reload nginx`. Any `add_header` in the `server` block itself has to be repeated in
+   both, because nginx does not pass those on to a location that has its own:
+
+   ```nginx
+   location = /map/current.json {
+     alias /var/lib/freegle-map/current.json;
+     default_type application/json;
+     add_header Access-Control-Allow-Origin * always;
+     add_header Cache-Control "public, max-age=300" always;
+   }
+   location /map/ {
+     proxy_pass http://127.0.0.1:8089/;
+     proxy_hide_header Access-Control-Allow-Origin;
+     proxy_hide_header Cache-Control;
+     add_header Access-Control-Allow-Origin * always;
+     # The map's name has its date in it, so a tile never changes.
+     add_header Cache-Control "public, max-age=31536000, immutable";
+   }
+   ```
+
+4. Install the timer:
+
+   ```bash
+   cp scripts/maintenance/systemd/freegle-map-file.* /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl enable --now freegle-map-file.timer
+   ```
+
+5. Turn it on when you are ready: `scripts/maintenance/freegle-map-file on`.
+
+### How it looks, and what it leaves out
+
+The land cover on zoomed-out maps comes from ESA WorldCover, whose licence asks for a credit. That is the
+"ESA" in the corner of the map, with the full words in `NOTICE`.
+
+The style is in `iznik-nuxt3/composables/mapStyle.js`. It follows the colours of the picture tiles. From
+zoom 17, which only ModTools goes to, it has bus stops, house numbers, and shops and other places by name,
+each with a dot where the picture tiles have a symbol. It names fewer streets than the picture tiles do. There are
+no towns or roads abroad when zoomed out, because the data is only of Britain and Ireland.
+
+### Before the tile server is retired
+
+The picture tiles are what people get when the drawn map fails, so keep them until the drawn map has run
+for a while. App versions from before the drawn map only know the picture tiles.
 
 ## Weekly update
+
+This and the sections after it are about the picture tiles.
 
 `freegle-map-update.timer` runs `scripts/maintenance/freegle-map-update` on Mondays at 01:30
 UTC. It applies Geofabrik's daily changes since the last run, and marks the tiles they touch.
