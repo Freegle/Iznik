@@ -23,6 +23,10 @@ test('with no member selected the agent starts from what the question gives, and
   assert.doesNotMatch(p, /The member under investigation/)
 })
 
+test('the agent is told to read the forum topic a question links to', () => {
+  assert.match(systemPrompt(0, CODEBASE), /\*\*discourse_topic\*\*.*read it first/)
+})
+
 test('file access is scoped to the codebase path it is given', () => {
   const p = systemPrompt(1, '/somewhere/else')
   assert.match(p, /Never read files outside \/somewhere\/else/)

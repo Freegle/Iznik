@@ -930,6 +930,7 @@ const TOOL_ACTIVITY = {
   loki_search: 'Searching the logs',
   sentry_search: 'Checking Sentry for errors',
   discourse_search: 'Searching the Discourse forum',
+  discourse_topic: 'Reading the Discourse topic',
   code_history_search: 'Checking the code history',
   git_fixed_already: 'Checking the code history',
 }
