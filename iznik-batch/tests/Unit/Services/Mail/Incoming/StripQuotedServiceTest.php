@@ -3,6 +3,7 @@
 namespace Tests\Unit\Services\Mail\Incoming;
 
 use App\Services\Mail\Incoming\StripQuotedService;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class StripQuotedServiceTest extends TestCase
@@ -53,6 +54,70 @@ class StripQuotedServiceTest extends TestCase
 
         $result = $this->service->strip($input);
         $this->assertEquals("Ok, here's a reply.", $result);
+    }
+
+    /** A member replies to an email of their own, which quoted ours. AOL marks none of it as quoted. */
+    public function test_strips_every_email_in_a_reply_to_a_reply(): void
+    {
+        $input = "Sorry, we can't come today.\nPlease pass it on to the next person.\n\n\n"
+            ."On Saturday, 26 December 2026 at 22:48:46 GMT+0, pat@example.com <pat@example.com> wrote:\n\n"
+            ."Thanks\nWould Monday be ok?\n\n\n"
+            ."On Saturday, 26 December 2026 at 11:35:08 GMT, Alex on Freegle <notify-1-2@users.ilovefreegle.org> wrote:\n\n"
+            .'Certainly. When could you collect?';
+
+        $this->assertEquals("Sorry, we can't come today.\nPlease pass it on to the next person.", $this->service->strip($input));
+    }
+
+    #[DataProvider('repliesThatStartALineWithOn')]
+    public function test_keeps_a_sentence_of_their_own_that_starts_with_on(string $reply, string $header): void
+    {
+        $quoted = "\n\nWhen could you collect?\n\nOn 25 Dec 2026, at 09:12, Pat <pat@example.com> wrote:\n\nIs it still there?";
+
+        foreach (["\n", "\r\n"] as $eol) {
+            $input = str_replace("\n", $eol, $reply.$header.$quoted);
+            $this->assertEquals($this->words($reply), $this->words($this->service->strip($input)));
+        }
+    }
+
+    public static function repliesThatStartALineWithOn(): array
+    {
+        $header = 'On Sat, 26 Dec 2026 at 11:35, Alex on Freegle <notify-1-2@users.ilovefreegle.org> wrote:';
+        $wrapped = "On Sat, 26 Dec 2026 at 11:35, Alex on Freegle <\nnotify-1-2@users.ilovefreegle.org> wrote:";
+
+        return [
+            'then a blank line' => ['On Monday 28th I can come at 3.', "\n\n".$header],
+            'then the header at once' => ["On Monday 28th I can come at 3.\nIs that ok?", "\n".$header],
+            'then a header over two lines' => ['On Monday 28th I can come at 3.', "\n".$wrapped],
+            'in the middle' => ["Hello\nOn the 28th we are away.\nOn the 29th we are not.", "\n\n".$header],
+        ];
+    }
+
+    #[DataProvider('repliesOnOneLine')]
+    public function test_strips_a_header_that_runs_on_after_the_reply(string $reply, string $header): void
+    {
+        $this->assertEquals($reply, $this->service->strip($reply.$header."  \r\n\r\nalex: When can you collect?\r\n\r\nThis email was sent to pat@example.com"));
+    }
+
+    public static function repliesOnOneLine(): array
+    {
+        return [
+            'after spaces' => ['Happy to collect from outside.', '   On Friday, 17 July 2026 at 19:16:08 BST, alex on Freegle <notify-1-2@users.ilovefreegle.org> wrote:'],
+            'after nothing' => ['Kindest regards, Pat', 'On Monday, 26 October 2026 at 11:35:09 GMT, alex on Freegle <notify-1-2@users.ilovefreegle.org> wrote:'],
+            'date first' => ['We will leave it in the porch Pat', ' On 16 Aug 2026, at 14:15, alex <alex@example.com> wrote:'],
+        ];
+    }
+
+    public function test_keeps_what_they_say_somebody_wrote(): void
+    {
+        $input = "I left a card. On it I wrote: ring the top bell.\r\nOn Facebook in 2026 Alex wrote about it too.";
+
+        $this->assertEquals($this->words($input), $this->words($this->service->strip($input)));
+    }
+
+    /** The text whatever its line breaks, which strip() also tidies. */
+    private function words(string $text): string
+    {
+        return preg_replace('/\s+/', ' ', $text);
     }
 
     public function test_strips_on_wrote_with_freegle_address(): void

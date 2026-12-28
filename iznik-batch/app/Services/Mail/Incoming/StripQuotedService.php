@@ -73,7 +73,13 @@ class StripQuotedService
             $textbody = substr($textbody, 0, $m[0][1]);
         }
 
-        // Gmail-style "On ... wrote:" pattern (assumes top-posting).
+        // The rest is what they are replying to (assumes top-posting).
+        $quote = $this->firstQuoteHeader($textbody);
+        if ($quote !== null && trim(substr($textbody, 0, $quote)) !== '') {
+            $textbody = substr($textbody, 0, $quote);
+        }
+
+        // Any other "On ... wrote:".
         if (preg_match('/(.*)^\s*On.*?wrote\:(\s*)/ms', $textbody, $matches)) {
             $textbody = $matches[1];
         }
@@ -139,6 +145,33 @@ class StripQuotedService
 
         // Strip trailing underscores and dashes from quoting artifacts.
         return trim($textbody, " \t\n\r\0\x0B_-");
+    }
+
+    /**
+     * Where the first "On <date>, <somebody> wrote:" starts, or null when there is none.
+     *
+     * A reply to a reply has one for each email in it, and AOL and Apple Mail do not mark the lines under them as
+     * quoted, so anything but the first leaves an earlier email, and somebody's address, in the message.
+     */
+    private function firstQuoteHeader(string $textbody): ?int
+    {
+        $patterns = [
+            // On lines of its own. It has a date, and no blank line or other line starting "On" inside it, so that
+            // a sentence such as "On Monday I can come" is not taken for the start of it.
+            '/^[ \t]*On\b(?=[^\n]*\d)(?:(?!\n\s*On\b|\n\s*\n).){1,400}?\bwrote:/ms',
+            // Run on after what they wrote, by a client that puts it all on one line. Only with the year and an
+            // address, which nobody types.
+            '/On [^\n<]{0,40}\b20\d\d\b[^\n<]{0,120}<[^<>\n]+@[^<>\n]+>\s*wrote:/',
+        ];
+
+        $starts = [];
+        foreach ($patterns as $pattern) {
+            if (preg_match($pattern, $textbody, $matches, PREG_OFFSET_CAPTURE)) {
+                $starts[] = $matches[0][1];
+            }
+        }
+
+        return $starts ? min($starts) : null;
     }
 
     /**
