@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-22
+last_reviewed: 2026-12-28
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/composables/useFlowTelemetry.js
@@ -16,6 +16,7 @@ covers:
   - iznik-batch/app/Services/Ux/UxRollupService.php
   - iznik-batch/app/Console/Commands/Ux/RollupDailyCommand.php
   - iznik-batch/app/Console/Commands/Ux/WeeklyReportCommand.php
+  - iznik-batch/app/Services/Ux/WeeklyReportText.php
   - iznik-batch/database/migrations/2026_10_12_000001_create_ux_telemetry_tables.php
   - iznik-batch/database/migrations/2026_10_21_000001_create_ux_flow_signal_daily_table.php
   - iznik-server-go/ux/ux.go
@@ -258,7 +259,18 @@ outcomes (started, finished) cannot be cut by it: a signed-in rate of finished o
 The **UX** sub-tab of ModTools SysAdmin. It is a row of sections: Overview (the Data health row and
 one row for each funnel), Funnels (one funnel at a time) and Pages and features. What each shows, the
 address keys, the filters and how to read Biggest loss are on its own page. `ux:weekly-report` mails
-the five clearest week-on-week changes to `config('freegle.ux.report_to')` every Monday. A table whose week has fewer than 7 rollup days is not compared; the mail says how many days each week has. Event-metric alarms are only listed once they have the 7-day like-for-like baseline above.
+the five clearest week-on-week changes to `config('freegle.ux.report_to')` every Monday. A table whose week has fewer than 7 rollup days is not compared; the mail says how many days each week has. Event-metric alarms are only counted once they have the 7-day like-for-like baseline above.
+
+`WeeklyReportCommand` works out what changed and `App\Services\Ux\WeeklyReportText` puts it into words. It is
+written for somebody who has never seen the figures, so keep to this when you change it:
+
+- The subject and the first lines say how many things got worse and how many got better. What got worse comes first.
+- Each change names the page and the part of it as a member would, says what happened in one sentence, and gives
+  this week's share and the week before's. When a component or page that people use has no plain name, add one to
+  `PART_TITLES` or `PAGE_TITLES`.
+- A device that did not change is not mentioned. What was clicked is named only when it has words on it and at
+  least a quarter of the trouble.
+- When the site recorded far more or less than usual, one sentence says on which days. The figures are on the UX tab.
 
 The mail gives **rates and relative changes, never counts**. How many people came in a week is set by
 things outside the site (the weather, a news story, a scraper), so a count says nothing about the
@@ -272,39 +284,33 @@ people who finish by member id, so a rate is capped at 100%. Loki cannot count t
 distinct count is one series per person and its cap is 500), so the rollup pages the raw
 `step_enter`, `step_complete` and click lines. A row written before the people columns existed has
 them NULL, and a table with any NULL in the fortnight is compared in events; the mail says so at the
-top. Loki keeps seven days, so the old rows cannot be filled in: the first report in people is the one
+end. Loki keeps seven days, so the old rows cannot be filled in: the first report in people is the one
 two full weeks after the migration and this code are live.
 
 **Which side moved.** When the people arriving (or clicking) moved by half or more, a change says
 so in one line ("3 times as many people clicked there this week"). At a funnel step, on a device with at least 50 people in both weeks, where the
 arrivals rose by half or fell by a third and the people finishing stayed within a tenth, the cause is
-probably traffic (a scraper, a campaign) and not the page. That device is named under LEFT OUT:
-PROBABLY BOTS OR A MAILING, NOT THE PAGE (the five biggest moves) and left out of the comparison. It is a judgement, not
+probably traffic (a scraper, a campaign) and not the page. That device is named under ALSO at the end of the mail
+(the five biggest moves) and left out of the comparison. It is a judgement, not
 a proof: a campaign that brings people who do not join looks the same. Clicks
 get no such rule: a scraper does not click, and the same trouble among more clicks is a real change
 in the rate. Counting people by address does not catch a
 scraper that comes from a new address each time (15 November 2026: one browser string, about 2,700
 addresses an hour, opening the join form and leaving); this rule does, when the arrivals move that far.
 
-**Plain words.** The mail goes to people who do not know the telemetry, so it is written for them:
-each change starts with Better, Worse or Mixed and where, gives last week before this week as whole
-percents, and names pages, parts of pages, devices and clicked elements as a member would. No
-statistics words, component names, route names, device keys or HTML tags reach it; the test
-`assertNoJargon` holds that.
+**What each part says.** No statistics words, component names, route names, device keys or HTML tags reach the
+mail; the test `assertNoJargon` holds that.
 
 | Part of the mail | What it says |
 |---|---|
-| BEFORE YOU READ | each health row outside 0.7 to 1.3, one sentence a day against usual ("38% more clicks than usual"); a device class whose clicks moved by half or more from at least 1,000, or that started sending (under 100 the week before: an app release is the usual cause, as the iOS app in early November 2026); and the tables compared per visit or click because a week has no people counts yet |
-| THE FIVE CLEAREST CHANGES | getting through a form step, clicks that did nothing and second thoughts, each compared device by device on devices with 20 people in both weeks and 50 in all. Ranked by how unlikely the change is to be chance (a two-proportion z score, not printed), and listed only at 2 or more. Each device has its own z: at 2 or more it got better or worse, under it is "no real change". All the devices that moved one way give "Better on phone browsers"; some each way give "Mixed", with a line per device; when no device moved on its own the totals decide and the line says "all devices together". A form step links to its funnel on the tab for the same week (`ux_period=custom`) |
-| Under a clicks change | from Loki, the three elements with the most problem clicks, as a member would point at them ('the "Add Photos" button', 'the text "What should..."', 'a part of the page with no text'), each as a share of the problem clicks. Loki not answering is said, not skipped |
-| LEFT OUT: ONE OR TWO PEOPLE MADE MOST OF THE CLICKS | a clicks change where Loki says two people made half the clicks or more. It is theirs, not everyone's, so the next change takes its place in the five. At most 10 clicks changes are looked up |
-| LEFT OUT: PROBABLY BOTS OR A MAILING, NOT THE PAGE | a form step, on one device, where only the arrivals moved |
-| NOT COMPARED | a table whose week has fewer than 7 days of figures, with the days each week has |
+| Take care with this week | the days when a health row was outside 0.7 to 1.3: recorded much less than usual, much more, or, when nothing else was wrong that day, an odd share of people starting a form. Said once, before the changes |
+| GOT WORSE, GOT BETTER, BETTER FOR SOME, WORSE FOR OTHERS | at most five changes in all: getting through a form step, clicks where nothing happened, and posts withdrawn or promises taken back. Each is compared device by device, on devices with 20 people in both weeks and 50 in all. The five are the ones least likely to be chance (a two-proportion z score, not printed), and need a score of 2 or more. Each device has its own score and is named only at 2 or more; when no device moved on its own the totals decide and no device is named. A form step links to its funnel on the tab for the same week (`ux_period=custom`) |
+| Most often it was | under a clicks change, from Loki: what the most problem clicks were on, when it has words on it and at least a quarter of them. Loki not answering is said, not skipped |
+| ALSO | what was left out and why: a clicks change where two people made half the clicks or more, so the next change takes its place (at most 10 are looked up); a form step where only the arrivals moved; a device whose clicks moved by half or more, or that started or stopped sending (an app release is the usual cause); the tables compared per visit or click because a week has no people counts; and a table whose week has fewer than 7 days of figures |
 
-Names are the ones a member would use: the funnel titles of the UX tab, and `STEP_TITLES`,
-`PAGE_TITLES` (by route name), `COMPONENT_TITLES`, `DEVICES` and a sentence for each regret signal
-in the command. A component with no plain name prints as its name in words ("the volunteer
-opportunity part"), a page as its path, a step as its funnel and key.
+Names come from `FLOW_TITLES` (as on the UX tab), `STEP_TITLES`, `PAGE_TITLES` (by route name), `PART_TITLES` (by
+component), `DEVICES` and `REGRET_TITLES` in `WeeklyReportText`. A component with no plain name prints as its name
+in words ('the "volunteer opportunity" part'), a page as its address, a step as its funnel and key.
 
 - [The SysAdmin UX tab](ux-sysadmin-tab.md): the sections, the address, the filters, Biggest loss.
 - [UX experiments](ux-experiments.md): how a change is shown to some members, read every hour and
