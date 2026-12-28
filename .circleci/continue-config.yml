@@ -157,6 +157,9 @@ jobs:
           name: Self-test the agreement matcher
           command: ruby fastlane/test/apple_agreements_test.rb
       - run:
+          name: Self-test the upload result check
+          command: ruby fastlane/test/altool_upload_test.rb
+      - run:
           name: Check no Apple agreement is waiting
           command: bundle exec fastlane ios check_apple_agreements
 
