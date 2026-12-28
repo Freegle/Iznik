@@ -89,7 +89,7 @@ class StripQuotedServiceTest extends TestCase
             'then the header at once' => ["On Monday 28th I can come at 3.\nIs that ok?", "\n".$header],
             'then a header over two lines' => ['On Monday 28th I can come at 3.', "\n".$wrapped],
             'then what somebody wrote' => ["Thanks!\nOn Saturday at 10 I can collect.\nMy partner wrote: can we have the table too?", "\n\n".$header],
-            'then what somebody wrote, on the next line' => ["Hi\nOn 3 Jan 2027 I am free.\nMy son wrote:\nhe can lift it", "\n\n".$header],
+            'then what somebody wrote, on the next line' => ["Hi\nOn 3 Jan 2027 at 10:00 I am free.\nMy son wrote:\nhe can lift it", "\n\n".$header],
             'on one line with the header' => ['Yes. On Monday I can come at 3.', ' '.$header],
             'in the middle' => ["Hello\nOn the 28th we are away.\nOn the 29th we are not.", "\n\n".$header],
         ];

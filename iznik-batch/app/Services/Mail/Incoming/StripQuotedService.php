@@ -154,9 +154,9 @@ class StripQuotedService
      */
     private function aboveQuotedEmails(string $textbody): ?string
     {
-        // On lines of its own: up to three, none of them blank or the start of another. It starts with the date and
-        // the time, which tells it from a sentence such as "On 3 Jan 2027 I am free".
-        $alone = '[ \t]*On [^\n<]{0,40}\b20\d\d\b[^\n<]{0,8}\b\d?\d[:.]\d\d[^\n]*?'
+        // On lines of its own: up to three, none of them blank or the start of another. It starts with the date,
+        // the time and a comma, which tells it from a sentence such as "On 3 Jan 2027 at 10:00 I am free".
+        $alone = '[ \t]*On [^\n<]{0,40}\b20\d\d\b[^\n<]{0,8}\b\d?\d[:.]\d\d[^\n,]{0,14},[^\n]*?'
             .'(?:\n(?!\s*\n|\s*On\b)[^\n]*?){0,2}?\bwrote:[ \t\r]*$';
         // Anywhere in a line that is not marked as quoted, because some clients put the whole email on one line. An
         // address before "wrote:" is enough to know it by. It starts at the last "On" before the address.
