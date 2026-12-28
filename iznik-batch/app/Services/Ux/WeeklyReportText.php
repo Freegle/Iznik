@@ -108,19 +108,21 @@ final class WeeklyReportText
         'PostFilters' => 'the filters', 'PostItem' => 'the "What is it?" box', 'PostMap' => 'the map',
         'PostMapAndList' => 'the map and the list of posts', 'PostMessageTablet' => 'the form', 'ProfileImage' => "a member's picture",
         'ProfileInfo' => "a member's profile pop-up", 'ProfileSection' => 'your profile', 'ReadMore' => 'the "Read more" link',
-        'SettingsGroup' => 'the settings for one community', 'SidebarLeft' => 'the column at the side',
-        'SidebarRight' => 'the column at the side', 'StripeDonate' => 'the donate buttons',
+        'SettingsGroup' => 'the settings for one community', 'SidebarLeft' => 'the column on the left',
+        'SidebarRight' => 'the column on the right', 'StripeDonate' => 'the donate buttons',
         'UserRatings' => "a member's thumbs up and down",
     ];
 
     /** Components that hold the rest of the page and so say nothing about where the click was. */
     private const WHOLE_PAGE = ['', 'LayoutCommon', 'VisibleWhen', 'app', 'default', 'index', 'post'];
 
-    /** A device as the start of a line, and after a preposition. */
+    /** A device as the start of a line, after a preposition, and in a list. They are listed in this order. */
     private const DEVICES = [
-        'desktop' => ['Computers', 'on computers'], 'mobile' => ['Web browsers on phones', 'in web browsers on phones'],
-        'tablet' => ['Tablets', 'on tablets'], 'app-ios' => ['iPhone app', 'in the iPhone app'],
-        'app-android' => ['Android app', 'in the Android app'],
+        'desktop' => ['Computers', 'on computers', 'computers'],
+        'mobile' => ['Website on phones', 'on the website on phones', 'website on phones'],
+        'tablet' => ['Tablets', 'on tablets', 'tablets'],
+        'app-ios' => ['iPhone app', 'in the iPhone app', 'iPhone app'],
+        'app-android' => ['Android app', 'in the Android app', 'Android app'],
     ];
 
     /** A regret signal as a title, what it is a share of, and what happened to them. */
@@ -252,7 +254,8 @@ final class WeeklyReportText
         $groups = ['worse' => [], 'mixed' => [], 'better' => []];
         foreach ($changes as $i => $c) {
             $word = $this->verdict($c)['word'];
-            $part = $word !== 'mixed' && $c['kind'] === 'friction' ? self::part($c['component']) : null;
+            // By component and not by its title: two components can have the same one, such as the two side columns.
+            $part = $word !== 'mixed' && $c['kind'] === 'friction' && self::part($c['component']) !== null ? $c['component'] : null;
             $groups[$word][$part ?? '#'.$i][] = $c;
         }
 
@@ -328,6 +331,9 @@ final class WeeklyReportText
         $good = fn (float $delta) => $c['higherIsBetter'] ? $delta > 0 : $delta < 0;
         $better = [];
         $worse = [];
+        // Always in the same order, so that one item can be read against the next.
+        $order = array_flip(array_keys(self::DEVICES));
+        usort($c['devices'], fn ($a, $b) => ($order[$a['device']] ?? 9) <=> ($order[$b['device']] ?? 9));
         foreach ($c['devices'] as $d) {
             if ($d['device'] !== '' && $d['sure']) {
                 if ($good($d['rateNow'] - $d['rateBefore'])) {
@@ -369,14 +375,8 @@ final class WeeklyReportText
         }
         $out .= $this->still($c, $word, $shown);
 
-        if ($c['base'] >= self::MOVED || $c['base'] <= 1 / self::MOVED) {
-            $out .= '   '.ucfirst($this->howMany($c['base'], $this->arrivals($c))).".\n";
-        }
-        foreach ($c['new'] as $device) {
-            $out .= sprintf("   This leaves out the %s, which had no figures the week before.\n", lcfirst($this->device($device)[0]));
-        }
-        if ($c['kind'] === 'friction') {
-            $out .= $this->clicked($c['detail']);
+        foreach ($this->extras($c) as $line) {
+            $out .= "   $line\n";
         }
         if (isset($c['link'])) {
             $out .= '   See the details: '.$this->link($cur, $c['link'])."\n";
@@ -385,16 +385,57 @@ final class WeeklyReportText
         return $out;
     }
 
-    /** One part of the site that changed the same way on several pages: a line for each page, all devices together. */
+    /**
+     * One part of the site that changed the same way on several pages: a line for each page, with the devices
+     * that changed there and the figures from those devices only.
+     */
     private function onSeveralPages(array $same, string $word): string
     {
+        usort($same, fn ($a, $b) => $this->size($b) <=> $this->size($a));
         [$what, $of] = $this->sentence($same[0], $word);
         $out = sprintf("%s, on several pages\n   %s. Of %s:\n", ucfirst((string) self::part($same[0]['component'])), $what, $of);
+        $shown = [];
+        $extras = [];
         foreach ($same as $c) {
-            $out .= sprintf("   - %s: %s\n", self::page($c['page'], $c['component']), $this->fromTo($c['rateBefore'], $c['rateNow']));
+            $page = self::page($c['page'], $c['component']);
+            ['better' => $better, 'worse' => $worse] = $this->verdict($c);
+            $moved = array_merge($better, $worse);
+            $devices = array_map(fn ($d) => $this->device($d['device'])[2], $moved);
+            $moved = $moved ?: [$c];
+            $out .= sprintf("   - %s%s: %s, was %s\n", $page, $devices ? ' ('.$this->listOf($devices).')' : '',
+                $this->range(array_column($moved, 'rateNow')), $this->range(array_column($moved, 'rateBefore')));
+            $shown = array_merge($shown, $moved);
+            foreach ($this->extras($c) as $line) {
+                $extras[] = "   $page: ".lcfirst($line)."\n";
+            }
         }
 
-        return $out.$this->still($same[0], $word, $same);
+        return $out.$this->still($same[0], $word, $shown).implode('', $extras);
+    }
+
+    /** "59% to 82%", or "82%" when the shares read the same. */
+    private function range(array $shares): string
+    {
+        [$low, $high] = [$this->pct(min($shares)), $this->pct(max($shares))];
+
+        return $low === $high ? $low : "$low to $high";
+    }
+
+    /** What else is worth saying about a change: how far the arrivals moved, a device left out, what was clicked. */
+    private function extras(array $c): array
+    {
+        $lines = [];
+        if ($c['base'] >= self::MOVED || $c['base'] <= 1 / self::MOVED) {
+            $lines[] = ucfirst($this->howMany($c['base'], $this->arrivals($c))).'.';
+        }
+        foreach ($c['new'] as $device) {
+            $lines[] = sprintf('This leaves out the %s, which had no figures the week before.', $this->device($device)[2]);
+        }
+        if ($c['kind'] === 'friction' && ($clicked = $this->clicked($c['detail'])) !== null) {
+            $lines[] = $clicked;
+        }
+
+        return $lines;
     }
 
     /** Said under trouble that got better but still happens to most people, so that nobody takes it for solved. */
@@ -441,20 +482,17 @@ final class WeeklyReportText
     }
 
     /** What most of the trouble was with, when one thing with a name stands out. */
-    private function clicked(array $detail): string
+    private function clicked(array $detail): ?string
     {
         if ($detail['elements'] === null) {
-            return "   We could not check which button or link it was.\n";
+            return 'We could not check which button or link it was.';
         }
-        foreach ($detail['elements'] as [$labels, $n]) {
-            if ($detail['trouble'] && $n / $detail['trouble'] >= self::NAMED_SHARE && ($name = $this->element($labels))) {
-                return '   Most often it was '.$name.".\n";
-            }
-
-            break;
+        [$labels, $n] = $detail['elements'][0] ?? [[], 0];
+        if (! $detail['trouble'] || $n / $detail['trouble'] < self::NAMED_SHARE || ($name = $this->element($labels)) === null) {
+            return null;
         }
 
-        return '';
+        return "Most often it was $name.";
     }
 
     /** 'the "Add Photos" button', or null when it has no words on it. A label is cut at 40 characters. */
@@ -517,10 +555,10 @@ final class WeeklyReportText
         return $notes;
     }
 
-    /** [start of a line, after a preposition] for a device; one without a plain name is its key. */
+    /** [start of a line, after a preposition, in a list] for a device; one without a plain name is its key. */
     private function device(string $device): array
     {
-        return self::DEVICES[$device] ?? [ucfirst($device), 'on '.$device];
+        return self::DEVICES[$device] ?? [ucfirst($device), 'on '.$device, $device];
     }
 
     /** "29% of those who reached it, down from 39%", with a decimal when whole percents would read the same. */
