@@ -4,14 +4,17 @@ const { test } = require('node:test')
 const assert = require('node:assert')
 const { createForum, forumHeaders, parseTopic } = require('./forum')
 
-const CATEGORIES = {
-  category_list: {
-    categories: [
-      { id: 3, name: 'Tech', read_restricted: false, subcategory_list: [{ id: 31, name: 'App' }] },
-      { id: 4, name: 'Board', read_restricted: true, subcategory_list: [{ id: 41, name: 'Papers', read_restricted: false }] },
-    ],
-  },
+const SITE = {
+  categories: [
+    { id: 311, name: 'Beta', parent_category_id: 31 },
+    { id: 3, name: 'Tech', read_restricted: false },
+    { id: 31, name: 'App', parent_category_id: 3 },
+    { id: 4, name: 'Board', read_restricted: true },
+    { id: 41, name: 'Papers', read_restricted: false, parent_category_id: 4 },
+    { id: 51, name: 'Orphan', parent_category_id: 50 },
+  ],
 }
+const ME = { current_user: { username: 'Helper', whisperer: false } }
 const post = (n, over = {}) => ({ post_number: n, username: `User_${n}`, created_at: '2026-12-25T10:00:00Z', post_type: 1, raw: `Words ${n}`, ...over })
 const topicJson = (posts, over = {}) => ({ title: 'Expired posts', category_id: 3, archetype: 'regular', highest_post_number: posts.length ? posts.at(-1).post_number : 0, post_stream: { posts }, ...over })
 
@@ -21,8 +24,8 @@ function forum(routes, over = {}) {
   const waits = []
   const fetchFn = async (url, init) => {
     const u = new URL(url)
-    asked.push({ url, path: u.pathname, headers: init.headers })
-    let r = { '/categories.json': CATEGORIES, ...routes }[u.pathname]
+    asked.push({ url, path: u.pathname, headers: init.headers, redirect: init.redirect })
+    let r = { '/site.json': SITE, '/session/current.json': ME, ...routes }[u.pathname]
     if (typeof r === 'function') r = r(u)
     if (r === undefined) r = { status: 404 }
     const status = r.status || 200
@@ -58,10 +61,10 @@ test('with no key it says so, and asks the forum nothing', async () => {
 test('a search leaves out private messages, restricted categories, and posts whose topic is not given', async () => {
   const t = (id, over) => ({ id, title: `T${id}`, category_id: 3, archetype: 'regular', ...over })
   const p = (id) => ({ topic_id: id, post_number: 1, username: 'A', blurb: 'b'.repeat(500) })
-  const f = forum({ '/search.json': { topics: [t(1), t(2, { category_id: 4 }), t(3, { category_id: 41 }), t(4, { archetype: 'private_message', category_id: null }), t(5, { category_id: 31 }), t(6, { category_id: 99 })], posts: [1, 2, 3, 4, 5, 6, 7].map(p) } })
+  const f = forum({ '/search.json': { topics: [t(1), t(2, { category_id: 4 }), t(3, { category_id: 41 }), t(4, { archetype: 'private_message', category_id: null }), t(5, { category_id: 31 }), t(6, { category_id: 99 }), t(8, { category_id: 311 }), t(9, { category_id: 51 })], posts: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(p) } })
   const r = await f.search('expired & "posts"')
-  assert.deepEqual(r.topics.map((x) => [x.id, x.category]), [[1, 'Tech'], [5, 'App']])
-  assert.deepEqual(r.posts.map((x) => x.topic_id), [1, 5])
+  assert.deepEqual(r.topics.map((x) => [x.id, x.category]), [[1, 'Tech'], [5, 'App'], [8, 'Beta']])
+  assert.deepEqual(r.posts.map((x) => x.topic_id), [1, 5, 8])
   assert.equal(r.posts[0].blurb.length, 200)
   assert.match(f.asked.at(-1).url, /q=expired%20%26%20%22posts%22$/)
   assert.deepEqual(f.asked.at(-1).headers['Api-Key'], 'k')
@@ -117,11 +120,11 @@ test('a topic that not everybody can read is refused in the same words as one th
 
 test('nothing is shown when the categories cannot be read, and the list is not kept', async () => {
   let ok = false
-  const f = forum({ '/categories.json': () => (ok ? CATEGORIES : { status: 500 }), '/t/7.json': topicJson([post(1)]) })
+  const f = forum({ '/site.json': () => (ok ? SITE : { status: 500 }), '/t/7.json': topicJson([post(1)]) })
   await assert.rejects(f.topic(7), /answered 500/)
   ok = true
   assert.equal((await f.topic(7)).posts.length, 1)
-  await assert.rejects(forum({ '/categories.json': {}, '/t/7.json': topicJson([post(1)]) }).topic(7), /no list of categories/)
+  await assert.rejects(forum({ '/site.json': {}, '/t/7.json': topicJson([post(1)]) }).topic(7), /no list of categories/)
 })
 
 test('it waits as long as a busy forum asks, up to a limit, and then gives up', async () => {
@@ -133,4 +136,27 @@ test('it waits as long as a busy forum asks, up to a limit, and then gives up', 
   const g = forum({ '/t/7.json': { status: 429, body: { extras: { wait_seconds: 600 } } } })
   await assert.rejects(g.topic(7), /answered 429/)
   assert.deepEqual(g.waits, [15000, 15000])
+})
+
+test('an account that can see whispers gets no posts from a search, as one cannot be told from the rest', async () => {
+  const found = { topics: [{ id: 1, title: 'T1', category_id: 3, archetype: 'regular' }], posts: [{ topic_id: 1, post_number: 4, username: 'Mod', blurb: 'SECRET' }] }
+  for (const me of [{ current_user: { whisperer: true } }, { current_user: {} }, {}]) {
+    const r = await forum({ '/search.json': found, '/session/current.json': me }).search('x')
+    assert.deepEqual([r.topics.length, r.posts.length], [1, 0])
+    assert.match(r.note, /Open a topic/)
+  }
+  await assert.rejects(forum({ '/search.json': found, '/session/current.json': { status: 500 } }).search('x'), /answered 500/)
+  assert.equal((await forum({ '/search.json': found }).search('x')).posts.length, 1)
+})
+
+test('the key is never sent on to wherever a redirect points', async () => {
+  const f = forum({ '/t/7.json': topicJson([post(1)]) })
+  await f.topic(7)
+  assert.ok(f.asked.length > 1)
+  assert.ok(f.asked.every((a) => a.redirect === 'error'))
+})
+
+test('a post number that is not in the topic is said to be missing', async () => {
+  const f = forum({ '/t/7/99.json': topicJson([post(14), post(15)]) })
+  assert.equal((await f.topic(7, 99)).shown, 'posts 14, 15. Post 99 is not here to be read')
 })

@@ -912,11 +912,14 @@ function buildTools(ctx) {
   // The mail tool is offered only where the mailbox passwords are set, so a run never spends a step on it
   // for nothing.
   const withMail = mailboxesFromEnv().length > 0
+  // Topics are opened only for a person who is asking. The first pass on a referral runs by itself.
+  const withTopics = Boolean(ctx.jwt)
 
   return {
     tools: [
       identify_user, get_user_dump, query_dump, db_query, loki_search, sentry_search,
-      discourse_search, discourse_topic, code_history_search, git_fixed_already,
+      discourse_search, code_history_search, git_fixed_already,
+      ...(withTopics ? [discourse_topic] : []),
       ...(withMail ? [support_mail_history] : []),
     ],
     names: [
@@ -927,9 +930,9 @@ function buildTools(ctx) {
       'loki_search',
       'sentry_search',
       'discourse_search',
-      'discourse_topic',
       'code_history_search',
       'git_fixed_already',
+      ...(withTopics ? ['discourse_topic'] : []),
       ...(withMail ? ['support_mail_history'] : []),
     ],
     cleanup() {

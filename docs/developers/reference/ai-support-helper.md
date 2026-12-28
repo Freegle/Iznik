@@ -136,8 +136,13 @@ admin makes for one account with the `global:read` scope, so it cannot post, edi
 person's own key in `DISCOURSE_API_KEY` does instead. With neither, both tools say that the forum is not set up.
 
 The answer goes to whoever asked, so the tools return only what every volunteer can read. Private messages
-and topics in a restricted category are left out, or refused, whatever the key could see. If the forum's list
-of categories cannot be read, nothing is shown. A read of a topic is in the audit trail.
+and topics in a restricted category are left out, or refused, whatever the key could see. The list of
+categories is kept for ten minutes, so one that has just been restricted can show for that long. If the list
+cannot be read, nothing is shown. A search cannot tell a whisper (a note for forum staff) from another
+post, so an account that can see whispers gets topics from a search and no posts.
+
+A read of a topic is in the audit trail. The first pass on a referral, which runs with nobody asking, can
+search the forum but not open topics.
 
 ### Past mail with support
 

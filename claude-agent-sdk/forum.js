@@ -11,8 +11,8 @@
 
 const BASE = 'https://discourse.ilovefreegle.org'
 const TIMEOUT_MS = 20000
-// Categories change a few times a year.
-const CATEGORIES_MS = 10 * 60 * 1000
+// How long the list of categories is kept. They change a few times a year.
+const KNOWN_MS = 10 * 60 * 1000
 // The forum's page of posts is 20. A longer topic is read a page at a time, around the post asked for.
 const POST_CHARS = 3000
 const TOPIC_CHARS = 40000
@@ -48,13 +48,14 @@ function parseTopic(ref) {
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n)} [cut]` : s)
 
 function createForum({ env = process.env, fetchFn = fetch, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
-  let categories = null // { at, open: Map(id -> name) }
+  let known = null // { at, open: Map(category id -> name), whispers }
 
   async function get(path) {
     const headers = forumHeaders(env)
     if (!headers) throw new ForumError('The forum is not set up here (SUPPORT_DISCOURSE_KEY)')
     for (let attempt = 0; ; attempt++) {
-      const res = await fetchFn(`${BASE}${path}`, { headers: { ...headers, Accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT_MS) })
+      // A redirect is refused, because the key would go with it.
+      const res = await fetchFn(`${BASE}${path}`, { headers: { ...headers, Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) })
       // All our keys share one allowance. The forum says how long to wait, in the body.
       if (res.status === 429 && attempt < 2) {
         const body = await res.json().catch(() => null)
@@ -67,33 +68,32 @@ function createForum({ env = process.env, fetchFn = fetch, now = () => Date.now(
     }
   }
 
-  // The categories anybody may read, by id. A subcategory of a restricted category is restricted.
-  async function openCategories() {
-    if (categories && now() - categories.at < CATEGORIES_MS) return categories.open
-    const data = await get('/categories.json?include_subcategories=true')
-    const open = new Map()
-    const walk = (c, restricted) => {
-      const closed = restricted || Boolean(c.read_restricted)
-      if (!closed) open.set(c.id, c.name)
-      for (const sub of c.subcategory_list || []) walk(sub, closed)
-    }
-    for (const c of (data.category_list && data.category_list.categories) || []) walk(c, false)
+  // The categories anybody may read, by id, and whether the key's account can see whispers, which are notes for
+  // staff. A subcategory of a restricted category is restricted, and so is one whose parent is not listed.
+  async function look() {
+    if (known && now() - known.at < KNOWN_MS) return known
+    const [site, me] = [await get('/site.json'), await get('/session/current.json')]
+    const all = new Map((site.categories || []).map((c) => [c.id, c]))
+    const closed = (c) => !c || Boolean(c.read_restricted) || (c.parent_category_id ? closed(all.get(c.parent_category_id)) : false)
+    const open = new Map([...all.values()].filter((c) => !closed(c)).map((c) => [c.id, c.name]))
     if (!open.size) throw new ForumError('The forum gave no list of categories, so nothing can be shown from it')
-    categories = { at: now(), open }
-    return open
+    known = { at: now(), open, whispers: !me.current_user || me.current_user.whisperer !== false }
+    return known
   }
 
   const readable = (t, open) => t.archetype === 'regular' && open.has(t.category_id)
 
   async function search(query, limit = 10) {
-    const open = await openCategories()
+    const { open, whispers } = await look()
     const d = await get(`/search.json?q=${encodeURIComponent(query)}`)
     const topics = (d.topics || []).filter((t) => readable(t, open))
     const shown = new Map(topics.map((t) => [t.id, t]))
     return {
       topics: topics.slice(0, limit).map((t) => ({ id: t.id, title: t.title, category: open.get(t.category_id), url: `${BASE}/t/${t.id}` })),
-      // A post whose topic is not in the answer cannot be checked, so it is left out.
-      posts: (d.posts || []).filter((p) => shown.has(p.topic_id)).slice(0, limit).map((p) => ({
+      // A post whose topic is not in the answer cannot be checked, so it is left out. Nor does the answer say
+      // which posts are whispers, so an account that can see them is given none.
+      ...(whispers ? { note: 'Open a topic to read its posts.' } : {}),
+      posts: (whispers ? [] : d.posts || []).filter((p) => shown.has(p.topic_id)).slice(0, limit).map((p) => ({
         topic_id: p.topic_id, post_number: p.post_number, username: p.username, created_at: p.created_at,
         blurb: String(p.blurb || '').slice(0, 200),
       })),
@@ -105,7 +105,7 @@ function createForum({ env = process.env, fetchFn = fetch, now = () => Date.now(
     const named = parseTopic(ref)
     if (!named) throw new ForumError('Give a topic number, or a link to a topic on the forum')
     const near = post || named.post
-    const open = await openCategories()
+    const { open } = await look()
     const page = async (where) => {
       try {
         return await get(`/t/${named.topic}${where}.json?include_raw=true`)
@@ -144,7 +144,9 @@ function createForum({ env = process.env, fetchFn = fetch, now = () => Date.now(
       id: named.topic, title: first.title, category: open.get(first.category_id), url: `${BASE}/t/${named.topic}`,
       closed: Boolean(first.closed || first.archived), highest_post_number: last,
       // Said plainly, so that nobody takes part of a topic for all of it.
-      shown: posts.length ? `posts ${posts.map((p) => p.post_number).join(', ')}` : 'no posts',
+      shown:
+        (posts.length ? `posts ${posts.map((p) => p.post_number).join(', ')}` : 'no posts') +
+        (near && !byNumber.has(near) ? `. Post ${near} is not here to be read` : ''),
       posts,
     }
   }

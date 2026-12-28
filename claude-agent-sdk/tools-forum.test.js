@@ -76,3 +76,10 @@ test('a refusal is an error the agent can read', async () => {
     audit.restore()
   }
 })
+
+test('a referral looked at with nobody asking cannot open topics', () => {
+  const b = built({ jwt: null, dumpKey: 'k', modId: 'first-pass' })
+  assert.ok(!named(b, 'discourse_topic'))
+  assert.ok(!b.names.includes('discourse_topic'))
+  assert.ok(b.names.includes('discourse_search'))
+})
