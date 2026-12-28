@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-28
 owner: Freegle ops
 covers:
   - scripts/maintenance/freegle-map-update
@@ -74,7 +74,8 @@ are not here: the program's source, from GitHub, and the land cover, which has n
    picture tiles".
 2. Start the container that hands it out: `docker compose up -d map-data`.
 3. Put this in the first `server` block of `/etc/nginx/sites-available/maps`, above `location /`, then
-   run `nginx -t && systemctl reload nginx`:
+   run `nginx -t && systemctl reload nginx`. Any `add_header` in the `server` block itself has to be repeated in
+   both, because nginx does not pass those on to a location that has its own:
 
    ```nginx
    location = /map/current.json {
@@ -86,6 +87,7 @@ are not here: the program's source, from GitHub, and the land cover, which has n
    location /map/ {
      proxy_pass http://127.0.0.1:8089/;
      proxy_hide_header Access-Control-Allow-Origin;
+     proxy_hide_header Cache-Control;
      add_header Access-Control-Allow-Origin * always;
      # The map's name has its date in it, so a tile never changes.
      add_header Cache-Control "public, max-age=31536000, immutable";

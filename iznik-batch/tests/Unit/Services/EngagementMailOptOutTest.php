@@ -78,4 +78,25 @@ class EngagementMailOptOutTest extends TestCase
         $this->assertContains($absent->id, $matched, 'Absent means on');
         $this->assertNotContains($optedOut->id, $matched);
     }
+
+    /** Off on the Settings page saves only simplemail, leaving the encouragement setting on. */
+    public function test_email_level_off_opts_them_out_whatever_the_encouragement_setting(): void
+    {
+        foreach ([['simplemail' => 'None'], ['simplemail' => 'None', 'engagement' => true]] as $settings) {
+            $user = $this->createTestUser();
+            $user->settings = $settings;
+            $user->save();
+
+            $this->assertFalse($user->fresh()->wantsEngagementMail());
+        }
+    }
+
+    public function test_raw_settings_json_is_understood(): void
+    {
+        $this->assertTrue(User::settingsAllowEngagementMail(null));
+        $this->assertTrue(User::settingsAllowEngagementMail('{}'));
+        $this->assertTrue(User::settingsAllowEngagementMail('{"simplemail":"Basic"}'));
+        $this->assertFalse(User::settingsAllowEngagementMail('{"engagement":false}'));
+        $this->assertFalse(User::settingsAllowEngagementMail('{"simplemail":"None","engagement":true}'));
+    }
 }

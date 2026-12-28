@@ -8,8 +8,9 @@
 // for more than 31 days: the batch command discourse:purge-suggestions removes them.
 //
 // A suggestion of kind Fault is not a reply. Its text is a question for the AI Support Helper about a fault
-// somebody reported on the forum. It is never posted: a volunteer looks into it and marks it Done, or
-// discards it. A topic may have one reply and one fault waiting, and neither replaces the other.
+// somebody reported on the forum. It is never posted: a volunteer looks into it and marks it Done, discards
+// it, or posts an answer in their own words with the action Reply, which also marks it Done. A topic may have
+// one reply and one fault waiting, and neither replaces the other.
 //
 // A reply is posted at most once. A post whose outcome is unknown (the connection dropped, the forum
 // answered 5xx) leaves the row in Sending with the reason "unconfirmed", and it is not tried again
@@ -179,7 +180,8 @@ type ListResponse struct {
 
 // DecideRequest is the body of PATCH /forumreply. Force sends although the topic could not be checked, or
 // although there are Newposts posts since the suggestion was written: the number the volunteer was told
-// before they pressed Send anyway. More than that and they are told again.
+// before they pressed Send anyway. More than that and they are told again. Action is Send for a suggested
+// reply, Reply to answer a fault with Text, or Discard or Done.
 type DecideRequest struct {
 	ID       uint64 `json:"id"`
 	Action   string `json:"action"`
@@ -550,9 +552,9 @@ func List(c *fiber.Ctx) error {
 
 // ---- PATCH /forumreply ----
 
-// Decide sends or discards a suggestion, or marks a fault as dealt with.
+// Decide sends or discards a suggestion, or answers a fault or marks it as dealt with.
 //
-// @Summary Send or discard a suggested forum reply, or mark a fault as done
+// @Summary Send or discard a suggested forum reply, or answer a fault or mark it as done
 // @Tags forumreply
 // @Router /forumreply [patch]
 func Decide(c *fiber.Ctx) error {
@@ -574,10 +576,10 @@ func Decide(c *fiber.Ctx) error {
 		return finish(c, myid, req, "Discarded")
 	case "Done":
 		return finish(c, myid, req, "Done")
-	case "Send":
+	case "Send", "Reply":
 		return send(c, myid, req)
 	}
-	return fiber.NewError(fiber.StatusBadRequest, "action must be Send, Discard or Done")
+	return fiber.NewError(fiber.StatusBadRequest, "action must be Send, Reply, Discard or Done")
 }
 
 // finish ends a suggestion without posting anything: status is Discarded, or Done for a fault.
@@ -719,6 +721,7 @@ func checkTopic(row *Suggestion) (topicState, bool) {
 	return st, true
 }
 
+// send posts a reply to the forum: a suggested reply (Send), or a volunteer's answer to a fault (Reply).
 func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 	row, found, err := loadRow(req.ID)
 	if err != nil {
@@ -728,8 +731,17 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 		return fiber.NewError(fiber.StatusNotFound, "Suggestion not found")
 	}
 
-	if row.Kind == kindFault {
+	fault := row.Kind == kindFault
+	if fault && req.Action != "Reply" {
 		return fiber.NewError(fiber.StatusBadRequest, "A fault is not posted to the forum")
+	}
+	if !fault && req.Action == "Reply" {
+		return fiber.NewError(fiber.StatusBadRequest, "Only a fault is answered with Reply")
+	}
+	// An answered fault is Done, which is how the helper knows not to raise it again.
+	finished := "Sent"
+	if fault {
+		finished = "Done"
 	}
 
 	now := time.Now()
@@ -739,7 +751,8 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 	}
 
 	text := NormaliseReplyText(req.Text)
-	if text == "" {
+	// A fault's own text is a question for the AI Support Helper, so it never stands in for the answer.
+	if text == "" && !fault {
 		text = NormaliseReplyText(row.Suggestion)
 	}
 	// Who the text tags is judged once the forum has said who is in the topic. The suggestion's own tags were
@@ -762,22 +775,23 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 		if !req.Force {
 			return c.JSON(ok(fiber.Map{"sent": false, "reason": "unchecked"}))
 		}
-		if row.CreatedAt.Before(now.Add(-maxQuiet)) {
+		if !fault && row.CreatedAt.Before(now.Add(-maxQuiet)) {
 			return c.JSON(ok(fiber.Map{"sent": false, "reason": "quiet"}))
 		}
 	} else {
 		if unconfirmed && st.helperPostID > 0 {
-			// A helper post could belong to another suggestion of this topic that is being sent right now and
-			// has not recorded its post yet, so nothing is credited while one is in flight.
-			var inFlight int64
+			// A helper post could belong to another suggestion of this topic that has no post recorded: one being
+			// sent right now, or one the forum held for approval. So nothing is credited while there is one.
+			var unplaced int64
 			if err := writeDB().Table("forum_reply_suggestions").
-				Where("topicid = ? AND id <> ? AND status = 'Sending'", row.Topicid, row.ID).Count(&inFlight).Error; err != nil || inFlight > 0 {
+				Where("topicid = ? AND id <> ? AND (status = 'Sending' OR (status IN ('Sent', 'Done') AND reply IS NOT NULL AND forumpostid IS NULL))",
+					row.Topicid, row.ID).Count(&unplaced).Error; err != nil || unplaced > 0 {
 				return c.JSON(ok(fiber.Map{"sent": false, "reason": "unconfirmed"}))
 			}
 			// The earlier attempt did arrive. Record it and do not post again.
 			res := notHeldByAnother(database.DBConn.Model(&Suggestion{}), st.helperPostID, row.ID).
 				Where("id = ? AND status = 'Sending'", row.ID).
-				Updates(map[string]interface{}{"status": "Sent", "forumpostid": st.helperPostID, "statusreason": nil})
+				Updates(map[string]interface{}{"status": finished, "forumpostid": st.helperPostID, "statusreason": nil})
 			if res.Error != nil {
 				log.Printf("[ForumReply] could not record recovered post %d for suggestion %d: %v", st.helperPostID, row.ID, res.Error)
 			} else if res.RowsAffected == 0 {
@@ -791,12 +805,13 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 			return c.JSON(ok(fiber.Map{"sent": false, "reason": "closed"}))
 		}
 		// A thread everybody has left is not started up again. When the forum gives no time, the age of the
-		// suggestion stands in for it.
+		// suggestion stands in for it. Looking into a fault can take longer than that, so its answer may still
+		// be posted once the volunteer has been told.
 		quietSince := st.lastPosted
 		if quietSince.IsZero() {
 			quietSince = row.CreatedAt
 		}
-		if quietSince.Before(now.Add(-maxQuiet)) {
+		if quietSince.Before(now.Add(-maxQuiet)) && !(fault && req.Force) {
 			return c.JSON(ok(fiber.Map{"sent": false, "reason": "quiet"}))
 		}
 		if st.highest > row.Lastpostnumber {
@@ -831,7 +846,7 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 	switch {
 	case queued:
 		upd := database.DBConn.Model(&Suggestion{}).Where("id = ?", row.ID).
-			Updates(map[string]interface{}{"status": "Sent", "reply": text, "forumpostid": nil, "statusreason": queuedReason})
+			Updates(map[string]interface{}{"status": finished, "reply": text, "forumpostid": nil, "statusreason": queuedReason})
 		if upd.Error != nil {
 			log.Printf("[ForumReply] the forum queued suggestion %d but it could not be recorded: %v", row.ID, upd.Error)
 		}
@@ -841,7 +856,7 @@ func send(c *fiber.Ctx, myid uint64, req DecideRequest) error {
 	case forumPostID > 0:
 		// The forum has just made this post for this row, so it is recorded here whatever else is going on.
 		upd := database.DBConn.Model(&Suggestion{}).Where("id = ?", row.ID).
-			Updates(map[string]interface{}{"status": "Sent", "reply": text, "forumpostid": forumPostID, "statusreason": nil})
+			Updates(map[string]interface{}{"status": finished, "reply": text, "forumpostid": forumPostID, "statusreason": nil})
 		if upd.Error != nil {
 			log.Printf("[ForumReply] posted suggestion %d as post %d but could not record it: %v", row.ID, forumPostID, upd.Error)
 		}
@@ -878,8 +893,12 @@ func notHeldByAnother(q *gorm.DB, forumPostID uint64, id uint64) *gorm.DB {
 // yet: to post again would leave a moderator two to approve. definitelyRefused says the forum answered 4xx,
 // with its reason. None of these means the outcome is not known.
 func postReply(row *Suggestion, text string) (postID uint64, queued bool, definitelyRefused bool, refusal string) {
-	raw := fmt.Sprintf("[quote=\"%s, post:%d, topic:%d\"]\n%s\n[/quote]\n\n%s",
-		row.Author, row.Postnumber, row.Topicid, row.Quote, text)
+	// A fault has no quote to carry.
+	raw := text
+	if row.Quote != "" {
+		raw = fmt.Sprintf("[quote=\"%s, post:%d, topic:%d\"]\n%s\n[/quote]\n\n%s",
+			row.Author, row.Postnumber, row.Topicid, row.Quote, text)
+	}
 
 	payload := map[string]interface{}{"topic_id": row.Topicid, "raw": raw}
 	if row.Postnumber > 1 {

@@ -109,59 +109,14 @@
         before sending again.
       </NoticeMessage>
 
-      <NoticeMessage
+      <ModSupportForumReplyResult
         v-if="result"
-        :variant="result.sent ? 'info' : 'warning'"
-        class="mt-2"
-        data-testid="forumreply-result"
-      >
-        <template v-if="result.sent">
-          Sent.
-          <template v-if="result.queued">
-            Discourse is holding it for a moderator to approve.
-          </template>
-          <ExternalLink v-if="result.replyurl" :href="result.replyurl">
-            See the reply
-          </ExternalLink>
-        </template>
-        <template v-else-if="result.reason === 'overtaken'">
-          {{ result.newposts }} new
-          {{ result.newposts === 1 ? 'post' : 'posts' }} since this was written.
-        </template>
-        <template v-else-if="result.reason === 'unchecked'">
-          Could not check for new posts.
-        </template>
-        <template v-else-if="result.reason === 'closed'">
-          The topic is closed.
-        </template>
-        <template v-else-if="result.reason === 'quiet'">
-          Nobody has posted in this topic for more than two days, so it is too
-          late to reply from here.
-        </template>
-        <template v-else-if="result.reason === 'unconfirmed'">
-          Discourse did not confirm this reply. Look at the topic before trying
-          again.
-        </template>
-        <template v-else-if="result.reason === 'not-set-up'">
-          Sending from here is not set up. Copy the reply and post it yourself.
-        </template>
-        <template v-else>{{ result.message }}</template>
-        <div v-if="canForce" class="mt-2 d-flex flex-wrap gap-2">
-          <ExternalLink :href="suggestion.url" class="btn btn-sm btn-secondary">
-            View topic
-          </ExternalLink>
-          <SpinButton
-            variant="warning"
-            size="sm"
-            label="Send anyway"
-            icon-name="paper-plane"
-            :disabled="!canSendText"
-            class="forum-reply__button"
-            data-testid="forumreply-force"
-            @handle="forceSend"
-          />
-        </div>
-      </NoticeMessage>
+        :result="result"
+        :url="suggestion.url"
+        :can-force="canForce"
+        :disabled="!canSendText"
+        @force="forceSend"
+      />
     </b-card-body>
 
     <b-card-footer
@@ -235,8 +190,10 @@
     <ModSupportAskHelperModal
       v-if="question"
       ref="helper"
-      :title="suggestion.topictitle"
+      :suggestion="suggestion"
       :question="question"
+      :cansend="cansend"
+      @decided="answered"
     />
   </b-card>
 </template>
@@ -244,6 +201,12 @@
 import { ref, computed, onBeforeUnmount } from 'vue'
 import api from '~/api'
 import { timeago } from '~/composables/useTimeFormat'
+import ModSupportForumReplyResult from '~/modtools/components/ModSupportForumReplyResult.vue'
+import {
+  apiMessage,
+  finishedElsewhere,
+  useForumReplySend,
+} from '~/modtools/composables/useForumReplySend'
 
 const props = defineProps({
   suggestion: {
@@ -272,9 +235,6 @@ const KINDS = {
 }
 
 const text = ref(props.suggestion.suggestion || '')
-const result = ref(null)
-// Set for a minute after Discourse did not confirm a post, so Send is not pressed again straight away.
-const unconfirmedWait = ref(false)
 const copied = ref(false)
 // What the AI Support Helper was last asked about this fault, and the pop-up it answers in.
 const question = ref(null)
@@ -283,8 +243,19 @@ const helper = ref(null)
 const localStatus = ref(null)
 const localReplyUrl = ref(null)
 let copyTimer = null
-let waitTimer = null
-const UNCONFIRMED_WAIT_MS = 60 * 1000
+
+const {
+  result,
+  unconfirmedWait,
+  send: sendText,
+} = useForumReplySend(
+  (words, force, newposts) =>
+    apiInstance.forumreply.send(props.suggestion.id, words, force, newposts),
+  {
+    onSent: (what) => finishedAs('Sent', { sent: true, ...what }),
+    onElsewhere: (message) => finishedAs('Dealt with', { message }),
+  }
+)
 
 const status = computed(() => localStatus.value || props.suggestion.status)
 const pending = computed(
@@ -330,26 +301,11 @@ const statusText = computed(() => {
   return parts.join(', ') + '.'
 })
 
-// The API's own message for a refusal, when it sent one.
-function apiMessage(e) {
-  const m = e?.response?.data?.message
-  return typeof m === 'string' && m.trim() ? m : null
-}
-
-// The API's refusals that mean the suggestion is finished: sent, discarded, dealt with, replaced or gone.
-const FINISHED =
-  /^(Already sent|Already discarded|Already dealt with|This suggestion was replaced|Suggestion not found)/
-
-// When another volunteer has already dealt with this suggestion, the card keeps the API's message,
-// stops offering Send and Discard, and the waiting count drops by one. Any other refusal leaves the
-// card as it is: someone may be sending it right now and the forum may yet refuse, and a 404 can
-// also mean the API has no such route.
-function dealtWithElsewhere(e) {
-  const code = e?.response?.status
-  if (code !== 409 && code !== 404) return
-  if (!FINISHED.test(apiMessage(e) || '')) return
-  localStatus.value = 'Dealt with'
-  emit('decided', props.suggestion.id, { message: apiMessage(e) })
+// This card is finished with: it stops offering Send and Discard, and the list hears what became of it.
+function finishedAs(state, what) {
+  localStatus.value = state
+  localReplyUrl.value = what.replyurl || null
+  emit('decided', props.suggestion.id, what)
 }
 
 // Puts the question, as edited, to the AI Support Helper in a pop-up on this page. Asking the same thing again
@@ -359,77 +315,32 @@ function ask() {
     const q = text.value.trim()
     question.value = {
       asked: q,
-      text: `${q}\n\nReported on Discourse: ${props.suggestion.url}`,
+      text: `${q}\n\nReported on Discourse by ${props.suggestion.author}: ${props.suggestion.url}\n\nPlease include a suggested reply to ${props.suggestion.author}, to post in that topic. It is for them, not for a member.`,
     }
   }
   // The pop-up opens itself the first time.
   helper.value?.show()
 }
 
-async function doSend(callback, force, newposts) {
-  if (!canSendText.value) {
-    result.value = {
-      sent: false,
-      reason: 'error',
-      message: 'Write a reply before sending.',
-    }
-    callback(false)
-    return
-  }
-
-  try {
-    const ret = await apiInstance.forumreply.send(
-      props.suggestion.id,
-      text.value,
-      force,
-      newposts
-    )
-    result.value = ret || {
-      sent: false,
-      reason: 'unconfirmed',
-    }
-    if (result.value.reason === 'unconfirmed') {
-      unconfirmedWait.value = true
-      clearTimeout(waitTimer)
-      waitTimer = setTimeout(() => {
-        unconfirmedWait.value = false
-      }, UNCONFIRMED_WAIT_MS)
-    }
-    if (result.value.sent) {
-      localStatus.value = 'Sent'
-      localReplyUrl.value = result.value.replyurl || null
-    }
-    // The list takes this card away on the event, so the button is finished with first.
-    callback(!!result.value.sent)
-    if (result.value.sent) {
-      emit('decided', props.suggestion.id, {
-        sent: true,
-        queued: !!result.value.queued,
-        replyurl: result.value.replyurl || null,
-      })
-    }
-  } catch (e) {
-    // A 4xx rejects: another volunteer has usually dealt with it already.
-    result.value = {
-      sent: false,
-      reason: 'error',
-      message:
-        apiMessage(e) ||
-        'Could not send this reply. It may already have been dealt with. Reload the list to check.',
-    }
-    callback(false)
-    dealtWithElsewhere(e)
+// The volunteer posted the reply that the AI Support Helper suggested, or somebody else got to the fault first.
+function answered(what) {
+  if (what.sent) {
+    result.value = what
+    finishedAs('Done', what)
+  } else {
+    result.value = { sent: false, reason: 'error', message: what.message }
+    finishedAs('Dealt with', what)
   }
 }
 
 function send(callback) {
-  return doSend(callback, false, 0)
+  return sendText(callback, text.value, false, 0)
 }
 
 // Send anyway covers only the new posts the notice counted. If more have arrived since, or the topic could
 // not be checked before and now can, the API says so and the notice is shown again.
 function forceSend(callback) {
-  return doSend(callback, true, result.value?.newposts || 0)
+  return sendText(callback, text.value, true, result.value?.newposts || 0)
 }
 
 function discard(callback) {
@@ -443,10 +354,9 @@ function done(callback) {
 async function finish(callback, action, finished, doing) {
   try {
     await apiInstance.forumreply[action](props.suggestion.id)
-    localStatus.value = finished
     result.value = null
     callback()
-    emit('decided', props.suggestion.id, {})
+    finishedAs(finished, {})
   } catch (e) {
     result.value = {
       sent: false,
@@ -456,7 +366,8 @@ async function finish(callback, action, finished, doing) {
         `Could not ${doing}. It may already have been dealt with. Reload the list to check.`,
     }
     callback(false)
-    dealtWithElsewhere(e)
+    const message = finishedElsewhere(e)
+    if (message) finishedAs('Dealt with', { message })
   }
 }
 
@@ -475,7 +386,6 @@ async function copy() {
 
 onBeforeUnmount(() => {
   clearTimeout(copyTimer)
-  clearTimeout(waitTimer)
 })
 </script>
 <style scoped lang="scss">

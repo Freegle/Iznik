@@ -129,4 +129,19 @@ describe('ForumReplyAPI', () => {
 
     await expect(createApi().send(7, 'x')).rejects.toThrow()
   })
+
+  it('answers a fault with PATCH Reply', async () => {
+    mockFetch.mockResolvedValue([200, { ret: 0, sent: true }])
+    await createApi().reply(7, 'It is fixed.', true, 2)
+    const [url, options] = mockFetch.mock.calls[0]
+    expect(url).toContain('/forumreply')
+    expect(options.method).toBe('PATCH')
+    expect(JSON.parse(options.body)).toMatchObject({
+      id: 7,
+      action: 'Reply',
+      text: 'It is fixed.',
+      force: true,
+      newposts: 2,
+    })
+  })
 })

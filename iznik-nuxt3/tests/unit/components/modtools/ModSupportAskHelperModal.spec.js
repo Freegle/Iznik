@@ -16,13 +16,31 @@ vi.mock('~/modtools/components/ModSupportAIAssistant.vue', () => ({
   default: {
     name: 'ModSupportAIAssistant',
     props: ['question'],
-    template: '<div class="assistant">{{ question.text }}</div>',
+    template:
+      '<div class="assistant">{{ question.text }}</div><slot name="answer" text="No reply is needed." /><slot name="answer" :text="answer" />',
+    data: () => ({ answer: '**Suggested reply**\n> It is fixed.' }),
   },
 }))
 
-function make() {
+vi.mock('~/modtools/components/ModSupportFaultReply.vue', () => ({
+  default: {
+    name: 'ModSupportFaultReply',
+    props: ['suggestion', 'reply'],
+    emits: ['decided'],
+    template: '<div class="faultreply">{{ reply }}</div>',
+  },
+}))
+
+const suggestion = { id: 15, topictitle: 'Expired posts', author: 'Pat' }
+
+function make(props = {}) {
   return mount(ModSupportAskHelperModal, {
-    props: { title: 'Expired posts', question: { text: 'Why?' } },
+    props: {
+      suggestion,
+      question: { text: 'Why?' },
+      cansend: true,
+      ...props,
+    },
     global: {
       stubs: {
         'b-modal': {
@@ -64,5 +82,31 @@ describe('ModSupportAskHelperModal', () => {
     const w = make()
     await w.find('.modal').trigger('keyup.esc')
     expect(mockHide).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers to post only an answer with a suggested reply in it, and only when sending is set up', () => {
+    const replies = make().findAll('.faultreply')
+    expect(replies.map((r) => r.text())).toEqual(['It is fixed.'])
+    expect(make({ cansend: false }).find('.faultreply').exists()).toBe(false)
+  })
+
+  it('closes when the reply is posted, and only then says so', async () => {
+    const w = make()
+    const what = { sent: true, queued: false, replyurl: 'https://d/p/9' }
+    await w.findComponent('.faultreply').vm.$emit('decided', what)
+    expect(mockHide).toHaveBeenCalledTimes(1)
+    expect(w.emitted('decided')).toBeUndefined()
+    await w.find('.modal').trigger('keyup.esc')
+    expect(w.emitted('decided')).toEqual([[what]])
+  })
+
+  it('stays open when somebody else got there first, and says so once it is closed', async () => {
+    const w = make()
+    const what = { message: 'Already dealt with by Jo' }
+    await w.findComponent('.faultreply').vm.$emit('decided', what)
+    expect(mockHide).not.toHaveBeenCalled()
+    await w.find('.modal').trigger('keyup.esc')
+    await w.find('.modal').trigger('keyup.esc')
+    expect(w.emitted('decided')).toEqual([[what]])
   })
 })

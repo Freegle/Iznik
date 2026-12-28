@@ -382,6 +382,12 @@
               {{ msg.role === 'user' ? 'You' : 'AI Assistant' }}
             </div>
             <div class="message-content" v-html="formatMessageContent(msg)" />
+            <!-- What the page can do with an answer, given its markdown. -->
+            <slot
+              v-if="msg.role === 'assistant'"
+              name="answer"
+              :text="msg.content || ''"
+            />
             <div
               v-if="msg.images && msg.images.length"
               class="d-flex flex-wrap gap-2 mt-2"
