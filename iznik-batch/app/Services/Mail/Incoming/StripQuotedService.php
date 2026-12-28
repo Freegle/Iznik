@@ -19,6 +19,10 @@ class StripQuotedService
         // Convert unicode non-breaking spaces to ascii spaces.
         $textbody = str_replace("\xc2\xa0", "\x20", $textbody);
 
+        // Before the marks go, because they show which lines are quoted.
+        $reply = $this->aboveQuotedEmails($textbody);
+        $textbody = $reply ?? $textbody;
+
         // Remove basic quoting (lines starting with > or |).
         $textbody = trim(preg_replace('#(^(>|\|).*(\n|$))+#mi', '', $textbody));
 
@@ -73,14 +77,8 @@ class StripQuotedService
             $textbody = substr($textbody, 0, $m[0][1]);
         }
 
-        // The rest is what they are replying to (assumes top-posting).
-        $quote = $this->firstQuoteHeader($textbody);
-        if ($quote !== null && trim(substr($textbody, 0, $quote)) !== '') {
-            $textbody = substr($textbody, 0, $quote);
-        }
-
-        // Any other "On ... wrote:".
-        if (preg_match('/(.*)^\s*On.*?wrote\:(\s*)/ms', $textbody, $matches)) {
+        // Any other "On ... wrote:" (assumes top-posting).
+        if ($reply === null && preg_match('/(.*)^\s*On.*?wrote\:(\s*)/ms', $textbody, $matches)) {
             $textbody = $matches[1];
         }
 
@@ -148,30 +146,43 @@ class StripQuotedService
     }
 
     /**
-     * Where the first "On <date>, <somebody> wrote:" starts, or null when there is none.
+     * What they wrote, without the emails they are replying to, or null when it shows no sign of those.
      *
-     * A reply to a reply has one for each email in it, and AOL and Apple Mail do not mark the lines under them as
-     * quoted, so anything but the first leaves an earlier email, and somebody's address, in the message.
+     * A reply to a reply has an "On <date>, <somebody> wrote:" for each email in it. AOL, Yahoo and Apple Mail do not
+     * always mark the lines under them as quoted, so to cut at any but the first leaves an earlier email, and
+     * somebody's address, in the message.
      */
-    private function firstQuoteHeader(string $textbody): ?int
+    private function aboveQuotedEmails(string $textbody): ?string
     {
-        $patterns = [
-            // On lines of its own. It has a date, and no blank line or other line starting "On" inside it, so that
-            // a sentence such as "On Monday I can come" is not taken for the start of it.
-            '/^[ \t]*On\b(?=[^\n]*\d)(?:(?!\n\s*On\b|\n\s*\n).){1,400}?\bwrote:/ms',
-            // Run on after what they wrote, by a client that puts it all on one line. Only with the year and an
-            // address, which nobody types.
-            '/On [^\n<]{0,40}\b20\d\d\b[^\n<]{0,120}<[^<>\n]+@[^<>\n]+>\s*wrote:/',
-        ];
+        // The year is always near the start, which a sentence such as "On Monday I can come" does not have.
+        $date = 'On [^\n<]{0,40}\b20\d\d\b';
+        // On lines of its own: up to three, none of them blank or the start of another.
+        $alone = '^[ \t]*'.$date.'[^\n]*?(?:\n(?!\s*\n|\s*On\b)[^\n]*?){0,2}?\bwrote:[ \t\r]*$';
+        // Run on after what they wrote, by a client that puts it all on one line. Only with an address.
+        $runOn = $date.'[^\n<]{0,120}<[^<>\n]+@[^<>\n]+>\s*wrote:';
 
-        $starts = [];
-        foreach ($patterns as $pattern) {
-            if (preg_match($pattern, $textbody, $matches, PREG_OFFSET_CAPTURE)) {
-                $starts[] = $matches[0][1];
-            }
+        if (! preg_match_all("/$alone|$runOn/m", $textbody, $matches, PREG_OFFSET_CAPTURE)) {
+            return null;
         }
 
-        return $starts ? min($starts) : null;
+        $theirs = '';
+        $from = 0;
+        $last = count($matches[0]) - 1;
+        foreach ($matches[0] as $i => [$header, $at]) {
+            $before = $theirs.substr($textbody, $from, $at - $from);
+            $after = substr($textbody, $at + strlen($header));
+
+            // A client that marks what it quotes: other lines between two quotes are theirs. Otherwise nothing tells
+            // the lines below from theirs, and they are all taken to be quoted.
+            if ($i === $last || ! str_starts_with(ltrim($after), '>')) {
+                return trim($before) !== '' ? $before : null;
+            }
+
+            $theirs = $before;
+            $from = $at + strlen($header);
+        }
+
+        return null;
     }
 
     /**

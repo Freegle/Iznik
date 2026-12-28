@@ -88,8 +88,18 @@ class StripQuotedServiceTest extends TestCase
             'then a blank line' => ['On Monday 28th I can come at 3.', "\n\n".$header],
             'then the header at once' => ["On Monday 28th I can come at 3.\nIs that ok?", "\n".$header],
             'then a header over two lines' => ['On Monday 28th I can come at 3.', "\n".$wrapped],
+            'then what somebody wrote' => ["Thanks!\nOn Saturday at 10 I can collect.\nMy partner wrote: can we have the table too?", "\n\n".$header],
             'in the middle' => ["Hello\nOn the 28th we are away.\nOn the 29th we are not.", "\n\n".$header],
         ];
+    }
+
+    /** A client that marks what it quotes: a line without a mark is an answer, wherever it is. */
+    public function test_keeps_an_answer_between_two_marked_quotes(): void
+    {
+        $input = "Yes, still available\n\nOn 27 Dec 2026, at 10:00, Pat <pat@example.com> wrote:\n\n> Is it there?\n\n"
+            ."Collection after 5pm please\n\nOn 26 Dec 2026, at 09:00, Alex on Freegle <notify-1-2@users.ilovefreegle.org> wrote:\n> A chair";
+
+        $this->assertEquals('Yes, still available Collection after 5pm please', $this->words($this->service->strip($input)));
     }
 
     #[DataProvider('repliesOnOneLine')]
