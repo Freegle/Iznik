@@ -114,6 +114,9 @@ function systemPrompt(userId, codebase) {
     `global event/user numbers.\n` +
     `- **discourse_search** — the volunteer forum where mods/members report bugs. Real fixes often cite a Discourse ` +
     `topic number that never appears in the support email — search here for the original report and discussion.\n` +
+    `- **discourse_topic** — read one forum topic, from its link or id. When the question gives a link to the forum, ` +
+    `read it first: people often add who, when and which post further down. A picture is not included, so ask for what ` +
+    `it shows if that matters.\n` +
     `- **code_history_search** — search ALL git history for commits matching a symptom keyword ("diff against the ` +
     `eventual fix"). A commit that fixes/describes the exact symptom points straight at the root cause; read its diff. ` +
     `In testing this repeatedly found the real cause faster than live guesswork.\n` +

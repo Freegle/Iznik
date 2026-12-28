@@ -703,6 +703,9 @@ describe('ModSupportAIAssistant', () => {
       expect(d('discourse_search {"query":"x"}')).toBe(
         'Searching the Discourse forum'
       )
+      expect(d('discourse_topic {"topic":"1"}')).toBe(
+        'Reading the Discourse topic'
+      )
       expect(d('code_history_search {"keyword":"x"}')).toBe(
         'Checking the code history'
       )

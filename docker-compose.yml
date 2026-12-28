@@ -689,8 +689,10 @@ services:
       - SENTRY_AUTH_TOKEN=${SENTRY_AUTH_TOKEN:-}
       - SENTRY_ORG_SLUG=${SENTRY_ORG_SLUG:-freegle}
       # Discourse - where mods/members report bugs; fixes cite topic numbers absent from support emails.
+      # SUPPORT_DISCOURSE_KEY is a forum key that can only read, made for one account. DISCOURSE_API_KEY, a
+      # person's own key, is used in its place in development.
+      - SUPPORT_DISCOURSE_KEY=${SUPPORT_DISCOURSE_KEY:-}
       - DISCOURSE_API_KEY=${DISCOURSE_API_KEY:-}
-      - DISCOURSE_API_USER=${DISCOURSE_API_USER:-Edward_Hibbert}
       # Audit trail (who investigated whom, with what) - durable on the audit volume.
       - AUDIT_LOG_PATH=/app/audit/audit.jsonl
       # "Refer to geeks" email. The SMTP default is the local mailpit, so a

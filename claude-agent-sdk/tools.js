@@ -29,6 +29,9 @@ const os = require('os')
 const path = require('path')
 const execFileP = util.promisify(execFile)
 const { mailboxesFromEnv, mailHistoryFor } = require('./mail-history')
+const { createForum } = require('./forum')
+
+const forum = createForum()
 
 // ---------------------------------------------------------------------------
 // Read-only MySQL pool.
@@ -813,27 +816,29 @@ function buildTools(ctx) {
     },
     async (a) => {
       try {
-        const key = process.env.DISCOURSE_API_KEY
-        if (!key) return err('DISCOURSE_API_KEY not configured')
-        const user = process.env.DISCOURSE_API_USER || 'Edward_Hibbert'
-        p('tool', `Discourse: ${a.query.slice(0, 60)}`)
-        const res = await fetch(
-          `https://discourse.ilovefreegle.org/search.json?q=${encodeURIComponent(a.query)}`,
-          { headers: { 'User-Api-Key': key, 'Api-Username': user }, signal: AbortSignal.timeout(20000) }
-        )
-        if (!res.ok) return err(`Discourse ${res.status}`)
-        const d = await res.json()
-        const n = a.limit || 10
-        return text({
-          topics: (d.topics || []).slice(0, n).map((t) => ({
-            id: t.id, title: t.title,
-            url: `https://discourse.ilovefreegle.org/t/${t.slug}/${t.id}`,
-          })),
-          posts: (d.posts || []).slice(0, n).map((pp) => ({
-            topic_id: pp.topic_id, post_number: pp.post_number, username: pp.username,
-            blurb: (pp.blurb || '').slice(0, 200),
-          })),
-        })
+        p('tool', `discourse_search ${a.query.slice(0, 60)}`)
+        return text(await forum.search(a.query, a.limit || 10))
+      } catch (e) {
+        return err(e.message)
+      }
+    },
+    { annotations: { readOnlyHint: true } }
+  )
+
+  const discourse_topic = tool(
+    'discourse_topic',
+    'Read one topic on the volunteer forum: who wrote what, and when. Give the link from the question or the ' +
+      'id from discourse_search. A long topic is read around the post you name, or from the start and at the end ' +
+      'when you name none; `shown` says which posts you were given. Pictures are not included.',
+    {
+      topic: z.string().describe('A forum link such as https://discourse.ilovefreegle.org/t/10398/9, or a topic id'),
+      post: z.number().optional().describe('A post number to read around. A number in the link does the same.'),
+    },
+    async (a) => {
+      try {
+        p('tool', `discourse_topic ${String(a.topic).slice(0, 80)}`)
+        audit({ mod: ctx.modId, modEmail: ctx.modEmail, target: ctx.userId, tool: 'discourse_topic', topic: String(a.topic).slice(0, 200) })
+        return text(await forum.topic(a.topic, a.post || null))
       } catch (e) {
         return err(e.message)
       }
@@ -907,11 +912,14 @@ function buildTools(ctx) {
   // The mail tool is offered only where the mailbox passwords are set, so a run never spends a step on it
   // for nothing.
   const withMail = mailboxesFromEnv().length > 0
+  // Topics are opened only for a person who is asking. The first pass on a referral runs by itself.
+  const withTopics = Boolean(ctx.jwt)
 
   return {
     tools: [
       identify_user, get_user_dump, query_dump, db_query, loki_search, sentry_search,
       discourse_search, code_history_search, git_fixed_already,
+      ...(withTopics ? [discourse_topic] : []),
       ...(withMail ? [support_mail_history] : []),
     ],
     names: [
@@ -924,6 +932,7 @@ function buildTools(ctx) {
       'discourse_search',
       'code_history_search',
       'git_fixed_already',
+      ...(withTopics ? ['discourse_topic'] : []),
       ...(withMail ? ['support_mail_history'] : []),
     ],
     cleanup() {
