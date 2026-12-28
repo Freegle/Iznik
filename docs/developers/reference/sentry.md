@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-08
+last_reviewed: 2026-12-28
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/plugins/sentry.client.ts
@@ -72,6 +72,13 @@ without that evidence is how a real fault gets hidden: do not add one on a hunch
 The environment comes from `sentryEnvironment` in `iznik-nuxt3/config.js`. The store builds of
 the app are made on CircleCI, so `APP_ENV` is read before `CIRCLECI`; otherwise the app in
 members' hands reports itself as `ci`.
+
+## Trace headers
+
+`tracePropagationTargets` in `sentry.client.ts` says which requests carry Sentry's trace headers: ours, but not those to
+`tiles.ilovefreegle.org`. A header on a request to another site makes the browser ask that site for permission first.
+The map server refuses that, so the drawn map would never show, and nothing would be reported because the site falls
+back to the picture tiles. See [Map data](../../ops/runbooks/map-data.md).
 
 ## Working an issue
 

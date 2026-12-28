@@ -104,6 +104,13 @@ are not here: the program's source, from GitHub, and the land cover, which has n
 
 5. Turn it on when you are ready: `scripts/maintenance/freegle-map-file on`.
 
+### When the site keeps to the picture tiles
+
+If the switch is on and `--check` is happy, look at the browser's console. The usual cause is an extra header on the
+request for the map. The browser then asks the map server for permission first (`OPTIONS`), gets a 405, and the site
+falls back without a word. Sentry did this until `tracePropagationTargets` in `iznik-nuxt3/plugins/sentry.client.ts` left
+out `tiles.ilovefreegle.org`. If the map moves to another address, leave that one out too.
+
 ### How it looks, and what it leaves out
 
 The land cover on zoomed-out maps comes from ESA WorldCover, whose licence asks for a credit. That is the
