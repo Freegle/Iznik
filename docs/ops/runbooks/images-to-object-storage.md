@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-11
+last_reviewed: 2026-12-28
 owner: Freegle dev team
 covers:
   - frontend-nginx.conf

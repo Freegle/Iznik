@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-28
 owner: Freegle dev team
 covers:
   - docker-compose.override.edge.yml
@@ -82,7 +82,8 @@ services under the `edge` profile (scale-in-place rather than separate machines)
 - **uploads** - tusd, writing to a local spool that the batch scheduler moves into the
   object store within a minute or two. The front nginx answers a read for an upload
   from the spool, then the object store.
-- **map tiles** - an OSM tile server (PostGIS + renderd), updated weekly: see [Map data](runbooks/map-data.md).
+- **map tiles** - an OSM tile server (PostGIS + renderd), and `map-data`, which hands out the map that browsers
+  draw for themselves. Both are updated weekly: see [Map data](runbooks/map-data.md).
 - **wiki** - MediaWiki with its own MySQL.
 
 There is **no separate edge machine**: `edge` names the Compose profile/role, not a

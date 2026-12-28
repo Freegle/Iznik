@@ -1,0 +1,13 @@
+# Weekly map file: Monday 02:30 UTC, an hour after freegle-map-update.
+# Install: cp this and freegle-map-file.service to /etc/systemd/system/, systemctl
+# daemon-reload, systemctl enable --now freegle-map-file.timer.
+[Unit]
+Description=Freegle map file timer
+
+[Timer]
+OnCalendar=Mon *-*-* 02:30:00 UTC
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
