@@ -1,11 +1,12 @@
 ---
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-28
 owner: Freegle dev team
 covers:
   - claude-agent-sdk/support-agent.js
   - claude-agent-sdk/prompt.js
   - claude-agent-sdk/links.js
   - claude-agent-sdk/tools.js
+  - claude-agent-sdk/forum.js
   - claude-agent-sdk/server.js
   - claude-agent-sdk/auth.js
   - claude-agent-sdk/device-summary.js
@@ -124,8 +125,24 @@ SDK's `Read`/`Grep`/`Glob` confined to the codebase checkout:
 | `loki_search` | multi-pass member-id search (both label eras), or raw LogQL (window capped) |
 | `sentry_search` | recent Sentry issues across the nuxt3/go/capacitor/modtools projects |
 | `discourse_search` | search the community forum (bug reports cite topic numbers) |
+| `discourse_topic` | read one forum topic, from its link or id (see [The forum](#the-forum)) |
 | `code_history_search` / `git_fixed_already` | grep git history to see if an issue is already fixed |
 | `support_mail_history` | the member's past mail with support@ and info@ (see [Past mail with support](#past-mail-with-support)); offered only when the mailbox passwords are set |
+
+### The forum
+
+`forum.js` reads the volunteer forum for both forum tools. It signs in with `SUPPORT_DISCOURSE_KEY`, a key an
+admin makes for one account with the `global:read` scope, so it cannot post, edit or like. In development a
+person's own key in `DISCOURSE_API_KEY` does instead. With neither, both tools say that the forum is not set up.
+
+The answer goes to whoever asked, so the tools return only what every volunteer can read. Private messages
+and topics in a restricted category are left out, or refused, whatever the key could see. The list of
+categories is kept for ten minutes, so one that has just been restricted can show for that long. If the list
+cannot be read, nothing is shown. A search cannot tell a whisper (a note for forum staff) from another
+post, so an account that can see whispers gets topics from a search and no posts.
+
+A read of a topic is in the audit trail. The first pass on a referral, which runs with nobody asking, can
+search the forum but not open topics.
 
 ### Past mail with support
 
@@ -637,7 +654,7 @@ See [deployment-switches.md](deployment-switches.md).
 - **Backend**: `claude-agent-sdk/` — `server.js` (SSE endpoint + CORS + auth gate),
   `support-agent.js` (`query()` orchestration), `run-record.js` (run log, quota, transcript;
   dependency-free so it is unit-tested in CI), `prompt.js` (system prompt + playbook,
-  dependency-free so it is unit-tested in CI), `tools.js`
+  dependency-free so it is unit-tested in CI), `forum.js` (reads the volunteer forum), `tools.js`
   (direct-access tools + guards + audit), `auth.js` (Support/Admin verification),
   `sessions.js` (saved sessions: found, and pruned after a day), `Dockerfile` / `entrypoint.sh`.
 - **Frontend**: `iznik-nuxt3/modtools/components/ModSupportAIAssistant.vue`,
