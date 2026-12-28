@@ -348,4 +348,23 @@ class DonationAskOptOutTest extends TestCase
             'timestamp' => now()->subDay()->setTime(17, 30),
         ]);
     }
+
+    public function test_ask_email_skips_recipient_with_email_level_off(): void
+    {
+        Mail::fake();
+
+        $off = $this->createTestUser();
+        $off->settings = ['simplemail' => User::SIMPLE_MAIL_NONE, 'engagement' => TRUE];
+        $off->save();
+        $this->giveRecentlyReceivedItem($off);
+        $on = $this->createTestUser();
+        $on->settings = ['simplemail' => User::SIMPLE_MAIL_FULL, 'engagement' => TRUE];
+        $on->save();
+        $this->giveRecentlyReceivedItem($on);
+
+        app(DonationService::class)->askForDonations();
+
+        $this->assertFalse(DB::table('users_donations_asks')->where('userid', $off->id)->exists());
+        $this->assertTrue(DB::table('users_donations_asks')->where('userid', $on->id)->exists());
+    }
 }

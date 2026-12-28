@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-13
+last_reviewed: 2026-12-27
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/UnsubscribeService.php
@@ -15,6 +15,8 @@ covers:
   - iznik-batch/tests/Unit/Mail/UnsubscribedNoticeTest.php
   - iznik-batch/resources/views/emails/mjml/session/unsubscribed-notice.blade.php
   - iznik-batch/app/Console/Commands/Mail/TestMailCommand.php
+  - iznik-batch/app/Services/EngageEmailService.php
+  - iznik-batch/tests/Unit/Services/EngagementMailOptOutTest.php
 ---
 
 # Unsubscribing from email
@@ -69,7 +71,7 @@ mailable declares its category with `unsubscribeType()`; both arms of the header
 | `relevant` | matched/suggested posts | `users.relevantallowed = 0` |
 | `chat` | chat message notifications | `settings.notifications.email = false` |
 | `notifications` | ChitChat digest, [notification chase-ups](./notification-chaseup-email.md) | `settings.notificationmails = false` |
-| `engagement` | donation asks, gift-aid chase-ups, re-engagement | `settings.engagement = false` |
+| `engagement` | donation asks, gift-aid chase-ups, birthday appeals, story requests, re-engagement, but not the [notice that mail is about to stop](#the-email-level-in-settings) | `settings.engagement = false` |
 | `all` | everything above | all of the above |
 | `allexceptreplies` | everything above **except `chat`** | all of the above bar chat |
 
@@ -88,6 +90,25 @@ one group would leave the same email arriving from the others.
 reads is worse than none, because the member is told it worked. `settings.engagement` was
 in exactly that state before this was built: the "Encouragement emails" toggle in Settings
 wrote it and nothing read it.
+
+### The email level in Settings
+
+The **Email level** choice (Off, Basic or Standard) is stored as `settings.simplemail`: `None`, `Basic`
+or `Full`. Settings saves that value alone and leaves the individual switches as they were, so a member
+on Off normally still has "Encouragement emails" on and a daily frequency on each community. A sender
+that reads only its own switch will therefore email someone who chose Off.
+
+| Sender | How it honours Off |
+|---|---|
+| Digests, newsletters, matched posts and other roundups | `User::sendOurMails()`, `User::receivingOurMails()`, or the same `simplemail` test in the query |
+| `engagement` mail | `User::wantsEngagementMail()`, or `User::settingsAllowEngagementMail()` for raw settings |
+| "We'll stop sending you emails soon" (`EngageEmailService`) | its own check: this mail ignores the individual switches, but not Off |
+
+Basic also stops "We miss you!", because Settings tells members on Basic that they will not get reminders
+to freegle again.
+
+Chat notifications read only `settings.notifications.email`, so they still go to members on Off.
+The introduction to rippling (`RippleIntroMail`) also ignores Off: it is sent once, about the member's own post.
 
 ### Adding a new mailable
 
