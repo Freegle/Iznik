@@ -1,0 +1,12 @@
+# The weekly file for the map that browsers draw (scripts/maintenance/freegle-map-file). It has
+# no host slot in freegle-maint, because it takes nothing out of service.
+[Unit]
+Description=Freegle map file
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/var/www/FreegleDocker/scripts/maintenance/freegle-map-file
+TimeoutStartSec=2h
