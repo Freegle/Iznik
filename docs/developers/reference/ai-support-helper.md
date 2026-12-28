@@ -76,6 +76,15 @@ sequenceDiagram
 
 One `query()` code path serves both auth modes (see below); everything else is identical.
 
+**Packages are pinned.** The image installs what `claude-agent-sdk/package-lock.json` lists, so a rebuild changes
+only our own code. Take care with `mysql2`. The live database user logs in with `caching_sha2_password`. Once the
+database has checked its password it remembers it until it restarts or its accounts are reloaded, and until then
+any version can log in. When it does not remember, the driver has to fetch the database's public key. Version
+3.24.6 does. Version 3.27.0 refuses on a connection without TLS, unless `allowPublicKeyRetrieval` or
+`serverPublicKey` is set where `tools.js` makes the pool. So a newer version can pass a check today and stop
+working after the next database restart. The container still says it is healthy, and only the answers show that
+every database lookup failed.
+
 ## Claude auth: three modes, one code path
 
 `driverMode()` (in `auth.js`) picks the mode from the environment:
