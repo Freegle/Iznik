@@ -339,4 +339,54 @@ class EngageEmailsCommandTest extends TestCase
         $updated = DB::table('engage_mails')->where('id', $engageMail->id)->value('shown');
         $this->assertSame(1, (int) $updated);
     }
+
+    // ── Email level (Settings) ───────────────────────────────────────────────
+
+    /** @return array{at_risk_sent: int, inactive_sent: int} */
+    private function engageMembersAtEmailLevel(string $level): array
+    {
+        $settings = ['simplemail' => $level, 'engagement' => true];
+
+        $inactive = $this->createUserWithGroupMembership(['settings' => $settings]);
+        DB::table('users')->where('id', $inactive->id)->update([
+            'relevantallowed' => 1,
+            'engagement' => EngageEmailService::ENGAGEMENT_INACTIVE,
+        ]);
+
+        $atRisk = $this->createUserWithGroupMembership(['settings' => $settings]);
+        $this->setLastAccess($atRisk->id, $this->atRiskDate());
+
+        $this->createEngageMail(EngageEmailService::ENGAGEMENT_INACTIVE, 'missing');
+        $this->createEngageMail(EngageEmailService::ENGAGEMENT_AT_RISK, 'inactive');
+
+        return (new EngageEmailService())->processEngageEmails(false);
+    }
+
+    public function test_sends_neither_mail_when_email_level_is_off(): void
+    {
+        $this->assertSame(
+            ['at_risk_sent' => 0, 'inactive_sent' => 0],
+            $this->engageMembersAtEmailLevel(User::SIMPLE_MAIL_NONE)
+        );
+    }
+
+    /**
+     * Settings tells Basic members they get no reminders to freegle again. The notice that
+     * their mail is about to stop still goes, because they do get a daily digest.
+     */
+    public function test_basic_email_level_gets_only_the_at_risk_mail(): void
+    {
+        $this->assertSame(
+            ['at_risk_sent' => 1, 'inactive_sent' => 0],
+            $this->engageMembersAtEmailLevel(User::SIMPLE_MAIL_BASIC)
+        );
+    }
+
+    public function test_standard_email_level_gets_both_mails(): void
+    {
+        $this->assertSame(
+            ['at_risk_sent' => 1, 'inactive_sent' => 1],
+            $this->engageMembersAtEmailLevel(User::SIMPLE_MAIL_FULL)
+        );
+    }
 }

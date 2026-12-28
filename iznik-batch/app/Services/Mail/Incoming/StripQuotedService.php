@@ -19,6 +19,10 @@ class StripQuotedService
         // Convert unicode non-breaking spaces to ascii spaces.
         $textbody = str_replace("\xc2\xa0", "\x20", $textbody);
 
+        // Before the marks go, because they show which lines are quoted.
+        $reply = $this->aboveQuotedEmails($textbody);
+        $textbody = $reply ?? $textbody;
+
         // Remove basic quoting (lines starting with > or |).
         $textbody = trim(preg_replace('#(^(>|\|).*(\n|$))+#mi', '', $textbody));
 
@@ -73,8 +77,8 @@ class StripQuotedService
             $textbody = substr($textbody, 0, $m[0][1]);
         }
 
-        // Gmail-style "On ... wrote:" pattern (assumes top-posting).
-        if (preg_match('/(.*)^\s*On.*?wrote\:(\s*)/ms', $textbody, $matches)) {
+        // Any other "On ... wrote:" (assumes top-posting).
+        if ($reply === null && preg_match('/(.*)^\s*On.*?wrote\:(\s*)/ms', $textbody, $matches)) {
             $textbody = $matches[1];
         }
 
@@ -139,6 +143,47 @@ class StripQuotedService
 
         // Strip trailing underscores and dashes from quoting artifacts.
         return trim($textbody, " \t\n\r\0\x0B_-");
+    }
+
+    /**
+     * What they wrote, without the emails they are replying to, or null when it shows no sign of those.
+     *
+     * A reply to a reply has an "On <date>, <somebody> wrote:" for each email in it. AOL, Yahoo and Apple Mail do not
+     * always mark the lines under them as quoted, so to cut at any but the first leaves an earlier email, and
+     * somebody's address, in the message.
+     */
+    private function aboveQuotedEmails(string $textbody): ?string
+    {
+        // On lines of its own: up to three, none of them blank or the start of another. It starts with the date,
+        // the time and a comma, which tells it from a sentence such as "On 3 Jan 2027 at 10:00 I am free".
+        $alone = '[ \t]*On [^\n<]{0,40}\b20\d\d\b[^\n<]{0,8}\b\d?\d[:.]\d\d[^\n,]{0,14},[^\n]*?'
+            .'(?:\n(?!\s*\n|\s*On\b)[^\n]*?){0,2}?\bwrote:[ \t\r]*$';
+        // Anywhere in a line that is not marked as quoted, because some clients put the whole email on one line. An
+        // address before "wrote:" is enough to know it by. It starts at the last "On" before the address.
+        $withAddress = '(?![ \t]*>)[^\n]*?\KOn (?:(?!\bOn )[^\n<]){0,160}<[^<>\n]+@[^<>\n]+>\s*wrote:';
+
+        if (! preg_match_all("/^(?:$alone|$withAddress)/m", $textbody, $matches, PREG_OFFSET_CAPTURE)) {
+            return null;
+        }
+
+        $theirs = '';
+        $from = 0;
+        $last = count($matches[0]) - 1;
+        foreach ($matches[0] as $i => [$header, $at]) {
+            $before = $theirs.substr($textbody, $from, $at - $from);
+            $after = substr($textbody, $at + strlen($header));
+
+            // A client that marks what it quotes: other lines between two quotes are theirs. Otherwise nothing tells
+            // the lines below from theirs, and they are all taken to be quoted.
+            if ($i === $last || ! str_starts_with(ltrim($after), '>')) {
+                return trim($before) !== '' ? $before : null;
+            }
+
+            $theirs = $before;
+            $from = $at + strlen($header);
+        }
+
+        return null;
     }
 
     /**

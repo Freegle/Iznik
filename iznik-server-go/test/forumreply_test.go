@@ -1996,3 +1996,156 @@ func TestForumReplyAPostCanNeverHaveTwoReplies(t *testing.T) {
 		assert.Error(t, add(kind), "a second "+kind+" for one post could be sent as well as the first")
 	}
 }
+
+// ---- Answering a fault ----
+
+func newFaultFixture(t *testing.T, over map[string]interface{}, highest int) *sendFixture {
+	kind := map[string]interface{}{"kind": "Fault", "quote": "", "suggestion": frFaultText}
+	for k, v := range over {
+		kind[k] = v
+	}
+	return newSendFixture(t, kind, highest)
+}
+
+func (s *sendFixture) reply(t *testing.T, over map[string]interface{}) (int, map[string]interface{}, string) {
+	body := map[string]interface{}{"action": "Reply", "text": "@Some_Poster the merge was refused because one account is a moderator."}
+	for k, v := range over {
+		body[k] = v
+	}
+	return s.send(t, body)
+}
+
+func TestForumReplyAnswerToAFaultIsPostedAndTheFaultIsDone(t *testing.T) {
+	s := newFaultFixture(t, nil, 3)
+
+	code, body, raw := s.reply(t, nil)
+	require.Equal(t, 200, code, raw)
+	assert.Equal(t, true, body["sent"], raw)
+	require.Equal(t, 1, s.f.postedCount())
+	p := s.f.postedAt(0)
+	assert.Equal(t, "@Some_Poster the merge was refused because one account is a moderator.", p.body["raw"], "a fault has no quote to carry")
+	assert.EqualValues(t, 3, p.body["reply_to_post_number"])
+	assert.Equal(t, frHelperKey, p.apiKey)
+
+	r := frRow(t, s.id)
+	assert.Equal(t, "Done", r["status"], "the helper does not raise a fault that is Done again")
+	assert.Equal(t, "@Some_Poster the merge was refused because one account is a moderator.", *r["reply"].(*string))
+	assert.EqualValues(t, body["forumpostid"], *r["forumpostid"].(*uint64))
+	assert.EqualValues(t, s.userID, *r["decidedby"].(*uint64))
+
+	code, _, raw = s.reply(t, nil)
+	assert.Equal(t, 409, code)
+	assert.Contains(t, raw, "Already dealt with by")
+	assert.Equal(t, 1, s.f.postedCount(), "it cannot be posted twice")
+}
+
+func TestForumReplyAnswerToAFaultKeepsTheTextRulesAndNeverPostsTheQuestion(t *testing.T) {
+	s := newFaultFixture(t, nil, 3)
+	for _, text := range []string{"", "   ", "Write to pat@example.com about it.", "@Somebody_Else can you look?"} {
+		code, body, raw := s.reply(t, map[string]interface{}{"text": text, "force": true})
+		require.Equal(t, 200, code, raw)
+		assert.Equal(t, false, body["sent"], raw)
+		assert.Equal(t, "text-refused", body["reason"], text)
+	}
+	assert.Equal(t, 0, s.f.postedCount())
+	assert.Equal(t, "Pending", frRow(t, s.id)["status"])
+}
+
+func TestForumReplyAnswerIsOnlyForAFault(t *testing.T) {
+	s := newSendFixture(t, nil, 3)
+	code, _, raw := s.reply(t, nil)
+	assert.Equal(t, 400, code, raw)
+	assert.Equal(t, 0, s.f.postedCount())
+	assert.Equal(t, "Pending", frRow(t, s.id)["status"])
+}
+
+func TestForumReplyAnswerToAFaultInAQuietTopicNeedsForce(t *testing.T) {
+	s := newFaultFixture(t, map[string]interface{}{"created_at": time.Now().Add(-100 * time.Hour)}, 5)
+	s.f.editTopic(s.topic, func(tp *fakeTopic) { tp.lastPosted = time.Now().Add(-90 * time.Hour) })
+
+	_, body, raw := s.reply(t, nil)
+	assert.Equal(t, "quiet", body["reason"], raw)
+
+	// Going ahead over the quiet does not hide that there are posts the volunteer has not been told of.
+	_, body, raw = s.reply(t, map[string]interface{}{"force": true})
+	assert.Equal(t, "overtaken", body["reason"], raw)
+	assert.EqualValues(t, 2, body["newposts"])
+	assert.Equal(t, 0, s.f.postedCount())
+
+	_, body, raw = s.reply(t, map[string]interface{}{"force": true, "newposts": 2})
+	assert.Equal(t, true, body["sent"], raw)
+	assert.Equal(t, 1, s.f.postedCount())
+	assert.Equal(t, "Done", frRow(t, s.id)["status"])
+}
+
+func TestForumReplyAnswerToAFaultIsRefusedWhenTheTopicIsClosed(t *testing.T) {
+	s := newFaultFixture(t, nil, 3)
+	s.f.editTopic(s.topic, func(tp *fakeTopic) { tp.closed = true })
+	_, body, raw := s.reply(t, map[string]interface{}{"force": true})
+	assert.Equal(t, "closed", body["reason"], raw)
+	assert.Equal(t, 0, s.f.postedCount())
+}
+
+func TestForumReplyAnswerToAFaultThatArrivedUnconfirmedIsNotPostedAgain(t *testing.T) {
+	s := newFaultFixture(t, nil, 3)
+	s.f.setMode("drop")
+	_, body, raw := s.reply(t, nil)
+	assert.Equal(t, "unconfirmed", body["reason"], raw)
+	assert.Equal(t, "Sending", frRow(t, s.id)["status"])
+
+	database.DBConn.Exec("UPDATE forum_reply_suggestions SET decided_at = ? WHERE id = ?", time.Now().Add(-2*time.Minute), s.id)
+	s.f.setMode("ok")
+	_, body, raw = s.reply(t, nil)
+	assert.Equal(t, true, body["recovered"], raw)
+	assert.Equal(t, 1, s.f.postedCount(), "no second post")
+	assert.Equal(t, "Done", frRow(t, s.id)["status"])
+}
+
+func TestForumReplyAnswerToAFaultHeldForApprovalIsDone(t *testing.T) {
+	s := newFaultFixture(t, nil, 3)
+	s.f.setMode("queue")
+	_, body, raw := s.reply(t, nil)
+	assert.Equal(t, true, body["queued"], raw)
+	r := frRow(t, s.id)
+	assert.Equal(t, "Done", r["status"])
+	assert.Contains(t, *r["statusreason"].(*string), "moderator to approve")
+}
+
+func TestForumReplyAnswerIsNotCreditedWithAReplyTheForumHadHeld(t *testing.T) {
+	s := newFaultFixture(t, nil, 3)
+	frUnconfirmed(t, s, nil)
+	// A reply sent to the same topic earlier was held for approval, so its row has no post id. It has just been approved.
+	_, otherPost := frIDs()
+	held := frInsert(t, s.topic, otherPost, "Sent", map[string]interface{}{"postnumber": 2, "lastpostnumber": 3,
+		"decided_at": time.Now().Add(-time.Hour), "decidedby": s.userID, "reply": "Held for approval."})
+	s.f.setPosts(s.topic, []fakePost{{ID: 99, Username: frHelper, Number: 4,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}})
+
+	_, body, raw := s.reply(t, nil)
+	assert.Equal(t, false, body["sent"], raw)
+	assert.Equal(t, "unconfirmed", body["reason"], raw)
+	assert.Zero(t, s.f.postedCount())
+	assert.Equal(t, "Sending", frRow(t, s.id)["status"])
+
+	// Once that reply is known to be the post, the fault's own can be told apart.
+	database.DBConn.Exec("UPDATE forum_reply_suggestions SET forumpostid = 99 WHERE id = ?", held)
+	s.f.setPosts(s.topic, []fakePost{
+		{ID: 99, Username: frHelper, Number: 4, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		{ID: 100, Username: frHelper, Number: 5, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}})
+	_, body, raw = s.reply(t, nil)
+	assert.Equal(t, true, body["recovered"], raw)
+	assert.EqualValues(t, 100, body["forumpostid"])
+	assert.Equal(t, "Done", frRow(t, s.id)["status"])
+}
+
+func TestForumReplyAnswerToAnOldFaultWhenTheTopicCannotBeChecked(t *testing.T) {
+	s := newFaultFixture(t, map[string]interface{}{"created_at": time.Now().Add(-100 * time.Hour)}, 3)
+	s.f.failTopic(true)
+	_, body, raw := s.reply(t, nil)
+	assert.Equal(t, "unchecked", body["reason"], raw)
+	assert.Equal(t, 0, s.f.postedCount())
+
+	_, body, raw = s.reply(t, map[string]interface{}{"force": true})
+	assert.Equal(t, true, body["sent"], raw)
+	assert.Equal(t, 1, s.f.postedCount())
+}
