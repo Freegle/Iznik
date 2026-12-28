@@ -52,8 +52,9 @@ file here, from OpenStreetMap's data for Britain and Ireland:
    different tiles as the last one, and has ten places from Lerwick to Penzance on it. If anything is wrong the old
    map stays in use. The one before is always kept.
 
-That takes about half an hour, 6 processors, 9 GB of memory and 20 GB of disk while it runs. It gives way
-to everything else on the host, and does not start when there is too little memory or disk to spare.
+That takes about an hour, half of it fetching, with 6 processors, 10 GB of memory and 20 GB of disk. It may use up
+to 12 GB of memory. It gives way to everything else on the host. It does not start when there is too little disk to
+spare, and it waits up to two hours for 14 GB of memory to be free. The Cron Jobs tab says when it had to wait.
 Between runs it keeps two maps, about 6 GB, in `/var/lib/freegle-map`, and about 2.3 GB of what they are made
 from in `/var/lib/freegle-map-build`.
 
@@ -92,7 +93,7 @@ are not here: the program's source, from GitHub, and the land cover, which has n
    }
    ```
 
-4. Install the timer:
+4. Install the timer. Do this again when either file changes, because the host has its own copy:
 
    ```bash
    cp scripts/maintenance/systemd/freegle-map-file.* /etc/systemd/system/

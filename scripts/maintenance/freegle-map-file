@@ -9,7 +9,8 @@
 #   freegle-map-file --check    only say what is in use, how old it is and whether the site can get it
 #
 # The file is made here from OpenStreetMap's data, as Geofabrik packs it for Britain and Ireland, by the
-# program in map-build/. It takes about 25 minutes, 6 processors, 9 GB of memory and 20 GB of disk while it runs.
+# program in map-build/. It takes about an hour, half of it fetching, with 6 processors, 10 GB of memory (12 at the
+# most) and 20 GB of disk. It waits up to two hours for enough memory to be free.
 # It is checked before it is used, and the one before stays in use if anything is wrong with it.
 # The container map-data hands out its tiles. current.json tells the site which file to use:
 # with no map in it, or no current.json, the site uses the picture tiles.
@@ -40,7 +41,11 @@ MAP_ZOOM=15
 # go-pmtiles 1.31.2, BSD-3-Clause. The same as map-data in docker-compose.yml.
 MAP_TOOL="${MAP_TOOL:-protomaps/go-pmtiles@sha256:06574f01f55a78f78f887bc7ebf729a5c093c0d6e17d9876300cfcb0758b59d3}"
 MAP_MIN_FREE_GB="${MAP_MIN_FREE_GB:-30}"
-MAP_MIN_MEMORY_GB="${MAP_MIN_MEMORY_GB:-12}"
+# What has to be free before the program that makes the map starts: the 12 GB it may use, and some to spare. When
+# there is less, it waits for a quieter time, so that one busy hour does not cost a week. It has fetched everything by
+# about 03:00, so two hours has it done before the morning's work starts.
+MAP_MIN_MEMORY_GB="${MAP_MIN_MEMORY_GB:-14}"
+MAP_WAIT_MINUTES="${MAP_WAIT_MINUTES:-120}"
 MAP_BUILD_NAME="${MAP_BUILD_NAME:-freegle-map-build}"
 # Places whose name must be in the tile they are in, from one end of the map to the other.
 MAP_PLACES="Lerwick:60.155:-1.145 Stornoway:58.209:-6.387 Inverness:57.478:-4.225 Belfast:54.597:-5.930
@@ -91,9 +96,24 @@ fetch() {  # <address> <days it stays good for>
   fi
 }
 
+# Waits until there is enough memory to spare. Says how much there is when it gives up, or nothing.
+wait_for_memory() {
+  local free waited=0
+  while true; do
+    free=$(awk '/^MemAvailable/{print int($2/1048576)}' /proc/meminfo)
+    if [ "$free" -ge "$MAP_MIN_MEMORY_GB" ]; then
+      [ "$waited" = 0 ] || echo "$(date -u +%H:%M) Started after waiting about ${waited} minutes for memory." >> "$LOG"
+      return
+    fi
+    [ "$waited" -lt "$MAP_WAIT_MINUTES" ] || { echo "there is only ${free} GB of memory to spare"; return; }
+    [ "$waited" -gt 0 ] || echo "$(date -u +%H:%M) Waiting: ${free} GB of memory to spare, and it needs ${MAP_MIN_MEMORY_GB}." | tee -a "$LOG" >&2
+    sleep 300; waited=$(( waited + 5 ))
+  done
+}
+
 # Makes <file> in MAP_FILE_DIR from the OpenStreetMap data at <address>. Says what went wrong, or nothing.
 build() {  # <file> <address>
-  local sources="$MAP_WORK_DIR/sources" osm image one
+  local sources="$MAP_WORK_DIR/sources" osm image one short
   # Named after what it is made from, so that a change to it is picked up.
   image="freegle-map-build:$(sha256sum "$HERE/map-build/Dockerfile" | cut -c1-12)"
   docker image inspect "$image" > /dev/null 2>&1 || docker build -q -t "$image" "$HERE/map-build" >> "$LOG" 2>&1 \
@@ -114,10 +134,12 @@ build() {  # <file> <address>
     || { echo "OpenStreetMap's data could not be fetched"; return; }
   [ "$(curl -fsSL -m 60 --retry 3 "$2.md5" 2>> "$LOG" | cut -d' ' -f1)" = "$(md5sum "$osm" | cut -d' ' -f1)" ] \
     || { echo "OpenStreetMap's data did not arrive whole"; return; }
+  short=$(wait_for_memory)
+  [ -z "$short" ] || { echo "$short"; return; }
   # Everything else on the host comes first. Where each point is has to be kept in memory: on disk, this is many
-  # times slower. The program may use 8 GB of the 10 for itself (map-build/Dockerfile).
+  # times slower. The program may use 9 GB of the 12 for itself (map-build/Dockerfile).
   docker run --rm --name "$MAP_BUILD_NAME" --user "$(id -u):$(id -g)" --network none \
-    --cpus 6 --cpu-shares 128 --memory 10g --memory-swap 10g --oom-score-adj 1000 \
+    --cpus 6 --cpu-shares 128 --memory 12g --memory-swap 12g --oom-score-adj 1000 \
     -v "$MAP_WORK_DIR:/tiles/data" -v "$MAP_FILE_DIR:/out" "$image" \
     --area=region --bounds="$MAP_BOX" --maxzoom="$MAP_ZOOM" --output="/out/$1" --force \
     --tmpdir=data/building --nodemap-type=sparsearray --nodemap-storage=ram --storage=mmap >> "$LOG" 2>&1 \
@@ -190,8 +212,6 @@ if [ "${1:-}" != --check ]; then
       free=$(df --output=avail -BG "$dir" | tail -1 | tr -dc 0-9)
       [ "$free" -ge "$MAP_MIN_FREE_GB" ] || finish failure "There is only ${free} GB of disk left, so no new map was made."
     done
-    free=$(awk '/^MemAvailable/{print int($2/1048576)}' /proc/meminfo)
-    [ "$free" -ge "$MAP_MIN_MEMORY_GB" ] || finish failure "There is only ${free} GB of memory to spare, so no new map was made."
     trap 'clear_up; rm -f "$LOG"' EXIT
     trap 'finish failure "Stopped part way. The map in use has not changed."' TERM INT
     part="part-$day.pmtiles"
