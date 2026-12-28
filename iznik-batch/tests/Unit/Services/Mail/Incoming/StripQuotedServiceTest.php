@@ -89,6 +89,8 @@ class StripQuotedServiceTest extends TestCase
             'then the header at once' => ["On Monday 28th I can come at 3.\nIs that ok?", "\n".$header],
             'then a header over two lines' => ['On Monday 28th I can come at 3.', "\n".$wrapped],
             'then what somebody wrote' => ["Thanks!\nOn Saturday at 10 I can collect.\nMy partner wrote: can we have the table too?", "\n\n".$header],
+            'then what somebody wrote, on the next line' => ["Hi\nOn 3 Jan 2027 I am free.\nMy son wrote:\nhe can lift it", "\n\n".$header],
+            'on one line with the header' => ['Yes. On Monday I can come at 3.', ' '.$header],
             'in the middle' => ["Hello\nOn the 28th we are away.\nOn the 29th we are not.", "\n\n".$header],
         ];
     }
@@ -102,6 +104,15 @@ class StripQuotedServiceTest extends TestCase
         $this->assertEquals('Yes, still available Collection after 5pm please', $this->words($this->service->strip($input)));
     }
 
+    /** The header of an email inside a marked quote is not where the quote starts. */
+    public function test_strips_a_quote_that_has_another_inside_it(): void
+    {
+        $input = "Sure, 6pm\n\nOn Mon, Dec 28, 9:00 AM, Pat <pat@example.com> wrote:\n> Is it there?\n"
+            ."> On Sun, 27 Dec 2026 at 08:00, Alex <alex@example.com> wrote:\n>> A chair";
+
+        $this->assertEquals('Sure, 6pm', $this->service->strip($input));
+    }
+
     #[DataProvider('repliesOnOneLine')]
     public function test_strips_a_header_that_runs_on_after_the_reply(string $reply, string $header): void
     {
@@ -113,6 +124,7 @@ class StripQuotedServiceTest extends TestCase
         return [
             'after spaces' => ['Happy to collect from outside.', '   On Friday, 17 July 2026 at 19:16:08 BST, alex on Freegle <notify-1-2@users.ilovefreegle.org> wrote:'],
             'after nothing' => ['Kindest regards, Pat', 'On Monday, 26 October 2026 at 11:35:09 GMT, alex on Freegle <notify-1-2@users.ilovefreegle.org> wrote:'],
+            'no year' => ['See you then', ' On 28 Dec at 09:00, alex <alex@example.com> wrote:'],
             'date first' => ['We will leave it in the porch Pat', ' On 16 Aug 2026, at 14:15, alex <alex@example.com> wrote:'],
         ];
     }

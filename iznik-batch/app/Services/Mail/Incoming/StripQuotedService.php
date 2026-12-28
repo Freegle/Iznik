@@ -154,14 +154,15 @@ class StripQuotedService
      */
     private function aboveQuotedEmails(string $textbody): ?string
     {
-        // The year is always near the start, which a sentence such as "On Monday I can come" does not have.
-        $date = 'On [^\n<]{0,40}\b20\d\d\b';
-        // On lines of its own: up to three, none of them blank or the start of another.
-        $alone = '^[ \t]*'.$date.'[^\n]*?(?:\n(?!\s*\n|\s*On\b)[^\n]*?){0,2}?\bwrote:[ \t\r]*$';
-        // Run on after what they wrote, by a client that puts it all on one line. Only with an address.
-        $runOn = $date.'[^\n<]{0,120}<[^<>\n]+@[^<>\n]+>\s*wrote:';
+        // On lines of its own: up to three, none of them blank or the start of another. It starts with the date and
+        // the time, which tells it from a sentence such as "On 3 Jan 2027 I am free".
+        $alone = '[ \t]*On [^\n<]{0,40}\b20\d\d\b[^\n<]{0,8}\b\d?\d[:.]\d\d[^\n]*?'
+            .'(?:\n(?!\s*\n|\s*On\b)[^\n]*?){0,2}?\bwrote:[ \t\r]*$';
+        // Anywhere in a line that is not marked as quoted, because some clients put the whole email on one line. An
+        // address before "wrote:" is enough to know it by. It starts at the last "On" before the address.
+        $withAddress = '(?![ \t]*>)[^\n]*?\KOn (?:(?!\bOn )[^\n<]){0,160}<[^<>\n]+@[^<>\n]+>\s*wrote:';
 
-        if (! preg_match_all("/$alone|$runOn/m", $textbody, $matches, PREG_OFFSET_CAPTURE)) {
+        if (! preg_match_all("/^(?:$alone|$withAddress)/m", $textbody, $matches, PREG_OFFSET_CAPTURE)) {
             return null;
         }
 
