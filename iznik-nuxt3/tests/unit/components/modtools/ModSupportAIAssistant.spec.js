@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { h, nextTick } from 'vue'
 import ModSupportAIAssistant from '~/modtools/components/ModSupportAIAssistant.vue'
 
 // Mock the marked library
@@ -110,9 +110,10 @@ describe('ModSupportAIAssistant', () => {
     vi.clearAllMocks()
   })
 
-  function mountComponent(props = {}) {
+  function mountComponent(props = {}, slots = {}) {
     return mount(ModSupportAIAssistant, {
       props: { ...props },
+      slots,
       global: {
         stubs: {
           'b-modal': {
@@ -338,6 +339,20 @@ describe('ModSupportAIAssistant', () => {
       await wrapper.vm.submitQuery()
       expect(asked()).toHaveLength(0)
     })
+  })
+
+  it('lets the page add something under each answer, given its markdown, and not under a question', async () => {
+    mockFetch.mockResolvedValue(
+      sseResponse([{ type: 'result', analysis: '**Suggested reply**' }])
+    )
+    const wrapper = mountComponent(
+      { question: { text: 'Why?' } },
+      { answer: ({ text }) => h('i', text) }
+    )
+    await flushPromises()
+    expect(wrapper.findAll('i').map((i) => i.text())).toEqual([
+      '**Suggested reply**',
+    ])
   })
 
   describe('user search', () => {

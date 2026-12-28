@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-27
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/settings/**
@@ -210,12 +210,16 @@ Send.** Suggestions are kept for a month and then removed. A blue number beside 
 says how many are waiting.
 
 It also points out **faults**. When somebody reports something going wrong and nobody has taken it up,
-a card marked "Fault to look into" appears. It is private and is never posted. It holds a question for
+a card marked "Fault to look into" appears. It is private, and its question is never posted. The question is for
 the AI Support Helper:
 
 - **Ask the AI Support Helper** asks the question and shows you the answer in a pop-up. Read the question
   through first: you can change it on the card. You can ask more there, or refer it to the Geeks. If you close the
   pop-up, the same button takes you back to it.
+- **Edit and post** is in the pop-up, under an answer that suggests a reply. It opens the reply in a box, tagged for the
+  person who posted. Change what you like, and take out anything about a member that other volunteers do not need to
+  know. **Post to Discourse** posts it as the helper's account, with the same checks as Send below. That also marks the
+  fault as done. If nobody has posted in the topic for two days you are told, and can use **Send anyway**.
 - **Done** says it has been dealt with, for instance because you have the answer or have passed it to
   the Geeks. **Discard** is for something that is not a fault. The helper does not raise the same one
   again after either, and the card goes from the list straight away.

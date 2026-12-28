@@ -4392,9 +4392,9 @@ type getSupportAIRunParams struct {
 //	403: errorResponse
 
 // swagger:route PATCH /forumreply forumreply decideForumReplySuggestion
-// Send or discard a suggested forum reply, or mark a fault as done
+// Send or discard a suggested forum reply, or answer a fault or mark it as done
 //
-// Send checks the text and the topic again, then posts to the forum as the helper account; Discard drops the suggestion; Done says a fault has been dealt with. A fault is never posted. Support/Admin only.
+// Send checks the text and the topic again, then posts to the forum as the helper account; Discard drops the suggestion; Reply answers a fault with the volunteer's own text, through the same checks, and marks it Done; Done says a fault has been dealt with. A fault's own text is never posted. Support/Admin only.
 //
 // security:
 // - BearerAuth: []
