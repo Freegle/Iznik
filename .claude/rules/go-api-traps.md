@@ -319,9 +319,9 @@ fresh statement.
 Two forms gave the right rows and no sign of what they cost, and between them took over 10% of the main
 database's time until 2026-12-29.
 
-- **`FORCE INDEX (position)` with no condition on `position`.** MySQL does not complain. It drops the index and,
-  as the others are ruled out, reads the whole table. The pinned-alerts part of the ChitChat feed read
-  157,000 rows this way to find one.
+- **`FORCE INDEX (position)` with no condition on `position`.** MySQL does not complain. It cannot use the
+  index, and because forcing it rules out the others, it reads the whole table. The pinned-alerts part of the
+  ChitChat feed read 157,000 rows this way to find one.
 - **`ORDER BY id DESC LIMIT 1` in a subquery that runs for each row.** With `WHERE chatid = chat_rooms.id` and an
   index on `(chatid, id)`, MySQL still reads every message in the chat and sorts them. It walks the index
   backwards only when the order names both columns, `ORDER BY chatid DESC, id DESC`, and that index is forced.
