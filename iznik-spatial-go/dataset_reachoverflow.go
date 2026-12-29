@@ -550,12 +550,12 @@ func (d *ReachOverflowDataset) Containing(idx *Index, lng, lat float64) (in []in
 	return containingRings(idx, lng, lat, "")
 }
 
-// containingRings tests the point against each ring whose box holds it, and that meets the extra condition on
-// items i. It reads only the id and the grid, not the whole item as QueryBBox does, because there can be
-// thousands.
-func containingRings(idx *Index, lng, lat float64, and string) (in []int64, partial []int64, err error) {
+// containingRings tests the point against each ring whose box holds it. extra is added to the query's WHERE to
+// narrow the rings down; the item is i. It reads only the id and the grid, not the whole item as QueryBBox does,
+// because there can be thousands.
+func containingRings(idx *Index, lng, lat float64, extra string) (in []int64, partial []int64, err error) {
 	rows, err := idx.db.Query(`SELECT i.extid, i.wkb FROM items_rtree r JOIN items i ON r.id = i.id
-		WHERE r.max_lng >= ? AND r.min_lng <= ? AND r.max_lat >= ? AND r.min_lat <= ? AND i.wkb IS NOT NULL`+and,
+		WHERE r.max_lng >= ? AND r.min_lng <= ? AND r.max_lat >= ? AND r.min_lat <= ? AND i.wkb IS NOT NULL`+extra,
 		lng, lng, lat, lat)
 	if err != nil {
 		return nil, nil, err
@@ -568,6 +568,7 @@ func containingRings(idx *Index, lng, lat float64, and string) (in []int64, part
 		if err := rows.Scan(&extid, &grid); err != nil {
 			return nil, nil, err
 		}
+		// The raster shares grid's memory, which is only good until the next row, so it must not be kept.
 		raster, err := DeserializeRaster(grid)
 		if err != nil {
 			// Corrupt blob: hand it to the exact test rather than guessing.
