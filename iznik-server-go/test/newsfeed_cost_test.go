@@ -29,13 +29,15 @@ func feedRowsRead(t *testing.T, token string, distance string) (rows uint64) {
 func TestFeedDoesNotReadPostsItCannotShow(t *testing.T) {
 	prefix := uniquePrefix("feedcost")
 	userID, token := CreateFullTestUser(t, prefix)
-	CreateTestNewsfeedWithType(t, userID, 55.9533, -3.1883, "Hello "+prefix, "Message", 0)
-
+	// More than the feed holds, so that nothing older can be in it.
+	for i := 0; i < 110; i++ {
+		CreateTestNewsfeedWithType(t, userID, 55.9533, -3.1883, fmt.Sprintf("New %s %d", prefix, i), "Message", 1)
+	}
 	near, everywhere := feedRowsRead(t, token, "nearby"), feedRowsRead(t, token, "anywhere")
 
-	// In London, far from the member, and older than the feed goes back.
+	// Far from the member, and older.
 	for i := 0; i < 300; i++ {
-		CreateTestNewsfeedWithType(t, userID, 51.5074, -0.1278, fmt.Sprintf("Old %s %d", prefix, i), "Message", 400*24)
+		CreateTestNewsfeedWithType(t, userID, 51.5074, -0.1278, fmt.Sprintf("Old %s %d", prefix, i), "Message", 300*24)
 	}
 
 	assert.Less(t, feedRowsRead(t, token, "nearby"), near+100)

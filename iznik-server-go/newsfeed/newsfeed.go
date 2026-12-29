@@ -446,8 +446,8 @@ func getFeed(myid uint64, gotDistance bool, distance uint64, minutes uint64, all
 			utils.NEWSFEED_EVENTS_PER_FEED, area, events, leafArgs, here)
 
 		// Alerts in the member's ALERT box, capped in the same way because Community News posts here. A
-		// ChitChat mod who asked for all newsletters gets them without the box or the cap. The few alerts there
-		// are get found by date: by place, every post anybody ever made in the box was read first.
+		// ChitChat mod who asked for all newsletters gets them without the box or the cap. They are looked up by
+		// date because there are so few: looking them up by place read every post ever made in the box.
 		if allNewsletters {
 			q.add("timestamp", "newsfeed.type = ?", "pinned DESC, newsfeed.timestamp DESC", alertsPerFeed, alerts)
 		} else {
@@ -1658,8 +1658,8 @@ type feedQuery struct {
 }
 
 // add adds a part: the posts that meet where, found through the named index. The index is forced, so where must
-// have a condition that it can use: without one MySQL reads the whole table, saying nothing. args are for where
-// and then order.
+// have a condition that can use it. Without one, MySQL silently reads the whole table. args are for where and
+// then order.
 func (q *feedQuery) add(index string, where string, order string, limit int, args ...[]interface{}) {
 	q.parts = append(q.parts, "(SELECT newsfeed.id, newsfeed.userid, "+
 		"(CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, pinned, newsfeed.timestamp, "+
