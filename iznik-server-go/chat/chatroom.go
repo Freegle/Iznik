@@ -2269,13 +2269,13 @@ func ChatRoomListFrom(idlist string) string {
 		"LEFT JOIN groups_images i3 ON i3.id = (SELECT id FROM groups_images WHERE groupid = chat_rooms.groupid ORDER BY id DESC LIMIT 1) " +
 		"LEFT JOIN chat_messages ON chat_messages.id = " + newestMessageInRoom(deliverableSQL) +
 		"LEFT JOIN messages ON messages.id = chat_messages.refmsgid " +
-		// The trailing `OR userid = ?` still lets the sender see their own message in the snippet,
+		// The trailing `OR cm.userid = ?` still lets the sender see their own message in the snippet,
 		// matching FetchChatMessages.
 		"LEFT JOIN chat_messages rcm ON rcm.id = " + newestMessageInRoom(deliverableSQL+" OR cm.userid = ?") +
 		"WHERE chat_rooms.id IN " + idlist
 }
 
-// deliverableSQL is whether the viewer may see the chat message cm. A reply held because the post
+// deliverableSQL is the test for whether the viewer may see the chat message cm. A reply held because the post
 // has not yet rippled to the replier's area must not be the poster's snippet. Binds the viewer's id.
 const deliverableSQL = "cm.reviewrequired = 0 AND cm.reviewrejected = 0 AND (cm.processingsuccessful = 1 OR cm.userid = ?) " +
 	"AND NOT EXISTS (SELECT 1 FROM rippling_held_replies rhr WHERE rhr.chatmsgid = cm.id AND rhr.status <> 'released')"
