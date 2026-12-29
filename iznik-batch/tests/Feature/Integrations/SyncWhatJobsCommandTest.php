@@ -146,15 +146,16 @@ class SyncWhatJobsCommandTest extends TestCase
     // -----------------------------------------------------------------
 
     #[Test]
-    public function test_parse_feed_returns_empty_for_below_minimum_cpc(): void
+    public function test_parse_feed_keeps_a_job_that_pays_little(): void
     {
+        // There is no minimum cost per click.
         $xml = $this->makeFeedXml([['job_reference' => 'low-cpc', 'cpc' => '0.05']]);
         $tmp = $this->writeTmpXml($xml);
         $cache = [];
         // parseFeed is a Generator — materialise to an array for assertEmpty().
         $jobs = iterator_to_array((new WhatJobsService())->parseFeed($tmp, 2, $cache));
         @unlink($tmp);
-        $this->assertEmpty($jobs);
+        $this->assertSame(['low-cpc'], array_column($jobs, 'job_reference'));
     }
 
     #[Test]

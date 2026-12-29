@@ -690,8 +690,8 @@ class WhatJobsServiceTest extends TestCase
 
     public function test_parse_feed_mixed_valid_and_filtered_jobs(): void
     {
-        // Three jobs: one valid, one low-CPC, one too-old
-        // Only the first should be yielded.
+        // Three jobs: one valid, one paying little, one too old.
+        // Only the old one is dropped: there is no minimum cost per click.
         $geo  = [51.3, -0.5, 51.7, 0.3, WhatJobsService::boxPoly(51.3, -0.5, 51.7, 0.3)];
         $svc  = $this->makeServiceWithFixedGeocode($geo);
 
@@ -729,8 +729,7 @@ class WhatJobsServiceTest extends TestCase
 
         try {
             $jobs = iterator_to_array($svc->parseFeed($path, 2, $cache));
-            $this->assertCount(1, $jobs);
-            $this->assertSame('VALID1', $jobs[0]['job_reference']);
+            $this->assertSame(['VALID1', 'LOWCPC'], array_column($jobs, 'job_reference'));
         } finally {
             @unlink($path);
         }
@@ -856,7 +855,7 @@ class WhatJobsServiceTest extends TestCase
             $jobs = iterator_to_array($svc->parseFeed($path, 2, $cache));
             $this->assertSame(['spam-1', 'legit-1'], array_column($jobs, 'job_reference'));
 
-            $stats = (new \ReflectionProperty($svc, 'dropStats'))->getValue($svc);
+            $stats = (new \ReflectionProperty(WhatJobsService::class, 'dropStats'))->getValue($svc);
             $this->assertSame(1, $stats['spam_content']);
         } finally {
             @unlink($path);
