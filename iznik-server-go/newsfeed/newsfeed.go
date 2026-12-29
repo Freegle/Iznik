@@ -421,241 +421,66 @@ func getFeed(myid uint64, gotDistance bool, distance uint64, minutes uint64, all
 		}
 	}
 
-	var newsfeed []NewsfeedSummary
-
-	// Get the top-level threads, i.e. replyto IS NULL.  Put a limit on the number of threads we get - we're
-	// unlikely to scroll that far.
-	//
-	// We use a UNION to pick up the alerts, even though it makes the SQL longer, because it allows efficient
-	// use of the spatial index.
-	//
-	// Use a backstop timestamp so we can index better.
+	// Only ever a year back, so that there is less to look through.
 	start := time.Now().AddDate(0, 0, -utils.OPEN_AGE_CHITCHAT).Format("2006-01-02")
 
-	// The alert arm normally leans on the spatial index to find posts inside the
-	// member's alert box. Reviewing all newsletters drops that predicate, so the
-	// timestamp index is the one that serves it.
-	alertArmIndex := "position"
-	alertArmGeo := "MBRContains(ST_SRID(POLYGON(LINESTRING(POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?))), ?), position) AND "
-	alertArmGeoArgs := []interface{}{
-		alertSwlng, alertSwlat,
-		alertSwlng, alertNelat,
-		alertNelng, alertNelat,
-		alertNelng, alertSwlat,
-		alertSwlng, alertSwlat,
-		utils.SRID,
-	}
+	regular := []interface{}{utils.NEWSFEED_TYPE_COMMUNITY_EVENT, utils.NEWSFEED_TYPE_VOLUNTEER_OPPORTUNITY, utils.NEWSFEED_TYPE_ALERT}
+	events := []interface{}{utils.NEWSFEED_TYPE_COMMUNITY_EVENT, utils.NEWSFEED_TYPE_VOLUNTEER_OPPORTUNITY}
+	alerts := []interface{}{utils.NEWSFEED_TYPE_ALERT}
+	alertBox := boxArgs(alertSwlat, alertSwlng, alertNelat, alertNelng)
 
-	if allNewsletters {
-		alertArmIndex = "timestamp"
-		alertArmGeo = ""
-		alertArmGeoArgs = nil
-	}
+	q := feedQuery{myid: myid, start: start}
 
 	if gotLatLng {
-		// Four-way UNION:
-		// 1. Regular posts (non-event, non-alert types) in the user's geographic area, capped at 100.
-		// 2. Event/volunteering posts in the user's area, capped at NEWSFEED_EVENTS_PER_FEED so a
-		//    flood of these cannot push regular posts out of the feed (Discourse #9624).
-		// 3. Alerts in the user's ALERT box (fixed NEWSFEED_ALERT_RADIUS_KM), capped at
-		//    NEWSFEED_ALERTS_PER_FEED. Community News drip-posts as type Alert, so this is
-		//    the same flood guard as #2. Both the box and the cap come off for a ChitChat
-		//    mod who asked for all newsletters.
-		// 4. PINNED alerts (any location), capped at 5. Only pinned alerts - central Freegle
-		//    announcements - are allowed to escape the geographic filter.
-		db.Raw(
-			fmt.Sprintf(
-				"(SELECT newsfeed.id, newsfeed.userid, (CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, pinned, newsfeed.timestamp, "+
-					"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending,"+
-					"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
-					"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
-					"FROM newsfeed FORCE INDEX (position) "+
-					"LEFT JOIN users ON users.id = newsfeed.userid "+
-					"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
-					"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
-					"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
-					"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
-					"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-					"WHERE MBRContains(ST_SRID(POLYGON(LINESTRING(POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?))), ?), position) AND "+
-					"newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND reviewrequired = 0 "+
-					"AND users.deleted IS NULL "+
-					"AND spam_users.id IS NULL "+
-					"AND newsfeed.type NOT IN (?, ?, ?) "+
-					"%s"+
-					"ORDER BY timestamp DESC "+
-					"LIMIT 100 "+
-					") UNION ("+
-					"SELECT newsfeed.id, newsfeed.userid, (CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, pinned, newsfeed.timestamp, "+
-					"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending,"+
-					"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
-					"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
-					"FROM newsfeed FORCE INDEX (position) "+
-					"LEFT JOIN users ON users.id = newsfeed.userid "+
-					"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
-					"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
-					"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
-					"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
-					"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-					"WHERE MBRContains(ST_SRID(POLYGON(LINESTRING(POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?))), ?), position) AND "+
-					"newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND reviewrequired = 0 "+
-					"AND users.deleted IS NULL "+
-					"AND spam_users.id IS NULL "+
-					"AND newsfeed.type IN (?, ?) "+
-					"%s"+
-					"ORDER BY ST_Distance(position, ST_SRID(POINT(?, ?), ?)) ASC, timestamp DESC "+
-					"LIMIT %d "+
-					") UNION ("+
-					"SELECT newsfeed.id, newsfeed.userid, (CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, pinned, newsfeed.timestamp, "+
-					"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending,"+
-					"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
-					"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
-					"FROM newsfeed FORCE INDEX (%s) "+
-					"LEFT JOIN users ON users.id = newsfeed.userid "+
-					"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
-					"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
-					"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
-					"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
-					"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-					"WHERE %s"+
-					"newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND reviewrequired = 0 "+
-					"AND users.deleted IS NULL "+
-					"AND spam_users.id IS NULL "+
-					"AND newsfeed.type = ? "+
-					"ORDER BY pinned DESC, timestamp DESC "+
-					"LIMIT %d "+
-					") UNION ("+
-					"SELECT newsfeed.id, newsfeed.userid, (CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, pinned, newsfeed.timestamp, "+
-					"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending,"+
-					"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
-					"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
-					"FROM newsfeed FORCE INDEX (position) "+
-					"LEFT JOIN users ON users.id = newsfeed.userid "+
-					"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
-					"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
-					"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
-					"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
-					"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-					"WHERE newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.type = ? AND "+
-					// Only PINNED alerts escape the geographic filter. Unpinned ones -
-					// Community News - are served by the in-area arm above.
-					"newsfeed.pinned = 1 AND "+
-					"newsfeed.deleted IS NULL AND reviewrequired = 0 "+
-					"AND users.deleted IS NULL "+
-					"AND spam_users.id IS NULL "+
-					"ORDER BY pinned DESC, timestamp DESC "+
-					"LIMIT 5) "+
-					"ORDER BY pinned DESC, timestamp DESC LIMIT 100;",
-				leafSQL, leafSQL, utils.NEWSFEED_EVENTS_PER_FEED, alertArmIndex, alertArmGeo, alertsPerFeed),
-			feedArgs(myid, swlat, swlng, nelat, nelng, userLat, userLng, start, leafArgs, alertArmGeoArgs)...,
-		).Scan(&newsfeed)
-	} else {
-		// Three-way UNION for the "everywhere" path:
-		// 1. Regular posts (non-event, non-alert types), capped at 100.
-		// 2. Event/volunteering posts, capped at NEWSFEED_EVENTS_PER_FEED.
-		// 3. Alerts, capped at NEWSFEED_ALERTS_PER_FEED. Pinned alerts (central Freegle
-		//    announcements) come from anywhere; unpinned ones - Community News - only from
-		//    inside the user's own alert box, so "everywhere" (the default feed setting)
-		//    doesn't serve somebody in Cornwall news about Yorkshire. With no known
-		//    location only pinned alerts are served. A ChitChat mod who asked for all
-		//    newsletters gets the lot, uncapped by geography.
-		alertGeo := "AND newsfeed.pinned = 1 "
-		var alertGeoArgs []interface{}
+		area := boxArgs(swlat, swlng, nelat, nelng)
+		here := []interface{}{userLng, userLat, utils.SRID}
 
+		// Regular posts in the member's area.
+		q.add("position", inBox+" AND newsfeed.type NOT IN (?, ?, ?) "+leafSQL,
+			"newsfeed.timestamp DESC", 100, area, regular, leafArgs)
+
+		// Events and volunteering in the member's area, nearest first. The cap is there because a flood of
+		// these would push regular posts out of the feed (Discourse #9624).
+		q.add("position", inBox+" AND newsfeed.type IN (?, ?) "+leafSQL,
+			"ST_Distance(position, ST_SRID(POINT(?, ?), ?)) ASC, newsfeed.timestamp DESC",
+			utils.NEWSFEED_EVENTS_PER_FEED, area, events, leafArgs, here)
+
+		// Alerts in the member's ALERT box, capped in the same way because Community News posts here. A
+		// ChitChat mod who asked for all newsletters gets them without the box or the cap. The few alerts there
+		// are get found by date: by place, every post anybody ever made in the box was read first.
 		if allNewsletters {
-			// A ChitChat mod reviewing the drip wants every area's posts, so the
-			// arm carries no geographic condition at all.
-			alertGeo = ""
-		} else if gotAlertBox {
-			alertGeo = "AND (newsfeed.pinned = 1 OR MBRContains(ST_SRID(POLYGON(LINESTRING(POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?))), ?), position)) "
-			alertGeoArgs = []interface{}{
-				alertSwlng, alertSwlat,
-				alertSwlng, alertNelat,
-				alertNelng, alertNelat,
-				alertNelng, alertSwlat,
-				alertSwlng, alertSwlat,
-				utils.SRID,
-			}
+			q.add("timestamp", "newsfeed.type = ?", "pinned DESC, newsfeed.timestamp DESC", alertsPerFeed, alerts)
+		} else {
+			q.add("timestamp", "newsfeed.type = ? AND "+inBox,
+				"pinned DESC, newsfeed.timestamp DESC", alertsPerFeed, alerts, alertBox)
 		}
 
-		db.Raw(
-			fmt.Sprintf(
-				"(SELECT newsfeed.id, newsfeed.userid, (CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, "+
-					"pinned, newsfeed.timestamp, "+
-					"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending,"+
-					"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
-					"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
-					"FROM newsfeed FORCE INDEX (timestamp) "+
-					"LEFT JOIN users ON users.id = newsfeed.userid "+
-					"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
-					"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
-					"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
-					"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
-					"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-					"WHERE newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND reviewrequired = 0 "+
-					"AND users.deleted IS NULL "+
-					"AND spam_users.id IS NULL "+
-					"AND newsfeed.type NOT IN (?, ?, ?) "+
-					"ORDER BY pinned DESC, newsfeed.timestamp DESC LIMIT 100 "+
-					") UNION ("+
-					"SELECT newsfeed.id, newsfeed.userid, (CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, "+
-					"pinned, newsfeed.timestamp, "+
-					"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending,"+
-					"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
-					"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
-					"FROM newsfeed FORCE INDEX (timestamp) "+
-					"LEFT JOIN users ON users.id = newsfeed.userid "+
-					"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
-					"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
-					"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
-					"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
-					"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-					"WHERE newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND reviewrequired = 0 "+
-					"AND users.deleted IS NULL "+
-					"AND spam_users.id IS NULL "+
-					"AND newsfeed.type IN (?, ?) "+
-					"ORDER BY newsfeed.timestamp DESC LIMIT %d "+
-					") UNION ("+
-					"SELECT newsfeed.id, newsfeed.userid, (CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, "+
-					"pinned, newsfeed.timestamp, "+
-					"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending,"+
-					"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
-					"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
-					"FROM newsfeed FORCE INDEX (timestamp) "+
-					"LEFT JOIN users ON users.id = newsfeed.userid "+
-					"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
-					"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
-					"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
-					"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
-					"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-					"WHERE newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND reviewrequired = 0 "+
-					"AND users.deleted IS NULL "+
-					"AND spam_users.id IS NULL "+
-					"AND newsfeed.type = ? "+
-					"%s"+
-					"ORDER BY pinned DESC, newsfeed.timestamp DESC LIMIT %d "+
-					") ORDER BY pinned DESC, timestamp DESC LIMIT 100;",
-				utils.NEWSFEED_EVENTS_PER_FEED, alertGeo, alertsPerFeed),
-			append([]interface{}{
-				// UNION 1: regular posts
-				utils.NEWSFEED_MODSTATUS_SUPPRESSED,
-				utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER,
-				myid,
-				start,
-				utils.NEWSFEED_TYPE_COMMUNITY_EVENT, utils.NEWSFEED_TYPE_VOLUNTEER_OPPORTUNITY, utils.NEWSFEED_TYPE_ALERT,
-				// UNION 2: event/volunteering posts (flood-capped)
-				utils.NEWSFEED_MODSTATUS_SUPPRESSED,
-				utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER,
-				myid,
-				start,
-				utils.NEWSFEED_TYPE_COMMUNITY_EVENT, utils.NEWSFEED_TYPE_VOLUNTEER_OPPORTUNITY,
-				// UNION 3: alerts (flood-capped) - Community News posts here
-				utils.NEWSFEED_MODSTATUS_SUPPRESSED,
-				utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER,
-				myid,
-				start,
-				utils.NEWSFEED_TYPE_ALERT,
-			}, alertGeoArgs...)...).Scan(&newsfeed)
+		// PINNED alerts, central Freegle announcements, are the only ones shown wherever the member is.
+		q.add("pinned", "newsfeed.pinned = 1 AND newsfeed.type = ?", "newsfeed.timestamp DESC", 5, alerts)
+	} else {
+		// The "everywhere" path has the same parts with no area. The pinned posts, which come first, have a part
+		// of their own so that the newest of the rest can be read straight off the index. Sorting them together
+		// read the whole year.
+		q.add("pinned", "newsfeed.pinned = 1 AND newsfeed.type NOT IN (?, ?, ?)", "newsfeed.timestamp DESC", 100, regular)
+		q.add("timestamp", "newsfeed.pinned = 0 AND newsfeed.type NOT IN (?, ?, ?)", "newsfeed.timestamp DESC", 100, regular)
+
+		q.add("timestamp", "newsfeed.type IN (?, ?)", "newsfeed.timestamp DESC", utils.NEWSFEED_EVENTS_PER_FEED, events)
+
+		// Unpinned alerts, Community News, still come only from inside the member's own alert box, so that
+		// "everywhere" (the default feed setting) does not serve somebody in Cornwall news about Yorkshire. With
+		// no known location only pinned ones are served.
+		switch {
+		case allNewsletters:
+			q.add("timestamp", "newsfeed.type = ?", "pinned DESC, newsfeed.timestamp DESC", alertsPerFeed, alerts)
+		case gotAlertBox:
+			q.add("timestamp", "newsfeed.type = ? AND (newsfeed.pinned = 1 OR "+inBox+")",
+				"pinned DESC, newsfeed.timestamp DESC", alertsPerFeed, alerts, alertBox)
+		default:
+			q.add("pinned", "newsfeed.pinned = 1 AND newsfeed.type = ?", "newsfeed.timestamp DESC", alertsPerFeed, alerts)
+		}
 	}
+
+	newsfeed := q.find(db)
 
 	amAMod := me.Systemrole != utils.SYSTEMROLE_USER
 
@@ -1809,60 +1634,58 @@ func Delete(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"success": true})
 }
 
-// feedArgs assembles the ordered bind arguments for the four-way UNION feed
-// query, including the optional road-region narrowing (leafArgs) in arms 1
-// and 2 and the alert-box arguments for arm 3.
-func feedArgs(myid uint64, swlat, swlng, nelat, nelng, userLat, userLng float64, start string, leafArgs, alertArmGeoArgs []interface{}) []interface{} {
-	args := []interface{}{
-		// UNION 1: regular posts in geographic area
-		utils.NEWSFEED_MODSTATUS_SUPPRESSED,
-		utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER,
-		myid,
+// inBox is the test for a post inside a box whose corners come from boxArgs.
+const inBox = "MBRContains(ST_SRID(POLYGON(LINESTRING(POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?))), ?), position)"
+
+func boxArgs(swlat, swlng, nelat, nelng float64) []interface{} {
+	return []interface{}{
 		swlng, swlat,
 		swlng, nelat,
 		nelng, nelat,
 		nelng, swlat,
 		swlng, swlat,
 		utils.SRID,
-		start,
-		utils.NEWSFEED_TYPE_COMMUNITY_EVENT, utils.NEWSFEED_TYPE_VOLUNTEER_OPPORTUNITY, utils.NEWSFEED_TYPE_ALERT,
 	}
-	args = append(args, leafArgs...)
-	args = append(args,
-		// UNION 2: event/volunteering posts in geographic area (flood-capped, proximity-sorted)
-		utils.NEWSFEED_MODSTATUS_SUPPRESSED,
-		utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER,
-		myid,
-		swlng, swlat,
-		swlng, nelat,
-		nelng, nelat,
-		nelng, swlat,
-		swlng, swlat,
-		utils.SRID,
-		start,
-		utils.NEWSFEED_TYPE_COMMUNITY_EVENT, utils.NEWSFEED_TYPE_VOLUNTEER_OPPORTUNITY,
-	)
-	args = append(args, leafArgs...)
-	args = append(args,
-		userLng, userLat, utils.SRID,
-		// UNION 3: alerts in the ALERT box (flood-capped) - Community News posts here.
-		// The alert box, not the feed box: the feed's density-derived radius can be
-		// far smaller than the ~20-mile scale news areas are clustered at. A ChitChat
-		// mod reviewing all newsletters gets no box at all - see alertArmGeo.
-		utils.NEWSFEED_MODSTATUS_SUPPRESSED,
-		utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER,
-		myid,
-	)
-	args = append(args, alertArmGeoArgs...)
-	args = append(args,
-		start,
-		utils.NEWSFEED_TYPE_ALERT,
-		// UNION 4: pinned alerts only (any location)
-		utils.NEWSFEED_MODSTATUS_SUPPRESSED,
-		utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER,
-		myid,
-		start,
-		utils.NEWSFEED_TYPE_ALERT,
-	)
-	return args
+}
+
+// feedQuery finds the threads for the feed, top-level posts only. It is a UNION, which makes for long SQL, but
+// each part can then use the index that suits it and have a limit of its own.
+type feedQuery struct {
+	myid  uint64
+	start string
+	parts []string
+	args  []interface{}
+}
+
+// add adds a part: the posts that meet where, found through the named index. The index is forced, so where must
+// have a condition that it can use: without one MySQL reads the whole table, saying nothing. args are for where
+// and then order.
+func (q *feedQuery) add(index string, where string, order string, limit int, args ...[]interface{}) {
+	q.parts = append(q.parts, "(SELECT newsfeed.id, newsfeed.userid, "+
+		"(CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, pinned, newsfeed.timestamp, "+
+		"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending, "+
+		"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
+		"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
+		"FROM newsfeed FORCE INDEX ("+index+") "+
+		"LEFT JOIN users ON users.id = newsfeed.userid "+
+		"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
+		"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
+		"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
+		"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
+		"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
+		"WHERE newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND reviewrequired = 0 "+
+		"AND users.deleted IS NULL AND spam_users.id IS NULL AND "+where+" "+
+		"ORDER BY "+order+" LIMIT "+strconv.Itoa(limit)+")")
+	q.args = append(q.args, utils.NEWSFEED_MODSTATUS_SUPPRESSED,
+		utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER, q.myid, q.start)
+	for _, a := range args {
+		q.args = append(q.args, a...)
+	}
+}
+
+// find runs the query. Nobody is likely to scroll past 100 threads.
+func (q *feedQuery) find(db *gorm.DB) (found []NewsfeedSummary) {
+	// keep-raw: a UNION of parts with their own forced index, order and limit, which GORM does not render.
+	db.Raw(strings.Join(q.parts, " UNION ")+" ORDER BY pinned DESC, timestamp DESC LIMIT 100", q.args...).Scan(&found)
+	return found
 }
