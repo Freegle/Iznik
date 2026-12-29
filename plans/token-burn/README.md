@@ -33,8 +33,8 @@ Suggested order, from the 2026-12-09 review, less what has been built or closed 
 | 4 | [Every browser and app error in Sentry](client-sentry-burn-down.md) | 5 questions, and an export of the open issues | 3 or 4 |
 | 5 | [Routing memory](routing-memory.md), task 4 (the smaller grid and edge index) | A busy-hour measurement on the data node, 5 questions | 1 |
 
-The rest of the deep review (the round 1 bugs that still have no test) waits on the 22 decisions
-listed in #2131 to #2136, which are merged.
+What is left of the deep review is the round 1 bugs that still have no test. The 22 decisions listed in
+#2131 to #2136 were made and built before those merged.
 
 ## Index
 
@@ -43,10 +43,10 @@ listed in #2131 to #2136, which are merged.
 | [Deep code review, every finding proved by a test](deep-code-review.md) | running (#2131 to #2136 and #2143 merged) | 7 | 6 | 2 (A: 1, 2, 4, B: 3) | 2026-12-09 |
 | [Shrink the routing server's memory](routing-memory.md) | running (#2137 to #2140 merged) | 5 | 8 (4 merged) | 3 (A: 1, B: 2, 4-8, C: 3) | 2026-12-09 |
 | [Make the code run on PostgreSQL as well as MySQL](postgresql-migration.md) | running (#2053 open, conflicts with master) | 7 | 1, plus 1 for the benchmark | 3 (A: 1, B: 2, C: 3) | 2026-12-09 |
-| [A Discourse reply bot and suggested replies in ModTools](discourse-reply-bot.md) | running (draft #2049, being reworked) | 9 | 3 after #2049 | 3 (A: 1, B: 2, C: 3) | 2026-12-09 |
+| [A Discourse reply bot and suggested replies in ModTools](discourse-reply-bot.md) | partly built (#2049 merged 25 December, and live) | 9 | 3 after #2049 | 3 (A: 1, B: 2, C: 3) | 2026-12-09 |
 | [Every Go API route says who may call it, and a test proves it](api-access-matrix.md) | draft | 4 | 4 | 3 (A: 1, 4, B: 2, C: 3) | 2026-12-09 |
 | [Tests for the Laravel code that has none, each shown to fail](laravel-coverage-sweep.md) | draft | 3 | 4 | 4 (A: 1, B: 2, C: 3, D: 4) | 2026-12-09 |
-| [Clear the performance backlog, each fix proved by a count](perf-backlog-sweep.md) | draft | 4 | 4 | 4 (A: 1, B: 2, C: 3, D: 4) | 2026-12-09 |
+| [Clear the performance backlog, each fix proved by a count](perf-backlog-sweep.md) | draft | 4 | 4 | 4 (A: 1, B: 2, C: 3, D: 4) | 2026-12-29 |
 | [Every browser and app error in Sentry is fixed with a test, or shown to be noise](client-sentry-burn-down.md) | draft | 5 | 3 or 4 | 3 (A: 1, B: 2-3, C: 4) | 2026-12-09 |
 | [An accessibility check in CI, and the fixes that make it pass](accessibility-sweep.md) | draft | 4 | 3 or 4 | 4 (A: 1, B: 2, C: 3, D: 4) | 2026-12-09 |
 | [Move the Go services and the batch code onto supported versions](supported-toolchains.md) | draft | 2 | 4 to 6 | 2 (A: 1-3 and 6, B: 4-5) | 2026-12-09 |
