@@ -8,14 +8,16 @@ import (
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // TestChatRoomListJoinsYieldOneRowPerRoom asserts the property that lets the chat room list
 // query run without DISTINCT: none of its joins can fan out.
 //
-// The DISTINCT it used to carry removed nothing - every join is on a primary key, on a scalar
-// `id = (SELECT ... LIMIT 1)`, or on a derived table cut to rn = 1 per chatid - but it cost a
-// temporary table and a sort of ~20 wide columns on 926,265 calls a day, 0.39 cores of db3.
+// The DISTINCT it used to carry removed nothing - every join is on a primary key, or on a scalar
+// `id = (SELECT ... LIMIT 1)` - but it cost a temporary table and a sort of ~20 wide columns on
+// 926,265 calls a day, 0.39 cores of db3.
 //
 // This has to be asserted on the query's own row count rather than through the API, because the
 // API cannot see it: ListChatRooms merges these rows into the outer list by matching ids
@@ -59,7 +61,7 @@ func TestChatRoomListJoinsYieldOneRowPerRoom(t *testing.T) {
 	}
 	defer db.Exec("DELETE FROM groups_images WHERE groupid = ?", groupID)
 
-	// Several deliverable messages per room: the latest-message join and the rcm CTE must each
+	// Several deliverable messages per room: the latest-message join and the rcm join must each
 	// collapse them to one.
 	for _, room := range []uint64{chatA, chatB, chatC} {
 		for i := 0; i < 4; i++ {
@@ -86,4 +88,53 @@ func TestChatRoomListJoinsYieldOneRowPerRoom(t *testing.T) {
 	assert.Equal(t, int64(3), rows,
 		"the chat room list joins must yield exactly one row per room; more means a join fans "+
 			"out and the select list can no longer run without DISTINCT")
+}
+
+// The list is fetched on every poll, so finding a room's newest message must not mean reading them all.
+func TestChatRoomListDoesNotReadTheWholeChat(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("roomcost")
+	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
+	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
+	room := CreateTestChatRoom(t, memberID, &otherID, nil, utils.CHAT_TYPE_USER2USER)
+	t.Cleanup(func() { db.Exec("DELETE FROM chat_messages WHERE chatid = ?", room) })
+	write := func(messages int) {
+		for i := 0; i < messages; i++ {
+			require.NoError(t, db.Exec("INSERT INTO chat_messages (chatid, userid, message, type, date, reviewrequired, reviewrejected, "+
+				"processingrequired, processingsuccessful) VALUES (?, ?, ?, 'Default', NOW(), 0, 0, 0, 1)", room, otherID, fmt.Sprintf("message %d", i)).Error)
+		}
+	}
+
+	// The newest message, and how many rows MySQL read to find it. On one connection, as it counts for each.
+	list := func() (newest uint64, rows int64) {
+		require.NoError(t, db.Connection(func(conn *gorm.DB) error {
+			tx := conn.Session(&gorm.Session{NewDB: true})
+			read := func() (total int64) {
+				var counts []struct {
+					Name  string `gorm:"column:Variable_name"`
+					Value int64  `gorm:"column:Value"`
+				}
+				require.NoError(t, tx.Raw("SHOW SESSION STATUS LIKE 'Handler_read%'").Scan(&counts).Error)
+				for _, c := range counts {
+					total += c.Value
+				}
+				return total
+			}
+			before := read()
+			require.NoError(t, tx.Raw("SELECT rcm.id "+chat.ChatRoomListFrom(fmt.Sprintf("(%d) ", room)), memberID, memberID, memberID).Scan(&newest).Error)
+			rows = read() - before
+			return nil
+		}))
+		return newest, rows
+	}
+
+	write(5)
+	_, before := list()
+	write(300)
+	newest, after := list()
+
+	var want uint64
+	db.Raw("SELECT MAX(id) FROM chat_messages WHERE chatid = ?", room).Scan(&want)
+	assert.Equal(t, want, newest)
+	assert.Less(t, after, before+50, "300 more messages in the chat are not read")
 }
