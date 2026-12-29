@@ -57,8 +57,10 @@ LOG=$(mktemp); trap 'rm -f "$LOG"' EXIT
 tool() { docker run --rm --user "$(id -u):$(id -g)" --network none -v "$MAP_FILE_DIR:/data" "$MAP_TOOL" "$@"; }
 
 finish() {  # <success|failure> <summary>
-  echo "$1: $2"
-  tail -n 60 "$LOG" | cron_record "freegle-map-file" "$1" "$2" --started="@$STARTED"
+  # A wait is said here too, because what the build prints after it pushes it out of the lines that are kept.
+  local waited; waited=$(grep -o 'The build waited about [0-9]* minutes for memory\.' "$LOG" | tail -n 1)
+  echo "$1: $2${waited:+ $waited}"
+  tail -n 60 "$LOG" | cron_record "freegle-map-file" "$1" "$2${waited:+ $waited}" --started="@$STARTED"
   [ "$1" = success ]
   exit $?
 }
@@ -102,7 +104,7 @@ wait_for_memory() {
   while true; do
     free=$(awk '/^MemAvailable/{print int($2/1048576)}' /proc/meminfo)
     if [ "$free" -ge "$MAP_MIN_MEMORY_GB" ]; then
-      [ "$waited" = 0 ] || echo "$(date -u +%H:%M) Started after waiting about ${waited} minutes for memory." >> "$LOG"
+      [ "$waited" = 0 ] || echo "$(date -u +%H:%M) The build waited about ${waited} minutes for memory." >> "$LOG"
       return
     fi
     [ "$waited" -lt "$MAP_WAIT_MINUTES" ] || { echo "there is only ${free} GB of memory to spare"; return; }
