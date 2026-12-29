@@ -67,8 +67,9 @@ func currentOldPostCut(db *gorm.DB) oldPostCut {
 	// and only slower. That is for a day when nothing was posted, or when it could not be read.
 	split, keep := oldPostCut{from: from.Format(layout), id: math.MaxInt64}, noOldPostCutFor
 	var id *uint64
-	db.Raw("SELECT MAX(id) FROM messages WHERE arrival >= ? AND arrival < ?",
-		from.AddDate(0, 0, 2).Format(layout), from.AddDate(0, 0, 3).Format(layout)).Scan(&id)
+	db.Table("messages").Select("MAX(id)").
+		Where("arrival >= ? AND arrival < ?", from.AddDate(0, 0, 2).Format(layout), from.AddDate(0, 0, 3).Format(layout)).
+		Scan(&id)
 	if id != nil {
 		split.id, keep = *id, oldPostCutFor
 	}

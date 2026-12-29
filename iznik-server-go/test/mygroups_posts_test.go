@@ -7,6 +7,7 @@ import (
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/message"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -49,11 +50,11 @@ func theSplit(t *testing.T, poster, group uint64) uint64 {
 
 func TestMyGroupsPostsFindsEveryLiveCopyAndNothingElse(t *testing.T) {
 	prefix := uniquePrefix("mygroupsposts")
-	poster := CreateTestUser(t, prefix+"_poster", "User")
-	viewer := CreateTestUser(t, prefix+"_viewer", "User")
+	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	viewer := CreateTestUser(t, prefix+"_viewer", utils.SYSTEMROLE_USER)
 	mine, alsoMine, other := CreateTestGroup(t, prefix+"_a"), CreateTestGroup(t, prefix+"_b"), CreateTestGroup(t, prefix+"_c")
-	CreateTestMembership(t, viewer, mine, "Member")
-	CreateTestMembership(t, viewer, alsoMine, "Member")
+	CreateTestMembership(t, viewer, mine, utils.ROLE_MEMBER)
+	CreateTestMembership(t, viewer, alsoMine, utils.ROLE_MEMBER)
 
 	// Kept alive by a repost next door: the copy in my group is older than anything the first half reads.
 	reposted := postInGroup(t, poster, mine, prefix+" reposted", 130)
@@ -89,25 +90,28 @@ func TestMyGroupsPostsFindsEveryLiveCopyAndNothingElse(t *testing.T) {
 
 func TestMyGroupsPostsForSomebodyInNoGroupsOrVeryMany(t *testing.T) {
 	prefix := uniquePrefix("mygroupsmany")
-	poster := CreateTestUser(t, prefix+"_poster", "User")
-	viewer := CreateTestUser(t, prefix+"_viewer", "User")
+	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	viewer := CreateTestUser(t, prefix+"_viewer", utils.SYSTEMROLE_USER)
 	group := CreateTestGroup(t, prefix)
 	post := postInGroup(t, poster, group, prefix, 3)
 
 	assert.Empty(t, myPosts(t, database.DBConn, viewer))
 
-	CreateTestMembership(t, viewer, group, "Member")
+	CreateTestMembership(t, viewer, group, utils.ROLE_MEMBER)
 	assert.Equal(t, []uint64{post}, myPosts(t, database.DBConn, viewer))
 
 	for i := 0; i < 51; i++ {
-		CreateTestMembership(t, viewer, CreateTestGroup(t, fmt.Sprintf("%s_%d", prefix, i)), "Member")
+		CreateTestMembership(t, viewer, CreateTestGroup(t, fmt.Sprintf("%s_%d", prefix, i)), utils.ROLE_MEMBER)
 	}
 	assert.Equal(t, []uint64{post}, myPosts(t, database.DBConn, viewer))
 }
 
 // rowsRead runs f on one connection and gives how many rows MySQL read for it.
 func rowsRead(t *testing.T, f func(db *gorm.DB)) (n int64) {
-	require.NoError(t, database.DBConn.Connection(func(tx *gorm.DB) error {
+	require.NoError(t, database.DBConn.Connection(func(conn *gorm.DB) error {
+		// A clean start for each query, as database.DBConn gives: conn itself would carry the conditions of one
+		// into the next.
+		tx := conn.Session(&gorm.Session{NewDB: true})
 		read := func() (total int64) {
 			var rows []struct {
 				Name  string `gorm:"column:Variable_name"`
@@ -130,10 +134,10 @@ func rowsRead(t *testing.T, f func(db *gorm.DB)) (n int64) {
 func TestMyGroupsPostsReadsNeitherTheWholeCountryNorAWholeHistory(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("mygroupscost")
-	poster := CreateTestUser(t, prefix+"_poster", "User")
-	viewer := CreateTestUser(t, prefix+"_viewer", "User")
+	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
+	viewer := CreateTestUser(t, prefix+"_viewer", utils.SYSTEMROLE_USER)
 	other, mine := CreateTestGroup(t, prefix+"_other"), CreateTestGroup(t, prefix+"_mine")
-	CreateTestMembership(t, viewer, mine, "Member")
+	CreateTestMembership(t, viewer, mine, utils.ROLE_MEMBER)
 	theSplit(t, poster, other)
 	post := postInGroup(t, poster, mine, prefix+" mine", 3)
 
