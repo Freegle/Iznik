@@ -20,21 +20,25 @@ return new class extends Migration
 
     public function up(): void
     {
-        if (! Schema::hasIndex(self::TABLE, 'leaf_fp_msgid')) {
-            DB::statement('ALTER TABLE '.self::TABLE.' ADD INDEX leaf_fp_msgid (leaf, fp, msgid), ALGORITHM=INPLACE, LOCK=NONE');
-        }
-        if (Schema::hasIndex(self::TABLE, 'leaf_msgid')) {
-            DB::statement('ALTER TABLE '.self::TABLE.' DROP INDEX leaf_msgid, ALGORITHM=INPLACE, LOCK=NONE');
-        }
+        $this->swap('leaf_fp_msgid', '(leaf, fp, msgid)', 'leaf_msgid');
     }
 
     public function down(): void
     {
-        if (! Schema::hasIndex(self::TABLE, 'leaf_msgid')) {
-            DB::statement('ALTER TABLE '.self::TABLE.' ADD INDEX leaf_msgid (leaf, msgid), ALGORITHM=INPLACE, LOCK=NONE');
-        }
-        if (Schema::hasIndex(self::TABLE, 'leaf_fp_msgid')) {
-            DB::statement('ALTER TABLE '.self::TABLE.' DROP INDEX leaf_fp_msgid, ALGORITHM=INPLACE, LOCK=NONE');
+        $this->swap('leaf_msgid', '(leaf, msgid)', 'leaf_fp_msgid');
+    }
+
+    /**
+     * In one ALTER, so that the table is never without either.
+     */
+    private function swap(string $add, string $columns, string $drop): void
+    {
+        $changes = array_filter([
+            Schema::hasIndex(self::TABLE, $add) ? null : "ADD INDEX $add $columns",
+            Schema::hasIndex(self::TABLE, $drop) ? "DROP INDEX $drop" : null,
+        ]);
+        if ($changes) {
+            DB::statement('ALTER TABLE '.self::TABLE.' '.implode(', ', $changes).', ALGORITHM=INPLACE, LOCK=NONE');
         }
     }
 };
