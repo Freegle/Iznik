@@ -25,14 +25,10 @@ use Illuminate\Support\Facades\Schema;
 
 class WhatJobsService
 {
-    // Minimum cost-per-click for a WhatJobs listing to be worth ingesting/showing.
-    // Lowered 0.10 -> 0.08 on 2026-07-09: WhatJobs compressed ~75% of their bids to
-    // ~£0.084 (just under the old £0.10 floor), collapsing our billable feed from
-    // ~225k to ~80k and tripping the swap-guard so the jobs table went stale. £0.08
-    // sits just below that £0.084 spike (≈10th percentile of the current feed),
-    // recapturing the bulk (~325k) while still excluding the genuine sub-£0.08 tail.
-    // Must match Job::MINIMUM_CPC (serving), Go job.JOBS_MINIMUM_CPC, and V1.
-    const MINIMUM_CPC = 0.08;
+    // There is no minimum cost per click. A job that pays little is better than no job, and
+    // every place that shows jobs orders them by pay, so a cheap one is shown only when
+    // nothing nearby pays more. A floor removed most of the feed whenever WhatJobs lowered
+    // its bids, and the swap guard then left the table stale.
     const MAX_AGE_DAYS = 7;
     const DISTRIBUTE = 0.0005;
     const BATCH_SIZE = 500;
@@ -457,7 +453,13 @@ class WhatJobsService
      * false-positives — e.g. `earn_per_unit` hits legitimate "earn £46,500"
      * driver listings from Brakes — but two or more matches together had
      * zero false positives across the top 9 legitimate companies in the
-     * 225k-job sample. Drops 43k of 225k feed jobs (19%).
+     * 225k-job sample.
+     *
+     * A job that matches is kept, and counted in the run stats as spam_content. These are
+     * one advert posted to every town (ApexFocusGroup put 173,540 copies of one body in the
+     * feed of 29 December 2026), and the spatial server collapses copies that share a body
+     * to the nearest one, so a member sees it once and not in every slot. Dropping them left
+     * too few jobs to pass the swap guard.
      */
     private const SPAM_PATTERNS = [
         'focus_group'    => '/\bfocus\s+group\b|\bpanell?ists?\b/i',
@@ -627,7 +629,6 @@ class WhatJobsService
 
         Log::info('WhatJobs parse drop stats', [
             'kept'                => $kept,
-            'low_cpc'             => $this->dropStats['low_cpc']      ?? 0,
             'too_old'             => $this->dropStats['too_old']      ?? 0,
             'spam_content'        => $this->dropStats['spam_content'] ?? 0,
             'geocode_fail'        => $this->dropStats['geocode_fail'] ?? 0,
@@ -982,10 +983,6 @@ class WhatJobsService
                 $this->dropStats['no_jobid_by_cpc'][$cpcBucket] = ($this->dropStats['no_jobid_by_cpc'][$cpcBucket] ?? 0) + 1;
                 continue;
             }
-            if ($cpcF < self::MINIMUM_CPC) {
-                $this->dropStats['low_cpc'] = ($this->dropStats['low_cpc'] ?? 0) + 1;
-                continue;
-            }
             if ($timePosted && strtotime($timePosted) < $cutoff) {
                 $this->dropStats['too_old'] = ($this->dropStats['too_old'] ?? 0) + 1;
                 $this->dropStats['too_old_by_cpc'][$cpcBucket] = ($this->dropStats['too_old_by_cpc'][$cpcBucket] ?? 0) + 1;
@@ -993,7 +990,6 @@ class WhatJobsService
             }
             if ($this->isSpamJob($title, $description)) {
                 $this->dropStats['spam_content'] = ($this->dropStats['spam_content'] ?? 0) + 1;
-                continue;
             }
 
             // When the feed gives no postcode, the advert often prints one in its
