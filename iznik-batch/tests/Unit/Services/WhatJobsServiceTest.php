@@ -458,44 +458,19 @@ class WhatJobsServiceTest extends TestCase
     // parseFeed — filter: low CPC
     // =========================================================================
 
-    public function test_parse_feed_skips_cpc_below_minimum(): void
+    public function test_parse_feed_keeps_a_job_that_pays_little(): void
     {
         $geo = [51.3, -0.5, 51.7, 0.3, WhatJobsService::boxPoly(51.3, -0.5, 51.7, 0.3)];
         $svc = $this->makeServiceWithFixedGeocode($geo);
 
-        // One penny under the floor, whatever the floor currently is.
+        // There is no minimum cost per click: a cheap job is shown when nothing nearby pays more.
         $xml  = $this->makeFeedXml([[
             'job_reference' => 'LOWCPC1',
             'title'         => 'Driver',
             'city'          => 'London',
             'state'         => 'England',
             'country'       => 'UK',
-            'cpc'           => number_format(WhatJobsService::MINIMUM_CPC - 0.01, 2),
-            'posted_at'     => date('Y-m-d'),
-        ]]);
-        $path  = $this->makeFeedFile($xml);
-        $cache = [];
-
-        try {
-            $jobs = iterator_to_array($svc->parseFeed($path, 2, $cache));
-            $this->assertCount(0, $jobs);
-        } finally {
-            @unlink($path);
-        }
-    }
-
-    public function test_parse_feed_accepts_cpc_at_minimum(): void
-    {
-        $geo = [51.3, -0.5, 51.7, 0.3, WhatJobsService::boxPoly(51.3, -0.5, 51.7, 0.3)];
-        $svc = $this->makeServiceWithFixedGeocode($geo);
-
-        $xml  = $this->makeFeedXml([[
-            'job_reference' => 'MINCPC1',
-            'title'         => 'Accountant',
-            'city'          => 'London',
-            'state'         => 'England',
-            'country'       => 'UK',
-            'cpc'           => number_format(WhatJobsService::MINIMUM_CPC, 2),   // exactly at threshold
+            'cpc'           => '0.01',
             'posted_at'     => date('Y-m-d'),
         ]]);
         $path  = $this->makeFeedFile($xml);
@@ -504,6 +479,7 @@ class WhatJobsServiceTest extends TestCase
         try {
             $jobs = iterator_to_array($svc->parseFeed($path, 2, $cache));
             $this->assertCount(1, $jobs);
+            $this->assertSame('LOWCPC1', $jobs[0]['job_reference']);
         } finally {
             @unlink($path);
         }
@@ -714,8 +690,8 @@ class WhatJobsServiceTest extends TestCase
 
     public function test_parse_feed_mixed_valid_and_filtered_jobs(): void
     {
-        // Three jobs: one valid, one low-CPC, one too-old
-        // Only the first should be yielded.
+        // Three jobs: one valid, one paying little, one too old.
+        // Only the old one is dropped: there is no minimum cost per click.
         $geo  = [51.3, -0.5, 51.7, 0.3, WhatJobsService::boxPoly(51.3, -0.5, 51.7, 0.3)];
         $svc  = $this->makeServiceWithFixedGeocode($geo);
 
@@ -753,8 +729,7 @@ class WhatJobsServiceTest extends TestCase
 
         try {
             $jobs = iterator_to_array($svc->parseFeed($path, 2, $cache));
-            $this->assertCount(1, $jobs);
-            $this->assertSame('VALID1', $jobs[0]['job_reference']);
+            $this->assertSame(['VALID1', 'LOWCPC'], array_column($jobs, 'job_reference'));
         } finally {
             @unlink($path);
         }
@@ -848,7 +823,7 @@ class WhatJobsServiceTest extends TestCase
         $this->assertFalse($svc->isSpamJob($title, $body));
     }
 
-    public function test_parse_feed_drops_spam_jobs(): void
+    public function test_parse_feed_keeps_spam_jobs_and_counts_them(): void
     {
         $svc = $this->makeServiceWithFixedGeocode([53.8, -1.5, 53.9, -1.4, WhatJobsService::boxPoly(53.8, -1.5, 53.9, -1.4)]);
 
@@ -875,9 +850,13 @@ class WhatJobsServiceTest extends TestCase
         $cache = [];
 
         try {
+            // Kept: copies of one advert share a body, and the spatial server shows the
+            // nearest one only. Still counted, so the run stats show how many there are.
             $jobs = iterator_to_array($svc->parseFeed($path, 2, $cache));
-            $this->assertCount(1, $jobs);
-            $this->assertSame('legit-1', $jobs[0]['job_reference']);
+            $this->assertSame(['spam-1', 'legit-1'], array_column($jobs, 'job_reference'));
+
+            $stats = (new \ReflectionProperty(WhatJobsService::class, 'dropStats'))->getValue($svc);
+            $this->assertSame(1, $stats['spam_content']);
         } finally {
             @unlink($path);
         }

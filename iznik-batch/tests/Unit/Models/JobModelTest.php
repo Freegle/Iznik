@@ -136,13 +136,6 @@ class JobModelTest extends TestCase
         $this->assertEquals('decimal:4', $casts['cpc']);
     }
 
-    public function test_minimum_cpc_constant(): void
-    {
-        // Matches the spatial "jobs" dataset floor and the public jobs page.
-        // Lowered 0.10 -> 0.08 (2026-07-09) after WhatJobs compressed their bids.
-        $this->assertEquals(0.08, Job::MINIMUM_CPC);
-    }
-
     public function test_job_model_is_not_guarded_except_id(): void
     {
         $job = new Job();
@@ -182,17 +175,17 @@ class JobModelTest extends TestCase
         $this->assertCount(3, $result);
     }
 
-    public function test_near_location_filters_by_minimum_cpc(): void
+    public function test_near_location_includes_jobs_that_pay_little(): void
     {
         $this->clearJobsTable();
 
-        $this->seedJob(['title' => 'Low CPC Job', 'cpc' => 0.05]);  // below the 0.08 floor
+        // There is no minimum cost per click: a cheap job is shown, after one that pays more.
+        $this->seedJob(['title' => 'Low CPC Job', 'cpc' => 0.01]);
         $this->seedJob(['title' => 'Good CPC Job', 'cpc' => 0.20]);
 
         $result = Job::nearLocation(self::LAT, self::LNG);
 
-        $this->assertCount(1, $result);
-        $this->assertEquals('Good CPC Job', $result->first()->title);
+        $this->assertSame(['Good CPC Job', 'Low CPC Job'], $result->pluck('title')->all());
     }
 
     public function test_near_location_filters_by_visibility(): void
@@ -299,7 +292,7 @@ class JobModelTest extends TestCase
     {
         $this->clearJobsTable();
 
-        // All above the 0.08 floor; fewer than the default limit so there is no
+        // Fewer than the default limit so there is no
         // variety shuffle and the CPC-desc order is preserved.
         $this->seedJob(['title' => 'Low CPC', 'cpc' => 0.10]);
         $this->seedJob(['title' => 'High CPC', 'cpc' => 0.30]);
