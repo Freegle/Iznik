@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-29
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/components/ExternalDa.vue
@@ -78,9 +78,15 @@ serves them by location.
 
 Things to know before touching it:
 
-- **Listings below a minimum cost per click are not ingested at all** (`MINIMUM_CPC`). That
-  floor is duplicated in four places - the ingest service, the `Job` model that serves
-  them, the Go API and the retired V1 code - and they must move together.
+- **There is no minimum cost per click.** Every place that shows jobs orders them by pay, so a
+  listing that pays little appears only when nothing nearby pays more, and a job that pays
+  little is better than none. A floor removed most of the feed whenever WhatJobs lowered its
+  bids, and the swap guard below then left the table stale.
+- **One advert posted to every town is kept, and shown once.** Listings that match two or more
+  of the spam patterns in `WhatJobsService` are counted in the run stats as `spam_content`,
+  not dropped. Their copies share a body, and the spatial server's jobs dataset collapses
+  copies with the same `bodyhash` to the nearest one, so a member sees the advert once
+  rather than in every slot.
 - **Listings older than a week are dropped** (`MAX_AGE_DAYS`).
 - **The sync builds a new table and renames it into place**, and refuses to do so if the
   new table has fewer than 10,000 jobs (`MIN_SWAP_JOBS`, `freegle.whatjobs.min_swap_jobs`).

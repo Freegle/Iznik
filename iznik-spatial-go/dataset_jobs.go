@@ -10,17 +10,12 @@ import (
 	"github.com/peterstace/simplefeatures/geom"
 )
 
-// minJobsCPC is the minimum cost-per-click for a job to be servable. Kept in
-// lockstep with the other floors: batch WhatJobsService::MINIMUM_CPC (ingest),
-// batch Job::MINIMUM_CPC and apiv2 job.JOBS_MINIMUM_CPC (serving).
-const minJobsCPC = 0.08
-
-// jobsLiveFilter selects the rows the server actually serves: visible, paying,
-// and geolocated. Single-sourced so the full load (loadJobs) and the drift
-// live-count query stay identical; ApplyDelta applies the same predicate in Go
+// jobsLiveFilter selects the rows the server actually serves: visible and geolocated.
+// There is no minimum cost per click: callers order by pay. Single-sourced so the full
+// load (loadJobs) and the drift live-count query stay identical; ApplyDelta applies the same predicate in Go
 // so the incremental set can never diverge from the full-load set (which would
 // otherwise make the index/table count comparison report phantom drift).
-var jobsLiveFilter = fmt.Sprintf("visible = 1 AND cpc >= %.2f AND geometry IS NOT NULL", minJobsCPC)
+const jobsLiveFilter = "visible = 1 AND geometry IS NOT NULL"
 
 // driftCountTolerance is how far the index row count may drift from the live
 // table before the backstop forces a rebuild. The seenat trigger already
@@ -75,12 +70,12 @@ func (d *JobsDataset) ApplyDelta(mysqlDB *sql.DB, idx *Index, since time.Time) e
 			return fmt.Errorf("scan: %w", err)
 		}
 		// Remove any row that no longer meets jobsLiveFilter, not just visible=0.
-		// loadJobs (the full rebuild) excludes sub-cpc and null-geometry rows, so
-		// the delta must drop them too — otherwise a row that drops below cpc or
-		// loses its geometry while staying visible would linger in the index as a
-		// phantom and inflate the index/table drift count. ST_AsWKB(NULL geometry)
+		// loadJobs (the full rebuild) excludes null-geometry rows, so the delta must
+		// drop them too — otherwise a row that loses its geometry while staying
+		// visible would linger in the index as a phantom and inflate the index/table
+		// drift count. ST_AsWKB(NULL geometry)
 		// scans as an empty/nil blob, so len(wkbRaw)==0 detects the null-geom case.
-		if visible == 0 || cpc < minJobsCPC || len(wkbRaw) == 0 {
+		if visible == 0 || len(wkbRaw) == 0 {
 			if err := idx.DeleteByExtID(id); err != nil {
 				log.Printf("jobs delta: remove non-servable id=%d: %v", id, err)
 			}
@@ -250,12 +245,12 @@ func (d *JobsDataset) jobsMaxSeen(db *sql.DB) (string, error) {
 //
 // The count leaves out jobsLiveFilter's `geometry IS NOT NULL`. jobs.geometry is NOT NULL (it
 // carries the SPATIAL index), so the test never excludes a row, but MySQL still has to read the row
-// to evaluate it, which stops the visible_cpc (visible, cpc) index covering the count. With it the
-// count scanned the whole 0.5 GB table (3.9 s, 1.5 M rows examined per call); without it the
+// to evaluate it, which stops the visible_cpc (visible, cpc) index covering the count (visible is its
+// leading column, so it still serves this filter). With it the count scanned the whole 0.5 GB table (3.9 s, 1.5 M rows examined per call); without it the
 // count is answered from the index alone.
 func (d *JobsDataset) liveCount(db *sql.DB) (int64, error) {
 	var n int64
-	err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM jobs WHERE visible = 1 AND cpc >= %.2f`, minJobsCPC)).Scan(&n)
+	err := db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE visible = 1`).Scan(&n)
 	return n, err
 }
 
