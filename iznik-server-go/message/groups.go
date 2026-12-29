@@ -33,37 +33,18 @@ func Groups(c *fiber.Ctx) error {
 	// uint from our own row) because the arm's args are positional.
 	watermark := strconv.FormatUint(BrowseClearedWatermark(db, myid), 10)
 
-	// Build the EXISTS fragment for the spatial arm to filter by group membership
-	// without relying on messages_spatial.groupid (which stores only ONE group for
-	// multi-group messages).
-	var spatialGroupFilter string
-	var spatialArgs []interface{}
-
+	// The posts of the spatial arm: those approved in the group asked for, or, for the combined browse (gid=0),
+	// in any group the viewer belongs to. Never by messages_spatial.groupid, which stores only ONE group for a
+	// post in several. See postsInGroups for the shape.
+	var spatialFrom, spatialWhere string
+	var memberArgs []interface{}
 	if gid > 0 {
-		// Specific group: message must be approved in that group.
-		// gid is safe to inline (parsed from uint64).
-		spatialGroupFilter = " AND EXISTS (" +
-			"SELECT 1 FROM messages_groups mg " +
-			"WHERE mg.msgid = messages_spatial.msgid " +
-			"AND mg.groupid = " + strconv.FormatUint(gid, 10) + " " +
-			"AND mg.collection = 'Approved' " +
-			"AND mg.deleted = 0" +
-			") "
-		// Placeholders for spatial arm: ?(likes userid), ?(likes type)
-		spatialArgs = []interface{}{myid, utils.MESSAGE_LIKES_VIEW}
+		spatialFrom, spatialWhere, memberArgs = PostsInGroup(db, "messages_spatial", gid)
 	} else {
-		// Combined browse (gid=0): message must be approved in some group the viewer belongs to.
-		// The viewer's groups are read first and inlined as constants where there are few
-		// enough of them, so MySQL can use the (msgid, groupid) index instead of walking every
-		// membership row each post has - see approvedInMyGroupsPredicate. Above the cap this
-		// returns the original memberships-join form, binding myid, which is why the arg list
-		// is appended to rather than written out.
-		memberFilter, memberArgs := ApprovedInMyGroups(db, "messages_spatial.msgid", myid)
-		spatialGroupFilter = " AND " + memberFilter + " "
-		// Placeholders for spatial arm: ?(likes userid), ?(likes type), then whatever the
-		// membership predicate binds (nothing in the constant form, myid in the fallback).
-		spatialArgs = append([]interface{}{myid, utils.MESSAGE_LIKES_VIEW}, memberArgs...)
+		spatialFrom, spatialWhere, memberArgs = MyGroupsPosts(db, "messages_spatial", myid)
 	}
+	// Placeholders for the spatial arm: ?(likes userid), ?(likes type), then whatever the filter binds.
+	spatialArgs := append([]interface{}{myid, utils.MESSAGE_LIKES_VIEW}, memberArgs...)
 
 	// We want to include our own messages, so that it is less obvious if a message is delayed for approval and
 	// hasn't made it into messages_spatial yet.
@@ -71,7 +52,7 @@ func Groups(c *fiber.Ctx) error {
 	// message; GROUP BY messages.id + MAX(arrival) collapses those into a single row.
 	//
 	// gid>0 is the
-	// only toggle (it drives spatialGroupFilter and spatialArgs together) - 2
+	// only toggle (it drives spatialFrom, spatialWhere and spatialArgs together) - 2
 	// possible rendered forms, both proven by the retired ormharness
 	// (shapes.json / TestTier3Shapes_bc6d923b540d, removed in d22ba1d6c).
 	// Uses the
@@ -115,10 +96,10 @@ func Groups(c *fiber.Ctx) error {
 		// MAX() because this arm groups by msgid to collapse a cross-posted message's
 		// one-row-per-group, and messages_spatial.id is not in the GROUP BY.
 		"MAX(CASE WHEN messages_likes.msgid IS NULL AND messages_spatial.id > " + watermark + " THEN 1 ELSE 0 END) AS unseen " +
-		"FROM messages_spatial " +
+		"FROM " + spatialFrom + " " +
 		"INNER JOIN messages m ON m.id = messages_spatial.msgid " +
 		"LEFT JOIN messages_likes ON messages_likes.msgid = messages_spatial.msgid AND messages_likes.userid = ? AND messages_likes.type = ? " +
-		"WHERE 1=1 " + spatialGroupFilter +
+		"WHERE " + spatialWhere +
 		// A post is not live until its reach exists - see rippling.ReachPendingFilter.
 		// It exempts the viewer's own posts, which this arm has to serve: the
 		// own-posts arm below only covers posts not yet in messages_spatial.

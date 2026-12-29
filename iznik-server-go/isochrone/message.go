@@ -706,11 +706,11 @@ func effectiveBrowseView(c *fiber.Ctx, db *gorm.DB, myid uint64) string {
 // never clear.
 func myGroupsMsgIDs(db *gorm.DB, myid uint64) []uint64 {
 	var ids []uint64
-	memberFilter, memberArgs := message.ApprovedInMyGroups(db, "ms.msgid", myid)
+	posts, memberFilter, memberArgs := message.MyGroupsPosts(db, "ms", myid)
 	// No DISTINCT: messages_spatial.msgid carries a UNIQUE index, and membership is tested by a
 	// subquery rather than a join, so nothing here can repeat a msgid. The keyword only bought a
 	// temporary table and a sort.
-	db.Table("messages_spatial ms").
+	db.Table(posts).
 		Select("ms.msgid").
 		Where("ms.successful = 0 AND "+memberFilter+
 			" AND "+rippling.ReachPendingFilter("ms.msgid", myid), memberArgs...).
@@ -869,8 +869,8 @@ func Count(c *fiber.Ctx) error {
 // instead of sticking on rows the feed never renders.
 func myGroupsCountUnfiltered(db *gorm.DB, myid uint64, f browsecount.Filter) uint64 {
 	var count uint64 = 0
-	memberFilter, memberArgs := message.ApprovedInMyGroups(db, "ms.msgid", myid)
-	narrow(db.Table("messages_spatial ms"), f).
+	posts, memberFilter, memberArgs := message.MyGroupsPosts(db, "ms", myid)
+	narrow(db.Table(posts), f).
 		// COUNT(*), not COUNT(DISTINCT ms.msgid): messages_spatial.msgid is UNIQUE and the
 		// messages_likes join matches at most one row (UNIQUE on msgid, userid, type), so no
 		// msgid can appear twice. COUNT(DISTINCT) over ~27,000 candidate rows is dedup work for
@@ -909,8 +909,8 @@ func myGroupsCount(db *gorm.DB, myid uint64, maxDistanceMiles float64, maxMinute
 	// Haversine — the same measure the feed uses — so badge and list agree at the boundary.
 	viewerLat, viewerLng := float64(latlng.Lat), float64(latlng.Lng)
 	var candidates []reachCandidateRow
-	memberFilter, memberArgs := message.ApprovedInMyGroups(db, "ms.msgid", myid)
-	narrow(db.Table("messages_spatial ms"), f).
+	posts, memberFilter, memberArgs := message.MyGroupsPosts(db, "ms", myid)
+	narrow(db.Table(posts), f).
 		Select("ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id, m.fromuser AS fromuser").
 		Joins("INNER JOIN messages m ON m.id = ms.msgid").
 		Joins("LEFT JOIN messages_likes ml ON ml.msgid = ms.msgid AND ml.userid = ? AND ml.type = ?", myid, utils.MESSAGE_LIKES_VIEW).
