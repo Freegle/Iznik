@@ -707,9 +707,7 @@ func effectiveBrowseView(c *fiber.Ctx, db *gorm.DB, myid uint64) string {
 func myGroupsMsgIDs(db *gorm.DB, myid uint64) []uint64 {
 	var ids []uint64
 	posts, memberFilter, memberArgs := message.MyGroupsPosts(db, "ms", myid)
-	// No DISTINCT: messages_spatial.msgid carries a UNIQUE index, and membership is tested by a
-	// subquery rather than a join, so nothing here can repeat a msgid. The keyword only bought a
-	// temporary table and a sort.
+	// No DISTINCT: MyGroupsPosts gives each post once, and messages_spatial.msgid carries a UNIQUE index.
 	db.Table(posts).
 		Select("ms.msgid").
 		Where("ms.successful = 0 AND "+memberFilter+
@@ -864,7 +862,7 @@ func Count(c *fiber.Ctx) error {
 // myGroupsCountUnfiltered is the plain unseen-post count for the 'mygroups' browse view: open,
 // unviewed posts in the viewer's member groups. Membership is tested via messages_groups (the
 // post's full group set), not messages_spatial.groupid — which stores only ONE group per post and
-// mis-attributes rippled/cross-posted messages (see myGroupsMsgIDs). This EXISTS matches the
+// mis-attributes rippled/cross-posted messages (see myGroupsMsgIDs). It is the same test as in the
 // mygroups feed (message.Groups / myGroupsMsgIDs), so feed == badge and "Mark seen" drains to zero
 // instead of sticking on rows the feed never renders.
 func myGroupsCountUnfiltered(db *gorm.DB, myid uint64, f browsecount.Filter) uint64 {
@@ -873,8 +871,8 @@ func myGroupsCountUnfiltered(db *gorm.DB, myid uint64, f browsecount.Filter) uin
 	narrow(db.Table(posts), f).
 		// COUNT(*), not COUNT(DISTINCT ms.msgid): messages_spatial.msgid is UNIQUE and the
 		// messages_likes join matches at most one row (UNIQUE on msgid, userid, type), so no
-		// msgid can appear twice. COUNT(DISTINCT) over ~27,000 candidate rows is dedup work for
-		// an answer that cannot differ - and this runs 14,283 times a day for the nav badge.
+		// msgid can appear twice. COUNT(DISTINCT) would be work for an answer that cannot differ,
+		// and this runs 14,283 times a day for the nav badge.
 		// NB this is NOT the messages_groups case in .claude/rules/go-api-traps.md, where a join
 		// genuinely fans out and COUNT(DISTINCT messages.id) is required; nor the reach-arm
 		// COUNTs below, which go through reachCandidateQuery and were left alone.

@@ -82,7 +82,7 @@ func TestMyGroupsPostsFindsEveryLiveCopyAndNothingElse(t *testing.T) {
 	}
 
 	// The same answer when there is nothing to split on, as on a site nobody posted to that day.
-	require.NoError(t, database.DBConn.Exec("UPDATE messages SET arrival = NOW() WHERE arrival >= NOW() - INTERVAL 99 DAY AND arrival < NOW() - INTERVAL 96 DAY").Error)
+	require.NoError(t, database.DBConn.Exec("UPDATE messages SET arrival = NOW() WHERE id = ?", split).Error)
 	message.ForgetOldPostCut()
 	assert.Equal(t, []uint64{reposted, recent, inBoth, rippledIn}, myPosts(t, database.DBConn, viewer))
 }

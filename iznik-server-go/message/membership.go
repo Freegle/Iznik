@@ -36,43 +36,54 @@ type oldPostCut struct {
 	id   uint64
 }
 
-const oldPostCutFor = 6 * time.Hour
+const (
+	oldPostCutFor = 6 * time.Hour
+	// How long to do without a split when there is none to be had, before looking again.
+	noOldPostCutFor = time.Minute
+)
 
 var (
-	cutMu   sync.Mutex
-	cut     oldPostCut
-	cutRead time.Time
+	cutMu    sync.Mutex
+	cut      oldPostCut
+	cutUntil time.Time
 )
 
 // currentOldPostCut works the split out again every few hours; an old one is as right as a new one. The id is
 // that of the last post written on the third day after from. Too high an id only means more posts to look at one
 // by one, but too low a one would lose posts, so it leaves two days to spare and takes the last, not the first.
+//
+// The lock is not held while the database is read: two requests may both work the split out, but none waits.
 func currentOldPostCut(db *gorm.DB) oldPostCut {
 	cutMu.Lock()
-	defer cutMu.Unlock()
-	if !cutRead.IsZero() && time.Since(cutRead) < oldPostCutFor {
-		return cut
+	kept, until := cut, cutUntil
+	cutMu.Unlock()
+	if time.Now().Before(until) {
+		return kept
 	}
 
 	from := time.Now().UTC().AddDate(0, 0, -recentCopyDays)
 	const layout = "2006-01-02 15:04:05"
+	// With no split every post counts as an old one and the second half answers for all of them, which is right
+	// and only slower. That is for a day when nothing was posted, or when it could not be read.
+	split, keep := oldPostCut{from: from.Format(layout), id: math.MaxInt64}, noOldPostCutFor
 	var id *uint64
 	db.Raw("SELECT MAX(id) FROM messages WHERE arrival >= ? AND arrival < ?",
 		from.AddDate(0, 0, 2).Format(layout), from.AddDate(0, 0, 3).Format(layout)).Scan(&id)
-	if id == nil {
-		// Nothing was posted that day, or it could not be read. With every post counted as an old one the
-		// second half answers for all of them, which is right and only slower.
-		return oldPostCut{from: from.Format(layout), id: math.MaxInt64}
+	if id != nil {
+		split.id, keep = *id, oldPostCutFor
 	}
-	cut, cutRead = oldPostCut{from: from.Format(layout), id: *id}, time.Now()
-	return cut
+
+	cutMu.Lock()
+	defer cutMu.Unlock()
+	cut, cutUntil = split, time.Now().Add(keep)
+	return split
 }
 
 // ForgetOldPostCut makes the next MyGroupsPosts work the split out again. For tests.
 func ForgetOldPostCut() {
 	cutMu.Lock()
 	defer cutMu.Unlock()
-	cutRead = time.Time{}
+	cutUntil = time.Time{}
 }
 
 // MyGroupsPosts is the messages_spatial rows of the posts approved in one of the viewer's groups: what goes
