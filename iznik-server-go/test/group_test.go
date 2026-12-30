@@ -5,6 +5,7 @@ import (
 	json2 "encoding/json"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http/httptest"
 	"testing"
 
@@ -1303,5 +1304,48 @@ func TestGetGroup_NullSettingsDefaultsToEmptyObject(t *testing.T) {
 		assert.NotNil(t, batchMvo, "batch: microvolunteeringoptions must not be null")
 		_, batchMvoIsObject := batchMvo.(map[string]interface{})
 		assert.True(t, batchMvoIsObject, "batch: microvolunteeringoptions must be a JSON object")
+	}
+}
+
+func TestPatchGroupDescriptionIsCleaned(t *testing.T) {
+	prefix := uniquePrefix("grpw_desc")
+	db := database.DBConn
+	groupID := CreateTestGroup(t, prefix)
+	userID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+	CreateTestMembership(t, userID, groupID, utils.ROLE_MODERATOR)
+
+	body, _ := json.Marshal(map[string]interface{}{
+		"id":          groupID,
+		"description": `<p style="color: red">Welcome</p><img src="https://www.example.com/x.png" onerror="alert(1)"><script>alert(2)</script>`,
+	})
+	req := httptest.NewRequest("PATCH", fmt.Sprintf("/api/group?jwt=%s", token), bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req, 10000)
+	require.NoError(t, err)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	var stored string
+	db.Raw("SELECT COALESCE(description, '') FROM `groups` WHERE id = ?", groupID).Row().Scan(&stored)
+	assert.Equal(t, `<p style="color: red">Welcome</p><img src="https://www.example.com/x.png">`, stored)
+}
+
+func TestGetGroupDescriptionIsCleaned(t *testing.T) {
+	// A description stored before cleaning began, or written straight to the database, is cleaned when read.
+	prefix := uniquePrefix("grpr_desc")
+	db := database.DBConn
+	groupID := CreateTestGroup(t, prefix)
+	db.Exec("UPDATE `groups` SET description = ? WHERE id = ?", `<p>Hello</p><img src=x onerror="alert(1)">`, groupID)
+
+	for _, url := range []string{fmt.Sprintf("/api/group/%d", groupID), fmt.Sprintf("/api/group/%d,%d", groupID, groupID)} {
+		resp, err := getApp().Test(httptest.NewRequest("GET", url, nil), 10000)
+		require.NoError(t, err)
+		assert.Equal(t, 200, resp.StatusCode, url)
+		raw, _ := io.ReadAll(resp.Body)
+		var decoded interface{}
+		require.NoError(t, json.Unmarshal(raw, &decoded))
+		plain := fmt.Sprint(decoded)
+		assert.Contains(t, plain, "<p>Hello</p>", url)
+		assert.NotContains(t, plain, "onerror", url)
 	}
 }
