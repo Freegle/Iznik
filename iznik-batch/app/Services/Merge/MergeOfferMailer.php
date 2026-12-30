@@ -149,16 +149,17 @@ class MergeOfferMailer
     }
 
     /**
-     * Whether this volunteer may still merge the two accounts, and so sees them in Related Members: neither
-     * account has more access than they do, and they have Support access or run a community that each
-     * account is on. The API decides for certain (user.MayMergeAccounts).
+     * Whether this volunteer may decide on merging the two accounts themselves: neither account has more
+     * access than they do, and they have Support access, or they moderate a community that each account
+     * is on, neither account is their own, and neither is a Moderator or Owner of a community where they
+     * do not hold at least that role. The API decides for certain (user.MayMergeDirectly).
      *
      * @param array<User> $accounts
      */
     private function mayMerge(User $volunteer, array $accounts): bool
     {
-        $access = [User::SYSTEMROLE_USER, User::SYSTEMROLE_MODERATOR, User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN];
-        $level = fn (User $u) => (int) array_search($u->systemrole, $access, true);
+        $ids = array_map(fn (User $u) => (int) $u->id, $accounts);
+        $level = fn (User $u) => MergeOfferRules::systemRoleRank($u);
 
         if (max(array_map($level, $accounts)) > $level($volunteer)) {
             return false;
@@ -168,12 +169,29 @@ class MergeOfferMailer
             return true;
         }
 
-        return $volunteer->systemrole === User::SYSTEMROLE_MODERATOR
+        if ($volunteer->systemrole !== User::SYSTEMROLE_MODERATOR || in_array((int) $volunteer->id, $ids, true)) {
+            return false;
+        }
+
+        $outranked = DB::table('memberships as theirs')
+            ->leftJoin('memberships as mine', function ($join) use ($volunteer) {
+                $join->on('mine.groupid', '=', 'theirs.groupid')->where('mine.userid', $volunteer->id);
+            })
+            ->whereIn('theirs.userid', $ids)
+            ->whereIn('theirs.role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
+            ->where(function ($q) {
+                $q->whereNull('mine.id')
+                    ->orWhere('mine.role', Membership::ROLE_MEMBER)
+                    ->orWhere(fn ($q) => $q->where('theirs.role', Membership::ROLE_OWNER)->where('mine.role', '!=', Membership::ROLE_OWNER));
+            })
+            ->exists();
+
+        return !$outranked
             && DB::table('memberships as mine')
                 ->join('memberships as theirs', 'theirs.groupid', '=', 'mine.groupid')
                 ->where('mine.userid', $volunteer->id)
                 ->whereIn('mine.role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
-                ->whereIn('theirs.userid', array_column($accounts, 'id'))
+                ->whereIn('theirs.userid', $ids)
                 ->distinct()
                 ->count('theirs.userid') === 2;
     }
