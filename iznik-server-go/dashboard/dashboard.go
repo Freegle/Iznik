@@ -144,8 +144,14 @@ func GetDashboard(c *fiber.Ctx) error {
 		}
 
 		result := make(map[string]interface{})
+		deadline := time.Now().Add(publicRequestWait)
 		for _, comp := range wanted {
-			answer := getComponent(comp, groupIDs, startQ, endQ, systemwide, isMod)
+			// What is not ready in time carries on and is cached, so asking again gets it.
+			wait := componentWait
+			if !isMod {
+				wait = time.Until(deadline)
+			}
+			answer := getComponent(comp, groupIDs, startQ, endQ, systemwide, isMod, wait)
 			if answer == componentBusy {
 				// Say so, rather than send empty figures that look like a quiet month. The
 				// website asks again by itself.
@@ -205,7 +211,9 @@ func GetDashboard(c *fiber.Ctx) error {
 	})
 }
 
-func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwide, isMod bool) interface{} {
+// getComponent is one component's answer: nil when the caller may not have it, componentBusy when a
+// visitor's could not be ready within wait.
+func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwide, isMod bool, wait time.Duration) interface{} {
 	// The moderator checks stay OUTSIDE the cache below: a non-moderator must never reach
 	// a cached moderator-only answer, and returning before compute is set guarantees it.
 	var compute func() interface{}
@@ -280,7 +288,10 @@ func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwid
 	// moderators only a few run at once. They share answers with each other and not
 	// with moderators, who would otherwise wait for a visitor's turn to come round.
 	if !isMod && publicComponents[comp] {
-		answer := cachedComponentWithin("public|"+key, ttl, componentWait, func() interface{} {
+		if wait <= 0 {
+			return componentBusy
+		}
+		answer := cachedComponentWithin("public|"+key, ttl, wait, func() interface{} {
 			release, ok := acquireSlot(publicComponentSlots, publicSlotWait)
 			if !ok {
 				return componentBusy
@@ -298,7 +309,7 @@ func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwid
 	if ttl <= 0 {
 		return compute()
 	}
-	return cachedComponentWithin(key, ttl, componentWait, compute)
+	return cachedComponentWithin(key, ttl, wait, compute)
 }
 
 // maxComponents is the most components one request may ask for. ModTools asks
@@ -328,6 +339,17 @@ var publicComponentSlots = make(chan struct{}, 4)
 // publicSlotWait is how long a visitor's request waits for a turn. The website asks again by itself
 // after a 503, so a short wait is better than holding the request past the load balancer's 50s.
 var publicSlotWait = 10 * time.Second
+
+// publicRequestWait is how long all of a visitor's components together may take. It is one component's
+// wait, which is under the load balancer's 50s.
+var publicRequestWait = componentWait
+
+// SetPublicRequestWaitForTest changes publicRequestWait and returns a function that puts it back.
+func SetPublicRequestWaitForTest(wait time.Duration) (restore func()) {
+	before := publicRequestWait
+	publicRequestWait = wait
+	return func() { publicRequestWait = before }
+}
 
 // HoldPublicSlotsForTest takes every public slot and makes callers give up after wait, until the
 // returned function is called.

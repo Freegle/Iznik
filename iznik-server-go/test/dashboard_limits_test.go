@@ -200,6 +200,23 @@ func TestDashboardBusyIsNotAnEmptyAnswer(t *testing.T) {
 	assert.Equal(t, []string{day}, weightDates(t, comps), "and so does the next visitor")
 }
 
+// The load balancer gives a whole request 50 seconds, so a visitor's components share one wait
+// rather than having one each.
+func TestDashboardVisitorComponentsShareOneWait(t *testing.T) {
+	groupID, _, modToken := createModDashboardFixtures(t, uniquePrefix("DashWait"))
+	seedWeight(t, groupID, time.Now().AddDate(0, -2, 0).Format("2006-01-02"))
+	defer dashboard.SetPublicRequestWaitForTest(150 * time.Millisecond)()
+	defer dashboard.SetComponentHookForTest(func(string) { time.Sleep(90 * time.Millisecond) })()
+	q := fmt.Sprintf("components=Weight,Outcomes,ApprovedMemberCount&group=%d&start=2020-01-01", groupID)
+
+	code, _ := getDashboardComponents(t, q)
+	assert.Equal(t, 503, code, "the third component finds no time left")
+
+	code, comps := getDashboardComponents(t, q+"&jwt="+modToken)
+	assert.Equal(t, 200, code, "a moderator is not held to it")
+	assert.Len(t, comps, 3)
+}
+
 func TestDashboardPublicStatsPageStillGetsItsFigures(t *testing.T) {
 	prefix := uniquePrefix("DashPublicPage")
 	db := database.DBConn
