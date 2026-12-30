@@ -3,6 +3,8 @@ package authority
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -162,12 +164,21 @@ func Single(c *fiber.Ctx) error {
 		Groups: responseGroups,
 	}
 
-	// Include stats if requested.
+	// Include stats if requested. If they cannot be worked out, say so: an answer without them would
+	// read as "nothing happened here".
 	if includeStats {
 		stats, err := boundedStats(c, id, start, end)
-		if err == nil {
-			authority.Stats = stats
+		switch {
+		case errors.Is(err, errStatsRange):
+			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("Please ask for at most %d years at a time.", publicStatsMaxYears))
+		case errors.Is(err, errStatsBusy), errors.Is(err, context.DeadlineExceeded):
+			c.Set(fiber.HeaderRetryAfter, "10")
+			return fiber.NewError(fiber.StatusServiceUnavailable, "Too many people are asking for statistics at once. Please try again.")
+		case err != nil:
+			log.Printf("Stats for authority %d failed: %v", id, err)
+			return fiber.NewError(fiber.StatusInternalServerError, "The statistics could not be worked out.")
 		}
+		authority.Stats = stats
 	}
 
 	return c.JSON(authority)
@@ -355,7 +366,7 @@ func Search(c *fiber.Ctx) error {
 
 const (
 	// publicStatsMaxYears is the longest stats range a caller who is not a
-	// moderator may ask for. A start before that is moved forward.
+	// moderator may ask for.
 	publicStatsMaxYears = 5
 
 	// statsDeadline bounds one stats computation.
@@ -369,6 +380,26 @@ const (
 // who are not moderators, per process.
 var publicStatsSlots = make(chan struct{}, 2)
 
+// publicStatsSlotWait is how long one of those callers waits for a turn. With statsDeadline it stays
+// under the load balancer's 50s.
+var publicStatsSlotWait = 5 * time.Second
+
+// HoldPublicStatsSlotsForTest takes every public slot and makes callers give up after wait, until the
+// returned function is called.
+func HoldPublicStatsSlotsForTest(wait time.Duration) (letGo func()) {
+	before := publicStatsSlotWait
+	publicStatsSlotWait = wait
+	for i := 0; i < cap(publicStatsSlots); i++ {
+		publicStatsSlots <- struct{}{}
+	}
+	return func() {
+		for i := 0; i < cap(publicStatsSlots); i++ {
+			<-publicStatsSlots
+		}
+		publicStatsSlotWait = before
+	}
+}
+
 type cachedStats struct {
 	stats   map[string]PostcodeStats
 	expires time.Time
@@ -380,12 +411,16 @@ var (
 	statsFlight  = map[string]*sync.WaitGroup{}
 )
 
-var errStatsBusy = errors.New("authority stats busy")
+var (
+	errStatsBusy  = errors.New("authority stats busy")
+	errStatsRange = errors.New("authority stats range too long")
+)
 
 // boundedStats works out an authority's stats with the dates settled to whole
 // days, under a time limit, and shares the answer for a few minutes with anyone
 // asking for the same authority and dates. For callers who are not moderators
-// the range is at most publicStatsMaxYears and only a few run at once.
+// the range is at most publicStatsMaxYears and only a few run at once. They share
+// answers with each other and not with moderators, who do not wait for a turn.
 func boundedStats(c *fiber.Ctx, id uint64, start, end string) (map[string]PostcodeStats, error) {
 	startTime, err := parseRelativeDate(start)
 	if err != nil {
@@ -398,15 +433,16 @@ func boundedStats(c *fiber.Ctx, id uint64, start, end string) (map[string]Postco
 
 	myid := auth.WhoAmI(c)
 	isMod := myid > 0 && (auth.IsAdminOrSupport(myid) || auth.IsModOfAnyGroup(myid))
-	if !isMod {
-		if earliest := endTime.AddDate(-publicStatsMaxYears, 0, 0); startTime.Before(earliest) {
-			startTime = earliest
-		}
+	if !isMod && startTime.Before(endTime.AddDate(-publicStatsMaxYears, 0, -1)) {
+		return nil, errStatsRange
 	}
 
 	startQ := startTime.Format("2006-01-02")
 	endQ := endTime.Format("2006-01-02")
 	key := strconv.FormatUint(id, 10) + "|" + startQ + "|" + endQ
+	if !isMod {
+		key = "public|" + key
+	}
 
 	statsCacheMu.Lock()
 	if e, ok := statsCache[key]; ok && time.Now().Before(e.expires) {
@@ -458,7 +494,7 @@ func computeStats(id uint64, startQ, endQ string, isMod bool) (map[string]Postco
 		select {
 		case publicStatsSlots <- struct{}{}:
 			defer func() { <-publicStatsSlots }()
-		case <-time.After(statsDeadline):
+		case <-time.After(publicStatsSlotWait):
 			return nil, errStatsBusy
 		}
 	}

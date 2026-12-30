@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
 	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
 	"github.com/freegle/iznik-server-go/user"
@@ -93,18 +94,20 @@ func GetDashboard(c *fiber.Ctx) error {
 		systemwide = false
 	}
 
-	// Check if user is a moderator (for mod-only components).
+	// Check if user is a moderator (for mod-only components). Support and Admin look at
+	// communities they do not moderate.
 	isMod := false
 	if myid > 0 && len(groupIDs) > 0 {
 		var modCount int64
 		db.Table("memberships").Where("userid = ? AND role IN (?, ?) AND groupid IN ?",
 			myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER, groupIDs).Count(&modCount)
-		isMod = modCount > 0
+		isMod = modCount > 0 || auth.IsAdminOrSupport(myid)
 	}
 
-	// Anyone else gets at most publicMaxRangeYears. A start before that is moved
-	// forward rather than refused, so a page asking for "everything" still works.
-	if !isMod {
+	// Anyone else asking about the whole network gets at most publicMaxRangeYears. One community
+	// is not cut: its figures are few, and the authority page prints the dates the visitor picked
+	// beside the total.
+	if !isMod && groupID == 0 {
 		startDate = clampPublicStart(startDate, endDate)
 	}
 	startQ := startDate.Format("2006-01-02")
@@ -142,7 +145,14 @@ func GetDashboard(c *fiber.Ctx) error {
 
 		result := make(map[string]interface{})
 		for _, comp := range wanted {
-			result[comp] = getComponent(comp, groupIDs, startQ, endQ, systemwide, isMod)
+			answer := getComponent(comp, groupIDs, startQ, endQ, systemwide, isMod)
+			if answer == componentBusy {
+				// Say so, rather than send empty figures that look like a quiet month. The
+				// website asks again by itself.
+				c.Set(fiber.HeaderRetryAfter, "10")
+				return fiber.NewError(fiber.StatusServiceUnavailable, "Too many people are asking for statistics at once. Please try again.")
+			}
+			result[comp] = answer
 		}
 		return c.JSON(fiber.Map{
 			"ret":        0,
@@ -263,34 +273,40 @@ func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwid
 		componentHook(comp)
 	}
 
+	key := componentCacheKey(comp, groupIDs, startQ, endQ, systemwide)
+	ttl := componentTTL(comp, rangeDaysBetween(startQ, endQ))
+
 	// The public components are open to anyone, so for callers who are not
-	// moderators only a few run at once.
+	// moderators only a few run at once. They share answers with each other and not
+	// with moderators, who would otherwise wait for a visitor's turn to come round.
 	if !isMod && publicComponents[comp] {
-		inner := compute
-		compute = func() interface{} {
-			release, ok := acquireSlot(publicComponentSlots, componentWait)
+		answer := cachedComponentWithin("public|"+key, ttl, componentWait, func() interface{} {
+			release, ok := acquireSlot(publicComponentSlots, publicSlotWait)
 			if !ok {
-				return nil
+				return componentBusy
 			}
 			defer release()
-			return inner()
+			return compute()
+		})
+		if answer == nil {
+			// These always have an answer, if only an empty list, so nil means we stopped waiting.
+			return componentBusy
 		}
+		return answer
 	}
 
-	ttl := componentTTL(comp, rangeDaysBetween(startQ, endQ))
 	if ttl <= 0 {
 		return compute()
 	}
-	return cachedComponentWithin(componentCacheKey(comp, groupIDs, startQ, endQ, systemwide), ttl, componentWait, compute)
+	return cachedComponentWithin(key, ttl, componentWait, compute)
 }
 
 // maxComponents is the most components one request may ask for. ModTools asks
 // for about ten at once.
 const maxComponents = 20
 
-// publicMaxRangeYears is the longest range a caller who is not a moderator may
-// ask for. The public stats pages ask for a year, and the authority page lets a
-// visitor pick several.
+// publicMaxRangeYears is the longest range over the whole network for a caller who
+// is not a moderator. The public stats page asks for a year.
 const publicMaxRangeYears = 5
 
 // publicComponents are the components the public stats pages use. Anything else
@@ -308,6 +324,26 @@ var publicComponents = map[string]bool{
 // publicComponentSlots limits how many public components run at once for
 // callers who are not moderators, per process.
 var publicComponentSlots = make(chan struct{}, 4)
+
+// publicSlotWait is how long a visitor's request waits for a turn. The website asks again by itself
+// after a 503, so a short wait is better than holding the request past the load balancer's 50s.
+var publicSlotWait = 10 * time.Second
+
+// HoldPublicSlotsForTest takes every public slot and makes callers give up after wait, until the
+// returned function is called.
+func HoldPublicSlotsForTest(wait time.Duration) (letGo func()) {
+	before := publicSlotWait
+	publicSlotWait = wait
+	for i := 0; i < cap(publicComponentSlots); i++ {
+		publicComponentSlots <- struct{}{}
+	}
+	return func() {
+		for i := 0; i < cap(publicComponentSlots); i++ {
+			<-publicComponentSlots
+		}
+		publicSlotWait = before
+	}
+}
 
 // componentHook, when set, is called each time a component is worked out. For tests.
 var componentHook func(comp string)

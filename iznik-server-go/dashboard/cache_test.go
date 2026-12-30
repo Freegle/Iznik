@@ -298,6 +298,17 @@ func TestCachedComponentWithin_PanicInTheBackgroundIsRecovered(t *testing.T) {
 	assert.False(t, cached, "a panic is not cached as an answer")
 }
 
+// "No turn free" is not an answer. Everyone waiting on it is told, and nothing is kept.
+func TestCachedComponentWithin_BusyIsNotCached(t *testing.T) {
+	resetComponentCache()
+
+	got := cachedComponentWithin("busy", time.Minute, time.Second, func() interface{} { return componentBusy })
+	assert.Equal(t, componentBusy, got)
+
+	got = cachedComponentWithin("busy", time.Minute, time.Second, func() interface{} { return "answer" })
+	assert.Equal(t, "answer", got, "the next caller has it worked out")
+}
+
 // Only so many slow computations may run at once; one that cannot get a slot in time does not run.
 func TestAcquireSlot_LimitsHowManyRunAtOnce(t *testing.T) {
 	slots := make(chan struct{}, 2)

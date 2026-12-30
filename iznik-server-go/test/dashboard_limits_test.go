@@ -100,37 +100,104 @@ func TestDashboardRunsARepeatedComponentOnce(t *testing.T) {
 	assert.Equal(t, 1, runs["MessageBreakdown"])
 }
 
-func TestDashboardPublicRangeIsAtMostFiveYears(t *testing.T) {
-	prefix := uniquePrefix("DashRange")
-	db := database.DBConn
-	groupID, _, modToken := createModDashboardFixtures(t, prefix)
+// weightDates are the dates of the Weight figures in an answer.
+func weightDates(t *testing.T, comps map[string]interface{}) []string {
+	t.Helper()
+	list, ok := comps["Weight"].([]interface{})
+	require.True(t, ok, "Weight is a list")
+	var out []string
+	for _, e := range list {
+		out = append(out, e.(map[string]interface{})["date"].(string)[:10])
+	}
+	return out
+}
 
-	recent := time.Now().AddDate(0, -2, 0).Format("2006-01-02")
-	old := time.Now().AddDate(-6, 0, 0).Format("2006-01-02")
-	for _, d := range []string{recent, old} {
-		db.Exec("INSERT INTO stats (type, groupid, date, end, count) VALUES ('Weight', ?, ?, ?, 7)", groupID, d, d)
+// seedWeight gives a community one Weight figure on each date.
+func seedWeight(t *testing.T, groupID uint64, dates ...string) {
+	t.Helper()
+	db := database.DBConn
+	for _, d := range dates {
+		require.NoError(t, db.Exec("INSERT INTO stats (type, groupid, date, end, count) VALUES ('Weight', ?, ?, ?, 7)", groupID, d, d).Error)
 	}
 	t.Cleanup(func() { db.Exec("DELETE FROM stats WHERE groupid = ?", groupID) })
+}
 
-	dates := func(comps map[string]interface{}) []string {
-		var out []string
-		for _, e := range comps["Weight"].([]interface{}) {
-			out = append(out, e.(map[string]interface{})["date"].(string))
-		}
-		return out
-	}
+// The authority page adds up one community at a time over dates the visitor picks, and prints
+// those dates beside the total. So the figures have to cover all of them.
+func TestDashboardPublicOneCommunityGetsTheWholeRange(t *testing.T) {
+	groupID := CreateTestGroup(t, uniquePrefix("DashRangeOne"))
+	recent := time.Now().AddDate(0, -2, 0).Format("2006-01-02")
+	old := time.Now().AddDate(-6, 0, 0).Format("2006-01-02")
+	seedWeight(t, groupID, recent, old)
 
-	// Anyone: the start is moved forward to five years before the end.
 	code, comps := getDashboardComponents(t, fmt.Sprintf("components=Weight&group=%d&start=2001-01-01", groupID))
 	require.Equal(t, 200, code)
-	got := dates(comps)
-	require.Len(t, got, 1)
-	assert.Contains(t, got[0], recent)
+	assert.ElementsMatch(t, []string{recent, old}, weightDates(t, comps))
+}
 
-	// A moderator of the community gets the whole range.
-	code, comps = getDashboardComponents(t, fmt.Sprintf("components=Weight&group=%d&start=2001-01-01&jwt=%s", groupID, modToken))
+func TestDashboardPublicWholeNetworkIsAtMostFiveYears(t *testing.T) {
+	groupID, _, modToken := createModDashboardFixtures(t, uniquePrefix("DashRangeAll"))
+	recent := time.Now().AddDate(0, -2, 0).Format("2006-01-02")
+	old := time.Now().AddDate(-6, 0, 0).Format("2006-01-02")
+	seedWeight(t, groupID, recent, old)
+
+	// Anyone: the start is moved forward to five years before the end.
+	code, comps := getDashboardComponents(t, "components=Weight&systemwide=true&start=2001-01-01")
 	require.Equal(t, 200, code)
-	assert.Len(t, dates(comps), 2)
+	assert.Contains(t, weightDates(t, comps), recent)
+	assert.NotContains(t, weightDates(t, comps), old)
+
+	// A moderator gets the whole range.
+	code, comps = getDashboardComponents(t, "components=Weight&systemwide=true&start=2001-01-01&jwt="+modToken)
+	require.Equal(t, 200, code)
+	assert.Contains(t, weightDates(t, comps), old)
+}
+
+// Support and Admin look at communities they do not moderate.
+func TestDashboardSupportAndAdminSeeAnyCommunity(t *testing.T) {
+	prefix := uniquePrefix("DashSupport")
+	groupID := CreateTestGroup(t, prefix)
+
+	for _, role := range []string{utils.SYSTEMROLE_SUPPORT, utils.SYSTEMROLE_ADMIN} {
+		userID := CreateTestUser(t, prefix+"_"+role, role)
+		_, token := CreateTestSession(t, userID)
+
+		code, comps := getDashboardComponents(t, fmt.Sprintf("components=RecentCounts,PopularPosts,Donations&group=%d&jwt=%s", groupID, token))
+		require.Equal(t, 200, code)
+		for _, comp := range []string{"RecentCounts", "PopularPosts", "Donations"} {
+			assert.NotNil(t, comps[comp], "%s sees %s", role, comp)
+		}
+	}
+}
+
+// When too many visitors ask at once, one of them is told to try again. That is not an answer: it is
+// not kept for the next person, and a moderator is neither held up by it nor given it.
+func TestDashboardBusyIsNotAnEmptyAnswer(t *testing.T) {
+	groupID, _, modToken := createModDashboardFixtures(t, uniquePrefix("DashBusy"))
+	day := time.Now().AddDate(0, -2, 0).Format("2006-01-02")
+	seedWeight(t, groupID, day)
+	q := fmt.Sprintf("components=Weight&group=%d&start=2020-01-01", groupID)
+
+	letGo := dashboard.HoldPublicSlotsForTest(50 * time.Millisecond)
+	released := false
+	defer func() {
+		if !released {
+			letGo()
+		}
+	}()
+
+	code, _ := getDashboardComponents(t, q)
+	assert.Equal(t, 503, code, "a visitor is told it is busy")
+
+	code, comps := getDashboardComponents(t, q+"&jwt="+modToken)
+	require.Equal(t, 200, code)
+	assert.Equal(t, []string{day}, weightDates(t, comps), "a moderator gets the figures")
+
+	letGo()
+	released = true
+	code, comps = getDashboardComponents(t, q)
+	require.Equal(t, 200, code)
+	assert.Equal(t, []string{day}, weightDates(t, comps), "and so does the next visitor")
 }
 
 func TestDashboardPublicStatsPageStillGetsItsFigures(t *testing.T) {

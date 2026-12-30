@@ -69,6 +69,12 @@ var (
 	componentInflight = map[string]*inflightComponent{}
 )
 
+// componentBusy is what a computation returns when it could not get a turn. It is not an answer: it is
+// never cached, and the request it was for gets a 503.
+var componentBusy = busyComponent{}
+
+type busyComponent struct{}
+
 // componentTTL is how long each component's answer may be reused.
 //
 // The widths are chosen against what the number MEANS, not against how expensive it is:
@@ -215,7 +221,7 @@ func runComponent(key string, ttl time.Duration, call *inflightComponent, comput
 
 	// Run outside the lock: two different components must not serialise against each other.
 	call.val = compute()
-	completed = true
+	completed = call.val != componentBusy
 }
 
 // dropExpiredComponents removes entries whose TTL has run out. Callers must hold
