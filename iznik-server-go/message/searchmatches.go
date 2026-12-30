@@ -218,12 +218,14 @@ func scoreSavedSearches(ctx context.Context, srcVec []float32, srcFromuser uint6
 
 	for {
 		var rows []row
-		err := database.DBConn.WithContext(ctx).Raw(
-			"SELECT /*+ MAX_EXECUTION_TIME(20000) */ e.searchid, s.userid, s.term, "+
-				"IF(s.deleted = 0 AND s.date >= DATE_SUB(NOW(), INTERVAL ? MONTH) AND s.userid <> ?, e.term_embedding, NULL) AS term_embedding "+
-				"FROM users_searches_embeddings e INNER JOIN users_searches s ON s.id = e.searchid "+
-				"WHERE e.searchid > ? ORDER BY e.searchid LIMIT ?",
-			months, srcFromuser, after, searchMatchesChunkSize).Scan(&rows).Error
+		err := database.DBConn.WithContext(ctx).Table("users_searches_embeddings e").
+			Select("/*+ MAX_EXECUTION_TIME(20000) */ e.searchid, s.userid, s.term, "+
+				"IF(s.deleted = 0 AND s.date >= DATE_SUB(NOW(), INTERVAL ? MONTH) AND s.userid <> ?, e.term_embedding, NULL) AS term_embedding",
+				months, srcFromuser).
+			Joins("INNER JOIN users_searches s ON s.id = e.searchid").
+			Where("e.searchid > ?", after).
+			Order("e.searchid").Limit(searchMatchesChunkSize).
+			Scan(&rows).Error
 		if err != nil {
 			return nil, err
 		}
