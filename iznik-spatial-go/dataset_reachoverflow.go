@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -501,19 +502,24 @@ type LanePoint struct {
 // returning nothing for a lane the mail is inviting on is precisely the
 // surface split this whole mechanism exists to prevent.
 func (d *ReachOverflowDataset) ContainingFiltered(idx *Index, lng, lat float64, lanes []string) (in []int64, partial []int64, err error) {
-	codes := make(map[int64]struct{}, len(lanes))
+	codes := make([]string, 0, len(lanes))
 	for _, lane := range lanes {
 		code, ok := overflowLaneCodes[lane]
 		if !ok {
 			return nil, nil, fmt.Errorf("unknown overflow lane %q", lane)
 		}
-		codes[code] = struct{}{}
+		codes = append(codes, strconv.FormatInt(code, 10))
 	}
 	if len(codes) == 0 {
 		return nil, nil, nil
 	}
 
-	rawIn, rawPartial, err := d.Containing(idx, lng, lat)
+	// The other lanes are left out by the query, before their grids are read. A
+	// point in London is inside the box of 17,000 of them and only 29 are for the
+	// lanes of a member there: reading them all took 400ms and most of a
+	// processor's time all day (2026-12-29).
+	rawIn, rawPartial, err := containingRings(idx, lng, lat,
+		fmt.Sprintf(" AND (i.extid & %d) IN (%s)", (1<<overflowLaneShift)-1, strings.Join(codes, ",")))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -522,9 +528,6 @@ func (d *ReachOverflowDataset) ContainingFiltered(idx *Index, lng, lat float64, 
 		seen := make(map[int64]struct{}, len(ids))
 		var out []int64
 		for _, id := range ids {
-			if _, ok := codes[id&((1<<overflowLaneShift)-1)]; !ok {
-				continue
-			}
 			msgid := id >> overflowLaneShift
 			if _, dup := seen[msgid]; dup {
 				continue
@@ -544,26 +547,40 @@ func (d *ReachOverflowDataset) ContainingFiltered(idx *Index, lng, lat float64, 
 // index serve every lane while still answering the per-lane question - a post
 // admits a sparse-band member and refuses a dense-band one on different rings.
 func (d *ReachOverflowDataset) Containing(idx *Index, lng, lat float64) (in []int64, partial []int64, err error) {
-	candidates, err := QueryBBox(idx, lng, lng, lat, lat)
+	return containingRings(idx, lng, lat, "")
+}
+
+// containingRings tests the point against each ring whose box holds it. extra is added to the query's WHERE to
+// narrow the rings down; the item is i. It reads only the id and the grid, not the whole item as QueryBBox does,
+// because there can be thousands.
+func containingRings(idx *Index, lng, lat float64, extra string) (in []int64, partial []int64, err error) {
+	rows, err := idx.db.Query(`SELECT i.extid, i.wkb FROM items_rtree r JOIN items i ON r.id = i.id
+		WHERE r.max_lng >= ? AND r.min_lng <= ? AND r.max_lat >= ? AND r.min_lat <= ? AND i.wkb IS NOT NULL`+extra,
+		lng, lng, lat, lat)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, c := range candidates {
-		if c.WKB == nil {
-			continue
+	defer rows.Close()
+
+	for rows.Next() {
+		var extid int64
+		var grid sql.RawBytes
+		if err := rows.Scan(&extid, &grid); err != nil {
+			return nil, nil, err
 		}
-		raster, err := DeserializeRaster(c.WKB)
+		// The raster shares grid's memory, which is only good until the next row, so it must not be kept.
+		raster, err := DeserializeRaster(grid)
 		if err != nil {
 			// Corrupt blob: hand it to the exact test rather than guessing.
-			partial = append(partial, c.ExtID)
+			partial = append(partial, extid)
 			continue
 		}
 		switch raster.Classify(lng, lat) {
 		case cellIn:
-			in = append(in, c.ExtID)
+			in = append(in, extid)
 		case cellPartial:
-			partial = append(partial, c.ExtID)
+			partial = append(partial, extid)
 		}
 	}
-	return in, partial, nil
+	return in, partial, rows.Err()
 }
