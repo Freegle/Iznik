@@ -131,10 +131,25 @@ one node at a time, after taking the node out of the proxy rotation and
 confirming `SHOW STATUS LIKE 'wsrep_local_state_comment'` reports `Synced`:
 
 ```sql
+SET SESSION lock_wait_timeout = 5;
 SET SESSION wsrep_OSU_method = 'RSU';
-ALTER TABLE ... ;
+SET SESSION innodb_ddl_buffer_size = 268435456;
+ALTER TABLE ... , ALGORITHM=INPLACE, LOCK=SHARED;
 SET SESSION wsrep_OSU_method = 'TOI';
+ANALYZE NO_WRITE_TO_BINLOG TABLE ... ;
 ```
+
+Three things that only show up on production:
+
+- **`LOCK=NONE` can be refused** (error 1845) for a change that the test databases accept. Use `LOCK=SHARED`.
+- **The node commits nothing while the index builds.** Its log shows `Provider paused` and then `Provider
+  resumed`. On the node that takes the site's writes, every write waits that long, so time the change on the
+  other node first and pick a quiet moment. An index on 4.7 million rows took 17 seconds on one node and 13 on
+  the other.
+- **A new index has no statistics.** `SHOW INDEX` gives its cardinality as 1. Production keeps statistics in
+  memory only (`innodb_stats_persistent` is off), so it stays that way until about a sixteenth of the table has
+  changed or MySQL restarts, and until then MySQL may ignore the index in a join. The `ANALYZE` puts that right
+  on the node it is run on.
 
 RSU is safe for plain secondary index changes - no column, constraint or
 uniqueness change - because writes arriving from other nodes mid-operation still
