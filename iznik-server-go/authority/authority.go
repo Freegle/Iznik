@@ -1,9 +1,14 @@
 package authority
 
 import (
+	"context"
+	"errors"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
@@ -159,7 +164,7 @@ func Single(c *fiber.Ctx) error {
 
 	// Include stats if requested.
 	if includeStats {
-		stats, err := GetStatsByAuthority(id, start, end)
+		stats, err := boundedStats(c, id, start, end)
 		if err == nil {
 			authority.Stats = stats
 		}
@@ -346,4 +351,113 @@ func Search(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(searchResults)
+}
+
+const (
+	// publicStatsMaxYears is the longest stats range a caller who is not a
+	// moderator may ask for. A start before that is moved forward.
+	publicStatsMaxYears = 5
+
+	// statsDeadline bounds one stats computation.
+	statsDeadline = 40 * time.Second
+
+	// statsCacheTTL is how long an answer is reused for the same authority and dates.
+	statsCacheTTL = 5 * time.Minute
+)
+
+// publicStatsSlots limits how many stats computations run at once for callers
+// who are not moderators, per process.
+var publicStatsSlots = make(chan struct{}, 2)
+
+type cachedStats struct {
+	stats   map[string]PostcodeStats
+	expires time.Time
+}
+
+var (
+	statsCacheMu sync.Mutex
+	statsCache   = map[string]cachedStats{}
+	statsFlight  = map[string]*sync.WaitGroup{}
+)
+
+var errStatsBusy = errors.New("authority stats busy")
+
+// boundedStats works out an authority's stats with the dates settled to whole
+// days, under a time limit, and shares the answer for a few minutes with anyone
+// asking for the same authority and dates. For callers who are not moderators
+// the range is at most publicStatsMaxYears and only a few run at once.
+func boundedStats(c *fiber.Ctx, id uint64, start, end string) (map[string]PostcodeStats, error) {
+	startTime, err := parseRelativeDate(start)
+	if err != nil {
+		startTime = time.Now().AddDate(-1, 0, 0)
+	}
+	endTime, err := parseRelativeDate(end)
+	if err != nil {
+		endTime = time.Now()
+	}
+
+	myid := auth.WhoAmI(c)
+	isMod := myid > 0 && (auth.IsAdminOrSupport(myid) || auth.IsModOfAnyGroup(myid))
+	if !isMod {
+		if earliest := endTime.AddDate(-publicStatsMaxYears, 0, 0); startTime.Before(earliest) {
+			startTime = earliest
+		}
+	}
+
+	startQ := startTime.Format("2006-01-02")
+	endQ := endTime.Format("2006-01-02")
+	key := strconv.FormatUint(id, 10) + "|" + startQ + "|" + endQ
+
+	statsCacheMu.Lock()
+	if e, ok := statsCache[key]; ok && time.Now().Before(e.expires) {
+		statsCacheMu.Unlock()
+		return e.stats, nil
+	}
+	if wg, ok := statsFlight[key]; ok {
+		// Someone is already working this out: wait for them and use their answer.
+		statsCacheMu.Unlock()
+		wg.Wait()
+		statsCacheMu.Lock()
+		e, ok := statsCache[key]
+		statsCacheMu.Unlock()
+		if ok {
+			return e.stats, nil
+		}
+		return nil, errStatsBusy
+	}
+	wg := &sync.WaitGroup{}
+	wg.Add(1)
+	statsFlight[key] = wg
+	statsCacheMu.Unlock()
+
+	stats, err := computeStats(id, startQ, endQ, isMod)
+
+	statsCacheMu.Lock()
+	if err == nil {
+		statsCache[key] = cachedStats{stats: stats, expires: time.Now().Add(statsCacheTTL)}
+		for k, e := range statsCache {
+			if time.Now().After(e.expires) {
+				delete(statsCache, k)
+			}
+		}
+	}
+	delete(statsFlight, key)
+	statsCacheMu.Unlock()
+	wg.Done()
+	return stats, err
+}
+
+func computeStats(id uint64, startQ, endQ string, isMod bool) (map[string]PostcodeStats, error) {
+	if !isMod {
+		select {
+		case publicStatsSlots <- struct{}{}:
+			defer func() { <-publicStatsSlots }()
+		case <-time.After(statsDeadline):
+			return nil, errStatsBusy
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), statsDeadline)
+	defer cancel()
+	return GetStatsByAuthorityContext(ctx, id, startQ, endQ)
 }

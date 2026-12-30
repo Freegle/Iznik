@@ -55,12 +55,13 @@ func TestComponentTTL_DiscourseIsIndependentOfRange(t *testing.T) {
 	assert.Equal(t, 120*time.Second, componentTTL("DiscourseTopics", 365))
 }
 
-// Components already served by the nightly stats rollup are cheap, so they stay uncached
-// rather than gaining staleness for no benefit.
-func TestComponentTTL_RollupBackedComponentsAreNotCached(t *testing.T) {
-	assert.Zero(t, componentTTL("Activity", 365))
+// Components read from the nightly stats rollup get a short cache, so identical requests
+// share one computation. Donations is read live and is not cached.
+func TestComponentTTL_RollupBackedComponentsHaveAShortCache(t *testing.T) {
+	for _, comp := range []string{"Activity", "Replies", "ApprovedMessageCount", "MessageBreakdown", "Weight", "Outcomes", "ApprovedMemberCount"} {
+		assert.Equal(t, 5*time.Minute, componentTTL(comp, 365), comp)
+	}
 	assert.Zero(t, componentTTL("Donations", 365))
-	assert.Zero(t, componentTTL("MessageBreakdown", 365))
 }
 
 func TestRangeDaysBetween(t *testing.T) {

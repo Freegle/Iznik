@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	json2 "encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -75,8 +76,6 @@ func GetDashboard(c *fiber.Ctx) error {
 	endStr := c.Query("end", "today")
 	startDate := parseRelativeDate(startStr)
 	endDate := parseRelativeDate(endStr).AddDate(0, 0, 1)
-	startQ := startDate.Format("2006-01-02")
-	endQ := endDate.Format("2006-01-02")
 
 	// Determine group scope.
 	groupID := c.QueryInt("group", 0)
@@ -103,6 +102,14 @@ func GetDashboard(c *fiber.Ctx) error {
 		isMod = modCount > 0
 	}
 
+	// Anyone else gets at most publicMaxRangeYears. A start before that is moved
+	// forward rather than refused, so a page asking for "everything" still works.
+	if !isMod {
+		startDate = clampPublicStart(startDate, endDate)
+	}
+	startQ := startDate.Format("2006-01-02")
+	endQ := endDate.Format("2006-01-02")
+
 	// Component-based (new style).
 	// Accept both "components=X,Y" and "components[]=X&components[]=Y" query styles.
 	components := c.Query("components", "")
@@ -118,9 +125,23 @@ func GetDashboard(c *fiber.Ctx) error {
 		}
 	}
 	if components != "" {
-		result := make(map[string]interface{})
+		// Each component is worked out once, however often it is asked for.
+		var wanted []string
+		seen := map[string]bool{}
 		for _, comp := range strings.Split(components, ",") {
 			comp = strings.TrimSpace(comp)
+			if comp == "" || seen[comp] {
+				continue
+			}
+			seen[comp] = true
+			wanted = append(wanted, comp)
+		}
+		if len(wanted) > maxComponents {
+			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("At most %d components", maxComponents))
+		}
+
+		result := make(map[string]interface{})
+		for _, comp := range wanted {
 			result[comp] = getComponent(comp, groupIDs, startQ, endQ, systemwide, isMod)
 		}
 		return c.JSON(fiber.Map{
@@ -137,7 +158,8 @@ func GetDashboard(c *fiber.Ctx) error {
 	dashboard["newmembers"] = 0
 	dashboard["newmessages"] = 0
 
-	if len(groupIDs) > 0 {
+	// These counts are for moderators. Anyone else gets the same shape with zeros.
+	if isMod && len(groupIDs) > 0 {
 		// Bounded rewrite of a single COUNT(DISTINCT messages.id) JOIN messages_groups
 		// statement (70-81s over a year-plus range, caught live on db3): windowed
 		// messages_groups walk, then batched primary-key existence counts. This legacy count
@@ -180,8 +202,14 @@ func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwid
 
 	switch comp {
 	case "RecentCounts":
+		if !isMod {
+			return nil
+		}
 		compute = func() interface{} { return getRecentCounts(groupIDs, startQ, endQ) }
 	case "PopularPosts":
+		if !isMod {
+			return nil
+		}
 		compute = func() interface{} { return getPopularPosts(groupIDs, startQ, endQ, systemwide) }
 	case "UsersPosting":
 		if !isMod {
@@ -211,6 +239,9 @@ func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwid
 		}
 		compute = func() interface{} { return getStatsTimeSeries(comp, groupIDs, startQ, endQ) }
 	case "Donations":
+		if !isMod {
+			return nil
+		}
 		compute = func() interface{} { return getDonations(groupIDs, startQ, endQ, systemwide) }
 	case "Happiness":
 		if !isMod {
@@ -228,11 +259,73 @@ func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwid
 		return nil
 	}
 
+	if componentHook != nil {
+		componentHook(comp)
+	}
+
+	// The public components are open to anyone, so for callers who are not
+	// moderators only a few run at once.
+	if !isMod && publicComponents[comp] {
+		inner := compute
+		compute = func() interface{} {
+			release, ok := acquireSlot(publicComponentSlots, componentWait)
+			if !ok {
+				return nil
+			}
+			defer release()
+			return inner()
+		}
+	}
+
 	ttl := componentTTL(comp, rangeDaysBetween(startQ, endQ))
 	if ttl <= 0 {
 		return compute()
 	}
 	return cachedComponentWithin(componentCacheKey(comp, groupIDs, startQ, endQ, systemwide), ttl, componentWait, compute)
+}
+
+// maxComponents is the most components one request may ask for. ModTools asks
+// for about ten at once.
+const maxComponents = 20
+
+// publicMaxRangeYears is the longest range a caller who is not a moderator may
+// ask for. The public stats pages ask for a year, and the authority page lets a
+// visitor pick several.
+const publicMaxRangeYears = 5
+
+// publicComponents are the components the public stats pages use. Anything else
+// is for moderators.
+var publicComponents = map[string]bool{
+	"Activity":             true,
+	"Replies":              true,
+	"ApprovedMessageCount": true,
+	"MessageBreakdown":     true,
+	"Weight":               true,
+	"Outcomes":             true,
+	"ApprovedMemberCount":  true,
+}
+
+// publicComponentSlots limits how many public components run at once for
+// callers who are not moderators, per process.
+var publicComponentSlots = make(chan struct{}, 4)
+
+// componentHook, when set, is called each time a component is worked out. For tests.
+var componentHook func(comp string)
+
+// SetComponentHookForTest sets componentHook and returns a function that clears it.
+func SetComponentHookForTest(hook func(comp string)) func() {
+	componentHook = hook
+	return func() { componentHook = nil }
+}
+
+// clampPublicStart moves start forward so that the range to end is at most
+// publicMaxRangeYears.
+func clampPublicStart(start, end time.Time) time.Time {
+	earliest := end.AddDate(-publicMaxRangeYears, 0, 0)
+	if start.Before(earliest) {
+		return earliest
+	}
+	return start
 }
 
 // rangeDaysBetween is how many days the requested dashboard range spans, used only to pick
@@ -699,8 +792,11 @@ func getMessageBreakdown(groupIDs []uint64, startQ, endQ string) map[string]int6
 		Breakdown *string
 	}
 
+	ctx, cancel := dashboardContext(dashboardDeadline, "message_breakdown", len(groupIDs), startQ, endQ)
+	defer cancel()
+
 	var rows []BreakdownRow
-	db.Table("stats").Select("breakdown").
+	db.WithContext(ctx).Table("stats").Select("breakdown").
 		Where("type = 'MessageBreakdown' AND groupid IN ? AND date >= ? AND date <= ?",
 			groupIDs, startQ, endQ).Scan(&rows)
 
@@ -750,8 +846,11 @@ func getStatsTimeSeries(component string, groupIDs []uint64, startQ, endQ string
 		Count *int64
 	}
 
+	ctx, cancel := dashboardContext(dashboardDeadline, "stats_"+component, len(groupIDs), startQ, endQ)
+	defer cancel()
+
 	var rows []StatsRow
-	db.Table("stats").Select("date, SUM(count) AS count").
+	db.WithContext(ctx).Table("stats").Select("date, SUM(count) AS count").
 		Where("type = ? AND groupid IN ? AND date >= ? AND date <= ?", statsType, groupIDs, startQ, endQ).
 		Group("date").Order("date ASC").Scan(&rows)
 

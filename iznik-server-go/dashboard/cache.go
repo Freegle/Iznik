@@ -85,9 +85,11 @@ func componentTTL(comp string, rangeDays int) time.Duration {
 			return 30 * time.Minute
 		}
 		return 5 * time.Minute
+	case "Activity", "Replies", "ApprovedMessageCount", "MessageBreakdown", "Weight", "Outcomes", "ApprovedMemberCount":
+		// These read the nightly stats rollup, so a short cache loses nothing and lets
+		// identical requests, which the public pages make, share one computation.
+		return 5 * time.Minute
 	}
-	// Everything else already reads the nightly stats rollup and is cheap; leave it alone
-	// rather than adding staleness for no gain.
 	return 0
 }
 
