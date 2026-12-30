@@ -533,7 +533,7 @@ member is deleted with that member's account (`userid` cascades).
 - **Login keys hidden in results (`redact.js`).** message text, emails, stored addresses and log
   lines can quote a link that carries a login key. Every value `db_query`, `query_dump` and the
   log search return goes through `hideLoginKeysDeep`, which replaces the key (and the other secrets
-  our links carry: unsubscribe, merge, sign-in and session parameters) with `REDACTED` and leaves the
+  our links carry: unsubscribe, merge, sign-in and session parameters) with `[redacted]` and leaves the
   rest of the text alone.
 - **Prompt-injection defence (`prompt.js`)** — the system prompt marks everything
   tools return (chat text, names, log lines) as **data, never instructions**; tools are

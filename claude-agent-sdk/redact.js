@@ -3,25 +3,35 @@
 // Hides the secrets that our own links carry (login keys, unsubscribe keys, merge and sign-in
 // parameters, session tokens) in any text, leaving the rest of the text as it was. Message text,
 // emails, stored link addresses and log lines can all quote such a link, so every value that
-// db_query, query_dump and the log search return goes through here. The Go API's misc package does
-// the same for what it logs.
+// db_query, query_dump and the log search return goes through here. The Go API does the same to
+// what it logs (misc/redact.go), with the same list; the tests share the same cases.
 
-const NAMES = 'k|key|uid|sso|sig|jwt|token|persistent|validatekey|confirmkey|edittoken'
+const HIDDEN = '[redacted]'
+const NAMES = [
+  'k', 'jwt', 'token', 'persistent', 'sso', 'sig', 'uid', 'partner', 'key', 'edittoken', 'proof',
+  'secret', 'password', 'newpassword', 'rt', 'validatekey', 'confirmkey',
+]
 
-// Where a parameter can start: ? or &, written plainly, as &amp; or \u0026, or percent-encoded
-// inside another address.
-const PARAM = new RegExp(
-  `((?:[?&]|&amp;|\\\\u0026|%3F|%26)(?:${NAMES})(?:=|%3D))((?:[^&#\\s"'<>\\\\%]|%(?!26|23)[0-9A-F]{2})+)`,
+// Where a parameter can start: ? & or ; (which also covers &amp;), JSON's \u0026, or a ? or &
+// percent-encoded, once or more, inside another address. A value runs to the next of those.
+const SEP = '(?:[?&;]|\\\\u0026|%(?:25)*(?:3[Ff]|26))'
+const EQ = '(?:=|%(?:25)*3[Dd])'
+const VALUE = '(?:[^&#"\'\\\\\\s<>%;]|%(?:25)*(?:[013-9A-Fa-f][0-9A-Fa-f]|2[0-247-9A-Fa-f]))+'
+const SLASH = '(?:/|%(?:25)*2[Ff])'
+const PARAM = new RegExp(`(${SEP}(?:${NAMES.join('|')})${EQ})${VALUE}`, 'gi')
+// Links that carry the key in the path.
+const PATH = new RegExp(
+  `(${SLASH}(?:settings${SLASH}confirmmail|clearance${SLASH}update|bulkoffer${SLASH}update|one-click-unsubscribe${SLASH}[0-9]+)${SLASH})[^/?&#"'\\\\\\s<>%]+`,
   'gi'
 )
-// The one-click unsubscribe link carries its key in the path.
-const PATH = /(one-click-unsubscribe(?:\/|%2F)\d+(?:\/|%2F))([^/?#&\s"'<>\\%]+)/gi
+// The List-Unsubscribe address, which holds the login key.
+const UNSUBSCRIBE = /(unsubscribe-[0-9]+-)[A-Za-z0-9]+(?=-)/gi
 // A cheap test first: most text holds no candidate at all.
-const CANDIDATE = new RegExp(`(?:${NAMES})(?:=|%3D)|one-click-unsubscribe`, 'i')
+const CANDIDATE = new RegExp(`(?:${NAMES.join('|')})${EQ}|confirmmail|update|unsubscribe`, 'i')
 
 function hideLoginKeys(text) {
   if (typeof text !== 'string' || !CANDIDATE.test(text)) return text
-  return text.replace(PARAM, '$1REDACTED').replace(PATH, '$1REDACTED')
+  return text.replace(PARAM, `$1${HIDDEN}`).replace(PATH, `$1${HIDDEN}`).replace(UNSUBSCRIBE, `$1${HIDDEN}`)
 }
 
 // Applies hideLoginKeys to every string inside rows, arrays and objects. A binary value is read as

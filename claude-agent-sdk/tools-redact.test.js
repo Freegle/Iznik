@@ -34,7 +34,7 @@ const run = async (built, name, args) => {
 
 test('db_query hides login keys in the rows', async () => {
   const out = await run(buildTools({ userId: 1 }), 'db_query', { sql: 'SELECT id, message FROM chat_messages WHERE id = 1' })
-  assert.match(out, /k=REDACTED/)
+  assert.match(out, /k=\[redacted\]/)
   assert.doesNotMatch(out, /abcdef/)
 })
 
@@ -59,7 +59,7 @@ test('query_dump hides login keys in the rows', async () => {
     const loaded = await built.tools.find((t) => t.name === 'get_user_dump').handler({ userid: 78 })
     assert.ok(!loaded.isError, JSON.stringify(loaded))
     const out = await run(built, 'query_dump', { sql: 'SELECT id, message FROM chat_messages' })
-    assert.match(out, /k=REDACTED/)
+    assert.match(out, /k=\[redacted\]/)
     assert.doesNotMatch(out, /abcdef/)
   } finally {
     global.fetch = real
@@ -76,7 +76,7 @@ test('loki_search hides login keys in log lines', async () => {
   })
   try {
     const out = await run(buildTools({ userId: 1 }), 'loki_search', { query: '{app="freegle"}' })
-    assert.match(out, /k=REDACTED/)
+    assert.match(out, /k=\[redacted\]/)
     assert.doesNotMatch(out, /abcdef/)
   } finally {
     global.fetch = real
