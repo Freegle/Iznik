@@ -902,11 +902,12 @@ function refuseOtherWebsites(req, res, next) {
 
 function isFromAnotherWebsite(req) {
     // Browsers send this themselves, and a page cannot change it. Older ones send only the origin.
+    // "same-site" covers every other host under the same domain, so then the origin must be our own host.
     const site = req.headers['sec-fetch-site'];
-    if (site) return site === 'cross-site';
+    if (site && site !== 'same-site') return site === 'cross-site';
 
     const origin = req.headers.origin;
-    if (!origin) return false;
+    if (!origin) return site === 'same-site';
     try {
         return new URL(origin).hostname !== new URL(`https://${req.headers.host}`).hostname;
     } catch (e) {

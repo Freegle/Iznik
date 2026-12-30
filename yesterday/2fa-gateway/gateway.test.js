@@ -202,7 +202,9 @@ const LOAD = '/api/backups/20261201/load';
 const ELSEWHERE = {
     'the browser says it is from another site': { 'sec-fetch-site': 'cross-site', origin: 'https://other.example' },
     'the browser gives only an origin': { origin: 'https://other.example' },
-    'the origin is hidden': { origin: 'null' }
+    'the origin is hidden': { origin: 'null' },
+    'another host under the same domain': { 'sec-fetch-site': 'same-site', origin: 'https://pages.example' },
+    'the browser says same-site but gives no origin': { 'sec-fetch-site': 'same-site' }
 };
 for (const [how, from] of Object.entries(ELSEWHERE)) {
     test(`a change sent from another website is refused: ${how}`, async () => {
