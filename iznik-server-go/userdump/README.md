@@ -53,8 +53,11 @@ Sources:
 
 Secrets are withheld even from support, replaced with `[REDACTED]` (the row still
 shows, so its existence is visible): any column named like `password|secret|token|
-credential|apikey|privatekey`, plus `sessions.series`. Large binary blobs (image data
-etc.) become `[BINARY len=N]` so the dump stays small.
+credential|apikey|privatekey`, plus `sessions.series`, `merges.uid`, `merges.secret`,
+`users_emails.validatekey`, `users_logins.salt` and `users_exports.tag`. Every other piece of
+text, log lines included, goes through `misc.RedactSecrets`, so a link copied into the dump
+shows `k=[redacted]` in place of its login key. Large binary blobs (image data etc.) become
+`[BINARY len=N]` so the dump stays small.
 
 ## Framed streaming protocol (`format=framed`)
 

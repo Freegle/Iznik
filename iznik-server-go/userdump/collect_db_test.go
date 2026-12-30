@@ -34,6 +34,10 @@ func TestRedactColFor(t *testing.T) {
 		{"merges.uid is redacted (both accounts' older links carry it)", "merges", "uid", true},
 		{"merges.secret is redacted (each account's link key is made from it)", "merges", "secret", true},
 		{"uid on another table is not redacted", "users_logins", "uid", false},
+		{"users_emails.validatekey is redacted (it confirms the address)", "users_emails", "validatekey", true},
+		{"users_logins.salt is redacted with the password it goes with", "users_logins", "salt", true},
+		{"users_exports.tag is redacted (it fetches the export)", "users_exports", "tag", true},
+		{"validatekey on another table is not redacted", "other_table", "validatekey", false},
 	}
 
 	for _, c := range cases {
