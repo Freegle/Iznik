@@ -27,7 +27,7 @@ set -a; source config.env; set +a
 
 : "${MSGID:?set MSGID in config.env (the bulk offer messages.id)}"
 # ARTISAN is how we reach the Laravel batch app, e.g.
-#   ARTISAN="docker exec freegle-batch php artisan"   (FSM runs on the host)
+#   ARTISAN="docker exec -i freegle-batch php artisan"   (FSM runs on the host; -i passes the reply on stdin)
 #   ARTISAN="php artisan"                              (FSM runs inside the batch container)
 ARTISAN="${ARTISAN:-php artisan}"
 POLL_INTERVAL="${POLL_INTERVAL:-60}"

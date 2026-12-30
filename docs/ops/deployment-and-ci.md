@@ -63,7 +63,8 @@ flowchart LR
    their own path, separate from the Netlify frontend flow.
 
 A pull request from a fork gets no CI on its own: CircleCI will not run fork code on our
-self-hosted runner. A maintainer who has read it applies the **Run CI** label to run it;
+self-hosted runner. A maintainer who has read it comments `/run-ci <full commit id>` to run
+that commit;
 see [Pull requests from forks](reference/circleci.md#pull-requests-from-forks).
 
 ### Backend first

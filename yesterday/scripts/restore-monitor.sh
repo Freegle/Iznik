@@ -40,6 +40,8 @@ run_for_date() {
 # the API's in-memory job stays "starting" forever and 409s every later load.
 write_failed_status() {
     local date8="$1" exit_code="$2"
+    # The pages show this file, and it is JSON put together by hand, so only a date goes into it.
+    [[ "$date8" =~ ^[0-9]{8}$ ]] || date8="invalid"
     cat > "$TRIGGER_DIR/restore-status.json" <<EOF
 {
   "status": "failed",
@@ -59,7 +61,7 @@ while true; do
         BACKUP_DATE=$(cat "$TRIGGER_FILE")
 
         echo "=== Restore triggered at $(date) ==="
-        echo "Backup date: $BACKUP_DATE"
+        printf 'Backup date: %q\n' "$BACKUP_DATE"
 
         # Remove trigger file immediately to prevent re-triggering
         rm -f "$TRIGGER_FILE"
@@ -77,7 +79,7 @@ while true; do
                 write_failed_status "$BACKUP_DATE" "$EXIT_CODE"
             fi
         else
-            echo "❌ Invalid backup date format: $BACKUP_DATE"
+            printf '❌ Invalid backup date format: %q\n' "$BACKUP_DATE"
             write_failed_status "$BACKUP_DATE" "invalid-date"
         fi
 
