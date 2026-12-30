@@ -11,11 +11,15 @@
 --   3. Then the node that takes the site's writes, at a quiet moment if they would wait.
 -- Run it as "mysql iznik < this file" on one node, see Synced and "Using index", then go on to the other. Run again on
 -- a node that has had it, the ALTER fails with "Duplicate key name" and changes nothing.
+-- Run on 30 December 2026: 17 seconds on the node that serves reads, 13 on the one that takes writes. Nothing could be
+-- committed on a node while it was being changed. At 05:27 that left at most 14 writes waiting, and none failed.
 SET SESSION lock_wait_timeout = 5;
 SET SESSION wsrep_OSU_method = 'RSU';
+SET SESSION innodb_ddl_buffer_size = 268435456;
 ALTER TABLE rippling_reach_leaves
-  ADD INDEX leaf_fp_msgid (leaf, fp, msgid), DROP INDEX leaf_msgid, ALGORITHM=INPLACE, LOCK=NONE;
+  ADD INDEX leaf_fp_msgid (leaf, fp, msgid), DROP INDEX leaf_msgid, ALGORITHM=INPLACE, LOCK=SHARED;
 SET SESSION wsrep_OSU_method = 'TOI';
+ANALYZE NO_WRITE_TO_BINLOG TABLE rippling_reach_leaves;
 SHOW STATUS WHERE Variable_name IN ('wsrep_local_state_comment', 'wsrep_local_recv_queue');
 
 -- Check, with the leaf and fp of any row. Wanted: key = leaf_fp_msgid and "Using index".
