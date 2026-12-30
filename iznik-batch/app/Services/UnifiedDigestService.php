@@ -1775,8 +1775,10 @@ class UnifiedDigestService
             ->whereIn('messages.type', [Message::TYPE_OFFER, Message::TYPE_WANTED]);
 
         if ($cursorMsgdate) {
-            // (arrival, msgid) > (cursorMsgdate, cursorMsgid)
-            $query->whereRowValues(
+            // (arrival, msgid) > (cursorMsgdate, cursorMsgid). The arrival on its own adds nothing to that, but
+            // MySQL cannot look a pair up in an index: without it, each run reads every post the community has
+            // ever had.
+            $query->where('messages_groups.arrival', '>=', $cursorMsgdate)->whereRowValues(
                 ['messages_groups.arrival', 'messages_groups.msgid'],
                 '>',
                 [$cursorMsgdate, $cursorMsgid]
@@ -1811,7 +1813,8 @@ class UnifiedDigestService
             ->whereIn('messages.type', [Message::TYPE_OFFER, Message::TYPE_WANTED]);
 
         if ($cursorMsgdate) {
-            $watermark->whereRowValues(
+            // The arrival on its own is for the index, as in getGroupMessagesSinceCursor.
+            $watermark->where('mg.arrival', '>=', $cursorMsgdate)->whereRowValues(
                 ['mg.arrival', 'mg.msgid'],
                 '>',
                 [$cursorMsgdate, $cursorMsgid]

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-30
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
