@@ -306,12 +306,6 @@ export default defineNuxtConfig({
   },
 
   nitro: {
-    hooks: {
-      // A build that loads its assets through /netlify/<deploy host>/ needs the proxy rule for
-      // that host in the published _redirects. ModTools inherits this hook.
-      compiled: addRulesWhenCompiled,
-    },
-
     // Pre-compress assets for faster serving. Disabled for app builds because
     // Android Gradle treats foo.js and foo.js.gz as duplicate resources.
     compressPublicAssets: config.ISAPP ? false : { brotli: true, gzip: true },
@@ -405,6 +399,10 @@ export default defineNuxtConfig({
   ],
 
   hooks: {
+    // A build that loads its assets through /netlify/<deploy host>/ needs the proxy rule for that
+    // host in the published _redirects. ModTools inherits this hook.
+    'nitro:init': addRulesWhenCompiled,
+
     'build:manifest': (manifest) => {
       for (const item of Object.values(manifest)) {
         item.dynamicImports = []

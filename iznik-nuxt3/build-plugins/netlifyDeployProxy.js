@@ -80,15 +80,14 @@ export function addDeployProxyRules(publicDir, cdnURL) {
   writeFileSync(file, [header, ...rules, '', existing].join('\n'))
 }
 
-// The Nitro "compiled" hook. When pages are prerendered Nitro compiles twice: first a temporary server
-// that renders them and publishes nothing, then the site, which is the one that needs the rules.
+// For Nuxt's "nitro:init" hook: adds the rules once the site is compiled. This has to be added to the
+// Netlify preset's own "compiled" step, not given as nitro.hooks.compiled, which replaces that step. The
+// preset's step writes the server function, and without it every page the server draws is a 404.
 export function addRulesWhenCompiled(nitro) {
-  if (nitro.options.preset === 'nitro-prerender') {
-    return
-  }
-
-  addDeployProxyRules(
-    nitro.options.output.publicDir,
-    nitro.options.runtimeConfig.app.cdnURL
-  )
+  nitro.hooks.hook('compiled', () => {
+    addDeployProxyRules(
+      nitro.options.output.publicDir,
+      nitro.options.runtimeConfig.app.cdnURL
+    )
+  })
 }
