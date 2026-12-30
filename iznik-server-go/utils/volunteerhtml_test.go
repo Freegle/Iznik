@@ -43,6 +43,34 @@ func TestCleanVolunteerHTMLKeepsSpacingAndPlainBackground(t *testing.T) {
 	assert.Equal(t, `<p>a</p>`, CleanVolunteerHTML(`<p style="background: white url(https://www.example.com/x.png)">a</p>`))
 }
 
+// Sizes and gaps that a description could really want, and none that would put it over the rest of the page.
+func TestCleanVolunteerHTMLKeepsSensibleSizesOnly(t *testing.T) {
+	for _, kept := range []string{"margin: 0px 0px 10px", "margin-left: 0.49cm", "padding: 5px", "font-size: 36pt", "font-size: 3em", "font-size: 120%", "line-height: 1.5", "line-height: 115%", "line-height: 22.2222px"} {
+		assert.Equal(t, `<p style="`+kept+`">a</p>`, CleanVolunteerHTML(`<p style="`+kept+`">a</p>`))
+	}
+	for _, dropped := range []string{"margin-top: -3000px", "margin: 0 -10px", "padding: 3000px", "margin: 99in", "font-size: 900px", "font-size: 99em", "line-height: 500", "text-indent: -50px"} {
+		assert.Equal(t, `<p>a</p>`, CleanVolunteerHTML(`<p style="`+dropped+`">a</p>`), dropped)
+	}
+}
+
+// The editor's own picture and video buttons put these in.
+func TestCleanVolunteerHTMLKeepsTheEditorsPicturesAndVideos(t *testing.T) {
+	picture := `<p><img src="data:image/png;base64,iVBORw0KGgo="></p>`
+	assert.Equal(t, picture, CleanVolunteerHTML(picture))
+	assert.Equal(t, `<p></p>`, CleanVolunteerHTML(`<p><img src="data:image/svg+xml;base64,PHN2Zz4="></p>`))
+	assert.Equal(t, `<p></p>`, CleanVolunteerHTML(`<p><img src="data:text/html;base64,PHN2Zz4="></p>`))
+
+	for _, src := range []string{"https://www.youtube.com/embed/abc_DEF-123?showinfo=0", "https://player.vimeo.com/video/12345"} {
+		out := CleanVolunteerHTML(`<iframe class="ql-video" frameborder="0" allowfullscreen="true" src="` + src + `" onload="x()"></iframe>`)
+		assert.Contains(t, out, `src="`+src+`"`)
+		assert.Contains(t, out, `class="ql-video"`)
+		assert.NotContains(t, out, "onload")
+	}
+	for _, src := range []string{"https://www.example.com/", "https://www.youtube.com.example.com/embed/x", "http://www.youtube.com/embed/x", "https://www.youtube.com/redirect?q=x", "javascript:alert(1)"} {
+		assert.NotContains(t, CleanVolunteerHTML(`<iframe src="`+src+`"></iframe>`), "src", src)
+	}
+}
+
 // Classes can do what the styles may not, such as covering the page, so only those for text, colour and spacing stay.
 func TestCleanVolunteerHTMLKeepsTextClassesOnly(t *testing.T) {
 	for _, kept := range []string{"ql-align-center", "MsoNormal", "text-center text-danger", "fw-bold mt-3", "list-unstyled", "alert alert-info"} {

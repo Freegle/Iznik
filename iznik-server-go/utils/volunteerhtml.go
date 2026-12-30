@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"net/url"
 	"regexp"
 	"sync"
 
@@ -27,7 +28,9 @@ var (
 	volunteerPolicyOnce sync.Once
 )
 
-const cssLength = `-?[0-9]*\.?[0-9]+(px|pt|em|rem|%|cm|mm|in|ex|ch)?`
+// A size or a gap that a description could really want. Never less than nothing, and never big enough to matter to the
+// rest of the page: a negative or a huge one could put the description on top of it.
+const cssLength = `(0|[0-9]{0,2}(\.[0-9]+)?(px|pt|mm)?|[0-9]?(\.[0-9]+)?(em|rem|cm|in|ex|ch)|[0-9]{1,3}(\.[0-9]+)?%)`
 
 // Each style property a volunteer may use, and the simple forms its value may take. Nothing here can hold
 // url( or an expression.
@@ -50,9 +53,12 @@ var cssBox = regexp.MustCompile(`(?i)^(auto|` + cssLength + `)( (auto|` + cssLen
 // The editor's and a word processor's own classes, and the Bootstrap ones for text, colour, spacing, lists and boxes.
 // Not those that place or size things: they could cover the page.
 var volunteerClasses = func() *regexp.Regexp {
-	const one = `(ql-[a-z-]+|Mso[A-Za-z]+|(text|fw|fst|fs|lh|bg|border|rounded|list|alert|badge|btn|table|[mp][trblxyse]?)(-[a-z0-9]+)*|lead|small|h[1-6]|img-fluid)`
+	const one = `(ql-[a-z-]+|Mso[A-Za-z]+|(text|fw|fst|fs|lh|bg|border|rounded|list|alert|badge|btn|table|[mp][trblxyse]?)(-[a-z0-9]+)*|ql-video|lead|small|h[1-6]|img-fluid)`
 	return regexp.MustCompile(`^ *` + one + `( +` + one + `)* *$`)
 }()
+
+// A picture the editor put into the text itself. An SVG can hold script, so not that kind.
+var embeddedPicture = regexp.MustCompile(`^data:image/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$`)
 
 func buildVolunteerPolicy() {
 	p := bluemonday.NewPolicy()
@@ -74,16 +80,22 @@ func buildVolunteerPolicy() {
 	p.AllowURLSchemes("http", "https", "mailto")
 	p.AllowRelativeURLs(true)
 	p.RequireParseableURLs(true)
-	p.AllowAttrs("href").OnElements("a")
+	p.AllowAttrs("href").Matching(regexp.MustCompile(`(?i)^(https?:|mailto:|[^:]*$|[/?#])`)).OnElements("a")
 	p.AllowAttrs("target").Matching(regexp.MustCompile(`^(_blank|_self|_parent|_top)$`)).OnElements("a")
 	p.AllowAttrs("rel").Matching(regexp.MustCompile(`^[a-z ]+$`)).OnElements("a")
 	p.AllowAttrs("title").Globally()
 
-	// Images over https only.
+	// Images over https, or put in by the editor's own picture button.
 	p.AllowAttrs("src").Matching(regexp.MustCompile(`^https://[^\s"'<>]+$`)).OnElements("img")
+	p.AllowAttrs("src").Matching(embeddedPicture).OnElements("img")
 	p.AllowAttrs("alt").OnElements("img")
 	p.AllowAttrs("width", "height").Matching(regexp.MustCompile(`^[0-9]{1,4}(px|%)?$`)).OnElements("img")
 	p.AllowElements("img")
+	p.AllowURLSchemeWithCustomPolicy("data", func(u *url.URL) bool { return embeddedPicture.MatchString(u.String()) })
+
+	// The editor's own video button, for the two sites it knows.
+	p.AllowAttrs("src").Matching(regexp.MustCompile(`^https://(www\.youtube(-nocookie)?\.com/embed/|player\.vimeo\.com/video/)[A-Za-z0-9_-]+(\?[A-Za-z0-9_=&;%-]*)?$`)).OnElements("iframe")
+	p.AllowAttrs("frameborder", "allowfullscreen").Matching(regexp.MustCompile(`^[a-z0-9]*$`)).OnElements("iframe")
 
 	for prop, re := range cssValue {
 		p.AllowStyles(prop).Matching(re).Globally()
