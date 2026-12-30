@@ -580,7 +580,24 @@ describe('BaseAPI', () => {
 
       await apiAt('https://api.test.com/apiv2').$getv2('/authority/5')
 
-      expect(mockFetch.mock.calls[0][1].redirect).toBe('error')
+      expect(mockFetch.mock.calls[0][1].redirect).toBe('manual')
+    })
+
+    it('reports a refused redirect as an error, not as the API being unreachable', async () => {
+      const redirect = new Error('API answered with a redirect, refused')
+      redirect.name = 'RedirectError'
+      redirect.response = { status: 0, type: 'opaqueredirect' }
+      mockFetch.mockRejectedValue(redirect)
+
+      await expect(
+        apiAt('https://api.test.com/apiv2').$getv2('/authority/5')
+      ).rejects.toBeInstanceOf(APIError)
+
+      expect(mockCaptureMessage).toHaveBeenCalledTimes(1)
+      expect(mockCaptureMessage).toHaveBeenCalledWith(
+        'API2 request redirected /authority/:id',
+        expect.objectContaining({ level: 'error' })
+      )
     })
   })
 })

@@ -536,6 +536,35 @@ describe('useFetchRetry', () => {
   // anyUploading she could not post at all until the app's storage was
   // cleared.  Waiting for the connection is only meaningful before we make
   // another attempt, never before reading a reply we already hold.
+  describe('redirects', () => {
+    it('refuses a redirect the browser did not follow, without retrying', async () => {
+      mockFetch.mockResolvedValue({
+        type: 'opaqueredirect',
+        status: 0,
+        json: vi.fn(),
+      })
+
+      await expect(
+        fetchRetry(mockFetch)('http://test.com')
+      ).rejects.toMatchObject({
+        name: 'RedirectError',
+      })
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      expect(miscStore.waitForOnline).not.toHaveBeenCalled()
+    })
+
+    it('refuses a 3xx answer seen during server rendering, without retrying', async () => {
+      mockFetch.mockResolvedValue({ type: 'basic', status: 302, json: vi.fn() })
+
+      await expect(
+        fetchRetry(mockFetch)('http://test.com')
+      ).rejects.toMatchObject({
+        name: 'RedirectError',
+      })
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe('connection loss while a response is in flight', () => {
     it('delivers a response that has already arrived even if the connection check never resolves', async () => {
       miscStore.waitForOnline = vi.fn(() => new Promise(() => {}))

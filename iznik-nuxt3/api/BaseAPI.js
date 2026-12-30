@@ -86,7 +86,9 @@ function reportApiFailure(disposition, { status, method, path, detail }) {
   Sentry.captureMessage(
     unreachable
       ? 'API unreachable'
-      : 'API2 request failed ' +
+      : disposition === 'redirect'
+        ? 'API2 request redirected ' + normaliseApiPath(path)
+        : 'API2 request failed ' +
           normaliseApiPath(path) +
           ' returned HTTP ' +
           status,
@@ -97,7 +99,7 @@ function reportApiFailure(disposition, { status, method, path, detail }) {
         api_path: normaliseApiPath(path),
         api_method: method,
         http_status: String(status ?? 'none'),
-        ...(status === null ? { error_type: 'network' } : {}),
+        ...(status === null && unreachable ? { error_type: 'network' } : {}),
       },
       extra: { detail },
     }
@@ -307,8 +309,9 @@ export default class BaseAPI {
         method,
         headers,
         // The API answers JSON calls directly and never redirects them, so a redirect means
-        // something is wrong. Refusing it keeps the auth headers from going anywhere else.
-        redirect: 'error',
+        // something is wrong. 'manual' stops the redirect being followed, which keeps the auth
+        // headers from going anywhere else, and fetchRetry refuses the response it gives.
+        redirect: 'manual',
         signal: config.ownAbortController
           ? config.ownAbortController.signal
           : globalAbortController.signal,
@@ -358,7 +361,15 @@ export default class BaseAPI {
         return new Promise(function (resolve) {})
       }
 
-      if (status === null) {
+      if (e?.name === 'RedirectError') {
+        // The API redirected, which it never does: a fault to report, not a lost connection.
+        sentryReported = reportApiFailure('redirect', {
+          status,
+          method,
+          path,
+          detail: e.message,
+        })
+      } else if (status === null) {
         // No HTTP response (e.g. retries exhausted).  Report it only while the online check believes
         // we have connectivity, which suggests a server-side or routing problem rather than the
         // user's network being down, and not when unloading, which is expected.
