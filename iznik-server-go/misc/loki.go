@@ -149,6 +149,8 @@ var sensitiveFields = map[string]bool{
 	"k":                 true,
 	"partner":           true,
 	"secret":            true,
+	"signinproof":       true,
+	"proof":             true,
 }
 
 func isSensitiveField(name string) bool {

@@ -294,6 +294,16 @@ type AppleCredentials struct {
 	AuthorizationCode string `json:"authorizationCode"`
 }
 
+// RelatedAccount is an account the browser has been signed in to before, with the proof it was given
+// then (auth.SignInProof). Without the proof it is only an id, which anybody can read.
+type RelatedAccount struct {
+	ID    FlexUint64 `json:"id"`
+	Proof string     `json:"proof"`
+}
+
+// maxRelatedAccounts is as many accounts as the browser keeps (addRelatedUser in stores/auth.js).
+const maxRelatedAccounts = 10
+
 // PostSessionRequest covers all fields used across session POST actions.
 type PostSessionRequest struct {
 	Action           string           `json:"action"`
@@ -301,7 +311,7 @@ type PostSessionRequest struct {
 	Password         string           `json:"password"`
 	U                FlexUint64       `json:"u"`
 	K                string           `json:"k"`
-	Userlist         []uint64         `json:"userlist"`
+	Related          []RelatedAccount `json:"related"`
 	Partner          string           `json:"partner"`
 	ID               uint64           `json:"id"`
 	GoogleLogin      bool             `json:"googlelogin"`
@@ -333,7 +343,7 @@ func PostSession(c *fiber.Ctx) error {
 	case "Forget":
 		return handleForget(c, req.Partner, req.ID)
 	case "Related":
-		return handleRelated(c, req.Userlist)
+		return handleRelated(c, req.Related)
 	default:
 		// No action means login attempt.
 		if req.GoogleLogin && req.GoogleJWT != "" {
@@ -869,8 +879,10 @@ func handleForget(c *fiber.Ctx, partner string, targetID uint64) error {
 	})
 }
 
-// handleRelated records related users.
-func handleRelated(c *fiber.Ctx, userlist []uint64) error {
+// handleRelated records that one browser has been signed in to the member's account and to others.
+// ModTools shows moderators the pair as "signed in from the same browser", so only accounts the browser
+// can prove it was signed in to count. An older app sends ids alone, and nothing is recorded for them.
+func handleRelated(c *fiber.Ctx, accounts []RelatedAccount) error {
 	myid := user.WhoAmI(c)
 	if myid == 0 {
 		return fiber.NewError(fiber.StatusUnauthorized, "Not logged in")
@@ -878,9 +890,14 @@ func handleRelated(c *fiber.Ctx, userlist []uint64) error {
 
 	db := database.DBConn
 
+	if len(accounts) > maxRelatedAccounts {
+		accounts = accounts[:maxRelatedAccounts]
+	}
+
 	// Insert related records for each pair.
-	for _, otherID := range userlist {
-		if otherID != myid && otherID > 0 {
+	for _, account := range accounts {
+		otherID := uint64(account.ID)
+		if otherID != myid && auth.ValidSignInProof(otherID, account.Proof) {
 			db.Table("users_related").Clauses(clause.Insert{Modifier: "IGNORE"}).
 				Create(map[string]interface{}{"user1": myid, "user2": otherID})
 		}
@@ -1962,6 +1979,8 @@ func GetSession(c *fiber.Ctx) error {
 		"emails":     emails,
 		"persistent": persistent,
 		"jwt":        jwtString,
+		// For the browser to keep: see handleRelated.
+		"signinproof": auth.SignInProof(myid),
 	}
 
 	if work != nil {
