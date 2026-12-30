@@ -19,13 +19,16 @@ export interface PrComment { author: string; kind: 'comment' | 'review' | 'line'
 
 export async function writerComments(pr: number, gh: GhRunner = defaultGh): Promise<PrComment[]> {
   if (!Number.isInteger(pr) || pr <= 0) throw new Error('pull request number required')
-  // GitHub gives 100 a page, oldest first, so every page is read to reach the newest.
+  // GitHub gives 100 a page, oldest first, so every page is read to reach the newest. A page that
+  // cannot be read is an error: a list with some comments missing looks like a whole one.
   const list = async (path: string) => {
     const out: any[] = []
     for (let page = 1; page <= 100; page++) {
       let got: any[]
-      try { got = JSON.parse(await gh(['api', `${path}?per_page=100&page=${page}`])) } catch { break }
-      if (!Array.isArray(got)) break
+      try { got = JSON.parse(await gh(['api', `${path}?per_page=100&page=${page}`])) } catch (e: any) {
+        throw new Error(`Could not read ${path}, page ${page}: ${String(e?.message ?? e).slice(0, 200)}`)
+      }
+      if (!Array.isArray(got)) throw new Error(`Could not read ${path}, page ${page}: not a list`)
       out.push(...got)
       if (got.length < 100) break
     }
@@ -43,7 +46,10 @@ export async function writerComments(pr: number, gh: GhRunner = defaultGh): Prom
     try {
       const p = JSON.parse(await gh(['api', `repos/${REPO}/collaborators/${encodeURIComponent(login)}/permission`]))
       ok = ['admin', 'maintain', 'write'].includes(p?.permission)
-    } catch { /* not a collaborator */ }
+    } catch (e: any) {
+      // 404 is how GitHub says that somebody is not a collaborator.
+      if (!/404/.test(String(e?.message ?? e))) throw new Error(`Could not read the permission of ${login}: ${String(e?.message ?? e).slice(0, 200)}`)
+    }
     canWrite.set(login, ok)
   }
   return all.filter((c) => canWrite.get(c.author)).sort((a, b) => a.at.localeCompare(b.at))

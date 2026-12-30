@@ -42,6 +42,36 @@ describe('writerComments', () => {
     expect(out[out.length - 1].body).toBe('newest')
   })
 
+  it.each([['admin', true], ['maintain', true], ['write', true], ['triage', false], ['read', false]])('%s permission: kept %s', async (permission, kept) => {
+    const gh = async (args: string[]) => {
+      const url = args[args.length - 1]
+      if (url.includes('/issues/9/comments')) return JSON.stringify([{ user: { login: 'someone' }, body: 'note', created_at: '2026-01-01' }])
+      if (url.includes('/pulls/9/')) return '[]'
+      return JSON.stringify({ permission })
+    }
+    expect(await writerComments(9, gh)).toHaveLength(kept ? 1 : 0)
+  })
+
+  it('fails, rather than leaving comments out, when some of them cannot be read', async () => {
+    const page1 = Array.from({ length: 100 }, () => ({ user: { login: 'maintainer' }, body: 'old', created_at: '2026-01-01' }))
+    const limited = async (args: string[]) => {
+      const url = args[args.length - 1]
+      if (url.includes('/issues/10/comments') && url.endsWith('page=1')) return JSON.stringify(page1)
+      if (url.includes('/collaborators/')) return JSON.stringify({ permission: 'write' })
+      if (url.includes('/pulls/10/')) return '[]'
+      throw new Error('gh: API rate limit exceeded (HTTP 403)')
+    }
+    await expect(writerComments(10, limited)).rejects.toThrow(/could not read.*page 2/i)
+
+    const permissionFails = async (args: string[]) => {
+      const url = args[args.length - 1]
+      if (url.includes('/issues/11/comments')) return JSON.stringify([{ user: { login: 'maintainer' }, body: 'note', created_at: '2026-01-01' }])
+      if (url.includes('/pulls/11/')) return '[]'
+      throw new Error('gh: API rate limit exceeded (HTTP 403)')
+    }
+    await expect(writerComments(11, permissionFails)).rejects.toThrow(/permission/i)
+  })
+
   it('refuses a missing number', async () => {
     await expect(writerComments(NaN, async () => '[]')).rejects.toThrow()
   })
