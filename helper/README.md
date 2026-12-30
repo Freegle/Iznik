@@ -31,7 +31,8 @@ Members' words reach the brain only inside a block marked as data, and the brain
 cannot act on its own. `apply-actions.mjs` holds the token and sends an action only
 when it is a known kind, about this offer, about a person and an item in this batch,
 and within sensible lengths. It never confirms a proposal and never sets anything to
-ALLOCATED: those stay with the offerer. Distances come from `haversine.mjs`, not from
+ALLOCATED: those stay with the offerer. It sends each person at most one message a
+cycle and logs any more as refused. Distances come from `haversine.mjs`, not from
 the brain.
 
 `poll.sh` is the cost gate: the LLM only runs when the offerer's chats actually

@@ -6,8 +6,8 @@
 // actions; this script is the only thing that holds the offerer's token. Each
 // action must be a known kind, about this offer, about a person and an item that
 // belong to this batch, and within sensible lengths. Anything else is refused and
-// logged. Confirming a proposal (ResolveProposal) is never accepted: that stays
-// with the offerer.
+// logged. Each person gets at most one message per cycle. Confirming a proposal
+// (ResolveProposal) is never accepted: that stays with the offerer.
 //
 // Usage: node apply-actions.mjs <context.json> <brain-output.txt>
 // Needs APIV2, JWT and MSGID in the environment. With HELPER_DRY_RUN=1 it prints
@@ -170,10 +170,15 @@ function post(body) {
 
 export function applyActions(actions, ctx, msgid, send = post, log = (m) => console.error(m)) {
   const scope = scopeFrom(ctx)
+  const sentTo = new Set() // one message per person per cycle
   let done = 0
   for (const a of actions.slice(0, MAX_ACTIONS)) {
     const r = checkAction(a, scope, msgid)
     if (r.error) { log(`refused ${String(a?.action).slice(0, 40)}: ${r.error}`); continue }
+    if (r.body.action === 'Send') {
+      if (sentTo.has(r.body.userid)) { log('refused Send: already sent to this person in this cycle'); continue }
+      sentTo.add(r.body.userid)
+    }
     let body = r.body
     if (r.needsReplier) {
       const res = send({ action: 'UpsertReplier', msgid, userid: r.needsReplier })
