@@ -433,3 +433,26 @@ func TestGetLogsMsgsubjectHistoricalIsPreserved(t *testing.T) {
 	assert.Equal(t, "Wanted: Escooter", logEntry["msgsubject"],
 		"msgsubject should be the historical subject at log time, not the current 'Wanted: Cycle'")
 }
+
+func TestGetLogsMemberCannotReadAnotherMembersLog(t *testing.T) {
+	prefix := uniquePrefix("LogsNotModUser")
+	targetID := CreateTestUser(t, prefix+"_target", utils.SYSTEMROLE_USER)
+	callerID := CreateTestUser(t, prefix+"_caller", utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, callerID)
+
+	database.DBConn.Exec("INSERT INTO logs (type, subtype, user, timestamp, text) VALUES (?, ?, ?, NOW(), 'possible spammer')",
+		flog.LOG_TYPE_USER, flog.LOG_SUBTYPE_SUSPECT, targetID)
+
+	for _, logtype := range []string{"logtype=user&", ""} {
+		req := httptest.NewRequest("GET", fmt.Sprintf("/api/modtools/logs?%suserid=%d&jwt=%s", logtype, targetID, token), nil)
+		resp, _ := getApp().Test(req)
+		assert.Equal(t, 403, resp.StatusCode, logtype)
+
+		body := rsp(resp)
+		var result map[string]interface{}
+		json2.Unmarshal(body, &result)
+		assert.Equal(t, float64(2), result["ret"])
+		assert.NotContains(t, result, "logs")
+		assert.NotContains(t, string(body), "possible spammer")
+	}
+}
