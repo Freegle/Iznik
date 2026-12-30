@@ -1241,7 +1241,7 @@ func listChats(myid uint64, chattypes []string, start string, u2uStart string, s
 				"EXISTS(SELECT 1 FROM chat_messages cmv WHERE cmv.chatid = chat_rooms.id AND " +
 				"  (cmv.userid = ? OR (cmv.reviewrequired = 0 AND cmv.reviewrejected = 0 AND " +
 				"   NOT EXISTS (SELECT 1 FROM rippling_held_replies rhr2 WHERE rhr2.chatmsgid = cmv.id AND rhr2.status <> 'released')))) AS hasvisiblemsg, " +
-				"rcm.* " +
+				"rcm.id AS lastmsg, rcm.message AS chatmsg, rcm.date AS lastdate, rcm.type AS chatmsgtype " +
 				ChatRoomListFrom(idlist)
 
 			// The extra trailing myid feeds the hasvisiblemsg "own messages always count"
@@ -2240,11 +2240,10 @@ func getChatName(db *gorm.DB, chattype string, groupid uint64, user1 uint64, use
 // assumed.
 //
 // That property: every join here yields AT MOST ONE row per chat room. `groups`, `users` and
-// `messages` join on their primary keys; i1, i2, i3 and the latest-message join each match a
-// primary key against a scalar (SELECT ... ORDER BY ... LIMIT 1); and rcm is a derived table cut
-// to rn = 1 per chatid. Nothing can fan out, which is why the select list above runs without
-// DISTINCT. TestChatRoomListJoinsYieldOneRowPerRoom stacks extra rows on every one of those
-// tables and checks the row count does not move.
+// `messages` join on their primary keys; i1, i2, i3, the latest-message join and rcm each match a
+// primary key against a scalar (SELECT ... ORDER BY ... LIMIT 1). Nothing can fan out, which is
+// why the select list above runs without DISTINCT. TestChatRoomListJoinsYieldOneRowPerRoom stacks
+// extra rows on every one of those tables and checks the row count does not move.
 //
 // It used to carry SELECT DISTINCT. The keyword removed nothing - it cannot, given the joins -
 // but it bought a temporary table and a sort of ~20 wide columns, including two JSON_EXTRACTs
@@ -2254,8 +2253,8 @@ func getChatName(db *gorm.DB, chattype string, groupid uint64, user1 uint64, use
 //
 // Binds three parameters, all the viewer's own id, in this order:
 //  1. the latest-deliverable-message join - "... OR it is my own message"
-//  2. the rcm snippet CTE - the same "or my own message" arm
-//  3. the rcm snippet CTE - its trailing "OR userid = ?"
+//  2. the rcm snippet join - the same "or my own message" arm
+//  3. the rcm snippet join - its trailing "OR userid = ?"
 func ChatRoomListFrom(idlist string) string {
 	return "FROM chat_rooms " +
 		"LEFT JOIN `groups` ON groups.id = chat_rooms.groupid " +
@@ -2268,17 +2267,28 @@ func ChatRoomListFrom(idlist string) string {
 		"LEFT JOIN users_images i1 ON i1.id = (SELECT id FROM users_images WHERE userid = u1.id ORDER BY id DESC LIMIT 1) " +
 		"LEFT JOIN users_images i2 ON i2.id = (SELECT id FROM users_images WHERE userid = u2.id ORDER BY id DESC LIMIT 1) " +
 		"LEFT JOIN groups_images i3 ON i3.id = (SELECT id FROM groups_images WHERE groupid = chat_rooms.groupid ORDER BY id DESC LIMIT 1) " +
-		"LEFT JOIN chat_messages ON chat_messages.id = " +
-		"  (SELECT id FROM chat_messages WHERE chat_messages.chatid = chat_rooms.id AND reviewrequired = 0 AND reviewrejected = 0 AND (processingsuccessful = 1 OR chat_messages.userid = ?) AND NOT EXISTS (SELECT 1 FROM rippling_held_replies rhr WHERE rhr.chatmsgid = chat_messages.id AND rhr.status <> 'released') ORDER BY chat_messages.id DESC LIMIT 1) " +
+		"LEFT JOIN chat_messages ON chat_messages.id = " + newestMessageInRoom(deliverableSQL) +
 		"LEFT JOIN messages ON messages.id = chat_messages.refmsgid " +
-		"LEFT JOIN (WITH cm AS (SELECT chat_messages.id AS lastmsg, chat_messages.chatid, chat_messages.message AS chatmsg," +
-		" chat_messages.date AS lastdate, chat_messages.type AS chatmsgtype, ROW_NUMBER() OVER (PARTITION BY chatid ORDER BY id DESC) AS rn " +
-		// Rippling held-reply gate inside the deliverable branch: a held reply must not be the
-		// poster's snippet/preview. The trailing `OR userid = ?` still lets the sender see their
-		// own message, matching FetchChatMessages. Param-free (correlates on chat_messages.id).
-		" FROM chat_messages WHERE chatid IN " + idlist + " AND (reviewrequired = 0 AND reviewrejected = 0 AND (processingsuccessful = 1 OR chat_messages.userid = ?) AND NOT EXISTS (SELECT 1 FROM rippling_held_replies rhr WHERE rhr.chatmsgid = chat_messages.id AND rhr.status <> 'released') OR userid = ?)) " +
-		"  SELECT * FROM cm WHERE rn = 1) rcm ON rcm.chatid = chat_rooms.id " +
+		// The trailing `OR cm.userid = ?` still lets the sender see their own message in the snippet,
+		// matching FetchChatMessages.
+		"LEFT JOIN chat_messages rcm ON rcm.id = " + newestMessageInRoom(deliverableSQL+" OR cm.userid = ?") +
 		"WHERE chat_rooms.id IN " + idlist
+}
+
+// deliverableSQL is the test for whether the viewer may see the chat message cm. A reply held because the post
+// has not yet rippled to the replier's area must not be the poster's snippet. Binds the viewer's id.
+const deliverableSQL = "cm.reviewrequired = 0 AND cm.reviewrejected = 0 AND (cm.processingsuccessful = 1 OR cm.userid = ?) " +
+	"AND NOT EXISTS (SELECT 1 FROM rippling_held_replies rhr WHERE rhr.chatmsgid = cm.id AND rhr.status <> 'released')"
+
+// newestMessageInRoom is a subquery for the id of the newest message in chat_rooms.id that meets where.
+//
+// The chatid in the ORDER BY looks pointless, as there is only one, but with it MySQL can walk the
+// chatmax index (chatid, id, ...) back from the end and stop at the first match. Ordered by id alone,
+// or left to choose another index, it reads every message in the room and sorts them, on each poll:
+// 730ms on production for a member whose chats with volunteers go back to 2021, and 12ms this way.
+func newestMessageInRoom(where string) string {
+	return "(SELECT cm.id FROM chat_messages cm FORCE INDEX (chatmax) WHERE cm.chatid = chat_rooms.id AND (" + where + ") " +
+		"ORDER BY cm.chatid DESC, cm.id DESC LIMIT 1) "
 }
 
 // ensureRosterRow gives a chat participant a roster row if they have none. The
