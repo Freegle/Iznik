@@ -183,6 +183,18 @@ jobs:
             git fetch --no-tags --depth=100 origin master
             node scripts/check-dependency-licences.mjs --diff origin/master
 
+  # The status page has no login and can run commands in every container. This checks that it refuses other websites and
+  # that no request text reaches a shell.
+  check-status-page:
+    docker:
+      - image: cimg/node:22.23.2
+    resource_class: small
+    steps:
+      - checkout
+      - run:
+          name: Status page request safety
+          command: node --test status-nuxt/tests/request-safety.test.ts
+
   # iznik-batch/config/ux_cleanups.php is the deploy note that closes a finished UX experiment. The batch tests cannot see
   # the browser manifest or the Go switch list, so this checks that no note names a switch that still exists.
   check-ux-cleanups:
@@ -242,6 +254,7 @@ workflows:
       - check-role-literals
       - check-licences
       - check-ux-cleanups
+      - check-status-page
       - freegle/build-and-test:
           use-executor:
             name: freegle/machine-executor-local
@@ -317,6 +330,7 @@ workflows:
       - check-role-literals
       - check-licences
       - check-ux-cleanups
+      - check-status-page
       - freegle/build-and-test:
           post-steps:
             - run:
@@ -525,6 +539,7 @@ workflows:
       - check-role-literals
       - check-licences
       - check-ux-cleanups
+      - check-status-page
       - freegle/build-and-test:
           use-executor:
             name: freegle/machine-executor-katapult

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-03
+last_reviewed: 2026-12-30
 owner: Freegle dev team
 covers:
   - docs/ops/reference/logging.md
@@ -126,7 +126,8 @@ is reported as an error too, not a pass.
 
 The **status dashboard** (`status-nuxt`) is the development-time window into the stack: it
 shows startup progress and runs the test suites. It is a development
-and CI tool, not a production monitoring surface. See
+and CI tool, not a production monitoring surface, and it must not run on the live or Yesterday hosts:
+it has no login and holds the Docker socket. It refuses requests made by other websites. See
 [../developers/testing.md](../developers/testing.md).
 
 ## What to reach for

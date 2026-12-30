@@ -1,5 +1,6 @@
 import { spawn, execSync } from 'child_process'
 import { getTestState, setTestState, appendTestLogs, isTestRunning } from '../../utils/testState'
+import { textParam } from '../../utils/testArgs'
 import { checkContainersReady, containersNotReadyMessage } from '../../utils/requiredContainers'
 
 const prefix = process.env.COMPOSE_PROJECT_NAME || 'freegle'
@@ -26,11 +27,13 @@ export default defineEventHandler(async (event) => {
   // no Mailpit.
   let filter = ''
   let testsuite = 'Unit,Feature,Integration'
+  const body = await readBody(event).catch(() => ({}))
   try {
-    const body = await readBody(event)
-    if (body?.filter) filter = body.filter
-    if (body?.testsuite) testsuite = body.testsuite
-  } catch {}
+    filter = textParam(body?.filter, 'filter')
+    testsuite = textParam(body?.testsuite, 'testsuite') || testsuite
+  } catch (e) {
+    throw createError({ statusCode: 400, message: (e as Error).message })
+  }
 
   // Check if already running
   if (isTestRunning('laravel')) {
@@ -66,7 +69,8 @@ export default defineEventHandler(async (event) => {
     endTime: null,
   })
 
-  // Run tests asynchronously
+  // Run tests asynchronously. The filter and suite reach the script as variables: text from a
+  // request must never be part of the script itself.
   const testProcess = spawn('sh', ['-c', `
     set -e
     echo "Setting up Laravel test environment..."
@@ -91,8 +95,8 @@ export default defineEventHandler(async (event) => {
     docker exec ${prefix}-batch php artisan config:clear 2>&1 || true
 
     echo "Running Laravel tests with coverage..."
-    docker exec -e VIA_STATUS_CONTAINER=1 -e DB_DATABASE=iznik_batch_test ${prefix}-batch vendor/bin/phpunit --testsuite=${testsuite}${filter ? ` --filter="${filter}"` : ''} --coverage-clover=/tmp/laravel-coverage.xml 2>&1
-  `], { stdio: 'pipe' })
+    docker exec -e VIA_STATUS_CONTAINER=1 -e DB_DATABASE=iznik_batch_test ${prefix}-batch vendor/bin/phpunit "--testsuite=$TEST_SUITE"${filter ? ' "--filter=$TEST_FILTER"' : ''} --coverage-clover=/tmp/laravel-coverage.xml 2>&1
+  `], { stdio: 'pipe', env: { ...process.env, TEST_SUITE: testsuite, TEST_FILTER: filter } })
 
   testProcess.stdout.on('data', (data) => {
     const text = data.toString()
