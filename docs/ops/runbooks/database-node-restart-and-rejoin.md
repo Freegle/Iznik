@@ -395,14 +395,8 @@ again by itself, even if the arbitrator is back. So what to do depends on whethe
 For when MySQL is down on both data nodes, or stuck starting on both. Stuck means that the unit still says "activating"
 after two minutes, and the log stops at "The server will wait indefinitely to reach PC" or "No node with complete state".
 
-**If all three machines lost power**, look on the arbitrator machine for `/var/lib/galera/gvwstate.dat`. If it is there,
-the cluster can put itself back together: once both data nodes have been up for 5 minutes, run
-`systemctl start --no-block mysql` on both, and they should be Synced within a minute. The arbitrator only saves that file
-when `/etc/default/garb` has `WORK_DIR="/var/lib/galera"`. If the file is missing, or the nodes are stuck, use the steps
-below.
-
-**In every other case** two data nodes that went down together do not find each other again by themselves. One of
-them has to be told to start the cluster:
+Two data nodes that went down together do not find each other again by themselves, and it is the same when all three
+machines lost power. One of the data nodes has to be told to start the cluster:
 
 1. **Pause monit's checks on both nodes** with the loop in step 3 of
    [the section above](#a-node-that-crashed-or-was-killed), or it will start MySQL while you work. Then **stop MySQL on both**:
@@ -446,8 +440,9 @@ them has to be told to start the cluster:
    the data.
 7. **Give monit its checks back** on both: step 8 of [the crash section](#a-node-that-crashed-or-was-killed).
 
-The rehearsal cuts the power both ways: with that setting the cluster comes back by itself, and without it it does not. The
-setting does not help when MySQL crashed on both data nodes while the arbitrator stayed up.
+The arbitrator has a setting, `WORK_DIR` in `/etc/default/garb`, that makes it remember which cluster it was in. In the
+rehearsal the cluster then came back by itself after a power cut. It is left off on purpose: Percona ships it switched
+off and does not recommend it (decided 30 December 2026).
 
 ## The write-set cache after the node has served an SST
 
