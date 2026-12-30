@@ -1,0 +1,60 @@
+<?php
+
+namespace Tests\Unit\Support;
+
+use App\Support\LoginKeyRedactor;
+use PHPUnit\Framework\TestCase;
+
+class LoginKeyRedactorTest extends TestCase
+{
+    public function test_the_key_in_an_unsubscribe_address_is_hidden(): void
+    {
+        $this->assertSame(
+            'unsubscribe-12345-[redacted]-digest@users.ilovefreegle.org',
+            LoginKeyRedactor::text('unsubscribe-12345-0123456789abcdef0123456789abcdef-digest@users.ilovefreegle.org'),
+        );
+        $this->assertSame(
+            '<UNSUBSCRIBE-7-[redacted]-all@users.ilovefreegle.org>',
+            LoginKeyRedactor::text('<UNSUBSCRIBE-7-ABCDEF0123-all@users.ilovefreegle.org>'),
+        );
+    }
+
+    public function test_the_key_in_a_login_link_is_hidden(): void
+    {
+        $this->assertSame(
+            'https://www.ilovefreegle.org/settings?u=11&k=[redacted]&src=forgotpass',
+            LoginKeyRedactor::text('https://www.ilovefreegle.org/settings?u=11&k=abc123&src=forgotpass'),
+        );
+        $this->assertSame(
+            'see /unsubscribe/22?k=[redacted] and /x?a=1&amp;k=[redacted]#top',
+            LoginKeyRedactor::text('see /unsubscribe/22?k=def456 and /x?a=1&amp;k=ghi789#top'),
+        );
+        $this->assertSame(
+            'https%3A%2F%2Fexample.com%2F%3Fu%3D1%26k%3D[redacted]%26src%3Dx',
+            LoginKeyRedactor::text('https%3A%2F%2Fexample.com%2F%3Fu%3D1%26k%3Dabc%26src%3Dx'),
+        );
+    }
+
+    public function test_other_text_is_left_alone(): void
+    {
+        foreach ([
+            'somegroup@groups.ilovefreegle.org',
+            'unsubscribe-somegroup@groups.ilovefreegle.org',
+            'https://www.ilovefreegle.org/browse?keyword=sofa&kind=offer',
+            'OFFER: Sofa (Kendal)',
+            '',
+        ] as $text) {
+            $this->assertSame($text, LoginKeyRedactor::text($text));
+        }
+    }
+
+    public function test_every_string_in_nested_values_is_hidden_and_others_are_kept(): void
+    {
+        $this->assertSame(
+            ['to' => 'unsubscribe-1-[redacted]-all@example.com', 'n' => 3, 'ok' => true, 'none' => null,
+                'inner' => ['url' => 'https://example.com/?k=[redacted]']],
+            LoginKeyRedactor::values(['to' => 'unsubscribe-1-abc-all@example.com', 'n' => 3, 'ok' => true, 'none' => null,
+                'inner' => ['url' => 'https://example.com/?k=xyz']]),
+        );
+    }
+}

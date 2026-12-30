@@ -67,6 +67,12 @@ not every source has one.
   their session ids from `api` lines first and query by those.
 - `batch`, `batch_event` - system level, no user.
 
+Laravel does not log a member's login key. The mail-back unsubscribe address
+(`unsubscribe-<id>-<key>-<type>@...`) and the `k=` of a login link show `[redacted]` in place of the
+key, both in the Loki files (`LokiService`) and in the Laravel logs (the `RedactLoginKeys` tap on each
+channel in `config/logging.php`). The user id and the rest of the address are kept. The raw mail
+archive is not changed.
+
 `iznik-server-go/userdump/loki.go` implements the three-pass version of this (by `user_id`,
 then full-text by email address, then by harvested `session_id`) for subject access requests.
 
