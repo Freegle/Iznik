@@ -23,11 +23,14 @@ const ADMIN = '203.0.113.7';
 const hits = [];
 let gateway;
 let exited = false;
+let log = '';
+const KEY = 'test-admin-key';
 
-function send(port, ip, { path = '/', upgrade = false } = {}) {
+function send(port, ip, { path = '/', upgrade = false, gatewayPort = 8084, adminKey } = {}) {
     return new Promise((resolve, reject) => {
         const headers = { 'x-forwarded-port': String(port) };
         if (ip) headers['x-forwarded-for'] = ip;
+        if (adminKey !== undefined) headers['x-admin-key'] = adminKey;
         if (upgrade) {
             Object.assign(headers, {
                 connection: 'Upgrade',
@@ -36,7 +39,7 @@ function send(port, ip, { path = '/', upgrade = false } = {}) {
                 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ=='
             });
         }
-        const req = http.request({ host: '127.0.0.1', port: 8084, path, headers, timeout: 4000 });
+        const req = http.request({ host: '127.0.0.1', port: gatewayPort, path, headers, timeout: 4000 });
         req.on('response', (res) => {
             let body = '';
             res.on('data', (d) => (body += d));
@@ -54,6 +57,22 @@ function send(port, ip, { path = '/', upgrade = false } = {}) {
         req.on('error', (e) => resolve({ status: 0, body: e.message }));
         req.end();
     });
+}
+
+function start(port, env) {
+    const child = spawn('node', ['server.js'], {
+        env: { PATH: process.env.PATH, PORT: String(port), USERS_FILE: '/tmp/gw/users.json', WHITELIST_FILE: '/tmp/gw/ips.json', ...env },
+        stdio: ['ignore', 'pipe', 'pipe']
+    });
+    child.stdout.on('data', (d) => (log += d));
+    child.stderr.on('data', (d) => (log += d));
+    return child;
+}
+
+async function ready(gatewayPort) {
+    for (let i = 0; i < 50 && (await send(8444, null, { path: '/health', gatewayPort })).status !== 200; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+    }
 }
 
 test.before(async () => {
@@ -82,14 +101,9 @@ test.before(async () => {
         [SUPPORT]: { username: 'sam', permission: 'Support', expires },
         [ADMIN]: { username: 'alex', permission: 'Admin', expires }
     }));
-    gateway = spawn('node', ['server.js'], {
-        env: { ...process.env, PORT: '8084', USERS_FILE: '/tmp/gw/users.json', WHITELIST_FILE: '/tmp/gw/ips.json', YESTERDAY_ADMIN_KEY: 'test' },
-        stdio: 'ignore'
-    });
+    gateway = start(8084, { YESTERDAY_ADMIN_KEY: KEY, PERMANENT_WHITELIST_IPS: '203.0.113.99' });
     gateway.on('exit', () => (exited = true));
-    for (let i = 0; i < 50 && (await send(8444, null, { path: '/health' })).status !== 200; i++) {
-        await new Promise((r) => setTimeout(r, 100));
-    }
+    await ready(8084);
 
     // The proxy only starts listening for upgrades once it has proxied an ordinary request.
     assert.match((await send(8444, ADMIN)).body, /page from yesterday-index/);
@@ -139,4 +153,33 @@ test('ordinary requests still follow the same rules', async () => {
     assert.match((await send(8447, ADMIN)).body, /page from freegle-phpmyadmin/);
     assert.equal((await send(8447, SUPPORT)).status, 403);
     assert.match((await send(8193, SUPPORT)).body, /page from freegle-apiv2/);
+});
+
+test('the health page says only that the gateway is up', async () => {
+    const got = await send(8444, STRANGER, { path: '/health' });
+    assert.equal(got.status, 200);
+    assert.deepEqual(JSON.parse(got.body), { status: 'ok' });
+});
+
+test('the admin key works, and is not written to the log', async () => {
+    assert.equal((await send(8444, STRANGER, { path: '/admin/users', adminKey: KEY })).status, 200);
+    assert.equal((await send(8444, STRANGER, { path: '/admin/users', adminKey: 'wrong' })).status, 403);
+    assert.match(log, /listening on port 8084/);
+    assert.equal(log.includes(KEY), false);
+});
+
+test('with no admin key set, no key is accepted', async () => {
+    for (const env of [{}, { YESTERDAY_ADMIN_KEY: '' }]) {
+        const other = start(8094, env);
+        try {
+            await ready(8094);
+            for (const adminKey of [undefined, '', 'changeme', 'undefined']) {
+                const got = await send(8444, STRANGER, { path: '/admin/users', adminKey, gatewayPort: 8094 });
+                assert.equal(got.status, 403, String(adminKey));
+            }
+        } finally {
+            other.kill();
+            await new Promise((r) => other.on('exit', r));
+        }
+    }
 });

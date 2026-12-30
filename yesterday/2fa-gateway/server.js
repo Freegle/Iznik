@@ -14,7 +14,7 @@ const app = express();
 const dns = require('dns').promises;
 
 const PORT = process.env.PORT || 8084;
-const ADMIN_KEY = process.env.YESTERDAY_ADMIN_KEY || 'changeme';
+const ADMIN_KEY = process.env.YESTERDAY_ADMIN_KEY || ''; // Empty: the admin endpoints refuse everyone
 const USERS_FILE = process.env.USERS_FILE || '/data/2fa-users.json';
 const WHITELIST_FILE = process.env.WHITELIST_FILE || '/data/ip-whitelist.json';
 const WHITELIST_DURATION = 1 * 60 * 60 * 1000; // 1 hour
@@ -691,14 +691,9 @@ app.post('/auth/login', loginLimiter, bodyParser.json(), bodyParser.urlencoded({
     }
 });
 
-// Health check
+// Health check. Anybody can read it, so it says nothing else.
 app.get('/health', (req, res) => {
-    res.json({
-        status: 'ok',
-        users: Object.keys(users).length,
-        whitelisted_ips: Object.keys(ipWhitelist).length,
-        permanent_whitelist: permanentWhitelist.map(e => ({ ip: e.ip, source: e.source }))
-    });
+    res.json({ status: 'ok' });
 });
 
 // CORS preflight for public endpoints
@@ -776,7 +771,7 @@ app.get('/api/current-backup', (req, res) => {
 // Admin endpoints (require ADMIN_KEY)
 function requireAdminKey(req, res, next) {
     const key = req.headers['x-admin-key'] || req.query.admin_key;
-    if (key !== ADMIN_KEY) {
+    if (!ADMIN_KEY || key !== ADMIN_KEY) {
         return res.status(403).json({ error: 'Invalid admin key' });
     }
     next();
@@ -1054,7 +1049,7 @@ async function start() {
 
     const server = app.listen(PORT, () => {
         console.log(`2FA Gateway listening on port ${PORT}`);
-        console.log(`Admin key: ${ADMIN_KEY}`);
+        console.log(`Admin endpoints: ${ADMIN_KEY ? 'enabled' : 'off, YESTERDAY_ADMIN_KEY is not set'}`);
         console.log(`Authentication: Password + TOTP`);
         console.log(`Permission levels: Support (default), Admin`);
         console.log(`Brute force protection: Enabled (${MAX_FAILED_ATTEMPTS} attempts, ${ACCOUNT_LOCK_DURATION/60000} min lock)`);
