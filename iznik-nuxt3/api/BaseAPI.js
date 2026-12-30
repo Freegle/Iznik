@@ -106,6 +106,40 @@ function reportApiFailure(disposition, { status, method, path, detail }) {
   return true
 }
 
+// Every request goes to the API and nowhere else. A path must start with a slash and must not have
+// a dot segment, a backslash, a query or a fragment of its own, so that once the browser resolves
+// it the request is still under the API's address. A query goes in config.query (any method) or
+// config.params (GET), where it is encoded.
+export function checkApiPath(base, path) {
+  const refuse = () => {
+    throw new Error('API path refused: ' + String(path).slice(0, 100))
+  }
+
+  if (
+    typeof path !== 'string' ||
+    !path.startsWith('/') ||
+    path.startsWith('//')
+  ) {
+    refuse()
+  }
+
+  if (/[?#\\]/.test(path)) {
+    refuse()
+  }
+
+  if (path.split('/').some((seg) => /^(\.|%2e){1,2}$/i.test(seg))) {
+    refuse()
+  }
+
+  const root = new URL(base, 'http://relative.invalid')
+  const target = new URL(base + path, 'http://relative.invalid')
+  const prefix = root.pathname.replace(/\/$/, '') + '/'
+
+  if (target.origin !== root.origin || !target.pathname.startsWith(prefix)) {
+    refuse()
+  }
+}
+
 export default class BaseAPI {
   constructor(config) {
     this.config = config
@@ -134,6 +168,19 @@ export default class BaseAPI {
   async $requestv2(method, path, config, logError = true, body = null) {
     // The query string below gains loggedInAs and a request counter, so failures are reported by
     // the path as it came in (see reportApiFailure), which names the endpoint and not this request.
+
+    checkApiPath(this.config.public.APIv2, path)
+
+    const { query, ...fetchConfig } = config
+    config = fetchConfig
+
+    if (query) {
+      const queryString = new URLSearchParams(query).toString()
+
+      if (queryString) {
+        path += '?' + queryString
+      }
+    }
 
     // timer++
     // const timerLabel = path + ' api-' + timer
@@ -259,6 +306,9 @@ export default class BaseAPI {
         body,
         method,
         headers,
+        // The API answers JSON calls directly and never redirects them, so a redirect means
+        // something is wrong. Refusing it keeps the auth headers from going anywhere else.
+        redirect: 'error',
         signal: config.ownAbortController
           ? config.ownAbortController.signal
           : globalAbortController.signal,
@@ -401,8 +451,8 @@ export default class BaseAPI {
     return data
   }
 
-  $getv2(path, params = {}, logError = true) {
-    return this.$requestv2('GET', path, { params }, logError)
+  $getv2(path, params = {}, logError = true, options = {}) {
+    return this.$requestv2('GET', path, { params, ...options }, logError)
   }
 
   $patchv2(path, data, logError = true) {
@@ -417,13 +467,14 @@ export default class BaseAPI {
     )
   }
 
-  $putv2(path, data, logError = true) {
+  $putv2(path, data, logError = true, options = {}) {
     return this.$requestv2(
       'PUT',
       path,
       {
         headers: { 'Content-Type': 'application/json' },
         params: data,
+        ...options,
       },
       logError
     )

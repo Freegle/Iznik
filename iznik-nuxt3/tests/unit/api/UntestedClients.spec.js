@@ -120,7 +120,12 @@ const TABLES = {
       ['listv2', [], '$getv2', ['/story', {}]],
       ['listv2', [{ limit: 2 }], '$getv2', ['/story', { limit: 2 }]],
       ['byGroupv2', [4], '$getv2', ['/story/group/4']],
-      ['byGroupv2', [4, 10], '$getv2', ['/story/group/4?limit=10']],
+      [
+        'byGroupv2',
+        [4, 10],
+        '$getv2',
+        ['/story/group/4', {}, true, { query: { limit: 10 } }],
+      ],
       ['byGroupv2', [4, 0], '$getv2', ['/story/group/4']],
       ['fetch', [{ x: 1 }], '$getv2', ['/story', { x: 1 }]],
       ['love', [6], '$postv2', ['/story/like', { id: 6 }]],
