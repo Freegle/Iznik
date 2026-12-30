@@ -330,6 +330,8 @@ describe('pages/merge.vue', () => {
         expect(wrapper.text()).not.toContain('in a week')
         expect(wrapper.text()).not.toContain('Invalid Date')
         expect(wrapper.text()).not.toContain('you need do nothing')
+        // We may be able to email one of them, but we did not.
+        expect(wrapper.text()).not.toContain("can't email both")
         expect(wrapper.text()).toContain('No, keep them separate')
         expect(wrapper.text().includes('Combine them now')).toBe(
           agreedby === 'other'

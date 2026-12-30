@@ -19,7 +19,8 @@
         class="mt-2 mb-0"
       >
         We asked them whether they are the same person. {{ saidYes }} says yes,
-        but we can't email the other account to check, so please decide.
+        but we can't email the other account to check, so please decide. If you
+        combine them, we keep {{ kept }} and close the other.
       </b-alert>
       <div class="d-flex flex-wrap justify-content-start pills mt-2">
         <b-button v-if="whichposted === 'Both'" variant="warning" class="me-1">
@@ -56,7 +57,7 @@
       </b-alert>
       <div v-if="pair.offer" class="mt-2">
         <b-button
-          variant="secondary"
+          variant="white"
           :disabled="deciding"
           class="me-1"
           @click="confirming = true"
@@ -77,11 +78,19 @@
     <ConfirmModal
       v-if="confirming"
       title="Combine these two accounts?"
-      message="<p>Please be sure that they are the same person. We can't easily undo it, and whoever uses either account will be able to use the combined one.</p>"
       confirm-label="Combine them"
       @confirm="decide(true)"
       @hidden="confirming = false"
-    />
+    >
+      <p>
+        Please be sure that they are the same person. We will keep
+        <strong>{{ kept }}</strong> and close the other account.
+      </p>
+      <p>
+        We can't easily undo it, and whoever uses either account will be able to
+        use the combined one.
+      </p>
+    </ConfirmModal>
   </b-card>
 </template>
 <script setup>
@@ -318,6 +327,13 @@ async function ask() {
     updateWork()
   })
 }
+
+// The member chose which account to keep. Both may have the same name, so give the number too.
+const kept = computed(() => {
+  const id = pair.value?.offer?.keep
+  const name = userStore.list[id]?.displayname
+  return name ? `${name} (member ${id})` : `member ${id}`
+})
 
 const confirming = ref(false)
 const deciding = ref(false)

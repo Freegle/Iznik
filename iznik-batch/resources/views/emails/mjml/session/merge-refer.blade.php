@@ -26,7 +26,12 @@
           @else
           One of them says yes, but we can't tell which.
           @endif
-          We can't email @foreach($notAsked as $name)@if(!$loop->first) or @endif<strong>{{ $name }}</strong>@endforeach, so nobody there has been asked.
+          We can't email @foreach($cannotEmail as $name)@if(!$loop->first) or @endif<strong>{{ $name }}</strong>@endforeach,
+          @if($saysYes)
+          so nobody there has been asked.
+          @else
+          so we haven't checked with either of them.
+          @endif
         </mj-text>
         <mj-text font-size="16px" line-height="1.6" padding-top="10px">
           Please look at both accounts. If you're sure they are the same person, combine them. If you're not sure, keep them separate.

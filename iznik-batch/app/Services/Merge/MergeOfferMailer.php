@@ -6,9 +6,11 @@ use App\Mail\Session\MergeCheckMail;
 use App\Mail\Session\MergeDoneMail;
 use App\Mail\Session\MergeOfferMail;
 use App\Mail\Session\MergeReferMail;
+use App\Models\Membership;
 use App\Models\User;
 use App\Services\EmailSpoolerService;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The emails about a merge offer (docs/developers/reference/account-merge.md):
@@ -123,7 +125,7 @@ class MergeOfferMailer
 
     /**
      * Asks a volunteer to decide instead, because an account that should be asked can't be emailed.
-     * It goes to the volunteer who made the offer, or to Support if they are no longer a volunteer
+     * It goes to the volunteer who made the offer, or to Support if they may no longer merge these two
      * or can't be emailed either. $askerId is the account that said yes, or 0 when that is not known.
      */
     public function sendReferral(object $offer, int $askerId, EmailSpoolerService $spooler): void
@@ -131,11 +133,10 @@ class MergeOfferMailer
         $accounts = array_map(fn ($id) => User::findOrFail((int) $id), [$offer->user1, $offer->user2]);
         $name = fn (User $u) => $u->fullname ?: 'Freegle User';
         $asker = collect($accounts)->firstWhere('id', $askerId);
-        $notAsked = array_filter($accounts, fn (User $u) => (int) $u->id !== $askerId && $this->cannotEmail($u));
+        $cannotEmail = array_filter($accounts, fn (User $u) => (int) $u->id !== $askerId && $this->cannotEmail($u));
 
         $volunteer = User::find((int) $offer->offeredby);
-        $canAsk = $volunteer && $volunteer->deleted === null && !$this->cannotEmail($volunteer)
-            && in_array($volunteer->systemrole, [User::SYSTEMROLE_MODERATOR, User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN], true);
+        $canAsk = $volunteer && $volunteer->deleted === null && !$this->cannotEmail($volunteer) && $this->mayMerge($volunteer, $offer);
         $to = $canAsk ? $volunteer->email_preferred : config('freegle.mail.support_addr');
 
         $spooler->spool(new MergeReferMail(
@@ -143,8 +144,29 @@ class MergeOfferMailer
             recipientEmail: $to,
             accounts: array_map(fn (User $u) => ['id' => (int) $u->id, 'name' => $name($u)], $accounts),
             saysYes: $asker ? $name($asker) : null,
-            notAsked: array_values(array_map($name, $notAsked)),
+            cannotEmail: array_values(array_map($name, $cannotEmail)),
         ), $to);
+    }
+
+    /**
+     * Whether this volunteer may still merge the two accounts, and so sees them in Related Members: they
+     * have Support access, or run a community that each account is on. The API decides for certain
+     * (user.MayMergeAccounts).
+     */
+    private function mayMerge(User $volunteer, object $offer): bool
+    {
+        if (in_array($volunteer->systemrole, [User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN], true)) {
+            return true;
+        }
+
+        return $volunteer->systemrole === User::SYSTEMROLE_MODERATOR
+            && DB::table('memberships as mine')
+                ->join('memberships as theirs', 'theirs.groupid', '=', 'mine.groupid')
+                ->where('mine.userid', $volunteer->id)
+                ->whereIn('mine.role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
+                ->whereIn('theirs.userid', [$offer->user1, $offer->user2])
+                ->distinct()
+                ->count('theirs.userid') === 2;
     }
 
     /**

@@ -21,14 +21,14 @@ class MergeReferMail extends MjmlMailable
      * @param int|null $recipientUserId null when it goes to Support
      * @param array<array{id: int, name: string}> $accounts both accounts
      * @param string|null $saysYes who said yes, or null when the link did not say
-     * @param array<string> $notAsked the names of the accounts we can't email
+     * @param array<string> $cannotEmail the names of the accounts we can't email
      */
     public function __construct(
         public readonly ?int $recipientUserId,
         public readonly string $recipientEmail,
         public readonly array $accounts,
         public readonly ?string $saysYes,
-        public readonly array $notAsked,
+        public readonly array $cannotEmail,
     ) {
         parent::__construct();
 
@@ -64,7 +64,7 @@ class MergeReferMail extends MjmlMailable
             array_merge([
                 'accounts' => $this->accounts,
                 'saysYes' => $this->saysYes,
-                'notAsked' => $this->notAsked,
+                'cannotEmail' => $this->cannotEmail,
                 'decideUrl' => config('freegle.sites.mod') . '/members/related',
                 'email' => $this->recipientEmail,
             ], $this->getTrackingData())

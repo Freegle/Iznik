@@ -134,8 +134,8 @@ describe('ModRelatedMember', () => {
           },
           ConfirmModal: {
             template:
-              '<div class="confirm">{{ title }} <span v-html="message" /><button class="confirm-yes" @click="$emit(\'confirm\')">{{ confirmLabel }}</button></div>',
-            props: ['title', 'message', 'confirmLabel'],
+              '<div class="confirm">{{ title }} <slot /><button class="confirm-yes" @click="$emit(\'confirm\')">{{ confirmLabel }}</button></div>',
+            props: ['title', 'confirmLabel'],
           },
           ModMember: {
             template:
@@ -555,6 +555,22 @@ describe('ModRelatedMember', () => {
         expect(wrapper.text()).toContain("can't email the other account")
         expect(wrapper.text()).not.toContain('Ask member what they want')
         expect(button(wrapper, 'Ignore')).toBeUndefined()
+      })
+
+      it('says which account is kept, before and when it is confirmed', async () => {
+        const name = '<b id="injected">User One</b>'
+        setupData(
+          { displayname: name },
+          {},
+          { offer: { id: 7, saidyes: 2, keep: 1 } }
+        )
+        const wrapper = mountComponent()
+
+        expect(wrapper.text()).toContain(`we keep ${name} (member 1)`)
+        await button(wrapper, 'Combine them').trigger('click')
+        expect(wrapper.find('.confirm').text()).toContain(`${name} (member 1)`)
+        // A member chooses their own name, so it is only ever text.
+        expect(wrapper.find('#injected').exists()).toBe(false)
       })
 
       it('does not claim to know who said yes when the link did not say', () => {

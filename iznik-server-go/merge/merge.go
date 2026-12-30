@@ -336,6 +336,10 @@ func CreateMerge(c *fiber.Ctx) error {
 	}
 
 	db := database.DBConn
+
+	// Asking again replaces an offer for the pair that waits for a volunteer.
+	closeReferred(db, req.User1, req.User2)
+
 	// Plain, isolated, literal single-row
 	// INSERT; id read back via GORM's map-Create "@id" writeback.
 	row := map[string]interface{}{
@@ -369,6 +373,15 @@ func CreateMerge(c *fiber.Ctx) error {
 	dealtWith(db, req.User1, req.User2)
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "id": newID})
+}
+
+// closeReferred closes every offer for this pair that waits for a volunteer, because one has now said
+// what to do about the pair. Nothing else would settle such an offer once the pair is off the list.
+func closeReferred(db *gorm.DB, user1, user2 uint64) *gorm.DB {
+	return db.Table("merges").
+		Where("referred IS NOT NULL AND accepted IS NULL AND rejected IS NULL").
+		Where("(user1 = ? AND user2 = ?) OR (user1 = ? AND user2 = ?)", user1, user2, user2, user1).
+		Update("rejected", gorm.Expr("NOW()"))
 }
 
 // dealtWith takes a pair off the Related Members list.
@@ -700,7 +713,7 @@ func decideOffer(c *fiber.Ctx, db *gorm.DB, id uint64, combine bool) error {
 		return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 	}
 
-	res := openOffer(db, m.ID).Where("referred IS NOT NULL").Update("rejected", gorm.Expr("NOW()"))
+	res := closeReferred(db, m.User1, m.User2)
 	if res.Error != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to record the answer")
 	}
@@ -806,6 +819,10 @@ func DeleteMerge(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid parameters")
 	}
 
+	// Ignoring a pair keeps the two accounts separate.
+	if user.MayMergeAccounts(myid, req.User1, req.User2) {
+		closeReferred(database.DBConn, req.User1, req.User2)
+	}
 	dealtWith(database.DBConn, req.User1, req.User2)
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})

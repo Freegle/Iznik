@@ -179,6 +179,13 @@ goes by who is signed in. It is anybody who could merge the two accounts directl
 keeping `keepuser`, after every refusal above is checked again; `Decline` sets `rejected`. An offer that
 was not passed to a volunteer answers 409.
 
+`getRelatedMembers` lists these pairs first, to anybody who may merge the two accounts, and to Support
+and Admin whatever they moderate. Each carries `offer`: its `id`, who said yes (`saidyes`, 0 when not
+known) and which account is kept (`keep`). Unlike other pairs they stay on the list when an account has
+no login, because nothing else would settle them. The card (`ModRelatedMember`) shows all that with
+**Combine them** and **Keep them separate**. The badge counts only pairs whose accounts both have a login.
+Ignoring such a pair, or asking about it again, closes the offer that was waiting.
+
 Action `Complete` is for the batch only, with the batch's key. It merges an offer whose other account
 was asked at least 7 days ago (`asked`) and that nobody has turned down, keeping `keepuser`, after
 every refusal above is checked again. The API checks all of it against the database's clock, not the
@@ -215,11 +222,10 @@ press.
 - **The referral** (`MergeReferMail`, from the same task): instead of the check, when an account that
   should be asked can't be emailed because it has no address of its own or its address bounces
   (`MergeOfferMailer::cannotEmail`). When the side is not known, one such account is enough, and neither
-  is asked. It goes to the moderator who made the offer (`offeredby`), or to Support when they are no
-  longer a volunteer or can't be emailed. The task then sets `referred` and puts the pair back on the
-  Related Members list (`users_related.notified = 0`). The list gives the offer with the pair, and the
-  card shows who said yes, **Combine them** and **Keep them separate** (`ModRelatedMember`). A deleted
-  account is not passed on: `asked` is set as usual, and the API closes the offer after the week.
+  is asked. It goes to the moderator who made the offer (`offeredby`), or to Support when they may no
+  longer merge the two accounts or can't be emailed. The task then sets `referred` and puts the pair
+  back on the Related Members list (`users_related.notified = 0`). A deleted account is not passed on:
+  `asked` is set as usual, and the API closes the offer after the week.
 - **Done** (`MergeDoneMail`, task `email_merge_done`): to the kept account and to the address the
   other account had, saying which name and address the account is now under and to write to
   Support if that is wrong.
@@ -239,21 +245,6 @@ press.
   account, neither has opted out of merging or turned email off or is bouncing. It records
   `merges.reminded` before it sends, so an offer is reminded at most once. It is a dry run that
   prints counts unless given `--apply`.
-
-### Deploying
-
-1. Run `iznik-batch/database/migrations/2026_12_30_000001_add_agreed_to_merges_migration.sql` on
-   production.
-2. Deploy the batch, then the Go API straight after it: the API queues `email_merge_check` and
-   `email_merge_done`, which only the new batch knows, and the new batch makes keys that only the
-   new API accepts.
-   Until the API is replaced on both servers, a link in a newly sent email says that the request isn't
-   valid. It works once they are.
-3. The website at any time. The new page works with the old API (an answer without `waiting` means
-   the accounts were merged), and the old page works with the new API (see `waits` above).
-
-To undo it, put the old batch and the old API back together, and leave the columns. Links sent since the
-deploy stop working until the new API is back, because the old one knows only `merges.uid`.
 
 ## What a merge does
 

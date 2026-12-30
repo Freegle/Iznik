@@ -778,35 +778,122 @@ func TestMergeOfferDecisionIsRefusedInALockdown(t *testing.T) {
 	assert.True(t, userExists(b))
 }
 
-// The Related Members list says which pairs wait for a decision, so that the card can offer it.
-func TestRelatedMembersSaysWhichPairsWaitForADecision(t *testing.T) {
-	id, _, a, b, _, token := referredOffer(t, "OfferRelated")
+// relatedList is what the Related Members list gives to the owner of the token.
+func relatedList(t *testing.T, token string) []map[string]interface{} {
+	resp, err := getApp().Test(httptest.NewRequest("GET", "/api/memberships?collection=Related&limit=1000&jwt="+token, nil), 60000)
+	assert.NoError(t, err)
+	assert.Equal(t, 200, resp.StatusCode)
+	var pairs []map[string]interface{}
+	json2.Unmarshal(rsp(resp), &pairs)
+	return pairs
+}
 
-	pair := func() map[string]interface{} {
-		resp, err := getApp().Test(httptest.NewRequest("GET", "/api/memberships?collection=Related&jwt="+token, nil), 60000)
-		assert.NoError(t, err)
-		var pairs []map[string]interface{}
-		json2.Unmarshal(rsp(resp), &pairs)
-		for _, p := range pairs {
-			if (p["user1"] == float64(a) && p["user2"] == float64(b)) || (p["user1"] == float64(b) && p["user2"] == float64(a)) {
-				return p
-			}
+func pairOf(pairs []map[string]interface{}, a, b uint64) (int, map[string]interface{}) {
+	for i, p := range pairs {
+		if p["user1"] == float64(min(a, b)) && p["user2"] == float64(max(a, b)) {
+			return i, p
 		}
-		return nil
 	}
-	login := func(u uint64) {
-		database.DBConn.Exec("INSERT IGNORE INTO users_logins (userid, type, uid, credentials) VALUES (?, 'Native', ?, 'x')", u, fmt.Sprintf("offer-related-%d", u))
-	}
-	login(a)
-	login(b)
+	return -1, nil
+}
 
-	p := pair()
-	if assert.NotNil(t, p) {
-		assert.Equal(t, map[string]interface{}{"id": float64(id), "saidyes": float64(a)}, p["offer"])
+// The Related Members list says which pairs wait for a decision, so that the card can offer it. They come
+// first, because an email has sent somebody to look for them, and they are not dropped like other pairs
+// when an account has no login: nothing else would ever settle them.
+func TestRelatedMembersPutsPairsThatWaitForADecisionFirst(t *testing.T) {
+	db := database.DBConn
+	id, _, a, b, mod, token := referredOffer(t, "OfferRelated")
+
+	// A newer pair on the same community, with logins, that waits for nothing.
+	var groupID uint64
+	db.Table("memberships").Select("groupid").Where("userid = ?", mod).Limit(1).Scan(&groupID)
+	c := CreateTestUser(t, uniquePrefix("OfferRelatedC"), utils.SYSTEMROLE_USER)
+	d := CreateTestUser(t, uniquePrefix("OfferRelatedD"), utils.SYSTEMROLE_USER)
+	for _, u := range []uint64{c, d} {
+		CreateTestMembership(t, u, groupID, utils.ROLE_MEMBER)
+		db.Exec("INSERT INTO users_logins (userid, type, uid, credentials) VALUES (?, 'Native', ?, 'x')", u, fmt.Sprintf("offer-related-%d", u))
+	}
+	db.Exec("INSERT INTO users_related (user1, user2, notified) VALUES (LEAST(?, ?), GREATEST(?, ?), 0)", c, d, c, d)
+	db.Exec("DELETE FROM users_logins WHERE userid IN (?, ?)", a, b)
+
+	for i := 0; i < 2; i++ { // The first look must not take it off the list.
+		pairs := relatedList(t, token)
+		first, p := pairOf(pairs, a, b)
+		if assert.NotNil(t, p) {
+			assert.Equal(t, map[string]interface{}{"id": float64(id), "saidyes": float64(a), "keep": float64(b)}, p["offer"])
+		}
+		second, other := pairOf(pairs, c, d)
+		if assert.NotNil(t, other) {
+			assert.Nil(t, other["offer"])
+		}
+		assert.Less(t, first, second)
 	}
 
-	database.DBConn.Exec("UPDATE merges SET referred = NULL, asked = NOW() WHERE id = ?", id)
-	if p = pair(); assert.NotNil(t, p) {
-		assert.Nil(t, p["offer"], "an offer that is being asked about is not for a volunteer")
+	db.Exec("UPDATE merges SET referred = NULL, asked = NOW() WHERE id = ?", id)
+	_, p := pairOf(relatedList(t, token), a, b)
+	assert.Nil(t, p, "an offer that is being asked about is not for a volunteer")
+}
+
+// The email goes to Support when the moderator who made the offer can't act, so Support sees every pair that
+// waits, whatever they moderate. A moderator elsewhere does not.
+func TestRelatedMembersShowsSupportEveryPairThatWaits(t *testing.T) {
+	id, _, a, b, _, _ := referredOffer(t, "OfferSupport")
+	support := CreateTestUser(t, uniquePrefix("OfferSupportS"), utils.SYSTEMROLE_SUPPORT)
+	_, supportToken := CreateTestSession(t, support)
+	elsewhere := CreateTestUser(t, uniquePrefix("OfferSupportE"), utils.SYSTEMROLE_MODERATOR)
+	CreateTestMembership(t, elsewhere, CreateTestGroup(t, uniquePrefix("OfferSupportG")), utils.ROLE_OWNER)
+	_, elsewhereToken := CreateTestSession(t, elsewhere)
+
+	_, p := pairOf(relatedList(t, elsewhereToken), a, b)
+	assert.Nil(t, p)
+	_, p = pairOf(relatedList(t, supportToken), a, b)
+	assert.NotNil(t, p)
+
+	status, said := decide(t, id, supportToken, "Approve")
+	assert.Equal(t, 200, status, said)
+	assert.False(t, userExists(a))
+	assert.True(t, userExists(b))
+}
+
+// A ModTools tab from before has only "Ask" and "Ignore". Either settles an offer that waits, so that it is not
+// left open with nobody able to see it.
+func TestMergeOfferThatWaitsIsClosedByIgnoreOrByAskingAgain(t *testing.T) {
+	db := database.DBConn
+	send := func(method string, token string, a, b uint64) {
+		req := httptest.NewRequest(method, "/api/merge?jwt="+token, strings.NewReader(fmt.Sprintf(`{"user1":%d,"user2":%d,"email":false}`, b, a)))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := getApp().Test(req, 60000)
+		assert.NoError(t, err)
+		assert.Equal(t, 200, resp.StatusCode)
 	}
+
+	id, _, a, b, _, token := referredOffer(t, "OfferIgnore")
+	elsewhere := CreateTestUser(t, uniquePrefix("OfferIgnoreE"), utils.SYSTEMROLE_MODERATOR)
+	CreateTestMembership(t, elsewhere, CreateTestGroup(t, uniquePrefix("OfferIgnoreG")), utils.ROLE_OWNER)
+	_, elsewhereToken := CreateTestSession(t, elsewhere)
+	send("DELETE", elsewhereToken, a, b)
+	assert.Nil(t, readOffer(id).Rejected, "not by a moderator who may not merge them")
+	send("DELETE", token, a, b)
+	assert.NotNil(t, readOffer(id).Rejected)
+
+	id, _, a, b, _, token = referredOffer(t, "OfferAgain")
+	send("PUT", token, a, b)
+	assert.NotNil(t, readOffer(id).Rejected)
+	var open int64
+	db.Table("merges").Where("user1 = ? AND user2 = ? AND rejected IS NULL AND accepted IS NULL", b, a).Count(&open)
+	assert.Equal(t, int64(1), open, "the new offer")
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b))
+}
+
+// Two offers for one pair can both be waiting. One decision settles both.
+func TestMergeOfferDecisionSettlesEveryOfferForThePair(t *testing.T) {
+	id, _, a, b, mod, token := referredOffer(t, "OfferTwice")
+	other, _ := createTestMerge(t, b, a, mod)
+	database.DBConn.Exec("UPDATE merges SET agreed = NOW(), agreedby = ?, keepuser = ?, referred = NOW() WHERE id = ?", a, a, other)
+
+	status, _ := decide(t, id, token, "Decline")
+	assert.Equal(t, 200, status)
+	assert.NotNil(t, readOffer(id).Rejected)
+	assert.NotNil(t, readOffer(other).Rejected)
 }

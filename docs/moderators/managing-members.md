@@ -155,11 +155,12 @@ Sometimes one account says yes and we can't email the other, because its address
 has none. Nobody can say no then, so nothing is combined by itself. We email whoever asked, and
 the pair comes back to this list with a note and two buttons. Look at both accounts, then:
 
-- **Combine them** if you are sure they are the same person. The account that the member chose is
-  kept. It can't easily be undone.
+- **Combine them** if you are sure they are the same person. The card says which account is kept,
+  which is the one that the member chose. It can't easily be undone.
 - **Keep them separate** if you are not sure. That is final, and the member's page says so.
 
-Any moderator who sees the pair can decide, not only the one who asked.
+These pairs are at the top of the list. Any moderator who could merge the two accounts can decide,
+not only the one who asked, and so can Support.
 
 You only see a pair you could merge yourself: both accounts must be on a community you
 moderate, though not necessarily the same one. A pair where one account is only on

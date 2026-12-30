@@ -113,8 +113,9 @@
           </div>
           <div v-else-if="state === 'unknown'">
             <p v-if="forVolunteer">
-              One of these accounts has said yes to combining them. We can't
-              email both of them to check, so one of our volunteers will decide.
+              One of these accounts has said yes to combining them. We couldn't
+              check with both of them by email, so one of our volunteers will
+              decide.
             </p>
             <p v-else>
               One of these accounts has said yes to combining them. If we hear

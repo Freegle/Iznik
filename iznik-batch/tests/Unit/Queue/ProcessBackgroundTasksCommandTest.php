@@ -2548,6 +2548,10 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         $asker = $this->createTestUser(['fullname' => 'Sam Asker']);
         $other = $this->createTestUser(['fullname' => 'Sam Other']);
         $offerer = $this->createTestUser($offererAttributes);
+        $group = $this->createTestGroup();
+        $this->createMembership($offerer, $group, ['role' => Membership::ROLE_MODERATOR]);
+        $this->createMembership($asker, $group);
+        $this->createMembership($other, $group);
         $id = DB::table('merges')->insertGetId([
             'user1' => $other->id,
             'user2' => $asker->id,
@@ -2646,6 +2650,28 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         DB::table('users')->where('id', $other->id)->update(['bouncing' => 1]);
 
         $this->assertSame([['MergeReferMail', config('freegle.mail.support_addr')]], $ask([$other->id], $asker->id));
+    }
+
+    // They would be sent to a card that they can't see, because they may no longer merge these two.
+    public function test_support_is_asked_when_the_volunteer_no_longer_runs_both_accounts_communities(): void
+    {
+        [, $asker, $other, $offerer, $ask] = $this->offerToAskAbout();
+        DB::table('users')->where('id', $other->id)->update(['bouncing' => 1]);
+        $elsewhere = $this->createTestGroup();
+        $this->createMembership($offerer, $elsewhere, ['role' => Membership::ROLE_MODERATOR]);
+        DB::table('memberships')->where('userid', $other->id)->update(['groupid' => $elsewhere->id]);
+        DB::table('memberships')->where('userid', $offerer->id)->where('groupid', $elsewhere->id)->update(['role' => Membership::ROLE_MEMBER]);
+
+        $this->assertSame([['MergeReferMail', config('freegle.mail.support_addr')]], $ask([$other->id], $asker->id));
+    }
+
+    public function test_a_volunteer_with_support_access_is_asked_whatever_they_moderate(): void
+    {
+        [, $asker, $other, $offerer, $ask] = $this->offerToAskAbout(['systemrole' => User::SYSTEMROLE_SUPPORT]);
+        DB::table('users')->where('id', $other->id)->update(['bouncing' => 1]);
+        DB::table('memberships')->where('userid', $offerer->id)->delete();
+
+        $this->assertSame([['MergeReferMail', $offerer->email_preferred]], $ask([$other->id], $asker->id));
     }
 
     // The yes and this task are written together, so an offer with no yes means something is wrong.

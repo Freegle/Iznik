@@ -966,7 +966,8 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 		modGroupIDs = user.GetActiveModGroupIDs(myid)
 	}
 
-	if len(modGroupIDs) == 0 {
+	// Support and Admin see every pair that waits for a decision, whatever they moderate (below).
+	if len(modGroupIDs) == 0 && !auth.IsAdminOrSupport(myid) {
 		return c.JSON(make([]fiber.Map, 0))
 	}
 
@@ -979,6 +980,11 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 		// Why the pair was linked, for the moderator to read on the card. NULL for rows
 		// written by the browser-session detector, which the frontend words for itself.
 		Reason *string `gorm:"column:reason"`
+		// A merge offer that one account said yes to, and that waits for a volunteer because the other
+		// can't be emailed (merge.decideOffer). 0 when there is none.
+		Offer    uint64 `gorm:"column:offer"`
+		Saidyes  uint64 `gorm:"column:saidyes"`
+		Keepuser uint64 `gorm:"column:keepuser"`
 	}
 
 	var rows []relatedRow
@@ -1013,6 +1019,33 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 		Limit(limit).
 		Scan(&rows)
 
+	// The pairs that wait for a decision go first, because an email has sent somebody to look for them.
+	// They are listed to anybody who may merge the two accounts. merges has no index on the accounts, but
+	// few offers wait, so this is one pass over a small table.
+	waitingQuery := db.Table("merges mo").
+		Select("ur.id, ur.user1, ur.user2, ur.reason, mo.id AS offer, COALESCE(mo.agreedby, 0) AS saidyes, COALESCE(mo.keepuser, 0) AS keepuser").
+		Joins("INNER JOIN users_related ur ON ur.user1 = LEAST(mo.user1, mo.user2) AND ur.user2 = GREATEST(mo.user1, mo.user2) AND ur.notified = 0").
+		Joins("INNER JOIN users u1 ON u1.id = ur.user1 AND u1.deleted IS NULL").
+		Joins("INNER JOIN users u2 ON u2.id = ur.user2 AND u2.deleted IS NULL").
+		Where("mo.referred IS NOT NULL AND mo.accepted IS NULL AND mo.rejected IS NULL").
+		Where(mergeable).
+		Where(mayMerge, mayMergeArgs...)
+	if groupid > 0 {
+		waitingQuery = waitingQuery.Where("EXISTS (SELECT 1 FROM memberships WHERE groupid = ? AND userid IN (ur.user1, ur.user2))", groupid)
+	}
+	var waiting []relatedRow
+	waitingQuery.Order("mo.id DESC").Scan(&waiting)
+
+	seen := make(map[uint64]bool)
+	all := make([]relatedRow, 0, len(waiting)+len(rows))
+	for _, r := range append(waiting, rows...) {
+		if !seen[r.ID] {
+			seen[r.ID] = true
+			all = append(all, r)
+		}
+	}
+	rows = all
+
 	if len(rows) == 0 {
 		return c.JSON(make([]fiber.Map, 0))
 	}
@@ -1044,27 +1077,10 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 		}
 	}
 
-	// A merge offer that one account said yes to, and that waits for a volunteer because the other
-	// can't be emailed (merge.decideOffer). The card then offers the decision.
-	type offerRow struct {
-		ID       uint64
-		User1    uint64
-		User2    uint64
-		Agreedby uint64
-	}
-	var offers []offerRow
-	db.Table("merges").Select("id, user1, user2, COALESCE(agreedby, 0) AS agreedby").
-		Where("referred IS NOT NULL AND accepted IS NULL AND rejected IS NULL AND user1 IN ? AND user2 IN ?", uidList, uidList).
-		Order("id").Scan(&offers)
-	waiting := make(map[[2]uint64]fiber.Map)
-	for _, o := range offers {
-		waiting[[2]uint64{min(o.User1, o.User2), max(o.User1, o.User2)}] = fiber.Map{"id": o.ID, "saidyes": o.Agreedby}
-	}
-
 	result := make([]fiber.Map, 0, len(rows))
 	for _, r := range rows {
-		if !hasLogins[r.User1] || !hasLogins[r.User2] {
-			// Auto-mark as notified since these are not actionable.
+		if r.Offer == 0 && (!hasLogins[r.User1] || !hasLogins[r.User2]) {
+			// Auto-mark as notified since these are not actionable. A pair that waits for a decision is.
 			db.Table("users_related").Where("id = ?", r.ID).Update("notified", gorm.Expr("1"))
 			continue
 		}
@@ -1075,8 +1091,8 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 			"user2":  r.User2,
 			"reason": r.Reason,
 		}
-		if offer, ok := waiting[[2]uint64{r.User1, r.User2}]; ok {
-			pair["offer"] = offer
+		if r.Offer > 0 {
+			pair["offer"] = fiber.Map{"id": r.Offer, "saidyes": r.Saidyes, "keep": r.Keepuser}
 		}
 		result = append(result, pair)
 	}

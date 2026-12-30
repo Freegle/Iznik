@@ -136,7 +136,7 @@ class MergeOfferMailerTest extends TestCase
     public function test_a_volunteer_is_told_who_said_yes_and_who_could_not_be_asked(): void
     {
         [$offer, $u1, $u2] = $this->offer(['agreed' => '2027-01-04 10:00:00'], ['bouncing' => 1]);
-        $volunteer = $this->createTestUser(['systemrole' => User::SYSTEMROLE_MODERATOR]);
+        $volunteer = $this->createTestUser(['systemrole' => User::SYSTEMROLE_SUPPORT]);
         $offer->offeredby = $volunteer->id;
 
         (new MergeOfferMailer())->sendReferral($offer, (int) $u1->id, $this->spooler);
@@ -146,19 +146,20 @@ class MergeOfferMailerTest extends TestCase
         $this->assertSame($volunteer->email_preferred, $to);
         $this->assertSame([['id' => $u1->id, 'name' => 'Sam Example'], ['id' => $u2->id, 'name' => 'Sam Other']], $mail->accounts);
         $this->assertSame('Sam Example', $mail->saysYes);
-        $this->assertSame(['Sam Other'], $mail->notAsked);
+        $this->assertSame(['Sam Other'], $mail->cannotEmail);
 
-        $view = fn (?string $saysYes, array $notAsked) => preg_replace('/\s+/', ' ', view('emails.mjml.session.merge-refer', [
-            'accounts' => $mail->accounts, 'saysYes' => $saysYes, 'notAsked' => $notAsked,
+        $view = fn (?string $saysYes, array $cannotEmail) => preg_replace('/\s+/', ' ', view('emails.mjml.session.merge-refer', [
+            'accounts' => $mail->accounts, 'saysYes' => $saysYes, 'cannotEmail' => $cannotEmail,
             'decideUrl' => 'https://modtools.example/members/related', 'email' => 'mod@example.com',
         ])->render());
         $html = $view('Sam Example', ['Sam Other']);
         $this->assertStringContainsString("<strong>Sam Example</strong> (member {$u1->id})", $html);
-        $this->assertStringContainsString('<strong>Sam Example</strong> says yes. We can\'t email <strong>Sam Other</strong>', $html);
+        $this->assertStringContainsString('<strong>Sam Example</strong> says yes. We can\'t email <strong>Sam Other</strong>, so nobody there has been asked.', $html);
         $this->assertStringContainsString('https://modtools.example/members/related', $html);
         $this->assertStringContainsString("we can't easily undo it", $html);
 
-        $this->assertStringContainsString("One of them says yes, but we can't tell which. We can't email <strong>Sam Other</strong>", $view(null, ['Sam Other']));
+        // Neither was asked, even the one we could email.
+        $this->assertStringContainsString("One of them says yes, but we can't tell which. We can't email <strong>Sam Other</strong>, so we haven't checked with either of them.", $view(null, ['Sam Other']));
         $this->assertStringContainsString("We can't email <strong>Sam Example</strong> or <strong>Sam Other</strong>", $view(null, ['Sam Example', 'Sam Other']));
     }
 
