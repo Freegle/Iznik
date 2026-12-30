@@ -26,6 +26,7 @@ import (
 	geo "github.com/kellydunn/golang-geo"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/plugin/dbresolver"
 	xurls "mvdan.cc/xurls/v2"
 )
 
@@ -1515,10 +1516,12 @@ func bumpThread(db *gorm.DB, replyto uint64) {
 // short, so a loop in stored data cannot make it run for ever.
 const MaxThreadDepth = 200
 
-// newsfeedExists reports whether a post with this id exists, deleted or not.
+// newsfeedExists reports whether a post with this id exists, deleted or not. It asks the write
+// node: a post made a moment ago may not have reached the one that serves reads, and somebody
+// replying to it must not be told that it is not there.
 func newsfeedExists(db *gorm.DB, id uint64) bool {
 	var count int64
-	db.Table("newsfeed").Where("id = ?", id).Count(&count)
+	db.Clauses(dbresolver.Write).Table("newsfeed").Where("id = ?", id).Count(&count)
 	return count > 0
 }
 
@@ -1532,7 +1535,7 @@ func isInAncestry(db *gorm.DB, id uint64, parent uint64) bool {
 		}
 		visited[cur] = true
 		var next *uint64
-		db.Table("newsfeed").Select("replyto").Where("id = ?", cur).Scan(&next)
+		db.Clauses(dbresolver.Write).Table("newsfeed").Select("replyto").Where("id = ?", cur).Scan(&next)
 		if next == nil {
 			break
 		}

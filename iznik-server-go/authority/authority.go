@@ -430,20 +430,26 @@ func boundedStats(c *fiber.Ctx, id uint64, start, end string) (map[string]Postco
 	statsFlight[key] = wg
 	statsCacheMu.Unlock()
 
-	stats, err := computeStats(id, startQ, endQ, isMod)
-
-	statsCacheMu.Lock()
-	if err == nil {
-		statsCache[key] = cachedStats{stats: stats, expires: time.Now().Add(statsCacheTTL)}
-		for k, e := range statsCache {
-			if time.Now().After(e.expires) {
-				delete(statsCache, k)
+	var stats map[string]PostcodeStats
+	done := false
+	// Deferred, so that a panic in computeStats still lets go of everyone waiting for the answer.
+	defer func() {
+		statsCacheMu.Lock()
+		if done {
+			statsCache[key] = cachedStats{stats: stats, expires: time.Now().Add(statsCacheTTL)}
+			for k, e := range statsCache {
+				if time.Now().After(e.expires) {
+					delete(statsCache, k)
+				}
 			}
 		}
-	}
-	delete(statsFlight, key)
-	statsCacheMu.Unlock()
-	wg.Done()
+		delete(statsFlight, key)
+		statsCacheMu.Unlock()
+		wg.Done()
+	}()
+
+	stats, err = computeStats(id, startQ, endQ, isMod)
+	done = err == nil
 	return stats, err
 }
 
