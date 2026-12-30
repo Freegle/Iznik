@@ -5,6 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');
+const vm = require('vm');
 const fs = require('fs');
 const { spawn } = require('child_process');
 
@@ -21,14 +22,17 @@ const SUPPORT = '203.0.113.6';
 const ADMIN = '203.0.113.7';
 
 const hits = [];
+const servers = {};
+// What the backup service says about a restore, for the pages that show it.
+let restoreStatus = { inProgress: false };
 let gateway;
 let exited = false;
 let log = '';
 const KEY = 'test-admin-key';
 
-function send(port, ip, { path = '/', upgrade = false, gatewayPort = 8084, adminKey } = {}) {
+function send(port, ip, { path = '/', upgrade = false, gatewayPort = 8084, adminKey, method = 'GET', from = {} } = {}) {
     return new Promise((resolve, reject) => {
-        const headers = { 'x-forwarded-port': String(port) };
+        const headers = { host: `yesterday.example:${port}`, 'x-forwarded-port': String(port), ...from };
         if (ip) headers['x-forwarded-for'] = ip;
         if (adminKey !== undefined) headers['x-admin-key'] = adminKey;
         if (upgrade) {
@@ -39,7 +43,7 @@ function send(port, ip, { path = '/', upgrade = false, gatewayPort = 8084, admin
                 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ=='
             });
         }
-        const req = http.request({ host: '127.0.0.1', port: gatewayPort, path, headers, timeout: 4000 });
+        const req = http.request({ host: '127.0.0.1', port: gatewayPort, method, path, headers, timeout: 4000 });
         req.on('response', (res) => {
             let body = '';
             res.on('data', (d) => (body += d));
@@ -92,7 +96,15 @@ test.before(async () => {
         }
         await new Promise((r) => server.listen(listen, host, r));
         server.unref();
+        servers[port] = server;
     }
+    const backupService = http.createServer((req, res) => {
+        hits.push(`yesterday-api ${req.method} ${req.url}`);
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify(req.url === '/api/restore-status' ? restoreStatus : { ok: true }));
+    });
+    await new Promise((r) => backupService.listen(8082, 'yesterday-api', r));
+    backupService.unref();
 
     const expires = Date.now() + 3600000;
     fs.mkdirSync('/tmp/gw', { recursive: true });
@@ -143,7 +155,7 @@ test('an Admin login may open one to the admin tools and the front page', async 
     assert.equal(exited, false);
 });
 
-test('a WebSocket to a backend that is down does not stop the gateway', async () => {
+test('a WebSocket to a backend that does not take one does not stop the gateway', async () => {
     assert.notEqual((await send(8444, ADMIN, { upgrade: true, path: '/api/x' })).status, 101);
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(exited, false);
@@ -182,4 +194,77 @@ test('with no admin key set, no key is accepted', async () => {
             await new Promise((r) => other.on('exit', r));
         }
     }
+});
+
+// The gateway knows people by their IP address, so a request that another website makes their browser
+// send looks like theirs.
+const LOAD = '/api/backups/20261201/load';
+const ELSEWHERE = {
+    'the browser says it is from another site': { 'sec-fetch-site': 'cross-site', origin: 'https://other.example' },
+    'the browser gives only an origin': { origin: 'https://other.example' },
+    'the origin is hidden': { origin: 'null' }
+};
+for (const [how, from] of Object.entries(ELSEWHERE)) {
+    test(`a change sent from another website is refused: ${how}`, async () => {
+        for (const [port, path] of [[8444, LOAD], [8447, '/index.php?route=/sql'], [8448, '/api/v1/messages']]) {
+            hits.length = 0;
+            assert.equal((await send(port, ADMIN, { method: 'POST', path, from })).status, 403, String(port));
+            assert.deepEqual(hits, []);
+        }
+    });
+}
+
+test('a change sent from our own pages goes through', async () => {
+    for (const from of [
+        { 'sec-fetch-site': 'same-origin', origin: 'https://yesterday.example:8444' },
+        { 'sec-fetch-site': 'same-site', origin: 'https://yesterday.example:8446' },
+        { origin: 'https://yesterday.example:8444' },
+        {}
+    ]) {
+        hits.length = 0;
+        assert.equal((await send(8444, ADMIN, { method: 'POST', path: LOAD, from })).status, 200, JSON.stringify(from));
+        assert.deepEqual(hits, [`yesterday-api POST ${LOAD}`]);
+    }
+});
+
+test('following a link from another website works, and so does the API, which asks for its own login', async () => {
+    const from = ELSEWHERE['the browser says it is from another site'];
+    assert.match((await send(8447, ADMIN, { from })).body, /page from freegle-phpmyadmin/);
+    assert.match((await send(8193, SUPPORT, { method: 'POST', path: '/apiv2/session', from })).body, /page from freegle-apiv2/);
+});
+
+const MARKUP = '<img src=x onerror=alert(1)>';
+
+test('the login page shows what the backup service says as text', async () => {
+    const page = (await send(8444, STRANGER)).body;
+    const script = page.match(/<script>([\s\S]*?)<\/script>/g).find((s) => s.includes('/api/restore-status'));
+    const el = { style: {}, text: '', append: (...n) => (el.text += n.map((x) => (x.br ? '\n' : x)).join('')) };
+    Object.defineProperty(el, 'textContent', { set: (v) => (el.text = v), get: () => el.text });
+    Object.defineProperty(el, 'innerHTML', { set: () => assert.fail('the message was put into the page as HTML') });
+    const answer = { inProgress: true, message: MARKUP, status: 'preparing', eta: { estimatedMinutesRemaining: 5 } };
+    vm.runInNewContext(script.replace(/<\/?script>/g, ''), {
+        document: { getElementById: () => el, createElement: () => ({ br: true }) },
+        fetch: async () => ({ json: async () => answer }),
+        console
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(el.text, `⏳ Restore in progress: ${MARKUP}\nETA: ~5 minutes`);
+});
+
+test('the page shown during a restore treats everything it is told as text', async () => {
+    servers[8448].close();
+    servers[8448].closeAllConnections();
+    restoreStatus = { inProgress: true, status: MARKUP, message: MARKUP, filesRemaining: MARKUP, eta: { currentPhase: MARKUP, phaseIndex: MARKUP, totalPhases: MARKUP, estimatedMinutesRemaining: MARKUP } };
+    const got = await send(8448, ADMIN);
+    assert.equal(got.status, 503);
+    assert.match(got.body, /Yesterday is restoring/);
+    assert.equal(got.body.includes('<img src=x'), false);
+    assert.match(got.body, /&lt;img src=x/);
+
+    restoreStatus = { inProgress: true, status: 'preparing', filesRemaining: 12, eta: { currentPhase: 'preparing', phaseIndex: 5, totalPhases: 9, estimatedMinutesRemaining: 7 } };
+    const usual = (await send(8448, ADMIN)).body;
+    assert.match(usual, /Preparing database/);
+    assert.match(usual, /ETA: ~7 minutes/);
+    assert.match(usual, /Step 5 of 9/);
+    assert.match(usual, /12 files remaining/);
 });

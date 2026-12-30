@@ -38,6 +38,15 @@ Structure:
 
 app.use(express.json());
 
+// A backup is named by its date, eight digits. The date goes on to the restore scripts and into the
+// status that the pages show, so anything else stops here.
+app.param('backupDate', (req, res, next, backupDate) => {
+  if (!/^\d{8}$/.test(backupDate)) {
+    return res.status(400).json({ error: 'A backup date is eight digits, for example 20261231' });
+  }
+  next();
+});
+
 // Helper: Parse backup date from filename
 function parseBackupDate(filename) {
   const match = filename.match(/iznik-(\d{4})-(\d{2})-(\d{2})/);

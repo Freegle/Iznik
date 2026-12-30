@@ -159,6 +159,11 @@ function getClientIP(req) {
 
 Traefik sets `X-Forwarded-For` header with real client IP.
 
+**Changes come only from our own pages.** Because we know a visitor by their IP address, a request that
+another website makes their browser send would look like theirs. The gateway refuses anything but a read
+when it comes from another website (`refuseOtherWebsites` in `2fa-gateway/server.js`). The API's port is
+left out, because it asks for its own login.
+
 ### 6. Read-Only Production Data Access
 
 **Database backups are read-only:**

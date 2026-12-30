@@ -544,6 +544,11 @@
       }
     }
 
+    // For anything from the server that goes into a page as HTML.
+    function escapeHtml(text) {
+      return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    }
+
     // Load backup list
     async function loadBackupList() {
       try {
@@ -566,6 +571,8 @@
 
           const ri = (typeof restoreInfo !== 'undefined') ? restoreInfo : { inProgress: false, backupDate: null };
           data.backups.forEach(backup => {
+            // The date goes into the button's script, so keep it to the digits it is made of.
+            const date = String(backup.date).replace(/\D/g, '');
             const isCurrent = backup.date === currentBackupDate;
             const isRestoringThis = ri.inProgress && backup.date === ri.backupDate;
             const otherRestore = ri.inProgress && !isRestoringThis;
@@ -582,18 +589,18 @@
               badge = '<span class="badge instant">⚡ Instant · ~1 min</span>';
               button = otherRestore
                 ? '<button class="load" disabled>Locked — restore in progress</button>'
-                : `<button class="load instant" onclick="loadBackup('${backup.date}', true)">⚡ Switch (~1 min)</button>`;
+                : `<button class="load instant" onclick="loadBackup('${date}', true)">⚡ Switch (~1 min)</button>`;
             } else {
               badge = '<span class="badge fullrestore">Full restore · ~1–2 h</span>';
               button = otherRestore
                 ? '<button class="load" disabled>Locked — restore in progress</button>'
-                : `<button class="load" onclick="loadBackup('${backup.date}', false)">Load (full restore)</button>`;
+                : `<button class="load" onclick="loadBackup('${date}', false)">Load (full restore)</button>`;
             }
 
             html += `
               <tr class="${rowClass}">
-                <td><strong>${formatDate(backup.date)}</strong></td>
-                <td>${backup.size_human}</td>
+                <td><strong>${escapeHtml(formatDate(date))}</strong></td>
+                <td>${escapeHtml(backup.size_human)}</td>
                 <td>${badge}</td>
                 <td>${button}</td>
               </tr>
@@ -616,7 +623,7 @@
         }
       } catch (e) {
         document.getElementById('backup-list').innerHTML = `
-          <p style="color: red;">Error loading backups: ${e.message}</p>
+          <p style="color: red;">Error loading backups: ${escapeHtml(e.message)}</p>
         `;
       }
     }
@@ -793,7 +800,7 @@
                   <div class="name">
                     <span class="indicator"></span>${displayName}
                   </div>
-                  <div class="state">${stateText}</div>
+                  <div class="state">${escapeHtml(stateText)}</div>
                 </div>
               `;
             }
@@ -816,7 +823,7 @@
                   <div style="width: 20px; height: 20px; border: 3px solid rgba(255,255,255,0.3); border-top-color: white; border-radius: 50%; animation: spin 1s linear infinite; margin-right: 10px;"></div>
                   <h3 style="margin: 0; font-size: 18px;">Restore In Progress</h3>
                 </div>
-                <p style="margin: 0; font-size: 16px;">${restoreData.message}</p>
+                <p style="margin: 0; font-size: 16px;">${escapeHtml(restoreData.message)}</p>
                 <p style="margin: 10px 0 0 0; font-size: 14px; opacity: 0.9;">Containers will start automatically when restore completes</p>
               </div>
             `;
@@ -856,9 +863,9 @@
           data.ips.forEach(item => {
             html += `
               <tr>
-                <td><strong>${item.ip}</strong></td>
-                <td>${item.username}</td>
-                <td>${item.expiresIn}</td>
+                <td><strong>${escapeHtml(item.ip)}</strong></td>
+                <td>${escapeHtml(item.username)}</td>
+                <td>${escapeHtml(item.expiresIn)}</td>
                 <td>${new Date(item.expires).toLocaleString()}</td>
               </tr>
             `;
