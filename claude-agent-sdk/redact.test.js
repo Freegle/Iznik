@@ -51,6 +51,25 @@ test('the same links as the API hides in its logs', () => {
   )
 })
 
+test('a secret is hidden however the address is written', () => {
+  const key = '0123456789abcdef0123456789abcdef'
+  for (const sep of [
+    '?', '&', '&amp;', '\\u0026', '%3F', '%3f', '%26', '%253F', '%253f', '%2526',
+  ]) {
+    for (const eq of ['=', '%3D', '%3d', '%253D']) {
+      for (const name of ['k', 'uid', 'rt', 'jwt', 'newpassword']) {
+        const text = `https://x.example/x${sep}${name}${eq}${key}`
+        assert.ok(!hideLoginKeys(text).includes(key), text)
+      }
+    }
+  }
+})
+
+test('a binary value that is not text is left as it is', () => {
+  const bytes = Buffer.from([0, 1, 255, 254, 128])
+  assert.strictEqual(hideLoginKeysDeep({ v: bytes }).v, bytes)
+})
+
 test('ordinary text and look-alike names are left alone', () => {
   const same = [
     'Hello, I would like the sofa please',

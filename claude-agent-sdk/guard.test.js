@@ -157,6 +157,13 @@ test('wholly secret tables stay refused, even for COUNT', () => {
   }
 })
 
+test('letters with accents are refused outside strings, because the database reads them as plain ones', () => {
+  for (const q of ['SELECT id, confirmk\u00e9y FROM groups', 'SELECT validat\u00e9key FROM users_emails', 'SELECT p\u00e4ssword FROM anything', 'SELECT * FROM s\u00e9ssions', 'SELECT\u00a0id FROM users']) {
+    assert.throws(() => guardSelect(q), /plain letters/, q)
+  }
+  assert.ok(guardSelect("SELECT id FROM users WHERE fullname LIKE '%Zo\u00eb%'"))
+})
+
 test('system schemas are refused, except the parts that describe tables, columns and indexes', () => {
   assert.throws(() => guardSelect('SELECT user, authentication_string FROM mysql.user'))
   assert.throws(() => guardSelect('SELECT * FROM performance_schema.events_statements_history'))

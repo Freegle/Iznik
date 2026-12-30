@@ -34,11 +34,14 @@ function hideLoginKeys(text) {
   return text.replace(PARAM, `$1${HIDDEN}`).replace(PATH, `$1${HIDDEN}`).replace(UNSUBSCRIBE, `$1${HIDDEN}`)
 }
 
-// Applies hideLoginKeys to every string inside rows, arrays and objects. A binary value is read as
-// text first, since a key inside it would otherwise come out as a list of bytes.
+// Applies hideLoginKeys to every string inside rows, arrays and objects. A binary value that is
+// really text is read as text first, since a key inside it would otherwise come out as a list of bytes.
 function hideLoginKeysDeep(value) {
   if (typeof value === 'string') return hideLoginKeys(value)
-  if (Buffer.isBuffer(value)) return hideLoginKeys(value.toString('utf8'))
+  if (Buffer.isBuffer(value)) {
+    const text = value.toString('utf8')
+    return Buffer.from(text, 'utf8').equals(value) ? hideLoginKeys(text) : value
+  }
   if (Array.isArray(value)) return value.map(hideLoginKeysDeep)
   if (value && typeof value === 'object' && !(value instanceof Date)) {
     const out = {}

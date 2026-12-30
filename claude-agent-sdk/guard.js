@@ -96,9 +96,17 @@ function scanSql(sql, { dialect = 'mysql' } = {}) {
           name += sql[j++]
         }
       }
+      // As below: names are compared without their accents.
+      if (/[^\x00-~]/.test(name)) {
+        throw new Error('Use plain letters outside quoted strings: the query has a character that is not one.')
+      }
       out += name
       i = j + 1
     } else {
+      // The database reads a letter with an accent as the plain one, so a name could be spelt past the checks.
+      if (c > '~') {
+        throw new Error('Use plain letters outside quoted strings: the query has a character that is not one.')
+      }
       out += c
       i++
     }
