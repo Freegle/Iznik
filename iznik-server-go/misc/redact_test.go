@@ -52,7 +52,7 @@ func TestRedactSecretsPercentEncodedInsideAnotherAddress(t *testing.T) {
 }
 
 func TestRedactSecretsOtherQueryNames(t *testing.T) {
-	for _, name := range []string{"jwt", "token", "persistent", "sso", "sig", "uid", "partner", "key", "edittoken", "proof", "newpassword", "password", "secret"} {
+	for _, name := range []string{"jwt", "token", "persistent", "sso", "sig", "uid", "partner", "key", "edittoken", "proof", "newpassword", "password", "secret", "rt", "validatekey", "confirmkey"} {
 		out := RedactSecrets("https://example.com/path?id=7&" + name + "=" + testKey + "&src=x")
 		assert.NotContains(t, out, testKey, name)
 		assert.Contains(t, out, "id=7", name)
@@ -67,6 +67,7 @@ func TestRedactSecretsKeysInPaths(t *testing.T) {
 		"https://www.example.com/settings/confirmmail/" + testKey,
 		"https://www.example.com/clearance/update/" + testKey + "?src=x",
 		"/api/bulkoffer/update/" + testKey,
+		"https://www.example.com/one-click-unsubscribe/42/" + testKey + "?confirm=1",
 		"unsubscribe-42-" + testKey + "-digest@users.example.com",
 		"mailto:unsubscribe-42-" + testKey + "-all@users.example.com?subject=x",
 		"https://x.example.com/?next=" + url.QueryEscape("https://www.example.com/settings/confirmmail/"+testKey),

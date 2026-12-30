@@ -6,7 +6,7 @@
 const REDACTED = '[redacted]'
 
 // Query names whose values are secrets: the login key, session tokens, Discourse sign-in,
-// merge offer and partner keys.
+// merge offer and partner keys. The same list as misc/redact.go.
 const SECRET_NAMES = [
   'k',
   'jwt',
@@ -22,6 +22,9 @@ const SECRET_NAMES = [
   'secret',
   'password',
   'newpassword',
+  'rt',
+  'validatekey',
+  'confirmkey',
 ]
 
 const SEP = '(?:[?&;]|%(?:25)*(?:3[Ff]|26))'
@@ -35,13 +38,19 @@ const QUERY_RE = new RegExp(
   'gi'
 )
 const PATH_RE = new RegExp(
-  `(${SLASH}(?:settings${SLASH}confirmmail|clearance${SLASH}update|bulkoffer${SLASH}update)${SLASH})[^/?&#"'\\\\\\s<>%]+`,
+  `(${SLASH}(?:settings${SLASH}confirmmail|clearance${SLASH}update|bulkoffer${SLASH}update|one-click-unsubscribe${SLASH}[0-9]+)${SLASH})[^/?&#"'\\\\\\s<>%]+`,
   'gi'
 )
 
+// The List-Unsubscribe address, which holds the login key.
+const UNSUBSCRIBE_RE = /(unsubscribe-[0-9]+-)[A-Za-z0-9]+(?=-)/gi
+
 export function redactSecrets(s) {
   if (typeof s !== 'string' || !s) return s
-  return s.replace(QUERY_RE, `$1${REDACTED}`).replace(PATH_RE, `$1${REDACTED}`)
+  return s
+    .replace(QUERY_RE, `$1${REDACTED}`)
+    .replace(PATH_RE, `$1${REDACTED}`)
+    .replace(UNSUBSCRIBE_RE, `$1${REDACTED}`)
 }
 
 // A route's query object, with secret values hidden and addresses in other values cleaned.

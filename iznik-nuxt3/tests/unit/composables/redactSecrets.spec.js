@@ -24,6 +24,9 @@ describe('redactSecrets', () => {
       'uid',
       'partner',
       'key',
+      'rt',
+      'validatekey',
+      'confirmkey',
     ]) {
       const out = redactSecrets(
         `https://example.com/x?id=7&${name}=${KEY}&src=x`
@@ -41,6 +44,12 @@ describe('redactSecrets', () => {
     expect(
       redactSecrets(`https://example.com/clearance/update/${KEY}?src=x`)
     ).toBe('https://example.com/clearance/update/[redacted]?src=x')
+    expect(
+      redactSecrets(`https://example.com/one-click-unsubscribe/42/${KEY}`)
+    ).toBe('https://example.com/one-click-unsubscribe/42/[redacted]')
+    expect(
+      redactSecrets(`mailto:unsubscribe-42-${KEY}-digest@users.example.com`)
+    ).toBe('mailto:unsubscribe-42-[redacted]-digest@users.example.com')
   })
 
   it('hides a key percent-encoded inside another address', () => {

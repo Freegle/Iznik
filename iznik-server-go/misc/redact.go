@@ -9,15 +9,18 @@ import (
 // The secrets our own links carry, in the query or in the path. Each is a login or a
 // permission in its own right, so none of them may be stored in a log or a statistic.
 //
-//   - k (with u): the login key in login, unsubscribe and one-click unsubscribe links.
+//   - k (with u): the login key in login and unsubscribe links. rt: the reply links in AMP mail.
 //   - jwt, token, persistent: session tokens.
 //   - sso, sig: Discourse sign-in.
 //   - uid: the per-account key in a merge offer link (?id=&uid=).
 //   - partner, key: partner keys.
-//   - edittoken, proof, secret, password, newpassword: other credentials sent as fields.
+//   - edittoken, proof, secret, password, newpassword, validatekey, confirmkey: other credentials sent as fields.
 //   - /settings/confirmmail/KEY: confirming an email address.
 //   - /clearance/update/TOKEN and /bulkoffer/update/TOKEN: editing a bulk offer.
-//   - unsubscribe-ID-KEY-TYPE@: the List-Unsubscribe address.
+//   - /one-click-unsubscribe/ID/KEY and unsubscribe-ID-KEY-TYPE@: the List-Unsubscribe address, which holds the login key.
+//
+// The website (composables/redactSecrets.js), the AI Support Helper (claude-agent-sdk/redact.js) and the batch
+// (App\Support\LoginKeyRedactor) hide the same ones. Their tests share the same cases.
 //
 // They are recognised in a plain address, after &amp; or \u0026, and percent-encoded (once
 // or more) inside another address. The user id, src, utm_* and everything else stay.
@@ -38,11 +41,11 @@ const redactSlash = `(?:/|%(?:25)*2[Ff])`
 
 var (
 	redactQueryRe = regexp.MustCompile(`(` + redactSep +
-		`(?i:k|jwt|token|persistent|sso|sig|uid|partner|key|edittoken|proof|secret|password|newpassword)` +
+		`(?i:k|jwt|token|persistent|sso|sig|uid|partner|key|edittoken|proof|secret|password|newpassword|rt|validatekey|confirmkey)` +
 		redactEq + `)` + redactValue)
 
 	redactPathRe = regexp.MustCompile(`(` + redactSlash +
-		`(?:settings` + redactSlash + `confirmmail|clearance` + redactSlash + `update|bulkoffer` + redactSlash + `update)` +
+		`(?:settings` + redactSlash + `confirmmail|clearance` + redactSlash + `update|bulkoffer` + redactSlash + `update|one-click-unsubscribe` + redactSlash + `[0-9]+)` +
 		redactSlash + `)[^/?&#"'\\\s<>%]+`)
 
 	redactUnsubscribeRe = regexp.MustCompile(`(unsubscribe-[0-9]+-)[A-Za-z0-9]+(-)`)
@@ -52,7 +55,7 @@ var (
 var redactParamNames = map[string]bool{
 	"k": true, "jwt": true, "token": true, "persistent": true, "sso": true, "sig": true, "uid": true,
 	"partner": true, "key": true, "edittoken": true, "proof": true, "secret": true, "password": true,
-	"newpassword": true,
+	"newpassword": true, "rt": true, "validatekey": true, "confirmkey": true,
 }
 
 // mayHoldSecretParam reports whether any = sign (plain or percent-encoded) in s follows one of
@@ -99,7 +102,7 @@ func RedactSecrets(s string) string {
 	if mayHoldSecretParam(s) {
 		s = redactQueryRe.ReplaceAllString(s, "${1}"+redactedValue)
 	}
-	if strings.Contains(s, "confirmmail") || strings.Contains(s, "update") {
+	if strings.Contains(s, "confirmmail") || strings.Contains(s, "update") || strings.Contains(s, "one-click-unsubscribe") {
 		s = redactPathRe.ReplaceAllString(s, "${1}"+redactedValue)
 	}
 	if strings.Contains(s, "unsubscribe-") {
