@@ -760,21 +760,16 @@ func TestMergeOfferDecisionIsForAVolunteerWhoMayMergeThem(t *testing.T) {
 	assert.Nil(t, readOffer(id).Rejected)
 }
 
-// Merging is one of the things a moderator can't do in a lockdown.
-func TestMergeOfferDecisionIsRefusedInALockdown(t *testing.T) {
+// Merging stays allowed in a lockdown, for a moderator too, and this decision is a merge. Only the emails
+// about it wait: a check that has not been sent leaves the other account's week unstarted.
+func TestMergeOfferDecisionWorksInALockdown(t *testing.T) {
 	id, _, a, b, _, token := referredOffer(t, "OfferLockdown")
 	restore := modsHeld()
 	defer restore()
 
-	for _, action := range []string{"Approve", "Decline"} {
-		req := httptest.NewRequest("POST", "/api/merge?jwt="+token, strings.NewReader(fmt.Sprintf(`{"id":%d,"action":"%s"}`, id, action)))
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := getApp().Test(req, 60000)
-		assert.NoError(t, err)
-		assertLockdownRefused(t, resp)
-	}
-	assert.Nil(t, readOffer(id).Rejected)
-	assert.True(t, userExists(a))
+	status, said := decide(t, id, token, "Approve")
+	assert.Equal(t, 200, status, said)
+	assert.False(t, userExists(a))
 	assert.True(t, userExists(b))
 }
 

@@ -15,7 +15,6 @@ import (
 
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
-	"github.com/freegle/iznik-server-go/lockdown"
 	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
@@ -693,9 +692,6 @@ func decideOffer(c *fiber.Ctx, db *gorm.DB, id uint64, combine bool) error {
 	}
 	if !user.MayMergeAccounts(myid, m.User1, m.User2) {
 		return fiber.NewError(fiber.StatusForbidden, user.MayNotMergeMessage(myid))
-	}
-	if lockdown.GateMod(c, myid) {
-		return nil
 	}
 	if err := openOrRefuse(m); err != nil {
 		return err

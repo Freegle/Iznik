@@ -268,9 +268,9 @@ main Freegle site by the ChitChat Moderation team, not in ModTools.)
 ## During a lockdown
 
 While Freegle is in a [lockdown](../ops/runbooks/lockdown.md), most of the member tools
-on this page are switched off on purpose. You keep the plain **Approve** button; Ban,
-Remove, Merge, and the **Mail** and **Leave** standard-message buttons are refused, and
-you cannot start a new chat with a member. A lockdown is a response to a spam or
+on this page are switched off on purpose. You keep the plain **Approve** button and
+**Merge**; Ban, Remove, and the **Mail** and **Leave** standard-message buttons are refused,
+and you cannot start a new chat with a member. A lockdown is a response to a spam or
 phishing wave, and the tools that write to a member or open a chat with one are
 exactly the ones worth taking away while an incident is live.
 

@@ -175,7 +175,7 @@ Action `Reject`, from either link, at any time before the merge, sets `rejected`
 Actions `Approve` and `Decline` are a volunteer's decision on an offer that was passed to one
 (`referred`). They carry the offer's `id` and nothing else: no link key is read, and who may decide
 goes by who is signed in. It is anybody who could merge the two accounts directly
-(`MayMergeAccounts`), and it is refused in a lockdown like other moderator actions. `Approve` merges,
+(`MayMergeAccounts`). `Approve` merges,
 keeping `keepuser`, after every refusal above is checked again; `Decline` sets `rejected`. An offer that
 was not passed to a volunteer answers 409.
 
@@ -218,7 +218,8 @@ press.
   merged or closed. The task then sets `asked`, which starts the week. If the email fails on our side
   `asked` stays empty, the task is tried again, and nothing merges until it has gone out. After three
   failures `merges:complete-agreed` queues it again, at most once a day and never while one is waiting to
-  go. An account that has been asked is not asked again.
+  go. An account that has been asked is not asked again. While a lockdown holds email the task
+  waits with the rest, so the week does not start.
 - **The referral** (`MergeReferMail`, from the same task): instead of the check, when an account that
   should be asked can't be emailed because it has no address of its own or its address bounces
   (`MergeOfferMailer::cannotEmail`). When the side is not known, one such account is enough, and neither
