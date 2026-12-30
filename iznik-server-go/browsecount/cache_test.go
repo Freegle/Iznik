@@ -76,6 +76,13 @@ func TestAnExpiredCountIsNotReused(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// An open page asks every 60 seconds (getCounts in iznik-nuxt3/composables/useNavbar.js). A count that is
+// forgotten before then is worked out again each time, and remembering it does nothing for that page.
+func TestACountOutlivesThePagesNextRequest(t *testing.T) {
+	assert.Greater(t, TTL, 60*time.Second)
+	assert.LessOrEqual(t, TTL, 90*time.Second, "a new post should be counted within a minute and a half")
+}
+
 // Logged-out requests have no viewer to key on, so they must not all share one entry.
 func TestTheAnonymousViewerIsNeverCached(t *testing.T) {
 	reset()

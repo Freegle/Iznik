@@ -309,6 +309,17 @@ export function useNavbar() {
     }
   }
 
+  const fetchNotificationCount = async () => {
+    if (myid.value) {
+      unreadNotificationCount.value = await notificationStore.fetchCount()
+
+      if (myid.value && unreadNotificationCount.value) {
+        // Fetch the notifications too, so that we can be quick if they view them.
+        notificationStore.fetchList()
+      }
+    }
+  }
+
   // fetchAllCounts is one pass over every navbar count; getCounts below owns
   // the cadence (one in flight at a time, then the 60s timer).
   const fetchAllCounts = async () => {
@@ -363,14 +374,7 @@ export function useNavbar() {
           await messageStore.fetchActivePostCount()
         }
 
-        if (myid.value) {
-          unreadNotificationCount.value = await notificationStore.fetchCount()
-
-          if (myid.value && unreadNotificationCount.value) {
-            // Fetch the notifications too, so that we can be quick if they view them.
-            notificationStore.fetchList()
-          }
-        }
+        await fetchNotificationCount()
 
         const runtimeConfig = useRuntimeConfig()
 
@@ -426,11 +430,20 @@ export function useNavbar() {
     }
   }
 
+  const fetchTitleCount = async () => {
+    try {
+      await fetchNotificationCount()
+    } catch (e) {
+      console.log('Ignore error fetching notification count', e)
+    }
+  }
+
   // One pass in flight at a time. A refresh that lands mid-pass (resume,
   // visibility, login) is queued and runs as soon as the pass ends, so it is
   // never lost and never starts a second 60s loop alongside the first.
   let countsInFlight = false
   let countsRefreshQueued = false
+  let countsFetched = false
   const getCounts = async () => {
     if (countsInFlight) {
       countsRefreshQueued = true
@@ -438,8 +451,17 @@ export function useNavbar() {
     }
     countsInFlight = true
     try {
-      await fetchAllCounts()
-      await fetchLockdownNotice()
+      if (countsFetched && document.hidden) {
+        // All that shows of a hidden tab is its title, which has the number of notifications and unread
+        // chats in it (useReactiveTabBadge in app.vue; the chats have a poll of their own). Pages left
+        // open and unused made two fifths of the API's work in December 2026, nearly all of it for the
+        // other counts. The visibility listener fetches those the moment the tab is looked at again.
+        await fetchTitleCount()
+      } else {
+        await fetchAllCounts()
+        await fetchLockdownNotice()
+        countsFetched = true
+      }
     } finally {
       countsInFlight = false
     }

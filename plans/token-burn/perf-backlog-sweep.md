@@ -41,12 +41,16 @@ Read them with `events_statements_summary_global_by_event_name` (`statement/com/
 | Expected replies looked up every one ever expected of the member (part of D7) | 23 | #2204 |
 | Posts that reach an area: the index lacked a column | 22 | #2207 |
 | National volunteering list had no index to use (D15) | 18 | #2201 |
-| Search index sent 31,000 ids every two minutes (D3) | 7, and 60% of db2 | #2202 |
+| Search index sent 31,000 ids every two minutes (D3) | 7 | #2202 |
 | Routing server read each post's stored travel times again every minute | unknown, prepared | #2205 |
 | Spatial service read 16,819 stored grids in London for 29 that count | none, but most of a processor | #2206 |
 
 Open after this:
 
+- **The second database (db2) is nearly all batch work, and the statement report misses it.** The batch uses
+  prepared statements for everything. From 19 to 30 December they took 2,071 hours there, against 12.5 in the
+  report, and MySQL used 5.6 processors on average. In half a minute of samples on 30 December at 04:45, two
+  statements were 92% of what was running: `messages_groups` joined to `messages` for one community, by arrival.
 - **Pages left open and unused (D6).** Over four minutes of the evening of 28 December, 261 of 624 open pages
   made only their regular calls. Those were 48% of the requests from pages and 39% of all the API's time, three
   quarters of it the count of unseen posts. The logs cannot tell a hidden tab from one that somebody is reading.
