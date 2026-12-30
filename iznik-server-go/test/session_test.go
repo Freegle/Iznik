@@ -1435,6 +1435,55 @@ func TestPatchSessionCleansAPastedAddress(t *testing.T) {
 	assert.Equal(t, []string{prefix + "-new@example.com"}, queued())
 }
 
+// PATCH /user takes an address too, and answers as Settings does: one that can't be added is refused
+// with the reason before anything is saved, and any other is cleaned before its confirmation is sent.
+func TestPatchUserChecksAnAddressAsSettingsDoes(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("patchaddr")
+	userID := CreateTestUser(t, prefix+"_user", utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
+	stored := prefix + "-rené@example.com"
+	require.NoError(t, db.Exec("INSERT INTO users_emails (userid, email, canon, backwards, validated) VALUES (?, ?, ?, REVERSE(?), NOW())", otherID, stored, stored, stored).Error)
+
+	patch := func(email string) (int, string) {
+		body, _ := json.Marshal(map[string]string{"email": email, "displayname": "Changed Name"})
+		req := httptest.NewRequest("PATCH", "/api/user?jwt="+token, strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := getApp().Test(req)
+		require.NoError(t, err)
+		return resp.StatusCode, string(rsp(resp))
+	}
+	queued := func() []string {
+		var emails []string
+		db.Raw("SELECT JSON_UNQUOTE(JSON_EXTRACT(data, '$.email')) FROM background_tasks WHERE task_type = 'email_verify' AND JSON_EXTRACT(data, '$.user_id') = ?", userID).Scan(&emails)
+		return emails
+	}
+	name := func() string {
+		var fullname string
+		db.Table("users").Select("COALESCE(fullname, '')").Where("id = ?", userID).Scan(&fullname)
+		return fullname
+	}
+	before := name()
+
+	for email, reason := range map[string]string{
+		prefix + "-rene@example.com":              user.MsgEmailResemblesAnother,
+		prefix + "-g1@user.trashnothing.com":      user.MsgTNAddressRefused,
+		" " + prefix + "-re\u200bne@example.com ": user.MsgEmailResemblesAnother,
+	} {
+		status, said := patch(email)
+		assert.Equal(t, 400, status, email)
+		assert.Contains(t, said, reason[:40], email)
+	}
+	assert.Empty(t, queued())
+	assert.Equal(t, before, name(), "nothing else in a refused request is saved")
+
+	status, _ := patch(" " + prefix + "-new\u200b@example.com ")
+	assert.Equal(t, 200, status)
+	assert.Equal(t, []string{prefix + "-new@example.com"}, queued())
+	assert.Equal(t, "Changed Name", name())
+}
+
 // A key already mailed for a TrashNothing address (before adding one was refused) is the
 // backstop: confirming it merges nothing and moves nothing, because the address belongs to the
 // account holding the TN id, and the key is spent.

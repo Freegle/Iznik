@@ -3,6 +3,8 @@ package user
 import (
 	"strings"
 	"unicode"
+
+	"gorm.io/gorm"
 )
 
 // SameEmailAddress says whether two addresses are written the same, ignoring capitals and the
@@ -33,6 +35,26 @@ func comparableAddress(email string) string {
 		}
 		return r
 	}, CleanEmailAddress(email))
+}
+
+// AddressRefusal says why a member can't add an address, in words to show them, or "" when a confirmation
+// can be sent to it. address has been through CleanEmailAddress.
+func AddressRefusal(db *gorm.DB, address string) string {
+	// A TrashNothing address belongs to the account holding the TN id TrashNothing names for it, so
+	// nobody adds one.
+	if IsTNAddress(address) {
+		return MsgTNAddressRefused
+	}
+
+	// The database's comparison ignores accents, so it can find a stored address for one that is a
+	// different mailbox. The batch sends no confirmation to that.
+	var stored string
+	db.Table("users_emails").Select("email").Where("email = ?", address).Limit(1).Scan(&stored)
+	if stored != "" && !SameEmailAddress(stored, address) {
+		return MsgEmailResemblesAnother
+	}
+
+	return ""
 }
 
 // MsgEmailResemblesAnother is what a member is told when the address they add differs from one

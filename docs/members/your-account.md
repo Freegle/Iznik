@@ -139,7 +139,8 @@ community statistics and so you always have a record of what you gave or receive
   the one that asked for the address. Its posts and chats move across, and it closes. The email
   we send names both accounts. If both are yours, sign in to the one you want to keep and then
   click the link. If you get an email like this and do not know the other account, do not click.
-  Ignore it and nothing will change.
+  Ignore it and nothing will change. A few accounts can't be joined, such as one from
+  TrashNothing. Then only the address moves, and the email says so.
 - **Address book**: save one or more addresses to share quickly in chat when arranging
   collection.
 - **Download your data** (`/mydata`): see everything Freegle holds about you and download

@@ -2412,23 +2412,11 @@ func PatchSession(c *fiber.Ctx) error {
 
 		address := user.CleanEmailAddress(*req.Email)
 
-		// A TrashNothing address belongs to the account holding the TN id TrashNothing names for
-		// it, so nobody adds one here. Refused before any mail is sent, with a reason to show.
-		if user.IsTNAddress(address) {
+		// Refused before any mail is sent, with a reason to show.
+		if refusal := user.AddressRefusal(db, address); refusal != "" {
 			return c.JSON(fiber.Map{
 				"ret":    12,
-				"status": user.MsgTNAddressRefused,
-			})
-		}
-
-		// The database's comparison ignores accents, so it can find a stored address for one that is
-		// a different mailbox. The batch sends no confirmation to that, so say so now.
-		var stored string
-		db.Table("users_emails").Select("email").Where("email = ?", address).Limit(1).Scan(&stored)
-		if stored != "" && !user.SameEmailAddress(stored, address) {
-			return c.JSON(fiber.Map{
-				"ret":    12,
-				"status": user.MsgEmailResemblesAnother,
+				"status": refusal,
 			})
 		}
 
