@@ -40,7 +40,7 @@ SHA="${BASH_REMATCH[1]}"
 pr=$(gh api "repos/$REPO/pulls/$PR")
 head_repo=$(printf '%s' "$pr" | jq -r '.head.repo.full_name // ""')
 head=$(printf '%s' "$pr" | jq -r '.head.sha')
-changed=$(printf '%s' "$pr" | jq -r '.changed_files')
+base=$(printf '%s' "$pr" | jq -r '.base.ref')
 state=$(printf '%s' "$pr" | jq -r '.state')
 [ "$head_repo" != "$REPO" ] || refuse "this PR is from a branch in this repository, so CI already runs on it."
 [ "$state" = "open" ] || refuse "this PR is not open."
@@ -49,12 +49,16 @@ if [ "$head" != "$SHA" ]; then
 fi
 
 # Files that decide what CI runs and with which secrets, old names included for
-# files the PR renames. GitHub lists at most 3,000, and a list that stops short
-# could leave one of them out, so it has to be as long as the PR says it is. The
-# list is of the PR's head, so check again that the head is the commit named.
-files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | [.filename, (.previous_filename // "")] | @tsv')
-listed=$(printf '%s\n' "$files" | grep -c . || true)
-[ "$listed" = "$changed" ] || refuse "GitHub listed $listed of its $changed changed files, so they cannot all be checked. A maintainer must review it and push it to a branch in this repository themselves."
+# files the PR renames. The list comes from comparing the base branch with the
+# commit named, so it is about that commit and nothing pushed since. GitHub gives
+# at most 300 files there, and a full list may have left one out, so a full or
+# missing list is refused. Then check again that the head is the commit named.
+compare=$(gh api "repos/$REPO/compare/$base...$SHA") || refuse "GitHub could not compare the commit named with $base."
+listed=$(printf '%s' "$compare" | jq -r 'if (.files | type) == "array" then (.files | length) else -1 end')
+if [ "$listed" -lt 0 ] || [ "$listed" -ge 300 ]; then
+  refuse "GitHub did not list every file the commit named changes, so they cannot all be checked. A maintainer must review it and push it to a branch in this repository themselves."
+fi
+files=$(printf '%s' "$compare" | jq -r '.files[] | [.filename, (.previous_filename // "")] | @tsv')
 head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
 [ "$head" = "$SHA" ] || refuse "new commits arrived while it was being checked. Read them and send \`/run-ci\` with the new head's full id."
 blocked=$(printf '%s\n' "$files" | tr '\t' '\n' \

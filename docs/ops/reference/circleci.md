@@ -106,7 +106,10 @@ The workflow refuses, and says why on the pull request, when:
 - the pull request changes what CI itself runs: `.circleci/`, `.github/`, `scripts/`,
   `status-nuxt/`, compose files, Dockerfiles, or dependency manifests and lockfiles.
   Those cannot be judged from the diff alone, so a maintainer pushes such a branch
-  themselves after reviewing it.
+  themselves after reviewing it. The files are taken from a comparison of the base
+  branch with the commit named, so they are that commit's;
+- that comparison lists 300 files or more, or no list at all, because GitHub stops at
+  300 and a full list may leave something out.
 
 The decision is in `.github/scripts/fork-pr-ci-approve.sh`; its tests are
 `.github/scripts/test-fork-pr-ci-approve.sh`, run directly with a stand-in `gh`.
