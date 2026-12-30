@@ -17,4 +17,20 @@ describe('MergeAPI', () => {
       waits: true,
     })
   })
+
+  it("sends a volunteer's decision for the offer alone, with no link key", async () => {
+    const api = new MergeAPI({ public: { APIv2: 'https://api.example.com' } })
+    api.$postv2 = vi.fn().mockResolvedValue({ ret: 0 })
+
+    await api.decide(7, true)
+    expect(api.$postv2).toHaveBeenLastCalledWith('/merge', {
+      id: 7,
+      action: 'Approve',
+    })
+    await api.decide(7, false)
+    expect(api.$postv2).toHaveBeenLastCalledWith('/merge', {
+      id: 7,
+      action: 'Decline',
+    })
+  })
 })

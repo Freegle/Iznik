@@ -99,6 +99,7 @@ class CompleteAgreedMergesCommandTest extends TestCase
         $justNow = $this->offer(['agreed' => now(), 'asked' => null]);
         $asked = $this->offer(['agreed' => $twoDays, 'asked' => $twoDays]);
         $turnedDown = $this->offer(['agreed' => $twoDays, 'asked' => null, 'rejected' => now()]);
+        $withVolunteer = $this->offer(['agreed' => $twoDays, 'asked' => null, 'referred' => $twoDays]);
 
         $this->artisan('merges:complete-agreed', ['--dry-run' => true])->expectsOutputToContain('to ask again: 2')->assertSuccessful();
         $this->assertSame([], $this->checksQueued($id), 'a dry run queues nothing');
@@ -108,7 +109,7 @@ class CompleteAgreedMergesCommandTest extends TestCase
 
         $this->assertEquals([['merge_id' => $id, 'to' => [$offer->user2], 'asker' => $offer->user1]], $this->checksQueued($id));
         $this->assertEquals([['merge_id' => $oldLink, 'to' => [$old->user1, $old->user2], 'asker' => 0]], $this->checksQueued($oldLink));
-        foreach ([$justNow, $asked, $turnedDown] as $other) {
+        foreach ([$justNow, $asked, $turnedDown, $withVolunteer] as $other) {
             $this->assertSame([], $this->checksQueued($other));
         }
 

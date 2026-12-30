@@ -151,6 +151,16 @@ no, they stay separate for good; if nobody answers, they are combined after the 
 pair can stay as two accounts for up to a week after a yes, and for ever if nobody answers
 the first email. If you need them combined now, use **Merge** yourself.
 
+Sometimes one account says yes and we can't email the other, because its address bounces or it
+has none. Nobody can say no then, so nothing is combined by itself. We email whoever asked, and
+the pair comes back to this list with a note and two buttons. Look at both accounts, then:
+
+- **Combine them** if you are sure they are the same person. The account that the member chose is
+  kept. It can't easily be undone.
+- **Keep them separate** if you are not sure. That is final, and the member's page says so.
+
+Any moderator who sees the pair can decide, not only the one who asked.
+
 You only see a pair you could merge yourself: both accounts must be on a community you
 moderate, though not necessarily the same one. A pair where one account is only on
 communities you do not run is left out, because the merge would be refused. Support can

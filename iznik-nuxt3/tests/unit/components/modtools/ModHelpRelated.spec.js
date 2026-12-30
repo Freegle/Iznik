@@ -74,6 +74,11 @@ const ModHelpRelatedTest = {
       we combine them at once. If nobody says no within a week, we combine
       them then. A no from either account is final.
         </p>
+        <p>
+          If one account says yes but we can't email the other, the pair comes back
+          here and we email whoever asked. Then it's for you to decide: combine
+          them only if you're sure they are the same person.
+        </p>
       </div>
       <button
         v-else
@@ -294,6 +299,7 @@ describe('ModHelpRelated', () => {
       mockShowHelp.value = true
       const wrapper = mountComponent()
       expect(wrapper.text()).toContain('A no from either account is final')
+      expect(wrapper.text()).toContain('we email whoever asked')
     })
   })
 })

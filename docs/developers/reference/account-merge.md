@@ -16,6 +16,8 @@ covers:
   - iznik-batch/app/Mail/Session/MergeOfferMail.php
   - iznik-batch/app/Mail/Session/MergeCheckMail.php
   - iznik-batch/app/Mail/Session/MergeDoneMail.php
+  - iznik-batch/app/Mail/Session/MergeReferMail.php
+  - iznik-nuxt3/modtools/components/ModRelatedMember.vue
   - iznik-server-go/test/merge_offer_test.go
   - iznik-batch/app/Services/ChatMergedRoomRepairService.php
   - iznik-batch/app/Console/Commands/Chat/RepairMergedRoomsCommand.php
@@ -108,6 +110,7 @@ other account always gets a say, because the two accounts may belong to two peop
 |---|---|---|
 | Offered | `agreed`, `accepted`, `rejected` all NULL | Either account can say yes or no. |
 | One account said yes | `agreed` set, `agreedby` the account (NULL when not known), `keepuser` the account it chose to keep, then `asked` when the other account has been emailed | A yes from the other account merges at once. A no from either is final. If nobody has said no 7 days after `asked`, the batch merges. |
+| With a volunteer | `agreed` and `referred` set, `asked` empty | An account that should have been asked can't be emailed. The batch never merges it. A moderator who may merge the two accounts combines them or closes the offer. A yes or a no from the other account still counts. |
 | Merged | `accepted` set | Nothing. Asking again answers 409. |
 | Closed | `rejected` set | Somebody said no, or the API found the accounts could no longer be merged. Nothing ever merges. Accept and Complete answer 400 with `closed: true` and "This offer is closed, so the accounts will stay separate." The page reads `closed`, not the wording, and does not say that a person said no. |
 
@@ -138,7 +141,8 @@ two people may share a computer.
 
 `GET /merge?id=&uid=` returns the offer as the link's account sees it: `you` (the account this
 link belongs to, or 0 for an old link), `agreed`, `mergeon` (when the merge will happen if
-nobody says no), `agreedby` (`"you"`, `"other"`, `"unknown"`, or null before any yes; `"unknown"`
+nobody says no), `referred` (true when a volunteer will decide instead, and then `mergeon` is
+null), `agreedby` (`"you"`, `"other"`, `"unknown"`, or null before any yes; `"unknown"`
 when the first yes or this link does not say which account), `accepted`, `rejected`, and for each
 account its name, address with stars and `logins` (only each login's `type`).
 
@@ -160,13 +164,20 @@ account its name, address with stars and `logins` (only each login's `type`).
 - The page sends `waits: true` to say that it knows a yes can wait. An older page, or the page in an
   older version of the app, takes any success to mean that the accounts are merged. Without `waits` a
   yes that is waiting is still recorded, but the answer is a 400 with words the page shows as they are:
-  we have to check first, and when it will happen if nobody says no.
+  we have to check first, and when it will happen if nobody says no, or that a volunteer will decide.
 - The other account's yes merges at once with `MergeUsersTx`, keeping the account that person
   chose, and answers `{ret: 0, status: "Success"}` with no `waiting`, as a merge always did.
 - After a first yes from an old link, a yes from an account's own link fills in `agreedby` and
   does not merge; the date stays. Another yes from an old link changes nothing.
 
 Action `Reject`, from either link, at any time before the merge, sets `rejected`. It is final.
+
+Actions `Approve` and `Decline` are a volunteer's decision on an offer that was passed to one
+(`referred`). They carry the offer's `id` and nothing else: no link key is read, and who may decide
+goes by who is signed in. It is anybody who could merge the two accounts directly
+(`MayMergeAccounts`), and it is refused in a lockdown like other moderator actions. `Approve` merges,
+keeping `keepuser`, after every refusal above is checked again; `Decline` sets `rejected`. An offer that
+was not passed to a volunteer answers 409.
 
 Action `Complete` is for the batch only, with the batch's key. It merges an offer whose other account
 was asked at least 7 days ago (`asked`) and that nobody has turned down, keeping `keepuser`, after
@@ -200,9 +211,15 @@ press.
   merged or closed. The task then sets `asked`, which starts the week. If the email fails on our side
   `asked` stays empty, the task is tried again, and nothing merges until it has gone out. After three
   failures `merges:complete-agreed` queues it again, at most once a day and never while one is waiting to
-  go. An account that has been asked is not asked again. If the other
-  account has no address that works (none, or bouncing), nobody can be told and the week still runs:
-  losing an old address is a common reason for having two accounts.
+  go. An account that has been asked is not asked again.
+- **The referral** (`MergeReferMail`, from the same task): instead of the check, when an account that
+  should be asked can't be emailed because it has no address of its own or its address bounces
+  (`MergeOfferMailer::cannotEmail`). When the side is not known, one such account is enough, and neither
+  is asked. It goes to the moderator who made the offer (`offeredby`), or to Support when they are no
+  longer a volunteer or can't be emailed. The task then sets `referred` and puts the pair back on the
+  Related Members list (`users_related.notified = 0`). The list gives the offer with the pair, and the
+  card shows who said yes, **Combine them** and **Keep them separate** (`ModRelatedMember`). A deleted
+  account is not passed on: `asked` is set as usual, and the API closes the offer after the week.
 - **Done** (`MergeDoneMail`, task `email_merge_done`): to the kept account and to the address the
   other account had, saying which name and address the account is now under and to write to
   Support if that is wrong.

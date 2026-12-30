@@ -619,3 +619,194 @@ func TestMergeOfferClosedAnswerCarriesAFlag(t *testing.T) {
 	assert.Equal(t, true, body["closed"])
 	assert.NotContains(t, body["_body"], "turned down")
 }
+
+// referredOffer is an offer that a says yes to, keeping keep, whose other account the batch could not
+// email. Both accounts are on a community that mod runs. The yes is a month old.
+func referredOffer(t *testing.T, name string) (id uint64, secret string, a, b, mod uint64, modToken string) {
+	prefix := uniquePrefix(name)
+	groupID := CreateTestGroup(t, prefix)
+	mod = CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+	CreateTestMembership(t, mod, groupID, utils.ROLE_OWNER)
+	_, modToken = CreateTestSession(t, mod)
+	a = CreateTestUser(t, prefix+"_a", utils.SYSTEMROLE_USER)
+	b = CreateTestUser(t, prefix+"_b", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, a, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, b, groupID, utils.ROLE_MEMBER)
+	id, secret = createTestMerge(t, a, b, mod)
+
+	status, _ := answerOffer(t, id, accountKey(id, secret, a), b, a, "Accept")
+	assert.Equal(t, 200, status)
+	database.DBConn.Exec("UPDATE merges SET agreed = NOW() - INTERVAL 30 DAY, referred = NOW() - INTERVAL 30 DAY WHERE id = ?", id)
+	database.DBConn.Exec("INSERT INTO users_related (user1, user2, notified) VALUES (LEAST(?, ?), GREATEST(?, ?), 0)", a, b, a, b)
+	return id, secret, a, b, mod, modToken
+}
+
+// decide sends a volunteer's decision. token is "" for somebody who is not signed in.
+func decide(t *testing.T, mergeID uint64, token string, action string) (int, string) {
+	url := "/api/merge"
+	if token != "" {
+		url += "?jwt=" + token
+	}
+	req := httptest.NewRequest("POST", url, strings.NewReader(fmt.Sprintf(`{"id":%d,"action":"%s"}`, mergeID, action)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req, 60000)
+	assert.NoError(t, err)
+	return resp.StatusCode, string(rsp(resp))
+}
+
+// Nobody was asked, so the offer never goes ahead by itself. The page gives no date, and the other account can
+// still say yes.
+func TestMergeOfferReferredWaitsForAVolunteer(t *testing.T) {
+	id, secret, a, b, _, _ := referredOffer(t, "OfferReferred")
+
+	status, _ := completeOffer(t, id, completeKey(id, secret))
+	assert.Equal(t, 409, status)
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b))
+
+	for _, account := range []uint64{a, b} {
+		_, m := getOffer(t, id, accountKey(id, secret, account))
+		assert.Equal(t, true, m["referred"])
+		assert.Nil(t, m["mergeon"], "no day to give")
+	}
+
+	status, body := answerOffer(t, id, accountKey(id, secret, a), b, a, "Accept")
+	assert.Equal(t, 200, status)
+	assert.Equal(t, true, body["waiting"])
+	assert.Equal(t, true, body["referred"])
+	assert.Nil(t, body["mergeon"])
+
+	status, _ = answerOffer(t, id, accountKey(id, secret, b), b, a, "Accept")
+	assert.Equal(t, 200, status)
+	assert.False(t, userExists(a), "both have said yes")
+}
+
+func TestMergeOfferVolunteerCombinesAReferredOffer(t *testing.T) {
+	id, _, a, b, mod, token := referredOffer(t, "OfferApprove")
+
+	status, said := decide(t, id, token, "Approve")
+	assert.Equal(t, 200, status, said)
+	assert.True(t, userExists(b), "the account that the member chose is kept")
+	assert.False(t, userExists(a))
+	assert.NotNil(t, readOffer(id).Accepted)
+	assert.Len(t, queuedTasks("email_merge_done", id), 1)
+
+	var byMod int64
+	database.DBConn.Table("logs").Where("user = ? AND byuser = ? AND subtype = 'Merged'", b, mod).Count(&byMod)
+	assert.NotZero(t, byMod, "the log says who decided")
+
+	status, _ = decide(t, id, token, "Approve")
+	assert.NotEqual(t, 200, status)
+}
+
+func TestMergeOfferVolunteerKeepsThemSeparate(t *testing.T) {
+	id, secret, a, b, _, token := referredOffer(t, "OfferDecline")
+
+	status, said := decide(t, id, token, "Decline")
+	assert.Equal(t, 200, status, said)
+	assert.NotNil(t, readOffer(id).Rejected)
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b))
+
+	var listed int64
+	database.DBConn.Table("users_related").Where("user1 = LEAST(?, ?) AND user2 = GREATEST(?, ?) AND notified = 0", a, b, a, b).Count(&listed)
+	assert.Zero(t, listed, "dealt with")
+
+	status, body := answerOffer(t, id, accountKey(id, secret, b), b, a, "Accept")
+	assert.Equal(t, 400, status)
+	assert.Equal(t, true, body["closed"])
+	status, _ = decide(t, id, token, "Approve")
+	assert.Equal(t, 400, status, "a no is final")
+	assert.True(t, userExists(a))
+}
+
+func TestMergeOfferDecisionIsForAVolunteerWhoMayMergeThem(t *testing.T) {
+	id, secret, a, b, _, token := referredOffer(t, "OfferDecideWho")
+	_, askerToken := CreateTestSession(t, a)
+	_, otherToken := CreateTestSession(t, b)
+	elsewhere := CreateTestUser(t, uniquePrefix("OfferElsewhere"), utils.SYSTEMROLE_MODERATOR)
+	CreateTestMembership(t, elsewhere, CreateTestGroup(t, uniquePrefix("OfferElsewhereG")), utils.ROLE_OWNER)
+	_, elsewhereToken := CreateTestSession(t, elsewhere)
+
+	for _, action := range []string{"Approve", "Decline"} {
+		for who, c := range map[string]struct {
+			token string
+			want  int
+		}{
+			"nobody": {"", 401}, "the member who said yes": {askerToken, 403}, "the other account": {otherToken, 403},
+			"a volunteer elsewhere": {elsewhereToken, 403},
+		} {
+			status, _ := decide(t, id, c.token, action)
+			assert.Equal(t, c.want, status, "%s: %s", action, who)
+		}
+	}
+
+	// No link carries a decision, whoever holds it.
+	for _, key := range []string{accountKey(id, secret, a), accountKey(id, secret, b), completeKey(id, secret)} {
+		status, _ := answerOffer(t, id, key, b, a, "Approve")
+		assert.Equal(t, 401, status)
+	}
+	assert.Nil(t, readOffer(id).Accepted)
+	assert.Nil(t, readOffer(id).Rejected)
+
+	// Only an offer that waits for a volunteer: not one that is being asked about.
+	database.DBConn.Exec("UPDATE merges SET referred = NULL, asked = NOW() WHERE id = ?", id)
+	for _, action := range []string{"Approve", "Decline"} {
+		status, _ := decide(t, id, token, action)
+		assert.Equal(t, 409, status, action)
+	}
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b))
+	assert.Nil(t, readOffer(id).Rejected)
+}
+
+// Merging is one of the things a moderator can't do in a lockdown.
+func TestMergeOfferDecisionIsRefusedInALockdown(t *testing.T) {
+	id, _, a, b, _, token := referredOffer(t, "OfferLockdown")
+	restore := modsHeld()
+	defer restore()
+
+	for _, action := range []string{"Approve", "Decline"} {
+		req := httptest.NewRequest("POST", "/api/merge?jwt="+token, strings.NewReader(fmt.Sprintf(`{"id":%d,"action":"%s"}`, id, action)))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := getApp().Test(req, 60000)
+		assert.NoError(t, err)
+		assertLockdownRefused(t, resp)
+	}
+	assert.Nil(t, readOffer(id).Rejected)
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b))
+}
+
+// The Related Members list says which pairs wait for a decision, so that the card can offer it.
+func TestRelatedMembersSaysWhichPairsWaitForADecision(t *testing.T) {
+	id, _, a, b, _, token := referredOffer(t, "OfferRelated")
+
+	pair := func() map[string]interface{} {
+		resp, err := getApp().Test(httptest.NewRequest("GET", "/api/memberships?collection=Related&jwt="+token, nil), 60000)
+		assert.NoError(t, err)
+		var pairs []map[string]interface{}
+		json2.Unmarshal(rsp(resp), &pairs)
+		for _, p := range pairs {
+			if (p["user1"] == float64(a) && p["user2"] == float64(b)) || (p["user1"] == float64(b) && p["user2"] == float64(a)) {
+				return p
+			}
+		}
+		return nil
+	}
+	login := func(u uint64) {
+		database.DBConn.Exec("INSERT IGNORE INTO users_logins (userid, type, uid, credentials) VALUES (?, 'Native', ?, 'x')", u, fmt.Sprintf("offer-related-%d", u))
+	}
+	login(a)
+	login(b)
+
+	p := pair()
+	if assert.NotNil(t, p) {
+		assert.Equal(t, map[string]interface{}{"id": float64(id), "saidyes": float64(a)}, p["offer"])
+	}
+
+	database.DBConn.Exec("UPDATE merges SET referred = NULL, asked = NOW() WHERE id = ?", id)
+	if p = pair(); assert.NotNil(t, p) {
+		assert.Nil(t, p["offer"], "an offer that is being asked about is not for a volunteer")
+	}
+}

@@ -302,6 +302,58 @@ describe('pages/merge.vue', () => {
     expect(wrapper.text()).toContain('No, keep them separate')
   })
 
+  it('says beforehand what happens if the other account cannot be emailed', async () => {
+    withOffer({ agreed: AGREED, mergeon: MERGEON, agreedby: 'you' })
+    const wrapper = await mountMergePage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(
+      "If we can't email that account, one of our volunteers will decide."
+    )
+  })
+
+  describe('when a volunteer will decide, because the other account cannot be emailed', () => {
+    it.each(['you', 'other', 'unknown'])(
+      'gives no day, and a way to say no (%s)',
+      async (agreedby) => {
+        withOffer({
+          agreed: AGREED,
+          mergeon: null,
+          referred: true,
+          agreedby,
+          you: agreedby === 'unknown' ? 0 : 1,
+        })
+        const wrapper = await mountMergePage()
+        await flushPromises()
+
+        expect(wrapper.text()).toContain('one of our volunteers will decide')
+        expect(wrapper.text()).not.toContain('in a week')
+        expect(wrapper.text()).not.toContain('Invalid Date')
+        expect(wrapper.text()).not.toContain('you need do nothing')
+        expect(wrapper.text()).toContain('No, keep them separate')
+        expect(wrapper.text().includes('Combine them now')).toBe(
+          agreedby === 'other'
+        )
+      }
+    )
+
+    it('says so at once when the answer to a yes says it', async () => {
+      mockAccept.mockResolvedValueOnce({
+        ret: 0,
+        waiting: true,
+        mergeon: null,
+        referred: true,
+      })
+      const wrapper = await mountMergePage()
+      await flushPromises()
+      await pressCombine(wrapper)
+
+      expect(wrapper.text()).toContain('You have said yes')
+      expect(wrapper.text()).toContain('one of our volunteers will decide')
+      expect(wrapper.text()).not.toContain('in a week')
+    })
+  })
+
   it('treats an answer with no waiting field as merged, as the older server sends', async () => {
     mockAccept.mockResolvedValueOnce({ ret: 0, status: 'Success' })
     const wrapper = await mountMergePage()

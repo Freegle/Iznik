@@ -1313,7 +1313,9 @@ class ProcessBackgroundTasksCommand extends Command
     /**
      * After the first yes to a merge offer, asks the other account (or both, when the yes did not
      * say which account it came from) whether it agrees, and starts the week it has to answer.
-     * Nothing is sent once it has been asked, or the offer has been merged or turned down.
+     * If one of them can't be emailed, a volunteer is asked to decide instead, and the pair goes back
+     * on the Related Members list. Nothing is sent once either has happened, or the offer has been
+     * merged or turned down.
      */
     protected function handleEmailMergeCheck(array $data, EmailSpoolerService $spooler): void
     {
@@ -1326,7 +1328,7 @@ class ProcessBackgroundTasksCommand extends Command
 
         $offer = DB::table('merges')->useWritePdo()->where('id', $mergeId)->first();
 
-        if (! $offer || $offer->accepted !== null || $offer->rejected !== null || $offer->asked !== null) {
+        if (! $offer || $offer->accepted !== null || $offer->rejected !== null || $offer->asked !== null || $offer->referred !== null) {
             Log::info('Merge offer already asked about or answered, check email not sent', ['merge_id' => $mergeId]);
             return;
         }
@@ -1336,7 +1338,31 @@ class ProcessBackgroundTasksCommand extends Command
             throw new \RuntimeException("Merge offer {$mergeId} has no yes to ask about");
         }
 
-        $sent = app(MergeOfferMailer::class)->sendCheck($offer, $to, (int) ($data['asker'] ?? 0), $spooler);
+        $mailer = app(MergeOfferMailer::class);
+        $asker = (int) ($data['asker'] ?? 0);
+
+        // An account that has been deleted is not a volunteer's problem: the API closes such an offer.
+        $accounts = User::whereIn('id', [$offer->user1, $offer->user2])->whereNull('deleted')->get();
+        $cannotAsk = $accounts->whereIn('id', $to)->contains(fn (User $u) => $mailer->cannotEmail($u));
+
+        if ($accounts->count() === 2 && $cannotAsk) {
+            $mailer->sendReferral($offer, $asker, $spooler);
+
+            DB::transaction(function () use ($offer) {
+                DB::table('merges')->where('id', $offer->id)->whereNull('referred')->update(['referred' => DB::raw('NOW()')]);
+                DB::table('users_related')->upsert(
+                    [['user1' => min($offer->user1, $offer->user2), 'user2' => max($offer->user1, $offer->user2), 'notified' => 0]],
+                    ['user1', 'user2'],
+                    ['notified']
+                );
+            });
+
+            Log::info('Merge offer passed to a volunteer', ['merge_id' => $mergeId]);
+
+            return;
+        }
+
+        $sent = $mailer->sendCheck($offer, $to, $asker, $spooler);
 
         // Only now does the week start. If the email fails, this task is tried again and nothing merges.
         DB::table('merges')->where('id', $mergeId)->whereNull('asked')->update(['asked' => DB::raw('NOW()')]);

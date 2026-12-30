@@ -152,6 +152,7 @@ community statistics and so you always have a record of what you gave or receive
   which email to keep, we email your other account to check. If that account says yes too,
   we combine them straight away. If either account says no, they stay separate for good.
   If nobody says no within a week, we combine them, and we email both addresses to say so.
+  If we can't email your other account, one of our volunteers decides instead.
   Only say yes if both accounts are yours, because whoever uses either one will be able to
   use the combined account.
 - **Deactivate or delete**: you can permanently delete your account from **Unsubscribe**

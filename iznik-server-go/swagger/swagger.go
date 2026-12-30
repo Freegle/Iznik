@@ -2340,7 +2340,7 @@ type membershipsResponse struct {
 // swagger:route GET /merge merge getMerge
 // Get a merge offer
 //
-// Gets a merge offer through the link of one of its accounts (id and the key from the link as uid; no login). Says which account the link is for (you), when the first yes came (agreed), when the merge will happen if nobody says no (mergeon), who said yes (agreedby: you, other or unknown), and whether it was accepted or turned down.
+// Gets a merge offer through the link of one of its accounts (id and the key from the link as uid; no login). Says which account the link is for (you), when the first yes came (agreed), when the merge will happen if nobody says no (mergeon), whether a volunteer will decide instead (referred), who said yes (agreedby: you, other or unknown), and whether it was accepted or turned down.
 //
 // Responses:
 //
@@ -2364,7 +2364,7 @@ type membershipsResponse struct {
 // swagger:route POST /merge merge postMerge
 // Answer a merge offer
 //
-// Answers a merge offer from the link in the email (no login). Accept: the first yes is recorded and the other account is asked, with a week to say no; a yes from the other account merges at once. Reject: final, from either account. Complete: the batch only, a week after the other account was asked.
+// Answers a merge offer from the link in the email (no login). Accept: the first yes is recorded and the other account is asked, with a week to say no; a yes from the other account merges at once. Reject: final, from either account. Complete: the batch only, a week after the other account was asked. Approve and Decline: a signed-in moderator who may merge the two accounts, on an offer that waits for a volunteer because the other account can't be emailed.
 //
 // Responses:
 //

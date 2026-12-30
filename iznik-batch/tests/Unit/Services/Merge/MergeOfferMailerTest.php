@@ -5,6 +5,7 @@ namespace Tests\Unit\Services\Merge;
 use App\Mail\Session\MergeCheckMail;
 use App\Mail\Session\MergeDoneMail;
 use App\Mail\Session\MergeOfferMail;
+use App\Mail\Session\MergeReferMail;
 use App\Models\User;
 use App\Services\EmailSpoolerService;
 use App\Services\Merge\MergeOfferKeys;
@@ -130,6 +131,35 @@ class MergeOfferMailerTest extends TestCase
         $mailer = new MergeOfferMailer();
         $this->assertSame(1, $mailer->sendCheck($offer, [(int) $offer->user2], (int) $u1->id, $this->spooler));
         $this->assertSame(0, $mailer->sendCheck($offer2, [(int) $offer2->user2], (int) $v1->id, $this->spooler));
+    }
+
+    public function test_a_volunteer_is_told_who_said_yes_and_who_could_not_be_asked(): void
+    {
+        [$offer, $u1, $u2] = $this->offer(['agreed' => '2027-01-04 10:00:00'], ['bouncing' => 1]);
+        $volunteer = $this->createTestUser(['systemrole' => User::SYSTEMROLE_MODERATOR]);
+        $offer->offeredby = $volunteer->id;
+
+        (new MergeOfferMailer())->sendReferral($offer, (int) $u1->id, $this->spooler);
+
+        [$mail, $to] = $this->spooled[0];
+        $this->assertInstanceOf(MergeReferMail::class, $mail);
+        $this->assertSame($volunteer->email_preferred, $to);
+        $this->assertSame([['id' => $u1->id, 'name' => 'Sam Example'], ['id' => $u2->id, 'name' => 'Sam Other']], $mail->accounts);
+        $this->assertSame('Sam Example', $mail->saysYes);
+        $this->assertSame(['Sam Other'], $mail->notAsked);
+
+        $view = fn (?string $saysYes, array $notAsked) => preg_replace('/\s+/', ' ', view('emails.mjml.session.merge-refer', [
+            'accounts' => $mail->accounts, 'saysYes' => $saysYes, 'notAsked' => $notAsked,
+            'decideUrl' => 'https://modtools.example/members/related', 'email' => 'mod@example.com',
+        ])->render());
+        $html = $view('Sam Example', ['Sam Other']);
+        $this->assertStringContainsString("<strong>Sam Example</strong> (member {$u1->id})", $html);
+        $this->assertStringContainsString('<strong>Sam Example</strong> says yes. We can\'t email <strong>Sam Other</strong>', $html);
+        $this->assertStringContainsString('https://modtools.example/members/related', $html);
+        $this->assertStringContainsString("we can't easily undo it", $html);
+
+        $this->assertStringContainsString("One of them says yes, but we can't tell which. We can't email <strong>Sam Other</strong>", $view(null, ['Sam Other']));
+        $this->assertStringContainsString("We can't email <strong>Sam Example</strong> or <strong>Sam Other</strong>", $view(null, ['Sam Example', 'Sam Other']));
     }
 
     public function test_done_goes_to_the_kept_address_and_the_old_one_with_the_support_address(): void

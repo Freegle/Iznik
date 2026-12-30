@@ -87,6 +87,7 @@ class UnsubscribeCategoryCoverageTest extends TestCase
         \App\Mail\Session\MergeCheckMail::class => null,
         \App\Mail\Session\MergeDoneMail::class => null,
         \App\Mail\Session\MergeOfferMail::class => null,
+        \App\Mail\Session\MergeReferMail::class => null,
         \App\Mail\Session\UnsubscribeConfirmMail::class => null,
         \App\Mail\Session\UnsubscribedNotice::class => null,
         \App\Mail\Session\VerifyEmailMail::class => null,

@@ -69,14 +69,25 @@
         <div v-else-if="!merging">
           <div v-if="state === 'you'">
             <NoticeMessage variant="info" class="mb-2">
-              <p>
-                You have said yes. Now we need to check with your other account
-                <span v-if="otherEmail">({{ otherEmail }})</span> by email.
+              <p v-if="forVolunteer" class="mb-0">
+                You have said yes. We can't email your other account
+                <span v-if="otherEmail">({{ otherEmail }})</span> to check, so
+                one of our volunteers will decide. You don't need to do anything
+                else.
               </p>
-              <p class="mb-0">
-                If the answer is yes, we will combine the accounts straight
-                away. If we hear nothing, we will do it on {{ mergeOnDay }}.
-              </p>
+              <template v-else>
+                <p>
+                  You have said yes. Now we need to check with your other
+                  account
+                  <span v-if="otherEmail">({{ otherEmail }})</span> by email.
+                </p>
+                <p class="mb-0">
+                  If the answer is yes, we will combine the accounts straight
+                  away. If we hear nothing, we will do it on {{ mergeOnDay }}.
+                  If we can't email that account, one of our volunteers will
+                  decide.
+                </p>
+              </template>
             </NoticeMessage>
             <p>If you have changed your mind, you can still say no.</p>
           </div>
@@ -86,7 +97,11 @@
               >{{ askerEmail ? ` (${askerEmail})` : '' }} has asked us to
               combine it with this account.
             </p>
-            <p>
+            <p v-if="forVolunteer">
+              We couldn't email this account to check, so one of our volunteers
+              will decide. If both accounts are yours, you can combine them now.
+            </p>
+            <p v-else>
               If both accounts are yours, you need do nothing, and we will
               combine them on {{ mergeOnDay }}. Or you can do it now.
             </p>
@@ -97,7 +112,11 @@
             </p>
           </div>
           <div v-else-if="state === 'unknown'">
-            <p>
+            <p v-if="forVolunteer">
+              One of these accounts has said yes to combining them. We can't
+              email both of them to check, so one of our volunteers will decide.
+            </p>
+            <p v-else>
               One of these accounts has said yes to combining them. If we hear
               nothing more, we will combine them on {{ mergeOnDay }}.
             </p>
@@ -234,6 +253,7 @@ const turnedDown = ref(false)
 // Our own yes was recorded, and the server is waiting for the other account.
 const saidYes = ref(false)
 const saidYesMergeon = ref(null)
+const saidYesReferred = ref(false)
 
 // Server replies worded for developers, not members. These fall back to the general message.
 const DEVELOPER_WORDING = [
@@ -355,6 +375,11 @@ const otherEmail = computed(() => otherUser()?.email)
 const askerName = computed(() => otherUser()?.name)
 const askerEmail = computed(() => otherUser()?.email)
 
+// The other account can't be emailed, so a volunteer decides and there is no day to give.
+const forVolunteer = computed(
+  () => saidYesReferred.value || !!merge.value?.referred
+)
+
 const mergeOnDay = computed(() => {
   const when = saidYesMergeon.value || merge.value?.mergeon
   return when ? dayjs(when).format('dddd D MMMM') : 'in a week'
@@ -401,6 +426,7 @@ async function combine(callback) {
       // older server answers without "waiting", and there a yes merges at once.
       saidYes.value = true
       saidYesMergeon.value = ret.mergeon
+      saidYesReferred.value = !!ret.referred
       merging.value = false
     } else {
       mergeComplete.value = true

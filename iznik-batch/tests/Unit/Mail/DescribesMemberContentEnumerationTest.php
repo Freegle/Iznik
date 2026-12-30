@@ -69,6 +69,7 @@ class DescribesMemberContentEnumerationTest extends TestCase
         \App\Mail\Session\MergeCheckMail::class,
         \App\Mail\Session\MergeDoneMail::class,
         \App\Mail\Session\MergeOfferMail::class,
+        \App\Mail\Session\MergeReferMail::class,
         \App\Mail\Session\UnsubscribeConfirmMail::class,
         \App\Mail\Session\UnsubscribedNotice::class,
         \App\Mail\Session\VerifyEmailMail::class,

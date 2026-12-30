@@ -12,6 +12,15 @@
       <b-alert variant="info" :model-value="true" class="mt-2 mb-0">
         <v-icon icon="info-circle" /> {{ whyRelated }}
       </b-alert>
+      <b-alert
+        v-if="pair.offer"
+        variant="warning"
+        :model-value="true"
+        class="mt-2 mb-0"
+      >
+        We asked them whether they are the same person. {{ saidYes }} says yes,
+        but we can't email the other account to check, so please decide.
+      </b-alert>
       <div class="d-flex flex-wrap justify-content-start pills mt-2">
         <b-button v-if="whichposted === 'Both'" variant="warning" class="me-1">
           Posted: {{ whichposted }}
@@ -38,24 +47,45 @@
     </b-card-body>
     <b-card-footer>
       <b-alert
-        v-if="heldError"
+        v-if="heldError || decideError"
         variant="danger"
         :model-value="true"
         class="mb-2"
       >
-        {{ heldError }}
+        {{ heldError || decideError }}
       </b-alert>
-      <div class="mt-2">
+      <div v-if="pair.offer" class="mt-2">
+        <b-button
+          variant="secondary"
+          :disabled="deciding"
+          class="me-1"
+          @click="confirming = true"
+        >
+          Combine them
+        </b-button>
+        <b-button variant="white" :disabled="deciding" @click="decide(false)">
+          Keep them separate
+        </b-button>
+      </div>
+      <div v-else class="mt-2">
         <b-button variant="secondary" @click="ask">
           Ask member what they want
         </b-button>
         <b-button variant="white" @click="ignore"> Ignore </b-button>
       </div>
     </b-card-footer>
+    <ConfirmModal
+      v-if="confirming"
+      title="Combine these two accounts?"
+      message="<p>Please be sure that they are the same person. We can't easily undo it, and whoever uses either account will be able to use the combined one.</p>"
+      confirm-label="Combine them"
+      @confirm="decide(true)"
+      @hidden="confirming = false"
+    />
   </b-card>
 </template>
 <script setup>
-import { computed } from 'vue'
+import { ref, computed } from 'vue'
 import dayjs from 'dayjs'
 import { useMemberStore } from '~/stores/member'
 import { useUserStore } from '~/stores/user'
@@ -95,6 +125,12 @@ const whyRelated = computed(
 // Full user data from the user store (fetched by ModMember on mount).
 const userData1 = computed(() => userStore.list[pair.value?.user1])
 const userData2 = computed(() => userStore.list[pair.value?.user2])
+
+// pair.offer is there when one account said yes to combining them and the other can't be emailed.
+// saidyes is 0 when the member used an old link, which did not say which account it was.
+const saidYes = computed(
+  () => userStore.list[pair.value?.offer?.saidyes]?.displayname || 'One of them'
+)
 
 // Order by lastaccess (most recent first), matching V1 behaviour.
 const user1 = computed(() => {
@@ -281,6 +317,32 @@ async function ask() {
 
     updateWork()
   })
+}
+
+const confirming = ref(false)
+const deciding = ref(false)
+const decideError = ref(null)
+
+async function decide(combine) {
+  deciding.value = true
+  decideError.value = null
+
+  try {
+    await memberStore.decideMerge(props.memberid, pair.value.offer.id, combine)
+    updateWork()
+  } catch (e) {
+    // Somebody else may have answered first, or the accounts can't be combined: say so here.
+    const status = e?.response?.status
+    const message = e?.response?.data?.message
+
+    if (status >= 400 && status < 500 && message) {
+      decideError.value = message
+    } else {
+      throw e
+    }
+  } finally {
+    deciding.value = false
+  }
 }
 
 async function ignore() {

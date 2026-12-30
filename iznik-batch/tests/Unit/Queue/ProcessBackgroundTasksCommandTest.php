@@ -2542,6 +2542,112 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         $handle($working);
     }
 
+    /** An offer that one account said yes to, and the handler that asks the other one. */
+    private function offerToAskAbout(array $offererAttributes = ['systemrole' => User::SYSTEMROLE_MODERATOR]): array
+    {
+        $asker = $this->createTestUser(['fullname' => 'Sam Asker']);
+        $other = $this->createTestUser(['fullname' => 'Sam Other']);
+        $offerer = $this->createTestUser($offererAttributes);
+        $id = DB::table('merges')->insertGetId([
+            'user1' => $other->id,
+            'user2' => $asker->id,
+            'offeredby' => $offerer->id,
+            'agreed' => now(),
+            'agreedby' => $asker->id,
+            'keepuser' => $asker->id,
+        ]);
+        $ask = function (array $to, int $askerId) use ($id): array {
+            $sent = [];
+            $spooler = \Mockery::mock(\App\Services\EmailSpoolerService::class);
+            $spooler->shouldReceive('spool')->andReturnUsing(function ($mail, $address) use (&$sent) {
+                $sent[] = [class_basename($mail), $address];
+
+                return 'id';
+            });
+            $command = app(\App\Console\Commands\Queue\ProcessBackgroundTasksCommand::class);
+            (new \ReflectionMethod($command, 'handleEmailMergeCheck'))
+                ->invoke($command, ['merge_id' => $id, 'to' => $to, 'asker' => $askerId], $spooler);
+
+            return $sent;
+        };
+
+        return [$id, $asker, $other, $offerer, $ask];
+    }
+
+    public static function accountsWeCannotEmail(): array
+    {
+        return [
+            'its address bounces' => [fn (User $u) => DB::table('users')->where('id', $u->id)->update(['bouncing' => 1])],
+            'it has no address' => [fn (User $u) => DB::table('users_emails')->where('userid', $u->id)->delete()],
+            'it has only an address of ours' => [fn (User $u) => DB::table('users_emails')->where('userid', $u->id)->update(['email' => "sam-{$u->id}@users.ilovefreegle.org"])],
+        ];
+    }
+
+    // Nobody can say no, so nobody is asked and the offer does not go ahead: a volunteer decides.
+    #[\PHPUnit\Framework\Attributes\DataProvider('accountsWeCannotEmail')]
+    public function test_an_offer_goes_to_a_volunteer_when_the_other_account_cannot_be_emailed(\Closure $make): void
+    {
+        [$id, $asker, $other, $offerer, $ask] = $this->offerToAskAbout();
+        $make($other);
+        // The pair was taken off the Related Members list when the volunteer asked.
+        DB::table('users_related')->insert(['user1' => min($asker->id, $other->id), 'user2' => max($asker->id, $other->id), 'notified' => 1, 'reason' => 'why']);
+
+        $this->assertSame([['MergeReferMail', $offerer->email_preferred]], $ask([$other->id], $asker->id));
+
+        $offer = DB::table('merges')->where('id', $id)->first();
+        $this->assertNull($offer->asked, 'the week never starts');
+        $this->assertNotNull($offer->referred);
+        $pair = DB::table('users_related')->where('user1', min($asker->id, $other->id))->where('user2', max($asker->id, $other->id))->first();
+        $this->assertSame(0, (int) $pair->notified, 'back on the list');
+        $this->assertSame('why', $pair->reason);
+
+        $this->assertSame([], $ask([$other->id], $asker->id), 'the volunteer is told once');
+    }
+
+    // An old link does not say who said yes, so both are asked. If one can't be, neither is told that the
+    // accounts will be combined on a day, because they may not be.
+    public function test_when_it_is_not_known_who_said_yes_one_unreachable_account_is_enough(): void
+    {
+        [$id, $asker, $other, $offerer, $ask] = $this->offerToAskAbout();
+        DB::table('merges')->where('id', $id)->update(['agreedby' => null]);
+        DB::table('users')->where('id', $other->id)->update(['bouncing' => 1]);
+
+        $this->assertSame([['MergeReferMail', $offerer->email_preferred]], $ask([$other->id, $asker->id], 0));
+        $this->assertNotNull(DB::table('merges')->where('id', $id)->value('referred'));
+        $this->assertSame(1, DB::table('users_related')->where('user1', min($asker->id, $other->id))
+            ->where('user2', max($asker->id, $other->id))->where('notified', 0)->count(), 'listed though it was not before');
+    }
+
+    // The API closes an offer whose account has been deleted, so a volunteer is not troubled with it.
+    public function test_a_deleted_account_is_left_to_the_api(): void
+    {
+        [$id, $asker, $other, , $ask] = $this->offerToAskAbout();
+        DB::table('users')->where('id', $other->id)->update(['deleted' => now()]);
+
+        $this->assertSame([], $ask([$other->id], $asker->id));
+        $offer = DB::table('merges')->where('id', $id)->first();
+        $this->assertNotNull($offer->asked);
+        $this->assertNull($offer->referred);
+    }
+
+    public static function volunteersWeCannotAsk(): array
+    {
+        return [
+            'has left' => [['systemrole' => User::SYSTEMROLE_MODERATOR, 'deleted' => '2026-01-01 00:00:00']],
+            'is no longer a volunteer' => [['systemrole' => User::SYSTEMROLE_USER]],
+            'has an address that bounces' => [['systemrole' => User::SYSTEMROLE_MODERATOR, 'bouncing' => 1]],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('volunteersWeCannotAsk')]
+    public function test_support_is_asked_when_the_volunteer_who_made_the_offer_cannot_be(array $offerer): void
+    {
+        [, $asker, $other, , $ask] = $this->offerToAskAbout($offerer);
+        DB::table('users')->where('id', $other->id)->update(['bouncing' => 1]);
+
+        $this->assertSame([['MergeReferMail', config('freegle.mail.support_addr')]], $ask([$other->id], $asker->id));
+    }
+
     // The yes and this task are written together, so an offer with no yes means something is wrong.
     public function test_a_check_for_an_offer_with_no_yes_is_an_error(): void
     {

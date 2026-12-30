@@ -15,6 +15,7 @@ import (
 
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/lockdown"
 	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
@@ -35,11 +36,15 @@ import (
 //   - If nobody says no within a week of asked, the batch (merges:complete-agreed) finishes the
 //     merge with action Complete and a key of its own. An account that was never asked is never
 //     merged that way.
+//   - If the other account can't be emailed, the batch passes the offer to a volunteer instead
+//     (referred). It then never goes ahead by itself: a volunteer who may merge the two accounts
+//     combines them or keeps them separate, from Related Members in ModTools (Approve, Decline).
 
 const (
 	msgClosed         = "This offer is closed, so the accounts will stay separate."
 	msgAlreadyMerged  = "This merge has already been accepted"
 	msgNotDue         = "The other account still has time to answer."
+	msgNotReferred    = "This offer isn't waiting for a volunteer."
 	completeWho       = "complete"
 	linkNone          = 0
 	linkAccount       = 1
@@ -86,6 +91,7 @@ type offerRow struct {
 	Secret   string
 	Agreed   *time.Time
 	Asked    *time.Time
+	Referred *time.Time
 	Agreedby *uint64
 	Keepuser *uint64
 	Accepted *time.Time
@@ -97,8 +103,8 @@ type offerRow struct {
 func loadOffer(db *gorm.DB, id uint64) offerRow {
 	var m offerRow
 	db.Clauses(dbresolver.Write).Table("merges").
-		Select("id, user1, user2, COALESCE(uid, '') AS uid, COALESCE(secret, '') AS secret, agreed, asked, agreedby, keepuser, "+
-			"accepted, rejected, DATE_ADD(COALESCE(asked, agreed), "+mergeWaitInterval+") AS mergeon").
+		Select("id, user1, user2, COALESCE(uid, '') AS uid, COALESCE(secret, '') AS secret, agreed, asked, referred, agreedby, keepuser, "+
+			"accepted, rejected, IF(referred IS NULL, DATE_ADD(COALESCE(asked, agreed), "+mergeWaitInterval+"), NULL) AS mergeon").
 		Where("id = ?", id).Scan(&m)
 	return m
 }
@@ -197,7 +203,7 @@ func generateSecret() string {
 // GetMerge handles GET /merge - an offer, seen through the link of one of its accounts.
 //
 // @Summary Get merge offer by ID and link key
-// @Description uid is the key from the link. The answer says which account the link is for (you, 0 for a link that does not say), when the first yes came (agreed), when the merge will happen if nobody says no (mergeon), and who said yes (agreedby: you, other, unknown or null).
+// @Description uid is the key from the link. The answer says which account the link is for (you, 0 for a link that does not say), when the first yes came (agreed), when the merge will happen if nobody says no (mergeon), whether a volunteer will decide instead (referred), and who said yes (agreedby: you, other, unknown or null).
 // @Tags merge
 // @Produce json
 // @Param id query integer true "Merge ID"
@@ -272,6 +278,7 @@ func GetMerge(c *fiber.Ctx) error {
 			},
 			"agreed":   m.Agreed,
 			"mergeon":  m.Mergeon,
+			"referred": m.Referred != nil,
 			"agreedby": agreedByFor(m, you),
 			"accepted": m.Accepted,
 			"rejected": m.Rejected,
@@ -359,18 +366,23 @@ func CreateMerge(c *fiber.Ctx) error {
 		}
 	}
 
-	// Flag related users as notified.
-	db.Table("users_related").
-		Where("(user1 = ? AND user2 = ?) OR (user1 = ? AND user2 = ?)", req.User1, req.User2, req.User2, req.User1).
-		Update("notified", gorm.Expr("1"))
+	dealtWith(db, req.User1, req.User2)
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "id": newID})
 }
 
-// PostMerge handles POST /merge - an answer to a merge offer, from the link in the email.
+// dealtWith takes a pair off the Related Members list.
+func dealtWith(db *gorm.DB, user1, user2 uint64) {
+	db.Table("users_related").
+		Where("(user1 = ? AND user2 = ?) OR (user1 = ? AND user2 = ?)", user1, user2, user2, user1).
+		Update("notified", gorm.Expr("1"))
+}
+
+// PostMerge handles POST /merge - an answer to a merge offer, from the link in the email, or a
+// volunteer's decision on one that waits for it.
 //
 // @Summary Answer a merge offer
-// @Description Action Accept (user1 is the account to keep, user2 the other), Reject, or Complete (the batch only, after a week). The first Accept answers {waiting: true, mergeon}; the other account's Accept merges at once.
+// @Description Action Accept (user1 is the account to keep, user2 the other), Reject, or Complete (the batch only, after a week). The first Accept answers {waiting: true, mergeon}; the other account's Accept merges at once. Approve and Decline are for a signed-in moderator who may merge the two accounts, on an offer that was passed to a volunteer.
 // @Tags merge
 // @Accept json
 // @Produce json
@@ -404,11 +416,17 @@ func PostMerge(c *fiber.Ctx) error {
 		req.Action = c.FormValue("action", c.Query("action", ""))
 	}
 
+	db := database.DBConn
+
+	// These two go by who is signed in, never by a link.
+	if req.ID != 0 && (req.Action == "Approve" || req.Action == "Decline") {
+		return decideOffer(c, db, uint64(req.ID), req.Action == "Approve")
+	}
+
 	if req.ID == 0 || req.UID == "" || req.Action == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "Missing parameters")
 	}
 
-	db := database.DBConn
 	m := loadOffer(db, uint64(req.ID))
 	you, kind := whoIsAsking(m, req.UID)
 
@@ -491,15 +509,20 @@ func mayMerge(db *gorm.DB, keep, other uint64) error {
 // success to mean that the accounts are merged, so one that does not say it knows about waiting
 // gets a refusal, whose words it shows as they are.
 func waitingAnswer(c *fiber.Ctx, m offerRow, waits bool) error {
+	if !waits && m.Referred != nil {
+		return fiber.NewError(fiber.StatusBadRequest,
+			"We can't email your other account, so one of our volunteers will decide. You don't need to do anything else.")
+	}
 	if !waits {
 		on := "a week from now"
 		if m.Mergeon != nil {
 			on = m.Mergeon.In(london).Format("Monday 2 January")
 		}
 		return fiber.NewError(fiber.StatusBadRequest,
-			"We have to check with your other account by email first. If nobody says no by "+on+", we'll combine them.")
+			"We have to check with your other account by email first. If nobody says no by "+on+", we'll combine them. "+
+				"If we can't email it, one of our volunteers will decide.")
 	}
-	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "waiting": true, "mergeon": m.Mergeon})
+	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "waiting": true, "mergeon": m.Mergeon, "referred": m.Referred != nil})
 }
 
 // acceptOffer records a yes. The first yes waits for the other account; the other account's yes
@@ -574,7 +597,7 @@ func acceptOffer(c *fiber.Ctx, db *gorm.DB, m offerRow, you, keep, other uint64,
 		}
 
 		// The other account says yes too: merge now, keeping the account this person chose.
-		if err := mergeOffer(db, m, keep, other, "agreedby = ?", *m.Agreedby); err != nil {
+		if err := mergeOffer(db, m, keep, other, keep, "agreedby = ?", *m.Agreedby); err != nil {
 			return err
 		}
 		return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
@@ -630,21 +653,78 @@ func completeOffer(c *fiber.Ctx, db *gorm.DB, m offerRow) error {
 		return err
 	}
 
-	if err := mergeOffer(db, m, keep, other, "asked <= NOW() - "+mergeWaitInterval+" AND keepuser = ?", keep); err != nil {
+	if err := mergeOffer(db, m, keep, other, keep, "asked <= NOW() - "+mergeWaitInterval+" AND keepuser = ?", keep); err != nil {
 		return err
 	}
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
 
-// mergeOffer merges other into keep and marks the offer accepted, in one transaction. The offer
-// is claimed only while it is still open and still meets cond, so a no, or a second yes, that
-// arrives at the same moment either comes first and stops the merge, or finds it done.
-func mergeOffer(db *gorm.DB, m offerRow, keep, other uint64, cond string, condArg interface{}) error {
+// decideOffer is a volunteer's decision on an offer that waits for one, because the other account
+// can't be emailed. It is for a moderator who may merge these two accounts directly. Combining
+// keeps the account that the member chose.
+func decideOffer(c *fiber.Ctx, db *gorm.DB, id uint64, combine bool) error {
+	myid := user.WhoAmI(c)
+	if myid == 0 {
+		return fiber.NewError(fiber.StatusUnauthorized, "Not logged in")
+	}
+	if !auth.IsModOfAnyGroup(myid) {
+		return fiber.NewError(fiber.StatusForbidden, "Permission denied")
+	}
+
+	m := loadOffer(db, id)
+	if m.ID == 0 {
+		return fiber.NewError(fiber.StatusNotFound, "Not found")
+	}
+	if !user.MayMergeAccounts(myid, m.User1, m.User2) {
+		return fiber.NewError(fiber.StatusForbidden, user.MayNotMergeMessage(myid))
+	}
+	if lockdown.GateMod(c, myid) {
+		return nil
+	}
+	if err := openOrRefuse(m); err != nil {
+		return err
+	}
+	if m.Agreed == nil || m.Referred == nil || m.Keepuser == nil {
+		return fiber.NewError(fiber.StatusConflict, msgNotReferred)
+	}
+
+	if combine {
+		keep := *m.Keepuser
+		other := otherAccount(m, keep)
+		if err := mayMerge(db, keep, other); err != nil {
+			return err
+		}
+		if err := mergeOffer(db, m, keep, other, myid, "referred IS NOT NULL AND keepuser = ?", keep); err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
+	}
+
+	res := openOffer(db, m.ID).Where("referred IS NOT NULL").Update("rejected", gorm.Expr("NOW()"))
+	if res.Error != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to record the answer")
+	}
+	if res.RowsAffected == 0 {
+		// Somebody else answered at the same moment.
+		if err := openOrRefuse(loadOffer(db, m.ID)); err != nil {
+			return err
+		}
+		return fiber.NewError(fiber.StatusConflict, msgNotReferred)
+	}
+	dealtWith(db, m.User1, m.User2)
+	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
+}
+
+// mergeOffer merges other into keep and marks the offer accepted, in one transaction. by is whose word
+// it is, for the log. The offer is claimed only while it is still open and still meets cond, so a no,
+// or a second yes, that arrives at the same moment either comes first and stops the merge, or finds
+// it done.
+func mergeOffer(db *gorm.DB, m offerRow, keep, other, by uint64, cond string, condArg interface{}) error {
 	var discardedEmail string
 	db.Table("users_emails").Select("COALESCE(email, '')").Where("userid = ?", other).
 		Order("preferred DESC").Limit(1).Scan(&discardedEmail)
 
-	err := user.MergeUsersTxClaiming(db, other, keep, keep, func(tx *gorm.DB) error {
+	err := user.MergeUsersTxClaiming(db, other, keep, by, func(tx *gorm.DB) error {
 		res := openOffer(tx, m.ID).Where("agreed IS NOT NULL").Where(cond, condArg).Update("accepted", gorm.Expr("NOW()"))
 		if res.Error != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, "Failed to record the answer")
@@ -726,10 +806,7 @@ func DeleteMerge(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid parameters")
 	}
 
-	db := database.DBConn
-	db.Table("users_related").
-		Where("(user1 = ? AND user2 = ?) OR (user1 = ? AND user2 = ?)", req.User1, req.User2, req.User2, req.User1).
-		Update("notified", gorm.Expr("1"))
+	dealtWith(database.DBConn, req.User1, req.User2)
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }

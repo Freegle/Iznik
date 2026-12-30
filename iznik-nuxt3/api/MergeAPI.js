@@ -26,6 +26,15 @@ export default class MergeAPI extends BaseAPI {
     })
   }
 
+  // A volunteer's decision on an offer that one account said yes to, when the other account can't be
+  // emailed. It goes by who is signed in.
+  decide(id, combine) {
+    return this.$postv2('/merge', {
+      id,
+      action: combine ? 'Approve' : 'Decline',
+    })
+  }
+
   reject(params) {
     return this.$postv2('/merge', {
       id: params.id,

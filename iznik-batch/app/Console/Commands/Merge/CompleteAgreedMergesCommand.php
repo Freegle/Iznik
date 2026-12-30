@@ -93,6 +93,7 @@ class CompleteAgreedMergesCommand extends Command
     {
         $waiting = DB::table('merges')
             ->whereNull('asked')
+            ->whereNull('referred')
             ->whereNull('accepted')
             ->whereNull('rejected')
             ->where('agreed', '<=', DB::raw('NOW() - INTERVAL 1 DAY'))

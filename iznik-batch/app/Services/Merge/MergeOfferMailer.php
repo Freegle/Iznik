@@ -5,6 +5,7 @@ namespace App\Services\Merge;
 use App\Mail\Session\MergeCheckMail;
 use App\Mail\Session\MergeDoneMail;
 use App\Mail\Session\MergeOfferMail;
+use App\Mail\Session\MergeReferMail;
 use App\Models\User;
 use App\Services\EmailSpoolerService;
 use Carbon\Carbon;
@@ -15,6 +16,8 @@ use Carbon\Carbon;
  * - send(): the offer, to both accounts. Used for the first email and for the reminder.
  * - sendCheck(): after the first yes, to the account that has not answered, or to both when we do
  *   not know which account said yes.
+ * - sendReferral(): instead of sendCheck(), to a volunteer, when an account that should be asked
+ *   can't be emailed.
  * - sendDone(): once the offer has combined the accounts.
  *
  * Each account's link carries its own key (MergeOfferKeys), never the offer's secret. No link acts by
@@ -71,9 +74,8 @@ class MergeOfferMailer
      * that said yes, or 0 when the link did not say which.
      *
      * This goes even to a member who has turned other mail off, because it is about their own
-     * account. It is not sent to an address that is bouncing, or to a deleted account: then the
-     * member is not told, and the week still runs, so the accounts are combined at the end of it
-     * unless somebody says no. The caller starts the week, in merges.asked, once this returns.
+     * account. The caller has checked that each account can be emailed (see cannotEmail), and starts
+     * the week, in merges.asked, once this returns.
      *
      * @param array<int> $to
      * @return int how many emails were spooled
@@ -88,11 +90,7 @@ class MergeOfferMailer
             $otherId = (int) $recipientId === (int) $offer->user1 ? (int) $offer->user2 : (int) $offer->user1;
             $other = User::find($otherId);
 
-            if (!$recipient || !$other || !$recipient->email_preferred) {
-                continue;
-            }
-
-            if ((int) $recipient->bouncing !== 0 || $recipient->deleted !== null) {
+            if (!$recipient || !$other || $recipient->deleted !== null || $this->cannotEmail($recipient)) {
                 continue;
             }
 
@@ -113,6 +111,40 @@ class MergeOfferMailer
         }
 
         return $sent;
+    }
+
+    /**
+     * Whether mail would not reach this account: it has no address of its own, or the address bounces.
+     */
+    public function cannotEmail(User $user): bool
+    {
+        return !$user->email_preferred || (int) $user->bouncing !== 0;
+    }
+
+    /**
+     * Asks a volunteer to decide instead, because an account that should be asked can't be emailed.
+     * It goes to the volunteer who made the offer, or to Support if they are no longer a volunteer
+     * or can't be emailed either. $askerId is the account that said yes, or 0 when that is not known.
+     */
+    public function sendReferral(object $offer, int $askerId, EmailSpoolerService $spooler): void
+    {
+        $accounts = array_map(fn ($id) => User::findOrFail((int) $id), [$offer->user1, $offer->user2]);
+        $name = fn (User $u) => $u->fullname ?: 'Freegle User';
+        $asker = collect($accounts)->firstWhere('id', $askerId);
+        $notAsked = array_filter($accounts, fn (User $u) => (int) $u->id !== $askerId && $this->cannotEmail($u));
+
+        $volunteer = User::find((int) $offer->offeredby);
+        $canAsk = $volunteer && $volunteer->deleted === null && !$this->cannotEmail($volunteer)
+            && in_array($volunteer->systemrole, [User::SYSTEMROLE_MODERATOR, User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN], true);
+        $to = $canAsk ? $volunteer->email_preferred : config('freegle.mail.support_addr');
+
+        $spooler->spool(new MergeReferMail(
+            recipientUserId: $canAsk ? (int) $volunteer->id : null,
+            recipientEmail: $to,
+            accounts: array_map(fn (User $u) => ['id' => (int) $u->id, 'name' => $name($u)], $accounts),
+            saysYes: $asker ? $name($asker) : null,
+            notAsked: array_values(array_map($name, $notAsked)),
+        ), $to);
     }
 
     /**

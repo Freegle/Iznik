@@ -2,7 +2,8 @@
 --
 -- Adds merges.agreed (when the first yes to a merge offer came), merges.agreedby (the account that
 -- said it, NULL when not known), merges.keepuser (the account to keep), merges.asked (when the
--- other account was emailed to check) and merges.secret (what each account's own link is made from).
+-- other account was emailed to check), merges.referred (when it was passed to a volunteer because the
+-- other account can't be emailed) and merges.secret (what each account's own link is made from).
 -- All nullable, so every existing offer is "nobody has agreed". ALGORITHM=INSTANT, so metadata-only: no table rebuild and
 -- no long lock. lock_wait_timeout makes it fail fast rather than queue behind a long transaction.
 -- Run once on production BEFORE deploying the Go API and iznik-batch code that use them.
@@ -58,6 +59,17 @@ SET @col_exists := (
 );
 SET @ddl := IF(@col_exists = 0,
     'ALTER TABLE merges ADD COLUMN asked TIMESTAMP NULL DEFAULT NULL, ALGORITHM=INSTANT',
+    'SELECT 1');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @col_exists := (
+    SELECT COUNT(*) FROM information_schema.columns
+    WHERE table_schema = DATABASE() AND table_name = 'merges' AND column_name = 'referred'
+);
+SET @ddl := IF(@col_exists = 0,
+    'ALTER TABLE merges ADD COLUMN referred TIMESTAMP NULL DEFAULT NULL, ALGORITHM=INSTANT',
     'SELECT 1');
 PREPARE stmt FROM @ddl;
 EXECUTE stmt;

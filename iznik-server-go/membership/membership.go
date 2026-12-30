@@ -1044,6 +1044,23 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 		}
 	}
 
+	// A merge offer that one account said yes to, and that waits for a volunteer because the other
+	// can't be emailed (merge.decideOffer). The card then offers the decision.
+	type offerRow struct {
+		ID       uint64
+		User1    uint64
+		User2    uint64
+		Agreedby uint64
+	}
+	var offers []offerRow
+	db.Table("merges").Select("id, user1, user2, COALESCE(agreedby, 0) AS agreedby").
+		Where("referred IS NOT NULL AND accepted IS NULL AND rejected IS NULL AND user1 IN ? AND user2 IN ?", uidList, uidList).
+		Order("id").Scan(&offers)
+	waiting := make(map[[2]uint64]fiber.Map)
+	for _, o := range offers {
+		waiting[[2]uint64{min(o.User1, o.User2), max(o.User1, o.User2)}] = fiber.Map{"id": o.ID, "saidyes": o.Agreedby}
+	}
+
 	result := make([]fiber.Map, 0, len(rows))
 	for _, r := range rows {
 		if !hasLogins[r.User1] || !hasLogins[r.User2] {
@@ -1052,12 +1069,16 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 			continue
 		}
 
-		result = append(result, fiber.Map{
+		pair := fiber.Map{
 			"id":     r.ID,
 			"user1":  r.User1,
 			"user2":  r.User2,
 			"reason": r.Reason,
-		})
+		}
+		if offer, ok := waiting[[2]uint64{r.User1, r.User2}]; ok {
+			pair["offer"] = offer
+		}
+		result = append(result, pair)
 	}
 
 	return c.JSON(result)
