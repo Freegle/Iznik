@@ -35,12 +35,31 @@ class LoginKeyRedactorTest extends TestCase
         );
     }
 
+    public function test_the_same_links_as_the_api_hides_in_its_logs(): void
+    {
+        $key = '0123456789abcdef0123456789abcdef';
+        foreach (['k', 'jwt', 'token', 'persistent', 'sso', 'sig', 'uid', 'partner', 'key', 'edittoken', 'proof', 'secret',
+            'password', 'newpassword', 'rt', 'validatekey', 'confirmkey'] as $name) {
+            $this->assertSame(
+                "https://example.com/p?id=7&{$name}=[redacted]&src=x",
+                LoginKeyRedactor::text("https://example.com/p?id=7&{$name}={$key}&src=x"),
+            );
+        }
+        foreach (['settings/confirmmail', 'clearance/update', 'bulkoffer/update', 'one-click-unsubscribe/42'] as $path) {
+            $this->assertSame(
+                "see https://example.com/{$path}/[redacted]?src=x",
+                LoginKeyRedactor::text("see https://example.com/{$path}/{$key}?src=x"),
+            );
+        }
+    }
+
     public function test_other_text_is_left_alone(): void
     {
         foreach ([
             'somegroup@groups.ilovefreegle.org',
             'unsubscribe-somegroup@groups.ilovefreegle.org',
             'https://www.ilovefreegle.org/browse?keyword=sofa&kind=offer',
+            'https://www.ilovefreegle.org/browse?rank=3&walk=1&link=abc&sort=new',
             'OFFER: Sofa (Kendal)',
             '',
         ] as $text) {
