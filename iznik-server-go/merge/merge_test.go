@@ -77,3 +77,12 @@ func TestGenerateUIDIsRandom(t *testing.T) {
 		seen[uid] = true
 	}
 }
+
+// The same worked example is in iznik-batch's MergeOfferKeysTest: PHP makes these keys and Go
+// checks them, so the two must agree exactly.
+func TestLinkKeyWorkedExample(t *testing.T) {
+	secret := "0123456789abcdef0123456789abcdef"
+	assert.Equal(t, "ca5a18f2aef6f1c269074e34e1bfb172", LinkKey(secret, 42, "1001"))
+	assert.Equal(t, "7e68158edd72c15d2371561dfdb78d15", LinkKey(secret, 42, "1002"))
+	assert.Equal(t, "46efe27eb15321fbfc9cc31eb4fb9a80", LinkKey(secret, 42, "complete"))
+}

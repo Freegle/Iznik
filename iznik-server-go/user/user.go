@@ -3520,6 +3520,12 @@ func userOptedOutOfMerge(db *gorm.DB, id uint64) bool {
 // stranded chat rooms and wrote no log row.
 // docs/developers/reference/account-merge.md says what a merge does in plain words.
 func MergeUsersTx(db *gorm.DB, id1, id2, byuser uint64) error {
+	return MergeUsersTxClaiming(db, id1, id2, byuser, nil)
+}
+
+// MergeRefusal says why two accounts may never be merged, whichever is kept, or returns nil.
+// MergeUsersTx checks it first; a merge offer checks it at the first yes as well.
+func MergeRefusal(db *gorm.DB, id1, id2 uint64) error {
 	// TrashNothing accounts are never merged, with each other or with a Freegle account
 	// (.claude/rules/conventions.md). Only a TN id says who a TN member is, and a merge keeps one
 	// account and deletes the other with whatever it held. Two accounts of one TN member are left
@@ -3547,6 +3553,17 @@ func MergeUsersTx(db *gorm.DB, id1, id2, byuser uint64) error {
 		return fiber.NewError(fiber.StatusBadRequest, "One of these accounts has asked not to be merged.")
 	}
 
+	return nil
+}
+
+// MergeUsersTxClaiming is MergeUsersTx with claim run first inside the merge's transaction. When
+// claim returns an error nothing is merged and that error is returned. A merge offer uses it to
+// mark itself accepted in the same transaction, so two answers at once cannot both merge.
+func MergeUsersTxClaiming(db *gorm.DB, id1, id2, byuser uint64, claim func(tx *gorm.DB) error) error {
+	if err := MergeRefusal(db, id1, id2); err != nil {
+		return err
+	}
+
 	// All merge operations run inside a single transaction (V1 parity).
 	// id1 = DISCARD (source), id2 = KEEP (destination). All data moves FROM id1 TO id2.
 	tx := db.Begin()
@@ -3560,6 +3577,12 @@ func MergeUsersTx(db *gorm.DB, id1, id2, byuser uint64) error {
 			tx.Rollback()
 		}
 	}()
+
+	if claim != nil {
+		if err := claim(tx); err != nil {
+			return err
+		}
+	}
 
 	// ── SECTION A: emails, memberships ──────────────────────────────────────────
 

@@ -30,6 +30,12 @@ const (
 	// TaskEmailMerge sends merge offer emails to both users involved in a merge.
 	TaskEmailMerge = "email_merge"
 
+	// TaskEmailMergeCheck asks the other account of a merge offer whether it agrees, after the first yes.
+	TaskEmailMergeCheck = "email_merge_check"
+
+	// TaskEmailMergeDone tells a member that a merge offer has joined their two accounts.
+	TaskEmailMergeDone = "email_merge_done"
+
 	// TaskEmailVerify sends a verification email when a user adds a new email address.
 	TaskEmailVerify = "email_verify"
 

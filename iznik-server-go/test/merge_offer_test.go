@@ -1,0 +1,441 @@
+package test
+
+import (
+	json2 "encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/merge"
+	"github.com/freegle/iznik-server-go/utils"
+	"github.com/stretchr/testify/assert"
+)
+
+// accountKey is the key in the link sent to one account of an offer.
+func accountKey(mergeID uint64, uid string, account uint64) string {
+	return merge.LinkKey(uid, mergeID, strconv.FormatUint(account, 10))
+}
+
+// completeKey is the key the batch uses to finish an offer after the week.
+func completeKey(mergeID uint64, uid string) string {
+	return merge.LinkKey(uid, mergeID, "complete")
+}
+
+// answerOffer posts an answer to an offer as the /merge page does, and returns the status and body.
+func answerOffer(t *testing.T, mergeID uint64, key string, keep uint64, other uint64, action string) (int, map[string]interface{}) {
+	body := fmt.Sprintf(`{"id":"%d","uid":"%s","user1":%d,"user2":%d,"action":"%s"}`,
+		mergeID, key, keep, other, action)
+	req := httptest.NewRequest("POST", "/api/merge", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req, 60000)
+	assert.NoError(t, err)
+	// The test app answers a refusal as plain text, so the body is kept as it came too.
+	raw := rsp(resp)
+	result := map[string]interface{}{}
+	json2.Unmarshal(raw, &result)
+	result["_body"] = string(raw)
+	return resp.StatusCode, result
+}
+
+func completeOffer(t *testing.T, mergeID uint64, key string) (int, map[string]interface{}) {
+	body := fmt.Sprintf(`{"id":%d,"uid":"%s","action":"Complete"}`, mergeID, key)
+	req := httptest.NewRequest("POST", "/api/merge", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req, 60000)
+	assert.NoError(t, err)
+	var result map[string]interface{}
+	json2.Unmarshal(rsp(resp), &result)
+	return resp.StatusCode, result
+}
+
+func getOffer(t *testing.T, mergeID uint64, key string) (int, map[string]interface{}) {
+	req := httptest.NewRequest("GET", fmt.Sprintf("/api/merge?id=%d&uid=%s", mergeID, key), nil)
+	resp, _ := getApp().Test(req)
+	var result map[string]interface{}
+	json2.Unmarshal(rsp(resp), &result)
+	m, _ := result["merge"].(map[string]interface{})
+	return resp.StatusCode, m
+}
+
+type offerState struct {
+	Agreed   *string
+	Agreedby *uint64
+	Keepuser *uint64
+	Accepted *string
+	Rejected *string
+}
+
+func readOffer(mergeID uint64) offerState {
+	var s offerState
+	database.DBConn.Raw("SELECT agreed, agreedby, keepuser, accepted, rejected FROM merges WHERE id = ?", mergeID).Scan(&s)
+	return s
+}
+
+// queuedTasks returns the data of each task of this type queued for the offer.
+func queuedTasks(taskType string, mergeID uint64) []map[string]interface{} {
+	var rows []string
+	database.DBConn.Raw("SELECT data FROM background_tasks WHERE task_type = ? AND JSON_EXTRACT(data, '$.merge_id') = ? ORDER BY id",
+		taskType, mergeID).Scan(&rows)
+	out := make([]map[string]interface{}, 0, len(rows))
+	for _, r := range rows {
+		var d map[string]interface{}
+		json2.Unmarshal([]byte(r), &d)
+		out = append(out, d)
+	}
+	return out
+}
+
+func idsIn(v interface{}) []uint64 {
+	out := []uint64{}
+	list, _ := v.([]interface{})
+	for _, x := range list {
+		f, _ := x.(float64)
+		out = append(out, uint64(f))
+	}
+	return out
+}
+
+func newOffer(t *testing.T, name string) (uint64, string, uint64, uint64) {
+	prefix := uniquePrefix(name)
+	a := CreateTestUser(t, prefix+"_a", utils.SYSTEMROLE_USER)
+	b := CreateTestUser(t, prefix+"_b", utils.SYSTEMROLE_USER)
+	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
+	id, uid := createTestMerge(t, a, b, mod)
+	return id, uid, a, b
+}
+
+func TestMergeOfferFirstYesWaitsForTheOtherAccount(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferFirstYes")
+
+	status, body := answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+	assert.Equal(t, 200, status)
+	assert.Equal(t, true, body["waiting"])
+	assert.NotEmpty(t, body["mergeon"])
+
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b), "the first yes merges nothing")
+
+	s := readOffer(id)
+	assert.NotNil(t, s.Agreed)
+	assert.Nil(t, s.Accepted)
+	if assert.NotNil(t, s.Agreedby) {
+		assert.Equal(t, a, *s.Agreedby)
+	}
+	if assert.NotNil(t, s.Keepuser) {
+		assert.Equal(t, a, *s.Keepuser)
+	}
+
+	tasks := queuedTasks("email_merge_check", id)
+	if assert.Len(t, tasks, 1) {
+		assert.Equal(t, []uint64{b}, idsIn(tasks[0]["to"]), "only the other account is asked")
+		assert.Equal(t, float64(a), tasks[0]["asker"])
+	}
+}
+
+func TestMergeOfferSameAccountSayingYesAgainChangesNothing(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferYesAgain")
+	key := accountKey(id, uid, a)
+
+	_, first := answerOffer(t, id, key, a, b, "Accept")
+	before := readOffer(id)
+	status, second := answerOffer(t, id, key, b, a, "Accept")
+
+	assert.Equal(t, 200, status)
+	assert.Equal(t, first["mergeon"], second["mergeon"])
+	assert.Equal(t, true, second["waiting"])
+	after := readOffer(id)
+	assert.Equal(t, before, after, "nothing about the offer changes")
+	assert.Len(t, queuedTasks("email_merge_check", id), 1, "no second email")
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b))
+}
+
+func TestMergeOfferOtherAccountSayingYesMergesKeepingTheirChoice(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferBothYes")
+
+	answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+	status, body := answerOffer(t, id, accountKey(id, uid, b), b, a, "Accept")
+
+	assert.Equal(t, 200, status)
+	assert.Nil(t, body["waiting"])
+	assert.True(t, userExists(b), "the account the second person chose is kept")
+	assert.False(t, userExists(a))
+	assert.NotNil(t, readOffer(id).Accepted)
+
+	done := queuedTasks("email_merge_done", id)
+	if assert.Len(t, done, 1) {
+		assert.Equal(t, float64(b), done[0]["kept"])
+		assert.Contains(t, done[0]["discarded_email"], "_a@test.com")
+	}
+
+	status, _ = answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+	assert.Equal(t, 409, status)
+}
+
+// Emails sent before the keys existed carry merges.uid itself, which does not say which account
+// is answering.
+func TestMergeOfferOldLinkCountsAsOneOfTheTwo(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferOldLink")
+
+	status, body := answerOffer(t, id, uid, a, b, "Accept")
+	assert.Equal(t, 200, status)
+	assert.Equal(t, true, body["waiting"])
+	s := readOffer(id)
+	assert.NotNil(t, s.Agreed)
+	assert.Nil(t, s.Agreedby)
+
+	tasks := queuedTasks("email_merge_check", id)
+	if assert.Len(t, tasks, 1) {
+		assert.ElementsMatch(t, []uint64{a, b}, idsIn(tasks[0]["to"]), "both accounts are asked")
+		assert.Equal(t, float64(0), tasks[0]["asker"])
+	}
+
+	// A second yes from an old link changes nothing.
+	status, _ = answerOffer(t, id, uid, b, a, "Accept")
+	assert.Equal(t, 200, status)
+	assert.Equal(t, s, readOffer(id))
+
+	// A yes from a known account fills in who agreed, and does not merge.
+	status, body = answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+	assert.Equal(t, 200, status)
+	assert.Equal(t, true, body["waiting"])
+	s2 := readOffer(id)
+	assert.Equal(t, s.Agreed, s2.Agreed, "the date stays")
+	if assert.NotNil(t, s2.Agreedby) {
+		assert.Equal(t, a, *s2.Agreedby)
+	}
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b))
+	assert.Len(t, queuedTasks("email_merge_check", id), 1)
+
+	// Then the other account's yes merges.
+	status, _ = answerOffer(t, id, accountKey(id, uid, b), a, b, "Accept")
+	assert.Equal(t, 200, status)
+	assert.True(t, userExists(a))
+	assert.False(t, userExists(b))
+}
+
+func TestMergeOfferNoIsFinal(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferNo")
+
+	answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+	status, _ := answerOffer(t, id, accountKey(id, uid, b), a, b, "Reject")
+	assert.Equal(t, 200, status)
+	assert.NotNil(t, readOffer(id).Rejected)
+
+	status, body := answerOffer(t, id, accountKey(id, uid, b), b, a, "Accept")
+	assert.Equal(t, 409, status)
+	assert.Contains(t, body["_body"], "separate")
+
+	database.DBConn.Exec("UPDATE merges SET agreed = NOW() - INTERVAL 8 DAY WHERE id = ?", id)
+	status, _ = completeOffer(t, id, completeKey(id, uid))
+	assert.Equal(t, 409, status)
+
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b))
+	assert.Len(t, queuedTasks("email_merge_done", id), 0)
+}
+
+// The person who said yes can change their mind before the merge.
+func TestMergeOfferFirstPersonCanSayNoAfterYes(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferChangeMind")
+	key := accountKey(id, uid, a)
+
+	answerOffer(t, id, key, a, b, "Accept")
+	status, _ := answerOffer(t, id, key, a, b, "Reject")
+	assert.Equal(t, 200, status)
+	assert.NotNil(t, readOffer(id).Rejected)
+}
+
+func TestMergeOfferFirstYesIsRefusedForAMemberWhoOptedOut(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferOptOut")
+	database.DBConn.Exec("UPDATE users SET settings = ? WHERE id = ?", `{"canmerge":false}`, b)
+
+	status, _ := answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+	assert.Equal(t, 400, status)
+	assert.Nil(t, readOffer(id).Agreed)
+	assert.Len(t, queuedTasks("email_merge_check", id), 0)
+}
+
+func TestMergeOfferFirstYesIsRefusedForATrashNothingAccount(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferTN")
+	stampTN(b, 991093)
+
+	status, _ := answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+	assert.Equal(t, 400, status)
+	assert.Nil(t, readOffer(id).Agreed)
+}
+
+func TestMergeOfferWrongKeyIsNotFound(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferWrongKey")
+
+	status, _ := answerOffer(t, id, accountKey(id, uid, 999999999), a, b, "Accept")
+	assert.Equal(t, 404, status)
+	status, _ = answerOffer(t, id, completeKey(id, uid), a, b, "Accept")
+	assert.Equal(t, 400, status, "the batch's key cannot answer for a member")
+	status, _ = completeOffer(t, id, accountKey(id, uid, a))
+	assert.Equal(t, 404, status, "a member's key cannot complete an offer")
+	assert.Nil(t, readOffer(id).Agreed)
+}
+
+func TestMergeOfferCompleteAfterAWeekKeepsTheChosenAccount(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferComplete")
+	answerOffer(t, id, accountKey(id, uid, a), b, a, "Accept")
+
+	// Not yet a week.
+	status, _ := completeOffer(t, id, completeKey(id, uid))
+	assert.Equal(t, 409, status)
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b))
+
+	database.DBConn.Exec("UPDATE merges SET agreed = NOW() - INTERVAL 7 DAY - INTERVAL 1 MINUTE WHERE id = ?", id)
+	status, body := completeOffer(t, id, completeKey(id, uid))
+	assert.Equal(t, 200, status, fmt.Sprint(body))
+	assert.True(t, userExists(b), "the account chosen at the first yes is kept")
+	assert.False(t, userExists(a))
+	assert.NotNil(t, readOffer(id).Accepted)
+	assert.Len(t, queuedTasks("email_merge_done", id), 1)
+
+	status, _ = completeOffer(t, id, completeKey(id, uid))
+	assert.Equal(t, 409, status)
+}
+
+// An offer that can no longer be merged is closed when the batch tries to finish it, so it is
+// not tried again every hour.
+func TestMergeOfferCompleteClosesAnOfferThatCanNoLongerMerge(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferCompleteRefused")
+	answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+	database.DBConn.Exec("UPDATE users SET settings = ? WHERE id = ?", `{"canmerge":false}`, b)
+	database.DBConn.Exec("UPDATE merges SET agreed = NOW() - INTERVAL 8 DAY WHERE id = ?", id)
+
+	status, _ := completeOffer(t, id, completeKey(id, uid))
+	assert.Equal(t, 400, status)
+	assert.NotNil(t, readOffer(id).Rejected)
+	assert.Nil(t, readOffer(id).Accepted)
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b))
+}
+
+func TestMergeOfferTwoYesesAtOnceMergeOnce(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferRace")
+	answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+
+	var wg sync.WaitGroup
+	statuses := make([]int, 3)
+	for i := range statuses {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			statuses[i], _ = answerOffer(t, id, accountKey(id, uid, b), b, a, "Accept")
+		}(i)
+	}
+	wg.Wait()
+
+	ok := 0
+	for _, s := range statuses {
+		if s == 200 {
+			ok++
+		} else {
+			assert.Contains(t, []int{404, 409}, s)
+		}
+	}
+	assert.Equal(t, 1, ok, "exactly one request merges")
+	assert.Len(t, queuedTasks("email_merge_done", id), 1)
+	assert.False(t, userExists(a))
+}
+
+func TestMergeOfferTwoFirstYesesAtOnceSendOneEmail(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferRaceFirst")
+
+	var wg sync.WaitGroup
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+		}()
+	}
+	wg.Wait()
+
+	assert.Len(t, queuedTasks("email_merge_check", id), 1)
+	assert.True(t, userExists(b))
+}
+
+func TestGetMergeAnswersForTheAccountInTheLink(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferGet")
+	database.DBConn.Exec("INSERT INTO users_logins (userid, type, uid, credentials) VALUES (?, 'Native', ?, 'hashed')",
+		a, fmt.Sprintf("native-offerget-%d", a))
+	keyA := accountKey(id, uid, a)
+	keyB := accountKey(id, uid, b)
+
+	status, m := getOffer(t, id, keyA)
+	assert.Equal(t, 200, status)
+	assert.Equal(t, keyA, m["uid"], "the key it was called with, never merges.uid")
+	assert.Equal(t, float64(a), m["you"])
+	assert.Nil(t, m["agreed"])
+	assert.Nil(t, m["agreedby"])
+	assert.Nil(t, m["mergeon"])
+
+	logins := m["user1"].(map[string]interface{})["logins"].([]interface{})
+	if assert.Len(t, logins, 1) {
+		assert.Equal(t, map[string]interface{}{"type": "Native"}, logins[0], "only the type of each login")
+	}
+
+	answerOffer(t, id, keyA, a, b, "Accept")
+
+	_, m = getOffer(t, id, keyA)
+	assert.Equal(t, "you", m["agreedby"])
+	assert.NotNil(t, m["agreed"])
+	assert.NotNil(t, m["mergeon"])
+
+	_, m = getOffer(t, id, keyB)
+	assert.Equal(t, float64(b), m["you"])
+	assert.Equal(t, "other", m["agreedby"])
+
+	_, m = getOffer(t, id, uid)
+	assert.Equal(t, float64(0), m["you"], "an old link does not say which account")
+	assert.Equal(t, "unknown", m["agreedby"])
+	assert.Equal(t, uid, m["uid"])
+
+	status, _ = getOffer(t, id, completeKey(id, uid))
+	assert.Equal(t, 404, status)
+}
+
+func TestCreateMergeDoesNotReturnTheOfferSecret(t *testing.T) {
+	prefix := uniquePrefix("MergeCrtNoUID")
+	groupID := CreateTestGroup(t, prefix)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+	CreateTestMembership(t, modID, groupID, utils.ROLE_OWNER)
+	_, token := CreateTestSession(t, modID)
+	a := CreateTestUser(t, prefix+"_a", utils.SYSTEMROLE_USER)
+	b := CreateTestUser(t, prefix+"_b", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, a, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, b, groupID, utils.ROLE_MEMBER)
+
+	body := fmt.Sprintf(`{"user1":%d,"user2":%d,"email":true}`, a, b)
+	req := httptest.NewRequest("PUT", fmt.Sprintf("/api/merge?jwt=%s", token), strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	var result map[string]interface{}
+	json2.Unmarshal(rsp(resp), &result)
+	assert.NotContains(t, result, "uid")
+
+	id := uint64(result["id"].(float64))
+	tasks := queuedTasks("email_merge", id)
+	if assert.Len(t, tasks, 1) {
+		assert.NotContains(t, tasks[0], "uid", "the batch reads the secret from the offer")
+	}
+}
+
+// bothSayYes answers yes from each account in turn, which merges them keeping keep.
+func bothSayYes(t *testing.T, mergeID uint64, uid string, keep uint64, other uint64) int {
+	answerOffer(t, mergeID, accountKey(mergeID, uid, keep), keep, other, "Accept")
+	status, _ := answerOffer(t, mergeID, accountKey(mergeID, uid, other), keep, other, "Accept")
+	return status
+}

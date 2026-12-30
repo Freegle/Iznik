@@ -31,6 +31,8 @@ func TestRedactColFor(t *testing.T) {
 		{"series column on a DIFFERENT table is not redacted", "other_table", "series", false},
 		{"ordinary column on sessions is not redacted", "sessions", "id", false},
 		{"ordinary column elsewhere is not redacted", "users", "email", false},
+		{"merges.uid is redacted (each account link key is made from it)", "merges", "uid", true},
+		{"uid on another table is not redacted", "users_logins", "uid", false},
 	}
 
 	for _, c := range cases {

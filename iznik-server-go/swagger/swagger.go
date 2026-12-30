@@ -2338,22 +2338,19 @@ type membershipsResponse struct {
 // ============================================================================
 
 // swagger:route GET /merge merge getMerge
-// Get merge requests
+// Get a merge offer
 //
-// Returns pending merge requests for moderator review
-//
-// security:
-// - BearerAuth: []
+// Gets a merge offer through the link of one of its accounts (id and the key from the link as uid; no login). Says which account the link is for (you), when the first yes came (agreed), when the merge will happen if nobody says no (mergeon), who said yes (agreedby: you, other or unknown), and whether it was accepted or turned down.
 //
 // Responses:
 //
 //	200: genericResponse
-//	401: errorResponse
+//	404: errorResponse
 
 // swagger:route PUT /merge merge createMerge
-// Create merge request
+// Create a merge offer
 //
-// Creates a new merge request to combine two users
+// Creates a merge offer for two accounts and emails each account its own link. Nothing merges until the accounts answer.
 //
 // security:
 // - BearerAuth: []
@@ -2365,23 +2362,21 @@ type membershipsResponse struct {
 //	401: errorResponse
 
 // swagger:route POST /merge merge postMerge
-// Action merge request
+// Answer a merge offer
 //
-// Approves or rejects a merge request
-//
-// security:
-// - BearerAuth: []
+// Answers a merge offer from the link in the email (no login). Accept: the first yes is recorded and the other account is asked, with a week to say no; a yes from the other account merges at once. Reject: final, from either account. Complete: the batch only, a week after the first yes.
 //
 // Responses:
 //
 //	200: successResponse
 //	400: errorResponse
-//	401: errorResponse
+//	404: errorResponse
+//	409: errorResponse
 
 // swagger:route DELETE /merge merge deleteMerge
-// Delete merge request
+// Mark related accounts as dealt with
 //
-// Deletes a merge request
+// Marks two related accounts as dealt with, so they are not suggested again.
 //
 // security:
 // - BearerAuth: []
