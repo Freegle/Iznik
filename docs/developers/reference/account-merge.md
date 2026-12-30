@@ -64,7 +64,9 @@ the email was written, and what it may do: `<user id>a0-<random>` adds an addres
 `<user id>j<other account id>-<random>` may also join the two accounts. The random part is at least 12
 lower-case letters and digits. The batch
 makes it (`App\Support\EmailConfirmKey`) and `PatchSession` reads it
-(`user.ParseEmailConfirmKey`). A key lasts 7 days, and:
+(`user.ParseEmailConfirmKey`). A key lasts 7 days. A link whose key is older than that, undated or
+in an older format gets a 403 saying it is out of date, which the confirm page shows; only a key that
+matches nothing (unknown, or spent by confirming) gets ret 11. And:
 
 - **It is only good for the member who asked.** Anybody else who opens the link gets a 403 with the
   reason, which the confirm page shows. Being able to read mail at an address does not say which

@@ -148,33 +148,40 @@ func TestConfirmKeyJoinsOnlyTheAccountTheEmailNamed(t *testing.T) {
 	assert.NotNil(t, waiting)
 }
 
-// Keys made before they named the member who asked, and keys with no time on them, are refused as
-// unknown ones are, so the page offers to send a new link.
-func TestConfirmKeyThatDoesNotSayWhoAskedIsRefused(t *testing.T) {
+// A key that exists but can no longer be used (in an older format, undated, or more than 7 days old)
+// gets a 403 saying the link is out of date, so the page does not mistake it for one used already.
+// A key that matches nothing still gets ret 11.
+func TestConfirmKeyThatCanNoLongerBeUsedIsOutOfDate(t *testing.T) {
 	prefix := uniquePrefix("confirm_old")
 	member := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	_, token := CreateTestSession(t, member)
 
+	refused := func(email string) {
+		t.Helper()
+		_, key := addressHolder(email)
+		status, _, body := confirmWith(token, *key)
+		assert.Equal(t, 403, status, email)
+		assert.Contains(t, body, "out of date", email)
+		holder, waiting := addressHolder(email)
+		assert.Equal(t, uint64(0), holder, "the address was not added")
+		assert.NotNil(t, waiting)
+	}
+
 	old := prefix + "_old@test.com"
-	oldKey := utils.RandomHex(16)
-	waitingAddress(t, old, oldKey, 0)
-	status, ret, _ := confirmWith(token, oldKey)
-	assert.Equal(t, 200, status)
-	assert.Equal(t, float64(11), ret)
-	holder, _ := addressHolder(old)
-	assert.Equal(t, uint64(0), holder)
+	waitingAddress(t, old, utils.RandomHex(16), 0)
+	refused(old)
 
 	undated := prefix + "_undated@test.com"
-	undatedKey := confirmKey(member, 0)
-	waitingAddress(t, undated, undatedKey, 0)
+	waitingAddress(t, undated, confirmKey(member, 0), 0)
 	database.DBConn.Exec("UPDATE users_emails SET validatetime = NULL WHERE email = ?", undated)
-	_, ret, _ = confirmWith(token, undatedKey)
-	assert.Equal(t, float64(11), ret)
+	refused(undated)
 
 	expired := prefix + "_expired@test.com"
-	expiredKey := confirmKey(member, 0)
-	waitingAddress(t, expired, expiredKey, 0)
+	waitingAddress(t, expired, confirmKey(member, 0), 0)
 	database.DBConn.Exec("UPDATE users_emails SET validatetime = NOW() - INTERVAL 8 DAY WHERE email = ?", expired)
-	_, ret, _ = confirmWith(token, expiredKey)
-	assert.Equal(t, float64(11), ret)
+	refused(expired)
+
+	status, ret, _ := confirmWith(token, confirmKey(member, 0))
+	assert.Equal(t, 200, status)
+	assert.Equal(t, float64(11), ret, "a key that matches nothing")
 }

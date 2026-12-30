@@ -2139,9 +2139,11 @@ func PatchSession(c *fiber.Ctx) error {
 			UserID      uint64 `gorm:"column:userid"`
 			Email       string `gorm:"column:email"`
 			Validatekey string `gorm:"column:validatekey"`
+			Fresh       bool   `gorm:"column:fresh"`
 		}
 
-		// The confirm page offers to send a new link when it gets this.
+		// A key that matches no row: unknown, or spent by confirming. The confirm page offers to send a
+		// new link when it gets this, or says all is well when no address is waiting.
 		keyNotFound := func() error {
 			return c.JSON(fiber.Map{
 				"ret":    11,
@@ -2149,15 +2151,25 @@ func PatchSession(c *fiber.Ctx) error {
 			})
 		}
 
+		// The key exists but cannot be used. The page shows the message, and does not mistake this
+		// for a link that was used already.
+		outOfDate := func() error {
+			return fiber.NewError(fiber.StatusForbidden, user.MsgConfirmKeyOutOfDate)
+		}
+
 		var emails []EmailRecord
-		// SECURITY: reject keys older than 7 days so a validatekey is not an indefinitely-valid
-		// bearer credential (it can trigger an account merge below).
-		db.Table("users_emails").Select("id, userid, email, validatekey").
-			Where("validatekey = ? AND validatetime > NOW() - INTERVAL 7 DAY", *req.Key).
+		db.Table("users_emails").Select("id, userid, email, validatekey, COALESCE(validatetime > NOW() - INTERVAL 7 DAY, 0) AS fresh").
+			Where("validatekey = ?", *req.Key).
 			Scan(&emails)
 
 		if len(emails) == 0 {
 			return keyNotFound()
+		}
+
+		// SECURITY: reject keys older than 7 days, or undated, so a validatekey is not an
+		// indefinitely-valid bearer credential (it can trigger an account merge below).
+		if !emails[0].Fresh {
+			return outOfDate()
 		}
 
 		// SECURITY: the key shows that somebody can read mail at the address. It does not show that
@@ -2165,7 +2177,7 @@ func PatchSession(c *fiber.Ctx) error {
 		// and is good for nobody else.
 		key, ok := user.ParseEmailConfirmKey(emails[0].Validatekey)
 		if !ok {
-			return keyNotFound()
+			return outOfDate()
 		}
 		if key.RequesterID != myid {
 			stdlog.Printf("User %d opened an email confirmation link that user %d asked for: refused", myid, key.RequesterID)
@@ -2192,7 +2204,7 @@ func PatchSession(c *fiber.Ctx) error {
 			if !key.StillHolds(mail.UserID) {
 				stdlog.Printf("User %d opened a confirmation link for address row %d, now held by user %d rather than %d: refused", myid, mail.ID, mail.UserID, key.HolderID)
 
-				return fiber.NewError(fiber.StatusForbidden, user.MsgConfirmKeyOutOfDate)
+				return outOfDate()
 			}
 		}
 
