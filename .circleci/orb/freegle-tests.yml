@@ -176,10 +176,11 @@ executors:
 
   macos-executor:
     macos:
-      # 26.2.0 is deprecated from 2026-10-30, and on brownout days CircleCI rejects every job
-      # that asks for it ("image-brownout"), which fails the iOS builds outright. 26.6 is the
-      # newest Xcode 26 image and is not deprecated.
-      xcode: "26.6"
+      # From April 2027 the App Store takes only apps built with the iOS 27 SDK. Use a released
+      # Xcode here: App Review refuses a build made with a pre-release one, although TestFlight
+      # takes it. CircleCI's page on its macOS images gives each build number, and
+      # https://developer.apple.com/news/releases/ says which builds are released.
+      xcode: "27.3.0"
     resource_class: m4pro.medium
 
 commands:

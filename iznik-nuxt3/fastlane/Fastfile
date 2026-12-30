@@ -22,6 +22,7 @@ def dump_mem_samples(label, lines)
 end
 
 require File.expand_path('apple_agreements.rb', __dir__)
+require File.expand_path('altool_upload.rb', __dir__)
 
 platform :android do
   error do |lane, exception|
