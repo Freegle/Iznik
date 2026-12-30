@@ -324,26 +324,24 @@ class ModNotifService
         $minageFilter = $minage > 0 ? now()->subHours($minage)->format('Y-m-d H:i:s') : null;
         $earliest = now()->subDays(31)->startOfDay()->format('Y-m-d H:i:s');
 
+        $receivedBy = fn (string $member) => DB::table('memberships')
+            ->whereColumn('memberships.userid', $member)
+            ->whereIn('memberships.groupid', $modGroupIds);
+
         $query = DB::table('chat_messages')
             ->leftJoin('chat_messages_held', 'chat_messages_held.msgid', '=', 'chat_messages.id')
             ->join('chat_rooms', 'chat_rooms.id', '=', 'chat_messages.chatid')
-            // "The other party": memberships.userid = CASE WHEN chat_messages.userid = chat_rooms.user1
-            // THEN chat_rooms.user2 ELSE chat_rooms.user1 END, decomposed into its two exhaustive,
-            // mutually-exclusive branches so no CASE WHEN is needed.
-            ->join('memberships', function ($join) use ($modGroupIds) {
-                $join->where(function ($j) {
-                    $j->where(function ($j2) {
-                        $j2->on('chat_messages.userid', '=', 'chat_rooms.user1')
-                            ->on('memberships.userid', '=', 'chat_rooms.user2');
-                    })->orWhere(function ($j2) {
-                        $j2->on('chat_messages.userid', '!=', 'chat_rooms.user1')
-                            ->on('memberships.userid', '=', 'chat_rooms.user1');
-                    });
-                })->whereIn('memberships.groupid', $modGroupIds);
-            })
-            ->join('groups', function ($join) {
-                $join->on('memberships.groupid', '=', 'groups.id')
-                    ->where('groups.type', 'Freegle');
+            // The person who received the message is in one of those communities. They are user2 when user1 wrote
+            // it, and user1 otherwise. Asked as an EXISTS for each case, MySQL looks up one member at a time. As
+            // a join with an OR, it read every member of every one of the volunteer's communities.
+            ->where(function ($q) use ($receivedBy) {
+                $q->where(function ($q2) use ($receivedBy) {
+                    $q2->whereColumn('chat_messages.userid', '=', 'chat_rooms.user1')
+                        ->whereExists($receivedBy('chat_rooms.user2'));
+                })->orWhere(function ($q2) use ($receivedBy) {
+                    $q2->whereColumn('chat_messages.userid', '!=', 'chat_rooms.user1')
+                        ->whereExists($receivedBy('chat_rooms.user1'));
+                });
             })
             ->where('chat_messages.reviewrequired', 1)
             ->where('chat_messages.reviewrejected', 0)
@@ -354,7 +352,7 @@ class ModNotifService
             $query->where('chat_messages.date', '<=', $minageFilter);
         }
 
-        return (int) $query->distinct('chat_messages.id')->count('chat_messages.id');
+        return $query->count();
     }
 
     /**

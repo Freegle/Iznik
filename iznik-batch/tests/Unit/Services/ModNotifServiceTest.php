@@ -549,6 +549,54 @@ class ModNotifServiceTest extends TestCase
         $this->assertEquals(0, $count);
     }
 
+    public function test_get_chat_review_count_goes_by_who_received_the_message(): void
+    {
+        $mod = $this->createTestUser();
+        [$member, $outsider] = [$this->createTestUser(), $this->createTestUser()];
+        $groups = [$this->createTestGroup(), $this->createTestGroup()];
+        foreach ($groups as $group) {
+            $this->createMembership($mod, $group, ['role' => Membership::ROLE_MODERATOR]);
+            // In both communities, and still counted once for each message.
+            $this->createMembership($member, $group);
+        }
+        $forReview = ['reviewrequired' => 1, 'date' => now()->subHours(10)];
+
+        // Whichever side of the chat the member is on.
+        $this->createTestChatMessage($this->createTestChatRoom($outsider, $member), $outsider, $forReview);
+        $this->assertSame(1, $this->service->getChatReviewCount($mod->id, 0));
+        $other = $this->createTestUser();
+        $room = $this->createTestChatRoom($member, $other);
+        $this->createTestChatMessage($room, $other, $forReview);
+        $this->assertSame(2, $this->service->getChatReviewCount($mod->id, 0));
+
+        // The member wrote this one, to somebody who is in neither community.
+        $this->createTestChatMessage($room, $member, $forReview);
+        $this->assertSame(2, $this->service->getChatReviewCount($mod->id, 0));
+    }
+
+    public function test_get_chat_review_count_does_not_read_every_member_of_the_community(): void
+    {
+        $mod = $this->createTestUser();
+        [$member, $author] = [$this->createTestUser(), $this->createTestUser()];
+        $group = $this->createTestGroup();
+        $this->createMembership($mod, $group, ['role' => Membership::ROLE_MODERATOR]);
+        $this->createMembership($member, $group);
+        $this->createTestChatMessage($this->createTestChatRoom($author, $member), $author,
+            ['reviewrequired' => 1, 'date' => now()->subHours(10)]);
+
+        DB::statement('SET SESSION cte_max_recursion_depth = 5000');
+        $newest = (int) DB::table('users')->max('id');
+        DB::insert("INSERT INTO users (fullname, added) WITH RECURSIVE n (i) AS
+            (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000) SELECT 'Test Member', NOW() FROM n");
+        DB::insert("INSERT INTO memberships (userid, groupid, role, collection)
+            SELECT id, ?, 'Member', 'Approved' FROM users WHERE id > ?", [$group->id, $newest]);
+
+        $rowsRead = fn () => (int) collect(DB::select("SHOW SESSION STATUS LIKE 'Handler_read%'"))->sum('Value');
+        $before = $rowsRead();
+        $this->assertSame(1, $this->service->getChatReviewCount($mod->id, 0));
+        $this->assertLessThan(300, $rowsRead() - $before);
+    }
+
     // ===================================================================
     // buildHtmlSummary
     // ===================================================================
