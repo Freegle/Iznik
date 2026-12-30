@@ -447,11 +447,8 @@ class UserDataExportService
     {
         return DB::table('ratings')
             ->where('ratings.rater', $userId)
-            ->leftJoin('users_emails', function ($join) {
-                $join->on('ratings.ratee', '=', 'users_emails.userid')
-                    ->where('users_emails.preferred', '=', 1);
-            })
-            ->select('ratings.ratee', 'users_emails.email', 'ratings.rating', 'ratings.timestamp')
+            // What the member gave. The other member's email address is theirs, not part of this.
+            ->select('ratings.ratee', 'ratings.rating', 'ratings.reason', 'ratings.text', 'ratings.timestamp')
             ->orderBy('ratings.timestamp', 'asc')
             ->get()
             ->map(fn($e) => (array) $e)
