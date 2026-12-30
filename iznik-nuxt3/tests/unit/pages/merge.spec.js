@@ -35,16 +35,23 @@ vi.mock('~/api', () => ({
 
 const twoAccountsMerge = {
   id: 99,
+  uid: 'abc',
+  you: 1,
+  agreed: null,
+  mergeon: null,
+  agreedby: null,
+  accepted: null,
+  rejected: null,
   user1: {
     id: 1,
     name: 'Alice A',
-    email: 'alice@example.com',
+    email: 'a***e@example.com',
     logins: [{ type: 'Native' }],
   },
   user2: {
     id: 2,
     name: 'Alice B',
-    email: 'aliceb@example.com',
+    email: 'a****b@example.com',
     logins: [{ type: 'Google' }, { type: 'Google' }],
   },
 }
@@ -257,5 +264,154 @@ describe('pages/merge.vue', () => {
 
     expect(wrapper.text()).not.toContain('Missing parameters')
     expect(wrapper.text()).toContain("that didn't work")
+  })
+
+  function withOffer(fields) {
+    mockFetch.mockResolvedValue({
+      ...JSON.parse(JSON.stringify(twoAccountsMerge)),
+      ...fields,
+    })
+  }
+
+  const AGREED = '2026-12-30T10:00:00Z'
+  const MERGEON = '2027-01-06T10:00:00Z'
+
+  it('warns, before a yes, that whoever uses either account can use the combined one', async () => {
+    const wrapper = await mountMergePage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('only say yes if both accounts are yours')
+    expect(wrapper.text()).toContain('Yes please')
+  })
+
+  it('after a first yes, says the other account has been emailed and when it will happen', async () => {
+    mockAccept.mockResolvedValueOnce({
+      ret: 0,
+      status: 'Success',
+      waiting: true,
+      mergeon: MERGEON,
+    })
+    const wrapper = await mountMergePage()
+    await flushPromises()
+    await pressCombine(wrapper)
+
+    expect(wrapper.text()).toContain('emailed your other account')
+    expect(wrapper.text()).toContain('a****b@example.com')
+    expect(wrapper.text()).toContain('Wednesday 6 January')
+    expect(wrapper.text()).not.toContain("We've merged your accounts")
+    expect(wrapper.text()).toContain('No, keep them separate')
+  })
+
+  it('treats an answer with no waiting field as merged, as the older server sends', async () => {
+    mockAccept.mockResolvedValueOnce({ ret: 0, status: 'Success' })
+    const wrapper = await mountMergePage()
+    await flushPromises()
+    await pressCombine(wrapper)
+
+    expect(wrapper.text()).toContain("We've merged your accounts")
+    expect(wrapper.text()).not.toContain('emailed your other account')
+  })
+
+  it('shows, on a return visit after saying yes, the date and a way to say no', async () => {
+    withOffer({ agreed: AGREED, mergeon: MERGEON, agreedby: 'you' })
+    const wrapper = await mountMergePage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('You have said yes')
+    expect(wrapper.text()).toContain('Wednesday 6 January')
+    expect(wrapper.text()).not.toContain('Yes please')
+
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'No, keep them separate')
+      .trigger('click')
+    await flushPromises()
+
+    expect(mockReject).toHaveBeenCalled()
+    expect(wrapper.text()).toContain("we'll keep them separate")
+  })
+
+  it('when the other account said yes, names it and offers to combine them now', async () => {
+    withOffer({ agreed: AGREED, mergeon: MERGEON, agreedby: 'other' })
+    const wrapper = await mountMergePage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Somebody using Alice B')
+    expect(wrapper.text()).toContain('a****b@example.com')
+    expect(wrapper.text()).toContain('Wednesday 6 January')
+    expect(wrapper.text()).toContain('No, keep them separate')
+
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Combine them now')
+      .trigger('click')
+    await wrapper.find('select').setValue('2')
+    await wrapper.find('.spin-button').trigger('click')
+    await flushPromises()
+
+    expect(mockAccept).toHaveBeenCalledWith({
+      id: '99',
+      uid: 'abc',
+      user1: 2,
+      user2: 1,
+    })
+    expect(wrapper.text()).toContain("We've merged your accounts")
+  })
+
+  it('when we do not know which account said yes, does not claim to', async () => {
+    withOffer({ you: 0, agreed: AGREED, mergeon: MERGEON, agreedby: 'unknown' })
+    const wrapper = await mountMergePage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('One of these accounts has said yes')
+    expect(wrapper.text()).toContain('Wednesday 6 January')
+    expect(wrapper.text()).toContain('No, keep them separate')
+    expect(wrapper.text()).not.toContain('Somebody using')
+  })
+
+  it('shows an offer that was turned down, with nothing to press', async () => {
+    withOffer({ rejected: AGREED })
+    const wrapper = await mountMergePage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('stay separate')
+    expect(wrapper.text()).not.toContain('Yes please')
+    expect(wrapper.text()).not.toContain('Combine them now')
+  })
+
+  it('shows an offer that has already been combined, with nothing to press', async () => {
+    withOffer({ agreed: AGREED, accepted: AGREED, agreedby: 'other' })
+    const wrapper = await mountMergePage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('already combined')
+    expect(wrapper.text()).not.toContain('Yes please')
+    expect(wrapper.text()).not.toContain('Combine them now')
+  })
+
+  it('says the offer was turned down when a yes comes after a no', async () => {
+    mockAccept.mockRejectedValueOnce(
+      refusal(
+        409,
+        'This offer was turned down, so the accounts will stay separate.'
+      )
+    )
+    const wrapper = await mountMergePage()
+    await flushPromises()
+    await pressCombine(wrapper)
+
+    expect(wrapper.text()).toContain('stay separate')
+    expect(wrapper.text()).not.toContain('already combined')
+    expect(wrapper.text()).not.toContain("We've merged your accounts")
+  })
+
+  it('says so when the request fails with no answer at all', async () => {
+    mockAccept.mockRejectedValueOnce(new Error('Network Error'))
+    const wrapper = await mountMergePage()
+    await flushPromises()
+    await pressCombine(wrapper)
+
+    expect(wrapper.text()).toContain("that didn't work")
+    expect(wrapper.text()).not.toContain('emailed your other account')
   })
 })

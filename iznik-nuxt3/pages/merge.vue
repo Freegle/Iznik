@@ -17,15 +17,35 @@
         <ul>
           <li>
             <!-- eslint-disable-next-line-->
-              <strong>{{ merge.user1.name }} <span v-if="merge.user1.email">({{ merge.user1.email }})</span></strong> You have signed in to this with {{ u1logins }}.
+            <strong
+              >{{ merge.user1.name }}
+              <span v-if="merge.user1.email"
+                >({{ merge.user1.email }})</span
+              ></strong
+            >
+            You have signed in to this with {{ u1logins }}.
           </li>
           <li>
             <!-- eslint-disable-next-line-->
-              <strong>{{ merge.user2.name }} <span v-if="merge.user2.email">({{ merge.user2.email }})</span></strong> You have signed in to this with {{ u2logins }}.
+            <strong
+              >{{ merge.user2.name }}
+              <span v-if="merge.user2.email"
+                >({{ merge.user2.email }})</span
+              ></strong
+            >
+            You have signed in to this with {{ u2logins }}.
           </li>
         </ul>
-        <NoticeMessage v-if="alreadyCombined" variant="info" class="mb-2">
+        <NoticeMessage v-if="isCombined" variant="info" class="mb-2">
           These accounts are already combined, so there is nothing more to do.
+        </NoticeMessage>
+        <NoticeMessage v-else-if="isTurnedDown" variant="info" class="mb-2">
+          <span v-if="rejected">
+            Ok, we'll keep them separate. Thanks for letting us know.
+          </span>
+          <span v-else>
+            Somebody has said no to this, so these accounts will stay separate.
+          </span>
         </NoticeMessage>
         <NoticeMessage v-else-if="refusedReason" variant="danger" class="mb-2">
           <p>Sorry, we can't do that. {{ refusedReason }}</p>
@@ -40,29 +60,85 @@
             <SupportLink />.
           </p>
         </NoticeMessage>
-        <div v-if="rejected">
-          <NoticeMessage variant="info" class="mb-2">
-            Ok, we'll keep them separate. Thanks for letting us know.
-          </NoticeMessage>
+        <div v-if="isCombined || isTurnedDown">
           <p>You can close this page now, or:</p>
           <b-button size="lg" to="/" variant="primary" class="mb-2">
             Continue
           </b-button>
         </div>
         <div v-else-if="!merging">
-          <p>This can cause you to miss messages.</p>
-          <p>Would you like to combine them into a single account?</p>
+          <div v-if="state === 'you'">
+            <NoticeMessage variant="info" class="mb-2">
+              <p>
+                You have said yes. We have emailed your other account
+                <span v-if="otherEmail">({{ otherEmail }})</span> to check.
+              </p>
+              <p class="mb-0">
+                If they say yes, we will combine the accounts straight away. If
+                we hear nothing, we will do it on {{ mergeOnDay }}.
+              </p>
+            </NoticeMessage>
+            <p>If you have changed your mind, you can still say no.</p>
+          </div>
+          <div v-else-if="state === 'other'">
+            <p>
+              Somebody using <strong>{{ askerName }}</strong>
+              <span v-if="askerEmail">({{ askerEmail }})</span> has asked us to
+              combine it with this account.
+            </p>
+            <p>
+              If both accounts are yours, you need do nothing, and we will
+              combine them on {{ mergeOnDay }}. Or you can do it now.
+            </p>
+            <p>
+              If they are not both yours, say no and we will leave them alone.
+              Whoever uses either account will be able to use the combined one,
+              and we cannot easily undo it.
+            </p>
+          </div>
+          <div v-else-if="state === 'unknown'">
+            <p>
+              One of these accounts has said yes to combining them. If we hear
+              nothing more, we will combine them on {{ mergeOnDay }}.
+            </p>
+            <p>
+              If they are not both yours, say no and we will leave them alone.
+            </p>
+          </div>
+          <div v-else>
+            <p>This can cause you to miss messages.</p>
+            <p>Would you like to combine them into a single account?</p>
+            <p>
+              Please only say yes if both accounts are yours, because whoever
+              uses either one will be able to use the combined account.
+            </p>
+          </div>
           <div class="d-flex justify-content-between mb-2">
-            <b-button variant="primary" @click="mergeit"> Yes please </b-button>
-            <b-button variant="warning" @click="reject"> No thanks </b-button>
+            <b-button
+              v-if="state === 'none'"
+              variant="primary"
+              @click="mergeit"
+            >
+              Yes please
+            </b-button>
+            <b-button
+              v-else-if="state === 'other'"
+              variant="primary"
+              @click="mergeit"
+            >
+              Combine them now
+            </b-button>
+            <b-button v-if="state === 'none'" variant="warning" @click="reject">
+              No thanks
+            </b-button>
+            <b-button v-else variant="warning" @click="reject">
+              No, keep them separate
+            </b-button>
           </div>
         </div>
         <div v-else>
           <hr />
-          <p>
-            Ok, let's merge them. We need to know which email address you
-            prefer.
-          </p>
+          <p>Ok. We need to know which email address you prefer.</p>
           <p>This is my main email address:</p>
           <b-form-select v-model="preferred" class="mt-1 mb-1">
             <option :value="null">-- Please choose --</option>
@@ -86,7 +162,7 @@
             <p>
               We've merged your accounts. Please check your name in
               <!-- eslint-disable-next-line-->
-                <nuxt-link to="/settings">Settings</nuxt-link>
+              <nuxt-link to="/settings">Settings</nuxt-link>
               to make sure it's what you want it to be.
             </p>
             <p>You can close this page now, or:</p>
@@ -99,7 +175,9 @@
             If you have problems or questions, please contact our support
             volunteers at
             <!-- eslint-disable-next-line -->
-              <ExternalLink href="mailto:geeks@ilovefreegle.org">geeks@ilovefreegle.org</ExternalLink>
+            <ExternalLink href="mailto:geeks@ilovefreegle.org"
+              >geeks@ilovefreegle.org</ExternalLink
+            >
             >
           </p>
         </div>
@@ -119,6 +197,7 @@ import SpinButton from '~/components/SpinButton'
 import NoticeMessage from '~/components/NoticeMessage'
 import Api from '~/api'
 import SupportLink from '~/components/SupportLink'
+import dayjs from 'dayjs'
 
 const ExternalLink = defineAsyncComponent(
   () => import('~/components/ExternalLink')
@@ -141,6 +220,14 @@ const failed = ref(false)
 const refusedReason = ref(null)
 // The offer was accepted before (409): the accounts are one already.
 const alreadyCombined = ref(false)
+// The offer was turned down before (409): the accounts stay separate.
+const turnedDown = ref(false)
+// Our own yes was recorded, and the server is waiting for the other account.
+const saidYes = ref(false)
+const saidYesMergeon = ref(null)
+
+const MSG_TURNED_DOWN =
+  'This offer was turned down, so the accounts will stay separate.'
 
 // Server replies worded for developers, not members. These fall back to the general message.
 const DEVELOPER_WORDING = [
@@ -158,7 +245,12 @@ const DEVELOPER_WORDING = [
 function noteFailure(e) {
   const status = e?.response?.status
   const message = e?.response?.data?.message
-  if (status === 409) {
+  if (status === 409 && message === MSG_TURNED_DOWN) {
+    turnedDown.value = true
+  } else if (
+    status === 409 &&
+    (!message || message === 'This merge has already been accepted')
+  ) {
     alreadyCombined.value = true
   } else if (
     status >= 400 &&
@@ -176,6 +268,7 @@ function clearFailure() {
   failed.value = false
   refusedReason.value = null
   alreadyCombined.value = false
+  turnedDown.value = false
 }
 
 // Initial fetch of merge data
@@ -225,6 +318,42 @@ const u2logins = computed(() => {
   return merge.value ? logins(merge.value.user2) : ''
 })
 
+const isCombined = computed(
+  () =>
+    alreadyCombined.value || (!!merge.value?.accepted && !mergeComplete.value)
+)
+
+const isTurnedDown = computed(
+  () => rejected.value || turnedDown.value || !!merge.value?.rejected
+)
+
+// Who has said yes so far: 'none', 'you', 'other' or 'unknown'. Which account this is comes from
+// the link alone (merge.you), never from who is signed in.
+const state = computed(() => {
+  if (saidYes.value) {
+    return 'you'
+  }
+  return merge.value?.agreed ? merge.value.agreedby || 'unknown' : 'none'
+})
+
+// The account that is not this link's. An old link does not say which it is.
+function otherUser() {
+  const m = merge.value
+  if (!m?.you) {
+    return null
+  }
+  return m.you === m.user1.id ? m.user2 : m.user1
+}
+
+const otherEmail = computed(() => otherUser()?.email)
+const askerName = computed(() => otherUser()?.name)
+const askerEmail = computed(() => otherUser()?.email)
+
+const mergeOnDay = computed(() => {
+  const when = saidYesMergeon.value || merge.value?.mergeon
+  return when ? dayjs(when).format('dddd D MMMM') : 'in a week'
+})
+
 function mergeit() {
   merging.value = true
 }
@@ -250,7 +379,7 @@ async function combine(callback) {
   clearFailure()
 
   try {
-    await api.merge.accept({
+    const ret = await api.merge.accept({
       id,
       uid,
       user1: preferred.value,
@@ -260,7 +389,15 @@ async function combine(callback) {
           : merge.value.user1.id,
     })
 
-    mergeComplete.value = true
+    if (ret?.waiting) {
+      // The first yes. Nothing is merged until the other account agrees or the week runs out. An
+      // older server answers without "waiting", and there a yes merges at once.
+      saidYes.value = true
+      saidYesMergeon.value = ret.mergeon
+      merging.value = false
+    } else {
+      mergeComplete.value = true
+    }
   } catch (e) {
     noteFailure(e)
   }
