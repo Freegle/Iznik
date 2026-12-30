@@ -185,3 +185,74 @@ func TestConfirmKeyThatCanNoLongerBeUsedIsOutOfDate(t *testing.T) {
 	assert.Equal(t, 200, status)
 	assert.Equal(t, float64(11), ret, "a key that matches nothing")
 }
+
+// moveKey makes a key whose email said the address would only move to the member who asked.
+func moveKey(requester, holder uint64) string {
+	start := fmt.Sprintf("%da%d-", requester, holder)
+	return start + utils.RandomHex(16)[:32-len(start)]
+}
+
+func systemRoleOf(id uint64) string {
+	var role string
+	database.DBConn.Raw("SELECT systemrole FROM users WHERE id = ?", id).Scan(&role)
+	return role
+}
+
+// A key whose email said the address would only move moves it, and joins nothing.
+func TestConfirmKeyThatOnlyMovesJoinsNothing(t *testing.T) {
+	prefix := uniquePrefix("confirm_move")
+	asked := CreateTestUser(t, prefix+"_asked", utils.SYSTEMROLE_USER)
+	_, askedToken := CreateTestSession(t, asked)
+	holder := CreateTestUser(t, prefix+"_holder", utils.SYSTEMROLE_USER)
+
+	address := prefix + "_moving@test.com"
+	key := moveKey(asked, holder)
+	waitingAddress(t, address, key, holder)
+
+	status, ret, _ := confirmWith(askedToken, key)
+	assert.Equal(t, 200, status)
+	assert.Equal(t, float64(0), ret)
+	assert.True(t, userExists(holder), "nothing was joined")
+	has, waiting := addressHolder(address)
+	assert.Equal(t, asked, has, "the address moved")
+	assert.Nil(t, waiting, "the key is spent")
+}
+
+// Confirming an address never joins in an account with a higher system role than the member who
+// asked, even with a key that says it may (as one written before this rule would). The address
+// moves, as it does for any two accounts that may not be joined.
+func TestConfirmKeyDoesNotJoinAnAccountWithAHigherSystemRole(t *testing.T) {
+	for _, c := range []struct{ mine, theirs string }{
+		{utils.SYSTEMROLE_USER, utils.SYSTEMROLE_MODERATOR},
+		{utils.SYSTEMROLE_MODERATOR, utils.SYSTEMROLE_SUPPORT},
+		{utils.SYSTEMROLE_SUPPORT, utils.SYSTEMROLE_ADMIN},
+	} {
+		prefix := uniquePrefix("confirm_role")
+		asked := CreateTestUser(t, prefix+"_asked", c.mine)
+		_, askedToken := CreateTestSession(t, asked)
+		holder := CreateTestUser(t, prefix+"_holder", c.theirs)
+
+		address := prefix + "_staff@test.com"
+		key := confirmKey(asked, holder)
+		waitingAddress(t, address, key, holder)
+
+		status, ret, _ := confirmWith(askedToken, key)
+		assert.Equal(t, 200, status, "%s asking about %s", c.mine, c.theirs)
+		assert.Equal(t, float64(0), ret)
+		assert.True(t, userExists(holder), "%s was not joined into %s", c.theirs, c.mine)
+		assert.Equal(t, c.mine, systemRoleOf(asked), "no higher system role was gained")
+	}
+
+	// The same system role may be joined.
+	prefix := uniquePrefix("confirm_same")
+	asked := CreateTestUser(t, prefix+"_asked", utils.SYSTEMROLE_SUPPORT)
+	_, askedToken := CreateTestSession(t, asked)
+	holder := CreateTestUser(t, prefix+"_holder", utils.SYSTEMROLE_SUPPORT)
+	address := prefix + "_same@test.com"
+	key := confirmKey(asked, holder)
+	waitingAddress(t, address, key, holder)
+
+	status, _, _ := confirmWith(askedToken, key)
+	assert.Equal(t, 200, status)
+	assert.False(t, userExists(holder), "joined")
+}

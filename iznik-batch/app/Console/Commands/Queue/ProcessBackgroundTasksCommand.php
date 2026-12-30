@@ -1512,18 +1512,18 @@ class ProcessBackgroundTasksCommand extends Command
         $holder = $row && $row->userid && (int) $row->userid !== $userId ? User::find($row->userid) : null;
         $onAnotherAccount = $holder !== null;
         $holderId = $onAnotherAccount ? (int) $holder->id : 0;
-        $joins = $onAnotherAccount && app(MergeOfferRules::class)->accountsRefusal($holderId, $userId) === null;
+        $joins = $onAnotherAccount && app(MergeOfferRules::class)->accountsRefusal($holderId, $userId, $userId) === null;
 
         // Send the same key again if this member was given one for this in the last 600s, so that the
         // links in both emails work.
         $key = $row && $row->validatekey
-            && EmailConfirmKey::isFor($row->validatekey, $userId, $holderId)
+            && EmailConfirmKey::isFor($row->validatekey, $userId, $holderId, $joins)
             && $row->validatetime !== null
             && Carbon::parse($row->validatetime)->gt(now()->subSeconds(600))
             ? $row->validatekey : null;
 
         if ($key === null) {
-            $key = EmailConfirmKey::make($userId, $holderId);
+            $key = EmailConfirmKey::make($userId, $holderId, $joins);
 
             if ($row) {
                 DB::table('users_emails')->where('id', $row->id)->update(['validatekey' => $key, 'validatetime' => now()]);

@@ -2139,7 +2139,12 @@ func PatchSession(c *fiber.Ctx) error {
 		}
 
 		for _, mail := range emails {
-			if mail.UserID != 0 && mail.UserID != myid {
+			if mail.UserID != 0 && mail.UserID != myid && !(key.MayJoin && user.MayJoinByConfirm(myid, mail.UserID)) {
+				// The email said the address would only move, or the other account has a higher
+				// system role than this one, which a join would give this member. The address
+				// moves below and nothing is joined, as when two accounts may not be merged.
+				stdlog.Printf("User %d confirmed address row %d, held by user %d: moved without joining", myid, mail.ID, mail.UserID)
+			} else if mail.UserID != 0 && mail.UserID != myid {
 				// The member asked for this from here, and the mailbox of the other account has
 				// agreed to it, so both are theirs. Merge the other account into this
 				// one through the same function the moderator merge uses, so
