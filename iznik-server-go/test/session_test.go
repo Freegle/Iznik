@@ -1176,8 +1176,8 @@ func TestPatchSessionConfirmEmailKey(t *testing.T) {
 	// Insert an unvalidated email with a known validatekey.
 	testEmail := prefix + "_verify@test.com"
 	canon := strings.ToLower(strings.ReplaceAll(testEmail, ".", ""))
-	validateKey := prefix[:24] // validatekey column is varchar(32)
-	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, userid) VALUES (?, ?, ?, ?, NULL)",
+	validateKey := confirmKey(userID, false)
+	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, validatetime, userid) VALUES (?, ?, ?, ?, NOW(), NULL)",
 		testEmail, canon, reverseString(canon), validateKey)
 
 	// Confirm the email via PATCH /session with key.
@@ -1225,8 +1225,8 @@ func TestPatchSessionConfirmEmailClearsBounce(t *testing.T) {
 	// The member is suspended for bouncing, and the address carries a bounce stamp.
 	testEmail := prefix + "_verify@test.com"
 	canon := strings.ToLower(strings.ReplaceAll(testEmail, ".", ""))
-	validateKey := prefix[:24]
-	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, userid, bounced) VALUES (?, ?, ?, ?, ?, NOW())",
+	validateKey := confirmKey(userID, false)
+	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, validatetime, userid, bounced) VALUES (?, ?, ?, ?, NOW(), ?, NOW())",
 		testEmail, canon, reverseString(canon), validateKey, userID)
 	db.Exec("UPDATE users SET bouncing = 1 WHERE id = ?", userID)
 
@@ -1289,8 +1289,8 @@ func TestPatchSessionConfirmEmailMergesUser(t *testing.T) {
 	// Create an email owned by user2 with a validatekey.
 	testEmail := prefix + "_merge@test.com"
 	canon := strings.ToLower(strings.ReplaceAll(testEmail, ".", ""))
-	validateKey := prefix[:24] // validatekey column is varchar(32)
-	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, userid) VALUES (?, ?, ?, ?, ?)",
+	validateKey := confirmKey(userID1, true)
+	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, validatetime, userid) VALUES (?, ?, ?, ?, NOW(), ?)",
 		testEmail, canon, reverseString(canon), validateKey, userID2)
 
 	// User1 confirms ownership of user2's email.
@@ -1372,9 +1372,9 @@ func TestPatchSessionConfirmEmailLeavesATrashNothingAddressWhereItIs(t *testing.
 	stampTN(tn, 991101)
 
 	tnEmail := prefix + "-g3@user.trashnothing.com"
-	validateKey := prefix[:24] // validatekey column is varchar(32)
+	validateKey := confirmKey(freegler, true)
 	db.Exec("UPDATE users_emails SET preferred = 0 WHERE userid = ?", tn)
-	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, userid, preferred) VALUES (?, ?, ?, ?, ?, 1)",
+	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, validatetime, userid, preferred) VALUES (?, ?, ?, ?, NOW(), ?, 1)",
 		tnEmail, user.CanonicalizePartnerEmail(tnEmail), reverseString(user.CanonicalizePartnerEmail(tnEmail)), validateKey, tn)
 	t.Cleanup(func() { db.Exec("DELETE FROM users_emails WHERE email = ?", tnEmail) })
 
@@ -1478,8 +1478,8 @@ func TestPatchSessionConfirmEmailMergeConsolidatesChatRooms(t *testing.T) {
 	// The loser owns an email with a validatekey; the survivor confirms it.
 	testEmail := prefix + "_rooms@test.com"
 	canon := strings.ToLower(strings.ReplaceAll(testEmail, ".", ""))
-	validateKey := prefix[:24]
-	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, userid) VALUES (?, ?, ?, ?, ?)",
+	validateKey := confirmKey(survivor, true)
+	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, validatetime, userid) VALUES (?, ?, ?, ?, NOW(), ?)",
 		testEmail, canon, reverseString(canon), validateKey, loser)
 	t.Cleanup(func() { db.Exec("DELETE FROM users_emails WHERE email = ?", testEmail) })
 

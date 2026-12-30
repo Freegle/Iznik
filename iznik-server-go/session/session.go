@@ -2116,24 +2116,42 @@ func PatchSession(c *fiber.Ctx) error {
 	// PHP User::confirmEmail() implementation.
 	if req.Key != nil && *req.Key != "" {
 		type EmailRecord struct {
-			ID     uint64 `gorm:"column:id"`
-			UserID uint64 `gorm:"column:userid"`
-			Email  string `gorm:"column:email"`
+			ID          uint64 `gorm:"column:id"`
+			UserID      uint64 `gorm:"column:userid"`
+			Email       string `gorm:"column:email"`
+			Validatekey string `gorm:"column:validatekey"`
 		}
 
-		var emails []EmailRecord
-		// SECURITY: reject keys older than 7 days so a validatekey is not an indefinitely-valid
-		// bearer credential (it can trigger an account merge below). NULL validatetime (legacy rows
-		// predating this) stays accepted for compatibility; new keys always set it.
-		db.Table("users_emails").Select("id, userid, email").
-			Where("validatekey = ? AND (validatetime IS NULL OR validatetime > NOW() - INTERVAL 7 DAY)", *req.Key).
-			Scan(&emails)
-
-		if len(emails) == 0 {
+		// The confirm page offers to send a new link when it gets this.
+		keyNotFound := func() error {
 			return c.JSON(fiber.Map{
 				"ret":    11,
 				"status": "Validation key not found",
 			})
+		}
+
+		var emails []EmailRecord
+		// SECURITY: reject keys older than 7 days so a validatekey is not an indefinitely-valid
+		// bearer credential (it can trigger an account merge below).
+		db.Table("users_emails").Select("id, userid, email, validatekey").
+			Where("validatekey = ? AND validatetime > NOW() - INTERVAL 7 DAY", *req.Key).
+			Scan(&emails)
+
+		if len(emails) == 0 {
+			return keyNotFound()
+		}
+
+		// SECURITY: the key shows that somebody can read mail at the address. It does not show that
+		// the member signed in here is the one who asked to add it, so the key says who that was
+		// and is good for nobody else.
+		key, ok := user.ParseEmailConfirmKey(emails[0].Validatekey)
+		if !ok {
+			return keyNotFound()
+		}
+		if key.RequesterID != myid {
+			stdlog.Printf("User %d opened an email confirmation link that user %d asked for: refused", myid, key.RequesterID)
+
+			return fiber.NewError(fiber.StatusForbidden, user.MsgConfirmKeyOtherAccount)
 		}
 
 		// A TrashNothing address belongs to the account holding the TN id TrashNothing names for
@@ -2150,8 +2168,15 @@ func PatchSession(c *fiber.Ctx) error {
 
 		for _, mail := range emails {
 			if mail.UserID != 0 && mail.UserID != myid {
-				// The address belongs to another account, so the member has
-				// proved both are theirs. Merge the other account into this
+				// SECURITY: another account has the address. The email says so when that is known
+				// as it is sent, and has no login in its link. If the address has gone to another
+				// account since, whoever has it now was told nothing, so a new link is needed.
+				if !key.MayJoin {
+					return keyNotFound()
+				}
+
+				// The member asked for this from here, and the mailbox of the other account has
+				// agreed to it, so both are theirs. Merge the other account into this
 				// one through the same function the moderator merge uses, so
 				// it moves the same tables, deletes the other account and
 				// writes the same two "Merged" log rows, with the member as
