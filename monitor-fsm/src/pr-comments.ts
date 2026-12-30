@@ -19,8 +19,17 @@ export interface PrComment { author: string; kind: 'comment' | 'review' | 'line'
 
 export async function writerComments(pr: number, gh: GhRunner = defaultGh): Promise<PrComment[]> {
   if (!Number.isInteger(pr) || pr <= 0) throw new Error('pull request number required')
+  // GitHub gives 100 a page, oldest first, so every page is read to reach the newest.
   const list = async (path: string) => {
-    try { return JSON.parse(await gh(['api', `${path}?per_page=100`])) as any[] } catch { return [] }
+    const out: any[] = []
+    for (let page = 1; page <= 100; page++) {
+      let got: any[]
+      try { got = JSON.parse(await gh(['api', `${path}?per_page=100&page=${page}`])) } catch { break }
+      if (!Array.isArray(got)) break
+      out.push(...got)
+      if (got.length < 100) break
+    }
+    return out
   }
   const all: PrComment[] = [
     ...(await list(`repos/${REPO}/issues/${pr}/comments`)).map((c) => ({ author: c?.user?.login, kind: 'comment' as const, body: c?.body ?? '', at: c?.created_at ?? '' })),
@@ -33,7 +42,7 @@ export async function writerComments(pr: number, gh: GhRunner = defaultGh): Prom
     let ok = false
     try {
       const p = JSON.parse(await gh(['api', `repos/${REPO}/collaborators/${encodeURIComponent(login)}/permission`]))
-      ok = p?.permission === 'admin' || p?.permission === 'write'
+      ok = ['admin', 'maintain', 'write'].includes(p?.permission)
     } catch { /* not a collaborator */ }
     canWrite.set(login, ok)
   }
