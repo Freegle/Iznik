@@ -45,6 +45,13 @@ func assertQueuedWithoutLoginLink(t *testing.T, taskType string, userID uint64) 
 	assert.NotContains(t, data, "k=")
 }
 
+// giveLinkKey stores a login link key for the user, as the batch does when it sends a login link.
+func giveLinkKey(userID uint64) string {
+	key := utils.RandomHex(16)
+	database.DBConn.Exec("INSERT INTO users_logins (userid, type, uid, credentials) VALUES (?, 'Link', ?, ?)", userID, userID, key)
+	return key
+}
+
 func keysOf(m map[string]interface{}) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -842,21 +849,7 @@ func TestLoginLinkKey(t *testing.T) {
 	prefix := uniquePrefix("login_link")
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 
-	// Use the LostPassword flow to create a Link login key.
-	email := fmt.Sprintf("%s@test.com", prefix)
-	lpBody, _ := json.Marshal(map[string]interface{}{
-		"action": "LostPassword",
-		"email":  email,
-	})
-	lpReq := httptest.NewRequest("POST", "/api/session", bytes.NewReader(lpBody))
-	lpReq.Header.Set("Content-Type", "application/json")
-	getApp().Test(lpReq)
-
-	// Get the link key from DB.
-	db := database.DBConn
-	var linkKey string
-	db.Raw("SELECT credentials FROM users_logins WHERE userid = ? AND type = 'Link' LIMIT 1", userID).Scan(&linkKey)
-	assert.NotEmpty(t, linkKey, "Link key should have been created")
+	linkKey := giveLinkKey(userID)
 
 	// Login using u + k.
 	body, _ := json.Marshal(map[string]interface{}{
@@ -4521,17 +4514,7 @@ func TestLoginLinkWritesLoginLog(t *testing.T) {
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	db := database.DBConn
 
-	lpBody, _ := json.Marshal(map[string]interface{}{
-		"action": "LostPassword",
-		"email":  fmt.Sprintf("%s@test.com", prefix),
-	})
-	lpReq := httptest.NewRequest("POST", "/api/session", bytes.NewReader(lpBody))
-	lpReq.Header.Set("Content-Type", "application/json")
-	getApp().Test(lpReq)
-
-	var linkKey string
-	db.Raw("SELECT credentials FROM users_logins WHERE userid = ? AND type = 'Link' LIMIT 1", userID).Scan(&linkKey)
-	assert.NotEmpty(t, linkKey)
+	linkKey := giveLinkKey(userID)
 
 	body, _ := json.Marshal(map[string]interface{}{"u": userID, "k": linkKey})
 	req := httptest.NewRequest("POST", "/api/session", bytes.NewReader(body))
