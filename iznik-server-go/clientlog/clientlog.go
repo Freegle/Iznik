@@ -8,6 +8,7 @@ import (
 
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/user"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -135,50 +136,58 @@ func ReceiveClientLogs(c *fiber.Ctx) error {
 	sessionID := c.Get("X-Session-ID")
 
 	// Process each log entry asynchronously.
+	logs := req.Logs
 	inflight.Add(1)
-	go func() {
+	utils.SafeGo("clientlog", func() {
 		defer inflight.Done()
-		for _, rawLog := range req.Logs {
-			// Parse into a generic map to preserve all fields.
-			var logData map[string]interface{}
-			if err := json.Unmarshal(rawLog, &logData); err != nil {
-				continue
-			}
-
-			// Override trace/session from headers if present.
-			if traceID != "" {
-				logData["trace_id"] = traceID
-			}
-			if sessionID != "" {
-				logData["session_id"] = sessionID
-			}
-
-			// Add user ID if available.
-			if userId != nil {
-				logData["user_id"] = *userId
-			}
-
-			// Always record the client IP.
-			if clientIP != "" {
-				logData["client_ip"] = clientIP
-			}
-
-			// Determine level for labels.
-			level := "info"
-			if l, ok := logData["level"].(string); ok && l != "" {
-				level = l
-			}
-
-			// Determine event type for labels.
-			eventType := "log"
-			if et, ok := logData["event_type"].(string); ok && et != "" {
-				eventType = et
-			}
-
-			// Log to Loki with client source.
-			loki.LogClientEntry(level, eventType, logData)
-		}
-	}()
+		processLogs(loki, logs, traceID, sessionID, userId, clientIP)
+	})
 
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// processLogs writes each entry that is a JSON object to Loki, with the trace,
+// session, user and address added. Anything else is skipped.
+func processLogs(loki *misc.LokiClient, logs []json.RawMessage, traceID string, sessionID string, userId *uint64, clientIP string) {
+	for _, rawLog := range logs {
+		// Parse into a generic map to preserve all fields.
+		var logData map[string]interface{}
+		if err := json.Unmarshal(rawLog, &logData); err != nil || logData == nil {
+			// A JSON null decodes to a nil map with no error; skip it with anything else that is not an object.
+			continue
+		}
+
+		// Override trace/session from headers if present.
+		if traceID != "" {
+			logData["trace_id"] = traceID
+		}
+		if sessionID != "" {
+			logData["session_id"] = sessionID
+		}
+
+		// Add user ID if available.
+		if userId != nil {
+			logData["user_id"] = *userId
+		}
+
+		// Always record the client IP.
+		if clientIP != "" {
+			logData["client_ip"] = clientIP
+		}
+
+		// Determine level for labels.
+		level := "info"
+		if l, ok := logData["level"].(string); ok && l != "" {
+			level = l
+		}
+
+		// Determine event type for labels.
+		eventType := "log"
+		if et, ok := logData["event_type"].(string); ok && et != "" {
+			eventType = et
+		}
+
+		// Log to Loki with client source.
+		loki.LogClientEntry(level, eventType, logData)
+	}
 }

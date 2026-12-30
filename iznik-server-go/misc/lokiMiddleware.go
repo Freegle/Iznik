@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"time"
 )
@@ -163,7 +164,7 @@ func NewLokiMiddleware(config LokiMiddlewareConfig) fiber.Handler {
 
 		// Log asynchronously using goroutine to avoid blocking response.
 		loki.goroutineWg.Add(1)
-		go func() {
+		utils.SafeGo("loki request log", func() {
 			defer loki.goroutineWg.Done()
 			duration := float64(time.Since(start).Milliseconds())
 
@@ -206,7 +207,7 @@ func NewLokiMiddleware(config LokiMiddlewareConfig) fiber.Handler {
 
 			// Log headers separately (7-day retention for debugging).
 			loki.LogApiHeaders("v2", method, path, requestHeaders, responseHeaders, userId, requestId)
-		}()
+		})
 
 		return err
 	}
