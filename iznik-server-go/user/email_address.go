@@ -26,3 +26,7 @@ func comparableAddress(email string) string {
 		return r
 	}, strings.TrimSpace(email))
 }
+
+// MsgEmailResemblesAnother is what a member is told when the address they add differs from one
+// already on Freegle only by an accent, so no confirmation can be sent to it.
+const MsgEmailResemblesAnother = "That address is too like another one on Freegle (only an accent is different), so it can't be added. Please check it, or use another address."

@@ -85,7 +85,9 @@ matches nothing (unknown, or spent by confirming) gets ret 11. And:
 The email goes only to the address its key is stored against. `users_emails.email` is unique under a
 comparison that ignores accents, so looking an address up can find the row of one that only
 resembles it. The batch compares the two as written (`App\Support\EmailAddressText`) and sends
-nothing when they differ.
+nothing when they differ. `PatchSession` makes the same check (`user.SameEmailAddress`) before it
+queues the email, and answers ret 12 with the reason, which Settings shows, instead of saying a mail
+is on its way.
 
 If the two accounts may not be joined (see Refusals), the email says that the address will move, and
 confirming moves only the address.

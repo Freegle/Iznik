@@ -1360,6 +1360,45 @@ func TestPatchSessionRefusesATrashNothingAddress(t *testing.T) {
 	}
 }
 
+// The database finds a stored address for one that differs from it only by an accent, and the batch
+// sends no confirmation to such an address. The member is told so at once, rather than to look for a
+// mail that never comes.
+func TestPatchSessionRefusesAnAddressThatOnlyResemblesAStoredOne(t *testing.T) {
+	prefix := uniquePrefix("add_accent_email")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+	holder := CreateTestUser(t, prefix+"_holder", utils.SYSTEMROLE_USER)
+	db := database.DBConn
+
+	stored := prefix + "_holder@example.com"
+	waitingAddress(t, stored, confirmKey(holder, 0), holder)
+
+	save := func(email string) map[string]interface{} {
+		body, _ := json.Marshal(map[string]interface{}{"email": email})
+		req := httptest.NewRequest("PATCH", "/api/session?jwt="+token, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, _ := getApp().Test(req)
+		require.Equal(t, 200, resp.StatusCode, email)
+		var result map[string]interface{}
+		json.NewDecoder(resp.Body).Decode(&result)
+		return result
+	}
+
+	similar := prefix + "_holder@exámple.com"
+	result := save(similar)
+	assert.Equal(t, float64(12), result["ret"])
+	assert.Contains(t, result["status"], "can't be added")
+
+	var queued int64
+	db.Raw("SELECT COUNT(*) FROM background_tasks WHERE task_type = 'email_verify' "+
+		"AND JSON_UNQUOTE(JSON_EXTRACT(data, '$.email')) = ? COLLATE utf8mb4_bin", similar).Scan(&queued)
+	assert.Zero(t, queued, "no verification mail is asked for")
+
+	// The same address in other capitals is the same mailbox, so the mail is sent.
+	result = save(strings.ToUpper(stored))
+	assert.Equal(t, float64(10), result["ret"])
+}
+
 // A key already mailed for a TrashNothing address (before adding one was refused) is the
 // backstop: confirming it merges nothing and moves nothing, because the address belongs to the
 // account holding the TN id, and the key is spent.

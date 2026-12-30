@@ -2419,6 +2419,17 @@ func PatchSession(c *fiber.Ctx) error {
 			})
 		}
 
+		// The database's comparison ignores accents, so it can find a stored address for one that is
+		// a different mailbox. The batch sends no confirmation to that, so say so now.
+		var stored string
+		db.Raw("SELECT email FROM users_emails WHERE email = ? LIMIT 1", strings.TrimSpace(*req.Email)).Scan(&stored)
+		if stored != "" && !user.SameEmailAddress(stored, strings.TrimSpace(*req.Email)) {
+			return c.JSON(fiber.Map{
+				"ret":    12,
+				"status": user.MsgEmailResemblesAnother,
+			})
+		}
+
 		if err := queue.QueueTask(queue.TaskEmailVerify, map[string]interface{}{
 			"user_id": myid,
 			"email":   strings.TrimSpace(*req.Email),
