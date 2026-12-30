@@ -2742,10 +2742,9 @@ func TestPostUserMergeByModeratorCannotTakeOverHigherSystemRole(t *testing.T) {
 	}
 }
 
-func TestPostUserMergeByModeratorMayMergeTheirOwnAccountWithAMember(t *testing.T) {
-	// A moderator may merge their own account with another account they moderate, for example a
-	// second account of their own. Neither account holds a higher system role than the moderator,
-	// so nobody gains a role.
+func TestPostUserMergeByModeratorMayNotMergeTheirOwnAccountWithAMember(t *testing.T) {
+	// A moderator joins a second account of their own by adding its address in Settings, or with a
+	// merge offer, not by merging it here.
 	prefix := uniquePrefix("mergemodself")
 	db := database.DBConn
 
@@ -2757,18 +2756,15 @@ func TestPostUserMergeByModeratorMayMergeTheirOwnAccountWithAMember(t *testing.T
 	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
 	CreateTestMembership(t, memberID, groupID, utils.ROLE_MEMBER)
 
-	assert.Equal(t, fiber.StatusOK, postMergeAs(t, modToken, memberID, modID))
+	assert.Equal(t, fiber.StatusForbidden, postMergeAs(t, modToken, memberID, modID))
 
 	var cnt int64
 	db.Raw("SELECT COUNT(*) FROM users WHERE id = ?", memberID).Scan(&cnt)
-	assert.Equal(t, int64(0), cnt, "the member account is merged into the moderator's")
-
-	var role string
-	db.Raw("SELECT systemrole FROM users WHERE id = ?", modID).Scan(&role)
-	assert.Equal(t, utils.SYSTEMROLE_MODERATOR, role, "the moderator's system role is unchanged")
+	assert.Equal(t, int64(1), cnt, "the member account is left alone")
 }
 
 func TestPostUserMergeByModeratorMayMergeTwoModeratorAccounts(t *testing.T) {
+	// Two Moderator accounts on the caller's community, where the caller is a Moderator too.
 	prefix := uniquePrefix("mergemodmod")
 	db := database.DBConn
 
@@ -2779,8 +2775,10 @@ func TestPostUserMergeByModeratorMayMergeTwoModeratorAccounts(t *testing.T) {
 
 	otherModID := CreateTestUser(t, prefix+"_mod2", utils.SYSTEMROLE_MODERATOR)
 	CreateTestMembership(t, otherModID, groupID, utils.ROLE_MODERATOR)
+	thirdModID := CreateTestUser(t, prefix+"_mod3", utils.SYSTEMROLE_MODERATOR)
+	CreateTestMembership(t, thirdModID, groupID, utils.ROLE_MODERATOR)
 
-	assert.Equal(t, fiber.StatusOK, postMergeAs(t, modToken, otherModID, modID))
+	assert.Equal(t, fiber.StatusOK, postMergeAs(t, modToken, otherModID, thirdModID))
 
 	var cnt int64
 	db.Raw("SELECT COUNT(*) FROM users WHERE id = ?", otherModID).Scan(&cnt)
@@ -4493,7 +4491,9 @@ func TestGetUserFetchMT_ModSeesEmailsForBannedUser(t *testing.T) {
 	testEmail := prefix + "_target@test.com"
 	db.Exec("INSERT INTO users_emails (userid, email) VALUES (?, ?) ON DUPLICATE KEY UPDATE email = email", targetID, testEmail)
 
-	// Ban the user: delete membership, insert into users_banned (V1 parity).
+	// They were a member, then banned: delete membership, insert into users_banned (V1 parity).
+	// A ban of somebody who never used the community gives no access (TestBanGivesNoSayOverSomebodyWhoNeverUsedTheCommunity).
+	db.Exec("INSERT INTO memberships_history (userid, groupid, collection, added_origin) VALUES (?, ?, 'Approved', 'manual')", targetID, groupID)
 	db.Exec("DELETE FROM memberships WHERE userid = ? AND groupid = ?", targetID, groupID)
 	db.Exec("INSERT INTO users_banned (userid, groupid, byuser) VALUES (?, ?, ?)", targetID, groupID, modID)
 	t.Cleanup(func() {

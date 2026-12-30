@@ -815,7 +815,7 @@ func TestRelatedMembersPutsPairsThatWaitForADecisionFirst(t *testing.T) {
 		pairs := relatedList(t, token)
 		first, p := pairOf(pairs, a, b)
 		if assert.NotNil(t, p) {
-			assert.Equal(t, map[string]interface{}{"id": float64(id), "saidyes": float64(a), "keep": float64(b)}, p["offer"])
+			assert.Equal(t, map[string]interface{}{"id": float64(id), "saidyes": float64(a), "keep": float64(b), "maycombine": true}, p["offer"])
 		}
 		second, other := pairOf(pairs, c, d)
 		if assert.NotNil(t, other) {

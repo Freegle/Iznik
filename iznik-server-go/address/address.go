@@ -224,11 +224,12 @@ func GetAddress(c *fiber.Ctx) error {
 
 	if err == nil {
 		// An address is for its owner, for the people in a chat it was shared in, and for moderators who
-		// may see that chat (user.ModMaySeeChatSQL, which lets Admin and Support see any).
+		// may see that chat (user.ModMaySeeChatSQL, which lets Admin and Support see any). Only its owner can
+		// share it, and looking for it among their messages is what keeps this quick.
 		db := database.DBConn
 		modSQL, modArgs := user.ModMaySeeChatSQL(myid)
 		shared := "EXISTS (SELECT 1 FROM chat_messages cm INNER JOIN chat_rooms cr ON cr.id = cm.chatid " +
-			"WHERE cm.type = ? AND cm.message = ? AND (cr.user1 = ? OR cr.user2 = ? OR " + modSQL + "))"
+			"WHERE cm.userid = users_addresses.userid AND cm.type = ? AND cm.message = ? AND (cr.user1 = ? OR cr.user2 = ? OR " + modSQL + "))"
 		where := "users_addresses.id = ? AND (users_addresses.userid = ? OR " + shared + ")"
 		args := append([]interface{}{id, myid, utils.CHAT_MESSAGE_ADDRESS, strconv.FormatUint(id, 10), myid, myid}, modArgs...)
 		if user.IsAdminOrSupport(myid) {

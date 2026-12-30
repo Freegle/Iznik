@@ -3331,8 +3331,8 @@ func systemRoleRank(role string) int {
 // so neither account may hold a higher system role than the person merging, which means a merge never
 // raises anyone above the person doing it. Support may therefore merge anything except an Admin
 // account, and a moderator cannot absorb a Support or Admin account, as source or as target. A
-// moderator must also moderate both accounts, and either may be their own. Two Moderator accounts may
-// be merged.
+// moderator must also moderate both accounts. This is the rule for a merge offer, which both accounts
+// must agree to; a merge without that needs MayMergeDirectly as well.
 func MayMergeAccounts(myid, id1, id2 uint64) bool {
 	var mine string
 	database.DBConn.Table("users").Where("id = ?", myid).Limit(1).Pluck("systemrole", &mine)
@@ -3359,6 +3359,43 @@ func MayMergeAccounts(myid, id1, id2 uint64) bool {
 	}
 
 	return IsModOfUser(myid, id1) && IsModOfUser(myid, id2)
+}
+
+// MayMergeDirectly reports whether myid may merge the two accounts straight away, without both
+// accounts agreeing to an offer, and if not, what to do instead. It is MayMergeAccounts, and below
+// Support two more rules. Neither account is the caller's own. And where either account is a volunteer,
+// the caller is an Owner of that community, or a Moderator of it when both accounts are too: roles move
+// with the memberships in a merge, and only an Owner may give somebody a role.
+func MayMergeDirectly(myid, id1, id2 uint64) (bool, string) {
+	if !MayMergeAccounts(myid, id1, id2) {
+		return false, MayNotMergeMessage(myid)
+	}
+
+	if auth.IsAdminOrSupport(myid) {
+		return true, ""
+	}
+
+	if id1 == myid || id2 == myid {
+		return false, "You can't merge your own accounts here. To join them, add the other account's email " +
+			"address in Settings on the website, then confirm it from the email we send."
+	}
+
+	var notTheirsToGive int64
+	database.DBConn.Table("memberships theirs").
+		Joins("LEFT JOIN memberships mine ON mine.groupid = theirs.groupid AND mine.userid = ? AND mine.collection = ?",
+			myid, utils.COLLECTION_APPROVED).
+		Joins("LEFT JOIN memberships pair ON pair.groupid = theirs.groupid AND pair.userid IN (?, ?) AND pair.userid <> theirs.userid",
+			id1, id2).
+		Where("theirs.userid IN (?, ?) AND theirs.role IN (?, ?)", id1, id2, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
+		Where("mine.id IS NULL OR mine.role = ? OR (mine.role = ? AND (theirs.role = ? OR pair.id IS NULL OR pair.role <> theirs.role))",
+			utils.ROLE_MEMBER, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
+		Count(&notTheirsToGive)
+	if notTheirsToGive > 0 {
+		return false, "One of these accounts is a moderator or owner, and only an owner of that community can merge it " +
+			"here. Make a merge offer instead, so that both accounts agree, or ask Support."
+	}
+
+	return true, ""
 }
 
 // MayNotMergeMessage is the refusal when MayMergeAccounts says no. It says what the rule is and who can
@@ -3397,19 +3434,11 @@ func MayMergeSidesSQL(myid uint64, a, b string) (string, []interface{}) {
 	args := []interface{}{allowed, allowed}
 
 	if mine != utils.SYSTEMROLE_SUPPORT {
-		// IsModOfUser for each side: on a community I moderate, or banned from one.
-		modded := func(alias string) string {
-			return "(EXISTS (SELECT 1 FROM memberships mym INNER JOIN memberships theirm ON theirm.groupid = mym.groupid " +
-				"WHERE mym.userid = ? AND mym.role IN (?, ?) AND theirm.userid = " + alias + ".id) " +
-				"OR EXISTS (SELECT 1 FROM memberships mym INNER JOIN users_banned theirb ON theirb.groupid = mym.groupid " +
-				"WHERE mym.userid = ? AND mym.role IN (?, ?) AND theirb.userid = " + alias + ".id))"
-		}
-		cond += " AND " + modded(a) + " AND " + modded(b)
-		for i := 0; i < 2; i++ {
-			args = append(args,
-				myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER,
-				myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER)
-		}
+		// IsModOfUser for each side.
+		condA, argsA := ModeratesUserSQL(myid, a+".id")
+		condB, argsB := ModeratesUserSQL(myid, b+".id")
+		cond += " AND " + condA + " AND " + condB
+		args = append(append(args, argsA...), argsB...)
 	}
 
 	return cond + ")", args
@@ -3417,8 +3446,8 @@ func MayMergeSidesSQL(myid uint64, a, b string) (string, []interface{}) {
 
 // handleMerge merges user id1 (discard) into user id2 (keep).
 // UI text: "merge FROM the first user INTO the second user" → id1=discard, id2=keep.
-// Admin/Support can always merge. A moderator can merge two accounts they moderate, including their
-// own, as long as neither holds a higher system role than the moderator does.
+// Admin/Support can always merge. A moderator can merge two accounts they moderate, as MayMergeDirectly
+// allows.
 func handleMerge(c *fiber.Ctx, myid uint64, req UserPostRequest) error {
 	// Early gate: must be at least a moderator of some group (or admin/support) to call this
 	// endpoint. This prevents unauthenticated/regular users from probing email existence.
@@ -3471,8 +3500,8 @@ func handleMerge(c *fiber.Ctx, myid uint64, req UserPostRequest) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Cannot merge a user with themselves")
 	}
 
-	if !MayMergeAccounts(myid, uint64(req.ID1), uint64(req.ID2)) {
-		return fiber.NewError(fiber.StatusForbidden, MayNotMergeMessage(myid))
+	if ok, why := MayMergeDirectly(myid, uint64(req.ID1), uint64(req.ID2)); !ok {
+		return fiber.NewError(fiber.StatusForbidden, why)
 	}
 
 	// MergeUsersTx refuses a TrashNothing account, with another or with a Freegle account, whoever

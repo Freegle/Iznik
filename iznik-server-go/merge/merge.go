@@ -675,8 +675,8 @@ func completeOffer(c *fiber.Ctx, db *gorm.DB, m offerRow) error {
 }
 
 // decideOffer is a volunteer's decision on an offer that waits for one, because the other account
-// can't be emailed. It is for a moderator who may merge these two accounts directly. Combining
-// keeps the account that the member chose.
+// can't be emailed. It is for a moderator who may merge these two accounts; combining them needs
+// MayMergeDirectly. Combining keeps the account that the member chose.
 func decideOffer(c *fiber.Ctx, db *gorm.DB, id uint64, combine bool) error {
 	myid := user.WhoAmI(c)
 	if myid == 0 {
@@ -701,6 +701,11 @@ func decideOffer(c *fiber.Ctx, db *gorm.DB, id uint64, combine bool) error {
 	}
 
 	if combine {
+		// Combining is a direct merge, so it follows that rule. Keeping them apart is open to anyone
+		// who may merge them.
+		if ok, why := user.MayMergeDirectly(myid, m.User1, m.User2); !ok {
+			return fiber.NewError(fiber.StatusForbidden, why)
+		}
 		keep := *m.Keepuser
 		other := otherAccount(m, keep)
 		if err := mayMerge(db, keep, other); err != nil {

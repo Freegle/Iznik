@@ -56,7 +56,12 @@
         {{ heldError || decideError }}
       </b-alert>
       <div v-if="pair.offer" class="mt-2">
+        <p v-if="!pair.offer.maycombine" class="mb-2">
+          You can't combine these two yourself, because one of them is yours or
+          belongs to a volunteer. Ask Support to do it, or keep them separate.
+        </p>
         <b-button
+          v-if="pair.offer.maycombine"
           variant="white"
           :disabled="deciding"
           class="me-1"

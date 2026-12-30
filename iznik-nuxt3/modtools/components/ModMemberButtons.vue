@@ -5,6 +5,7 @@
         v-if="actions && member.groupid"
         :userid="member.userid"
         :groupid="member.groupid"
+        :role="member.role"
         :banned="Boolean(member.bandate)"
         class="me-1"
         :spammerid="spam?.id"
@@ -108,6 +109,7 @@
         v-if="actions"
         :userid="member.userid"
         :groupid="member.groupid"
+        :role="member.role"
         :banned="Boolean(member.bandate)"
         class="me-1"
       />

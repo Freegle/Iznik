@@ -43,7 +43,11 @@ From here you can:
   again keeps their place from when they first joined.
 - **Add** a member by email (this sends the standard welcome). A TrashNothing member cannot be
   added this way: you are told so, and nothing happens. They join communities through TrashNothing.
-- **Ban** a member by id, with a reason.
+- **Ban** a member by id, with a reason. You can ban somebody who has not joined yet.
+- Adding somebody, or banning somebody who has never used your community, does not let you see their
+  account details, chats or email addresses. Those open up once they post or reply on your community,
+  join it themselves, or do something there as a volunteer. Until then, a search by email address does
+  not find them.
 - **Merge** two accounts that are the same person (you cannot undo it yourself; you choose which email
   survives). A TrashNothing account can't be merged, with another TrashNothing account or with a
   Freegle one, so the Related Members list never suggests it. Add a note to each account instead.
@@ -51,7 +55,14 @@ From here you can:
   other one's email address in **Settings**, and click the link we send to that address. If the page says
   that a different account asked for the link, they are signed in to the wrong account. If it says that
   the link is out of date, they add the address again: a link works for 7 days.
-- Change a member's **role** (Member, Moderator, Owner).
+- Change a member's **role** (Member, Moderator, Owner). Only an owner, or Support, can change,
+  remove or ban an owner; a moderator does not see those buttons on an owner. A moderator can still
+  change, remove or ban another moderator.
+- You can't merge your own accounts here. Add your other account's email address in **Settings** on the
+  website and confirm it, and the two are joined.
+- If one of the accounts is a volunteer's, only an owner of that community can merge it, because a merge
+  passes the role on. A moderator can still merge two accounts that are both moderators there. Otherwise
+  make a merge offer ("Ask member what they want") or ask Support.
 
 ### How far a search reaches
 
@@ -155,7 +166,8 @@ Sometimes one account says yes and we can't email the other, because its address
 has none. Nobody can say no then, so nothing is combined by itself. We email whoever asked, and
 the pair comes back to this list with a note and two buttons. Look at both accounts, then:
 
-- **Combine them** if you are sure they are the same person. The card says which account is kept,
+- **Combine them** if you are sure they are the same person. You won't see this button if one of the
+  accounts is yours, or a volunteer's that you could not merge yourself. Ask Support to combine those. The card says which account is kept,
   which is the one that the member chose. It can't easily be undone.
 - **Keep them separate** if you are not sure. That is final, and the member's page says so.
 

@@ -54,6 +54,34 @@ func getRoleForGroup(myid uint64, groupid uint64) string {
 	return role
 }
 
+// roleRank orders the roles on a community, for mayActOnMember.
+func roleRank(role string) int {
+	switch role {
+	case utils.ROLE_OWNER:
+		return 2
+	case utils.ROLE_MODERATOR:
+		return 1
+	}
+	return 0
+}
+
+// msgOnlyOwnerActsOnOwner is the refusal when a Moderator tries to change, remove or ban an Owner.
+const msgOnlyOwnerActsOnOwner = "Only an owner of this community, or Support, can change, remove or ban an owner."
+
+// mayActOnMember reports whether myid may change the role of targetid on this community, remove them
+// or ban them: yes for themselves, otherwise when their own role there is at least the target's. So a
+// Moderator may act on members and other Moderators, and only an Owner, Support or Admin on an Owner.
+func mayActOnMember(myid, targetid, groupid uint64) bool {
+	if targetid == myid {
+		return true
+	}
+
+	var targetRole string
+	database.DBConn.Table("memberships").Select("role").Where("userid = ? AND groupid = ?", targetid, groupid).Scan(&targetRole)
+
+	return roleRank(getRoleForGroup(myid, groupid)) >= roleRank(targetRole)
+}
+
 // isModOfGroup checks if the caller is a Moderator or Owner of the given group,
 // or has Admin/Support system role.
 func isModOfGroup(myid uint64, groupid uint64) bool {
@@ -147,6 +175,13 @@ func PostMemberships(c *fiber.Ctx) error {
 	// Permission check: caller must be mod/owner of group or admin/support.
 	if !isModOfGroup(myid, req.Groupid) {
 		return fiber.NewError(fiber.StatusForbidden, "Not a moderator of this group")
+	}
+
+	switch req.Action {
+	case "Reject", "Delete Approved Member", "Ban":
+		if !mayActOnMember(myid, req.Userid, req.Groupid) {
+			return fiber.NewError(fiber.StatusForbidden, msgOnlyOwnerActsOnOwner)
+		}
 	}
 
 	db := database.DBConn
@@ -738,6 +773,12 @@ func GetMemberships(c *fiber.Ctx) error {
 				Order("m.id " + dir).Limit(limit).Scan(&members)
 		} else {
 			searchPattern := "%" + search + "%"
+			// An address only finds somebody this moderator has a say over (user.ModeratesUserSQL),
+			// so that adding an account by its number does not let its address be guessed by search.
+			emailSearchable, emailArgs := user.ModeratesUserSQL(myid, "m.userid")
+			if auth.IsAdminOrSupport(myid) {
+				emailSearchable, emailArgs = "1 = 1", nil
+			}
 			// Match firstname/lastname as well as fullname: some members (e.g. LoveJunk
 			// users, created with fullname=NULL) have their name only in firstname/lastname,
 			// so a fullname-only LIKE silently excludes them from name search even though
@@ -755,9 +796,9 @@ func GetMemberships(c *fiber.Ctx) error {
 			// (shapes.json / TestTier3Shapes_5f742c0fcf1f, removed in
 			// d22ba1d6c).
 			whereSQL := groupWhere + " AND m.collection = ?" + filterWhereSQL() +
-				" AND (u.fullname LIKE ? OR u.firstname LIKE ? OR u.lastname LIKE ? OR CONCAT_WS(' ', u.firstname, u.lastname) LIKE ? OR ue.email LIKE ?)"
-			whereArgs := append(append([]interface{}{}, groupArgs...), collection,
-				searchPattern, searchPattern, searchPattern, searchPattern, searchPattern)
+				" AND (u.fullname LIKE ? OR u.firstname LIKE ? OR u.lastname LIKE ? OR CONCAT_WS(' ', u.firstname, u.lastname) LIKE ? OR (ue.email LIKE ? AND " + emailSearchable + "))"
+			whereArgs := append(append(append([]interface{}{}, groupArgs...), collection,
+				searchPattern, searchPattern, searchPattern, searchPattern, searchPattern), emailArgs...)
 			// Same cursor handling as the numeric branch above - see comment there.
 			if contextID > 0 {
 				whereSQL += " AND m.id " + after + " ?"
@@ -1092,7 +1133,9 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 			"reason": r.Reason,
 		}
 		if r.Offer > 0 {
-			pair["offer"] = fiber.Map{"id": r.Offer, "saidyes": r.Saidyes, "keep": r.Keepuser}
+			// Whether this volunteer may combine them, or only keep them separate. Few offers wait.
+			mayCombine, _ := user.MayMergeDirectly(myid, r.User1, r.User2)
+			pair["offer"] = fiber.Map{"id": r.Offer, "saidyes": r.Saidyes, "keep": r.Keepuser, "maycombine": mayCombine}
 		}
 		result = append(result, pair)
 	}
@@ -1807,6 +1850,9 @@ func DeleteMemberships(c *fiber.Ctx) error {
 		if !isModOfGroup(myid, req.Groupid) {
 			return fiber.NewError(fiber.StatusForbidden, "Not a moderator of this group")
 		}
+		if !mayActOnMember(myid, userid, req.Groupid) {
+			return fiber.NewError(fiber.StatusForbidden, msgOnlyOwnerActsOnOwner)
+		}
 		if lockdown.GateMod(c, myid) {
 			return nil
 		}
@@ -1835,6 +1881,9 @@ func DeleteMemberships(c *fiber.Ctx) error {
 	if userid != myid {
 		if !isModOfGroup(myid, req.Groupid) {
 			return fiber.NewError(fiber.StatusForbidden, "Not a moderator of this group")
+		}
+		if !mayActOnMember(myid, userid, req.Groupid) {
+			return fiber.NewError(fiber.StatusForbidden, msgOnlyOwnerActsOnOwner)
 		}
 		if lockdown.GateMod(c, myid) {
 			return nil
@@ -2070,12 +2119,15 @@ func PatchMemberships(c *fiber.Ctx) error {
 		if !isModOfGroup(myid, req.Groupid) {
 			return fiber.NewError(fiber.StatusForbidden, "Only moderators can change roles")
 		}
+		if !mayActOnMember(myid, userid, req.Groupid) {
+			return fiber.NewError(fiber.StatusForbidden, msgOnlyOwnerActsOnOwner)
+		}
 		if lockdown.GateMod(c, myid) {
 			return nil
 		}
 
-		// Only owners (or admin/support) can promote to Moderator or Owner.
-		// Moderators can only demote to Member.
+		// Only owners (or admin/support) can promote to Moderator or Owner. A Moderator can
+		// demote a Moderator to Member, and nobody but an Owner can touch an Owner (above).
 		callerRole := getRoleForGroup(myid, req.Groupid)
 		if targetRole == utils.ROLE_MODERATOR || targetRole == utils.ROLE_OWNER {
 			if callerRole != utils.ROLE_OWNER {

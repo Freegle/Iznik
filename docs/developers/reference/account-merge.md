@@ -36,7 +36,8 @@ account being kept, then deletes the discarded one. It happens in four ways:
 | The TrashNothing sync, when it finds a member's twin accounts | `HealTNDivergence` in `iznik-server-go/user/partner.go` | the kept account |
 
 Admin can merge any two accounts. Support can merge any two accounts except an Admin account. A
-moderator can merge two accounts of communities they moderate, and either may be their own. A merge
+moderator can merge two accounts of communities they moderate (`user.IsModOfUser`; adding or banning
+somebody does not by itself count, see `ModeratesUserSQL`). A merge
 keeps the higher system role, so neither account may hold a higher system role than the person
 merging: a merge never raises anyone above the person doing it. A moderator cannot absorb a Support
 or Admin account, and Support cannot absorb an Admin account, as source or target. Two Moderator
@@ -46,6 +47,14 @@ The same rules apply when a moderator offers a merge (`CreateMerge`, `PUT /api/m
 accepting the offer merges the accounts. `MayMergeAccounts` in `iznik-server-go/user/user.go`
 holds them for both paths. Any community moderator may offer a merge, whatever their own system
 role says; `MayMergeAccounts` decides which accounts.
+
+A merge with nobody's agreement, by a moderator in ModTools (`handleMerge`) or by a volunteer
+combining an offer (`Approve`), also needs `MayMergeDirectly`. Below Support it refuses when either
+account is the moderator's own. Where either account is a Moderator or Owner, the person merging must be
+an Owner of that community, or a Moderator of it when both accounts are too: roles on communities move
+with the memberships, and only an Owner may give somebody a role. The refusal says what to do instead: for their own
+second account, add its address in Settings on the website and confirm it; for a volunteer's, make a
+merge offer, which both accounts agree to, or ask Support.
 
 The `/merge` page sends the offer's `id` as a JSON string, because it comes from the link's query
 string. `PostMerge` reads `id`, `user1` and `user2` as `utils.FlexUint64`, so a string or a
@@ -181,7 +190,8 @@ was not passed to a volunteer answers 409.
 
 `getRelatedMembers` lists these pairs first, to anybody who may merge the two accounts, and to Support
 and Admin whatever they moderate. Each carries `offer`: its `id`, who said yes (`saidyes`, 0 when not
-known) and which account is kept (`keep`). Unlike other pairs they stay on the list when an account has
+known), which account is kept (`keep`) and whether this volunteer may combine them (`maycombine`,
+from `MayMergeDirectly`; when not, the card offers only **Keep them separate**). Unlike other pairs they stay on the list when an account has
 no login, because nothing else would settle them. The card (`ModRelatedMember`) shows all that with
 **Combine them** and **Keep them separate**. The badge counts only pairs whose accounts both have a login.
 Ignoring such a pair, or asking about it again, closes the offer that was waiting.
