@@ -257,8 +257,8 @@ command from failing, or from being run by monit while you are still looking.
    is down has already joined and is taking a copy. That is either systemd or monit bringing it back, or
    [a second mysqld](#a-second-mysqld-on-the-node): step 4 tells you which.
 
-3. **Pause monit's checks on the node that is down.** After a crash with no reboot, monit is still running, and three
-   of its checks can start MySQL while you are looking:
+3. **Pause monit's checks on the node that is down.** After a crash with no reboot, monit is still running, and two
+   of its checks (`mysqld` and `mysql`) can start MySQL while you are looking:
 
    ```
    for c in mysql mysqld mysql_processes iznik-server-go iznik-routing-go iznik-spatial-go; do monit unmonitor $c; done
@@ -373,12 +373,16 @@ members errors for as long as it lasts, and it is better for it to go down. A no
 again by itself, even if the arbitrator is back. So what to do depends on whether MySQL is still running:
 
 - **It is still running.** Start the arbitrator on its own machine: `systemctl restart garb`. The data node is Primary
-  again by itself within half a minute.
+  again by itself within a minute.
 
-  If the arbitrator is not coming back, first make sure that MySQL really is down on the other data node, and not just out of
-  reach: otherwise you make two separate clusters, each taking writes. Then tell the last node to carry on
-  alone. You have less than a minute before monit restarts it; if you miss it, the next section is the way back. It takes a
-  second, nothing restarts, and the others join it later in the ordinary way:
+  If the arbitrator is not coming back, you can tell the last node to carry on alone. **First make sure that MySQL is
+  down on the other data node, and not just out of reach.** If it is running there, you make two separate clusters, each
+  taking writes, and they can never be joined up again. Log in to that machine: `pgrep -x mysqld` must print nothing. If
+  you cannot log in to it, power it off in Krystal's control panel first.
+
+  Then run this on the last node. It takes a second, nothing restarts, and the others join it later in the ordinary way.
+  monit restarts MySQL here within a minute or so of its going non-Primary; if that happens first, the next section is the
+  way back:
 
   ```
   mysql -e "SET GLOBAL wsrep_provider_options='pc.bootstrap=YES'"
@@ -413,6 +417,11 @@ them has to be told to start the cluster:
    It prints `--wsrep_start_position=<cluster id>:<number>`, whether the node was stopped cleanly or crashed. Take the
    node with the higher number, or the write node if they are equal. Starting from the other one loses the
    writes it does not have. A node that prints a cluster id of all zeros has no data to start from.
+
+   If the two cluster ids are different, the numbers cannot be compared: the nodes have been separate clusters, and each
+   may have writes that the other lacks. Start from the one that members were using last. The other's data is replaced
+   when it joins, so copy its data directory to another machine first. It is about 170 GB, and will not fit beside the
+   original.
 3. **Start the cluster from that node only.** Set `safe_to_bootstrap: 1` in its `/var/lib/mysql/grastate.dat`, then:
 
    ```
@@ -437,8 +446,8 @@ them has to be told to start the cluster:
    the data.
 7. **Give monit its checks back** on both: step 8 of [the crash section](#a-node-that-crashed-or-was-killed).
 
-In the rehearsal the power-cut route worked three times out of three with that setting, and neither time without it. It does
-not help when MySQL crashed on both data nodes while the arbitrator stayed up.
+The rehearsal cuts the power both ways: with that setting the cluster comes back by itself, and without it it does not. The
+setting does not help when MySQL crashed on both data nodes while the arbitrator stayed up.
 
 ## The write-set cache after the node has served an SST
 

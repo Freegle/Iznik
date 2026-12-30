@@ -6,7 +6,8 @@
 #   ops/rehearse-db-cluster/rehearse.sh CASE...      just these, and leave the cluster up
 #   ops/rehearse-db-cluster/rehearse.sh clean        remove everything it made
 #
-# Cases: crash cut_short part_emptied reboot_gate arbitrator_stalls arbitrator_gone both_down power_cut
+# Cases: killed crash cut_short part_emptied reboot_gate arbitrator_stalls arbitrator_dies arbitrator_gone
+#        both_down power_cut
 #
 # It makes three containers with systemd (two data nodes and the arbitrator) on a network with no way out, so it
 # cannot reach anything real. It needs Docker, about 6 GB of disk, and a machine that is not busy: under heavy load a
@@ -36,7 +37,9 @@ primary() { [ "$(wsrep "$1" wsrep_cluster_status)" = Primary ]; }
 members() { [ "$(wsrep "$1" wsrep_cluster_size)" = "$2" ]; }
 not()     { ! "$@"; }
 stopped() { [ -z "$(on "$1" 'pgrep -x mysqld')" ]; }
-same_rows() { local r; r=$(sql $A 'SELECT COUNT(*) FROM t.n'); [ "$r" -gt 0 ] && [ "$r" = "$(sql $B 'SELECT COUNT(*) FROM t.n')" ]; }
+rows()    { sql "$1" 'SELECT COUNT(*) FROM t.n'; }
+both_have() { [ "$1" -gt 0 ] && [ "$(rows $A)" = "$1" ] && [ "$(rows $B)" = "$1" ]; }
+main_pid() { on "$1" 'systemctl show -p MainPID --value mysql'; }
 healthy() { within "${1:-60}" synced $A && within 60 synced $B && within 60 members $A 3; }
 crash()   { on "$1" 'kill -ABRT $(systemctl show -p MainPID --value mysql)'; within 20 stopped "$1"; sleep 2; }
 start()   { on "$1" 'systemctl reset-failed mysql 2>/dev/null; systemctl start --no-block mysql'; }
@@ -85,7 +88,7 @@ setup() {
   docker network create --internal --subnet 10.213.77.0/24 $NET > /dev/null || exit 1
   machine $A; machine $B; machine $G; sleep 4
   settings $A; settings $B
-  printf 'GALERA_NODES="%s:4567 %s:4567"\nGALERA_GROUP="rehearsal"\nGALERA_OPTIONS="evs.suspect_timeout=PT10S;evs.inactive_timeout=PT25S;evs.auto_evict=0"\nWORK_DIR="/var/lib/galera"\n' \
+  printf 'GALERA_NODES="%s:4567 %s:4567"\nGALERA_GROUP="rehearsal"\nGALERA_OPTIONS="evs.suspect_timeout=PT10S;evs.inactive_timeout=PT25S;evs.auto_evict=0"\n' \
     "${IP[$A]}" "${IP[$B]}" > "$WORK/garb"
   docker cp -q "$WORK/garb" $G:/etc/default/garb; on $G 'chmod 644 /etc/default/garb'
   on $A 'mysqld --initialize-insecure --user=mysql; systemctl start mysql@bootstrap'
@@ -98,9 +101,15 @@ setup() {
   check "three members, both data nodes Synced" healthy
 }
 
+case_killed() {
+  say "killed: one data node gets a kill -9"
+  local old; old=$(main_pid $B); on $B "kill -KILL $old"; sleep 2
+  check "systemd starts it again by itself" healthy 90; check "as a new process" [ "$(main_pid $B)" != "$old" ]
+}
+
 case_crash() {
   say "crash: one data node aborts, and is started"
-  crash $B; check "it stays down by itself" stopped $B
+  crash $B; sleep 13; check "systemd leaves it down" stopped $B
   start $B; check "Synced again" healthy
 }
 
@@ -135,6 +144,15 @@ case_arbitrator_stalls() {
   start $B; check "all back" healthy
 }
 
+case_arbitrator_dies() {
+  say "arbitrator_dies: one data node is away, and the arbitrator is killed and then started"
+  on $B 'systemctl stop mysql'; on $G 'systemctl kill -s KILL garb'
+  check "the last data node says non-Primary" within 40 not primary $A
+  on $G 'systemctl reset-failed garb; systemctl restart garb'
+  check "and is Primary again once the arbitrator is started" within 60 primary $A
+  start $B; check "all back" healthy
+}
+
 case_arbitrator_gone() {
   say "arbitrator_gone: one data node is away and the arbitrator is not coming back"
   on $B 'systemctl stop mysql'; on $G 'systemctl kill -s KILL garb'; within 40 not primary $A
@@ -145,27 +163,41 @@ case_arbitrator_gone() {
 }
 
 position() { on "$1" 'bash /usr/bin/mysql-systemd galera-recovery 2>/dev/null | tail -1 | sed "s/.*://"'; }
-case_both_down() {
-  say "both_down: MySQL is down on both data nodes, and one has newer data"
-  on $B 'systemctl stop mysql'; sql $A 'INSERT INTO t.n (b) VALUES (2), (3)'; sleep 1; crash $A
-  local a b; a=$(position $A); b=$(position $B); note "positions: $a and $b"
-  check "the page's command shows which is newer" [ "$a" -gt "$b" ]
-  on $A 'sed -i "s/^safe_to_bootstrap:.*/safe_to_bootstrap: 1/" /var/lib/mysql/grastate.dat; systemctl reset-failed mysql; systemctl start mysql@bootstrap'
-  check "the newer one starts the cluster" within 60 synced $A
-  on $G 'systemctl is-active -q garb || systemctl restart garb'; start $B; check "the other joins" within 120 synced $B
-  on $A 'systemctl stop mysql@bootstrap; systemctl start mysql'
-  check "all back, under the ordinary unit" healthy; check "nothing was lost" same_rows
+start_the_cluster() { # the page's steps for when the whole cluster is down, with MySQL stopped or stuck on both
+  local a b first=$A second=$B
+  on $A 'systemctl stop mysql' & on $B 'systemctl stop mysql' & wait
+  a=$(position $A); b=$(position $B); note "positions: $a and $b"; [ "$b" -gt "$a" ] && { first=$B; second=$A; }
+  on $first 'sed -i "s/^safe_to_bootstrap:.*/safe_to_bootstrap: 1/" /var/lib/mysql/grastate.dat; systemctl reset-failed mysql; systemctl start mysql@bootstrap'
+  check "the newer one starts the cluster" within 60 synced $first
+  on $G 'systemctl is-active -q garb || systemctl restart garb'; start $second; check "the other joins" within 120 synced $second
+  on $first 'systemctl stop mysql@bootstrap; systemctl start mysql'; check "all back, under the ordinary unit" healthy
 }
 
-case_power_cut() {
-  say "power_cut: all three machines lose power, and MySQL is started on both"
+# Writes reach the disk once a second, on live too, so each count is taken two seconds before the crash.
+case_both_down() {
+  say "both_down: MySQL is down on both data nodes, and one has newer data"
+  local n; on $B 'systemctl stop mysql'; sql $A 'INSERT INTO t.n (b) VALUES (2), (3)'; n=$(rows $A); sleep 2; crash $A
+  check "the page's command shows which is newer" [ "$(position $A)" -gt "$(position $B)" ]
+  start_the_cluster; check "nothing was lost" both_have "$n"
+}
+
+power_cut() {
   docker kill $A $B $G > /dev/null; sleep 2; docker start $A $B $G > /dev/null; sleep 5
   on $G 'systemctl start garb'; start $A; start $B
-  check "the cluster puts itself back together" healthy 120; check "nothing was lost" same_rows
+}
+case_power_cut() {
+  say "power_cut: all three machines lose power, and MySQL is started on both"
+  local n; sql $A 'INSERT INTO t.n (b) VALUES (4)'; n=$(rows $A); sleep 2; power_cut
+  check "the cluster does not come back by itself" not within 60 synced $A
+  start_the_cluster; check "nothing was lost" both_have "$n"
+  say "power_cut again, with WORK_DIR set for the arbitrator"
+  on $G 'echo "WORK_DIR=\"/var/lib/galera\"" >> /etc/default/garb; systemctl restart garb'; check "three members" healthy; sleep 2; power_cut
+  check "the cluster comes back by itself" healthy 120; check "nothing was lost" both_have "$n"
+  on $G 'sed -i /^WORK_DIR/d /etc/default/garb; systemctl restart garb'; check "back as it was" healthy
 }
 
 [ "${1:-}" = clean ] && { clean; docker image rm $IMG > /dev/null 2>&1; echo "removed"; exit 0; }
-ALL="crash cut_short part_emptied reboot_gate arbitrator_stalls arbitrator_gone both_down power_cut"
+ALL="killed crash cut_short part_emptied reboot_gate arbitrator_stalls arbitrator_dies arbitrator_gone both_down power_cut"
 for c in "$@"; do declare -F "case_$c" > /dev/null || { echo "no such case: $c. Cases: $ALL"; exit 2; }; done
 setup
 for c in ${@:-$ALL}; do
