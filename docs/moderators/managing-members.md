@@ -144,6 +144,13 @@ the member a friendly "let us know" email so **they** decide whether and how to 
 own accounts. Merging helps, because replies sent to an account somebody has stopped using
 are never read.
 
+"Ask member what they want" does not combine anything straight away. Each account gets its
+own email and link. When one of them says yes, we email the other account to check, and it
+has a week to say no. If it says yes too, the accounts are combined at once; if either says
+no, they stay separate for good; if nobody answers, they are combined after the week. So the
+pair can stay as two accounts for up to a week after a yes, and for ever if nobody answers
+the first email. If you need them combined now, use **Merge** yourself.
+
 You only see a pair you could merge yourself: both accounts must be on a community you
 moderate, though not necessarily the same one. A pair where one account is only on
 communities you do not run is left out, because the merge would be refused. Support can
