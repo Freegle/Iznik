@@ -79,3 +79,16 @@ export function addDeployProxyRules(publicDir, cdnURL) {
 
   writeFileSync(file, [header, ...rules, '', existing].join('\n'))
 }
+
+// The Nitro "compiled" hook. When pages are prerendered Nitro compiles twice: first a temporary server
+// that renders them and publishes nothing, then the site, which is the one that needs the rules.
+export function addRulesWhenCompiled(nitro) {
+  if (nitro.options.preset === 'nitro-prerender') {
+    return
+  }
+
+  addDeployProxyRules(
+    nitro.options.output.publicDir,
+    nitro.options.runtimeConfig.app.cdnURL
+  )
+}

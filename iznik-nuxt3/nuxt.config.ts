@@ -8,7 +8,7 @@ import { branding } from './branding.config'
 import { componentNameTransform } from './build-plugins/componentNameTransform'
 import { leafletAlias } from './build-plugins/leafletAlias'
 import {
-  addDeployProxyRules,
+  addRulesWhenCompiled,
   deployAssetBase,
 } from './build-plugins/netlifyDeployProxy'
 
@@ -309,12 +309,7 @@ export default defineNuxtConfig({
     hooks: {
       // A build that loads its assets through /netlify/<deploy host>/ needs the proxy rule for
       // that host in the published _redirects. ModTools inherits this hook.
-      compiled(nitro) {
-        addDeployProxyRules(
-          nitro.options.output.publicDir,
-          nitro.options.runtimeConfig.app.cdnURL
-        )
-      },
+      compiled: addRulesWhenCompiled,
     },
 
     // Pre-compress assets for faster serving. Disabled for app builds because

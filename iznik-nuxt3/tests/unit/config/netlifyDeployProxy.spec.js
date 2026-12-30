@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import {
   addDeployProxyRules,
+  addRulesWhenCompiled,
   deployAssetBase,
   deployProxyRules,
 } from '~/build-plugins/netlifyDeployProxy'
@@ -23,6 +24,44 @@ function rulesOf(text) {
 }
 
 describe('Netlify deploy asset proxy', () => {
+  describe('the build hook', () => {
+    const nitro = (preset, publicDir) => ({
+      options: {
+        preset,
+        output: { publicDir },
+        runtimeConfig: { app: { cdnURL: `/netlify/${DEPLOY}` } },
+      },
+    })
+
+    it('adds the rules to the site that is published', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'netlify-hook-'))
+      writeFileSync(join(dir, '_redirects'), '/old /new 301\n')
+
+      addRulesWhenCompiled(nitro('netlify', dir))
+
+      const rules = rulesOf(readFileSync(join(dir, '_redirects'), 'utf8'))
+      expect(rules[0].from).toBe(`/netlify/${DEPLOY}/*`)
+      expect(rules[rules.length - 1].from).toBe('/old')
+    })
+
+    // Nitro first compiles a temporary server that renders the prerendered pages. It has these
+    // hooks too, and a public folder that is never made.
+    it('leaves the prerendering server alone', () => {
+      const missing = join(tmpdir(), 'netlify-hook-missing', 'public')
+
+      expect(() =>
+        addRulesWhenCompiled(nitro('nitro-prerender', missing))
+      ).not.toThrow()
+      expect(existsSync(missing)).toBe(false)
+    })
+
+    it('fails the build if the published folder is not there', () => {
+      const missing = join(tmpdir(), 'netlify-hook-missing', 'dist')
+
+      expect(() => addRulesWhenCompiled(nitro('netlify', missing))).toThrow()
+    })
+  })
+
   describe.each(RULE_FILES)('%s', (file) => {
     const rules = rulesOf(readFileSync(join(ROOT, file), 'utf8'))
 
@@ -139,8 +178,6 @@ describe('Netlify deploy asset proxy', () => {
 
   it('the build writes the rules into the published _redirects', () => {
     const config = readFileSync(join(ROOT, 'nuxt.config.ts'), 'utf8')
-    expect(config).toMatch(
-      /addDeployProxyRules\(\s*nitro\.options\.output\.publicDir,\s*nitro\.options\.runtimeConfig\.app\.cdnURL\s*\)/
-    )
+    expect(config).toMatch(/hooks: \{[^}]*compiled: addRulesWhenCompiled,/)
   })
 })
