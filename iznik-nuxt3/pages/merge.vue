@@ -82,8 +82,8 @@
           </div>
           <div v-else-if="state === 'other'">
             <p>
-              Somebody using <strong>{{ askerName }}</strong>
-              <span v-if="askerEmail">({{ askerEmail }})</span> has asked us to
+              Somebody using <strong>{{ askerName }}</strong
+              >{{ askerEmail ? ` (${askerEmail})` : '' }} has asked us to
               combine it with this account.
             </p>
             <p>

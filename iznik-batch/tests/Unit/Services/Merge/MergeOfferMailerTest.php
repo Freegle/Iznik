@@ -97,7 +97,7 @@ class MergeOfferMailerTest extends TestCase
         $this->assertStringContainsString('Somebody using <strong>Sam Example</strong>', $html);
         $this->assertStringContainsString('you need do nothing', $html);
         $this->assertStringContainsString('Monday 11 January', $html);
-        $this->assertStringContainsString('we will leave them alone', $html);
+        $this->assertStringContainsString('please press the button before then and say no. We will leave them alone.', $html);
         $this->assertStringContainsString('cannot easily undo it', $html);
     }
 

@@ -336,8 +336,9 @@ describe('pages/merge.vue', () => {
     const wrapper = await mountMergePage()
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Somebody using Alice B')
-    expect(wrapper.text()).toContain('a****b@example.com')
+    expect(wrapper.text()).toContain(
+      'Somebody using Alice B (a****b@example.com) has asked us'
+    )
     expect(wrapper.text()).toContain('Wednesday 6 January')
     expect(wrapper.text()).toContain('No, keep them separate')
 

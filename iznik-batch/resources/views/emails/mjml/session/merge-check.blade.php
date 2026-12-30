@@ -23,7 +23,7 @@
           If both accounts are yours, you need do nothing. We will combine them on <strong>{{ $mergeOn }}</strong>, or you can do it now.
         </mj-text>
         <mj-text font-size="16px" line-height="1.6" padding-top="10px">
-          If they are not both yours, tell us before then and we will leave them alone.
+          <strong>If they are not both yours</strong>, please press the button before then and say no. We will leave them alone.
         </mj-text>
         <mj-text font-size="16px" line-height="1.6" padding-top="10px">
           Once they are combined, we cannot easily undo it. Whoever uses either account will be able to use the combined one.
