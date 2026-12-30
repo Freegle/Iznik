@@ -201,7 +201,6 @@ rules 2026-07-30; every rule below has source range `0.0.0.0/0` unless stated):
 | Port(s) | Rule | Authenticated? |
 |---|---|---|
 | 22 | `allow-yesterday-ssh` **and** GCP's `default-allow-ssh` | SSH keys only |
-| 8095 | `allow-yesterday-services` | **No** — public by design (image delivery) |
 | 8444-8448, 8181, 8193 | `allow-yesterday-services` | Yes, password + TOTP via the gateway |
 | 3389 | GCP's `default-allow-rdp` | Nothing listens; default rule, unused |
 | 3306 | `yesterday-mysql-bulk3`, source `185.53.57.149/32` only | MySQL credentials only |

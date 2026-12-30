@@ -94,7 +94,8 @@ sudo /var/www/FreegleDocker/yesterday/scripts/switch-backup.sh 20260529
 - **Images use production delivery service** - The containers use `https://delivery.ilovefreegle.org` and `https://uploads.ilovefreegle.org` for image delivery and uploads. This means:
   - Image viewing works correctly (images stored in production)
   - Image uploads go to production storage (use with caution during testing)
-  - Local delivery container is disabled to avoid SSL complexity
+  - There is no delivery container here: it would be public with no login, beside the restored data
+  - Pictures that belong to the dev site itself (the default profile picture, for example) do not load, because the live proxy cannot sign in to Yesterday
 
 ## Setup Instructions
 
@@ -276,9 +277,9 @@ The Yesterday services require specific firewall rules to allow external access:
 ```bash
 # Allow Yesterday services with 2FA protection
 gcloud compute firewall-rules create allow-yesterday-services \
-  --allow tcp:8444,tcp:8445,tcp:8446,tcp:8447,tcp:8448,tcp:8095,tcp:8181,tcp:8193 \
+  --allow tcp:8444,tcp:8445,tcp:8446,tcp:8447,tcp:8448,tcp:8181,tcp:8193 \
   --target-tags=https-server \
-  --description="Allow Yesterday services (all 2FA-protected except 8095)" \
+  --description="Allow Yesterday services (all 2FA-protected)" \
   --direction=INGRESS \
   --priority=1000
 
@@ -293,7 +294,7 @@ gcloud compute firewall-rules create allow-yesterday-ssh \
 
 **Port-based routing architecture:**
 
-All services use **pure port-based routing** through a single 2FA gateway. Each service has its own dedicated port with no path-based routing required. All traffic (except public image delivery) is protected by password + TOTP authentication:
+All services use **pure port-based routing** through a single 2FA gateway. Each service has its own dedicated port with no path-based routing required. All traffic is protected by password + TOTP authentication:
 
 | Port | Service | Permission | Backend Target | Description |
 |------|---------|------------|----------------|-------------|
@@ -303,7 +304,6 @@ All services use **pure port-based routing** through a single 2FA gateway. Each 
 | **8447** | PHPMyAdmin | Admin only | freegle-phpmyadmin:80 | Database management |
 | **8448** | Mailhog | Admin only | freegle-mailhog:8025 | Email testing interface |
 | **8193** | Iznik API v2 | Any authenticated | freegle-apiv2:8192 | Go API endpoints |
-| **8095** | Image Delivery | Public (no auth) | freegle-delivery:80 | Image resizing service |
 
 **Access URLs:**
 - **`https://yesterday.ilovefreegle.org:8444`** - Yesterday UI (backup browser)
@@ -644,9 +644,8 @@ The Yesterday system is secured with multiple layers:
 - Read-only access to production backups via GCP IAM
 - All services isolated in dedicated `freegle-yesterday` GCP project
 - Preemptible VM to minimize costs
-- Firewall rules open 22, 8095, 8181, 8193 and 8444-8448 to `0.0.0.0/0`
-  (80/443 are NOT open; Let's Encrypt uses DNS-01). Of these only 8095 is
-  unauthenticated, by design. See `Security.md` for the full reachable-port table
+- Firewall rules open 22, 8181, 8193 and 8444-8448 to `0.0.0.0/0`
+  (80/443 are NOT open; Let's Encrypt uses DNS-01). All of them need a login. See `Security.md` for the full reachable-port table
 - 2FA gateway protects access to backup management UI
 - Optional HTTP Basic Auth adds defense-in-depth (configured via `BACKUP_BASIC_AUTH`)
 - All outbound email captured in Mailhog (no external sending)

@@ -108,6 +108,12 @@ services:
     deploy:
       replicas: 1
     cgroup_parent: interactive.slice
+    # The base image plus a DNS filter: the deny list below does not cover names that resolve to a
+    # private address. scripts/test-delivery-private.sh checks both.
+    build:
+      context: ./delivery-edge
+      network: host
+    image: freegledocker-delivery-edge
     # Production SSRF protection: replace the base's empty dev deny file with the full private-range
     # deny list so the public image proxy cannot be pointed at internal hosts. (All base volumes are
     # re-listed because compose merges by mount target, and this must win at that path.)

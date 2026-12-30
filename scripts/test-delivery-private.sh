@@ -1,0 +1,112 @@
+#!/bin/bash
+# Tests that the public image proxy cannot fetch from inside the Docker network.
+#
+#   ./scripts/test-delivery-private.sh
+#
+# delivery.ilovefreegle.org fetches whatever ?url= says, with no login, and shares a network with
+# containers that trust each other. This builds the image the live edge host runs, starts it with
+# the settings the merged compose files give it, and asks it for a throwaway web server by name, by
+# address, and by a public name that resolves to that address. Then it checks an ordinary public
+# image still loads.
+#
+# Needs docker, jq and the internet. Touches nothing outside its own network.
+
+set -uo pipefail
+
+FAILURES=0
+pass() { echo "  ✅ $1"; }
+fail() { echo "  ❌ $1"; FAILURES=$((FAILURES + 1)); }
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+NAME="delivery-private-test-$$"
+cleanup() {
+    docker rm -f "$NAME-target" "$NAME-proxy" >/dev/null 2>&1
+    docker network rm "$NAME" >/dev/null 2>&1
+}
+trap cleanup EXIT
+
+COMPOSE="docker compose"
+$COMPOSE version >/dev/null 2>&1 || COMPOSE="docker-compose"
+
+# merged <profiles> <file>...: the merged compose files as JSON.
+merged() {
+    local profiles="$1"; shift
+    local args=() f
+    for f in "$@"; do args+=(-f "$f"); done
+    (cd "$ROOT" && YESTERDAY_HOSTNAME=yesterday.example.com IMAGE_STORE_PUBLIC_URL=https://example.com/ \
+        COMPOSE_PROFILES="$profiles" $COMPOSE --env-file /dev/null "${args[@]}" config --format json 2>/dev/null)
+}
+
+echo "Containers that must not run beside a public service"
+YESTERDAY="$(merged frontend,database,backend,dev docker-compose.yml yesterday/docker-compose.override.yml)"
+[ -n "$YESTERDAY" ] || { echo "❌ compose rejected the Yesterday files"; exit 1; }
+for service in delivery status; do
+    if [ "$(echo "$YESTERDAY" | jq -r --arg s "$service" '.services[$s].deploy.replicas')" = "0" ]; then
+        pass "Yesterday does not run $service"
+    else
+        fail "Yesterday runs $service"
+    fi
+done
+
+EDGE="$(merged edge,backend,production,mail docker-compose.yml docker-compose.override.edge.yml)"
+[ -n "$EDGE" ] || { echo "❌ compose rejected the edge files"; exit 1; }
+if [ "$(echo "$EDGE" | jq -r '.services.status | if . == null then 0 else (.deploy.replicas // 1) end')" = "0" ]; then
+    pass "the live host does not run status"
+else
+    fail "the live host runs status"
+fi
+
+echo "The live image proxy"
+IMAGE="$(echo "$EDGE" | jq -r '.services.delivery.image')"
+CONTEXT="$(echo "$EDGE" | jq -r '.services.delivery.build.context // empty')"
+if [ -n "$CONTEXT" ]; then
+    IMAGE="$NAME"
+    docker build -q -t "$IMAGE" "$CONTEXT" >/dev/null || { echo "❌ the image did not build"; exit 1; }
+fi
+MOUNTS=()
+while read -r mount; do MOUNTS+=(-v "$mount"); done \
+    < <(echo "$EDGE" | jq -r '.services.delivery.volumes[] | "\(.source):\(.target):ro"')
+
+docker network create "$NAME" >/dev/null
+docker run -d --name "$NAME-target" --network "$NAME" --network-alias internal-target nginx:alpine \
+    sh -c 'printf "server { listen 3000; location / { empty_gif; } }" > /etc/nginx/conf.d/default.conf
+           exec nginx -g "daemon off;"' >/dev/null
+docker run -d --name "$NAME-proxy" --network "$NAME" --shm-size 1g "${MOUNTS[@]}" "$IMAGE" >/dev/null
+
+in_proxy() { docker exec "$NAME-proxy" "$@"; }
+for _ in $(seq 1 30); do
+    in_proxy curl -sf -o /dev/null --max-time 2 http://localhost/robots.txt \
+        && in_proxy curl -sf -o /dev/null --max-time 2 http://internal-target:3000/ready && break
+    sleep 1
+done
+in_proxy curl -sf -o /dev/null http://internal-target:3000/ready \
+    || { echo "❌ the test containers did not start"; docker logs "$NAME-proxy" 2>&1 | tail -5; exit 1; }
+
+# fetch <url>: ask the proxy for it, and print the status code and content type.
+fetch() {
+    in_proxy curl -s -o /dev/null --max-time 15 -w '%{http_code} %{content_type}' -G \
+        --data-urlencode "url=$1" http://localhost/
+}
+
+IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$NAME-target")"
+in_proxy curl -s -o /dev/null --max-time 5 "http://$IP.nip.io:3000/reachable"
+docker logs "$NAME-target" 2>&1 | grep -q '/reachable' \
+    || fail "$IP.nip.io does not resolve here, so the public name case below proves nothing"
+
+fetch "http://internal-target:3000/by-name?container=x;id" >/dev/null
+fetch "http://$IP:3000/by-address" >/dev/null
+fetch "http://$IP.nip.io:3000/by-public-name" >/dev/null
+sleep 1
+for how in by-name by-address by-public-name; do
+    SEEN="$(docker logs "$NAME-target" 2>&1 | grep -o "\"GET /$how[^\"]*\"" | tail -1)"
+    if [ -z "$SEEN" ]; then pass "$how: the request never arrives"; else fail "$how: arrived as $SEEN"; fi
+done
+
+GOT="$(fetch https://www.ilovefreegle.org/icon.png)"
+[ "$GOT" = "200 image/png" ] && pass "a public image still loads" || fail "a public image gave: $GOT"
+
+[ -n "$CONTEXT" ] && docker rmi -f "$NAME" >/dev/null 2>&1
+
+echo
+[ "$FAILURES" = "0" ] && echo "All passed" || echo "$FAILURES failed"
+exit "$FAILURES"

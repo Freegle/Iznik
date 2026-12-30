@@ -35,7 +35,6 @@ services:
       - "--entrypoints.modtools-dev.address=:3003"
       - "--entrypoints.freegle-prod.address=:3012"
       - "--entrypoints.modtools-prod.address=:3013"
-      - "--entrypoints.delivery.address=:8095"
       # API entrypoints removed - access via Yesterday 2FA gateway on ports 8181/8193 only
       # PHPMyAdmin and Mailhog entrypoints removed - access via 2FA gateway only
       - "--accesslog=true"
@@ -61,7 +60,6 @@ services:
       - "0.0.0.0:3003:3003"
       - "0.0.0.0:3012:3012"
       - "0.0.0.0:3013:3013"
-      - "0.0.0.0:8095:8095"
       # Ports 8181/8193 (APIs), 8086 (phpmyadmin) and 8025 (mailpit) removed - access via 2FA gateway only
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -71,40 +69,12 @@ services:
       - GCE_PROJECT=freegle-1139
       - GCE_SERVICE_ACCOUNT_FILE=/secrets/gcloud-dns-key.json
 
-  yesterday-ssl-proxy:
-    # Internal proxy to Yesterday HTTPS with SSL verification disabled
-    # Serves HTTPS with self-signed cert, proxies to real Yesterday server
-    container_name: yesterday-ssl-proxy
-    image: nginx:alpine
-    restart: "no"
-    extra_hosts:
-      - "${YESTERDAY_HOSTNAME}:host-gateway"
-    volumes:
-      - ./yesterday/yesterday-ssl-proxy.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./yesterday/ssl:/etc/nginx/ssl:ro
-    networks:
-      default:
-        aliases:
-          - yesterday.ilovefreegle.org
-
+  # Yesterday uses the live image proxy. One of its own would be public with no login, on the same
+  # network as the restored database's admin tools, and the 2FA gateway treats a request from
+  # inside that network as an administrator.
   delivery:
-    # Local delivery container for Yesterday - proxies/transforms images
-    # Resolves yesterday.ilovefreegle.org to yesterday-ssl-proxy via network alias
-    # The proxy handles SSL verification and forwards to the real Yesterday server
-    # Empty CA bundle disables SSL verification for self-signed cert on proxy
-    # Routed through Traefik for SSL termination on port 8095
-    depends_on:
-      - yesterday-ssl-proxy
-    ports: !reset []
-    volumes:
-      - ./yesterday/ssl/empty-ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.delivery.rule=Host(`${YESTERDAY_HOSTNAME}`)"
-      - "traefik.http.routers.delivery.entrypoints=delivery"
-      - "traefik.http.routers.delivery.tls.certresolver=letsencrypt"
-      - "traefik.http.routers.delivery.tls.domains[0].main=${YESTERDAY_HOSTNAME}"
-      - "traefik.http.services.delivery.loadbalancer.server.port=80"
+    deploy:
+      replicas: 0
 
   loki:
     # Increase start_period - Yesterday restores 26GB+ of Loki data, startup takes longer
@@ -208,6 +178,12 @@ services:
     deploy:
       replicas: 0
 
+  # The status page runs commands through the Docker socket and has no login. Yesterday has its
+  # own backup browser, so nothing here uses it.
+  status:
+    deploy:
+      replicas: 0
+
   # The routing container needs the full UK OSM graph (/data/uk-latest.osm.pbf), which is not
   # downloaded on Yesterday, so it reads the Bristol extract baked into the image (as CI does)
   # and serves the Bristol area rather than exiting on the missing file.
@@ -244,7 +220,7 @@ services:
       - "traefik.http.services.freegle-dev.loadbalancer.server.port=3002"
     environment:
       - IZNIK_API_V2=https://${YESTERDAY_HOSTNAME}:8193/api
-      - IMAGE_DELIVERY=https://${YESTERDAY_HOSTNAME}:8095
+      - IMAGE_DELIVERY=https://delivery.ilovefreegle.org
       - TUS_UPLOADER=https://uploads.ilovefreegle.org/
       - IMAGE_BASE_URL=https://uploads.ilovefreegle.org
       - USER_SITE=https://${YESTERDAY_HOSTNAME}:8445
@@ -286,7 +262,7 @@ services:
       - "traefik.http.services.modtools-dev.loadbalancer.server.port=3000"
     environment:
       - IZNIK_API_V2=https://${YESTERDAY_HOSTNAME}:8193/api
-      - IMAGE_DELIVERY=https://${YESTERDAY_HOSTNAME}:8095
+      - IMAGE_DELIVERY=https://delivery.ilovefreegle.org
       - IMAGE_BASE_URL=https://uploads.ilovefreegle.org
       - TUS_UPLOADER=https://uploads.ilovefreegle.org/
       - USER_SITE=https://${YESTERDAY_HOSTNAME}:8446
