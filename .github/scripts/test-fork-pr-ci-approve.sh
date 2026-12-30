@@ -6,7 +6,6 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin"
 A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-BASE=cccccccccccccccccccccccccccccccccccccccc
 cat > "$T/bin/gh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB/gh.log"
@@ -15,8 +14,8 @@ jqf=""; prev=""; for a in "$@"; do [ "$prev" = "--jq" ] && jqf="$a"; prev="$a"; 
 out() { if [ -n "$jqf" ]; then printf '%s' "$1" | jq -r "$jqf"; else printf '%s' "$1"; fi; }
 case "$path" in
   */collaborators/*/permission) out "{\"permission\":\"$(cat "$STUB/perm")\"}" ;;
-  */pulls/[0-9]*) out "{\"state\":\"open\",\"head\":{\"sha\":\"$(cat "$STUB/head")\",\"repo\":{\"full_name\":\"someone/fork\"}},\"base\":{\"sha\":\"$BASE\"}}" ;;
-  */compare/*) out "{\"files\":[$(cat "$STUB/files")]}" ;;
+  */pulls/*/files) out "[$(cat "$STUB/files")]"; if [ -s "$STUB/pushed" ]; then cp "$STUB/pushed" "$STUB/head"; fi ;;
+  */pulls/[0-9]*) out "{\"state\":\"open\",\"changed_files\":$(cat "$STUB/changed"),\"head\":{\"sha\":\"$(cat "$STUB/head")\",\"repo\":{\"full_name\":\"someone/fork\"}}}" ;;
   */git/ref/heads/*) exit 1 ;;
   *) echo '{}' ;;
 esac
@@ -26,7 +25,9 @@ fail=0
 run() { # name perm head files body expect-exit
   rm -f "$T/gh.log"; : > "$T/gh.log"
   printf '%s' "$2" > "$T/perm"; printf '%s' "$3" > "$T/head"; printf '%s' "$4" > "$T/files"
-  STUB="$T" BASE="$BASE" PATH="$T/bin:$PATH" REPO=Freegle/Iznik PR=42 COMMENTER=maint BODY="$5" GITHUB_ENV= \
+  printf '%s' "${CHANGED:-$(printf '[%s]' "$4" | jq length)}" > "$T/changed"
+  printf '%s' "${PUSHED:-}" > "$T/pushed"
+  STUB="$T" PATH="$T/bin:$PATH" REPO=Freegle/Iznik PR=42 COMMENTER=maint BODY="$5" GITHUB_ENV= \
     bash "$HERE/fork-pr-ci-approve.sh" > /dev/null 2>&1
   code=$?
   if [ "$code" = "$6" ]; then echo "ok   $1"; else echo "FAIL $1 (exit $code, wanted $6)"; fail=1; fi
@@ -43,6 +44,10 @@ t "  and nothing is mirrored" nomirror
 
 run "someone without write access is refused" read "$A" '{"filename":"src/a.go"}' "/run-ci $A" 1
 t "  and nothing is mirrored" nomirror
+t "  and nothing is posted on the PR" '! grep -q comments "$T/gh.log"'
+
+run "their badly written command gets no reply either" read "$A" '{"filename":"src/a.go"}' "/run-ci please" 1
+t "  and nothing is posted on the PR" '! grep -q comments "$T/gh.log"'
 
 run "triage access is refused" triage "$A" '{"filename":"src/a.go"}' "/run-ci $A" 1
 
@@ -50,6 +55,15 @@ run "a short commit id is refused" write "$A" '{"filename":"src/a.go"}' "/run-ci
 t "  and nothing is mirrored" nomirror
 
 run "a change to CI files is refused" write "$A" '{"filename":"src/a.go"},{"filename":"docker-compose.yml"}' "/run-ci $A" 1
+t "  and nothing is mirrored" nomirror
+
+run "a renamed CI file is refused" write "$A" '{"filename":"docs/old.txt","previous_filename":"docker-compose.yml"}' "/run-ci $A" 1
+t "  and nothing is mirrored" nomirror
+
+CHANGED=3001 run "a PR with more files than GitHub lists is refused" write "$A" '{"filename":"src/a.go"}' "/run-ci $A" 1
+t "  and nothing is mirrored" nomirror
+
+PUSHED="$B" run "a push that lands while the files are read is refused" write "$A" '{"filename":"src/a.go"}' "/run-ci $A" 1
 t "  and nothing is mirrored" nomirror
 
 run "an ordinary comment is ignored" write "$A" '{"filename":"src/a.go"}' "Looks good to me" 0

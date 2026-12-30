@@ -51,7 +51,7 @@ check "the brain was started"                     '[ -n "$args" ]'
 check "the brain has no tools"                    '[ "$(grep -A1 -x -- "--tools" <<<"$args" | tail -1)" = "" ] && grep -qx -- "--tools" <<<"$args"'
 check "the brain has no permission bypass"        '! grep -q "dangerously\|bypassPermissions\|acceptEdits" <<<"$args"'
 check "the brain cannot see ARTISAN or tokens"    '! grep -q "^ARTISAN=\|^JWT=\|^PERSISTENT_TOKEN=\|test-value" "$T/claude-env.log"'
-check "the email is in the prompt as data"        'awk "/=====OUTREACH-DATA===== context/{f=1} /=====OUTREACH-DATA===== end/{f=0} f" "$T/claude-prompt.log" | grep -qF "pwned-email"'
+check "the email is in the prompt as data"        'awk "/=====DATA-[0-9a-f]+===== context/{f=1} /=====DATA-[0-9a-f]+===== end/{f=0} f" "$T/claude-prompt.log" | grep -qF "pwned-email"'
 check "exactly one reply was queued"              '[ "$(ls "$T"/docker-call-*.args 2>/dev/null | wc -l)" = 1 ]'
 a0="$T/docker-call-0.args"
 check "docker exec gets -i to pass stdin on"      '[ "$(sed -n 1,2p "$a0" | tr "\n" " ")" = "exec -i " ]'

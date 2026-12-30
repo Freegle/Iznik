@@ -119,8 +119,9 @@ describe('sessions started by delegate_parallel_tasks', () => {
     expect(args[args.indexOf('--tools') + 1]).toBe('')
     for (const k of Object.keys(SECRETS)) expect(opts.env).not.toHaveProperty(k)
     // The hostile post is in the prompt only inside the data block, as text.
-    const dataStart = stdin.indexOf('=====DATA===== forum posts')
-    const dataEnd = stdin.indexOf('=====DATA===== end of forum posts')
+    const dataStart = stdin.search(/=====DATA-[0-9a-f]{16}===== forum posts/)
+    const dataEnd = stdin.search(/=====DATA-[0-9a-f]{16}===== end of forum posts/)
+    expect(dataStart).toBeGreaterThan(-1)
     const at = stdin.indexOf('$(touch /tmp/monitor-fsm-hostile)')
     expect(at).toBeGreaterThan(dataStart)
     expect(at).toBeLessThan(dataEnd)

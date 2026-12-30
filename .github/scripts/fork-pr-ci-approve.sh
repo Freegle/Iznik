@@ -8,7 +8,8 @@
 #   COMMENTER  login of whoever wrote the comment
 #   BODY       the comment text
 # Uses gh (GH_TOKEN). Exit 0 with no output when the comment is not a command;
-# exit 1 after commenting on the PR when it is refused.
+# exit 1 after commenting on the PR when it is refused. Anybody can comment, so
+# somebody without write access gets no reply on the PR, only an error in the log.
 set -euo pipefail
 
 refuse() {
@@ -24,33 +25,39 @@ cmd=$(printf '%s' "$BODY" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:spa
 if [[ "$cmd" != /run-ci* ]]; then
   exit 0
 fi
+
+perm=$(gh api "repos/$REPO/collaborators/$COMMENTER/permission" --jq .permission 2>/dev/null || echo none)
+case "$perm" in
+  admin|maintain|write) ;;
+  *) echo "::error::the command came from someone without write access"; exit 1 ;;
+esac
+
 if [[ ! "$cmd" =~ ^/run-ci[[:space:]]+([0-9a-f]{40})$ ]]; then
   refuse "write the command as \`/run-ci\` followed by the full 40-character id of the commit you read, and nothing else."
 fi
 SHA="${BASH_REMATCH[1]}"
 
-perm=$(gh api "repos/$REPO/collaborators/$COMMENTER/permission" --jq .permission 2>/dev/null || echo none)
-case "$perm" in
-  admin|maintain|write) ;;
-  *) refuse "the command came from someone without write access. A maintainer must read the PR and send it." ;;
-esac
-
 pr=$(gh api "repos/$REPO/pulls/$PR")
 head_repo=$(printf '%s' "$pr" | jq -r '.head.repo.full_name // ""')
 head=$(printf '%s' "$pr" | jq -r '.head.sha')
-base=$(printf '%s' "$pr" | jq -r '.base.sha')
+changed=$(printf '%s' "$pr" | jq -r '.changed_files')
 state=$(printf '%s' "$pr" | jq -r '.state')
 [ "$head_repo" != "$REPO" ] || refuse "this PR is from a branch in this repository, so CI already runs on it."
 [ "$state" = "open" ] || refuse "this PR is not open."
 if [ "$head" != "$SHA" ]; then
   refuse "the commit named, ${SHA:0:9}, is not the PR's head (${head:0:9}). Read the latest commits and send \`/run-ci\` with the head's full id."
 fi
-[[ "$base" =~ ^[0-9a-f]{40}$ ]] || refuse "could not read the PR's base commit."
 
-# Files that decide what CI runs and with which secrets, read from the named
-# commit itself, so a later push cannot change the answer.
-files=$(gh api "repos/$REPO/compare/$base...$SHA" --jq '.files[].filename')
-blocked=$(printf '%s\n' "$files" \
+# Files that decide what CI runs and with which secrets, old names included for
+# files the PR renames. GitHub lists at most 3,000, and a list that stops short
+# could leave one of them out, so it has to be as long as the PR says it is. The
+# list is of the PR's head, so check again that the head is the commit named.
+files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | [.filename, (.previous_filename // "")] | @tsv')
+listed=$(printf '%s\n' "$files" | grep -c . || true)
+[ "$listed" = "$changed" ] || refuse "GitHub listed $listed of its $changed changed files, so they cannot all be checked. A maintainer must review it and push it to a branch in this repository themselves."
+head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+[ "$head" = "$SHA" ] || refuse "new commits arrived while it was being checked. Read them and send \`/run-ci\` with the new head's full id."
+blocked=$(printf '%s\n' "$files" | tr '\t' '\n' \
   | grep -E '^(\.circleci/|\.github/|scripts/|status-nuxt/)|(^|/)docker-compose[^/]*\.ya?ml$|(^|/)Dockerfile(\.[^/]*)?$|(^|/)(package(-lock)?\.json|npm-shrinkwrap\.json|\.npmrc|composer\.(json|lock)|go\.(mod|sum))$' || true)
 if [ -n "$blocked" ]; then
   list=$(printf '%s' "$blocked" | head -20 | sed 's/^/- /')

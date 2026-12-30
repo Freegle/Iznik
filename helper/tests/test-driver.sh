@@ -73,7 +73,7 @@ check "the brain is not given Bash"                    '! grep -q "Bash" <<<"$ar
 check "the brain has no permission bypass"             '! grep -q "skip-permissions\|bypassPermissions\|acceptEdits" <<<"$args"'
 check "the brain cannot see the token"                 '! grep -q "jwt-test-value\|^JWT=\|^APIV2=" "$T/claude-env.log"'
 check "the brain gets no other variables"              '! grep -q "secret-test-value" "$T/claude-env.log"'
-check "the member note is in the prompt as data"       'awk "/=====HELPER-DATA===== context/{f=1} /=====HELPER-DATA===== end/{f=0} f" "$T/claude-prompt.log" | grep -qF "pwned-member"'
+check "the member note is in the prompt as data"       'awk "/=====DATA-[0-9a-f]+===== context/{f=1} /=====DATA-[0-9a-f]+===== end/{f=0} f" "$T/claude-prompt.log" | grep -qF "pwned-member"'
 check "the member note ran nothing"                    '[ ! -e "$T/pwned-member" ]'
 check "the brain reply ran nothing"                    '[ ! -e "$T/pwned-brain" ]'
 check "the reply reached the API as literal text"      'grep -qF "\$(touch $T/pwned-brain) \`id\`" "$T/curl-bodies.log"'
