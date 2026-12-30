@@ -8,8 +8,8 @@
 #   sudo ./nightly-refresh-lvm.sh            # refresh to the latest backup
 #   sudo ./nightly-refresh-lvm.sh 20260530   # refresh to a specific date
 #
-# Unlike the old restore, this does NOT rebuild containers (code is unchanged
-# between days) — it just refreshes the datadir. Brief percona downtime during
+# Containers are rebuilt only when the checkout's code has changed since the last
+# build; otherwise this just refreshes the datadir. Brief percona downtime during
 # the rsync + restart (minutes, since only changed blocks are written).
 set -euo pipefail
 
@@ -83,7 +83,8 @@ docker compose exec -T redis redis-cli FLUSHALL >/dev/null 2>&1 || true
 ylvm_heartbeat_stop
 ylvm_set_restore_status "completed" "Refreshed to backup $DATE8" "$DATE8"
 
-# 6. Ensure the rest of the stack is up.
+# 6. Ensure the rest of the stack is up, on the code in the checkout.
+ylvm_rebuild_if_code_changed
 docker compose up -d
 
 echo

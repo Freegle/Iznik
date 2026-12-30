@@ -424,3 +424,25 @@ ylvm_list_snapshots() {
     lvs --noheadings -o lv_name "$YLVM_VG" 2>/dev/null | tr -d ' ' \
         | grep "^${YLVM_SNAP_PREFIX}" | sed "s/^${YLVM_SNAP_PREFIX}//" | sort -r
 }
+
+# ---- Keeping the containers in step with the checkout ------------------------
+
+# Rebuild the containers that hold a copy of the code, when that code has changed since the last
+# build. Restarting them is not enough: they would run a mixture of old and new files, with files
+# the checkout has deleted still there. Never fails: the old images still work as well as they did.
+ylvm_rebuild_if_code_changed() {
+    local record="$YLVM_COMPOSE_DIR/yesterday/data/built-code" now
+    now="$(git -C "$YLVM_COMPOSE_DIR" rev-parse HEAD:iznik-server-go HEAD:iznik-nuxt3 2>/dev/null)" || {
+        ylvm_log "Cannot read the code version; not rebuilding"
+        return 0
+    }
+    [ "$now" = "$(cat "$record" 2>/dev/null)" ] && return 0
+
+    ylvm_log "The code has changed since the last build; rebuilding the API and dev sites ..."
+    if (cd "$YLVM_COMPOSE_DIR" && docker compose build apiv2 freegle-dev-local modtools-dev-local); then
+        echo "$now" > "$record"
+    else
+        ylvm_log "⚠️  The build failed; carrying on with the old images"
+    fi
+    return 0
+}
