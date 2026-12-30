@@ -70,6 +70,10 @@ sender up by email address, the exact address first and then its canon, and a Su
 user if neither matches. A reply to a `notify-` address takes the sender from that address and does
 not look them up at all.
 
+Inbound mail adds the sending address to an account in one case only: it is another alias of a TN
+username the account already holds (`addTnAliasToUser`). No other address is added, because anybody
+can send the mail and any address on an account can be used to sign in to it.
+
 TN's mail carries the member's TN user id in `x-trash-nothing-user-id`, and one thing reads it: a
 Subscribe that creates a user gives the new account that id (`stampTnUserId`). Partner calls and API
 posts find a member only by the id, so the account would otherwise be split from them at the next

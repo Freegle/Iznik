@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 owner: Freegle ops
 covers:
   - scripts/maintenance/**
@@ -213,7 +213,7 @@ patches, writes a resume marker and reboots.
 At boot `freegle-maint-resume.service` sees the marker and verifies: every container that
 ran before runs again, each health-checked one healthy (the spatial graphs take minutes),
 every batch supervisor program RUNNING, the schedule parses, the batch can query its
-database, Loki is ready, the status container runs, and monit is all OK. The lock is held
+database, Loki is ready, and monit is all OK. The lock is held
 across the reboot. The run refuses to start if the resume unit is not enabled.
 
 While it is down the member site, ModTools, the API and the database stay up. Batch

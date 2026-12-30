@@ -2,6 +2,7 @@ import { spawn } from 'child_process'
 import { readFileSync, writeFileSync, mkdirSync } from 'fs'
 import { dirname } from 'path'
 import { getTestState, setTestState, appendTestLogs, isTestRunning } from '../../utils/testState'
+import { argsScript, textParam } from '../../utils/testArgs'
 
 // The progress bar wants a total. This runner used to get one from `vitest list`,
 // which collects every spec file to count the tests: about 40s of wall clock with the
@@ -41,7 +42,12 @@ export default defineEventHandler(async (event) => {
   console.log('Starting Vitest tests...')
 
   const body = await readBody(event).catch(() => ({}))
-  const filter = body?.filter || ''
+  let filter = ''
+  try {
+    filter = textParam(body?.filter, 'filter')
+  } catch (e) {
+    throw createError({ statusCode: 400, message: (e as Error).message })
+  }
 
   // ?coverage=true writes coverage/lcov.info inside the container, mirroring the Go
   // endpoint. Needed to diagnose coverage locally at all: CI archives a Go profile
@@ -71,13 +77,15 @@ export default defineEventHandler(async (event) => {
     endTime: null,
   })
 
-  const filterArg = filter ? ` --reporter=verbose "${filter}"` : ' --reporter=verbose'
-  const coverageArg = withCoverage ? ' --coverage' : ''
-  const testCmd = `cd /app && npx vitest run${filterArg}${coverageArg} 2>&1`
+  const args = ['--reporter=verbose']
+  if (filter) args.push(filter)
+  if (withCoverage) args.push('--coverage')
 
-  const testProcess = spawn('sh', ['-c', `
-    docker exec -w /app ${container} sh -c '${testCmd}'
-  `], { stdio: 'pipe' })
+  const testProcess = spawn(
+    'docker',
+    ['exec', '-w', '/app', container, 'sh', ...argsScript('npx vitest run', args)],
+    { stdio: 'pipe' }
+  )
 
   testProcess.stdout.on('data', (data) => {
     const text = data.toString()

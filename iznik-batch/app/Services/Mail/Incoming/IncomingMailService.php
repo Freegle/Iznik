@@ -1217,9 +1217,9 @@ class IncomingMailService
             $user = $this->createUserForAddress($email, $envFrom);
         } else {
             // It may have matched on canon rather than on the address itself - the bare
-            // address or another per-group alias of the same member. Attach this one so
+            // address or another per-group alias of the same TN member. Attach that alias so
             // later mail from it matches outright.
-            $this->addEmailToUser($user->id, $envFrom);
+            $this->addTnAliasToUser($user->id, $envFrom);
 
             // Update last access
             $user->lastaccess = now();
@@ -1724,8 +1724,7 @@ class IncomingMailService
             ->where('id', $fromUser->id)
             ->update(['lastaccess' => now()]);
 
-        // #6: Add unrecognised sender email to user profile (email forwarding scenario)
-        $this->addEmailToUser($fromUser->id, $email->envelopeFrom);
+        $this->addTnAliasToUser($fromUser->id, $email->envelopeFrom);
 
         // Get the message owner
         $messageOwner = $message->fromuser;
@@ -1999,8 +1998,7 @@ class IncomingMailService
             ->where('id', $userId)
             ->update(['lastaccess' => now()]);
 
-        // #6: Add unrecognised sender email to user profile (email forwarding scenario)
-        $this->addEmailToUser($userId, $email->envelopeFrom);
+        $this->addTnAliasToUser($userId, $email->envelopeFrom);
 
         // Create chat message
         $this->createChatMessageFromEmail($chat, $userId, $email);
@@ -3929,8 +3927,7 @@ class IncomingMailService
             return $this->dropped("Direct mail to self");
         }
 
-        // #6: Add unrecognised sender email to user profile (email forwarding scenario)
-        $this->addEmailToUser($senderUser->id, $email->envelopeFrom);
+        $this->addTnAliasToUser($senderUser->id, $email->envelopeFrom);
 
         // Get or create chat between sender and recipient
         $chat = $this->getOrCreateUserChat($senderUser->id, $recipientUser->id);
@@ -4649,56 +4646,49 @@ class IncomingMailService
     }
 
     /**
-     * Add an email address to a user's profile if not already present.
+     * Record another alias of a TrashNothing member who is already on this account.
      *
-     * This handles email forwarding scenarios where a user replies from an
-     * address we don't know about. Legacy: User::addEmail($email, 0, false)
+     * Any address on an account can be used to sign in to it: Forgot password mails a login link
+     * to it, and Google sign-in matches on it. Nothing in a mail proves that its sender owns the
+     * account (a notify- address names the member and is guessable, and From can be forged), so
+     * no other address is ever added from one.
+     *
+     * TrashNothing gives a member an alias for each community, all with the same username. Matching
+     * canon is not enough: it drops the dots from the domain, so two different domains can share one.
      */
-    private function addEmailToUser(int $userId, ?string $email): void
+    private function addTnAliasToUser(int $userId, ?string $email): void
     {
-        if (empty($email)) {
+        $email = trim((string) $email);
+        $username = User::tnUsernameFromEmail($email);
+
+        if ($username === null || ! in_array($username, User::find($userId)?->tnUsernames() ?? [], true)) {
             return;
         }
 
-        $email = trim($email);
-
-        // Don't add system addresses
-        $groupDomain = config('freegle.mail.group_domain', 'groups.ilovefreegle.org');
-        $userDomain = config('freegle.mail.user_domain', 'users.ilovefreegle.org');
-
-        if (stripos($email, '-owner@yahoogroups.co') !== FALSE ||
-            stripos($email, '-volunteers@' . $groupDomain) !== FALSE ||
-            stripos($email, '-auto@' . $groupDomain) !== FALSE ||
-            stripos($email, 'replyto-') !== FALSE ||
-            stripos($email, 'notify-') !== FALSE) {
+        if (UserEmail::where('email', $email)->exists()) {
             return;
         }
 
-        // Check if this email is already known
-        $existing = UserEmail::where('email', $email)->first();
-        if ($existing !== null) {
-            return;
-        }
+        $canon = $this->canonicalizeEmail($email);
 
         try {
             DB::table('users_emails')->insert([
                 'userid' => $userId,
                 'email' => $email,
                 'preferred' => 0,
-                'canon' => $this->canonicalizeEmail($email),
+                'canon' => $canon,
                 // backwards is REVERSE(canon), the definition V1's User::addEmail uses at
-                // both its insert sites. Leaving it null, as this did, is one source of the
-                // rows no domain prefix can find - see .claude/rules/mail-and-data.md.
-                'backwards' => strrev($this->canonicalizeEmail($email)),
+                // both its insert sites - see .claude/rules/mail-and-data.md.
+                'backwards' => strrev($canon),
             ]);
 
-            Log::info('Added forwarding email to user', [
+            Log::info('Added TrashNothing alias to user', [
                 'user_id' => $userId,
                 'email' => $email,
             ]);
         } catch (\Exception $e) {
             // Duplicate key or other constraint - not fatal
-            Log::debug('Could not add email to user', [
+            Log::debug('Could not add TrashNothing alias to user', [
                 'user_id' => $userId,
                 'email' => $email,
                 'error' => $e->getMessage(),

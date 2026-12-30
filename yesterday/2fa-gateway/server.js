@@ -14,7 +14,7 @@ const app = express();
 const dns = require('dns').promises;
 
 const PORT = process.env.PORT || 8084;
-const ADMIN_KEY = process.env.YESTERDAY_ADMIN_KEY || 'changeme';
+const ADMIN_KEY = process.env.YESTERDAY_ADMIN_KEY || ''; // Empty: the admin endpoints refuse everyone
 const USERS_FILE = process.env.USERS_FILE || '/data/2fa-users.json';
 const WHITELIST_FILE = process.env.WHITELIST_FILE || '/data/ip-whitelist.json';
 const WHITELIST_DURATION = 1 * 60 * 60 * 1000; // 1 hour
@@ -553,8 +553,9 @@ function isInternalDockerIP(ip) {
     return false;
 }
 
-// Middleware to check authentication
-function requireAuth(req, res, next) {
+// Work out who is asking, and record it on the request. Returns false when they must log in.
+// Used for ordinary requests and for WebSocket upgrades, which never reach Express.
+function identify(req) {
     const clientIP = getClientIP(req);
     console.log(`[AUTH CHECK] Client IP: ${clientIP}, x-forwarded-for: ${req.headers['x-forwarded-for']}, x-real-ip: ${req.headers['x-real-ip']}, remoteAddress: ${req.connection.remoteAddress}`);
 
@@ -563,7 +564,7 @@ function requireAuth(req, res, next) {
         req.userPermission = 'Admin';
         req.username = 'internal-docker';
         console.log(`[INTERNAL] Allowing internal Docker request from ${clientIP}`);
-        return next();
+        return true;
     }
 
     // Bypass authentication for permanently whitelisted IPs
@@ -572,14 +573,34 @@ function requireAuth(req, res, next) {
         req.userPermission = 'Admin';
         req.username = `permanent-whitelist:${source}`;
         console.log(`[PERMANENT WHITELIST] Allowing request from ${clientIP} (${source})`);
-        return next();
+        return true;
     }
 
     if (isWhitelisted(clientIP)) {
         req.userPermission = ipWhitelist[clientIP].permission;
         req.username = ipWhitelist[clientIP].username;
-        return next();
+        return true;
     }
+
+    return false;
+}
+
+// Whether the person identify() found may use the port the request came in on.
+function mayUsePort(req) {
+    const port = req.headers['x-forwarded-port'];
+    const adminOnlyPorts = ['8447', '8448']; // PHPMyAdmin, Mailhog
+
+    if (adminOnlyPorts.includes(port) && req.userPermission !== 'Admin') {
+        console.log(`Non-admin user ${req.username} attempted to access admin port ${port}`);
+        return false;
+    }
+
+    return true;
+}
+
+// Middleware to check authentication
+function requireAuth(req, res, next) {
+    if (identify(req)) return next();
 
     res.status(200).send(loginPageHTML.replace('{{ERROR}}', ''));
 }
@@ -670,14 +691,9 @@ app.post('/auth/login', loginLimiter, bodyParser.json(), bodyParser.urlencoded({
     }
 });
 
-// Health check
+// Health check. Anybody can read it, so it says nothing else.
 app.get('/health', (req, res) => {
-    res.json({
-        status: 'ok',
-        users: Object.keys(users).length,
-        whitelisted_ips: Object.keys(ipWhitelist).length,
-        permanent_whitelist: permanentWhitelist.map(e => ({ ip: e.ip, source: e.source }))
-    });
+    res.json({ status: 'ok' });
 });
 
 // CORS preflight for public endpoints
@@ -755,7 +771,7 @@ app.get('/api/current-backup', (req, res) => {
 // Admin endpoints (require ADMIN_KEY)
 function requireAdminKey(req, res, next) {
     const key = req.headers['x-admin-key'] || req.query.admin_key;
-    if (key !== ADMIN_KEY) {
+    if (!ADMIN_KEY || key !== ADMIN_KEY) {
         return res.status(403).json({ error: 'Invalid admin key' });
     }
     next();
@@ -864,22 +880,18 @@ app.delete('/admin/users/:username', requireAdminKey, async (req, res) => {
 
 // Middleware to check admin permissions for admin-only ports
 function checkAdminPorts(req, res, next) {
-    const port = req.headers['x-forwarded-port'];
-    const adminOnlyPorts = ['8447', '8448']; // PHPMyAdmin, Mailhog
-
-    if (adminOnlyPorts.includes(port) && req.userPermission !== 'Admin') {
-        console.log(`Non-admin user ${req.username} attempted to access admin port ${port}`);
-        return res.status(403).send(accessDeniedHTML);
-    }
+    if (!mayUsePort(req)) return res.status(403).send(accessDeniedHTML);
 
     next();
 }
 
-// Port-based routing - all traffic goes through this with requireAuth
-app.use(requireAuth, checkAdminPorts, createProxyMiddleware({
+// Port-based routing - all traffic goes through this, after requireAuth or handleUpgrade.
+//
+// Never set ws: true here. The proxy would then listen for WebSocket upgrades itself, on the server
+// rather than in Express, and pass them to the backends with no login check.
+const portProxy = createProxyMiddleware({
     target: 'http://yesterday-index:80',
     changeOrigin: true,
-    ws: true,  // Enable WebSocket support for hot reload
     timeout: 30000,  // 30 second timeout
     proxyTimeout: 30000,
     cookieDomainRewrite: {
@@ -947,6 +959,12 @@ app.use(requireAuth, checkAdminPorts, createProxyMiddleware({
         const port = req.headers['x-forwarded-port'];
         console.error(`Proxy error after ${duration}ms:`, err.message, 'Path:', req.path, 'Port:', port);
 
+        // For a WebSocket this is the bare socket, which cannot carry an error page.
+        if (typeof res.status !== 'function') {
+            res.destroy();
+            return;
+        }
+
         // Check if a restore is in progress by querying yesterday-api
         const statusReq = http.request({
             hostname: 'yesterday-api',
@@ -997,7 +1015,24 @@ app.use(requireAuth, checkAdminPorts, createProxyMiddleware({
 
         statusReq.end();
     }
-}));
+});
+
+app.use(requireAuth, checkAdminPorts, portProxy);
+
+// WebSocket upgrades (hot reload on the dev sites, live updates in Mailhog). Any request can ask to
+// upgrade, and a backend that does not upgrade answers it as an ordinary page.
+function handleUpgrade(req, socket, head) {
+    socket.on('error', () => socket.destroy());
+
+    const refuse = (status) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+
+    if (!identify(req)) return refuse('401 Unauthorized');
+    if (!mayUsePort(req)) return refuse('403 Forbidden');
+
+    // Express sets this on ordinary requests, and the router needs it.
+    req.path = req.url.split('?')[0];
+    portProxy.upgrade(req, socket, head);
+}
 
 // Start server
 async function start() {
@@ -1012,13 +1047,14 @@ async function start() {
     // Clean up whitelist every hour
     setInterval(cleanupWhitelist, 60 * 60 * 1000);
 
-    app.listen(PORT, () => {
+    const server = app.listen(PORT, () => {
         console.log(`2FA Gateway listening on port ${PORT}`);
-        console.log(`Admin key: ${ADMIN_KEY}`);
+        console.log(`Admin endpoints: ${ADMIN_KEY ? 'enabled' : 'off, YESTERDAY_ADMIN_KEY is not set'}`);
         console.log(`Authentication: Password + TOTP`);
         console.log(`Permission levels: Support (default), Admin`);
         console.log(`Brute force protection: Enabled (${MAX_FAILED_ATTEMPTS} attempts, ${ACCOUNT_LOCK_DURATION/60000} min lock)`);
     });
+    server.on('upgrade', handleUpgrade);
 }
 
 start();

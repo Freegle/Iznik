@@ -10,10 +10,6 @@ export default class StatusAPI extends BaseAPI {
     return await this.$get('/api/status')
   }
 
-  async fetchCpu(): Promise<Record<string, number>> {
-    return await this.$get('/api/cpu')
-  }
-
   // Container operations
   async restartContainer(container: string): Promise<{ success: boolean }> {
     return await this.$post('/api/container/restart', { container })

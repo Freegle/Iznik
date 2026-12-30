@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 owner: Freegle dev team
 covers:
   - docker-compose.override.edge.yml
@@ -78,7 +78,12 @@ frontend machines and have been **consolidated onto the Docker host** as Compose
 services under the `edge` profile (scale-in-place rather than separate machines):
 
 - **front nginx** - single front door for the edge vhosts.
-- **image delivery** - a weserv-based resizing/caching proxy.
+- **image delivery** - a weserv-based resizing/caching proxy. It fetches any address it is given, for
+  anyone, so it must not be able to reach this host's own services. weserv's deny list refuses private
+  addresses, but not names that resolve to them, so the image (`delivery-edge/`) also runs a DNS
+  filter that drops private answers. `scripts/test-delivery-private.sh` checks both. The status
+  container, which runs commands through the Docker socket with no login, is for development and CI
+  and must not run here.
 - **uploads** - tusd, writing to a local spool that the batch scheduler moves into the
   object store within a minute or two. The front nginx answers a read for an upload
   from the spool, then the object store.

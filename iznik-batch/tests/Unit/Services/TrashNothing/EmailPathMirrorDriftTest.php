@@ -102,8 +102,10 @@ class EmailPathMirrorDriftTest extends TestCase
 
         // TN chat messages: mirrored in ChatMessageIngestionService (and the gate's predicate), per
         // plans/2026-11-12-tn-api-chat-ingestion.md 4.3. Pinned when the mirror was written.
-        'handleChatNotificationReply' => '5ee34591ca68e1c9e4198be6e95f7a1fd925db4193a2ee975f61e9dd496381df',
-        'handleDirectMail'            => '3d86759d18d1b440d6d8c7b7c10143a54760315b9fcb9188c517246bbbc47974',
+        // Both re-pinned on 30 December: the email path now adds the sending address to an account only when
+        // it is another alias of the same TN username. The API path adds none, and needs no change.
+        'handleChatNotificationReply' => '06605ea68933acfe92ee90771e1240823acc8f896d806718baafc3160754cd89',
+        'handleDirectMail'            => 'fafc2d698aa33c83ca961f32f2faa7f003d161aac0a75950a6a1d6f2fa1406d6',
         // Re-pinned on 23 December: spam from an account that belongs to no community is dropped, and a flag
         // keyword no longer counts as spam there. The API path needs neither: it only ever flags mail to
         // the volunteers, because its senders are all TN members, whom the email path does not drop either.
