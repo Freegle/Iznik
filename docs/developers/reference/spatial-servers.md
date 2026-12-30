@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-30
 covers:
   - iznik-routing-go/graph.go
   - iznik-routing-go/dijkstra.go
@@ -311,6 +311,17 @@ The two services are separate Go programs in this repository:
 Each service publishes a live, browsable API reference (OpenAPI / Redoc) at
 `/swagger` when running — e.g. `http://spatial-knn.localhost/swagger` and
 `http://spatial.localhost/swagger` in local dev.
+
+Both services put a limit on what one request can ask for:
+
+- **Travel time.** Each route has its own largest number of minutes. A value above it, or one that is not
+  a number, is replaced by the route's default. No search goes past twelve hours, whatever asked for it
+  (`iznik-routing-go/query_limits.go`).
+- **Shapes.** Turning a shape into map cells is refused above 100,000 points, or when the shape is wider or
+  taller than about 12 degrees (`iznik-spatial-go/cellset/fromwkt.go`). The largest community area has
+  about 5,000 points and is under 4 degrees across.
+- **Coordinates** have to be real places on the globe.
+- An error while answering one request gives a 500 and is logged. It does not stop the server.
 
 Design background for the rippling side is in
 [the rippling algorithm reference](rippling-algorithm.md).
