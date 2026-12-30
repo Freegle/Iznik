@@ -23,6 +23,16 @@ class EmailAddressTextTest extends TestCase
         }
     }
 
+    public function test_same_domain(): void
+    {
+        $this->assertTrue(EmailAddressText::sameDomain('a@Example.com', 'b@example.com'));
+        $this->assertTrue(EmailAddressText::sameDomain('a@gmail.com', 'b@googlemail.com'));
+        $this->assertFalse(EmailAddressText::sameDomain('a@example.co.uk', 'a@exampleco.uk'));
+        $this->assertFalse(EmailAddressText::sameDomain('a@notgooglemail.com', 'a@notgmail.com'));
+        $this->assertFalse(EmailAddressText::sameDomain('a@exámple.com', 'a@example.com'));
+        $this->assertFalse(EmailAddressText::sameDomain('nobody', 'nobody'));
+    }
+
     public function test_addresses_the_database_treats_as_equal_can_be_different(): void
     {
         foreach ([

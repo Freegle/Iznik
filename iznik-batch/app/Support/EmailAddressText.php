@@ -22,4 +22,17 @@ final class EmailAddressText
     {
         return $a !== '' && strtolower(self::clean($a)) === strtolower(self::clean($b));
     }
+
+    /** Whether two addresses are at the same domain. Googlemail is Gmail. */
+    public static function sameDomain(string $a, string $b): bool
+    {
+        return self::domain($a) !== '' && self::domain($a) === self::domain($b);
+    }
+
+    private static function domain(string $email): string
+    {
+        $domain = strtolower(substr((string) strrchr(self::clean($email), '@'), 1));
+
+        return preg_replace('/^googlemail\./', 'gmail.', $domain);
+    }
 }

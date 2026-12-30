@@ -139,7 +139,12 @@ class EmailPathMirrorDriftTest extends TestCase
         // the volunteers from a stranger that is not spam makes an account and opens the chat. The chat
         // API path takes the recipient from the address's id (that is still read) and the sender from
         // TN's own member, so neither change applies there.
-        'findUserByEmail'             => '05aec41d6c4d77dec6cfa9d2a9615702c7b6e5ec3135bef0171a36d8403eef33',
+        //
+        // findUserByEmail re-pinned on 30 December, with step 1 done: an address is matched at its own domain
+        // only. Both paths now look the mailbox up through UserEmail::forMailbox, so the API path has the
+        // same rule. The addresses TN names are at our own domain and TN's aliases share theirs, so neither
+        // changes.
+        'findUserByEmail'             => '9fa4a8744707d3fcd23faaaccde2e4bc9b35cd3628af19d09ad9289379592f8e',
         'findGroup'                   => '6ec3a24af58f6435baa995d5058778bfad872dab7a0dc4bfce37526aaf192b54',
     ];
 
