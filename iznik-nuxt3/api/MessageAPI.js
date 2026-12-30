@@ -70,6 +70,11 @@ export default class MessageAPI extends BaseAPI {
   }
 
   search(params) {
+    // A path segment of . or .. cannot be sent, and such a search could match nothing anyway.
+    if (/^\.{1,2}$/.test(params.search)) {
+      return Promise.resolve([])
+    }
+
     return this.$getv2(
       '/message/search/' + encodeURIComponent(params.search),
       params
