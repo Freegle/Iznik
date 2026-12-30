@@ -3,6 +3,7 @@
 namespace App\Console\Commands\Merge;
 
 use App\Console\Concerns\OnCronJobsTab;
+use App\Models\BackgroundTask;
 use App\Services\Merge\MergeOfferKeys;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -23,7 +24,10 @@ use Symfony\Component\Console\Attribute\AsCommand;
  * - Any other refusal (for example a request the API could not read) leaves the offer open and
  *   counts as a failure, so it is tried again next hour and the run is marked failed.
  *
- * --dry-run lists how many are due and calls nothing.
+ * It also asks again, at most once a day, about an offer whose other account has still not been emailed
+ * a day after the yes (merges.asked is empty), because the week cannot start until it has.
+ *
+ * --dry-run lists how many are due and changes nothing.
  */
 #[AsCommand(name: 'merges:complete-agreed')]
 class CompleteAgreedMergesCommand extends Command
@@ -68,14 +72,61 @@ class CompleteAgreedMergesCommand extends Command
         }
 
         $this->info(sprintf(
-            'Offers due: %d, merged: %d, refused: %d, failed: %d',
+            'Offers due: %d, merged: %d, refused: %d, failed: %d, %s: %d',
             $counts['due'],
             $counts['merged'],
             $counts['refused'],
-            $counts['failed']
+            $counts['failed'],
+            $dryRun ? 'to ask again' : 'asked again',
+            $this->askAgain($dryRun)
         ));
 
         return $counts['failed'] > 0 ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * Queues the check email again for each offer whose other account should have been emailed by now.
+     *
+     * @return int how many
+     */
+    private function askAgain(bool $dryRun): int
+    {
+        $waiting = DB::table('merges')
+            ->whereNull('asked')
+            ->whereNull('accepted')
+            ->whereNull('rejected')
+            ->where('agreed', '<=', DB::raw('NOW() - INTERVAL 1 DAY'))
+            ->orderBy('id')
+            ->get(['id', 'user1', 'user2', 'agreedby']);
+        $asked = 0;
+
+        foreach ($waiting as $offer) {
+            $triedToday = DB::table('background_tasks')
+                ->where('task_type', BackgroundTask::TASK_EMAIL_MERGE_CHECK)
+                ->where('created_at', '>', DB::raw('NOW() - INTERVAL 1 DAY'))
+                ->where('data->merge_id', $offer->id)
+                ->exists();
+
+            if ($triedToday) {
+                continue;
+            }
+
+            $asked++;
+
+            if (!$dryRun) {
+                // As the API does at the first yes: both accounts when it did not say which one it was.
+                DB::table('background_tasks')->insert([
+                    'task_type' => BackgroundTask::TASK_EMAIL_MERGE_CHECK,
+                    'data' => json_encode([
+                        'merge_id' => (int) $offer->id,
+                        'to' => array_values(array_diff([(int) $offer->user1, (int) $offer->user2], [(int) $offer->agreedby])),
+                        'asker' => (int) $offer->agreedby,
+                    ]),
+                ]);
+            }
+        }
+
+        return $asked;
     }
 
     private function completeOffer(string $url, int $id): string

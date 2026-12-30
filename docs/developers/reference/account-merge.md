@@ -109,7 +109,7 @@ other account always gets a say, because the two accounts may belong to two peop
 | Offered | `agreed`, `accepted`, `rejected` all NULL | Either account can say yes or no. |
 | One account said yes | `agreed` set, `agreedby` the account (NULL when not known), `keepuser` the account it chose to keep, then `asked` when the other account has been emailed | A yes from the other account merges at once. A no from either is final. If nobody has said no 7 days after `asked`, the batch merges. |
 | Merged | `accepted` set | Nothing. Asking again answers 409. |
-| Closed | `rejected` set | Somebody said no, or the API found the accounts could no longer be merged. Nothing ever merges. Accept and Complete answer 409 with `closed: true` and "This offer is closed, so the accounts will stay separate." The page reads `closed`, not the wording, and does not say that a person said no. |
+| Closed | `rejected` set | Somebody said no, or the API found the accounts could no longer be merged. Nothing ever merges. Accept and Complete answer 400 with `closed: true` and "This offer is closed, so the accounts will stay separate." The page reads `closed`, not the wording, and does not say that a person said no. |
 
 ### The keys in the links
 
@@ -147,7 +147,8 @@ account its name, address with stars and `logins` (only each login's `type`).
 - Refused straight away, as before and at the first yes too: missing parameters (400), an
   account that has gone (404), a TrashNothing account or two different TrashNothing usernames
   (400), a member who opted out of merging (400), an offer already merged (409), and an offer
-  that is closed (409, with `closed: true`). An account its owner has deleted counts as gone,
+  that is closed (400, with `closed: true`; not 409, which an older page takes to mean that the
+  accounts are already combined). An account its owner has deleted counts as gone,
   even before it is forgotten. `user.MergeRefusal` holds the account checks that `MergeUsersTx`
   makes.
 - The first yes sets `agreed`, `agreedby` and `keepuser` in one guarded UPDATE (only while
@@ -197,7 +198,8 @@ press.
   accounts get a version that does not say who asked. It goes even to a member who has turned
   other mail off, because it is about their own account. It is not sent once the offer has been
   merged or closed. The task then sets `asked`, which starts the week. If the email fails on our side
-  `asked` stays empty, the task is tried again, and nothing merges until it has gone out. If the other
+  `asked` stays empty, the task is tried again, and nothing merges until it has gone out. After three
+  failures `merges:complete-agreed` queues it again, once a day. If the other
   account has no address that works (none, or bouncing), nobody can be told and the week still runs:
   losing an old address is a common reason for having two accounts.
 - **Done** (`MergeDoneMail`, task `email_merge_done`): to the kept account and to the address the
@@ -227,8 +229,13 @@ press.
 2. Deploy the batch, then the Go API straight after it: the API queues `email_merge_check` and
    `email_merge_done`, which only the new batch knows, and the new batch makes keys that only the
    new API accepts.
+   Until the API is replaced on both servers, a link in a newly sent email says that the request isn't
+   valid. It works once they are.
 3. The website at any time. The new page works with the old API (an answer without `waiting` means
    the accounts were merged), and the old page works with the new API (see `waits` above).
+
+To undo it, put the old batch and the old API back together, and leave the columns. Links sent since the
+deploy stop working until the new API is back, because the old one knows only `merges.uid`.
 
 ## What a merge does
 

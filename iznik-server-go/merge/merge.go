@@ -429,7 +429,7 @@ func PostMerge(c *fiber.Ctx) error {
 	var fe *fiber.Error
 	if errors.As(err, &fe) && fe.Message == msgClosed {
 		// closed lets the page show a closed offer without depending on the wording.
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": fiber.StatusConflict, "message": msgClosed, "closed": true})
+		return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Code, "message": msgClosed, "closed": true})
 	}
 	return err
 }
@@ -466,7 +466,8 @@ func openOrRefuse(m offerRow) error {
 		return fiber.NewError(fiber.StatusConflict, msgAlreadyMerged)
 	}
 	if m.Rejected != nil {
-		return fiber.NewError(fiber.StatusConflict, msgClosed)
+		// Not a 409: an older page takes any 409 to mean that the accounts are already combined.
+		return fiber.NewError(fiber.StatusBadRequest, msgClosed)
 	}
 	return nil
 }
@@ -496,7 +497,7 @@ func waitingAnswer(c *fiber.Ctx, m offerRow, waits bool) error {
 			on = m.Mergeon.In(london).Format("Monday 2 January")
 		}
 		return fiber.NewError(fiber.StatusBadRequest,
-			"We have to check first, so we've sent an email about it. If nobody says no by "+on+", we'll combine them.")
+			"We have to check with your other account by email first. If nobody says no by "+on+", we'll combine them.")
 	}
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "waiting": true, "mergeon": m.Mergeon})
 }

@@ -308,12 +308,12 @@ func TestMergeOfferNoIsFinal(t *testing.T) {
 	assert.NotNil(t, readOffer(id).Rejected)
 
 	status, body := answerOffer(t, id, accountKey(id, uid, b), b, a, "Accept")
-	assert.Equal(t, 409, status)
+	assert.Equal(t, 400, status)
 	assert.Contains(t, body["_body"], "separate")
 
 	askedAgo(id, "8 DAY")
 	status, _ = completeOffer(t, id, completeKey(id, uid))
-	assert.Equal(t, 409, status)
+	assert.Equal(t, 400, status)
 
 	assert.True(t, userExists(a))
 	assert.True(t, userExists(b))
@@ -608,13 +608,14 @@ func TestMergeOfferSecondYesRefusesADeletedAccount(t *testing.T) {
 }
 
 // A closed offer says so in a field the page reads, not only in its wording, and the wording does
-// not claim that a person said no: the API also closes offers that can no longer be merged.
+// not claim that a person said no: the API also closes offers that can no longer be merged. It is a
+// 400 because an older page takes any 409 to mean that the accounts are already combined.
 func TestMergeOfferClosedAnswerCarriesAFlag(t *testing.T) {
 	id, uid, a, b := newOffer(t, "OfferClosedFlag")
 	answerOffer(t, id, accountKey(id, uid, a), a, b, "Reject")
 
 	status, body := answerOffer(t, id, accountKey(id, uid, b), b, a, "Accept")
-	assert.Equal(t, 409, status)
+	assert.Equal(t, 400, status)
 	assert.Equal(t, true, body["closed"])
 	assert.NotContains(t, body["_body"], "turned down")
 }

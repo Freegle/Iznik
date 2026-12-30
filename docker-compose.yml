@@ -1892,6 +1892,10 @@ services:
       - FREEGLE_USER_SITE=http://freegle-dev-local.localhost:${PORT_FREEGLE_DEV_LOCAL:-3002}
       - FREEGLE_MOD_SITE=http://modtools-dev-local.localhost:${PORT_MODTOOLS_DEV_LOCAL:-3003}
       - FREEGLE_API_BASE_URL=http://localhost:${PORT_APIV2:-8193}
+      # The API that this stack's batch calls. Without this the config default, which is the live
+      # API, applies, so a job that changes something through it (merges:complete-agreed) would do
+      # that to production from a dev stack. batch-prod sets the production value explicitly.
+      - FREEGLE_API_V2_URL=http://apiv2:8192/api
       - FREEGLE_DELIVERY_URL=http://delivery.localhost:${PORT_TRAEFIK_HTTP:-80}
       # Dev batch uploads photos to the LOCAL tusd, like apiv2 does. Without
       # this the config default (uploads.ilovefreegle.org) applies, so any dev

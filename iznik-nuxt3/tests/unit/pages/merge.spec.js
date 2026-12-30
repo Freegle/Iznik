@@ -284,7 +284,7 @@ describe('pages/merge.vue', () => {
     expect(wrapper.text()).toContain('Yes please')
   })
 
-  it('after a first yes, says the other account has been emailed and when it will happen', async () => {
+  it('after a first yes, says that we check with the other account, and when it will happen', async () => {
     mockAccept.mockResolvedValueOnce({
       ret: 0,
       status: 'Success',
@@ -295,7 +295,7 @@ describe('pages/merge.vue', () => {
     await flushPromises()
     await pressCombine(wrapper)
 
-    expect(wrapper.text()).toContain('emailed your other account')
+    expect(wrapper.text()).toContain('check with your other account')
     expect(wrapper.text()).toContain('a****b@example.com')
     expect(wrapper.text()).toContain('Wednesday 6 January')
     expect(wrapper.text()).not.toContain("We've merged your accounts")
@@ -309,7 +309,7 @@ describe('pages/merge.vue', () => {
     await pressCombine(wrapper)
 
     expect(wrapper.text()).toContain("We've merged your accounts")
-    expect(wrapper.text()).not.toContain('emailed your other account')
+    expect(wrapper.text()).not.toContain('check with your other account')
   })
 
   it('shows, on a return visit after saying yes, the date and a way to say no', async () => {
@@ -390,7 +390,7 @@ describe('pages/merge.vue', () => {
   })
 
   it('says the offer is closed when the API marks it closed, whatever the wording', async () => {
-    const e = refusal(409, 'Any wording at all')
+    const e = refusal(400, 'Any wording at all')
     e.response.data.closed = true
     mockAccept.mockRejectedValueOnce(e)
     const wrapper = await mountMergePage()
@@ -404,6 +404,25 @@ describe('pages/merge.vue', () => {
     expect(wrapper.text()).not.toContain("We've merged your accounts")
   })
 
+  it('can go back from choosing an address, to say no instead', async () => {
+    withOffer({ agreed: AGREED, mergeon: MERGEON, agreedby: 'other' })
+    const wrapper = await mountMergePage()
+    await flushPromises()
+    const button = (text) =>
+      wrapper.findAll('button').find((b) => b.text() === text)
+
+    await button('Combine them now').trigger('click')
+    expect(button('No, keep them separate')).toBeUndefined()
+
+    await button('Go back').trigger('click')
+    await button('No, keep them separate').trigger('click')
+    await flushPromises()
+
+    expect(mockReject).toHaveBeenCalled()
+    expect(mockAccept).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain("we'll keep them separate")
+  })
+
   it('says so when the request fails with no answer at all', async () => {
     mockAccept.mockRejectedValueOnce(new Error('Network Error'))
     const wrapper = await mountMergePage()
@@ -411,6 +430,6 @@ describe('pages/merge.vue', () => {
     await pressCombine(wrapper)
 
     expect(wrapper.text()).toContain("that didn't work")
-    expect(wrapper.text()).not.toContain('emailed your other account')
+    expect(wrapper.text()).not.toContain('check with your other account')
   })
 })

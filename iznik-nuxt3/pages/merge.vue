@@ -70,12 +70,12 @@
           <div v-if="state === 'you'">
             <NoticeMessage variant="info" class="mb-2">
               <p>
-                You have said yes. We have emailed your other account
-                <span v-if="otherEmail">({{ otherEmail }})</span> to check.
+                You have said yes. Now we need to check with your other account
+                <span v-if="otherEmail">({{ otherEmail }})</span> by email.
               </p>
               <p class="mb-0">
-                If they say yes, we will combine the accounts straight away. If
-                we hear nothing, we will do it on {{ mergeOnDay }}.
+                If the answer is yes, we will combine the accounts straight
+                away. If we hear nothing, we will do it on {{ mergeOnDay }}.
               </p>
             </NoticeMessage>
             <p>If you have changed your mind, you can still say no.</p>
@@ -157,6 +157,14 @@
             icon-name="angle-double-right"
             @handle="combine"
           />
+          <b-button
+            v-if="!mergeComplete"
+            variant="link"
+            class="d-block mt-2 px-0"
+            @click="merging = false"
+          >
+            Go back
+          </b-button>
           <div v-if="mergeComplete">
             <hr />
             <p>
@@ -177,7 +185,6 @@
             <!-- eslint-disable-next-line -->
             <ExternalLink href="mailto:geeks@ilovefreegle.org"
               >geeks@ilovefreegle.org</ExternalLink
-            >
             >
           </p>
         </div>
@@ -220,7 +227,7 @@ const failed = ref(false)
 const refusedReason = ref(null)
 // The offer was accepted before (409): the accounts are one already.
 const alreadyCombined = ref(false)
-// The offer is closed (409 with closed set): somebody said no, or the accounts can no longer be
+// The offer is closed (closed is set in the answer): somebody said no, or the accounts can no longer be
 // combined. Either way they stay separate.
 const turnedDown = ref(false)
 // Our own yes was recorded, and the server is waiting for the other account.
@@ -243,7 +250,7 @@ const DEVELOPER_WORDING = [
 function noteFailure(e) {
   const status = e?.response?.status
   const message = e?.response?.data?.message
-  if (status === 409 && e?.response?.data?.closed) {
+  if (e?.response?.data?.closed) {
     turnedDown.value = true
   } else if (
     status === 409 &&

@@ -81,6 +81,43 @@ class CompleteAgreedMergesCommandTest extends TestCase
         $this->assertSame([$due], $this->completed());
     }
 
+    /** @return array<array<string, mixed>> the checks queued for an offer */
+    private function checksQueued(int $id): array
+    {
+        return DB::table('background_tasks')->where('task_type', 'email_merge_check')
+            ->where('data->merge_id', $id)->pluck('data')->map(fn ($d) => json_decode($d, true))->all();
+    }
+
+    public function test_it_asks_again_once_a_day_when_the_other_account_was_never_emailed(): void
+    {
+        Http::fake();
+        $twoDays = DB::raw('NOW() - INTERVAL 2 DAY');
+        $id = $this->offer(['agreed' => $twoDays, 'asked' => null]);
+        $offer = DB::table('merges')->where('id', $id)->first();
+        $oldLink = $this->offer(['agreed' => $twoDays, 'asked' => null, 'agreedby' => null]);
+        $old = DB::table('merges')->where('id', $oldLink)->first();
+        $justNow = $this->offer(['agreed' => now(), 'asked' => null]);
+        $asked = $this->offer(['agreed' => $twoDays, 'asked' => $twoDays]);
+        $turnedDown = $this->offer(['agreed' => $twoDays, 'asked' => null, 'rejected' => now()]);
+
+        $this->artisan('merges:complete-agreed', ['--dry-run' => true])->expectsOutputToContain('to ask again: 2')->assertSuccessful();
+        $this->assertSame([], $this->checksQueued($id), 'a dry run queues nothing');
+
+        $this->artisan('merges:complete-agreed')->expectsOutputToContain('asked again: 2')->assertSuccessful();
+        $this->artisan('merges:complete-agreed')->expectsOutputToContain('asked again: 0')->assertSuccessful();
+
+        $this->assertEquals([['merge_id' => $id, 'to' => [$offer->user2], 'asker' => $offer->user1]], $this->checksQueued($id));
+        $this->assertEquals([['merge_id' => $oldLink, 'to' => [$old->user1, $old->user2], 'asker' => 0]], $this->checksQueued($oldLink));
+        foreach ([$justNow, $asked, $turnedDown] as $other) {
+            $this->assertSame([], $this->checksQueued($other));
+        }
+
+        // Still not emailed a day later: ask again.
+        DB::table('background_tasks')->where('task_type', 'email_merge_check')->update(['created_at' => DB::raw('NOW() - INTERVAL 25 HOUR')]);
+        $this->artisan('merges:complete-agreed')->expectsOutputToContain('asked again: 2')->assertSuccessful();
+        Http::assertNothingSent();
+    }
+
     public function test_dry_run_counts_and_calls_nothing(): void
     {
         Http::fake();
