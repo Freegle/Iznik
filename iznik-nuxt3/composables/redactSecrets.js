@@ -27,7 +27,7 @@ const SECRET_NAMES = [
   'confirmkey',
 ]
 
-const SEP = '(?:[?&;]|%(?:25)*(?:3[Ff]|26))'
+const SEP = '(?:[?&;]|\\\\u0026|%(?:25)*(?:3[Ff]|26))'
 const EQ = '(?:=|%(?:25)*3[Dd])'
 const VALUE =
   '(?:[^&#"\'\\\\\\s<>%;]|%(?:25)*(?:[013-9A-Fa-f][0-9A-Fa-f]|2[0-247-9A-Fa-f]))+'

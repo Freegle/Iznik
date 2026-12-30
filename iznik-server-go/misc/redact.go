@@ -68,7 +68,7 @@ func mayHoldSecretParam(s string) bool {
 		}
 		end := i
 		start := end
-		for start > 0 && start > end-12 && isNameByte(s[start-1]) {
+		for start > 0 && start > end-12 && isNameByte(s[start-1]) && !endsEncodedQuestionMark(s[:start]) {
 			start--
 		}
 		if start < end && redactParamNames[strings.ToLower(s[start:end])] {
@@ -88,6 +88,20 @@ func isEncodedEquals(s string) bool {
 		s = s[2:]
 	}
 	return len(s) >= 2 && s[0] == '3' && (s[1] == 'D' || s[1] == 'd')
+}
+
+// endsEncodedQuestionMark reports whether s ends with a percent-encoded ?, encoded once or more. Its last character is a
+// letter, but it is the separator before a name and not part of it.
+func endsEncodedQuestionMark(s string) bool {
+	n := len(s)
+	if n < 3 || (s[n-1] != 'F' && s[n-1] != 'f') || s[n-2] != '3' {
+		return false
+	}
+	s = s[:n-2]
+	for strings.HasSuffix(s, "25") {
+		s = s[:len(s)-2]
+	}
+	return strings.HasSuffix(s, "%")
 }
 
 func isNameByte(b byte) bool {

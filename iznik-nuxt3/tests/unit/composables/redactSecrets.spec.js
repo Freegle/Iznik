@@ -61,6 +61,29 @@ describe('redactSecrets', () => {
     expect(out).toContain('src%3Dchat')
   })
 
+  it('hides a secret however the address is written', () => {
+    for (const sep of [
+      '?',
+      '&',
+      '&amp;',
+      '\\u0026',
+      '%3F',
+      '%3f',
+      '%26',
+      '%253F',
+      '%253f',
+      '%2526',
+    ]) {
+      for (const eq of ['=', '%3D', '%3d', '%253D']) {
+        for (const name of ['k', 'uid', 'rt', 'jwt', 'newpassword']) {
+          expect(
+            redactSecrets(`https://example.com/x${sep}${name}${eq}${KEY}`)
+          ).not.toContain(KEY)
+        }
+      }
+    }
+  })
+
   it('leaves look-alikes and empty values alone', () => {
     const plain = 'https://www.example.com/browse?rank=3&walk=1&link=abc&u=42'
     expect(redactSecrets(plain)).toBe(plain)

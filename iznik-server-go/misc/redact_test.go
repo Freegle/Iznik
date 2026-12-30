@@ -62,6 +62,18 @@ func TestRedactSecretsOtherQueryNames(t *testing.T) {
 	assert.NotContains(t, RedactSecrets("/x?K="+testKey), testKey)
 }
 
+// Every secret, after every way of writing the character before it and the equals sign.
+func TestRedactSecretsEveryWayOfWritingIt(t *testing.T) {
+	for _, sep := range []string{"?", "&", "&amp;", `\u0026`, "%3F", "%3f", "%26", "%253F", "%253f", "%2526"} {
+		for _, eq := range []string{"=", "%3D", "%3d", "%253D"} {
+			for name := range redactParamNames {
+				in := "https://www.example.com/x?url=https%3A%2F%2Fwww.example.com%2Fsettings" + sep + name + eq + testKey
+				assert.NotContains(t, RedactSecrets(in), testKey, in)
+			}
+		}
+	}
+}
+
 func TestRedactSecretsKeysInPaths(t *testing.T) {
 	cases := []string{
 		"https://www.example.com/settings/confirmmail/" + testKey,

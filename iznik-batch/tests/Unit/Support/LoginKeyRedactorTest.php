@@ -53,6 +53,19 @@ class LoginKeyRedactorTest extends TestCase
         }
     }
 
+    public function test_a_secret_is_hidden_however_the_address_is_written(): void
+    {
+        $key = '0123456789abcdef0123456789abcdef';
+        foreach (['?', '&', '&amp;', '\\u0026', '%3F', '%3f', '%26', '%253F', '%253f', '%2526'] as $sep) {
+            foreach (['=', '%3D', '%3d', '%253D'] as $eq) {
+                foreach (['k', 'uid', 'rt', 'jwt', 'newpassword'] as $name) {
+                    $text = "https://example.com/x{$sep}{$name}{$eq}{$key}";
+                    $this->assertStringNotContainsString($key, LoginKeyRedactor::text($text), $text);
+                }
+            }
+        }
+    }
+
     public function test_other_text_is_left_alone(): void
     {
         foreach ([
