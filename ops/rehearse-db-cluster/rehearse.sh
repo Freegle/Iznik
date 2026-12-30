@@ -168,7 +168,7 @@ start_the_cluster() { # the page's steps for when the whole cluster is down, wit
   on $A 'systemctl stop mysql' & on $B 'systemctl stop mysql' & wait
   a=$(position $A); b=$(position $B); note "positions: $a and $b"; [ "$b" -gt "$a" ] && { first=$B; second=$A; }
   on $first 'sed -i "s/^safe_to_bootstrap:.*/safe_to_bootstrap: 1/" /var/lib/mysql/grastate.dat; systemctl reset-failed mysql; systemctl start mysql@bootstrap'
-  check "the newer one starts the cluster" within 60 synced $first
+  check "the newer one starts the cluster" within 60 synced $first; uptime_is $A 100000; uptime_is $B 100000
   on $G 'systemctl is-active -q garb || systemctl restart garb'; start $second; check "the other joins" within 120 synced $second
   on $first 'systemctl stop mysql@bootstrap; systemctl start mysql'; check "all back, under the ordinary unit" healthy
 }
@@ -189,6 +189,7 @@ case_power_cut() {
   say "power_cut: all three machines lose power, and MySQL is started on both"
   local n; sql $A 'INSERT INTO t.n (b) VALUES (4)'; n=$(rows $A); sleep 2; power_cut
   check "the cluster does not come back by itself" not within 60 synced $A
+  uptime_is $A 60; uptime_is $B 60 # as for somebody who gets there within five minutes of the power coming back
   start_the_cluster; check "nothing was lost" both_have "$n"
   say "power_cut again, with WORK_DIR set for the arbitrator"
   on $G 'echo "WORK_DIR=\"/var/lib/galera\"" >> /etc/default/garb; systemctl restart garb'; check "three members" healthy; sleep 2; power_cut

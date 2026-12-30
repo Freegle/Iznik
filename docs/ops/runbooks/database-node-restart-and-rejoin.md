@@ -399,7 +399,8 @@ Two data nodes that went down together do not find each other again by themselve
 machines lost power. One of the data nodes has to be told to start the cluster:
 
 1. **Pause monit's checks on both nodes** with the loop in step 3 of
-   [the section above](#a-node-that-crashed-or-was-killed), or it will start MySQL while you work. Then **stop MySQL on both**:
+   [the section above](#a-node-that-crashed-or-was-killed), or it will start MySQL while you work. After a reboot monit is
+   not running, so there is nothing to pause. Then **stop MySQL on both**:
    `systemctl stop mysql`. On a stuck node this takes up to 90 seconds. Wait until `pgrep -x mysqld` prints nothing on
    either.
 2. **Find the node with the newest data.** On each:
