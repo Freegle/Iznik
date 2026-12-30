@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/composables/useFlowTelemetry.js
@@ -156,7 +156,7 @@ API calls made while an instance is live carry the header `X-Freegle-Flow-Instan
 
 ## 3. Interaction and impression fields
 
-Flow, interaction and impressions lines carry `url` as origin and path only: the query string and hash are dropped, because they can hold an auto-login key (`?u=&k=`) or search terms. `interactive` is true when the click landed in or on anything matching the control selector (button, link, form field, label, `[role=button]`, `[tabindex]`, `.btn`, `[data-bs-toggle]`), or else within an element styled `cursor: pointer`. A Vue `@click` on a div leaves nothing for the selector to find, and the pointer cursor is what tells the member it can be clicked; the control reported is the outermost element of that run of pointer-cursor ancestors.
+Flow, interaction and impressions lines carry `url` as origin and path only: the query string and hash are dropped, because they can hold search terms. Every other line, and the `referrer`, carries the address without its auto-login key (`?u=&k=`) or other link secrets (`composables/redactSecrets.js`). `interactive` is true when the click landed in or on anything matching the control selector (button, link, form field, label, `[role=button]`, `[tabindex]`, `.btn`, `[data-bs-toggle]`), or else within an element styled `cursor: pointer`. A Vue `@click` on a div leaves nothing for the selector to find, and the pointer cursor is what tells the member it can be clicked; the control reported is the outermost element of that run of pointer-cursor ancestors.
 
 `plugins/interactionCapture.client.js` sends `label` as its own field (as well as in the message),
 and on clicks:
