@@ -22,7 +22,7 @@ NAME="delivery-private-test-$$"
 TMP="$(mktemp -d)"
 cleanup() {
     docker rm -f "$NAME-target" "$NAME-proxy" "$NAME-front" >/dev/null 2>&1; rm -rf "$TMP"
-    docker network rm "$NAME" >/dev/null 2>&1
+    docker network rm "$NAME" "$NAME-shared" >/dev/null 2>&1
 }
 trap cleanup EXIT
 
@@ -74,6 +74,11 @@ docker run -d --name "$NAME-target" --network "$NAME" --network-alias internal-t
            exec nginx -g "daemon off;"' >/dev/null
 docker run -d --name "$NAME-proxy" --network "$NAME" --network-alias delivery --shm-size 1g "${MOUNTS[@]}" "$IMAGE" >/dev/null
 
+# 100.64.0.0/10 is also internal: VPNs and some hosting networks use it.
+docker network create --subnet 100.127.251.0/29 "$NAME-shared" >/dev/null
+docker network connect "$NAME-shared" "$NAME-target"
+docker network connect "$NAME-shared" "$NAME-proxy"
+
 in_proxy() { docker exec "$NAME-proxy" "$@"; }
 for _ in $(seq 1 30); do
     in_proxy curl -sf -o /dev/null --max-time 2 http://localhost/robots.txt \
@@ -89,7 +94,9 @@ fetch() {
         --data-urlencode "url=$1" http://localhost/
 }
 
-IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$NAME-target")"
+address_on() { docker inspect -f "{{(index .NetworkSettings.Networks \"$1\").IPAddress}}" "$2"; }
+IP="$(address_on "$NAME" "$NAME-target")"
+SHARED_IP="$(address_on "$NAME-shared" "$NAME-target")"
 in_proxy curl -s -o /dev/null --max-time 5 "http://$IP.nip.io:3000/reachable"
 docker logs "$NAME-target" 2>&1 | grep -q '/reachable' \
     || fail "$IP.nip.io does not resolve here, so the public name case below proves nothing"
@@ -97,8 +104,11 @@ docker logs "$NAME-target" 2>&1 | grep -q '/reachable' \
 fetch "http://internal-target:3000/by-name?container=x;id" >/dev/null
 fetch "http://$IP:3000/by-address" >/dev/null
 fetch "http://$IP.nip.io:3000/by-public-name" >/dev/null
+fetch "http://[::ffff:$IP]:3000/by-mapped-address" >/dev/null
+fetch "http://$SHARED_IP:3000/by-shared-address" >/dev/null
+fetch "http://$SHARED_IP.nip.io:3000/by-shared-name" >/dev/null
 sleep 1
-for how in by-name by-address by-public-name; do
+for how in by-name by-address by-public-name by-mapped-address by-shared-address by-shared-name; do
     SEEN="$(docker logs "$NAME-target" 2>&1 | grep -o "\"GET /$how[^\"]*\"" | tail -1)"
     if [ -z "$SEEN" ]; then pass "$how: the request never arrives"; else fail "$how: arrived as $SEEN"; fi
 done
