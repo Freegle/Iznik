@@ -5,12 +5,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Adds four columns to merges for the first yes to a merge offer, which waits for the other
+ * Adds five columns to merges for the first yes to a merge offer, which waits for the other
  * account rather than merging at once:
  *
  * - agreed: when the first yes came. NULL until then.
  * - agreedby: the account that said it. NULL when the link did not say which account it was.
  * - keepuser: the account to keep, as chosen with that yes.
+ * - asked: when the other account was emailed to check. The week it has to answer runs from then.
  * - secret: what each account's own link is made from. It never leaves the server. NULL on an
  *   older offer until a link is needed. Not merges.uid, which older emails sent to both accounts.
  *
@@ -22,6 +23,7 @@ return new class extends Migration
         'agreed' => 'TIMESTAMP NULL DEFAULT NULL',
         'agreedby' => 'BIGINT UNSIGNED NULL DEFAULT NULL',
         'keepuser' => 'BIGINT UNSIGNED NULL DEFAULT NULL',
+        'asked' => 'TIMESTAMP NULL DEFAULT NULL',
         'secret' => 'VARCHAR(64) NULL DEFAULT NULL',
     ];
 

@@ -1312,8 +1312,8 @@ class ProcessBackgroundTasksCommand extends Command
 
     /**
      * After the first yes to a merge offer, asks the other account (or both, when the yes did not
-     * say which account it came from) whether it agrees. Nothing is sent once the offer has been
-     * merged or turned down.
+     * say which account it came from) whether it agrees, and starts the week it has to answer.
+     * Nothing is sent once the offer has been merged or turned down.
      */
     protected function handleEmailMergeCheck(array $data, EmailSpoolerService $spooler): void
     {
@@ -1324,14 +1324,22 @@ class ProcessBackgroundTasksCommand extends Command
             throw new \RuntimeException('email_merge_check requires merge_id and to');
         }
 
-        $offer = DB::table('merges')->where('id', $mergeId)->first();
+        $offer = DB::table('merges')->useWritePdo()->where('id', $mergeId)->first();
 
-        if (! $offer || $offer->agreed === null || $offer->accepted !== null || $offer->rejected !== null) {
+        if (! $offer || $offer->accepted !== null || $offer->rejected !== null) {
             Log::info('Merge offer no longer waiting, check email not sent', ['merge_id' => $mergeId]);
             return;
         }
 
+        if ($offer->agreed === null) {
+            // The API writes the yes and this task together.
+            throw new \RuntimeException("Merge offer {$mergeId} has no yes to ask about");
+        }
+
         $sent = app(MergeOfferMailer::class)->sendCheck($offer, $to, (int) ($data['asker'] ?? 0), $spooler);
+
+        // Only now does the week start. If the email fails, this task is tried again and nothing merges.
+        DB::table('merges')->where('id', $mergeId)->whereNull('asked')->update(['asked' => DB::raw('NOW()')]);
 
         Log::info('Sent merge check emails', ['merge_id' => $mergeId, 'sent' => $sent]);
     }

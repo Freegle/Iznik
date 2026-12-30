@@ -29,6 +29,7 @@ class CompleteAgreedMergesCommandTest extends TestCase
             'offeredby' => $u1->id,
             'secret' => bin2hex(random_bytes(16)),
             'agreed' => DB::raw('NOW() - INTERVAL 8 DAY'),
+            'asked' => DB::raw('NOW() - INTERVAL 8 DAY'),
             'agreedby' => $u1->id,
             'keepuser' => $u1->id,
         ], $extra));
@@ -68,10 +69,11 @@ class CompleteAgreedMergesCommandTest extends TestCase
     public function test_offers_not_yet_due_answered_or_without_a_yes_are_left_alone(): void
     {
         Http::fake([self::URL . '/merge' => Http::response(['ret' => 0], 200)]);
-        $this->offer(['agreed' => DB::raw('NOW() - INTERVAL 6 DAY')]);
+        $this->offer(['asked' => DB::raw('NOW() - INTERVAL 6 DAY')]);
+        $this->offer(['asked' => null]);
         $this->offer(['accepted' => now()]);
         $this->offer(['rejected' => now()]);
-        $this->offer(['agreed' => null, 'agreedby' => null, 'keepuser' => null]);
+        $this->offer(['agreed' => null, 'asked' => null, 'agreedby' => null, 'keepuser' => null]);
         $due = $this->offer();
 
         $this->artisan('merges:complete-agreed')->assertSuccessful();

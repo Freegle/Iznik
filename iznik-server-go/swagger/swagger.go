@@ -2364,7 +2364,7 @@ type membershipsResponse struct {
 // swagger:route POST /merge merge postMerge
 // Answer a merge offer
 //
-// Answers a merge offer from the link in the email (no login). Accept: the first yes is recorded and the other account is asked, with a week to say no; a yes from the other account merges at once. Reject: final, from either account. Complete: the batch only, a week after the first yes.
+// Answers a merge offer from the link in the email (no login). Accept: the first yes is recorded and the other account is asked, with a week to say no; a yes from the other account merges at once. Reject: final, from either account. Complete: the batch only, a week after the other account was asked.
 //
 // Responses:
 //

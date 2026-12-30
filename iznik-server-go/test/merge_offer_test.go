@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/merge"
@@ -189,6 +190,11 @@ func oldOffer(t *testing.T, name string) (uint64, string, uint64, uint64) {
 	return id, uid, a, b
 }
 
+// askedAgo is what the batch records once it has emailed the other account, that long ago.
+func askedAgo(mergeID uint64, ago string) {
+	database.DBConn.Exec("UPDATE merges SET agreed = NOW() - INTERVAL "+ago+", asked = NOW() - INTERVAL "+ago+" WHERE id = ?", mergeID)
+}
+
 func offerSecret(mergeID uint64) string {
 	var secret string
 	database.DBConn.Table("merges").Select("COALESCE(secret, '')").Where("id = ?", mergeID).Scan(&secret)
@@ -305,7 +311,7 @@ func TestMergeOfferNoIsFinal(t *testing.T) {
 	assert.Equal(t, 409, status)
 	assert.Contains(t, body["_body"], "separate")
 
-	database.DBConn.Exec("UPDATE merges SET agreed = NOW() - INTERVAL 8 DAY WHERE id = ?", id)
+	askedAgo(id, "8 DAY")
 	status, _ = completeOffer(t, id, completeKey(id, uid))
 	assert.Equal(t, 409, status)
 
@@ -366,7 +372,7 @@ func TestMergeOfferCompleteAfterAWeekKeepsTheChosenAccount(t *testing.T) {
 	assert.True(t, userExists(a))
 	assert.True(t, userExists(b))
 
-	database.DBConn.Exec("UPDATE merges SET agreed = NOW() - INTERVAL 7 DAY - INTERVAL 1 MINUTE WHERE id = ?", id)
+	askedAgo(id, "10081 MINUTE")
 	status, body := completeOffer(t, id, completeKey(id, uid))
 	assert.Equal(t, 200, status, fmt.Sprint(body))
 	assert.True(t, userExists(b), "the account chosen at the first yes is kept")
@@ -378,13 +384,40 @@ func TestMergeOfferCompleteAfterAWeekKeepsTheChosenAccount(t *testing.T) {
 	assert.Equal(t, 409, status)
 }
 
+// The other account's week runs from when we asked it. If its email never went out, nothing merges,
+// however old the first yes is.
+func TestMergeOfferWeekRunsFromWhenTheOtherAccountWasAsked(t *testing.T) {
+	id, secret, a, b := newOffer(t, "OfferAsked")
+	answerOffer(t, id, accountKey(id, secret, a), a, b, "Accept")
+	database.DBConn.Exec("UPDATE merges SET agreed = NOW() - INTERVAL 30 DAY WHERE id = ?", id)
+
+	status, _ := completeOffer(t, id, completeKey(id, secret))
+	assert.Equal(t, 409, status, "never asked")
+
+	database.DBConn.Exec("UPDATE merges SET asked = NOW() - INTERVAL 6 DAY WHERE id = ?", id)
+	status, _ = completeOffer(t, id, completeKey(id, secret))
+	assert.Equal(t, 409, status, "asked six days ago")
+	assert.True(t, userExists(b))
+
+	// The page gives the day that it will happen.
+	_, m := getOffer(t, id, accountKey(id, secret, b))
+	on, err := time.Parse(time.RFC3339, fmt.Sprint(m["mergeon"]))
+	assert.NoError(t, err)
+	assert.WithinDuration(t, time.Now().Add(24*time.Hour), on, 2*time.Hour)
+
+	database.DBConn.Exec("UPDATE merges SET asked = NOW() - INTERVAL 10081 MINUTE WHERE id = ?", id)
+	status, _ = completeOffer(t, id, completeKey(id, secret))
+	assert.Equal(t, 200, status)
+	assert.False(t, userExists(b))
+}
+
 // An offer that can no longer be merged is closed when the batch tries to finish it, so it is
 // not tried again every hour.
 func TestMergeOfferCompleteClosesAnOfferThatCanNoLongerMerge(t *testing.T) {
 	id, uid, a, b := newOffer(t, "OfferCompleteRefused")
 	answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
 	database.DBConn.Exec("UPDATE users SET settings = ? WHERE id = ?", `{"canmerge":false}`, b)
-	database.DBConn.Exec("UPDATE merges SET agreed = NOW() - INTERVAL 8 DAY WHERE id = ?", id)
+	askedAgo(id, "8 DAY")
 
 	status, _ := completeOffer(t, id, completeKey(id, uid))
 	assert.Equal(t, 400, status)
@@ -550,7 +583,7 @@ func TestMergeOfferCompleteRefusesAnAccountDeletedDuringTheWeek(t *testing.T) {
 	id, uid, a, b := newOffer(t, "OfferDeletedComplete")
 	answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
 	database.DBConn.Exec("UPDATE users SET deleted = NOW() WHERE id = ?", b)
-	database.DBConn.Exec("UPDATE merges SET agreed = NOW() - INTERVAL 8 DAY WHERE id = ?", id)
+	askedAgo(id, "8 DAY")
 
 	status, _ := completeOffer(t, id, completeKey(id, uid))
 	assert.Equal(t, 404, status)

@@ -72,7 +72,8 @@ class MergeOfferMailerTest extends TestCase
 
     public function test_the_check_goes_only_to_the_other_account_and_names_who_asked(): void
     {
-        [$offer, $u1, $u2] = $this->offer(['agreed' => '2027-01-04 10:00:00', 'agreedby' => null]);
+        [$offer, $u1, $u2] = $this->offer(['agreed' => '2027-01-03 10:00:00', 'agreedby' => null]);
+        $this->travelTo('2027-01-04 10:00:00');
 
         $sent = (new MergeOfferMailer())->sendCheck($offer, [$u2->id], (int) $u1->id, $this->spooler);
 

@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Http;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
- * Finishes merge offers that one account said yes to a week ago or more, and that nobody has
+ * Finishes merge offers whose other account was asked a week ago or more, and that nobody has
  * turned down. For each, it asks the Go API to complete the offer (POST /merge, action Complete,
  * with the batch's key for the offer), so the merge is the API's own MergeUsersTx merge and the
  * API checks every condition again against the database's clock.
@@ -38,7 +38,7 @@ class CompleteAgreedMergesCommand extends Command
                             {--dry-run : Count the offers that are due and change nothing}
                             {--limit=200 : Handle at most this many offers in one run}';
 
-    protected $description = 'Combine accounts a week after one said yes to a merge offer, unless somebody said no';
+    protected $description = 'Combine accounts a week after asking the second one about a merge offer, unless somebody said no';
 
     public function handle(): int
     {
@@ -54,7 +54,7 @@ class CompleteAgreedMergesCommand extends Command
             ->whereNotNull('keepuser')
             ->whereNull('accepted')
             ->whereNull('rejected')
-            ->where('agreed', '<=', DB::raw('NOW() - INTERVAL 7 DAY'))
+            ->where('asked', '<=', DB::raw('NOW() - INTERVAL 7 DAY'))
             ->orderBy('id')
             ->limit(max(1, (int) $this->option('limit')))
             ->pluck('id');

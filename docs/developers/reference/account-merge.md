@@ -107,7 +107,7 @@ other account always gets a say, because the two accounts may belong to two peop
 | State | merges columns | What happens next |
 |---|---|---|
 | Offered | `agreed`, `accepted`, `rejected` all NULL | Either account can say yes or no. |
-| One account said yes | `agreed` set, `agreedby` the account (NULL when not known), `keepuser` the account it chose to keep | The other account is emailed. A yes from it merges at once. A no from either is final. After 7 days with no no, the batch merges. |
+| One account said yes | `agreed` set, `agreedby` the account (NULL when not known), `keepuser` the account it chose to keep, then `asked` when the other account has been emailed | A yes from the other account merges at once. A no from either is final. If nobody has said no 7 days after `asked`, the batch merges. |
 | Merged | `accepted` set | Nothing. Asking again answers 409. |
 | Closed | `rejected` set | Somebody said no, or the API found the accounts could no longer be merged. Nothing ever merges. Accept and Complete answer 409 with `closed: true` and "This offer is closed, so the accounts will stay separate." The page reads `closed`, not the wording, and does not say that a person said no. |
 
@@ -154,7 +154,7 @@ account its name, address with stars and `logins` (only each login's `type`).
   nobody has agreed, accepted or rejected) and queues `email_merge_check` to the other account,
   or to both when the side is not known, in the same transaction, then answers
   `{ret: 0, waiting: true, mergeon}`. If the email cannot be queued, no yes is kept and the
-  answer is 500, so the week never runs without the other account being told.
+  answer is 500.
 - The same account saying yes again changes nothing and sends nothing, and gets the same answer.
 - The page sends `waits: true` to say that it knows a yes can wait. An older page, or the page in an
   older version of the app, takes any success to mean that the accounts are merged. Without `waits` a
@@ -167,9 +167,10 @@ account its name, address with stars and `logins` (only each login's `type`).
 
 Action `Reject`, from either link, at any time before the merge, sets `rejected`. It is final.
 
-Action `Complete` is for the batch only, with the batch's key. It merges an offer whose first yes
-is at least 7 days old and that nobody has turned down, keeping `keepuser`, after every refusal
-above is checked again. The API checks all of it against the database's clock, not the caller's.
+Action `Complete` is for the batch only, with the batch's key. It merges an offer whose other account
+was asked at least 7 days ago (`asked`) and that nobody has turned down, keeping `keepuser`, after
+every refusal above is checked again. The API checks all of it against the database's clock, not the
+caller's.
 When the accounts can no longer be merged it sets `rejected`, so the offer is not tried again.
 
 Two requests at once cannot merge twice, lose a no, or send two emails. Each change is a guarded
@@ -194,17 +195,19 @@ press.
   unless told the accounts are not both theirs, that it cannot easily be undone, and that whoever
   uses either account will be able to use the combined one. When the side is not known, both
   accounts get a version that does not say who asked. It goes even to a member who has turned
-  other mail off, because it is about their own account, but not to an address that is bouncing.
-  Then the member is not told, and the week still runs. It is not sent once the offer has been
-  merged or closed.
+  other mail off, because it is about their own account. It is not sent once the offer has been
+  merged or closed. The task then sets `asked`, which starts the week. If the email fails on our side
+  `asked` stays empty, the task is tried again, and nothing merges until it has gone out. If the other
+  account has no address that works (none, or bouncing), nobody can be told and the week still runs:
+  losing an old address is a common reason for having two accounts.
 - **Done** (`MergeDoneMail`, task `email_merge_done`): to the kept account and to the address the
   other account had, saying which name and address the account is now under and to write to
   Support if that is wrong.
 
 ### The batch
 
-- `merges:complete-agreed`, hourly, finds offers whose first yes is 7 days old or more, with
-  nobody having said no, and posts `Complete` for each to the Go API at
+- `merges:complete-agreed`, hourly, finds offers whose other account was asked 7 days ago or more,
+  with nobody having said no, and posts `Complete` for each to the Go API at
   `config('freegle.api.v2_url') . '/merge'`. A failed call (no answer, or a 5xx) is tried again
   next hour, and one failure does not stop the rest. Only the API closes an offer: when the
   accounts can no longer be merged it sets `rejected`, so the offer drops out and is not tried

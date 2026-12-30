@@ -2496,7 +2496,63 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         Mail::assertSent(\App\Mail\Session\MergeCheckMail::class, 1);
         Mail::assertSent(\App\Mail\Session\MergeCheckMail::class, fn ($mail) => $mail->recipientUserId === $other->id
             && $mail->askerKnown
-            && str_contains($mail->mergeUrl, 'uid=' . \App\Services\Merge\MergeOfferKeys::key('testsecretcheck', $mergeId, (string) $other->id)));
+            && str_contains($mail->mergeUrl, 'uid=' . \App\Services\Merge\MergeOfferKeys::key('testsecretcheck', $mergeId, (string) $other->id))
+            && $mail->mergeOn === app(\App\Services\Merge\MergeOfferMailer::class)->mergeOn((string) DB::table('merges')->where('id', $mergeId)->value('asked')));
+    }
+
+    // The other account's week starts when we ask it, so a failed email leaves the offer waiting.
+    public function test_the_week_does_not_start_until_the_check_email_is_sent(): void
+    {
+        $asker = $this->createTestUser();
+        $other = $this->createTestUser();
+        $mergeId = DB::table('merges')->insertGetId([
+            'user1' => $asker->id,
+            'user2' => $other->id,
+            'offeredby' => $asker->id,
+            'agreed' => now(),
+            'agreedby' => $asker->id,
+            'keepuser' => $asker->id,
+        ]);
+        $handle = function ($spooler) use ($mergeId, $other, $asker) {
+            $method = new \ReflectionMethod(\App\Console\Commands\Queue\ProcessBackgroundTasksCommand::class, 'handleEmailMergeCheck');
+            $method->invoke(
+                app(\App\Console\Commands\Queue\ProcessBackgroundTasksCommand::class),
+                ['merge_id' => $mergeId, 'to' => [$other->id], 'asker' => $asker->id],
+                $spooler
+            );
+        };
+        $asked = fn () => DB::table('merges')->where('id', $mergeId)->value('asked');
+
+        $broken = \Mockery::mock(\App\Services\EmailSpoolerService::class);
+        $broken->shouldReceive('spool')->andThrow(new \RuntimeException('disk full'));
+        try {
+            $handle($broken);
+            $this->fail('the failure should reach the queue, which tries again');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('disk full', $e->getMessage());
+        }
+        $this->assertNull($asked());
+
+        $working = \Mockery::mock(\App\Services\EmailSpoolerService::class);
+        $working->shouldReceive('spool')->once()->andReturn('id');
+        $handle($working);
+        $this->assertNotNull($asked());
+    }
+
+    // The yes and this task are written together, so an offer with no yes means something is wrong.
+    public function test_a_check_for_an_offer_with_no_yes_is_an_error(): void
+    {
+        $asker = $this->createTestUser();
+        $other = $this->createTestUser();
+        $mergeId = DB::table('merges')->insertGetId(['user1' => $asker->id, 'user2' => $other->id, 'offeredby' => $asker->id]);
+        $method = new \ReflectionMethod(\App\Console\Commands\Queue\ProcessBackgroundTasksCommand::class, 'handleEmailMergeCheck');
+
+        $this->expectException(\RuntimeException::class);
+        $method->invoke(
+            app(\App\Console\Commands\Queue\ProcessBackgroundTasksCommand::class),
+            ['merge_id' => $mergeId, 'to' => [$other->id], 'asker' => $asker->id],
+            \Mockery::mock(\App\Services\EmailSpoolerService::class)
+        );
     }
 
     public function test_email_merge_check_is_not_sent_once_the_offer_was_turned_down(): void

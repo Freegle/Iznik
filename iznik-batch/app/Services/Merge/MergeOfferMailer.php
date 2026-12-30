@@ -73,14 +73,14 @@ class MergeOfferMailer
      * This goes even to a member who has turned other mail off, because it is about their own
      * account. It is not sent to an address that is bouncing, or to a deleted account: then the
      * member is not told, and the week still runs, so the accounts are combined at the end of it
-     * unless somebody says no.
+     * unless somebody says no. The caller starts the week, in merges.asked, once this returns.
      *
      * @param array<int> $to
      * @return int how many emails were spooled
      */
     public function sendCheck(object $offer, array $to, int $askerId, EmailSpoolerService $spooler): int
     {
-        $mergeOn = $this->mergeOn((string) $offer->agreed);
+        $mergeOn = $this->mergeOn((string) now());
         $sent = 0;
 
         foreach ($to as $recipientId) {
@@ -145,9 +145,9 @@ class MergeOfferMailer
     /**
      * The day the merge happens if nobody says no, as members read it: "Wednesday 6 January".
      */
-    public function mergeOn(string $agreed): string
+    public function mergeOn(string $asked): string
     {
-        return Carbon::parse($agreed)->addDays(self::WAIT_DAYS)
+        return Carbon::parse($asked)->addDays(self::WAIT_DAYS)
             ->setTimezone('Europe/London')
             ->format('l j F');
     }

@@ -25,19 +25,21 @@ import (
 
 // How a merge offer works (docs/developers/reference/account-merge.md):
 //
-//   - Each account gets its own link. Its key is LinkKey(merges.uid, offer id, account id), so the
-//     link alone says which account is answering, never who is signed in. merges.uid itself is
-//     never sent out; links in emails sent before the keys carry it, and count as "one of the two
-//     accounts, we do not know which".
-//   - The first yes merges nothing. It records agreed, agreedby and keepuser, and the other account
-//     is emailed. A yes from the other account merges at once. A no from either is final.
-//   - If nobody says no within a week, the batch (merges:complete-agreed) finishes the merge with
-//     action Complete and the key LinkKey(merges.uid, offer id, "complete").
+//   - Each account gets its own link. Its key is LinkKey(merges.secret, offer id, account id), so
+//     the link alone says which account is answering, never who is signed in. Links in emails sent
+//     before that carry merges.uid, the same for both, and count as "one of the two accounts, we do
+//     not know which".
+//   - The first yes merges nothing. It records agreed, agreedby and keepuser, and the batch emails
+//     the other account and records when (asked). A yes from the other account merges at once. A no
+//     from either is final.
+//   - If nobody says no within a week of asked, the batch (merges:complete-agreed) finishes the
+//     merge with action Complete and a key of its own. An account that was never asked is never
+//     merged that way.
 
 const (
 	msgClosed         = "This offer is closed, so the accounts will stay separate."
 	msgAlreadyMerged  = "This merge has already been accepted"
-	msgNotDue         = "Nobody has said yes to this offer a week ago or more."
+	msgNotDue         = "The other account still has time to answer."
 	completeWho       = "complete"
 	linkNone          = 0
 	linkAccount       = 1
@@ -83,6 +85,7 @@ type offerRow struct {
 	UID      string
 	Secret   string
 	Agreed   *time.Time
+	Asked    *time.Time
 	Agreedby *uint64
 	Keepuser *uint64
 	Accepted *time.Time
@@ -94,8 +97,8 @@ type offerRow struct {
 func loadOffer(db *gorm.DB, id uint64) offerRow {
 	var m offerRow
 	db.Clauses(dbresolver.Write).Table("merges").
-		Select("id, user1, user2, COALESCE(uid, '') AS uid, COALESCE(secret, '') AS secret, agreed, agreedby, keepuser, "+
-			"accepted, rejected, DATE_ADD(agreed, "+mergeWaitInterval+") AS mergeon").
+		Select("id, user1, user2, COALESCE(uid, '') AS uid, COALESCE(secret, '') AS secret, agreed, asked, agreedby, keepuser, "+
+			"accepted, rejected, DATE_ADD(COALESCE(asked, agreed), "+mergeWaitInterval+") AS mergeon").
 		Where("id = ?", id).Scan(&m)
 	return m
 }
@@ -361,7 +364,6 @@ func CreateMerge(c *fiber.Ctx) error {
 		Where("(user1 = ? AND user2 = ?) OR (user1 = ? AND user2 = ?)", req.User1, req.User2, req.User2, req.User1).
 		Update("notified", gorm.Expr("1"))
 
-	// merges.uid is the secret each account's link key is made from, so it is never sent out.
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "id": newID})
 }
 
@@ -517,9 +519,9 @@ func acceptOffer(c *fiber.Ctx, db *gorm.DB, m offerRow, you, keep, other uint64,
 			if you != 0 {
 				agreedBy = you
 			}
-			// The yes and the email to the other account are one transaction: no yes is kept
-			// unless the email is queued, so the week never runs without the other account told.
-			// An older offer gets its secret here, for the link in that email.
+			// The yes and the task to email the other account are one transaction, so neither is
+			// kept without the other. An older offer gets its secret here, for the link in that
+			// email.
 			recorded := false
 			err := db.Transaction(func(tx *gorm.DB) error {
 				res := openOffer(tx, m.ID).Where("agreed IS NULL").Updates(map[string]interface{}{
@@ -596,18 +598,18 @@ func rejectOffer(c *fiber.Ctx, db *gorm.DB, m offerRow) error {
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }
 
-// completeOffer finishes, for the batch, an offer whose first yes is at least a week old and that
-// nobody has turned down. Every condition is checked here, against the database's own clock.
+// completeOffer finishes, for the batch, an offer whose other account was asked at least a week ago
+// and that nobody has turned down. Every condition is checked here, against the database's clock.
 func completeOffer(c *fiber.Ctx, db *gorm.DB, m offerRow) error {
 	if err := openOrRefuse(m); err != nil {
 		return err
 	}
-	if m.Agreed == nil || m.Keepuser == nil {
+	if m.Agreed == nil || m.Asked == nil || m.Keepuser == nil {
 		return fiber.NewError(fiber.StatusConflict, msgNotDue)
 	}
 
 	var due int64
-	if err := db.Table("merges").Where("id = ? AND agreed <= NOW() - "+mergeWaitInterval, m.ID).Count(&due).Error; err != nil {
+	if err := db.Table("merges").Where("id = ? AND asked <= NOW() - "+mergeWaitInterval, m.ID).Count(&due).Error; err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to read the offer")
 	}
 	if due == 0 {
@@ -627,7 +629,7 @@ func completeOffer(c *fiber.Ctx, db *gorm.DB, m offerRow) error {
 		return err
 	}
 
-	if err := mergeOffer(db, m, keep, other, "agreed <= NOW() - "+mergeWaitInterval+" AND keepuser = ?", keep); err != nil {
+	if err := mergeOffer(db, m, keep, other, "asked <= NOW() - "+mergeWaitInterval+" AND keepuser = ?", keep); err != nil {
 		return err
 	}
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
