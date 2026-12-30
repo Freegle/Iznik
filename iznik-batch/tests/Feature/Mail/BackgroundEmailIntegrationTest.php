@@ -191,7 +191,7 @@ class BackgroundEmailIntegrationTest extends TestCase
             'user1' => $user1->id,
             'user2' => $user2->id,
             'offeredby' => $user1->id,
-            'uid' => 'testmergeuid',
+            'secret' => 'testmergesecret',
         ]);
 
         $taskId = DB::table('background_tasks')->insertGetId([
@@ -225,8 +225,8 @@ class BackgroundEmailIntegrationTest extends TestCase
         $this->assertEquals((string) $mergeId, $params['id'] ?? NULL, 'Merge URL should have correct merge ID');
         // The email is to one of the two accounts, and its link carries that account's own key.
         $this->assertContains($params['uid'] ?? NULL, [
-            \App\Services\Merge\MergeOfferKeys::forAccount('testmergeuid', $mergeId, $user1->id),
-            \App\Services\Merge\MergeOfferKeys::forAccount('testmergeuid', $mergeId, $user2->id),
+            \App\Services\Merge\MergeOfferKeys::key('testmergesecret', $mergeId, (string) $user1->id),
+            \App\Services\Merge\MergeOfferKeys::key('testmergesecret', $mergeId, (string) $user2->id),
         ], 'Merge URL should carry the account key, not the offer secret');
 
     }

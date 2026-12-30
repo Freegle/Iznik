@@ -21,6 +21,8 @@ export default class MergeAPI extends BaseAPI {
       user1: params.user1,
       user2: params.user2,
       action: 'Accept',
+      // This page knows that a yes can wait for the other account.
+      waits: true,
     })
   }
 

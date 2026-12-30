@@ -20,6 +20,7 @@ import (
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
+	"gorm.io/plugin/dbresolver"
 )
 
 // How a merge offer works (docs/developers/reference/account-merge.md):
@@ -49,8 +50,10 @@ const (
 )
 
 // LinkKey is the key in the link for one account of an offer (who is the account id), or for the
-// batch (who is "complete"): the first 32 hex characters of HMAC-SHA256 with merges.uid as the
-// key and "<offer id>:<who>" as the message. iznik-batch's MergeOfferKeys makes the same keys.
+// batch (who is "complete"): the first 32 hex characters of HMAC-SHA256 with the offer's secret
+// (merges.secret) as the key and "<offer id>:<who>" as the message. iznik-batch's MergeOfferKeys
+// makes the same keys. The secret never leaves the server: anybody who had it could answer for
+// both accounts.
 func LinkKey(secret string, offerID uint64, who string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(strconv.FormatUint(offerID, 10) + ":" + who))
@@ -65,11 +68,20 @@ func sameKey(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
+// london is for the dates that members read.
+var london = func() *time.Location {
+	if l, err := time.LoadLocation("Europe/London"); err == nil {
+		return l
+	}
+	return time.UTC
+}()
+
 type offerRow struct {
 	ID       uint64
 	User1    uint64
 	User2    uint64
 	UID      string
+	Secret   string
 	Agreed   *time.Time
 	Agreedby *uint64
 	Keepuser *uint64
@@ -78,28 +90,39 @@ type offerRow struct {
 	Mergeon  *time.Time
 }
 
+// loadOffer reads from the write node, because an offer is read again straight after it changes.
 func loadOffer(db *gorm.DB, id uint64) offerRow {
 	var m offerRow
-	db.Raw("SELECT id, user1, user2, CAST(uid AS CHAR) AS uid, agreed, agreedby, keepuser, accepted, rejected, "+
-		"DATE_ADD(agreed, "+mergeWaitInterval+") AS mergeon FROM merges WHERE id = ?", id).Scan(&m)
+	db.Clauses(dbresolver.Write).Table("merges").
+		Select("id, user1, user2, COALESCE(uid, '') AS uid, COALESCE(secret, '') AS secret, agreed, agreedby, keepuser, "+
+			"accepted, rejected, DATE_ADD(agreed, "+mergeWaitInterval+") AS mergeon").
+		Where("id = ?", id).Scan(&m)
 	return m
 }
 
+// openOffer is the offer, while nobody has answered it for good. Every change starts from this.
+func openOffer(db *gorm.DB, id uint64) *gorm.DB {
+	return db.Table("merges").Where("id = ? AND accepted IS NULL AND rejected IS NULL", id)
+}
+
 // whoIsAsking says which link this key is: one account's (and which), an old link that does not
-// say, the batch's, or none.
+// say, the batch's, or none. An old link carries merges.uid, which both accounts were sent, so
+// nothing else is ever made from that.
 func whoIsAsking(m offerRow, key string) (uint64, int) {
-	if m.ID == 0 || m.UID == "" || key == "" {
+	if m.ID == 0 || key == "" {
 		return 0, linkNone
 	}
-	for _, account := range []uint64{m.User1, m.User2} {
-		if sameKey(key, LinkKey(m.UID, m.ID, strconv.FormatUint(account, 10))) {
-			return account, linkAccount
+	if m.Secret != "" {
+		for _, account := range []uint64{m.User1, m.User2} {
+			if sameKey(key, LinkKey(m.Secret, m.ID, strconv.FormatUint(account, 10))) {
+				return account, linkAccount
+			}
+		}
+		if sameKey(key, LinkKey(m.Secret, m.ID, completeWho)) {
+			return 0, linkBatch
 		}
 	}
-	if sameKey(key, LinkKey(m.UID, m.ID, completeWho)) {
-		return 0, linkBatch
-	}
-	if sameKey(key, m.UID) {
+	if m.UID != "" && sameKey(key, m.UID) {
 		return 0, linkOld
 	}
 	return 0, linkNone
@@ -161,8 +184,8 @@ func obfuscateEmail(email string) string {
 	return string(local[0]) + strings.Repeat("*", len(local)-1) + "@" + domain
 }
 
-// generateUID generates a random 32-character hex string.
-func generateUID() string {
+// generateSecret generates a random 32-character hex string.
+func generateSecret() string {
 	b := make([]byte, 16)
 	rand.Read(b)
 	return hex.EncodeToString(b)
@@ -302,8 +325,6 @@ func CreateMerge(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusForbidden, user.MayNotMergeMessage(myid))
 	}
 
-	uid := generateUID()
-
 	db := database.DBConn
 	// Plain, isolated, literal single-row
 	// INSERT; id read back via GORM's map-Create "@id" writeback.
@@ -311,7 +332,7 @@ func CreateMerge(c *fiber.Ctx) error {
 		"user1":     req.User1,
 		"user2":     req.User2,
 		"offeredby": myid,
-		"uid":       uid,
+		"secret":    generateSecret(),
 	}
 	if err := db.Table("merges").Create(row).Error; err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Create failed")
@@ -362,6 +383,8 @@ func PostMerge(c *fiber.Ctx) error {
 		User1  utils.FlexUint64 `json:"user1"`
 		User2  utils.FlexUint64 `json:"user2"`
 		Action string           `json:"action"`
+		// Waits is set by a page that knows a yes can wait for the other account.
+		Waits bool `json:"waits"`
 	}
 
 	var req ActionRequest
@@ -400,7 +423,7 @@ func PostMerge(c *fiber.Ctx) error {
 		}
 	}
 
-	err := answer(c, db, m, you, kind, req.Action, uint64(req.User1), uint64(req.User2))
+	err := answer(c, db, m, you, kind, req.Action, uint64(req.User1), uint64(req.User2), req.Waits)
 	var fe *fiber.Error
 	if errors.As(err, &fe) && fe.Message == msgClosed {
 		// closed lets the page show a closed offer without depending on the wording.
@@ -409,7 +432,7 @@ func PostMerge(c *fiber.Ctx) error {
 	return err
 }
 
-func answer(c *fiber.Ctx, db *gorm.DB, m offerRow, you uint64, kind int, action string, user1, user2 uint64) error {
+func answer(c *fiber.Ctx, db *gorm.DB, m offerRow, you uint64, kind int, action string, user1, user2 uint64, waits bool) error {
 	switch action {
 	case "Accept":
 		if kind == linkBatch {
@@ -418,7 +441,7 @@ func answer(c *fiber.Ctx, db *gorm.DB, m offerRow, you uint64, kind int, action 
 		if user1 == 0 || user2 == 0 {
 			return fiber.NewError(fiber.StatusBadRequest, "Missing parameters")
 		}
-		return acceptOffer(c, db, m, you, user1, user2)
+		return acceptOffer(c, db, m, you, user1, user2, waits)
 	case "Reject":
 		if kind == linkBatch {
 			return fiber.NewError(fiber.StatusBadRequest, "Invalid action")
@@ -450,7 +473,9 @@ func openOrRefuse(m offerRow) error {
 // An account its owner has deleted counts as gone, even before it is forgotten.
 func mayMerge(db *gorm.DB, keep, other uint64) error {
 	var present int64
-	db.Table("users").Where("id IN (?, ?) AND deleted IS NULL", keep, other).Count(&present)
+	if err := db.Table("users").Where("id IN (?, ?) AND deleted IS NULL", keep, other).Count(&present).Error; err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to read the accounts")
+	}
 	if present != 2 {
 		return fiber.NewError(fiber.StatusNotFound, "One of those accounts no longer exists")
 	}
@@ -459,14 +484,25 @@ func mayMerge(db *gorm.DB, keep, other uint64) error {
 	return user.MergeRefusal(db, other, keep)
 }
 
-func waitingAnswer(c *fiber.Ctx, m offerRow) error {
+// waitingAnswer says that the yes counts and the merge is waiting. An older page or app takes any
+// success to mean that the accounts are merged, so one that does not say it knows about waiting
+// gets a refusal, whose words it shows as they are.
+func waitingAnswer(c *fiber.Ctx, m offerRow, waits bool) error {
+	if !waits {
+		on := "a week from now"
+		if m.Mergeon != nil {
+			on = m.Mergeon.In(london).Format("Monday 2 January")
+		}
+		return fiber.NewError(fiber.StatusBadRequest,
+			"We have to check first, so we've sent an email about it. If nobody says no by "+on+", we'll combine them.")
+	}
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "waiting": true, "mergeon": m.Mergeon})
 }
 
 // acceptOffer records a yes. The first yes waits for the other account; the other account's yes
 // merges. Each change is one guarded UPDATE, and when it finds the offer changed under it the
 // offer is read again and the answer decided afresh, so two requests at once cannot both act.
-func acceptOffer(c *fiber.Ctx, db *gorm.DB, m offerRow, you, keep, other uint64) error {
+func acceptOffer(c *fiber.Ctx, db *gorm.DB, m offerRow, you, keep, other uint64, waits bool) error {
 	for attempt := 0; attempt < 3; attempt++ {
 		if err := openOrRefuse(m); err != nil {
 			return err
@@ -483,10 +519,15 @@ func acceptOffer(c *fiber.Ctx, db *gorm.DB, m offerRow, you, keep, other uint64)
 			}
 			// The yes and the email to the other account are one transaction: no yes is kept
 			// unless the email is queued, so the week never runs without the other account told.
+			// An older offer gets its secret here, for the link in that email.
 			recorded := false
 			err := db.Transaction(func(tx *gorm.DB) error {
-				res := tx.Exec("UPDATE merges SET agreed = NOW(), agreedby = ?, keepuser = ? "+
-					"WHERE id = ? AND agreed IS NULL AND accepted IS NULL AND rejected IS NULL", agreedBy, keep, m.ID)
+				res := openOffer(tx, m.ID).Where("agreed IS NULL").Updates(map[string]interface{}{
+					"agreed":   gorm.Expr("NOW()"),
+					"agreedby": agreedBy,
+					"keepuser": keep,
+					"secret":   gorm.Expr("COALESCE(secret, ?)", generateSecret()),
+				})
 				if res.Error != nil {
 					return res.Error
 				}
@@ -501,7 +542,7 @@ func acceptOffer(c *fiber.Ctx, db *gorm.DB, m offerRow, you, keep, other uint64)
 				return fiber.NewError(fiber.StatusInternalServerError, "Failed to record the answer")
 			}
 			if recorded {
-				return waitingAnswer(c, loadOffer(db, m.ID))
+				return waitingAnswer(c, loadOffer(db, m.ID), waits)
 			}
 			m = loadOffer(db, m.ID)
 			continue
@@ -509,25 +550,24 @@ func acceptOffer(c *fiber.Ctx, db *gorm.DB, m offerRow, you, keep, other uint64)
 
 		if you == 0 {
 			// An old link after the first yes: we cannot tell whether it is the same person.
-			return waitingAnswer(c, m)
+			return waitingAnswer(c, m, waits)
 		}
 
 		if m.Agreedby == nil {
 			// The first yes came from an old link. Now we know who that may have been.
-			res := db.Exec("UPDATE merges SET agreedby = ? "+
-				"WHERE id = ? AND agreedby IS NULL AND accepted IS NULL AND rejected IS NULL", you, m.ID)
+			res := openOffer(db, m.ID).Where("agreedby IS NULL").Update("agreedby", you)
 			if res.Error != nil {
 				return fiber.NewError(fiber.StatusInternalServerError, "Failed to record the answer")
 			}
 			if res.RowsAffected == 1 {
-				return waitingAnswer(c, loadOffer(db, m.ID))
+				return waitingAnswer(c, loadOffer(db, m.ID), waits)
 			}
 			m = loadOffer(db, m.ID)
 			continue
 		}
 
 		if *m.Agreedby == you {
-			return waitingAnswer(c, m)
+			return waitingAnswer(c, m, waits)
 		}
 
 		// The other account says yes too: merge now, keeping the account this person chose.
@@ -542,7 +582,7 @@ func acceptOffer(c *fiber.Ctx, db *gorm.DB, m offerRow, you, keep, other uint64)
 
 // rejectOffer turns the offer down for good, from either link, at any time before the merge.
 func rejectOffer(c *fiber.Ctx, db *gorm.DB, m offerRow) error {
-	res := db.Exec("UPDATE merges SET rejected = NOW() WHERE id = ? AND accepted IS NULL AND rejected IS NULL", m.ID)
+	res := openOffer(db, m.ID).Update("rejected", gorm.Expr("NOW()"))
 	if res.Error != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to record the answer")
 	}
@@ -567,7 +607,9 @@ func completeOffer(c *fiber.Ctx, db *gorm.DB, m offerRow) error {
 	}
 
 	var due int64
-	db.Raw("SELECT COUNT(*) FROM merges WHERE id = ? AND agreed <= NOW() - "+mergeWaitInterval, m.ID).Scan(&due)
+	if err := db.Table("merges").Where("id = ? AND agreed <= NOW() - "+mergeWaitInterval, m.ID).Count(&due).Error; err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to read the offer")
+	}
 	if due == 0 {
 		return fiber.NewError(fiber.StatusConflict, msgNotDue)
 	}
@@ -576,8 +618,12 @@ func completeOffer(c *fiber.Ctx, db *gorm.DB, m offerRow) error {
 	other := otherAccount(m, keep)
 
 	if err := mayMerge(db, keep, other); err != nil {
-		// These accounts can never be merged, so the offer is closed and not tried again.
-		db.Exec("UPDATE merges SET rejected = NOW() WHERE id = ? AND accepted IS NULL AND rejected IS NULL", m.ID)
+		// These accounts can never be merged, so the offer is closed and not tried again. A failure
+		// to find out is not that: the batch asks again in an hour.
+		var fe *fiber.Error
+		if errors.As(err, &fe) && fe.Code < fiber.StatusInternalServerError {
+			openOffer(db, m.ID).Update("rejected", gorm.Expr("NOW()"))
+		}
 		return err
 	}
 
@@ -596,8 +642,7 @@ func mergeOffer(db *gorm.DB, m offerRow, keep, other uint64, cond string, condAr
 		Order("preferred DESC").Limit(1).Scan(&discardedEmail)
 
 	err := user.MergeUsersTxClaiming(db, other, keep, keep, func(tx *gorm.DB) error {
-		res := tx.Exec("UPDATE merges SET accepted = NOW() WHERE id = ? AND accepted IS NULL AND rejected IS NULL AND agreed IS NOT NULL AND "+cond,
-			m.ID, condArg)
+		res := openOffer(tx, m.ID).Where("agreed IS NOT NULL").Where(cond, condArg).Update("accepted", gorm.Expr("NOW()"))
 		if res.Error != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, "Failed to record the answer")
 		}

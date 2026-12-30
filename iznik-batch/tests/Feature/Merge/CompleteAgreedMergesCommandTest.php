@@ -27,7 +27,7 @@ class CompleteAgreedMergesCommandTest extends TestCase
             'user1' => $u1->id,
             'user2' => $u2->id,
             'offeredby' => $u1->id,
-            'uid' => bin2hex(random_bytes(16)),
+            'secret' => bin2hex(random_bytes(16)),
             'agreed' => DB::raw('NOW() - INTERVAL 8 DAY'),
             'agreedby' => $u1->id,
             'keepuser' => $u1->id,
@@ -51,7 +51,7 @@ class CompleteAgreedMergesCommandTest extends TestCase
     {
         Http::fake([self::URL . '/merge' => Http::response(['ret' => 0], 200)]);
         $id = $this->offer();
-        $uid = DB::table('merges')->where('id', $id)->value('uid');
+        $secret = DB::table('merges')->where('id', $id)->value('secret');
 
         $this->artisan('merges:complete-agreed')
             ->expectsOutputToContain('merged: 1')
@@ -61,8 +61,8 @@ class CompleteAgreedMergesCommandTest extends TestCase
             && $r->method() === 'POST'
             && (int) $r['id'] === $id
             && $r['action'] === 'Complete'
-            && $r['uid'] === MergeOfferKeys::forBatch($uid, $id)
-            && !str_contains($r->body(), $uid));
+            && $r['uid'] === MergeOfferKeys::key($secret, $id, 'complete')
+            && !str_contains($r->body(), $secret));
     }
 
     public function test_offers_not_yet_due_answered_or_without_a_yes_are_left_alone(): void

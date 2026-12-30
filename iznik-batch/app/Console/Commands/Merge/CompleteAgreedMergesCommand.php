@@ -54,16 +54,16 @@ class CompleteAgreedMergesCommand extends Command
             ->whereNotNull('keepuser')
             ->whereNull('accepted')
             ->whereNull('rejected')
-            ->whereRaw('agreed <= NOW() - INTERVAL 7 DAY')
+            ->where('agreed', '<=', DB::raw('NOW() - INTERVAL 7 DAY'))
             ->orderBy('id')
             ->limit(max(1, (int) $this->option('limit')))
-            ->get(['id', 'uid']);
+            ->pluck('id');
 
         $counts = ['due' => $due->count(), 'merged' => 0, 'refused' => 0, 'failed' => 0];
 
         if (!$dryRun) {
-            foreach ($due as $offer) {
-                $counts[$this->completeOffer($url, (int) $offer->id, (string) $offer->uid)]++;
+            foreach ($due as $id) {
+                $counts[$this->completeOffer($url, (int) $id)]++;
             }
         }
 
@@ -78,12 +78,12 @@ class CompleteAgreedMergesCommand extends Command
         return $counts['failed'] > 0 ? self::FAILURE : self::SUCCESS;
     }
 
-    private function completeOffer(string $url, int $id, string $uid): string
+    private function completeOffer(string $url, int $id): string
     {
         try {
             $response = Http::asJson()->timeout(120)->post($url, [
                 'id' => $id,
-                'uid' => MergeOfferKeys::forBatch($uid, $id),
+                'uid' => MergeOfferKeys::forBatch($id),
                 'action' => 'Complete',
             ]);
         } catch (\Throwable $e) {

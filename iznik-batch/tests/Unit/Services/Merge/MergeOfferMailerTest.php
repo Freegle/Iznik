@@ -35,12 +35,12 @@ class MergeOfferMailerTest extends TestCase
     {
         $u1 = $this->createTestUser(['fullname' => 'Sam Example']);
         $u2 = $this->createTestUser(array_merge(['fullname' => 'Sam Other'], $u2attrs));
-        $uid = bin2hex(random_bytes(16));
+        $secret = bin2hex(random_bytes(16));
         $id = DB::table('merges')->insertGetId(array_merge([
             'user1' => $u1->id,
             'user2' => $u2->id,
             'offeredby' => $u1->id,
-            'uid' => $uid,
+            'secret' => $secret,
         ], $extra));
 
         return [DB::table('merges')->where('id', $id)->first(), $u1, $u2];
@@ -50,13 +50,13 @@ class MergeOfferMailerTest extends TestCase
     {
         [$offer, $u1, $u2] = $this->offer();
 
-        (new MergeOfferMailer())->send($offer->id, $offer->uid, $u1, $u2, $this->spooler);
+        (new MergeOfferMailer())->send($offer->id, $u1, $u2, $this->spooler);
 
         $this->assertCount(2, $this->spooled);
         foreach ($this->spooled as [$mail, $to]) {
             $this->assertInstanceOf(MergeOfferMail::class, $mail);
-            $this->assertSame(MergeOfferKeys::link($offer->id, $offer->uid, $mail->recipientUserId), $mail->mergeUrl);
-            $this->assertStringNotContainsString($offer->uid, $mail->mergeUrl, 'the offer secret is never sent');
+            $this->assertSame(MergeOfferKeys::link($offer->id, $mail->recipientUserId), $mail->mergeUrl);
+            $this->assertStringNotContainsString($offer->secret, $mail->mergeUrl, 'the offer secret is never sent');
             $this->assertSame($to, $mail->recipientEmail);
         }
         $this->assertNotSame($this->spooled[0][0]->mergeUrl, $this->spooled[1][0]->mergeUrl);
@@ -85,7 +85,7 @@ class MergeOfferMailerTest extends TestCase
         $this->assertSame('Sam Other', $mail->yourName);
         $this->assertStringContainsString('*', $mail->otherEmail);
         $this->assertSame('Monday 11 January', $mail->mergeOn);
-        $this->assertSame(MergeOfferKeys::link($offer->id, $offer->uid, $u2->id), $mail->mergeUrl);
+        $this->assertSame(MergeOfferKeys::link($offer->id, $u2->id), $mail->mergeUrl);
 
         $html = view('emails.mjml.session.merge-check', [
             'yourName' => 'Sam Other', 'yourEmail' => 'o***@example.com',

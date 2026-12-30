@@ -2485,7 +2485,7 @@ class ProcessBackgroundTasksCommandTest extends TestCase
             'user1' => $asker->id,
             'user2' => $other->id,
             'offeredby' => $asker->id,
-            'uid' => 'testuidcheck',
+            'secret' => 'testsecretcheck',
             'agreed' => now(),
             'agreedby' => $asker->id,
             'keepuser' => $asker->id,
@@ -2496,7 +2496,7 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         Mail::assertSent(\App\Mail\Session\MergeCheckMail::class, 1);
         Mail::assertSent(\App\Mail\Session\MergeCheckMail::class, fn ($mail) => $mail->recipientUserId === $other->id
             && $mail->askerKnown
-            && str_contains($mail->mergeUrl, 'uid=' . \App\Services\Merge\MergeOfferKeys::forAccount('testuidcheck', $mergeId, $other->id)));
+            && str_contains($mail->mergeUrl, 'uid=' . \App\Services\Merge\MergeOfferKeys::key('testsecretcheck', $mergeId, (string) $other->id)));
     }
 
     public function test_email_merge_check_is_not_sent_once_the_offer_was_turned_down(): void

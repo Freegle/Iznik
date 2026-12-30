@@ -18,18 +18,18 @@ import (
 )
 
 // accountKey is the key in the link sent to one account of an offer.
-func accountKey(mergeID uint64, uid string, account uint64) string {
-	return merge.LinkKey(uid, mergeID, strconv.FormatUint(account, 10))
+func accountKey(mergeID uint64, secret string, account uint64) string {
+	return merge.LinkKey(secret, mergeID, strconv.FormatUint(account, 10))
 }
 
 // completeKey is the key the batch uses to finish an offer after the week.
-func completeKey(mergeID uint64, uid string) string {
-	return merge.LinkKey(uid, mergeID, "complete")
+func completeKey(mergeID uint64, secret string) string {
+	return merge.LinkKey(secret, mergeID, "complete")
 }
 
 // answerOffer posts an answer to an offer as the /merge page does, and returns the status and body.
 func answerOffer(t *testing.T, mergeID uint64, key string, keep uint64, other uint64, action string) (int, map[string]interface{}) {
-	body := fmt.Sprintf(`{"id":"%d","uid":"%s","user1":%d,"user2":%d,"action":"%s"}`,
+	body := fmt.Sprintf(`{"id":"%d","uid":"%s","user1":%d,"user2":%d,"action":"%s","waits":true}`,
 		mergeID, key, keep, other, action)
 	req := httptest.NewRequest("POST", "/api/merge", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -180,8 +180,23 @@ func TestMergeOfferOtherAccountSayingYesMergesKeepingTheirChoice(t *testing.T) {
 
 // Emails sent before the keys existed carry merges.uid itself, which does not say which account
 // is answering.
+func oldOffer(t *testing.T, name string) (uint64, string, uint64, uint64) {
+	prefix := uniquePrefix(name)
+	a := CreateTestUser(t, prefix+"_a", utils.SYSTEMROLE_USER)
+	b := CreateTestUser(t, prefix+"_b", utils.SYSTEMROLE_USER)
+	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
+	id, uid := createOldTestMerge(t, a, b, mod)
+	return id, uid, a, b
+}
+
+func offerSecret(mergeID uint64) string {
+	var secret string
+	database.DBConn.Table("merges").Select("COALESCE(secret, '')").Where("id = ?", mergeID).Scan(&secret)
+	return secret
+}
+
 func TestMergeOfferOldLinkCountsAsOneOfTheTwo(t *testing.T) {
-	id, uid, a, b := newOffer(t, "OfferOldLink")
+	id, uid, a, b := oldOffer(t, "OfferOldLink")
 
 	status, body := answerOffer(t, id, uid, a, b, "Accept")
 	assert.Equal(t, 200, status)
@@ -201,8 +216,11 @@ func TestMergeOfferOldLinkCountsAsOneOfTheTwo(t *testing.T) {
 	assert.Equal(t, 200, status)
 	assert.Equal(t, s, readOffer(id))
 
-	// A yes from a known account fills in who agreed, and does not merge.
-	status, body = answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+	// The offer has a secret now, for the links in those emails. A yes from a known account fills in
+	// who agreed, and does not merge.
+	secret := offerSecret(id)
+	assert.NotEmpty(t, secret)
+	status, body = answerOffer(t, id, accountKey(id, secret, a), a, b, "Accept")
 	assert.Equal(t, 200, status)
 	assert.Equal(t, true, body["waiting"])
 	s2 := readOffer(id)
@@ -215,9 +233,63 @@ func TestMergeOfferOldLinkCountsAsOneOfTheTwo(t *testing.T) {
 	assert.Len(t, queuedTasks("email_merge_check", id), 1)
 
 	// Then the other account's yes merges.
-	status, _ = answerOffer(t, id, accountKey(id, uid, b), a, b, "Accept")
+	status, _ = answerOffer(t, id, accountKey(id, secret, b), a, b, "Accept")
 	assert.Equal(t, 200, status)
 	assert.True(t, userExists(a))
+	assert.False(t, userExists(b))
+}
+
+// Both accounts of an older offer were sent the same link. No account's own key, nor the batch's, can
+// be made from it, before the first yes or after.
+func TestMergeOfferOldLinkMakesNobodysKey(t *testing.T) {
+	id, uid, a, b := oldOffer(t, "OfferOldKeys")
+
+	madeFromTheLink := func(when string) {
+		for name, key := range map[string]string{
+			"one account's": accountKey(id, uid, a), "the other's": accountKey(id, uid, b), "the batch's": completeKey(id, uid),
+		} {
+			status, _ := getOffer(t, id, key)
+			assert.Equal(t, 404, status, "%s: %s key", when, name)
+			status, _ = answerOffer(t, id, key, a, b, "Accept")
+			assert.Equal(t, 404, status, "%s: %s key", when, name)
+		}
+	}
+
+	madeFromTheLink("before")
+	assert.Nil(t, readOffer(id).Agreed)
+
+	status, _ := answerOffer(t, id, uid, a, b, "Accept")
+	assert.Equal(t, 200, status)
+	assert.NotEqual(t, uid, offerSecret(id))
+	madeFromTheLink("after the first yes")
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b))
+}
+
+// A page from before offers waited takes any success to mean that the accounts are merged. It gets a
+// refusal instead, with words that it shows as they are and that say what is really happening.
+func TestMergeOfferOlderPageIsNotToldTheAccountsAreMerged(t *testing.T) {
+	id, secret, a, b := newOffer(t, "OfferOlderPage")
+
+	post := func(key string, keep, other uint64) (int, string) {
+		body := fmt.Sprintf(`{"id":"%d","uid":"%s","user1":%d,"user2":%d,"action":"Accept"}`, id, key, keep, other)
+		req := httptest.NewRequest("POST", "/api/merge", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := getApp().Test(req, 60000)
+		assert.NoError(t, err)
+		return resp.StatusCode, string(rsp(resp))
+	}
+
+	status, said := post(accountKey(id, secret, a), a, b)
+	assert.Equal(t, 400, status)
+	assert.Contains(t, said, "If nobody says no by ")
+	assert.NotNil(t, readOffer(id).Agreed, "the yes counts")
+	assert.Len(t, queuedTasks("email_merge_check", id), 1)
+	assert.True(t, userExists(b))
+
+	// The other account's yes does merge them, and that is a success on any page.
+	status, _ = post(accountKey(id, secret, b), a, b)
+	assert.Equal(t, 200, status)
 	assert.False(t, userExists(b))
 }
 
@@ -398,13 +470,18 @@ func TestGetMergeAnswersForTheAccountInTheLink(t *testing.T) {
 	assert.Equal(t, float64(b), m["you"])
 	assert.Equal(t, "other", m["agreedby"])
 
-	_, m = getOffer(t, id, uid)
-	assert.Equal(t, float64(0), m["you"], "an old link does not say which account")
-	assert.Equal(t, "unknown", m["agreedby"])
-	assert.Equal(t, uid, m["uid"])
-
 	status, _ = getOffer(t, id, completeKey(id, uid))
 	assert.Equal(t, 404, status)
+	status, _ = getOffer(t, id, uid)
+	assert.Equal(t, 404, status, "the secret itself opens nothing")
+
+	// The link in an email from before accounts had their own.
+	old := generateTestUID()
+	database.DBConn.Exec("UPDATE merges SET uid = ? WHERE id = ?", old, id)
+	_, m = getOffer(t, id, old)
+	assert.Equal(t, float64(0), m["you"], "an old link does not say which account")
+	assert.Equal(t, "unknown", m["agreedby"])
+	assert.Equal(t, old, m["uid"])
 }
 
 func TestCreateMergeDoesNotReturnTheOfferSecret(t *testing.T) {
@@ -432,7 +509,10 @@ func TestCreateMergeDoesNotReturnTheOfferSecret(t *testing.T) {
 	tasks := queuedTasks("email_merge", id)
 	if assert.Len(t, tasks, 1) {
 		assert.NotContains(t, tasks[0], "uid", "the batch reads the secret from the offer")
+		assert.NotContains(t, tasks[0], "secret")
 	}
+	assert.Len(t, offerSecret(id), 32)
+	assert.NotContains(t, result, "secret")
 }
 
 // bothSayYes answers yes from each account in turn, which merges them keeping keep.

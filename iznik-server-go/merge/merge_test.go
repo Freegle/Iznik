@@ -59,20 +59,20 @@ func TestObfuscateEmailEmptyLocalPart(t *testing.T) {
 	assert.Equal(t, "***@example.com", got)
 }
 
-func TestGenerateUIDFormat(t *testing.T) {
+func TestGenerateSecretFormat(t *testing.T) {
 	// 16 random bytes hex-encoded → 32 lowercase hex chars.
-	uid := generateUID()
+	uid := generateSecret()
 	assert.Len(t, uid, 32)
 	assert.Regexp(t, regexp.MustCompile(`^[0-9a-f]{32}$`), uid)
 }
 
-func TestGenerateUIDIsRandom(t *testing.T) {
+func TestGenerateSecretIsRandom(t *testing.T) {
 	// Two successive calls must (with overwhelming probability) differ.
 	// If they don't, crypto/rand is broken or we accidentally seeded a
 	// fixed source.
 	seen := make(map[string]bool)
 	for i := 0; i < 20; i++ {
-		uid := generateUID()
+		uid := generateSecret()
 		assert.False(t, seen[uid], "generateUID produced duplicate: %s", uid)
 		seen[uid] = true
 	}

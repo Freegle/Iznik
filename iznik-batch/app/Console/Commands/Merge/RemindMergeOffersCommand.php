@@ -54,7 +54,6 @@ class RemindMergeOffersCommand extends Command
             ->whereNull('rejected')
             ->whereNull('reminded')
             ->whereNull('agreed')
-            ->whereNotNull('uid')
             ->orderBy('id');
 
         if ($limit !== null && $limit !== '') {
@@ -103,7 +102,7 @@ class RemindMergeOffersCommand extends Command
             }
 
             try {
-                $mailer->send((int) $offer->id, (string) $offer->uid, $u1, $u2, $spooler, self::INTRO);
+                $mailer->send((int) $offer->id, $u1, $u2, $spooler, self::INTRO);
                 $counts['sent']++;
             } catch (\Throwable $e) {
                 DB::table('merges')->where('id', $offer->id)->update(['reminded' => null]);

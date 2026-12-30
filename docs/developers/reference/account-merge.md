@@ -117,17 +117,20 @@ Which account is answering is decided by the link and nothing else, never by who
 two people may share a computer.
 
 - Each account's link carries its own key in the `uid` parameter: the first 32 hex characters of
-  HMAC-SHA256 with `merges.uid` as the key and `"<offer id>:<account id>"` as the message.
+  HMAC-SHA256 with the offer's secret (`merges.secret`) as the key and `"<offer id>:<account id>"`
+  as the message.
   `App\Services\Merge\MergeOfferKeys` makes them and `merge.LinkKey` in Go checks them, with a
   constant-time compare. Both have the same worked example in a test (`MergeOfferKeysTest`,
   `TestLinkKeyWorkedExample`): with secret `0123456789abcdef0123456789abcdef` and offer 42,
   account 1001's key is `ca5a18f2aef6f1c269074e34e1bfb172`.
 - The batch's key for finishing an offer is made the same way from `"<offer id>:complete"`.
-- `merges.uid` itself is never sent out: not in an email, not by the API (`CreateMerge` does not
-  return it, and `GET /merge` returns in `uid` the key it was called with), and not in a member's
-  data export (`userdump` withholds it).
-- Emails sent before the keys carry `merges.uid` itself, which does not say which account it is.
-  Those links still work, and count as "one of the two accounts, we do not know which".
+- The secret never leaves the server: not in an email, not by the API (`GET /merge` returns in `uid`
+  the key it was called with), and not in a member's data export (`userdump` withholds it). Anybody who
+  had it could answer for both accounts.
+- Emails sent before the keys carried `merges.uid`, the same for both accounts. Those links still work,
+  and count as "one of the two accounts, we do not know which". **Never make a key from `merges.uid`**:
+  both accounts have it. Such an offer has no secret until it first needs one, when the first yes comes
+  or a reminder is sent. An offer made now has a secret and no `uid`.
 
 ### The API
 
@@ -153,6 +156,10 @@ account its name, address with stars and `logins` (only each login's `type`).
   `{ret: 0, waiting: true, mergeon}`. If the email cannot be queued, no yes is kept and the
   answer is 500, so the week never runs without the other account being told.
 - The same account saying yes again changes nothing and sends nothing, and gets the same answer.
+- The page sends `waits: true` to say that it knows a yes can wait. An older page, or the page in an
+  older version of the app, takes any success to mean that the accounts are merged. Without `waits` a
+  yes that is waiting is still recorded, but the answer is a 400 with words the page shows as they are:
+  we have to check first, and when it will happen if nobody says no.
 - The other account's yes merges at once with `MergeUsersTx`, keeping the account that person
   chose, and answers `{ret: 0, status: "Success"}` with no `waiting`, as a merge always did.
 - After a first yes from an old link, a yes from an account's own link fills in `agreedby` and
@@ -212,14 +219,13 @@ press.
 
 ### Deploying
 
-1. The website first. The new page works with the old API (an answer without `waiting` means
-   the accounts were merged). The old page does not work with the new API: it would tell a
-   member who gave the first yes that the accounts were merged.
-2. Run `iznik-batch/database/migrations/2026_12_30_000001_add_agreed_to_merges_migration.sql` on
+1. Run `iznik-batch/database/migrations/2026_12_30_000001_add_agreed_to_merges_migration.sql` on
    production.
-3. Deploy the batch and the Go API together: the API queues `email_merge_check` and
+2. Deploy the batch, then the Go API straight after it: the API queues `email_merge_check` and
    `email_merge_done`, which only the new batch knows, and the new batch makes keys that only the
    new API accepts.
+3. The website at any time. The new page works with the old API (an answer without `waiting` means
+   the accounts were merged), and the old page works with the new API (see `waits` above).
 
 ## What a merge does
 

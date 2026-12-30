@@ -17,7 +17,7 @@ use Carbon\Carbon;
  *   not know which account said yes.
  * - sendDone(): once the offer has combined the accounts.
  *
- * Each account's link carries its own key (MergeOfferKeys), never merges.uid. No link acts by
+ * Each account's link carries its own key (MergeOfferKeys), never the offer's secret. No link acts by
  * itself when opened, because mail scanners open links: the page asks for a press.
  */
 class MergeOfferMailer
@@ -29,7 +29,6 @@ class MergeOfferMailer
      */
     public function send(
         int $mergeId,
-        string $uid,
         User $u1,
         User $u2,
         EmailSpoolerService $spooler,
@@ -56,7 +55,7 @@ class MergeOfferMailer
                 email1: $email1,
                 name2: $name2,
                 email2: $email2,
-                mergeUrl: MergeOfferKeys::link($mergeId, $uid, (int) $recipient->id),
+                mergeUrl: MergeOfferKeys::link($mergeId, (int) $recipient->id),
                 intro: $intro,
             );
 
@@ -106,7 +105,7 @@ class MergeOfferMailer
                 otherEmail: $this->obfuscateEmail($other->email_preferred ?? ''),
                 askerKnown: $askerId !== 0 && $askerId === $otherId,
                 mergeOn: $mergeOn,
-                mergeUrl: MergeOfferKeys::link((int) $offer->id, (string) $offer->uid, (int) $recipient->id),
+                mergeUrl: MergeOfferKeys::link((int) $offer->id, (int) $recipient->id),
             );
 
             $spooler->spool($mail, $recipient->email_preferred);

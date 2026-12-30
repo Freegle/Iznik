@@ -1288,10 +1288,7 @@ class ProcessBackgroundTasksCommand extends Command
             throw new \RuntimeException('email_merge requires merge_id, user1, user2');
         }
 
-        // Each account's link key is made from the offer's secret, which the API does not queue.
-        $uid = (string) DB::table('merges')->where('id', $mergeId)->value('uid');
-
-        if ($uid === '') {
+        if (! DB::table('merges')->useWritePdo()->where('id', $mergeId)->exists()) {
             Log::warning('Merge offer not found', ['merge_id' => $mergeId]);
             return;
         }
@@ -1304,7 +1301,7 @@ class ProcessBackgroundTasksCommand extends Command
             return;
         }
 
-        app(MergeOfferMailer::class)->send($mergeId, $uid, $u1, $u2, $spooler);
+        app(MergeOfferMailer::class)->send($mergeId, $u1, $u2, $spooler);
 
         Log::info('Sent merge offer emails', [
             'merge_id' => $mergeId,
