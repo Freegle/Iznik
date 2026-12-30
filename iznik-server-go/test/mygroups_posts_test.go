@@ -107,6 +107,7 @@ func TestMyGroupsPostsForSomebodyInNoGroupsOrVeryMany(t *testing.T) {
 }
 
 // rowsRead runs f on one connection and gives how many rows MySQL read for it.
+// Rows that MySQL skips inside an index are not counted, unless f turns index_condition_pushdown off first.
 func rowsRead(t *testing.T, f func(db *gorm.DB)) (n int64) {
 	require.NoError(t, database.DBConn.Connection(func(conn *gorm.DB) error {
 		// A clean start for each query, as database.DBConn gives: conn itself would carry the conditions of one

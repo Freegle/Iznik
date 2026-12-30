@@ -2066,6 +2066,52 @@ func countUnseenMT(c *fiber.Ctx, myid uint64, chattypes []string) error {
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "count": count})
 }
 
+// ModeratorUser2ModChatIDs returns the member-to-volunteers chats that myid can see and has not closed: every one in
+// the communities they moderate, and their own in the communities where they are an ordinary member. activeOnly leaves
+// out the communities where they are a backup volunteer.
+//
+// The communities are found first and given to the chat query as values. MySQL can then go straight to each one's
+// recent chats in the (groupid, latestmessage, chattype) index. If the chat query joins memberships itself, MySQL reads
+// either every community's recent chats or the whole history of the volunteer's communities.
+func ModeratorUser2ModChatIDs(db *gorm.DB, myid uint64, activeOnly bool, activeSince string) []uint64 {
+	var memberships []struct {
+		Groupid uint64
+		Role    string
+	}
+	mine := db.Table("memberships").Select("groupid, role").Where("userid = ?", myid)
+	if activeOnly {
+		mine = mine.Where("(settings IS NULL OR LOCATE('\"active\"', settings) = 0 OR LOCATE('\"active\":1', settings) > 0)")
+	}
+	mine.Scan(&memberships)
+
+	var moderates, belongs []uint64
+	for _, m := range memberships {
+		if m.Role == utils.ROLE_MODERATOR || m.Role == utils.ROLE_OWNER {
+			moderates = append(moderates, m.Groupid)
+		} else {
+			belongs = append(belongs, m.Groupid)
+		}
+	}
+
+	openChats := func(groups []uint64) *gorm.DB {
+		return db.Table("chat_rooms").
+			Select("chat_rooms.id").
+			Joins("LEFT JOIN chat_roster ON chat_roster.userid = ? AND chat_rooms.id = chat_roster.chatid", myid).
+			Where("chat_rooms.groupid IN ?", groups).
+			Where("chat_rooms.chattype = ? AND chat_rooms.latestmessage >= ?", utils.CHAT_TYPE_USER2MOD, activeSince).
+			Where("(chat_roster.status IS NULL OR chat_roster.status != ?)", utils.CHAT_STATUS_CLOSED)
+	}
+
+	var ids, own []uint64
+	if len(moderates) > 0 {
+		openChats(moderates).Scan(&ids)
+	}
+	if len(belongs) > 0 {
+		openChats(belongs).Where("chat_rooms.user1 = ?", myid).Scan(&own)
+	}
+	return append(ids, own...)
+}
+
 // getModeratorChatIDs returns chat room IDs visible to a moderator for the given chat types.
 func getModeratorChatIDs(db *gorm.DB, myid uint64, chattypes []string, search string, age int) []uint64 {
 	activeDays := chatActiveLimitMT
@@ -2120,30 +2166,7 @@ func getModeratorChatIDs(db *gorm.DB, myid uint64, chattypes []string, search st
 
 		case utils.CHAT_TYPE_USER2MOD:
 			// User2Mod chats on modtools are not subject to the count query filter.
-			//
-			// Same
-			// activeq toggle as the MOD2MOD branch above - 2 possible rendered
-			// forms, both proven by the retired ormharness (shapes.json /
-			// TestTier3Shapes_e99680f74b2e, removed in d22ba1d6c). The WHERE
-			// is built as a single string and passed to ONE Where() call: GORM's
-			// clause.Where wraps any fragment containing "AND"/"OR" in an extra
-			// paren pair once there is more than one Where expression to
-			// combine (clause/where.go buildExprs), which would diverge from
-			// the golden.
-			user2modWhere := "memberships.userid = ? AND (memberships.role IN (?, ?) OR chat_rooms.user1 = ?)"
-			user2modArgs := []interface{}{myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER, myid}
-			if search == "" {
-				user2modWhere += " AND (memberships.settings IS NULL OR LOCATE('\"active\"', memberships.settings) = 0 OR LOCATE('\"active\":1', memberships.settings) > 0)"
-			}
-			user2modWhere += " AND chat_rooms.chattype = ? AND (chat_roster.status IS NULL OR chat_roster.status != ?) AND chat_rooms.latestmessage >= ?"
-			user2modArgs = append(user2modArgs, utils.CHAT_TYPE_USER2MOD, utils.CHAT_STATUS_CLOSED, activeSince)
-
-			inner := db.Table("chat_rooms").
-				Select("chat_rooms.id").
-				Joins("INNER JOIN memberships ON chat_rooms.groupid = memberships.groupid").
-				Joins("LEFT JOIN chat_roster ON chat_roster.userid = ? AND chat_rooms.id = chat_roster.chatid", myid).
-				Where(user2modWhere, user2modArgs...)
-			db.Table("(?) AS combined", inner).Select("DISTINCT id").Scan(&ids)
+			ids = ModeratorUser2ModChatIDs(db, myid, search == "", activeSince)
 		}
 
 		allIDs = append(allIDs, ids...)

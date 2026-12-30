@@ -110,6 +110,10 @@ only apps built with the iOS 27 SDK.
 - Use a released Xcode. TestFlight takes a build made with a pre-release one, and App Review refuses it.
 - From Xcode 27.2, Apple's uploader logs an `ERROR` line after an upload that worked, and our version of fastlane
   took that for a failure. `fastlane/altool_upload.rb` puts that right. Delete it once fastlane is 2.240.0 or later.
+- To go back to an older Xcode, for instance if App Review refuses a build, pin the last orb that had it in
+  `.circleci/continue-config.yml` (1.1.426 for Xcode 26.6) and merge that. The next production build uses it. A
+  refused version can stay in "Prepare for submission" in App Store Connect, and the weekly release then stops until
+  somebody clears it there.
 
 ### Apple agreements
 

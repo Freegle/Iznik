@@ -14,6 +14,7 @@ let mockUser = null
 const mockMessageFetchCount = vi.fn()
 const mockNewsfeedFetchCount = vi.fn()
 const mockLockdownFetch = vi.fn()
+const mockNotificationFetchCount = vi.fn()
 
 vi.stubGlobal('onMounted', (fn) => mountedCallbacks.push(fn))
 vi.stubGlobal('useHead', () => {})
@@ -50,7 +51,7 @@ vi.mock('~/stores/message', () => ({
 vi.mock('~/stores/notification', () => ({
   useNotificationStore: () => ({
     count: 0,
-    fetchCount: vi.fn().mockResolvedValue(0),
+    fetchCount: mockNotificationFetchCount,
     fetchList: vi.fn(),
   }),
 }))
@@ -107,6 +108,7 @@ describe('navbar counts refresh when the page comes back to life', () => {
     mockMessageFetchCount.mockReset().mockResolvedValue(0)
     mockNewsfeedFetchCount.mockReset().mockResolvedValue(0)
     mockLockdownFetch.mockReset().mockResolvedValue({ notice: null })
+    mockNotificationFetchCount.mockReset().mockResolvedValue(0)
     mockUser = {
       id: 35909200,
       settings: {
@@ -193,6 +195,47 @@ describe('navbar counts refresh when the page comes back to life', () => {
     release(0)
     await flush()
     await vi.advanceTimersByTimeAsync(0)
+    await flush()
+    expect(mockMessageFetchCount).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks only for what the title of a hidden tab shows, and for the rest on return', async () => {
+    await mountNavbar()
+    hidden = true
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(5 * 60000)
+    // The title has the number of notifications in it, so that is still kept up to date.
+    expect(mockNotificationFetchCount).toHaveBeenCalledTimes(6)
+    expect(mockMessageFetchCount).toHaveBeenCalledTimes(1)
+    expect(mockNewsfeedFetchCount).toHaveBeenCalledTimes(1)
+    expect(mockLockdownFetch).toHaveBeenCalledTimes(1)
+
+    becomeVisible()
+    await flush()
+    expect(mockMessageFetchCount).toHaveBeenCalledTimes(2)
+    expect(mockNewsfeedFetchCount).toHaveBeenCalledTimes(2)
+    // Back to once a minute, and to one loop.
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(mockMessageFetchCount).toHaveBeenCalledTimes(3)
+    expect(mockLockdownFetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('fetches everything once in a tab that was opened in the background', async () => {
+    hidden = true
+    await mountNavbar()
+    expect(mockMessageFetchCount).toHaveBeenCalledTimes(1)
+    expect(mockNewsfeedFetchCount).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(mockMessageFetchCount).toHaveBeenCalledTimes(1)
+  })
+
+  it('carries on after the notifications cannot be fetched in a hidden tab', async () => {
+    await mountNavbar()
+    hidden = true
+    mockNotificationFetchCount.mockRejectedValueOnce(new Error('offline'))
+    await vi.advanceTimersByTimeAsync(2 * 60000)
+    expect(mockNotificationFetchCount).toHaveBeenCalledTimes(3)
+    becomeVisible()
     await flush()
     expect(mockMessageFetchCount).toHaveBeenCalledTimes(2)
   })

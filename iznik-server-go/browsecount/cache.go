@@ -15,7 +15,7 @@
 // the badge dropping to zero is how they know it worked. So marking seen clears that
 // viewer's entry as it writes, and this cache never delays it. Everything else - a new post
 // arriving, or a seen marker written by the digest job in another process - shows up within
-// the few seconds below, which is the right trade for a number on a badge.
+// the time below, which is the right trade for a number on a badge.
 package browsecount
 
 import (
@@ -23,9 +23,10 @@ import (
 	"time"
 )
 
-// TTL is how long a count is reused for. Short enough that a new post shows up promptly,
-// long enough to take the repeat work out of a member clicking around the site.
-const TTL = 30 * time.Second
+// TTL is how long a count is reused for. A page asks every 60 seconds, so this has to be
+// longer than that for a page to find its own last answer: at 90 seconds it does every other
+// time, and a new post is counted up to a minute later than it was at 30 (Edward, 2026-12-29).
+const TTL = 90 * time.Second
 
 // maxEntries bounds the map. One entry per viewer who has loaded a page recently, so this
 // is generous for the live population.
