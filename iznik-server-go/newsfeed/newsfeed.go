@@ -560,7 +560,7 @@ func Single(c *fiber.Ctx) error {
 				amAMod = me.Systemrole != utils.SYSTEMROLE_USER
 			}
 
-			replies = fetchReplies(id, myid, id, amAMod)
+			replies = fetchReplies(id, myid, id, amAMod, newThreadWalk(id), 1)
 		}()
 
 		wg.Wait()
@@ -572,7 +572,9 @@ func Single(c *fiber.Ctx) error {
 			if newsfeed.Replyto > 0 {
 				// We need to find the thread head.
 				parentid := newsfeed.Replyto
-				for parentid > 0 {
+				visited := map[uint64]bool{newsfeed.ID: true}
+				for parentid > 0 && !visited[parentid] && len(visited) <= MaxThreadDepth {
+					visited[parentid] = true
 					newsfeed.Threadhead = parentid
 					parent, _ := fetchSingle(parentid, myid, lovelist)
 					parentid = parent.Replyto
@@ -810,10 +812,38 @@ func fetchSingle(id uint64, myid uint64, lovelist bool) (Newsfeed, bool) {
 	}
 }
 
-func fetchReplies(id uint64, myid uint64, threadhead uint64, amAMod bool) []Newsfeed {
+// threadWalk remembers which posts a walk down a thread has already reached,
+// across the goroutines that fetch each level.
+type threadWalk struct {
+	mu      sync.Mutex
+	visited map[uint64]bool
+}
+
+func newThreadWalk(root uint64) *threadWalk {
+	return &threadWalk{visited: map[uint64]bool{root: true}}
+}
+
+// claim marks id as reached and reports whether it had not been reached before.
+func (w *threadWalk) claim(id uint64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.visited[id] {
+		return false
+	}
+	w.visited[id] = true
+	return true
+}
+
+// fetchReplies returns the replies to id, nested. It stops at MaxThreadDepth
+// and skips any post the walk has already reached.
+func fetchReplies(id uint64, myid uint64, threadhead uint64, amAMod bool, walk *threadWalk, depth int) []Newsfeed {
 	db := database.DBConn
 
 	var replies = []Newsfeed{}
+
+	if depth > MaxThreadDepth {
+		return replies
+	}
 
 	type ReplyId struct {
 		ID uint64 `json:"id"`
@@ -823,6 +853,14 @@ func fetchReplies(id uint64, myid uint64, threadhead uint64, amAMod bool) []News
 	var mu sync.Mutex
 
 	db.Table("newsfeed").Select("id").Where("replyto = ? AND deleted IS NULL", id).Order("timestamp ASC").Scan(&replyids)
+
+	unseen := replyids[:0]
+	for _, r := range replyids {
+		if walk.claim(r.ID) {
+			unseen = append(unseen, r)
+		}
+	}
+	replyids = unseen
 
 	var wg sync.WaitGroup
 
@@ -854,7 +892,7 @@ func fetchReplies(id uint64, myid uint64, threadhead uint64, amAMod bool) []News
 		go func(replyid uint64) {
 			defer wg2.Done()
 
-			repliestoreplies := fetchReplies(replyid, myid, threadhead, amAMod)
+			repliestoreplies := fetchReplies(replyid, myid, threadhead, amAMod, walk, depth+1)
 			mu.Lock()
 			defer mu.Unlock()
 
@@ -1173,7 +1211,9 @@ func Post(c *fiber.Ctx) error {
 			return nil
 		}
 
-		createRefer(db, myid, req.ID, "ConvertedToPost", req.Msgid)
+		if err := createRefer(db, myid, req.ID, "ConvertedToPost", req.Msgid); err != nil {
+			return err
+		}
 
 		// If the member put a photo on their ChitChat post, carry it onto the
 		// OFFER/WANTED - a photo is often the most useful part. Modern images
@@ -1208,28 +1248,36 @@ func Post(c *fiber.Ctx) error {
 			if lockdown.GateMod(c, myid) {
 				return nil
 			}
-			createRefer(db, myid, req.ID, "ReferToWanted", 0)
+			if err := createRefer(db, myid, req.ID, "ReferToWanted", 0); err != nil {
+				return err
+			}
 		}
 	case "ReferToOffer":
 		if req.ID > 0 {
 			if lockdown.GateMod(c, myid) {
 				return nil
 			}
-			createRefer(db, myid, req.ID, "ReferToOffer", 0)
+			if err := createRefer(db, myid, req.ID, "ReferToOffer", 0); err != nil {
+				return err
+			}
 		}
 	case "ReferToTaken":
 		if req.ID > 0 {
 			if lockdown.GateMod(c, myid) {
 				return nil
 			}
-			createRefer(db, myid, req.ID, "ReferToTaken", 0)
+			if err := createRefer(db, myid, req.ID, "ReferToTaken", 0); err != nil {
+				return err
+			}
 		}
 	case "ReferToReceived":
 		if req.ID > 0 {
 			if lockdown.GateMod(c, myid) {
 				return nil
 			}
-			createRefer(db, myid, req.ID, "ReferToReceived", 0)
+			if err := createRefer(db, myid, req.ID, "ReferToReceived", 0); err != nil {
+				return err
+			}
 		}
 	case "AttachToThread":
 		// Mod-only: attach a newsfeed item to a different thread
@@ -1239,6 +1287,12 @@ func Post(c *fiber.Ctx) error {
 			if modCount > 0 {
 				if lockdown.GateMod(c, myid) {
 					return nil
+				}
+				if !newsfeedExists(db, req.Replyto) {
+					return fiber.NewError(fiber.StatusBadRequest, "Post not found")
+				}
+				if isInAncestry(db, req.ID, req.Replyto) {
+					return fiber.NewError(fiber.StatusBadRequest, "A post cannot be attached to its own reply")
 				}
 				db.Table("newsfeed").Where("id = ?", req.ID).Update("replyto", req.Replyto)
 				db.Table("logs").Create(map[string]interface{}{
@@ -1386,6 +1440,11 @@ func createPost(c *fiber.Ctx, db *gorm.DB, myid uint64, req PostRequest) error {
 	}
 	var replyto interface{}
 	if req.Replyto > 0 {
+		// A reply names an existing post. The new row's id is higher than any
+		// existing one, so it cannot close a loop in the thread.
+		if !newsfeedExists(db, req.Replyto) {
+			return fiber.NewError(fiber.StatusBadRequest, "Post not found")
+		}
 		replyto = req.Replyto
 	}
 
@@ -1436,8 +1495,10 @@ func createPost(c *fiber.Ctx, db *gorm.DB, myid uint64, req PostRequest) error {
 
 // bumpThread updates timestamps up the reply chain to bring the thread to the top of the feed.
 func bumpThread(db *gorm.DB, replyto uint64) {
+	visited := map[uint64]bool{}
 	bump := replyto
-	for bump > 0 {
+	for bump > 0 && !visited[bump] && len(visited) < MaxThreadDepth {
+		visited[bump] = true
 		db.Table("newsfeed").Where("id = ?", bump).Update("timestamp", gorm.Expr("NOW()"))
 		var parent *uint64
 		db.Table("newsfeed").Select("replyto").Where("id = ?", bump).Scan(&parent)
@@ -1447,6 +1508,37 @@ func bumpThread(db *gorm.DB, replyto uint64) {
 			bump = 0
 		}
 	}
+}
+
+// MaxThreadDepth is how far the walks along a thread go. The deepest real
+// thread is about 20 replies; at the limit a walk stops and the thread is cut
+// short, so a loop in stored data cannot make it run for ever.
+const MaxThreadDepth = 200
+
+// newsfeedExists reports whether a post with this id exists, deleted or not.
+func newsfeedExists(db *gorm.DB, id uint64) bool {
+	var count int64
+	db.Table("newsfeed").Where("id = ?", id).Count(&count)
+	return count > 0
+}
+
+// isInAncestry reports whether id is parent itself or one of its ancestors,
+// which would make attaching id to parent a loop.
+func isInAncestry(db *gorm.DB, id uint64, parent uint64) bool {
+	visited := map[uint64]bool{}
+	for cur := parent; cur > 0 && !visited[cur] && len(visited) < MaxThreadDepth; {
+		if cur == id {
+			return true
+		}
+		visited[cur] = true
+		var next *uint64
+		db.Table("newsfeed").Select("replyto").Where("id = ?", cur).Scan(&next)
+		if next == nil {
+			break
+		}
+		cur = *next
+	}
+	return false
 }
 
 // notifyThreadContributors notifies users who have recently contributed to a thread.
@@ -1518,7 +1610,11 @@ func notifyThreadContributors(db *gorm.DB, posterUserid uint64, newPostID uint64
 // createRefer creates a refer-type reply to a newsfeed post and notifies the original poster.
 // msgid is only set for ConvertedToPost notices, where it names the OFFER/WANTED the notice
 // is about so the thread can say which kind of post was made; pass 0 for the ReferTo family.
-func createRefer(db *gorm.DB, myid uint64, nfID uint64, referType string, msgid uint64) {
+func createRefer(db *gorm.DB, myid uint64, nfID uint64, referType string, msgid uint64) error {
+	if !newsfeedExists(db, nfID) {
+		return fiber.NewError(fiber.StatusBadRequest, "Post not found")
+	}
+
 	// Get user's location
 	latlng := user.GetLatLng(myid)
 	lat, lng := utils.ShownPoint(myid, float64(latlng.Lat), float64(latlng.Lng))
@@ -1539,7 +1635,7 @@ func createRefer(db *gorm.DB, myid uint64, nfID uint64, referType string, msgid 
 	}
 	row["leaf"] = leafFor(lat, lng)
 	if err := db.Table("newsfeed").Create(row).Error; err != nil {
-		return
+		return nil
 	}
 
 	newIDInt, _ := row["@id"].(int64)
@@ -1558,6 +1654,7 @@ func createRefer(db *gorm.DB, myid uint64, nfID uint64, referType string, msgid 
 			})
 		}
 	}
+	return nil
 }
 
 type PatchRequest struct {
