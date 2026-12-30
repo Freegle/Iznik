@@ -8,11 +8,15 @@ covers:
   - iznik-batch/app/Support/EmailConfirmKey.php
   - iznik-server-go/sso/relink.go
   - iznik-server-go/test/user_merge_test.go
-  - iznik-batch/app/Console/Commands/Merge/CompleteAcceptedMergesCommand.php
+  - iznik-batch/app/Console/Commands/Merge/CompleteAgreedMergesCommand.php
   - iznik-batch/app/Console/Commands/Merge/RemindMergeOffersCommand.php
   - iznik-batch/app/Services/Merge/MergeOfferMailer.php
   - iznik-batch/app/Services/Merge/MergeOfferRules.php
-  - scripts/merge-accepts-from-loki.mjs
+  - iznik-batch/app/Services/Merge/MergeOfferKeys.php
+  - iznik-batch/app/Mail/Session/MergeOfferMail.php
+  - iznik-batch/app/Mail/Session/MergeCheckMail.php
+  - iznik-batch/app/Mail/Session/MergeDoneMail.php
+  - iznik-server-go/test/merge_offer_test.go
   - iznik-batch/app/Services/ChatMergedRoomRepairService.php
   - iznik-batch/app/Console/Commands/Chat/RepairMergedRoomsCommand.php
 ---
@@ -26,7 +30,7 @@ account being kept, then deletes the discarded one. It happens in four ways:
 |---|---|---|
 | A moderator or Support, in ModTools | `handleMerge` in `iznik-server-go/user/user.go` (`POST /api/user`, action `Merge`) | the moderator |
 | The member, by confirming an email address that belongs to their other account | the `key` branch of `PatchSession` in `iznik-server-go/session/session.go` | the member |
-| The member, by accepting a merge offer on the `/merge` page, where they choose which account to keep | `PostMerge` in `iznik-server-go/merge/merge.go` (`POST /api/merge`, action `Accept`; `user1` is kept, `user2` is merged into it) | the kept account |
+| The member, by accepting a merge offer on the `/merge` page, where they choose which account to keep. The first yes waits for the other account (see Merge offers) | `PostMerge` in `iznik-server-go/merge/merge.go` (`POST /api/merge`, action `Accept`, or `Complete` from the batch a week later; `user1` is kept, `user2` is merged into it) | the kept account |
 | The TrashNothing sync, when it finds a member's twin accounts | `HealTNDivergence` in `iznik-server-go/user/partner.go` | the kept account |
 
 Admin can merge any two accounts. Support can merge any two accounts except an Admin account. A
@@ -92,46 +96,126 @@ answers ret 12 with it, which Settings shows, and `PatchUser` answers 400.
 If the two accounts may not be joined (see Refusals), the email says that the address will move, and
 confirming moves only the address.
 
-## Finishing offers that were refused (April to November 2026)
+## Merge offers
 
-From about 2026-04-02 until the fix, the `/merge` page's Accept and Reject were refused by the API
-(see above), so no offer made in that time was answered. Two batch commands deal with it. Both are
-dry runs unless given `--apply`.
+A moderator who thinks two accounts are one member can offer to merge them from the Related
+Members list (`CreateMerge`, `PUT /api/merge`). Nothing merges until the accounts answer. The
+other account always gets a say, because the two accounts may belong to two people.
 
-- `merges:complete-accepted --file=FILE` finishes offers the member did try to accept. The file has
-  one line per offer, "offer id,keep user id,other user id", where "keep" is the account the member
-  chose. `scripts/merge-accepts-from-loki.mjs` writes it from the production logs (the refused
-  Accepts, last attempt per offer). Loki keeps 7 days, so run it soon after the deploy. With
-  `--apply` the command posts the Accept to the Go API's merge endpoint
-  (`APIV2_MERGE_URL`, default `http://apiv2:8192/api/merge`), so the merge is the same
-  `MergeUsersTx` merge, not the PHP copy. It refuses, with a reason, an offer that does not exist,
-  was answered, does not match the two accounts, has a missing account, involves a TrashNothing
-  account or a member who opted out of merging, and carries on. A second run reports "already
-  accepted".
-- `merges:remind` re-sends the offer email (the same mailer, `MergeOfferMailer`, with a plain
-  opening line saying the earlier link did not work) for unanswered offers since `--since`
-  (default 2026-04-02), where both accounts exist, neither is a TrashNothing account, neither has
-  opted out of merging or turned email off or is bouncing. It records `merges.reminded` before it
-  sends, so an offer is reminded at most once. The dry run prints counts only.
+### The states
 
-The input file and the logs hold member ids: do not commit them.
+| State | merges columns | What happens next |
+|---|---|---|
+| Offered | `agreed`, `accepted`, `rejected` all NULL | Either account can say yes or no. |
+| One account said yes | `agreed` set, `agreedby` the account (NULL when not known), `keepuser` the account it chose to keep | The other account is emailed. A yes from it merges at once. A no from either is final. After 7 days with no no, the batch merges. |
+| Merged | `accepted` set | Nothing. Asking again answers 409. |
+| Turned down | `rejected` set | Nothing ever merges. Accept and Complete answer 409 with "This offer was turned down, so the accounts will stay separate." |
 
-Deploy, in this order:
+### The keys in the links
 
-1. Run the SQL in `iznik-batch/database/migrations/2026_11_12_000001_add_reminded_to_merges_migration.sql`
-   on production before the batch code goes out.
-2. Deploy the Go API, the frontend and batch.
-3. Set `APIV2_MERGE_URL` in the batch-prod environment to the address at which batch-prod reaches the Go
-   API's `/api/merge` on its internal port (the compose default `apiv2:8192` is not reachable from
-   batch-prod). Then, just after the deploy, while the 7 days of logs still hold the refused Accepts, on the host that
-   can reach Loki: `LOKI_URL=<loki> node scripts/merge-accepts-from-loki.mjs > accepts.txt`, then
-   `docker cp accepts.txt batch-prod:/tmp/accepts.txt`, then
-   `docker exec batch-prod php artisan merges:complete-accepted --file=/tmp/accepts.txt` (dry run),
-   read it, then the same with `--apply`. Delete `accepts.txt` afterwards.
-4. Later, `docker exec batch-prod php artisan merges:remind` (dry run, counts), then with
-   `--apply` (use `--limit=50` first if you want to see a few go).
+Which account is answering is decided by the link and nothing else, never by who is signed in:
+two people may share a computer.
 
-Run step 3 before step 4: an offer completed in step 3 is answered, so it is not reminded.
+- Each account's link carries its own key in the `uid` parameter: the first 32 hex characters of
+  HMAC-SHA256 with `merges.uid` as the key and `"<offer id>:<account id>"` as the message.
+  `App\Services\Merge\MergeOfferKeys` makes them and `merge.LinkKey` in Go checks them, with a
+  constant-time compare. Both have the same worked example in a test (`MergeOfferKeysTest`,
+  `TestLinkKeyWorkedExample`): with secret `0123456789abcdef0123456789abcdef` and offer 42,
+  account 1001's key is `ca5a18f2aef6f1c269074e34e1bfb172`.
+- The batch's key for finishing an offer is made the same way from `"<offer id>:complete"`.
+- `merges.uid` itself is never sent out: not in an email, not by the API (`CreateMerge` does not
+  return it, and `GET /merge` returns in `uid` the key it was called with), and not in a member's
+  data export (`userdump` withholds it).
+- Emails sent before the keys carry `merges.uid` itself, which does not say which account it is.
+  Those links still work, and count as "one of the two accounts, we do not know which".
+
+### The API
+
+`iznik-server-go/merge/merge.go`.
+
+`GET /merge?id=&uid=` returns the offer as the link's account sees it: `you` (the account this
+link belongs to, or 0 for an old link), `agreed`, `mergeon` (when the merge will happen if
+nobody says no), `agreedby` (`"you"`, `"other"`, `"unknown"`, or null before any yes; `"unknown"`
+when the first yes or this link does not say which account), `accepted`, `rejected`, and for each
+account its name, address with stars and `logins` (only each login's `type`).
+
+`POST /merge`, action `Accept`, with `user1` the account to keep and `user2` the other:
+
+- Refused straight away, as before and at the first yes too: missing parameters (400), an
+  account that has gone (404), a TrashNothing account or two different TrashNothing usernames
+  (400), a member who opted out of merging (400), an offer already merged (409), and an offer
+  that was turned down (409). `user.MergeRefusal` holds the account checks that `MergeUsersTx`
+  makes.
+- The first yes sets `agreed`, `agreedby` and `keepuser` in one guarded UPDATE (only while
+  nobody has agreed, accepted or rejected), queues `email_merge_check` to the other account,
+  or to both when the side is not known, and answers `{ret: 0, waiting: true, mergeon}`.
+- The same account saying yes again changes nothing and sends nothing, and gets the same answer.
+- The other account's yes merges at once with `MergeUsersTx`, keeping the account that person
+  chose, and answers `{ret: 0, status: "Success"}` with no `waiting`, as a merge always did.
+- After a first yes from an old link, a yes from an account's own link fills in `agreedby` and
+  does not merge; the date stays. Another yes from an old link changes nothing.
+
+Action `Reject`, from either link, at any time before the merge, sets `rejected`. It is final.
+
+Action `Complete` is for the batch only, with the batch's key. It merges an offer whose first yes
+is at least 7 days old and that nobody has turned down, keeping `keepuser`, after every refusal
+above is checked again. The API checks all of it against the database's clock, not the caller's.
+When the accounts can no longer be merged it sets `rejected`, so the offer is not tried again.
+
+Two requests at once cannot merge twice, lose a no, or send two emails. Each change is a guarded
+UPDATE, and the merge marks the offer `accepted` inside its own transaction
+(`MergeUsersTxClaiming`), only while the offer is still open, so a no that arrives first stops
+the merge and a second yes finds it done.
+
+After a merge through the second yes or `Complete`, the API queues `email_merge_done`. A merge
+a moderator does sends nothing.
+
+### The emails
+
+`App\Services\Merge\MergeOfferMailer`, from the queued tasks in `ProcessBackgroundTasksCommand`.
+None is a link that acts when opened, because mail scanners open links: the page asks for a
+press.
+
+- **The offer** (`MergeOfferMail`, task `email_merge`): to both accounts, each with its own link.
+  It says they can ignore it if they would rather keep separate accounts, and that we will not
+  join them without telling them first. The footer names the recipient's own address.
+- **The check** (`MergeCheckMail`, task `email_merge_check`): after the first yes, to the other
+  account. It says who asked, with the address in stars, that we will combine them on the date
+  unless told the accounts are not both theirs, that it cannot easily be undone, and that whoever
+  uses either account will be able to use the combined one. When the side is not known, both
+  accounts get a version that does not say who asked. It goes even to a member who has turned
+  other mail off, because it is about their own account, but not to an address that is bouncing.
+  Then the member is not told, and the week still runs. It is not sent once the offer has been
+  merged or turned down.
+- **Done** (`MergeDoneMail`, task `email_merge_done`): to the kept account and to the address the
+  other account had, saying which name and address the account is now under and to write to
+  Support if that is wrong.
+
+### The batch
+
+- `merges:complete-agreed`, hourly, finds offers whose first yes is 7 days old or more, with
+  nobody having said no, and posts `Complete` for each to the Go API at
+  `config('freegle.api.v2_url') . '/merge'`. A failed call (no answer, or a 5xx) is tried again
+  next hour, and one failure does not stop the rest. A refusal is final: the API closes an offer
+  whose accounts can no longer be merged, and on a 400 the command sets `rejected` too, so it is
+  not tried every hour. `--dry-run` counts the offers that are due.
+- `merges:remind` re-sends the offer email (the same mailer, each account with its own link, and
+  a plain opening line saying the earlier link did not work) for offers since `--since` (default
+  2026-04-02) that nobody has answered, where both accounts exist, neither is a TrashNothing
+  account, neither has opted out of merging or turned email off or is bouncing. It records
+  `merges.reminded` before it sends, so an offer is reminded at most once. It is a dry run that
+  prints counts unless given `--apply`.
+
+### Deploying
+
+1. Run `iznik-batch/database/migrations/2026_12_30_000001_add_agreed_to_merges_migration.sql` on
+   production first.
+2. Deploy the batch and the Go API together: the API queues `email_merge_check` and
+   `email_merge_done`, which only the new batch knows, and the new batch makes keys that only the
+   new API accepts.
+3. Then the website. The page works with the old API as well (an answer without `waiting` means
+   the accounts were merged), so the order between the API and the website does not matter
+   for members.
 
 ## What a merge does
 

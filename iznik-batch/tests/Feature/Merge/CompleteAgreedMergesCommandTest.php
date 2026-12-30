@@ -1,0 +1,136 @@
+<?php
+
+namespace Tests\Feature\Merge;
+
+use App\Services\Merge\MergeOfferKeys;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class CompleteAgreedMergesCommandTest extends TestCase
+{
+    private const URL = 'https://api.example.com/apiv2';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config()->set('freegle.api.v2_url', self::URL);
+    }
+
+    private function offer(array $extra = []): int
+    {
+        $u1 = $this->createTestUser();
+        $u2 = $this->createTestUser();
+
+        return DB::table('merges')->insertGetId(array_merge([
+            'user1' => $u1->id,
+            'user2' => $u2->id,
+            'offeredby' => $u1->id,
+            'uid' => bin2hex(random_bytes(16)),
+            'agreed' => DB::raw('NOW() - INTERVAL 8 DAY'),
+            'agreedby' => $u1->id,
+            'keepuser' => $u1->id,
+        ], $extra));
+    }
+
+    /** @return array<int> the offer ids the command asked the API to complete */
+    private function completed(): array
+    {
+        $ids = [];
+        Http::assertSent(function (Request $request) use (&$ids) {
+            $ids[] = (int) $request['id'];
+
+            return true;
+        });
+
+        return $ids;
+    }
+
+    public function test_asks_the_api_to_complete_each_due_offer_with_the_batch_key(): void
+    {
+        Http::fake([self::URL . '/merge' => Http::response(['ret' => 0], 200)]);
+        $id = $this->offer();
+        $uid = DB::table('merges')->where('id', $id)->value('uid');
+
+        $this->artisan('merges:complete-agreed')
+            ->expectsOutputToContain('merged: 1')
+            ->assertSuccessful();
+
+        Http::assertSent(fn (Request $r) => $r->url() === self::URL . '/merge'
+            && $r->method() === 'POST'
+            && (int) $r['id'] === $id
+            && $r['action'] === 'Complete'
+            && $r['uid'] === MergeOfferKeys::forBatch($uid, $id)
+            && !str_contains($r->body(), $uid));
+    }
+
+    public function test_offers_not_yet_due_answered_or_without_a_yes_are_left_alone(): void
+    {
+        Http::fake([self::URL . '/merge' => Http::response(['ret' => 0], 200)]);
+        $this->offer(['agreed' => DB::raw('NOW() - INTERVAL 6 DAY')]);
+        $this->offer(['accepted' => now()]);
+        $this->offer(['rejected' => now()]);
+        $this->offer(['agreed' => null, 'agreedby' => null, 'keepuser' => null]);
+        $due = $this->offer();
+
+        $this->artisan('merges:complete-agreed')->assertSuccessful();
+
+        $this->assertSame([$due], $this->completed());
+    }
+
+    public function test_dry_run_counts_and_calls_nothing(): void
+    {
+        Http::fake();
+        $this->offer();
+
+        $this->artisan('merges:complete-agreed', ['--dry-run' => true])
+            ->expectsOutputToContain('DRY RUN')
+            ->expectsOutputToContain('due: 1')
+            ->assertSuccessful();
+
+        Http::assertNothingSent();
+    }
+
+    public function test_one_failure_does_not_stop_the_rest_and_is_tried_again_next_time(): void
+    {
+        $failing = $this->offer();
+        $ok = $this->offer();
+        Http::fake(function (Request $r) use ($failing) {
+            return (int) $r['id'] === $failing
+                ? Http::response(['message' => 'database away'], 503)
+                : Http::response(['ret' => 0], 200);
+        });
+
+        $this->artisan('merges:complete-agreed')
+            ->expectsOutputToContain('failed: 1')
+            ->assertFailed();
+
+        $this->assertEqualsCanonicalizing([$failing, $ok], $this->completed());
+        $this->assertNull(DB::table('merges')->where('id', $failing)->value('rejected'), 'left to try again');
+    }
+
+    public function test_a_refusal_closes_the_offer_so_it_is_not_tried_every_hour(): void
+    {
+        $id = $this->offer();
+        Http::fake([self::URL . '/merge' => Http::response(['message' => 'One of these accounts has asked not to be merged.'], 400)]);
+
+        $this->artisan('merges:complete-agreed')
+            ->expectsOutputToContain('refused: 1')
+            ->assertSuccessful();
+
+        $this->assertNotNull(DB::table('merges')->where('id', $id)->value('rejected'));
+
+        $this->artisan('merges:complete-agreed')->assertSuccessful();
+        Http::assertSentCount(1);
+    }
+
+    public function test_it_is_scheduled_hourly(): void
+    {
+        $events = collect(app(\Illuminate\Console\Scheduling\Schedule::class)->events())
+            ->filter(fn ($e) => str_contains($e->command ?? '', 'merges:complete-agreed'));
+
+        $this->assertCount(1, $events);
+        $this->assertSame('0 * * * *', $events->first()->expression);
+    }
+}

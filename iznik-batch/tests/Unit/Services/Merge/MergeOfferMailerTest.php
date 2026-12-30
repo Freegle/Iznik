@@ -1,0 +1,152 @@
+<?php
+
+namespace Tests\Unit\Services\Merge;
+
+use App\Mail\Session\MergeCheckMail;
+use App\Mail\Session\MergeDoneMail;
+use App\Mail\Session\MergeOfferMail;
+use App\Models\User;
+use App\Services\EmailSpoolerService;
+use App\Services\Merge\MergeOfferKeys;
+use App\Services\Merge\MergeOfferMailer;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+class MergeOfferMailerTest extends TestCase
+{
+    /** @var array<int, array{0: object, 1: string}> */
+    private array $spooled = [];
+
+    private EmailSpoolerService $spooler;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->spooled = [];
+        $this->spooler = \Mockery::mock(EmailSpoolerService::class);
+        $this->spooler->shouldReceive('spool')->andReturnUsing(function ($mail, $to) {
+            $this->spooled[] = [$mail, $to];
+
+            return 'id';
+        });
+    }
+
+    private function offer(array $extra = [], array $u2attrs = []): array
+    {
+        $u1 = $this->createTestUser(['fullname' => 'Sam Example']);
+        $u2 = $this->createTestUser(array_merge(['fullname' => 'Sam Other'], $u2attrs));
+        $uid = bin2hex(random_bytes(16));
+        $id = DB::table('merges')->insertGetId(array_merge([
+            'user1' => $u1->id,
+            'user2' => $u2->id,
+            'offeredby' => $u1->id,
+            'uid' => $uid,
+        ], $extra));
+
+        return [DB::table('merges')->where('id', $id)->first(), $u1, $u2];
+    }
+
+    public function test_the_offer_gives_each_account_its_own_link_and_names_its_own_address(): void
+    {
+        [$offer, $u1, $u2] = $this->offer();
+
+        (new MergeOfferMailer())->send($offer->id, $offer->uid, $u1, $u2, $this->spooler);
+
+        $this->assertCount(2, $this->spooled);
+        foreach ($this->spooled as [$mail, $to]) {
+            $this->assertInstanceOf(MergeOfferMail::class, $mail);
+            $this->assertSame(MergeOfferKeys::link($offer->id, $offer->uid, $mail->recipientUserId), $mail->mergeUrl);
+            $this->assertStringNotContainsString($offer->uid, $mail->mergeUrl, 'the offer secret is never sent');
+            $this->assertSame($to, $mail->recipientEmail);
+        }
+        $this->assertNotSame($this->spooled[0][0]->mergeUrl, $this->spooled[1][0]->mergeUrl);
+
+        $html = view('emails.mjml.session.merge-offer', [
+            'name1' => 'A', 'email1' => 'a***@example.com', 'name2' => 'B', 'email2' => 'b***@example.com',
+            'mergeUrl' => 'https://example.com/merge?id=1&uid=k', 'email' => 'second@example.com',
+        ])->render();
+        $this->assertStringContainsString('sent to second@example.com', $html, 'the footer names the recipient');
+        $this->assertStringContainsString('you can ignore this email', $html);
+        $this->assertStringContainsString('We will not join them without telling you first', $html);
+    }
+
+    public function test_the_check_goes_only_to_the_other_account_and_names_who_asked(): void
+    {
+        [$offer, $u1, $u2] = $this->offer(['agreed' => '2027-01-04 10:00:00', 'agreedby' => null]);
+
+        $sent = (new MergeOfferMailer())->sendCheck($offer, [$u2->id], (int) $u1->id, $this->spooler);
+
+        $this->assertSame(1, $sent);
+        [$mail, $to] = $this->spooled[0];
+        $this->assertInstanceOf(MergeCheckMail::class, $mail);
+        $this->assertSame($u2->email_preferred, $to);
+        $this->assertTrue($mail->askerKnown);
+        $this->assertSame('Sam Example', $mail->otherName);
+        $this->assertSame('Sam Other', $mail->yourName);
+        $this->assertStringContainsString('*', $mail->otherEmail);
+        $this->assertSame('Monday 11 January', $mail->mergeOn);
+        $this->assertSame(MergeOfferKeys::link($offer->id, $offer->uid, $u2->id), $mail->mergeUrl);
+
+        $html = view('emails.mjml.session.merge-check', [
+            'yourName' => 'Sam Other', 'yourEmail' => 'o***@example.com',
+            'otherName' => 'Sam Example', 'otherEmail' => 's***@example.com',
+            'askerKnown' => true, 'mergeOn' => 'Monday 11 January',
+            'mergeUrl' => 'https://example.com/merge?id=1&uid=k', 'email' => 'other@example.com',
+        ])->render();
+        $this->assertStringContainsString('Somebody using <strong>Sam Example</strong>', $html);
+        $this->assertStringContainsString('you need do nothing', $html);
+        $this->assertStringContainsString('Monday 11 January', $html);
+        $this->assertStringContainsString('we will leave them alone', $html);
+        $this->assertStringContainsString('cannot easily undo it', $html);
+    }
+
+    public function test_when_we_do_not_know_who_asked_both_get_a_version_that_does_not_say(): void
+    {
+        [$offer, $u1, $u2] = $this->offer(['agreed' => '2027-01-04 10:00:00']);
+
+        $sent = (new MergeOfferMailer())->sendCheck($offer, [$u1->id, $u2->id], 0, $this->spooler);
+
+        $this->assertSame(2, $sent);
+        foreach ($this->spooled as [$mail]) {
+            $this->assertFalse($mail->askerKnown);
+        }
+
+        $html = view('emails.mjml.session.merge-check', [
+            'yourName' => 'Sam Other', 'yourEmail' => 'o***@example.com',
+            'otherName' => 'Sam Example', 'otherEmail' => 's***@example.com',
+            'askerKnown' => false, 'mergeOn' => 'Monday 11 January',
+            'mergeUrl' => 'https://example.com/merge?id=1&uid=k', 'email' => 'other@example.com',
+        ])->render();
+        $this->assertStringNotContainsString('Somebody using', $html);
+        $this->assertStringContainsString('Somebody has asked us to combine these two Freegle accounts', $html);
+    }
+
+    public function test_the_check_goes_with_other_mail_off_but_not_to_a_bouncing_address(): void
+    {
+        [$offer, $u1] = $this->offer(['agreed' => '2027-01-04 10:00:00'], ['settings' => ['simplemail' => User::SIMPLE_MAIL_NONE]]);
+        [$offer2, $v1] = $this->offer(['agreed' => '2027-01-04 10:00:00'], ['bouncing' => 1]);
+
+        $mailer = new MergeOfferMailer();
+        $this->assertSame(1, $mailer->sendCheck($offer, [(int) $offer->user2], (int) $u1->id, $this->spooler));
+        $this->assertSame(0, $mailer->sendCheck($offer2, [(int) $offer2->user2], (int) $v1->id, $this->spooler));
+    }
+
+    public function test_done_goes_to_the_kept_address_and_the_old_one_with_the_support_address(): void
+    {
+        [, $u1] = $this->offer();
+
+        $sent = (new MergeOfferMailer())->sendDone($u1, 'old-address@example.com', $this->spooler);
+
+        $this->assertSame(2, $sent);
+        $this->assertEqualsCanonicalizing([$u1->email_preferred, 'old-address@example.com'], array_column($this->spooled, 1));
+        $this->assertInstanceOf(MergeDoneMail::class, $this->spooled[0][0]);
+        $this->assertSame('Your two Freegle accounts are now one', $this->spooled[0][0]->getSubject());
+
+        $html = view('emails.mjml.session.merge-done', [
+            'keptName' => 'Sam Example', 'keptEmail' => 's***@example.com',
+            'supportEmail' => config('freegle.mail.support_addr'), 'email' => 'old-address@example.com',
+        ])->render();
+        $this->assertStringContainsString('Sam Example', $html);
+        $this->assertStringContainsString(config('freegle.mail.support_addr'), $html);
+    }
+}

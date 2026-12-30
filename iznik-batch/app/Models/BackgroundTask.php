@@ -39,6 +39,8 @@ class BackgroundTask extends Model
     public const TASK_EMAIL_MEMBERSHIP_APPROVED = 'email_membership_approved';
     public const TASK_EMAIL_MEMBERSHIP_REJECTED = 'email_membership_rejected';
     public const TASK_EMAIL_MERGE               = 'email_merge';
+    public const TASK_EMAIL_MERGE_CHECK         = 'email_merge_check';
+    public const TASK_EMAIL_MERGE_DONE          = 'email_merge_done';
     public const TASK_EMAIL_MESSAGE_APPROVED    = 'email_message_approved';
     public const TASK_EMAIL_MESSAGE_REJECTED    = 'email_message_rejected';
     public const TASK_EMAIL_MESSAGE_REPLY       = 'email_message_reply';

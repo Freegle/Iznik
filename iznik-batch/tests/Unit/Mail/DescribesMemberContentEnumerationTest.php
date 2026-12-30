@@ -66,6 +66,8 @@ class DescribesMemberContentEnumerationTest extends TestCase
         \App\Mail\Reengage\ReengageMail::class,
         \App\Mail\Session\ForgotPasswordMail::class,
         \App\Mail\Session\LoginLinkMail::class,
+        \App\Mail\Session\MergeCheckMail::class,
+        \App\Mail\Session\MergeDoneMail::class,
         \App\Mail\Session\MergeOfferMail::class,
         \App\Mail\Session\UnsubscribeConfirmMail::class,
         \App\Mail\Session\UnsubscribedNotice::class,

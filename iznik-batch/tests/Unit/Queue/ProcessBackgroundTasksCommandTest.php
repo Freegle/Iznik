@@ -2455,6 +2455,83 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         $this->assertNotNull($task->processed_at);
     }
 
+    private function runMergeTask(string $type, array $data): void
+    {
+        DB::table('background_tasks')->insert([
+            'task_type' => $type,
+            'data' => json_encode($data),
+            'created_at' => now(),
+        ]);
+
+        $this->mock(PushNotificationService::class);
+
+        $this->artisan('queue:background-tasks', [
+            '--max-iterations' => 1,
+            '--sleep' => 0,
+        ])->assertSuccessful();
+
+        $this->artisan('mail:spool:process')->assertSuccessful();
+    }
+
+    public function test_email_merge_check_asks_only_the_other_account(): void
+    {
+        Mail::fake();
+
+        $asker = $this->createTestUser(['fullname' => 'Asker']);
+        $this->createTestUserEmail($asker, ['preferred' => 1]);
+        $other = $this->createTestUser(['fullname' => 'Other']);
+        $this->createTestUserEmail($other, ['preferred' => 1]);
+        $mergeId = DB::table('merges')->insertGetId([
+            'user1' => $asker->id,
+            'user2' => $other->id,
+            'offeredby' => $asker->id,
+            'uid' => 'testuidcheck',
+            'agreed' => now(),
+            'agreedby' => $asker->id,
+            'keepuser' => $asker->id,
+        ]);
+
+        $this->runMergeTask('email_merge_check', ['merge_id' => $mergeId, 'to' => [$other->id], 'asker' => $asker->id]);
+
+        Mail::assertSent(\App\Mail\Session\MergeCheckMail::class, 1);
+        Mail::assertSent(\App\Mail\Session\MergeCheckMail::class, fn ($mail) => $mail->recipientUserId === $other->id
+            && $mail->askerKnown
+            && str_contains($mail->mergeUrl, 'uid=' . \App\Services\Merge\MergeOfferKeys::forAccount('testuidcheck', $mergeId, $other->id)));
+    }
+
+    public function test_email_merge_check_is_not_sent_once_the_offer_was_turned_down(): void
+    {
+        Mail::fake();
+
+        $asker = $this->createTestUser();
+        $other = $this->createTestUser();
+        $mergeId = DB::table('merges')->insertGetId([
+            'user1' => $asker->id,
+            'user2' => $other->id,
+            'offeredby' => $asker->id,
+            'uid' => 'testuidcheck2',
+            'agreed' => now(),
+            'rejected' => now(),
+        ]);
+
+        $this->runMergeTask('email_merge_check', ['merge_id' => $mergeId, 'to' => [$other->id], 'asker' => $asker->id]);
+
+        Mail::assertNotSent(\App\Mail\Session\MergeCheckMail::class);
+    }
+
+    public function test_email_merge_done_tells_the_kept_and_the_old_address(): void
+    {
+        Mail::fake();
+
+        $kept = $this->createTestUser(['fullname' => 'Kept']);
+        $this->createTestUserEmail($kept, ['preferred' => 1]);
+
+        $this->runMergeTask('email_merge_done', ['merge_id' => 1, 'kept' => $kept->id, 'discarded_email' => 'gone-account@example.com']);
+
+        Mail::assertSent(\App\Mail\Session\MergeDoneMail::class, 2);
+        Mail::assertSent(\App\Mail\Session\MergeDoneMail::class, fn ($mail) => $mail->recipientEmail === 'gone-account@example.com');
+    }
+
     public function test_bcc_specific_sends_extra_email_for_message_reject(): void
     {
         Mail::fake();

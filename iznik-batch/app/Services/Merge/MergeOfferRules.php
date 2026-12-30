@@ -6,8 +6,7 @@ use App\Models\User;
 
 /**
  * Who may be merged by an offer. The Go API's merge Accept is the authority and enforces
- * these itself; the batch commands that finish or re-send offers check them first so they
- * can say why an offer was left alone.
+ * these itself; merges:remind checks them first so it can say why an offer was left alone.
  */
 class MergeOfferRules
 {

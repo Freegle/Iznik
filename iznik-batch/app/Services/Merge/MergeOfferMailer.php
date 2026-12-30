@@ -2,16 +2,28 @@
 
 namespace App\Services\Merge;
 
+use App\Mail\Session\MergeCheckMail;
+use App\Mail\Session\MergeDoneMail;
 use App\Mail\Session\MergeOfferMail;
 use App\Models\User;
 use App\Services\EmailSpoolerService;
+use Carbon\Carbon;
 
 /**
- * Sends a merge offer to both accounts of the offer. Used for the first email and for the
- * reminder, so they are the same email.
+ * The emails about a merge offer (docs/developers/reference/account-merge.md):
+ *
+ * - send(): the offer, to both accounts. Used for the first email and for the reminder.
+ * - sendCheck(): after the first yes, to the account that has not answered, or to both when we do
+ *   not know which account said yes.
+ * - sendDone(): once the offer has combined the accounts.
+ *
+ * Each account's link carries its own key (MergeOfferKeys), never merges.uid. No link acts by
+ * itself when opened, because mail scanners open links: the page asks for a press.
  */
 class MergeOfferMailer
 {
+    public const WAIT_DAYS = 7;
+
     /**
      * @return int how many emails were spooled
      */
@@ -23,7 +35,6 @@ class MergeOfferMailer
         EmailSpoolerService $spooler,
         ?string $intro = null,
     ): int {
-        $mergeUrl = config('freegle.sites.user') . '/merge?id=' . $mergeId . '&uid=' . $uid;
         $name1 = $u1->fullname ?: 'Freegle User';
         $name2 = $u2->fullname ?: 'Freegle User';
         $email1 = $this->obfuscateEmail($u1->email_preferred ?? '');
@@ -45,7 +56,7 @@ class MergeOfferMailer
                 email1: $email1,
                 name2: $name2,
                 email2: $email2,
-                mergeUrl: $mergeUrl,
+                mergeUrl: MergeOfferKeys::link($mergeId, $uid, (int) $recipient->id),
                 intro: $intro,
             );
 
@@ -54,6 +65,92 @@ class MergeOfferMailer
         }
 
         return $sent;
+    }
+
+    /**
+     * Asks the accounts in $to whether they agree, after the first yes. $askerId is the account
+     * that said yes, or 0 when the link did not say which.
+     *
+     * This goes even to a member who has turned other mail off, because it is about their own
+     * account. It is not sent to an address that is bouncing, or to a deleted account: then the
+     * member is not told, and the week still runs, so the accounts are combined at the end of it
+     * unless somebody says no.
+     *
+     * @param array<int> $to
+     * @return int how many emails were spooled
+     */
+    public function sendCheck(object $offer, array $to, int $askerId, EmailSpoolerService $spooler): int
+    {
+        $mergeOn = $this->mergeOn((string) $offer->agreed);
+        $sent = 0;
+
+        foreach ($to as $recipientId) {
+            $recipient = User::find((int) $recipientId);
+            $otherId = (int) $recipientId === (int) $offer->user1 ? (int) $offer->user2 : (int) $offer->user1;
+            $other = User::find($otherId);
+
+            if (!$recipient || !$other || !$recipient->email_preferred) {
+                continue;
+            }
+
+            if ((int) $recipient->bouncing !== 0 || $recipient->deleted !== null) {
+                continue;
+            }
+
+            $mail = new MergeCheckMail(
+                recipientUserId: $recipient->id,
+                recipientEmail: $recipient->email_preferred,
+                yourName: $recipient->fullname ?: 'Freegle User',
+                yourEmail: $this->obfuscateEmail($recipient->email_preferred),
+                otherName: $other->fullname ?: 'Freegle User',
+                otherEmail: $this->obfuscateEmail($other->email_preferred ?? ''),
+                askerKnown: $askerId !== 0 && $askerId === $otherId,
+                mergeOn: $mergeOn,
+                mergeUrl: MergeOfferKeys::link((int) $offer->id, (string) $offer->uid, (int) $recipient->id),
+            );
+
+            $spooler->spool($mail, $recipient->email_preferred);
+            $sent++;
+        }
+
+        return $sent;
+    }
+
+    /**
+     * Tells the member the offer has combined their accounts: at the kept account's address, and
+     * at the address the other account had, which is now on the kept account too.
+     *
+     * @return int how many emails were spooled
+     */
+    public function sendDone(User $kept, string $discardedEmail, EmailSpoolerService $spooler): int
+    {
+        $keptEmail = $kept->email_preferred ?? '';
+        $addresses = array_values(array_unique(array_filter([$keptEmail, $discardedEmail])));
+        $sent = 0;
+
+        foreach ($addresses as $address) {
+            $mail = new MergeDoneMail(
+                recipientUserId: $kept->id,
+                recipientEmail: $address,
+                keptName: $kept->fullname ?: 'Freegle User',
+                keptEmail: $this->obfuscateEmail($keptEmail),
+            );
+
+            $spooler->spool($mail, $address);
+            $sent++;
+        }
+
+        return $sent;
+    }
+
+    /**
+     * The day the merge happens if nobody says no, as members read it: "Wednesday 6 January".
+     */
+    public function mergeOn(string $agreed): string
+    {
+        return Carbon::parse($agreed)->addDays(self::WAIT_DAYS)
+            ->setTimezone('Europe/London')
+            ->format('l j F');
     }
 
     public function obfuscateEmail(string $email): string

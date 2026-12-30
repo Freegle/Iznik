@@ -53,6 +53,7 @@ class RemindMergeOffersCommand extends Command
             ->whereNull('accepted')
             ->whereNull('rejected')
             ->whereNull('reminded')
+            ->whereNull('agreed')
             ->whereNotNull('uid')
             ->orderBy('id');
 
