@@ -66,6 +66,7 @@ function getPool() {
 // Read-only SQL guard. Lives in ./guard.js (no mysql2 dep) so it is unit-testable
 // on the host / in CI; see guard.test.js.
 const { guardSelect } = require('./guard')
+const { hideLoginKeys, hideLoginKeysDeep } = require('./redact')
 
 // opts.allowSecretNames is only for queries written here in the code; db_query never passes it.
 async function dbSelect(sql, maxRows = 500, opts = {}) {
@@ -143,7 +144,8 @@ async function lokiQuery({ query, start = '1h', end, limit = 100, metric = false
   if (metric) return data.data?.result || []
   const out = []
   for (const stream of data.data?.result || []) {
-    for (const [ts, line] of stream.values || []) out.push({ ts, line, labels: stream.stream })
+    // Log lines can quote a login link: hide its key before the model sees it.
+    for (const [ts, line] of stream.values || []) out.push({ ts, line: hideLoginKeys(line), labels: stream.stream })
   }
   return out
 }
@@ -645,7 +647,7 @@ function buildTools(ctx) {
         const db = new Database(state.dumpFile, { readonly: true })
         const rows = db.prepare(guarded).all()
         db.close()
-        return text({ rowCount: rows.length, rows: rows.slice(0, 200) })
+        return text({ rowCount: rows.length, rows: hideLoginKeysDeep(rows.slice(0, 200)) })
       } catch (e) {
         return err(e.message)
       }
@@ -664,7 +666,7 @@ function buildTools(ctx) {
         audit({ mod: ctx.modId, modEmail: ctx.modEmail, target: ctx.userId, tool: 'db_query', sql: a.sql })
         p('tool', `DB: ${a.sql.slice(0, 80)}`)
         const rows = await dbSelect(a.sql, 500)
-        return text({ rowCount: rows.length, rows: rows.slice(0, 200) })
+        return text({ rowCount: rows.length, rows: hideLoginKeysDeep(rows.slice(0, 200)) })
       } catch (e) {
         return err(e.message)
       }
