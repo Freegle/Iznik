@@ -1,8 +1,8 @@
 package message
 
-// Tests for the pure (no-DB) renderer in membership.go: the "is this post approved in one of
-// the viewer's groups" predicate that the browse feed, its unseen count and the combined
-// browse query all share.
+// Tests for the pure (no-DB) renderer in membership.go: which posts are approved in the viewer's groups, which
+// the browse feed, its unseen count and the combined browse query all start from. What it finds is tested
+// against a database in test/mygroups_posts_test.go.
 
 import (
 	"strings"
@@ -11,73 +11,66 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestApprovedInMyGroupsPredicate_FewGroupsUsesConstantList(t *testing.T) {
-	sql, args := approvedInMyGroupsPredicate("ms.msgid", []uint64{12, 7, 45}, 99)
+var testCut = oldPostCut{from: "2026-09-20 00:00:00", id: 4000}
 
-	// The member's groups arrive as constants, so MySQL can push a groupid into the
-	// (msgid, groupid) index instead of walking every membership row the post has.
-	assert.Contains(t, sql, "mg.groupid IN (12,7,45)")
-	assert.NotContains(t, strings.ToLower(sql), "memberships",
-		"the memberships join is what made this slow; it must be gone in the constant form")
-	assert.Contains(t, sql, "mg.msgid = ms.msgid")
-	assert.Empty(t, args, "the constant form binds nothing - the ids are inlined")
+func manyGroups(n int) []uint64 {
+	ids := make([]uint64, n)
+	for i := range ids {
+		ids[i] = uint64(i + 1)
+	}
+	return ids
 }
 
-func TestApprovedInMyGroupsPredicate_HonoursTheMsgidColumn(t *testing.T) {
-	// message.Groups correlates on messages_spatial.msgid, the isochrone feed on its ms alias.
-	sql, _ := approvedInMyGroupsPredicate("messages_spatial.msgid", []uint64{3}, 99)
+func TestPostsInGroups_StartsFromTheGroups(t *testing.T) {
+	from, where, args := postsInGroups("ms", []uint64{12, 7, 45}, 99, testCut)
 
-	assert.Contains(t, sql, "mg.msgid = messages_spatial.msgid")
-}
-
-func TestApprovedInMyGroupsPredicate_NoGroupsIsAlwaysFalse(t *testing.T) {
-	// A member of nothing matches no post. Rendering an empty IN () list here would be a SQL
-	// syntax error and would take out the whole browse feed, so this case is answered without
-	// one. New accounts sit in exactly this state between signing up and joining a community.
-	sql, args := approvedInMyGroupsPredicate("ms.msgid", nil, 99)
-
-	assert.NotContains(t, sql, "IN ()", "an empty IN list is a syntax error")
-	assert.Contains(t, strings.ToUpper(sql), "FALSE")
+	// Both halves have the groups as constants, which is what lets an index find them.
+	assert.Equal(t, 2, strings.Count(from, "mg.groupid IN (12,7,45)"))
+	assert.Contains(t, from, "mg.arrival >= '2026-09-20 00:00:00'")
+	assert.Contains(t, from, "old.msgid < 4000")
+	// Without these MySQL walks every live post for a member in several groups.
+	assert.Contains(t, from, "STRAIGHT_JOIN messages_spatial ms FORCE INDEX (msgid) ON ms.msgid = mine.msgid")
+	// And without this it can start from a group's whole history instead of the old live posts.
+	assert.Contains(t, from, "messages_spatial old FORCE INDEX (msgid) STRAIGHT_JOIN messages_groups mg")
+	assert.NotContains(t, strings.ToLower(from), "memberships")
+	assert.Equal(t, "TRUE", where)
 	assert.Empty(t, args)
 }
 
-func TestApprovedInMyGroupsPredicate_ManyGroupsFallsBackToTheJoin(t *testing.T) {
-	// A moderator can be in hundreds of communities. Past that the constant list stops paying:
-	// each id is another index dive per post, while the join form walks only the memberships
-	// the post actually has. Above the cap we keep the original shape.
-	many := make([]uint64, maxGroupsForConstantList+1)
-	for i := range many {
-		many[i] = uint64(i + 1)
-	}
+func TestPostsInGroups_HonoursTheAlias(t *testing.T) {
+	// message.Groups uses the table's own name, the isochrone feed its ms alias.
+	from, _, _ := postsInGroups("messages_spatial", []uint64{3}, 99, testCut)
 
-	sql, args := approvedInMyGroupsPredicate("ms.msgid", many, 99)
-
-	assert.Contains(t, strings.ToLower(sql), "inner join memberships",
-		"above the cap the predicate must revert to joining memberships")
-	assert.NotContains(t, sql, "mg.groupid IN (")
-	assert.Equal(t, []interface{}{uint64(99)}, args,
-		"the fallback binds the viewer id rather than inlining group ids")
+	assert.Contains(t, from, "ON messages_spatial.msgid = mine.msgid")
 }
 
-func TestApprovedInMyGroupsPredicate_CapBoundaryStillUsesConstantList(t *testing.T) {
-	// Exactly at the cap is still the fast form; the fallback starts one above it.
-	atCap := make([]uint64, maxGroupsForConstantList)
-	for i := range atCap {
-		atCap[i] = uint64(i + 1)
-	}
+func TestPostsInGroups_NoGroupsIsAlwaysFalse(t *testing.T) {
+	from, where, args := postsInGroups("ms", nil, 99, testCut)
 
-	sql, args := approvedInMyGroupsPredicate("ms.msgid", atCap, 99)
-
-	assert.Contains(t, sql, "mg.groupid IN (")
+	assert.Equal(t, "messages_spatial ms", from)
+	assert.Equal(t, "FALSE", where)
+	assert.NotContains(t, from+where, "IN ()", "an empty IN list is a syntax error")
 	assert.Empty(t, args)
 }
 
-func TestApprovedInMyGroupsPredicate_KeepsApprovedAndUndeletedArms(t *testing.T) {
-	// Both forms must still filter to live approved memberships - dropping either would show
-	// posts that were rejected, or copies removed when the origin was.
-	for _, groups := range [][]uint64{{1, 2}, make([]uint64, maxGroupsForConstantList+1)} {
-		sql, _ := approvedInMyGroupsPredicate("ms.msgid", groups, 99)
-		assert.Contains(t, sql, "mg.collection = 'Approved'")
-		assert.Contains(t, sql, "mg.deleted = 0")
+func TestPostsInGroups_ManyGroupsAsksOfEachPost(t *testing.T) {
+	from, where, args := postsInGroups("ms", manyGroups(maxGroupsToListPosts+1), 99, testCut)
+
+	assert.Equal(t, "messages_spatial ms", from)
+	assert.Contains(t, strings.ToLower(where), "inner join memberships")
+	assert.Contains(t, where, "mg.msgid = ms.msgid")
+	assert.Equal(t, []interface{}{uint64(99)}, args, "it binds the viewer and does not list the groups")
+
+	from, where, _ = postsInGroups("ms", manyGroups(maxGroupsToListPosts), 99, testCut)
+	assert.Contains(t, from, "mine")
+	assert.Equal(t, "TRUE", where)
+}
+
+func TestPostsInGroups_KeepsApprovedAndUndeleted(t *testing.T) {
+	// Every form has to leave out a rejected post, and a copy that was removed when the origin was.
+	for groups, want := range map[int]int{2: 2, maxGroupsToListPosts + 1: 1} {
+		from, where, _ := postsInGroups("ms", manyGroups(groups), 99, testCut)
+		assert.Equal(t, want, strings.Count(from+where, "mg.collection = 'Approved'"))
+		assert.Equal(t, want, strings.Count(from+where, "mg.deleted = 0"))
 	}
 }

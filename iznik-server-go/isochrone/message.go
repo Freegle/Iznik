@@ -706,11 +706,9 @@ func effectiveBrowseView(c *fiber.Ctx, db *gorm.DB, myid uint64) string {
 // never clear.
 func myGroupsMsgIDs(db *gorm.DB, myid uint64) []uint64 {
 	var ids []uint64
-	memberFilter, memberArgs := message.ApprovedInMyGroups(db, "ms.msgid", myid)
-	// No DISTINCT: messages_spatial.msgid carries a UNIQUE index, and membership is tested by a
-	// subquery rather than a join, so nothing here can repeat a msgid. The keyword only bought a
-	// temporary table and a sort.
-	db.Table("messages_spatial ms").
+	posts, memberFilter, memberArgs := message.MyGroupsPosts(db, "ms", myid)
+	// No DISTINCT: MyGroupsPosts gives each post once, and messages_spatial.msgid carries a UNIQUE index.
+	db.Table(posts).
 		Select("ms.msgid").
 		Where("ms.successful = 0 AND "+memberFilter+
 			" AND "+rippling.ReachPendingFilter("ms.msgid", myid), memberArgs...).
@@ -864,17 +862,17 @@ func Count(c *fiber.Ctx) error {
 // myGroupsCountUnfiltered is the plain unseen-post count for the 'mygroups' browse view: open,
 // unviewed posts in the viewer's member groups. Membership is tested via messages_groups (the
 // post's full group set), not messages_spatial.groupid — which stores only ONE group per post and
-// mis-attributes rippled/cross-posted messages (see myGroupsMsgIDs). This EXISTS matches the
+// mis-attributes rippled/cross-posted messages (see myGroupsMsgIDs). It is the same test as in the
 // mygroups feed (message.Groups / myGroupsMsgIDs), so feed == badge and "Mark seen" drains to zero
 // instead of sticking on rows the feed never renders.
 func myGroupsCountUnfiltered(db *gorm.DB, myid uint64, f browsecount.Filter) uint64 {
 	var count uint64 = 0
-	memberFilter, memberArgs := message.ApprovedInMyGroups(db, "ms.msgid", myid)
-	narrow(db.Table("messages_spatial ms"), f).
+	posts, memberFilter, memberArgs := message.MyGroupsPosts(db, "ms", myid)
+	narrow(db.Table(posts), f).
 		// COUNT(*), not COUNT(DISTINCT ms.msgid): messages_spatial.msgid is UNIQUE and the
 		// messages_likes join matches at most one row (UNIQUE on msgid, userid, type), so no
-		// msgid can appear twice. COUNT(DISTINCT) over ~27,000 candidate rows is dedup work for
-		// an answer that cannot differ - and this runs 14,283 times a day for the nav badge.
+		// msgid can appear twice. COUNT(DISTINCT) would be work for an answer that cannot differ,
+		// and this runs 14,283 times a day for the nav badge.
 		// NB this is NOT the messages_groups case in .claude/rules/go-api-traps.md, where a join
 		// genuinely fans out and COUNT(DISTINCT messages.id) is required; nor the reach-arm
 		// COUNTs below, which go through reachCandidateQuery and were left alone.
@@ -909,8 +907,8 @@ func myGroupsCount(db *gorm.DB, myid uint64, maxDistanceMiles float64, maxMinute
 	// Haversine — the same measure the feed uses — so badge and list agree at the boundary.
 	viewerLat, viewerLng := float64(latlng.Lat), float64(latlng.Lng)
 	var candidates []reachCandidateRow
-	memberFilter, memberArgs := message.ApprovedInMyGroups(db, "ms.msgid", myid)
-	narrow(db.Table("messages_spatial ms"), f).
+	posts, memberFilter, memberArgs := message.MyGroupsPosts(db, "ms", myid)
+	narrow(db.Table(posts), f).
 		Select("ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id, m.fromuser AS fromuser").
 		Joins("INNER JOIN messages m ON m.id = ms.msgid").
 		Joins("LEFT JOIN messages_likes ml ON ml.msgid = ms.msgid AND ml.userid = ? AND ml.type = ?", myid, utils.MESSAGE_LIKES_VIEW).
