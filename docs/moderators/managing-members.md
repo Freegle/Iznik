@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-30
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/members/**
@@ -47,6 +47,10 @@ From here you can:
 - **Merge** two accounts that are the same person (you cannot undo it yourself; you choose which email
   survives). A TrashNothing account can't be merged, with another TrashNothing account or with a
   Freegle one, so the Related Members list never suggests it. Add a note to each account instead.
+  Members can also join their own two accounts. They sign in to the one they want to keep, add the
+  other one's email address in **Settings**, and click the link we send to that address. If the page says
+  that a different account asked for the link, they are signed in to the wrong account. If it says that
+  the link is out of date, they add the address again: a link works for 7 days.
 - Change a member's **role** (Member, Moderator, Owner).
 
 ### How far a search reaches

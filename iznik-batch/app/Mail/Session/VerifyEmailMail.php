@@ -11,7 +11,9 @@ use Illuminate\Mail\Mailables\Envelope;
 /**
  * Email verification sent when a user adds a new email address.
  *
- * V1 parity: User::verifyEmail() lines 3822-3896.
+ * When another account has the address already, the person reading this may not be the one who asked. So
+ * the email names the account that asked, and says that confirming joins the two accounts, or only
+ * moves the address when they may not be joined.
  */
 class VerifyEmailMail extends MjmlMailable
 {
@@ -22,6 +24,10 @@ class VerifyEmailMail extends MjmlMailable
         public readonly int $userId,
         public readonly string $email,
         public readonly string $confirmUrl,
+        /** The account that asked, when another account has the address. */
+        public readonly ?string $askedBy = null,
+        /** The account that has the address, when confirming joins it into the one that asked. */
+        public readonly ?string $joinsAccount = null,
     ) {
         parent::__construct();
 
@@ -47,7 +53,7 @@ class VerifyEmailMail extends MjmlMailable
 
     public function getSubject(): string
     {
-        return 'Please verify your email';
+        return $this->joinsAccount !== null ? 'Join your two Freegle accounts?' : 'Please verify your email';
     }
 
     public function build(): static
@@ -57,6 +63,8 @@ class VerifyEmailMail extends MjmlMailable
             array_merge([
                 'email' => $this->email,
                 'confirmUrl' => $this->confirmUrl,
+                'askedBy' => $this->askedBy,
+                'joinsAccount' => $this->joinsAccount,
             ], $this->getTrackingData())
         )->to($this->email)
             ->applyLogging('VerifyEmail');

@@ -4103,7 +4103,7 @@ class IncomingMailService
      * recipient of a mail: it is where we send to them. As a sender it names no one, because the
      * id in it is guessable and a sender can write any From. So the id is read only when the
      * caller says the address is the recipient. Otherwise the address is matched as written, then
-     * by canonical email (TN variants, gmail dots and so on).
+     * by canonical email (TN variants, gmail dots and so on), at the same domain.
      */
     private function findUserByEmail(?string $email, bool $isRecipientAddress = false): ?User
     {
@@ -4122,22 +4122,9 @@ class IncomingMailService
             }
         }
 
-        // Try direct email lookup first
-        $userEmail = UserEmail::where('email', $email)->first();
-        if ($userEmail !== null) {
-            return User::find($userEmail->userid);
-        }
+        $userEmail = UserEmail::forMailbox($email);
 
-        // Try canonical email lookup (handles TN variants, gmail dots, etc.)
-        $canon = $this->canonicalizeEmail($email);
-        if ($canon !== $email) {
-            $userEmail = UserEmail::where('canon', $canon)->first();
-            if ($userEmail !== null) {
-                return User::find($userEmail->userid);
-            }
-        }
-
-        return null;
+        return $userEmail !== null ? User::find($userEmail->userid) : null;
     }
 
     /**

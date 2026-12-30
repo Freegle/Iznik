@@ -66,8 +66,8 @@ something (`MergeUsersTx`, `User::merge`, the two-username guard in the user-cha
 
 **Inbound mail does not follow this, deliberately.** The email integration, posts and chat alike, is
 being replaced, so `IncomingMailService` is left as it is rather than risk breaking it. It looks the
-sender up by email address, the exact address first and then its canon, and a Subscribe creates a new
-user if neither matches. A reply to a `notify-` address takes the sender from that address and does
+sender up by email address, the exact address first and then its canon at the same domain
+(`UserEmail::forMailbox`), and a Subscribe creates a new user if neither matches. A reply to a `notify-` address takes the sender from that address and does
 not look them up at all.
 
 Inbound mail adds the sending address to an account in one case only: it is another alias of a TN
@@ -143,7 +143,8 @@ A call with the partner key alone acts as the owner of TN's own post, found by i
 
 To prevent duplicate user accounts when the same TN user joins multiple groups,
 `User::canonMail()` reduces an address to the canon that `users_emails.canon` holds and
-the email path's `findUserByEmail` falls back to:
+the email path's `findUserByEmail` falls back to. Canon has no dots in the domain, so the match
+counts only when the domain is the same too (Gmail and Googlemail are one):
 1. Strip a per-group `-g{digits}` suffix, and only that: `john-g123@user.trashnothing.com` → `john@user.trashnothing.com`. A bare `john@user.trashnothing.com` and every alias of it share one canon, and a hyphenated username keeps its hyphen (`mary-jane@` is not `mary-g12@`).
 2. Strip plus addressing
 3. Remove dots (Gmail-style normalization)

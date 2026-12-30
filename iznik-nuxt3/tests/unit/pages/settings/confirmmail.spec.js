@@ -167,4 +167,31 @@ describe('pages/settings/confirmmail/[key].vue', () => {
     expect(globalThis.__mockAuthStore.fetchUser).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('all confirmed')
   })
+  it('shows why a link that is out of date was refused, and not that all is well', async () => {
+    // The server answers 403 for a link that exists but can no longer be used. The address was not
+    // added, even though none of the member's addresses is waiting.
+    meState.emails = [
+      {
+        email: 'freegler@example.com',
+        preferred: true,
+        validated: '2026-11-28T10:00:00Z',
+      },
+    ]
+    const refused = new Error('Request failed with status code 403')
+    refused.response = {
+      status: 403,
+      data: { message: 'This link is out of date. Please add it again.' },
+    }
+    globalThis.__mockAuthStore.saveAndGet = vi.fn().mockRejectedValue(refused)
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Verification Failed')
+    expect(wrapper.text()).toContain(
+      'This link is out of date. Please add it again.'
+    )
+    expect(wrapper.text()).not.toContain('Verification Succeeded')
+    expect(wrapper.text()).not.toContain('all confirmed')
+  })
 })

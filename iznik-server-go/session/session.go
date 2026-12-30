@@ -294,6 +294,16 @@ type AppleCredentials struct {
 	AuthorizationCode string `json:"authorizationCode"`
 }
 
+// RelatedAccount is an account the browser has been signed in to before, with the proof it was given
+// then (auth.SignInProof). Without the proof it is only an id, which anybody can read.
+type RelatedAccount struct {
+	ID    FlexUint64 `json:"id"`
+	Proof string     `json:"proof"`
+}
+
+// maxRelatedAccounts is as many accounts as the browser keeps (addRelatedUser in stores/auth.js).
+const maxRelatedAccounts = 10
+
 // PostSessionRequest covers all fields used across session POST actions.
 type PostSessionRequest struct {
 	Action           string           `json:"action"`
@@ -301,7 +311,7 @@ type PostSessionRequest struct {
 	Password         string           `json:"password"`
 	U                FlexUint64       `json:"u"`
 	K                string           `json:"k"`
-	Userlist         []uint64         `json:"userlist"`
+	Related          []RelatedAccount `json:"related"`
 	Partner          string           `json:"partner"`
 	ID               uint64           `json:"id"`
 	GoogleLogin      bool             `json:"googlelogin"`
@@ -333,7 +343,7 @@ func PostSession(c *fiber.Ctx) error {
 	case "Forget":
 		return handleForget(c, req.Partner, req.ID)
 	case "Related":
-		return handleRelated(c, req.Userlist)
+		return handleRelated(c, req.Related)
 	default:
 		// No action means login attempt.
 		if req.GoogleLogin && req.GoogleJWT != "" {
@@ -347,7 +357,7 @@ func PostSession(c *fiber.Ctx) error {
 		}
 		if req.AppleLogin && req.AppleCredentials.IdentityToken != "" {
 			creds := req.AppleCredentials
-			return handleAppleLogin(c, creds.IdentityToken, creds.User, creds.Email, creds.GivenName, creds.FamilyName)
+			return handleAppleLogin(c, creds.IdentityToken, creds.Email, creds.GivenName, creds.FamilyName)
 		}
 		if req.Email != "" && req.Password != "" {
 			return handleEmailPasswordLogin(c, req.Email, req.Password)
@@ -869,8 +879,10 @@ func handleForget(c *fiber.Ctx, partner string, targetID uint64) error {
 	})
 }
 
-// handleRelated records related users.
-func handleRelated(c *fiber.Ctx, userlist []uint64) error {
+// handleRelated records that one browser has been signed in to the member's account and to others.
+// ModTools shows moderators the pair as "signed in from the same browser", so only accounts the browser
+// can prove it was signed in to count. An older app sends ids alone, and nothing is recorded for them.
+func handleRelated(c *fiber.Ctx, accounts []RelatedAccount) error {
 	myid := user.WhoAmI(c)
 	if myid == 0 {
 		return fiber.NewError(fiber.StatusUnauthorized, "Not logged in")
@@ -878,9 +890,14 @@ func handleRelated(c *fiber.Ctx, userlist []uint64) error {
 
 	db := database.DBConn
 
+	if len(accounts) > maxRelatedAccounts {
+		accounts = accounts[:maxRelatedAccounts]
+	}
+
 	// Insert related records for each pair.
-	for _, otherID := range userlist {
-		if otherID != myid && otherID > 0 {
+	for _, account := range accounts {
+		otherID := uint64(account.ID)
+		if otherID != myid && auth.ValidSignInProof(otherID, account.Proof) {
 			db.Table("users_related").Clauses(clause.Insert{Modifier: "IGNORE"}).
 				Create(map[string]interface{}{"user1": myid, "user2": otherID})
 		}
@@ -1962,6 +1979,8 @@ func GetSession(c *fiber.Ctx) error {
 		"emails":     emails,
 		"persistent": persistent,
 		"jwt":        jwtString,
+		// For the browser to keep: see handleRelated.
+		"signinproof": auth.SignInProof(myid),
 	}
 
 	if work != nil {
@@ -2116,24 +2135,54 @@ func PatchSession(c *fiber.Ctx) error {
 	// PHP User::confirmEmail() implementation.
 	if req.Key != nil && *req.Key != "" {
 		type EmailRecord struct {
-			ID     uint64 `gorm:"column:id"`
-			UserID uint64 `gorm:"column:userid"`
-			Email  string `gorm:"column:email"`
+			ID          uint64 `gorm:"column:id"`
+			UserID      uint64 `gorm:"column:userid"`
+			Email       string `gorm:"column:email"`
+			Validatekey string `gorm:"column:validatekey"`
+			Fresh       bool   `gorm:"column:fresh"`
 		}
 
-		var emails []EmailRecord
-		// SECURITY: reject keys older than 7 days so a validatekey is not an indefinitely-valid
-		// bearer credential (it can trigger an account merge below). NULL validatetime (legacy rows
-		// predating this) stays accepted for compatibility; new keys always set it.
-		db.Table("users_emails").Select("id, userid, email").
-			Where("validatekey = ? AND (validatetime IS NULL OR validatetime > NOW() - INTERVAL 7 DAY)", *req.Key).
-			Scan(&emails)
-
-		if len(emails) == 0 {
+		// A key that matches no row: unknown, or spent by confirming. The confirm page offers to send a
+		// new link when it gets this, or says all is well when no address is waiting.
+		keyNotFound := func() error {
 			return c.JSON(fiber.Map{
 				"ret":    11,
 				"status": "Validation key not found",
 			})
+		}
+
+		// The key exists but cannot be used. The page shows the message, and does not mistake this
+		// for a link that was used already.
+		outOfDate := func() error {
+			return fiber.NewError(fiber.StatusForbidden, user.MsgConfirmKeyOutOfDate)
+		}
+
+		var emails []EmailRecord
+		db.Table("users_emails").Select("id, userid, email, validatekey, COALESCE(validatetime > NOW() - INTERVAL 7 DAY, 0) AS fresh").
+			Where("validatekey = ?", *req.Key).
+			Scan(&emails)
+
+		if len(emails) == 0 {
+			return keyNotFound()
+		}
+
+		// SECURITY: reject keys older than 7 days, or undated, so a validatekey is not an
+		// indefinitely-valid bearer credential (it can trigger an account merge below).
+		if !emails[0].Fresh {
+			return outOfDate()
+		}
+
+		// SECURITY: the key shows that somebody can read mail at the address. It does not show that
+		// the member signed in here is the one who asked to add it, so the key says who that was
+		// and is good for nobody else.
+		key, ok := user.ParseEmailConfirmKey(emails[0].Validatekey)
+		if !ok {
+			return outOfDate()
+		}
+		if key.RequesterID != myid {
+			stdlog.Printf("User %d opened an email confirmation link that user %d asked for: refused", myid, key.RequesterID)
+
+			return fiber.NewError(fiber.StatusForbidden, user.MsgConfirmKeyOtherAccount)
 		}
 
 		// A TrashNothing address belongs to the account holding the TN id TrashNothing names for
@@ -2148,10 +2197,21 @@ func PatchSession(c *fiber.Ctx) error {
 			}
 		}
 
+		// SECURITY: the email named the account that had the address, if any. If the address has
+		// gone to another account since, whoever has it now was told nothing, so a new link is
+		// needed.
+		for _, mail := range emails {
+			if !key.StillHolds(mail.UserID) {
+				stdlog.Printf("User %d opened a confirmation link for address row %d, now held by user %d rather than %d: refused", myid, mail.ID, mail.UserID, key.HolderID)
+
+				return outOfDate()
+			}
+		}
+
 		for _, mail := range emails {
 			if mail.UserID != 0 && mail.UserID != myid {
-				// The address belongs to another account, so the member has
-				// proved both are theirs. Merge the other account into this
+				// The member asked for this from here, and the mailbox of the other account has
+				// agreed to it, so both are theirs. Merge the other account into this
 				// one through the same function the moderator merge uses, so
 				// it moves the same tables, deletes the other account and
 				// writes the same two "Merged" log rows, with the member as
@@ -2350,18 +2410,19 @@ func PatchSession(c *fiber.Ctx) error {
 		// "check your mailbox" modal.
 		wg.Wait()
 
-		// A TrashNothing address belongs to the account holding the TN id TrashNothing names for
-		// it, so nobody adds one here. Refused before any mail is sent, with a reason to show.
-		if user.IsTNAddress(*req.Email) {
+		address := user.CleanEmailAddress(*req.Email)
+
+		// Refused before any mail is sent, with a reason to show.
+		if refusal := user.AddressRefusal(db, address); refusal != "" {
 			return c.JSON(fiber.Map{
 				"ret":    12,
-				"status": user.MsgTNAddressRefused,
+				"status": refusal,
 			})
 		}
 
 		if err := queue.QueueTask(queue.TaskEmailVerify, map[string]interface{}{
 			"user_id": myid,
-			"email":   strings.TrimSpace(*req.Email),
+			"email":   address,
 		}); err != nil {
 			stdlog.Printf("Failed to queue email verify for user %d: %v", myid, err)
 		}

@@ -59,9 +59,8 @@ type facebookPictureData struct {
 func handleFacebookLogin(c *fiber.Ctx, accessToken string) error {
 	client := &http.Client{Timeout: 5 * time.Second}
 
-	// An access token issued to another app also answers /me. When our app id is configured,
-	// the token has to name it.
-	if appID := os.Getenv("FACEBOOK_APP_ID"); appID != "" && !facebookTokenIsForApp(client, accessToken, appID) {
+	// An access token issued to another app also answers /me, so ask which app this one is for.
+	if !facebookTokenIsForApp(client, accessToken, ourAppIDs("FACEBOOK_APP_ID", OurFacebookAppID)) {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 			"ret":    2,
 			"status": "Facebook token was not issued to this app",
@@ -118,8 +117,9 @@ func handleFacebookLogin(c *fiber.Ctx, accessToken string) error {
 	return completeFacebookLogin(c, fbResp.ID, fbResp.Email, fbResp.FirstName, fbResp.LastName, fbResp.Name, pictureURL)
 }
 
-// facebookTokenIsForApp asks Facebook which app an access token was issued to.
-func facebookTokenIsForApp(client *http.Client, accessToken, appID string) bool {
+// facebookTokenIsForApp asks Facebook which app an access token was issued to, and says whether it is
+// one of ours. No answer from Facebook is a no.
+func facebookTokenIsForApp(client *http.Client, accessToken string, appIDs []string) bool {
 	resp, err := client.Get(getFacebookGraphURL() + "/app?fields=id&access_token=" + url.QueryEscape(accessToken))
 	if err != nil {
 		stdlog.Printf("Facebook app lookup failed: %v", err)
@@ -138,7 +138,12 @@ func facebookTokenIsForApp(client *http.Client, accessToken, appID string) bool 
 		return false
 	}
 
-	return app.ID == appID
+	for _, id := range appIDs {
+		if app.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // handleFacebookLimitedLogin handles Facebook Limited Login by verifying a JWT
@@ -209,8 +214,8 @@ func handleFacebookLimitedLogin(c *fiber.Ctx, jwtToken string) error {
 		})
 	}
 
-	if !audienceAllowed(claims, "FACEBOOK_APP_ID") {
-		stdlog.Printf("Facebook Limited Login token audience mismatch")
+	if !audienceAllowed(claims, ourAppIDs("FACEBOOK_APP_ID", OurFacebookAppID)) {
+		stdlog.Printf("Facebook Limited Login token is for another app: %v", claims["aud"])
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 			"ret":    2,
 			"status": "Facebook Limited Login token was not issued to this app",

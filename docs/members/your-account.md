@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-23
+last_reviewed: 2026-12-30
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/settings/**
@@ -129,10 +129,18 @@ community statistics and so you always have a record of what you gave or receive
 ## Account and privacy
 
 - **Change your email or password**, add a second email, or update your home postcode
-  under Account settings. If Freegle cannot deliver to your email (it is "bouncing") you
-  will see a warning and can fix it here. A TrashNothing address (one ending
+  under Account settings. We email a new address a link to confirm it. The link works for 7 days.
+  If it is out of date, add the address again and we will send a new one. If Freegle cannot
+  deliver to your email (it is "bouncing") you will see a warning and can fix it here. A
+  TrashNothing address (one ending
   `@user.trashnothing.com`) can't be added here: only TrashNothing links one to an account,
   so use your own email address.
+- **If the address is already on another Freegle account**, confirming it joins that account to
+  the one that asked for the address. Its posts and chats move across, and it closes. The email
+  we send names the account that asked. If both are yours, sign in to the one you want to keep and then
+  click the link. If you get an email like this and do not know the other account, do not click.
+  Ignore it and nothing will change. A few accounts can't be joined, such as one from
+  TrashNothing. Then only the address moves, and the email says so.
 - **Address book**: save one or more addresses to share quickly in chat when arranging
   collection.
 - **Download your data** (`/mydata`): see everything Freegle holds about you and download
