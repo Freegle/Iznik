@@ -10,9 +10,9 @@ export default class StoriesAPI extends BaseAPI {
   }
 
   byGroupv2(groupid, limit) {
-    return this.$getv2(
-      '/story/group/' + groupid + (limit ? '?limit=' + limit : '')
-    )
+    return limit
+      ? this.$getv2('/story/group/' + groupid, {}, true, { query: { limit } })
+      : this.$getv2('/story/group/' + groupid)
   }
 
   fetch(params) {

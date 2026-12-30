@@ -224,7 +224,7 @@
               >
                 <NewsThread
                   :id="entry?.id"
-                  :scroll-to="id"
+                  :scroll-to="id ? String(id) : ''"
                   :context="id ? 'thread' : 'feed'"
                   :jump-to-new="jumpToNew"
                   :duplicate-count="getDuplicateCount(entry?.id)"
@@ -311,7 +311,7 @@ definePageMeta({
 // Setup page head
 const runtimeConfig = useRuntimeConfig()
 const route = useRoute()
-const id = route.params.id
+const id = parseInt(route.params.id) || null
 
 // The feed's "N new" link ends in #new, meaning "take me to what I have not
 // read". Anything else that opens a thread just opens it at the top.

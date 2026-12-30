@@ -158,7 +158,7 @@ describe('BaseAPI', () => {
       const api = createApi()
 
       try {
-        await api.$requestv2('GET', '/lockdown?x=1', {})
+        await api.$requestv2('GET', '/lockdown', { query: { x: 1 } })
       } catch (e) {
         // expected
       }
@@ -204,7 +204,7 @@ describe('BaseAPI', () => {
         const api = createApi()
 
         await expect(
-          api.$requestv2('GET', '/group/123?x=1', {})
+          api.$requestv2('GET', '/group/123', { query: { x: 1 } })
         ).rejects.toThrow(APIError)
 
         expect(mockCaptureMessage).not.toHaveBeenCalled()
@@ -369,7 +369,7 @@ describe('BaseAPI', () => {
       const api = createApi()
 
       try {
-        await api.$requestv2('GET', '/lockdown?x=1', {})
+        await api.$requestv2('GET', '/lockdown', { query: { x: 1 } })
       } catch (e) {
         // expected to throw
       }
@@ -498,6 +498,106 @@ describe('BaseAPI', () => {
       })
       expect(settled).toBe(false)
       expect(mockCaptureMessage).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('paths stay on the API', () => {
+    function apiAt(base) {
+      return new BaseAPI({ public: { APIv2: base } })
+    }
+
+    it.each([
+      ['a parent segment', '/authority/../../e/d/i/x'],
+      ['an encoded parent segment', '/authority/%2e%2e/%2E%2e/e/d/i/x'],
+      ['a current segment', '/authority/./5'],
+      ['a backslash', '/authority/..\\..\\e/d/i/x'],
+      ['a query of its own', '/authority/5?url=aGk='],
+      ['a fragment', '/authority/5#x'],
+      ['no leading slash', '@elsewhere.example/x'],
+      ['a second host', '//elsewhere.example/x'],
+      ['an empty path', ''],
+    ])('refuses %s without sending anything', async (_label, path) => {
+      mockFetch.mockResolvedValue([200, { ret: 0 }])
+
+      await expect(
+        apiAt('https://api.test.com/apiv2').$getv2(path)
+      ).rejects.toThrow(/API path refused/)
+
+      expect(mockFetch).not.toHaveBeenCalled()
+    })
+
+    it('refuses a path that is not a string', async () => {
+      await expect(
+        apiAt('https://api.test.com/apiv2').$getv2(undefined)
+      ).rejects.toThrow(/API path refused/)
+      expect(mockFetch).not.toHaveBeenCalled()
+    })
+
+    it('sends an ordinary path under the API address', async () => {
+      mockFetch.mockResolvedValue([200, { ret: 0 }])
+
+      await apiAt('https://api.test.com/apiv2').$getv2('/authority/5')
+
+      expect(mockFetch.mock.calls[0][0]).toMatch(
+        /^https:\/\/api\.test\.com\/apiv2\/authority\/5\?loggedInAs=123&requestid=\d+$/
+      )
+    })
+
+    it('encodes config.query and puts it first in the query string', async () => {
+      mockFetch.mockResolvedValue([200, { ret: 0 }])
+
+      await apiAt('https://api.test.com/apiv2').$getv2(
+        '/location/typeahead',
+        { extra: 'x' },
+        true,
+        { query: { q: 'a b&c=d?#' } }
+      )
+
+      const url = mockFetch.mock.calls[0][0]
+      expect(url).toMatch(
+        /^https:\/\/api\.test\.com\/apiv2\/location\/typeahead\?q=a\+b%26c%3Dd%3F%23&loggedInAs=123&requestid=\d+&extra=x$/
+      )
+      expect(mockFetch.mock.calls[0][1]).not.toHaveProperty('query')
+    })
+
+    it('passes config.query on a POST too', async () => {
+      mockFetch.mockResolvedValue([200, { ret: 0 }])
+
+      await apiAt('https://api.test.com/apiv2').$postv2(
+        '/newsfeed',
+        { id: 7 },
+        true,
+        { query: { bump: 7 } }
+      )
+
+      expect(mockFetch.mock.calls[0][0]).toMatch(
+        /\/apiv2\/newsfeed\?bump=7&loggedInAs=123&requestid=\d+$/
+      )
+    })
+
+    it('does not follow a redirect', async () => {
+      mockFetch.mockResolvedValue([200, { ret: 0 }])
+
+      await apiAt('https://api.test.com/apiv2').$getv2('/authority/5')
+
+      expect(mockFetch.mock.calls[0][1].redirect).toBe('manual')
+    })
+
+    it('reports a refused redirect as an error, not as the API being unreachable', async () => {
+      const redirect = new Error('API answered with a redirect, refused')
+      redirect.name = 'RedirectError'
+      redirect.response = { status: 0, type: 'opaqueredirect' }
+      mockFetch.mockRejectedValue(redirect)
+
+      await expect(
+        apiAt('https://api.test.com/apiv2').$getv2('/authority/5')
+      ).rejects.toBeInstanceOf(APIError)
+
+      expect(mockCaptureMessage).toHaveBeenCalledTimes(1)
+      expect(mockCaptureMessage).toHaveBeenCalledWith(
+        'API2 request redirected /authority/:id',
+        expect.objectContaining({ level: 'error' })
+      )
     })
   })
 })

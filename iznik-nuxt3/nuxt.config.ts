@@ -7,6 +7,10 @@ import config from './config'
 import { branding } from './branding.config'
 import { componentNameTransform } from './build-plugins/componentNameTransform'
 import { leafletAlias } from './build-plugins/leafletAlias'
+import {
+  addRulesWhenCompiled,
+  deployAssetBase,
+} from './build-plugins/netlifyDeployProxy'
 
 // Cached, brand-aware page-title string used in both `app.head.title` and
 // the og:title / twitter:title meta tags so they stay in lockstep.
@@ -159,13 +163,11 @@ export default defineNuxtConfig({
       // chunk with the route map) 404 there and the whole app fails to boot. For
       // those contexts, reference the deploy's OWN assets via the same-origin
       // /netlify/<host> proxy (mirrors modtools/nuxt.config.ts; same-origin avoids
-      // Firefox CORS issues). See public/_redirects "/netlify/* https://:splat".
+      // Firefox CORS issues). See build-plugins/netlifyDeployProxy.js.
       cdnURL:
         process.env.CONTEXT === 'production'
           ? process.env.URL
-          : process.env.DEPLOY_URL
-            ? '/netlify/' + process.env.DEPLOY_URL.replace('https://', '')
-            : '',
+          : deployAssetBase(process.env.DEPLOY_URL),
     },
   },
 
@@ -397,6 +399,10 @@ export default defineNuxtConfig({
   ],
 
   hooks: {
+    // A build that loads its assets through /netlify/<deploy host>/ needs the proxy rule for that
+    // host in the published _redirects. ModTools inherits this hook.
+    'nitro:init': addRulesWhenCompiled,
+
     'build:manifest': (manifest) => {
       for (const item of Object.values(manifest)) {
         item.dynamicImports = []

@@ -458,7 +458,9 @@ useHead(
 )
 
 // Data properties
-const id = route.params.id
+// Authority ids are numbers. Anything else fetches nothing and the page stays on its loading
+// message, as it does for an id that does not exist.
+const id = parseInt(route.params.id) || null
 const maxZoom = MAX_MAP_ZOOM
 const zoom = ref(5)
 const tables = ref(false)
@@ -1114,7 +1116,10 @@ function toggle() {
 // Lifecycle hooks
 onMounted(async () => {
   await loadLeaflet()
-  fetchData(id)
+
+  if (id) {
+    fetchData(id)
+  }
 })
 </script>
 <style scoped lang="scss">

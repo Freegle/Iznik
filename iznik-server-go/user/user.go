@@ -257,7 +257,7 @@ func hideTNIdentityFromAnonymous(user *User, myid uint64, tnuserid *uint64) {
 }
 
 func GetUserByEmail(c *fiber.Ctx) error {
-	email := c.Params("email")
+	email := utils.PathParam(c, "email")
 
 	if email == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "Email parameter required")

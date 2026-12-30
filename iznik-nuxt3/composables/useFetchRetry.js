@@ -18,6 +18,15 @@ function isCreateRequest(input, init) {
   return method === 'PUT' && /\/message\/submit(\?|$)/.test(url)
 }
 
+// The API never redirects, so requests are sent with redirect: 'manual' and a redirect is refused
+// here. In a browser it arrives as an opaqueredirect response with status 0; in Node it is the 3xx.
+export function isRedirect(response) {
+  return (
+    response?.type === 'opaqueredirect' ||
+    (response?.status >= 300 && response?.status < 400)
+  )
+}
+
 export function fetchRetry(fetch) {
   const retryDelay = function (attempt, error, response) {
     if (response?.status === 504) {
@@ -89,6 +98,16 @@ export function fetchRetry(fetch) {
         await miscStore.waitForOnline()
       }
       return [true, false]
+    }
+
+    // A redirect is the same on every attempt, so it is refused at once and never retried.
+    if (isRedirect(response)) {
+      const redirectError = new FetchError(
+        'API answered with a redirect, refused',
+        response
+      )
+      redirectError.name = 'RedirectError'
+      return [false, false, null, redirectError]
     }
 
     if (attempt >= 10) {
