@@ -1,4 +1,5 @@
 import fs from 'fs'
+import { deployAssetBase } from '../build-plugins/netlifyDeployProxy'
 
 const packageJson = fs.readFileSync('./package.json', 'utf8')
 const version = JSON.parse(packageJson).version || 0
@@ -30,12 +31,11 @@ export default defineNuxtConfig({
 
   // Override parent's cdnURL to use same-origin proxy approach.
   // This avoids CORS issues in strict browsers (Firefox with privacy settings).
-  // Assets are requested from /netlify/... which _redirects proxies to the deploy URL.
+  // Assets are requested from /netlify/<deploy host>/, which a rule added to _redirects at build
+  // time proxies to this deploy (build-plugins/netlifyDeployProxy.js).
   $production: {
     app: {
-      cdnURL: process.env.DEPLOY_URL
-        ? '/netlify/' + process.env.DEPLOY_URL.replace('https://', '')
-        : '',
+      cdnURL: deployAssetBase(process.env.DEPLOY_URL),
     },
   },
   css: [
