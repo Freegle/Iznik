@@ -30,6 +30,11 @@ func redactColFor(table string) func(col string) bool {
 		if strings.EqualFold(table, "sessions") && strings.EqualFold(col, "series") {
 			return true
 		}
+		// merges.secret is what both accounts' link keys are made from: with it, one account could
+		// answer a merge offer for the other. merges.uid is the link that older offers sent.
+		if strings.EqualFold(table, "merges") && (strings.EqualFold(col, "uid") || strings.EqualFold(col, "secret")) {
+			return true
+		}
 		return false
 	}
 }

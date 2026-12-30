@@ -77,6 +77,7 @@ class MergeOfferMailTest extends TestCase
             'name2'    => 'Account Two',
             'email2'   => 'two@example.com',
             'mergeUrl' => 'https://www.ilovefreegle.org/merge/abc123',
+            'email'    => 'one@example.com',
         ])->render();
 
         $this->assertStringContainsString(

@@ -310,6 +310,8 @@ class ProcessBackgroundTasksCommand extends Command
             BackgroundTask::TASK_EMAIL_MESSAGE_REPLY     => $this->handleModStdMessage($taskType, $data, $pushService, $spooler, $shouldSpool),
             BackgroundTask::TASK_EMAIL_MOD_STDMSG        => $this->handleModStdMessageForMember($taskType, $data, $spooler, $shouldSpool),
             BackgroundTask::TASK_EMAIL_MERGE             => $this->handleEmailMerge($data, $spooler, $shouldSpool),
+            BackgroundTask::TASK_EMAIL_MERGE_CHECK       => $this->handleEmailMergeCheck($data, $spooler),
+            BackgroundTask::TASK_EMAIL_MERGE_DONE        => $this->handleEmailMergeDone($data, $spooler),
             BackgroundTask::TASK_EMAIL_VERIFY            => $this->handleEmailVerify($data, $spooler, $shouldSpool),
             BackgroundTask::TASK_MESSAGE_OUTCOME         => $this->handleMessageOutcome($data),
             BackgroundTask::TASK_MESSAGE_PROMISED        => $this->handleMessagePromised($data),
@@ -1279,12 +1281,16 @@ class ProcessBackgroundTasksCommand extends Command
         bool $shouldSpool
     ): void {
         $mergeId = (int) ($data['merge_id'] ?? 0);
-        $uid = $data['uid'] ?? '';
         $user1Id = (int) ($data['user1'] ?? 0);
         $user2Id = (int) ($data['user2'] ?? 0);
 
-        if ($mergeId === 0 || $uid === '' || $user1Id === 0 || $user2Id === 0) {
-            throw new \RuntimeException('email_merge requires merge_id, uid, user1, user2');
+        if ($mergeId === 0 || $user1Id === 0 || $user2Id === 0) {
+            throw new \RuntimeException('email_merge requires merge_id, user1, user2');
+        }
+
+        if (! DB::table('merges')->useWritePdo()->where('id', $mergeId)->exists()) {
+            Log::warning('Merge offer not found', ['merge_id' => $mergeId]);
+            return;
         }
 
         $u1 = User::find($user1Id);
@@ -1295,13 +1301,98 @@ class ProcessBackgroundTasksCommand extends Command
             return;
         }
 
-        app(MergeOfferMailer::class)->send($mergeId, $uid, $u1, $u2, $spooler);
+        app(MergeOfferMailer::class)->send($mergeId, $u1, $u2, $spooler);
 
         Log::info('Sent merge offer emails', [
             'merge_id' => $mergeId,
             'user1' => $user1Id,
             'user2' => $user2Id,
         ]);
+    }
+
+    /**
+     * After the first yes to a merge offer, asks the other account (or both, when the yes did not
+     * say which account it came from) whether it agrees, and starts the week it has to answer.
+     * If one of them can't be emailed, a volunteer is asked to decide instead, and the pair goes back
+     * on the Related Members list. Nothing is sent once either has happened, or the offer has been
+     * merged or turned down.
+     */
+    protected function handleEmailMergeCheck(array $data, EmailSpoolerService $spooler): void
+    {
+        $mergeId = (int) ($data['merge_id'] ?? 0);
+        $to = array_map('intval', (array) ($data['to'] ?? []));
+
+        if ($mergeId === 0 || $to === []) {
+            throw new \RuntimeException('email_merge_check requires merge_id and to');
+        }
+
+        $offer = DB::table('merges')->useWritePdo()->where('id', $mergeId)->first();
+
+        if (! $offer || $offer->accepted !== null || $offer->rejected !== null || $offer->asked !== null || $offer->referred !== null) {
+            Log::info('Merge offer already asked about or answered, check email not sent', ['merge_id' => $mergeId]);
+            return;
+        }
+
+        if ($offer->agreed === null) {
+            // The API writes the yes and this task together.
+            throw new \RuntimeException("Merge offer {$mergeId} has no yes to ask about");
+        }
+
+        $mailer = app(MergeOfferMailer::class);
+        $asker = (int) ($data['asker'] ?? 0);
+
+        // An account that has been deleted is not a volunteer's problem: the API closes such an offer.
+        $accounts = User::whereIn('id', [$offer->user1, $offer->user2])->whereNull('deleted')->get();
+        $cannotAsk = $accounts->whereIn('id', $to)->contains(fn (User $u) => $mailer->cannotEmail($u));
+
+        if ($accounts->count() === 2 && $cannotAsk) {
+            $mailer->sendReferral($offer, $asker, $spooler);
+
+            DB::transaction(function () use ($offer) {
+                DB::table('merges')->where('id', $offer->id)->whereNull('referred')->update(['referred' => DB::raw('NOW()')]);
+                DB::table('users_related')->upsert(
+                    [['user1' => min($offer->user1, $offer->user2), 'user2' => max($offer->user1, $offer->user2), 'notified' => 0]],
+                    ['user1', 'user2'],
+                    ['notified']
+                );
+            });
+
+            Log::info('Merge offer passed to a volunteer', ['merge_id' => $mergeId]);
+
+            return;
+        }
+
+        $sent = $mailer->sendCheck($offer, $to, $asker, $spooler);
+
+        // Only now does the week start. If the email fails, this task is tried again and nothing merges.
+        DB::table('merges')->where('id', $mergeId)->whereNull('asked')->update(['asked' => DB::raw('NOW()')]);
+
+        Log::info('Sent merge check emails', ['merge_id' => $mergeId, 'sent' => $sent]);
+    }
+
+    /**
+     * Once a merge offer has combined two accounts, tells the member, at the kept account's
+     * address and at the address the other account had.
+     */
+    protected function handleEmailMergeDone(array $data, EmailSpoolerService $spooler): void
+    {
+        $mergeId = (int) ($data['merge_id'] ?? 0);
+        $keptId = (int) ($data['kept'] ?? 0);
+
+        if ($mergeId === 0 || $keptId === 0) {
+            throw new \RuntimeException('email_merge_done requires merge_id and kept');
+        }
+
+        $kept = User::find($keptId);
+
+        if (! $kept) {
+            Log::warning('Merged account not found', ['merge_id' => $mergeId, 'kept' => $keptId]);
+            return;
+        }
+
+        $sent = app(MergeOfferMailer::class)->sendDone($kept, (string) ($data['discarded_email'] ?? ''), $spooler);
+
+        Log::info('Sent merge done emails', ['merge_id' => $mergeId, 'sent' => $sent]);
     }
 
     /**

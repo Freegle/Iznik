@@ -71,6 +71,8 @@ class RemindMergeOffersCommandTest extends TestCase
         );
         $this->assertSame(\App\Console\Commands\Merge\RemindMergeOffersCommand::INTRO, $this->spooled[0]->intro);
         $this->assertStringContainsString("/merge?id={$id}&uid=", $this->spooled[0]->mergeUrl);
+        $this->assertStringNotContainsString((string) DB::table('merges')->where('id', $id)->value('uid'), $this->spooled[0]->mergeUrl, 'each account has its own key');
+        $this->assertNotSame($this->spooled[0]->mergeUrl, $this->spooled[1]->mergeUrl);
         $this->assertNotNull($this->reminded($id));
     }
 
@@ -106,6 +108,7 @@ class RemindMergeOffersCommandTest extends TestCase
         [$rejected] = $this->offer(['rejected' => now()]);
         [$reminded] = $this->offer(['reminded' => '2026-07-01 00:00:00']);
         [$old] = $this->offer(['offered' => '2030-03-01 00:00:00']);
+        [$agreed] = $this->offer(['agreed' => now()]);
 
         $this->artisan('merges:remind', ['--since' => '2030-04-02', '--apply' => true])->assertSuccessful();
 
@@ -113,6 +116,7 @@ class RemindMergeOffersCommandTest extends TestCase
         $this->assertNull($this->reminded($accepted));
         $this->assertNull($this->reminded($rejected));
         $this->assertNull($this->reminded($old));
+        $this->assertNull($this->reminded($agreed), 'somebody has said yes, so the other account has been asked already');
     }
 
     public function test_a_missing_account_a_trashnothing_account_and_an_opt_out_are_left_alone(): void

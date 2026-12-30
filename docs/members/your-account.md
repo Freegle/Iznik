@@ -2,6 +2,7 @@
 last_reviewed: 2026-12-30
 owner: Freegle dev team
 covers:
+  - iznik-nuxt3/pages/merge.vue
   - iznik-nuxt3/pages/settings/**
   - iznik-nuxt3/components/settings/**
   - iznik-nuxt3/pages/unsubscribe/**
@@ -145,8 +146,15 @@ community statistics and so you always have a record of what you gave or receive
   collection.
 - **Download your data** (`/mydata`): see everything Freegle holds about you and download
   it, for your right to access your data.
-- **Duplicate accounts**: if Freegle spots two accounts that look like the same person, it
-  offers to **merge** them (`/merge`), and you choose which email to keep.
+- **Duplicate accounts**: if a volunteer thinks you have two accounts, we email each of them
+  a link to the **merge** page (`/merge`). If you would rather keep them separate, you can
+  ignore the email: nothing changes unless somebody says yes. When you say yes and choose
+  which email to keep, we email your other account to check. If that account says yes too,
+  we combine them straight away. If either account says no, they stay separate for good.
+  If nobody says no within a week, we combine them, and we email both addresses to say so.
+  If we can't email your other account, one of our volunteers decides instead.
+  Only say yes if both accounts are yours, because whoever uses either one will be able to
+  use the combined account.
 - **Deactivate or delete**: you can permanently delete your account from **Unsubscribe**
   (`/unsubscribe`). This is permanent. If you are logged out, enter your email and open
   the link we send you. The link logs you in and then asks "Permanently delete your account?".

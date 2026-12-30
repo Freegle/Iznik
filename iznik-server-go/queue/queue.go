@@ -2,8 +2,10 @@ package queue
 
 import (
 	"encoding/json"
-	"github.com/freegle/iznik-server-go/database"
 	"log"
+
+	"github.com/freegle/iznik-server-go/database"
+	"gorm.io/gorm"
 )
 
 // Task types for the background_tasks queue.
@@ -29,6 +31,12 @@ const (
 
 	// TaskEmailMerge sends merge offer emails to both users involved in a merge.
 	TaskEmailMerge = "email_merge"
+
+	// TaskEmailMergeCheck asks the other account of a merge offer whether it agrees, after the first yes.
+	TaskEmailMergeCheck = "email_merge_check"
+
+	// TaskEmailMergeDone tells a member that a merge offer has joined their two accounts.
+	TaskEmailMergeDone = "email_merge_done"
 
 	// TaskEmailVerify sends a verification email when a user adds a new email address.
 	TaskEmailVerify = "email_verify"
@@ -68,8 +76,12 @@ const (
 
 // QueueTask inserts a task into the background_tasks table for async processing by iznik-batch.
 func QueueTask(taskType string, data map[string]interface{}) error {
-	db := database.DBConn
+	return QueueTaskTx(database.DBConn, taskType, data)
+}
 
+// QueueTaskTx is QueueTask on the given connection, so a task can be queued inside a transaction
+// and is only queued if the transaction commits.
+func QueueTaskTx(db *gorm.DB, taskType string, data map[string]interface{}) error {
 	jsonData, err := json.Marshal(data)
 	if err != nil {
 		log.Printf("Failed to marshal task data for type %s: %v", taskType, err)

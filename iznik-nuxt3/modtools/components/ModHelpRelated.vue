@@ -27,27 +27,35 @@
     </p>
     <div style="font-style: italic; padding-left: 1rem">
       <p>
-        We think you might have two separate accounts on Freegle, perhaps by
-        mistake?
+        We think you may be using two different accounts on Freegle, perhaps by
+        mistake.
       </p>
       <p>
         Name1 (email1)<br />
         Name2 (email2)
       </p>
       <p>
-        If these are both you, then you might miss replies or see other
-        confusing things. Shall we combine them for you? If you don't recognise
-        one of them, just ignore this email.
+        If both are yours, you can combine them into one account with the button
+        below. Whoever uses either account will be able to use the combined one.
+        If you would rather keep separate accounts, you can ignore this email.
+        We will not join them without telling you first.
       </p>
       <b-button variant="primary" disabled class="mb-2">
-        Click here to let us know
+        Combine my accounts
       </b-button>
     </div>
     <p>The email addresses are masked out a bit for privacy.</p>
     <p>
-      This takes them to a page where they can merge the accounts and decide
-      which email address they prefer to use, or leave the two accounts
-      separate.
+      This takes them to a page where they can choose which account to keep, or
+      keep the two accounts separate. Nothing is combined straight away. When
+      one account says yes, we email the other one. If it says yes too, we
+      combine them at once. If nobody says no within a week, we combine them
+      then. A no from either account is final.
+    </p>
+    <p>
+      If one account says yes but we can't email the other, the pair comes back
+      here and we email whoever asked. Then it's for you to decide: combine them
+      only if you're sure they are the same person.
     </p>
   </NoticeMessage>
   <b-button v-else variant="link" class="float-end pt-0" @click="toggleHelp">

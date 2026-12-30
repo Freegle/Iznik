@@ -67,6 +67,7 @@ class MergeOfferMail extends MjmlMailable
                 'email2' => $this->email2,
                 'mergeUrl' => $this->mergeUrl,
                 'intro' => $this->intro,
+                'email' => $this->recipientEmail,
             ], $this->getTrackingData())
         )->to($this->recipientEmail)
             ->applyLogging('MergeOffer');
