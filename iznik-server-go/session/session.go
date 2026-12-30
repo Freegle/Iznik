@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"fmt"
 	"io"
 	stdlog "log"
 	"net/http"
@@ -439,16 +438,6 @@ func handleLostPassword(c *fiber.Ctx, email string) error {
 		}
 	}
 
-	// Get or create the auto-login key for this user.
-	key, err := getOrCreateLoginKey(userID)
-	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, "Failed to generate login key")
-	}
-
-	// Build the auto-login URL: /settings?u={id}&k={key}&src=forgotpass
-	userSite := os.Getenv("USER_SITE")
-	resetURL := fmt.Sprintf("https://%s/settings?u=%d&k=%s&src=forgotpass", userSite, userID, key)
-
 	// Send the login link to the address the user actually used. Prefer the
 	// canonical stored form of the matched address; fall back to the typed value.
 	destEmail := match.Email
@@ -456,11 +445,11 @@ func handleLostPassword(c *fiber.Ctx, email string) error {
 		destEmail = email
 	}
 
-	// Queue the forgot-password email.
+	// Queue the forgot-password email. The batch makes the login link when it sends it, so the task
+	// never holds the member's login key.
 	if err := queue.QueueTask(queue.TaskEmailForgotPassword, map[string]interface{}{
-		"user_id":   userID,
-		"email":     destEmail,
-		"reset_url": resetURL,
+		"user_id": userID,
+		"email":   destEmail,
 	}); err != nil {
 		stdlog.Printf("Failed to queue forgot-password email for user %d: %v", userID, err)
 	}
@@ -500,16 +489,6 @@ func handleUnsubscribe(c *fiber.Ctx, email string) error {
 		})
 	}
 
-	// Get or create the auto-login key.
-	key, err := getOrCreateLoginKey(userID)
-	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, "Failed to generate login key")
-	}
-
-	// Build the unsubscribe URL: /unsubscribe/{id}?u={id}&k={key}&confirm=1
-	userSite := os.Getenv("USER_SITE")
-	unsubURL := fmt.Sprintf("https://%s/unsubscribe/%d?u=%d&k=%s&confirm=1", userSite, userID, userID, key)
-
 	// Get user's preferred email.
 	var preferredEmail string
 	db.Table("users_emails").Select("email").Where("userid = ?", userID).
@@ -519,11 +498,10 @@ func handleUnsubscribe(c *fiber.Ctx, email string) error {
 		preferredEmail = email
 	}
 
-	// Queue the unsubscribe confirmation email.
+	// Queue the unsubscribe confirmation email. The batch makes the link, as for forgot password.
 	if err := queue.QueueTask(queue.TaskEmailUnsubscribe, map[string]interface{}{
-		"user_id":   userID,
-		"email":     preferredEmail,
-		"unsub_url": unsubURL,
+		"user_id": userID,
+		"email":   preferredEmail,
 	}); err != nil {
 		stdlog.Printf("Failed to queue unsubscribe email for user %d: %v", userID, err)
 	}
@@ -534,54 +512,6 @@ func handleUnsubscribe(c *fiber.Ctx, email string) error {
 		"emailsent": true,
 		"unknown":   false,
 	})
-}
-
-// getOrCreateLoginKey retrieves or creates a 32-char hex auto-login key
-// stored in users_logins with type='Link'.
-func getOrCreateLoginKey(userID uint64) (string, error) {
-	db := database.DBConn
-
-	// Check for existing key.
-	var existingKey string
-	db.Table("users_logins").Select("credentials").Where("userid = ? AND type = ?", userID, utils.LOGIN_TYPE_LINK).
-		Limit(1).Scan(&existingKey)
-
-	if existingKey != "" {
-		return existingKey, nil
-	}
-
-	// Generate a new 32-char hex key (16 random bytes → 32 hex chars).
-	newKey := utils.RandomHex(16)
-
-	// Insert the login key. Use uid=userid as a unique identifier.
-	// Golden column order (userid,
-	// type, uid, credentials) is not alphabetical, but normaliseColumnOrder
-	// sorted both sides' columns together with their values before comparing
-	// (the retired ormharness's normalise_test.go
-	// TestNormaliseColumnOrder_Insert, removed in d22ba1d6c), so the
-	// map-Create reorder is harmless.
-	res := db.Table("users_logins").Create(map[string]interface{}{
-		"userid":      userID,
-		"type":        utils.LOGIN_TYPE_LINK,
-		"uid":         fmt.Sprintf("%d", userID),
-		"credentials": newKey,
-	})
-
-	if res.Error != nil {
-		// Most likely we lost a check-then-insert race on the (userid, type)
-		// unique key against a concurrent request. Our key was never stored, so
-		// returning it would hand out a dead link - return the winner's instead.
-		db.Table("users_logins").Select("credentials").Where("userid = ? AND type = ?", userID, utils.LOGIN_TYPE_LINK).
-			Limit(1).Scan(&existingKey)
-
-		if existingKey != "" {
-			return existingKey, nil
-		}
-
-		return "", res.Error
-	}
-
-	return newKey, nil
 }
 
 // Delegated to auth package to break circular dependency with user package.
