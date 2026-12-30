@@ -17,6 +17,7 @@ require (
 	github.com/gofiber/utils v1.1.0
 	github.com/golang-jwt/jwt/v4 v4.5.0
 	github.com/kellydunn/golang-geo v0.7.0
+	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/rocketlaunchr/mysql-go v1.1.3
 	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c
 	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef
@@ -56,7 +57,6 @@ require (
 	github.com/mattn/go-colorable v0.1.13 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/mattn/go-runewidth v0.0.16 // indirect
-	github.com/microcosm-cc/bluemonday v1.0.27 // indirect
 	github.com/ncruces/go-strftime v1.0.0 // indirect
 	github.com/ory/dockertest v0.0.0-00010101000000-000000000000 // indirect
 	github.com/ory/dockertest/v3 v3.12.0 // indirect
