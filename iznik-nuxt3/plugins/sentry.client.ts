@@ -11,6 +11,7 @@ import {
   thrownByThirdParty,
 } from '~/composables/useSuppressException'
 import { onTraceChange, getTraceId, getSessionId } from '~/composables/useTrace'
+import { redactQuery } from '~/composables/redactSecrets'
 import { applyApiFailurePolicy } from '~/composables/useApiFailurePolicy'
 import {
   useClientLog,
@@ -57,7 +58,8 @@ export default defineNuxtPlugin((nuxtApp) => {
     loggingCtx.startPage(to)
     clientLog.pageView(to.path, {
       route_name: to.name?.toString() || null,
-      query_params: Object.keys(to.query).length > 0 ? to.query : null,
+      query_params:
+        Object.keys(to.query).length > 0 ? redactQuery(to.query) : null,
     })
   })
 

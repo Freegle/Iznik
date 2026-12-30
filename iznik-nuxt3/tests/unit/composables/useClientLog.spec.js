@@ -681,8 +681,25 @@ describe('useClientLog', () => {
       }
     )
 
-    it('leaves the full url on other entries', () => {
-      expect(sentUrl('action')).toContain('SECRETKEY')
+    it('keeps the query on other entries, without the login key', () => {
+      const url = sentUrl('action')
+      expect(url).toContain('/give?u=12&k=[redacted]&q=sofa')
+      expect(url).not.toContain('SECRETKEY')
+    })
+  })
+
+  describe('referrer on a session start', () => {
+    it('is sent without a login key', () => {
+      vi.spyOn(document, 'referrer', 'get').mockReturnValue(
+        'https://mail.example.com/?u=12&k=SECRETKEY&src=digest'
+      )
+      mod.sessionStart()
+      mod.flush()
+      vi.runAllTimers()
+      const [, opts] = global.fetch.mock.calls.at(-1)
+      const body = opts.body
+      expect(body).not.toContain('SECRETKEY')
+      expect(body).toContain('src=digest')
     })
   })
 
