@@ -43,6 +43,17 @@ func TestCleanVolunteerHTMLKeepsSpacingAndPlainBackground(t *testing.T) {
 	assert.Equal(t, `<p>a</p>`, CleanVolunteerHTML(`<p style="background: white url(https://www.example.com/x.png)">a</p>`))
 }
 
+// Classes can do what the styles may not, such as covering the page, so only those for text, colour and spacing stay.
+func TestCleanVolunteerHTMLKeepsTextClassesOnly(t *testing.T) {
+	for _, kept := range []string{"ql-align-center", "MsoNormal", "text-center text-danger", "fw-bold mt-3", "list-unstyled", "alert alert-info"} {
+		in := `<p class="` + kept + `">a</p>`
+		assert.Equal(t, in, CleanVolunteerHTML(in))
+	}
+	for _, dropped := range []string{"position-fixed", "fixed-top", "sticky-top", "text-center position-absolute", "w-100", "vh-100", "stretched-link", "z-3", "modal", "d-none"} {
+		assert.Equal(t, `<p>a</p>`, CleanVolunteerHTML(`<p class="`+dropped+`">a</p>`), dropped)
+	}
+}
+
 func TestCleanVolunteerHTMLDropsActiveContent(t *testing.T) {
 	cases := map[string]string{
 		`<p>Hi<script>alert(1)</script></p>`:                              `<p>Hi</p>`,

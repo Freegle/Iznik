@@ -13,7 +13,7 @@ import (
 // so the API cleans it when it is saved and again when it is read.
 //
 // Kept: paragraphs, headings, lists (with the editor's data-list), bold, italic, underline, links, images
-// over https, line breaks, tables, class names, and simple values of the style properties in cssValue.
+// over https, line breaks, tables, class names for text and spacing, and simple values of the style properties in cssValue.
 func CleanVolunteerHTML(s string) string {
 	if s == "" {
 		return s
@@ -47,6 +47,13 @@ var cssValue = map[string]*regexp.Regexp{
 
 var cssBox = regexp.MustCompile(`(?i)^(auto|` + cssLength + `)( (auto|` + cssLength + `)){0,3}$`)
 
+// The editor's and a word processor's own classes, and the Bootstrap ones for text, colour, spacing, lists and boxes.
+// Not those that place or size things: they could cover the page.
+var volunteerClasses = func() *regexp.Regexp {
+	const one = `(ql-[a-z-]+|Mso[A-Za-z]+|(text|fw|fst|fs|lh|bg|border|rounded|list|alert|badge|btn|table|[mp][trblxyse]?)(-[a-z0-9]+)*|lead|small|h[1-6]|img-fluid)`
+	return regexp.MustCompile(`^ *` + one + `( +` + one + `)* *$`)
+}()
+
 func buildVolunteerPolicy() {
 	p := bluemonday.NewPolicy()
 
@@ -56,7 +63,7 @@ func buildVolunteerPolicy() {
 		"table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption")
 
 	p.AllowAttrs("data-list").Matching(regexp.MustCompile(`^(bullet|ordered|checked|unchecked)$`)).OnElements("li")
-	p.AllowAttrs("class").Matching(regexp.MustCompile(`^[A-Za-z0-9_ -]*$`)).Globally()
+	p.AllowAttrs("class").Matching(volunteerClasses).Globally()
 	p.AllowAttrs("color").Matching(cssValue["color"]).OnElements("font")
 	p.AllowAttrs("face").Matching(cssValue["font-family"]).OnElements("font")
 	p.AllowAttrs("size").Matching(regexp.MustCompile(`^[+-]?[1-7]$`)).OnElements("font")
