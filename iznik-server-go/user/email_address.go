@@ -1,0 +1,28 @@
+package user
+
+import (
+	"strings"
+	"unicode"
+)
+
+// SameEmailAddress says whether two addresses are written the same, ignoring capitals and the
+// invisible formatting characters a paste can bring with it.
+//
+// The database's own comparison (utf8mb4_unicode_ci) also ignores accents, so the row it finds for an
+// address can be for a different mailbox. Check the row with this before treating its member as the
+// person who has the address.
+func SameEmailAddress(a, b string) bool {
+	return a != "" && comparableAddress(a) == comparableAddress(b)
+}
+
+func comparableAddress(email string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.Is(unicode.Cf, r):
+			return -1
+		case r >= 'A' && r <= 'Z':
+			return r + ('a' - 'A')
+		}
+		return r
+	}, strings.TrimSpace(email))
+}

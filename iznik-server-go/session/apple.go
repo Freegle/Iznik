@@ -29,9 +29,9 @@ func getAppleJWKSURL() string {
 // We verify the signature using Apple's public JWKS, then extract sub (Apple user ID) and email.
 // No secret is required — verification uses Apple's public keys only.
 //
-// Parity with PHP Apple.php: verifies signature and expiry; does not check the aud claim
-// (PHP's ASDecoder library is not configured with a client_id in the existing codebase).
-func handleAppleLogin(c *fiber.Ctx, identityToken, appleUserID, email, firstName, lastName string) error {
+// The token has to be one Apple issued to our own apps, and everything that says who is signing in
+// comes from the token. The name is only used to fill in a new account.
+func handleAppleLogin(c *fiber.Ctx, identityToken, email, firstName, lastName string) error {
 	if identityToken == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"ret":    2,
@@ -105,19 +105,17 @@ func handleAppleLogin(c *fiber.Ctx, identityToken, appleUserID, email, firstName
 
 	// The token must have been issued to our app (bundle id or services id), not to another app
 	// whose operator could replay a member's token here.
-	if !audienceAllowed(claims, "APPLE_CLIENT_IDS") {
-		stdlog.Printf("Apple identity token audience mismatch")
+	if !audienceAllowed(claims, ourAppIDs("APPLE_CLIENT_IDS", OurAppleClientIDs)) {
+		stdlog.Printf("Apple identity token is for another app: %v", claims["aud"])
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 			"ret":    2,
 			"status": "Apple identity token was not issued to this app",
 		})
 	}
 
-	// Extract sub (stable Apple user ID) — prefer from JWT, fall back to client-supplied value.
+	// Who is signing in: the stable Apple user id in the signed token. Apple always sends it. The
+	// user id beside the token in the request is not signed, so it is not used.
 	sub, _ := claims["sub"].(string)
-	if sub == "" {
-		sub = appleUserID
-	}
 	if sub == "" {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 			"ret":    2,

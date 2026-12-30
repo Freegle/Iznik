@@ -347,7 +347,7 @@ func PostSession(c *fiber.Ctx) error {
 		}
 		if req.AppleLogin && req.AppleCredentials.IdentityToken != "" {
 			creds := req.AppleCredentials
-			return handleAppleLogin(c, creds.IdentityToken, creds.User, creds.Email, creds.GivenName, creds.FamilyName)
+			return handleAppleLogin(c, creds.IdentityToken, creds.Email, creds.GivenName, creds.FamilyName)
 		}
 		if req.Email != "" && req.Password != "" {
 			return handleEmailPasswordLogin(c, req.Email, req.Password)
