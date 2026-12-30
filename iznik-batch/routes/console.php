@@ -398,6 +398,14 @@ Schedule::command('users:detect-related --days=3')
     ->appendOutputTo(cronLog('users:detect-related'))
     ->runInBackground();
 
+// Finish merge offers a week after one account said yes, unless somebody said no. The API does
+// the merge and checks every condition again (docs/developers/reference/account-merge.md).
+Schedule::command('merges:complete-agreed')
+    ->hourly()
+    ->withoutOverlapping(120)
+    ->appendOutputTo(cronLog('merges:complete-agreed'))
+    ->runInBackground();
+
 // Auto-approve pending messages after 48 hours.
 // V1: cron/autoapprove.php
 Schedule::command('messages:auto-approve')

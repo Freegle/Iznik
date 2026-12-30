@@ -151,7 +151,29 @@ const TABLES = {
         'accept',
         [{ id: 1, uid: 'u', user1: 2, user2: 3, extra: 'dropped' }],
         '$postv2',
-        ['/merge', { id: 1, uid: 'u', user1: 2, user2: 3, action: 'Accept' }],
+        [
+          '/merge',
+          {
+            id: 1,
+            uid: 'u',
+            user1: 2,
+            user2: 3,
+            action: 'Accept',
+            waits: true,
+          },
+        ],
+      ],
+      [
+        'decide',
+        [1, true],
+        '$postv2',
+        ['/merge', { id: 1, action: 'Approve' }],
+      ],
+      [
+        'decide',
+        [1, false],
+        '$postv2',
+        ['/merge', { id: 1, action: 'Decline' }],
       ],
       [
         'reject',

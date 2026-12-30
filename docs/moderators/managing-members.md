@@ -144,6 +144,24 @@ the member a friendly "let us know" email so **they** decide whether and how to 
 own accounts. Merging helps, because replies sent to an account somebody has stopped using
 are never read.
 
+"Ask member what they want" does not combine anything straight away. Each account gets its
+own email and link. When one of them says yes, we email the other account to check, and it
+has a week to say no. If it says yes too, the accounts are combined at once; if either says
+no, they stay separate for good; if nobody answers, they are combined after the week. So the
+pair can stay as two accounts for up to a week after a yes, and for ever if nobody answers
+the first email. If you need them combined now, use **Merge** yourself.
+
+Sometimes one account says yes and we can't email the other, because its address bounces or it
+has none. Nobody can say no then, so nothing is combined by itself. We email whoever asked, and
+the pair comes back to this list with a note and two buttons. Look at both accounts, then:
+
+- **Combine them** if you are sure they are the same person. The card says which account is kept,
+  which is the one that the member chose. It can't easily be undone.
+- **Keep them separate** if you are not sure. That is final, and the member's page says so.
+
+These pairs are at the top of the list. Any moderator who could merge the two accounts can decide,
+not only the one who asked, and so can Support.
+
 You only see a pair you could merge yourself: both accounts must be on a community you
 moderate, though not necessarily the same one. A pair where one account is only on
 communities you do not run is left out, because the merge would be refused. Support can
@@ -250,9 +268,9 @@ main Freegle site by the ChitChat Moderation team, not in ModTools.)
 ## During a lockdown
 
 While Freegle is in a [lockdown](../ops/runbooks/lockdown.md), most of the member tools
-on this page are switched off on purpose. You keep the plain **Approve** button; Ban,
-Remove, Merge, and the **Mail** and **Leave** standard-message buttons are refused, and
-you cannot start a new chat with a member. A lockdown is a response to a spam or
+on this page are switched off on purpose. You keep the plain **Approve** button and
+**Merge**; Ban, Remove, and the **Mail** and **Leave** standard-message buttons are refused,
+and you cannot start a new chat with a member. A lockdown is a response to a spam or
 phishing wave, and the tools that write to a member or open a chat with one are
 exactly the ones worth taking away while an incident is live.
 

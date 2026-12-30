@@ -59,21 +59,30 @@ func TestObfuscateEmailEmptyLocalPart(t *testing.T) {
 	assert.Equal(t, "***@example.com", got)
 }
 
-func TestGenerateUIDFormat(t *testing.T) {
+func TestGenerateSecretFormat(t *testing.T) {
 	// 16 random bytes hex-encoded → 32 lowercase hex chars.
-	uid := generateUID()
+	uid := generateSecret()
 	assert.Len(t, uid, 32)
 	assert.Regexp(t, regexp.MustCompile(`^[0-9a-f]{32}$`), uid)
 }
 
-func TestGenerateUIDIsRandom(t *testing.T) {
+func TestGenerateSecretIsRandom(t *testing.T) {
 	// Two successive calls must (with overwhelming probability) differ.
 	// If they don't, crypto/rand is broken or we accidentally seeded a
 	// fixed source.
 	seen := make(map[string]bool)
 	for i := 0; i < 20; i++ {
-		uid := generateUID()
+		uid := generateSecret()
 		assert.False(t, seen[uid], "generateUID produced duplicate: %s", uid)
 		seen[uid] = true
 	}
+}
+
+// The same worked example is in iznik-batch's MergeOfferKeysTest: PHP makes these keys and Go
+// checks them, so the two must agree exactly.
+func TestLinkKeyWorkedExample(t *testing.T) {
+	secret := "0123456789abcdef0123456789abcdef"
+	assert.Equal(t, "ca5a18f2aef6f1c269074e34e1bfb172", LinkKey(secret, 42, "1001"))
+	assert.Equal(t, "7e68158edd72c15d2371561dfdb78d15", LinkKey(secret, 42, "1002"))
+	assert.Equal(t, "46efe27eb15321fbfc9cc31eb4fb9a80", LinkKey(secret, 42, "complete"))
 }
