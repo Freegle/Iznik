@@ -297,8 +297,8 @@ func GetLocation(c *fiber.Ctx) error {
 }
 
 func LatLng(c *fiber.Ctx) error {
-	lat, _ := strconv.ParseFloat(c.Query("lat"), 32)
-	lng, _ := strconv.ParseFloat(c.Query("lng"), 32)
+	lat, _ := utils.ParseFiniteFloat(c.Query("lat"), 32)
+	lng, _ := utils.ParseFiniteFloat(c.Query("lng"), 32)
 
 	loc := ClosestPostcode(float32(lat), float32(lng))
 	if loc.ID > 0 {
@@ -424,8 +424,8 @@ func SearchLocations(c *fiber.Ctx) error {
 
 	if latStr != "" && lngStr != "" {
 		// Find closest postcode and nearby groups.
-		lat, _ := strconv.ParseFloat(latStr, 32)
-		lng, _ := strconv.ParseFloat(lngStr, 32)
+		lat, _ := utils.ParseFiniteFloat(latStr, 32)
+		lng, _ := utils.ParseFiniteFloat(lngStr, 32)
 
 		loc := ClosestPostcode(float32(lat), float32(lng))
 		if loc.ID > 0 && groupsnear {
@@ -465,10 +465,10 @@ func SearchLocations(c *fiber.Ctx) error {
 		})
 	} else if swlatStr != "" || nelatStr != "" {
 		// Bounding box search.
-		swlat, _ := strconv.ParseFloat(swlatStr, 64)
-		swlng, _ := strconv.ParseFloat(swlngStr, 64)
-		nelat, _ := strconv.ParseFloat(nelatStr, 64)
-		nelng, _ := strconv.ParseFloat(nelngStr, 64)
+		swlat, _ := utils.ParseFiniteFloat(swlatStr, 64)
+		swlng, _ := utils.ParseFiniteFloat(swlngStr, 64)
+		nelat, _ := utils.ParseFiniteFloat(nelatStr, 64)
+		nelng, _ := utils.ParseFiniteFloat(nelngStr, 64)
 
 		ret := fiber.Map{"ret": 0, "status": "Success"}
 

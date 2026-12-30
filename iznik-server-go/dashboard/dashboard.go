@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	json2 "encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
 	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
 	"github.com/freegle/iznik-server-go/user"
@@ -75,8 +77,6 @@ func GetDashboard(c *fiber.Ctx) error {
 	endStr := c.Query("end", "today")
 	startDate := parseRelativeDate(startStr)
 	endDate := parseRelativeDate(endStr).AddDate(0, 0, 1)
-	startQ := startDate.Format("2006-01-02")
-	endQ := endDate.Format("2006-01-02")
 
 	// Determine group scope.
 	groupID := c.QueryInt("group", 0)
@@ -94,14 +94,24 @@ func GetDashboard(c *fiber.Ctx) error {
 		systemwide = false
 	}
 
-	// Check if user is a moderator (for mod-only components).
+	// Check if user is a moderator (for mod-only components). Support and Admin look at
+	// communities they do not moderate.
 	isMod := false
 	if myid > 0 && len(groupIDs) > 0 {
 		var modCount int64
 		db.Table("memberships").Where("userid = ? AND role IN (?, ?) AND groupid IN ?",
 			myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER, groupIDs).Count(&modCount)
-		isMod = modCount > 0
+		isMod = modCount > 0 || auth.IsAdminOrSupport(myid)
 	}
+
+	// Anyone else asking about the whole network gets at most publicMaxRangeYears. One community
+	// is not cut: its figures are few, and the authority page prints the dates the visitor picked
+	// beside the total.
+	if !isMod && groupID == 0 {
+		startDate = clampPublicStart(startDate, endDate)
+	}
+	startQ := startDate.Format("2006-01-02")
+	endQ := endDate.Format("2006-01-02")
 
 	// Component-based (new style).
 	// Accept both "components=X,Y" and "components[]=X&components[]=Y" query styles.
@@ -118,10 +128,37 @@ func GetDashboard(c *fiber.Ctx) error {
 		}
 	}
 	if components != "" {
-		result := make(map[string]interface{})
+		// Each component is worked out once, however often it is asked for.
+		var wanted []string
+		seen := map[string]bool{}
 		for _, comp := range strings.Split(components, ",") {
 			comp = strings.TrimSpace(comp)
-			result[comp] = getComponent(comp, groupIDs, startQ, endQ, systemwide, isMod)
+			if comp == "" || seen[comp] {
+				continue
+			}
+			seen[comp] = true
+			wanted = append(wanted, comp)
+		}
+		if len(wanted) > maxComponents {
+			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("At most %d components", maxComponents))
+		}
+
+		result := make(map[string]interface{})
+		deadline := time.Now().Add(publicRequestWait)
+		for _, comp := range wanted {
+			// What is not ready in time carries on and is cached, so asking again gets it.
+			wait := componentWait
+			if !isMod {
+				wait = time.Until(deadline)
+			}
+			answer := getComponent(comp, groupIDs, startQ, endQ, systemwide, isMod, wait)
+			if answer == componentBusy {
+				// Say so, rather than send empty figures that look like a quiet month. The
+				// website asks again by itself.
+				c.Set(fiber.HeaderRetryAfter, "10")
+				return fiber.NewError(fiber.StatusServiceUnavailable, "Too many people are asking for statistics at once. Please try again.")
+			}
+			result[comp] = answer
 		}
 		return c.JSON(fiber.Map{
 			"ret":        0,
@@ -137,7 +174,8 @@ func GetDashboard(c *fiber.Ctx) error {
 	dashboard["newmembers"] = 0
 	dashboard["newmessages"] = 0
 
-	if len(groupIDs) > 0 {
+	// These counts are for moderators. Anyone else gets the same shape with zeros.
+	if isMod && len(groupIDs) > 0 {
 		// Bounded rewrite of a single COUNT(DISTINCT messages.id) JOIN messages_groups
 		// statement (70-81s over a year-plus range, caught live on db3): windowed
 		// messages_groups walk, then batched primary-key existence counts. This legacy count
@@ -173,15 +211,23 @@ func GetDashboard(c *fiber.Ctx) error {
 	})
 }
 
-func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwide, isMod bool) interface{} {
+// getComponent is one component's answer: nil when the caller may not have it, componentBusy when a
+// visitor's could not be ready within wait.
+func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwide, isMod bool, wait time.Duration) interface{} {
 	// The moderator checks stay OUTSIDE the cache below: a non-moderator must never reach
 	// a cached moderator-only answer, and returning before compute is set guarantees it.
 	var compute func() interface{}
 
 	switch comp {
 	case "RecentCounts":
+		if !isMod {
+			return nil
+		}
 		compute = func() interface{} { return getRecentCounts(groupIDs, startQ, endQ) }
 	case "PopularPosts":
+		if !isMod {
+			return nil
+		}
 		compute = func() interface{} { return getPopularPosts(groupIDs, startQ, endQ, systemwide) }
 	case "UsersPosting":
 		if !isMod {
@@ -211,6 +257,9 @@ func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwid
 		}
 		compute = func() interface{} { return getStatsTimeSeries(comp, groupIDs, startQ, endQ) }
 	case "Donations":
+		if !isMod {
+			return nil
+		}
 		compute = func() interface{} { return getDonations(groupIDs, startQ, endQ, systemwide) }
 	case "Happiness":
 		if !isMod {
@@ -228,11 +277,113 @@ func getComponent(comp string, groupIDs []uint64, startQ, endQ string, systemwid
 		return nil
 	}
 
+	if componentHook != nil {
+		componentHook(comp)
+	}
+
+	key := componentCacheKey(comp, groupIDs, startQ, endQ, systemwide)
 	ttl := componentTTL(comp, rangeDaysBetween(startQ, endQ))
+
+	// The public components are open to anyone, so for callers who are not
+	// moderators only a few run at once. They share answers with each other and not
+	// with moderators, who would otherwise wait for a visitor's turn to come round.
+	if !isMod && publicComponents[comp] {
+		if wait <= 0 {
+			return componentBusy
+		}
+		answer := cachedComponentWithin("public|"+key, ttl, wait, func() interface{} {
+			release, ok := acquireSlot(publicComponentSlots, publicSlotWait)
+			if !ok {
+				return componentBusy
+			}
+			defer release()
+			return compute()
+		})
+		if answer == nil {
+			// These always have an answer, if only an empty list, so nil means we stopped waiting.
+			return componentBusy
+		}
+		return answer
+	}
+
 	if ttl <= 0 {
 		return compute()
 	}
-	return cachedComponentWithin(componentCacheKey(comp, groupIDs, startQ, endQ, systemwide), ttl, componentWait, compute)
+	return cachedComponentWithin(key, ttl, wait, compute)
+}
+
+// maxComponents is the most components one request may ask for. ModTools asks
+// for about ten at once.
+const maxComponents = 20
+
+// publicMaxRangeYears is the longest range over the whole network for a caller who
+// is not a moderator. The public stats page asks for a year.
+const publicMaxRangeYears = 5
+
+// publicComponents are the components the public stats pages use. Anything else
+// is for moderators.
+var publicComponents = map[string]bool{
+	"Activity":             true,
+	"Replies":              true,
+	"ApprovedMessageCount": true,
+	"MessageBreakdown":     true,
+	"Weight":               true,
+	"Outcomes":             true,
+	"ApprovedMemberCount":  true,
+}
+
+// publicComponentSlots limits how many public components run at once for
+// callers who are not moderators, per process.
+var publicComponentSlots = make(chan struct{}, 4)
+
+// publicSlotWait is how long a visitor's request waits for a turn. The website asks again by itself
+// after a 503, so a short wait is better than holding the request past the load balancer's 50s.
+var publicSlotWait = 10 * time.Second
+
+// publicRequestWait is how long all of a visitor's components together may take. It is one component's
+// wait, which is under the load balancer's 50s.
+var publicRequestWait = componentWait
+
+// SetPublicRequestWaitForTest changes publicRequestWait and returns a function that puts it back.
+func SetPublicRequestWaitForTest(wait time.Duration) (restore func()) {
+	before := publicRequestWait
+	publicRequestWait = wait
+	return func() { publicRequestWait = before }
+}
+
+// HoldPublicSlotsForTest takes every public slot and makes callers give up after wait, until the
+// returned function is called.
+func HoldPublicSlotsForTest(wait time.Duration) (letGo func()) {
+	before := publicSlotWait
+	publicSlotWait = wait
+	for i := 0; i < cap(publicComponentSlots); i++ {
+		publicComponentSlots <- struct{}{}
+	}
+	return func() {
+		for i := 0; i < cap(publicComponentSlots); i++ {
+			<-publicComponentSlots
+		}
+		publicSlotWait = before
+	}
+}
+
+// componentHook, when set, is called each time a component is worked out. For tests.
+var componentHook func(comp string)
+
+// SetComponentHookForTest sets componentHook and returns a function that clears it.
+func SetComponentHookForTest(hook func(comp string)) func() {
+	componentHook = hook
+	return func() { componentHook = nil }
+}
+
+// clampPublicStart moves start forward so that the range to end is at most
+// publicMaxRangeYears.
+func clampPublicStart(start, end time.Time) time.Time {
+	earliest := end.AddDate(-publicMaxRangeYears, 0, 0)
+	if start.Before(earliest) {
+		return earliest
+	}
+	return start
 }
 
 // rangeDaysBetween is how many days the requested dashboard range spans, used only to pick
@@ -699,8 +850,11 @@ func getMessageBreakdown(groupIDs []uint64, startQ, endQ string) map[string]int6
 		Breakdown *string
 	}
 
+	ctx, cancel := dashboardContext(dashboardDeadline, "message_breakdown", len(groupIDs), startQ, endQ)
+	defer cancel()
+
 	var rows []BreakdownRow
-	db.Table("stats").Select("breakdown").
+	db.WithContext(ctx).Table("stats").Select("breakdown").
 		Where("type = 'MessageBreakdown' AND groupid IN ? AND date >= ? AND date <= ?",
 			groupIDs, startQ, endQ).Scan(&rows)
 
@@ -750,8 +904,11 @@ func getStatsTimeSeries(component string, groupIDs []uint64, startQ, endQ string
 		Count *int64
 	}
 
+	ctx, cancel := dashboardContext(dashboardDeadline, "stats_"+component, len(groupIDs), startQ, endQ)
+	defer cancel()
+
 	var rows []StatsRow
-	db.Table("stats").Select("date, SUM(count) AS count").
+	db.WithContext(ctx).Table("stats").Select("date, SUM(count) AS count").
 		Where("type = ? AND groupid IN ? AND date >= ? AND date <= ?", statsType, groupIDs, startQ, endQ).
 		Group("date").Order("date ASC").Scan(&rows)
 

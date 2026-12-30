@@ -45,5 +45,5 @@ RUN chmod +x generate-swagger.sh && ./generate-swagger.sh
 
 EXPOSE 8192
 
-CMD echo "Start against DB $MYSQL_HOST:$MYSQL_PORT/$MYSQL_DBNAME with user $MYSQL_USER password $MYSQL_PASSWORD" \
+CMD echo "Start against DB $MYSQL_HOST:$MYSQL_PORT/$MYSQL_DBNAME with user $MYSQL_USER" \
   && while true; do go run main.go >> /tmp/iznik_api.out 2>&1; sleep 1; done

@@ -622,6 +622,7 @@ This installs a cron job that:
 - Runs daily at 6 AM UTC (1.5 hours after backup completion at 4:30 AM)
 - Only restores backups that are 2+ hours old (safety check)
 - Only restores if a newer backup is available
+- Rebuilds the API and dev sites first if the code in the checkout has changed since they were last built
 - Logs to `/var/log/yesterday-auto-restore.log`
 
 To manually trigger auto-restore:

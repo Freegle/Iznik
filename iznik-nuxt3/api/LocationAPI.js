@@ -2,7 +2,9 @@ import BaseAPI from '@/api/BaseAPI'
 
 export default class LocationAPI extends BaseAPI {
   typeahead(query) {
-    return this.$getv2('/location/typeahead?q=' + encodeURIComponent(query))
+    return this.$getv2('/location/typeahead', {}, true, {
+      query: { q: query },
+    })
   }
 
   resolve(name) {

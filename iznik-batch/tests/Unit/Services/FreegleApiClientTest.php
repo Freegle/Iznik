@@ -3,6 +3,7 @@
 namespace Tests\Unit\Services;
 
 use App\Services\FreegleApiClient;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class FreegleApiClientTest extends TestCase
@@ -65,6 +66,40 @@ class FreegleApiClientTest extends TestCase
         $matches = (new FreegleApiClient('http://example.test'))->matchesForPost(42);
 
         $this->assertSame([], $matches);
+    }
+
+    // =====================================================================
+    // searchMatchesForPost()
+    // =====================================================================
+
+    public function test_search_matches_send_the_shared_key(): void
+    {
+        config(['freegle.api.search_matches_key' => 'test-search-matches-key']);
+        FreegleApiClient::fake([
+            ['body' => [['userid' => 7, 'searchid' => 3, 'term' => 'bookcase', 'score' => 0.9]]],
+        ]);
+
+        $matches = (new FreegleApiClient('http://example.test'))->searchMatchesForPost(42, 10);
+
+        $this->assertCount(1, $matches);
+        $this->assertContains('X-Search-Matches-Key: test-search-matches-key', FreegleApiClient::lastExtraHeaders());
+    }
+
+    public function test_search_matches_without_a_key_match_nothing_and_say_so_once(): void
+    {
+        config(['freegle.api.search_matches_key' => '']);
+        FreegleApiClient::fake([
+            ['body' => [['userid' => 7, 'searchid' => 3, 'term' => 'bookcase', 'score' => 0.9]]],
+        ]);
+        Log::spy();
+
+        $client = new FreegleApiClient('http://example.test');
+        $this->assertSame([], $client->searchMatchesForPost(42, 10));
+        $this->assertSame([], $client->searchMatchesForPost(43, 10));
+
+        Log::shouldHaveReceived('warning')
+            ->with(\Mockery::pattern('/SEARCH_MATCHES_KEY/'))
+            ->once();
     }
 
     // =====================================================================

@@ -25,6 +25,12 @@ class FreegleApiClient
 
     private static int $mockIndex = 0;
 
+    /** Whether the missing search-matches key has been logged by this process. */
+    private static bool $warnedNoSearchMatchesKey = false;
+
+    /** The extra headers of the last request, for tests. */
+    private static array $lastExtraHeaders = [];
+
     public function __construct(?string $baseUrl = null)
     {
         $this->baseUrl = rtrim($baseUrl ?? config('freegle.api.v2_url'), '/');
@@ -46,6 +52,16 @@ class FreegleApiClient
     {
         self::$mockResponses = null;
         self::$mockIndex = 0;
+        self::$lastExtraHeaders = [];
+        self::$warnedNoSearchMatchesKey = false;
+    }
+
+    /**
+     * The extra headers sent with the last request, for tests.
+     */
+    public static function lastExtraHeaders(): array
+    {
+        return self::$lastExtraHeaders;
     }
 
     /**
@@ -197,7 +213,18 @@ class FreegleApiClient
      */
     public function searchMatchesForPost(int $msgid, int $limit = 10): array
     {
-        $response = $this->get('/message/'.$msgid.'/searchmatches', ['limit' => $limit]);
+        // The endpoint answers only the batch, which proves itself with a shared key.
+        $key = (string) config('freegle.api.search_matches_key', '');
+        if ($key === '') {
+            if (! self::$warnedNoSearchMatchesKey) {
+                self::$warnedNoSearchMatchesKey = true;
+                Log::warning('FreegleApiClient: SEARCH_MATCHES_KEY is not set, so saved searches match nothing');
+            }
+
+            return [];
+        }
+
+        $response = $this->get('/message/'.$msgid.'/searchmatches', ['limit' => $limit], ['X-Search-Matches-Key: '.$key]);
 
         if (is_array($response) && ! isset($response['ret'])) {
             return $response;
@@ -206,13 +233,13 @@ class FreegleApiClient
         return [];
     }
 
-    private function get(string $path, array $query = []): mixed
+    private function get(string $path, array $query = [], array $headers = []): mixed
     {
         if ($query) {
             $path .= '?'.http_build_query($query);
         }
 
-        return $this->request('GET', $path, []);
+        return $this->request('GET', $path, [], $headers);
     }
 
     private function patch(string $path, array $data): ?array
@@ -230,8 +257,10 @@ class FreegleApiClient
         return $this->request('PUT', $path, $data);
     }
 
-    private function request(string $method, string $path, array $data): ?array
+    private function request(string $method, string $path, array $data, array $extraHeaders = []): ?array
     {
+        self::$lastExtraHeaders = $extraHeaders;
+
         if (self::$mockResponses !== null) {
             if (isset(self::$mockResponses[self::$mockIndex])) {
                 $mock = self::$mockResponses[self::$mockIndex++];
@@ -244,7 +273,7 @@ class FreegleApiClient
 
         $url = $this->baseUrl.$path;
 
-        $headers = ['Content-Type: application/json'];
+        $headers = array_merge(['Content-Type: application/json'], $extraHeaders);
         if ($this->jwt) {
             $headers[] = 'Authorization: '.$this->jwt;
         }

@@ -85,6 +85,13 @@ func (e *ReachEngine) EncodeLabels(lbl *ReachLabels) []byte {
 	return out
 }
 
+// validOriginChain reports whether a stored origin chain node can be used: 0
+// (the origin was a junction) or a node absorbed into a chain of this graph,
+// which is all the encoder writes.
+func (e *ReachEngine) validOriginChain(o NodeID) bool {
+	return o == 0 || (int(o) < len(e.Ov.Ref) && e.Ov.ChainA(o) != 0)
+}
+
 // DecodeLabels parses a stored blob against the engine's current artifacts.
 // The result has no OriginArr; membership goes through the seed path.
 func (e *ReachEngine) DecodeLabels(b []byte) (*ReachLabels, error) {
@@ -104,6 +111,9 @@ func (e *ReachEngine) DecodeLabels(b []byte) (*ReachLabels, error) {
 	}
 	lbl.T = math.Float32frombits(rd32())
 	lbl.originChain = NodeID(rd32())
+	if !e.validOriginChain(lbl.originChain) {
+		return nil, fmt.Errorf("label origin is not a chain node of this graph")
+	}
 	lbl.seedBase = math.Float32frombits(rd32())
 	nSeeds := int(rd16())
 	for i := 0; i < nSeeds; i++ {
@@ -264,6 +274,9 @@ func (e *ReachEngine) ViewLabels(b []byte) (*ReachLabels, error) {
 	lbl := &ReachLabels{blob: b}
 	lbl.T = math.Float32frombits(binary.LittleEndian.Uint32(b[p:]))
 	lbl.originChain = NodeID(binary.LittleEndian.Uint32(b[p+4:]))
+	if !e.validOriginChain(lbl.originChain) {
+		return nil, fmt.Errorf("label origin is not a chain node of this graph")
+	}
 	lbl.seedBase = math.Float32frombits(binary.LittleEndian.Uint32(b[p+8:]))
 	p += 12
 	nSeeds := int(binary.LittleEndian.Uint16(b[p:]))

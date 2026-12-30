@@ -314,6 +314,19 @@ request goes red. Read that check before merging a change to `routeRules`.
 `tests/unit/config/routeRules.spec.js` fails an exact-path `isr` rule for a page. Server routes
 such as `/sitemap.xml` have no data file and are not affected.
 
+## A `compiled` hook in the `nitro` config removes the Netlify server function
+
+Never set `nitro.hooks.compiled` in `nuxt.config.ts`. Nitro's Netlify preset has a step of the same
+name, which writes the server function, and ours replaces it. The build still passes, and the home
+page and every other prerendered page load. Each page the server draws answers 404: `/browse`, a
+post, and every ModTools page except the front one. Add to the preset's step from the `nitro:init`
+hook instead, with `nitro.hooks.hook('compiled', ...)`, as `build-plugins/netlifyDeployProxy.js`
+does. `tests/unit/config/netlifyServerFunction.spec.js` runs the real preset with our config.
+
+A green Netlify check says only that the build finished. When a change touches the build, ask the
+preview for a page the server draws, such as `/browse`, and compare its status with the live
+site's. ModTools has no preview, so run its built server function.
+
 ## A plain button ignores a scoped border-radius
 
 `assets/css/global.scss` rounds every button that has no `btn` in its class with

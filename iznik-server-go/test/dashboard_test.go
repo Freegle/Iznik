@@ -10,6 +10,7 @@ import (
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestGetDashboardLegacy(t *testing.T) {
@@ -50,6 +51,7 @@ func TestGetDashboardRecentCounts(t *testing.T) {
 	prefix := uniquePrefix("DashRC")
 	_, token := CreateFullTestUser(t, prefix)
 
+	// RecentCounts is for moderators: a member gets nothing.
 	req := httptest.NewRequest("GET", fmt.Sprintf("/api/dashboard?components=RecentCounts&jwt=%s", token), nil)
 	resp, _ := getApp().Test(req)
 	assert.Equal(t, 200, resp.StatusCode)
@@ -58,7 +60,17 @@ func TestGetDashboardRecentCounts(t *testing.T) {
 	json2.Unmarshal(rsp(resp), &result)
 
 	comps := result["components"].(map[string]interface{})
-	rc := comps["RecentCounts"].(map[string]interface{})
+	assert.Nil(t, comps["RecentCounts"])
+
+	groupID, _, modToken := createModDashboardFixtures(t, prefix+"_m")
+	req = httptest.NewRequest("GET", fmt.Sprintf("/api/dashboard?components=RecentCounts&group=%d&jwt=%s", groupID, modToken), nil)
+	resp, _ = getApp().Test(req)
+	assert.Equal(t, 200, resp.StatusCode)
+
+	json2.Unmarshal(rsp(resp), &result)
+	comps = result["components"].(map[string]interface{})
+	rc, ok := comps["RecentCounts"].(map[string]interface{})
+	require.True(t, ok)
 	assert.Contains(t, rc, "newmembers")
 	assert.Contains(t, rc, "newmessages")
 }

@@ -996,7 +996,7 @@ func narrow(q *gorm.DB, f browsecount.Filter) *gorm.DB {
 // distance their own surroundings justify.
 func resolveMaxDistance(c *fiber.Ctx, db *gorm.DB, myid uint64) float64 {
 	if q := c.Query("maxDistance", ""); q != "" {
-		if v, err := strconv.ParseFloat(q, 64); err == nil {
+		if v, err := utils.ParseFiniteFloat(q, 64); err == nil {
 			return v
 		}
 	}
@@ -1041,7 +1041,7 @@ func resolveMaxDistance(c *fiber.Ctx, db *gorm.DB, myid uint64) float64 {
 // never cleared (posts 8-11 crow miles away but 30+ minutes by road).
 func resolveMaxMinutes(c *fiber.Ctx, db *gorm.DB, myid uint64) float64 {
 	if q := c.Query("maxMinutes", ""); q != "" {
-		if v, err := strconv.ParseFloat(q, 64); err == nil {
+		if v, err := utils.ParseFiniteFloat(q, 64); err == nil {
 			return v
 		}
 	}

@@ -100,10 +100,18 @@ LOAD_STATE → CHECK_CI → CI_ROUTER
 **Phase B — Parallel dispatch:**
 
 `PARALLEL_ANALYZE_AND_FIX` launches (simultaneously via `delegate_parallel_tasks`):
-- One sub-agent per Discourse topic with new posts (triage only — classify each post as bug/question/feature-request/off-topic/etc.)
-- One sub-agent per unanswered question (research only - read the code and the docs, then write a short answer)
-- One Sentry scan sub-agent
+- One triage session per Discourse topic with new posts: classify each post as bug/question/feature-request/off-topic/etc.
+- One research session per unanswered question: read the code and the docs, then write a short answer
+- The Sentry list, fetched by the driver itself
 - At most one PR-fix sub-agent (the "focus PR" — one at a time to avoid flooding the single self-hosted CI runner)
+
+Forum posts, questions and Sentry titles are written by people outside, so no session that reads them
+has a shell. The driver fetches them with its own credentials and passes them in marked as data
+(`src/analysis-tasks.ts`): triage gets no tools at all, and question research gets Read, Grep and
+Glob inside its own worktree. The driver moves the topic cursor, and only once the triage answer has
+been read. Every session is started through `src/session-spawn.ts`, which gives it a short list of
+environment variables (`SESSION_ENV_KEYS`) and none of the tokens loaded from `.env`. Fix sessions
+read pull request comments through `dist/pr-comments.js`, which shows only people with write access.
 
 `COLLATE_RESULTS` merges classifications, answers and Sentry data from all parallel agents, then routes to `WORK_ROUTER`.
 
@@ -171,7 +179,7 @@ a model. A report is held when it names **nothing** that can be looked up:
 | a number of five digits or more (member, message or group id) | the text; four digits would match a year |
 | an email address | the text |
 | a link to ilovefreegle.org | the text |
-| a screenshot or attachment | triage, which sees the post before the HTML is stripped |
+| a screenshot or attachment | the driver, which looks for a picture before stripping the HTML and passes triage a has_image flag |
 | the name of a group | triage, which is told never to guess one |
 
 Unnamed instances count as vague however they are phrased: "a member", "some users", "one of the

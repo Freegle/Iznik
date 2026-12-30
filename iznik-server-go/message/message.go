@@ -2035,10 +2035,10 @@ func Search(c *fiber.Ctx) error {
 		}
 	}
 
-	nelat, _ := strconv.ParseFloat(c.Query("nelat", "0"), 32)
-	nelng, _ := strconv.ParseFloat(c.Query("nelng", "0"), 32)
-	swlat, _ := strconv.ParseFloat(c.Query("swlat", "0"), 32)
-	swlng, _ := strconv.ParseFloat(c.Query("swlng", "0"), 32)
+	nelat, _ := utils.ParseFiniteFloat(c.Query("nelat", "0"), 32)
+	nelng, _ := utils.ParseFiniteFloat(c.Query("nelng", "0"), 32)
+	swlat, _ := utils.ParseFiniteFloat(c.Query("swlat", "0"), 32)
+	swlng, _ := utils.ParseFiniteFloat(c.Query("swlng", "0"), 32)
 
 	// --- Browse-scoped search (Discourse group-listings 9933). When the client passes
 	// browse=1, the universe searched must be EXACTLY the set of posts the member would see

@@ -103,7 +103,7 @@ class VerifyEmailIntegrationTest extends TestCase
 
         // Path should be /settings/confirmmail/{key}
         $this->assertMatchesRegularExpression(
-            '#^/settings/confirmmail/[a-z0-9]+$#',
+            '#^/settings/confirmmail/[a-z0-9-]+$#',
             $parsed['path'],
             'Confirm URL path should be /settings/confirmmail/{key}'
         );

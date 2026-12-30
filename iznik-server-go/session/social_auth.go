@@ -14,6 +14,14 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// Our own app ids with the social sign-in providers. They are public: the website and the apps
+// carry them (FACEBOOK_APPID in iznik-nuxt3/config.js, and the bundle ids of the two iOS apps, the
+// only places with an Apple button). FACEBOOK_APP_ID and APPLE_CLIENT_IDS replace them when set.
+const (
+	OurFacebookAppID  = "134980666550322"
+	OurAppleClientIDs = "org.ilovefreegle.iphone,org.ilovefreegle.modtools"
+)
+
 // emailUnverified reports whether a provider said, in so many words, that it has not verified
 // the address. Providers send a string ("false") or a boolean. Absent is not unverified: older
 // tokens and some providers leave the claim out.
@@ -27,21 +35,28 @@ func emailUnverified(v interface{}) bool {
 	return false
 }
 
-// audienceAllowed checks the aud claim of a verified token against the comma-separated list
-// named by the environment variable. The signature only shows the provider issued the token; aud
-// shows it was issued to us. With the variable unset nothing is checked, so a deployment that
-// has not configured it behaves as before.
-func audienceAllowed(claims jwt.MapClaims, envName string) bool {
-	var allowed []string
-	for _, id := range strings.Split(os.Getenv(envName), ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			allowed = append(allowed, id)
+// ourAppIDs returns the app ids a provider's token may have been issued to: the comma-separated
+// list named by the environment variable, or our own ids when it is not set.
+func ourAppIDs(envName, ours string) []string {
+	split := func(list string) []string {
+		var ids []string
+		for _, id := range strings.Split(list, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				ids = append(ids, id)
+			}
 		}
+		return ids
 	}
-	if len(allowed) == 0 {
-		return true
+	if ids := split(os.Getenv(envName)); len(ids) > 0 {
+		return ids
 	}
+	return split(ours)
+}
 
+// audienceAllowed checks the aud claim of a verified token against the app ids it may have been
+// issued to. The signature only shows the provider issued the token; aud shows it was issued to us.
+// A token that names no app, or an empty list, is refused.
+func audienceAllowed(claims jwt.MapClaims, allowed []string) bool {
 	var got []string
 	switch aud := claims["aud"].(type) {
 	case string:
@@ -95,15 +110,26 @@ func socialMatchOrCreate(loginType, uid, email, firstname, lastname, fullname st
 
 	var emailUserID uint64
 	var loginUserID uint64
+	similarAddress := false
 
-	// Find existing user by email.
+	// Find existing user by email. The database ignores accents when it compares, so the row it finds
+	// can be for a different mailbox. Only the same address says this is the same member.
 	if email != "" {
+		var match struct {
+			ID    uint64
+			Email string
+		}
 		db.Table("users u").
-			Select("u.id").
+			Select("u.id, ue.email").
 			Joins("JOIN users_emails ue ON ue.userid = u.id").
 			Where("ue.email = ?", email).
 			Limit(1).
-			Scan(&emailUserID)
+			Scan(&match)
+		if user.SameEmailAddress(match.Email, email) {
+			emailUserID = match.ID
+		} else {
+			similarAddress = match.ID > 0
+		}
 	}
 
 	// Find existing user by social login UID.
@@ -129,6 +155,12 @@ func socialMatchOrCreate(loginType, uid, email, firstname, lastname, fullname st
 		if tnUserID != nil && *tnUserID > 0 {
 			return 0, fmt.Errorf("user %d is a TN user and cannot use %s login", userID, loginType)
 		}
+	}
+
+	if userID == 0 && similarAddress {
+		// The address cannot be stored beside the one it resembles (users_emails.email is unique
+		// under the same comparison), so an account made here would have no address.
+		return 0, fmt.Errorf("the %s address is too close to one another member has", loginType)
 	}
 
 	if userID == 0 {

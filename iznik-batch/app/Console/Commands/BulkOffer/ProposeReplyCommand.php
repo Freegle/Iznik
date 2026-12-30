@@ -21,19 +21,27 @@ class ProposeReplyCommand extends Command
                             {--msgid= : the clearance offer message id (required)}
                             {--thread= : Gmail thread id the reply belongs to (required)}
                             {--body= : the drafted reply text (or --body-file)}
-                            {--body-file= : read the drafted reply from a file}
+                            {--body-file= : read the drafted reply from a file, or from standard input when "-"}
                             {--orgname= : org name, for the review summary}
                             {--outreachid= : messages_bulk_outreach.id, if known}
                             {--summary= : short summary shown on the review card}';
 
     protected $description = 'Queue an outreach email reply as a Helper proposal for human review (does not send).';
 
+    /**
+     * Where --body-file=- reads from. The mailbox loop passes the reply this way,
+     * so a reply never appears on a command line. Tests point it at a file.
+     */
+    public static string $stdin = 'php://stdin';
+
     public function handle(): int
     {
         $msgid = (int) $this->option('msgid');
         $thread = trim((string) $this->option('thread'));
         $body = (string) $this->option('body');
-        if ($this->option('body-file')) {
+        if ($this->option('body-file') === '-') {
+            $body = (string) file_get_contents(static::$stdin);
+        } elseif ($this->option('body-file')) {
             $path = (string) $this->option('body-file');
             if (! is_file($path)) {
                 $this->error("--body-file not found: {$path}");

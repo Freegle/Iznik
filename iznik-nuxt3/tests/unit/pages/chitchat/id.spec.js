@@ -476,6 +476,14 @@ describe('chitchat/[[id]].vue loadMore', () => {
       expect(mockNewsfeedStore.snapshotSeenBeforeVisit).not.toHaveBeenCalled()
     })
 
+    it('fetches a deep-linked thread by its number', async () => {
+      routeState.params = { id: '456' }
+      mountComponent()
+      await flushPromises()
+
+      expect(mockNewsfeedStore.fetch).toHaveBeenCalledWith(456, true)
+    })
+
     it('starts the delayed seen timer on a thread deep link', async () => {
       routeState.params = { id: '456' }
       mountComponent()

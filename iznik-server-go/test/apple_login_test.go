@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/session"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/stretchr/testify/assert"
@@ -46,6 +47,7 @@ func newAppleJWKSServer(privateKey *rsa.PrivateKey, kid string) *httptest.Server
 func makeAppleIdentityToken(privateKey *rsa.PrivateKey, kid, sub, email, givenName, familyName string) string {
 	claims := jwt.MapClaims{
 		"iss": "https://appleid.apple.com",
+		"aud": strings.Split(session.OurAppleClientIDs, ",")[0],
 		"sub": sub,
 		"iat": time.Now().Unix(),
 		"exp": time.Now().Add(time.Hour).Unix(),

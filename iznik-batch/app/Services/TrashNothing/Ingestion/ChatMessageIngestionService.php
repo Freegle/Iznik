@@ -886,12 +886,7 @@ class ChatMessageIngestionService
             }
         }
 
-        $address = (string) $r->toEmail;
-        $userId = UserEmail::where('email', $address)->value('userid');
-        if ($userId === null) {
-            $canon = User::canonMail($address);
-            $userId = $canon !== $address ? UserEmail::where('canon', $canon)->value('userid') : null;
-        }
+        $userId = UserEmail::forMailbox((string) $r->toEmail)?->userid;
 
         return $userId !== null ? User::find($userId) : null;
     }

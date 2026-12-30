@@ -2,7 +2,9 @@ import type { ActionDefinition } from 'ai-flower'
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readFile, writeFile } from 'node:fs/promises'
-import { existsSync, readdirSync, readlinkSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { out, outWarn, dbg, startGroup, endGroup, truncate } from '../log.js'
 import { DISCOURSE_BASE, PROFILE_PATH, formatReplyRaw, hasNonEmptyQuote } from '../discourse.js'
 import { hasBlockingLabel, isCoverageJitterOnly, partitionFailedChecks } from '../coverage-checks.js'
@@ -42,6 +44,8 @@ import { groundingActions } from '../grounding.js'
 import { proseProblems } from '../prose.js'
 import { assessReportSpecifics, detailRequestBody, CONTEXT_QUESTION } from '../specifics.js'
 import { assessPrEvidence, liveEvidenceSection, readEvidence, reviewGroundingSection } from '../evidence.js'
+import { spawnSession, type SessionKind } from '../session-spawn.js'
+import { analysisKindOf, fetchNewTopicPosts, fetchQuestionThread, buildTopicTriagePrompt, buildQuestionPrompt, listSentryIssues, type ParallelTask } from '../analysis-tasks.js'
 
 const exec = promisify(execFile)
 
@@ -598,7 +602,7 @@ export async function runFixExpansion(
   repo = 'Freegle/Iznik',
   repoCwd = '/home/edward/FreegleDockerWSL',
 ): Promise<{ pushed: boolean; sha?: string; timedOut: boolean }> {
-  const { execFileSync, spawn } = await import('node:child_process')
+  const { execFileSync } = await import('node:child_process')
   const delegateModel = process.env.MONITOR_ACTIVE_DELEGATE_MODEL ?? 'sonnet'
   const SILENCE_TOOL_MS = 1_800_000
   const SILENCE_IDLE_MS = 180_000
@@ -636,13 +640,7 @@ OUTPUT MARKER — emit exactly one on its own line at the very end:
 
   type KillReason = 'tool-silence' | 'idle-silence' | 'hardCap' | null
   const result = await new Promise<{ textStream: string; stderr: string; code: number; killReason: KillReason }>((resolve) => {
-    const child = spawn(
-      CLAUDE_BIN,
-      ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-        '--permission-mode', 'acceptEdits', '--allowedTools', 'Bash,Edit,Write,Read,Grep,Glob',
-        '--model', delegateModel],
-      { cwd: spawnCwd, stdio: ['pipe', 'pipe', 'pipe'] },
-    )
+    const child = spawnSession(CLAUDE_BIN, 'coder', { cwd: spawnCwd, model: delegateModel })
     let stderr = '', textStream = '', lineBuffer = ''
     let lastEventAt = Date.now()
     let currentTool: string | null = null
@@ -3154,7 +3152,6 @@ If you omit the marker, your work is considered failed regardless of what actual
       const SILENCE_TOOL_MS = 1_800_000   // 30 min while a tool is in flight
       const SILENCE_IDLE_MS = 180_000     // 3 min between events when idle
       const HARD_CAP_MS = Math.max(timeoutSec * 1000, 3_600_000)
-      const { spawn } = await import('node:child_process')
       type KillReason = 'tool-silence' | 'idle-silence' | 'hardCap' | null
       // Model selection: explicit param wins; otherwise use the iteration's
       // active delegate model (set by driver from getPhaseInfo). In peak
@@ -3165,19 +3162,7 @@ If you omit the marker, your work is considered failed regardless of what actual
       startGroup(`· delegate_to_coder (model=${delegateModel})`)
       let toolCount = 0
       const result = await new Promise<{ stdout: string; stderr: string; textStream: string; code: number; killReason: KillReason; lastTool: string | null }>((resolve) => {
-        const child = spawn(
-          CLAUDE_BIN,
-          [
-            '-p',
-            '--output-format', 'stream-json',
-            '--verbose',
-            '--include-partial-messages',
-            '--permission-mode', 'acceptEdits',
-            '--allowedTools', 'Bash,Edit,Write,Read,Grep,Glob',
-            '--model', delegateModel,
-          ],
-          { cwd: spawnCwd, stdio: ['pipe', 'pipe', 'pipe'] },
-        )
+        const child = spawnSession(CLAUDE_BIN, 'coder', { cwd: spawnCwd, model: delegateModel })
         let stdout = ''
         let stderr = ''
         let textStream = ''
@@ -3378,19 +3363,70 @@ If you omit the marker, your work is considered failed regardless of what actual
       required: ['tasks'],
     },
     handler: async (params) => {
-      const tasks = params.tasks as Array<{ id: string; task: string; timeoutSec?: number }>
+      const tasks = params.tasks as ParallelTask[]
       const repoCwd = (params.repoCwd as string) ?? '/home/edward/FreegleDockerWSL'
-      const { execFileSync, spawn } = await import('node:child_process')
+      const { execFileSync } = await import('node:child_process')
       const delegateModel = process.env.MONITOR_ACTIVE_DELEGATE_MODEL ?? 'sonnet'
       const SILENCE_TOOL_MS = 1_800_000
       const SILENCE_IDLE_MS = 180_000
 
-      const runTask = async (t: { id: string; task: string; timeoutSec?: number }, idx: number) => {
+      const runTask = async (t: ParallelTask, idx: number) => {
         const timeoutSec = t.timeoutSec ?? 1200
         const HARD_CAP_MS = Math.max(timeoutSec * 1000, 3_600_000)
+
+        // Forum triage, moderators' questions and the Sentry list read text
+        // written by people outside. The driver fetches it, and the session that
+        // reads it has no shell. Any prose the brain wrote for these is ignored.
+        const analysis = analysisKindOf(t)
+        const analysisResult = (extra: Record<string, unknown>, summary: string) => {
+          out(summary)
+          return { id: t.id, exitCode: 0, timedOut: false, pushed: false, stdoutTail: '', stderrTail: '', summary, ...extra }
+        }
+        if (!analysis && /^(topic|question)-/.test(t.id ?? '')) {
+          return analysisResult({ exitCode: 1, failedReason: 'unrecognised analysis task id' }, `[${t.id}] refused: unrecognised analysis task id`)
+        }
+        if (analysis?.kind === 'sentry') {
+          try {
+            const sentryIssues = await listSentryIssues()
+            return analysisResult({ sentryIssues, analysisComplete: 'sentry scan done' }, `[${t.id}] ${sentryIssues.length} Sentry issues`)
+          } catch (e: any) {
+            return analysisResult({ exitCode: 1, failedReason: String(e?.message ?? e) }, `[${t.id}] Sentry list failed: ${e?.message ?? e}`)
+          }
+        }
+        let sessionKind: SessionKind = 'coder'
+        let analysisPrompt: string | null = null
+        let topicCursorTo: { topic: number; post: number; title: string } | null = null
+        if (analysis?.kind === 'topic') {
+          const topic = analysis.topic!
+          try {
+            const db = getDb()
+            const cursor = getTopicCursor(db, topic)
+            const { title, highest, posts } = await fetchNewTopicPosts(topic, cursor)
+            if (!posts.length) {
+              if (highest > cursor) setTopicCursor(db, topic, highest, title || undefined)
+              return analysisResult({ classifications: [], analysisComplete: 'no new posts' }, `[${t.id}] no new posts`)
+            }
+            const commits = await sh('git', ['-C', repoCwd, 'log', '--oneline', '--since=3 days ago'])
+            analysisPrompt = buildTopicTriagePrompt(topic, title, posts, commits.stdout.slice(0, 6000))
+            topicCursorTo = { topic, post: Math.max(...posts.map((p) => p.post_number)), title }
+            sessionKind = 'judge'
+          } catch (e: any) {
+            return analysisResult({ exitCode: 1, failedReason: String(e?.message ?? e) }, `[${t.id}] could not read the topic: ${e?.message ?? e}`)
+          }
+        } else if (analysis?.kind === 'question') {
+          try {
+            const { title, posts } = await fetchQuestionThread(analysis.topic!, analysis.post!)
+            analysisPrompt = buildQuestionPrompt(analysis.topic!, analysis.post!, title, posts, t.previousRejection)
+            sessionKind = 'reader'
+          } catch (e: any) {
+            return analysisResult({ exitCode: 1, failedReason: String(e?.message ?? e) }, `[${t.id}] could not read the question: ${e?.message ?? e}`)
+          }
+        }
+
         const worktreeDir = `/tmp/monitor-fsm-parallel-${process.pid}-${Date.now()}-${idx}`
         let worktreeCreated = false
-        for (const base of worktreeBases(repoCwd)) {
+        // A judge has no tools, so it needs no checkout.
+        for (const base of sessionKind === 'judge' ? [] : worktreeBases(repoCwd)) {
           try {
             execFileSync('git', ['worktree', 'add', '--detach', worktreeDir, base], {
               cwd: repoCwd, stdio: 'pipe',
@@ -3399,9 +3435,11 @@ If you omit the marker, your work is considered failed regardless of what actual
             break
           } catch { /* try next base */ }
         }
-        const spawnCwd = worktreeCreated ? worktreeDir : repoCwd
+        // Without its own worktree a reader would be reading the main checkout,
+        // .env included, so it gets an empty folder instead.
+        const spawnCwd = worktreeCreated ? worktreeDir : (sessionKind === 'coder' ? repoCwd : mkdtempSync(join(tmpdir(), 'monitor-fsm-empty-')))
 
-        const fullPrompt = `${t.task}
+        const fullPrompt = analysisPrompt ?? `${t.task}
 
 ==== CRITICAL EXECUTION CONSTRAINTS — READ FIRST ====
 ${worktreeCreated ? `Your working directory is an ISOLATED git worktree at \`${worktreeDir}\`, detached from master. Run all git operations here: \`git checkout <branch>\` / \`git checkout -b <branch>\` are safe. Push your work to origin before emitting the output marker — the worktree is deleted when you return.
@@ -3427,13 +3465,7 @@ ANALYSIS_COMPLETE is for tasks that involve NO code changes (e.g. Discourse tria
         type KillReason = 'tool-silence' | 'idle-silence' | 'hardCap' | null
         let toolCount = 0
         const result = await new Promise<{ stdout: string; stderr: string; textStream: string; code: number; killReason: KillReason }>((resolve) => {
-          const child = spawn(
-            CLAUDE_BIN,
-            ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-              '--permission-mode', 'acceptEdits', '--allowedTools', 'Bash,Edit,Write,Read,Grep,Glob',
-              '--model', delegateModel],
-            { cwd: spawnCwd, stdio: ['pipe', 'pipe', 'pipe'] },
-          )
+          const child = spawnSession(CLAUDE_BIN, sessionKind, { cwd: spawnCwd, model: delegateModel })
           let stdout = '', stderr = '', textStream = '', lineBuffer = ''
           let lastEventAt = Date.now()
           let currentTool: string | null = null
@@ -3501,9 +3533,16 @@ ANALYSIS_COMPLETE is for tasks that involve NO code changes (e.g. Discourse tria
         // buries them beyond the tail window (topic 9808/622+633 loss). Attach
         // structurally so COLLATE_RESULTS reads result.classifications /
         // result.sentryIssues instead of scraping stdoutTail.
-        const classifications = extractJsonArrayMarker(combined, 'CLASSIFICATIONS') ?? undefined
-        const sentryIssues = extractJsonArrayMarker(combined, 'SENTRY_ISSUES') ?? undefined
+        let classifications = extractJsonArrayMarker(combined, 'CLASSIFICATIONS') ?? undefined
+        const sentryIssues = analysis ? undefined : extractJsonArrayMarker(combined, 'SENTRY_ISSUES') ?? undefined
         const answers = extractJsonArrayMarker(combined, 'ANSWERS') ?? undefined
+        if (topicCursorTo) {
+          // The triage session can only classify the posts it was given, so the
+          // topic id is the driver's. The cursor moves only once the result has
+          // been read: a missing marker leaves the posts to be triaged next lap.
+          classifications = classifications?.map((c: any) => ({ ...c, topic: topicCursorTo!.topic }))
+          if (classifications) setTopicCursor(getDb(), topicCursorTo.topic, topicCursorTo.post, topicCursorTo.title || undefined)
+        }
         const pushed = prNumber !== undefined || directPushSha !== undefined || commitPushedSha !== undefined
 
         let summary: string

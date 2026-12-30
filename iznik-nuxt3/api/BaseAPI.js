@@ -86,7 +86,9 @@ function reportApiFailure(disposition, { status, method, path, detail }) {
   Sentry.captureMessage(
     unreachable
       ? 'API unreachable'
-      : 'API2 request failed ' +
+      : disposition === 'redirect'
+        ? 'API2 request redirected ' + normaliseApiPath(path)
+        : 'API2 request failed ' +
           normaliseApiPath(path) +
           ' returned HTTP ' +
           status,
@@ -97,13 +99,47 @@ function reportApiFailure(disposition, { status, method, path, detail }) {
         api_path: normaliseApiPath(path),
         api_method: method,
         http_status: String(status ?? 'none'),
-        ...(status === null ? { error_type: 'network' } : {}),
+        ...(status === null && unreachable ? { error_type: 'network' } : {}),
       },
       extra: { detail },
     }
   )
 
   return true
+}
+
+// Every request goes to the API and nowhere else. A path must start with a slash and must not have
+// a dot segment, a backslash, a query or a fragment of its own, so that once the browser resolves
+// it the request is still under the API's address. A query goes in config.query (any method) or
+// config.params (GET), where it is encoded.
+export function checkApiPath(base, path) {
+  const refuse = () => {
+    throw new Error('API path refused: ' + String(path).slice(0, 100))
+  }
+
+  if (
+    typeof path !== 'string' ||
+    !path.startsWith('/') ||
+    path.startsWith('//')
+  ) {
+    refuse()
+  }
+
+  if (/[?#\\]/.test(path)) {
+    refuse()
+  }
+
+  if (path.split('/').some((seg) => /^(\.|%2e){1,2}$/i.test(seg))) {
+    refuse()
+  }
+
+  const root = new URL(base, 'http://relative.invalid')
+  const target = new URL(base + path, 'http://relative.invalid')
+  const prefix = root.pathname.replace(/\/$/, '') + '/'
+
+  if (target.origin !== root.origin || !target.pathname.startsWith(prefix)) {
+    refuse()
+  }
 }
 
 export default class BaseAPI {
@@ -134,6 +170,19 @@ export default class BaseAPI {
   async $requestv2(method, path, config, logError = true, body = null) {
     // The query string below gains loggedInAs and a request counter, so failures are reported by
     // the path as it came in (see reportApiFailure), which names the endpoint and not this request.
+
+    checkApiPath(this.config.public.APIv2, path)
+
+    const { query, ...fetchConfig } = config
+    config = fetchConfig
+
+    if (query) {
+      const queryString = new URLSearchParams(query).toString()
+
+      if (queryString) {
+        path += '?' + queryString
+      }
+    }
 
     // timer++
     // const timerLabel = path + ' api-' + timer
@@ -259,6 +308,10 @@ export default class BaseAPI {
         body,
         method,
         headers,
+        // The API answers JSON calls directly and never redirects them, so a redirect means
+        // something is wrong. 'manual' stops the redirect being followed, which keeps the auth
+        // headers from going anywhere else, and fetchRetry refuses the response it gives.
+        redirect: 'manual',
         signal: config.ownAbortController
           ? config.ownAbortController.signal
           : globalAbortController.signal,
@@ -308,7 +361,15 @@ export default class BaseAPI {
         return new Promise(function (resolve) {})
       }
 
-      if (status === null) {
+      if (e?.name === 'RedirectError') {
+        // The API redirected, which it never does: a fault to report, not a lost connection.
+        sentryReported = reportApiFailure('redirect', {
+          status,
+          method,
+          path,
+          detail: e.message,
+        })
+      } else if (status === null) {
         // No HTTP response (e.g. retries exhausted).  Report it only while the online check believes
         // we have connectivity, which suggests a server-side or routing problem rather than the
         // user's network being down, and not when unloading, which is expected.
@@ -401,8 +462,8 @@ export default class BaseAPI {
     return data
   }
 
-  $getv2(path, params = {}, logError = true) {
-    return this.$requestv2('GET', path, { params }, logError)
+  $getv2(path, params = {}, logError = true, options = {}) {
+    return this.$requestv2('GET', path, { params, ...options }, logError)
   }
 
   $patchv2(path, data, logError = true) {
@@ -417,13 +478,14 @@ export default class BaseAPI {
     )
   }
 
-  $putv2(path, data, logError = true) {
+  $putv2(path, data, logError = true, options = {}) {
     return this.$requestv2(
       'PUT',
       path,
       {
         headers: { 'Content-Type': 'application/json' },
         params: data,
+        ...options,
       },
       logError
     )

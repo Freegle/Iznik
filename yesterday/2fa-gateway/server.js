@@ -336,8 +336,8 @@ const loginPageHTML = `
                     const etaText = mins != null
                         ? (mins <= 1 ? 'less than a minute' : '~' + mins + ' minutes')
                         : '';
-                    statusEl.innerHTML = '⏳ Restore in progress: ' + (data.message || data.status)
-                        + (etaText ? '<br>ETA: ' + etaText : '');
+                    statusEl.textContent = '⏳ Restore in progress: ' + (data.message || data.status);
+                    if (etaText) statusEl.append(document.createElement('br'), 'ETA: ' + etaText);
                     statusEl.style.color = '#e65100';
                 } else {
                     // Check the latest message date
@@ -424,7 +424,11 @@ const accessDeniedHTML = `
 </html>
 `;
 
-// Restore in progress page
+function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+// Restore in progress page. What the backup service says goes into it as text.
 function restoreInProgressHTML(status) {
     const eta = status.eta || {};
     const mins = eta.estimatedMinutesRemaining;
@@ -487,10 +491,10 @@ function restoreInProgressHTML(status) {
         <h1>Yesterday is restoring</h1>
         <div class="status">A new backup is being loaded. The system will be available shortly.</div>
         <div class="spinner"></div>
-        <div class="phase">${phaseLabel}</div>
-        <div class="eta">ETA: ${etaText}</div>
-        ${progress ? `<div class="progress-text">${progress}</div>` : ''}
-        ${status.filesRemaining ? `<div class="progress-text">${status.filesRemaining} files remaining</div>` : ''}
+        <div class="phase">${escapeHtml(phaseLabel)}</div>
+        <div class="eta">ETA: ${escapeHtml(etaText)}</div>
+        ${progress ? `<div class="progress-text">${escapeHtml(progress)}</div>` : ''}
+        ${status.filesRemaining ? `<div class="progress-text">${escapeHtml(status.filesRemaining)} files remaining</div>` : ''}
         <div class="info">This page refreshes automatically every 30 seconds.</div>
     </div>
 </body>
@@ -885,6 +889,32 @@ function checkAdminPorts(req, res, next) {
     next();
 }
 
+// We know a visitor by their IP address, so a request that another website makes their browser send looks
+// like theirs. Reading a page that way does no harm, because the other website cannot see the answer. A
+// change does, so one is only accepted from our own pages, whichever port they are on. The API's port
+// is left out: it asks for its own login, which another website does not have.
+function refuseOtherWebsites(req, res, next) {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.headers['x-forwarded-port'] === '8193') return next();
+    if (isFromAnotherWebsite(req)) return res.status(403).send('This has to be done from a Yesterday page.');
+
+    next();
+}
+
+function isFromAnotherWebsite(req) {
+    // Browsers send this themselves, and a page cannot change it. Older ones send only the origin.
+    // "same-site" covers every other host under the same domain, so then the origin must be our own host.
+    const site = req.headers['sec-fetch-site'];
+    if (site && site !== 'same-site') return site === 'cross-site';
+
+    const origin = req.headers.origin;
+    if (!origin) return site === 'same-site';
+    try {
+        return new URL(origin).hostname !== new URL(`https://${req.headers.host}`).hostname;
+    } catch (e) {
+        return true;
+    }
+}
+
 // Port-based routing - all traffic goes through this, after requireAuth or handleUpgrade.
 //
 // Never set ws: true here. The proxy would then listen for WebSocket upgrades itself, on the server
@@ -1017,7 +1047,7 @@ const portProxy = createProxyMiddleware({
     }
 });
 
-app.use(requireAuth, checkAdminPorts, portProxy);
+app.use(requireAuth, checkAdminPorts, refuseOtherWebsites, portProxy);
 
 // WebSocket upgrades (hot reload on the dev sites, live updates in Mailhog). Any request can ask to
 // upgrade, and a backend that does not upgrade answers it as an ordinary page.

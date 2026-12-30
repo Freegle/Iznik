@@ -83,10 +83,11 @@ export default class SessionAPI extends BaseAPI {
     return this.$patchv2('/session', { deleted: null })
   }
 
-  related(userlist) {
+  // The accounts this browser has been signed in to, as { id, proof }.
+  related(accounts) {
     return this.$postv2('/session', {
       action: 'Related',
-      userlist,
+      related: accounts,
     })
   }
 }

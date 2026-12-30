@@ -549,7 +549,7 @@ func (e *ReachEngine) QueryLabelsFromNode(origin NodeID, limitSeconds float32) *
 		SeedMet:   make(map[uint32]float32),
 	}
 
-	if origin == noNode {
+	if origin == noNode || !searchLimitOK(limitSeconds) {
 		return out
 	}
 	seed := driveStartupSecs

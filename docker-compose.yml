@@ -947,6 +947,8 @@ services:
       - USERDUMP_API_KEY=${USERDUMP_API_KEY:-}
       # Dedicated key for the support first pass, accepted in the X-Dump-Key header only (blank = disabled)
       - USERDUMP_INTERNAL_KEY=${USERDUMP_INTERNAL_KEY:-}
+      # Key the batch sends for saved-search matches, in the X-Search-Matches-Key header (blank = nobody may ask)
+      - SEARCH_MATCHES_KEY=${SEARCH_MATCHES_KEY:-}
       # Discourse (iznik-server-go/forumreply). The key is shared with the discourse-frontline
       # service, which deposits suggestions with it. DISCOURSE_APIKEY (an admin key) lets the API say
       # whether a forum writer is on the support team. The helper account is the forum user Send posts
@@ -1168,6 +1170,8 @@ services:
       - USERDUMP_API_KEY=${USERDUMP_API_KEY:-}
       # Dedicated key for the support first pass, accepted in the X-Dump-Key header only (blank = disabled)
       - USERDUMP_INTERNAL_KEY=${USERDUMP_INTERNAL_KEY:-}
+      # Key the batch sends for saved-search matches, in the X-Search-Matches-Key header (blank = nobody may ask)
+      - SEARCH_MATCHES_KEY=${SEARCH_MATCHES_KEY:-}
       # Discourse (iznik-server-go/forumreply). The key is shared with the discourse-frontline
       # service, which deposits suggestions with it. DISCOURSE_APIKEY (an admin key) lets the API say
       # whether a forum writer is on the support team. The helper account is the forum user Send posts
@@ -1858,6 +1862,8 @@ services:
       - GOOGLE_GEMINI_API_KEY=${GOOGLE_GEMINI_API_KEY:-}
       - EEE_MODEL=${EEE_MODEL:-gemini}
       - EEE_GEMINI_MODEL=${EEE_GEMINI_MODEL:-gemini-3.5-flash-lite}
+      # Key for the Go API's saved-search matches (same as apiv2's SEARCH_MATCHES_KEY)
+      - SEARCH_MATCHES_KEY=${SEARCH_MATCHES_KEY:-}
       - APP_DEBUG=true
       - RUN_MIGRATIONS=true
       - APP_URL=http://localhost

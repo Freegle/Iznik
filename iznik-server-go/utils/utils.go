@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"io"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -462,4 +463,18 @@ func TidyName(name string) string {
 func IsClearanceSQL(m string) string {
 	return "(EXISTS (SELECT 1 FROM messages_bulk_items cbi WHERE cbi.msgid = " + m + ")" +
 		" AND NOT EXISTS (SELECT 1 FROM messages_autosplit cas WHERE cas.msgid = " + m + " AND cas.state = 'Split'))"
+}
+
+// ParseFiniteFloat is strconv.ParseFloat that also refuses NaN and infinities,
+// which ParseFloat accepts ("NaN", "Inf"). Use it for numbers from a request that
+// go on into a query or to another server.
+func ParseFiniteFloat(s string, bitSize int) (float64, error) {
+	v, err := strconv.ParseFloat(s, bitSize)
+	if err != nil {
+		return 0, err
+	}
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, strconv.ErrSyntax
+	}
+	return v, nil
 }

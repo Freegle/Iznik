@@ -26,6 +26,9 @@ return [
     'api' => [
         'base_url' => EnvSetting::env('FREEGLE_API_BASE_URL', 'https://api.ilovefreegle.org'),
         'v2_url' => EnvSetting::env('FREEGLE_API_V2_URL', 'https://api.ilovefreegle.org/apiv2'),
+        // Shared key for GET /message/{id}/searchmatches, which only the batch may
+        // call. Must match SEARCH_MATCHES_KEY on apiv2. Empty: no saved-search matches.
+        'search_matches_key' => EnvSetting::env('SEARCH_MATCHES_KEY', ''),
     ],
 
     // Matched-posts email (matches:notify): emails a member the opposite-type

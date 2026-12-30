@@ -24,6 +24,7 @@ import (
 	"github.com/freegle/iznik-server-go/density"
 	"github.com/freegle/iznik-server-go/driving"
 	"github.com/freegle/iznik-server-go/roadblur"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -226,9 +227,12 @@ const reachPolygonSimplifyM = 100
 // @Produce json
 // @Success 200 {object} map[string]interface{}
 func Near(c *fiber.Ctx) error {
-	lat, _ := strconv.ParseFloat(c.Query("lat"), 64)
-	lng, _ := strconv.ParseFloat(c.Query("lng"), 64)
+	lat, _ := utils.ParseFiniteFloat(c.Query("lat"), 64)
+	lng, _ := utils.ParseFiniteFloat(c.Query("lng"), 64)
 	minutes, _ := strconv.ParseFloat(c.Query("minutes"), 64)
+	if math.IsNaN(minutes) || math.IsInf(minutes, 0) {
+		return fiber.NewError(fiber.StatusBadRequest, "Invalid minutes")
+	}
 	empty := fiber.Map{"towns": []string{}}
 	if (lat == 0 && lng == 0) || minutes <= 0 {
 		return c.JSON(empty)

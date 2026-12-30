@@ -2,7 +2,6 @@ package message
 
 import (
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/freegle/iznik-server-go/embedding"
@@ -60,8 +59,8 @@ func Matches(c *fiber.Ctx) error {
 		return c.JSON([]SimilarResult{})
 	}
 
-	lat, _ := strconv.ParseFloat(c.Query("lat", "0"), 64)
-	lng, _ := strconv.ParseFloat(c.Query("lng", "0"), 64)
+	lat, _ := utils.ParseFiniteFloat(c.Query("lat", "0"), 64)
+	lng, _ := utils.ParseFiniteFloat(c.Query("lng", "0"), 64)
 	if lat == 0 && lng == 0 {
 		// No usable location → we can't scope or reach-filter, so return nothing
 		// rather than surface far-away offers.

@@ -257,7 +257,7 @@ func hideTNIdentityFromAnonymous(user *User, myid uint64, tnuserid *uint64) {
 }
 
 func GetUserByEmail(c *fiber.Ctx) error {
-	email := c.Params("email")
+	email := utils.PathParam(c, "email")
 
 	if email == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "Email parameter required")
@@ -2880,6 +2880,17 @@ func PatchUser(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 	}
 
+	// An address that can't be added is refused before anything is written.
+	address := ""
+	if req.Email != nil {
+		address = CleanEmailAddress(*req.Email)
+	}
+	if address != "" {
+		if refusal := AddressRefusal(db, address); refusal != "" {
+			return fiber.NewError(fiber.StatusBadRequest, refusal)
+		}
+	}
+
 	// Determine which user to update. Settings, relevantallowed, and
 	// newslettersallowed can be updated by a mod acting on a member.
 	// Other fields (displayname, aboutme, email, etc.) are self-only.
@@ -3000,12 +3011,12 @@ func PatchUser(c *fiber.Ctx) error {
 		SaveAboutMe(db, myid, *req.Aboutme)
 	}
 
-	if req.Email != nil && *req.Email != "" {
+	if address != "" {
 		// Queue email verification rather than adding directly.
 		// New addresses must be verified before being linked to the account.
 		if err := queue.QueueTask(queue.TaskEmailVerify, map[string]interface{}{
 			"user_id": myid,
-			"email":   strings.TrimSpace(*req.Email),
+			"email":   address,
 		}); err != nil {
 			// Log but don't fail the whole request.
 			fmt.Printf("Failed to queue email verify for user %d: %v\n", myid, err)

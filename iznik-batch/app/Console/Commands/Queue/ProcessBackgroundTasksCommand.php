@@ -4,6 +4,8 @@ namespace App\Console\Commands\Queue;
 
 use App\Services\AutoSplit\Crops;
 use App\Support\ClearanceSql;
+use App\Support\EmailAddressText;
+use App\Support\EmailConfirmKey;
 use App\Console\Commands\Mail\SendAdminCommand;
 use App\Console\Concerns\PreventsOverlapping;
 use App\Mail\Admin\AdminMail;
@@ -14,6 +16,7 @@ use App\Mail\Newsfeed\ChitchatReportMail;
 use App\Mail\Session\ForgotPasswordMail;
 use App\Mail\Session\LoginLinkMail;
 use App\Services\Merge\MergeOfferMailer;
+use App\Services\Merge\MergeOfferRules;
 use App\Mail\Session\UnsubscribeConfirmMail;
 use App\Mail\Session\VerifyEmailMail;
 use App\Mail\Message\ModStdMessageMail;
@@ -1333,28 +1336,36 @@ class ProcessBackgroundTasksCommand extends Command
             return;
         }
 
-        // Check if this email is already one of the user's emails.
-        $canon = strtolower(trim($email));
-        $existingRow = DB::table('users_emails')
-            ->where('userid', $userId)
-            ->where('email', $canon) // LOWER() is redundant: email is utf8mb4_unicode_ci
-            ->first(['validated']);
+        // The row that has this address now, if any. Read from the write node, because the API may have
+        // added it a moment ago.
+        $address = EmailAddressText::clean($email);
+        $row = DB::table('users_emails')
+            ->useWritePdo()
+            ->where('email', $address)
+            ->first(['id', 'userid', 'email', 'validated', 'validatekey', 'validatetime']);
+
+        // The database ignores accents when it compares, so the row can be for a different mailbox. A
+        // key goes only to the mailbox whose row it is written on, so this one gets no key and no mail.
+        if ($row && ! EmailAddressText::same($row->email, $address)) {
+            Log::warning('Email verify skipped: the address only resembles one already stored', ['user_id' => $userId]);
+            return;
+        }
 
         // Only skip re-sending the verification when the address is already CONFIRMED. If it is on
         // the account but unvalidated (validated IS NULL), fall through and (re)send the confirm
         // mail. Otherwise the user is stuck forever: every "save" finds the address "existing",
         // makes it primary and returns WITHOUT sending, so an unconfirmed address can never be
         // validated and the user keeps clicking "verify" with no mail arriving.
-        if ($existingRow && $existingRow->validated !== null) {
+        if ($row && (int) $row->userid === $userId && $row->validated !== null) {
             // Already the user's CONFIRMED email — just make it primary.
             DB::table('users_emails')
                 ->where('userid', $userId)
-                ->where('email', $canon) // LOWER() is redundant: email is utf8mb4_unicode_ci
+                ->where('id', $row->id)
                 ->update(['preferred' => 1]);
 
             DB::table('users_emails')
                 ->where('userid', $userId)
-                ->where('email', '!=', $canon)
+                ->where('id', '!=', $row->id)
                 ->update(['preferred' => 0]);
 
             Log::info('Email already belongs to user, made primary', [
@@ -1364,51 +1375,74 @@ class ProcessBackgroundTasksCommand extends Command
             return;
         }
 
-        // Generate a validation key. Check if one was recently set (< 600s) to avoid confusion.
-        $recentKey = DB::table('users_emails')
-            ->where('canon', $canon)
-            ->where('validatetime', '>', now()->subSeconds(600))
-            ->value('validatekey');
+        // Confirming an address that another account has joins that account into this one, or only
+        // moves the address when the two may not be joined.
+        $holder = $row && $row->userid && (int) $row->userid !== $userId ? User::find($row->userid) : null;
+        $onAnotherAccount = $holder !== null;
+        $holderId = $onAnotherAccount ? (int) $holder->id : 0;
+        $joins = $onAnotherAccount && app(MergeOfferRules::class)->accountsRefusal($holderId, $userId) === null;
 
-        $key = $recentKey;
+        // Send the same key again if this member was given one for this in the last 600s, so that the
+        // links in both emails work.
+        $key = $row && $row->validatekey
+            && EmailConfirmKey::isFor($row->validatekey, $userId, $holderId)
+            && $row->validatetime !== null
+            && Carbon::parse($row->validatetime)->gt(now()->subSeconds(600))
+            ? $row->validatekey : null;
 
-        if (! $key) {
-            // SECURITY: use a CSPRNG, not uniqid() (a time-based, guessable value). This key is a
-            // bearer credential - a successful guess confirms ownership of the email and can trigger
-            // an account merge in the Go PatchSession consumer. 128 bits of entropy makes it
-            // unguessable, and validatetime lets the consumer expire it.
-            $key = bin2hex(random_bytes(16));
-            DB::table('users_emails')->upsert(
-                [
-                    'email' => $email,
-                    'canon' => $canon,
+        if ($key === null) {
+            $key = EmailConfirmKey::make($userId, $holderId);
+
+            if ($row) {
+                DB::table('users_emails')->where('id', $row->id)->update(['validatekey' => $key, 'validatetime' => now()]);
+            } else {
+                $lower = strtolower($address);
+                $added = DB::table('users_emails')->insertOrIgnore([
+                    'email' => $address,
+                    'canon' => $lower,
                     'validatekey' => $key,
-                    'backwards' => strrev($canon),
+                    'backwards' => strrev($lower),
                     'validatetime' => now(),
-                ],
-                ['email'],
-                ['validatekey' => $key, 'validatetime' => now()]
-            );
+                ]);
+
+                if ($added === 0) {
+                    // Somebody took the address since it was looked up. The task is tried again, and
+                    // looks again.
+                    throw new \RuntimeException('email_verify: the address was added by something else at the same moment');
+                }
+            }
         }
 
-        // Generate the confirm URL with auto-login.
-        $userKey = $user->getUserKey();
-        $confirmPath = '/settings/confirmmail/' . urlencode($key);
-        $userSite = config('freegle.sites.user');
-        $confirmUrl = "{$userSite}{$confirmPath}?u={$userId}&k={$userKey}&src=changeemail";
+        // The link signs the member in, so that it works on another device. Not when another account has
+        // the address: whoever reads the email may be the member with that account, and confirming
+        // needs the member who asked to be signed in already.
+        $confirmUrl = config('freegle.sites.user') . '/settings/confirmmail/' . urlencode($key)
+            . ($onAnotherAccount ? '?' : "?u={$userId}&k={$user->getUserKey()}&")
+            . 'src=changeemail';
 
         $mail = new VerifyEmailMail(
             userId: $userId,
-            email: $email,
+            email: $address,
             confirmUrl: $confirmUrl,
+            askedBy: $onAnotherAccount ? $this->describeAccount($user) : null,
+            joinsAccount: $joins ? $this->describeAccount($holder) : null,
         );
 
-        $spooler->spool($mail, $email, 'verify_email');
+        $spooler->spool($mail, $address, 'verify_email');
 
         Log::info('Sent email verification', [
             'user_id' => $userId,
             'email' => $email,
         ]);
+    }
+
+    /** An account as its owner would know it: the name, and enough of the email address to recognise. */
+    private function describeAccount(User $user): string
+    {
+        $name = $user->fullname ?: 'A freegler';
+        $address = app(MergeOfferMailer::class)->obfuscateEmail($user->email_preferred ?? '');
+
+        return $address === '' ? $name : "{$name} ({$address})";
     }
 
     /**

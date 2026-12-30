@@ -1,9 +1,11 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-30
 owner: Freegle dev team
 covers:
   - iznik-server-go/user/merge.go
   - iznik-server-go/merge/merge.go
+  - iznik-server-go/user/email_confirm_key.go
+  - iznik-batch/app/Support/EmailConfirmKey.php
   - iznik-server-go/sso/relink.go
   - iznik-server-go/test/user_merge_test.go
   - iznik-batch/app/Console/Commands/Merge/CompleteAcceptedMergesCommand.php
@@ -51,6 +53,44 @@ argument is the account to discard and its second the account to keep. V1 had a 
 `User::merge()`, and `MergeUsersTx` is its port. **Do not write a second merge path.** The Go
 API had a cut-down one for the email-verify case until October 2026, and it is how chats went
 missing (see below).
+
+## Joining accounts by confirming an address
+
+A member adds an address in Settings, and we email that address a link to confirm it. If another
+account has the address, confirming joins that account into the member's own.
+
+The key in the link (`users_emails.validatekey`) says who asked, which account had the address when
+the email was written, and what it may do: `<user id>a0-<random>` adds an address nobody else had,
+`<user id>j<other account id>-<random>` may also join the two accounts. The random part is at least 12
+lower-case letters and digits. The batch
+makes it (`App\Support\EmailConfirmKey`) and `PatchSession` reads it
+(`user.ParseEmailConfirmKey`). A key lasts 7 days. A link whose key is older than that, undated or
+in an older format gets a 403 saying it is out of date, which the confirm page shows; only a key that
+matches nothing (unknown, or spent by confirming) gets ret 11. And:
+
+- **It is only good for the member who asked.** Anybody else who opens the link gets a 403 with the
+  reason, which the confirm page shows. Being able to read mail at an address does not say which
+  account it should go on.
+- **Only a "j" key joins accounts.** The batch makes one when another account has the address as the
+  email is sent. That email names both accounts, says which one will be closed, and has no login in
+  its link: the person reading it may be the member with the other account, so confirming needs the
+  member who asked to be signed in already.
+- **It is only good while the address is where the email said.** If the address has gone to an
+  account the key does not name since the email was sent (somebody else took it after an "a" key, or
+  a moderator merged the named account into a third), the link gets a 403 saying it is out of date,
+  and nothing is joined or moved.
+- **An ordinary link does sign the member in** (`?u=&k=`), because people often open it on another
+  device: about one in seven of those who confirm an address were not signed in there.
+
+The email goes only to the address its key is stored against. `users_emails.email` is unique under a
+comparison that ignores accents, so looking an address up can find the row of one that only
+resembles it. The batch compares the two as written (`App\Support\EmailAddressText`) and sends
+nothing when they differ. The API makes the same check before it queues the email
+(`user.AddressRefusal`), and gives the reason instead of saying a mail is on its way: `PatchSession`
+answers ret 12 with it, which Settings shows, and `PatchUser` answers 400.
+
+If the two accounts may not be joined (see Refusals), the email says that the address will move, and
+confirming moves only the address.
 
 ## Finishing offers that were refused (April to November 2026)
 

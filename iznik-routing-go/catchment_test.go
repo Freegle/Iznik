@@ -24,7 +24,7 @@ func makeLineGraph(n int) *Graph {
 // ends covers both.
 func TestMultiSourceIsochrone_CoversAllSeeds(t *testing.T) {
 	g := makeLineGraph(7) // NodeIDs 1..7 west→east
-	budget := Isochrone(g, float64(g.Nodes[1].Lat), float64(g.Nodes[1].Lng), 1e9).ReachedNodes[3]
+	budget := Isochrone(g, float64(g.Nodes[1].Lat), float64(g.Nodes[1].Lng), maxSearchSeconds).ReachedNodes[3]
 	if budget <= 0 {
 		t.Fatal("degenerate line graph")
 	}
