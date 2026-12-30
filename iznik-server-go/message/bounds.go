@@ -246,10 +246,10 @@ func Bounds(c *fiber.Ctx) error {
 
 	myid := user.WhoAmI(c)
 
-	swlat, _ := strconv.ParseFloat(c.Query("swlat"), 32)
-	swlng, _ := strconv.ParseFloat(c.Query("swlng"), 32)
-	nelat, _ := strconv.ParseFloat(c.Query("nelat"), 32)
-	nelng, _ := strconv.ParseFloat(c.Query("nelng"), 32)
+	swlat, _ := utils.ParseFiniteFloat(c.Query("swlat"), 32)
+	swlng, _ := utils.ParseFiniteFloat(c.Query("swlng"), 32)
+	nelat, _ := utils.ParseFiniteFloat(c.Query("nelat"), 32)
+	nelng, _ := utils.ParseFiniteFloat(c.Query("nelng"), 32)
 	limit := c.Query("limit", "")
 	limit64, _ := strconv.ParseUint(limit, 10, 64)
 
