@@ -606,6 +606,9 @@ describe('ModRelatedMember', () => {
         expect(button(wrapper, 'Combine them')).toBeUndefined()
         expect(button(wrapper, 'Keep them separate')).toBeDefined()
         expect(wrapper.text()).toContain('Ask Support to do it')
+        expect(wrapper.text()).toContain("can't email the other account")
+        expect(wrapper.text()).not.toContain('please decide')
+        expect(wrapper.text()).not.toContain('If you combine them')
       })
 
       it('keeps them separate', async () => {

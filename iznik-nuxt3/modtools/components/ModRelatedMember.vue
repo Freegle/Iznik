@@ -19,8 +19,11 @@
         class="mt-2 mb-0"
       >
         We asked them whether they are the same person. {{ saidYes }} says yes,
-        but we can't email the other account to check, so please decide. If you
-        combine them, we keep {{ kept }} and close the other.
+        but we can't email the other account to check<span
+          v-if="pair.offer.maycombine"
+          >, so please decide. If you combine them, we keep {{ kept }} and close
+          the other</span
+        >.
       </b-alert>
       <div class="d-flex flex-wrap justify-content-start pills mt-2">
         <b-button v-if="whichposted === 'Both'" variant="warning" class="me-1">
