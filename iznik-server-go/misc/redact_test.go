@@ -176,6 +176,29 @@ func TestLoggedLinesHoldNoSecrets(t *testing.T) {
 	}
 }
 
+// A secret is hidden by the name of its field too, in the query, in what was sent and in the answer.
+func TestLoggedFieldsHoldNoSecrets(t *testing.T) {
+	names := []string{"partnerkey", "tnkey", "signinproof", "loginlink"}
+	for name := range redactParamNames {
+		names = append(names, name)
+	}
+	dir := t.TempDir()
+	l := newDirectEnabledClient(dir)
+	for _, name := range names {
+		body := map[string]interface{}{"id": 7, name: testKey, "inner": map[string]interface{}{name: testKey}}
+		l.LogApiRequestFull("v2", "GET", "/api/amp/chat/5", 200, 1, nil, nil, map[string]string{"exp": "1999999999", name: testKey}, body, body)
+	}
+	l.Close()
+
+	files, _ := filepath.Glob(filepath.Join(dir, "*.log"))
+	assert.Len(t, files, 1)
+	raw, _ := os.ReadFile(files[0])
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		assert.NotContains(t, line, testKey)
+	}
+	assert.Contains(t, string(raw), "1999999999", "the other values are still there")
+}
+
 // A simple timing, since every API request's log line goes through RedactSecrets. The
 // bound is loose so a busy test machine does not fail it; the figures are in the test output.
 func TestRedactSecretsTiming(t *testing.T) {

@@ -130,34 +130,27 @@ func truncateString(s string) string {
 // redactedValue replaces the value of any field named in sensitiveFields.
 const redactedValue = "[redacted]"
 
-// sensitiveFields are body and query fields whose values must never reach Loki:
-// passwords, third-party login credentials, our own session tokens and login
-// links, unsubscribe keys and partner keys. Truncation is no protection - most
+// sensitiveFields are body and query fields whose values must never reach Loki, as well as every
+// name a link of ours carries a secret in (redactParamNames): passwords, third-party login
+// credentials, our own login links and partner keys. Truncation is no protection - most
 // passwords and the persistent session token fit inside maxStringLength. Names
 // are matched case-insensitively, at any depth, so a nested "persistent" object
 // in a login response is dropped whole.
 var sensitiveFields = map[string]bool{
-	"password":          true,
-	"newpassword":       true,
 	"applecredentials":  true,
 	"authorizationcode": true,
 	"identitytoken":     true,
 	"fbaccesstoken":     true,
 	"googlejwt":         true,
-	"jwt":               true,
-	"token":             true,
-	"persistent":        true,
 	"loginlink":         true,
-	"key":               true,
-	"k":                 true,
-	"partner":           true,
-	"secret":            true,
 	"signinproof":       true,
-	"proof":             true,
+	"partnerkey":        true,
+	"tnkey":             true,
 }
 
 func isSensitiveField(name string) bool {
-	return sensitiveFields[strings.ToLower(name)]
+	name = strings.ToLower(name)
+	return sensitiveFields[name] || redactParamNames[name]
 }
 
 // truncateMap recursively truncates all string values in a map, and caps the
