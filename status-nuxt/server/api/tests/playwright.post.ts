@@ -2,6 +2,7 @@ import { spawn, execSync, exec } from 'child_process'
 import path from 'path'
 import { getTestState, setTestState, appendTestLogs, isTestRunning } from '../../utils/testState'
 import { clearTestEnvCache } from '../../utils/testEnvCache'
+import { argsScript, textParam } from '../../utils/testArgs'
 
 export default defineEventHandler(async (event) => {
   const query = getQuery(event)
@@ -10,11 +11,17 @@ export default defineEventHandler(async (event) => {
   // Get test file and name from query params or body.
   // The "filter" param is smart: if it looks like a filename (starts with "test-"
   // or contains ".spec"), treat it as a file filter; otherwise treat it as a grep pattern.
-  const filterParam = (body?.filter || query.filter) as string | null
-  const isFileFilter = filterParam && (filterParam.startsWith('test-') || filterParam.includes('.spec'))
+  let testFile = ''
+  let testName = ''
+  try {
+    const filterParam = textParam(body?.filter || query.filter, 'filter')
+    const isFileFilter = filterParam.startsWith('test-') || filterParam.includes('.spec')
 
-  const testFile = (body?.testFile || query.testSpec || query.spec || (isFileFilter ? filterParam : null)) as string | null
-  const testName = (body?.testName || query.testName || (!isFileFilter ? filterParam : null)) as string | null
+    testFile = textParam(body?.testFile || query.testSpec || query.spec, 'testFile') || (isFileFilter ? filterParam : '')
+    testName = textParam(body?.testName || query.testName, 'testName') || (isFileFilter ? '' : filterParam)
+  } catch (e) {
+    throw createError({ statusCode: 400, message: (e as Error).message })
+  }
 
   let logMessage = 'Received request to run Playwright tests'
   if (testFile) logMessage += ` for file: ${testFile}`
@@ -350,9 +357,9 @@ async function runPlaywrightTests(testFile: string | null, testName: string | nu
       const name = resolvedTestFile.replace(/\.spec\.js$/, '')
       resolvedTestFile = `tests/e2e/${name}.spec.js`
     }
-    let testArgs = ''
-    if (resolvedTestFile) testArgs += ` ${resolvedTestFile}`
-    if (testName) testArgs += ` --grep "${testName}"`
+    const testArgs: string[] = []
+    if (resolvedTestFile) testArgs.push(...resolvedTestFile.split(/\s+/).filter((f) => !f.startsWith('-')))
+    if (testName) testArgs.push(`--grep=${testName}`)
 
     // The test count comes from Playwright's own "Running N tests using W
     // workers" line, which parsePlaywrightOutput picks up seconds into the
@@ -360,8 +367,6 @@ async function runPlaywrightTests(testFile: string | null, testName: string | nu
     // file a second time just to print the same number (and, counting only
     // [chromium] lines, printed a smaller one), at ten to twenty seconds of
     // every run.
-
-    const testCmd = `export ENABLE_MONOCART_REPORTER=true && npx playwright test${testArgs}`
 
     // Process incoming chat messages throughout the run. apiv2 (Go) creates a reply chat message
     // with processingrequired=1; chats:process-incoming flips it to processingsuccessful=1, which
@@ -460,9 +465,9 @@ async function runPlaywrightTests(testFile: string | null, testName: string | nu
     } catch {}
 
     setTestState('playwright', { message: 'Running Playwright tests...' })
-    appendTestLogs('playwright', `${since()} Running: ${testCmd}\n`)
+    appendTestLogs('playwright', `${since()} Running: npx playwright test ${testArgs.join(' ')}\n`)
 
-    const initialCode = await spawnPlaywrightProcess(testCmd, pfx)
+    const initialCode = await spawnPlaywrightProcess(testArgs, true, pfx)
 
     // Preserve main-run coverage before any freeze retry can overwrite it.
     // The retry only runs a subset of specs, so its coverage file has lower
@@ -529,9 +534,9 @@ async function runPlaywrightTests(testFile: string | null, testName: string | nu
 
         // Use full paths for Playwright to find the specs. freezeSpecs already contains
         // full paths like /app/tests/e2e/foo.spec.js; strip /app prefix for Docker context
-        const retryFiles = freezeSpecs.map((f) => f.replace(/^\/app\//, '')).join(' ')
+        const retryFiles = freezeSpecs.map((f) => f.replace(/^\/app\//, ''))
         const retryMsg = `[Freeze-retry ${freezeRound + 1}/2] Re-running ${freezeSpecs.length} frozen spec(s) in fresh process`
-        appendTestLogs('playwright', `\n${retryMsg}: ${retryFiles}\n`)
+        appendTestLogs('playwright', `\n${retryMsg}: ${retryFiles.join(' ')}\n`)
         setTestState('playwright', { message: retryMsg })
 
         // The main suite has already modified the database by this point (created
@@ -560,7 +565,7 @@ async function runPlaywrightTests(testFile: string | null, testName: string | nu
         // spec file. Without this, a spec with tests 3.1/3.2/3.3 would re-execute
         // 3.1 and 3.2, re-accumulating V8 async context so that 3.3 hits the same
         // freeze threshold again.
-        const retryCode = await spawnPlaywrightProcess(`export ENABLE_MONOCART_REPORTER=false && npx playwright test ${retryFiles} --last-failed`, pfx)
+        const retryCode = await spawnPlaywrightProcess([...retryFiles, '--last-failed'], false, pfx)
 
         // Restore full-suite coverage — the retry covered fewer tests than the main run.
         try {
@@ -636,7 +641,7 @@ async function runPlaywrightTests(testFile: string | null, testName: string | nu
 // monocart coverage write, so clean runs are never affected.
 const TEARDOWN_GRACE_MS = 90_000
 
-function spawnPlaywrightProcess(cmd: string, pfx: string): Promise<number> {
+function spawnPlaywrightProcess(args: string[], withCoverage: boolean, pfx: string): Promise<number> {
   return new Promise((resolve) => {
     let settled = false
     let graceTimer: NodeJS.Timeout | null = null
@@ -648,9 +653,12 @@ function spawnPlaywrightProcess(cmd: string, pfx: string): Promise<number> {
       resolve(code ?? 1)
     }
 
-    const proc = spawn('sh', ['-c', `
-      docker exec ${pfx}-playwright sh -c "cd /app && export NODE_PATH=/usr/lib/node_modules && ${cmd} 2>&1"
-    `], { stdio: 'pipe' })
+    const proc = spawn('docker', [
+      'exec', '-w', '/app',
+      '-e', 'NODE_PATH=/usr/lib/node_modules',
+      '-e', `ENABLE_MONOCART_REPORTER=${withCoverage}`,
+      `${pfx}-playwright`, 'sh', ...argsScript('npx playwright test', args),
+    ], { stdio: 'pipe' })
 
     proc.stdout.on('data', (data) => {
       const text = data.toString()
