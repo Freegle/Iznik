@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Decide whether a "/run-ci <commit>" comment approves CI for a fork PR, and if
+# so point ci/pr-<number> at exactly that commit. Called by fork-pr-ci.yml.
+#
+# Input, all through the environment:
+#   REPO       owner/name
+#   PR         pull request number
+#   COMMENTER  login of whoever wrote the comment
+#   BODY       the comment text
+# Uses gh (GH_TOKEN). Exit 0 with no output when the comment is not a command;
+# exit 1 after commenting on the PR when it is refused.
+set -euo pipefail
+
+refuse() {
+  echo "::error::$1"
+  gh api -X POST "repos/$REPO/issues/$PR/comments" -f body="CI was not started for this PR: $1" >/dev/null
+  exit 1
+}
+
+[[ "$PR" =~ ^[0-9]+$ ]] || { echo "bad PR number"; exit 1; }
+
+# The command is the whole comment: /run-ci and the full 40-character commit id.
+cmd=$(printf '%s' "$BODY" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+if [[ "$cmd" != /run-ci* ]]; then
+  exit 0
+fi
+if [[ ! "$cmd" =~ ^/run-ci[[:space:]]+([0-9a-f]{40})$ ]]; then
+  refuse "write the command as \`/run-ci\` followed by the full 40-character id of the commit you read, and nothing else."
+fi
+SHA="${BASH_REMATCH[1]}"
+
+perm=$(gh api "repos/$REPO/collaborators/$COMMENTER/permission" --jq .permission 2>/dev/null || echo none)
+case "$perm" in
+  admin|maintain|write) ;;
+  *) refuse "the command came from someone without write access. A maintainer must read the PR and send it." ;;
+esac
+
+pr=$(gh api "repos/$REPO/pulls/$PR")
+head_repo=$(printf '%s' "$pr" | jq -r '.head.repo.full_name // ""')
+head=$(printf '%s' "$pr" | jq -r '.head.sha')
+base=$(printf '%s' "$pr" | jq -r '.base.sha')
+state=$(printf '%s' "$pr" | jq -r '.state')
+[ "$head_repo" != "$REPO" ] || refuse "this PR is from a branch in this repository, so CI already runs on it."
+[ "$state" = "open" ] || refuse "this PR is not open."
+if [ "$head" != "$SHA" ]; then
+  refuse "the commit named, ${SHA:0:9}, is not the PR's head (${head:0:9}). Read the latest commits and send \`/run-ci\` with the head's full id."
+fi
+[[ "$base" =~ ^[0-9a-f]{40}$ ]] || refuse "could not read the PR's base commit."
+
+# Files that decide what CI runs and with which secrets, read from the named
+# commit itself, so a later push cannot change the answer.
+files=$(gh api "repos/$REPO/compare/$base...$SHA" --jq '.files[].filename')
+blocked=$(printf '%s\n' "$files" \
+  | grep -E '^(\.circleci/|\.github/|scripts/|status-nuxt/)|(^|/)docker-compose[^/]*\.ya?ml$|(^|/)Dockerfile(\.[^/]*)?$|(^|/)(package(-lock)?\.json|npm-shrinkwrap\.json|\.npmrc|composer\.(json|lock)|go\.(mod|sum))$' || true)
+if [ -n "$blocked" ]; then
+  list=$(printf '%s' "$blocked" | head -20 | sed 's/^/- /')
+  refuse "it changes files that control what CI runs and with which secrets, so it cannot be started from a comment. A maintainer must review it and push it to a branch in this repository themselves.
+$list"
+fi
+
+branch="ci/pr-$PR"
+if gh api "repos/$REPO/git/ref/heads/$branch" >/dev/null 2>&1; then
+  gh api -X PATCH "repos/$REPO/git/refs/heads/$branch" -f sha="$SHA" -F force=true >/dev/null
+else
+  gh api -X POST "repos/$REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$SHA" >/dev/null
+fi
+echo "Mirrored $SHA to $branch"
+if [ -n "${GITHUB_ENV:-}" ]; then
+  { echo "BRANCH=$branch"; echo "SHA=$SHA"; } >> "$GITHUB_ENV"
+fi
+gh api -X POST "repos/$REPO/issues/$PR/comments" \
+  -f body="CI started for commit ${SHA:0:9} (approved by @$COMMENTER), on branch \`$branch\`. Its result is reported on this PR. A later push needs a fresh review and a new \`/run-ci\` with that commit's id." >/dev/null
