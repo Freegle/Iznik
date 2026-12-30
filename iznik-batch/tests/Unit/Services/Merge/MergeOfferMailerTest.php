@@ -200,7 +200,8 @@ class MergeOfferMailerTest extends TestCase
 
         $this->assertSame('volunteer', $referredTo(Membership::ROLE_MODERATOR, null, null, null), 'two members of their community');
         $this->assertSame($support, $referredTo(Membership::ROLE_OWNER, null, null, null, true), 'one is their own account');
-        $this->assertSame('volunteer', $referredTo(Membership::ROLE_MODERATOR, Membership::ROLE_MODERATOR, null, null), 'a fellow moderator of their community');
+        $this->assertSame($support, $referredTo(Membership::ROLE_MODERATOR, Membership::ROLE_MODERATOR, null, null), 'a fellow moderator and a member, where they are not an owner');
+        $this->assertSame('volunteer', $referredTo(Membership::ROLE_OWNER, Membership::ROLE_MODERATOR, null, null), 'a moderator and a member, where they are an owner');
         $this->assertSame($support, $referredTo(Membership::ROLE_MODERATOR, Membership::ROLE_OWNER, null, null), 'an owner where they only moderate');
         $this->assertSame('volunteer', $referredTo(Membership::ROLE_OWNER, Membership::ROLE_OWNER, null, null), 'a fellow owner');
         $this->assertSame($support, $referredTo(Membership::ROLE_MODERATOR, null, Membership::ROLE_MODERATOR, null), 'a moderator of a community they are not on');
