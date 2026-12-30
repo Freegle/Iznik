@@ -2,6 +2,7 @@ package test
 
 import (
 	json2 "encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"github.com/freegle/iznik-server-go/merge"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
+	"gorm.io/gorm"
 )
 
 // accountKey is the key in the link sent to one account of an offer.
@@ -438,4 +440,68 @@ func bothSayYes(t *testing.T, mergeID uint64, uid string, keep uint64, other uin
 	answerOffer(t, mergeID, accountKey(mergeID, uid, keep), keep, other, "Accept")
 	status, _ := answerOffer(t, mergeID, accountKey(mergeID, uid, other), keep, other, "Accept")
 	return status
+}
+
+// The first yes and the email to the other account are one step: if the email cannot be queued,
+// no yes is recorded, so the week never runs without the other account being told.
+func TestMergeOfferFirstYesIsNotRecordedWhenTheEmailCannotBeQueued(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferQueueFails")
+
+	saved := merge.QueueTaskTx
+	merge.QueueTaskTx = func(tx *gorm.DB, taskType string, data map[string]interface{}) error {
+		return errors.New("queue unavailable")
+	}
+	status, _ := answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+	merge.QueueTaskTx = saved
+
+	assert.Equal(t, 500, status)
+	assert.Nil(t, readOffer(id).Agreed, "no yes without the email")
+	assert.Len(t, queuedTasks("email_merge_check", id), 0)
+
+	// Trying again works.
+	status, body := answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+	assert.Equal(t, 200, status)
+	assert.Equal(t, true, body["waiting"])
+	assert.Len(t, queuedTasks("email_merge_check", id), 1)
+}
+
+// An account its owner deleted during the week is not merged by the batch, and the offer is closed.
+func TestMergeOfferCompleteRefusesAnAccountDeletedDuringTheWeek(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferDeletedComplete")
+	answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+	database.DBConn.Exec("UPDATE users SET deleted = NOW() WHERE id = ?", b)
+	database.DBConn.Exec("UPDATE merges SET agreed = NOW() - INTERVAL 8 DAY WHERE id = ?", id)
+
+	status, _ := completeOffer(t, id, completeKey(id, uid))
+	assert.Equal(t, 404, status)
+	assert.NotNil(t, readOffer(id).Rejected)
+	assert.Nil(t, readOffer(id).Accepted)
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b))
+	assert.Len(t, queuedTasks("email_merge_done", id), 0)
+}
+
+// The other account's yes does not merge into, or out of, an account that has been deleted.
+func TestMergeOfferSecondYesRefusesADeletedAccount(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferDeletedYes")
+	answerOffer(t, id, accountKey(id, uid, a), a, b, "Accept")
+	database.DBConn.Exec("UPDATE users SET deleted = NOW() WHERE id = ?", a)
+
+	status, _ := answerOffer(t, id, accountKey(id, uid, b), b, a, "Accept")
+	assert.Equal(t, 404, status)
+	assert.Nil(t, readOffer(id).Accepted)
+	assert.True(t, userExists(a))
+	assert.True(t, userExists(b))
+}
+
+// A closed offer says so in a field the page reads, not only in its wording, and the wording does
+// not claim that a person said no: the API also closes offers that can no longer be merged.
+func TestMergeOfferClosedAnswerCarriesAFlag(t *testing.T) {
+	id, uid, a, b := newOffer(t, "OfferClosedFlag")
+	answerOffer(t, id, accountKey(id, uid, a), a, b, "Reject")
+
+	status, body := answerOffer(t, id, accountKey(id, uid, b), b, a, "Accept")
+	assert.Equal(t, 409, status)
+	assert.Equal(t, true, body["closed"])
+	assert.NotContains(t, body["_body"], "turned down")
 }

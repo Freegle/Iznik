@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"log"
 	"strconv"
 	"strings"
@@ -33,7 +34,7 @@ import (
 //     action Complete and the key LinkKey(merges.uid, offer id, "complete").
 
 const (
-	msgTurnedDown     = "This offer was turned down, so the accounts will stay separate."
+	msgClosed         = "This offer is closed, so the accounts will stay separate."
 	msgAlreadyMerged  = "This merge has already been accepted"
 	msgNotDue         = "Nobody has said yes to this offer a week ago or more."
 	completeWho       = "complete"
@@ -55,6 +56,10 @@ func LinkKey(secret string, offerID uint64, who string) string {
 	mac.Write([]byte(strconv.FormatUint(offerID, 10) + ":" + who))
 	return hex.EncodeToString(mac.Sum(nil))[:32]
 }
+
+// QueueTaskTx queues a background task on the given connection. Tests replace it to make
+// queueing fail.
+var QueueTaskTx = queue.QueueTaskTx
 
 func sameKey(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
@@ -395,15 +400,25 @@ func PostMerge(c *fiber.Ctx) error {
 		}
 	}
 
-	switch req.Action {
+	err := answer(c, db, m, you, kind, req.Action, uint64(req.User1), uint64(req.User2))
+	var fe *fiber.Error
+	if errors.As(err, &fe) && fe.Message == msgClosed {
+		// closed lets the page show a closed offer without depending on the wording.
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": fiber.StatusConflict, "message": msgClosed, "closed": true})
+	}
+	return err
+}
+
+func answer(c *fiber.Ctx, db *gorm.DB, m offerRow, you uint64, kind int, action string, user1, user2 uint64) error {
+	switch action {
 	case "Accept":
 		if kind == linkBatch {
 			return fiber.NewError(fiber.StatusBadRequest, "Invalid action")
 		}
-		if req.User1 == 0 || req.User2 == 0 {
+		if user1 == 0 || user2 == 0 {
 			return fiber.NewError(fiber.StatusBadRequest, "Missing parameters")
 		}
-		return acceptOffer(c, db, m, you, uint64(req.User1), uint64(req.User2))
+		return acceptOffer(c, db, m, you, user1, user2)
 	case "Reject":
 		if kind == linkBatch {
 			return fiber.NewError(fiber.StatusBadRequest, "Invalid action")
@@ -419,21 +434,23 @@ func PostMerge(c *fiber.Ctx) error {
 	}
 }
 
-// openOrRefuse refuses an offer that has been answered for good: merged, or turned down.
+// openOrRefuse refuses an offer that has been answered for good: merged, or closed (somebody said
+// no, or the accounts could no longer be merged).
 func openOrRefuse(m offerRow) error {
 	if m.Accepted != nil {
 		return fiber.NewError(fiber.StatusConflict, msgAlreadyMerged)
 	}
 	if m.Rejected != nil {
-		return fiber.NewError(fiber.StatusConflict, msgTurnedDown)
+		return fiber.NewError(fiber.StatusConflict, msgClosed)
 	}
 	return nil
 }
 
 // mayMerge refuses, now rather than a week later, an offer whose accounts can never be merged.
+// An account its owner has deleted counts as gone, even before it is forgotten.
 func mayMerge(db *gorm.DB, keep, other uint64) error {
 	var present int64
-	db.Table("users").Where("id IN (?, ?)", keep, other).Count(&present)
+	db.Table("users").Where("id IN (?, ?) AND deleted IS NULL", keep, other).Count(&present)
 	if present != 2 {
 		return fiber.NewError(fiber.StatusNotFound, "One of those accounts no longer exists")
 	}
@@ -464,13 +481,26 @@ func acceptOffer(c *fiber.Ctx, db *gorm.DB, m offerRow, you, keep, other uint64)
 			if you != 0 {
 				agreedBy = you
 			}
-			res := db.Exec("UPDATE merges SET agreed = NOW(), agreedby = ?, keepuser = ? "+
-				"WHERE id = ? AND agreed IS NULL AND accepted IS NULL AND rejected IS NULL", agreedBy, keep, m.ID)
-			if res.Error != nil {
+			// The yes and the email to the other account are one transaction: no yes is kept
+			// unless the email is queued, so the week never runs without the other account told.
+			recorded := false
+			err := db.Transaction(func(tx *gorm.DB) error {
+				res := tx.Exec("UPDATE merges SET agreed = NOW(), agreedby = ?, keepuser = ? "+
+					"WHERE id = ? AND agreed IS NULL AND accepted IS NULL AND rejected IS NULL", agreedBy, keep, m.ID)
+				if res.Error != nil {
+					return res.Error
+				}
+				if res.RowsAffected != 1 {
+					return nil
+				}
+				recorded = true
+				return askTheOtherAccount(tx, m, you)
+			})
+			if err != nil {
+				log.Printf("Failed to record the first yes for merge %d: %v", m.ID, err)
 				return fiber.NewError(fiber.StatusInternalServerError, "Failed to record the answer")
 			}
-			if res.RowsAffected == 1 {
-				askTheOtherAccount(m, you)
+			if recorded {
 				return waitingAnswer(c, loadOffer(db, m.ID))
 			}
 			m = loadOffer(db, m.ID)
@@ -596,18 +626,16 @@ func mergeOffer(db *gorm.DB, m offerRow, keep, other uint64, cond string, condAr
 
 // askTheOtherAccount queues the email that asks the other account whether it agrees. When the
 // first yes came from an old link we do not know which account that was, so both are asked.
-func askTheOtherAccount(m offerRow, you uint64) {
+func askTheOtherAccount(tx *gorm.DB, m offerRow, you uint64) error {
 	to := []uint64{m.User1, m.User2}
 	if you != 0 {
 		to = []uint64{otherAccount(m, you)}
 	}
-	if err := queue.QueueTask(queue.TaskEmailMergeCheck, map[string]interface{}{
+	return QueueTaskTx(tx, queue.TaskEmailMergeCheck, map[string]interface{}{
 		"merge_id": m.ID,
 		"to":       to,
 		"asker":    you,
-	}); err != nil {
-		log.Printf("Failed to queue merge check email for merge %d: %v", m.ID, err)
-	}
+	})
 }
 
 // DeleteMerge handles DELETE /merge - mod marks related users as notified.

@@ -389,18 +389,17 @@ describe('pages/merge.vue', () => {
     expect(wrapper.text()).not.toContain('Combine them now')
   })
 
-  it('says the offer was turned down when a yes comes after a no', async () => {
-    mockAccept.mockRejectedValueOnce(
-      refusal(
-        409,
-        'This offer was turned down, so the accounts will stay separate.'
-      )
-    )
+  it('says the offer is closed when the API marks it closed, whatever the wording', async () => {
+    const e = refusal(409, 'Any wording at all')
+    e.response.data.closed = true
+    mockAccept.mockRejectedValueOnce(e)
     const wrapper = await mountMergePage()
     await flushPromises()
     await pressCombine(wrapper)
 
     expect(wrapper.text()).toContain('stay separate')
+    expect(wrapper.text()).not.toContain('Somebody has said no')
+    expect(wrapper.text()).not.toContain('Any wording at all')
     expect(wrapper.text()).not.toContain('already combined')
     expect(wrapper.text()).not.toContain("We've merged your accounts")
   })

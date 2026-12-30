@@ -16,10 +16,12 @@ use Symfony\Component\Console\Attribute\AsCommand;
  * API checks every condition again against the database's clock.
  *
  * - A failed call (no answer, or a 5xx) is left as it is and tried again next hour.
- * - A refusal (a 4xx) is final for that offer. The API closes an offer whose accounts can no
- *   longer be merged; for a 400 the command closes it too (merges.rejected), so it is not tried
- *   every hour for ever. A 409 means the offer changed (answered, or not yet due), so it drops out
- *   of the list by itself or comes back when it is due.
+ * - Only the API closes an offer. When the accounts can no longer be merged it sets
+ *   merges.rejected and refuses, so the offer drops out of the list and is not tried every hour
+ *   for ever. A 409 means the offer changed (answered, or not yet due), so it drops out of the
+ *   list by itself or comes back when it is due.
+ * - Any other refusal (for example a request the API could not read) leaves the offer open and
+ *   counts as a failure, so it is tried again next hour and the run is marked failed.
  *
  * --dry-run lists how many are due and calls nothing.
  */
@@ -104,9 +106,14 @@ class CompleteAgreedMergesCommand extends Command
             return 'failed';
         }
 
-        if ($response->status() === 400) {
-            DB::table('merges')->where('id', $id)->whereNull('accepted')->whereNull('rejected')
-                ->update(['rejected' => now()]);
+        $closed = DB::table('merges')->where('id', $id)
+            ->where(fn ($q) => $q->whereNotNull('accepted')->orWhereNotNull('rejected'))
+            ->exists();
+
+        if (!$closed && $response->status() !== 409) {
+            $this->error("Offer {$id}: the API refused ({$response->status()}) and left it open: {$message}");
+
+            return 'failed';
         }
 
         $this->warn("Offer {$id}: refused ({$response->status()}): {$message}");

@@ -110,19 +110,37 @@ class CompleteAgreedMergesCommandTest extends TestCase
         $this->assertNull(DB::table('merges')->where('id', $failing)->value('rejected'), 'left to try again');
     }
 
-    public function test_a_refusal_closes_the_offer_so_it_is_not_tried_every_hour(): void
+    public function test_an_offer_the_api_closes_is_not_tried_again(): void
     {
         $id = $this->offer();
-        Http::fake([self::URL . '/merge' => Http::response(['message' => 'One of these accounts has asked not to be merged.'], 400)]);
+        // The API closes an offer whose accounts can no longer be merged, then refuses.
+        Http::fake(function (Request $r) use ($id) {
+            DB::table('merges')->where('id', $id)->update(['rejected' => now()]);
+
+            return Http::response(['message' => 'One of these accounts has asked not to be merged.'], 400);
+        });
 
         $this->artisan('merges:complete-agreed')
             ->expectsOutputToContain('refused: 1')
             ->assertSuccessful();
 
-        $this->assertNotNull(DB::table('merges')->where('id', $id)->value('rejected'));
-
         $this->artisan('merges:complete-agreed')->assertSuccessful();
         Http::assertSentCount(1);
+    }
+
+    public function test_a_request_the_api_cannot_read_leaves_the_offer_open_to_try_again(): void
+    {
+        $id = $this->offer();
+        Http::fake([self::URL . '/merge' => Http::response(['message' => 'Missing parameters'], 400)]);
+
+        $this->artisan('merges:complete-agreed')
+            ->expectsOutputToContain('failed: 1')
+            ->assertFailed();
+
+        $this->assertNull(DB::table('merges')->where('id', $id)->value('rejected'), 'only the API closes an offer');
+
+        $this->artisan('merges:complete-agreed')->assertFailed();
+        Http::assertSentCount(2);
     }
 
     public function test_it_is_scheduled_hourly(): void

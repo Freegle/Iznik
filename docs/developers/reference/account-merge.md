@@ -109,7 +109,7 @@ other account always gets a say, because the two accounts may belong to two peop
 | Offered | `agreed`, `accepted`, `rejected` all NULL | Either account can say yes or no. |
 | One account said yes | `agreed` set, `agreedby` the account (NULL when not known), `keepuser` the account it chose to keep | The other account is emailed. A yes from it merges at once. A no from either is final. After 7 days with no no, the batch merges. |
 | Merged | `accepted` set | Nothing. Asking again answers 409. |
-| Turned down | `rejected` set | Nothing ever merges. Accept and Complete answer 409 with "This offer was turned down, so the accounts will stay separate." |
+| Closed | `rejected` set | Somebody said no, or the API found the accounts could no longer be merged. Nothing ever merges. Accept and Complete answer 409 with `closed: true` and "This offer is closed, so the accounts will stay separate." The page reads `closed`, not the wording, and does not say that a person said no. |
 
 ### The keys in the links
 
@@ -144,11 +144,14 @@ account its name, address with stars and `logins` (only each login's `type`).
 - Refused straight away, as before and at the first yes too: missing parameters (400), an
   account that has gone (404), a TrashNothing account or two different TrashNothing usernames
   (400), a member who opted out of merging (400), an offer already merged (409), and an offer
-  that was turned down (409). `user.MergeRefusal` holds the account checks that `MergeUsersTx`
+  that is closed (409, with `closed: true`). An account its owner has deleted counts as gone,
+  even before it is forgotten. `user.MergeRefusal` holds the account checks that `MergeUsersTx`
   makes.
 - The first yes sets `agreed`, `agreedby` and `keepuser` in one guarded UPDATE (only while
-  nobody has agreed, accepted or rejected), queues `email_merge_check` to the other account,
-  or to both when the side is not known, and answers `{ret: 0, waiting: true, mergeon}`.
+  nobody has agreed, accepted or rejected) and queues `email_merge_check` to the other account,
+  or to both when the side is not known, in the same transaction, then answers
+  `{ret: 0, waiting: true, mergeon}`. If the email cannot be queued, no yes is kept and the
+  answer is 500, so the week never runs without the other account being told.
 - The same account saying yes again changes nothing and sends nothing, and gets the same answer.
 - The other account's yes merges at once with `MergeUsersTx`, keeping the account that person
   chose, and answers `{ret: 0, status: "Success"}` with no `waiting`, as a merge always did.
@@ -186,7 +189,7 @@ press.
   accounts get a version that does not say who asked. It goes even to a member who has turned
   other mail off, because it is about their own account, but not to an address that is bouncing.
   Then the member is not told, and the week still runs. It is not sent once the offer has been
-  merged or turned down.
+  merged or closed.
 - **Done** (`MergeDoneMail`, task `email_merge_done`): to the kept account and to the address the
   other account had, saying which name and address the account is now under and to write to
   Support if that is wrong.
@@ -196,9 +199,10 @@ press.
 - `merges:complete-agreed`, hourly, finds offers whose first yes is 7 days old or more, with
   nobody having said no, and posts `Complete` for each to the Go API at
   `config('freegle.api.v2_url') . '/merge'`. A failed call (no answer, or a 5xx) is tried again
-  next hour, and one failure does not stop the rest. A refusal is final: the API closes an offer
-  whose accounts can no longer be merged, and on a 400 the command sets `rejected` too, so it is
-  not tried every hour. `--dry-run` counts the offers that are due.
+  next hour, and one failure does not stop the rest. Only the API closes an offer: when the
+  accounts can no longer be merged it sets `rejected`, so the offer drops out and is not tried
+  every hour. Any other refusal, such as a request the API could not read, leaves the offer open,
+  counts as a failure and is tried again next hour. `--dry-run` counts the offers that are due.
 - `merges:remind` re-sends the offer email (the same mailer, each account with its own link, and
   a plain opening line saying the earlier link did not work) for offers since `--since` (default
   2026-04-02) that nobody has answered, where both accounts exist, neither is a TrashNothing
@@ -208,14 +212,14 @@ press.
 
 ### Deploying
 
-1. Run `iznik-batch/database/migrations/2026_12_30_000001_add_agreed_to_merges_migration.sql` on
-   production first.
-2. Deploy the batch and the Go API together: the API queues `email_merge_check` and
+1. The website first. The new page works with the old API (an answer without `waiting` means
+   the accounts were merged). The old page does not work with the new API: it would tell a
+   member who gave the first yes that the accounts were merged.
+2. Run `iznik-batch/database/migrations/2026_12_30_000001_add_agreed_to_merges_migration.sql` on
+   production.
+3. Deploy the batch and the Go API together: the API queues `email_merge_check` and
    `email_merge_done`, which only the new batch knows, and the new batch makes keys that only the
    new API accepts.
-3. Then the website. The page works with the old API as well (an answer without `waiting` means
-   the accounts were merged), so the order between the API and the website does not matter
-   for members.
 
 ## What a merge does
 

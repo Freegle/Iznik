@@ -44,7 +44,7 @@
             Ok, we'll keep them separate. Thanks for letting us know.
           </span>
           <span v-else>
-            Somebody has said no to this, so these accounts will stay separate.
+            This offer is closed, so these accounts will stay separate.
           </span>
         </NoticeMessage>
         <NoticeMessage v-else-if="refusedReason" variant="danger" class="mb-2">
@@ -220,14 +220,12 @@ const failed = ref(false)
 const refusedReason = ref(null)
 // The offer was accepted before (409): the accounts are one already.
 const alreadyCombined = ref(false)
-// The offer was turned down before (409): the accounts stay separate.
+// The offer is closed (409 with closed set): somebody said no, or the accounts can no longer be
+// combined. Either way they stay separate.
 const turnedDown = ref(false)
 // Our own yes was recorded, and the server is waiting for the other account.
 const saidYes = ref(false)
 const saidYesMergeon = ref(null)
-
-const MSG_TURNED_DOWN =
-  'This offer was turned down, so the accounts will stay separate.'
 
 // Server replies worded for developers, not members. These fall back to the general message.
 const DEVELOPER_WORDING = [
@@ -245,7 +243,7 @@ const DEVELOPER_WORDING = [
 function noteFailure(e) {
   const status = e?.response?.status
   const message = e?.response?.data?.message
-  if (status === 409 && message === MSG_TURNED_DOWN) {
+  if (status === 409 && e?.response?.data?.closed) {
     turnedDown.value = true
   } else if (
     status === 409 &&
