@@ -81,7 +81,7 @@ check "the brain reply ran nothing"                    '[ ! -e "$T/pwned-brain" 
 check "the reply reached the API as literal text"      'grep -qF "\$(touch $T/pwned-brain) \`id\`" "$T/curl-bodies.log"'
 check "ResolveProposal was refused"                    '! grep -q "ResolveProposal" "$T/curl-bodies.log"'
 check "SetStatus was refused"                          '! grep -q "SetStatus" "$T/curl-bodies.log"'
-check "a person outside the batch was refused"         '! grep -q "\"userid\":999" "$T/curl-bodies.log"'
+check "a person outside the batch was refused"         'grep -q "refused Send: person not in this batch" "$T/state/driver.log" && ! grep -q "\"userid\":999" "$T/curl-bodies.log"'
 check "another offer id was replaced by this one"      '! grep -q "\"msgid\":1[,}]" "$T/curl-bodies.log" && ! grep -q "\"auto\"" "$T/curl-bodies.log"'
 check "each person in the batch got a message"       'grep -q "\"action\":\"Send\",\"msgid\":500,\"userid\":21," "$T/curl-bodies.log" && grep -q "\"action\":\"Send\",\"msgid\":500,\"userid\":22," "$T/curl-bodies.log"'
 check "nobody got a second message in one cycle"       '[ "$(grep -c "\"action\":\"Send\",\"msgid\":500,\"userid\":21," "$T/curl-bodies.log")" = 1 ] && ! grep -q "One more thing" "$T/curl-bodies.log"'
