@@ -57,3 +57,26 @@ func TestRasterizeWKT_LiveSampleShrinksByAnOrderOfMagnitude(t *testing.T) {
 		t.Errorf("expected >=10x reduction, got %d -> %d", len(wkt), len(out))
 	}
 }
+
+func TestRasterizeWKT_RefusesTooManyVertices(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("POLYGON((0 0")
+	for i := 1; i <= maxRasterizeVertices; i++ {
+		b.WriteString(",0.001 0.001")
+	}
+	b.WriteString(",0 0))")
+	if _, err := rasterizeWKT(b.String()); err == nil {
+		t.Error("a polygon with too many vertices was accepted")
+	}
+}
+
+func TestRasterizeWKT_RefusesTallSliverAndOutOfRange(t *testing.T) {
+	for _, wkt := range []string{
+		"POLYGON((0 0,0.0002 0,0.0002 13,0 13,0 0))",
+		"POLYGON((0 0,1 0,1 91,0 91,0 0))",
+	} {
+		if _, err := rasterizeWKT(wkt); err == nil {
+			t.Errorf("accepted %s", wkt)
+		}
+	}
+}
