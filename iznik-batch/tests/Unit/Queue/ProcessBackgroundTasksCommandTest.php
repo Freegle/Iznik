@@ -2665,6 +2665,16 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         $this->assertSame([['MergeReferMail', config('freegle.mail.support_addr')]], $ask([$other->id], $asker->id));
     }
 
+    // A moderator may not merge an account that has more access than they do.
+    public function test_support_is_asked_when_an_account_outranks_the_volunteer(): void
+    {
+        [, $asker, $other, , $ask] = $this->offerToAskAbout();
+        DB::table('users')->where('id', $other->id)->update(['bouncing' => 1]);
+        DB::table('users')->where('id', $asker->id)->update(['systemrole' => User::SYSTEMROLE_SUPPORT]);
+
+        $this->assertSame([['MergeReferMail', config('freegle.mail.support_addr')]], $ask([$other->id], $asker->id));
+    }
+
     public function test_a_volunteer_with_support_access_is_asked_whatever_they_moderate(): void
     {
         [, $asker, $other, $offerer, $ask] = $this->offerToAskAbout(['systemrole' => User::SYSTEMROLE_SUPPORT]);

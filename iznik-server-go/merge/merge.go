@@ -378,10 +378,13 @@ func CreateMerge(c *fiber.Ctx) error {
 // closeReferred closes every offer for this pair that waits for a volunteer, because one has now said
 // what to do about the pair. Nothing else would settle such an offer once the pair is off the list.
 func closeReferred(db *gorm.DB, user1, user2 uint64) *gorm.DB {
+	return referredOffers(db, user1, user2).Update("rejected", gorm.Expr("NOW()"))
+}
+
+func referredOffers(db *gorm.DB, user1, user2 uint64) *gorm.DB {
 	return db.Table("merges").
 		Where("referred IS NOT NULL AND accepted IS NULL AND rejected IS NULL").
-		Where("(user1 = ? AND user2 = ?) OR (user1 = ? AND user2 = ?)", user1, user2, user2, user1).
-		Update("rejected", gorm.Expr("NOW()"))
+		Where("(user1 = ? AND user2 = ?) OR (user1 = ? AND user2 = ?)", user1, user2, user2, user1)
 }
 
 // dealtWith takes a pair off the Related Members list.
@@ -819,11 +822,20 @@ func DeleteMerge(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid parameters")
 	}
 
-	// Ignoring a pair keeps the two accounts separate.
+	db := database.DBConn
+
+	// Ignoring a pair that waits for a decision is a decision, to keep them separate. Hiding the pair without
+	// closing the offer would leave it with nobody able to settle it.
 	if user.MayMergeAccounts(myid, req.User1, req.User2) {
-		closeReferred(database.DBConn, req.User1, req.User2)
+		closeReferred(db, req.User1, req.User2)
+	} else {
+		var waiting int64
+		referredOffers(db, req.User1, req.User2).Count(&waiting)
+		if waiting > 0 {
+			return fiber.NewError(fiber.StatusForbidden, user.MayNotMergeMessage(myid))
+		}
 	}
-	dealtWith(database.DBConn, req.User1, req.User2)
+	dealtWith(db, req.User1, req.User2)
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 }

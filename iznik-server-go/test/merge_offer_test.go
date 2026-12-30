@@ -859,25 +859,27 @@ func TestRelatedMembersShowsSupportEveryPairThatWaits(t *testing.T) {
 // left open with nobody able to see it.
 func TestMergeOfferThatWaitsIsClosedByIgnoreOrByAskingAgain(t *testing.T) {
 	db := database.DBConn
-	send := func(method string, token string, a, b uint64) {
+	send := func(method string, token string, a, b uint64, want int) {
 		req := httptest.NewRequest(method, "/api/merge?jwt="+token, strings.NewReader(fmt.Sprintf(`{"user1":%d,"user2":%d,"email":false}`, b, a)))
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := getApp().Test(req, 60000)
 		assert.NoError(t, err)
-		assert.Equal(t, 200, resp.StatusCode)
+		assert.Equal(t, want, resp.StatusCode)
 	}
 
 	id, _, a, b, _, token := referredOffer(t, "OfferIgnore")
 	elsewhere := CreateTestUser(t, uniquePrefix("OfferIgnoreE"), utils.SYSTEMROLE_MODERATOR)
 	CreateTestMembership(t, elsewhere, CreateTestGroup(t, uniquePrefix("OfferIgnoreG")), utils.ROLE_OWNER)
 	_, elsewhereToken := CreateTestSession(t, elsewhere)
-	send("DELETE", elsewhereToken, a, b)
+	send("DELETE", elsewhereToken, a, b, 403)
 	assert.Nil(t, readOffer(id).Rejected, "not by a moderator who may not merge them")
-	send("DELETE", token, a, b)
+	_, p := pairOf(relatedList(t, token), a, b)
+	assert.NotNil(t, p, "and it is still there for those who may")
+	send("DELETE", token, a, b, 200)
 	assert.NotNil(t, readOffer(id).Rejected)
 
 	id, _, a, b, _, token = referredOffer(t, "OfferAgain")
-	send("PUT", token, a, b)
+	send("PUT", token, a, b, 200)
 	assert.NotNil(t, readOffer(id).Rejected)
 	var open int64
 	db.Table("merges").Where("user1 = ? AND user2 = ? AND rejected IS NULL AND accepted IS NULL", b, a).Count(&open)

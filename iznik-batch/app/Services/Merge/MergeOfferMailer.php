@@ -136,7 +136,7 @@ class MergeOfferMailer
         $cannotEmail = array_filter($accounts, fn (User $u) => (int) $u->id !== $askerId && $this->cannotEmail($u));
 
         $volunteer = User::find((int) $offer->offeredby);
-        $canAsk = $volunteer && $volunteer->deleted === null && !$this->cannotEmail($volunteer) && $this->mayMerge($volunteer, $offer);
+        $canAsk = $volunteer && $volunteer->deleted === null && !$this->cannotEmail($volunteer) && $this->mayMerge($volunteer, $accounts);
         $to = $canAsk ? $volunteer->email_preferred : config('freegle.mail.support_addr');
 
         $spooler->spool(new MergeReferMail(
@@ -149,12 +149,21 @@ class MergeOfferMailer
     }
 
     /**
-     * Whether this volunteer may still merge the two accounts, and so sees them in Related Members: they
-     * have Support access, or run a community that each account is on. The API decides for certain
-     * (user.MayMergeAccounts).
+     * Whether this volunteer may still merge the two accounts, and so sees them in Related Members: neither
+     * account has more access than they do, and they have Support access or run a community that each
+     * account is on. The API decides for certain (user.MayMergeAccounts).
+     *
+     * @param array<User> $accounts
      */
-    private function mayMerge(User $volunteer, object $offer): bool
+    private function mayMerge(User $volunteer, array $accounts): bool
     {
+        $access = [User::SYSTEMROLE_USER, User::SYSTEMROLE_MODERATOR, User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN];
+        $level = fn (User $u) => (int) array_search($u->systemrole, $access, true);
+
+        if (max(array_map($level, $accounts)) > $level($volunteer)) {
+            return false;
+        }
+
         if (in_array($volunteer->systemrole, [User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN], true)) {
             return true;
         }
@@ -164,7 +173,7 @@ class MergeOfferMailer
                 ->join('memberships as theirs', 'theirs.groupid', '=', 'mine.groupid')
                 ->where('mine.userid', $volunteer->id)
                 ->whereIn('mine.role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
-                ->whereIn('theirs.userid', [$offer->user1, $offer->user2])
+                ->whereIn('theirs.userid', array_column($accounts, 'id'))
                 ->distinct()
                 ->count('theirs.userid') === 2;
     }
