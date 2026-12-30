@@ -117,8 +117,10 @@ const (
 	maxLogLineBytes  = 192 * 1024
 )
 
-// truncateString truncates a string to maxStringLength characters.
+// truncateString truncates a string to maxStringLength characters. Secrets are taken out
+// first, so a cut through the middle of one cannot leave part of it behind.
 func truncateString(s string) string {
+	s = RedactSecrets(s)
 	if len(s) <= maxStringLength {
 		return s
 	}
@@ -136,6 +138,7 @@ const redactedValue = "[redacted]"
 // in a login response is dropped whole.
 var sensitiveFields = map[string]bool{
 	"password":          true,
+	"newpassword":       true,
 	"applecredentials":  true,
 	"authorizationcode": true,
 	"identitytoken":     true,
@@ -376,6 +379,9 @@ func (l *LokiClient) LogApiRequestFull(version, method, endpoint string, statusC
 		for k, v := range queryParams {
 			if isSensitiveField(k) {
 				truncatedParams[k] = redactedValue
+			} else if k == "url" {
+				// A tracked link's destination, base64-encoded: log it readable and clean.
+				truncatedParams[k] = truncateString(RedactEncodedURL(v))
 			} else {
 				truncatedParams[k] = truncateString(v)
 			}
@@ -594,10 +600,11 @@ func (l *LokiClient) log(labels map[string]string, logLine string) {
 	timestamp := now.Format(time.RFC3339Nano)
 	dateStr := now.Format("2006-01-02")
 
+	// Every line, whoever built it, is cleaned of login keys and other secrets here.
 	entry := lokiJsonLogEntry{
 		Timestamp: timestamp,
 		Labels:    labels,
-		Message:   json.RawMessage(logLine),
+		Message:   json.RawMessage(RedactSecrets(logLine)),
 	}
 
 	jsonBytes, err := json.Marshal(entry)
