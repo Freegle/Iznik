@@ -23,39 +23,30 @@ Every question carries a recommended answer. Saying "go with the recommended ans
 candidate settles them and makes it ready, as happened for the split of posts with several items
 on 2026-11-07.
 
-Suggested order, from the 2026-12-09 review:
+Suggested order, from the 2026-12-09 review, less what has been built or closed since:
 
 | # | Candidate | What it needs before it starts | PRs |
 |---|-----------|--------------------------------|-----|
-| 1 | [Deep review](deep-code-review.md), task 1: the 13 fixes decided on 2026-11-29 (#2101 items 22 to 24, 27 to 30, 32 to 37). In #2143 | Nothing. Each fix was decided on the issue | 1 |
-| 2 | [Every Go API route says who may call it](api-access-matrix.md) | 4 questions | 4 |
-| 3 | [What V1 did that V2 does not](v1-parity-audit.md) | 3 questions | 4 |
-| 4 | [Rehearse server maintenance and deploys](maintenance-rehearsal-rig.md) | 2 questions | 3 or 4 |
-| 5 | [Simulate a month of mail](mail-delivery-simulator.md) | 5 questions. The first defines what correct means, and task 1 waits on it | 2 to 4 |
-| 6 | [Tests for the Laravel code that has none](laravel-coverage-sweep.md) | 3 questions | 4 |
-| 7 | [A renamed field or a changed rule fails a test on the other side](cross-stack-contracts.md) | 4 questions | 3 |
-| 8 | [Clear the performance backlog](perf-backlog-sweep.md) | 4 questions | 4 |
-| 9 | [Every browser and app error in Sentry](client-sentry-burn-down.md) | 5 questions, and an export of the open issues | 3 or 4 |
-| 10 | [Routing memory](routing-memory.md), task 4 (the smaller grid and edge index) | #2138 reviewed, a busy-hour measurement on the data node, 5 questions | 1 |
+| 1 | [Every Go API route says who may call it](api-access-matrix.md) | 4 questions | 4 |
+| 2 | [Tests for the Laravel code that has none](laravel-coverage-sweep.md) | 3 questions | 4 |
+| 3 | [Clear the performance backlog](perf-backlog-sweep.md) | 4 questions | 4 |
+| 4 | [Every browser and app error in Sentry](client-sentry-burn-down.md) | 5 questions, and an export of the open issues | 3 or 4 |
+| 5 | [Routing memory](routing-memory.md), task 4 (the smaller grid and edge index) | A busy-hour measurement on the data node, 5 questions | 1 |
 
-The rest of the deep review (the round 1 bugs that still have no test) waits on the 22 decisions
-listed in #2131 to #2136.
+What is left of the deep review is the round 1 bugs that still have no test. The 22 decisions listed in
+#2131 to #2136 were made and built before those merged.
 
 ## Index
 
 | Candidate | Status | Open questions | PRs | Parallel tracks | Last reviewed |
 |-----------|--------|----------------|-----|-----------------|---------------|
-| [Deep code review, every finding proved by a test](deep-code-review.md) | running (#2131 to #2136 open; round 3 task 1 is #2143) | 7 | 6 | 2 (A: 1, 2, 4, B: 3) | 2026-12-09 |
-| [Shrink the routing server's memory](routing-memory.md) | running (#2137 to #2140 open) | 5 | 8 (4 open) | 3 (A: 1, B: 2, 4-8, C: 3) | 2026-12-09 |
+| [Deep code review, every finding proved by a test](deep-code-review.md) | running (#2131 to #2136 and #2143 merged) | 7 | 6 | 2 (A: 1, 2, 4, B: 3) | 2026-12-09 |
+| [Shrink the routing server's memory](routing-memory.md) | running (#2137 to #2140 merged) | 5 | 8 (4 merged) | 3 (A: 1, B: 2, 4-8, C: 3) | 2026-12-09 |
 | [Make the code run on PostgreSQL as well as MySQL](postgresql-migration.md) | running (#2053 open, conflicts with master) | 7 | 1, plus 1 for the benchmark | 3 (A: 1, B: 2, C: 3) | 2026-12-09 |
-| [A Discourse reply bot and suggested replies in ModTools](discourse-reply-bot.md) | running (draft #2049, being reworked) | 9 | 3 after #2049 | 3 (A: 1, B: 2, C: 3) | 2026-12-09 |
+| [A Discourse reply bot and suggested replies in ModTools](discourse-reply-bot.md) | partly built (#2049 merged 25 December, and live) | 9 | 3 after #2049 | 3 (A: 1, B: 2, C: 3) | 2026-12-09 |
 | [Every Go API route says who may call it, and a test proves it](api-access-matrix.md) | draft | 4 | 4 | 3 (A: 1, 4, B: 2, C: 3) | 2026-12-09 |
-| [What V1 did that V2 does not, proved by tests](v1-parity-audit.md) | draft | 3 | 4 | 3 (A: 1-2, B: 3, C: 4) | 2026-12-09 |
-| [Rehearse server maintenance and deploys against a simulated estate](maintenance-rehearsal-rig.md) | draft | 2 | 3, plus an optional fourth | 4 (A: 1, B: 2, C: 3, D: 4) | 2026-12-09 |
-| [Simulate a month of mail to prove nobody is flooded and nothing is lost](mail-delivery-simulator.md) | draft | 5 | 2 to 4 | 2 (A: 1, 3-4, B: 2) | 2026-12-09 |
 | [Tests for the Laravel code that has none, each shown to fail](laravel-coverage-sweep.md) | draft | 3 | 4 | 4 (A: 1, B: 2, C: 3, D: 4) | 2026-12-09 |
-| [A renamed field or a changed rule on one side fails a test on the other](cross-stack-contracts.md) | draft | 4 | 3 | 2 (A: 2-3, B: 1) | 2026-12-09 |
-| [Clear the performance backlog, each fix proved by a count](perf-backlog-sweep.md) | draft | 4 | 4 | 4 (A: 1, B: 2, C: 3, D: 4) | 2026-12-09 |
+| [Clear the performance backlog, each fix proved by a count](perf-backlog-sweep.md) | draft | 4 | 4 | 4 (A: 1, B: 2, C: 3, D: 4) | 2026-12-29 |
 | [Every browser and app error in Sentry is fixed with a test, or shown to be noise](client-sentry-burn-down.md) | draft | 5 | 3 or 4 | 3 (A: 1, B: 2-3, C: 4) | 2026-12-09 |
 | [An accessibility check in CI, and the fixes that make it pass](accessibility-sweep.md) | draft | 4 | 3 or 4 | 4 (A: 1, B: 2, C: 3, D: 4) | 2026-12-09 |
 | [Move the Go services and the batch code onto supported versions](supported-toolchains.md) | draft | 2 | 4 to 6 | 2 (A: 1-3 and 6, B: 4-5) | 2026-12-09 |
@@ -86,6 +77,15 @@ The files are deleted, as `plans/README.md` asks. What each left behind is named
 | Posts of several items become item lists | Built in #2002, merged 2026-11-09. Decisions are now in `docs/developers/reference/auto-split.md` | Off until `AUTOSPLIT_MODE` is set in production: shadow first, then on |
 | Move the archived images off Azure | Built in #2031, merged 2026-11-11 | Every switch is off. The rollout in `docs/ops/runbooks/azure-archive-migration.md` waits on a read-only Azure app registration. `plans/active/2026-11-11-azure-archive-migration.md` tracks it |
 | Support helper runs first on a referral | Built in #1998, reshaped by #2061, #2076 and #2087 | `SUPPORT_FIRST_PASS_ENABLED` is off by default. See `docs/developers/reference/refer-to-support.md` |
+
+## Closed without being built
+
+Edward closed these on 2026-12-28, because the move from V1 is finished. The files are deleted; git keeps them.
+
+- What V1 did that V2 does not (`v1-parity-audit.md`).
+- Rehearse server maintenance and deploys (`maintenance-rehearsal-rig.md`).
+- Simulate a month of mail (`mail-delivery-simulator.md`).
+- A renamed field or a changed rule fails a test on the other side (`cross-stack-contracts.md`).
 
 ## Lifecycle
 
