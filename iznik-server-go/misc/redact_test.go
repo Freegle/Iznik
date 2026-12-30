@@ -162,3 +162,27 @@ func TestLoggedLinesHoldNoSecrets(t *testing.T) {
 		assert.NoError(t, json.Unmarshal([]byte(line), &v), line)
 	}
 }
+
+// A simple timing, since every API request's log line goes through RedactSecrets. The
+// bound is loose so a busy test machine does not fail it; the figures are in the test output.
+func TestRedactSecretsTiming(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		run  func(*testing.B)
+	}{
+		{"no candidate", BenchmarkRedactSecretsNoCandidate},
+		{"with key", BenchmarkRedactSecretsWithKey},
+	} {
+		r := testing.Benchmark(c.run)
+		t.Logf("RedactSecrets %s: %d ns/op, %d allocs/op, %d B/op", c.name, r.NsPerOp(), r.AllocsPerOp(), r.AllocedBytesPerOp())
+		assert.Less(t, r.NsPerOp(), int64(500000), c.name)
+	}
+}
+
+func TestMayHoldSecretParam(t *testing.T) {
+	assert.True(t, mayHoldSecretParam("/x?u=1&k=abc"))
+	assert.True(t, mayHoldSecretParam("x%26K%3Dabc"))
+	assert.True(t, mayHoldSecretParam("x%2526k%253Dabc"))
+	assert.False(t, mayHoldSecretParam("/x?rank=1&walk=2 a=b"))
+	assert.False(t, mayHoldSecretParam("no equals here"))
+}

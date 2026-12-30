@@ -48,30 +48,64 @@ var (
 	redactUnsubscribeRe = regexp.MustCompile(`(unsubscribe-[0-9]+-)[A-Za-z0-9]+(-)`)
 )
 
-// redactHints are the fixed strings at least one of which any secret above contains, so text
-// that holds none of them is returned untouched without running a regular expression.
-var redactHints = []string{"=", "%3D", "%3d", "confirmmail", "update", "unsubscribe-"}
-
-// RedactSecrets returns text with the secrets carried by our own links replaced by
-// [redacted]. Everything else in the text is left as it was. It is safe to run on a JSON
-// line: it never touches a quote or a backslash.
-func RedactSecrets(s string) string {
-	if !mayHoldSecret(s) {
-		return s
-	}
-	s = redactQueryRe.ReplaceAllString(s, "${1}"+redactedValue)
-	s = redactPathRe.ReplaceAllString(s, "${1}"+redactedValue)
-	s = redactUnsubscribeRe.ReplaceAllString(s, "${1}"+redactedValue+"${2}")
-	return s
+// redactParamNames are the query names redactQueryRe matches, lower case.
+var redactParamNames = map[string]bool{
+	"k": true, "jwt": true, "token": true, "persistent": true, "sso": true, "sig": true, "uid": true,
+	"partner": true, "key": true, "edittoken": true, "proof": true, "secret": true, "password": true,
+	"newpassword": true,
 }
 
-func mayHoldSecret(s string) bool {
-	for _, h := range redactHints {
-		if strings.Contains(s, h) {
+// mayHoldSecretParam reports whether any = sign (plain or percent-encoded) in s follows one of
+// redactParamNames, so that text whose = signs are all something else skips the regular
+// expression. It may say yes when the regular expression then finds nothing.
+func mayHoldSecretParam(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '=' && !isEncodedEquals(s[i:]) {
+			continue
+		}
+		end := i
+		start := end
+		for start > 0 && start > end-12 && isNameByte(s[start-1]) {
+			start--
+		}
+		if start < end && redactParamNames[strings.ToLower(s[start:end])] {
 			return true
 		}
 	}
 	return false
+}
+
+// isEncodedEquals reports whether s starts with a percent-encoded = sign, encoded once or more.
+func isEncodedEquals(s string) bool {
+	if len(s) < 3 || s[0] != '%' {
+		return false
+	}
+	s = s[1:]
+	for strings.HasPrefix(s, "25") {
+		s = s[2:]
+	}
+	return len(s) >= 2 && s[0] == '3' && (s[1] == 'D' || s[1] == 'd')
+}
+
+func isNameByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+// RedactSecrets returns text with the secrets carried by our own links replaced by
+// [redacted]. Everything else in the text is left as it was. It is safe to run on a JSON
+// line: it never touches a quote or a backslash. Each pattern only runs when the text holds
+// a fixed string that pattern needs, so most text is returned after a few substring checks.
+func RedactSecrets(s string) string {
+	if mayHoldSecretParam(s) {
+		s = redactQueryRe.ReplaceAllString(s, "${1}"+redactedValue)
+	}
+	if strings.Contains(s, "confirmmail") || strings.Contains(s, "update") {
+		s = redactPathRe.ReplaceAllString(s, "${1}"+redactedValue)
+	}
+	if strings.Contains(s, "unsubscribe-") {
+		s = redactUnsubscribeRe.ReplaceAllString(s, "${1}"+redactedValue+"${2}")
+	}
+	return s
 }
 
 // RedactEncodedURL cleans the destination of a tracked link, which arrives base64-encoded
