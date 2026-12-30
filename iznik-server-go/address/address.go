@@ -223,18 +223,23 @@ func GetAddress(c *fiber.Ctx) error {
 	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
 
 	if err == nil {
-		// We have to check that the address is referenced by a chat message in a chat to which we have access, or
-		// which we own, or where we are a moderator of the group associated with the chat, or if we have Support/Admin rights.
+		// An address is for its owner, for the people in a chat it was shared in, and for moderators who
+		// may see that chat (user.ModMaySeeChatSQL, which lets Admin and Support see any).
 		db := database.DBConn
+		modSQL, modArgs := user.ModMaySeeChatSQL(myid)
+		shared := "EXISTS (SELECT 1 FROM chat_messages cm INNER JOIN chat_rooms cr ON cr.id = cm.chatid " +
+			"WHERE cm.type = ? AND cm.message = ? AND (cr.user1 = ? OR cr.user2 = ? OR " + modSQL + "))"
+		where := "users_addresses.id = ? AND (users_addresses.userid = ? OR " + shared + ")"
+		args := append([]interface{}{id, myid, utils.CHAT_MESSAGE_ADDRESS, strconv.FormatUint(id, 10), myid, myid}, modArgs...)
+		if user.IsAdminOrSupport(myid) {
+			where, args = "users_addresses.id = ?", []interface{}{id}
+		}
 		db.Table("users_addresses").
 			Select("users_addresses.id, users_addresses.userid, instructions,"+
 				"COALESCE(users_addresses.lat, locations.lat) AS lat, "+
 				"COALESCE(users_addresses.lng, locations.lng) AS lng, "+
 				"locations.name AS postcode, "+
 				"posttown,dependentlocality,doubledependentlocality,thoroughfaredescriptor,dependentthoroughfaredescriptor,buildingname,paf_addresses.buildingnumber,subbuildingname,pobox,departmentname,organisationname").
-			Joins("LEFT JOIN chat_rooms ON chat_rooms.user1 = ? OR chat_rooms.user2 = ?", myid, myid).
-			Joins("LEFT JOIN chat_messages ON chat_messages.chatid = chat_rooms.id").
-			Joins("LEFT JOIN users ON users.id = ?", myid).
 			Joins("INNER JOIN paf_addresses ON paf_addresses.id = users_addresses.pafid").
 			Joins("INNER JOIN locations ON locations.id = paf_addresses.postcodeid").
 			Joins("LEFT JOIN paf_posttown ON paf_posttown.id = paf_addresses.posttownid").
@@ -247,12 +252,7 @@ func GetAddress(c *fiber.Ctx) error {
 			Joins("LEFT JOIN paf_pobox ON paf_pobox.id = paf_addresses.poboxid").
 			Joins("LEFT JOIN paf_departmentname ON paf_departmentname.id = paf_addresses.departmentnameid").
 			Joins("LEFT JOIN paf_organisationname ON paf_organisationname.id = paf_addresses.organisationnameid").
-			// SECURITY: access is granted to the address owner, to a party the address was
-			// shared with in a chat, or to a platform (system-role) moderator/support/admin.
-			// The previous per-group membership join was gameable (create a User2Mod chat to a
-			// group you moderate to unlock any address) and is replaced by the system-role test.
-			Where("users_addresses.id = ? AND (users_addresses.userid = ? OR (chat_messages.type = ? AND chat_messages.message = ?) OR users.systemrole IN (?, ?, ?))",
-				id, myid, utils.CHAT_MESSAGE_ADDRESS, id, utils.SYSTEMROLE_MODERATOR, utils.SYSTEMROLE_ADMIN, utils.SYSTEMROLE_SUPPORT).
+			Where(where, args...).
 			Limit(1).
 			Scan(&r)
 
