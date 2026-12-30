@@ -75,7 +75,7 @@ func setupTnPatchLocationMessage(t *testing.T, prefix string) (msgID uint64, tnp
 	tnpostid = fmt.Sprintf("tn-patchloc-%s", prefix)
 	db.Exec("UPDATE messages SET tnpostid = ? WHERE id = ?", tnpostid, msgID)
 
-	key = insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key = insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 
 	return msgID, tnpostid, key, tnuserid
 }
@@ -84,7 +84,7 @@ func setupTnPatchLocationMessage(t *testing.T, prefix string) (msgID uint64, tnp
 // same request shape a TN client uses.
 func patchTnMessage(t *testing.T, tnpostid, key, prefix string, tnuserid uint64, body map[string]interface{}) *http.Response {
 	bodyBytes, _ := json.Marshal(body)
-	url := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=%d&email=%s@tn.com", tnpostid, key, tnuserid, prefix+"_owner")
+	url := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=%d&email=%s@user.trashnothing.com", tnpostid, key, tnuserid, prefix+"_owner")
 	req := httptest.NewRequest("PATCH", url, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)

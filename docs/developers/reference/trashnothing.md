@@ -83,8 +83,12 @@ since TN subscribes members from theirs: a signed mail from anywhere else stamps
 unchanged, and if another account holds it the new account goes without. Whether TN sends the header
 on Subscribe mail needs checking on production: it was measured on posts only.
 
-**Partner calls** (`PUT` and `DELETE /memberships`, the message actions) on TN's domain must name a
-`tnuserid`, and a TN address alone answers 400. A call naming one resolves only to the account
+**Partner calls that change something** (`PUT` and `DELETE /memberships`, the message actions)
+pass `user.PartnerMayActFor` first. A key with no domain only reads, only TN's key may name a
+`tnuserid` (any other answers 403), and an address must be on the key's own domain. Reads
+(`/changes`, `/user/:id`, `/message/:id`, `/group/:id`) work for every key, and a partner call is
+never given a new password. On TN's domain a call must name a `tnuserid`, and a TN address alone
+answers 400. A call naming one resolves only to the account
 holding it (`FindTNCandidates`). If an address it gave is on another account, `HealTNDivergence`
 moves that one address to the member and reports the move to Sentry. The other account is never
 merged and never given the id, because nothing proves it is this member's, whatever it holds.

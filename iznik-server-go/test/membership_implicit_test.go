@@ -97,9 +97,9 @@ func TestPartnerJoinClearsATrashNothingImplicitMembership(t *testing.T) {
 
 	db.Exec("UPDATE users SET tnuserid = NULL WHERE tnuserid = ?", 12346)
 	db.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", 12346, userID)
-	key := insertTestPartnerKey(t, prefix, "test.com")
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
 
-	url := fmt.Sprintf("/api/memberships?partner=%s&tnuserid=12346&email=%s@test.com&groupid=%d", key, prefix, groupID)
+	url := fmt.Sprintf("/api/memberships?partner=%s&tnuserid=12346&email=%s@user.trashnothing.com&groupid=%d", key, prefix, groupID)
 	resp, err := getApp().Test(httptest.NewRequest("PUT", url, nil), -1)
 	assert.NoError(t, err)
 	assert.Equal(t, 200, resp.StatusCode)

@@ -1550,16 +1550,8 @@ func putMembershipsPartner(c *fiber.Ctx, db *gorm.DB, partnerKey string) error {
 	tnuseridStr := c.Query("tnuserid", "0")
 	tnuserid, _ := strconv.ParseUint(tnuseridStr, 10, 64)
 
-	// Validate email domain matches partner domain.
-	if email != "" && domain != "" {
-		parts := strings.SplitN(email, "@", 2)
-		if len(parts) == 2 && !strings.EqualFold(parts[1], domain) {
-			return fiber.NewError(fiber.StatusForbidden, "Email domain does not match partner domain")
-		}
-	}
-
-	if user.NeedsTNId(domain, tnuserid, email) {
-		return fiber.NewError(fiber.StatusBadRequest, "tnuserid is required")
+	if err := user.PartnerMayActFor(domain, tnuserid, email); err != nil {
+		return err
 	}
 
 	// Check the group exists.
@@ -1890,16 +1882,8 @@ func deleteMembershipsPartner(c *fiber.Ctx, db *gorm.DB, partnerKey string) erro
 	tnuseridStr := c.Query("tnuserid", "0")
 	tnuserid, _ := strconv.ParseUint(tnuseridStr, 10, 64)
 
-	// Validate email domain matches partner domain.
-	if email != "" && domain != "" {
-		parts := strings.SplitN(email, "@", 2)
-		if len(parts) == 2 && !strings.EqualFold(parts[1], domain) {
-			return fiber.NewError(fiber.StatusForbidden, "Email domain does not match partner domain")
-		}
-	}
-
-	if user.NeedsTNId(domain, tnuserid, email) {
-		return fiber.NewError(fiber.StatusBadRequest, "tnuserid is required")
+	if err := user.PartnerMayActFor(domain, tnuserid, email); err != nil {
+		return err
 	}
 
 	// Find the user - dealing with any divergence first, same as the add path,

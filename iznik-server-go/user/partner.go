@@ -10,6 +10,7 @@ import (
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/emailhygiene"
+	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -182,6 +183,32 @@ func TNIdOf(db *gorm.DB, userid uint64) uint64 {
 // id and are matched on the address.
 func NeedsTNId(domain string, tnuserid uint64, email string) bool {
 	return strings.EqualFold(domain, tnPartnerDomain) && tnuserid == 0 && email != ""
+}
+
+// PartnerMayActFor checks whom a partner call names, before anything is looked up or changed. A key
+// with no domain only reads. Only TrashNothing's key may name a member by TN user id, and an address
+// must be on the key's own domain. Every partner route that changes something calls this.
+func PartnerMayActFor(domain string, tnuserid uint64, email string) error {
+	if domain == "" {
+		return fiber.NewError(fiber.StatusForbidden, "This partner key may only read")
+	}
+
+	if tnuserid != 0 && !strings.EqualFold(domain, tnPartnerDomain) {
+		return fiber.NewError(fiber.StatusForbidden, "Only TrashNothing may name a tnuserid")
+	}
+
+	if email != "" {
+		at := strings.LastIndex(email, "@")
+		if at < 0 || !strings.EqualFold(email[at+1:], domain) {
+			return fiber.NewError(fiber.StatusForbidden, "Email domain does not match partner domain")
+		}
+	}
+
+	if NeedsTNId(domain, tnuserid, email) {
+		return fiber.NewError(fiber.StatusBadRequest, "tnuserid is required")
+	}
+
+	return nil
 }
 
 // holderOf returns the account holding an address, or 0. A deleted account counts: it proves no

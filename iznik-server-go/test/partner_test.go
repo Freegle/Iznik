@@ -146,14 +146,14 @@ func TestPartnerPromiseActsOnATNPostOnAnAccountWithNoTNId(t *testing.T) {
 
 	partnerKey := prefix + "_key"
 	db.Exec("INSERT INTO partners_keys (partner, `key`, domain) VALUES (?, ?, ?)",
-		prefix+"_partner", partnerKey, "test.com")
+		prefix+"_partner", partnerKey, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	tnTwin := CreateTestUser(t, prefix+"_tn", utils.SYSTEMROLE_USER)
 	emailTwin := CreateTestUser(t, prefix+"_em", utils.SYSTEMROLE_USER)
 	db.Exec("UPDATE users SET tnuserid = NULL WHERE tnuserid = ?", 66667)
 	db.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", 66667, tnTwin)
-	email := prefix + "-g2@test.com"
+	email := prefix + "-g2@user.trashnothing.com"
 	db.Exec("INSERT INTO users_emails (userid, email, preferred, added) VALUES (?, ?, 1, NOW())", emailTwin, email)
 
 	groupID := CreateTestGroup(t, prefix)
@@ -223,7 +223,7 @@ func TestPartnerPromiseActsOnATNPostOnAnotherAccountWithNoTNId(t *testing.T) {
 
 	partnerKey := prefix + "_key"
 	db.Exec("INSERT INTO partners_keys (partner, `key`, domain) VALUES (?, ?, ?)",
-		prefix+"_partner", partnerKey, "test.com")
+		prefix+"_partner", partnerKey, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	// The account TN's identifiers resolve to: it holds BOTH the tnuserid stamp
@@ -231,12 +231,12 @@ func TestPartnerPromiseActsOnATNPostOnAnotherAccountWithNoTNId(t *testing.T) {
 	stamped := CreateTestUser(t, prefix+"_stamped", utils.SYSTEMROLE_USER)
 	db.Exec("UPDATE users SET tnuserid = NULL WHERE tnuserid = ?", 66670)
 	db.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", 66670, stamped)
-	sentAlias := prefix + "-g4707@test.com"
+	sentAlias := prefix + "-g4707@user.trashnothing.com"
 	db.Exec("INSERT INTO users_emails (userid, email, preferred, added) VALUES (?, ?, 1, NOW())", stamped, sentAlias)
 
 	// An account with no TN id that owns the post TN is acting on.
 	sibling := CreateTestUser(t, prefix+"_sibling", utils.SYSTEMROLE_USER)
-	siblingAlias := "other" + prefix + "-g1586@test.com"
+	siblingAlias := "other" + prefix + "-g1586@user.trashnothing.com"
 	db.Exec("INSERT INTO users_emails (userid, email, preferred, added) VALUES (?, ?, 1, NOW())", sibling, siblingAlias)
 
 	groupID := CreateTestGroup(t, prefix)
@@ -378,14 +378,14 @@ func isMember(userid, groupID uint64) bool {
 func TestPartnerJoinMovesAliasHeldByAnotherTNMember(t *testing.T) {
 	prefix := uniquePrefix("partner_move")
 	db := database.DBConn
-	key := insertTestPartnerKey(t, prefix, "test.com")
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
 	reports := recordTNAliasReports(t)
 
 	member := CreateTestUser(t, prefix+"_m", utils.SYSTEMROLE_USER)
 	holder := CreateTestUser(t, prefix+"_h", utils.SYSTEMROLE_USER)
 	stampTN(member, 66701)
 	stampTN(holder, 66702)
-	alias := prefix + "-g7@test.com"
+	alias := prefix + "-g7@user.trashnothing.com"
 	giveTNAddress(holder, alias)
 	groupID := CreateTestGroup(t, prefix)
 
@@ -437,13 +437,13 @@ func TestPartnerJoinNeverMergesAnAccountWithNoTNId(t *testing.T) {
 func TestPartnerJoinGivesAnUnknownTNMemberTheirOwnAccount(t *testing.T) {
 	prefix := uniquePrefix("partner_unknown")
 	db := database.DBConn
-	key := insertTestPartnerKey(t, prefix, "test.com")
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
 	reports := recordTNAliasReports(t)
 
 	holder := CreateTestUser(t, prefix+"_h", utils.SYSTEMROLE_USER)
 	stampTN(holder, 66705)
 	db.Exec("UPDATE users SET tnuserid = NULL WHERE tnuserid = ?", 66706)
-	alias := prefix + "-g7@test.com"
+	alias := prefix + "-g7@user.trashnothing.com"
 	giveTNAddress(holder, alias)
 	groupID := CreateTestGroup(t, prefix)
 
@@ -465,12 +465,12 @@ func TestPartnerJoinGivesAnUnknownTNMemberTheirOwnAccount(t *testing.T) {
 func TestPartnerLeaveByAnUnknownTNMemberRemovesNobody(t *testing.T) {
 	prefix := uniquePrefix("partner_leave")
 	db := database.DBConn
-	key := insertTestPartnerKey(t, prefix, "test.com")
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
 
 	holder := CreateTestUser(t, prefix+"_h", utils.SYSTEMROLE_USER)
 	stampTN(holder, 66712)
 	db.Exec("UPDATE users SET tnuserid = NULL WHERE tnuserid = ?", 66713)
-	alias := prefix + "-g7@test.com"
+	alias := prefix + "-g7@user.trashnothing.com"
 	giveTNAddress(holder, alias)
 	groupID := CreateTestGroup(t, prefix)
 	require.Equal(t, 200, partnerJoin(t, key, 66712, alias, groupID))
@@ -508,13 +508,13 @@ func TestPartnerCallWithoutTNIdMovesNothing(t *testing.T) {
 func TestPartnerPromiseReachesAPostAfterItsAliasMoved(t *testing.T) {
 	prefix := uniquePrefix("partner_moved_post")
 	db := database.DBConn
-	key := insertTestPartnerKey(t, prefix, "test.com")
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
 	recordTNAliasReports(t)
 
 	member := CreateTestUser(t, prefix+"_m", utils.SYSTEMROLE_USER)
 	holder := CreateTestUser(t, prefix+"_h", utils.SYSTEMROLE_USER)
 	stampTN(member, 66708)
-	alias := prefix + "-g7@test.com"
+	alias := prefix + "-g7@user.trashnothing.com"
 	giveTNAddress(holder, alias)
 	groupID := CreateTestGroup(t, prefix)
 
@@ -541,14 +541,14 @@ func TestPartnerPromiseReachesAPostAfterItsAliasMoved(t *testing.T) {
 func TestPartnerActionNeedsACopyOnTheMembersAccountToActOnAPostWithNoTNId(t *testing.T) {
 	prefix := uniquePrefix("partner_untied")
 	db := database.DBConn
-	key := insertTestPartnerKey(t, prefix, "test.com")
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
 
 	member := CreateTestUser(t, prefix+"_m", utils.SYSTEMROLE_USER)
 	other := CreateTestUser(t, prefix+"_o", utils.SYSTEMROLE_USER)
 	stampTN(member, 66721)
-	alias := prefix + "-g7@test.com"
+	alias := prefix + "-g7@user.trashnothing.com"
 	giveTNAddress(member, alias)
-	giveTNAddress(other, "other"+prefix+"-g7@test.com")
+	giveTNAddress(other, "other"+prefix+"-g7@user.trashnothing.com")
 	groupID := CreateTestGroup(t, prefix)
 
 	msgID := CreateTestMessage(t, other, groupID, prefix+" subject", 51.5, -0.1)
@@ -586,14 +586,14 @@ func TestPartnerActionNeedsACopyOnTheMembersAccountToActOnAPostWithNoTNId(t *tes
 func TestPartnerPromiseDoesNotReachAPostOnAnotherTNMembersAccount(t *testing.T) {
 	prefix := uniquePrefix("partner_othermember")
 	db := database.DBConn
-	key := insertTestPartnerKey(t, prefix, "test.com")
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
 	recordTNAliasReports(t)
 
 	member := CreateTestUser(t, prefix+"_s", utils.SYSTEMROLE_USER)
 	other := CreateTestUser(t, prefix+"_o", utils.SYSTEMROLE_USER)
 	stampTN(member, 66710)
 	stampTN(other, 66711)
-	alias := prefix + "-g4707@test.com"
+	alias := prefix + "-g4707@user.trashnothing.com"
 	giveTNAddress(other, alias)
 	groupID := CreateTestGroup(t, prefix)
 
@@ -679,11 +679,11 @@ func TestFindTNCandidatesNeverPicksAnAccountByAddressForANamedMember(t *testing.
 func TestPartnerJoinNeverStampsAnAccountFoundByItsAddress(t *testing.T) {
 	prefix := uniquePrefix("partner_nostamp")
 	db := database.DBConn
-	key := insertTestPartnerKey(t, prefix, "test.com")
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
 	reports := recordTNAliasReports(t)
 
 	holder := CreateTestUser(t, prefix+"_h", utils.SYSTEMROLE_USER)
-	alias := prefix + "-g7@test.com"
+	alias := prefix + "-g7@user.trashnothing.com"
 	giveTNAddress(holder, alias)
 	db.Exec("UPDATE users SET tnuserid = NULL WHERE tnuserid = ?", 66717)
 	groupID := CreateTestGroup(t, prefix)
@@ -707,11 +707,11 @@ func TestPartnerJoinNeverStampsAnAccountFoundByItsAddress(t *testing.T) {
 func TestPartnerPromiseByAnUnknownTNMemberDoesNotReachAPostOnlyOnAnotherAccount(t *testing.T) {
 	prefix := uniquePrefix("partner_unknown_post")
 	db := database.DBConn
-	key := insertTestPartnerKey(t, prefix, "test.com")
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
 	recordTNAliasReports(t)
 
 	holder := CreateTestUser(t, prefix+"_h", utils.SYSTEMROLE_USER)
-	alias := prefix + "-g7@test.com"
+	alias := prefix + "-g7@user.trashnothing.com"
 	giveTNAddress(holder, alias)
 	db.Exec("UPDATE users SET tnuserid = NULL WHERE tnuserid = ?", 66718)
 	groupID := CreateTestGroup(t, prefix)
@@ -784,13 +784,13 @@ func TestPartnerKeyAloneActsOnATNPostWithNoAddress(t *testing.T) {
 // forgotten, so the address goes to the member TN named. It used to be silently dropped.
 func TestPartnerJoinTakesAnAddressFromADeletedAccount(t *testing.T) {
 	prefix := uniquePrefix("partner_deleted")
-	key := insertTestPartnerKey(t, prefix, "test.com")
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
 	reports := recordTNAliasReports(t)
 
 	member := CreateTestUser(t, prefix+"_m", utils.SYSTEMROLE_USER)
 	stampTN(member, 66721)
 	deleted := CreateDeletedTestUser(t, prefix+"_d")
-	alias := prefix + "-g7@test.com"
+	alias := prefix + "-g7@user.trashnothing.com"
 	giveTNAddress(deleted, alias)
 	groupID := CreateTestGroup(t, prefix)
 
@@ -805,11 +805,11 @@ func TestPartnerJoinTakesAnAddressFromADeletedAccount(t *testing.T) {
 func TestPartnerJoinGivesANewMemberAnAddressHeldByADeletedAccount(t *testing.T) {
 	prefix := uniquePrefix("partner_deleted_new")
 	db := database.DBConn
-	key := insertTestPartnerKey(t, prefix, "test.com")
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
 	recordTNAliasReports(t)
 
 	deleted := CreateDeletedTestUser(t, prefix+"_d")
-	alias := prefix + "-g7@test.com"
+	alias := prefix + "-g7@user.trashnothing.com"
 	giveTNAddress(deleted, alias)
 	db.Exec("UPDATE users SET tnuserid = NULL WHERE tnuserid = ?", 66722)
 	groupID := CreateTestGroup(t, prefix)

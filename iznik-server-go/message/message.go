@@ -4692,7 +4692,9 @@ func JoinAndPostAs(c *fiber.Ctx, caller uint64, author uint64, req PostMessageRe
 	// minting a password here would hand out live credentials to the member's
 	// account - observed doing exactly that on 2026-08-26 (Discourse #6999).
 	// The member already has whatever login they signed up with; leave it be.
-	if hasPassword == 0 && author == caller {
+	//
+	// Never on a partner call: the answer goes to the partner, not to the member.
+	if hasPassword == 0 && author == caller && c.Query("partner") == "" {
 		// New user without a password — generate one and return it.
 		password := utils.RandomHex(8)
 		salt := auth.GetPasswordSalt()
@@ -4768,15 +4770,8 @@ func resolvePartnerAuth(c *fiber.Ctx) (uint64, []uint64, uint64, error) {
 		}
 	}
 
-	if email != "" {
-		parts := strings.SplitN(email, "@", 2)
-		if len(parts) != 2 || parts[1] != domain {
-			return 0, nil, 0, fiber.NewError(fiber.StatusForbidden, "Email domain does not match partner domain")
-		}
-	}
-
-	if user.NeedsTNId(domain, tnuserid, email) {
-		return 0, nil, 0, fiber.NewError(fiber.StatusBadRequest, "tnuserid is required")
+	if err := user.PartnerMayActFor(domain, tnuserid, email); err != nil {
+		return 0, nil, 0, err
 	}
 
 	candidates, err := user.ResolvePartnerActor(db, tnuserid, email)
@@ -6672,15 +6667,8 @@ func PostMessage(c *fiber.Ctx) error {
 			}
 		}
 
-		if email != "" {
-			parts := strings.SplitN(email, "@", 2)
-			if len(parts) != 2 || parts[1] != domain {
-				return fiber.NewError(fiber.StatusForbidden, "Email domain does not match partner domain")
-			}
-		}
-
-		if user.NeedsTNId(domain, tnuserid, email) {
-			return fiber.NewError(fiber.StatusBadRequest, "tnuserid is required")
+		if err := user.PartnerMayActFor(domain, tnuserid, email); err != nil {
+			return err
 		}
 
 		if email == "" && tnuseridStr == "" {

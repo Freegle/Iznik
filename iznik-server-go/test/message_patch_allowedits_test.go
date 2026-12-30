@@ -269,8 +269,8 @@ func partnerEditFixture(t *testing.T, name string) (msgID uint64, ownerToken, ke
 	db.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", tnID, ownerID)
 
 	msgID = CreateTestMessage(t, ownerID, groupID, "OFFER: Mirror "+prefix, 55.0, -1.0)
-	key = insertTestPartnerKeyMsg(t, prefix, "test.com")
-	tnEmail = prefix + "@test.com"
+	key = insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
+	tnEmail = prefix + "@user.trashnothing.com"
 	return
 }
 
