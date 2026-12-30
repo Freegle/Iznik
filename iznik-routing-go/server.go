@@ -12,6 +12,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
+	"github.com/gofiber/fiber/v2/middleware/recover"
 )
 
 // isochroneResponse keeps the "drive" key it always had, so apiv2's decoder
@@ -54,10 +55,7 @@ func handleIsochrone(g *Graph) fiber.Handler {
 		if err != nil || !validLng(lng) {
 			return fiber.NewError(fiber.StatusBadRequest, "lng required")
 		}
-		minutes, _ := strconv.ParseFloat(c.Query("minutes", "15"), 64)
-		if minutes <= 0 || minutes > 120 {
-			minutes = 15
-		}
+		minutes := queryMinutes(c, "minutes", 15, 120)
 		secs := float32(minutes * 60)
 
 		iso := Isochrone(g, lat, lng, secs)
@@ -166,17 +164,8 @@ func handleFairness(g *Graph) fiber.Handler {
 		if err != nil || !validLng(lng) {
 			return fiber.NewError(fiber.StatusBadRequest, "lng required")
 		}
-		minutes, _ := strconv.ParseFloat(c.Query("minutes", "15"), 64)
-		if minutes <= 0 || minutes > 120 {
-			minutes = 15
-		}
-		fairness, _ := strconv.ParseFloat(c.Query("fairness", "0"), 64)
-		if fairness < 0 {
-			fairness = 0
-		}
-		if fairness > 1 {
-			fairness = 1
-		}
+		minutes := queryMinutes(c, "minutes", 15, 120)
+		fairness := parseFloatQuery(c, "fairness", 0, 0, 1)
 
 		// Reach-engine fast path (drive): the label query + table expansion
 		// replaces the bounded full-graph sweep; the quintile weighting and
@@ -203,10 +192,7 @@ func handleFairness(g *Graph) fiber.Handler {
 // clipping HullFreegle's western strip).
 func handleCatchment(g *Graph) fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		minutes, _ := strconv.ParseFloat(c.Query("minutes", "30"), 64)
-		if minutes <= 0 || minutes > 120 {
-			minutes = 30
-		}
+		minutes := queryMinutes(c, "minutes", 30, 120)
 		secs := float32(minutes * 60)
 
 		if gidStr := c.Query("groupid"); gidStr != "" {
@@ -325,10 +311,7 @@ func handleDriveTime(g *Graph) fiber.Handler {
 		// Bounded like every other search here. The ceiling is 120 to match
 		// handleGroupProximity; callers pass the post's own final tick budget, which is
 		// well under that, and the cost scales with it.
-		minutes, _ := strconv.ParseFloat(c.Query("max_minutes", "60"), 64)
-		if minutes <= 0 || minutes > 120 {
-			minutes = 60
-		}
+		minutes := queryMinutes(c, "max_minutes", 60, 120)
 
 		// Reach-engine fast path: exact answer in milliseconds, with road
 		// miles included, when the engine is live (drive mode only).
@@ -368,10 +351,7 @@ func handleGroupExtent(g *Graph) fiber.Handler {
 		if err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "groupid required")
 		}
-		minutes, _ := strconv.ParseFloat(c.Query("max_minutes", "240"), 64)
-		if minutes <= 0 || minutes > 480 {
-			minutes = 240
-		}
+		minutes := queryMinutes(c, "max_minutes", 240, 480)
 
 		seeds, okS := groupSeedNodes(g, gid)
 		if !okS {
@@ -417,10 +397,7 @@ func handleGroupProximity(g *Graph) fiber.Handler {
 		if err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "groupid required")
 		}
-		minutes, _ := strconv.ParseFloat(c.Query("max_minutes", "120"), 64)
-		if minutes <= 0 || minutes > 240 {
-			minutes = 120
-		}
+		minutes := queryMinutes(c, "max_minutes", 120, 240)
 
 		seeds, okS := groupSeedNodes(g, gid)
 		if !okS {
@@ -465,10 +442,7 @@ func handleNearbyFreeglers(g *Graph, spatialURL string) fiber.Handler {
 			return fiber.NewError(fiber.StatusBadRequest, "lat and lng must be numeric")
 		}
 
-		minutes, _ := strconv.ParseFloat(c.Query("minutes", "15"), 64)
-		if minutes <= 0 || minutes > 120 {
-			minutes = 15
-		}
+		minutes := queryMinutes(c, "minutes", 15, 120)
 		empty := fiber.Map{"freeglers": []interface{}{}}
 
 		// Compute the reachable polygon for the given location.
@@ -607,6 +581,10 @@ func newApp(g *Graph, spatialURL string, requireAuth bool) *fiber.App {
 			return json.Marshal(v)
 		},
 	})
+	// A panic in any handler answers 500 and is logged with its stack, rather
+	// than ending the process and both listeners with it. Registered first so
+	// it covers every route below, the /v1 group and its middleware included.
+	app.Use(recover.New(recover.Config{EnableStackTrace: true}))
 	app.Use(cors.New(cors.Config{
 		AllowOrigins: "*",
 		AllowMethods: "GET,OPTIONS",

@@ -515,10 +515,7 @@ func handleRippleSchedule(g *Graph, spatialURL string) fiber.Handler {
 			ticks = 30
 		}
 
-		maxMinutes, _ := strconv.ParseFloat(c.Query("max_minutes", "30"), 64)
-		if maxMinutes <= 0 || maxMinutes > 120 {
-			maxMinutes = 30
-		}
+		maxMinutes := queryMinutes(c, "max_minutes", 30, 120)
 
 		// Cluster-anchor overflow lane params (clusteroverflow.go). Parsed here alongside the
 		// other query params, but acted on only later once capBound and the pool total are
@@ -541,10 +538,7 @@ func handleRippleSchedule(g *Graph, spatialURL string) fiber.Handler {
 		if clusterMaxWedges < 0 {
 			clusterMaxWedges = 0
 		}
-		clusterMaxMinutes, cmmErr := strconv.ParseFloat(c.Query("cluster_max_minutes", "60"), 64)
-		if cmmErr != nil || clusterMaxMinutes <= 0 || clusterMaxMinutes > 180 {
-			clusterMaxMinutes = 60
-		}
+		clusterMaxMinutes := queryMinutes(c, "cluster_max_minutes", 60, 180)
 		if clusterMaxMinutes < maxMinutes {
 			clusterMaxMinutes = maxMinutes // the shell (committed..cluster ceiling) cannot have negative width
 		}

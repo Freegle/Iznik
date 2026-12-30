@@ -31,7 +31,7 @@ func costToTargets(g *Graph, lat, lng float64, targets []NodeID, maxSecs float32
 	out := make(map[NodeID]float32, len(targets))
 	prev := make(map[NodeID]NodeID, 4096)
 	origin := nearestDriveNode(g, lat, lng)
-	if origin == noNode || len(targets) == 0 {
+	if origin == noNode || len(targets) == 0 || !searchLimitOK(maxSecs) {
 		return out, prev
 	}
 	need := make(map[NodeID]bool, len(targets))

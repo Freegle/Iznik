@@ -14,7 +14,7 @@ func TestSnapMembersAndTickGroups(t *testing.T) {
 	g := makeLineGraph(7) // nodes 1..7 west->east, walk times increase with distance
 
 	// Reach everything from the west end so every node has a known walk time.
-	iso := Isochrone(g, float64(g.Nodes[1].Lat), float64(g.Nodes[1].Lng), 1e9)
+	iso := Isochrone(g, float64(g.Nodes[1].Lat), float64(g.Nodes[1].Lng), maxSearchSeconds)
 
 	nearSecs := iso.ReachedNodes[2]
 	farSecs := iso.ReachedNodes[6]
@@ -52,7 +52,7 @@ func TestSnapMembersAndTickGroups(t *testing.T) {
 // crossing) must not appear in the snaps at any budget.
 func TestSnapMembers_UnreachedNodeDropped(t *testing.T) {
 	g := makeLineGraph(7)
-	full := Isochrone(g, float64(g.Nodes[1].Lat), float64(g.Nodes[1].Lng), 1e9).ReachedNodes
+	full := Isochrone(g, float64(g.Nodes[1].Lat), float64(g.Nodes[1].Lng), maxSearchSeconds).ReachedNodes
 
 	// Simulate severance: remove the eastern node from the reached set.
 	reached := make(map[NodeID]float32, len(full))

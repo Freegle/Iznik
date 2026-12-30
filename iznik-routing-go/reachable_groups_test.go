@@ -51,7 +51,7 @@ func TestFreeglerReachableGroupIDs_MemberOwnReachability(t *testing.T) {
 // members it has.
 func TestFreeglerReachableGroupIDs_OneReachableMemberSuffices(t *testing.T) {
 	g := makeLineGraph(5)
-	all := Isochrone(g, float64(g.Nodes[1].Lat), float64(g.Nodes[1].Lng), 1e9).ReachedNodes
+	all := Isochrone(g, float64(g.Nodes[1].Lat), float64(g.Nodes[1].Lng), maxSearchSeconds).ReachedNodes
 
 	members := []memberLoc{
 		{groupID: 42, lat: 59.0, lng: 1.0},                                        // offshore, unreachable

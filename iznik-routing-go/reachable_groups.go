@@ -174,10 +174,7 @@ func handleReachableGroups(g *Graph) fiber.Handler {
 		if err1 != nil || err2 != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "lat and lng must be numeric")
 		}
-		minutes, _ := strconv.ParseFloat(c.Query("minutes", "30"), 64)
-		if minutes <= 0 || minutes > 120 {
-			minutes = 30
-		}
+		minutes := queryMinutes(c, "minutes", 30, 120)
 		ids := make([]int64, 0)
 		iso := Isochrone(g, lat, lng, float32(minutes*60))
 		if len(iso.ReachedNodes) > 0 {
