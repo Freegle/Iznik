@@ -6,8 +6,8 @@
 # delivery.ilovefreegle.org fetches whatever ?url= says, with no login, and shares a network with
 # containers that trust each other. This builds the image the live edge host runs, starts it with
 # the settings the merged compose files give it, and asks it for a throwaway web server by name, by
-# address, and by a public name that resolves to that address. Then it checks an ordinary public
-# image still loads.
+# address, and by a public name that resolves to that address. Then it does the same through the
+# front nginx, whose own fetches the proxy cannot vet, and checks an ordinary public image loads.
 #
 # Needs docker, jq and the internet. Touches nothing outside its own network.
 
@@ -19,8 +19,9 @@ fail() { echo "  ❌ $1"; FAILURES=$((FAILURES + 1)); }
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAME="delivery-private-test-$$"
+TMP="$(mktemp -d)"
 cleanup() {
-    docker rm -f "$NAME-target" "$NAME-proxy" >/dev/null 2>&1
+    docker rm -f "$NAME-target" "$NAME-proxy" "$NAME-front" >/dev/null 2>&1; rm -rf "$TMP"
     docker network rm "$NAME" >/dev/null 2>&1
 }
 trap cleanup EXIT
@@ -71,7 +72,7 @@ docker network create "$NAME" >/dev/null
 docker run -d --name "$NAME-target" --network "$NAME" --network-alias internal-target nginx:alpine \
     sh -c 'printf "server { listen 3000; location / { empty_gif; } }" > /etc/nginx/conf.d/default.conf
            exec nginx -g "daemon off;"' >/dev/null
-docker run -d --name "$NAME-proxy" --network "$NAME" --shm-size 1g "${MOUNTS[@]}" "$IMAGE" >/dev/null
+docker run -d --name "$NAME-proxy" --network "$NAME" --network-alias delivery --shm-size 1g "${MOUNTS[@]}" "$IMAGE" >/dev/null
 
 in_proxy() { docker exec "$NAME-proxy" "$@"; }
 for _ in $(seq 1 30); do
@@ -104,6 +105,33 @@ done
 
 GOT="$(fetch https://www.ilovefreegle.org/icon.png)"
 [ "$GOT" = "200 image/png" ] && pass "a public image still loads" || fail "a public image gave: $GOT"
+
+echo "The front nginx"
+# Without its cache: a cached redirect is answered from the cache and never followed, which would
+# hide a front that follows redirects whenever the cache is off, full or skipped.
+sed -E '/^ *proxy_cache wsrv_cache;/d' "$ROOT/frontend-nginx.conf" > "$TMP/nginx.conf.template"
+chmod -R a+rX "$TMP"
+docker run -d --name "$NAME-front" --network "$NAME" -e NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx \
+    -e IMAGE_STORE_PUBLIC_URL=https://example.com/ \
+    -v "$TMP/nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro" \
+    --tmpfs /var/cache/nginx/wsrv_cache nginx:1.27-alpine >/dev/null
+FRONT_IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$NAME-front")"
+# front <query>: ask the front for it, as HAProxy does, and print the status code.
+front() {
+    in_proxy curl -s -o /dev/null --max-time 15 -w '%{http_code}' --haproxy-protocol \
+        -H 'Host: delivery.ilovefreegle.org' "http://$FRONT_IP/?$1"
+}
+for _ in $(seq 1 15); do [ "$(front 'url=https%3A%2F%2Fwww.ilovefreegle.org%2Ficon.png')" = 200 ] && break; sleep 1; done
+
+for param in default errorredirect; do
+    GOT="$(front "url=https%3A%2F%2Fnonexistent.invalid%2Fx.jpg&$param=http%3A%2F%2Finternal-target%3A3000%2Fby-$param")"
+    sleep 1
+    SEEN="$(docker logs "$NAME-target" 2>&1 | grep -o "\"GET /by-$param[^\"]*\"" | tail -1)"
+    if [ -z "$SEEN" ]; then pass "$param=: the request never arrives"; else fail "$param=: arrived as $SEEN"; fi
+    [ "$GOT" = 404 ] && pass "$param=: the visitor gets a 404" || fail "$param=: the visitor gets $GOT"
+done
+GOT="$(front 'url=https%3A%2F%2Fwww.ilovefreegle.org%2Ficon.png')"
+[ "$GOT" = 200 ] && pass "a public image still loads" || fail "a public image gave: $GOT"
 
 [ -n "$CONTEXT" ] && docker rmi -f "$NAME" >/dev/null 2>&1
 
