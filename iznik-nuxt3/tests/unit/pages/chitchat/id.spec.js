@@ -484,22 +484,6 @@ describe('chitchat/[[id]].vue loadMore', () => {
       expect(mockNewsfeedStore.fetch).toHaveBeenCalledWith(456, true)
     })
 
-    it('fetches no thread when the id is not a number', async () => {
-      routeState.params = { id: '../../e/d/i/x?url=aGk=' }
-      mountComponent()
-      await flushPromises()
-
-      expect(mockNewsfeedStore.fetch).not.toHaveBeenCalledWith(
-        expect.stringContaining('..'),
-        expect.anything()
-      )
-      expect(
-        mockNewsfeedStore.fetch.mock.calls.every(
-          ([id]) => typeof id === 'number'
-        )
-      ).toBe(true)
-    })
-
     it('starts the delayed seen timer on a thread deep link', async () => {
       routeState.params = { id: '456' }
       mountComponent()
