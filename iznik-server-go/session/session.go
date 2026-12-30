@@ -2185,15 +2185,19 @@ func PatchSession(c *fiber.Ctx) error {
 			}
 		}
 
+		// SECURITY: the email named the account that had the address, if any. If the address has
+		// gone to another account since, whoever has it now was told nothing, so a new link is
+		// needed.
+		for _, mail := range emails {
+			if !key.StillHolds(mail.UserID) {
+				stdlog.Printf("User %d opened a confirmation link for address row %d, now held by user %d rather than %d: refused", myid, mail.ID, mail.UserID, key.HolderID)
+
+				return fiber.NewError(fiber.StatusForbidden, user.MsgConfirmKeyOutOfDate)
+			}
+		}
+
 		for _, mail := range emails {
 			if mail.UserID != 0 && mail.UserID != myid {
-				// SECURITY: another account has the address. The email says so when that is known
-				// as it is sent, and has no login in its link. If the address has gone to another
-				// account since, whoever has it now was told nothing, so a new link is needed.
-				if !key.MayJoin {
-					return keyNotFound()
-				}
-
 				// The member asked for this from here, and the mailbox of the other account has
 				// agreed to it, so both are theirs. Merge the other account into this
 				// one through the same function the moderator merge uses, so

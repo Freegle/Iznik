@@ -15,13 +15,13 @@ import (
 )
 
 // confirmKey makes a key as the batch does (App\Support\EmailConfirmKey): for the member who asked,
-// to add an address or, with mayJoin, to join the account that has it as well.
-func confirmKey(requester uint64, mayJoin bool) string {
+// to add an address nobody has (holder 0) or to join the account holder that has it as well.
+func confirmKey(requester, holder uint64) string {
 	letter := "a"
-	if mayJoin {
+	if holder > 0 {
 		letter = "j"
 	}
-	start := fmt.Sprintf("%d%s", requester, letter)
+	start := fmt.Sprintf("%d%s%d-", requester, letter, holder)
 	return start + utils.RandomHex(16)[:32-len(start)]
 }
 
@@ -72,7 +72,7 @@ func TestConfirmKeyIsOnlyForTheMemberWhoAsked(t *testing.T) {
 	_, otherToken := CreateTestSession(t, other)
 
 	address := prefix + "_new@test.com"
-	key := confirmKey(asked, false)
+	key := confirmKey(asked, 0)
 	waitingAddress(t, address, key, 0)
 
 	status, _, body := confirmWith(otherToken, key)
@@ -100,17 +100,17 @@ func TestConfirmKeyJoinsAccountsOnlyWhenTheEmailSaidSo(t *testing.T) {
 
 	// The address was free when the link was sent, and is on another account by the time it is used.
 	address := prefix + "_taken@test.com"
-	adds := confirmKey(asked, false)
+	adds := confirmKey(asked, 0)
 	waitingAddress(t, address, adds, holder)
 
-	status, ret, _ := confirmWith(askedToken, adds)
-	assert.Equal(t, 200, status)
-	assert.Equal(t, float64(11), ret, "the page offers to send a new link")
+	status, _, body := confirmWith(askedToken, adds)
+	assert.Equal(t, 403, status)
+	assert.Contains(t, body, "out of date", "the page says to ask for a new link")
 	assert.True(t, userExists(holder), "nothing was joined")
 	has, _ := addressHolder(address)
 	assert.Equal(t, holder, has, "the address stays where it is")
 
-	joins := confirmKey(asked, true)
+	joins := confirmKey(asked, holder)
 	database.DBConn.Exec("UPDATE users_emails SET validatekey = ? WHERE email = ?", joins, address)
 
 	// The member with the address opens the link signed in as themself.
@@ -118,12 +118,34 @@ func TestConfirmKeyJoinsAccountsOnlyWhenTheEmailSaidSo(t *testing.T) {
 	assert.Equal(t, 403, status)
 	assert.True(t, userExists(asked) && userExists(holder), "nothing was joined")
 
-	status, ret, _ = confirmWith(askedToken, joins)
+	status, ret, _ := confirmWith(askedToken, joins)
 	assert.Equal(t, 200, status)
 	assert.Equal(t, float64(0), ret)
 	assert.False(t, userExists(holder), "joined into the account that asked")
 	has, _ = addressHolder(address)
 	assert.Equal(t, asked, has)
+}
+
+// A key joins only the account its email named. If the address has gone to another account since,
+// as when a moderator merges the named account into a third, the link is refused.
+func TestConfirmKeyJoinsOnlyTheAccountTheEmailNamed(t *testing.T) {
+	prefix := uniquePrefix("confirm_named")
+	asked := CreateTestUser(t, prefix+"_asked", utils.SYSTEMROLE_USER)
+	_, askedToken := CreateTestSession(t, asked)
+	named := CreateTestUser(t, prefix+"_named", utils.SYSTEMROLE_USER)
+	third := CreateTestUser(t, prefix+"_third", utils.SYSTEMROLE_USER)
+
+	address := prefix + "_moved@test.com"
+	waitingAddress(t, address, confirmKey(asked, named), third)
+	_, key := addressHolder(address)
+
+	status, _, body := confirmWith(askedToken, *key)
+	assert.Equal(t, 403, status)
+	assert.Contains(t, body, "out of date")
+	assert.True(t, userExists(third), "the account the email did not name was not joined")
+	has, waiting := addressHolder(address)
+	assert.Equal(t, third, has, "the address stays where it is")
+	assert.NotNil(t, waiting)
 }
 
 // Keys made before they named the member who asked, and keys with no time on them, are refused as
@@ -143,14 +165,14 @@ func TestConfirmKeyThatDoesNotSayWhoAskedIsRefused(t *testing.T) {
 	assert.Equal(t, uint64(0), holder)
 
 	undated := prefix + "_undated@test.com"
-	undatedKey := confirmKey(member, false)
+	undatedKey := confirmKey(member, 0)
 	waitingAddress(t, undated, undatedKey, 0)
 	database.DBConn.Exec("UPDATE users_emails SET validatetime = NULL WHERE email = ?", undated)
 	_, ret, _ = confirmWith(token, undatedKey)
 	assert.Equal(t, float64(11), ret)
 
 	expired := prefix + "_expired@test.com"
-	expiredKey := confirmKey(member, false)
+	expiredKey := confirmKey(member, 0)
 	waitingAddress(t, expired, expiredKey, 0)
 	database.DBConn.Exec("UPDATE users_emails SET validatetime = NOW() - INTERVAL 8 DAY WHERE email = ?", expired)
 	_, ret, _ = confirmWith(token, expiredKey)

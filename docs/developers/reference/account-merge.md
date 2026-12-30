@@ -59,8 +59,10 @@ missing (see below).
 A member adds an address in Settings, and we email that address a link to confirm it. If another
 account has the address, confirming joins that account into the member's own.
 
-The key in the link (`users_emails.validatekey`) says who asked and what it may do:
-`<user id>a<random>` adds the address, `<user id>j<random>` may also join the two accounts. The batch
+The key in the link (`users_emails.validatekey`) says who asked, which account had the address when
+the email was written, and what it may do: `<user id>a0-<random>` adds an address nobody else had,
+`<user id>j<other account id>-<random>` may also join the two accounts. The random part is at least 12
+lower-case letters and digits. The batch
 makes it (`App\Support\EmailConfirmKey`) and `PatchSession` reads it
 (`user.ParseEmailConfirmKey`). A key lasts 7 days, and:
 
@@ -70,8 +72,11 @@ makes it (`App\Support\EmailConfirmKey`) and `PatchSession` reads it
 - **Only a "j" key joins accounts.** The batch makes one when another account has the address as the
   email is sent. That email names both accounts, says which one will be closed, and has no login in
   its link: the person reading it may be the member with the other account, so confirming needs the
-  member who asked to be signed in already. If the address goes to another account after an "a" key
-  was sent, the key is refused as unknown and the page offers to send a new link.
+  member who asked to be signed in already.
+- **It is only good while the address is where the email said.** If the address has gone to an
+  account the key does not name since the email was sent (somebody else took it after an "a" key, or
+  a moderator merged the named account into a third), the link gets a 403 saying it is out of date,
+  and nothing is joined or moved.
 - **An ordinary link does sign the member in** (`?u=&k=`), because people often open it on another
   device: about one in seven of those who confirm an address were not signed in there.
 

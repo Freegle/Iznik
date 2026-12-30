@@ -31,7 +31,7 @@ class ConfirmAddressTest extends TestCase
 
         $mail = $this->ask($member, $address);
 
-        $this->assertMatchesRegularExpression("/^{$member->id}a[0-9a-f]{20,}$/", $this->keyFor($address));
+        $this->assertMatchesRegularExpression("/^{$member->id}a0-[0-9a-z]{12,}$/", $this->keyFor($address));
         $this->assertSame(EmailConfirmKey::LENGTH, strlen($this->keyFor($address)));
         $this->assertStringContainsString('/settings/confirmmail/' . $this->keyFor($address), $mail->confirmUrl);
         $this->assertSame('Please verify your email', $mail->envelope()->subject);
@@ -49,7 +49,7 @@ class ConfirmAddressTest extends TestCase
 
         $mail = $this->ask($asking, $address);
 
-        $this->assertMatchesRegularExpression("/^{$asking->id}j[0-9a-f]{20,}$/", $this->keyFor($address));
+        $this->assertMatchesRegularExpression("/^{$asking->id}j{$holder->id}-[0-9a-z]{12,}$/", $this->keyFor($address));
         $this->assertSame($address, $mail->email);
         $this->assertArrayNotHasKey('u', $this->query($mail));
         $this->assertArrayNotHasKey('k', $this->query($mail));
@@ -130,9 +130,9 @@ class ConfirmAddressTest extends TestCase
         Mail::fake();
         $secondMail = $this->ask($second, $address);
 
-        $this->assertStringContainsString("/confirmmail/{$first->id}a", $firstMail->confirmUrl);
-        $this->assertStringContainsString("/confirmmail/{$second->id}a", $secondMail->confirmUrl);
-        $this->assertStringStartsWith("{$second->id}a", $this->keyFor($address));
+        $this->assertStringContainsString("/confirmmail/{$first->id}a0-", $firstMail->confirmUrl);
+        $this->assertStringContainsString("/confirmmail/{$second->id}a0-", $secondMail->confirmUrl);
+        $this->assertStringStartsWith("{$second->id}a0-", $this->keyFor($address));
     }
 
     public function test_asking_again_within_ten_minutes_sends_the_same_link(): void
@@ -163,7 +163,7 @@ class ConfirmAddressTest extends TestCase
         Mail::fake();
         $mail = $this->ask($asking, $address);
 
-        $this->assertStringStartsWith("{$asking->id}j", $this->keyFor($address));
+        $this->assertStringStartsWith("{$asking->id}j{$holder->id}-", $this->keyFor($address));
         $this->assertArrayNotHasKey('k', $this->query($mail));
     }
 
