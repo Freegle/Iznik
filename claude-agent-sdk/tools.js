@@ -641,7 +641,7 @@ function buildTools(ctx) {
       try {
         if (!state.dumpFile) return err('No dump loaded — call get_user_dump first')
         audit({ mod: ctx.modId, target: ctx.userId, tool: 'query_dump', sql: a.sql })
-        const guarded = guardSelect(a.sql, 500)
+        const guarded = guardSelect(a.sql, 500, { dialect: 'sqlite' })
         const db = new Database(state.dumpFile, { readonly: true })
         const rows = db.prepare(guarded).all()
         db.close()
