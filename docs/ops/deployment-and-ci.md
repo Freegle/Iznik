@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-28
 owner: Freegle dev team
 covers:
   - docs/ops/reference/circleci.md
@@ -86,7 +86,8 @@ any branch, with the `run_app_emulator_test` pipeline parameter. A daily schedul
 is waiting for the Account Holder to accept an agreement, which otherwise stops the iOS
 build. Google Play can also refuse a build over a declaration in the Play Console while every
 one of these jobs passes. Detail is in
-[./reference/circleci.md](./reference/circleci.md) and [../developers/reference/mobile-app.md](../developers/reference/mobile-app.md).
+[./reference/circleci.md](./reference/circleci.md) and [../developers/reference/mobile-app.md](../developers/reference/mobile-app.md). The Xcode version for the
+iOS builds is in the orb: see [mobile-app.md](../developers/reference/mobile-app.md#xcode-version) before changing it.
 
 ## CI runner
 

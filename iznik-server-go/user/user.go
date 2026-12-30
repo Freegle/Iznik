@@ -434,20 +434,31 @@ func GetUser(c *fiber.Ctx) error {
 }
 
 func GetExpectedReplies(id uint64) []uint64 {
-	var expectedReplies []uint64
+	var chatids []uint64
+	expectedReplies(database.DBConn, id).Select("DISTINCT(chatid)").Pluck("chatid", &chatids)
+	return chatids
+}
 
-	db := database.DBConn
+// expectedReplies is the start of a query for the recent chat messages that the member was asked to reply to
+// and has not, although they have been on the site since.
+//
+// users_expected keeps every reply ever expected, and 99% of them are too old to count, but only chat_messages
+// has their dates. Ids rise with time, so the old ones are left out by id, without looking each one up. The id
+// comes from messages from 90 days earlier still, the life of a post, because a reply to a bulk offer is
+// rewritten, with a new date, when the member changes what they would like. It takes the lowest of 20 ids in
+// case one of them is out of order.
+func expectedReplies(db *gorm.DB, id uint64) *gorm.DB {
+	const day = "2006-01-02"
+	start := time.Now().AddDate(0, 0, -utils.CHAT_ACTIVE_LIMIT)
 
-	start := time.Now().AddDate(0, 0, -utils.CHAT_ACTIVE_LIMIT).Format("2006-01-02")
-	db.Table("users_expected").
-		Select("DISTINCT(chatid)").
+	return db.Table("users_expected").
 		Joins("INNER JOIN users ON users.id = users_expected.expectee").
 		Joins("INNER JOIN chat_messages ON chat_messages.id = users_expected.chatmsgid").
-		Where("expectee = ? AND chat_messages.date >= ? AND replyexpected = 1 AND replyreceived = 0 AND TIMESTAMPDIFF(MINUTE, chat_messages.date, users.lastaccess) >= ?",
-			id, start, utils.CHAT_REPLY_GRACE).
-		Pluck("chatid", &expectedReplies)
-
-	return expectedReplies
+		Where("expectee = ?", id).
+		Where("users_expected.chatmsgid >= COALESCE((SELECT MIN(older.id) FROM "+
+			"(SELECT id FROM chat_messages WHERE date >= ? ORDER BY date LIMIT 20) older), 0)", start.AddDate(0, 0, -utils.OPEN_AGE).Format(day)).
+		Where("chat_messages.date >= ? AND replyexpected = 1 AND replyreceived = 0", start.Format(day)).
+		Where("TIMESTAMPDIFF(MINUTE, chat_messages.date, users.lastaccess) >= ?", utils.CHAT_REPLY_GRACE)
 }
 
 func GetMemberships(id uint64) []Membership {

@@ -16,4 +16,4 @@ FROM eclipse-temurin:22-jre-alpine@sha256:d8ac5f15b7dc0a91bdfb89422f900383469e5d
 WORKDIR /tiles
 COPY --from=build /src/tiles/target/protomaps-basemap-HEAD-with-deps.jar /tiles/map-build.jar
 COPY --from=build /src/LICENSE.md /src/LICENSE_DATA.md /tiles/
-ENTRYPOINT ["java", "-Xmx8g", "-jar", "/tiles/map-build.jar"]
+ENTRYPOINT ["java", "-Xmx9g", "-jar", "/tiles/map-build.jar"]

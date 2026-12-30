@@ -564,7 +564,7 @@ func TestReachEvalCacheCapDoesNotEvictWhatThisRequestLoaded(t *testing.T) {
 	}
 	// Age everything past the grace, then one more load crosses the cap again
 	// and this time the bound has something it may evict: the least recently
-	// used, down to half the cap, never the entry just loaded.
+	// used, never the entry just loaded.
 	for id, be := range evalBudgets {
 		be.used = be.used.Add(-evalRecentGrace)
 		evalBudgets[id] = be
@@ -632,5 +632,124 @@ func TestReachEvalUnconfiguredIs501(t *testing.T) {
 	resp, err := app.Test(req, 10000)
 	if err != nil || resp.StatusCode != 501 {
 		t.Fatalf("expected 501 when no engine is configured, got err=%v status=%v", err, resp.StatusCode)
+	}
+}
+
+// A label is written once and is most of what a row costs to read, so once a post's label is in the cache the
+// minute-by-minute refresh reads the rest of the row and leaves the label alone. What the refresh does read
+// has to count at once.
+func TestReachEvalRefreshDoesNotReadLabelsAgain(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short mode")
+	}
+	g, eng := buildBristolEngine(t)
+	prev := reachEngine()
+	setReachLive(eng)
+	resetReachEvalForTest()
+
+	const postLat, postLng = 51.4545, -2.5879
+	blob := eng.EncodeLabels(eng.QueryLabels(postLat, postLng, 30*60))
+	schedule := `[{"tick":1,"drive_min":5},{"tick":2,"drive_min":30}]`
+	db := map[uint64]evalRow{}
+	for id := uint64(1); id <= 3; id++ {
+		db[id] = evalRow{msgid: id, blob: blob, tick: 2, maxMin: 30, schedule: schedule}
+	}
+
+	var withLabels, budgetsOnly []uint64
+	read := func(ids []uint64) (out []evalRow) {
+		for _, id := range ids {
+			if r, ok := db[id]; ok {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	prevRows, prevBudgets := evalRowLoader, evalBudgetLoader
+	evalRowLoader = func(ids []uint64) ([]evalRow, error) {
+		withLabels = append(withLabels, ids...)
+		return read(ids), nil
+	}
+	evalBudgetLoader = func(ids []uint64) ([]evalRow, error) {
+		budgetsOnly = append(budgetsOnly, ids...)
+		out := read(ids)
+		for i := range out {
+			out[i].blob = nil
+		}
+		return out, nil
+	}
+	prevLeaf := leafRowLoader
+	leafRowLoader = func(leaf int32) ([]uint64, error) { return []uint64{1, 2, 3}, nil }
+	defer func() {
+		setReachLive(prev)
+		evalRowLoader, evalBudgetLoader, leafRowLoader = prevRows, prevBudgets, prevLeaf
+		resetReachEvalForTest()
+	}()
+
+	app := newApp(g, "", false)
+	inReach := func() map[uint64]bool {
+		withLabels, budgetsOnly = nil, nil
+		b, _ := json.Marshal(map[string]any{"lat": 51.47, "lng": -2.60, "msgids": []uint64{}, "discover": true})
+		req := httptest.NewRequest("POST", "/v1/reach-eval", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req, 60000)
+		if err != nil || resp.StatusCode != 200 {
+			t.Fatalf("reach-eval: err=%v status=%v", err, resp.StatusCode)
+		}
+		var parsed struct {
+			Discovered []reachEvalResult `json:"discovered"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		in := map[uint64]bool{}
+		for _, r := range parsed.Discovered {
+			in[r.Msgid] = true
+		}
+		return in
+	}
+	expire := func(labels bool) {
+		evalMu.Lock()
+		defer evalMu.Unlock()
+		for id, be := range evalBudgets {
+			be.expires = time.Now().Add(-time.Second)
+			evalBudgets[id] = be
+			if le := evalLabels[id]; labels {
+				le.expires = be.expires
+				evalLabels[id] = le
+			}
+		}
+	}
+
+	if in := inReach(); len(in) != 3 || len(withLabels) != 3 || len(budgetsOnly) != 0 {
+		t.Fatalf("first request: in reach %v, rows read %v, budgets read %v", in, withLabels, budgetsOnly)
+	}
+	if inReach(); len(withLabels)+len(budgetsOnly) != 0 {
+		t.Fatalf("within the minute nothing should be read, got rows %v and budgets %v", withLabels, budgetsOnly)
+	}
+
+	// A minute on: one post has gone back to a smaller reach, one is held, one is as it was.
+	expire(false)
+	one, two := db[1], db[2]
+	one.tick, two.held = 1, true
+	db[1], db[2] = one, two
+	if in := inReach(); len(in) != 1 || !in[3] {
+		t.Fatalf("after the change only post 3 is in reach, got %v", in)
+	}
+	if len(withLabels) != 0 || len(budgetsOnly) != 3 {
+		t.Fatalf("the refresh read labels for %v and budgets for %v, want none and all three", withLabels, budgetsOnly)
+	}
+
+	// Another minute on, post 3 has been deleted.
+	expire(false)
+	delete(db, 3)
+	if in := inReach(); len(in) != 0 {
+		t.Fatalf("a deleted post is still in reach: %v", in)
+	}
+
+	// Ten minutes on, the labels are read again.
+	db[1] = evalRow{msgid: 1, blob: blob, tick: 2, maxMin: 30, schedule: schedule}
+	expire(true)
+	if in := inReach(); !in[1] || len(withLabels) != 3 || len(budgetsOnly) != 0 {
+		t.Fatalf("after ten minutes: in reach %v, rows read %v, budgets read %v", in, withLabels, budgetsOnly)
 	}
 }

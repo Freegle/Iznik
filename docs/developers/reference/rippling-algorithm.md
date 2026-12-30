@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-29
 covers:
   - iznik-batch/app/Services/Ripple/**
   - iznik-batch/tests/Unit/Services/Ripple/ResumedReachTest.php
@@ -605,7 +605,7 @@ unread badge:
 
 | Step | Where | Cost |
 |---|---|---|
-| Which rings cover this point | `iznik-spatial-go` `reachoverflow` dataset, `/v1/reachoverflow/containing` | one localhost call; RAM, O(1) per ring |
+| Which rings cover this point | `iznik-spatial-go` `reachoverflow` dataset, `/v1/reachoverflow/containing` | one localhost call; reads the stored grid of each ring around the point, in the member's own lanes only (29 of 16,819 in London) |
 | Is the reach still live | the calling query's own `status != 'held'` | already being read |
 | Boundary band | NOT resolved - see below | nothing |
 

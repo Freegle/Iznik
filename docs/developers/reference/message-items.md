@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-29
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/MessageItemsService.php

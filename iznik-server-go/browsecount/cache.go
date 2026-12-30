@@ -3,14 +3,13 @@
 // The badge is the number on the nav that says how many unseen posts there are. Working it
 // out is the largest single piece of apiv2's wall time: about 24,700 requests an hour, and
 // the query behind it walks the whole open-post set, probing each row against the viewer's
-// communities and their seen markers. Measured against production it takes 380-720ms
+// communities and their seen markers. Measured against production it took 380-720ms
 // depending on how many communities the viewer belongs to, and the answer barely differs
 // between one request and the next.
 //
-// Rewriting the query was tried first and does not work: the planner picks the same
-// whole-table drive order however the joins are arranged, and forcing it the other way
-// round with a subquery helps a viewer in two communities and makes a viewer in five
-// noticeably worse. The cost is the shape of the question, not the way it is asked.
+// Members who browse their communities get it in about 100ms since the query starts from the
+// communities' recent posts (postsInGroups in the message package). Members who browse nearby
+// still pay the full price.
 //
 // The one change that has to appear at once is the viewer marking posts as seen, because
 // the badge dropping to zero is how they know it worked. So marking seen clears that

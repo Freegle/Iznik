@@ -314,6 +314,22 @@ filters on the wrong thing. `RehomeTNMessages` hit this. Start each query from `
 function returning `db.Clauses(dbresolver.Write)`), or call `.Session(&gorm.Session{})` to get a
 fresh statement.
 
+## A query can use an index and still read everything
+
+Two forms gave the right rows and no sign of what they cost, and between them took over 10% of the main
+database's time until 2026-12-29.
+
+- **`FORCE INDEX (position)` with no condition on `position`.** MySQL does not complain. It cannot use the
+  index, and because forcing it rules out the others, it reads the whole table. The pinned-alerts part of the
+  ChitChat feed read 157,000 rows this way to find one.
+- **`ORDER BY id DESC LIMIT 1` in a subquery that runs for each row.** With `WHERE chatid = chat_rooms.id` and an
+  index on `(chatid, id)`, MySQL still reads every message in the chat and sorts them. It walks the index
+  backwards only when the order names both columns, `ORDER BY chatid DESC, id DESC`, and that index is forced.
+
+`EXPLAIN` shows both, as `type: ALL` and `Using filesort`. In a test, add rows that must not be read and compare
+`Handler_read%` on one connection before and after, as `TestChatRoomListDoesNotReadTheWholeChat` does. The test
+database is small enough that MySQL often chooses differently there, so force what the query depends on.
+
 ## See also
 
 - `.claude/rules/laravel-batch-traps.md` - JSON null casting, in-place foreign keys.
