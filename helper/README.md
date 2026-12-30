@@ -56,6 +56,7 @@ batch status to `paused` and the loop skips the brain entirely until resumed.
 - `poll.sh`       LLM-free chat-change detector
 - `driver.sh`     one think cycle: assemble context, invoke the brain
 - `apply-actions.mjs` check the brain's actions and carry out the allowed ones
+- `run-loop-gmail.sh`, `driver-gmail.sh`, `prompt-gmail.md` the same over the outreach mailbox. The brain has no tools and drafts one reply per thread; `apply-gmail-replies.mjs` checks each draft and queues it with `bulkoffer:propose-reply --body-file=-`, the body on standard input. Set `ARTISAN` to `docker exec -i freegle-batch php artisan` when the loop runs on the host.
 - `tests/`        shell tests with stand-in `claude` and `curl`; run them directly
 - `prompt.md`     the FSM operating prompt (stages, scoring, tone, auto-vs-propose)
 - `haversine.mjs` distance from API lat/lng only (no LLM geography)
