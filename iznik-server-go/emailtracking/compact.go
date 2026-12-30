@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/misc"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
 )
@@ -280,7 +281,7 @@ func ClickCompact(c *fiber.Ctx) error {
 	if tracking.ClickedAt == nil {
 		db.Model(tracking).Where("clicked_at IS NULL").Updates(map[string]interface{}{
 			"clicked_at":   now,
-			"clicked_link": destinationURL,
+			"clicked_link": misc.RedactSecrets(destinationURL),
 		})
 	}
 
@@ -290,7 +291,7 @@ func ClickCompact(c *fiber.Ctx) error {
 
 	click := EmailTrackingClick{
 		EmailTrackingID: tracking.ID,
-		LinkURL:         destinationURL,
+		LinkURL:         misc.RedactSecrets(destinationURL),
 		LinkPosition:    &position,
 		IPAddress:       &ipAddress,
 		UserAgent:       &userAgent,
