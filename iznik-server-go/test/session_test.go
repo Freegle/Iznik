@@ -1399,6 +1399,42 @@ func TestPatchSessionRefusesAnAddressThatOnlyResemblesAStoredOne(t *testing.T) {
 	assert.Equal(t, float64(10), result["ret"])
 }
 
+// An address pasted with an invisible character in it is the address without it, for the check
+// against stored ones and for the confirmation that is sent.
+func TestPatchSessionCleansAPastedAddress(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("pasted")
+	userID := CreateTestUser(t, prefix+"_user", utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
+	stored := prefix + "-rené@example.com"
+	require.NoError(t, db.Exec("INSERT INTO users_emails (userid, email, canon, backwards, validated) VALUES (?, ?, ?, REVERSE(?), NOW())", otherID, stored, stored, stored).Error)
+
+	patch := func(email string) map[string]interface{} {
+		body, _ := json.Marshal(map[string]string{"email": email})
+		req := httptest.NewRequest("PATCH", "/api/session?jwt="+token, strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := getApp().Test(req)
+		require.NoError(t, err)
+		var out map[string]interface{}
+		json.Unmarshal(rsp(resp), &out)
+		return out
+	}
+	queued := func() []string {
+		var emails []string
+		db.Raw("SELECT JSON_UNQUOTE(JSON_EXTRACT(data, '$.email')) FROM background_tasks WHERE task_type = 'email_verify' AND JSON_EXTRACT(data, '$.user_id') = ?", userID).Scan(&emails)
+		return emails
+	}
+
+	out := patch("\u200b " + prefix + "-re\u200bne@example.com")
+	assert.Equal(t, float64(12), out["ret"], "still recognised as resembling the stored one")
+	assert.Empty(t, queued())
+
+	out = patch(" " + prefix + "-new\u200b@example.com\u200b ")
+	assert.Equal(t, float64(10), out["ret"])
+	assert.Equal(t, []string{prefix + "-new@example.com"}, queued())
+}
+
 // A key already mailed for a TrashNothing address (before adding one was refused) is the
 // backstop: confirming it merges nothing and moves nothing, because the address belongs to the
 // account holding the TN id, and the key is spent.

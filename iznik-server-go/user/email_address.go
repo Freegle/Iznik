@@ -15,16 +15,24 @@ func SameEmailAddress(a, b string) bool {
 	return a != "" && comparableAddress(a) == comparableAddress(b)
 }
 
+// CleanEmailAddress is the address without the spaces round it or the invisible formatting
+// characters a paste can bring, as the batch cleans it (App\Support\EmailAddressText).
+func CleanEmailAddress(email string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, email))
+}
+
 func comparableAddress(email string) string {
 	return strings.Map(func(r rune) rune {
-		switch {
-		case unicode.Is(unicode.Cf, r):
-			return -1
-		case r >= 'A' && r <= 'Z':
+		if r >= 'A' && r <= 'Z' {
 			return r + ('a' - 'A')
 		}
 		return r
-	}, strings.TrimSpace(email))
+	}, CleanEmailAddress(email))
 }
 
 // MsgEmailResemblesAnother is what a member is told when the address they add differs from one

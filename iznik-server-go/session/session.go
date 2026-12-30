@@ -2410,9 +2410,11 @@ func PatchSession(c *fiber.Ctx) error {
 		// "check your mailbox" modal.
 		wg.Wait()
 
+		address := user.CleanEmailAddress(*req.Email)
+
 		// A TrashNothing address belongs to the account holding the TN id TrashNothing names for
 		// it, so nobody adds one here. Refused before any mail is sent, with a reason to show.
-		if user.IsTNAddress(*req.Email) {
+		if user.IsTNAddress(address) {
 			return c.JSON(fiber.Map{
 				"ret":    12,
 				"status": user.MsgTNAddressRefused,
@@ -2422,8 +2424,8 @@ func PatchSession(c *fiber.Ctx) error {
 		// The database's comparison ignores accents, so it can find a stored address for one that is
 		// a different mailbox. The batch sends no confirmation to that, so say so now.
 		var stored string
-		db.Raw("SELECT email FROM users_emails WHERE email = ? LIMIT 1", strings.TrimSpace(*req.Email)).Scan(&stored)
-		if stored != "" && !user.SameEmailAddress(stored, strings.TrimSpace(*req.Email)) {
+		db.Raw("SELECT email FROM users_emails WHERE email = ? LIMIT 1", address).Scan(&stored)
+		if stored != "" && !user.SameEmailAddress(stored, address) {
 			return c.JSON(fiber.Map{
 				"ret":    12,
 				"status": user.MsgEmailResemblesAnother,
@@ -2432,7 +2434,7 @@ func PatchSession(c *fiber.Ctx) error {
 
 		if err := queue.QueueTask(queue.TaskEmailVerify, map[string]interface{}{
 			"user_id": myid,
-			"email":   strings.TrimSpace(*req.Email),
+			"email":   address,
 		}); err != nil {
 			stdlog.Printf("Failed to queue email verify for user %d: %v", myid, err)
 		}
