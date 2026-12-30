@@ -2537,6 +2537,9 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         $working->shouldReceive('spool')->once()->andReturn('id');
         $handle($working);
         $this->assertNotNull($asked());
+
+        // Asked once is enough, however many tasks there are.
+        $handle($working);
     }
 
     // The yes and this task are written together, so an offer with no yes means something is wrong.

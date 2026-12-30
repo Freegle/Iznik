@@ -1313,7 +1313,7 @@ class ProcessBackgroundTasksCommand extends Command
     /**
      * After the first yes to a merge offer, asks the other account (or both, when the yes did not
      * say which account it came from) whether it agrees, and starts the week it has to answer.
-     * Nothing is sent once the offer has been merged or turned down.
+     * Nothing is sent once it has been asked, or the offer has been merged or turned down.
      */
     protected function handleEmailMergeCheck(array $data, EmailSpoolerService $spooler): void
     {
@@ -1326,8 +1326,8 @@ class ProcessBackgroundTasksCommand extends Command
 
         $offer = DB::table('merges')->useWritePdo()->where('id', $mergeId)->first();
 
-        if (! $offer || $offer->accepted !== null || $offer->rejected !== null) {
-            Log::info('Merge offer no longer waiting, check email not sent', ['merge_id' => $mergeId]);
+        if (! $offer || $offer->accepted !== null || $offer->rejected !== null || $offer->asked !== null) {
+            Log::info('Merge offer already asked about or answered, check email not sent', ['merge_id' => $mergeId]);
             return;
         }
 

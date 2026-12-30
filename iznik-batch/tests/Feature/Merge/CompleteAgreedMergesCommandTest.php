@@ -112,8 +112,13 @@ class CompleteAgreedMergesCommandTest extends TestCase
             $this->assertSame([], $this->checksQueued($other));
         }
 
-        // Still not emailed a day later: ask again.
-        DB::table('background_tasks')->where('task_type', 'email_merge_check')->update(['created_at' => DB::raw('NOW() - INTERVAL 25 HOUR')]);
+        // A day later the queue still has not got to them: asking again would send two emails.
+        $tasks = fn () => DB::table('background_tasks')->where('task_type', 'email_merge_check');
+        $tasks()->update(['created_at' => DB::raw('NOW() - INTERVAL 25 HOUR')]);
+        $this->artisan('merges:complete-agreed')->expectsOutputToContain('asked again: 0')->assertSuccessful();
+
+        // They failed: ask again.
+        $tasks()->update(['failed_at' => now()]);
         $this->artisan('merges:complete-agreed')->expectsOutputToContain('asked again: 2')->assertSuccessful();
         Http::assertNothingSent();
     }

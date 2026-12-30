@@ -101,13 +101,15 @@ class CompleteAgreedMergesCommand extends Command
         $asked = 0;
 
         foreach ($waiting as $offer) {
-            $triedToday = DB::table('background_tasks')
+            // Not twice in a day, and not while one is still waiting to go.
+            $recent = DB::table('background_tasks')
                 ->where('task_type', BackgroundTask::TASK_EMAIL_MERGE_CHECK)
-                ->where('created_at', '>', DB::raw('NOW() - INTERVAL 1 DAY'))
                 ->where('data->merge_id', $offer->id)
+                ->where(fn ($q) => $q->where('created_at', '>', DB::raw('NOW() - INTERVAL 1 DAY'))
+                    ->orWhere(fn ($waiting) => $waiting->whereNull('processed_at')->whereNull('failed_at')))
                 ->exists();
 
-            if ($triedToday) {
+            if ($recent) {
                 continue;
             }
 

@@ -199,7 +199,8 @@ press.
   other mail off, because it is about their own account. It is not sent once the offer has been
   merged or closed. The task then sets `asked`, which starts the week. If the email fails on our side
   `asked` stays empty, the task is tried again, and nothing merges until it has gone out. After three
-  failures `merges:complete-agreed` queues it again, once a day. If the other
+  failures `merges:complete-agreed` queues it again, at most once a day and never while one is waiting to
+  go. An account that has been asked is not asked again. If the other
   account has no address that works (none, or bouncing), nobody can be told and the week still runs:
   losing an old address is a common reason for having two accounts.
 - **Done** (`MergeDoneMail`, task `email_merge_done`): to the kept account and to the address the

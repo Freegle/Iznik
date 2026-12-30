@@ -424,6 +424,24 @@ describe('pages/merge.vue', () => {
     expect(wrapper.text()).toContain("we'll keep them separate")
   })
 
+  it('cannot go back once the accounts are being combined', async () => {
+    let answer
+    mockAccept.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve
+      })
+    )
+    const wrapper = await mountMergePage()
+    await flushPromises()
+    await pressCombine(wrapper)
+
+    expect(wrapper.text()).not.toContain('Go back')
+
+    answer({ ret: 0 })
+    await flushPromises()
+    expect(wrapper.text()).toContain("We've merged your accounts")
+  })
+
   it('says so when the request fails with no answer at all', async () => {
     mockAccept.mockRejectedValueOnce(new Error('Network Error'))
     const wrapper = await mountMergePage()

@@ -158,7 +158,7 @@
             @handle="combine"
           />
           <b-button
-            v-if="!mergeComplete"
+            v-if="!mergeComplete && !combining"
             variant="link"
             class="d-block mt-2 px-0"
             @click="merging = false"
@@ -222,6 +222,7 @@ const merging = ref(false)
 const rejected = ref(false)
 const preferred = ref(null)
 const mergeComplete = ref(false)
+const combining = ref(false)
 const failed = ref(false)
 // The server's reason when it refused (400, 403, 404), which trying again cannot change.
 const refusedReason = ref(null)
@@ -382,6 +383,7 @@ async function reject() {
 
 async function combine(callback) {
   clearFailure()
+  combining.value = true
 
   try {
     const ret = await api.merge.accept({
@@ -407,6 +409,7 @@ async function combine(callback) {
     noteFailure(e)
   }
 
+  combining.value = false
   callback()
 }
 </script>
