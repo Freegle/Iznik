@@ -64,7 +64,7 @@ func FairnessIsochrone(g *Graph, lat, lng float64, limitSecs float32, fairnessWe
 
 	// ── Dijkstra ──────────────────────────────────────────────────────────────
 	origin := nearestDriveNode(g, lat, lng)
-	if origin == noNode {
+	if origin == noNode || !searchLimitOK(maxLimit) {
 		return FairnessResult{FairnessScore: -1}
 	}
 

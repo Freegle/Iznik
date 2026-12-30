@@ -397,8 +397,8 @@ func handleReachLabels() fiber.Handler {
 		}
 		lat := c.QueryFloat("lat")
 		lng := c.QueryFloat("lng")
-		minutes := c.QueryFloat("minutes")
-		if !validLatLng(lat, lng) || minutes <= 0 || minutes > 240 {
+		minutes, minutesOK := parseLimit(c.Query("minutes"), 240)
+		if !validLatLng(lat, lng) || !minutesOK {
 			return fiber.NewError(fiber.StatusBadRequest, "lat, lng and minutes (0-240) required")
 		}
 		start := time.Now()

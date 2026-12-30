@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Support/EnvSetting.php
@@ -140,6 +140,7 @@ variables like every other Freegle setting.
 | `ux.prompts.helper_url` | `UX_HELPER_URL` | `http://ai-support-helper:3000` | Where `ux:prompt analyse` and `regroup` reach the helper. See [ux-member-surveys.md](ux-member-surveys.md). |
 | `ux.prompts.themes_timeout` | `UX_THEMES_TIMEOUT` | `660` | Seconds the batch waits for the coder. It must be longer than the helper's own limit of 10 minutes (`UX_THEMES_TIMEOUT_MS`), or the batch hangs up first, the helper stops at the disconnect and every retry fails the same way. |
 | `ux.prompts.internal_secret` | `UX_INTERNAL_SECRET` | empty | The shared secret the helper's internal routes ask for. Empty, `ux:prompt analyse` and `regroup` stop with "UX_INTERNAL_SECRET is not set" and the helper refuses every call. The same value must be in the helper's environment: see [ai-support-helper.md](ai-support-helper.md). |
+| `api.search_matches_key` | `SEARCH_MATCHES_KEY` | empty | The shared key for `GET /message/{id}/searchmatches`, which lists other members whose saved search matches a post, so only the batch may call it. Set the same value on the batch and on the Go API (`apiv2` and `apiv2-live`); the batch sends it in the `X-Search-Matches-Key` header. Empty on the Go API, the endpoint refuses everyone. Empty on the batch, it logs once that the key is missing and the first-reply match mail finds no saved-search matches. |
 | `support.first_pass.enabled` | `SUPPORT_FIRST_PASS_ENABLED` | off | On, `support:first-pass` runs the AI first pass for each chat a moderator refers to Support and puts the brief in the mail to Support. Off, the mail goes out at once without a brief and says "The first pass is turned off". See [refer-to-support.md](refer-to-support.md). Turning it on needs `UX_INTERNAL_SECRET` set on both the batch and the helper (as above), and `USERDUMP_INTERNAL_KEY` set to the same value on the helper and the Go API (`apiv2` and `apiv2-live`). A pass about a member fails with `DUMP_AUTH` when the key is missing, and stops with `DUMP_AUTH` when the Go API refuses it or `DUMP_LOCKDOWN` during a lockdown. The agent does not work round either by other means; the mail gives a plain reason. |
 | `support.first_pass.timeout` | `SUPPORT_FIRST_PASS_TIMEOUT` | `510` | Seconds the batch waits for the helper. The helper's own deadline (`FIRST_PASS_DEADLINE_MS`, default 480000) must stay shorter. |
 | (helper) | `FIRST_PASS_MAX_TURNS` | `30` | Most turns the helper's agent may take on one first pass. Hitting it fails the pass with `TOO_MANY_STEPS` ("The first pass ran out of steps before it could answer"). Set in the helper's `environment:` block. |

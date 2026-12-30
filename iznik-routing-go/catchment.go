@@ -34,6 +34,9 @@ func catchmentBands(g *Graph, iso IsochroneResult, maxSecs float32, n int) []cat
 // reaches HullFreegle's western strip near Goole, ~64km from the Hull centroid.
 func multiSourceIsochrone(g *Graph, origins []NodeID, limitSeconds float32) IsochroneResult {
 	dist := make(map[NodeID]float32, 4096)
+	if !searchLimitOK(limitSeconds) {
+		origins = nil
+	}
 	q := &pq{}
 	start := driveStartupSecs
 	seeded := false

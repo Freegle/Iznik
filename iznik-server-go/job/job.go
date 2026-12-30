@@ -47,8 +47,8 @@ const JOBS_LIMIT = 50
 const JOBS_DISTANCE = 64
 
 func GetJobs(c *fiber.Ctx) error {
-	lat, _ := strconv.ParseFloat(c.Query("lat"), 64)
-	lng, _ := strconv.ParseFloat(c.Query("lng"), 64)
+	lat, _ := utils.ParseFiniteFloat(c.Query("lat"), 64)
+	lng, _ := utils.ParseFiniteFloat(c.Query("lng"), 64)
 	category := categorySanitizer.ReplaceAllString(c.Query("category", ""), "")
 
 	if lat == 0 && lng == 0 {

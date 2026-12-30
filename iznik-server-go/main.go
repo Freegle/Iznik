@@ -80,6 +80,9 @@ func main() {
 		EnableStackTrace: true,
 	}))
 
+	// Undo request body compression, with a limit, before anything reads the body.
+	app.Use(misc.NewRequestDecodeMiddleware(app.Config().BodyLimit))
+
 	// Use compression unless we're inside the Docker environment.
 	if !strings.Contains(os.Getenv("USER_SITE"), ".localhost") {
 		app.Use(compress.New(compress.Config{

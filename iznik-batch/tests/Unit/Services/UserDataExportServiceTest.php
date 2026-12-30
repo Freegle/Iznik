@@ -172,6 +172,45 @@ class UserDataExportServiceTest extends TestCase
         $this->assertContains($email->email, array_column($json['emails'], 'email'));
     }
 
+    public function test_export_ratings_keep_what_the_member_gave_without_the_other_persons_email(): void
+    {
+        $rater = $this->createTestUser();
+        $ratee = $this->createTestUser();
+        $this->createTestUserEmail($ratee, ['preferred' => 1]);
+
+        DB::table('ratings')->insert([
+            'rater' => $rater->id,
+            'ratee' => $ratee->id,
+            'rating' => 'Down',
+            'reason' => 'NoShow',
+            'text' => 'Did not turn up',
+            'timestamp' => now(),
+        ]);
+
+        $exportId = DB::table('users_exports')->insertGetId([
+            'userid' => $rater->id,
+            'tag' => 'test-tag',
+            'requested' => now(),
+        ]);
+
+        $this->service->processAll();
+
+        $raw = gzinflate(DB::table('users_exports')->where('id', $exportId)->value('data'));
+        $json = json_decode($raw, true);
+
+        $this->assertCount(1, $json['ratings']);
+        $rating = $json['ratings'][0];
+        $this->assertEquals($ratee->id, $rating['ratee']);
+        $this->assertSame('Down', $rating['rating']);
+        $this->assertSame('NoShow', $rating['reason']);
+        $this->assertSame('Did not turn up', $rating['text']);
+        $this->assertNotEmpty($rating['timestamp']);
+        $this->assertArrayNotHasKey('email', $rating);
+        foreach (DB::table('users_emails')->where('userid', $ratee->id)->pluck('email') as $email) {
+            $this->assertStringNotContainsString($email, $raw);
+        }
+    }
+
     public function test_export_contains_addresses_as_text(): void
     {
         $user = $this->createTestUser();

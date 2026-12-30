@@ -1,9 +1,12 @@
 package message
 
 import (
+	"context"
+	"crypto/subtle"
 	"math"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/embedding"
@@ -65,6 +68,12 @@ type SearchMatch struct {
 // Recall is traded away on purpose: a missed match costs one email nobody ever
 // sees, a junk match teaches somebody to ignore the next one.
 func SearchMatchesForPost(c *fiber.Ctx) error {
+	// The answer names other members and what they searched for, so it is for
+	// the batch only.
+	if !validSearchMatchesKey(c) {
+		return fiber.NewError(fiber.StatusForbidden, "Not allowed")
+	}
+
 	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
 	if err != nil || id == 0 {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid message id")
@@ -105,54 +114,21 @@ func SearchMatchesForPost(c *fiber.Ctx) error {
 		srcFromuser = row.Fromuser
 	}
 
-	// Saved searches are few enough to score directly - there is no separate
-	// index for them, and building one for a table this size would cost more
-	// than it saved.
-	var rows []struct {
-		Searchid      uint64 `gorm:"column:searchid"`
-		Userid        uint64 `gorm:"column:userid"`
-		Term          string `gorm:"column:term"`
-		TermEmbedding []byte `gorm:"column:term_embedding"`
+	// Saved searches have no index of their own, so they are scored directly,
+	// a chunk at a time, keeping only the best limit. At most a few scans run at
+	// once, and each is given a time limit.
+	release, ok := acquireSearchMatchesSlot(searchMatchesSlotWait)
+	if !ok {
+		return fiber.NewError(fiber.StatusServiceUnavailable, "Busy, try again shortly")
 	}
+	defer release()
 
-	database.DBConn.Table("users_searches_embeddings e").
-		Select("e.searchid, s.userid, s.term, e.term_embedding").
-		Joins("INNER JOIN users_searches s ON s.id = e.searchid").
-		Where("s.deleted = 0").
-		Where("s.date >= DATE_SUB(NOW(), INTERVAL ? MONTH)", searchMaxAgeMonths()).
-		Where("s.userid <> ?", srcFromuser).
-		Scan(&rows)
+	ctx, cancel := context.WithTimeout(context.Background(), searchMatchesDeadline)
+	defer cancel()
 
-	matches := []SearchMatch{}
-
-	for _, r := range rows {
-		vec, err := embedding.DecodeVector(r.TermEmbedding)
-		if err != nil || len(vec) != len(srcVec) {
-			continue
-		}
-
-		score := cosine(srcVec, vec)
-		if score < MinMatchedPostScore {
-			continue
-		}
-
-		matches = append(matches, SearchMatch{
-			Userid:   r.Userid,
-			Searchid: r.Searchid,
-			Term:     r.Term,
-			Score:    score,
-		})
-	}
-
-	// Best first, so a caller taking the top N takes the best N.
-	for i := 1; i < len(matches); i++ {
-		for j := i; j > 0 && matches[j].Score > matches[j-1].Score; j-- {
-			matches[j], matches[j-1] = matches[j-1], matches[j]
-		}
-	}
-
-	if len(matches) > limit {
-		matches = matches[:limit]
+	matches, scanErr := scoreSavedSearches(ctx, srcVec, srcFromuser, limit)
+	if scanErr != nil {
+		return fiber.NewError(fiber.StatusServiceUnavailable, "Saved search scan did not finish")
 	}
 
 	return c.JSON(matches)
@@ -175,4 +151,128 @@ func cosine(a, b []float32) float64 {
 	}
 
 	return dot / (math.Sqrt(na) * math.Sqrt(nb))
+}
+
+// validSearchMatchesKey reports whether the request carries the key in
+// SEARCH_MATCHES_KEY, in the X-Search-Matches-Key header. With no key
+// configured nobody may ask. Comparison is constant-time.
+func validSearchMatchesKey(c *fiber.Ctx) bool {
+	want := os.Getenv("SEARCH_MATCHES_KEY")
+	got := c.Get("X-Search-Matches-Key")
+	if want == "" || got == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
+const (
+	// searchMatchesDeadline bounds one whole scan.
+	searchMatchesDeadline = 60 * time.Second
+
+	// searchMatchesSlotWait is how long a request waits for a free scan slot.
+	searchMatchesSlotWait = 30 * time.Second
+)
+
+// searchMatchesChunkSize is how many saved searches are read per query.
+var searchMatchesChunkSize = 5000
+
+// searchMatchesSlots limits how many scans run at once, per process.
+var searchMatchesSlots = make(chan struct{}, 2)
+
+// SetSearchMatchesChunkSizeForTest changes the chunk size and returns a
+// function that puts it back.
+func SetSearchMatchesChunkSizeForTest(n int) func() {
+	old := searchMatchesChunkSize
+	searchMatchesChunkSize = n
+	return func() { searchMatchesChunkSize = old }
+}
+
+func acquireSearchMatchesSlot(wait time.Duration) (release func(), ok bool) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case searchMatchesSlots <- struct{}{}:
+		return func() { <-searchMatchesSlots }, true
+	case <-timer.C:
+		return func() {}, false
+	}
+}
+
+// scoreSavedSearches reads the saved searches in searchid order, a chunk at a
+// time, and returns the best limit of those that score at least
+// MinMatchedPostScore against srcVec, best first. The member's own searches,
+// deleted ones and old ones are left out. Each row's filter is worked out in the
+// query rather than in WHERE, so every chunk moves the scan on by a full chunk
+// and only the rows that pass bring their embedding.
+func scoreSavedSearches(ctx context.Context, srcVec []float32, srcFromuser uint64, limit int) ([]SearchMatch, error) {
+	type row struct {
+		Searchid      uint64 `gorm:"column:searchid"`
+		Userid        uint64 `gorm:"column:userid"`
+		Term          string `gorm:"column:term"`
+		TermEmbedding []byte `gorm:"column:term_embedding"`
+	}
+
+	best := make([]SearchMatch, 0, limit+1)
+	months := searchMaxAgeMonths()
+	var after uint64
+
+	for {
+		var rows []row
+		err := database.DBConn.WithContext(ctx).Table("users_searches_embeddings e").
+			Select("/*+ MAX_EXECUTION_TIME(20000) */ e.searchid, s.userid, s.term, "+
+				"IF(s.deleted = 0 AND s.date >= DATE_SUB(NOW(), INTERVAL ? MONTH) AND s.userid <> ?, e.term_embedding, NULL) AS term_embedding",
+				months, srcFromuser).
+			Joins("INNER JOIN users_searches s ON s.id = e.searchid").
+			Where("e.searchid > ?", after).
+			Order("e.searchid").Limit(searchMatchesChunkSize).
+			Scan(&rows).Error
+		if err != nil {
+			return nil, err
+		}
+
+		for _, r := range rows {
+			if len(r.TermEmbedding) == 0 {
+				continue
+			}
+			vec, err := embedding.DecodeVector(r.TermEmbedding)
+			if err != nil || len(vec) != len(srcVec) {
+				continue
+			}
+
+			score := cosine(srcVec, vec)
+			if score < MinMatchedPostScore {
+				continue
+			}
+
+			best = keepBest(best, SearchMatch{
+				Userid:   r.Userid,
+				Searchid: r.Searchid,
+				Term:     r.Term,
+				Score:    score,
+			}, limit)
+		}
+
+		if len(rows) < searchMatchesChunkSize {
+			return best, nil
+		}
+		after = rows[len(rows)-1].Searchid
+	}
+}
+
+// keepBest puts m into best, which is sorted best first, and keeps at most limit.
+func keepBest(best []SearchMatch, m SearchMatch, limit int) []SearchMatch {
+	if len(best) >= limit && m.Score <= best[len(best)-1].Score {
+		return best
+	}
+	i := len(best)
+	for i > 0 && best[i-1].Score < m.Score {
+		i--
+	}
+	best = append(best, SearchMatch{})
+	copy(best[i+1:], best[i:])
+	best[i] = m
+	if len(best) > limit {
+		best = best[:limit]
+	}
+	return best
 }

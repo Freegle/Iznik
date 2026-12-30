@@ -18,6 +18,9 @@ package main
 // entries×nodes pass per reached region); chain interiors from a single
 // linear pass over the chain table.
 func (e *ReachEngine) ReachedNodes(lbl *ReachLabels, limit float32) map[NodeID]float32 {
+	if !searchLimitOK(limit) {
+		return map[NodeID]float32{}
+	}
 	// Size the hint to the reach actually being expanded, not to a nationwide
 	// one. The old unconditional 1<<17 hint built a 131,072-entry bucket
 	// skeleton (~2.6MB) on every call, including the 15-minute local

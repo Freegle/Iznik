@@ -1,6 +1,7 @@
 package authority
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -33,6 +34,11 @@ type PostcodeStats struct {
 // GetStatsByAuthority retrieves statistics for an authority area.
 // Returns a map of partial postcodes to their stats.
 func GetStatsByAuthority(authorityID uint64, start, end string) (map[string]PostcodeStats, error) {
+	return GetStatsByAuthorityContext(context.Background(), authorityID, start, end)
+}
+
+// GetStatsByAuthorityContext is GetStatsByAuthority with every query run under ctx.
+func GetStatsByAuthorityContext(ctx context.Context, authorityID uint64, start, end string) (map[string]PostcodeStats, error) {
 	// Every statement here must run on the WRITE host (under the read/write
 	// split a plain SELECT would otherwise route to the read replica, where the
 	// temp table does not exist). .Clauses(dbresolver.Write) is a no-op when no
@@ -47,7 +53,7 @@ func GetStatsByAuthority(authorityID uint64, start, end string) (map[string]Post
 	// does NOT give that guarantee under dbresolver - its per-statement routing
 	// acquires fresh pool connections, which both defeats the pin and can
 	// deadlock a capped pool). Read-only + temp table, so Rollback suffices.
-	txh := database.DBConn.Clauses(dbresolver.Write).Begin()
+	txh := database.DBConn.WithContext(ctx).Clauses(dbresolver.Write).Begin()
 	if txh.Error != nil {
 		return nil, txh.Error
 	}

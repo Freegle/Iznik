@@ -115,10 +115,10 @@ func entriesShownIn(db *gorm.DB, swlat, swlng, nelat, nelng float64, ctx uint64,
 // @Success 200 {object} map[string]interface{}
 // @Router /api/visualise [get]
 func GetVisualise(c *fiber.Ctx) error {
-	swlat, _ := strconv.ParseFloat(c.Query("swlat", "0"), 64)
-	swlng, _ := strconv.ParseFloat(c.Query("swlng", "0"), 64)
-	nelat, _ := strconv.ParseFloat(c.Query("nelat", "0"), 64)
-	nelng, _ := strconv.ParseFloat(c.Query("nelng", "0"), 64)
+	swlat, _ := utils.ParseFiniteFloat(c.Query("swlat", "0"), 64)
+	swlng, _ := utils.ParseFiniteFloat(c.Query("swlng", "0"), 64)
+	nelat, _ := utils.ParseFiniteFloat(c.Query("nelat", "0"), 64)
+	nelng, _ := utils.ParseFiniteFloat(c.Query("nelng", "0"), 64)
 	limit, _ := strconv.Atoi(c.Query("limit", "5"))
 	if limit < 1 || limit > maxEntries {
 		limit = maxEntries

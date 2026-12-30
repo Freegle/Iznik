@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
@@ -147,4 +148,20 @@ func TestClientLogEndpointWithAPIRequestLog(t *testing.T) {
 	resp, err := getApp().Test(req)
 	assert.Nil(t, err)
 	assert.Equal(t, 204, resp.StatusCode, "Should handle API request logs")
+}
+
+func TestClientLogEndpointWithNullEntry(t *testing.T) {
+	// A null entry is skipped. The entries are written after the reply, so give
+	// that a moment to run: a panic there would stop the test binary.
+	body := `{"logs":[null,{"level":"info","message":"after a null entry"}]}`
+
+	req := httptest.NewRequest("POST", "/api/clientlog", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Trace-ID", "trace-null")
+	req.Header.Set("X-Session-ID", "session-null")
+
+	resp, err := getApp().Test(req)
+	assert.Nil(t, err)
+	assert.Equal(t, 204, resp.StatusCode)
+	time.Sleep(300 * time.Millisecond)
 }

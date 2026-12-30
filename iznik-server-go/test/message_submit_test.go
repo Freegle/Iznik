@@ -405,3 +405,14 @@ func TestSubmitMessageLinksNewItem(t *testing.T) {
 	assert.Greater(t, linkedItemID, uint64(0), "messages_items link must be created for a new item")
 	assert.Equal(t, itemsRowID, linkedItemID, "messages_items must link the correct items.id")
 }
+
+func TestPutMessageFormBodyRefusesALargeListIndex(t *testing.T) {
+	// Form bodies name list entries by index. An index over the parser's limit
+	// is refused rather than growing the list to that size.
+	req := httptest.NewRequest("PUT", "/api/message", bytes.NewBufferString("bulkitems.1001.id=1"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := getApp().Test(req)
+	assert.NoError(t, err)
+	assert.Equal(t, 400, resp.StatusCode)
+	assert.Contains(t, string(rsp(resp)), "Invalid request body")
+}
