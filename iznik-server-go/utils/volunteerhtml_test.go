@@ -35,6 +35,14 @@ func TestCleanVolunteerHTMLKeepsSimpleStyles(t *testing.T) {
 	}
 }
 
+// Text pasted from a word processor keeps its spacing this way, and often has a plain white background.
+func TestCleanVolunteerHTMLKeepsSpacingAndPlainBackground(t *testing.T) {
+	assert.Equal(t, `<span style="white-space: pre-wrap">a  b</span>`, CleanVolunteerHTML(`<span style="white-space: pre-wrap;">a  b</span>`))
+	assert.Equal(t, `<p style="background: white">a</p>`, CleanVolunteerHTML(`<p style="background: white">a</p>`))
+	assert.Equal(t, `<p>a</p>`, CleanVolunteerHTML(`<p style="background: url(https://www.example.com/x.png)">a</p>`))
+	assert.Equal(t, `<p>a</p>`, CleanVolunteerHTML(`<p style="background: white url(https://www.example.com/x.png)">a</p>`))
+}
+
 func TestCleanVolunteerHTMLDropsActiveContent(t *testing.T) {
 	cases := map[string]string{
 		`<p>Hi<script>alert(1)</script></p>`:                              `<p>Hi</p>`,

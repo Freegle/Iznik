@@ -42,6 +42,7 @@ var cssValue = map[string]*regexp.Regexp{
 	"text-align":       regexp.MustCompile(`(?i)^(left|right|center|justify|start|end)$`),
 	"text-decoration":  regexp.MustCompile(`(?i)^(none|underline|line-through|overline)( (underline|line-through|overline))*$`),
 	"text-indent":      regexp.MustCompile(`(?i)^` + cssLength + `$`),
+	"white-space":      regexp.MustCompile(`(?i)^(normal|nowrap|pre|pre-wrap|pre-line)$`),
 }
 
 var cssBox = regexp.MustCompile(`(?i)^(auto|` + cssLength + `)( (auto|` + cssLength + `)){0,3}$`)
@@ -80,6 +81,8 @@ func buildVolunteerPolicy() {
 	for prop, re := range cssValue {
 		p.AllowStyles(prop).Matching(re).Globally()
 	}
+	// The short form is kept only when it is just a colour.
+	p.AllowStyles("background").Matching(cssValue["background-color"]).Globally()
 	for _, side := range []string{"", "-top", "-right", "-bottom", "-left"} {
 		p.AllowStyles("margin" + side).Matching(cssBox).Globally()
 		p.AllowStyles("padding" + side).Matching(cssBox).Globally()
