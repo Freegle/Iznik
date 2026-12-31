@@ -58,9 +58,11 @@ class ChatScamWaveService
         $rows = DB::table('chat_messages as cm')
             ->join('users as u', 'u.id', '=', 'cm.userid')
             ->where('cm.date', '>=', $now->copy()->subMinutes($windowMinutes))
-            ->whereIn('cm.type', [ChatMessage::TYPE_INTERESTED, ChatMessage::TYPE_DEFAULT, ChatMessage::TYPE_REPORTEDUSER])
+            ->whereIn('cm.type', [ChatMessage::TYPE_INTERESTED, ChatMessage::TYPE_DEFAULT, ChatMessage::TYPE_REPORTEDUSER, ChatMessage::TYPE_IMAGE])
             ->where('cm.reviewrejected', 0)
             ->whereNotNull('cm.message')
+            // A photo counts only when it carries a caption.
+            ->where(fn ($q) => $q->where('cm.type', '!=', ChatMessage::TYPE_IMAGE)->orWhere('cm.message', '!=', ''))
             ->orderBy('cm.id')
             ->get(['cm.id', 'cm.chatid', 'cm.userid', 'cm.message', 'u.added']);
 
