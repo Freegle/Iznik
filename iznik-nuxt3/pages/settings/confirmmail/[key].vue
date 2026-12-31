@@ -118,6 +118,7 @@ import { useAuthStore } from '~/stores/auth'
 import { buildHead } from '~/composables/useBuildHead'
 import { useMe } from '~/composables/useMe'
 import { emailedLink } from '~/composables/emailedLinkSignIn'
+import { confirmEmailKey } from '~/composables/confirmEmailKey'
 import { useRoute, useRouter } from '#imports'
 
 const ExternalLink = defineAsyncComponent(
@@ -177,9 +178,7 @@ const confirm = async () => {
   email.value = me.value?.email
 
   try {
-    await authStore.saveAndGet({
-      key,
-    })
+    await confirmEmailKey(authStore, key, me.value?.id)
 
     succeeded.value = true
   } catch (e) {

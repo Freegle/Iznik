@@ -4,6 +4,7 @@ import { ref } from 'vue'
 
 import ConfirmMailPage from '~/pages/settings/confirmmail/[key].vue'
 import { emailedLink } from '~/composables/emailedLinkSignIn'
+import { keysSent } from '~/composables/confirmEmailKey'
 
 // The link in the verification email lands here. The page has to show the outcome
 // (Verification Succeeded or Verification Failed) to the logged-in member, and the resend
@@ -71,6 +72,7 @@ describe('pages/settings/confirmmail/[key].vue', () => {
     meState.emails = undefined
     meState.signedOut = false
     emailedLink.pending = false
+    keysSent.clear()
     globalThis.__mockAuthStore = {
       user: { id: 1, email: 'freegler@example.com' },
       saveAndGet: vi.fn().mockResolvedValue({}),
@@ -231,6 +233,30 @@ describe('pages/settings/confirmmail/[key].vue', () => {
     })
     expect(globalThis.__mockAuthStore.loginReason).toBe(null)
     expect(wrapper.text()).toContain('Verification Succeeded')
+  })
+
+  it('sends the key once when signing in draws the page again, and the new page says it worked', async () => {
+    // The key works once. A second go is refused, and this member has another address waiting.
+    globalThis.__mockAuthStore.saveAndGet = vi
+      .fn()
+      .mockResolvedValueOnce({})
+      .mockRejectedValue({ response: { status: 400 } })
+    meState.emails = [{ email: 'other@example.com', validated: null }]
+    meState.signedOut = true
+    const first = mountPage()
+    await flushPromises()
+
+    meState.me.value = { id: 1, email: 'freegler@example.com' }
+    await flushPromises()
+    first.unmount()
+
+    meState.signedOut = false
+    const second = mountPage()
+    await flushPromises()
+
+    expect(globalThis.__mockAuthStore.saveAndGet).toHaveBeenCalledTimes(1)
+    expect(second.text()).toContain("we've verified your email address")
+    expect(second.text()).not.toContain('Verification Failed')
   })
 
   it('tells somebody signed in to a different account what to do, not an error', async () => {
