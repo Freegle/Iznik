@@ -4,6 +4,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -13,7 +14,7 @@ import (
 func TestAnswersToModeratorsSayTheirRole(t *testing.T) {
 	prefix := uniquePrefix("RoleHeader")
 
-	for _, role := range []string{"Moderator", "Support", "Admin", "User"} {
+	for _, role := range []string{utils.SYSTEMROLE_MODERATOR, utils.SYSTEMROLE_SUPPORT, utils.SYSTEMROLE_ADMIN, utils.SYSTEMROLE_USER} {
 		userID := CreateTestUser(t, prefix+"_"+role, role)
 		_, token := CreateTestSession(t, userID)
 
@@ -22,7 +23,7 @@ func TestAnswersToModeratorsSayTheirRole(t *testing.T) {
 		assert.Equal(t, 200, resp.StatusCode)
 
 		want := role
-		if role == "User" {
+		if role == utils.SYSTEMROLE_USER {
 			want = ""
 		}
 		assert.Equal(t, want, resp.Header.Get("X-User-Role"), role)
