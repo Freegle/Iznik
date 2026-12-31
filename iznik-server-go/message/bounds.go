@@ -298,11 +298,16 @@ func Bounds(c *fiber.Ctx) error {
 			want = limit64
 		}
 	}
+	// rows is how many to read, newest first; 0 reads them all, still newest first when want is set,
+	// because the answer is then cut to the newest want.
 	readSpatial := func(rows uint64) []MessageSummary {
 		found := []MessageSummary{}
 		order := ""
+		if want > 0 {
+			order = " ORDER BY messages_spatial.arrival DESC, messages_spatial.msgid DESC"
+		}
 		if rows > 0 {
-			order = " ORDER BY messages_spatial.arrival DESC, messages_spatial.msgid DESC LIMIT " + strconv.FormatUint(rows, 10)
+			order += " LIMIT " + strconv.FormatUint(rows, 10)
 		}
 		// keep-raw: the existing spatial query, only moved into this function; see the note above.
 		db.Raw(""+
