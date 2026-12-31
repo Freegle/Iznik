@@ -345,7 +345,7 @@ func TestReadsPeople_MailAvatarSkipsStoredGravatar(t *testing.T) {
 	assert.Contains(t, loc, "defaultprofile.png")
 }
 
-func TestReadsPeople_AMPChatDoesNotGiveTheOtherMembersEmailHash(t *testing.T) {
+func TestReadsPeople_AMPChatDoesNotGiveTheOtherMembersAddress(t *testing.T) {
 	ampSecret := os.Getenv("AMP_SECRET")
 	if ampSecret == "" {
 		ampSecret = os.Getenv("FREEGLE_AMP_SECRET")
@@ -368,6 +368,8 @@ func TestReadsPeople_AMPChatDoesNotGiveTheOtherMembersEmailHash(t *testing.T) {
 	db.Exec("UPDATE chat_messages SET processingsuccessful = 1 WHERE id = ?", msgID)
 	db.Exec("INSERT INTO users_images (userid, url) VALUES (?, ?)", user2ID, "https://example.com/"+prefix+".jpg")
 	db.Exec("UPDATE users SET settings = JSON_SET(COALESCE(settings, '{}'), '$.useprofile', false) WHERE id = ?", user2ID)
+	// Their full name was filled in with an address.
+	db.Exec("UPDATE users SET fullname = 'robin@example.com' WHERE id = ?", user2ID)
 
 	exp := time.Now().Unix() + 3600
 	token := generateAMPToken(user1ID, chatID, exp, ampSecret)
@@ -376,10 +378,16 @@ func TestReadsPeople_AMPChatDoesNotGiveTheOtherMembersEmailHash(t *testing.T) {
 	var response amp.AMPChatResponse
 	json2.Unmarshal(rsp(resp), &response)
 	require.NotEmpty(t, response.Items)
+	names := 0
 	for _, item := range response.Items {
 		assert.NotContains(t, item.FromImage, "gravatar")
 		assert.NotContains(t, item.FromImage, prefix)
+		if item.FromUser == "robin@example.com" || item.FromUser == "robin" {
+			names++
+			assert.Equal(t, "robin", item.FromUser, "the name as the site shows it")
+		}
 	}
+	assert.NotZero(t, names, "the other member's message is there")
 }
 
 func imageRedirect(t *testing.T, target string, sig string) (int, string) {

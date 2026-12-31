@@ -274,6 +274,8 @@ func getUserInfo(userID uint64) userInfo {
 	if name == "" {
 		name = "Freegler"
 	}
+	// A stored name can be an email address. TidyName is what the site shows names through.
+	name = utils.TidyName(name)
 
 	return userInfo{
 		ID:       userID,
