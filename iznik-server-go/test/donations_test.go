@@ -121,8 +121,8 @@ func TestAddDonationZeroAmount(t *testing.T) {
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	_, token := CreateTestSession(t, userID)
 
-	// No GiftAid permission needed for zero amount.
-	targetUserID := CreateTestUser(t, prefix+"Target", utils.SYSTEMROLE_USER)
+	// No GiftAid permission needed for a zero amount recorded against yourself.
+	targetUserID := userID
 
 	body := fmt.Sprintf(`{"userid":%d,"amount":0,"date":"2026-01-15 12:00:00"}`, targetUserID)
 	req := httptest.NewRequest("PUT", "/api/donations?jwt="+token, strings.NewReader(body))
@@ -474,4 +474,57 @@ func TestAddDonationNegativeAmountNeedsPermission(t *testing.T) {
 	resp, _ := getApp().Test(req)
 	assert.Equal(t, fiber.StatusForbidden, resp.StatusCode)
 	assert.Equal(t, int64(0), addDonationRows(targetUserID), "no donation may be added without the permission")
+}
+
+// Without the GiftAid permission a member may only record a zero amount against themselves.
+func TestAddDonationZeroAmountForSomeoneElseNeedsPermission(t *testing.T) {
+	prefix := uniquePrefix("AddDonZeroOther")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+	targetUserID := CreateTestUser(t, prefix+"Target", utils.SYSTEMROLE_USER)
+
+	body := fmt.Sprintf(`{"userid":%d,"amount":0,"date":"2026-01-15 12:00:00"}`, targetUserID)
+	req := httptest.NewRequest("PUT", "/api/donations?jwt="+token, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, fiber.StatusForbidden, resp.StatusCode)
+	assert.Equal(t, int64(0), addDonationRows(targetUserID))
+}
+
+// A member's own zero amount is dated now, whatever date was sent.
+func TestAddDonationZeroAmountOwnIsDatedNow(t *testing.T) {
+	prefix := uniquePrefix("AddDonZeroDate")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+
+	body := fmt.Sprintf(`{"userid":%d,"amount":0,"date":"2037-01-01 00:00:00"}`, userID)
+	req := httptest.NewRequest("PUT", "/api/donations?jwt="+token, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+
+	var ageSeconds int64
+	database.DBConn.Raw("SELECT ABS(TIMESTAMPDIFF(SECOND, timestamp, NOW())) FROM users_donations WHERE userid = ? ORDER BY id DESC LIMIT 1", userID).Scan(&ageSeconds)
+	assert.Less(t, ageSeconds, int64(300), "the date sent is not used")
+}
+
+// A Gift Aid volunteer still records a donation for anyone, on the date they give.
+func TestAddDonationVolunteerKeepsDate(t *testing.T) {
+	prefix := uniquePrefix("AddDonVolDate")
+	adminID := CreateTestUser(t, prefix, utils.SYSTEMROLE_ADMIN)
+	_, token := CreateTestSession(t, adminID)
+	targetUserID := CreateTestUser(t, prefix+"Target", utils.SYSTEMROLE_USER)
+
+	body := fmt.Sprintf(`{"userid":%d,"amount":0,"date":"2026-01-15 12:00:00"}`, targetUserID)
+	req := httptest.NewRequest("PUT", "/api/donations?jwt="+token, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+
+	var ts string
+	database.DBConn.Raw("SELECT DATE_FORMAT(timestamp, '%Y-%m-%d') FROM users_donations WHERE userid = ? ORDER BY id DESC LIMIT 1", targetUserID).Scan(&ts)
+	assert.Equal(t, "2026-01-15", ts)
 }
