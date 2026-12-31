@@ -15,6 +15,7 @@ import (
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestTheGivenAndTakenMapIsGone(t *testing.T) {
@@ -91,14 +92,24 @@ func TestAuthorCapIsMeasuredFromTheShownPoint(t *testing.T) {
 	}
 
 	visibleFrom := func(lat, lng float64) bool {
-		q := db.Table("messages_spatial ms").
+		var rows []struct {
+			Msgid   uint64 `gorm:"column:msgid"`
+			CapEdge bool   `gorm:"column:cap_edge"`
+		}
+		db.Table("messages_spatial ms").
+			Select("ms.msgid, "+utils.AuthorCapEdgeSQL+" AS cap_edge", lat, lng, lat).
 			Joins("INNER JOIN messages m ON m.id = ms.msgid").
 			Joins("INNER JOIN users au ON au.id = m.fromuser").
-			Where("ms.msgid = ? "+utils.AuthorReachCapWhere, msgID, float64(9007199254740991), lat, lng, lat)
-		outside := utils.OutsideShownCap(q, lat, lng)
-		var ids []uint64
-		q.Select("ms.msgid").Scan(&ids)
-		return len(ids) == 1 && !outside[msgID]
+			Where("ms.msgid = ? "+utils.AuthorReachCapWhere, msgID, float64(9007199254740991), lat, lng, lat).
+			Scan(&rows)
+		if len(rows) != 1 {
+			return false
+		}
+		var edge []uint64
+		if rows[0].CapEdge {
+			edge = append(edge, msgID)
+		}
+		return !utils.OutsideShownCap(db, edge, lat, lng)[msgID]
 	}
 
 	// Beyond the real point: inside the distance from it, outside it from the shown point.
@@ -115,6 +126,55 @@ func TestAuthorCapIsMeasuredFromTheShownPoint(t *testing.T) {
 	// Far away either way.
 	lat, lng = along(realLat, realLng, 1, 3)
 	assert.False(t, visibleFrom(lat, lng))
+}
+
+// A count lists the posts near the edge of their author's distance limit. MySQL cuts that list
+// short without an error when it is long, and the count then reads the posts near the edge again
+// rather than trusting a list that is missing some, or ends in half an id.
+func TestCountReadsTheEdgeAgainWhenTheListIsCutShort(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("rp_edgecut")
+	groupID := CreateTestGroup(t, prefix)
+
+	const lat, lng = 52.2, 0.12
+	var ids []uint64
+	for i, limit := range []string{"0.3", "0.3", "0.3", "20", ""} {
+		posterID := CreateTestUser(t, fmt.Sprintf("%s_p%d", prefix, i), utils.SYSTEMROLE_USER)
+		settings := "{}"
+		if limit != "" {
+			settings = `{"myPostsMaxDistance":` + limit + `}`
+		}
+		require.NoError(t, db.Exec("UPDATE users SET settings = ? WHERE id = ?", settings, posterID).Error)
+		ids = append(ids, CreateTestMessage(t, posterID, groupID, fmt.Sprintf("%s item %d", prefix, i), lat, lng))
+	}
+	edge := ids[:3]
+
+	query := func() *gorm.DB {
+		return db.Table("messages_spatial ms").
+			Joins("INNER JOIN messages m ON m.id = ms.msgid").
+			Joins("INNER JOIN users au ON au.id = m.fromuser").
+			Where("ms.msgid IN (?) "+utils.AuthorReachCapWhere, ids, float64(9007199254740991), lat, lng, lat)
+	}
+
+	count, got, err := utils.CountWithCapEdge(query(), lat, lng)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(5), count)
+	assert.ElementsMatch(t, edge, got, "the whole list")
+
+	// Cut off the last digit, which leaves as many ids as there should be with the last one wrong,
+	// and then inside the first id.
+	full := len(edge) - 1
+	for _, id := range edge {
+		full += len(fmt.Sprint(id))
+	}
+	for _, cut := range []int{full - 1, 3} {
+		utils.EdgeListMaxBytes = cut
+		count, got, err = utils.CountWithCapEdge(query(), lat, lng)
+		utils.EdgeListMaxBytes = 0
+		require.NoError(t, err)
+		assert.Equal(t, uint64(5), count)
+		assert.ElementsMatch(t, edge, got, "a list cut at %d bytes is read again", cut)
+	}
 }
 
 // A matched post is chosen by where it is shown, so moving one's own post about says nothing about

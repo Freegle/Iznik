@@ -262,22 +262,22 @@ func nearbyFeedMsgIDs(db *gorm.DB, myid uint64, lat float64, lng float64) []uint
 		// volume, that took the site down.
 		if admitted := rippling.AdmittedMsgids(db, lng, lat, utils.SRID,
 			rippling.ViewerOverflowPaths(db, myid, float32(lat), float32(lng))); len(admitted) > 0 {
-			var ringIDs []uint64
+			var ringRows []capEdgeRow
 			rArgs := []interface{}{admitted}
 			rArgs = append(rArgs, float64(9007199254740991), lat, lng, lat)
 
-			ringQuery := db.Table("rippling_reach rr").
+			if err := db.Table("rippling_reach rr").
+				Select("ms.msgid, "+capEdgeSelect, lat, lng, lat).
 				Joins("INNER JOIN messages_spatial ms ON ms.msgid = rr.msgid").
 				Joins("INNER JOIN messages m ON m.id = ms.msgid").
 				Joins("INNER JOIN users au ON au.id = m.fromuser").
 				Where("ms.successful = 0 AND rr.status != 'held' AND rr.msgid IN (?) "+
 					utils.AuthorReachCapWhere,
-					rArgs...)
-			outside := utils.OutsideShownCap(ringQuery, lat, lng)
-			if err := ringQuery.Select("ms.msgid").Scan(&ringIDs).Error; err != nil {
+					rArgs...).
+				Scan(&ringRows).Error; err != nil {
 				fmt.Printf("search: overflow ring arm gave up (%v)\n", err)
 			}
-			ringIDs = dropIDs(ringIDs, outside)
+			ringIDs := idsInsideCap(db, ringRows, ringRows, lat, lng)
 
 			if len(ringIDs) > 0 {
 				seen := make(map[uint64]bool, len(reachIDs))
@@ -421,7 +421,6 @@ func asIDMatch(results []SearchResult, msgid uint64) []SearchResult {
 //     slower - the emergency path.
 func searchReachArmIDs(db *gorm.DB, lng, lat float64) []uint64 {
 	authorCapArgs := []interface{}{float64(9007199254740991), lat, lng, lat}
-	var reachIDs []uint64
 
 	if in, partial, ok := rippling.SpatialReachIDs(db, lng, lat); ok {
 		if len(partial) > 0 {
@@ -443,16 +442,17 @@ func searchReachArmIDs(db *gorm.DB, lng, lat float64) []uint64 {
 		for _, id := range discovered {
 			in = append(in, int64(id))
 		}
-		q := db.Table("rippling_reach rr").
+		var rows []capEdgeRow
+		db.Table("rippling_reach rr").
+			Select("ms.msgid, "+capEdgeSelect, lat, lng, lat).
 			Joins("INNER JOIN messages_spatial ms ON ms.msgid = rr.msgid").
 			Joins("INNER JOIN messages m ON m.id = ms.msgid").
 			Joins("INNER JOIN users au ON au.id = m.fromuser").
 			Where("ms.successful = 0 AND rr.status != 'held' "+
 				"AND rr.msgid IN (?) "+utils.AuthorReachCapWhere,
-				append([]interface{}{in}, authorCapArgs...)...)
-		outside := utils.OutsideShownCap(q, lat, lng)
-		q.Select("ms.msgid").Scan(&reachIDs)
-		return dropIDs(reachIDs, outside)
+				append([]interface{}{in}, authorCapArgs...)...).
+			Scan(&rows)
+		return idsInsideCap(db, rows, rows, lat, lng)
 	}
 
 	// Degraded: outer-bound superset + Go-side cells probe. Rows the probe
@@ -461,45 +461,61 @@ func searchReachArmIDs(db *gorm.DB, lng, lat float64) []uint64 {
 	// feed's degraded path applies (filterProbed) - so a spatial-index
 	// outage alone does not desynchronise search from browse; only spatial
 	// AND routing down together fails closed.
-	var cands []struct {
-		Msgid uint64 `gorm:"column:msgid"`
-		Cells []byte `gorm:"column:cells"`
-	}
+	var cands []capEdgeRow
 	args := []interface{}{lng, lat, utils.SRID}
-	q := db.Table("rippling_reach rr").
+	db.Table("rippling_reach rr").
+		Select("ms.msgid, "+rippling.ReachCellsExpr(db)+" AS cells, "+capEdgeSelect, lat, lng, lat).
 		Joins("INNER JOIN messages_spatial ms ON ms.msgid = rr.msgid").
 		Joins("INNER JOIN messages m ON m.id = ms.msgid").
 		Joins("INNER JOIN users au ON au.id = m.fromuser").
 		Where("ms.successful = 0 AND rr.status != 'held' "+
 			"AND ST_Contains(rr.outer_bound, ST_SRID(POINT(?, ?), ?)) "+
 			utils.AuthorReachCapWhere,
-			append(args, authorCapArgs...)...)
-	outside := utils.OutsideShownCap(q, lat, lng)
-	q.Select("ms.msgid, " + rippling.ReachCellsExpr(db) + " AS cells").Scan(&cands)
+			append(args, authorCapArgs...)...).
+		Scan(&cands)
+	var kept []capEdgeRow
 	var undecided []uint64
 	for _, c := range cands {
 		if in, ok := rippling.CellSetContains(c.Cells, lng, lat); ok && in {
-			reachIDs = append(reachIDs, c.Msgid)
+			kept = append(kept, c)
 		} else if len(c.Cells) == 0 {
 			undecided = append(undecided, c.Msgid)
 		}
 	}
-	reachIDs = append(reachIDs, rippling.RescueUndecided(lat, lng, undecided)...)
-	return dropIDs(reachIDs, outside)
+	for _, id := range rippling.RescueUndecided(lat, lng, undecided) {
+		kept = append(kept, capEdgeRow{Msgid: id})
+	}
+	return idsInsideCap(db, kept, cands, lat, lng)
 }
 
-// dropIDs leaves out the ids named in drop.
-func dropIDs(ids []uint64, drop map[uint64]bool) []uint64 {
-	if len(drop) == 0 {
-		return ids
-	}
-	kept := ids[:0]
-	for _, id := range ids {
-		if !drop[id] {
-			kept = append(kept, id)
+// capEdgeRow is a row of the reach arm, and whether it is near the edge of its author's cap.
+type capEdgeRow struct {
+	Msgid   uint64 `gorm:"column:msgid"`
+	Cells   []byte `gorm:"column:cells"`
+	CapEdge bool   `gorm:"column:cap_edge"`
+}
+
+// capEdgeSelect is the SELECT column that marks those rows. Placeholders: lat, lng, lat.
+const capEdgeSelect = utils.AuthorCapEdgeSQL + " AS cap_edge"
+
+// idsInsideCap returns the ids of rows, less those that read marks as near the edge of their
+// author's cap and that are outside it when measured from the shown point. With none near an edge
+// it runs no query.
+func idsInsideCap(db *gorm.DB, rows []capEdgeRow, read []capEdgeRow, lat, lng float64) []uint64 {
+	var edge []uint64
+	for _, r := range read {
+		if r.CapEdge {
+			edge = append(edge, r.Msgid)
 		}
 	}
-	return kept
+	outside := utils.OutsideShownCap(db, edge, lat, lng)
+	ids := make([]uint64, 0, len(rows))
+	for _, r := range rows {
+		if !outside[r.Msgid] {
+			ids = append(ids, r.Msgid)
+		}
+	}
+	return ids
 }
 
 // dropRippledIn keeps only the results one of the given groups holds as its OWN post:
