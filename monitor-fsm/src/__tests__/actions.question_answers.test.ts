@@ -134,10 +134,78 @@ describe('persist_question_answers action', () => {
   it('appends a technical details link when the answer cites one', async () => {
     addQuestion(10005, 18)
     await persistAnswers({}, {
-      questionAnswers: [{ topic: 10005, post: 18, answer: PLAIN_ANSWER, confidence: 'high', link: 'https://example.org/docs/rippling' }],
+      questionAnswers: [{ topic: 10005, post: 18, answer: PLAIN_ANSWER, confidence: 'high', link: 'https://github.com/Freegle/Iznik/blob/master/docs/rippling.md' }],
     })
     const draft = db.prepare('SELECT body FROM discourse_draft WHERE topic = 10005 AND post = 18').get() as any
-    expect(draft.body).toContain('Technical details: https://example.org/docs/rippling')
+    expect(draft.body).toContain('Technical details: https://github.com/Freegle/Iznik/blob/master/docs/rippling.md')
+  })
+
+  it('keeps a link to a Freegle site', async () => {
+    for (const [post, link] of [[18, 'https://www.ilovefreegle.org/help'], [19, 'https://modtools.org/settings'], [20, 'https://wiki.ilovefreegle.org/Rippling']] as const) {
+      addQuestion(10005, post)
+      await persistAnswers({}, { questionAnswers: [{ topic: 10005, post, answer: PLAIN_ANSWER, confidence: 'high', link }] })
+      const draft = db.prepare('SELECT body FROM discourse_draft WHERE topic = 10005 AND post = ?').get(post) as any
+      expect(draft.body).toContain(`Technical details: ${link}`)
+    }
+  })
+
+  it('posts the answer without a link that goes anywhere else', async () => {
+    const links = [
+      'https://example.org/docs/rippling',
+      'https://github.com/someone-else/Iznik',
+      'https://github.com.example.com/Freegle/Iznik',
+      'https://ilovefreegle.org.example.com/x',
+      'https://notilovefreegle.org/x',
+      'http://www.ilovefreegle.org/help',
+      'javascript:alert(1)',
+      'https://user@www.ilovefreegle.org/x',
+    ]
+    let post = 30
+    for (const link of links) {
+      addQuestion(10005, post)
+      const res = await persistAnswers({}, { questionAnswers: [{ topic: 10005, post, answer: PLAIN_ANSWER, confidence: 'high', link }] })
+      expect(res.posted, link).toBe(1)
+      const draft = db.prepare('SELECT body FROM discourse_draft WHERE topic = 10005 AND post = ?').get(post) as any
+      expect(draft.body, link).not.toContain('Technical details')
+      post++
+    }
+  })
+
+  it('leaves an answer holding personal details for a human, and does not post it', async () => {
+    const answers = [
+      PLAIN_ANSWER + ' The account belongs to jo.bloggs@gmail.com.',
+      PLAIN_ANSWER + ' They live at AB1 2CD.',
+      PLAIN_ANSWER + ' Their number is 07700 900123.',
+      PLAIN_ANSWER + ' They signed in from 203.0.113.7.',
+    ]
+    let post = 50
+    for (const answer of answers) {
+      addQuestion(10005, post)
+      const res = await persistAnswers({}, { questionAnswers: [{ topic: 10005, post, answer, confidence: 'high' }] })
+      expect(res.posted, answer).toBe(0)
+      expect(res.deferred, answer).toBe(1)
+      expect(getDiscourseBug(db, 10005, post)?.state).toBe('deferred')
+      expect(getDiscourseBug(db, 10005, post)?.reason ?? '').not.toContain('jo.bloggs')
+      post++
+    }
+    expect(db.prepare('SELECT COUNT(*) c FROM discourse_draft').get()).toMatchObject({ c: 0 })
+  })
+
+  it('leaves for a human an answer whose link holds personal details', async () => {
+    addQuestion(10005, 18)
+    const res = await persistAnswers({}, {
+      questionAnswers: [{ topic: 10005, post: 18, answer: PLAIN_ANSWER, confidence: 'high', link: 'https://modtools.org/members?search=jo.bloggs@gmail.com' }],
+    })
+    expect(res.deferred).toBe(1)
+    expect(res.posted).toBe(0)
+  })
+
+  it('still posts an answer that names a Freegle address', async () => {
+    addQuestion(10005, 18)
+    const res = await persistAnswers({}, {
+      questionAnswers: [{ topic: 10005, post: 18, answer: PLAIN_ANSWER + ' Members can write to support@ilovefreegle.org.', confidence: 'high' }],
+    })
+    expect(res.posted).toBe(1)
   })
 
   it('defers to a human when the delegate is not confident', async () => {

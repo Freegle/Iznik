@@ -1395,6 +1395,30 @@ async function refuseUngroundedPr(
   return { refused: true, problems: evidence.problems }
 }
 
+// Freegle's own sites, and its code on GitHub: the only places an answer's link may point.
+const FREEGLE_HOST = /(?:^|\.)(?:ilovefreegle\.org|modtools\.org)$/i
+
+/** The answer's link, if it goes to a Freegle site or Freegle's GitHub; otherwise ''. */
+export function allowedAnswerLink(raw: string): string {
+  const link = raw.trim()
+  let u: URL
+  try { u = new URL(link) } catch { return '' }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) return ''
+  const host = u.hostname.toLowerCase()
+  if (FREEGLE_HOST.test(host)) return link
+  if (host === 'github.com' && /^\/freegle(?:\/|$)/i.test(u.pathname)) return link
+  return ''
+}
+
+/**
+ * The kinds of personal detail in an answer bound for the forum. Freegle's own addresses, such as
+ * support@ilovefreegle.org, are not a member's and are left out.
+ */
+export function answerPersonalDetails(text: string): string[] {
+  const own = text.replace(/[\w.+-]+@(?:[\w-]+\.)*(?:ilovefreegle\.org|modtools\.org)\b/gi, '')
+  return personalDetailKinds(own, [])
+}
+
 export const questionAnswerDeps = {
   fetchReporterQuote,
   fetchReporterPost,
@@ -3983,7 +4007,7 @@ ANALYSIS_COMPLETE is for tasks that involve NO code changes (e.g. Discourse tria
 
   {
     name: 'persist_question_answers',
-    description: "Post the answers the question delegates wrote. Reads context.questionAnswers: [{topic, post, answer, confidence: high|medium|low, needsHuman?, reason?, link?}]. Each answer that passes the gates is posted to Discourse straight away, quoted and threaded under the question, and recorded in discourse_draft as approved and posted (no human approval step). A failed post leaves the row unposted and post_pending_discourse_drafts retries it next iteration. An answer the delegate is not confident about, or that asks for a human, defers the question instead. An answer that reads like documentation rather than plain English is refused and the question is left for another attempt; the second such attempt defers it to a human. A question with nothing to quote, or one that already has a reply, is skipped. Returns {posted, postFailed, deferred, rejected, skipped}.",
+    description: "Post the answers the question delegates wrote. Reads context.questionAnswers: [{topic, post, answer, confidence: high|medium|low, needsHuman?, reason?, link?}]. Each answer that passes the gates is posted to Discourse straight away, quoted and threaded under the question, and recorded in discourse_draft as approved and posted (no human approval step). A failed post leaves the row unposted and post_pending_discourse_drafts retries it next iteration. An answer the delegate is not confident about, that asks for a human, or that holds something shaped like a member's details, defers the question instead. A link that is not to a Freegle site or Freegle's GitHub is dropped. An answer that reads like documentation rather than plain English is refused and the question is left for another attempt; the second such attempt defers it to a human. A question with nothing to quote, or one that already has a reply, is skipped. Returns {posted, postFailed, deferred, rejected, skipped}.",
     paramsSchema: { type: 'object', properties: {} },
     handler: async (_params, context) => {
       const ctx = context as { questionAnswers?: unknown }
@@ -4020,6 +4044,17 @@ ANALYSIS_COMPLETE is for tasks that involve NO code changes (e.g. Discourse tria
           continue
         }
 
+        // A link goes out only to Freegle's own sites and code; anything else is dropped and the
+        // answer posted without it. Then nothing that looks like a member's details is posted:
+        // the answer goes to a person instead.
+        const link = typeof a.link === 'string' ? allowedAnswerLink(a.link) : ''
+        const personal = answerPersonalDetails(`${answer}\n${link}`)
+        if (personal.length > 0) {
+          deferToHuman(topic, post, `the answer holds ${personal.join(', ')}`)
+          deferred++
+          continue
+        }
+
         // The hook that scores anything Claude posts to Discourse cannot see a draft
         // the monitor writes, so the same check runs here instead.
         const problems = await proseProblems(answer)
@@ -4051,7 +4086,6 @@ ANALYSIS_COMPLETE is for tasks that involve NO code changes (e.g. Discourse tria
           continue
         }
 
-        const link = typeof a.link === 'string' && a.link.trim() ? a.link.trim() : ''
         const body = link ? `${answer}\n\nTechnical details: ${link}` : answer
         const sent = await queueAndSendDraft(db, {
           topic, post,
