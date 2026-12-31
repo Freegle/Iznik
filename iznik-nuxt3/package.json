@@ -140,6 +140,7 @@
     "autoprefixer": "^10.5.4",
     "bootstrap": "^5.3.8",
     "bootstrap-vue-next": "^0.24.1",
+    "compressorjs": "^1.3.0",
     "cordova-plugin-calendar": "https://github.com/uzurv/Calendar-PhoneGap-Plugin-ios-17-support/archive/56aab6141252dbe7c9186190042a80eaf715514a.tar.gz",
     "core-js": "^3.49.0",
     "dayjs": "^1.11.0",
