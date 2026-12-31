@@ -1140,6 +1140,7 @@ func listChats(myid uint64, chattypes []string, start string, u2uStart string, s
 	sql := "SELECT /*+ MAX_EXECUTION_TIME(20000) */ MAX(t.search) AS search, t.otheruid, t.nameshort, t.namefull, t.firstname, t.lastname, t.fullname, t.otherdeleted, t.id, t.chattype, t.groupid, t.user1, t.user2, t.latestmessage, t.status, t.lasttype FROM (" + strings.Join(unions, " UNION ") + ") t GROUP BY t.id ORDER BY t.latestmessage DESC"
 
 	db := database.DBConn
+	// keep-raw: a UNION of hand-built chat queries with an optimizer hint, which GORM will not render.
 	if err := db.Raw(sql, params...).Scan(&chats).Error; err != nil {
 		stdlog.Printf("Chat list for user %d failed: %v", myid, err)
 	}
