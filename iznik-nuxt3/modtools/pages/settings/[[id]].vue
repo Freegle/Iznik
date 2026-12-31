@@ -7,7 +7,8 @@
         >.
       </NoticeMessage>
     </div>
-    <b-tabs v-model="tabIndex" content-class="mt-3" card>
+    <!-- Every tab needs the volunteer. While they are signed out, the layout asks them to sign in. -->
+    <b-tabs v-if="me" v-model="tabIndex" content-class="mt-3" card>
       <b-tab>
         <template #title>
           <h2 class="ms-2 me-2">Personal</h2>
@@ -37,8 +38,11 @@
 <script setup>
 import { nextTick, ref } from 'vue'
 import { useRoute } from '#imports'
+import { useMe } from '~/composables/useMe'
 import { revealSetting } from '~/composables/useSettingsSearch'
 import { SETTINGS_TABS } from '~/modtools/utils/settingsIndex'
+
+const { me } = useMe()
 
 const tabIndex = ref(0)
 const loadGroup = ref(null)
