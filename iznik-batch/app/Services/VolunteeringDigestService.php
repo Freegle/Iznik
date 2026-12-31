@@ -178,7 +178,6 @@ class VolunteeringDigestService
                 'volunteering.contacturl',
                 'volunteering_images.id as photo_id',
                 'volunteering_images.externaluid as photo_externaluid',
-                'volunteering_images.externalmods as photo_externalmods',
                 'volunteering_dates.applyby as applyby',
             ])
             ->orderByDesc('volunteering.id')
@@ -218,10 +217,8 @@ class VolunteeringDigestService
 
             $photoThumb = null;
             if ($v->photo_id) {
-                $mods = $v->photo_externalmods ? json_decode($v->photo_externalmods, true) : [];
-                if (!empty($mods['url'])) {
-                    $photoThumb = $mods['url'];
-                } elseif ($v->photo_externaluid) {
+                // The address is built from the photo's upload name, as the site builds it.
+                if ($v->photo_externaluid) {
                     $p = strrpos($v->photo_externaluid, 'freegletusd-');
                     if ($p !== false) {
                         $fileId = substr($v->photo_externaluid, $p + strlen('freegletusd-'));

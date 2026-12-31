@@ -10,7 +10,9 @@ import (
 	"github.com/freegle/iznik-server-go/addedorigin"
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/lockdown"
 	flog "github.com/freegle/iznik-server-go/log"
+	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
@@ -78,6 +80,12 @@ func SubmitMessage(c *fiber.Ctx) error {
 	}
 	if req.Groupid == 0 {
 		return fiber.NewError(fiber.StatusBadRequest, "groupid is required")
+	}
+
+	for _, att := range req.Attachments {
+		if uid := strings.TrimSpace(att.Externaluid); uid != "" && !misc.IsOurUploadID(uid) {
+			return fiber.NewError(fiber.StatusBadRequest, "Photo is not one of our uploads")
+		}
 	}
 
 	db := database.DBConn
@@ -167,6 +175,11 @@ func SubmitMessage(c *fiber.Ctx) error {
 		}
 	}
 
+	// While "posts" is held every new post waits for a moderator, as on PUT /message.
+	if lockdown.Held("posts") {
+		collection = utils.COLLECTION_PENDING
+	}
+
 	availNow := 1
 	if req.Availablenow != nil {
 		availNow = *req.Availablenow
@@ -203,19 +216,30 @@ func SubmitMessage(c *fiber.Ctx) error {
 		if strings.TrimSpace(att.Externaluid) == "" {
 			continue
 		}
-		var mods interface{}
-		if len(att.Externalmods) > 0 {
-			mods = string(att.Externalmods)
-		}
 		isPrimary := 0
 		if i == 0 {
 			isPrimary = 1
 		}
-		linked := db.Exec("UPDATE messages_attachments SET msgid = ?, `primary` = ?, externalmods = COALESCE(?, externalmods) WHERE externaluid = ? AND msgid IS NULL ORDER BY id DESC LIMIT 1",
-			msgid, isPrimary, mods, att.Externaluid)
-		if linked.RowsAffected == 0 {
-			db.Exec("INSERT INTO messages_attachments (msgid, externaluid, externalmods, `primary`) VALUES (?, ?, ?, ?)",
-				msgid, att.Externaluid, mods, isPrimary)
+		// Only the settings a client may set are taken, laid over what the upload already holds.
+		var orphans []struct {
+			ID           uint64
+			Externalmods string
+		}
+		db.Table("messages_attachments").Select("id, COALESCE(externalmods, '') AS externalmods").
+			Where("externaluid = ? AND msgid IS NULL", att.Externaluid).Order("id DESC").Limit(1).Scan(&orphans)
+		var linked int64
+		if len(orphans) > 0 {
+			update := map[string]interface{}{"msgid": msgid, "primary": isPrimary}
+			if mods := misc.MergeClientMods(orphans[0].Externalmods, att.Externalmods); mods != nil {
+				update["externalmods"] = *mods
+			}
+			linked = db.Table("messages_attachments").Where("id = ? AND msgid IS NULL", orphans[0].ID).Updates(update).RowsAffected
+		}
+		if linked == 0 {
+			db.Table("messages_attachments").Create(map[string]interface{}{
+				"msgid": msgid, "externaluid": att.Externaluid, "externalmods": misc.ClientModsJSON(att.Externalmods), "primary": isPrimary,
+				"contenttype": "image/jpeg",
+			})
 		}
 	}
 

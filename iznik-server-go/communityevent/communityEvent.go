@@ -527,7 +527,8 @@ func Update(c *fiber.Ctx) error {
 		}
 	case "SetPhoto":
 		if req.PhotoID > 0 {
-			db.Table("communityevents_images").Where("id = ?", req.PhotoID).Update("eventid", req.ID)
+			// A photo is taken only while unlinked, so one on another event stays there.
+			db.Table("communityevents_images").Where("id = ? AND (eventid IS NULL OR eventid = ?)", req.PhotoID, req.ID).Update("eventid", req.ID)
 		}
 	case "Hold":
 		if isModerator(myid, req.ID) {

@@ -1476,6 +1476,11 @@ func createPost(c *fiber.Ctx, db *gorm.DB, myid uint64, req PostRequest) error {
 	idInt, _ := row["@id"].(int64)
 	id := uint64(idInt)
 
+	// Record the post on its photo, so that only the post's owner can turn it.
+	if id > 0 && req.Imageid > 0 {
+		db.Table("newsfeed_images").Where("id = ? AND newsfeedid IS NULL", req.Imageid).Update("newsfeedid", id)
+	}
+
 	if chitchatHeld && id > 0 {
 		lockdown.InsertHold("chitchat", id, myid)
 	}

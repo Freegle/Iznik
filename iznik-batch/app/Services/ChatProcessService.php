@@ -460,6 +460,10 @@ class ChatProcessService
             $this->holdPhotoWithHeldReply($id, $chatid, $userid);
         }
 
+        // A replier who changes the items they asked for has their message checked again. The giver was told
+        // when it first arrived, so it is not pushed again and does not reopen a chat they closed.
+        $changed = ($message->processingfailreason ?? null) === ChatMessage::PROCESSING_TEXT_CHANGED;
+
         // Mark the message as processed.
         DB::table('chat_messages')
             ->where('id', $id)
@@ -469,6 +473,7 @@ class ChatProcessService
                 'reviewrejected' => $spam,
                 'processingrequired' => 0,
                 'processingsuccessful' => 1,
+                'processingfailreason' => $changed ? null : $message->processingfailreason,
             ]);
 
         // Update the sender's roster position.
@@ -477,7 +482,9 @@ class ChatProcessService
         // V1 parity: ChatMessage::process() called notifyMembers() here when the
         // message wasn't held/banned (the spam/ban paths above early-return).
         // Hand off to a background task so we don't block this cron on FCM round-trips.
-        if (!$review) {
+        // The note a poster leaves when a post is taken goes to every replier at once. It is
+        // not pushed and does not reopen a closed chat: it is only checked here.
+        if (!$review && !$changed && $message->type !== ChatMessage::TYPE_COMPLETED) {
             // Reopen any CLOSED roster entries for this chat (not BLOCKED), now the message is delivered.
             // A message held for review reopens nothing; the moderator's approval does it (chat/chatmessage.go
             // deliverApproved). Nor does a reply held by rippling, or a photo held with it: the poster is shown
@@ -536,6 +543,7 @@ class ChatProcessService
             ChatMessage::TYPE_INTERESTED,
             ChatMessage::TYPE_REPORTEDUSER,
             ChatMessage::TYPE_ADDRESS,
+            ChatMessage::TYPE_COMPLETED,
         ], true);
     }
 
@@ -586,6 +594,7 @@ class ChatProcessService
                 'reportreason' => $this->reportReasonForCheck($hit),
                 'processingrequired' => 0,
                 'processingsuccessful' => 1,
+                'processingfailreason' => null,
             ]);
 
         $this->updateSenderRoster($message->id, $message->chatid, $message->userid, (bool) $message->platform);

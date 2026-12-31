@@ -1086,16 +1086,19 @@ class ProcessBackgroundTasksCommand extends Command
                 ->where('type', 'Reneged')
                 ->exists();
 
+            // The poster's own words go through the chat checks before anyone sees them; a
+            // notice with no words needs none.
+            $text = $unpromised ? null : ($messageForOthers ?: null);
             DB::table('chat_messages')->insert([
                 'chatid' => $reply->chatid,
                 'userid' => $fromUser,
-                'message' => $unpromised ? null : ($messageForOthers ?: null),
+                'message' => $text,
                 'type' => 'Completed',
                 'refmsgid' => $msgId,
                 'date' => now(),
                 'reviewrequired' => 0,
-                'processingrequired' => 0,
-                'processingsuccessful' => 1,
+                'processingrequired' => $text === null ? 0 : 1,
+                'processingsuccessful' => $text === null ? 1 : 0,
             ]);
 
             // Mark the poster as up-to-date in this chat so it doesn't appear as unread to them.

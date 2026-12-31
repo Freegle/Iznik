@@ -296,6 +296,9 @@ func TestReplyRuleBulkInterestRecordedByTheGiverForARefusedMemberIsAllowed(t *te
 	db := database.DBConn
 	f := newReplyRuleFixture(t, "rrgiver")
 	chairID := addBulkItem(t, f.msgID, "Chair", 14, "Used")
+	// The member replied before the rule refused them; the giver changes only the quantity.
+	db.Exec("INSERT INTO messages_bulk_items_interest (bulkitemid, msgid, userid, quantity, state) VALUES (?, ?, ?, 1, 'Interested')",
+		chairID, f.msgID, f.replierID)
 	f.ban(t, f.homeID)
 
 	assert.Equal(t, fiber.StatusOK, postBulkInterestAs(t, f.posterID, f.msgID, chairID, 2, &f.replierID))

@@ -331,7 +331,8 @@ func CreateStory(c *fiber.Ctx) error {
 	id := uint64(idInt)
 
 	if req.Photo > 0 && id > 0 {
-		db.Table("users_stories_images").Where("id = ?", req.Photo).Update("storyid", id)
+		// A photo is taken only while unlinked, so one on another story stays there.
+		db.Table("users_stories_images").Where("id = ? AND storyid IS NULL", req.Photo).Update("storyid", id)
 	}
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "id": id})

@@ -654,7 +654,8 @@ func Update(c *fiber.Ctx) error {
 		}
 	case "SetPhoto":
 		if req.PhotoID > 0 {
-			db.Table("volunteering_images").Where("id = ?", req.PhotoID).Update("opportunityid", req.ID)
+			// A photo is taken only while unlinked, so one on another opportunity stays there.
+			db.Table("volunteering_images").Where("id = ? AND (opportunityid IS NULL OR opportunityid = ?)", req.PhotoID, req.ID).Update("opportunityid", req.ID)
 		}
 	case "Renew":
 		db.Table("volunteering").Where("id = ?", req.ID).
