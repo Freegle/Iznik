@@ -115,8 +115,11 @@ const postDistanceMiles = "(3959 * ACOS(GREATEST(-1.0, LEAST(1.0, " +
 // makes the comparison NULL, which the COALESCE turns into 0). Only these posts can be admitted by
 // AuthorReachCapWhere and still be outside the cap when measured from the shown point. A reach query
 // selects it alongside what it reads anyway. Placeholders: viewerLat, viewerLng, viewerLat. Needs the
-// same `au` and `ms` as AuthorReachCapWhere.
-const AuthorCapEdgeSQL = "COALESCE(" + authorCapMiles + " - " + authorCapMarginSQL + " < " + postDistanceMiles + ", 0)"
+// same `au` and `ms` as AuthorReachCapWhere. Most authors have no cap, so it checks that first, as
+// AuthorReachCapWhere does, and those rows cost no distance.
+const AuthorCapEdgeSQL = "CASE WHEN JSON_EXTRACT(au.settings, '$.myPostsMaxDistance') IS NULL " +
+	"AND JSON_EXTRACT(au.settings, '$.browseMaxDistance') IS NULL THEN 0 ELSE " +
+	"COALESCE(" + authorCapMiles + " - " + authorCapMarginSQL + " < " + postDistanceMiles + ", 0) END"
 
 // OutsideShownCap reads the posts in edge, which a reach query marked with AuthorCapEdgeSQL, and
 // returns those whose shown point is further from the viewer than their author's cap. It reads them
