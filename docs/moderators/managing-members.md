@@ -211,7 +211,8 @@ dealing with up to fifty of them in one go:
 flagged for **worry words** (money, phone numbers, email addresses, bad language) or by a
 community's "quicker chat review" setting. You can approve a message, or add a moderator
 note that both people in the chat can see. "Delete All" clears the queue. A long queue loads
-more as you scroll down.
+more as you scroll down. The note a member leaves for other people when they mark a post TAKEN is
+checked in the same way.
 
 You can act on messages in chats with your community's moderators, and in chats where the
 person receiving the message is a member of a community you moderate. If the person receiving
