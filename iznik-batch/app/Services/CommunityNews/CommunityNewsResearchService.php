@@ -24,6 +24,12 @@ class CommunityNewsResearchService
     /** Both prompts ask what the area covers; the answer cannot change mid-run. */
     private array $placesMemo = [];
 
+    /** The pages the current run's web search returned, keyed by normalised URL. */
+    private array $searchedUrls = [];
+
+    /** Built-in CLI tools the research never needs: it reads the web, not our files. */
+    private const CLI_REFUSED_TOOLS = 'Read,Grep,Glob,LS,Bash,Edit,MultiEdit,Write,NotebookEdit,Task';
+
     public function __construct(
         private CommunityNewsSourceService $sources,
         private SourceFreshness $freshness,
@@ -116,6 +122,7 @@ class CommunityNewsResearchService
 
         $maxItems = (int) config('freegle.communitynews.items_per_area', 6);
 
+        $this->searchedUrls = [];
         $finalText = $mode === 'subscription'
             ? $this->researchViaCli($area, $seedSources)
             : $this->researchViaApi($area, $seedSources);
@@ -125,7 +132,80 @@ class CommunityNewsResearchService
             return null;
         }
 
-        return $this->parse($finalText, $maxItems);
+        $parsed = $this->parse($finalText, $maxItems);
+        if ($parsed === null) {
+            return null;
+        }
+
+        [$intro, $items] = $parsed;
+
+        return [$intro, $this->keepFoundLinks($area, $items, $seedSources)];
+    }
+
+    /**
+     * Keeps an item only when its link is one the run's web search returned, or is on the site of
+     * one of the area's curated sources. Items are published as Freegle, so a link the model wrote
+     * itself, perhaps because a page told it to, is left out.
+     */
+    private function keepFoundLinks(CommunityNewsArea $area, array $items, array $seedSources): array
+    {
+        $sourceHosts = [];
+        foreach ($seedSources as $s) {
+            $host = self::host((string) ($s['url'] ?? ''));
+            if ($host !== null) {
+                $sourceHosts[$host] = true;
+            }
+        }
+
+        return array_values(array_filter($items, function (array $it) use ($area, $sourceHosts) {
+            if ($it['url'] === null) {
+                return true;
+            }
+            $host = self::host($it['url']);
+            if (isset($this->searchedUrls[self::normaliseUrl($it['url'])]) || ($host !== null && isset($sourceHosts[$host]))) {
+                return true;
+            }
+            Log::info('CommunityNews: leaving out an item whose link the search did not return', [
+                'area' => $area->id,
+                'title' => $it['title'],
+                'url' => $it['url'],
+            ]);
+
+            return false;
+        }));
+    }
+
+    /** Lower-case host without a leading www., or null when the URL has none. */
+    private static function host(string $url): ?string
+    {
+        $host = parse_url($url, PHP_URL_HOST);
+        if (! is_string($host) || $host === '') {
+            return null;
+        }
+
+        return preg_replace('/^www\./', '', strtolower($host));
+    }
+
+    /** A URL compared without its fragment, a trailing slash or the case of the host. */
+    private static function normaliseUrl(string $url): string
+    {
+        $url = trim(preg_replace('/#.*$/s', '', $url));
+        $parts = parse_url($url);
+        if (! is_array($parts) || ! isset($parts['host'])) {
+            return $url;
+        }
+
+        $path = rtrim($parts['path'] ?? '', '/');
+
+        return strtolower(($parts['scheme'] ?? 'https').'://'.self::host($url).(isset($parts['port']) ? ':'.$parts['port'] : ''))
+            .$path.(isset($parts['query']) ? '?'.$parts['query'] : '');
+    }
+
+    private function rememberSearched(string $url): void
+    {
+        if (preg_match('#^https?://#i', $url)) {
+            $this->searchedUrls[self::normaliseUrl($url)] = true;
+        }
     }
 
     /**
@@ -250,6 +330,13 @@ class CommunityNewsResearchService
                 if (($block['type'] ?? '') === 'text') {
                     $thisText .= $block['text'];
                 }
+                if (($block['type'] ?? '') === 'web_search_tool_result' && is_array($block['content'] ?? null)) {
+                    foreach ($block['content'] as $found) {
+                        if (is_array($found) && is_string($found['url'] ?? null)) {
+                            $this->rememberSearched($found['url']);
+                        }
+                    }
+                }
             }
 
             // web_search runs a server-side loop; pause_turn means "resume" —
@@ -292,20 +379,26 @@ class CommunityNewsResearchService
 
         $allowedTools = empty($seedSources) ? 'WebSearch' : 'WebSearch,WebFetch';
 
+        // stream-json shows the search results as well as the answer, so the links can be checked
+        // against what the search returned.
         $command = [
             $bin,
             '-p', $this->userPrompt($area, $maxItems, $seedSources),
             '--append-system-prompt', $this->systemPrompt($area),
             '--allowedTools', $allowedTools,
+            '--disallowedTools', self::CLI_REFUSED_TOOLS,
             '--model', $model,
-            '--output-format', 'json',
+            '--output-format', 'stream-json',
+            '--verbose',
         ];
 
         try {
             // A full Opus research run (several web searches + writing) can
             // comfortably exceed 4 minutes; the API path effectively gets
             // 180s × max_search_iterations, so give the one-shot CLI similar room.
+            // Run in the config directory, which holds nothing of ours, so the CLI has no app files to hand.
             $result = Process::timeout(600)
+                ->path($configDir)
                 ->env([
                     'CLAUDE_CODE_OAUTH_TOKEN' => $token,
                     'CLAUDE_CONFIG_DIR' => $configDir,
@@ -322,8 +415,8 @@ class CommunityNewsResearchService
             return null;
         }
 
-        // --output-format json => {"type":"result","result":"<text>","total_cost_usd":...,"usage":{...}}
-        $decoded = json_decode($result->output(), true);
+        // The last event is {"type":"result","result":"<text>","total_cost_usd":...,"usage":{...}}.
+        $decoded = $this->readCliStream($result->output());
         if (is_array($decoded)) {
             $this->logUsage($area, $model, $decoded);
         }
@@ -353,6 +446,55 @@ class CommunityNewsResearchService
         }
 
         return (string) $decoded['result'];
+    }
+
+    /**
+     * Reads the CLI's stream-json output: remembers the pages each WebSearch call returned, and
+     * gives back the result event, or null when there is none.
+     */
+    private function readCliStream(string $output): ?array
+    {
+        $searches = [];
+        $final = null;
+        foreach (preg_split('/\R/', $output) as $line) {
+            $event = json_decode(trim($line), true);
+            if (! is_array($event)) {
+                continue;
+            }
+            $type = $event['type'] ?? '';
+            if ($type === 'result') {
+                $final = $event;
+                continue;
+            }
+            $content = $event['message']['content'] ?? null;
+            if (! is_array($content)) {
+                continue;
+            }
+            foreach ($content as $block) {
+                if (! is_array($block)) {
+                    continue;
+                }
+                if ($type === 'assistant' && ($block['type'] ?? '') === 'tool_use' && ($block['name'] ?? '') === 'WebSearch') {
+                    $searches[(string) ($block['id'] ?? '')] = true;
+                } elseif ($type === 'user' && ($block['type'] ?? '') === 'tool_result'
+                    && isset($searches[(string) ($block['tool_use_id'] ?? '')])) {
+                    $text = $block['content'] ?? '';
+                    if (is_array($text)) {
+                        $text = implode("\n", array_map(fn ($part) => is_array($part) && is_string($part['text'] ?? null) ? $part['text'] : '', $text));
+                    }
+                    // The result lists the pages as JSON: [{"title":"...","url":"..."}, ...].
+                    preg_match_all('#"url"\s*:\s*("(?:[^"\\\\]|\\\\.)*")#i', (string) $text, $m);
+                    foreach ($m[1] as $quoted) {
+                        $url = json_decode($quoted);
+                        if (is_string($url)) {
+                            $this->rememberSearched($url);
+                        }
+                    }
+                }
+            }
+        }
+
+        return $final;
     }
 
     /**
