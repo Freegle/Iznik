@@ -11,13 +11,15 @@ import (
 	"github.com/golang-jwt/jwt/v4"
 )
 
-// Role values as stored in users.systemrole and memberships.role.
+// Role values as stored in users.systemrole and memberships.role, and the
+// memberships.collection of a current member.
 const (
 	systemRoleModerator = "Moderator"
 	systemRoleSupport   = "Support"
 	systemRoleAdmin     = "Admin"
 	membershipModerator = "Moderator"
 	membershipOwner     = "Owner"
+	collectionApproved  = "Approved"
 )
 
 type accessResult int
@@ -31,8 +33,8 @@ const (
 var errNoAccessDB = errors.New("no database connection")
 
 // spatialAccess decides who may use the external listener: someone with a live
-// session who is a moderator, either by system role or by moderating or owning
-// a community. A variable so tests can replace it.
+// session on an account that is not deleted, who is a moderator either by
+// system role or by an approved membership moderating or owning a community. A variable so tests can replace it.
 var spatialAccess = func(sessionID, userID uint64) (accessResult, error) {
 	db := ensureGroupsDB()
 	if db == nil {
@@ -41,11 +43,11 @@ var spatialAccess = func(sessionID, userID uint64) (accessResult, error) {
 	var moderator bool
 	err := db.QueryRow(
 		"SELECT users.systemrole IN (?, ?, ?) OR EXISTS ("+
-			"SELECT 1 FROM memberships WHERE memberships.userid = users.id AND memberships.role IN (?, ?)) "+
+			"SELECT 1 FROM memberships WHERE memberships.userid = users.id AND memberships.role IN (?, ?) AND memberships.collection = ?) "+
 			"FROM sessions INNER JOIN users ON users.id = sessions.userid "+
-			"WHERE sessions.id = ? AND users.id = ? LIMIT 1",
+			"WHERE sessions.id = ? AND users.id = ? AND users.deleted IS NULL LIMIT 1",
 		systemRoleModerator, systemRoleSupport, systemRoleAdmin,
-		membershipModerator, membershipOwner,
+		membershipModerator, membershipOwner, collectionApproved,
 		sessionID, userID,
 	).Scan(&moderator)
 	if err == sql.ErrNoRows {

@@ -113,7 +113,13 @@ func TestSpatialAccessFromDatabase(t *testing.T) {
 	if got, err := spatialAccess(sessionID, userID); err != nil || got != accessNotModerator {
 		t.Fatalf("plain member: got %v, %v; want not a moderator", got, err)
 	}
-	if _, err := db.Exec("INSERT INTO memberships (userid, groupid, role) VALUES (?, ?, ?)", userID, groupID, membershipModerator); err != nil {
+	if _, err := db.Exec("INSERT INTO memberships (userid, groupid, role, collection) VALUES (?, ?, ?, 'Pending')", userID, groupID, membershipModerator); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := spatialAccess(sessionID, userID); err != nil || got != accessNotModerator {
+		t.Fatalf("pending moderator membership: got %v, %v; want not a moderator", got, err)
+	}
+	if _, err := db.Exec("UPDATE memberships SET collection = 'Approved' WHERE userid = ?", userID); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := spatialAccess(sessionID, userID); err != nil || got != accessModerator {
@@ -121,6 +127,12 @@ func TestSpatialAccessFromDatabase(t *testing.T) {
 	}
 	if got, err := spatialAccess(sessionID+1000000, userID); err != nil || got != accessNoSession {
 		t.Fatalf("wrong session: got %v, %v; want no session", got, err)
+	}
+	if _, err := db.Exec("UPDATE users SET deleted = NOW() WHERE id = ?", userID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := spatialAccess(sessionID, userID); err != nil || got != accessNoSession {
+		t.Fatalf("deleted account: got %v, %v; want no session", got, err)
 	}
 }
 
