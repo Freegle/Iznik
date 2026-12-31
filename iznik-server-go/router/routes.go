@@ -183,7 +183,7 @@ func SetupRoutes(app *fiber.App) {
 
 		// @Router /alert/{id} [get]
 		// @Summary Get alert by ID
-		// @Description Returns a single alert by ID (public access)
+		// @Description Returns a single alert by ID to Admin/Support, its sender and the moderators it went to
 		// @Tags alert
 		// @Produce json
 		// @Param id path integer true "Alert ID"

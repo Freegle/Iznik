@@ -4626,7 +4626,7 @@
   },
   "/modtools/alert/{id}": {
    "get": {
-    "description": "Returns a single alert by ID (public access)",
+    "description": "Returns a single alert by ID to Admin/Support, its sender and the moderators it went to",
     "tags": [
      "modtools"
     ],
@@ -14734,7 +14734,7 @@
    }
   },
   "alertResponse": {
-   "description": "Get alert by ID\n\nReturns a single alert by ID (public access)",
+   "description": "Get alert by ID\n\nReturns a single alert by ID to Admin/Support, its sender and the moderators it went to",
    "schema": {
     "$ref": "#/definitions/Alert"
    }

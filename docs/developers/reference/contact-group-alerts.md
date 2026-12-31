@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-22
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-server-go/alert/alert.go
@@ -31,7 +31,8 @@ For a single-community alert the form takes the member's **original email**, pas
 in `alerts.quoted` and shown in the mail under the message in a grey quoted block, escaped and
 never trimmed. It is also shown to the moderator in the ModTools reply prompt below.
 
-`GET /modtools/alert/:id` is public, so it never returns `quoted` or the attachments.
+`GET /modtools/alert/:id` answers Admin, Support, the sender and the moderators the alert went to
+(every moderator, for an alert to all communities). It never returns `quoted` or the attachments.
 
 ## Attachments
 

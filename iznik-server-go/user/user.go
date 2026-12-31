@@ -234,6 +234,15 @@ func hideSensitiveFields(user *User, myid uint64) {
 			user.Newsfeedmodstatus = nil
 			user.Tnuserid = nil
 			user.Ljuserid = nil
+
+			// The stored name can be an email address, and a deleted member's is still there
+			// until the account is erased. Others see the name as displayed.
+			displayname := user.Displayname
+			user.Fullname = &displayname
+
+			// The bounce reason is the remote server's text, which often quotes the address.
+			user.Bouncereason = nil
+			user.Bounceat = nil
 		}
 	}
 }
@@ -322,6 +331,7 @@ func GetUser(c *fiber.Ctx) error {
 			// Freegle users.
 			tnuserid := user.Tnuserid
 			ljuserid := user.Ljuserid
+			fullname := user.Fullname
 
 			hideSensitiveFields(&user, myid)
 			enrichUserForModtools(&user, id, myid, modtools)
@@ -358,6 +368,7 @@ func GetUser(c *fiber.Ctx) error {
 			// (e.g. after a merge), and creates one if none exists at all.
 			if isPartner {
 				user.Email = GetOrCreateInternalEmail(database.DBConn, id)
+				user.Fullname = fullname
 				user.Tnuserid = tnuserid
 				user.Ljuserid = ljuserid
 			}
@@ -1465,8 +1476,9 @@ func enrichUserForModtools(u *User, id uint64, myid uint64, modtools bool) {
 	var modmails uint64
 	var wg sync.WaitGroup
 
-	// Fetch memberships for authenticated requests only.
-	if myid > 0 {
+	// Memberships, with each one's role and mail settings, are for the member, their
+	// moderators and system moderators.
+	if myid > 0 && (myid == id || auth.IsSystemMod(myid) || IsModOfUser(myid, id)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -2300,8 +2312,9 @@ func PutUser(c *fiber.Ctx) error {
 	respondExisting := func(existingUID uint64) error {
 		// Authenticated callers (e.g. moderators using Add Member in ModTools) get the existing
 		// user's ID back — idempotent, mirrors PHP v1 behaviour for mods.
+		// Only moderators: anyone else would learn whose address it is.
 		myid := WhoAmI(c)
-		if myid > 0 {
+		if myid > 0 && (auth.IsModOfAnyGroup(myid) || auth.IsSystemMod(myid)) {
 			return c.JSON(fiber.Map{"ret": 0, "status": "Success", "id": existingUID})
 		}
 

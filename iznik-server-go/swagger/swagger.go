@@ -420,7 +420,7 @@ type alertsResponse struct {
 // swagger:route GET /modtools/alert/{id} modtools getAlert
 // Get alert by ID
 //
-// Returns a single alert by ID (public access)
+// Returns a single alert by ID to Admin/Support, its sender and the moderators it went to
 //
 // Parameters:
 //   + name: id
