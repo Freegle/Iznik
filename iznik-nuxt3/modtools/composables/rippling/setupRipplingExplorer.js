@@ -28,6 +28,7 @@ import {
   homeGroupOverlapFraction,
 } from './polygon.js'
 import { updateActualReachLayer } from './actualreach.js'
+import { escapeHtml } from './escape.js'
 import { updateOverflowRingLayers } from './overflowrings.js'
 import { swingometerDisplay } from './scoring.js'
 import { pickViewerGroup } from './viewergroup.js'
@@ -662,7 +663,7 @@ export async function setupRipplingExplorer({
     if (marker) marker.setLatLng([g.lat, g.lng])
     syncUrl()
     const sliderMinutes = parseInt(timeSlider.value)
-    showStatus('Computing catchment for ' + g.name + '…', true)
+    showStatus('Computing catchment for ' + escapeHtml(g.name) + '…', true)
     drawGroupExtent(g, token)
     // Per-group catchment cache: reset on group change, so a redraw at the same
     // reach comes from memory (the /v1/catchment routing call is the slow bit).
@@ -820,7 +821,7 @@ export async function setupRipplingExplorer({
             fill: false,
           })
             .addTo(map)
-            .bindTooltip(g.name + ' — group area')
+            .bindTooltip(escapeHtml(g.name) + ' — group area')
           catchmentGroupLayer.bringToFront()
         }
 
@@ -1958,7 +1959,7 @@ export async function setupRipplingExplorer({
       })
         .addTo(map)
         .bindTooltip(
-          (isHome ? '🏠 ' : '') + (f.properties.nameshort || 'Group'),
+          (isHome ? '🏠 ' : '') + escapeHtml(f.properties.nameshort || 'Group'),
           { sticky: true }
         )
     })
@@ -1983,7 +1984,7 @@ export async function setupRipplingExplorer({
         'display:flex;align-items:center;gap:5px;padding:1px 0'
       item.innerHTML =
         `<span style="width:10px;height:10px;border-radius:50%;background:${dotColor};flex-shrink:0;display:inline-block"></span>` +
-        `<span>${isHome ? '<b>' : ''}${f.properties.nameshort || '(unnamed)'}${
+        `<span>${isHome ? '<b>' : ''}${escapeHtml(f.properties.nameshort || '(unnamed)')}${
           isHome ? '</b>' : ''
         }</span>` +
         (isHome ? ' <span style="color:#888;font-size:10px">(home)</span>' : '')
@@ -2039,11 +2040,6 @@ export async function setupRipplingExplorer({
     const el = document.getElementById('rippling-reach-groups')
     if (!el) return
     const reached = reachedGroupIds(data)
-    const esc = (s) =>
-      String(s).replace(
-        /[&<>]/g,
-        (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]
-      )
     const hits = groupFeatures
       .filter((f) => reached.has(f.properties.id))
       .map((f) => ({
@@ -2066,7 +2062,7 @@ export async function setupRipplingExplorer({
       hits
         .map(
           (g) =>
-            `<div class="rpl-rg-item">${g.home ? '🏠 ' : '⚡ '}${esc(
+            `<div class="rpl-rg-item">${g.home ? '🏠 ' : '⚡ '}${escapeHtml(
               g.name
             )}</div>`
         )
