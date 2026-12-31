@@ -262,13 +262,19 @@ func TestLoginSignupPasswordCountsTowardsBackoff(t *testing.T) {
 	assert.Equal(t, 200, status)
 	assert.NotEmpty(t, result["jwt"], "the right password still signs in")
 
-	for i := 0; i < 6; i++ {
+	status, _ = signupAs(t, email, "wrongpassword")
+	assert.Equal(t, 409, status, "a wrong password says the address is in use")
+	for i := 0; i < 10 && status == 409; i++ {
 		status, _ = signupAs(t, email, "wrongpassword")
-		assert.Equal(t, 409, status)
 	}
 
+	// While held, the member is told to wait, not that the address is taken. The sign-up form shows
+	// "message", the login form "status".
 	status, result = signupAs(t, email, "rightpassword")
-	assert.Equal(t, 409, status)
+	assert.Equal(t, 403, status)
+	assert.Equal(t, float64(loginbackoff.RetLoginBackoff), result["ret"])
+	assert.Contains(t, result["message"], "Too many failed attempts. Please wait")
+	assert.Equal(t, result["status"], result["message"])
 	assert.Nil(t, result["jwt"])
 
 	// The login form is held back by the same count.

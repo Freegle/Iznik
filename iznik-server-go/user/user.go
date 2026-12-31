@@ -2318,10 +2318,12 @@ func PutUser(c *fiber.Ctx) error {
 
 		// If they provided a correct password, treat signup as login — avoids
 		// forcing users to switch to the login screen and re-enter credentials.
-		// It is a password check like any login, so it shares the login back-off; while
-		// held, the answer is the ordinary one for an address in use.
+		// It is a password check like any login, so it shares the login back-off.
 		accountKey := loginbackoff.UserKey(existingUID)
-		if req.Password != "" && !loginbackoff.IsHeld(c, accountKey) {
+		if req.Password != "" {
+			if held, err := loginbackoff.HeldBack(c, accountKey); held {
+				return err
+			}
 			if !auth.VerifyPassword(existingUID, req.Password) {
 				loginbackoff.Failed(c, accountKey)
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{

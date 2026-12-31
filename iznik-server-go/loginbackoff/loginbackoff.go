@@ -272,17 +272,15 @@ func HeldBack(c *fiber.Ctx, accountKey string) (bool, error) {
 	seconds := int((wait + time.Second - 1) / time.Second)
 	c.Set(fiber.HeaderRetryAfter, fmt.Sprint(seconds))
 
+	// The login form shows "status", the sign-up form "message".
+	words := "Too many failed attempts. Please wait " + loginWaitWords(seconds) + " and try again, or use Forgot password."
+
 	return true, c.Status(fiber.StatusForbidden).JSON(fiber.Map{
 		"ret":        RetLoginBackoff,
-		"status":     "Too many failed attempts. Please wait " + loginWaitWords(seconds) + " and try again, or use Forgot password.",
+		"status":     words,
+		"message":    words,
 		"retryafter": seconds,
 	})
-}
-
-// IsHeld says whether the member (accountKey) or the address has to wait, without answering the
-// request, for callers that refuse in their own words.
-func IsHeld(c *fiber.Ctx, accountKey string) bool {
-	return heldFor(c, accountKey) > 0
 }
 
 func heldFor(c *fiber.Ctx, accountKey string) time.Duration {
