@@ -315,7 +315,38 @@ func TestReadsPeople_MailAvatarNeverUsesTheEmailAddress(t *testing.T) {
 
 	loc := avatarLocation(t, userID)
 	assert.NotContains(t, loc, "gravatar")
-	assert.Contains(t, loc, "defaultprofile.png")
+	assert.NotContains(t, loc, "@")
+}
+
+// A member with no photo gets the avatar the site draws for them, from the name it shows.
+func TestReadsPeople_MailAvatarIsDrawnFromTheShownName(t *testing.T) {
+	t.Setenv("FREEGLE_AVATAR_SERVER_URL", "https://avatars.example.com/avatar/")
+	db := database.DBConn
+	prefix := uniquePrefix("rp_avname")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+
+	for stored, shown := range map[string]string{
+		"Robin Smith":       "Robin%20Smith",
+		"robin@example.com": "robin",
+		"alice-g123":        "alice",
+		"Freegle Support":   "A%20freegler",
+	} {
+		db.Exec("UPDATE users SET fullname = ? WHERE id = ?", stored, userID)
+		assert.Equal(t, "https://avatars.example.com/avatar/"+shown+".png", avatarLocation(t, userID), stored)
+	}
+
+	db.Exec("UPDATE users SET fullname = NULL, firstname = 'Sam', lastname = 'Jones' WHERE id = ?", userID)
+	assert.Equal(t, "https://avatars.example.com/avatar/Sam%20Jones.png", avatarLocation(t, userID), "no full name")
+
+	db.Exec("UPDATE users SET firstname = NULL, lastname = NULL WHERE id = ?", userID)
+	assert.Equal(t, "https://avatars.example.com/avatar/A%20freegler.png", avatarLocation(t, userID), "no name at all")
+
+	db.Exec("UPDATE users SET fullname = 'Robin Smith', deleted = NOW() WHERE id = ?", userID)
+	assert.Equal(t, fmt.Sprintf("https://avatars.example.com/avatar/Deleted%%20User%%20%%23%d.png", userID), avatarLocation(t, userID), "a deleted member")
+
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+	db.Exec("UPDATE users SET fullname = 'Freegle Support' WHERE id = ?", modID)
+	assert.Equal(t, "https://avatars.example.com/avatar/Freegle%20Support.png", avatarLocation(t, modID), "a volunteer keeps the name")
 }
 
 func TestReadsPeople_MailAvatarHonoursHiddenPhotoAndDeletion(t *testing.T) {
@@ -328,10 +359,10 @@ func TestReadsPeople_MailAvatarHonoursHiddenPhotoAndDeletion(t *testing.T) {
 	assert.Equal(t, photo, avatarLocation(t, userID), "a shown photo is used")
 
 	db.Exec("UPDATE users SET settings = JSON_SET(COALESCE(settings, '{}'), '$.useprofile', false) WHERE id = ?", userID)
-	assert.NotContains(t, avatarLocation(t, userID), prefix, "a hidden photo is not")
+	assert.NotEqual(t, photo, avatarLocation(t, userID), "a hidden photo is not")
 
 	db.Exec("UPDATE users SET settings = JSON_SET(settings, '$.useprofile', true), deleted = NOW() WHERE id = ?", userID)
-	assert.NotContains(t, avatarLocation(t, userID), prefix, "nor a deleted member's")
+	assert.NotEqual(t, photo, avatarLocation(t, userID), "nor a deleted member's")
 }
 
 func TestReadsPeople_MailAvatarSkipsStoredGravatar(t *testing.T) {
@@ -340,9 +371,7 @@ func TestReadsPeople_MailAvatarSkipsStoredGravatar(t *testing.T) {
 	database.DBConn.Exec("INSERT INTO users_images (userid, url) VALUES (?, ?)", userID,
 		"https://www.gravatar.com/avatar/0123456789abcdef0123456789abcdef?s=200&d=mm")
 
-	loc := avatarLocation(t, userID)
-	assert.NotContains(t, loc, "gravatar")
-	assert.Contains(t, loc, "defaultprofile.png")
+	assert.NotContains(t, avatarLocation(t, userID), "gravatar")
 }
 
 func TestReadsPeople_AMPChatDoesNotGiveTheOtherMembersAddress(t *testing.T) {
@@ -385,6 +414,7 @@ func TestReadsPeople_AMPChatDoesNotGiveTheOtherMembersAddress(t *testing.T) {
 		if item.FromUser == "robin@example.com" || item.FromUser == "robin" {
 			names++
 			assert.Equal(t, "robin", item.FromUser, "the name as the site shows it")
+			assert.True(t, strings.HasSuffix(item.FromImage, "/avatar/robin.png"), "and the avatar it draws for that name: %s", item.FromImage)
 		}
 	}
 	assert.NotZero(t, names, "the other member's message is there")

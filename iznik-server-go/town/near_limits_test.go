@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/freegle/iznik-server-go/density"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"github.com/stretchr/testify/assert"
 )
@@ -18,22 +19,14 @@ func TestNearRoutesNoFurtherThanTheTopOfAnySlider(t *testing.T) {
 	assert.Equal(t, 45.0, nearMinutes(1e9))
 }
 
-func TestNearGivesUpWhenTheRoutingSlotsAreFull(t *testing.T) {
-	var releases []func()
+// fillNearSlots takes every routing place, and makes a call that finds none give up at once.
+func fillNearSlots(t *testing.T) {
+	old := nearSlots
+	nearSlots = utils.NewSlots(nearMaxConcurrent, 10*time.Millisecond)
+	t.Cleanup(func() { nearSlots = old })
 	for i := 0; i < nearMaxConcurrent; i++ {
-		release, ok := nearSlot()
+		_, ok := nearSlots.Take()
 		assert.True(t, ok)
-		releases = append(releases, release)
-	}
-	_, ok := nearSlot()
-	assert.False(t, ok)
-
-	releases[0]()
-	release, ok := nearSlot()
-	assert.True(t, ok)
-	release()
-	for _, r := range releases[1:] {
-		r()
 	}
 }
 
@@ -77,21 +70,14 @@ func TestNearAnswersFromTheCacheWithoutMeasuringDensity(t *testing.T) {
 	assert.Equal(t, 0, *calls)
 }
 
-func TestNearMeasuresNoDensityWhenTheRoutingSlotsAreFull(t *testing.T) {
+// Without the cap, the page takes the flat one, and rewrites the saved distance of a member whose own cap is wider.
+func TestNearStillGivesTheCapWhenTheRoutingSlotsAreFull(t *testing.T) {
+	fillNearSlots(t)
 	calls := nearCountingCapFor(t)
-	var releases []func()
-	for i := 0; i < nearMaxConcurrent; i++ {
-		release, ok := nearSlot()
-		assert.True(t, ok)
-		releases = append(releases, release)
-	}
-	defer func() {
-		for _, r := range releases {
-			r()
-		}
-	}()
 
 	out := nearGet(t, "/town/near?lat=53.123&lng=-1.456&minutes=20")
 	assert.Equal(t, []interface{}{}, out["towns"])
-	assert.Equal(t, 0, *calls)
+	assert.Equal(t, float64(30), out["cap_minutes"])
+	assert.Equal(t, density.BandUnknown, out["density_band"])
+	assert.Equal(t, 1, *calls)
 }
