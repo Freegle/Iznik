@@ -1979,6 +1979,20 @@ class IncomingMailService
             return $this->dropped("User not part of chat");
         }
 
+        // A roster row outlives a moderator's role, so a chat with the volunteers takes a reply
+        // only from its member or from somebody who moderates the community now.
+        if (! $this->mayWriteInChat($userId, $chat)) {
+            Log::info('Dropping reply from somebody who no longer moderates the community', [
+                'chat_id' => $chat->id,
+                'user_id' => $userId,
+            ]);
+
+            return $this->dropped('Reply from somebody who no longer moderates the community', [
+                'user_id' => $userId,
+                'chat_id' => $chat->id,
+            ]);
+        }
+
         // The roster says the sender is in the chat, not that they may write to its member.
         // Dropped before anything is written, and nothing is mailed to the member.
         if ($this->chatIsClosedToModerator($chat, $userId)) {
@@ -2094,6 +2108,32 @@ class IncomingMailService
     /**
      * Check if user is part of a chat.
      */
+    private function mayWriteInChat(int $userId, ChatRoom $chat): bool
+    {
+        if ($chat->chattype !== 'User2Mod' && $chat->chattype !== 'Mod2Mod') {
+            return true;
+        }
+
+        if ($chat->chattype === 'User2Mod' && (int) $chat->user1 === $userId) {
+            return true;
+        }
+
+        $moderates = DB::table('memberships')
+            ->where('userid', $userId)
+            ->where('groupid', $chat->groupid)
+            ->whereIn('role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
+            ->exists();
+
+        if ($moderates || $chat->chattype === 'Mod2Mod') {
+            return $moderates;
+        }
+
+        return DB::table('users')
+            ->where('id', $userId)
+            ->whereIn('systemrole', [User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN])
+            ->exists();
+    }
+
     private function isUserInChat(int $userId, ChatRoom $chat): bool
     {
         if ($chat->chattype === 'User2User') {

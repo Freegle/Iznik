@@ -1914,6 +1914,31 @@ class IncomingMailServiceTest extends TestCase
         return DB::table('chat_messages')->where('chatid', $chat->id)->count();
     }
 
+    public function test_a_former_moderators_email_reply_to_the_volunteers_chat_creates_no_message(): void
+    {
+        Mail::fake();
+        [$member, $moderator, $chat] = $this->user2ModChat(memberIsTrashNothing: false);
+        DB::table('chat_roster')->insertOrIgnore(['chatid' => $chat->id, 'userid' => $moderator->id]);
+        DB::table('memberships')->where('userid', $moderator->id)->where('groupid', $chat->groupid)
+            ->update(['role' => Membership::ROLE_MEMBER]);
+
+        $result = $this->replyByEmail($moderator, $chat);
+
+        $this->assertSame(RoutingResult::DROPPED, $result);
+        $this->assertSame(0, $this->chatMessageCount($chat));
+    }
+
+    public function test_the_member_and_a_current_moderator_can_still_reply_to_the_volunteers_chat_by_email(): void
+    {
+        [$member, $moderator, $chat] = $this->user2ModChat(memberIsTrashNothing: false);
+        $this->createMembership($member, Group::find($chat->groupid));
+        DB::table('chat_roster')->insertOrIgnore(['chatid' => $chat->id, 'userid' => $moderator->id]);
+
+        $this->assertNotSame(RoutingResult::DROPPED, $this->replyByEmail($member, $chat));
+        $this->assertNotSame(RoutingResult::DROPPED, $this->replyByEmail($moderator, $chat));
+        $this->assertSame(2, $this->chatMessageCount($chat));
+    }
+
     public function test_a_moderators_email_reply_into_a_closed_chat_creates_no_message(): void
     {
         Mail::fake();
