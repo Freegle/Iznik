@@ -229,10 +229,9 @@ press.
   should be asked can't be emailed because it has no address of its own or its address bounces
   (`MergeOfferMailer::cannotEmail`). When the side is not known, one such account is enough, and neither
   is asked. It goes to the moderator who made the offer (`offeredby`), or to Support when they can't be
-  emailed or could not merge the two accounts directly: one of them is the moderator's own, or a
-  volunteer's and the moderator is not an Owner of that community (nor a Moderator of it when both accounts
-  are too), or the rules of `MayMergeAccounts` say no (`MergeOfferMailer::mayMerge`, the same rule as
-  `MayMergeDirectly`). The task then sets `referred` and puts the pair
+  emailed or could not merge the two accounts directly: one of them is the moderator's own, or the rules
+  of `MayMergeAccounts` say no (`MergeOfferMailer::mayMerge`, the same rule as `MayMergeDirectly`). The
+  task then sets `referred` and puts the pair
   back on the Related Members list (`users_related.notified = 0`). A deleted account is not passed on:
   `asked` is set as usual, and the API closes the offer after the week.
 - **Done** (`MergeDoneMail`, task `email_merge_done`): to the kept account and to the address the

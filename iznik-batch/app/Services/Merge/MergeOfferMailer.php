@@ -151,9 +151,7 @@ class MergeOfferMailer
     /**
      * Whether this volunteer may decide on merging the two accounts themselves: neither account has more
      * access than they do, and they have Support access, or they moderate a community that each account
-     * is on, neither account is their own, and where either account is a volunteer they are an Owner of
-     * that community, or a Moderator of it when both accounts are too: a merge passes the role on, and only
-     * an Owner may give one. The API decides for certain (user.MayMergeDirectly).
+     * is on and neither account is their own. The API decides for certain (user.MayMergeDirectly).
      *
      * @param array<User> $accounts
      */
@@ -174,38 +172,13 @@ class MergeOfferMailer
             return false;
         }
 
-        $notTheirsToGive = DB::table('memberships as theirs')
-            ->leftJoin('memberships as mine', function ($join) use ($volunteer) {
-                $join->on('mine.groupid', '=', 'theirs.groupid')
-                    ->where('mine.userid', $volunteer->id)
-                    ->where('mine.collection', Membership::COLLECTION_APPROVED);
-            })
-            ->leftJoin('memberships as pair', function ($join) use ($ids) {
-                $join->on('pair.groupid', '=', 'theirs.groupid')
-                    ->on('pair.userid', '!=', 'theirs.userid')
-                    ->whereIn('pair.userid', $ids);
-            })
+        return DB::table('memberships as mine')
+            ->join('memberships as theirs', 'theirs.groupid', '=', 'mine.groupid')
+            ->where('mine.userid', $volunteer->id)
+            ->whereIn('mine.role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
             ->whereIn('theirs.userid', $ids)
-            ->whereIn('theirs.role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
-            ->where(function ($q) {
-                $q->whereNull('mine.id')
-                    ->orWhere('mine.role', Membership::ROLE_MEMBER)
-                    ->orWhere(fn ($q) => $q->where('mine.role', Membership::ROLE_MODERATOR)->where(
-                        fn ($q) => $q->where('theirs.role', Membership::ROLE_OWNER)
-                            ->orWhereNull('pair.id')
-                            ->orWhereColumn('pair.role', '!=', 'theirs.role')
-                    ));
-            })
-            ->exists();
-
-        return !$notTheirsToGive
-            && DB::table('memberships as mine')
-                ->join('memberships as theirs', 'theirs.groupid', '=', 'mine.groupid')
-                ->where('mine.userid', $volunteer->id)
-                ->whereIn('mine.role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
-                ->whereIn('theirs.userid', $ids)
-                ->distinct()
-                ->count('theirs.userid') === 2;
+            ->distinct()
+            ->count('theirs.userid') === 2;
     }
 
     /**

@@ -171,24 +171,18 @@ class MergeOfferMailerTest extends TestCase
      */
     public function test_a_moderator_is_asked_to_decide_only_what_they_could_merge_themselves(): void
     {
-        $referredTo = function (string $volunteerRole, ?string $theirRoleHere, ?string $theirRoleElsewhere, ?string $mineElsewhere, bool $ownAccount = false) {
+        $referredTo = function (string $volunteerRole, string $theirRole, bool $ownAccount = false) {
             $here = $this->createTestGroup();
-            $elsewhere = $this->createTestGroup();
             $volunteer = $this->createTestUser(['systemrole' => User::SYSTEMROLE_MODERATOR]);
             $this->createMembership($volunteer, $here, ['role' => $volunteerRole]);
-            if ($mineElsewhere) {
-                $this->createMembership($volunteer, $elsewhere, ['role' => $mineElsewhere]);
-            }
 
             $u1 = $ownAccount ? $volunteer : $this->createTestUser(['fullname' => 'Sam Example']);
-            $u2 = $this->createTestUser(['fullname' => 'Sam Other', 'bouncing' => 1, 'systemrole' => $theirRoleHere || $theirRoleElsewhere ? User::SYSTEMROLE_MODERATOR : User::SYSTEMROLE_USER]);
+            $u2 = $this->createTestUser(['fullname' => 'Sam Other', 'bouncing' => 1,
+                'systemrole' => $theirRole === Membership::ROLE_MEMBER ? User::SYSTEMROLE_USER : User::SYSTEMROLE_MODERATOR]);
             if (!$ownAccount) {
                 $this->createMembership($u1, $here, ['role' => Membership::ROLE_MEMBER]);
             }
-            $this->createMembership($u2, $here, ['role' => $theirRoleHere ?? Membership::ROLE_MEMBER]);
-            if ($theirRoleElsewhere) {
-                $this->createMembership($u2, $elsewhere, ['role' => $theirRoleElsewhere]);
-            }
+            $this->createMembership($u2, $here, ['role' => $theirRole]);
 
             $id = DB::table('merges')->insertGetId(['user1' => $u1->id, 'user2' => $u2->id, 'offeredby' => $volunteer->id, 'secret' => 's']);
             $this->spooled = [];
@@ -198,15 +192,9 @@ class MergeOfferMailerTest extends TestCase
         };
         $support = config('freegle.mail.support_addr');
 
-        $this->assertSame('volunteer', $referredTo(Membership::ROLE_MODERATOR, null, null, null), 'two members of their community');
-        $this->assertSame($support, $referredTo(Membership::ROLE_OWNER, null, null, null, true), 'one is their own account');
-        $this->assertSame($support, $referredTo(Membership::ROLE_MODERATOR, Membership::ROLE_MODERATOR, null, null), 'a fellow moderator and a member, where they are not an owner');
-        $this->assertSame('volunteer', $referredTo(Membership::ROLE_OWNER, Membership::ROLE_MODERATOR, null, null), 'a moderator and a member, where they are an owner');
-        $this->assertSame($support, $referredTo(Membership::ROLE_MODERATOR, Membership::ROLE_OWNER, null, null), 'an owner where they only moderate');
-        $this->assertSame('volunteer', $referredTo(Membership::ROLE_OWNER, Membership::ROLE_OWNER, null, null), 'a fellow owner');
-        $this->assertSame($support, $referredTo(Membership::ROLE_MODERATOR, null, Membership::ROLE_MODERATOR, null), 'a moderator of a community they are not on');
-        $this->assertSame($support, $referredTo(Membership::ROLE_MODERATOR, null, Membership::ROLE_MODERATOR, Membership::ROLE_MEMBER), 'a moderator where they are only a member');
-        $this->assertSame('volunteer', $referredTo(Membership::ROLE_MODERATOR, null, Membership::ROLE_MODERATOR, Membership::ROLE_OWNER), 'a moderator where they own it');
+        $this->assertSame('volunteer', $referredTo(Membership::ROLE_MODERATOR, Membership::ROLE_MEMBER), 'two members of their community');
+        $this->assertSame('volunteer', $referredTo(Membership::ROLE_MODERATOR, Membership::ROLE_MODERATOR), 'a member and another volunteer');
+        $this->assertSame($support, $referredTo(Membership::ROLE_OWNER, Membership::ROLE_MEMBER, true), 'one is their own account');
     }
 
     public function test_done_goes_to_the_kept_address_and_the_old_one_with_the_support_address(): void
