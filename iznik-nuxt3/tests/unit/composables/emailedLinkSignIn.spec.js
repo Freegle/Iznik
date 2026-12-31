@@ -3,6 +3,7 @@ import {
   signInFromEmailedLink,
   switchAccountQuestion,
   askToSwitchAccount,
+  emailedLink,
 } from '~/composables/emailedLinkSignIn'
 
 // An emailed link carries ?u=&k= and signs that member in. If somebody else is signed in, they are
@@ -27,6 +28,19 @@ function store({ user = null, auth = {}, fetched = null } = {}) {
 const link = { u: '42', k: 'made-up-key' }
 
 describe('signInFromEmailedLink', () => {
+  it('is pending while the link is used, and not after, even when signing in fails', async () => {
+    const s = store()
+    let during = null
+    s.login = vi.fn(() => {
+      during = emailedLink.pending
+      return Promise.reject(new Error('refused'))
+    })
+
+    await expect(signInFromEmailedLink(s, link, {})).rejects.toThrow('refused')
+    expect(during).toBe(true)
+    expect(emailedLink.pending).toBe(false)
+  })
+
   it('signs in at once when nobody is signed in, without asking or fetching', async () => {
     const s = store()
     const ask = vi.fn()

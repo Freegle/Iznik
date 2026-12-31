@@ -1,9 +1,18 @@
 import { reactive } from 'vue'
+import { initialSearchParams } from './initialSearch'
 
 // An emailed link (?u=&k=) signs that member in. When a different member is signed in on this
 // device, they are asked first, and keep their own account unless they choose to switch.
 // SwitchAccountModal shows the question.
 export const switchAccountQuestion = reactive({ name: null, answer: null })
+
+// True while an emailed link is still being used, including while the question is open, so a page
+// can wait to see which account it ends up in. app.vue uses the link once it is mounted, after the
+// page has set up, so a link in the address counts from the start.
+const opened = initialSearchParams()
+export const emailedLink = reactive({
+  pending: Boolean(opened.get('u') && opened.get('k')),
+})
 
 // Resolves to 'switch' or 'stay'. Closing the question any other way stays.
 export function askToSwitchAccount(name) {
@@ -49,6 +58,16 @@ export async function signInFromEmailedLink(
   { u, k },
   { ask = askToSwitchAccount, beforeLogin = null } = {}
 ) {
+  emailedLink.pending = true
+
+  try {
+    return await useEmailedLink(authStore, { u, k }, { ask, beforeLogin })
+  } finally {
+    emailedLink.pending = false
+  }
+}
+
+async function useEmailedLink(authStore, { u, k }, { ask, beforeLogin }) {
   const other = await otherMemberSignedIn(authStore, u)
 
   if (

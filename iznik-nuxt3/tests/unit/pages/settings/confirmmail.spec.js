@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 
 import ConfirmMailPage from '~/pages/settings/confirmmail/[key].vue'
+import { emailedLink } from '~/composables/emailedLinkSignIn'
 
 // The link in the verification email lands here. The page has to show the outcome
 // (Verification Succeeded or Verification Failed) to the logged-in member, and the resend
@@ -69,6 +70,7 @@ describe('pages/settings/confirmmail/[key].vue', () => {
     vi.clearAllMocks()
     meState.emails = undefined
     meState.signedOut = false
+    emailedLink.pending = false
     globalThis.__mockAuthStore = {
       user: { id: 1, email: 'freegler@example.com' },
       saveAndGet: vi.fn().mockResolvedValue({}),
@@ -247,5 +249,47 @@ describe('pages/settings/confirmmail/[key].vue', () => {
 
     expect(wrapper.text()).toContain('A different Freegle account asked')
     expect(wrapper.find('.resend-email').exists()).toBe(false)
+  })
+  it('confirms again as the account they switch to from an older emailed link', async () => {
+    const refused = new Error('Request failed with status code 403')
+    refused.response = {
+      status: 403,
+      data: { message: 'A different Freegle account asked for this link.' },
+    }
+    globalThis.__mockAuthStore.saveAndGet = vi
+      .fn()
+      .mockRejectedValueOnce(refused)
+      .mockResolvedValueOnce({})
+
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.text()).toContain('A different Freegle account asked')
+
+    // They sign in to the account the link was for.
+    meState.me.value = { id: 2, email: 'other@example.com' }
+    await flushPromises()
+
+    expect(globalThis.__mockAuthStore.saveAndGet).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('Verification Succeeded')
+    expect(wrapper.text()).not.toContain('A different Freegle account asked')
+  })
+
+  it('waits while an older emailed link is still signing in', async () => {
+    emailedLink.pending = true
+    meState.signedOut = true
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    // Neither the sign-in box nor a try as whoever happens to be signed in yet.
+    expect(globalThis.__mockAuthStore.saveAndGet).not.toHaveBeenCalled()
+    expect(globalThis.__mockAuthStore.loginReason).toBeUndefined()
+
+    meState.me.value = { id: 2, email: 'other@example.com' }
+    emailedLink.pending = false
+    await flushPromises()
+
+    expect(globalThis.__mockAuthStore.saveAndGet).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('Verification Succeeded')
   })
 })
