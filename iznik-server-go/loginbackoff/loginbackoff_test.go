@@ -111,3 +111,19 @@ func TestLoginWaitWords(t *testing.T) {
 	assert.Equal(t, "2 minutes", loginWaitWords(61))
 	assert.Equal(t, "15 minutes", loginWaitWords(900))
 }
+
+func TestMailSendsThreeThenWaitTenMinutes(t *testing.T) {
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	b := newMailSends()
+	b.now = func() time.Time { return now }
+
+	for i := 0; i < 3; i++ {
+		assert.Equal(t, time.Duration(0), b.wait("k"), "mail %d goes", i+1)
+		b.fail("k", mailSendsFree)
+		now = now.Add(time.Minute)
+	}
+	assert.Greater(t, b.wait("k"), time.Duration(0), "the fourth within ten minutes waits")
+
+	now = now.Add(10 * time.Minute)
+	assert.Equal(t, time.Duration(0), b.wait("k"), "ten minutes on, it goes again")
+}

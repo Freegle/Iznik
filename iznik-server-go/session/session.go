@@ -457,7 +457,11 @@ func handleLostPassword(c *fiber.Ctx, email string) error {
 		destEmail = email
 	}
 
-	// Queue the forgot-password email.
+	// Queue the forgot-password email, a few times in ten minutes at most. The answer is the same
+	// when it is not sent.
+	if !loginbackoff.MailAllowed(queue.TaskEmailForgotPassword, loginbackoff.UserKey(userID)) {
+		return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
+	}
 	if err := queue.QueueTask(queue.TaskEmailForgotPassword, map[string]interface{}{
 		"user_id":   userID,
 		"email":     destEmail,
@@ -520,7 +524,11 @@ func handleUnsubscribe(c *fiber.Ctx, email string) error {
 		preferredEmail = email
 	}
 
-	// Queue the unsubscribe confirmation email.
+	// Queue the unsubscribe confirmation email, a few times in ten minutes at most. The answer is
+	// the same when it is not sent.
+	if !loginbackoff.MailAllowed(queue.TaskEmailUnsubscribe, loginbackoff.UserKey(userID)) {
+		return c.JSON(fiber.Map{"ret": 0, "status": "Success", "emailsent": true, "unknown": false})
+	}
 	if err := queue.QueueTask(queue.TaskEmailUnsubscribe, map[string]interface{}{
 		"user_id":   userID,
 		"email":     preferredEmail,
@@ -2420,11 +2428,14 @@ func PatchSession(c *fiber.Ctx) error {
 			})
 		}
 
-		if err := queue.QueueTask(queue.TaskEmailVerify, map[string]interface{}{
-			"user_id": myid,
-			"email":   address,
-		}); err != nil {
-			stdlog.Printf("Failed to queue email verify for user %d: %v", myid, err)
+		// A few times in ten minutes at most, for the member and for the address.
+		if loginbackoff.MailAllowed(queue.TaskEmailVerify, loginbackoff.UserKey(myid), "email:"+strings.ToLower(address)) {
+			if err := queue.QueueTask(queue.TaskEmailVerify, map[string]interface{}{
+				"user_id": myid,
+				"email":   address,
+			}); err != nil {
+				stdlog.Printf("Failed to queue email verify for user %d: %v", myid, err)
+			}
 		}
 
 		return c.JSON(fiber.Map{

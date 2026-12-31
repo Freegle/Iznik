@@ -55,19 +55,63 @@ type loginBackoff struct {
 	maxKeys   int
 	lastSweep time.Time
 	now       func() time.Time
+	// waitAfter is how long the next attempt waits after the count-th one; forget is how long a
+	// count lasts with nothing added to it.
+	waitAfter func(count int, free int) time.Duration
+	forget    time.Duration
 }
 
 func newLoginBackoff() *loginBackoff {
-	return &loginBackoff{keys: map[string]*loginFailures{}, maxKeys: loginBackoffMaxKeys, now: time.Now}
+	return &loginBackoff{keys: map[string]*loginFailures{}, maxKeys: loginBackoffMaxKeys, now: time.Now,
+		waitAfter: loginBackoffWait, forget: loginBackoffForget}
 }
 
 var defaultLoginBackoff = newLoginBackoff()
 
+// Mails a member asks for themselves (a Forgot password link, an unsubscribe link, an address
+// check) are sent at most mailSendsFree times in mailSendsWindow for one member or one address.
+// More than one is allowed because a first mail can be slow and a member may ask again.
+const (
+	mailSendsFree   = 3
+	mailSendsWindow = 10 * time.Minute
+)
+
+func newMailSends() *loginBackoff {
+	b := newLoginBackoff()
+	b.waitAfter = func(count int, free int) time.Duration {
+		if count >= free {
+			return mailSendsWindow
+		}
+		return 0
+	}
+	b.forget = mailSendsWindow
+	return b
+}
+
+var defaultMailSends = newMailSends()
+
+// MailAllowed says whether a mail of this kind may be sent now to all of keys (a member, an
+// address), and counts it against each when it may. The caller gives the same answer either way,
+// so that nobody can tell from it whether a mail went.
+func MailAllowed(kind string, keys ...string) bool {
+	for _, k := range keys {
+		if defaultMailSends.wait(kind+":"+k) > 0 {
+			return false
+		}
+	}
+	for _, k := range keys {
+		defaultMailSends.fail(kind+":"+k, mailSendsFree)
+	}
+	return true
+}
+
 // Reset forgets every count. For tests.
 func Reset() {
-	defaultLoginBackoff.mu.Lock()
-	defer defaultLoginBackoff.mu.Unlock()
-	defaultLoginBackoff.keys = map[string]*loginFailures{}
+	for _, b := range []*loginBackoff{defaultLoginBackoff, defaultMailSends} {
+		b.mu.Lock()
+		b.keys = map[string]*loginFailures{}
+		b.mu.Unlock()
+	}
 }
 
 // loginBackoffWait is how long the next attempt waits after the count-th failure in a row, given
@@ -101,7 +145,7 @@ func (b *loginBackoff) wait(key string) time.Duration {
 	if !ok {
 		return 0
 	}
-	if now.Sub(f.last) >= loginBackoffForget {
+	if now.Sub(f.last) >= b.forget {
 		delete(b.keys, key)
 		return 0
 	}
@@ -122,7 +166,7 @@ func (b *loginBackoff) fail(key string, free int) {
 	defer b.mu.Unlock()
 
 	f, ok := b.keys[key]
-	if ok && now.Sub(f.last) >= loginBackoffForget {
+	if ok && now.Sub(f.last) >= b.forget {
 		f.count = 0
 	}
 	if !ok {
@@ -131,7 +175,7 @@ func (b *loginBackoff) fail(key string, free int) {
 			// table cannot make every new key pay for a walk under the lock.
 			b.lastSweep = now
 			for k, old := range b.keys {
-				if now.Sub(old.last) >= loginBackoffForget {
+				if now.Sub(old.last) >= b.forget {
 					delete(b.keys, k)
 				}
 			}
@@ -155,7 +199,7 @@ func (b *loginBackoff) fail(key string, free int) {
 	}
 	f.count++
 	f.last = now
-	f.notBefore = now.Add(loginBackoffWait(f.count, free))
+	f.notBefore = now.Add(b.waitAfter(f.count, free))
 }
 
 // clear forgets key, after a successful login.

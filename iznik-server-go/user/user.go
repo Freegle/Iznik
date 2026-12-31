@@ -3024,9 +3024,10 @@ func PatchUser(c *fiber.Ctx) error {
 		SaveAboutMe(db, myid, *req.Aboutme)
 	}
 
-	if address != "" {
+	if address != "" && loginbackoff.MailAllowed(queue.TaskEmailVerify, loginbackoff.UserKey(myid), "email:"+strings.ToLower(address)) {
 		// Queue email verification rather than adding directly.
 		// New addresses must be verified before being linked to the account.
+		// A few times in ten minutes at most, for the member and for the address.
 		if err := queue.QueueTask(queue.TaskEmailVerify, map[string]interface{}{
 			"user_id": myid,
 			"email":   address,

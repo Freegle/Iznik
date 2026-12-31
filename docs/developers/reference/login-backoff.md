@@ -70,3 +70,12 @@ waiting always works.
   them, so with N processes a guesser gets N times the allowance.
 - Someone who knows a member's email address can make that member wait, for up to 15 minutes at a
   time, by failing on purpose. The member can still use "Forgot password" or a social login.
+
+## Mails a member asks for
+
+The same package limits the mails anybody can ask Freegle to send to a member: the Forgot
+password link, the unsubscribe link and the check for a new email address (`MailAllowed`). Each
+goes at most three times in ten minutes for one member, and the address check also at most three
+times for one address. More than one is allowed because a first mail can be slow and the member
+may ask again. A request past the limit gets the same answer as one that sent a mail. The counts
+are in memory, like the login counts.
