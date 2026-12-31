@@ -1079,8 +1079,9 @@ var discourseCategories struct {
 	tried   time.Time
 }
 
-// discourseCategoryRetry is how long to wait before asking again after the forum did not answer.
-const discourseCategoryRetry = time.Hour
+// discourseCategoryRetry is how long to wait before asking again after the forum did not answer. It
+// refuses at times, because all our services share one allowance of requests a minute.
+const discourseCategoryRetry = 5 * time.Minute
 
 func resetDiscourseCategories() {
 	discourseCategories.Lock()
@@ -1113,7 +1114,7 @@ func discourseGet(client *http.Client, apiURL string, apiKey string, path string
 
 // openDiscourseCategories returns the categories anybody may read. A category is closed if it is
 // read-restricted, or its parent is closed or not listed. When the forum cannot be asked, the
-// last list is used; with no list at all, nothing is open.
+// last list is used; nil means there has not been one yet.
 func openDiscourseCategories(client *http.Client, apiURL string, apiKey string) map[int]bool {
 	discourseCategories.Lock()
 	defer discourseCategories.Unlock()
@@ -1122,9 +1123,6 @@ func openDiscourseCategories(client *http.Client, apiURL string, apiKey string) 
 		return discourseCategories.open
 	}
 	if time.Since(discourseCategories.tried) < discourseCategoryRetry {
-		if discourseCategories.open == nil {
-			return map[int]bool{}
-		}
 		return discourseCategories.open
 	}
 	discourseCategories.tried = time.Now()
@@ -1168,9 +1166,6 @@ func openDiscourseCategories(client *http.Client, apiURL string, apiKey string) 
 		}
 	}
 
-	if discourseCategories.open == nil {
-		return map[int]bool{}
-	}
 	return discourseCategories.open
 }
 
@@ -1199,6 +1194,9 @@ func getDiscourseTopics() interface{} {
 	}
 
 	open := openDiscourseCategories(client, apiURL, apiKey)
+	if open == nil {
+		return nil
+	}
 	shown := []string{"id", "name", "username", "avatar_template", "created_at", "updated_at",
 		"topic_id", "topic_slug", "topic_title", "post_number", "raw", "cooked"}
 
