@@ -713,6 +713,12 @@ function groupsChanged(groupidsParam) {
   groupids.value = groupidsParam
 }
 
+// The communities whose cards are on the page. The map also reports them while the page shows
+// regions or posts instead, and nothing needs their details then.
+const listedGroupIds = computed(() =>
+  showGroups.value && showGroupList.value ? groupids.value : []
+)
+
 // Each community card draws from the summary list. Ask for the full communities (tagline,
 // picture) together, once the map has stopped changing the list, rather than one request per card.
 // The server does not wait for these, so only the browser asks.
@@ -720,7 +726,7 @@ const GROUP_BATCH_DELAY = 300
 let groupBatchTimer = null
 
 watch(
-  groupids,
+  listedGroupIds,
   (ids) => {
     if (!import.meta.client) {
       return

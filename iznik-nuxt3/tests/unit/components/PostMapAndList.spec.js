@@ -881,13 +881,15 @@ describe('PostMapAndList', () => {
           startOnGroups: true,
           initialGroupIds: ids,
         })
+        const postMap = wrapper.findComponent('.post-map')
+        postMap.vm.$emit('update:zoom', 8)
+        await nextTick()
 
         vi.advanceTimersByTime(400)
         expect(mockGroupStore.fetchBatch).toHaveBeenCalledTimes(1)
         expect(mockGroupStore.fetchBatch).toHaveBeenCalledWith(ids)
 
         const more = [...ids, 101, 102, 103, 104, 105]
-        const postMap = wrapper.findComponent('.post-map')
         postMap.vm.$emit('groups', ids.slice(0, 50))
         await nextTick()
         postMap.vm.$emit('groups', more)
@@ -897,6 +899,38 @@ describe('PostMapAndList', () => {
         // The two quick changes make one call.
         expect(mockGroupStore.fetchBatch).toHaveBeenCalledTimes(2)
         expect(mockGroupStore.fetchBatch).toHaveBeenLastCalledWith(more)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('asks for no communities until their cards are on the page', async () => {
+      vi.useFakeTimers()
+      try {
+        // Zoomed out: the regions are shown, not the communities.
+        const wrapper = createWrapper({
+          startOnGroups: true,
+          initialGroupIds: [1, 2, 3],
+        })
+        const postMap = wrapper.findComponent('.post-map')
+        postMap.vm.$emit('update:zoom', 5)
+        postMap.vm.$emit('groups', [1, 2, 3, 4])
+        await nextTick()
+        vi.advanceTimersByTime(400)
+        expect(mockGroupStore.fetchBatch).not.toHaveBeenCalled()
+
+        postMap.vm.$emit('update:zoom', 8)
+        await nextTick()
+        vi.advanceTimersByTime(400)
+        expect(mockGroupStore.fetchBatch).toHaveBeenCalledTimes(1)
+        expect(mockGroupStore.fetchBatch).toHaveBeenLastCalledWith([1, 2, 3, 4])
+
+        // Zoomed in on posts: the map still reports the communities, but none is listed.
+        postMap.vm.$emit('update:show-groups', false)
+        postMap.vm.$emit('groups', [5, 6])
+        await nextTick()
+        vi.advanceTimersByTime(400)
+        expect(mockGroupStore.fetchBatch).toHaveBeenCalledTimes(1)
       } finally {
         vi.useRealTimers()
       }
