@@ -229,6 +229,9 @@ func doCreate(c *fiber.Ctx, req *PostRequest) error {
 	if req.ExternalUID == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "externaluid is required")
 	}
+	if !misc.IsOurUploadID(req.ExternalUID) {
+		return fiber.NewError(fiber.StatusBadRequest, "externaluid is not one of our uploads")
+	}
 
 	imgType := req.resolveType()
 
@@ -264,6 +267,12 @@ func doCreate(c *fiber.Ctx, req *PostRequest) error {
 				return nil
 			}
 		}
+		// A photo goes on a live post through PATCH /message, which applies the community's
+		// edit rules and records the edit for review. Here only a moderator of the post may add
+		// one, or the owner while the post is still a draft.
+		if imgType == "Message" && messageIsLive(parentID) && !modOfMessage(myid, parentID) {
+			return fiber.NewError(fiber.StatusForbidden, "Add photos to a live post by editing it")
+		}
 	}
 
 	// Use NULL instead of 0 for parent ID - FK constraints require valid references or NULL.
@@ -274,11 +283,7 @@ func doCreate(c *fiber.Ctx, req *PostRequest) error {
 		parentIDParam = parentID
 	}
 
-	var modsStr *string
-	if len(req.ExternalMods) > 0 && string(req.ExternalMods) != "null" {
-		s := string(req.ExternalMods)
-		modsStr = &s
-	}
+	modsStr := misc.ClientModsJSON(req.ExternalMods)
 
 	db := database.DBConn
 
@@ -345,6 +350,28 @@ func doCreate(c *fiber.Ctx, req *PostRequest) error {
 	})
 }
 
+// messageIsLive reports whether a post has been submitted to a community, rather than
+// being a draft.
+func messageIsLive(msgid uint64) bool {
+	var n int64
+	database.DBConn.Table("messages_groups").Where("msgid = ?", msgid).Count(&n)
+	return n > 0
+}
+
+// modOfMessage reports whether myid is Support or Admin, a system moderator, or a
+// moderator or owner of a community the post is on.
+func modOfMessage(myid, msgid uint64) bool {
+	if auth.IsSystemMod(myid) {
+		return true
+	}
+	var n int64
+	database.DBConn.Table("messages_groups mg").
+		Joins("JOIN memberships m ON m.groupid = mg.groupid").
+		Where("mg.msgid = ? AND m.userid = ? AND m.role IN (?, ?)", msgid, myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
+		Count(&n)
+	return n > 0
+}
+
 // ParentOf returns the id of the entity an image row belongs to, and whether the row exists.
 // The parent is 0 while a photo is not yet linked: a post photo uploaded during the give flow
 // has a NULL msgid until the draft is submitted. Scanning that NULL straight into a uint64
@@ -368,6 +395,18 @@ func ParentOf(imgType string, id uint64) (uint64, bool, error) {
 		Scan(&rows).Error
 	if err != nil || len(rows) == 0 {
 		return 0, false, err
+	}
+
+	// A ChitChat post names its photo in newsfeed.imageid. Older photo rows were never given
+	// the post's id, so a photo a post uses counts as that post's.
+	if imgType == "Newsfeed" && rows[0].Parent == 0 {
+		var posts []struct{ ID uint64 }
+		if err := database.DBConn.Table("newsfeed").Select("id").Where("imageid = ?", id).Limit(1).Scan(&posts).Error; err != nil {
+			return 0, false, err
+		}
+		if len(posts) > 0 {
+			return posts[0].ID, true, nil
+		}
 	}
 
 	return rows[0].Parent, true, nil
@@ -409,14 +448,15 @@ func doRotate(c *fiber.Ctx, req *PostRequest) error {
 		}
 	}
 
-	modsJSON := `{"rotate":` + strconv.Itoa(*req.Rotate) + `}`
-
-	// A crop (an auto-split item photo) turns with the photo; see misc.Mods.Rotated.
+	// The turn is laid over what is stored, so a crop (an auto-split item photo) turns with
+	// the photo and the AI flag is kept; see misc.MergeClientMods.
 	var current string
 	db.Table("`"+cfg.Table+"`").Select("COALESCE(externalmods, '')").Where("id = ?", req.ID).Scan(&current)
-	if m, ok := misc.ParseMods(current); ok && m.Crop() != nil {
-		modsJSON = m.Rotated(*req.Rotate).JSON()
+	merged := misc.MergeClientMods(current, []byte(`{"rotate":`+strconv.Itoa(*req.Rotate)+`}`))
+	if merged == nil {
+		return fiber.NewError(fiber.StatusBadRequest, "Invalid rotation")
 	}
+	modsJSON := *merged
 
 	// Same
 	// typeConfigs-driven table name as 6f9c3996f035 above - 10 possible

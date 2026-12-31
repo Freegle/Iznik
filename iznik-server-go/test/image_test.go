@@ -23,6 +23,7 @@ func TestCreateImageAttachment(t *testing.T) {
 
 	// Create a message to attach the image to (foreign key on messages_attachments.msgid).
 	msgID := CreateTestMessage(t, userID, groupID, "Image test "+prefix, 55.9533, -3.1883)
+	asDraft(t, msgID)
 
 	body := fmt.Sprintf(`{"externaluid":"freegletusd-test-%s","imgtype":"Message","msgid":%d,"externalmods":{"rotate":90}}`, prefix, msgID)
 	req := httptest.NewRequest("POST", "/api/image?jwt="+token, strings.NewReader(body))
@@ -261,6 +262,7 @@ func TestCreateImageDefaultType(t *testing.T) {
 
 	// Create a message (default type is Message, so needs valid msgid).
 	msgID := CreateTestMessage(t, userID, groupID, "Default type test "+prefix, 55.9533, -3.1883)
+	asDraft(t, msgID)
 
 	// No imgtype - should default to Message.
 	body := fmt.Sprintf(`{"externaluid":"freegletusd-test-default-%s","msgid":%d}`, prefix, msgID)
@@ -285,6 +287,7 @@ func TestRotateImage(t *testing.T) {
 
 	// Create a message for the image attachment.
 	msgID := CreateTestMessage(t, userID, groupID, "Rotate test "+prefix, 55.9533, -3.1883)
+	asDraft(t, msgID)
 
 	// First create an image.
 	createBody := fmt.Sprintf(`{"externaluid":"freegletusd-test-rotate-%s","imgtype":"Message","msgid":%d}`, prefix, msgID)
@@ -420,6 +423,7 @@ func TestImageParentOfAttachedPhotoAndMissingRow(t *testing.T) {
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
 	msgID := CreateTestMessage(t, userID, groupID, "ParentOf test "+prefix, 55.9533, -3.1883)
+	asDraft(t, msgID)
 	_, token := CreateTestSession(t, userID)
 
 	req := httptest.NewRequest("POST", "/api/image?jwt="+token, strings.NewReader(
@@ -458,6 +462,7 @@ func TestRotateAttachedImageOfAnotherUserRefused(t *testing.T) {
 	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
 	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
 	msgID := CreateTestMessage(t, ownerID, groupID, "RotateOthers test "+prefix, 55.9533, -3.1883)
+	asDraft(t, msgID)
 	_, ownerToken := CreateTestSession(t, ownerID)
 
 	req := httptest.NewRequest("POST", "/api/image?jwt="+ownerToken, strings.NewReader(
@@ -482,6 +487,7 @@ func TestRotateImageNoAuth(t *testing.T) {
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
 	msgID := CreateTestMessage(t, userID, groupID, "RotateNoAuth test "+prefix, 55.9533, -3.1883)
+	asDraft(t, msgID)
 
 	// Create an image first (with auth for setup).
 	_, token := CreateTestSession(t, userID)
