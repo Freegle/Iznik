@@ -72,6 +72,11 @@ const (
 	// ProcessBackgroundTasksCommand: support:first-pass in iznik-batch takes it, runs the AI first pass
 	// and mails Support.
 	TaskReferToSupport = "refer_to_support"
+
+	// TaskBulkInterestChanged tells a member, in their chat, that the giver changed what they asked
+	// for on a post with a list of items. Queued a minute ahead by message.handleBulkInterest so a
+	// run of changes makes one line; processed by iznik-batch ProcessBackgroundTasksCommand.
+	TaskBulkInterestChanged = "bulk_interest_changed"
 )
 
 // QueueTask inserts a task into the background_tasks table for async processing by iznik-batch.

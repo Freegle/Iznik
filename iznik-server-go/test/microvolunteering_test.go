@@ -609,6 +609,8 @@ func TestMicroVolunteeringRejectQuorumSendsForReview(t *testing.T) {
 	CreateTestMembership(t, senderID, groupID, utils.ROLE_MEMBER)
 	CreateTestMembership(t, reviewer1ID, groupID, utils.ROLE_MEMBER)
 	CreateTestMembership(t, reviewer2ID, groupID, utils.ROLE_MEMBER)
+	ageAccount(reviewer1ID, 30)
+	ageAccount(reviewer2ID, 30)
 
 	// Enable microvolunteering on the group.
 	db.Exec("UPDATE `groups` SET microvolunteering = 1 WHERE id = ?", groupID)

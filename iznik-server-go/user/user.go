@@ -507,35 +507,23 @@ const inventNameAttempts = 10
 // "A freegler". So storing a suspicious name is a one-way trap — the user
 // displays as "A freegler" forever and we never invent again.
 //
-// Both sources can produce one. Role addresses (info@, support@, admin@) are
-// common, and a trigram-generated word lands on an authority word like "team"
-// or "update" often enough to have failed CI.
+// A trigram-generated word lands on an authority word like "team" or "update"
+// often enough to have failed CI.
 func usableInventedName(name string) bool {
 	return name != "" && name != "A freegler" && !isSuspiciousName(name)
 }
 
-// InventName derives a display name from the user's email address and stores it
-// as the user's fullname. Returns the invented name, or "A freegler"
-// if no usable email is found.
+// InventName makes up a display name for someone who gave none and stores it
+// as their fullname. The name comes from GenerateName only, never from an email
+// address, because everyone can see it. Returns "A freegler" if no usable name
+// comes up.
 func InventName(db *gorm.DB, id uint64) string {
-	// Try the email local part first (V1 parity: use real email when it's clean).
-	var email string
-	db.Table("users_emails").Select("email").Where("userid = ?", id).Order("preferred DESC, id ASC").Limit(1).Scan(&email)
-
-	var name string
-	if at := strings.Index(email, "@"); at > 0 {
-		name = utils.TidyName(email[:at])
-	}
-
-	// Fall back to a trigram-generated name when the email local part is
-	// unusable, retrying until we get one we can actually keep.
-	if !usableInventedName(name) {
-		name = ""
-		for i := 0; i < inventNameAttempts; i++ {
-			if candidate := utils.GenerateName(); usableInventedName(candidate) {
-				name = candidate
-				break
-			}
+	// Retry until we get a name we can actually keep.
+	name := ""
+	for i := 0; i < inventNameAttempts; i++ {
+		if candidate := utils.GenerateName(); usableInventedName(candidate) {
+			name = strings.ToUpper(candidate[:1]) + candidate[1:]
+			break
 		}
 	}
 

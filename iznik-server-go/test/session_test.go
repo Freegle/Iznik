@@ -4148,7 +4148,7 @@ func TestDeletedUserLinkLogin(t *testing.T) {
 	assert.NotEmpty(t, result["jwt"])
 }
 
-func TestGetSessionInventsNameFromEmail(t *testing.T) {
+func TestGetSessionInventsNameNotFromEmail(t *testing.T) {
 	t.Run("Session returns invented display name when user has no name set", func(t *testing.T) {
 		db := database.DBConn
 		// Keep local part under 32 chars so TidyName does not truncate it.
@@ -4159,7 +4159,7 @@ func TestGetSessionInventsNameFromEmail(t *testing.T) {
 		var userID uint64
 		db.Raw("SELECT id FROM users ORDER BY id DESC LIMIT 1").Scan(&userID)
 
-		// Add a real email — local part should become the display name.
+		// Add a real email. The made-up name must not come from it.
 		db.Exec("INSERT INTO users_emails (userid, email, preferred) VALUES (?, ?, 1)", userID, localPart+"@example.com")
 
 		_, token := CreateTestSession(t, userID)
@@ -4172,7 +4172,10 @@ func TestGetSessionInventsNameFromEmail(t *testing.T) {
 		var resp2 map[string]interface{}
 		json.NewDecoder(resp.Body).Decode(&resp2)
 		me, _ := resp2["me"].(map[string]interface{})
-		assert.Equal(t, localPart, me["displayname"], "Session should invent display name from email local part")
+		name, _ := me["displayname"].(string)
+		assert.NotEmpty(t, name)
+		assert.NotEqual(t, "A freegler", name)
+		assert.NotContains(t, name, localPart, "a made-up name must not come from the email address")
 	})
 }
 

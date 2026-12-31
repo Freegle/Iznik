@@ -78,6 +78,11 @@ post, instead of making dozens of separate ones. You can then manage who gets wh
 single dashboard. The closing date is optional and must be today or later; a date that has
 passed is dropped from a saved draft, and clearing the date when you edit a clearance removes it.
 
+If you change what somebody asked for, they get a line in their chat from you about a minute
+later, such as "I've changed what you asked for: Office chair × 2 (was 4)." Several changes in a
+row make one line, and nothing is sent if you put it back as it was. Their own message stays as
+they wrote it.
+
 ## Posts of several things
 
 If one OFFER lists several separate things ("sofa, bed and two chairs"), Freegle lists them as

@@ -13,6 +13,7 @@ covers:
   - iznik-nuxt3/tests/e2e/test-modtools-edits.spec.js
   - iznik-server-go/test/modtools_edits_rippled_in_test.go
   - iznik-server-go/test/modmessaging_test.go
+  - iznik-server-go/test/microvolunteering_report_eligibility_test.go
   - iznik-server-go/test/message_edit_and_message_test.go
   - iznik-nuxt3/tests/e2e/test-modtools-edit-message.spec.js
   - iznik-server-go/test/modtools_searchmemb_test.go
@@ -311,7 +312,9 @@ network-wide:
 - **Members reporting** a post is a review vote. When two different members flag the same
   post, it moves back to Pending on **every** community it is on, is hidden from members,
   and stops rippling while under review. Each community's moderators then decide on their
-  own copy.
+  own copy. Only reports from accounts more than 7 days old, made by a member of a community
+  the post is on, count towards the two. Every report is still recorded and still reaches
+  you, and the person who reports sees the same thank-you either way.
 - **A moderator reporting** counts on its own - no quorum needed - and pulls the post to
   Pending everywhere it has reached.
 - **A moderator moving a post Back to Pending** in ModTools pulls it to Pending everywhere it
@@ -362,7 +365,9 @@ didn't choose your community and never agreed to hear from you:
 
 If a member **reports** one of these posts, the report does **not** come to you - there is
 no community that could act on it. Two different people reporting the same post takes it
-off Freegle automatically instead. It is a soft delete, so Support can still see it and put
+off Freegle automatically instead. Here a report counts if the account is more than 7 days
+old and belongs to at least one community, because the people who see these posts are often
+not members where they were placed. It is a soft delete, so Support can still see it and put
 it back.
 
 The same applies to the person on the **members page**: they show a warning saying they are

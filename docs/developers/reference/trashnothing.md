@@ -741,7 +741,8 @@ What changes as a result:
   `POST /message` instead, and `CreateChatMessage` intercepts the legacy route (stale app
   bundles) and writes no chat message at all. Either way the verdict is recorded, and at
   the SAME quorum of two distinct reporters (`microvolunteering.ApprovalQuorum`) the post
-  is removed rather than sent for review. The mod-is-quorum shortcut deliberately does not
+  is removed rather than sent for review. A reporter counts if their account is more than
+  seven days old and belongs to any community (`distinctRejectCount`). The mod-is-quorum shortcut deliberately does not
   apply: a single click must not delete a post network-wide with nobody able to see it.
 - **Removal is soft and audited.** `RemoveUnaddressedPost` soft-deletes every
   `messages_groups` row and the message, freezes `rippling_reach` to `held`, queues the
