@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/user"
@@ -63,6 +64,10 @@ func CreateIntent(c *fiber.Ctx) error {
 	// Validate amount: minimum 30p (Stripe minimum for GBP), maximum £250.
 	if req.Amount < 0.30 || req.Amount > 250.00 {
 		return fiber.NewError(fiber.StatusBadRequest, "Amount must be between 0.30 and 250.00")
+	}
+
+	if !intentLimiter.allow(myid, time.Now()) {
+		return fiber.NewError(fiber.StatusTooManyRequests, "Too many payments started. Please try again later.")
 	}
 
 	key := getStripeKey(req.Test)
@@ -129,6 +134,10 @@ func CreateSubscription(c *fiber.Ctx) error {
 	// Validate amount is in a reasonable range.
 	if req.Amount < 1.0 || req.Amount > 100.0 {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid amount - must be between 1 and 100")
+	}
+
+	if !subscriptionLimiter.allow(myid, time.Now()) {
+		return fiber.NewError(fiber.StatusTooManyRequests, "Too many payments started. Please try again later.")
 	}
 
 	key := getStripeKey(req.Test)
