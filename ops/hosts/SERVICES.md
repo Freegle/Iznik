@@ -51,6 +51,20 @@ Validate and reload with:
 haproxy -c -f /etc/haproxy/haproxy.cfg && systemctl reload haproxy
 ```
 
+The ModTools server line in `modtools_netlify_backend` checks Netlify's certificate. After any reload
+that changes it, check ModTools through `ha` straight away; it should print 200:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://modtools.org/
+```
+
+Anything else means every volunteer sees a blank ModTools. Put back the previous line, which does not
+check the certificate, and reload:
+
+```
+  server netlify modtools-org.netlify.app:443 ssl verify none resolvers dns resolve-prefer ipv6 init-addr last,libc,none
+```
+
 Things in here that have caused confusion before:
 
 - **`timeout server 50000`** (50s). Anything slower 504s, and HAProxy's 504
