@@ -48,7 +48,8 @@ waiting always works.
 
 - "Forgot password", and login with Google, Facebook or Apple. A member who is stuck has those.
 - An address that is not public. The address comes from `misc.ClientAddress` (the `X-Real-IP`
-  header haproxy sets). A private address is a proxy or an internal caller, never one client. If
+  header haproxy sets, believed only from the addresses in `TRUSTED_PROXY_ADDRESSES` when that is
+  set). A private address is a proxy or an internal caller, never one client. If
   haproxy ever stopped passing the header, every member would arrive from the proxy's address, and
   counting that would hold everyone back because of one guesser.
 
