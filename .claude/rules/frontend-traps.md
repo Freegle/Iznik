@@ -3,6 +3,7 @@ paths:
   - "iznik-nuxt3/**/*.vue"
   - "iznik-nuxt3/**/*.js"
   - "iznik-nuxt3/**/*.mjs"
+  - "iznik-nuxt3/patches/**"
 ---
 
 # Traps in the Nuxt frontend
@@ -336,6 +337,24 @@ specificity, so that selector is (0,2,2) and beats a scoped single-class rule su
 global 6px corners, with no warning. Nest the rule under its parent (`.row .chip`, which is
 (0,3,0) once scoped) or give the button a class containing `btn`. Check the computed
 `border-radius` in a browser; a unit test cannot see it.
+
+## An edited library patch fails every build that keeps its `node_modules`
+
+Netlify and the app builds start from the last build's `node_modules`, with the old patch already on
+the library. `patch-package` cannot put an edited patch on top of that, so the build stops at "Failed
+to apply patch". Outside CI it only prints a warning and leaves the library as it was. The test stack
+installs a clean copy, so every test passes. Only the Netlify preview fails, and that looks like the
+previews Netlify skips.
+
+Leave the patch that is there alone and add a second one:
+
+```bash
+npx patch-package <package> --append <what-it-does>
+```
+
+The files are then numbered (`+001+initial`, `+002+what-it-does`) and applied in order. That works on
+a clean copy, on a cached one with the first patch on, and on going back to one patch, as long as the
+second changes different lines. Checked for `@vue-leaflet/vue-leaflet`, December 2026.
 
 ## See also
 

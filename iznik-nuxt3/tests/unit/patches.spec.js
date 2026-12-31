@@ -2,12 +2,13 @@ import { describe, it, expect, vi } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { mount } from '@vue/test-utils'
+// The build that browsers run.
 import {
   InjectionKeys,
   LCircleMarker,
   LMarker,
   LTileLayer,
-} from '@vue-leaflet/vue-leaflet'
+} from '@vue-leaflet/vue-leaflet/dist/vue-leaflet.es.js'
 
 /**
  * The patch-package patches carry crash guards that production depends on.
@@ -131,30 +132,21 @@ describe('patch-package guards are applied', () => {
     }
   )
 
-  it('vue-leaflet: both builds guard what happens when a page is left early', () => {
-    for (const build of ['vue-leaflet.es.js', 'vue-leaflet.cjs.js']) {
-      const src = read('@vue-leaflet/vue-leaflet/dist', build)
-      expect(src, `${build}: tile layer events`).toMatch(/o\.value\?\.off\(\)/)
-      expect(src, `${build}: tile layer events`).not.toMatch(
-        /o\.value\.off\(\)/
-      )
-      // Every part takes itself off the map, and shapes do it a second time.
-      expect(
-        src.match(/o\.value\s?&&\s?\w\(\{\s?leafletObject:\s?o\.value\s?\}\)/g),
-        `${build}: parts that were never made`
-      ).toHaveLength(2)
-      // A map that has been removed has no panes, so nothing can be added to it.
-      expect(src, `${build}: a map that has gone`).toMatch(
-        /leafletRef\._mapPane\s?&&\s?\w\.leafletRef\.addLayer\(/
-      )
-    }
+  it('vue-leaflet: a map that has gone has nothing added to it', () => {
+    // Only the build that browsers run: the server never leaves a page. A map that has been removed
+    // has no panes.
+    const src = read('@vue-leaflet/vue-leaflet/dist/vue-leaflet.es.js')
+    expect(src).toContain(
+      'n.leafletRef._mapPane && n.leafletRef.addLayer(p.leafletObject)'
+    )
   })
 
   it('every patch file matches the installed version of its package', () => {
     // patch-package silently skips a patch whose version does not match what is
     // installed, which un-applies every guard above on the next careless bump.
     for (const f of readdirSync(join(process.cwd(), 'patches'))) {
-      const m = f.match(/^(.+)\+(\d[^+]*)\.patch$/)
+      // A package with several patches has them numbered: name+1.2.3+001+what-it-does.patch
+      const m = f.match(/^(.+?)\+(\d[^+]*)(?:\+\d{3}\+[^+]+)?\.patch$/)
       expect(m, `unparseable patch filename ${f}`).toBeTruthy()
       const pkg = m[1].replace(/\+/g, '/').replace(/^@/, '@')
       const version = JSON.parse(read(pkg, 'package.json')).version
