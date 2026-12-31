@@ -373,6 +373,27 @@ class CommunityNewsResearchServiceTest extends TestCase
         $this->assertSame(['Fair'], CommunityNewsItem::where('areaid', $area->id)->pluck('title')->all());
     }
 
+    public function test_a_link_is_kept_when_only_its_scheme_or_dropped_query_differs(): void
+    {
+        config(['freegle.communitynews.anthropic_api_key' => 'test-key']);
+        Http::fake(['api.anthropic.com/*' => Http::response([
+            'stop_reason' => 'end_turn',
+            'content' => [
+                $this->searchResults(['https://example.org/fair', 'https://example.org/swap?utm_source=x']),
+                ['type' => 'text', 'text' => json_encode(['intro' => 'Hi', 'items' => [
+                    ['title' => 'Fair', 'blurb' => 'On Saturday.', 'url' => 'http://example.org/fair', 'source' => 'Council'],
+                    ['title' => 'Swap', 'blurb' => 'Bring a jumper.', 'url' => 'https://example.org/swap', 'source' => 'Library'],
+                    ['title' => 'Other', 'blurb' => 'Elsewhere.', 'url' => 'https://example.org/swap?id=2', 'source' => 'Library'],
+                ]])],
+            ],
+        ], 200)]);
+
+        $area = $this->area();
+        $this->svc()->researchArea($area);
+
+        $this->assertEqualsCanonicalizing(['Fair', 'Swap'], CommunityNewsItem::where('areaid', $area->id)->pluck('title')->all());
+    }
+
     public function test_a_link_on_a_curated_source_site_is_kept_without_a_search(): void
     {
         config(['freegle.communitynews.anthropic_api_key' => 'test-key']);

@@ -27,8 +27,11 @@ class CommunityNewsResearchService
     /** The pages the current run's web search returned, keyed by normalised URL. */
     private array $searchedUrls = [];
 
+    /** The same links without their queries. */
+    private array $searchedPages = [];
+
     /** Built-in CLI tools the research never needs: it reads the web, not our files. */
-    private const CLI_REFUSED_TOOLS = 'Read,Grep,Glob,LS,Bash,Edit,MultiEdit,Write,NotebookEdit,Task';
+    private const CLI_REFUSED_TOOLS = 'Read,Grep,Glob,Bash,Edit,MultiEdit,Write,NotebookEdit,Task';
 
     public function __construct(
         private CommunityNewsSourceService $sources,
@@ -123,6 +126,7 @@ class CommunityNewsResearchService
         $maxItems = (int) config('freegle.communitynews.items_per_area', 6);
 
         $this->searchedUrls = [];
+        $this->searchedPages = [];
         $finalText = $mode === 'subscription'
             ? $this->researchViaCli($area, $seedSources)
             : $this->researchViaApi($area, $seedSources);
@@ -162,7 +166,7 @@ class CommunityNewsResearchService
                 return true;
             }
             $host = self::host($it['url']);
-            if (isset($this->searchedUrls[self::normaliseUrl($it['url'])]) || ($host !== null && isset($sourceHosts[$host]))) {
+            if ($this->wasSearched($it['url']) || ($host !== null && isset($sourceHosts[$host]))) {
                 return true;
             }
             Log::info('CommunityNews: leaving out an item whose link the search did not return', [
@@ -186,8 +190,11 @@ class CommunityNewsResearchService
         return preg_replace('/^www\./', '', strtolower($host));
     }
 
-    /** A URL compared without its fragment, a trailing slash or the case of the host. */
-    private static function normaliseUrl(string $url): string
+    /**
+     * A URL compared without its scheme, fragment, a trailing slash or the case of the host. With
+     * $withQuery false the query is left off too.
+     */
+    private static function normaliseUrl(string $url, bool $withQuery = true): string
     {
         $url = trim(preg_replace('/#.*$/s', '', $url));
         $parts = parse_url($url);
@@ -197,14 +204,29 @@ class CommunityNewsResearchService
 
         $path = rtrim($parts['path'] ?? '', '/');
 
-        return strtolower(($parts['scheme'] ?? 'https').'://'.self::host($url).(isset($parts['port']) ? ':'.$parts['port'] : ''))
-            .$path.(isset($parts['query']) ? '?'.$parts['query'] : '');
+        return '//'.strtolower(self::host($url).(isset($parts['port']) ? ':'.$parts['port'] : ''))
+            .$path.($withQuery && isset($parts['query']) ? '?'.$parts['query'] : '');
+    }
+
+    /**
+     * Whether the search returned this link. A link with no query also matches a result that had
+     * one, since the model often leaves off tracking parameters.
+     */
+    private function wasSearched(string $url): bool
+    {
+        if (isset($this->searchedUrls[self::normaliseUrl($url)])) {
+            return true;
+        }
+
+        return parse_url($url, PHP_URL_QUERY) === null
+            && isset($this->searchedPages[self::normaliseUrl($url, false)]);
     }
 
     private function rememberSearched(string $url): void
     {
         if (preg_match('#^https?://#i', $url)) {
             $this->searchedUrls[self::normaliseUrl($url)] = true;
+            $this->searchedPages[self::normaliseUrl($url, false)] = true;
         }
     }
 
