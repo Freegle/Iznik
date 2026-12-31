@@ -143,7 +143,7 @@ func ClosestGroups(lat float64, lng float64, radius float64, limit int) []Closes
 				containing[i].Namedisplay = r.Nameshort
 			}
 		}
-		return containing
+		return publicSettings(containing)
 	}
 
 	var currradius = math.Round(float64(radius)/16.0 + 0.5)
@@ -244,7 +244,16 @@ func ClosestGroups(lat float64, lng float64, radius float64, limit int) []Closes
 		results = results[:limit]
 	}
 
-	return results
+	return publicSettings(results)
+}
+
+// publicSettings strips the moderation-only settings from each group. These lists go to anyone
+// who looks up a place, and nothing that reads them needs those keys.
+func publicSettings(groups []ClosestGroup) []ClosestGroup {
+	for i := range groups {
+		groups[i].Settings = utils.PublicGroupSettings(groups[i].Settings)
+	}
+	return groups
 }
 
 func FetchSingle(id uint64) *Location {
