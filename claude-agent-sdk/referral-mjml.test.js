@@ -334,3 +334,12 @@ test('a referral with no member says so, and offers no link to one', () => {
   assert.doesNotMatch(html, /Open this member in ModTools/)
   assert.match(buildReferralText(referral), /^Member: no member chosen$/m)
 })
+
+test('stripUnsafeHtml removes MJML tags, so a message cannot close its text block or add its own', () => {
+  const clean = stripUnsafeHtml(
+    '<p>a</p></div></mj-text><mj-raw><p>b</p></mj-raw><mj-include path="/etc/hostname" type="html" />' +
+      '< MJ-INCLUDE path="/x"/><mj-text><div><p>c</p>'
+  )
+  assert.doesNotMatch(clean, /mj-/i)
+  assert.ok(clean.includes('<p>a</p>') && clean.includes('<p>b</p>') && clean.includes('<p>c</p>'))
+})
