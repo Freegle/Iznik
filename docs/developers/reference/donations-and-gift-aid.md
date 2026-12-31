@@ -67,7 +67,9 @@ Sentry in the same way. Take the address from `receiver_email` in a recent notif
 `payment_status` is not `Completed` (Pending, for example) is not stored; PayPal sends another IPN
 when it completes. Refunds and reversals (`Refunded`, `Reversed`, `Canceled_Reversal`) are stored
 as before, as a row of their own with the amount PayPal gives, negative for a refund. The
-currency is not checked: `mc_gross` is stored as it comes.
+currency is not checked: `mc_gross` is stored as it comes. The four-hourly download
+(`PaypalDownloadService`) stores only transactions whose `L_STATUS` is `Completed`, and never a
+refund or other amount of zero or less.
 
 At most five notifications are checked with PayPal or Stripe at once on each API server
 (`donations/providerchecks.go`). One that finds no free slot within 10 seconds is answered 500 and
