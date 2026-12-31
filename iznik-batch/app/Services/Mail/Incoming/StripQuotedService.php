@@ -11,11 +11,19 @@ namespace App\Services\Mail\Incoming;
  */
 class StripQuotedService
 {
+    public const MAX_TEXT_BYTES = 100000;
+
     /**
      * Strip quoted text, signatures, and boilerplate from an email body.
      */
     public function strip(string $textbody): string
     {
+        // A reply is at the top and nobody writes 100 KB of one. Some of the patterns below take time that grows
+        // faster than the text, so they are only given this much.
+        if (strlen($textbody) > self::MAX_TEXT_BYTES) {
+            $textbody = mb_strcut($textbody, 0, self::MAX_TEXT_BYTES, 'UTF-8');
+        }
+
         // Convert unicode non-breaking spaces to ascii spaces.
         $textbody = str_replace("\xc2\xa0", "\x20", $textbody);
 
@@ -78,8 +86,8 @@ class StripQuotedService
         }
 
         // Any other "On ... wrote:" (assumes top-posting).
-        if ($reply === null && preg_match('/(.*)^\s*On.*?wrote\:(\s*)/ms', $textbody, $matches)) {
-            $textbody = $matches[1];
+        if ($reply === null) {
+            $textbody = $this->aboveLastOnWrote($textbody);
         }
 
         // Yahoo Groups separators.
@@ -114,6 +122,15 @@ class StripQuotedService
         // Strip login keys from our own URLs.
         $userSite = preg_quote(config('freegle.user_site', 'www.ilovefreegle.org'), '/');
         $textbody = preg_replace('/(https:\/\/' . $userSite . '\S*)(k=\S*)/', '$1', $textbody);
+
+        // Our tracked links and one-click unsubscribe links carry a key that signs the member in or acts for them,
+        // and the key is not visible in them, so they are taken out whole.
+        $textbody = preg_replace(
+            '/https?:\/\/(?:'.$this->hostPattern(config('freegle.api.base_url')).')\/e\/d\/\S*'
+            .'|https?:\/\/(?:'.$this->hostPattern(config('freegle.sites.user')).')\/one-click-unsubscribe\/\S*/i',
+            '',
+            $textbody
+        );
 
         // Redundant line breaks.
         $textbody = preg_replace('/(?:(?:\r\n|\r|\n)\s*){2}/s', "\r\n\r\n", $textbody);
@@ -184,6 +201,41 @@ class StripQuotedService
         }
 
         return null;
+    }
+
+    /**
+     * A pattern for the host (and any port) of the configured address, or one that matches nothing when none is set.
+     */
+    private function hostPattern(?string $url): string
+    {
+        $host = $url ? parse_url($url, PHP_URL_HOST) : null;
+
+        return $host ? preg_quote($host, '/').'(?::\d+)?' : '(?!)';
+    }
+
+    /**
+     * The text above the last line that starts with "On" and has a "wrote:" somewhere after it, or all of it when
+     * there is no such line.
+     *
+     * This gives what preg_match('/(.*)^\s*On.*?wrote\:(\s*)/ms') put in its first group, in one pass. That pattern
+     * tries every line start against the rest of the text, so a long run of blank lines took tens of seconds.
+     */
+    private function aboveLastOnWrote(string $textbody): string
+    {
+        $lastWrote = strrpos($textbody, 'wrote:');
+        if ($lastWrote === false || ! preg_match_all('/^[^\S\n]*On/m', $textbody, $lines, PREG_OFFSET_CAPTURE)) {
+            return $textbody;
+        }
+
+        // Each match starts at the beginning of its line and ends just after the "On".
+        for ($i = count($lines[0]) - 1; $i >= 0; $i--) {
+            [$text, $lineStart] = $lines[0][$i];
+            if ($lineStart + strlen($text) <= $lastWrote) {
+                return substr($textbody, 0, $lineStart);
+            }
+        }
+
+        return $textbody;
     }
 
     /**
