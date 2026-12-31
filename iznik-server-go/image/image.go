@@ -450,13 +450,12 @@ func doRotate(c *fiber.Ctx, req *PostRequest) error {
 
 	// The turn is laid over what is stored, so a crop (an auto-split item photo) turns with
 	// the photo and the AI flag is kept; see misc.MergeClientMods.
-	var current string
-	db.Table("`"+cfg.Table+"`").Select("COALESCE(externalmods, '')").Where("id = ?", req.ID).Scan(&current)
-	merged := misc.MergeClientMods(current, []byte(`{"rotate":`+strconv.Itoa(*req.Rotate)+`}`))
-	if merged == nil {
+	if *req.Rotate%90 != 0 {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid rotation")
 	}
-	modsJSON := *merged
+	var current string
+	db.Table("`"+cfg.Table+"`").Select("COALESCE(externalmods, '')").Where("id = ?", req.ID).Scan(&current)
+	modsJSON := *misc.MergeClientMods(current, []byte(`{"rotate":`+strconv.Itoa(*req.Rotate)+`}`))
 
 	// Same
 	// typeConfigs-driven table name as 6f9c3996f035 above - 10 possible

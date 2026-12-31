@@ -316,6 +316,15 @@ func TestRotateImage(t *testing.T) {
 	var rotateResult map[string]interface{}
 	json.Unmarshal(rotateRespBody, &rotateResult)
 	assert.Equal(t, float64(0), rotateResult["ret"])
+
+	// A turn that is not a quarter turn is refused, and the stored turn stays.
+	badReq := httptest.NewRequest("POST", "/api/image?jwt="+token, strings.NewReader(fmt.Sprintf(`{"id":%d,"rotate":45,"type":"Message"}`, int(imageID))))
+	badReq.Header.Set("Content-Type", "application/json")
+	badResp, _ := getApp().Test(badReq)
+	assert.Equal(t, fiber.StatusBadRequest, badResp.StatusCode)
+	var mods string
+	database.DBConn.Raw("SELECT COALESCE(externalmods, '') FROM messages_attachments WHERE id = ?", int(imageID)).Scan(&mods)
+	assert.Equal(t, `{"rotate":90}`, mods)
 }
 
 func TestRotateImageWithBooleanFlag(t *testing.T) {
