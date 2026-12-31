@@ -1128,7 +1128,7 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 		}
 		if r.Offer > 0 {
 			// Whether this volunteer may combine them, or only keep them separate. Few offers wait.
-			mayCombine, _ := user.MayMergeDirectly(myid, r.User1, r.User2)
+			mayCombine, _ := user.MayStartMerge(myid, r.User1, r.User2)
 			pair["offer"] = fiber.Map{"id": r.Offer, "saidyes": r.Saidyes, "keep": r.Keepuser, "maycombine": mayCombine}
 		}
 		result = append(result, pair)

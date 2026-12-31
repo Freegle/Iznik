@@ -3,11 +3,12 @@ package test
 import (
 	"bytes"
 	json2 "encoding/json"
+	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
-	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
 )
@@ -128,7 +129,45 @@ func TestModeratorCannotMergeTheirOwnAccountDirectly(t *testing.T) {
 	status, _ = directMerge(t, modToken, mod, second)
 	assert.Equal(t, 403, status, "nor the other way round")
 
-	assert.True(t, user.MayMergeAccounts(mod, mod, second), "an offer, which both accounts must agree to, is still allowed")
+}
+
+// An offer that one account agrees to goes through a week later when the other account has not answered, so a
+// moderator's own account can't be offered either.
+func TestModeratorCannotOfferToMergeTheirOwnAccount(t *testing.T) {
+	groupID, _, _, mod, modToken := volunteers(t, "auth_offer_own")
+	prefix := uniquePrefix("auth_offer_own2")
+	second := CreateTestUser(t, prefix+"_second", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, second, groupID, utils.ROLE_MEMBER)
+	third := CreateTestUser(t, prefix+"_third", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, third, groupID, utils.ROLE_MEMBER)
+
+	offer := func(token string, a, b uint64) (int, string) {
+		req := httptest.NewRequest("PUT", "/api/merge?jwt="+token, strings.NewReader(fmt.Sprintf(`{"user1":%d,"user2":%d,"email":false}`, a, b)))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := getApp().Test(req, 60000)
+		assert.NoError(t, err)
+		return resp.StatusCode, string(rsp(resp))
+	}
+	offers := func(a, b uint64) (n int64) {
+		database.DBConn.Table("merges").Where("(user1 = ? AND user2 = ?) OR (user1 = ? AND user2 = ?)", a, b, b, a).Count(&n)
+		return n
+	}
+
+	for _, pair := range [][2]uint64{{mod, second}, {second, mod}} {
+		status, said := offer(modToken, pair[0], pair[1])
+		assert.Equal(t, 403, status, said)
+		assert.Contains(t, said, "Settings")
+	}
+	assert.Zero(t, offers(mod, second), "nobody is asked")
+
+	status, said := offer(modToken, second, third)
+	assert.Equal(t, 200, status, said)
+	assert.EqualValues(t, 1, offers(second, third), "two members can still be asked")
+
+	support := CreateTestUser(t, prefix+"_support", utils.SYSTEMROLE_SUPPORT)
+	_, supportToken := CreateTestSession(t, support)
+	status, said = offer(supportToken, support, second)
+	assert.Equal(t, 200, status, "Support may, as for a direct merge: "+said)
 }
 
 func TestModeratorMayStillMergeTwoMembers(t *testing.T) {

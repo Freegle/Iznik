@@ -54,8 +54,8 @@ From here you can:
 - Change a member's **role** (Member, Moderator, Owner). Only an owner, or Support, can change,
   remove or ban an owner; a moderator does not see those buttons on an owner. A moderator can still
   change, remove or ban another moderator.
-- You can't merge your own accounts here. Add your other account's email address in **Settings** on the
-  website and confirm it, and the two are joined.
+- You can't merge your own accounts here, or offer to. Add your other account's email address in
+  **Settings** on the website and confirm it, and the two are joined.
 
 ### How far a search reaches
 

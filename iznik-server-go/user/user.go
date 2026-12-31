@@ -3326,13 +3326,13 @@ func systemRoleRank(role string) int {
 	return 0
 }
 
-// MayMergeAccounts reports whether myid may merge the two accounts, or offer to. Admin may merge any
+// MayMergeAccounts reports whether myid may decide about merging the two accounts. Admin may merge any
 // two accounts. Everyone else is held to their own system role: the merge keeps the higher system role,
 // so neither account may hold a higher system role than the person merging, which means a merge never
 // raises anyone above the person doing it. Support may therefore merge anything except an Admin
 // account, and a moderator cannot absorb a Support or Admin account, as source or as target. A
-// moderator must also moderate both accounts. This is the rule for a merge offer, which both accounts
-// must agree to; a merge without that needs MayMergeDirectly as well.
+// moderator must also moderate both accounts. Keeping two accounts apart needs only this; merging them, or
+// offering to, needs MayStartMerge as well.
 func MayMergeAccounts(myid, id1, id2 uint64) bool {
 	var mine string
 	database.DBConn.Table("users").Where("id = ?", myid).Limit(1).Pluck("systemrole", &mine)
@@ -3361,11 +3361,11 @@ func MayMergeAccounts(myid, id1, id2 uint64) bool {
 	return IsModOfUser(myid, id1) && IsModOfUser(myid, id2)
 }
 
-// MayMergeDirectly reports whether myid may merge the two accounts straight away, without both
-// accounts agreeing to an offer, and if not, what to do instead. It is MayMergeAccounts, and below
-// Support neither account may be the caller's own: confirming its address is how somebody shows that
-// a second account is theirs.
-func MayMergeDirectly(myid, id1, id2 uint64) (bool, string) {
+// MayStartMerge reports whether myid may merge the two accounts, or offer to, and if not, what to do
+// instead. It is MayMergeAccounts, and below Support neither account may be the caller's own: confirming
+// its address is how somebody shows that a second account is theirs. An offer is no different, because it
+// goes through on one yes when the other account has not answered within a week.
+func MayStartMerge(myid, id1, id2 uint64) (bool, string) {
 	if !MayMergeAccounts(myid, id1, id2) {
 		return false, MayNotMergeMessage(myid)
 	}
@@ -3434,7 +3434,7 @@ func MayMergeSidesSQL(myid uint64, a, b string) (string, []interface{}) {
 
 // handleMerge merges user id1 (discard) into user id2 (keep).
 // UI text: "merge FROM the first user INTO the second user" → id1=discard, id2=keep.
-// Admin/Support can always merge. A moderator can merge two accounts they moderate, as MayMergeDirectly
+// Admin/Support can always merge. A moderator can merge two accounts they moderate, as MayStartMerge
 // allows.
 func handleMerge(c *fiber.Ctx, myid uint64, req UserPostRequest) error {
 	// Early gate: must be at least a moderator of some group (or admin/support) to call this
@@ -3488,7 +3488,7 @@ func handleMerge(c *fiber.Ctx, myid uint64, req UserPostRequest) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Cannot merge a user with themselves")
 	}
 
-	if ok, why := MayMergeDirectly(myid, uint64(req.ID1), uint64(req.ID2)); !ok {
+	if ok, why := MayStartMerge(myid, uint64(req.ID1), uint64(req.ID2)); !ok {
 		return fiber.NewError(fiber.StatusForbidden, why)
 	}
 
