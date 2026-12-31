@@ -323,6 +323,27 @@ describe('ModMergeMemberModal', () => {
       expect(wrapper.vm.merged).toBe(false)
     })
 
+    it('shows the sentence the server gives when it refuses', async () => {
+      const e = new Error('API Error POST /user -> status: 403')
+      e.response = {
+        status: 403,
+        data: { message: 'Only an owner of that community can merge it.' },
+      }
+      mockAuthStore.merge.mockRejectedValue(e)
+
+      const wrapper = mountComponent()
+      wrapper.vm.email1 = 'test1@example.com'
+      wrapper.vm.email2 = 'test2@example.com'
+      wrapper.vm.reason = 'Test'
+
+      await wrapper.vm.merge()
+      await flushPromises()
+
+      expect(wrapper.vm.error).toBe(
+        'Only an owner of that community can merge it.'
+      )
+    })
+
     it('extracts status from error message', async () => {
       mockAuthStore.merge.mockRejectedValue(
         new Error('Something went wrong status: 404 Not Found')

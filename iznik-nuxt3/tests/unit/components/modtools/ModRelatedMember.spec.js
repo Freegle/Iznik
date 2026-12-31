@@ -611,6 +611,46 @@ describe('ModRelatedMember', () => {
         expect(wrapper.text()).not.toContain('If you combine them')
       })
 
+      it('says why when the server gives a reason it cannot combine them', () => {
+        setupData(
+          {},
+          {},
+          {
+            offer: {
+              id: 7,
+              saidyes: 1,
+              maycombine: false,
+              whynot: 'Only an owner of that community can merge it.',
+            },
+          }
+        )
+        const wrapper = mountComponent()
+
+        expect(button(wrapper, 'Combine them')).toBeUndefined()
+        expect(wrapper.text()).toContain(
+          'Only an owner of that community can merge it.'
+        )
+        expect(wrapper.text()).not.toContain('one of them is yours')
+      })
+
+      it('does not offer to ask about a pair the server would refuse', () => {
+        setupData(
+          {},
+          {},
+          {
+            mayask: false,
+            whynot: 'Only an owner of that community can merge it.',
+          }
+        )
+        const wrapper = mountComponent()
+
+        expect(wrapper.text()).not.toContain('Ask member what they want')
+        expect(wrapper.text()).toContain(
+          'Only an owner of that community can merge it.'
+        )
+        expect(wrapper.text()).toContain('Ignore')
+      })
+
       it('keeps them separate', async () => {
         setupData({}, {}, { offer: { id: 7, saidyes: 1 } })
         mockMemberStore.decideMerge.mockResolvedValue({})

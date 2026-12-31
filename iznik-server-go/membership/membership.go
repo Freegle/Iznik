@@ -1123,6 +1123,13 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 		}
 	}
 
+	// An owner's account may only be merged by an owner of their community, Support or Admin, so the
+	// list says which pairs this volunteer cannot ask about, and why.
+	ownersOutOfReach := make(map[uint64]bool)
+	for _, id := range user.OwnersOutOfReach(myid, uidList) {
+		ownersOutOfReach[id] = true
+	}
+
 	result := make([]fiber.Map, 0, len(rows))
 	for _, r := range rows {
 		if r.Offer == 0 && (!hasLogins[r.User1] || !hasLogins[r.User2]) {
@@ -1139,8 +1146,15 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 		}
 		if r.Offer > 0 {
 			// Whether this volunteer may combine them, or only keep them separate. Few offers wait.
-			mayCombine, _ := user.MayStartMerge(myid, r.User1, r.User2)
-			pair["offer"] = fiber.Map{"id": r.Offer, "saidyes": r.Saidyes, "keep": r.Keepuser, "maycombine": mayCombine}
+			mayCombine, why := user.MayStartMerge(myid, r.User1, r.User2)
+			offer := fiber.Map{"id": r.Offer, "saidyes": r.Saidyes, "keep": r.Keepuser, "maycombine": mayCombine}
+			if !mayCombine {
+				offer["whynot"] = why
+			}
+			pair["offer"] = offer
+		} else if ownersOutOfReach[r.User1] || ownersOutOfReach[r.User2] {
+			pair["mayask"] = false
+			pair["whynot"] = user.MsgOnlyOwnersMergeOwners
 		}
 		result = append(result, pair)
 	}
