@@ -62,7 +62,7 @@ files=$(printf '%s' "$compare" | jq -r '.files[] | [.filename, (.previous_filena
 head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
 [ "$head" = "$SHA" ] || refuse "new commits arrived while it was being checked. Read them and send \`/run-ci\` with the new head's full id."
 blocked=$(printf '%s\n' "$files" | tr '\t' '\n' \
-  | grep -E '^(\.circleci/|\.github/|scripts/|status-nuxt/)|(^|/)docker-compose[^/]*\.ya?ml$|(^|/)Dockerfile(\.[^/]*)?$|(^|/)(package(-lock)?\.json|npm-shrinkwrap\.json|\.npmrc|composer\.(json|lock)|go\.(mod|sum))$' || true)
+  | grep -E '^(\.circleci/|\.github/|\.claude/|scripts/|status-nuxt/)|^[^/]+\.sh$|^freegle$|^discourse-frontline/check\.sh$|(^|/)docker-compose[^/]*\.ya?ml$|(^|/)Dockerfile(\.[^/]*)?$|(^|/)(package(-lock)?\.json|npm-shrinkwrap\.json|\.npmrc|composer\.(json|lock)|go\.(mod|sum))$' || true)
 if [ -n "$blocked" ]; then
   list=$(printf '%s' "$blocked" | head -20 | sed 's/^/- /')
   refuse "it changes files that control what CI runs and with which secrets, so it cannot be started from a comment. A maintainer must review it and push it to a branch in this repository themselves.

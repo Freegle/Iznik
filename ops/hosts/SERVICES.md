@@ -42,11 +42,27 @@ Two of those are not just node identity:
 
 ## haproxy — `haproxy/haproxy.cfg.template`
 
-HAProxy 2.4 on the `ha` host, fronting `api.ilovefreegle.org` and others.
+HAProxy 2.4 on the `ha` host, fronting `api.ilovefreegle.org` and others. Before copying a change to
+`ha`, run `haproxy/tests/try-edge.sh --netlify` on a machine with Docker: it runs this file with the
+uploads web server and tusd in throwaway containers and checks the limits they put on clients.
 Validate and reload with:
 
 ```sh
 haproxy -c -f /etc/haproxy/haproxy.cfg && systemctl reload haproxy
+```
+
+The ModTools server line in `modtools_netlify_backend` checks Netlify's certificate. After any reload
+that changes it, check ModTools through `ha` straight away; it should print 200:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://modtools.org/
+```
+
+Anything else means every volunteer sees a blank ModTools. Put back the previous line, which does not
+check the certificate, and reload:
+
+```
+  server netlify modtools-org.netlify.app:443 ssl verify none resolvers dns resolve-prefer ipv6 init-addr last,libc,none
 ```
 
 Things in here that have caused confusion before:
