@@ -30,7 +30,7 @@ let exited = false;
 let log = '';
 const KEY = 'test-admin-key';
 
-function send(port, ip, { path = '/', upgrade = false, gatewayPort = 8084, adminKey, method = 'GET', from = {} } = {}) {
+function send(port, ip, { path = '/', upgrade = false, gatewayPort = 8084, adminKey, method = 'GET', from = {}, body } = {}) {
     return new Promise((resolve, reject) => {
         const headers = { host: `yesterday.example:${port}`, 'x-forwarded-port': String(port), ...from };
         if (ip) headers['x-forwarded-for'] = ip;
@@ -59,7 +59,7 @@ function send(port, ip, { path = '/', upgrade = false, gatewayPort = 8084, admin
         });
         req.on('timeout', () => req.destroy(new Error('timeout')));
         req.on('error', (e) => resolve({ status: 0, body: e.message }));
-        req.end();
+        req.end(body);
     });
 }
 
@@ -269,4 +269,32 @@ test('the page shown during a restore treats everything it is told as text', asy
     assert.match(usual, /ETA: ~7 minutes/);
     assert.match(usual, /Step 5 of 9/);
     assert.match(usual, /12 files remaining/);
+});
+
+function login(ip, fields, json = false) {
+    const body = json ? JSON.stringify(fields) : new URLSearchParams(fields).toString();
+    const type = json ? 'application/json' : 'application/x-www-form-urlencoded';
+    return send(8444, ip, { method: 'POST', path: '/auth/login', body, from: { 'content-type': type } });
+}
+
+test('a login with a name that is not a user gets the login page, and the gateway keeps running', async () => {
+    for (const username of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+        const got = await login('198.51.100.1', { username, password: 'pw', token: '123456' });
+        assert.equal(got.status, 200, username);
+        assert.match(got.body, /Invalid credentials/, username);
+    }
+    const got = await login('198.51.100.1', { username: 'constructor', password: ['a', 'b'], token: '123456' }, true);
+    assert.equal(got.status, 200);
+    assert.match(got.body, /required|Invalid credentials/);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(exited, false, 'the gateway must keep running');
+    assert.equal((await send(8444, null, { path: '/health' })).status, 200);
+});
+
+test('the login limit counts each address on its own', async () => {
+    let last;
+    for (let i = 0; i < 21; i++) last = await login('198.51.100.2', { username: 'nobody', password: 'pw', token: '1' });
+    assert.equal(last.status, 429);
+    const other = await login('198.51.100.3', { username: 'nobody', password: 'pw', token: '1' });
+    assert.equal(other.status, 200);
 });

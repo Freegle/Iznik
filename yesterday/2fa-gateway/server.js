@@ -29,6 +29,8 @@ const loginLimiter = rateLimit({
     message: 'Too many login attempts from this IP, please try again later.',
     standardHeaders: true,
     legacyHeaders: false,
+    // Behind Traefik req.ip is always the proxy, so count by the same client address the whitelist uses.
+    keyGenerator: (req) => getClientIP(req),
 });
 
 // IMPORTANT: Do NOT use body parsers globally - they break proxying
@@ -647,14 +649,24 @@ app.get('/auth/me', requireAuth, (req, res) => {
 
 // Handle login
 app.post('/auth/login', loginLimiter, bodyParser.json(), bodyParser.urlencoded({ extended: true }), async (req, res) => {
-    const { username, password, token } = req.body;
+    try {
+        await handleLogin(req, res);
+    } catch (err) {
+        console.error('Login failed with an error:', err.message);
+        res.send(loginPageHTML.replace('{{ERROR}}', '<div class="error">Invalid credentials</div>'));
+    }
+});
+
+async function handleLogin(req, res) {
+    const { username, password, token } = req.body || {};
     const clientIP = getClientIP(req);
 
-    if (!username || !password || !token) {
+    if (!username || !password || !token ||
+        typeof username !== 'string' || typeof password !== 'string' || typeof token !== 'string') {
         return res.send(loginPageHTML.replace('{{ERROR}}', '<div class="error">Username, password, and token required</div>'));
     }
 
-    const user = users[username];
+    const user = Object.hasOwn(users, username) ? users[username] : null;
     if (!user) {
         console.log(`Login attempt for unknown user: ${username} from ${clientIP}`);
         return res.send(loginPageHTML.replace('{{ERROR}}', '<div class="error">Invalid credentials</div>'));
@@ -693,7 +705,7 @@ app.post('/auth/login', loginLimiter, bodyParser.json(), bodyParser.urlencoded({
         await handleFailedLogin(user);
         return res.send(loginPageHTML.replace('{{ERROR}}', '<div class="error">Invalid token</div>'));
     }
-});
+}
 
 // Health check. Anybody can read it, so it says nothing else.
 app.get('/health', (req, res) => {
