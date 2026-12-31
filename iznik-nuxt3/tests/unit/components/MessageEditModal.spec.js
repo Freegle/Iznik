@@ -788,6 +788,19 @@ describe('MessageEditModal', () => {
       expect(onRefused).toHaveBeenCalledTimes(1)
     })
 
+    it("passes on the server's words during a lockdown", async () => {
+      const onRefused = vi.fn()
+      mockMessageStore.patch.mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: { lockdown: true, status: 'Changes are paused for now.' },
+        },
+      })
+      const wrapper = createWrapper({ onRefused })
+      await expect(wrapper.vm.save(vi.fn())).resolves.toBeUndefined()
+      expect(onRefused).toHaveBeenCalledWith('Changes are paused for now.')
+    })
+
     it('still closes the form before the save', async () => {
       const wrapper = createWrapper({ onRefused: vi.fn() })
       mockMessageStore.patch.mockRejectedValueOnce({
@@ -797,9 +810,11 @@ describe('MessageEditModal', () => {
       expect(wrapper.emitted('hidden')).toBeTruthy()
     })
 
-    it('rethrows any other error', async () => {
+    it.each([
+      { response: { status: 500 } },
+      { response: { status: 409, data: { ret: 2 } } },
+    ])('rethrows any other error: %o', async (err) => {
       const onRefused = vi.fn()
-      const err = { response: { status: 500 } }
       mockMessageStore.patch.mockRejectedValueOnce(err)
       const wrapper = createWrapper({ onRefused })
       await expect(wrapper.vm.save(vi.fn())).rejects.toBe(err)
