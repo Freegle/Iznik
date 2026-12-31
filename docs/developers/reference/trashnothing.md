@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
@@ -671,6 +671,11 @@ it, and nor can a TrashNothing one. Ingestion checks `users_banned` before it wr
 and skips the group with `REASON_BANNED` (`post-skip-banned` in Loki): no message, no
 membership. Each post goes to one group, so a post skipped here is not ingested at all. The trace tag is `TN-SYNC-TRACE [MEMBERSHIP]`, which the parity comparison
 ignores.
+
+**Leaving a group does not clear a posting restriction.** When the poster has no membership of
+the group, ingestion reads the last `OurPostingStatus` log for them there, which ModTools writes
+with every change. Can't Post (`PROHIBITED`) drops the post; Moderated holds it for a moderator
+and the new membership is written as `MODERATED`. Anything else, or no log, is treated as before.
 
 The membership is written after the post, so a failure there keeps the post and leaves the
 poster with no membership. The write is retried on a deadlock, and a failure goes to Sentry.

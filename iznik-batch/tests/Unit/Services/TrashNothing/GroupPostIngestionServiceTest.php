@@ -1524,6 +1524,58 @@ class GroupPostIngestionServiceTest extends TestCase
         $this->assertArrayNotHasKey('message_id', $context);
     }
 
+    private function logPostingStatus(int $userId, int $groupId, string $status, string $when): void
+    {
+        DB::table('logs')->insert([
+            'timestamp' => $when, 'type' => 'User', 'subtype' => 'OurPostingStatus',
+            'user' => $userId, 'byuser' => $userId, 'groupid' => $groupId, 'text' => $status,
+        ]);
+    }
+
+    public function test_a_poster_who_left_while_blocked_from_posting_is_still_blocked(): void
+    {
+        $user = $this->createTnUser(['lastlocation' => $this->createTestLocation()]);
+        $group = $this->createTestGroup();
+        // Blocked while a member, then left: the membership, and the status on it, are gone.
+        $this->logPostingStatus($user->id, $group->id, 'PROHIBITED', '2026-11-01 10:00:00');
+
+        $post = $this->makePost(['post_id' => 'tn-left-prohibited-'.uniqid(), 'user_id' => $user->tnuserid]);
+
+        $this->assertSame('dropped', $this->makeService(dryRun: false)->ingest($post, $group));
+        $this->assertFalse(DB::table('messages')->where('fromuser', $user->id)->exists());
+        $this->assertFalse(DB::table('memberships')->where('userid', $user->id)->where('groupid', $group->id)->exists());
+    }
+
+    public function test_a_poster_who_left_while_moderated_is_still_moderated(): void
+    {
+        $user = $this->createTnUser(['lastlocation' => $this->createTestLocation()]);
+        $group = $this->createTestGroup();
+        $this->logPostingStatus($user->id, $group->id, 'PROHIBITED', '2026-10-01 10:00:00');
+        $this->logPostingStatus($user->id, $group->id, 'MODERATED', '2026-11-01 10:00:00');
+
+        $postId = 'tn-left-moderated-'.uniqid();
+        $post = $this->makePost(['post_id' => $postId, 'user_id' => $user->tnuserid]);
+
+        $this->assertSame('pending', $this->makeService(dryRun: false)->ingest($post, $group));
+        $this->assertSame('MODERATED', DB::table('memberships')->where('userid', $user->id)->where('groupid', $group->id)->value('ourPostingStatus'));
+    }
+
+    public function test_a_poster_whose_last_status_here_is_not_a_restriction_is_treated_as_before(): void
+    {
+        $user = $this->createTnUser(['lastlocation' => $this->createTestLocation()]);
+        $group = $this->createTestGroup();
+        $other = $this->createTestGroup();
+        $this->logPostingStatus($user->id, $group->id, 'PROHIBITED', '2026-10-01 10:00:00');
+        $this->logPostingStatus($user->id, $group->id, 'DEFAULT', '2026-11-01 10:00:00');
+        // A restriction on another community does not count here.
+        $this->logPostingStatus($user->id, $other->id, 'PROHIBITED', '2026-11-02 10:00:00');
+
+        $post = $this->makePost(['post_id' => 'tn-left-default-'.uniqid(), 'user_id' => $user->tnuserid]);
+
+        $this->assertSame('pending', $this->makeService(dryRun: false)->ingest($post, $group));
+        $this->assertSame('DEFAULT', DB::table('memberships')->where('userid', $user->id)->where('groupid', $group->id)->value('ourPostingStatus'));
+    }
+
     public function test_prohibited_member_without_a_location_is_dropped_not_sent_to_pending(): void
     {
         // The unmapped-user route used to be tried before the posting status, so a member
