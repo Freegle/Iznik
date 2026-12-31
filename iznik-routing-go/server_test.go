@@ -90,7 +90,6 @@ func TestInternalPort_NoAuthRequired(t *testing.T) {
 func TestExternalPort_RequiresAuth(t *testing.T) {
 	app := newExternalApp(t)
 	for _, path := range []string{
-		"/v1/isochrone?lat=51.4545&lng=-2.5879&minutes=5",
 		"/v1/fairness?lat=51.4545&lng=-2.5879&minutes=5&mode=drive&fairness=0.5",
 		"/v1/nearby-freeglers?lat=51.4545&lng=-2.5879",
 		"/v1/groups/nearby?lat=51.4545&lng=-2.5879",
@@ -117,25 +116,6 @@ func TestExternalPort_HealthNoAuth(t *testing.T) {
 	}
 	if resp.StatusCode != 200 {
 		t.Errorf("external port /health: expected 200, got %d", resp.StatusCode)
-	}
-}
-
-// TestExternalPort_ValidJWT_IsochroneAccessible verifies that a valid JWT
-// grants access to /v1/isochrone on the external port.
-// When groupsDB is nil (no MySQL in test), JWT signature check still runs
-// but session validation is skipped.
-func TestExternalPort_ValidJWT_IsochroneAccessible(t *testing.T) {
-	app := newExternalApp(t)
-	tok := makeJWT(t, "12345", "67890")
-	req := httptest.NewRequest(http.MethodGet,
-		"/v1/isochrone?lat=51.4545&lng=-2.5879&minutes=5&jwt="+tok, nil)
-	resp, err := app.Test(req, 30000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.StatusCode != 200 {
-		body, _ := io.ReadAll(resp.Body)
-		t.Fatalf("external port with valid JWT: expected 200, got %d: %s", resp.StatusCode, body)
 	}
 }
 

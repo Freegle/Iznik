@@ -5,6 +5,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -73,6 +74,92 @@ func (g gate) exit() { <-g }
 // full set of bounded routes is visible in one place.
 func gated(h fiber.Handler) fiber.Handler {
 	return func(c *fiber.Ctx) error {
+		computeGate.enter()
+		defer computeGate.exit()
+		return h(c)
+	}
+}
+
+// The external listener takes at most half the compute slots, so requests from
+// ModTools can never leave the API's internal calls waiting for all of them.
+var externalGate = newGate(externalSlots(computeSlots()))
+
+func externalSlots(total int) int {
+	if total < 2 {
+		return 1
+	}
+	return total / 2
+}
+
+// perUserLimiter bounds how much of the external listener one person can use.
+// Each person holds at most `hold` compute slots at once; further requests
+// wait their turn behind their own earlier ones, so a map page firing several
+// requests together still gets every answer. A person with more than `queue`
+// requests in flight is answered 429 rather than queued.
+type perUserLimiter struct {
+	mu    sync.Mutex
+	users map[uint64]*userSlots
+	hold  int
+	queue int
+}
+
+type userSlots struct {
+	sem      chan struct{}
+	inFlight int
+}
+
+func newPerUserLimiter(hold, queue int) *perUserLimiter {
+	return &perUserLimiter{users: make(map[uint64]*userSlots), hold: hold, queue: queue}
+}
+
+// acquire returns false if the person already has `queue` requests in flight.
+// Otherwise it waits for one of their slots and returns true; call release
+// when done.
+func (l *perUserLimiter) acquire(userID uint64) bool {
+	l.mu.Lock()
+	u := l.users[userID]
+	if u == nil {
+		u = &userSlots{sem: make(chan struct{}, l.hold)}
+		l.users[userID] = u
+	}
+	if u.inFlight >= l.queue {
+		l.mu.Unlock()
+		return false
+	}
+	u.inFlight++
+	l.mu.Unlock()
+	u.sem <- struct{}{}
+	return true
+}
+
+func (l *perUserLimiter) release(userID uint64) {
+	l.mu.Lock()
+	u := l.users[userID]
+	l.mu.Unlock()
+	<-u.sem
+	l.mu.Lock()
+	u.inFlight--
+	if u.inFlight == 0 {
+		delete(l.users, userID)
+	}
+	l.mu.Unlock()
+}
+
+// The ModTools explorer fires up to five requests together and more while a
+// slider is dragged; 2 running and 16 in flight leaves room for that.
+var externalUsers = newPerUserLimiter(2, 16)
+
+// externalGated is gated for the external listener: the person's own limit
+// first, then the external share of the slots, then the shared pool.
+func externalGated(h fiber.Handler) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		userID, _ := c.Locals("userID").(uint64)
+		if !externalUsers.acquire(userID) {
+			return fiber.NewError(fiber.StatusTooManyRequests, "too many requests in progress")
+		}
+		defer externalUsers.release(userID)
+		externalGate.enter()
+		defer externalGate.exit()
 		computeGate.enter()
 		defer computeGate.exit()
 		return h(c)
