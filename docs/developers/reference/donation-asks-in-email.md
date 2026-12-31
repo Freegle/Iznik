@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-27
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/DonateLinkService.php
@@ -86,8 +86,9 @@ the click.
    `?monthly=1`), clamps it to what the API accepts (£1–£250), and holds the
    payment buttons back for up to 5s while the auto-login from `app.vue`
    completes, so a fast tap cannot race the login into a 401. The payment section follows an edited
-   amount 700 ms after the last keystroke (and is hidden until then, so a tap cannot pay an old amount), and in the app `StripeDonate` only creates its payment
-   intent in advance when there is a session; without one the intent is created on the button press.
+   amount 700 ms after the last keystroke (and is hidden until then, so a tap cannot pay an old amount), and in the app `StripeDonate` only creates a one-off payment
+   intent in advance when there is a session, a second after it appears so that moving the amount slider
+   starts only one; without a session, and for a monthly donation, it is created on the button press.
 6. **The PayPal fallback.** On the web, `StripeDonate` emits `noPaymentMethods` when Express
    Checkout says no wallet is available (Stripe reports each wallet as `false`, so an object of
    all-false values counts as none), when it is not ready within 20 seconds (reported as `timeout`), or `error` when
