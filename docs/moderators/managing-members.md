@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/members/**
@@ -209,7 +209,9 @@ dealing with up to fifty of them in one go:
 
 **Chats > Review** (`/chats/review`) shows member-to-member chat messages automatically
 flagged for **worry words** (money, phone numbers, email addresses, bad language) or by a
-community's "quicker chat review" setting. You can approve a message, or add a moderator
+community's "quicker chat review" setting. Worry words and block keywords are looked for in
+what the member writes, in a photo's caption, and in the notes they add when they send an address.
+You can approve a message, or add a moderator
 note that both people in the chat can see. "Delete All" clears the queue. A long queue loads
 more as you scroll down.
 
