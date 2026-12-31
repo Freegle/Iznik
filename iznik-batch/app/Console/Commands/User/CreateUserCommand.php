@@ -5,7 +5,6 @@ namespace App\Console\Commands\User;
 use App\Models\User;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 #[AsCommand(name: 'user:create')]
@@ -60,11 +59,13 @@ class CreateUserCommand extends Command
         ]);
 
         if ($password) {
+            [$credentials, $salt] = User::passwordCredentials($password);
             DB::table('users_logins')->insert([
                 'userid' => $userId,
                 'type' => 'Native',
                 'uid' => $email,
-                'credentials' => Hash::make($password),
+                'credentials' => $credentials,
+                'salt' => $salt,
                 'added' => now(),
             ]);
         }

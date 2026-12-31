@@ -143,13 +143,22 @@ if [ "$active_pct" -ge "$ACTIVE_ABANDON_PCT" ]; then
 fi
 
 # --- sample: per-domain sent/deferred over the recent tail --------------------
+# Only lines from postfix's own SMTP delivery agent count, and only the
+# recipient and status it wrote before " status=". After that comes the remote
+# server's reply, and other programs (cleanup logging a Subject header) write
+# lines holding to= and status= too.
 stats=$(tail -n "$SAMPLE_LINES" "$MAILLOG" 2>/dev/null | awk '
-  /status=(sent|deferred)/ {
-    dom = ""
-    if (match($0, /to=<[^>]*@[^>]*>/)) {
-      addr = substr($0, RSTART+4, RLENGTH-5)
-      n = split(addr, p, "@"); dom = tolower(p[n])
-    }
+  {
+    for (i = 1; i <= 6 && i + 2 <= NF; i++)
+      if ($i ~ /^postfix[-a-z0-9]*\/smtp\[[0-9]+\]:$/) break
+    if (i > 6 || i + 2 > NF) next
+    if ($(i+1) !~ /^[0-9A-Za-z]+:$/ || $(i+2) !~ /^to=<[^>]*@[^>]*>,$/) next
+    sp = index($0, " status=")
+    if (sp == 0) next
+    st = substr($0, sp + 8); sub(/[^a-z].*/, "", st)
+    if (st != "sent" && st != "deferred") next
+    addr = substr($(i+2), 5, length($(i+2)) - 6)
+    n = split(addr, p, "@"); dom = tolower(p[n])
     if (dom == "") next
 
     # PER-MAILBOX failures are not provider throttling and must not be counted
@@ -165,12 +174,15 @@ stats=$(tail -n "$SAMPLE_LINES" "$MAILLOG" 2>/dev/null | awk '
     if ($0 ~ /4\.2\.2|452[- ]|over quota|out of storage|[Mm]ailbox full|quota exceeded/) next
 
     total[dom]++
-    if ($0 ~ /status=deferred/) def[dom]++
+    if (st == "deferred") def[dom]++
   }
   END { for (d in total) printf "%s %d %d\n", d, total[d], def[d]+0 }
 ')
 
 [ -n "$stats" ] || { echo "shaper: no deliveries in sample; nothing to do"; exit 0; }
+
+# --stats prints <domain> <attempts> <deferred> and changes nothing.
+if [ "${1:-}" = "--stats" ]; then echo "$stats"; exit 0; fi
 
 all_total=$(echo "$stats" | awk '{t+=$2} END{print t+0}')
 all_def=$(echo "$stats" | awk '{d+=$3} END{print d+0}')

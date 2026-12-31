@@ -205,6 +205,13 @@ class EmailTracking extends Model
         $encodedUrl = base64_encode($originalImageUrl);
         $url = "{$baseUrl}/e/d/i/{$this->tracking_id}?url={$encodedUrl}&p=" . urlencode($position);
 
+        // Signed as tracked links are, so the redirector follows a picture held outside our own
+        // hosts. Without a signature it only follows our own.
+        $secret = (string) config('freegle.amp.secret', '');
+        if ($secret !== '') {
+            $url .= '&sig=' . hash_hmac('sha256', 'redirect:' . $originalImageUrl, $secret);
+        }
+
         if ($scrollPercent !== null) {
             $url .= "&s={$scrollPercent}";
         }

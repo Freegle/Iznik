@@ -476,3 +476,28 @@ func TestRetryGroup_NonRetryableStopsImmediately(t *testing.T) {
 	assert.Equal(t, 422, resp.StatusCode)
 	assert.Equal(t, int32(1), atomic.LoadInt32(&calls))
 }
+
+// A retried request is logged by its address, which must not carry a session token or a key.
+func TestRetryLogHidesSecrets(t *testing.T) {
+	calls := 0
+	app := testApp(func(c *fiber.Ctx) error {
+		calls++
+		return errors.New("Deadlock found when trying to get lock")
+	}, 1)
+
+	r, w, err := os.Pipe()
+	assert.NoError(t, err)
+	stdout := os.Stdout
+	os.Stdout = w
+	resp, err := app.Test(httptest.NewRequest("GET", "/test?id=3&jwt=made-up-session-token", nil))
+	os.Stdout = stdout
+	w.Close()
+	printed, _ := io.ReadAll(r)
+
+	assert.NoError(t, err)
+	io.Copy(io.Discard, resp.Body)
+	assert.Equal(t, 2, calls)
+	assert.Contains(t, string(printed), "RETRY")
+	assert.Contains(t, string(printed), "/test?id=3")
+	assert.NotContains(t, string(printed), "made-up-session-token")
+}

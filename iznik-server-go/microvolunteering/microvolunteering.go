@@ -1078,6 +1078,16 @@ func reporterIsModOf(db *gorm.DB, reporterID uint64, groupid uint64) bool {
 	return c > 0
 }
 
+// postIsOnGroup reports whether the post has a live copy on the group.
+func postIsOnGroup(db *gorm.DB, msgid uint64, groupid uint64) bool {
+	if groupid == 0 {
+		return false
+	}
+	var c int64
+	db.Table("messages_groups").Where("msgid = ? AND groupid = ? AND deleted = 0", msgid, groupid).Count(&c)
+	return c > 0
+}
+
 // distinctRejectCount counts the PEOPLE who have said "shouldn't be here" about a post,
 // across both routes into the quorum: the report button and the in-app CheckMessage task.
 // microactions carries a unique key on (userid, msgid) (`userid_2`), so one person's repeat
@@ -1095,7 +1105,8 @@ func distinctRejectCount(db *gorm.DB, msgid uint64) int64 {
 // RecordReportVerdict treats a report of a post (the User2Mod chat message the website
 // report flow sends, targeted at `groupid`) as a microvolunteering "Reject" verdict, so
 // website reports feed the SAME review quorum as in-app CheckMessage checks:
-//   - a MODERATOR of the reported group (or Support/Admin) counts as quorum on their own:
+//   - a MODERATOR of the reported group, reporting a post on that group (or Support/Admin),
+//     counts as quorum on their own:
 //     the post is pulled to Pending on ALL its groups (home + rippled-out) immediately.
 //     A scoped single-group pend proved insufficient - the other copies stayed live in
 //     browse and the next digest (Discourse 9862);
@@ -1153,9 +1164,11 @@ func RecordReportVerdict(db *gorm.DB, reporterID uint64, msgid uint64, groupid u
 		return
 	}
 
-	// A moderator's report is quorum on its own: pull the post to Pending everywhere.
-	if reporterIsModOf(db, reporterID, groupid) {
-		SendForReviewAllGroups(db, msgid, reason, nil, nil)
+	// A moderator's report about a post on their own community is quorum on its own: pull the
+	// post to Pending everywhere, naming them in the log. About a post that is not on it, the
+	// report counts as one ordinary verdict.
+	if reporterIsModOf(db, reporterID, groupid) && (auth.IsAdminOrSupport(reporterID) || postIsOnGroup(db, msgid, groupid)) {
+		SendForReviewAllGroups(db, msgid, reason, &reporterID, nil)
 	} else {
 		// Aggregate quorum (all distinct Reject verdicts, reports or in-app checks)
 		// pulls the post to Pending on every community it is on.
@@ -1179,6 +1192,10 @@ func listMicroActions(c *fiber.Ctx, db *gorm.DB, myid uint64) error {
 	// Determine which groups to query.
 	var groupIDs []uint64
 	if groupidParam > 0 {
+		// Who judged which post, and what they said, is for the community's moderators.
+		if !user.IsModOfGroup(myid, uint64(groupidParam)) {
+			return fiber.NewError(fiber.StatusForbidden, "Not a moderator of this community")
+		}
 		groupIDs = []uint64{uint64(groupidParam)}
 	} else {
 		groupIDs = user.GetActiveModGroupIDs(myid)

@@ -425,4 +425,56 @@ class StripQuotedServiceTest extends TestCase
 
         $this->assertSame($input, trim($this->service->strip($input)));
     }
+
+    public function test_a_long_run_of_blank_lines_is_stripped_quickly(): void
+    {
+        $input = "See you at six\n".str_repeat(" \n", 500000)."wrote:";
+
+        $started = microtime(true);
+        $result = $this->service->strip($input);
+
+        $this->assertLessThan(1.0, microtime(true) - $started);
+        $this->assertSame("See you at six", $result);
+    }
+
+    public function test_many_quoted_emails_on_a_long_body_are_stripped_quickly(): void
+    {
+        $input = "See you at six\n".str_repeat("On Mon, Ann <ann@example.com> wrote:\n> yes\n", 50000);
+
+        $started = microtime(true);
+        $result = $this->service->strip($input);
+
+        $this->assertLessThan(1.0, microtime(true) - $started);
+        $this->assertSame("See you at six", $result);
+    }
+
+    public function test_only_the_first_100_kb_is_kept(): void
+    {
+        $result = $this->service->strip(str_repeat("word ", 50000));
+
+        $this->assertLessThanOrEqual(StripQuotedService::MAX_TEXT_BYTES, strlen($result));
+    }
+
+    public function test_the_last_on_wrote_line_is_where_the_reply_ends(): void
+    {
+        $input = "Thanks, see you then\nOnly one left\n\n  On a dark night\nsomebody wrote: hello\nOn the step";
+
+        $this->assertSame("Thanks, see you then\nOnly one left", $this->service->strip($input));
+    }
+
+    public function test_our_tracked_and_unsubscribe_links_are_taken_out(): void
+    {
+        $api = rtrim(config("freegle.api.base_url"), "/");
+        $site = rtrim(config("freegle.sites.user"), "/");
+        $input = "Yes please\n\nDonate: {$api}/e/d/r/abc123?url=aHR0cHM6Ly9leGFtcGxl\n"
+            ."Photo {$api}/e/d/i/R1/t/42/thumb/3\nStop these: {$site}/one-click-unsubscribe/123/abcdef\n"
+            ."Post: {$site}/message/42";
+
+        $result = $this->service->strip($input);
+
+        $this->assertStringNotContainsString("/e/d/", $result);
+        $this->assertStringNotContainsString("one-click-unsubscribe", $result);
+        $this->assertStringContainsString("Yes please", $result);
+        $this->assertStringContainsString("{$site}/message/42", $result);
+    }
 }

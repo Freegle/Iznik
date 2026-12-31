@@ -75,10 +75,38 @@ class ConfirmAddressTest extends TestCase
 
         $this->assertArrayNotHasKey('k', $this->query($mail));
         $this->assertSame('Please verify your email', $mail->envelope()->subject);
+        $this->assertStringStartsWith("{$asking->id}a{$holder->id}-", $this->keyFor($address));
         $html = $this->bodyOf($mail);
         $this->assertStringContainsString('Alex Asking', $html);
         $this->assertStringContainsString('another Freegle account', $html);
         $this->assertStringNotContainsString('will be closed', $html);
+    }
+
+    public function test_an_address_on_an_account_with_a_higher_system_role_only_moves(): void
+    {
+        foreach ([[User::SYSTEMROLE_USER, User::SYSTEMROLE_MODERATOR], [User::SYSTEMROLE_MODERATOR, User::SYSTEMROLE_SUPPORT],
+            [User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN]] as [$mine, $theirs]) {
+            Mail::fake();
+            $asking = $this->createTestUser(['fullname' => 'Alex Asking', 'systemrole' => $mine]);
+            $holder = $this->createTestUser(['fullname' => 'Harper Holder', 'systemrole' => $theirs]);
+            $address = $holder->emails()->first()->email;
+
+            $mail = $this->ask($asking, $address);
+
+            $this->assertSame('Please verify your email', $mail->envelope()->subject, "{$mine} asking about {$theirs}");
+            $this->assertStringNotContainsString('will be closed', $this->bodyOf($mail));
+            $this->assertMatchesRegularExpression("/^{$asking->id}a{$holder->id}-[0-9a-z]{12,}$/", $this->keyFor($address));
+        }
+    }
+
+    public function test_an_address_on_an_account_with_the_same_or_a_lower_system_role_can_join(): void
+    {
+        $asking = $this->createTestUser(['fullname' => 'Alex Asking', 'systemrole' => User::SYSTEMROLE_SUPPORT]);
+        $holder = $this->createTestUser(['fullname' => 'Harper Holder', 'systemrole' => User::SYSTEMROLE_SUPPORT]);
+        $address = $holder->emails()->first()->email;
+
+        $this->assertSame('Join your two Freegle accounts?', $this->ask($asking, $address)->envelope()->subject);
+        $this->assertStringStartsWith("{$asking->id}j{$holder->id}-", $this->keyFor($address));
     }
 
     /**

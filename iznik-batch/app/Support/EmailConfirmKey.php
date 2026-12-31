@@ -10,8 +10,8 @@ namespace App\Support;
  *   <id of the member who asked> <a or j> <id of the account that had the address, or 0> - <random>
  *
  * all within 32 characters, the random part lower-case letters and digits. "a" adds the address to
- * that member's account, and is written when no other account had it. "j" can also join the account
- * that had the address into theirs, and is only written when the email said so.
+ * that member's account, moving it from the other account if there was one. "j" also joins the
+ * account that had the address into theirs, and is only written when the email said so.
  *
  * The Go API reads it (iznik-server-go/user/email_confirm_key.go). It refuses it from any other
  * member, and when the address is now on an account other than the one the key names. The whole key
@@ -31,10 +31,13 @@ final class EmailConfirmKey
 
     private const ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
 
-    /** @param int $holderId the account that has the address now, or 0 for none */
-    public static function make(int $requesterId, int $holderId): string
+    /**
+     * @param int $holderId the account that has the address now, or 0 for none
+     * @param bool $joins whether confirming joins that account into the requester's
+     */
+    public static function make(int $requesterId, int $holderId, bool $joins): string
     {
-        $start = self::start($requesterId, $holderId);
+        $start = self::start($requesterId, $holderId, $joins);
         $length = self::LENGTH - strlen($start);
 
         if ($length < self::MIN_RANDOM) {
@@ -49,14 +52,14 @@ final class EmailConfirmKey
         return $start . $random;
     }
 
-    /** Whether this is a key the same member was given about the same account. */
-    public static function isFor(string $key, int $requesterId, int $holderId): bool
+    /** Whether this is a key the same member was given about the same account, to do the same. */
+    public static function isFor(string $key, int $requesterId, int $holderId, bool $joins): bool
     {
-        return str_starts_with($key, self::start($requesterId, $holderId));
+        return str_starts_with($key, self::start($requesterId, $holderId, $joins));
     }
 
-    private static function start(int $requesterId, int $holderId): string
+    private static function start(int $requesterId, int $holderId, bool $joins): string
     {
-        return $requesterId . ($holderId ? 'j' : 'a') . $holderId . '-';
+        return $requesterId . ($holderId && $joins ? 'j' : 'a') . $holderId . '-';
     }
 }

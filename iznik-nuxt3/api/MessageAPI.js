@@ -2,6 +2,7 @@ import BaseAPI from '@/api/BaseAPI'
 import { BROWSE_DISTANCE_UNLIMITED } from '~/constants'
 
 import { notAHeldConflict } from '~/api/heldConflict'
+import { notALockdownConflict } from '~/api/lockdownConflict'
 import { notOutcomeAlreadyRecorded } from '~/api/outcomeConflict'
 
 // A ChitChat moderator posting on a member's behalf names the member here. The
@@ -110,7 +111,7 @@ export default class MessageAPI extends BaseAPI {
   }
 
   save(event) {
-    return this.$patchv2('/message', event)
+    return this.$patchv2('/message', event, notALockdownConflict)
   }
 
   joinAndPost(id, email, options = {}, logError = true) {

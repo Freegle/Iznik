@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/freegle/iznik-server-go/database"
-	"github.com/freegle/iznik-server-go/session"
+	"github.com/freegle/iznik-server-go/loginbackoff"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/stretchr/testify/assert"
@@ -123,7 +123,7 @@ func postPasswordLogin(email, password string) (int, float64) {
 // Some accounts hold an older password row whose uid is not their user id (left over from a merge).
 // Setting a new password has to replace it, or the old password keeps working.
 func TestPasswordChangeRetiresOlderNativeRow(t *testing.T) {
-	session.ResetLoginBackoff()
+	loginbackoff.Reset()
 	db := database.DBConn
 	prefix := uniquePrefix("drpwchange")
 	email := fmt.Sprintf("%s@test.com", prefix)
@@ -170,8 +170,8 @@ func TestPartnerForgetEndsSessions(t *testing.T) {
 	db.Exec("UPDATE users SET ljuserid = ? WHERE id = ?", userID, userID)
 
 	partnerKey := "key-" + prefix
-	db.Exec("INSERT INTO partners_keys (partner, `key`) VALUES (?, ?)", prefix+"_partner", partnerKey)
-	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
+	db.Exec("INSERT INTO partners_keys (partner, `key`) VALUES (?, ?)", prefix+"_lovejunk", partnerKey)
+	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_lovejunk")
 
 	body, _ := json.Marshal(map[string]interface{}{"action": "Forget", "partner": partnerKey, "id": userID})
 	resp := postSession(string(body))

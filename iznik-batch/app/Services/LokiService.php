@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\LoginKeyRedactor;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -388,8 +389,8 @@ class LokiService
             @mkdir($dir, 0755, true);
         }
 
-        // Write as JSON line.
-        $line = json_encode($entry)."\n";
+        // Write as JSON line, with login keys hidden: addresses and links reach here from many callers.
+        $line = json_encode(LoginKeyRedactor::values($entry))."\n";
         @file_put_contents($logFile, $line, FILE_APPEND | LOCK_EX);
     }
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 import ModSettingsModConfig from '~/modtools/components/ModSettingsModConfig.vue'
@@ -45,9 +45,14 @@ vi.mock('~/stores/user', () => ({
   useUserStore: () => mockUserStore,
 }))
 
+const { mockSupportOrAdmin } = vi.hoisted(() => ({
+  mockSupportOrAdmin: { value: false },
+}))
+
 vi.mock('~/composables/useMe', () => ({
   useMe: () => ({
     myid: ref(123),
+    supportOrAdmin: mockSupportOrAdmin,
   }),
 }))
 
@@ -312,6 +317,37 @@ describe('ModSettingsModConfig', () => {
       }
       const wrapper = mountComponent()
       expect(wrapper.vm.locked).toBe(false)
+    })
+  })
+
+  // The API lets only its creator, Support and Admin change a default set, whoever can see it.
+  describe('a default set', () => {
+    const someoneElses = { ...defaultConfig, default: 1, createdby: 456 }
+
+    afterEach(() => {
+      mockSupportOrAdmin.value = false
+    })
+
+    it('can be used and copied but not changed', async () => {
+      mockModConfigStore.current = someoneElses
+      const wrapper = mountComponent()
+      await flushPromises()
+      expect(wrapper.vm.locked).toBe(true)
+      expect(wrapper.text()).toContain("one of Freegle's default sets")
+      expect(wrapper.text()).not.toContain('This is locked by')
+    })
+
+    it('can be changed by the moderator who made it', () => {
+      mockModConfigStore.current = { ...someoneElses, createdby: 123 }
+      const wrapper = mountComponent()
+      expect(wrapper.vm.locked).toBe(false)
+      expect(wrapper.text()).not.toContain('default sets')
+    })
+
+    it('can be changed by Support and Admin', () => {
+      mockSupportOrAdmin.value = true
+      mockModConfigStore.current = someoneElses
+      expect(mountComponent().vm.locked).toBe(false)
     })
   })
 

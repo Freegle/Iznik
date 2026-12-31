@@ -57,7 +57,8 @@ Freegle has two independent kinds of role. It helps to know which is which.
 - **Member** - an ordinary member.
 - **Moderator** - can moderate that community.
 - **Owner** - full responsibility for the community: can add and remove other volunteers
-  and controls the membership list. Every community must have at least two owners.
+  and controls the membership list. Only an owner (or Support) can change, remove or ban another
+  owner. Every community must have at least two owners.
 
 **Your system-wide role** (across all of Freegle):
 

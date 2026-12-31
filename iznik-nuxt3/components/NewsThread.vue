@@ -63,7 +63,7 @@
                 Open in new window
               </b-dropdown-item>
               <b-dropdown-item
-                v-if="myid === parseInt(newsfeed.userid) || mod"
+                v-if="canChange"
                 :b-v-modal="'newsEdit' + newsfeed?.id"
                 @click="show"
               >
@@ -129,10 +129,7 @@
               >
                 Unhide this thread
               </b-dropdown-item>
-              <b-dropdown-item
-                v-if="myid === parseInt(newsfeed.userid) || mod"
-                @click="deleteIt"
-              >
+              <b-dropdown-item v-if="canChange" @click="deleteIt">
                 Delete this thread
               </b-dropdown-item>
               <b-dropdown-item
@@ -528,6 +525,16 @@ const mod = computed(() => {
       me.value.systemrole === SYSTEMROLE_ADMIN ||
       me.value.systemrole === SYSTEMROLE_SUPPORT)
   )
+})
+
+// Who can edit or delete this thread, as the API decides it (newsfeed.canModifyPost). A Freegle
+// alert is shown to everybody, so beyond its author only ChitChat moderators can.
+const canChange = computed(() => {
+  if (myid.value === parseInt(newsfeed.value?.userid)) {
+    return true
+  }
+
+  return newsfeed.value?.type === 'Alert' ? chitChatMod.value : mod.value
 })
 
 const backgroundColor = computed(() => {

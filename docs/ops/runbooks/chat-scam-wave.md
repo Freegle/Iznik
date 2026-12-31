@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/ChatScamWaveService.php
@@ -43,7 +43,7 @@ the first character is not caught here.
 
 Eight or more messages from five or more senders in the last 30 minutes whose first 60
 characters match once spacing, capitals and styled letters are folded away. Only messages
-members wrote count, and rejected ones are left out. Messages held for review do count,
+members wrote count, a photo's caption included, and rejected ones are left out. Messages held for review do count,
 because a held message is an early sign of a wave.
 
 Text under 30 characters ("ok", "yes please", "thank you") is ignored unless at least half

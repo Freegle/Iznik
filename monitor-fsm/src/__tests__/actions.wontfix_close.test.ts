@@ -94,3 +94,34 @@ describe('buildFailedReviewCloseComment', () => {
     expect(c).toContain(FSM_AUTOCLOSE_MARKER)
   })
 })
+
+describe('buildFailedReviewCloseComment with production evidence', () => {
+  const record = [{
+    ts: '2026-12-31T00:00:00Z', kind: 'db', available: true, source: 'production',
+    result: { columns: ['fullname', 'email'], rows: [['Alex Example', 'alex@mail.test']] },
+  }] as any
+
+  it('lists only the categories when a blocker repeats a detail from the production reads', () => {
+    const c = buildFailedReviewCloseComment(703, [
+      { category: 'Wrong member', description: 'the fix still mails Alex Example', severity: 'error' },
+    ], record)
+    expect(c).toContain('Wrong member')
+    expect(c).not.toContain('Alex Example')
+    expect(c).toContain(FSM_AUTOCLOSE_MARKER)
+  })
+
+  it('lists only the categories when a blocker holds an email address', () => {
+    const c = buildFailedReviewCloseComment(704, [
+      { category: 'Partial implementation', description: 'someone@mail.test is still skipped', severity: 'error' },
+    ])
+    expect(c).toContain('Partial implementation')
+    expect(c).not.toContain('someone@mail.test')
+  })
+
+  it('keeps the descriptions when nothing personal is in them', () => {
+    const c = buildFailedReviewCloseComment(705, [
+      { category: 'Partial implementation', description: 'symptom not root', severity: 'error' },
+    ], record)
+    expect(c).toContain('symptom not root')
+  })
+})

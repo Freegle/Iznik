@@ -3,6 +3,7 @@ package test
 import (
 	"fmt"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"testing"
 
@@ -57,20 +58,17 @@ func TestSystemLogs_ForbiddenForRegularUser(t *testing.T) {
 	}
 }
 
-func TestSystemLogs_ModeratorAccess(t *testing.T) {
+func TestSystemLogs_ModeratorRefused(t *testing.T) {
 	prefix := uniquePrefix("syslogs_mod")
 	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	CreateTestMembership(t, userID, groupID, utils.ROLE_MODERATOR)
 	_, token := CreateTestSession(t, userID)
 
-	// Moderator should get through auth. The actual query will likely fail
-	// because Loki isn't available in test, but we should get past auth (not 401/403).
+	// The system logs are for Support and Admin; a community moderator is refused.
 	code, ok := testSystemLogsRequest(t, "/api/modtools/systemlogs?jwt="+token)
 	if ok {
-		// Accept 200 (if Loki is available) or 500 (if Loki is not available).
-		assert.NotEqual(t, 401, code, "Moderator should not get 401")
-		assert.NotEqual(t, 403, code, "Moderator should not get 403")
+		assert.Equal(t, 403, code)
 	}
 }
 
@@ -116,22 +114,20 @@ func TestSystemLogs_ModeratorCannotViewUnrelatedUser(t *testing.T) {
 	}
 }
 
-func TestSystemLogs_ModeratorCanViewGroupMember(t *testing.T) {
+func TestSystemLogs_ModeratorRefusedForOwnMember(t *testing.T) {
 	prefix := uniquePrefix("syslogs_modmem")
 	groupID := CreateTestGroup(t, prefix)
 	modUserID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	CreateTestMembership(t, modUserID, groupID, utils.ROLE_MODERATOR)
 	_, modToken := CreateTestSession(t, modUserID)
 
-	// Create a user who IS in the moderator's group.
 	memberUserID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
 	CreateTestMembership(t, memberUserID, groupID, utils.ROLE_MEMBER)
 
-	// Moderator should be able to view logs for users in their groups.
-	code, ok := testSystemLogsRequest(t, fmt.Sprintf("/api/modtools/systemlogs?jwt=%s&userid=%d", modToken, memberUserID))
+	// Volunteers read their members' logs through /modtools/logs, not here.
+	code, ok := testSystemLogsRequest(t, fmt.Sprintf("/api/modtools/systemlogs?jwt=%s&userid=%d&email=someone@example.com", modToken, memberUserID))
 	if ok {
-		// Should not be 403 - auth passed. Could be 200 or 500 (Loki unavailable).
-		assert.NotEqual(t, 403, code, "Moderator should be able to view group member logs")
+		assert.Equal(t, 403, code)
 	}
 }
 
@@ -199,7 +195,7 @@ func TestSystemLogsCounts_WithSources(t *testing.T) {
 	}
 }
 
-func TestSystemLogsCounts_ModeratorAccess(t *testing.T) {
+func TestSystemLogsCounts_ModeratorRefused(t *testing.T) {
 	prefix := uniquePrefix("syslogscnt_mod")
 	groupID := CreateTestGroup(t, prefix)
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
@@ -208,7 +204,39 @@ func TestSystemLogsCounts_ModeratorAccess(t *testing.T) {
 
 	code, ok := testSystemLogsRequest(t, "/api/modtools/systemlogs/counts?jwt="+token+"&sources=api")
 	if ok {
-		assert.NotEqual(t, 401, code)
-		assert.NotEqual(t, 403, code)
+		assert.Equal(t, 403, code)
+	}
+}
+
+// Values that go into the log query are checked before Loki sees them.
+func TestSystemLogs_RefusesBadNamesAndIDs(t *testing.T) {
+	prefix := uniquePrefix("syslogs_bad")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_SUPPORT)
+	_, token := CreateTestSession(t, userID)
+
+	for _, q := range []string{
+		"sources=" + url.QueryEscape(`client"} | json`),
+		"types=" + url.QueryEscape(`Message|.*`),
+		"subtypes=" + url.QueryEscape(`a b`),
+		"levels=" + url.QueryEscape(`error"`),
+		"userid=abc",
+		"groupid=" + url.QueryEscape(`1"}`),
+		"msgid=1%20or%201",
+	} {
+		code, ok := testSystemLogsRequest(t, "/api/modtools/systemlogs?jwt="+token+"&"+q)
+		if ok {
+			assert.Equal(t, 400, code, q)
+		}
+	}
+
+	for _, q := range []string{
+		"sources=" + url.QueryEscape(`api"} or {app="edge"`),
+		"sources=api&types=" + url.QueryEscape(`x"`),
+		"sources=api&levels=" + url.QueryEscape(`x"`),
+	} {
+		code, ok := testSystemLogsRequest(t, "/api/modtools/systemlogs/counts?jwt="+token+"&"+q)
+		if ok {
+			assert.Equal(t, 400, code, q)
+		}
 	}
 }

@@ -19,8 +19,11 @@
         class="mt-2 mb-0"
       >
         We asked them whether they are the same person. {{ saidYes }} says yes,
-        but we can't email the other account to check, so please decide. If you
-        combine them, we keep {{ kept }} and close the other.
+        but we can't email the other account to check<span
+          v-if="pair.offer.maycombine"
+          >, so please decide. If you combine them, we keep {{ kept }} and close
+          the other</span
+        >.
       </b-alert>
       <div class="d-flex flex-wrap justify-content-start pills mt-2">
         <b-button v-if="whichposted === 'Both'" variant="warning" class="me-1">
@@ -56,7 +59,12 @@
         {{ heldError || decideError }}
       </b-alert>
       <div v-if="pair.offer" class="mt-2">
+        <p v-if="!pair.offer.maycombine" class="mb-2">
+          You can't combine these two yourself, because one of them is yours.
+          Ask Support to do it, or keep them separate.
+        </p>
         <b-button
+          v-if="pair.offer.maycombine"
           variant="white"
           :disabled="deciding"
           class="me-1"

@@ -399,7 +399,7 @@ export async function freegleIt(type, router, options = {}) {
     // keep the member on the form: a retry would post it twice.
     await Promise.all(
       results.map(async (res) => {
-        console.log('Consider result', res, type)
+        console.log('Consider result', res.id, res.groupid, type)
         if (res.id) {
           // Both types: myposts needs the ids to show what you just posted.
           // The Offer-only consumers (donation ask, "viewed after Offer") gate

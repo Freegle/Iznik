@@ -148,6 +148,7 @@
               v-if="!footeractions"
               :userid="member.userid"
               :groupid="groupid"
+              :role="member.role"
               :banned="Boolean(member.bandate)"
             />
             <ModMemberships :userid="member.userid" />

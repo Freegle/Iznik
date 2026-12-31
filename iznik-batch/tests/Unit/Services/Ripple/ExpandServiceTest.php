@@ -804,8 +804,8 @@ class ExpandServiceTest extends TestCase
         $this->service()->process(false, 500);
 
         $row = DB::table('rippling_reach')->where('msgid', $msgid)->first();
-        $this->assertNotEquals(51.5, (float) $row->lat, 'stored latitude is blurred, not exact');
-        $this->assertNotEquals(-0.1, (float) $row->lng, 'stored longitude is blurred, not exact');
+        // Either number alone can stay the same, for a point that moves due east or due north.
+        $this->assertNotEquals([51.5, -0.1], [(float) $row->lat, (float) $row->lng], 'the stored point is blurred, not exact');
         // ...but still within ~1-2km of the true location (a small privacy blur, not a move).
         $this->assertLessThan(0.02, abs((float) $row->lat - 51.5));
         $this->assertLessThan(0.02, abs((float) $row->lng + 0.1));

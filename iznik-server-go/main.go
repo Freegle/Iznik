@@ -65,7 +65,7 @@ func main() {
 			// diagnose them. A dropped connection is labelled as such rather
 			// than as a 502 we served - see misc.ErrorLogLabel.
 			if label := misc.ErrorLogLabel(err, code); label != "" {
-				fmt.Printf("%s %d %s %s: %v\n", label, code, ctx.Method(), ctx.OriginalURL(), err)
+				fmt.Printf("%s %d %s %s: %v\n", label, code, ctx.Method(), misc.LoggedURL(ctx), err)
 			}
 
 			return ctx.Status(code).JSON(fiber.Map{

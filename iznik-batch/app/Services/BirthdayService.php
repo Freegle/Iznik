@@ -140,7 +140,7 @@ class BirthdayService
             ->get();
 
         return $mods->map(function ($mod) {
-            $displayName = $mod->fullname ?? $mod->firstname ?? 'Volunteer';
+            $displayName = User::nameWithoutAddress($mod->fullname ?? $mod->firstname) ?: 'Volunteer';
             $firstName = explode(' ', $displayName)[0];
             return ['firstname' => $firstName, 'displayname' => $displayName];
         })->toArray();

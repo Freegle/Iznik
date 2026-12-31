@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-server-go/message/postmatches.go
@@ -39,7 +39,8 @@ This is a **separate** mail from the daily digest's relevance ranking
    `messages_groups.arrival` index.
 3. For each fresh post, the service calls apiv2 **`GET /message/{id}/matches`**
    (`iznik-server-go/message/postmatches.go`), which returns the opposite-type
-   open posts near it from the in-memory vector store — bbox-scoped, reach-filtered
+   open posts near it from the in-memory vector store — bbox-scoped on where each candidate is
+   shown (its blurred point, never its stored one), reach-filtered
    against the *post owner* (the caller is unauthenticated batch), above
    `MinMatchedPostScore` (see [Similarity floor](#similarity-floor)). The vector
    maths lives only in Go; there is no SQL KNN.

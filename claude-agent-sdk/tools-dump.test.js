@@ -91,7 +91,8 @@ test('without a key the moderator JWT mode is unchanged and sends no key header'
     }
   )
   try {
-    assert.match(seen.url, /&jwt=tok%20en$/)
+    assert.doesNotMatch(seen.url, /jwt=/)
+    assert.strictEqual(seen.init.headers.Authorization, 'tok en')
     assert.ok(!('X-Dump-Key' in seen.init.headers))
     assert.ok(!/fp-/.test(file), 'the interactive file name is the same as before')
   } finally {

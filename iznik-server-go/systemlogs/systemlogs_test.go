@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -267,7 +266,7 @@ func TestBuildLogQLQuery_Search(t *testing.T) {
 func TestBuildLogQLQuery_SearchSpecialChars(t *testing.T) {
 	// Special regex chars in search must be escaped
 	q := buildLogQLQuery("", "", "", "", "test.com", "", "", "", "", "", "", "")
-	assert.Contains(t, q, `test\.com`)
+	assert.Contains(t, q, `test\\.com`)
 }
 
 func TestBuildLogQLQuery_AllFilters(t *testing.T) {
@@ -705,20 +704,6 @@ func TestBuildSingleTraceSummary_SingleLog(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// canViewGroupLogs — Support/Admin branches only. Those return before touching
-// database.DBConn, which is nil in this package's tests; the moderates-the-group
-// branch is covered by the DB-backed suite in test/.
-// ---------------------------------------------------------------------------
-
-func TestCanViewGroupLogs_SupportSeesAnyGroup(t *testing.T) {
-	assert.True(t, canViewGroupLogs(0, 12345, utils.SYSTEMROLE_SUPPORT))
-}
-
-func TestCanViewGroupLogs_AdminSeesAnyGroup(t *testing.T) {
-	assert.True(t, canViewGroupLogs(0, 12345, utils.SYSTEMROLE_ADMIN))
-}
-
-// ---------------------------------------------------------------------------
 // parseTimeRange — the 30-day clamp
 // ---------------------------------------------------------------------------
 
@@ -736,4 +721,20 @@ func TestParseTimeRange_DoesNotClampRangeInsideThirtyDays(t *testing.T) {
 	startTs, endTs := parseTimeRange("29d", "now")
 
 	assert.Equal(t, int64(29*24*time.Hour), endTs-startTs, "29 days is inside the limit and must be left alone")
+}
+
+// Free text goes into the query as a quoted LogQL string, so a quote in it cannot end the string.
+func TestBuildLogQLQuery_QuotesFreeText(t *testing.T) {
+	bad := `x"} | json | line_format "{{.k}}`
+	q := buildLogQLQuery("", "", "", "", bad, "", "", "", bad, bad, bad, bad)
+	assert.NotContains(t, q, `x"}`)
+	assert.Contains(t, q, `x\"}`)
+}
+
+func TestCheckLogNames(t *testing.T) {
+	assert.NoError(t, checkLogNames("api,client", "Message", "Approved_1", "error,warn", ""))
+	assert.Error(t, checkLogNames(`api"`))
+	assert.Error(t, checkLogNames("api,"))
+	assert.Error(t, checkLogNames("a.b"))
+	assert.Error(t, checkLogNames("a|b"))
 }

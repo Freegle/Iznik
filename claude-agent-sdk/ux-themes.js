@@ -34,6 +34,7 @@
 const os = require('node:os')
 
 const { parseModelJson } = require('./ux-internal')
+const { agentEnv, breakAts } = require('./agent-options')
 const { driverMode, billableCostUsd } = require('./auth')
 
 // The coder's model is UX_THEMES_MODEL, else the helper's SUPPORT_AI_MODEL, else Opus.
@@ -618,6 +619,9 @@ async function runThemesQuery({ prompt, schema, systemPrompt = SYSTEM_PROMPT, qu
     persistSession: false,
     abortController: abort,
     outputFormat: { type: 'json_schema', schema },
+    // An unattended batch job, so it keeps the CLI's longer retries rather than the helper's two, which
+    // suit a volunteer waiting on a busy broker.
+    env: { ...agentEnv(), CLAUDE_CODE_MAX_RETRIES: process.env.CLAUDE_CODE_MAX_RETRIES || '10' },
   }
 
   let text = ''
@@ -627,7 +631,7 @@ async function runThemesQuery({ prompt, schema, systemPrompt = SYSTEM_PROMPT, qu
   let failure = ''
 
   try {
-    for await (const message of query({ prompt, options })) {
+    for await (const message of query({ prompt: breakAts(prompt), options })) {
       if (message.type === 'system' && message.subtype === 'init' && message.model) {
         model = message.model
       } else if (message.type === 'result') {

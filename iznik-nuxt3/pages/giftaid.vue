@@ -141,6 +141,9 @@
           class="mt-4"
           @handle="save"
         />
+        <NoticeMessage v-if="saveError" variant="danger" class="mt-2">
+          {{ saveError }}
+        </NoticeMessage>
         <NoticeMessage v-if="saved" variant="primary" class="mt-2">
           Thank you. We have saved your Gift Aid Declaration. It's very kind of
           you to help keep Freegle going.
@@ -213,6 +216,7 @@ const toggleColor = '#61AE24'
 
 const triedToSubmit = ref(false)
 const saved = ref(false)
+const saveError = ref(null)
 const marketingconsent = ref(false)
 const fetchingGiftAid = ref(false)
 const giftAidFetched = ref(false)
@@ -389,8 +393,19 @@ async function save(callback) {
     }
   }
 
-  await giftAidStore.save()
-  saved.value = true
+  saveError.value = null
+
+  try {
+    await giftAidStore.save()
+    saved.value = true
+  } catch (e) {
+    saved.value = false
+    // A 400 says what is wrong with what they typed. Any other message is about a fault of ours.
+    const reason = e?.response?.status === 400 ? e.response.data?.message : null
+    saveError.value =
+      reason || "Sorry, that didn't save. Please try again in a moment."
+  }
+
   callback()
 }
 

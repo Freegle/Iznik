@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
+	fiberrecover "github.com/gofiber/fiber/v2/middleware/recover"
 )
 
 func TestValidLngLat(t *testing.T) {
@@ -65,6 +67,33 @@ func TestPanickingHandlerAnswers500(t *testing.T) {
 		}
 		if resp.StatusCode != 500 {
 			t.Errorf("%s: status %d, want 500", name, resp.StatusCode)
+		}
+	}
+}
+
+// A form body whose key carries a huge slice index is refused by the parser
+// rather than making it allocate the slice.
+func TestFormBodyWithHugeIndexDoesNotPanic(t *testing.T) {
+	app := fiber.New()
+	app.Use(fiberrecover.New())
+	app.Post("/form", func(c *fiber.Ctx) error {
+		var req struct {
+			Items []struct {
+				Name string `form:"name"`
+			} `form:"items"`
+		}
+		_ = c.BodyParser(&req)
+		return c.SendStatus(200)
+	})
+	for _, body := range []string{"items[1099511627776][name]=x", "items.1099511627776.name=x"} {
+		req := httptest.NewRequest("POST", "/form", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		if resp.StatusCode != 200 {
+			t.Errorf("%s: status %d, want 200", body, resp.StatusCode)
 		}
 	}
 }

@@ -12,6 +12,7 @@ import { exec } from 'node:child_process'
 import { promisify } from 'node:util'
 import https from 'node:https'
 import { getDb, kvGet } from './db/index.js'
+import { mayWrite, JSON_HEADERS } from './dashboard-guard.js'
 import { putStatusPost } from './db/discourse-status.js'
 import { DISCOURSE_BASE, PROFILE_PATH, formatReplyRaw, hasNonEmptyQuote } from './discourse.js'
 import type { Database as DB } from 'better-sqlite3'
@@ -314,7 +315,7 @@ function postToDiscourse(topicId: number, raw: string, replyToPostNumber?: numbe
 
 function json(res: ServerResponse, status: number, data: unknown): void {
   const body = JSON.stringify(data)
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' })
+  res.writeHead(status, JSON_HEADERS)
   res.end(body)
 }
 
@@ -323,9 +324,8 @@ function notFound(res: ServerResponse): void {
 }
 
 async function handleApi(db: DB, req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET,PUT,POST', 'Access-Control-Allow-Headers': 'Content-Type' })
-    res.end()
+  if (!mayWrite(req.method, { host: req.headers.host, origin: req.headers.origin }, PORT)) {
+    json(res, 403, { error: 'forbidden' })
     return
   }
 

@@ -18,8 +18,8 @@ func TestAlert_GetAlert_NotFound(t *testing.T) {
 	assert.Equal(t, 404, resp.StatusCode)
 }
 
-func TestAlert_GetAlert_PublicAccess(t *testing.T) {
-	prefix := uniquePrefix("alert_public")
+func TestAlert_GetAlert_SupportAccess(t *testing.T) {
+	prefix := uniquePrefix("alert_support")
 	adminID := CreateTestUser(t, prefix+"_admin", utils.SYSTEMROLE_SUPPORT)
 	db := database.DBConn
 
@@ -31,6 +31,9 @@ func TestAlert_GetAlert_PublicAccess(t *testing.T) {
 	assert.Greater(t, alertID, uint64(0))
 
 	resp, _ := getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/modtools/alert/%d", alertID), nil))
+	assert.Equal(t, 403, resp.StatusCode, "not public")
+
+	resp, _ = getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/modtools/alert/%d?jwt=%s", alertID, getToken(t, adminID)), nil))
 	assert.Equal(t, 200, resp.StatusCode)
 
 	var result map[string]interface{}

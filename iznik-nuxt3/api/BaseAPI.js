@@ -193,7 +193,8 @@ export default class BaseAPI {
     let status = null
     let data = null
     let sentryReported = false
-    const headers = config.headers ? config.headers : {}
+    // A copy, so the session tokens added below stay out of the caller's config.
+    const headers = { ...(config.headers || {}) }
 
     // Add trace headers for distributed tracing.
     const traceHeaders = getTraceHeaders()
@@ -437,7 +438,6 @@ export default class BaseAPI {
           request: {
             path,
             method,
-            headers: config.headers,
             params: config.params,
             data: config.data,
           },

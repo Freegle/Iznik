@@ -748,6 +748,8 @@ class ChatMessageIngestionService
             }
 
             $body = $this->stripQuoted->strip($body);
+        } else {
+            $body = $this->stripQuoted->removeTrackedLinks($body);
         }
 
         if ($isDigestReply) {

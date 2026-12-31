@@ -243,6 +243,15 @@ func AddDonation(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusForbidden, "Permission denied")
 	}
 
+	// A zero amount gives the Supporter badge. Gift Aid volunteers record one for anyone, on the
+	// date they give; any other member only for themselves, dated now.
+	if req.Amount == 0 && !isGiftAidAdmin(myid) {
+		if req.UserID != myid {
+			return fiber.NewError(fiber.StatusForbidden, "Permission denied")
+		}
+		req.Date = time.Now().Format("2006-01-02 15:04:05")
+	}
+
 	// Look up the target user's name and preferred email. A NULL `fullname` is
 	// common for perfectly valid donors (they may have only firstname/lastname),
 	// so it must NOT be treated as a missing user. Check existence via the id and

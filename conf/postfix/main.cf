@@ -46,8 +46,10 @@ smtpd_tls_key_file = /etc/ssl/private/postfix.key
 smtpd_tls_security_level = may
 smtpd_tls_loglevel = 1
 
-# Relay restrictions - only accept mail for our domains
-smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination
+# Relay restrictions - only accept mail for our domains, whoever connects. Nothing
+# sends mail out through this server: outgoing mail goes through mail-host.
+# mynetworks stays as it is, because the recipient restrictions below use it.
+smtpd_relay_restrictions = reject_unauth_destination
 
 # SPF verification on incoming mail
 # Rejects mail that FAILS SPF (domain has SPF record with -all, sending IP not authorized)

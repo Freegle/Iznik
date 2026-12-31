@@ -514,6 +514,37 @@ class WhatJobsServiceTest extends TestCase
         }
     }
 
+    public function test_parse_feed_skips_a_job_whose_link_is_not_a_web_address(): void
+    {
+        $geo  = [51.3, -0.5, 51.7, 0.3, WhatJobsService::boxPoly(51.3, -0.5, 51.7, 0.3)];
+        $svc  = $this->makeServiceWithFixedGeocode($geo);
+
+        $job = [
+            'title'     => 'Driver',
+            'city'      => 'London',
+            'state'     => 'England',
+            'country'   => 'UK',
+            'cpc'       => '0.50',
+            'posted_at' => date('Y-m-d'),
+        ];
+        $xml  = $this->makeFeedXml([
+            $job + ['job_reference' => 'A1', 'url' => 'javascript:alert(1)'],
+            $job + ['job_reference' => 'A2', 'url' => ' JavaScript:alert(1)'],
+            $job + ['job_reference' => 'A3', 'url' => 'data:text/html,hi'],
+            $job + ['job_reference' => 'A4', 'url' => 'https://www.example.com/job/4'],
+            $job + ['job_reference' => 'A5', 'url' => 'http://www.example.com/job/5'],
+        ]);
+        $path  = $this->makeFeedFile($xml);
+        $cache = [];
+
+        try {
+            $jobs = iterator_to_array($svc->parseFeed($path, 2, $cache), false);
+            $this->assertSame(['A4', 'A5'], array_column($jobs, 'job_reference'));
+        } finally {
+            @unlink($path);
+        }
+    }
+
     // =========================================================================
     // parseFeed — filter: too old
     // =========================================================================

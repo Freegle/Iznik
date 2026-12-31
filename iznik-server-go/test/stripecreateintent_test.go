@@ -111,3 +111,44 @@ func TestCreateSubscription_AcceptsAmountAsString(t *testing.T) {
 	assert.NotEqual(t, 400, resp.StatusCode, "string amount must not cause 400 parse error")
 	assert.NotEqual(t, 401, resp.StatusCode)
 }
+
+// postStripeCreate calls one of the create routes as the given member and returns the status.
+func postStripeCreate(t *testing.T, path string, jwt string, body string) int {
+	req := httptest.NewRequest("POST", "/apiv2/"+path+"?jwt="+jwt, bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req)
+	assert.NoError(t, err)
+	return resp.StatusCode
+}
+
+// One member may start a limited number of payments an hour on each route. A refused amount does
+// not count, and one member's use does not limit another.
+func TestStripeCreateRoutesAreLimitedPerMember(t *testing.T) {
+	t.Setenv("STRIPE_SECRET_KEY", "")
+	t.Setenv("STRIPE_SECRET_KEY_TEST", "")
+
+	for _, route := range []struct {
+		path  string
+		body  string
+		limit int
+	}{
+		{"stripecreateintent", `{"amount": 5}`, 100},
+		{"stripecreatesubscription", `{"amount": 5}`, 20},
+	} {
+		prefix := uniquePrefix("stripelimit")
+		userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+		_, jwt := CreateTestSession(t, userID)
+
+		assert.Equal(t, 400, postStripeCreate(t, route.path, jwt, `{"amount": 0.01}`))
+
+		for i := 0; i < route.limit; i++ {
+			// No key in the test set-up, so each allowed call ends with a 500.
+			assert.NotEqual(t, 429, postStripeCreate(t, route.path, jwt, route.body), "%s call %d", route.path, i+1)
+		}
+		assert.Equal(t, 429, postStripeCreate(t, route.path, jwt, route.body), route.path)
+
+		otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
+		_, otherJwt := CreateTestSession(t, otherID)
+		assert.NotEqual(t, 429, postStripeCreate(t, route.path, otherJwt, route.body))
+	}
+}

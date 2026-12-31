@@ -455,7 +455,9 @@ func Update(c *fiber.Ctx) error {
 	if req.Location != nil {
 		db.Table("communityevents").Where("id = ?", req.ID).Update("location", *req.Location)
 	}
-	if req.Pending != nil {
+	// Only a moderator approves or sends back. The website saves the whole event,
+	// pending included, so the owner's value is ignored rather than refused.
+	if req.Pending != nil && isModerator(myid, req.ID) {
 		// Approving out of moderation is terminal, so clear the hold with it rather
 		// than leaving the event pinned as "Held" forever.
 		if *req.Pending {
@@ -523,11 +525,12 @@ func Update(c *fiber.Ctx) error {
 		})
 	case "RemoveDate":
 		if req.DateID > 0 {
-			db.Table("communityevents_dates").Where("id = ?", req.DateID).Delete(nil)
+			db.Table("communityevents_dates").Where("id = ? AND eventid = ?", req.DateID, req.ID).Delete(nil)
 		}
 	case "SetPhoto":
 		if req.PhotoID > 0 {
-			db.Table("communityevents_images").Where("id = ?", req.PhotoID).Update("eventid", req.ID)
+			// A photo is taken only while unlinked, so one on another event stays there.
+			db.Table("communityevents_images").Where("id = ? AND (eventid IS NULL OR eventid = ?)", req.PhotoID, req.ID).Update("eventid", req.ID)
 		}
 	case "Hold":
 		if isModerator(myid, req.ID) {

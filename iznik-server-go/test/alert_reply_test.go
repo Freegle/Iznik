@@ -90,9 +90,10 @@ func TestCreateAlertWithQuoteAttachmentAndRequiredReply(t *testing.T) {
 	assert.Equal(t, "image/png", att.Mime)
 	assert.Equal(t, 12, att.Size)
 
-	// The public GET never shows the member's email.
-	req := httptest.NewRequest("GET", fmt.Sprintf("/api/modtools/alert/%d", id), nil)
+	// The GET never shows the member's email, even to Admin.
+	req := httptest.NewRequest("GET", fmt.Sprintf("/api/modtools/alert/%d?jwt=%s", id, token), nil)
 	resp, _ := getApp().Test(req)
+	assert.Equal(t, 200, resp.StatusCode)
 	assert.NotContains(t, string(rsp(resp)), "Original member email")
 }
 

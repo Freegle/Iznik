@@ -1148,22 +1148,28 @@ class ChatNotification extends MjmlMailable implements RetryableMailable, Descri
             return NULL;
         }
 
+        $image = $message->imageid ? $message->image()->first() : NULL;
+        $image = $image ?: $message->images()->first();
         $imagesDomain = config('freegle.images.domain', 'https://images.ilovefreegle.org');
-
-        // Chat message images use mimg_{id}.jpg format (m = message/chat).
-        if ($message->imageid) {
-            $sourceUrl = "{$imagesDomain}/mimg_{$message->imageid}.jpg";
-            return $this->getDeliveryUrl($sourceUrl, 200);
+        if (!$image) {
+            return $message->imageid ? $this->getDeliveryUrl("{$imagesDomain}/mimg_{$message->imageid}.jpg", 200) : NULL;
         }
 
-        // Try to get image from the images relationship.
-        $image = $message->images()->first();
-        if ($image) {
-            $sourceUrl = "{$imagesDomain}/mimg_{$image->id}.jpg";
-            return $this->getDeliveryUrl($sourceUrl, 200);
+        // A photo on our upload server is linked by its own name, as the site links it.
+        $uid = (string) ($image->externaluid ?? '');
+        if (str_starts_with($uid, 'freegletusd-')) {
+            $source = rtrim((string) config('freegle.tus_uploader'), '/') . '/' . substr($uid, strlen('freegletusd-'));
+            $url = $this->getDeliveryUrl($source, 200);
+            $mods = json_decode((string) ($image->externalmods ?? ''), TRUE);
+            $rotate = is_array($mods) ? (int) ($mods['rotate'] ?? 0) : 0;
+            if ($rotate && $this->deliveryUrl) {
+                $url .= '&ro=' . $rotate;
+            }
+            return $url;
         }
 
-        return NULL;
+        // Older photos are served by id: mimg_{id}.jpg (m = message/chat).
+        return $this->getDeliveryUrl("{$imagesDomain}/mimg_{$image->id}.jpg", 200);
     }
 
     /**

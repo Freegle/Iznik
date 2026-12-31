@@ -108,6 +108,7 @@
           v-if="chat2"
           ref="chatContent"
           class="m-0 chatContent"
+          data-ux-label="Chat pane"
           infinite-wrapper
         >
           <infinite-loading

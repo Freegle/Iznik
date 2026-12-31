@@ -390,7 +390,8 @@ class ChatProcessService
             // moderation, so this runs before the hold decision for every checked
             // sender. Unmoderated senders skip content checks altogether, as in V1.
             if ($chatmodstatus !== 'Unmoderated' && $this->isContentCheckable($message->type)) {
-                $blockHit = $this->contentCheck->checkBlockKeywords('', (string) ($message->message ?? ''));
+                $checkText = $this->checkableText($message);
+                $blockHit = $this->contentCheck->checkBlockKeywords('', $checkText);
                 if ($blockHit !== null) {
                     $this->dropBlocked($message, $blockHit);
 
@@ -411,7 +412,7 @@ class ChatProcessService
                 // value, so the review UI tells the moderator WHY (e.g. "It looks
                 // like it refers to money.") rather than "...no more information
                 // about why". Unmapped checks fall back to the generic 'Spam'.
-                $checkResult = $this->contentCheck->checkChatMessage((string) ($message->message ?? ''));
+                $checkResult = $this->contentCheck->checkChatMessage($this->checkableText($message));
                 if ($checkResult !== null) {
                     $review = 1;
                     $reviewreason = $this->reportReasonForCheck($checkResult);
@@ -438,6 +439,9 @@ class ChatProcessService
                 $lastReview = DB::table('chat_messages')
                     ->where('chatid', $chatid)
                     ->where('id', '<', $id)
+                    // A nudge carries no text and is never held, so like the question it would stand in
+                    // for the held message before it.
+                    ->where('type', '!=', ChatMessage::TYPE_NUDGE)
                     ->whereNotExists(function ($question) {
                         $question->select('chat_prompts.chatmsgid')
                             ->from('chat_prompts')
@@ -460,6 +464,10 @@ class ChatProcessService
             $this->holdPhotoWithHeldReply($id, $chatid, $userid);
         }
 
+        // A replier who changes the items they asked for has their message checked again. The giver was told
+        // when it first arrived, so it is not pushed again and does not reopen a chat they closed.
+        $changed = ($message->processingfailreason ?? null) === ChatMessage::PROCESSING_TEXT_CHANGED;
+
         // Mark the message as processed.
         DB::table('chat_messages')
             ->where('id', $id)
@@ -469,6 +477,7 @@ class ChatProcessService
                 'reviewrejected' => $spam,
                 'processingrequired' => 0,
                 'processingsuccessful' => 1,
+                'processingfailreason' => $changed ? null : $message->processingfailreason,
             ]);
 
         // Update the sender's roster position.
@@ -477,7 +486,9 @@ class ChatProcessService
         // V1 parity: ChatMessage::process() called notifyMembers() here when the
         // message wasn't held/banned (the spam/ban paths above early-return).
         // Hand off to a background task so we don't block this cron on FCM round-trips.
-        if (!$review) {
+        // The note a poster leaves when a post is taken goes to every replier at once. It is
+        // not pushed and does not reopen a closed chat: it is only checked here.
+        if (!$review && !$changed && $message->type !== ChatMessage::TYPE_COMPLETED) {
             // Reopen any CLOSED roster entries for this chat (not BLOCKED), now the message is delivered.
             // A message held for review reopens nothing; the moderator's approval does it (chat/chatmessage.go
             // deliverApproved). Nor does a reply held by rippling, or a photo held with it: the poster is shown
@@ -536,7 +547,25 @@ class ChatProcessService
             ChatMessage::TYPE_INTERESTED,
             ChatMessage::TYPE_REPORTEDUSER,
             ChatMessage::TYPE_ADDRESS,
+            ChatMessage::TYPE_COMPLETED,
+            ChatMessage::TYPE_IMAGE,
         ], true);
+    }
+
+    /**
+     * The member's own words in a message. A photo can carry a caption. An Address message holds
+     * only the address id, so what the member wrote is the address's instructions, which the
+     * notification mail shows.
+     */
+    private function checkableText(object $message): string
+    {
+        $text = (string) ($message->message ?? '');
+
+        if ($message->type === ChatMessage::TYPE_ADDRESS && ctype_digit(trim($text))) {
+            return (string) (DB::table('users_addresses')->where('id', (int) trim($text))->value('instructions') ?? '');
+        }
+
+        return $text;
     }
 
     /**
@@ -586,6 +615,7 @@ class ChatProcessService
                 'reportreason' => $this->reportReasonForCheck($hit),
                 'processingrequired' => 0,
                 'processingsuccessful' => 1,
+                'processingfailreason' => null,
             ]);
 
         $this->updateSenderRoster($message->id, $message->chatid, $message->userid, (bool) $message->platform);

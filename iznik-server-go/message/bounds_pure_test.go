@@ -6,7 +6,9 @@ package message
 import (
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -105,4 +107,39 @@ func TestApplyUnseen_EmptyMsgsDoesNotPanic(t *testing.T) {
 	msgs := []MessageSummary{}
 	applyUnseen(msgs, map[uint64]bool{1: true})
 	assert.Empty(t, msgs)
+}
+
+// Somebody who is not signed in sees every post in the area, as a member does. A view of London holds about 40,000,
+// so the shorter answer is only for when too many of these are being read at once.
+func TestAnonymousWantReadsTheWholeAreaWhileAPlaceIsFree(t *testing.T) {
+	want, done := anonymousWant(0)
+	assert.Equal(t, uint64(0), want, "no limit: all of them")
+	done()
+
+	want, done = anonymousWant(anonymousBoundsMax * 3)
+	assert.Equal(t, uint64(0), want, "a big limit is read in full and cut at the end")
+	done()
+
+	want, done = anonymousWant(20)
+	assert.Equal(t, uint64(20), want)
+	done()
+}
+
+func TestAnonymousWantIsTheNewestWhenEveryPlaceIsTaken(t *testing.T) {
+	old := boundsSlots
+	boundsSlots = utils.NewSlots(1, 10*time.Millisecond)
+	defer func() { boundsSlots = old }()
+
+	_, done := anonymousWant(0)
+	want, none := anonymousWant(0)
+	assert.Equal(t, uint64(anonymousBoundsMax), want)
+	none()
+
+	small, _ := anonymousWant(20)
+	assert.Equal(t, uint64(20), small, "a small limit needs no place")
+
+	done()
+	want, done = anonymousWant(0)
+	assert.Equal(t, uint64(0), want, "and the whole area again once it is free")
+	done()
 }

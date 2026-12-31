@@ -23,6 +23,12 @@ func GetJWTFromRequest(c *fiber.Ctx) (uint64, uint64, float64) {
 	return auth.GetJWTFromRequest(c)
 }
 
+// IsLoveJunkPartner reports whether a partners_keys name is LoveJunk's. Live has both "lovejunk"
+// and "lovejunk.com"; matching on "lovejunk" anywhere also lets tests make their own keys.
+func IsLoveJunkPartner(partnername string) bool {
+	return strings.Contains(strings.ToLower(partnername), "lovejunk")
+}
+
 func GetLoveJunkUser(ljuserid uint64, partnerkey string, firstname *string, lastname *string, postcodeprefix *string, profileurl *string) (*fiber.Error, uint64) {
 	var myid uint64
 	myid = 0
@@ -36,11 +42,7 @@ func GetLoveJunkUser(ljuserid uint64, partnerkey string, firstname *string, last
 			var partnername string
 			db.Table("partners_keys").Select("partner").Where("`key`= ?", partnerkey).Scan(&partnername)
 
-			// Change partnername to lower case
-			partnername = strings.ToLower(partnername)
-
-			// Check if partner name contains lovejunk.  The "contains" part allows us to run tests.
-			if strings.Contains(partnername, "lovejunk") {
+			if IsLoveJunkPartner(partnername) {
 				// We have a valid partner key.  See if we have a user with this ljuserid.
 				var ljuser User
 				db.Table("users").Where("ljuserid = ?", ljuserid).Scan(&ljuser)

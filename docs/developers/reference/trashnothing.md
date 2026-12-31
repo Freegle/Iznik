@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
@@ -68,7 +68,7 @@ something (`MergeUsersTx`, `User::merge`, the two-username guard in the user-cha
 being replaced, so `IncomingMailService` is left as it is rather than risk breaking it. It looks the
 sender up by email address, the exact address first and then its canon at the same domain
 (`UserEmail::forMailbox`), and a Subscribe creates a new user if neither matches. A reply to a `notify-` address takes the sender from that address and does
-not look them up at all.
+not look them up, except that a reply sent from an address on another account in the same chat is dropped.
 
 Inbound mail adds the sending address to an account in one case only: it is another alias of a TN
 username the account already holds (`addTnAliasToUser`). No other address is added, because anybody
@@ -83,8 +83,12 @@ since TN subscribes members from theirs: a signed mail from anywhere else stamps
 unchanged, and if another account holds it the new account goes without. Whether TN sends the header
 on Subscribe mail needs checking on production: it was measured on posts only.
 
-**Partner calls** (`PUT` and `DELETE /memberships`, the message actions) on TN's domain must name a
-`tnuserid`, and a TN address alone answers 400. A call naming one resolves only to the account
+**Partner calls that change something** (`PUT` and `DELETE /memberships`, the message actions)
+pass `user.PartnerMayActFor` first. A key with no domain only reads, only TN's key may name a
+`tnuserid` (any other answers 403), and an address must be on the key's own domain. Reads
+(`/changes`, `/user/:id`, `/message/:id`, `/group/:id`) work for every key, and a partner call is
+never given a new password. On TN's domain a call must name a `tnuserid`, and a TN address alone
+answers 400. A call naming one resolves only to the account
 holding it (`FindTNCandidates`). If an address it gave is on another account, `HealTNDivergence`
 moves that one address to the member and reports the move to Sentry. The other account is never
 merged and never given the id, because nothing proves it is this member's, whatever it holds.
@@ -672,6 +676,11 @@ and skips the group with `REASON_BANNED` (`post-skip-banned` in Loki): no messag
 membership. Each post goes to one group, so a post skipped here is not ingested at all. The trace tag is `TN-SYNC-TRACE [MEMBERSHIP]`, which the parity comparison
 ignores.
 
+**Leaving a group does not clear a posting restriction.** When the poster has no membership of
+the group, ingestion reads the last `OurPostingStatus` log for them there, which ModTools writes
+with every change. Can't Post (`PROHIBITED`) drops the post; Moderated holds it for a moderator
+and the new membership is written as `MODERATED`. Anything else, or no log, is treated as before.
+
 The membership is written after the post, so a failure there keeps the post and leaves the
 poster with no membership. The write is retried on a deadlock, and a failure goes to Sentry.
 `tn:reconcile-memberships` (`TnMembershipReconcileService`, hourly while the API path is on)
@@ -1167,8 +1176,8 @@ group, for the rows written before the gate existed.
 ### Photo Handling
 
 TN sends photo links as URLs like `https://trashnothing.com/pics/{id}`. Freegle:
-1. Detects these URLs in message content
-2. Scrapes and downloads photos locally (120 second timeout)
+1. Detects these URLs in a post that came by email from TN (it has an `X-Trash-Nothing-Post-Id`), at most 10 of them
+2. Scrapes and downloads photos locally (10 second timeout)
 3. Stores photos in Freegle's image system
 4. Replaces TN URLs with local attachments
 
@@ -1327,8 +1336,8 @@ and its username, location, about-me and reply time are not applied, but the res
 `lastlocation` for other members, but on TN accounts it is V1-era data from before the
 account was linked to TN, so every reader ignores it when `tnuserid` is set:
 
-- Go: `user.GetLatLng`, `GetPublicLocationForUser`, the ModTools location name,
-  `ResolveOnBehalfPosting` and the visualise map. The session's own location is left
+- Go: `user.GetLatLng`, `GetPublicLocationForUser`, the ModTools location name
+  and `ResolveOnBehalfPosting`. The session's own location is left
   alone, as TN members do not log in.
 - Batch: `User::chosenLatLng()` for code holding a user, and `AND <alias>.tnuserid IS NULL`
   in the SQL "mylocation else lastlocation" expressions (digests,

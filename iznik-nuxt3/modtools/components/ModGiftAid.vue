@@ -15,6 +15,15 @@
             :class="{ 'border-danger': nameInvalid }"
             placeholder="Last name"
           />
+          <div
+            v-if="
+              editgiftaid.fullname &&
+              !(editgiftaid.firstname && editgiftaid.lastname)
+            "
+            class="giftaid-fullname mb-1"
+          >
+            Full name: {{ editgiftaid.fullname }}
+          </div>
           <div v-if="email">
             <!-- eslint-disable-next-line -->
             <ExternalLink :href="'mailto:' + email + '?subject=A question about your Gift Aid declaration'"><v-icon icon="envelope" />&nbsp;{{ email
@@ -112,9 +121,19 @@ const giftAidStore = useGiftAidStore()
 const editgiftaid = ref(false)
 const hide = ref(false)
 
+// The claim file is opened in a spreadsheet, which reads a cell starting with one of these as a
+// formula. The claim splits a full name at its first space, so the part after it is checked too.
+// The server refuses such names; this catches any stored before it did.
+function readAsFormula(name) {
+  return (
+    /^ *[=+\-@\t\r]/.test(name || '') || /^[^ ]* +[=+\-@\t\r]/.test(name || '')
+  )
+}
+
 const nameInvalid = computed(() => {
   if (!editgiftaid.value) return false
   const { firstname, lastname, fullname } = editgiftaid.value
+  if ([firstname, lastname, fullname].some(readAsFormula)) return true
   // Valid if dedicated columns are both set, or if fullname contains a space
   if (firstname && lastname) return false
   return !fullname || !fullname.includes(' ')

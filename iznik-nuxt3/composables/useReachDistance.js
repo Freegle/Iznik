@@ -216,10 +216,18 @@ export function useReachDistance(
       return
     }
     const asked = savedMinutes.value
-    await fetchNear(asked)
+    const answer = await fetchNear(asked)
 
+    // Without the server's cap, maxMinutes is still the flat guess, and a rural member's choice can
+    // be above that. Only a cap the server gave corrects what they saved.
+    const capKnown = typeof answer?.cap_minutes === 'number'
     const saved = me.value?.settings?.[minutesKey]
-    if (bandCapped && typeof saved === 'number' && saved > maxMinutes.value) {
+    if (
+      bandCapped &&
+      capKnown &&
+      typeof saved === 'number' &&
+      saved > maxMinutes.value
+    ) {
       await onSliderChange(maxMinutes.value)
       return
     }

@@ -20,6 +20,14 @@ const defaultRatePerMin = 600
 // address, not a licence for unlimited lines.
 const flowLimitMultiple = 10
 
+// bytesPerMin is how many bytes of entries one address may send a minute, counted after each entry
+// is shortened to its cap. A large shared address sending its whole flow allowance of small entries
+// stays well within it; it is what stops entries near the cap filling the disk.
+const bytesPerMin = 8 * 1024 * 1024
+
+// overflowKey is the one window that every address shares once the table is full.
+const overflowKey = "overflow"
+
 // maxTrackedIPs bounds the limiter's memory. Each entry is one IP's current minute, so the table
 // holds at most this many small structs however many addresses are thrown at it.
 const maxTrackedIPs = 20000
@@ -52,9 +60,10 @@ type limiter struct {
 // clientKey is the address the limiter counts against. X-Forwarded-For cannot be used: main.go
 // trusts it unvalidated, a client can write any leading entries, and behind haproxy and traefik
 // its rightmost entry is a proxy, so counting on that would put every member in one bucket. It is
-// misc.ClientAddress: X-Real-IP, which haproxy sets to the peer address, or the socket peer.
+// misc.ClientAddress: X-Real-IP, which haproxy sets to the peer address, or the socket peer. An
+// IPv6 address is counted by its /64, which one customer has to choose addresses from.
 func clientKey(c *fiber.Ctx) string {
-	return misc.ClientAddress(c)
+	return misc.AddressKey(misc.ClientAddress(c))
 }
 
 func newLimiter() *limiter {
@@ -66,6 +75,9 @@ var defaultLimiter = newLimiter()
 // flowLimiter counts flow events alone, against flowLimitMultiple times the limit.
 var flowLimiter = newLimiter()
 
+// byteLimiter counts the bytes of the entries kept, against bytesPerMin.
+var byteLimiter = newLimiter()
+
 func (l *limiter) size() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -76,6 +88,17 @@ func (l *limiter) size() int {
 // whether this call is the first in the current minute to hit the limit, which is the caller's
 // cue to write the one warning line.
 func (l *limiter) take(ip string, n int, limit int, now time.Time) (accepted int, tripped bool) {
+	return l.takeUpTo(ip, n, limit, now, false)
+}
+
+// takeWhole is take for something that cannot be split, such as the bytes of one entry: it takes
+// all n or none, so a part that fits is not counted for something that is then dropped.
+func (l *limiter) takeWhole(ip string, n int, limit int, now time.Time) (ok bool, tripped bool) {
+	got, tripped := l.takeUpTo(ip, n, limit, now, true)
+	return got == n, tripped
+}
+
+func (l *limiter) takeUpTo(ip string, n int, limit int, now time.Time, whole bool) (accepted int, tripped bool) {
 	if n <= 0 {
 		return 0, false
 	}
@@ -98,12 +121,17 @@ func (l *limiter) take(ip string, n int, limit int, now time.Time) (accepted int
 			}
 		}
 		if len(l.windows) >= l.maxIPs {
-			// Full of live windows. Better to let this one IP through untracked than to grow
-			// without bound or to refuse a stranger because other addresses are busy.
-			return n, false
+			// Full of live windows. Rather than grow without bound, or let new addresses through
+			// uncounted, every further address shares one window this minute.
+			ip = overflowKey
+			w = l.windows[ip]
 		}
-		w = &ipWindow{minute: minute}
-		l.windows[ip] = w
+		if w == nil {
+			w = &ipWindow{minute: minute}
+			l.windows[ip] = w
+		} else if w.minute != minute {
+			w.minute, w.count, w.warned = minute, 0, false
+		}
 	} else if w.minute != minute {
 		w.minute, w.count, w.warned = minute, 0, false
 	}
@@ -115,6 +143,9 @@ func (l *limiter) take(ip string, n int, limit int, now time.Time) (accepted int
 	accepted = n
 	if accepted > room {
 		accepted = room
+		if whole {
+			accepted = 0
+		}
 	}
 	w.count += accepted
 

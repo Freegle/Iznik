@@ -76,6 +76,11 @@ func canModify(myid uint64, cfg *ModConfig) bool {
 	if cfg.Createdby != nil && *cfg.Createdby == myid {
 		return true
 	}
+	// A default config is used by communities that have not chosen their own, so only its
+	// creator, Support and Admin change it. Moderators can still copy it.
+	if cfg.Default == 1 {
+		return false
+	}
 	if cfg.Protected == 0 || cfg.Createdby == nil {
 		// Not protected, or no valid lock owner — open to any mod who can see it.
 		return canSee(myid, cfg)
@@ -93,6 +98,17 @@ func CanModifyConfigID(myid uint64, configid uint64) (exists bool, allowed bool)
 		return false, false
 	}
 	return true, canModify(myid, &cfg)
+}
+
+// CanSeeConfigID reports whether the config exists and whether the user can see it, with the
+// same rule as GET /modconfig.
+func CanSeeConfigID(myid uint64, configid uint64) (exists bool, allowed bool) {
+	var cfg ModConfig
+	database.DBConn.Table("mod_configs").Select(configColumns).Where("id = ?", configid).Scan(&cfg)
+	if cfg.ID == 0 {
+		return false, false
+	}
+	return true, canSee(myid, &cfg)
 }
 
 // canSee checks if a moderator can see this config.

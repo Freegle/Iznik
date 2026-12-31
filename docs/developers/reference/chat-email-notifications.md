@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-12
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/ChatNotificationService.php
@@ -33,6 +33,10 @@ deliverable in the last 24 hours, however old it is: a held chat message approve
 (the `Chat` / `Approved` log row), a released rippling hold, a released lockdown hold, and a
 reply question answered yes. Messages not yet deliverable (held for review, held by rippling,
 still processing) are left out.
+
+The mail quotes up to three earlier messages from the chat. Those are only ones that were
+delivered too (not held for review and processed successfully), apart from the recipient's own,
+which they have seen.
 
 ## A message that is released late
 

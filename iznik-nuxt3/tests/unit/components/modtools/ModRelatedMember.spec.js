@@ -562,7 +562,7 @@ describe('ModRelatedMember', () => {
         setupData(
           { displayname: name },
           {},
-          { offer: { id: 7, saidyes: 2, keep: 1 } }
+          { offer: { id: 7, saidyes: 2, keep: 1, maycombine: true } }
         )
         const wrapper = mountComponent()
 
@@ -583,7 +583,7 @@ describe('ModRelatedMember', () => {
       })
 
       it('combines them only once that is confirmed', async () => {
-        setupData({}, {}, { offer: { id: 7, saidyes: 1 } })
+        setupData({}, {}, { offer: { id: 7, saidyes: 1, maycombine: true } })
         mockMemberStore.decideMerge.mockResolvedValue({})
         const wrapper = mountComponent()
 
@@ -597,6 +597,18 @@ describe('ModRelatedMember', () => {
         await flushPromises()
         expect(mockMemberStore.decideMerge).toHaveBeenCalledWith(99, 7, true)
         expect(wrapper.emitted('processed')).toBeTruthy()
+      })
+
+      it('does not offer to combine what the server would refuse', () => {
+        setupData({}, {}, { offer: { id: 7, saidyes: 1, maycombine: false } })
+        const wrapper = mountComponent()
+
+        expect(button(wrapper, 'Combine them')).toBeUndefined()
+        expect(button(wrapper, 'Keep them separate')).toBeDefined()
+        expect(wrapper.text()).toContain('Ask Support to do it')
+        expect(wrapper.text()).toContain("can't email the other account")
+        expect(wrapper.text()).not.toContain('please decide')
+        expect(wrapper.text()).not.toContain('If you combine them')
       })
 
       it('keeps them separate', async () => {

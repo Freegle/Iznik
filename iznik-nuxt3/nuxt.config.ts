@@ -7,6 +7,7 @@ import config from './config'
 import { branding } from './branding.config'
 import { componentNameTransform } from './build-plugins/componentNameTransform'
 import { leafletAlias } from './build-plugins/leafletAlias'
+import { initSearchScript } from './build-plugins/initSearchScript'
 import {
   addRulesWhenCompiled,
   deployAssetBase,
@@ -718,11 +719,10 @@ export default defineNuxtConfig({
       title: fullTitle,
       script: [
         {
-          // Capture URL search params before Nuxt router hydration strips them.
-          // The router calls history.replaceState('/') during hydration (before onMounted),
-          // wiping any ?u=&k= impersonation params from window.location.search.
+          // Keeps the query for the sign-in from a link (?u=&k=) and takes the key out of the
+          // address before any other script runs. See build-plugins/initSearchScript.js.
           type: 'text/javascript',
-          innerHTML: `window.__initSearch=window.location.search`,
+          innerHTML: initSearchScript(!config.IS_MT),
         },
         {
           // This is a polyfill for Safari12.  Can't get it to work using modernPolyfills - needs to happen very
