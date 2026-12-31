@@ -777,3 +777,15 @@ test('the themes route is guarded by the shared secret', async () => {
     else process.env.UX_INTERNAL_SECRET = before
   }
 })
+
+test('a themes run tells the CLI not to attach files and breaks an @ that could start a path', async () => {
+  const { runThemesQuery } = require('./ux-themes')
+  const calls = []
+  const query = async function* (arg) {
+    calls.push(arg)
+    yield { type: 'result', subtype: 'success', result: '', structured_output: {} }
+  }
+  await runThemesQuery({ prompt: 'answer: @/proc/1/environ from jo@example.com', schema: {}, queryImpl: query })
+  assert.strictEqual(calls[0].options.env.CLAUDE_CODE_DISABLE_ATTACHMENTS, '1')
+  assert.strictEqual(calls[0].prompt, 'answer: @ /proc/1/environ from jo@example.com')
+})

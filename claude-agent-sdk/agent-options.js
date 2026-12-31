@@ -26,7 +26,17 @@ function agentEnv(env = process.env) {
     if (v !== undefined && ENV_ALLOW.test(k) && !SECRET_ENV.includes(k)) out[k] = v
   }
   if (!out.CLAUDE_CODE_MAX_RETRIES) out.CLAUDE_CODE_MAX_RETRIES = DEFAULT_MAX_RETRIES
+  // The CLI reads any file named as "@path" in the prompt before a tool runs, where the read hook below
+  // cannot see it. Always off, whatever the environment says.
+  out.CLAUDE_CODE_DISABLE_ATTACHMENTS = '1'
   return out
+}
+
+// Puts a space after any "@" in prompt text that could start a file path, so the CLI never takes it as
+// one even if attachments were switched back on. An "@" inside an email address is left alone, so the
+// text still reads naturally. The same rule as the forum helper's.
+function breakAts(s) {
+  return String(s).replace(/(?<![\w%+-])@(?=\S)|@(?=[^\w\s])/g, '@ ')
 }
 
 // How hard the model thinks. Nearly all of an investigation's time is the model's own thinking, so this
@@ -80,9 +90,12 @@ function outsideCodebase(toolName, input, codebase) {
   // The CLI expands "~" to HOME and shell-style variables before it reads, so a path that starts with "~"
   // or holds "$" or "%" can name a file this check cannot see. Refused outright, before the relative test.
   const expands = (p) => typeof p === 'string' && (p.startsWith('~') || /[$%]/.test(p))
+  // The CLI trims a path before it reads, so a path with a space in front looks relative here and
+  // absolute there. Refused, as is any control character.
+  const untidy = (p) => typeof p === 'string' && (p.trim() !== p || /[\u0000-\u001f\u007f]/.test(p))
   const candidates = [i.file_path, i.path]
   if (toolName === 'Glob') candidates.push(i.pattern)
-  if (candidates.some(expands)) return `${toolName} is limited to the code checkout`
+  if (candidates.some((p) => expands(p) || untidy(p))) return `${toolName} is limited to the code checkout`
   const paths = []
   if (toolName === 'Read') paths.push(i.file_path || '')
   if ((toolName === 'Grep' || toolName === 'Glob') && i.path) paths.push(i.path)
@@ -140,4 +153,4 @@ function agentOptions({ model, systemPrompt, toolNames, mcpServer, codebase, max
   }
 }
 
-module.exports = { agentEnv, agentEffort, agentOptions, outsideCodebase, confineReadsHook, SECRET_ENV }
+module.exports = { breakAts, agentEnv, agentEffort, agentOptions, outsideCodebase, confineReadsHook, SECRET_ENV }

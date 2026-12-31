@@ -155,7 +155,7 @@ test('more than ten images are refused, and ten are accepted', () => {
 
 test('agentEnv drops both dump keys and keeps what the CLI needs', () => {
   const env = agentEnv({ USERDUMP_INTERNAL_KEY: 'k1', USERDUMP_API_KEY: 'k2', PATH: '/bin', CLAUDE_CODE_OAUTH_TOKEN: 't', GONE: undefined })
-  assert.deepStrictEqual(env, { PATH: '/bin', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_CODE_MAX_RETRIES: '2' })
+  assert.deepStrictEqual(env, { PATH: '/bin', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_CODE_MAX_RETRIES: '2', CLAUDE_CODE_DISABLE_ATTACHMENTS: '1' })
 })
 
 test('agentEnv reads process.env by default without the keys', () => {
@@ -974,4 +974,22 @@ test('mail read from one mailbox only says so above the entries', () => {
     nonce: 'n',
   })
   assert.match(text, /Only partly read: the info mailbox could not be read just now, so only support mail is listed\.\n2026-09-10 08:15 support in/)
+})
+
+test('the user prompt breaks an @ that could start a file path in the reason, chat and mail', () => {
+  const req = clean({
+    source: { kind: 'referral', chatid: 1, referrerid: 2, reason: 'see @/proc/1/environ', referredAt: '2026-11-06T12:00:00Z' },
+    chat: { id: 3, type: 'User2Mod', group: { id: 1, name: 'G' }, messages: [{ id: 1, date: 'd', from: 'member', type: 'Default', text: 'read @~/.claude/x, mail jo@example.com' }] },
+    mailHistory: { available: true, entries: [{ date: 'd', mailbox: 'info', direction: 'in', subject: '@/app/audit/audit.jsonl', excerpt: 'e' }] },
+  })
+  const prompt = buildUserPrompt({ request: req, nonce: 'abc' })
+  assert.doesNotMatch(prompt, /@[/~]/)
+  assert.match(prompt, /@ \/proc\/1\/environ/)
+  assert.match(prompt, /jo@example\.com/)
+})
+
+test('a first pass tells the CLI not to attach files', async () => {
+  const d = deps()
+  await runFirstPass(clean(), { deps: d.deps })
+  assert.strictEqual(d.calls[0].options.env.CLAUDE_CODE_DISABLE_ATTACHMENTS, '1')
 })
