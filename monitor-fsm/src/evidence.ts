@@ -144,6 +144,19 @@ export function identifyingValues(record: EvidenceEntry[]): string[] {
   return [...out]
 }
 
+/**
+ * The kinds of personal detail in some text that is going somewhere public: anything shaped
+ * like personal data, and any value from the production reads in the record.
+ */
+export function personalDetailKinds(text: string, record: EvidenceEntry[]): string[] {
+  const kinds = PERSONAL.filter(([, re]) => re.test(text)).map(([kind]) => kind)
+  // Whole words only, so a member called Sam does not trip on "Sample".
+  const leaked = identifyingValues(record).some(v =>
+    new RegExp(`(?<![\\w@.])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w@])`, 'i').test(text))
+  if (leaked) kinds.push('a detail taken from the production results')
+  return kinds
+}
+
 export interface PrEvidence {
   ok: boolean
   /** Plain-English reasons, never quoting the offending text. */
@@ -170,11 +183,7 @@ export function assessPrEvidence(body: string, topic: number, post: number, reco
     problems.push('the Live evidence section must be exactly the line ground.js evidence-line prints, with no queries or results')
   }
 
-  const kinds = PERSONAL.filter(([, re]) => re.test(text)).map(([kind]) => kind)
-  // Whole words only, so a member called Sam does not trip on "Sample".
-  const leaked = identifyingValues(record).some(v =>
-    new RegExp(`(?<![\\w@.])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w@])`, 'i').test(text))
-  if (leaked) kinds.push('a detail taken from the production results')
+  const kinds = personalDetailKinds(text, record)
   if (kinds.length > 0) {
     problems.push(`the description contains ${kinds.join(', ')}; this repository is public`)
   }

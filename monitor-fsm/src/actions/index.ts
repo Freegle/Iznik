@@ -43,7 +43,7 @@ import { modelForAdversarialReview } from '../policy.js'
 import { groundingActions } from '../grounding.js'
 import { proseProblems } from '../prose.js'
 import { assessReportSpecifics, detailRequestBody, CONTEXT_QUESTION } from '../specifics.js'
-import { assessPrEvidence, liveEvidenceSection, readEvidence, reviewGroundingSection } from '../evidence.js'
+import { assessPrEvidence, liveEvidenceSection, personalDetailKinds, readEvidence, reviewGroundingSection, type EvidenceEntry } from '../evidence.js'
 import { spawnSession, type SessionKind } from '../session-spawn.js'
 import { analysisKindOf, fetchNewTopicPosts, fetchQuestionThread, buildTopicTriagePrompt, buildQuestionPrompt, listSentryIssues, type ParallelTask } from '../analysis-tasks.js'
 
@@ -419,11 +419,17 @@ export const FSM_AUTOCLOSE_MARKER = '<!-- fsm-auto-close: failed-review -->'
 export function buildFailedReviewCloseComment(
   prNumber: number,
   issues: Array<{ category?: string; description?: string; severity?: string }>,
+  record: EvidenceEntry[] = [],
 ): string {
   const blockers = (issues ?? []).filter((i) => i?.severity === 'error')
-  const body = blockers.length
-    ? blockers.map((b) => `- **${b.category ?? 'issue'}**: ${(b.description ?? '').slice(0, 300)}`).join('\n')
-    : '- (no specific blockers recorded)'
+  // The comment is public. If any blocker repeats a member's details, list the categories
+  // only; the full text stays in the monitor's own log.
+  const personal = blockers.some((b) => personalDetailKinds(`${b.category ?? ''} ${b.description ?? ''}`, record).length > 0)
+  const body = !blockers.length
+    ? '- (no specific blockers recorded)'
+    : personal
+      ? blockers.map((b) => `- **${personalDetailKinds(b.category ?? '', record).length ? 'issue' : (b.category ?? 'issue')}**`).join('\n') + '\n\n(The details are in the monitor\'s log, as they mention a member.)'
+      : blockers.map((b) => `- **${b.category ?? 'issue'}**: ${(b.description ?? '').slice(0, 300)}`).join('\n')
   return [
     `Auto-closed by the monitor's adversarial review (PR #${prNumber}) — this fix did not pass and is not ready to merge.`,
     '',
@@ -4948,10 +4954,13 @@ ${diff.length > 20000 ? '\n(diff truncated — only the first 20 000 chars shown
             { timeout: 20 * 1000 },
           ).catch(() => ({ stdout: '' }))
           const [branch, state] = (branchOut || '').trim().split(' ')
+          const closeBug = getDb().prepare('SELECT topic, post FROM discourse_bug WHERE pr_number = ? LIMIT 1').get(prNumber) as { topic: number; post: number } | undefined
+          const closeRecord = closeBug ? readEvidence(closeBug.topic, closeBug.post) : []
           const closePr = async (reason: string) => {
+            out(`adversarial_review_pr: blockers on PR #${prNumber}: ${JSON.stringify((r!.issues ?? []).filter((i) => i?.severity === 'error'))}`)
             try {
               await exec(
-                'gh', ['pr', 'close', String(prNumber), '--repo', repo, '--delete-branch', '--comment', buildFailedReviewCloseComment(prNumber, r!.issues)],
+                'gh', ['pr', 'close', String(prNumber), '--repo', repo, '--delete-branch', '--comment', buildFailedReviewCloseComment(prNumber, r!.issues, closeRecord)],
                 { timeout: 30 * 1000 },
               )
               autoClosed = true
