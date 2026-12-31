@@ -401,8 +401,7 @@ async function save(callback) {
   } catch (e) {
     saved.value = false
     // A 400 says what is wrong with what they typed. Any other message is about a fault of ours.
-    const reason =
-      e?.response?.status === 400 ? e.response.data?.message : null
+    const reason = e?.response?.status === 400 ? e.response.data?.message : null
     saveError.value =
       reason || "Sorry, that didn't save. Please try again in a moment."
   }
