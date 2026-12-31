@@ -119,4 +119,19 @@ describe('marketing-optout page', () => {
     expect(authState.saveAndGet).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('Opt-out failed')
   })
+  it('points to the email settings, with no error, when the link names nobody', async () => {
+    // A moderator's test copy of a Newsletter ADMIN links here with no member in it.
+    mockRoute.query = {}
+    window.__initSearch = ''
+    try {
+      const wrapper = mountPage()
+      await flushPromises()
+      expect(authState.saveAndGet).not.toHaveBeenCalled()
+      expect(wrapper.text()).not.toContain('Opt-out failed')
+      expect(wrapper.text()).toContain('email settings')
+    } finally {
+      mockRoute.query = { u: '42', k: 'key' }
+      delete window.__initSearch
+    }
+  })
 })

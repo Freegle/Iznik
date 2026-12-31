@@ -17,6 +17,14 @@
             See your <a :href="settingsUrl">email settings</a> for details.
           </p>
         </div>
+        <div v-else-if="status === 'manual'">
+          <h1>Opting out of Freegle updates</h1>
+          <p>
+            To stop newsletter and fundraising emails, go to your
+            <a :href="settingsUrl">email settings</a> and turn off "Freegle
+            updates".
+          </p>
+        </div>
         <div v-else>
           <h1>Opt-out failed</h1>
           <p>
@@ -59,7 +67,8 @@ const status = ref('processing')
 
 onMounted(async () => {
   if (!uid) {
-    status.value = 'failed'
+    // A link that names nobody, such as the one in a moderator's test copy, has nothing to act on.
+    status.value = 'manual'
     return
   }
 
