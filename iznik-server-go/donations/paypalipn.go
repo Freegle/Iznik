@@ -39,8 +39,10 @@ func PayPalIPN(c *fiber.Ctx) error {
 	paymentDate := c.FormValue("payment_date")
 	custom := c.FormValue("custom")
 
-	log.Printf("[PayPalIPN] Received IPN: txn_id=%s, txn_type=%s, mc_gross=%s, payer_email=%s",
-		txnID, txnType, mcGross, payerEmail)
+	log.Printf("[PayPalIPN] Received IPN: txn_id=%s, txn_type=%s, mc_gross=%s, payer_email=%s, payment_status=%s, "+
+		"payment_type=%s, pending_reason=%s, receiver_email=%s",
+		txnID, txnType, mcGross, payerEmail, c.FormValue("payment_status"), c.FormValue("payment_type"),
+		c.FormValue("pending_reason"), c.FormValue("receiver_email"))
 
 	if mcGross == "" {
 		log.Printf("[PayPalIPN] No mc_gross, ignoring")
@@ -80,10 +82,9 @@ func PayPalIPN(c *fiber.Ctx) error {
 		return c.SendStatus(fiber.StatusOK)
 	}
 
-	// A payment that has not completed yet (Pending, for example) is not stored; PayPal sends
-	// another notification for the same transaction when it completes. Refunds and reversals
-	// are stored as they always have been, as a negative amount under their own transaction id.
-	if status := c.FormValue("payment_status"); !payPalStatusRecorded(status) {
+	// Refunds and reversals are stored as they always have been, as a negative amount under their
+	// own transaction id.
+	if status := c.FormValue("payment_status"); !payPalStatusRecorded(status, c.FormValue("payment_type")) {
 		log.Printf("[PayPalIPN] txn_id=%s has payment_status=%s, not recording", txnID, status)
 		return c.SendStatus(fiber.StatusOK)
 	}
@@ -251,10 +252,17 @@ func verifyWithPayPal(body []byte) (string, error) {
 
 // payPalStatusRecorded says whether a notification with this payment_status is stored. Completed
 // payments and refunds or reversals are; a notification with no status is stored as before.
-func payPalStatusRecorded(status string) bool {
+//
+// So is an instant payment that is Pending. Every PayPal gift made on the website arrives like that:
+// PayPal completes it within moments, under the same transaction id, and sends no second
+// notification. An eCheque is different: it takes days to clear, and PayPal does send another
+// notification when it has.
+func payPalStatusRecorded(status string, paymentType string) bool {
 	switch status {
 	case "", "Completed", "Refunded", "Reversed", "Canceled_Reversal":
 		return true
+	case "Pending":
+		return !strings.EqualFold(paymentType, "echeck")
 	}
 	return false
 }
