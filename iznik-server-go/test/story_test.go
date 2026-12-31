@@ -5,6 +5,7 @@ import (
 	json2 "encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -739,4 +740,167 @@ func TestPatchStoryAuthorCanWithdraw(t *testing.T) {
 	var public int
 	database.DBConn.Raw("SELECT public FROM users_stories WHERE id = ?", storyID).Scan(&public)
 	assert.Equal(t, 0, public)
+}
+
+func createUnreviewedStory(t *testing.T, userID uint64) uint64 {
+	db := database.DBConn
+	db.Exec("INSERT INTO users_stories (userid, date, public, headline, story, reviewed) "+
+		"VALUES (?, NOW(), 1, 'Waiting Headline', 'Waiting text', 0)", userID)
+	var storyID uint64
+	db.Raw("SELECT id FROM users_stories WHERE userid = ? ORDER BY id DESC LIMIT 1", userID).Scan(&storyID)
+	if storyID == 0 {
+		t.Fatalf("ERROR: unreviewed story not created")
+	}
+	return storyID
+}
+
+type multiStory struct {
+	ID             uint64 `json:"id"`
+	Userid         uint64 `json:"userid"`
+	Headline       string `json:"headline"`
+	Publiclocation *struct {
+		Location  string `json:"location"`
+		Groupname string `json:"groupname"`
+		Groupid   uint64 `json:"groupid"`
+		Display   string `json:"display"`
+	} `json:"publiclocation"`
+}
+
+func getStories(t *testing.T, ids []uint64, token string) (int, []multiStory) {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = fmt.Sprint(id)
+	}
+	url := "/api/story/" + strings.Join(parts, ",")
+	if token != "" {
+		url += "?jwt=" + token
+	}
+	resp, _ := getApp().Test(httptest.NewRequest("GET", url, nil))
+	var stories []multiStory
+	if resp.StatusCode == 200 {
+		body := rsp(resp)
+		if err := json2.Unmarshal(body, &stories); err != nil {
+			t.Fatalf("expected an array, got %s", string(body))
+		}
+	}
+	return resp.StatusCode, stories
+}
+
+func TestStoryMultipleOrderKept(t *testing.T) {
+	prefix := uniquePrefix("storymord")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	a := createTestStory(t, userID)
+	b := createTestStory(t, userID)
+	c := createTestStory(t, userID)
+
+	status, stories := getStories(t, []uint64{b, c, a}, "")
+	assert.Equal(t, 200, status)
+	assert.Equal(t, 3, len(stories))
+	if len(stories) == 3 {
+		assert.Equal(t, b, stories[0].ID)
+		assert.Equal(t, c, stories[1].ID)
+		assert.Equal(t, a, stories[2].ID)
+	}
+}
+
+func TestStoryMultipleDropsHidden(t *testing.T) {
+	prefix := uniquePrefix("storymhid")
+	groupID := CreateTestGroup(t, prefix)
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+
+	a := createTestStory(t, userID)
+	hidden := createUnreviewedStory(t, userID)
+	b := createTestStory(t, userID)
+	ids := []uint64{a, hidden, b}
+
+	status, stories := getStories(t, ids, "")
+	assert.Equal(t, 200, status)
+	assert.Equal(t, 2, len(stories))
+	for _, s := range stories {
+		assert.NotEqual(t, hidden, s.ID)
+	}
+
+	_, modToken := CreateTestSession(t, modID)
+	status, stories = getStories(t, ids, modToken)
+	assert.Equal(t, 200, status)
+	assert.Equal(t, 3, len(stories))
+
+	_, authorToken := CreateTestSession(t, userID)
+	status, stories = getStories(t, ids, authorToken)
+	assert.Equal(t, 200, status)
+	assert.Equal(t, 3, len(stories))
+}
+
+func TestStoryMultipleMissingDropped(t *testing.T) {
+	prefix := uniquePrefix("storymmis")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	a := createTestStory(t, userID)
+	b := createTestStory(t, userID)
+
+	status, stories := getStories(t, []uint64{a, 999999999, b}, "")
+	assert.Equal(t, 200, status)
+	assert.Equal(t, 2, len(stories))
+}
+
+func TestStoryMultipleCap(t *testing.T) {
+	ids := make([]uint64, 21)
+	for i := range ids {
+		ids[i] = uint64(999999000 + i)
+	}
+	status, _ := getStories(t, ids, "")
+	assert.Equal(t, 400, status)
+
+	resp, _ := getApp().Test(httptest.NewRequest("GET", "/api/story/abc,def", nil))
+	assert.Equal(t, 400, resp.StatusCode)
+
+	// Exactly 20 is allowed.
+	status, stories := getStories(t, ids[:20], "")
+	assert.Equal(t, 200, status)
+	assert.Equal(t, 0, len(stories))
+}
+
+func TestStoryMultiplePublicLocation(t *testing.T) {
+	prefix := uniquePrefix("storymloc")
+	groupID := CreateTestGroup(t, prefix)
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
+	a := createTestStory(t, userID)
+	b := createTestStory(t, userID)
+
+	resp, _ := getApp().Test(httptest.NewRequest("GET", "/api/user/"+fmt.Sprint(userID)+"/publiclocation", nil))
+	assert.Equal(t, 200, resp.StatusCode)
+	var single struct {
+		Display string `json:"display"`
+	}
+	json2.Unmarshal(rsp(resp), &single)
+
+	status, stories := getStories(t, []uint64{a, b}, "")
+	assert.Equal(t, 200, status)
+	assert.Equal(t, 2, len(stories))
+	for _, s := range stories {
+		if assert.NotNil(t, s.Publiclocation) {
+			assert.Equal(t, single.Display, s.Publiclocation.Display)
+		}
+	}
+}
+
+func TestStorySingleUnchanged(t *testing.T) {
+	prefix := uniquePrefix("storysing")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	a := createTestStory(t, userID)
+	hidden := createUnreviewedStory(t, userID)
+
+	resp, _ := getApp().Test(httptest.NewRequest("GET", "/api/story/"+fmt.Sprint(a), nil))
+	assert.Equal(t, 200, resp.StatusCode)
+	var obj map[string]interface{}
+	assert.NoError(t, json2.Unmarshal(rsp(resp), &obj))
+	assert.Equal(t, float64(a), obj["id"])
+	_, has := obj["publiclocation"]
+	assert.False(t, has)
+
+	resp, _ = getApp().Test(httptest.NewRequest("GET", "/api/story/"+fmt.Sprint(hidden), nil))
+	assert.Equal(t, 404, resp.StatusCode)
 }

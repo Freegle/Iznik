@@ -1221,42 +1221,51 @@ func DeleteUserSearch(c *fiber.Ctx) error {
 
 func GetPublicLocation(c *fiber.Ctx) error {
 	var ret Publiclocation
-	var groupname string
-	var groupid uint64
-	var loc string
 
 	if c.Params("id") != "" {
 		id, err := strconv.ParseUint(c.Params("id"), 10, 64)
 
 		if err == nil {
-			var wg sync.WaitGroup
-
-			latlng := GetLatLng(id)
-
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				// Get a public area based on this.
-				l := location.ClosestPostcode(latlng.Lat, latlng.Lng)
-				loc = l.Areaname
-			}()
-
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-
-				// Get the closest group.
-				group := location.ClosestSingleGroup(float64(latlng.Lat), float64(latlng.Lng), utils.NEARBY)
-
-				if group != nil {
-					groupname = group.Namedisplay
-					groupid = group.ID
-				}
-			}()
-
-			wg.Wait()
+			ret = PublicLocationFor(id)
 		}
 	}
+
+	return c.JSON(ret)
+}
+
+// PublicLocationFor gives the rough place shown under a member's name: the nearest postcode
+// area and, if there is one nearby, the closest community.
+func PublicLocationFor(id uint64) Publiclocation {
+	var ret Publiclocation
+	var groupname string
+	var groupid uint64
+	var loc string
+	var wg sync.WaitGroup
+
+	latlng := GetLatLng(id)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		// Get a public area based on this.
+		l := location.ClosestPostcode(latlng.Lat, latlng.Lng)
+		loc = l.Areaname
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+
+		// Get the closest group.
+		group := location.ClosestSingleGroup(float64(latlng.Lat), float64(latlng.Lng), utils.NEARBY)
+
+		if group != nil {
+			groupname = group.Namedisplay
+			groupid = group.ID
+		}
+	}()
+
+	wg.Wait()
 
 	if len(loc) > 0 {
 		ret.Location = loc
@@ -1270,7 +1279,7 @@ func GetPublicLocation(c *fiber.Ctx) error {
 		}
 	}
 
-	return c.JSON(ret)
+	return ret
 }
 
 // SearchUsers searches across users by name, email, ID, yahooid, or login UID.
