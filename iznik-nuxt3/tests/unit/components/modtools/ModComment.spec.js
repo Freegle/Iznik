@@ -72,7 +72,8 @@ describe('ModComment', () => {
   async function createWrapper(
     commentOverrides = {},
     userOverrides = {},
-    extraProps = {}
+    extraProps = {},
+    { realReadMore = false } = {}
   ) {
     const comment = { ...defaultComment, ...commentOverrides }
     const user = {
@@ -106,10 +107,14 @@ describe('ModComment', () => {
               '<button :data-variant="variant" :data-size="size" @click="$emit(\'click\')"><slot /></button>',
             props: ['variant', 'size'],
           },
-          ReadMore: {
-            template: '<span class="read-more">{{ text }}</span>',
-            props: ['text', 'maxChars'],
-          },
+          ...(realReadMore
+            ? {}
+            : {
+                ReadMore: {
+                  template: '<span class="read-more">{{ text }}</span>',
+                  props: ['text', 'maxChars'],
+                },
+              }),
           ConfirmModal: {
             template: '<div class="confirm-modal" />',
           },
@@ -281,6 +286,32 @@ describe('ModComment', () => {
 
       await wrapper.vm.deleteConfirmed()
       expect(mockUserStore.deleteComment).toHaveBeenCalledWith(555)
+    })
+  })
+
+  describe('note text', () => {
+    it('is shown as text, never as HTML', async () => {
+      const note = '<img src="x" onerror="window.noteRan = 1"><b>bold</b>'
+      const wrapper = await createWrapper(
+        { user1: note },
+        {},
+        { expandComments: true },
+        { realReadMore: true }
+      )
+      expect(wrapper.find('img').exists()).toBe(false)
+      expect(wrapper.find('b').exists()).toBe(false)
+      expect(wrapper.text()).toContain(note)
+    })
+
+    it('is cut short with a read more link when long', async () => {
+      const wrapper = await createWrapper(
+        { user1: 'A long note. '.repeat(20) },
+        {},
+        { expandComments: false },
+        { realReadMore: true }
+      )
+      expect(wrapper.find('a#readmore').exists()).toBe(true)
+      expect(wrapper.text()).toContain('...')
     })
   })
 

@@ -28,6 +28,13 @@ const FREEGLE = utils.GROUP_TYPE_FREEGLE
 
 func (Group) TableName() string { return "groups" }
 
+// AfterFind cleans the description however the group was loaded. One written before cleaning began, or
+// straight into the database, is shown as safely as one saved through PatchGroup.
+func (g *Group) AfterFind(tx *gorm.DB) error {
+	g.Description = utils.CleanVolunteerHTML(g.Description)
+	return nil
+}
+
 // Full group details.
 type Group struct {
 	ID                       uint64           `json:"id" gorm:"primary_key"`
@@ -815,7 +822,7 @@ func PatchGroup(c *fiber.Ctx) error {
 		db.Table("groups").Where("id = ?", req.ID).Update("welcomemail", *req.Welcomemail)
 	}
 	if req.Description != nil {
-		db.Table("groups").Where("id = ?", req.ID).Update("description", *req.Description)
+		db.Table("groups").Where("id = ?", req.ID).Update("description", utils.CleanVolunteerHTML(*req.Description))
 	}
 	if req.Region != nil {
 		db.Table("groups").Where("id = ?", req.ID).Update("region", *req.Region)
