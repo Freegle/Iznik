@@ -868,9 +868,11 @@ function buildTools(ctx) {
         if (!REPOS.includes(repo)) return err('repo must be one of: ' + REPOS.join(', '))
         const dir = `${root}/${repo}`
         if (a.sha) {
+          // Only a commit id, and after --end-of-options, so git never reads it as an option.
+          if (!/^[0-9a-f]{7,40}$/i.test(a.sha)) return err('sha must be a commit id of 7 to 40 hex characters')
           const { stdout } = await execFileP(
             'git',
-            ['-C', dir, 'show', '--stat', '--format=%H%n%an %ad%n%s%n%n%b', a.sha],
+            ['-C', dir, 'show', '--stat', '--format=%H%n%an %ad%n%s%n%n%b', '--end-of-options', a.sha],
             { timeout: 15000, maxBuffer: 2 * 1024 * 1024 }
           )
           return text(stdout.slice(0, 7000))
