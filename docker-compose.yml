@@ -949,6 +949,8 @@ services:
       - USERDUMP_INTERNAL_KEY=${USERDUMP_INTERNAL_KEY:-}
       # Key the batch sends for saved-search matches, in the X-Search-Matches-Key header (blank = nobody may ask)
       - SEARCH_MATCHES_KEY=${SEARCH_MATCHES_KEY:-}
+      # Freegle's PayPal address. Set, a PayPal notification about a payment to any other account is ignored.
+      - PAYPAL_RECEIVER_EMAIL=${PAYPAL_RECEIVER_EMAIL:-}
       # Discourse (iznik-server-go/forumreply). The key is shared with the discourse-frontline
       # service, which deposits suggestions with it. DISCOURSE_APIKEY (an admin key) lets the API say
       # whether a forum writer is on the support team. The helper account is the forum user Send posts
@@ -1172,6 +1174,8 @@ services:
       - USERDUMP_INTERNAL_KEY=${USERDUMP_INTERNAL_KEY:-}
       # Key the batch sends for saved-search matches, in the X-Search-Matches-Key header (blank = nobody may ask)
       - SEARCH_MATCHES_KEY=${SEARCH_MATCHES_KEY:-}
+      # Freegle's PayPal address. Set, a PayPal notification about a payment to any other account is ignored.
+      - PAYPAL_RECEIVER_EMAIL=${PAYPAL_RECEIVER_EMAIL:-}
       # Discourse (iznik-server-go/forumreply). The key is shared with the discourse-frontline
       # service, which deposits suggestions with it. DISCOURSE_APIKEY (an admin key) lets the API say
       # whether a forum writer is on the support team. The helper account is the forum user Send posts

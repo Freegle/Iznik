@@ -693,9 +693,6 @@ describe('StripeDonate', () => {
       const wrapper = await createWrapper()
       const component = wrapper.findComponent(StripeDonate)
 
-      // fetchUser should have been called once during onMounted intent creation
-      expect(mockAuthStore.fetchUser).toHaveBeenCalled()
-
       // Click PayPal button to trigger ensureIntent
       const paypalBtn = wrapper.find('button[aria-label*="PayPay"]')
       await paypalBtn.trigger('click')
@@ -705,6 +702,76 @@ describe('StripeDonate', () => {
       // At minimum it was called during mount
       expect(mockAuthStore.fetchUser).toHaveBeenCalled()
       expect(component.emitted('error')).toBeFalsy()
+    })
+
+    it('creates the one-off intent only once the amount has settled', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        mockDonationStore.stripeIntent = vi.fn(() =>
+          Promise.resolve({ id: 'pi_settled', clientSecret: 'cs_settled' })
+        )
+
+        await createWrapper()
+        expect(mockDonationStore.stripeIntent).not.toHaveBeenCalled()
+
+        await vi.advanceTimersByTimeAsync(1000)
+        await flushPromises()
+        expect(mockDonationStore.stripeIntent).toHaveBeenCalledTimes(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('creates no intent when the amount changes before it has settled', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        mockDonationStore.stripeIntent = vi.fn(() =>
+          Promise.resolve({ id: 'pi_gone', clientSecret: 'cs_gone' })
+        )
+
+        const wrapper = await createWrapper()
+        wrapper.unmount()
+
+        await vi.advanceTimersByTimeAsync(5000)
+        await flushPromises()
+        expect(mockDonationStore.stripeIntent).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('creates a monthly subscription only when the member presses pay', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        mockDonationStore.stripeSubscription = vi.fn(() =>
+          Promise.resolve({ id: 'pi_monthly', clientSecret: 'cs_monthly' })
+        )
+
+        const wrapper = await createWrapper({ price: 5, monthly: true })
+        await vi.advanceTimersByTimeAsync(5000)
+        await flushPromises()
+        expect(mockDonationStore.stripeSubscription).not.toHaveBeenCalled()
+
+        await wrapper.find('button[aria-label*="PayPay"]').trigger('click')
+        await flushPromises()
+        expect(mockDonationStore.stripeSubscription).toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('says so plainly when too many payments have been started', async () => {
+      mockDonationStore.stripeIntent = vi.fn(() =>
+        Promise.reject(
+          Object.assign(new Error('API Error'), { response: { status: 429 } })
+        )
+      )
+
+      const wrapper = await createWrapper()
+      await wrapper.find('button[aria-label*="PayPay"]').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('started several payments')
     })
 
     it('does not create an intent at mount when nobody is signed in', async () => {
