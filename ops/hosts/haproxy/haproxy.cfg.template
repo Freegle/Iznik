@@ -100,10 +100,10 @@ frontend https_frontend
   http-request deny deny_status 429 if { sc0_http_req_rate gt 200 } api_host !is_privileged
   http-request deny deny_status 429 if { sc0_http_req_rate gt 200 } shortlink_host !is_privileged
 
-  # The routing server (drive times, catchments) is costly per request and
-  # used by ModTools maps, which make a few calls at a time.
+  # The routing server (drive times, catchments) is costly per request. Only
+  # ModTools maps use it, and one click there can make 16 calls at once.
   http-request track-sc2 src,ipmask(32,64) table per_ip_spatial if spatial_host
-  http-request deny deny_status 429 if spatial_host { sc2_http_req_rate gt 20 }
+  http-request deny deny_status 429 if spatial_host { sc2_http_req_rate gt 60 }
 
   # Photo uploads, signed in or not. Many phones can share one address, so
   # the limits are generous; they stop one client filling the upload disk.
@@ -283,14 +283,14 @@ backend api_server_backend
 
 frontend tusd_frontend
   bind *:8080 ssl crt /etc/haproxy/uploads.ilovefreegle.org.pem alpn h2,http/1.1
-  redirect scheme https if !{ ssl_fc }
-  mode http
-  no option http-buffer-request
-
   # The same per-address limits as uploads on :443, in the same table.
   http-request track-sc2 src,ipmask(32,64) table per_ip_uploads
   http-request deny deny_status 429 if { sc2_http_req_rate gt 50 }
   http-request deny deny_status 429 if { sc2_conn_cur gt 60 }
+
+  redirect scheme https if !{ ssl_fc }
+  mode http
+  no option http-buffer-request
 
   default_backend tusd_backend
 

@@ -42,7 +42,9 @@ Two of those are not just node identity:
 
 ## haproxy — `haproxy/haproxy.cfg.template`
 
-HAProxy 2.4 on the `ha` host, fronting `api.ilovefreegle.org` and others.
+HAProxy 2.4 on the `ha` host, fronting `api.ilovefreegle.org` and others. Before copying a change to
+`ha`, run `haproxy/tests/try-edge.sh --netlify` on a machine with Docker: it runs this file with the
+uploads web server and tusd in throwaway containers and checks the limits they put on clients.
 Validate and reload with:
 
 ```sh
