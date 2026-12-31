@@ -6,3 +6,12 @@ export function initialSearchParams() {
     (typeof window !== 'undefined' && window.__initSearch) || ''
   )
 }
+
+// A path and query without the login key (k). The rest is left exactly as written.
+export function withoutLoginKey(path) {
+  const [start, query] = (path || '').split(/\?(.*)/s)
+  if (!query) return path
+
+  const kept = query.split('&').filter((p) => p.split('=')[0] !== 'k')
+  return start + (kept.length ? '?' + kept.join('&') : '')
+}

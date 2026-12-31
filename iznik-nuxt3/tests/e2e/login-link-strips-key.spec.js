@@ -1,12 +1,13 @@
 // Opening an emailed sign-in link (?u=&k=) still signs the member in, while the key is taken out of
-// the address before any other script on the page can read it. src and utm_* stay, because the
-// reports use them. Checked on a prerendered page and on one that is rendered on request.
+// the address before any other script on the page can read it, and the router does not put it back.
+// src and utm_* stay, because the reports use them. / and /donate are rendered on the server, and
+// /settings in the browser.
 const { test, expect } = require('./fixtures')
 const { timeouts } = require('./config')
 
 const KEY = 'made-up-login-key'
 
-for (const path of ['/', '/settings']) {
+for (const path of ['/', '/settings', '/donate']) {
   test(`a sign-in link on ${path} sends the key and leaves it out of the address`, async ({
     page,
     waitForNuxtPageLoad,
@@ -30,11 +31,8 @@ for (const path of ['/', '/settings']) {
 
     const search = await page.evaluate(() => window.location.search)
     expect(search).not.toContain(KEY)
-    if (path === '/settings') {
-      // The router may tidy a prerendered page's address itself; a rendered one keeps the rest.
-      expect(search).toContain('src=digest')
-      expect(search).toContain('utm_source=mail')
-    }
+    expect(search).toContain('src=digest')
+    expect(search).toContain('utm_source=mail')
     const referrerSeen = await page.evaluate(() => document.location.href)
     expect(referrerSeen).not.toContain(KEY)
   })
