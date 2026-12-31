@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <div data-ux-label="Note">
     <NoticeMessage v-if="savedComment" variant="danger" class="mb-2">
       <div
         v-for="n in 10"

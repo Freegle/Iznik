@@ -1028,19 +1028,29 @@ type PostRequest struct {
 }
 
 // canModifyPost checks if a user can edit/delete a newsfeed post.
-// Allowed: post owner, admin/support, or any group moderator.
+// Allowed: post owner, admin/support, or any group moderator; for a central Alert,
+// the ChitChat Moderation team instead of any group moderator, for both editing and deleting.
 func canModifyPost(myid uint64, nfID uint64) bool {
 	db := database.DBConn
 
-	var ownerID uint64
-	db.Table("newsfeed").Select("userid").Where("id = ?", nfID).Scan(&ownerID)
+	var post struct {
+		Userid uint64
+		Type   string
+	}
+	db.Table("newsfeed").Select("userid, type").Where("id = ?", nfID).Scan(&post)
 
-	if ownerID == myid {
+	if post.Userid == myid {
 		return true
 	}
 
 	if auth.IsAdminOrSupport(myid) {
 		return true
+	}
+
+	// A central Freegle Alert is shown to everyone, so beyond its author only the
+	// ChitChat Moderation team may change or delete it.
+	if post.Type == utils.NEWSFEED_TYPE_ALERT {
+		return auth.IsChitChatMod(myid)
 	}
 
 	var modCount int64
