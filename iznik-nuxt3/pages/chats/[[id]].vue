@@ -66,12 +66,17 @@
                       <b-form-input
                         id="search-bar"
                         v-model="search"
+                        data-label="Search chats"
                         placeholder="Search chats"
                         class="search-input"
                       />
                     </div>
                   </form>
-                  <button class="mark-read-btn" @click="markAllRead">
+                  <button
+                    class="mark-read-btn"
+                    data-label="Mark all read"
+                    @click="markAllRead"
+                  >
                     <v-icon icon="check-double" />
                     <span class="d-none d-sm-inline">Mark all read</span>
                     <b-badge
@@ -107,6 +112,7 @@
                     <b-button
                       variant="link"
                       size="sm"
+                      data-label="Show closed"
                       @click="toggleShowClosed"
                     >
                       <b-badge
@@ -140,6 +146,7 @@
                         chat: true,
                         active: selectedChatId === c?.id,
                       }"
+                      data-label="Chat"
                       @click="onChatClick($event, c.id)"
                     >
                       <ChatListEntry
@@ -161,6 +168,7 @@
                         chat: true,
                         active: selectedChatId === c?.id,
                       }"
+                      data-label="Chat"
                       @click="onChatClick($event, c.id)"
                     >
                       <ChatListEntry
@@ -186,6 +194,7 @@
                       !search && mightBeOldChats && complete && !showingOlder
                     "
                     class="chat-action-btn"
+                    data-label="Older chats"
                     @click="fetchOlder"
                   >
                     <v-icon icon="history" class="action-icon" />
@@ -199,6 +208,7 @@
                       !showClosed
                     "
                     class="chat-action-btn"
+                    data-label="Show or hide all"
                     @click="showHideAll"
                   >
                     <v-icon icon="eye-slash" class="action-icon" />

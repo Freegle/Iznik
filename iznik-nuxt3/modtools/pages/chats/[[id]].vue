@@ -18,12 +18,14 @@
             <div class="d-flex justify-content-between flex-wrap">
               <b-form-input
                 v-model="search"
+                data-label="Search chats"
                 placeholder="Search chats (e.g. 'Joe' or 'mods')"
                 class="flex-shrink-1"
               />
               <b-button
                 class="mt-1 btn-mark-read"
                 variant="white"
+                data-label="Mark all read"
                 @click="markAllRead"
               >
                 <v-icon icon="check" /> Mark all read
@@ -36,6 +38,7 @@
           :id="chat.id"
           :key="'chat-' + chat.id + bump"
           :class="{ active: chat && selectedChatId === parseInt(chat.id) }"
+          data-label="Chat"
           @click="gotoChat(chat.id)"
         />
         <p v-if="!visibleChats || !visibleChats.length" class="ms-2">
@@ -61,6 +64,7 @@
             v-if="search && complete"
             variant="white"
             class="mt-2"
+            data-label="Search old chats"
             @click="searchMore"
           >
             <v-icon v-if="searching" icon="sync" class="text-success fa-spin" />

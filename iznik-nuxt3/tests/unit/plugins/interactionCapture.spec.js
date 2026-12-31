@@ -212,6 +212,33 @@ describe('interactionCapture - extractElementInfo', () => {
         inside('<button data-label="Send">Send it, Jo</button>', 'button').label
       ).toBe('Send')
     })
+
+    it('takes a data-label from a wrapper inside the area', () => {
+      expect(
+        inside(
+          '<div data-label="Send"><button><span>Send it, Jo</span></button></div>',
+          'span'
+        ).label
+      ).toBe('Send')
+    })
+
+    it('does not take a data-label from outside the area', () => {
+      const wrap = document.createElement('div')
+      wrap.innerHTML =
+        '<div data-label="Page"><div data-ux-label="Chat pane"><button>Hi Jo</button></div></div>'
+      document.body.appendChild(wrap)
+      const info = extractElementInfo(wrap.querySelector('button'))
+      wrap.remove()
+      expect(info.label).toBe('Chat pane')
+    })
+
+    it('does not log a link a member pasted into the area', () => {
+      const info = inside(
+        '<a href="https://example.com/jo/private-page?x=1">link</a>',
+        'a'
+      )
+      expect(info.href).toBe(null)
+    })
   })
 
   it('walks up to parent element for non-Element nodes', () => {

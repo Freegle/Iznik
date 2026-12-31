@@ -10,6 +10,7 @@
             v-if="badratings"
             variant="warning"
             class="clickme"
+            data-label="Info"
             @click="showInfo"
           >
             <p>
@@ -28,6 +29,7 @@
             v-else-if="expectedreplies"
             variant="warning"
             class="clickme"
+            data-label="Info"
             @click="showInfo"
           >
             <v-icon icon="exclamation-triangle" />&nbsp;{{ expectedreplies }}
@@ -55,6 +57,7 @@
           variant="warning"
           class="float-end bg-warning"
           title="Hide warnings"
+          data-label="Hide warnings"
           @click="showNotices = false"
         >
           <v-icon icon="times-circle" scale="1.5" />
@@ -144,6 +147,7 @@
             v-b-tooltip="'Promise an item to this member'"
             variant="secondary"
             class="ms-1 me-2"
+            data-label="Promise"
             @click="promise(null)"
           >
             <v-icon icon="handshake" class="fa-fw" />&nbsp;Promise
@@ -152,6 +156,7 @@
             v-b-tooltip="'Send your address'"
             variant="secondary"
             class="me-2"
+            data-label="Send address"
             @click="addressBook"
           >
             <v-icon icon="address-book" class="fa-fw" />&nbsp;Address
@@ -161,6 +166,7 @@
             v-b-tooltip="'Waiting for a reply?  Nudge this member.'"
             variant="secondary"
             class="me-2"
+            data-label="Nudge"
             @click="nudge"
           >
             <v-icon icon="bell" class="fa-fw" />&nbsp;Nudge
@@ -172,13 +178,23 @@
             "
             class="d-inline"
           >
-            <b-button variant="secondary" class="me-2" @click="nudgeTooSoon">
+            <b-button
+              variant="secondary"
+              class="me-2"
+              data-label="Nudge too soon"
+              @click="nudgeTooSoon"
+            >
               <v-icon icon="bell" class="fa-fw" />&nbsp;Nudge
             </b-button>
           </div>
         </span>
         <span v-if="chat && chat.chattype === 'User2Mod'">
-          <b-button v-if="mod" variant="secondary" @click="spamReport">
+          <b-button
+            v-if="mod"
+            variant="secondary"
+            data-label="Spammer"
+            @click="spamReport"
+          >
             <v-icon icon="ban" /> Spammer
           </b-button>
           <external-link
@@ -193,6 +209,7 @@
             v-b-tooltip.hover.top
             title="Ask Support for help"
             variant="secondary"
+            data-label="Refer to support"
             @click="confirmReferToSupport"
           >
             <v-icon icon="question-circle" /> Refer to Support
@@ -202,6 +219,7 @@
             v-b-tooltip.hover.top
             title="Add a note for this member, and optionally alert other groups"
             variant="secondary"
+            data-label="Add a note"
             @click="addAComment"
           >
             <v-icon icon="tag" /> Add note
@@ -216,12 +234,14 @@
           icon-name="angle-double-right"
           done-icon=""
           iconlast
+          data-label="Send"
           @handle="send"
         />
         <b-button
           v-b-tooltip="'Upload a photo'"
           variant="secondary"
           class="float-end"
+          data-label="Photo"
           @click="photoAdd"
         >
           <v-icon icon="camera" />
@@ -232,6 +252,7 @@
         <div
           v-if="chat && chat.chattype === 'User2User' && otheruser"
           class="ms-1 me-2"
+          data-label="Promise"
           @click="promise(null)"
         >
           <v-icon
@@ -246,6 +267,7 @@
           v-if="chat && chat.chattype === 'User2User' && otheruser"
           disabled
           class="me-2"
+          data-label="Send address"
           @click="addressBook"
         >
           <v-icon
@@ -259,6 +281,7 @@
         <div
           v-if="chat && chat.chattype === 'User2Mod' && mod"
           class="me-2"
+          data-label="Spammer"
           @click="spamReport"
         >
           <v-icon
@@ -285,6 +308,7 @@
         <div
           v-if="chat && chat.chattype === 'User2Mod' && mod"
           class="me-2"
+          data-label="Refer to support"
           @click="confirmReferToSupport"
         >
           <v-icon
@@ -298,6 +322,7 @@
         <div
           v-if="chat && chat.chattype === 'User2Mod' && mod"
           class="me-2"
+          data-label="Add a note"
           @click="addAComment"
         >
           <v-icon
@@ -316,6 +341,7 @@
             !tooSoonToNudge
           "
           class="me-2"
+          data-label="Nudge"
           @click="nudge"
         >
           <v-icon
@@ -331,6 +357,7 @@
             chat && chat.chattype === 'User2User' && otheruser && tooSoonToNudge
           "
           class="me-2"
+          data-label="Nudge too soon"
           @click="nudgeTooSoon"
         >
           <v-icon
@@ -341,7 +368,7 @@
           />
           <div class="mobtext text--smallest">Nudge</div>
         </div>
-        <div class="" @click="photoAdd">
+        <div class="" data-label="Photo" @click="photoAdd">
           <v-icon
             scale="2"
             icon="camera"
@@ -358,6 +385,7 @@
           :class="{ shrink: shrink }"
           done-icon=""
           iconlast
+          data-label="Send"
           @handle="send"
         />
       </div>

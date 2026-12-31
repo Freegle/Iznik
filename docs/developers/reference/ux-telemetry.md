@@ -168,7 +168,7 @@ and on clicks:
 
 Anything inside an element marked `data-ux-ignore` (the ModTools UX tab) is skipped: no clicks, scrolls or impressions.
 
-Areas that show what members wrote carry a fixed `data-ux-label`: the chat list and chat pane on the website and in ModTools, the clearance chat, ModTools chat review, support chats and notes, and the address book. Clicks there are still counted, but the label is the area's name, or a `data-label` set on the control in the code, and never the visible text, title or placeholder. Add the attribute to any new area that shows a member's own words.
+Areas that show what members wrote carry a fixed `data-ux-label`: the chat list and chat pane on the website and in ModTools, the clearance chat, ModTools chat review, support chats and notes, and the address book. Clicks there are still counted, but the label is the area's name, or a `data-label` set in the code on the control or a wrapper inside the area (the chat buttons have one each, such as Promise, Send address, Send and Nudge), and never the visible text, title or placeholder. Links clicked there are logged without their address. Add the attribute to any new area that shows a member's own words.
 
 Scroll interactions and `impressions` events are **sampled per session**: a coin flipped once per
 browser session (sessionStorage) at `SAMPLE_RATE = 0.1`. Sampled-out sessions send neither; sent
