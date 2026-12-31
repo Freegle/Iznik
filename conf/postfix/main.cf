@@ -47,11 +47,8 @@ smtpd_tls_security_level = may
 smtpd_tls_loglevel = 1
 
 # Relay restrictions - only accept mail for our domains, whoever connects. Nothing
-# sends mail out through this server (outgoing mail goes through mail-host), so no
-# client is let through to another domain. mynetworks is left as it is on purpose:
-# Docker hands mail from senders that use IPv6 over from its gateway on this
-# network, and permit_mynetworks in the recipient restrictions below is what keeps
-# the SPF check from judging that mail by our own gateway's address.
+# sends mail out through this server: outgoing mail goes through mail-host.
+# mynetworks stays as it is, because the recipient restrictions below use it.
 smtpd_relay_restrictions = reject_unauth_destination
 
 # SPF verification on incoming mail
