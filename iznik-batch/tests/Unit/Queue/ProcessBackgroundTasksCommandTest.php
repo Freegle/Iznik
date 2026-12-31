@@ -3193,7 +3193,8 @@ class ProcessBackgroundTasksCommandTest extends TestCase
 
         $this->artisan('queue:background-tasks', ['--max-iterations' => 1, '--sleep' => 0])->assertSuccessful();
 
-        [$lat, $lng] = \App\Support\LocationBlur::point($poster->id, 52.5, -1.8);
+        // Rounded as the API rounds the point it shows.
+        [$lat, $lng] = array_map(fn ($v) => round($v, 3), \App\Support\LocationBlur::point($poster->id, 52.5, -1.8));
         $this->assertNotEquals([52.5, -1.8], [$lat, $lng]);
         \Illuminate\Support\Facades\Http::assertSent(function ($request) use ($lat, $lng) {
             return str_contains($request->url(), '/freegle/post/create')

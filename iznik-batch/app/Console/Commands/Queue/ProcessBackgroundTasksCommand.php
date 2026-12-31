@@ -1978,8 +1978,12 @@ class ProcessBackgroundTasksCommand extends Command
 
         $body = $msg->textbody ?: 'No description';
 
-        // The partners get the point the site shows everyone else, not the poster's own.
-        [$lat, $lng] = LocationBlur::point((int) $msg->fromuser, (float) $msg->lat, (float) $msg->lng);
+        // The partners get the point the site shows everyone else, not the poster's own,
+        // rounded to 3 decimals as the API rounds it.
+        [$lat, $lng] = array_map(
+            fn ($v) => round($v, 3),
+            LocationBlur::point((int) $msg->fromuser, (float) $msg->lat, (float) $msg->lng)
+        );
 
         return [
             'id' => $msgId,
