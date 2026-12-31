@@ -586,14 +586,15 @@ class VolunteeringDigestCommandTest extends TestCase
         });
     }
 
-    public function test_photo_thumb_from_externalmods_url(): void
+    public function test_address_in_photo_settings_is_not_used(): void
     {
+        // The photo shown is always the one moderators saw, never an address kept in its settings.
         Mail::fake();
 
         $group = $this->createTestGroup();
         $volId = $this->createVolunteering($group->id);
 
-        DB::table('volunteering_images')->insert([
+        $photoId = DB::table('volunteering_images')->insertGetId([
             'opportunityid' => $volId,
             'contenttype' => 'image/jpeg',
             'externaluid' => null,
@@ -607,8 +608,9 @@ class VolunteeringDigestCommandTest extends TestCase
             ->expectsOutputToContain('Sent 1 email(s)')
             ->assertExitCode(0);
 
-        Mail::assertSent(VolunteeringDigestMail::class, function (VolunteeringDigestMail $mail) {
-            return $mail->volunteerings[0]['photo_thumb'] === 'https://cdn.example.com/image.jpg';
+        $expected = config('freegle.images.domain') . "/toimg_{$photoId}.jpg";
+        Mail::assertSent(VolunteeringDigestMail::class, function (VolunteeringDigestMail $mail) use ($expected) {
+            return $mail->volunteerings[0]['photo_thumb'] === $expected;
         });
     }
 }

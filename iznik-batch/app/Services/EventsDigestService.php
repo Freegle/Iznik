@@ -221,19 +221,14 @@ class EventsDigestService
                 ? Carbon::parse($event->end)->setTimezone('Europe/London')->format('g:ia')
                 : null;
 
-            // Build a working image URL. The previous fallback pointed at
-            // {userSite}/communityevent/{id}/image/{imgid}, which is not a real route
-            // on the user site and 404s in every client. Mirror how volunteering (and
-            // V1) serve images: an externally-hosted URL as-is; a TUS upload through
-            // the delivery/resize proxy; otherwise the image domain's community-event
-            // thumbnail route (cimg_/tcimg_ -> /api/image?id=X&communityevent=1).
+            // Build the image URL from the photo itself, as the site does: a TUS upload
+            // through the delivery/resize proxy, otherwise the image domain's
+            // community-event thumbnail route (cimg_/tcimg_ -> /api/image?id=X&communityevent=1).
+            // An address in the photo's settings is never used: moderators did not see it.
             $imageUrl = null;
             if ($images->has($event->id)) {
                 $img = $images->get($event->id);
-                $mods = $img->externalmods ? json_decode($img->externalmods, true) : [];
-                if (!empty($mods['url'])) {
-                    $imageUrl = $mods['url'];
-                } elseif ($img->externaluid
+                if ($img->externaluid
                     && ($p = strpos($img->externaluid, 'freegletusd-')) !== false) {
                     $fileId = substr($img->externaluid, $p + strlen('freegletusd-'));
                     $source = $tusUploader . '/' . $fileId;
