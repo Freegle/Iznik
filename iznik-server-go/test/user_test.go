@@ -245,6 +245,7 @@ func TestInventNameForBlankUser(t *testing.T) {
 			assert.NotEqual(t, "A freegler", u.Displayname)
 			assert.NotEmpty(t, u.Displayname)
 			assert.NotContains(t, u.Displayname, localPart, "a made-up name must not come from the email address")
+			assert.Regexp(t, "^[A-Z][a-z]+$", u.Displayname, "it is written like a name")
 
 			// Verify the invented name was stored in the DB and marked as made up.
 			var stored struct {

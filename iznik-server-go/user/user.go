@@ -523,7 +523,7 @@ func InventName(db *gorm.DB, id uint64) string {
 	name := ""
 	for i := 0; i < inventNameAttempts; i++ {
 		if candidate := utils.GenerateName(); usableInventedName(candidate) {
-			name = candidate
+			name = strings.ToUpper(candidate[:1]) + candidate[1:]
 			break
 		}
 	}
