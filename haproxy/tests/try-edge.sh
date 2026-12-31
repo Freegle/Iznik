@@ -31,7 +31,7 @@ sleep 4
 is "the live host's template is the same file" "$(diff <(tr -d '\r' < "$ROOT/haproxy/haproxy.cfg") <(tr -d '\r' < "$ROOT/ops/hosts/haproxy/haproxy.cfg.template") | grep '^>' | grep -v __)" ""
 is "haproxy.cfg loads without a warning" "$(docker exec $NET-hap haproxy -c -f /etc/haproxy/haproxy.cfg 2>&1 | grep -vE 'NOTICE|^$' | tr '\n' ' ')" "Configuration file is valid "
 
-R=(); for h in uploads.ilovefreegle.org api.ilovefreegle.org spatial.ilovefreegle.org freegle.in modtools.org; do R+=(--resolve "$h:443:$HAP"); done
+R=(); for h in uploads.ilovefreegle.org api.ilovefreegle.org spatial.ilovefreegle.org freegle.in modtools.org; do R+=(--resolve "$h:443:$HAP"); done; R+=(--resolve "uploads.ilovefreegle.org:8080:$HAP")
 get() { curl -sk -m 15 "${R[@]}" -o "$W/out" -w '%{http_code}' "$@"; }
 TUSH=(-H 'Tus-Resumable: 1.0.0'); U=https://uploads.ilovefreegle.org
 F=$(curl -sk -m 15 "${R[@]}" -D - -o /dev/null -X POST "${TUSH[@]}" -H 'Upload-Length: 11' $U/ | tr -d '\r' | sed -n 's/^[Ll]ocation: //p')
@@ -43,9 +43,12 @@ is "an upload over 50 MB is refused" "$(get -X POST "${TUSH[@]}" -H 'Upload-Leng
 is "an upload just under 50 MB is not" "$(get -X POST "${TUSH[@]}" -H 'Upload-Length: 52000000' $U/)" 201
 
 # How many of a burst of requests are refused.
-burst() { seq 1 "$2" | xargs -P "$2" -I{} curl -sk -m 15 "${R[@]}" -o /dev/null -w '%{http_code}\n' "$1" | grep -c '^429$'; sleep 2; }
-is "40 upload requests at once are let through" "$(burst $U/ 40)" 0
-is "150 upload requests at once are not all let through" "$(burst $U/ 150)" "[1-9]*"
+burst() { seq 1 "$2" | xargs -P "$2" -I{} curl -sk -m 15 "${R[@]}" -o /dev/null -w '%{http_code}\n' "${@:3}" "$1" | grep -c '^429$'; sleep 2; }
+UP=(-X POST "${TUSH[@]}" -H 'Upload-Length: 11')
+is "40 upload requests at once are let through" "$(burst $U/ 40 "${UP[@]}")" 0
+is "150 upload requests at once are not all let through" "$(burst $U/ 150 "${UP[@]}")" "[1-9]*"
+is "200 photo fetches at once are let through" "$(burst "$F" 200)" 0
+is "and on :8080, where the image cache fetches them" "$(burst "${F/.org\//.org:8080/}" 200)" 0
 is "40 drive time requests at once are let through" "$(burst https://spatial.ilovefreegle.org/ 40)" 0
 is "200 drive time requests at once are not all let through" "$(burst https://spatial.ilovefreegle.org/ 200)" "[1-9]*"
 
