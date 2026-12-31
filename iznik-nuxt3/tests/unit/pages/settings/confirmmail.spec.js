@@ -22,12 +22,21 @@ vi.mock('~/composables/useBuildHead', () => ({
   buildHead: () => ({}),
 }))
 
-const meState = vi.hoisted(() => ({ emails: undefined }))
+const meState = vi.hoisted(() => ({
+  emails: undefined,
+  signedOut: false,
+  me: null,
+}))
 
 vi.mock('~/composables/useMe', () => ({
-  useMe: () => ({
-    me: ref({ id: 1, email: 'freegler@example.com', emails: meState.emails }),
-  }),
+  useMe: () => {
+    meState.me = ref(
+      meState.signedOut
+        ? null
+        : { id: 1, email: 'freegler@example.com', emails: meState.emails }
+    )
+    return { me: meState.me }
+  },
 }))
 
 function mountPage() {
@@ -59,6 +68,7 @@ describe('pages/settings/confirmmail/[key].vue', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     meState.emails = undefined
+    meState.signedOut = false
     globalThis.__mockAuthStore = {
       user: { id: 1, email: 'freegler@example.com' },
       saveAndGet: vi.fn().mockResolvedValue({}),
@@ -193,5 +203,49 @@ describe('pages/settings/confirmmail/[key].vue', () => {
     )
     expect(wrapper.text()).not.toContain('Verification Succeeded')
     expect(wrapper.text()).not.toContain('all confirmed')
+  })
+
+  it('asks somebody who is not signed in to sign in, then confirms straight away', async () => {
+    meState.signedOut = true
+    globalThis.__mockAuthStore.user = null
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    // Nothing is tried until they sign in, and the sign-in box says why, without naming anybody.
+    expect(globalThis.__mockAuthStore.saveAndGet).not.toHaveBeenCalled()
+    expect(globalThis.__mockAuthStore.loginReason).toBe(
+      'To confirm this email address, sign in to the account you added it to.'
+    )
+    expect(wrapper.text()).not.toContain('Verification Failed')
+
+    // They sign in: the address is confirmed without opening the email again.
+    meState.me.value = { id: 1, email: 'freegler@example.com' }
+    await flushPromises()
+
+    expect(globalThis.__mockAuthStore.saveAndGet).toHaveBeenCalledTimes(1)
+    expect(globalThis.__mockAuthStore.saveAndGet).toHaveBeenCalledWith({
+      key: 'made-up-key',
+    })
+    expect(globalThis.__mockAuthStore.loginReason).toBe(null)
+    expect(wrapper.text()).toContain('Verification Succeeded')
+  })
+
+  it('tells somebody signed in to a different account what to do, not an error', async () => {
+    const refused = new Error('Request failed with status code 403')
+    refused.response = {
+      status: 403,
+      data: {
+        message:
+          "A different Freegle account asked for this link. If that account is yours too, sign in to it and click the link again. If it isn't, you can ignore the email.",
+      },
+    }
+    globalThis.__mockAuthStore.saveAndGet = vi.fn().mockRejectedValue(refused)
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('A different Freegle account asked')
+    expect(wrapper.find('.resend-email').exists()).toBe(false)
   })
 })

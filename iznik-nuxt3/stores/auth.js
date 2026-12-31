@@ -73,6 +73,8 @@ export const useAuthStore = defineStore('auth', {
     // only accepts that the browser was signed in to an account if we send this back.
     signInProofs: {},
     loginType: null,
+    // A page that needs somebody to sign in can say why here, and the sign-in box shows it. Not persisted.
+    loginReason: null,
     loginCount: 0,
     work: {}, // ModTools: moderator work counts
     discourse: {}, // ModTools: Discourse integration

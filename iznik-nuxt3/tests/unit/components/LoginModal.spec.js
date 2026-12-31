@@ -27,6 +27,7 @@ const {
   mockFetchUser,
   mockLoggedInEver,
   mockLoginType,
+  mockLoginReason,
   mockForceLogin,
   mockMarketingConsentTicked,
   mockSetMarketingConsentTicked,
@@ -48,6 +49,7 @@ const {
     mockFetchUser: vi.fn().mockResolvedValue(),
     mockLoggedInEver: { value: false },
     mockLoginType: { value: null },
+    mockLoginReason: { value: null },
     mockForceLogin: { value: false },
     mockMarketingConsentTicked: { value: false },
     mockSetMarketingConsentTicked: vi.fn(),
@@ -87,6 +89,9 @@ vi.mock('~/stores/auth', () => ({
     },
     get loginType() {
       return mockLoginType.value
+    },
+    get loginReason() {
+      return mockLoginReason.value
     },
     set loginType(val) {
       mockLoginType.value = val
@@ -150,6 +155,7 @@ vi.mock('pinia', async (importOriginal) => {
     storeToRefs: (store) => ({
       loggedInEver: ref(store.loggedInEver),
       loginType: ref(store.loginType),
+      loginReason: ref(store.loginReason),
       forceLogin: ref(store.forceLogin),
     }),
   }
@@ -258,6 +264,7 @@ describe('LoginModal', () => {
     mockFetchUser.mockResolvedValue()
     mockLoggedInEver.value = false
     mockLoginType.value = null
+    mockLoginReason.value = null
     mockForceLogin.value = false
     mockMarketingConsentTicked.value = false
     mockAppOutOfDate.value = false
@@ -1246,6 +1253,19 @@ describe('LoginModal', () => {
       await flushPromises()
 
       expect(wrapper.text()).toContain('Continue with Google')
+    })
+  })
+
+  describe('why sign-in is needed', () => {
+    it('shows the reason a page gives', async () => {
+      mockLoginReason.value =
+        'To confirm this email address, sign in to the account you added it to.'
+      mockForceLogin.value = true
+      const wrapper = createWrapper()
+      await flushPromises()
+      expect(wrapper.text()).toContain(
+        'To confirm this email address, sign in to the account you added it to.'
+      )
     })
   })
 

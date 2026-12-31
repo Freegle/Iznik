@@ -36,9 +36,11 @@ class ConfirmAddressTest extends TestCase
         $this->assertStringContainsString('/settings/confirmmail/' . $this->keyFor($address), $mail->confirmUrl);
         $this->assertSame('Please verify your email', $mail->envelope()->subject);
 
-        // An address nobody has can be confirmed on another device, so the link signs them in.
-        $this->assertSame((string) $member->id, $this->query($mail)['u'] ?? null);
-        $this->assertNotEmpty($this->query($mail)['k'] ?? null);
+        // The link signs nobody in: whoever opens it where nobody is signed in is asked to sign in first.
+        $this->assertArrayNotHasKey('u', $this->query($mail));
+        $this->assertArrayNotHasKey('k', $this->query($mail));
+        $this->assertSame('changeemail', $this->query($mail)['src'] ?? null);
+        $this->assertStringContainsString('sign in', $this->bodyOf($mail));
     }
 
     public function test_a_link_that_can_join_two_accounts_says_so_and_signs_nobody_in(): void

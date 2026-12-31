@@ -1549,12 +1549,9 @@ class ProcessBackgroundTasksCommand extends Command
             }
         }
 
-        // The link signs the member in, so that it works on another device. Not when another account has
-        // the address: whoever reads the email may be the member with that account, and confirming
-        // needs the member who asked to be signed in already.
-        $confirmUrl = config('freegle.sites.user') . '/settings/confirmmail/' . urlencode($key)
-            . ($onAnotherAccount ? '?' : "?u={$userId}&k={$user->getUserKey()}&")
-            . 'src=changeemail';
+        // The link signs nobody in: an address can be mistyped, and then a stranger reads the email. The
+        // confirm page asks whoever opens it to sign in first, and confirms the address straight after.
+        $confirmUrl = config('freegle.sites.user') . '/settings/confirmmail/' . urlencode($key) . '?src=changeemail';
 
         $mail = new VerifyEmailMail(
             userId: $userId,

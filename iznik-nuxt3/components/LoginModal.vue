@@ -45,6 +45,9 @@
         </span>
       </div>
     </template>
+    <p v-if="loginReason" class="text-center mb-2">
+      {{ loginReason }}
+    </p>
     <p v-if="loginType" class="text-center text-muted small mb-2">
       You usually use {{ loginType }}
     </p>
@@ -362,7 +365,7 @@ const googleLoginButton = ref(null)
 
 // Store refs
 const { loggedInEver } = storeToRefs(authStore)
-const { loginType, forceLogin } = storeToRefs(authStore)
+const { loginType, forceLogin, loginReason } = storeToRefs(authStore)
 
 // Computed
 const clientId = computed(() => {

@@ -113,7 +113,7 @@
   </client-only>
 </template>
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, watch, onBeforeUnmount } from 'vue'
 import { useAuthStore } from '~/stores/auth'
 import { buildHead } from '~/composables/useBuildHead'
 import { useMe } from '~/composables/useMe'
@@ -172,7 +172,7 @@ const resend = async () => {
   }
 }
 
-onMounted(async () => {
+const confirm = async () => {
   email.value = me.value?.email
 
   try {
@@ -203,5 +203,31 @@ onMounted(async () => {
 
     failed.value = true
   }
+}
+
+// The link signs nobody in, so somebody who is not signed in is asked to, and the address is
+// confirmed as soon as they are. The sign-in box says why, without naming the account or address.
+let started = false
+watch(
+  me,
+  (now) => {
+    if (import.meta.server) {
+      return
+    }
+
+    if (!now) {
+      authStore.loginReason =
+        'To confirm this email address, sign in to the account you added it to.'
+    } else if (!started) {
+      started = true
+      authStore.loginReason = null
+      confirm()
+    }
+  },
+  { immediate: true }
+)
+
+onBeforeUnmount(() => {
+  authStore.loginReason = null
 })
 </script>

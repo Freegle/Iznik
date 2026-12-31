@@ -130,7 +130,9 @@ community statistics and so you always have a record of what you gave or receive
 ## Account and privacy
 
 - **Change your email or password**, add a second email, or update your home postcode
-  under Account settings. We email a new address a link to confirm it. The link works for 7 days.
+  under Account settings. We email a new address a link to confirm it. The link works for 7 days. If you open it
+  where you are not signed in, we ask you to sign in to the account you added the address to, and
+  then confirm it straight away.
   If it is out of date, add the address again and we will send a new one. If Freegle cannot
   deliver to your email (it is "bouncing") you will see a warning and can fix it here. A
   TrashNothing address (one ending
