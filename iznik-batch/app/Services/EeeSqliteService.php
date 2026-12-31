@@ -507,6 +507,19 @@ class EeeSqliteService
         return $stmt->fetchAll(\PDO::FETCH_COLUMN);
     }
 
+    /** Removes these messages from every item type's sample. Returns the number of rows removed. */
+    public function deleteSamplesForMessages(array $messageids): int
+    {
+        $removed = 0;
+        foreach (array_chunk(array_values($messageids), 500) as $chunk) {
+            $marks = implode(',', array_fill(0, count($chunk), '?'));
+            $stmt  = $this->getPdo()->prepare("DELETE FROM eee_item_type_samples WHERE messageid IN ($marks)");
+            $stmt->execute($chunk);
+            $removed += $stmt->rowCount();
+        }
+        return $removed;
+    }
+
     /**
      * Returns messageids that have been classified by at least one model but not all of $models.
      * Used by eee:compare-models to find gaps.

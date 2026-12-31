@@ -148,16 +148,9 @@ yesterday-api:
 - Maintains security (session expires after 24 hours)
 - Works across multiple tabs/windows
 
-**IP Detection:**
-```javascript
-function getClientIP(req) {
-    return req.headers['x-forwarded-for']?.split(',')[0].trim() ||
-           req.headers['x-real-ip'] ||
-           req.connection.remoteAddress;
-}
-```
-
-Traefik sets `X-Forwarded-For` header with real client IP.
+**IP Detection:** `getClientIP` in `2fa-gateway/server.js` takes the last `X-Forwarded-For` entry, the one
+Traefik adds from the connection it received. Earlier entries come from the client and are ignored, so the
+whitelist, the internal Docker check and the login limit all use an address the client cannot choose.
 
 **Changes come only from our own pages.** Because we know a visitor by their IP address, a request that
 another website makes their browser send would look like theirs. The gateway refuses anything but a read

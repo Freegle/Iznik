@@ -569,8 +569,7 @@
 
 <script setup>
 import { ref, computed, nextTick, onMounted, watch } from 'vue'
-import { marked } from 'marked'
-import DOMPurify from 'isomorphic-dompurify'
+import { renderAIMarkdown } from '~/modtools/composables/useAIMarkdown'
 import { useUserStore } from '~/stores/user'
 import { useAuthStore } from '~/stores/auth'
 import ModSupportScreenshotStrip from '~/modtools/components/ModSupportScreenshotStrip.vue'
@@ -1163,7 +1162,7 @@ function openReferral() {
 // Hand the whole investigation to the geeks by email.
 //
 // The message bodies are sent as the HTML this component already rendered -
-// the same DOMPurify.sanitize(marked(...)) output that is on screen - so the
+// the same renderAIMarkdown() output that is on screen - so the
 // email is a faithful copy of what the volunteer was looking at rather than a
 // second, subtly different rendering. The server strips active content again
 // before it goes anywhere near an inbox.
@@ -1232,10 +1231,8 @@ async function sendReferral() {
 function formatMessageContent(msg) {
   if (!msg.content) return ''
   // The answer is Claude's markdown, but it can quote member-supplied data
-  // (chat text, display names, post bodies) verbatim. Sanitise the rendered
-  // HTML so a member cannot plant <script>/<img onerror> to run in a support
-  // volunteer's browser and steal their JWT.
-  return DOMPurify.sanitize(marked(msg.content))
+  // (chat text, display names, post bodies) verbatim, so it is sanitised.
+  return renderAIMarkdown(msg.content)
 }
 
 function formatTokenCounts(usage) {

@@ -61,7 +61,13 @@ function escapeHtml(s) {
  * the primary sanitiser and must not be treated as one.
  */
 function stripUnsafeHtml(html) {
-  return String(html || '')
+  // MJML tags first: message HTML sits inside an mj-text, and a closing tag there would let the rest be read as MJML.
+  let s = String(html || '')
+  for (let before = null; before !== s; ) {
+    before = s
+    s = s.replace(/<\s*\/?\s*mj-[^>]*>/gi, '')
+  }
+  return s
     .replace(/<\s*(script|style|iframe|object|embed|link|meta|base)\b[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
     .replace(/<\s*(script|style|iframe|object|embed|link|meta|base)\b[^>]*\/?\s*>/gi, '')
     .replace(/\son[a-z]+\s*=\s*"[^"]*"/gi, '')

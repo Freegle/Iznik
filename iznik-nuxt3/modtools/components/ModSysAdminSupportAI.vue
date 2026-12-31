@@ -161,8 +161,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { marked } from 'marked'
-import DOMPurify from 'isomorphic-dompurify'
+import { renderAIMarkdown } from '~/modtools/composables/useAIMarkdown'
 import api from '~/api'
 import { timeago } from '~/composables/useTimeFormat'
 
@@ -240,7 +239,7 @@ function parseSteps(transcript) {
 // The answer is markdown that can quote member-supplied text, so sanitise it
 // as the helper itself does.
 function renderMarkdown(text) {
-  return DOMPurify.sanitize(marked(text || ''))
+  return renderAIMarkdown(text)
 }
 
 // 'FirstPass' reads as 'First pass'.

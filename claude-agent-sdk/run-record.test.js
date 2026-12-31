@@ -137,7 +137,8 @@ test('recordRun posts the run with the volunteer JWT and returns its id', async 
   }
   const id = await recordRun({ apiUrl: 'http://api', jwt: 'a b', run: { query: 'q' }, fetchImpl })
   assert.strictEqual(id, 42)
-  assert.strictEqual(seen.url, 'http://api/api/supportai/runs?jwt=a%20b')
+  assert.strictEqual(seen.url, 'http://api/api/supportai/runs')
+  assert.strictEqual(seen.opts.headers.Authorization, 'a b')
   assert.strictEqual(seen.opts.method, 'POST')
   assert.deepStrictEqual(JSON.parse(seen.opts.body), { query: 'q' })
 })

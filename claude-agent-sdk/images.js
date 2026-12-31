@@ -3,11 +3,13 @@
 /**
  * Screenshots a support volunteer attaches to a question or a referral.
  *
- * No requires, so CI's bare `node --test` can load it. The browser sends each
+ * Only local, built-in-only requires, so CI's bare `node --test` can load it. The browser sends each
  * picture as {name, mime, data} with `data` base64 (no data: prefix), already
  * scaled down. Nothing here trusts that: the type, the size and the base64 are
  * all checked again before a picture goes to the model or into an email.
  */
+
+const { breakAts } = require('./agent-options')
 
 const MAX_IMAGES = 5
 const MAX_REFERRAL_IMAGES = 10
@@ -96,7 +98,8 @@ function promptContent(text, images) {
  * The prompt for query(): a plain string when there are no pictures, otherwise
  * a one-message stream, which is the only form the SDK accepts images in.
  */
-function buildPrompt(text, images, sessionId) {
+function buildPrompt(rawText, images, sessionId) {
+  const text = breakAts(rawText)
   if (!images || !images.length) return text
   return (async function* () {
     yield {
