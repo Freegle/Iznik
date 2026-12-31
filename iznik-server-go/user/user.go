@@ -3457,10 +3457,11 @@ func OwnersOutOfReach(myid uint64, ids []uint64) []uint64 {
 		return out
 	}
 
-	database.DBConn.Raw("SELECT DISTINCT theirs.userid FROM memberships theirs "+
-		"WHERE theirs.userid IN ? AND theirs.role = ? "+
-		"AND NOT EXISTS (SELECT 1 FROM memberships mine WHERE mine.userid = ? AND mine.groupid = theirs.groupid AND mine.role = ?)",
-		ids, utils.ROLE_OWNER, myid, utils.ROLE_OWNER).Scan(&out)
+	database.DBConn.Table("memberships theirs").Distinct("theirs.userid").
+		Where("theirs.userid IN ? AND theirs.role = ?", ids, utils.ROLE_OWNER).
+		Where("NOT EXISTS (SELECT 1 FROM memberships mine WHERE mine.userid = ? AND mine.groupid = theirs.groupid AND mine.role = ?)",
+			myid, utils.ROLE_OWNER).
+		Pluck("theirs.userid", &out)
 	return out
 }
 

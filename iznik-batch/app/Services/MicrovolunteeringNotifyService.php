@@ -370,22 +370,17 @@ class MicrovolunteeringNotifyService
 
         $held = [];
         foreach (array_chunk($ids, 1000) as $chunk) {
-            $placeholders = implode(',', array_fill(0, count($chunk), '?'));
+            $msgids = DB::table('messages_groups')
+                ->whereIn('msgid', $chunk)
+                ->groupBy('msgid')
+                // keep-raw: a HAVING on aggregates of a comparison and a JSON function, which the builder has no form for.
+                ->havingRaw("SUM(collection = 'Approved') = 0")
+                // keep-raw: as above.
+                ->havingRaw("SUM(CASE WHEN JSON_VALID(contentcheck_reasons) THEN JSON_CONTAINS(contentcheck_reasons, ?) ELSE 0 END) > 0", ['{"category":"safeguarding"}'])
+                ->pluck('msgid');
 
-            $rows = DB::select(
-                "SELECT msgid
-                 FROM messages_groups
-                 WHERE msgid IN ($placeholders)
-                 GROUP BY msgid
-                 HAVING SUM(collection = 'Approved') = 0
-                    AND SUM(CASE WHEN JSON_VALID(contentcheck_reasons)
-                                 THEN JSON_CONTAINS(contentcheck_reasons, '{\"category\":\"safeguarding\"}')
-                                 ELSE 0 END) > 0",
-                $chunk
-            );
-
-            foreach ($rows as $row) {
-                $held[(int) $row->msgid] = true;
+            foreach ($msgids as $msgid) {
+                $held[(int) $msgid] = true;
             }
         }
 
