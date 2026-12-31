@@ -29,7 +29,6 @@ before every upload):
 cd iznik-batch && php artisan eee:purge-hidden-samples
 ```
 
-
 ```bash
 fly ssh console -C "ls /data"   # should be empty
 
