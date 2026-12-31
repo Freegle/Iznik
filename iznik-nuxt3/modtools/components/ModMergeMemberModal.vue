@@ -174,10 +174,17 @@ async function merge() {
 
     merged.value = true
   } catch (e) {
-    error.value = e.message
-    const statuspos = e.message.indexOf('status:')
-    if (statuspos !== -1) {
-      error.value = e.message.substring(statuspos)
+    // A refusal says who can do it: show that sentence when there is one.
+    const said = e?.response?.data?.message
+
+    if (said) {
+      error.value = said
+    } else {
+      error.value = e.message
+      const statuspos = e.message.indexOf('status:')
+      if (statuspos !== -1) {
+        error.value = e.message.substring(statuspos)
+      }
     }
   }
 }

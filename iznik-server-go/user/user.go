@@ -349,9 +349,8 @@ func GetUser(c *fiber.Ctx) error {
 
 			// Mod-or-above callers (Moderator/Support/Admin systemrole) get
 			// tnuserid/ljuserid restored even when not a mod of a shared group
-			// with the target. authMiddleware sets c.Locals("userRole") only
-			// AFTER c.Next() (so it can overlap the auth query with the handler
-			// via goroutine), so we have to check the caller's role here.
+			// with the target. authMiddleware only knows the caller's role AFTER
+			// c.Next() (its query overlaps the handler), so we look it up here.
 			// Skip the systemrole lookup when there's nothing to restore or
 			// when this is a self-fetch (hideSensitiveFields didn't strip).
 			if (tnuserid != nil || ljuserid != nil) && myid > 0 && myid != id && auth.IsSystemMod(myid) {
@@ -508,35 +507,23 @@ const inventNameAttempts = 10
 // "A freegler". So storing a suspicious name is a one-way trap — the user
 // displays as "A freegler" forever and we never invent again.
 //
-// Both sources can produce one. Role addresses (info@, support@, admin@) are
-// common, and a trigram-generated word lands on an authority word like "team"
-// or "update" often enough to have failed CI.
+// A trigram-generated word lands on an authority word like "team" or "update"
+// often enough to have failed CI.
 func usableInventedName(name string) bool {
 	return name != "" && name != "A freegler" && !isSuspiciousName(name)
 }
 
-// InventName derives a display name from the user's email address and stores it
-// as the user's fullname. Returns the invented name, or "A freegler"
-// if no usable email is found.
+// InventName makes up a display name for someone who gave none and stores it
+// as their fullname. The name comes from GenerateName only, never from an email
+// address, because everyone can see it. Returns "A freegler" if no usable name
+// comes up.
 func InventName(db *gorm.DB, id uint64) string {
-	// Try the email local part first (V1 parity: use real email when it's clean).
-	var email string
-	db.Table("users_emails").Select("email").Where("userid = ?", id).Order("preferred DESC, id ASC").Limit(1).Scan(&email)
-
-	var name string
-	if at := strings.Index(email, "@"); at > 0 {
-		name = utils.TidyName(email[:at])
-	}
-
-	// Fall back to a trigram-generated name when the email local part is
-	// unusable, retrying until we get one we can actually keep.
-	if !usableInventedName(name) {
-		name = ""
-		for i := 0; i < inventNameAttempts; i++ {
-			if candidate := utils.GenerateName(); usableInventedName(candidate) {
-				name = candidate
-				break
-			}
+	// Retry until we get a name we can actually keep.
+	name := ""
+	for i := 0; i < inventNameAttempts; i++ {
+		if candidate := utils.GenerateName(); usableInventedName(candidate) {
+			name = strings.ToUpper(candidate[:1]) + candidate[1:]
+			break
 		}
 	}
 
@@ -3421,12 +3408,17 @@ func MayMergeAccounts(myid, id1, id2 uint64) bool {
 }
 
 // MayStartMerge reports whether myid may merge the two accounts, or offer to, and if not, what to do
-// instead. It is MayMergeAccounts, and below Support neither account may be the caller's own: confirming
+// instead. It is MayMergeAccounts; an account that owns a community needs an owner of it (OwnersOutOfReach);
+// and below Support neither account may be the caller's own: confirming
 // its address is how somebody shows that a second account is theirs. An offer is no different, because it
 // goes through on one yes when the other account has not answered within a week.
 func MayStartMerge(myid, id1, id2 uint64) (bool, string) {
 	if !MayMergeAccounts(myid, id1, id2) {
 		return false, MayNotMergeMessage(myid)
+	}
+
+	if len(OwnersOutOfReach(myid, []uint64{id1, id2})) > 0 {
+		return false, MsgOnlyOwnersMergeOwners
 	}
 
 	if (id1 == myid || id2 == myid) && !auth.IsAdminOrSupport(myid) {
@@ -3435,6 +3427,29 @@ func MayStartMerge(myid, id1, id2 uint64) (bool, string) {
 	}
 
 	return true, ""
+}
+
+// MsgOnlyOwnersMergeOwners is the refusal when one of the accounts is an owner of a community that the
+// person merging does not own.
+const MsgOnlyOwnersMergeOwners = "One of these accounts is an owner of a community. Only an owner of that " +
+	"community, Support or Admin can merge it."
+
+// OwnersOutOfReach returns those of ids that are an Owner of a community that myid is not an Owner of.
+// Only owners act on owners, as for changing, removing or banning one, so such an account may only be
+// merged, or offered a merge, by an owner of each community it owns, Support or Admin. Support and Admin
+// get none back.
+func OwnersOutOfReach(myid uint64, ids []uint64) []uint64 {
+	out := []uint64{}
+	if len(ids) == 0 || auth.IsAdminOrSupport(myid) {
+		return out
+	}
+
+	database.DBConn.Table("memberships theirs").Distinct("theirs.userid").
+		Where("theirs.userid IN ? AND theirs.role = ?", ids, utils.ROLE_OWNER).
+		Where("NOT EXISTS (SELECT 1 FROM memberships mine WHERE mine.userid = ? AND mine.groupid = theirs.groupid AND mine.role = ?)",
+			myid, utils.ROLE_OWNER).
+		Pluck("theirs.userid", &out)
+	return out
 }
 
 // MayNotMergeMessage is the refusal when MayMergeAccounts says no. It says what the rule is and who can

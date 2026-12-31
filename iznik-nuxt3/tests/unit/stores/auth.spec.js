@@ -1094,6 +1094,31 @@ describe('auth store', () => {
     })
   })
 
+  describe('logout sends the push token of this phone', () => {
+    afterEach(() => {
+      mockMobileStore.isApp = false
+      mockMobileStore.mobilePushId = null
+    })
+
+    it('sends the token from the app, so this phone stops getting the notifications', async () => {
+      mockMobileStore.isApp = true
+      mockMobileStore.mobilePushId = 'phone-token'
+
+      await store.logout()
+
+      expect(mockLogout).toHaveBeenCalledWith('phone-token')
+    })
+
+    it('sends no token from a browser', async () => {
+      mockMobileStore.isApp = false
+      mockMobileStore.mobilePushId = 'phone-token'
+
+      await store.logout()
+
+      expect(mockLogout).toHaveBeenCalledWith(null)
+    })
+  })
+
   describe('logout with mobile app social-login cleanup', () => {
     it.each([
       ['Facebook and Google logout both succeed', true, true],

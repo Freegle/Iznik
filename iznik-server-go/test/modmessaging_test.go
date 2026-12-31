@@ -209,8 +209,8 @@ func TestReportsRemoveAnUnaddressedPostAtQuorumInsteadOfPendingIt(t *testing.T) 
 	db := database.DBConn
 	group := CreateTestGroup(t, prefix)
 	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	first := CreateTestUser(t, prefix+"_r1", utils.SYSTEMROLE_USER)
-	second := CreateTestUser(t, prefix+"_r2", utils.SYSTEMROLE_USER)
+	first := eligibleReporter(t, prefix+"_r1", group)
+	second := eligibleReporter(t, prefix+"_r2", group)
 	msg := CreateTestMessage(t, poster, group, "OFFER: quorum "+prefix, 51.5, -0.1)
 	makeUnaddressed(msg)
 	addReachRow(msg, "expanding")
@@ -260,8 +260,8 @@ func TestOrdinaryPostStillGoesToPendingAtQuorum(t *testing.T) {
 	db := database.DBConn
 	group := CreateTestGroup(t, prefix)
 	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	first := CreateTestUser(t, prefix+"_r1", utils.SYSTEMROLE_USER)
-	second := CreateTestUser(t, prefix+"_r2", utils.SYSTEMROLE_USER)
+	first := eligibleReporter(t, prefix+"_r1", group)
+	second := eligibleReporter(t, prefix+"_r2", group)
 	msg := CreateTestMessage(t, poster, group, "OFFER: ordinaryq "+prefix, 51.5, -0.1)
 
 	microvolunteering.RecordReportVerdict(db, first, msg, group, "spam")
@@ -663,6 +663,7 @@ func TestMicrovolunteeringRejectQuorumRemovesAnUnaddressedPost(t *testing.T) {
 	for i := 0; i < microvolunteering.ApprovalQuorum; i++ {
 		volunteer := CreateTestUser(t, fmt.Sprintf("%s_v%d", prefix, i), utils.SYSTEMROLE_USER)
 		CreateTestMembership(t, volunteer, group, utils.ROLE_MEMBER)
+		ageAccount(volunteer, 30)
 		_, token := CreateTestSession(t, volunteer)
 
 		body, _ := json.Marshal(map[string]interface{}{

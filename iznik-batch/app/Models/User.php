@@ -369,6 +369,31 @@ class User extends Model implements Auditable
     }
 
     /**
+     * The name to give an account made from an incoming mail. The From name is kept unless it is
+     * an email address or a phone number: everyone can see a member's name, and that would show
+     * the address or number to them. With none, the API makes a name up when the member is first
+     * shown. A TrashNothing member's name comes from TrashNothing and is kept as it is.
+     */
+    public static function nameFromMailSender(?string $fromName, string $address): ?string
+    {
+        $name = trim((string) $fromName);
+
+        if ($name === '') {
+            return NULL;
+        }
+
+        if (self::tnUsernameFromEmail($address) !== NULL) {
+            return $name;
+        }
+
+        if (str_contains($name, '@') || preg_match('/^\+?[\d\s().-]{7,}$/', $name)) {
+            return NULL;
+        }
+
+        return $name;
+    }
+
+    /**
      * A user is exempt from the display-name sanitiser when they are a
      * platform mod/support/admin, an Owner/Moderator on any group, or one of
      * Freegle's own mailboxes.

@@ -372,6 +372,25 @@ class UserModelTest extends TestCase
         $this->assertSame('robin', User::nameWithoutAddress(' robin@example.com'));
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('senderNames')]
+    public function test_name_from_mail_sender(?string $fromName, string $address, ?string $expected): void
+    {
+        $this->assertSame($expected, User::nameFromMailSender($fromName, $address));
+    }
+
+    public static function senderNames(): array
+    {
+        return [
+            'an ordinary name' => ['Robin Example', 'robin@example.com', 'Robin Example'],
+            'no name' => [null, 'robin@example.com', null],
+            'an address from another provider' => ['robin@example.org', 'robin@example.com', null],
+            'a phone number' => ['07700 900123', 'robin@example.com', null],
+            'an international phone number' => ['+44 (0)7700-900123', 'robin@example.com', null],
+            'a name with a number in it' => ['Robin 2', 'robin@example.com', 'Robin 2'],
+            'a TrashNothing member keeps their name' => ['07700900123', 'robin-g12@user.trashnothing.com', '07700900123'],
+        ];
+    }
+
     public function test_display_name_kept_for_official_freegle_address(): void
     {
         // Freegle's own mailboxes are ordinary users, and "Freegle Support" is

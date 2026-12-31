@@ -117,3 +117,25 @@ func onlyRejectedOrSpam(groups []MessageGroup) bool {
 
 	return true
 }
+
+// heldForSafeguarding is true when no copy of a post is Approved and the content check found a
+// safeguarding matter on one of its copies: one of the concern keywords in the 'safeguarding'
+// category (refuges, domestic abuse, hostels and so on). The check stores what it found in
+// messages_groups.contentcheck_reasons, a JSON list whose entries carry the keyword's category.
+// Such a post waits so that a moderator can look at its location, so until it is approved only its
+// poster, its moderators and partners may read it. Other pending posts stay readable by link.
+func heldForSafeguarding(groups []MessageGroup) bool {
+	flagged := false
+
+	for _, g := range groups {
+		if g.Collection == utils.COLLECTION_APPROVED {
+			return false
+		}
+
+		if g.ContentcheckReasons != nil && utils.ReasonsIncludeSafeguarding(*g.ContentcheckReasons) {
+			flagged = true
+		}
+	}
+
+	return flagged
+}

@@ -216,11 +216,13 @@ const groupOptions = computed(() => {
   }
 
   if (props.systemwide) {
-    // Check we're allowed.
+    // Check we're allowed. Something that is already systemwide still shows as that, so that
+    // editing it does not move it.
     if (
-      me.value &&
-      (me.value.systemrole === SYSTEMROLE_ADMIN ||
-        me.value.systemrole === SYSTEMROLE_SUPPORT)
+      selectedGroup.value === -2 ||
+      (me.value &&
+        (me.value.systemrole === SYSTEMROLE_ADMIN ||
+          me.value.systemrole === SYSTEMROLE_SUPPORT))
     ) {
       grps.push({
         value: -2,

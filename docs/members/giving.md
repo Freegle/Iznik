@@ -51,7 +51,11 @@ reply, you pick someone, and they collect. This guide walks through the whole th
 5. **Confirm who you are.** If you are logged in this is filled in already. If not, enter
    your email. If that email already belongs to an account, we ask you to log in rather
    than create a duplicate. Once you have logged in, your post is sent for you without
-   filling anything in again.
+   filling anything in again. If the email is new to Freegle, we make you an account and you
+   stay signed in on that device. The first time you sign in with a link we email you, or with
+   Google, Facebook or Apple using that email, we sign out anywhere you posted like this
+   without signing in. The device you signed in on stays signed in, and so do any others
+   where you signed in yourself.
 6. Click **Freegle it!** Your post goes live and starts reaching people nearby.
 
 On a phone the steps are the same but split into photo, details, options and location
@@ -61,6 +65,11 @@ on: below the button is a small **Skip** link, which takes you to the details sc
 Occasionally, when Freegle is dealing with a wave of spam, new posts are held back for a
 while before they appear. Yours is not lost: it goes through the usual checks once the
 hold is lifted.
+
+If your post mentions things like a refuge, a hostel or domestic abuse, a volunteer checks it
+before it goes up, in case it shows where somebody lives who needs to stay safe. Until then
+only you and the volunteers can open it, so a link to it that you share shows "This post isn't
+available". It works for everybody once the post has been approved.
 
 ### Tips for a good OFFER
 
@@ -77,6 +86,11 @@ If you are clearing a house, office or garage, use the **bulk clearance** post
 post, instead of making dozens of separate ones. You can then manage who gets what from a
 single dashboard. The closing date is optional and must be today or later; a date that has
 passed is dropped from a saved draft, and clearing the date when you edit a clearance removes it.
+
+If you change what somebody asked for, they get a line in their chat from you about a minute
+later, such as "I've changed what you asked for: Office chair × 2 (was 4)." Several changes in a
+row make one line, and nothing is sent if you put it back as it was. Their own message stays as
+they wrote it.
 
 ## Posts of several things
 

@@ -798,6 +798,11 @@ func CreateChatMessage(c *fiber.Ctx) error {
 		if writeRoom.Chattype == utils.CHAT_TYPE_USER2USER {
 			refSQL += " AND fromuser IN (?, ?)"
 			refArgs = append(refArgs, writeRoom.User1, writeRoom.User2)
+
+			// Nor a post held for safeguarding, which only its poster may read until it is
+			// approved: the chat would show it to the other member.
+			refSQL += " AND (fromuser = ? OR NOT " + utils.HeldForSafeguardingSQL("messages.id") + ")"
+			refArgs = append(refArgs, myid)
 		}
 		refSQL += ")"
 		txLinkable := db.Table("messages").Select(refSQL, refArgs...)

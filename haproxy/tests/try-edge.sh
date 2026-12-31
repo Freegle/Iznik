@@ -11,10 +11,10 @@ trap 'clean; rm -rf "$W"' EXIT; clean
 is() { if [[ "$2" == $3 ]]; then echo "ok   $1"; else echo "FAIL $1: got '$2', expected '$3'"; fail=1; fi; }
 
 # The real files, with a certificate of our own and the servers' addresses swapped for these containers.
-mkdir -p "$W/hap/lua" "$W/web"
+mkdir -p "$W/hap" "$W/web"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=try.example.com -keyout "$W/k.pem" -out "$W/c.pem" 2> /dev/null
 for f in try api.ilovefreegle.org uploads.ilovefreegle.org; do cat "$W/c.pem" "$W/k.pem" > "$W/hap/$f.pem"; done
-echo /etc/haproxy/try.pem > "$W/hap/haproxy.crtlist"; cp "$ROOT"/haproxy/lua/*.lua "$W/hap/lua/"
+echo /etc/haproxy/try.pem > "$W/hap/haproxy.crtlist"
 tr -d '\r' < "$ROOT/haproxy/haproxy.cfg" | sed -E "s/^(  server .*) [0-9.]+:8180 send-proxy/\1 $WEB:80 send-proxy/; s/^(  server .*) [0-9.]+:8188/\1 $WEB:8080/
   s/^(  server .*) [0-9.]+:(8192|8196|8083)/\1 $STUB:80/; s/^  (uid|gid) .*//; s/^  daemon/  stats socket \/tmp\/try.sock mode 666 level admin/; s/resolve-prefer ipv6/resolve-prefer ipv4/" > "$W/hap/haproxy.cfg"
 tr -d '\r' < "$ROOT/frontend-nginx.conf" | sed "s#\${IMAGE_STORE_PUBLIC_URL}#http://$STUB/#g" > "$W/web/nginx.conf"
@@ -22,7 +22,9 @@ chmod -R a+rX "$W"
 TUS=$(tr -d '\r' < "$ROOT/docker-compose.override.edge.yml" | sed -n 's/^ *command: \(-upload-dir=.*\)/\1/p')
 
 docker network create --subnet $P.0/24 $NET > /dev/null || exit 1
-docker run -d --name $NET-stub --network $NET --ip $STUB nginx:1.27-alpine > /dev/null
+# Stands in for the API: /apiv2/as-a-moderator answers as the API does for somebody signed in as one.
+echo 'server { listen 80; location / { return 404; } location = /apiv2/as-a-moderator { add_header X-User-Role Moderator; return 200 "ok"; } }' > "$W/stub.conf"; chmod a+r "$W/stub.conf"
+docker run -d --name $NET-stub --network $NET --ip $STUB -v "$W/stub.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.27-alpine > /dev/null
 # shellcheck disable=SC2086
 docker run -d --name $NET-tus --network $NET --network-alias tusd tusproject/tusd:v2.4.0 $TUS > /dev/null
 docker run -d --name $NET-web --network $NET --ip $WEB -v "$W/web/nginx.conf:/etc/nginx/nginx.conf:ro" nginx:1.27-alpine > /dev/null
@@ -51,6 +53,25 @@ is "200 photo fetches at once are let through" "$(burst "$F" 200)" 0
 is "and on :8080, where the image cache fetches them" "$(burst "${F/.org\//.org:8080/}" 200)" 0
 is "40 drive time requests at once are let through" "$(burst https://spatial.ilovefreegle.org/ 40)" 0
 is "200 drive time requests at once are not all let through" "$(burst https://spatial.ilovefreegle.org/ 200)" "[1-9]*"
+
+# A page that asks the API for 40 things at once is not made to wait.
+S=$(date +%s%N); curl -skZ --parallel-max 40 -m 15 "${R[@]}" -o /dev/null "https://api.ilovefreegle.org/apiv2/x?n=[1-40]"
+is "40 API requests at once are answered within a second" "$(( ($(date +%s%N) - S) / 1000000000 ))" 0; sleep 2
+
+# Pictures have a count of their own: a page or an email asks for dozens, and a mail service for hundreds.
+A=https://api.ilovefreegle.org
+is "300 name pictures at once are let through" "$(burst $A/avatar/Robin.png 300)" 0
+is "300 pictures from emails at once are let through" "$(burst $A/e/d/i/x 300)" 0
+is "300 other API requests at once are not all let through" "$(burst "$A/apiv2/x" 300)" "[1-9]*"
+# One client can ask for thousands over a few connections, faster than separate ones can start.
+is "3,000 pictures from one client are not all let through" "$(curl -skZ --parallel-max 300 -m 30 "${R[@]}" -o /dev/null -w '%{http_code}\n' "$A/avatar/[1-3000].png" 2> /dev/null | grep -c '^429$'; sleep 2)" "[1-9]*"
+seq 1 150 | xargs -P 150 -I{} curl -sk -m 15 "${R[@]}" -o /dev/null $A/avatar/Robin.png & is "150 pictures leave room for 120 other requests" "$(burst "$A/apiv2/x" 120)" 0; wait
+
+# A moderator's page can make several hundred requests. The API says when it has answered one.
+is "a moderator is answered" "$(get $A/apiv2/as-a-moderator)" 200
+is "after that 300 API requests at once from the same address are let through" "$(burst "$A/apiv2/x" 300)" 0
+docker exec $NET-stub sh -c "seq 1 300 | xargs -P 300 -I{} curl -sk -m 15 -o /dev/null -w '%{http_code}\n' --resolve api.ilovefreegle.org:443:$HAP $A/apiv2/x" > "$W/other"
+is "but not from another address" "$(grep -c '^429$' "$W/other")" "[1-9]*"
 
 # Two addresses that give the same member id are counted apart, and an IPv6 address by its /64.
 get "https://api.ilovefreegle.org/api/x?loggedInAs=123" > /dev/null; get https://freegle.in/abc > /dev/null

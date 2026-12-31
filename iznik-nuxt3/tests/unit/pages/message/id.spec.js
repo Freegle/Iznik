@@ -321,6 +321,22 @@ describe('pages/message/[id].vue', () => {
       expect(mockStatus).toHaveBeenCalledWith(410)
     })
 
+    it('shows the poster their post when only the signed-out render could not find it', async () => {
+      // A post held for checking is only returned to its poster and moderators, and the server
+      // renders signed out.
+      mockFetch
+        .mockRejectedValueOnce(
+          new APIError({ response: { status: 404 } }, 'not found')
+        )
+        .mockResolvedValue(LIVE)
+      mockById.mockReturnValue(LIVE)
+
+      const wrapper = mountPage()
+      await flushPromises()
+
+      expect(wrapper.text()).not.toContain("This post isn't available")
+    })
+
     it('leaves a live post alone', async () => {
       mockById.mockReturnValue(LIVE)
 

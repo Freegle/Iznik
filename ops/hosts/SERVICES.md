@@ -65,6 +65,15 @@ check the certificate, and reload:
   server netlify modtools-org.netlify.app:443 ssl verify none resolvers dns resolve-prefer ipv6 init-addr last,libc,none
 ```
 
+Limits for each address, in requests a second: 200 to the API, 600 for pictures (`/avatar/` and `/e/d/i/`,
+which a page or an email asks for by the dozen), 60 to the routing server, 50 photo uploads. A moderator's
+address is let off the first for an hour after the API answers them, because one ModTools page can make
+several hundred requests: the API marks those answers with `X-User-Role`. To see who is let off now:
+
+```sh
+echo "@1 show table moderators" | socat /run/haproxy-master.sock stdio
+```
+
 Things in here that have caused confusion before:
 
 - **`timeout server 50000`** (50s). Anything slower 504s, and HAProxy's 504

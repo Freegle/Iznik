@@ -627,9 +627,9 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 				// This prevents internal messages (like chat messages received by email) from being
 				// exposed on the public web.
 				//
-				// Both APPROVED and PENDING messages are visible to all users. This is not a privacy
-				// issue because these messages were posted with the intention of being public. It also
-				// allows shared links to work even before moderation approval.
+				// APPROVED and PENDING messages are visible to all users: they were posted to be
+				// public, and a shared link works before a moderator has approved it. A post held for
+				// safeguarding is the exception (heldForSafeguarding, below).
 				db.Table("messages_groups").
 					Select("groupid, msgid, arrival, collection, autoreposts, approvedby, heldby, spamtype, spamreason, contentcheck_checked_at, contentcheck_reasons, rippled_in, mod_messaging_allowed, locked_by_home").
 					Where("msgid = ? AND deleted = 0", id).Scan(&messageGroups)
@@ -810,7 +810,9 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 			// A post that every community has rejected, or flagged as spam, is moderation state
 			// rather than a public post (My Posts and Browse already leave it out). Its poster, the
 			// moderators of its communities and a partner still read it.
-			if found && !isGroupMod && !isPartner && (myid == 0 || message.Fromuser != myid) && onlyRejectedOrSpam(messageGroups) {
+			// So is a post held for safeguarding until it is approved (heldForSafeguarding).
+			if found && !isGroupMod && !isPartner && (myid == 0 || message.Fromuser != myid) &&
+				(onlyRejectedOrSpam(messageGroups) || heldForSafeguarding(messageGroups)) {
 				found = false
 			}
 
@@ -6034,13 +6036,25 @@ func findOrCreateUserForDraft(db *gorm.DB, email string) (uint64, string, fiber.
 	// under the read/write split and could return a stale/0 id (Discourse 9832
 	// class), embedding a wrong sessionid in the JWT below - which is why this
 	// stays on the id-writeback mechanism rather than a separate lookup.
+	// unproven marks it as made without proving the address, so the owner's first
+	// emailed link or social sign-in ends it (auth.EndUnprovenSessions).
 	sessionRow := map[string]interface{}{
 		"userid":     newUserID,
 		"series":     series,
 		"token":      token,
 		"lastactive": gorm.Expr("NOW()"),
+		"unproven":   1,
 	}
-	if err := db.Table("sessions").Create(sessionRow).Error; err != nil {
+	err := db.Table("sessions").Create(sessionRow).Error
+	if err != nil && strings.Contains(err.Error(), "Unknown column 'unproven'") {
+		// The column is added by a migration that runs before this code is deployed. Until it has,
+		// the session is made without the mark, as it always was.
+		log.Printf("sessions.unproven is missing: run the migration that adds it")
+		delete(sessionRow, "unproven")
+		delete(sessionRow, "@id")
+		err = db.Table("sessions").Create(sessionRow).Error
+	}
+	if err != nil {
 		return 0, "", nil, fmt.Errorf("failed to create session: %w", err)
 	}
 	sessionIDInt, _ := sessionRow["@id"].(int64)

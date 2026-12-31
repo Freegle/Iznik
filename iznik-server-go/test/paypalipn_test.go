@@ -549,22 +549,52 @@ func TestPayPalIPN_PayPalUnreachableAsksForRetry(t *testing.T) {
 	assert.Equal(t, int64(0), payPalRows(txnID))
 }
 
-func TestPayPalIPN_PendingPaymentIsNotRecorded(t *testing.T) {
+// A gift made on the website arrives marked Pending. PayPal completes it within moments and sends nothing more.
+func TestPayPalIPN_PendingInstantPaymentIsRecorded(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
+	for name, extra := range map[string]map[string]string{
+		"instant":         {"payment_type": "instant", "pending_reason": "authorization"},
+		"no payment type": {},
+	} {
+		prefix := uniquePrefix("paypalinstant")
+		txnID := "PAY_" + prefix
+		form := map[string]string{
+			"mc_gross": "5.00", "payer_email": prefix + "@example.com", "txn_id": txnID,
+			"txn_type": "express_checkout", "payment_status": "Pending",
+		}
+		for k, v := range extra {
+			form[k] = v
+		}
+
+		assert.Equal(t, 200, postPayPalIPN(t, makePayPalForm(form)), name)
+		assert.Equal(t, int64(1), payPalRows(txnID), name)
+
+		// Should PayPal send it again once it has completed, it is still one gift.
+		form["payment_status"] = "Completed"
+		assert.Equal(t, 200, postPayPalIPN(t, makePayPalForm(form)), name)
+		assert.Equal(t, int64(1), payPalRows(txnID), name)
+
+		database.DBConn.Exec("DELETE FROM users_donations WHERE TransactionID = ?", txnID)
+	}
+}
+
+// Money from a bank account by eCheque takes days to clear, and may not.
+func TestPayPalIPN_UnclearedChequeIsNotRecorded(t *testing.T) {
 	usePayPalVerifier(t, "VERIFIED")
 	prefix := uniquePrefix("paypalpending")
 	txnID := "PAY_" + prefix
 	body := makePayPalForm(map[string]string{
 		"mc_gross": "5.00", "payer_email": prefix + "@example.com", "txn_id": txnID,
-		"txn_type": "web_accept", "payment_status": "Pending",
+		"txn_type": "web_accept", "payment_status": "Pending", "payment_type": "echeck", "pending_reason": "echeck",
 	})
 
 	assert.Equal(t, 200, postPayPalIPN(t, body))
 	assert.Equal(t, int64(0), payPalRows(txnID))
 
-	// PayPal sends the same transaction again once it completes, and that one is recorded.
+	// PayPal sends the same transaction again once it clears, and that one is recorded.
 	body = makePayPalForm(map[string]string{
 		"mc_gross": "5.00", "payer_email": prefix + "@example.com", "txn_id": txnID,
-		"txn_type": "web_accept", "payment_status": "Completed",
+		"txn_type": "web_accept", "payment_status": "Completed", "payment_type": "echeck",
 	})
 	assert.Equal(t, 200, postPayPalIPN(t, body))
 	assert.Equal(t, int64(1), payPalRows(txnID))

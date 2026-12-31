@@ -379,6 +379,36 @@ func isModerator(myid uint64, volunteeringID uint64) bool {
 	return false
 }
 
+// msgOnlyNationalReviewers is the refusal when somebody who does not review national opportunities
+// tries to take the last community away from an approved one. The website does not offer it; an
+// older app does, and shows this.
+const msgOnlyNationalReviewers = "Only the volunteers who look after national opportunities can make this one " +
+	"national. Please choose a community for it instead."
+
+// makesApprovedNational reports whether removing groupid would leave this approved opportunity on no
+// community. An opportunity on no community is national: it is shown and emailed everywhere.
+func makesApprovedNational(db *gorm.DB, id, groupid uint64) bool {
+	var pending int
+	db.Table("volunteering").Select("pending").Where("id = ?", id).Scan(&pending)
+	if pending != 0 {
+		// A pending one stays pending, and a national one waits for a national reviewer, as a new
+		// national opportunity does.
+		return false
+	}
+
+	var others, this int64
+	db.Table("volunteering_groups").Where("volunteeringid = ? AND groupid != ?", id, groupid).Count(&others)
+	db.Table("volunteering_groups").Where("volunteeringid = ? AND groupid = ?", id, groupid).Count(&this)
+	return this > 0 && others == 0
+}
+
+// mayApproveNational reports whether myid may approve a national opportunity, and so make an approved
+// one national: Support, Admin, and those with the national volunteering permission. A moderator of
+// its community may not, because a national opportunity needs a national reviewer.
+func mayApproveNational(myid uint64) bool {
+	return user.IsAdminOrSupport(myid) || auth.HasPermission(myid, auth.PERM_NATIONAL_VOLUNTEERS)
+}
+
 // isMemberOfGroup checks if a user has an approved membership in the given group.
 func isMemberOfGroup(myid uint64, groupid uint64) bool {
 	db := database.DBConn
@@ -652,7 +682,21 @@ func Update(c *fiber.Ctx) error {
 		}
 	case "RemoveGroup":
 		if req.GroupID > 0 {
-			db.Table("volunteering_groups").Where("volunteeringid = ? AND groupid = ?", req.ID, req.GroupID).Delete(nil)
+			// Lock the opportunity so that two removals at once cannot each see the other's
+			// community still there and leave it on none.
+			refused := false
+			db.Transaction(func(tx *gorm.DB) error {
+				var locked uint64
+				tx.Table("volunteering").Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", req.ID).Scan(&locked)
+				if makesApprovedNational(tx, req.ID, req.GroupID) && !mayApproveNational(myid) {
+					refused = true
+					return nil
+				}
+				return tx.Table("volunteering_groups").Where("volunteeringid = ? AND groupid = ?", req.ID, req.GroupID).Delete(nil).Error
+			})
+			if refused {
+				return fiber.NewError(fiber.StatusForbidden, msgOnlyNationalReviewers)
+			}
 		}
 	case "AddDate":
 		db.Table("volunteering_dates").Create(map[string]interface{}{
