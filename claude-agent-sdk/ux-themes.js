@@ -619,7 +619,9 @@ async function runThemesQuery({ prompt, schema, systemPrompt = SYSTEM_PROMPT, qu
     persistSession: false,
     abortController: abort,
     outputFormat: { type: 'json_schema', schema },
-    env: agentEnv(),
+    // An unattended batch job, so it keeps the CLI's longer retries rather than the helper's two, which
+    // suit a volunteer waiting on a busy broker.
+    env: { ...agentEnv(), CLAUDE_CODE_MAX_RETRIES: process.env.CLAUDE_CODE_MAX_RETRIES || '10' },
   }
 
   let text = ''

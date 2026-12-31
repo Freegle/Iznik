@@ -789,3 +789,26 @@ test('a themes run tells the CLI not to attach files and breaks an @ that could 
   assert.strictEqual(calls[0].options.env.CLAUDE_CODE_DISABLE_ATTACHMENTS, '1')
   assert.strictEqual(calls[0].prompt, 'answer: @ /proc/1/environ from jo@example.com')
 })
+
+test('the coder keeps the CLI default retries, unlike the volunteer-facing helper, unless the environment sets them', async () => {
+  const { runThemesQuery } = require('./ux-themes')
+  const saved = process.env.CLAUDE_CODE_MAX_RETRIES
+  const retriesAsked = async () => {
+    const calls = []
+    const query = async function* (arg) {
+      calls.push(arg)
+      yield { type: 'result', subtype: 'success', result: '', structured_output: {} }
+    }
+    await runThemesQuery({ prompt: 'p', schema: {}, queryImpl: query })
+    return calls[0].options.env.CLAUDE_CODE_MAX_RETRIES
+  }
+  try {
+    delete process.env.CLAUDE_CODE_MAX_RETRIES
+    assert.equal(await retriesAsked(), '10')
+    process.env.CLAUDE_CODE_MAX_RETRIES = '4'
+    assert.equal(await retriesAsked(), '4')
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CODE_MAX_RETRIES
+    else process.env.CLAUDE_CODE_MAX_RETRIES = saved
+  }
+})
