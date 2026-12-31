@@ -30,7 +30,11 @@ vi.mock('~/stores/auth', () => ({
   useAuthStore: () => reactive({ auth: { jwt: 'x', persistent: null } }),
 }))
 
-const mockGiftAidStore = reactive({ giftaid: {}, fetch: vi.fn() })
+const mockGiftAidStore = reactive({
+  giftaid: {},
+  fetch: vi.fn(),
+  save: vi.fn(),
+})
 vi.mock('~/stores/giftaid', () => ({
   useGiftAidStore: () => mockGiftAidStore,
 }))
@@ -41,6 +45,30 @@ vi.mock('~/stores/address', () => ({
 }))
 
 const stub = { template: '<div><slot /></div>' }
+
+function mountPage() {
+  return mount(GiftAidPage, {
+    global: {
+      stubs: {
+        'client-only': stub,
+        'b-button': {
+          template: '<button @click="$emit(\'click\')"><slot /></button>',
+        },
+        'b-form-textarea': stub,
+        'b-form-input': stub,
+        'b-form-radio-group': stub,
+        'b-form-radio': stub,
+        'b-form-checkbox': stub,
+        'b-form-group': stub,
+        OurToggle: stub,
+        SpinButton: stub,
+        NoticeMessage: stub,
+        'v-icon': stub,
+        NuxtLink: stub,
+      },
+    },
+  })
+}
 
 describe('gift aid page', () => {
   it('offers a saved address, house number included, and fills it in', async () => {
@@ -54,27 +82,7 @@ describe('gift aid page', () => {
       },
     ]
 
-    const wrapper = mount(GiftAidPage, {
-      global: {
-        stubs: {
-          'client-only': stub,
-          'b-button': {
-            template: '<button @click="$emit(\'click\')"><slot /></button>',
-          },
-          'b-form-textarea': stub,
-          'b-form-input': stub,
-          'b-form-radio-group': stub,
-          'b-form-radio': stub,
-          'b-form-checkbox': stub,
-          'b-form-group': stub,
-          OurToggle: stub,
-          SpinButton: stub,
-          NoticeMessage: stub,
-          'v-icon': stub,
-          NuxtLink: stub,
-        },
-      },
-    })
+    const wrapper = mountPage()
     await flushPromises()
 
     const button = wrapper
@@ -86,5 +94,37 @@ describe('gift aid page', () => {
     await button.trigger('click')
     expect(mockGiftAidStore.giftaid.homeaddress).toContain('66 Old Road')
     expect(mockGiftAidStore.giftaid.homeaddress).toContain('OX3 7AA')
+  })
+
+  it.each([
+    [
+      'the reason the server gives',
+      { response: { data: { message: 'A name cannot start with =' } } },
+      'A name cannot start with =',
+    ],
+    ['that it did not save', new Error('offline'), "that didn't save"],
+  ])('says %s when the declaration is refused', async (_, error, words) => {
+    mockGiftAidStore.giftaid = {
+      period: 'Since',
+      firstname: 'Robin',
+      lastname: '=Smith',
+      homeaddress: '66 Old Road, Oxford',
+    }
+    mockGiftAidStore.save.mockRejectedValueOnce(error)
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const done = vi.fn()
+    await wrapper.vm.save(done)
+    await flushPromises()
+
+    expect(done).toHaveBeenCalled()
+    expect(wrapper.text()).toContain(words)
+    expect(wrapper.text()).not.toContain('We have saved your Gift Aid')
+
+    await wrapper.vm.save(done)
+    await flushPromises()
+    expect(wrapper.text()).not.toContain(words)
+    expect(wrapper.text()).toContain('We have saved your Gift Aid')
   })
 })
