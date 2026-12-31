@@ -7,6 +7,7 @@ use App\Services\EeeComponentService;
 use App\Services\EeeProductionStore;
 use App\Services\EeeSqliteService;
 use App\Services\EeeVisionService;
+use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionMethod;
 use Tests\TestCase;
@@ -528,5 +529,37 @@ class EeeClassificationServiceTest extends TestCase
         $this->assertCount(2, $parts, 'battery pack should appear only once after dedup');
         $this->assertContains('battery pack', $parts);
         $this->assertContains('motor', $parts);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // sampleAttachments: only posts that are approved and not deleted
+    // ─────────────────────────────────────────────────────────────────────────
+
+    public function test_sample_attachments_leaves_out_pending_and_deleted_posts(): void
+    {
+        $user  = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $name  = 'test kettle ' . uniqid();
+        $itemId = DB::table('items')->insertGetId(['name' => $name]);
+
+        $approved = $this->createTestMessage($user, $group);
+        $pending  = $this->createTestMessage($user, $group);
+        DB::table('messages_groups')->where('msgid', $pending->id)->update(['collection' => 'Pending']);
+        $deleted  = $this->createTestMessage($user, $group);
+        DB::table('messages')->where('id', $deleted->id)->update(['deleted' => now()]);
+        $gone     = $this->createTestMessage($user, $group);
+        DB::table('messages_groups')->where('msgid', $gone->id)->update(['deleted' => 1]);
+
+        foreach ([$approved, $pending, $deleted, $gone] as $m) {
+            DB::table('messages_items')->insert(['msgid' => $m->id, 'itemid' => $itemId]);
+            DB::table('messages_attachments')->insert([
+                'msgid' => $m->id, 'externaluid' => 'freegletusd-test' . $m->id, 'primary' => 1, 'archived' => 0,
+            ]);
+        }
+
+        $method = new ReflectionMethod(EeeClassificationService::class, 'sampleAttachments');
+        $ids = collect($method->invoke($this->service, $name))->pluck('messageid')->all();
+
+        $this->assertSame([$approved->id], $ids);
     }
 }

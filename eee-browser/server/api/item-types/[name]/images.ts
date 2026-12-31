@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3'
+import { maskContact } from '../../../utils/maskContact'
 
 function buildImageUrl(externaluid: string): string {
   // Everything is TUS-uploaded now, so route via the delivery proxy. The freegletusd- prefix is
@@ -98,7 +99,7 @@ export default defineEventHandler(async (event) => {
         externaluid: sample.externaluid,
         imageUrl,
         subject: sample.subject,
-        textbody: sample.textbody,
+        textbody: maskContact(sample.textbody),
         classifications: classifications.map((c) => ({
           model: c.model,
           promptVersion: c.prompt_version,
