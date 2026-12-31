@@ -431,8 +431,7 @@
           </div>
 
           <NoticeMessage v-if="editRefused" variant="warning" class="m-2">
-            We couldn't save that change. Your community doesn't let you change
-            the words or photos of a post once it's live.
+            {{ editRefused }}
           </NoticeMessage>
 
           <!-- The post's own text. The post page always shows it; on My Posts the
@@ -778,7 +777,8 @@ function toggleText() {
 const showOutcomeModal = ref(false)
 const outcomeType = ref(null)
 const showEditModal = ref(false)
-const editRefused = ref(false)
+// Why the last edit was not saved, in words for the poster.
+const editRefused = ref(null)
 const showShareModal = ref(false)
 const showPromiseModal = ref(false)
 const showRenegeModal = ref(false)
@@ -1112,7 +1112,7 @@ const edit = async (e) => {
     e.stopPropagation()
   }
   await messageStore.fetch(props.id, true)
-  editRefused.value = false
+  editRefused.value = null
   showEditModal.value = true
 }
 
@@ -1167,8 +1167,10 @@ const repost = async (e) => {
 
 // The post in the store was read before the refusal. Read it again so Edit is
 // not offered while the community's setting forbids the change.
-const onEditRefused = async () => {
-  editRefused.value = true
+const onEditRefused = async (words) => {
+  editRefused.value =
+    words ||
+    "We couldn't save that change. Your community doesn't let you change the words or photos of a post once it's live."
   await messageStore.fetch(props.id, true)
 }
 

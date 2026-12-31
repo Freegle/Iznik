@@ -292,7 +292,7 @@ describe('MyMessage', () => {
           },
           MessageEditModal: {
             template:
-              '<div class="message-edit-modal"><button class="refuse" @click="$emit(\'refused\')" /></div>',
+              '<div class="message-edit-modal"><button class="refuse" @click="$emit(\'refused\')" /><button class="paused" @click="$emit(\'refused\', \'Changes are paused for now.\')" /></div>',
             props: ['id'],
             emits: ['hidden', 'refused'],
           },
@@ -817,6 +817,20 @@ describe('MyMessage', () => {
       expect(wrapper.text()).toContain(
         "We couldn't save that change. Your community doesn't let you change the words or photos of a post once it's live."
       )
+    })
+
+    it("shows the server's words when a lockdown refuses a save", async () => {
+      mockData.message.outcomes = []
+      const wrapper = await createWrapper()
+      await wrapper
+        .findAll('.action-btn')
+        .find((btn) => btn.text().includes('Edit'))
+        .trigger('click')
+      await flushPromises()
+      await wrapper.find('.message-edit-modal .paused').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('Changes are paused for now.')
+      expect(wrapper.text()).not.toContain("Your community doesn't let you")
     })
 
     it('fetches the post again when the server refuses a save, so Edit is not offered', async () => {
