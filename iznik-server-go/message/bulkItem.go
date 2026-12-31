@@ -405,6 +405,8 @@ func activeInterest(db *gorm.DB, msgid uint64, userid uint64) map[string]uint {
 // queueGiverChangeNote queues the line that tells the person what the giver changed. The batch sends
 // it from the giver once a minute has passed with no further change, comparing what the person asked
 // for before the first change with what they have then, and sends nothing if that is the same.
+// Deploy the batch before this API: a batch that does not know bulk_interest_changed fails the task
+// three times and gives up, so a note queued before it is updated is never sent.
 func queueGiverChangeNote(db *gorm.DB, msgid uint64, giver uint64, userid uint64, before map[string]uint) {
 	data, err := json.Marshal(map[string]interface{}{"msgid": msgid, "giverid": giver, "userid": userid, "before": before})
 	if err != nil {
