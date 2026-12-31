@@ -1135,11 +1135,14 @@ func listChats(myid uint64, chattypes []string, start string, u2uStart string, s
 		return r
 	}
 
-	// A search over a member with many chats can be slow; cap it rather than hold a connection.
+	// Every chat list is capped, because a search over a member with many chats can be slow. A query
+	// that hits the cap comes back empty, so the error is logged.
 	sql := "SELECT /*+ MAX_EXECUTION_TIME(20000) */ MAX(t.search) AS search, t.otheruid, t.nameshort, t.namefull, t.firstname, t.lastname, t.fullname, t.otherdeleted, t.id, t.chattype, t.groupid, t.user1, t.user2, t.latestmessage, t.status, t.lasttype FROM (" + strings.Join(unions, " UNION ") + ") t GROUP BY t.id ORDER BY t.latestmessage DESC"
 
 	db := database.DBConn
-	db.Raw(sql, params...).Scan(&chats)
+	if err := db.Raw(sql, params...).Scan(&chats).Error; err != nil {
+		stdlog.Printf("Chat list for user %d failed: %v", myid, err)
+	}
 
 	// We hide the "-gxxx" part of names, which will almost always be for TN members.
 	tnre := regexp.MustCompile(utils.TN_REGEXP)
