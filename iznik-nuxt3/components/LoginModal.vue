@@ -417,7 +417,8 @@ const signUp = computed(() => {
   if (forceSignIn.value) {
     return false
   } else {
-    return !loggedInEver.value || showSignUp.value
+    // A page that says why somebody has to sign in is talking to a member, even in a new browser.
+    return (!loggedInEver.value && !loginReason.value) || showSignUp.value
   }
 })
 

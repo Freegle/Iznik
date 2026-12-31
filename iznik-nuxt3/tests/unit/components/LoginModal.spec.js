@@ -1267,6 +1267,17 @@ describe('LoginModal', () => {
         'To confirm this email address, sign in to the account you added it to.'
       )
     })
+
+    it('opens on signing in, not joining, even in a new browser', async () => {
+      mockLoggedInEver.value = false
+      mockLoginReason.value = 'Sign in to the account you added it to.'
+      mockForceLogin.value = true
+      const wrapper = createWrapper()
+      await flushPromises()
+      expect(wrapper.text()).toContain('Welcome back')
+      expect(wrapper.text()).not.toContain('Join Freegle')
+      expect(wrapper.find('#fullname').exists()).toBe(false)
+    })
   })
 
   describe('login type display', () => {
