@@ -1,10 +1,8 @@
 package emailtracking
 
 import (
-	"crypto/md5"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"net/url"
 	"os"
 	"strconv"
@@ -12,6 +10,8 @@ import (
 	"time"
 
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/misc"
+	"github.com/freegle/iznik-server-go/user"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
 )
@@ -179,48 +179,11 @@ func reconstructCompactImage(imageType string, id uint64, preset int) string {
 		sourceURL := "https://" + imagesDomainHost() + "/timg_" + strconv.FormatUint(id, 10) + ".jpg"
 		return buildDeliveryURL(sourceURL, dim)
 	case "u":
-		// User avatar — reconstruct the same URL the AMP chat reply handler
-		// builds (custom image / Gravatar / default), sized per preset.
-		return reconstructAvatarURL(id, dim.Width)
+		// Member avatar: the same picture the AMP chat shows.
+		return user.MailAvatarURL(id)
 	default:
 		return ""
 	}
-}
-
-// reconstructAvatarURL rebuilds a user's avatar URL, matching the resolution
-// order used by amp.getUserInfo: external image URL, then users_images thumbnail
-// (tuimg_), then Gravatar (routed through the delivery service for resizing),
-// then the default profile image.
-func reconstructAvatarURL(userID uint64, width int) string {
-	db := database.DBConn
-	var result struct {
-		ImageID  *uint64
-		ImageURL *string
-		Email    *string
-	}
-	db.Table("users u").
-		Select("ui.id AS image_id, ui.url AS image_url, ue.email AS email").
-		Joins("LEFT JOIN users_images ui ON ui.userid = u.id").
-		Joins("LEFT JOIN users_emails ue ON ue.userid = u.id").
-		Where("u.id = ?", userID).
-		Order("ui.default DESC, ui.id ASC, ue.preferred DESC").
-		Limit(1).
-		Scan(&result)
-
-	imageDomain := imagesDomainHost()
-
-	if result.ImageURL != nil && *result.ImageURL != "" {
-		return *result.ImageURL
-	}
-	if result.ImageID != nil {
-		return "https://" + imageDomain + "/tuimg_" + strconv.FormatUint(*result.ImageID, 10) + ".jpg"
-	}
-	if result.Email != nil && *result.Email != "" {
-		emailHash := md5.Sum([]byte(strings.ToLower(strings.TrimSpace(*result.Email))))
-		gravatarURL := "https://www.gravatar.com/avatar/" + hex.EncodeToString(emailHash[:]) + "?s=200&d=identicon&r=g"
-		return deliveryBase() + "/?url=" + url.QueryEscape(gravatarURL) + "&w=" + strconv.Itoa(width)
-	}
-	return "https://" + imageDomain + "/defaultprofile.png"
 }
 
 // ClickCompact records a click on a compact tracking link and 302s to the
@@ -280,7 +243,7 @@ func ClickCompact(c *fiber.Ctx) error {
 	if tracking.ClickedAt == nil {
 		db.Model(tracking).Where("clicked_at IS NULL").Updates(map[string]interface{}{
 			"clicked_at":   now,
-			"clicked_link": destinationURL,
+			"clicked_link": misc.RedactSecrets(destinationURL),
 		})
 	}
 
@@ -290,7 +253,7 @@ func ClickCompact(c *fiber.Ctx) error {
 
 	click := EmailTrackingClick{
 		EmailTrackingID: tracking.ID,
-		LinkURL:         destinationURL,
+		LinkURL:         misc.RedactSecrets(destinationURL),
 		LinkPosition:    &position,
 		IPAddress:       &ipAddress,
 		UserAgent:       &userAgent,

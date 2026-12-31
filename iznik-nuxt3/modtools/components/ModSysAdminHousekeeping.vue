@@ -2,14 +2,8 @@
   <div>
     <p class="text-muted">
       These are tasks that have to be done regularly but can't easily be
-      automated on the server. Most are automated by a
-      <a
-        href="https://github.com/nicholasgasior/freegle-housekeeper"
-        target="_blank"
-      >
-        Chrome extension
-      </a>
-      running in the browser of a geek. Manual tasks need to be done by hand.
+      automated on the server. Most are automated by a Chrome extension running
+      in the browser of a geek. Manual tasks need to be done by hand.
     </p>
 
     <div v-if="loading" class="text-center py-3">

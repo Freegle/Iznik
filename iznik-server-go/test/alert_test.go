@@ -39,7 +39,8 @@ func TestGetAlert(t *testing.T) {
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	alertID := createTestAlert(t, userID, prefix+"_subject")
 
-	req := httptest.NewRequest("GET", fmt.Sprintf("/api/modtools/alert/%d", alertID), nil)
+	// The sender can read their own alert.
+	req := httptest.NewRequest("GET", fmt.Sprintf("/api/modtools/alert/%d?jwt=%s", alertID, getToken(t, userID)), nil)
 	resp, _ := getApp().Test(req)
 	assert.Equal(t, 200, resp.StatusCode)
 
@@ -251,7 +252,7 @@ func TestGetAlertV2Path(t *testing.T) {
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	alertID := createTestAlert(t, userID, prefix+"_subject")
 
-	req := httptest.NewRequest("GET", fmt.Sprintf("/apiv2/modtools/alert/%d", alertID), nil)
+	req := httptest.NewRequest("GET", fmt.Sprintf("/apiv2/modtools/alert/%d?jwt=%s", alertID, getToken(t, userID)), nil)
 	resp, _ := getApp().Test(req)
 	assert.Equal(t, 200, resp.StatusCode)
 

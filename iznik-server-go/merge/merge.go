@@ -300,7 +300,7 @@ func CreateMerge(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusUnauthorized, "Not logged in")
 	}
 
-	// Any moderator, as for a direct merge: MayMergeAccounts below decides which accounts. Checking
+	// Any moderator, as for a direct merge: MayStartMerge below decides which accounts. Checking
 	// the system role here refused a community moderator whose role had not been updated, although
 	// the Related Members list offered them the pair.
 	if !auth.IsModOfAnyGroup(myid) {
@@ -330,8 +330,8 @@ func CreateMerge(c *fiber.Ctx) error {
 
 	// Accepting the offer merges the two accounts, so it follows the same rules as a moderator
 	// merging them directly.
-	if !user.MayMergeAccounts(myid, req.User1, req.User2) {
-		return fiber.NewError(fiber.StatusForbidden, user.MayNotMergeMessage(myid))
+	if ok, why := user.MayStartMerge(myid, req.User1, req.User2); !ok {
+		return fiber.NewError(fiber.StatusForbidden, why)
 	}
 
 	db := database.DBConn
@@ -675,8 +675,8 @@ func completeOffer(c *fiber.Ctx, db *gorm.DB, m offerRow) error {
 }
 
 // decideOffer is a volunteer's decision on an offer that waits for one, because the other account
-// can't be emailed. It is for a moderator who may merge these two accounts directly. Combining
-// keeps the account that the member chose.
+// can't be emailed. It is for a moderator who may merge these two accounts; combining them needs
+// MayStartMerge. Combining keeps the account that the member chose.
 func decideOffer(c *fiber.Ctx, db *gorm.DB, id uint64, combine bool) error {
 	myid := user.WhoAmI(c)
 	if myid == 0 {
@@ -701,6 +701,11 @@ func decideOffer(c *fiber.Ctx, db *gorm.DB, id uint64, combine bool) error {
 	}
 
 	if combine {
+		// Combining is a direct merge, so it follows that rule. Keeping them apart is open to anyone
+		// who may merge them.
+		if ok, why := user.MayStartMerge(myid, m.User1, m.User2); !ok {
+			return fiber.NewError(fiber.StatusForbidden, why)
+		}
 		keep := *m.Keepuser
 		other := otherAccount(m, keep)
 		if err := mayMerge(db, keep, other); err != nil {

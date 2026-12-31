@@ -36,16 +36,21 @@ account being kept, then deletes the discarded one. It happens in four ways:
 | The TrashNothing sync, when it finds a member's twin accounts | `HealTNDivergence` in `iznik-server-go/user/partner.go` | the kept account |
 
 Admin can merge any two accounts. Support can merge any two accounts except an Admin account. A
-moderator can merge two accounts of communities they moderate, and either may be their own. A merge
+moderator can merge two accounts of communities they moderate (`user.IsModOfUser`), but not their own. A merge
 keeps the higher system role, so neither account may hold a higher system role than the person
 merging: a merge never raises anyone above the person doing it. A moderator cannot absorb a Support
 or Admin account, and Support cannot absorb an Admin account, as source or target. Two Moderator
 accounts may be merged. Logins, emails and memberships move across, which is why
 the system role is the limit.
 The same rules apply when a moderator offers a merge (`CreateMerge`, `PUT /api/merge`), because
-accepting the offer merges the accounts. `MayMergeAccounts` in `iznik-server-go/user/user.go`
-holds them for both paths. Any community moderator may offer a merge, whatever their own system
-role says; `MayMergeAccounts` decides which accounts.
+accepting the offer merges the accounts. Any community moderator may offer a merge, whatever their own
+system role says; the rules decide which accounts.
+
+`MayMergeAccounts` in `iznik-server-go/user/user.go` holds the rules, and `MayStartMerge` adds the one about
+the moderator's own account. Merging in ModTools (`handleMerge`), offering, and combining an offer that
+waits for a volunteer (`Approve`) all need `MayStartMerge`; keeping two accounts apart needs only
+`MayMergeAccounts`. A moderator is told what to do about their own second account: add its address in
+Settings on the website and confirm it, which shows that it is theirs and joins the two.
 
 The `/merge` page sends the offer's `id` as a JSON string, because it comes from the link's query
 string. `PostMerge` reads `id`, `user1` and `user2` as `utils.FlexUint64`, so a string or a
@@ -67,6 +72,7 @@ account has the address, confirming joins that account into the member's own.
 
 The key in the link (`users_emails.validatekey`) says who asked, which account had the address when
 the email was written, and what it may do: `<user id>a0-<random>` adds an address nobody else had,
+`<user id>a<other account id>-<random>` moves it from that account, and
 `<user id>j<other account id>-<random>` may also join the two accounts. The random part is at least 12
 lower-case letters and digits. The batch
 makes it (`App\Support\EmailConfirmKey`) and `PatchSession` reads it
@@ -96,7 +102,11 @@ nothing when they differ. The API makes the same check before it queues the emai
 answers ret 12 with it, which Settings shows, and `PatchUser` answers 400.
 
 If the two accounts may not be joined (see Refusals), the email says that the address will move, and
-confirming moves only the address.
+confirming moves only the address. That includes an account with a higher system role than the member who
+asked: a join keeps the higher role, so, as in `MayMergeAccounts`, it would raise the member above
+their own. The batch checks this before it writes the key (`MergeOfferRules::accountsRefusal` with the
+member as the one doing it), and `PatchSession` checks it again (`user.MayJoinByConfirm`) before it
+joins anything, so a "j" key written before the check does not join such an account either.
 
 ## Merge offers
 
@@ -181,7 +191,8 @@ was not passed to a volunteer answers 409.
 
 `getRelatedMembers` lists these pairs first, to anybody who may merge the two accounts, and to Support
 and Admin whatever they moderate. Each carries `offer`: its `id`, who said yes (`saidyes`, 0 when not
-known) and which account is kept (`keep`). Unlike other pairs they stay on the list when an account has
+known), which account is kept (`keep`) and whether this volunteer may combine them (`maycombine`,
+from `MayStartMerge`; when not, the card offers only **Keep them separate**). Unlike other pairs they stay on the list when an account has
 no login, because nothing else would settle them. The card (`ModRelatedMember`) shows all that with
 **Combine them** and **Keep them separate**. The badge counts only pairs whose accounts both have a login.
 Ignoring such a pair, or asking about it again, closes the offer that was waiting.
@@ -223,8 +234,10 @@ press.
 - **The referral** (`MergeReferMail`, from the same task): instead of the check, when an account that
   should be asked can't be emailed because it has no address of its own or its address bounces
   (`MergeOfferMailer::cannotEmail`). When the side is not known, one such account is enough, and neither
-  is asked. It goes to the moderator who made the offer (`offeredby`), or to Support when they may no
-  longer merge the two accounts or can't be emailed. The task then sets `referred` and puts the pair
+  is asked. It goes to the moderator who made the offer (`offeredby`), or to Support when they can't be
+  emailed or could not merge the two accounts directly: one of them is the moderator's own, or the rules
+  of `MayMergeAccounts` say no (`MergeOfferMailer::mayMerge`, the same rule as `MayMergeDirectly`). The
+  task then sets `referred` and puts the pair
   back on the Related Members list (`users_related.notified = 0`). A deleted account is not passed on:
   `asked` is set as usual, and the API closes the offer after the week.
 - **Done** (`MergeDoneMail`, task `email_merge_done`): to the kept account and to the address the

@@ -52,9 +52,12 @@ class PaypalDownloadService
 
             try {
                 foreach ($this->searchTransactions($start, $end) as $t) {
-                    // Skip non-payments, refunds/zero amounts, and PayPal Giving
-                    // Fund donations (processed separately).
-                    if ($t['email'] === '' || $t['amount'] <= 0 || $t['name'] === 'PayPal Giving Fund UK') {
+                    // Skip non-payments, refunds/zero amounts, PayPal Giving
+                    // Fund donations (processed separately), and payments that
+                    // have not completed. A pending payment is stored by a later
+                    // run, or by the IPN, once it completes.
+                    if ($t['email'] === '' || $t['amount'] <= 0 || $t['name'] === 'PayPal Giving Fund UK'
+                        || $t['status'] !== 'Completed') {
                         continue;
                     }
 
@@ -88,7 +91,7 @@ class PaypalDownloadService
      * Call PayPal NVP TransactionSearch for a [start, end) window and return a
      * normalised list of transactions.
      *
-     * @return array<int, array{email:string, name:string, timestamp:string, transactionid:string, amount:float}>
+     * @return array<int, array{email:string, name:string, timestamp:string, transactionid:string, amount:float, status:string}>
      */
     private function searchTransactions(Carbon $start, Carbon $end): array
     {
@@ -124,6 +127,7 @@ class PaypalDownloadService
                 'timestamp' => (string) ($parsed["L_TIMESTAMP{$i}"] ?? ''),
                 'transactionid' => (string) $parsed["L_TRANSACTIONID{$i}"],
                 'amount' => (float) ($parsed["L_AMT{$i}"] ?? 0),
+                'status' => (string) ($parsed["L_STATUS{$i}"] ?? ''),
             ];
         }
 

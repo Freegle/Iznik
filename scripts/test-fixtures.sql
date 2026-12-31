@@ -1157,11 +1157,6 @@ LOCK TABLES `users_thanks` WRITE;
 /*!40000 ALTER TABLE `users_thanks` ENABLE KEYS */;
 UNLOCK TABLES;
 
-LOCK TABLES `visualise` WRITE;
-/*!40000 ALTER TABLE `visualise` DISABLE KEYS */;
-/*!40000 ALTER TABLE `visualise` ENABLE KEYS */;
-UNLOCK TABLES;
-
 LOCK TABLES `volunteering` WRITE;
 /*!40000 ALTER TABLE `volunteering` DISABLE KEYS */;
 INSERT  IGNORE INTO `volunteering` (`id`, `userid`, `pending`, `title`, `online`, `location`, `contactname`, `contactphone`, `contactemail`, `contacturl`, `description`, `added`, `deleted`, `deletedby`, `askedtorenew`, `renewed`, `expired`, `timecommitment`, `heldby`, `deletedcovid`, `externalid`) VALUES (1,NULL,0,'Test Volunteering',0,'Edinburgh','Test Contact',NULL,'volunteer@test.com','http://test.com','Test volunteering opportunity','2026-07-09 10:01:21',0,NULL,NULL,NULL,0,NULL,NULL,0,NULL);

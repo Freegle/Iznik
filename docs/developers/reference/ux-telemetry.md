@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/composables/useFlowTelemetry.js
@@ -156,7 +156,7 @@ API calls made while an instance is live carry the header `X-Freegle-Flow-Instan
 
 ## 3. Interaction and impression fields
 
-Flow, interaction and impressions lines carry `url` as origin and path only: the query string and hash are dropped, because they can hold an auto-login key (`?u=&k=`) or search terms. `interactive` is true when the click landed in or on anything matching the control selector (button, link, form field, label, `[role=button]`, `[tabindex]`, `.btn`, `[data-bs-toggle]`), or else within an element styled `cursor: pointer`. A Vue `@click` on a div leaves nothing for the selector to find, and the pointer cursor is what tells the member it can be clicked; the control reported is the outermost element of that run of pointer-cursor ancestors.
+Flow, interaction and impressions lines carry `url` as origin and path only: the query string and hash are dropped, because they can hold search terms. Every other line, and the `referrer`, carries the address without its auto-login key (`?u=&k=`) or other link secrets (`composables/redactSecrets.js`). `interactive` is true when the click landed in or on anything matching the control selector (button, link, form field, label, `[role=button]`, `[tabindex]`, `.btn`, `[data-bs-toggle]`), or else within an element styled `cursor: pointer`. A Vue `@click` on a div leaves nothing for the selector to find, and the pointer cursor is what tells the member it can be clicked; the control reported is the outermost element of that run of pointer-cursor ancestors.
 
 `plugins/interactionCapture.client.js` sends `label` as its own field (as well as in the message),
 and on clicks:
@@ -167,6 +167,8 @@ and on clicks:
 | `repeat_no_api` | The same labelled element was clicked 2 to 30 seconds ago and no API request started in the 1.5 seconds after that earlier click (background polling later does not count) |
 
 Anything inside an element marked `data-ux-ignore` (the ModTools UX tab) is skipped: no clicks, scrolls or impressions.
+
+Areas that show what members wrote carry a fixed `data-ux-label`: the chat list and chat pane on the website and in ModTools, the clearance chat, ModTools chat review, support chats and notes, and the address book. Clicks there are still counted, but the label is the area's name, or a `data-label` set in the code on the control or a wrapper inside the area (the chat buttons have one each, such as Promise, Send address, Send and Nudge), and never the visible text, title or placeholder. Links clicked there are logged without their address. Add the attribute to any new area that shows a member's own words.
 
 Scroll interactions and `impressions` events are **sampled per session**: a coin flipped once per
 browser session (sessionStorage) at `SAMPLE_RATE = 0.1`. Sampled-out sessions send neither; sent
@@ -197,7 +199,7 @@ Written by `php artisan ux:rollup-daily [--date=YYYY-MM-DD]` (scheduled 02:20 UT
 and backfilling any of the previous five days that has no `ux_telemetry_health_daily` rows; five
 because every one of them is still wholly inside Loki's seven-day retention). Rerunning a day
 replaces it. A Loki error other than the series limit aborts the day and leaves its old rows; only
-the series limit is split or skipped. Raw lines (impressions) are read 1000 to a request, halving
+the series limit is split or skipped. Any other error on one day is reported and the later days still run. Raw lines (impressions) are read 1000 to a request, halving
 the window while a page comes back full: Loki passes each result internally in one message capped
 at 4MB, and a larger page hangs until the client times out, which reads as "Loki unavailable".
 Schema in the migration above.

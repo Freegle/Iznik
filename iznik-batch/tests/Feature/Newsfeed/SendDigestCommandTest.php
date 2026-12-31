@@ -261,15 +261,39 @@ class SendDigestCommandTest extends TestCase
 
         [$user, $group] = $this->makeEligibleUser();
         $other = $this->createTestUser();
-        $locId = $this->makeLocationNamed('Tuvalu Central, Testshire');
-        DB::table('users')->where('id', $other->id)->update(['lastlocation' => $locId]);
+        // The poster's own location is a postcode; the subject names the area it is in.
+        $areaId = $this->makeLocationNamed('Tuvalu Central, Testshire');
+        $postcodeId = DB::table('locations')->insertGetId([
+            'name' => 'ZZ9 9ZZ', 'type' => 'Postcode', 'lat' => 51.5074, 'lng' => -0.1278, 'areaid' => $areaId,
+        ]);
+        DB::table('users')->where('id', $other->id)->update(['lastlocation' => $postcodeId]);
         $this->createPost($other->id, $group->id);
 
         $this->artisan('mail:newsfeed:digest', ['--user' => $user->id])->assertExitCode(0);
 
         Mail::assertSent(NewsfeedDigestMail::class, function (NewsfeedDigestMail $mail) {
             // Group suffix (after the comma) is stripped → "Tuvalu Central".
-            return str_contains($mail->envelope()->subject, 'in Tuvalu Central');
+            return str_contains($mail->envelope()->subject, 'in Tuvalu Central')
+                && ! str_contains($mail->envelope()->subject, 'ZZ9');
+        });
+    }
+
+    public function test_subject_leaves_out_a_poster_location_with_no_area(): void
+    {
+        Mail::fake();
+
+        [$user, $group] = $this->makeEligibleUser();
+        $other = $this->createTestUser();
+        $postcodeId = DB::table('locations')->insertGetId([
+            'name' => 'ZZ9 8ZZ', 'type' => 'Postcode', 'lat' => 51.5074, 'lng' => -0.1278,
+        ]);
+        DB::table('users')->where('id', $other->id)->update(['lastlocation' => $postcodeId]);
+        $this->createPost($other->id, $group->id);
+
+        $this->artisan('mail:newsfeed:digest', ['--user' => $user->id])->assertExitCode(0);
+
+        Mail::assertSent(NewsfeedDigestMail::class, function (NewsfeedDigestMail $mail) {
+            return ! str_contains($mail->envelope()->subject, 'ZZ9');
         });
     }
 

@@ -148,6 +148,52 @@ describe('NewsAlert', () => {
     })
   })
 
+  describe('alert text', () => {
+    function shown(message) {
+      mockById.mockReturnValue({ ...mockNewsfeed, message })
+      return createWrapper().find('.preline')
+    }
+
+    it('keeps line breaks, links and emoji as they were', () => {
+      const message =
+        'Hello Freeglers! 🎄\n\nOur offices close for Christmas.\nRead more at https://www.ilovefreegle.org/help?a=1&b=2 or www.example.com/news\n\nThanks, the Freegle team 💚'
+      const el = shown(message)
+      expect(el.text()).toBe(message.replace(/\n{3,}/g, '\n\n'))
+      const links = el.findAll('a')
+      expect(links.map((l) => l.attributes('href'))).toEqual([
+        'https://www.ilovefreegle.org/help?a=1&b=2',
+        'www.example.com/news',
+      ])
+      expect(links.map((l) => l.text())).toEqual([
+        'https://www.ilovefreegle.org/help?a=1&b=2',
+        'www.example.com/news',
+      ])
+      expect(links[0].attributes('target')).toBe('_blank')
+    })
+
+    it('shows quotes, ampersands and apostrophes as typed', () => {
+      const el = shown('Tea & cake at "Jo\'s" café, 2 < 3')
+      expect(el.text()).toBe('Tea & cake at "Jo\'s" café, 2 < 3')
+      expect(el.findAll('a')).toHaveLength(0)
+    })
+
+    it('shows markup as text rather than running it', () => {
+      const el = shown('Hi <img src="x" onerror="window.ran=1"> <b>bold</b>')
+      expect(el.find('img').exists()).toBe(false)
+      expect(el.find('b').exists()).toBe(false)
+      expect(el.text()).toBe(
+        'Hi <img src="x" onerror="window.ran=1"> <b>bold</b>'
+      )
+    })
+
+    it('does not let a link break out of its attribute', () => {
+      const el = shown('See https://example.com/"onmouseover="x')
+      const a = el.find('a')
+      expect(a.attributes('onmouseover')).toBeUndefined()
+      expect(a.attributes('href')).toBe('https://example.com/"onmouseover="x')
+    })
+  })
+
   describe('image display', () => {
     it('shows image when present', () => {
       mockById.mockReturnValue({

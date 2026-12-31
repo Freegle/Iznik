@@ -7,6 +7,7 @@
 
 import { Capacitor } from '@capacitor/core'
 import { getTraceHeaders, getTraceId, getSessionId } from './useTrace'
+import { redactSecrets } from './redactSecrets'
 
 // Runtime config reference - will be set when useClientLog is called.
 let runtimeConfig = null
@@ -99,14 +100,16 @@ export function getRecentClickComponent(maxAgeMs) {
     : null
 }
 
-// Flow, interaction and impressions lines are kept for analysis, and the address can hold an
-// auto-login key (?u=&k=) or search terms, so they carry the path only.
+// Flow, interaction and impressions lines are kept for analysis, and the address can hold
+// search terms, so they carry the path only. Every other line carries the address without its
+// login key (?u=&k=) or other link secrets.
 const PATH_ONLY_TYPES = new Set(['flow', 'interaction', 'impressions'])
 
 function pageUrl(eventType) {
   if (typeof window === 'undefined') return null
-  if (!PATH_ONLY_TYPES.has(eventType)) return window.location.href
-  return window.location.origin + window.location.pathname
+  if (!PATH_ONLY_TYPES.has(eventType))
+    return redactSecrets(window.location.href)
+  return redactSecrets(window.location.origin + window.location.pathname)
 }
 
 export const SAMPLE_RATE = 0.1
@@ -283,6 +286,18 @@ function sendLogs(logs) {
     const headers = {
       'Content-Type': 'application/json',
       ...getTraceHeaders(),
+    }
+
+    // The session token tells the server whose log this is. The user_id in each entry is only what
+    // the page says, so the server trusts the token over it.
+    let jwt = null
+    try {
+      jwt = authStore?.auth?.jwt
+    } catch {
+      // Store not available.
+    }
+    if (jwt) {
+      headers.Authorization = JSON.stringify(jwt)
     }
 
     // Fire-and-forget - we don't await or check response.
@@ -488,7 +503,7 @@ function getEnvironmentInfo() {
     build_date: runtimeConfig?.public?.BUILD_DATE || null,
 
     // Referrer and timezone
-    referrer: document.referrer || null,
+    referrer: redactSecrets(document.referrer) || null,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     timezone_offset: new Date().getTimezoneOffset(),
   }

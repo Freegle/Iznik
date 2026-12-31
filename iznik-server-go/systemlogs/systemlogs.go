@@ -9,16 +9,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/misc"
-	"github.com/freegle/iznik-server-go/user"
-	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -83,43 +81,6 @@ type LokiQueryResponse struct {
 	} `json:"data"`
 }
 
-// RequireModeratorMiddleware checks that the user has at least Mod role on some group.
-func RequireModeratorMiddleware() fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		// The member is recognised as on every other route (JWT or Authorization2) and must have a
-		// live session.
-		userID, systemrole := user.SessionUserRole(c)
-		if userID == 0 {
-			return fiber.NewError(fiber.StatusUnauthorized, "Invalid session")
-		}
-
-		db := database.DBConn
-		var userInfo struct {
-			Systemrole string
-		}
-		userInfo.Systemrole = systemrole
-
-		// Admin and Support can access everything.
-		if userInfo.Systemrole == utils.SYSTEMROLE_SUPPORT || userInfo.Systemrole == utils.SYSTEMROLE_ADMIN {
-			c.Locals("systemrole", userInfo.Systemrole)
-			c.Locals("userid", userID)
-			return c.Next()
-		}
-
-		// Check if user is a moderator of any group.
-		var modCount int64
-		db.Table("memberships").Where("userid = ? AND role IN (?, ?)", userID, utils.ROLE_MODERATOR, utils.ROLE_OWNER).Count(&modCount)
-
-		if modCount == 0 {
-			return fiber.NewError(fiber.StatusForbidden, "Moderator role required")
-		}
-
-		c.Locals("systemrole", userInfo.Systemrole)
-		c.Locals("userid", userID)
-		return c.Next()
-	}
-}
-
 // GetLogs handles GET /api/systemlogs.
 func GetLogs(c *fiber.Ctx) error {
 	startTime := time.Now()
@@ -153,24 +114,13 @@ func GetLogs(c *fiber.Ctx) error {
 		limit = 100
 	}
 
-	// Access control: check if user can view these logs.
-	currentUserID := c.Locals("userid").(uint64)
-	systemRole, _ := c.Locals("systemrole").(string)
-
-	// If filtering by specific user, check access.
-	if userIDStr != "" {
-		targetUserID, _ := strconv.ParseUint(userIDStr, 10, 64)
-		if !canViewUserLogs(currentUserID, targetUserID, systemRole) {
-			return fiber.NewError(fiber.StatusForbidden, "Cannot view logs for this user")
-		}
+	// The route is Support and Admin only (see routes.go), so any member or community may be
+	// asked for. What is asked for must still be checked before it goes into the query.
+	if err := checkLogNames(sources, types, subtypes, levels); err != nil {
+		return err
 	}
-
-	// If filtering by specific group, check access.
-	if groupIDStr != "" {
-		targetGroupID, _ := strconv.ParseUint(groupIDStr, 10, 64)
-		if !canViewGroupLogs(currentUserID, targetGroupID, systemRole) {
-			return fiber.NewError(fiber.StatusForbidden, "Cannot view logs for this group")
-		}
+	if err := checkLogIDs(userIDStr, groupIDStr, msgIDStr); err != nil {
+		return err
 	}
 
 	// Parse time range.
@@ -206,7 +156,12 @@ func GetLogs(c *fiber.Ctx) error {
 		needsBalancedSources := (summaryMode && hasEntityFilter) || hasTraceFilter
 
 		if needsBalancedSources && sources != "" {
-			sourceList := strings.Split(sources, ",")
+			// One query per source, so only names that exist, once each.
+			sourceList := knownSourceList(sources)
+			if len(sourceList) == 0 {
+				return fiber.NewError(fiber.StatusBadRequest, "Unknown log source")
+			}
+			query = buildLogQLQuery(strings.Join(sourceList, ","), types, subtypes, levels, search, userIDStr, groupIDStr, msgIDStr, traceID, sessionID, ipAddress, email)
 			limitPerSource := fetchLimit / len(sourceList)
 			if limitPerSource < 100 {
 				limitPerSource = 100
@@ -282,35 +237,21 @@ func GetLogCounts(c *fiber.Ctx) error {
 	if sources == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "sources parameter is required")
 	}
+	if err := checkLogNames(sources, types, levels); err != nil {
+		return err
+	}
 
 	startTs, endTs := parseTimeRange(start, end)
 
 	// Build the base label selector (without subtypes - we want counts BY subtype).
 	labelParts := []string{`app="freegle"`}
 
-	sourceList := strings.Split(sources, ",")
-	if len(sourceList) == 1 {
-		labelParts = append(labelParts, fmt.Sprintf(`source="%s"`, sourceList[0]))
-	} else {
-		labelParts = append(labelParts, fmt.Sprintf(`source=~"%s"`, strings.Join(sourceList, "|")))
-	}
-
+	labelParts = append(labelParts, labelMatcher("source", sources))
 	if types != "" {
-		typeList := strings.Split(types, ",")
-		if len(typeList) == 1 {
-			labelParts = append(labelParts, fmt.Sprintf(`type="%s"`, typeList[0]))
-		} else {
-			labelParts = append(labelParts, fmt.Sprintf(`type=~"%s"`, strings.Join(typeList, "|")))
-		}
+		labelParts = append(labelParts, labelMatcher("type", types))
 	}
-
 	if levels != "" {
-		levelList := strings.Split(levels, ",")
-		if len(levelList) == 1 {
-			labelParts = append(labelParts, fmt.Sprintf(`level="%s"`, levelList[0]))
-		} else {
-			labelParts = append(labelParts, fmt.Sprintf(`level=~"%s"`, strings.Join(levelList, "|")))
-		}
+		labelParts = append(labelParts, labelMatcher("level", levels))
 	}
 
 	selector := "{" + strings.Join(labelParts, ", ") + "}"
@@ -318,7 +259,7 @@ func GetLogCounts(c *fiber.Ctx) error {
 	// Add pipeline stages for text search.
 	pipeline := ""
 	if search != "" {
-		pipeline = fmt.Sprintf(` |~ "(?i)%s"`, escapeRegex(search))
+		pipeline = " |~ " + logQLString("(?i)"+escapeRegex(search))
 	}
 
 	// Calculate the duration for count_over_time from the time range.
@@ -400,57 +341,28 @@ func buildLogQLQuery(sources, types, subtypes, levels, search, userID, groupID, 
 	// Build label selector.
 	labelParts := []string{`app="freegle"`}
 
-	// Source filter.
+	// Names were checked by checkLogNames and ids by checkLogIDs before this is called.
 	if sources != "" {
-		sourceList := strings.Split(sources, ",")
-		if len(sourceList) == 1 {
-			labelParts = append(labelParts, fmt.Sprintf(`source="%s"`, sourceList[0]))
-		} else {
-			labelParts = append(labelParts, fmt.Sprintf(`source=~"%s"`, strings.Join(sourceList, "|")))
-		}
+		labelParts = append(labelParts, labelMatcher("source", sources))
 	}
 
 	// Note: trace_id and session_id are stored in the JSON body, not as Loki labels.
 	// They are filtered below using JSON field matching after the `| json` stage.
-
-	// Type filter (for logs_table source).
 	if types != "" {
-		typeList := strings.Split(types, ",")
-		if len(typeList) == 1 {
-			labelParts = append(labelParts, fmt.Sprintf(`type="%s"`, typeList[0]))
-		} else {
-			labelParts = append(labelParts, fmt.Sprintf(`type=~"%s"`, strings.Join(typeList, "|")))
-		}
+		labelParts = append(labelParts, labelMatcher("type", types))
 	}
-
-	// Subtype filter.
 	if subtypes != "" {
-		subtypeList := strings.Split(subtypes, ",")
-		if len(subtypeList) == 1 {
-			labelParts = append(labelParts, fmt.Sprintf(`subtype="%s"`, subtypeList[0]))
-		} else {
-			labelParts = append(labelParts, fmt.Sprintf(`subtype=~"%s"`, strings.Join(subtypeList, "|")))
-		}
+		labelParts = append(labelParts, labelMatcher("subtype", subtypes))
 	}
-
-	// Level filter (for client source).
 	if levels != "" {
-		levelList := strings.Split(levels, ",")
-		if len(levelList) == 1 {
-			labelParts = append(labelParts, fmt.Sprintf(`level="%s"`, levelList[0]))
-		} else {
-			labelParts = append(labelParts, fmt.Sprintf(`level=~"%s"`, strings.Join(levelList, "|")))
-		}
+		labelParts = append(labelParts, labelMatcher("level", levels))
 	}
-
-	// Group ID label filter.
 	if groupID != "" {
-		labelParts = append(labelParts, fmt.Sprintf(`groupid="%s"`, groupID))
+		labelParts = append(labelParts, labelMatcher("groupid", groupID))
 	}
-
 	// User ID label filter (indexed, fast).
 	if userID != "" {
-		labelParts = append(labelParts, fmt.Sprintf(`user_id="%s"`, userID))
+		labelParts = append(labelParts, labelMatcher("user_id", userID))
 	}
 
 	query := "{" + strings.Join(labelParts, ", ") + "}"
@@ -462,21 +374,21 @@ func buildLogQLQuery(sources, types, subtypes, levels, search, userID, groupID, 
 	// candidate lines get parsed. The exact `| json | field = …` post-filters
 	// stay because a bare substring has false positives.
 	if msgID != "" {
-		query += fmt.Sprintf(` |= "%s"`, msgID)
+		query += " |= " + logQLString(msgID)
 	}
 	if traceID != "" {
-		query += fmt.Sprintf(` |= "%s"`, traceID)
+		query += " |= " + logQLString(traceID)
 	}
 	if sessionID != "" {
-		query += fmt.Sprintf(` |= "%s"`, sessionID)
+		query += " |= " + logQLString(sessionID)
 	}
 	if ipAddress != "" {
-		query += fmt.Sprintf(` |= "%s"`, ipAddress)
+		query += " |= " + logQLString(ipAddress)
 	}
 	if email != "" {
 		// Case-sensitive prefilter on the lowercased address; the (?i) regex
 		// below keeps recall for any odd-cased line among the matches.
-		query += fmt.Sprintf(` |= "%s"`, strings.ToLower(email))
+		query += " |= " + logQLString(strings.ToLower(email))
 	}
 
 	// Only pay for the JSON parse when a JSON-field post-filter needs it.
@@ -490,27 +402,27 @@ func buildLogQLQuery(sources, types, subtypes, levels, search, userID, groupID, 
 
 	// Trace ID filter (string field in JSON body).
 	if traceID != "" {
-		query += fmt.Sprintf(` | trace_id = "%s"`, traceID)
+		query += " | trace_id = " + logQLString(traceID)
 	}
 
 	// Session ID filter (string field in JSON body).
 	if sessionID != "" {
-		query += fmt.Sprintf(` | session_id = "%s"`, sessionID)
+		query += " | session_id = " + logQLString(sessionID)
 	}
 
 	if ipAddress != "" {
-		query += fmt.Sprintf(` | ip = "%s" or ip_address = "%s" or client_ip = "%s"`, ipAddress, ipAddress, ipAddress)
+		ip := logQLString(ipAddress)
+		query += fmt.Sprintf(` | ip = %s or ip_address = %s or client_ip = %s`, ip, ip, ip)
 	}
 
 	// Email filter - search across common email-related fields.
 	if email != "" {
-		escapedEmail := escapeRegex(email)
-		query += fmt.Sprintf(` |~ "(?i)%s"`, escapedEmail)
+		query += " |~ " + logQLString("(?i)"+escapeRegex(email))
 	}
 
 	// Text search.
 	if search != "" {
-		query += fmt.Sprintf(` |~ "(?i)%s"`, escapeRegex(search))
+		query += " |~ " + logQLString("(?i)"+escapeRegex(search))
 	}
 
 	return query
@@ -518,11 +430,55 @@ func buildLogQLQuery(sources, types, subtypes, levels, search, userID, groupID, 
 
 // escapeRegex escapes special regex characters in search string.
 func escapeRegex(s string) string {
-	special := []string{"\\", ".", "+", "*", "?", "^", "$", "(", ")", "[", "]", "{", "}", "|"}
-	for _, char := range special {
-		s = strings.ReplaceAll(s, char, "\\"+char)
+	return regexp.QuoteMeta(s)
+}
+
+// logNameRe is what a source, type, subtype or level may look like.
+var logNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// checkLogNames refuses a comma-separated list of label values that holds anything but plain
+// names, so that a value cannot change the shape of the query it is put into.
+func checkLogNames(lists ...string) error {
+	for _, list := range lists {
+		if list == "" {
+			continue
+		}
+		for _, name := range strings.Split(list, ",") {
+			if !logNameRe.MatchString(name) {
+				return fiber.NewError(fiber.StatusBadRequest, "Invalid name in log query")
+			}
+		}
 	}
-	return s
+	return nil
+}
+
+// checkLogIDs refuses ids that are not whole numbers.
+func checkLogIDs(ids ...string) error {
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, err := strconv.ParseUint(id, 10, 64); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "Invalid id in log query")
+		}
+	}
+	return nil
+}
+
+// labelMatcher matches a label against one value, or any of a comma-separated list. The
+// values must have passed checkLogNames or checkLogIDs.
+func labelMatcher(label, list string) string {
+	values := strings.Split(list, ",")
+	if len(values) == 1 {
+		return label + "=" + logQLString(values[0])
+	}
+	return label + "=~" + logQLString(strings.Join(values, "|"))
+}
+
+// logQLString quotes free text as a LogQL string. LogQL reads double-quoted strings with Go's
+// rules, so Go's own quoting escapes quotes and backslashes the way Loki expects.
+func logQLString(s string) string {
+	return strconv.Quote(s)
 }
 
 // parseTimeRange converts time range parameters to Unix timestamps.
@@ -616,7 +572,7 @@ func queryLokiMultipleSources(lokiURL string, baseQuery string, sources []string
 	var allLogs []LogEntry
 
 	// Build regex pattern to match in the query.
-	regexPattern := `source=~"` + strings.Join(sources, "|") + `"`
+	regexPattern := labelMatcher("source", strings.Join(sources, ","))
 
 	for _, source := range sources {
 		wg.Add(1)
@@ -624,7 +580,7 @@ func queryLokiMultipleSources(lokiURL string, baseQuery string, sources []string
 			defer wg.Done()
 
 			// Replace regex source filter with exact source filter.
-			query := strings.Replace(baseQuery, regexPattern, `source="`+src+`"`, 1)
+			query := strings.Replace(baseQuery, regexPattern, labelMatcher("source", src), 1)
 
 			logs, err := queryLoki(lokiURL, query, startNs, endNs, limitPerSource, direction)
 			if err != nil {
@@ -815,42 +771,6 @@ func parseLogEntry(timestampNs int64, logLine string, labels map[string]string, 
 	return entry
 }
 
-// canViewUserLogs checks if the current user can view logs for the target user.
-func canViewUserLogs(currentUserID, targetUserID uint64, systemRole string) bool {
-	if systemRole == utils.SYSTEMROLE_SUPPORT || systemRole == utils.SYSTEMROLE_ADMIN {
-		return true
-	}
-
-	db := database.DBConn
-
-	// Check if current user moderates any group that target user is a member of.
-	var count int64
-	db.Table("memberships m1").
-		Joins("INNER JOIN memberships m2 ON m1.groupid = m2.groupid").
-		Where("m1.userid = ? AND m1.role IN (?, ?) AND m2.userid = ?",
-			currentUserID, utils.ROLE_MODERATOR, utils.ROLE_OWNER, targetUserID).
-		Count(&count)
-
-	return count > 0
-}
-
-// canViewGroupLogs checks if the current user can view logs for the target group.
-func canViewGroupLogs(currentUserID, targetGroupID uint64, systemRole string) bool {
-	if systemRole == utils.SYSTEMROLE_SUPPORT || systemRole == utils.SYSTEMROLE_ADMIN {
-		return true
-	}
-
-	db := database.DBConn
-
-	// Check if current user moderates the target group.
-	var count int64
-	db.Table("memberships").
-		Where("userid = ? AND groupid = ? AND role IN (?, ?)", currentUserID, targetGroupID, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
-		Count(&count)
-
-	return count > 0
-}
-
 // countBySources counts logs by source for stats.
 func countBySources(logs []LogEntry) map[string]int {
 	counts := make(map[string]int)
@@ -992,4 +912,38 @@ func buildSingleTraceSummary(traceID string, logs []LogEntry) TraceSummary {
 		FirstTimestamp: logs[0].Timestamp,
 		LastTimestamp:  logs[len(logs)-1].Timestamp,
 	}
+}
+
+// logSources are the source labels written to Loki: by the API (misc/loki.go and its LogCustom
+// callers) and by the batch (LokiService).
+var logSources = map[string]bool{
+	"api":                 true,
+	"api_headers":         true,
+	"batch":               true,
+	"batch_event":         true,
+	"bounce":              true,
+	"chat_reply":          true,
+	"client":              true,
+	"clientlog_ratelimit": true,
+	"deprecated_endpoint": true,
+	"email":               true,
+	"incoming_mail":       true,
+	"job_gate":            true,
+	"logs_table":          true,
+	"tn_api":              true,
+	"vector_search":       true,
+}
+
+// knownSourceList returns the known source names in a comma-separated list, each once, in the
+// order given.
+func knownSourceList(sources string) []string {
+	var list []string
+	seen := map[string]bool{}
+	for _, name := range strings.Split(sources, ",") {
+		if logSources[name] && !seen[name] {
+			seen[name] = true
+			list = append(list, name)
+		}
+	}
+	return list
 }

@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
+import { ROLE_MODERATOR, ROLE_OWNER } from '~/constants'
 import ModMemberActions from '~/modtools/components/ModMemberActions.vue'
 
 // Mock stores
@@ -41,10 +42,12 @@ vi.mock('~/modtools/stores/spammer', () => ({
 }))
 
 // Mock useMe composable
+const meState = vi.hoisted(() => ({ supportOrAdmin: true, myRole: null }))
 vi.mock('~/composables/useMe', () => ({
   useMe: () => ({
     me: { value: { id: 999, displayname: 'Mod User' } },
-    supportOrAdmin: { value: true },
+    supportOrAdmin: { value: meState.supportOrAdmin },
+    myGroup: () => (meState.myRole ? { role: meState.myRole } : null),
   }),
 }))
 
@@ -207,6 +210,39 @@ describe('ModMemberActions', () => {
     it('hides Add note button when no groupid', () => {
       const wrapper = mountComponent({ groupid: null })
       expect(wrapper.text()).not.toContain('Add note')
+    })
+  })
+
+  describe('acting on an Owner', () => {
+    const labels = (wrapper) => wrapper.findAll('button').map((b) => b.text())
+
+    afterEach(() => {
+      meState.supportOrAdmin = true
+      meState.myRole = null
+    })
+
+    it('does not offer a Moderator Remove or Ban on an Owner', () => {
+      meState.supportOrAdmin = false
+      meState.myRole = ROLE_MODERATOR
+      const wrapper = mountComponent({ groupid: 789, role: ROLE_OWNER })
+      expect(labels(wrapper)).not.toContain('Remove')
+      expect(labels(wrapper)).not.toContain('Ban')
+    })
+
+    it('offers them to an Owner', () => {
+      meState.supportOrAdmin = false
+      meState.myRole = ROLE_OWNER
+      const wrapper = mountComponent({ groupid: 789, role: ROLE_OWNER })
+      expect(labels(wrapper)).toContain('Remove')
+      expect(labels(wrapper)).toContain('Ban')
+    })
+
+    it('offers a Moderator Remove and Ban on a Moderator', () => {
+      meState.supportOrAdmin = false
+      meState.myRole = ROLE_MODERATOR
+      const wrapper = mountComponent({ groupid: 789, role: ROLE_MODERATOR })
+      expect(labels(wrapper)).toContain('Remove')
+      expect(labels(wrapper)).toContain('Ban')
     })
   })
 

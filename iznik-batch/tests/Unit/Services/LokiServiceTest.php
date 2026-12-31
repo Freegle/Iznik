@@ -377,6 +377,32 @@ class LokiServiceTest extends TestCase
         $this->assertFileDoesNotExist($this->testLogPath.'/bounce.log');
     }
 
+    public function test_login_keys_are_not_written_to_any_log(): void
+    {
+        $this->lokiService->logIncomingEmail(
+            'someone@example.com',
+            'unsubscribe-12345-0123456789abcdef-digest@users.ilovefreegle.org',
+            'someone@example.com',
+            'unsubscribe',
+            '<msg-1@example.com>',
+            'Dropped',
+            ['note' => 'to unsubscribe-12345-0123456789abcdef-digest@users.ilovefreegle.org'],
+        );
+        $this->lokiService->logEmailSend('forgot', 'someone@example.com', 'Reset', 12345, null, null,
+            ['url' => 'https://www.ilovefreegle.org/settings?u=12345&k=0123456789abcdef&src=forgotpass']);
+        $this->lokiService->logEvent('mail', 'x', ['to' => 'unsubscribe-12345-0123456789abcdef-all@users.ilovefreegle.org']);
+        $this->lokiService->logBatchJob('Job', 'started', ['link' => 'https://example.com/?k=0123456789abcdef']);
+
+        foreach (['incoming_mail.log', 'email.log', 'batch_event.log', 'batch.log'] as $file) {
+            $content = file_get_contents($this->testLogPath.'/'.$file);
+            $this->assertStringNotContainsString('0123456789abcdef', $content, $file);
+            $this->assertStringContainsString('[redacted]', $content, $file);
+        }
+
+        $entry = json_decode(trim(file_get_contents($this->testLogPath.'/incoming_mail.log')), true);
+        $this->assertSame('unsubscribe-12345-[redacted]-digest@users.ilovefreegle.org', $entry['message']['envelope_to']);
+    }
+
     public function test_log_entries_are_valid_json(): void
     {
         $this->lokiService->logBatchJob('TestJob', 'started', [

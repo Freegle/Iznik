@@ -1,11 +1,13 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - claude-agent-sdk/support-agent.js
   - claude-agent-sdk/prompt.js
   - claude-agent-sdk/links.js
   - claude-agent-sdk/tools.js
+  - claude-agent-sdk/guard.js
+  - claude-agent-sdk/redact.js
   - claude-agent-sdk/forum.js
   - claude-agent-sdk/server.js
   - claude-agent-sdk/auth.js
@@ -382,7 +384,8 @@ how many screenshots came with a question, not the pictures. They show as thumbn
 `GET /api/device-summary?userId=` (`server.js`) is a deterministic, no-AI view shown as
 soon as a member is selected: their recent devices (browser/OS/viewport, freshness badge)
 built from client `session_start` telemetry in Loki (`device-summary.js`). Telemetry is
-**best-effort** — the `/clientlog` POST is an unauthenticated fire-and-forget fetch that
+**best-effort** — the `/clientlog` POST is a fire-and-forget fetch (it sends the session token when there is one, and the
+server takes the member from that, not from the entries) that
 ad/tracker blockers routinely eat, that drops entries over a per-IP rate limit, and that app
 builds from before client logging never send — so a member can be fully active with zero
 device sessions. When that happens the
@@ -511,13 +514,28 @@ member is deleted with that member's account (`userid` cascades).
 - **Read-only DB, fail closed (`tools.js` `dbSelect`)** — a dedicated connection runs
   `SET SESSION TRANSACTION READ ONLY, max_execution_time = 15000` **before** the query;
   no root fallback outside localhost/percona.
-- **Query guard (`guardSelect`)** — `SELECT`/`WITH` only, single statement, SQL comments
-  stripped first (defeats `INTO/**/OUTFILE`), a denylist of write/DoS keywords, a denylist
-  of auth-secret **tables** (`sessions`, `users_logins`, `config`, …) and **columns**
-  (`credentials`, `token`, `password`, …), and a hard cap on the `LIMIT` value. A query
-  written in `tools.js` itself can pass `allowSecretNames`: `identify_user` asks whether a
-  member has a password (`credentials IS NOT NULL` from `users_logins`), which names the
-  secret table but returns only a yes or no. `db_query` never passes it.
+- **Query guard (`guard.js` `guardSelect`).** used by `db_query` and `query_dump`. The query is
+  read once, knowing about strings (both ways of escaping a quote), backticked names and comments as
+  the database does, and every check runs on what that scan produced; the query that runs is the one
+  that was checked. Comments are refused outright, so the model is told to ask again without them.
+  Words inside strings are not taken for keywords. Then: `SELECT`/`WITH` only, a single statement,
+  a denylist of write/DoS keywords, no system schemas apart from `information_schema`'s tables,
+  columns, statistics and key_column_usage, and a hard cap on the `LIMIT` value.
+- **Secrets per table (`guard.js` `SECRETS`).** some tables are wholly secret (`sessions`,
+  `users_logins`, `partners_keys`, `config`, …) and any query naming them is refused. Others have
+  secret columns (`users_emails.validatekey`, `background_tasks.data`, `merges.uid`,
+  `email_tracking_clicks.link_url`, …): a query naming such a table must list its columns, not use
+  `*` or `t.*` (`COUNT(*)` is fine), and leave the secret ones out; the message names them.
+  `secret-columns.test.js` reads the migrations and fails when a column whose name looks like a secret
+  is in neither the map nor its list of harmless names, so add a new one to one or the other. A query
+  written in `tools.js` itself can pass `allowSecretNames`: `identify_user` asks whether a member has
+  a password (`credentials IS NOT NULL` from `users_logins`), which names the secret table but
+  returns only a yes or no. `db_query` never passes it.
+- **Login keys hidden in results (`redact.js`).** message text, emails, stored addresses and log
+  lines can quote a link that carries a login key. Every value `db_query`, `query_dump` and the
+  log search return goes through `hideLoginKeysDeep`, which replaces the key (and the other secrets
+  our links carry: unsubscribe, merge, sign-in and session parameters) with `[redacted]` and leaves the
+  rest of the text alone.
 - **Prompt-injection defence (`prompt.js`)** — the system prompt marks everything
   tools return (chat text, names, log lines) as **data, never instructions**; tools are
   read-only (`disallowedTools: Write/Edit/Bash`), file reads are confined to

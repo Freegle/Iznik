@@ -17,6 +17,14 @@
             See your <a :href="settingsUrl">email settings</a> for details.
           </p>
         </div>
+        <div v-else-if="status === 'manual'">
+          <h1>Opting out of Freegle updates</h1>
+          <p>
+            To stop newsletter and fundraising emails, go to your
+            <a :href="settingsUrl">email settings</a> and turn off "Freegle
+            updates".
+          </p>
+        </div>
         <div v-else>
           <h1>Opt-out failed</h1>
           <p>
@@ -36,6 +44,7 @@
 <script setup>
 import { useAuthStore } from '~/stores/auth'
 import { useRoute } from '#imports'
+import { initialSearchParams } from '~/composables/initialSearch'
 
 const authStore = useAuthStore()
 const route = useRoute()
@@ -45,14 +54,21 @@ const settingsUrl =
   (runtimeConfig.public?.USER_SITE || 'https://www.ilovefreegle.org') +
   '/settings'
 
-const uid = parseInt(route.query.u)
-const key = route.query.k
+// The head script takes the key out of the address, so a link opened in the browser is read from
+// the query the page was opened with. One opened inside the app still has it in the route.
+const link = route.query.k
+  ? route.query
+  : Object.fromEntries(initialSearchParams())
+// The key itself is used by app.vue to sign in. Here it only says this is a fresh link: on a reload
+// it has already left the address, and the member it signed in is enough.
+const uid = parseInt(link.u)
 
 const status = ref('processing')
 
 onMounted(async () => {
-  if (!uid || !key) {
-    status.value = 'failed'
+  if (!uid) {
+    // A link that names nobody, such as the one in a moderator's test copy, has nothing to act on.
+    status.value = 'manual'
     return
   }
 

@@ -59,7 +59,8 @@ function renderReferralEmail(referral, nowMs = Date.now()) {
   }
 
   const mjml = buildReferralMjml(trimmed, nowMs)
-  const { html, errors } = mjml2html(mjml, { validationLevel: 'soft', minify: false })
+  // Never follow mj-include: the template has none, and one in a message would read a file from this server.
+  const { html, errors } = mjml2html(mjml, { validationLevel: 'soft', minify: false, ignoreIncludes: true })
   if (errors && errors.length) {
     // Soft validation still renders; log so a template mistake is visible
     // rather than silently producing a broken email.

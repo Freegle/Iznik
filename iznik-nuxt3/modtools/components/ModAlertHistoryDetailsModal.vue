@@ -15,7 +15,7 @@
         <div v-if="alert.html" class="bg-light mt-2">
           <div class="field-caption">HTML version (optional)</div>
           <!-- eslint-disable-next-line -->
-          <div v-html="alert.html" class="bg-info" />
+          <div v-html="safeHtml" class="bg-info" />
         </div>
       </template>
       <template #footer>
@@ -26,6 +26,7 @@
 </template>
 <script setup>
 import { computed, useId } from 'vue'
+import DOMPurify from 'isomorphic-dompurify'
 import { useAlertStore } from '~/stores/alert'
 import { useOurModal } from '~/composables/useOurModal'
 
@@ -43,6 +44,10 @@ const alertStore = useAlertStore()
 const { modal, hide, show } = useOurModal()
 
 const alert = computed(() => alertStore.get(props.id))
+
+// Support write alerts as HTML. Clean it the same way the reply page does, so the
+// formatting stays and nothing in it runs.
+const safeHtml = computed(() => DOMPurify.sanitize(alert.value?.html || ''))
 
 defineExpose({ show, hide })
 </script>

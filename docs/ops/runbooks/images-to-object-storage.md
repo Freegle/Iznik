@@ -31,6 +31,11 @@ flowchart LR
 
 - **Writes.** Every tus protocol request goes to `tusd`, which writes `<id>` and
   `<id>.info` into the `tusd-spool` volume. tusd knows nothing about the bucket.
+  An upload may be at most 50 MB (tusd's `-max-size` and nginx's
+  `client_max_body_size`). Nothing is deleted on request: tusd runs with
+  `-disable-termination`, and frontend-nginx answers a `DELETE` with 204 itself, so the
+  uploader carries on quietly when somebody removes a photo that is still going up. The
+  load balancer refuses one address above 50 requests a second or 60 open at once.
 - **The pusher** (`images:push-spool`, scheduled every minute in `batch-prod` while
   `IMAGE_STORE_ENABLED` is on) treats an upload as complete when the bytes are exactly as
   long as the `.info` declared and have not changed for a grace period. It stores the

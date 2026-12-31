@@ -36,3 +36,8 @@ func IsValidEmailAddress(email string) bool {
 	regex := regexp.MustCompile(pattern)
 	return regex.MatchString(email)
 }
+
+// EscapeLike escapes the LIKE wildcards in a search term so that it matches literally.
+func EscapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}

@@ -81,10 +81,13 @@ func NewLokiMiddleware(config LokiMiddlewareConfig) fiber.Handler {
 			requestHeaders[string(key)] = string(value)
 		})
 
-		// Capture request info before c.Next()
-		method := c.Method()
-		path := c.Path()
-		ip := getClientIP(c)
+		// Capture request info before c.Next(). These are copies: strings from the context point
+		// into the request buffer, which the next request on the connection may reuse before the
+		// line below is written.
+		method := strings.Clone(c.Method())
+		path := strings.Clone(c.Path())
+		ip := strings.Clone(getClientIP(c))
+		omitBodies := omitBodiesFromLog(path)
 
 		// Capture query parameters.
 		queryParams := make(map[string]string)
@@ -202,7 +205,10 @@ func NewLokiMiddleware(config LokiMiddlewareConfig) fiber.Handler {
 				extra["freegle_site"] = freegleSite
 			}
 
-			// Log with full request/response data.
+			// Log with full request/response data, except where omitBodiesFromLog says not to.
+			if omitBodies {
+				queryParams, requestBody, responseBody = nil, nil, nil
+			}
 			loki.LogApiRequestFull("v2", method, path, statusCode, duration, userId, extra, queryParams, requestBody, responseBody)
 
 			// Log headers separately (7-day retention for debugging).
@@ -211,4 +217,17 @@ func NewLokiMiddleware(config LokiMiddlewareConfig) fiber.Handler {
 
 		return err
 	}
+}
+
+// omitBodiesFromLog reports whether the request line for a path leaves out the query, the request
+// body and the response body. Gift Aid declarations hold donors' names and home addresses, which
+// only Gift Aid volunteers may see, and far more people can read the logs. The line itself stays.
+func omitBodiesFromLog(path string) bool {
+	path = strings.ToLower(path)
+	for _, prefix := range []string{"/api/giftaid", "/apiv2/giftaid"} {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }

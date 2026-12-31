@@ -54,65 +54,26 @@ func TestCreateGroupRegularUserForbidden(t *testing.T) {
 	assert.Equal(t, 403, resp.StatusCode)
 }
 
-func TestCreateGroupByModerator(t *testing.T) {
-	// A moderator of any existing group can create a new one.
-	prefix := uniquePrefix("CGrpMod")
-	existingGroupID := CreateTestGroup(t, prefix+"_existing")
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, existingGroupID, utils.ROLE_MODERATOR)
-	_, token := CreateTestSession(t, modID)
+func TestCreateGroupByModeratorOrOwnerForbidden(t *testing.T) {
+	// Creating a community is for Support and Admin: a moderator or owner of another one gets 403.
+	for _, role := range []string{utils.ROLE_MODERATOR, utils.ROLE_OWNER} {
+		prefix := uniquePrefix("CGrpMod")
+		existingGroupID := CreateTestGroup(t, prefix+"_existing")
+		modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+		CreateTestMembership(t, modID, existingGroupID, role)
+		_, token := CreateTestSession(t, modID)
 
-	newName := prefix + "_newgrp"
-	body := fmt.Sprintf(`{"name":"%s"}`, newName)
-	req := httptest.NewRequest("POST", fmt.Sprintf("/api/group?jwt=%s", token), strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	resp, _ := getApp().Test(req)
-	assert.Equal(t, 200, resp.StatusCode)
+		newName := prefix + "_newgrp"
+		body := fmt.Sprintf(`{"name":"%s"}`, newName)
+		req := httptest.NewRequest("POST", fmt.Sprintf("/api/group?jwt=%s", token), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, _ := getApp().Test(req)
+		assert.Equal(t, 403, resp.StatusCode, role)
 
-	var result map[string]interface{}
-	json2.Unmarshal(rsp(resp), &result)
-	assert.Equal(t, float64(0), result["ret"])
-	assert.Equal(t, "Success", result["status"])
-
-	idVal, _ := result["id"].(float64)
-	newID := uint64(idVal)
-	assert.Greater(t, newID, uint64(0))
-
-	// Verify group exists in DB.
-	db := database.DBConn
-	var nameshort string
-	db.Raw("SELECT nameshort FROM `groups` WHERE id = ?", newID).Scan(&nameshort)
-	assert.Equal(t, newName, nameshort)
-
-	// Clean up created group.
-	db.Exec("DELETE FROM memberships WHERE groupid = ?", newID)
-	db.Exec("DELETE FROM `groups` WHERE id = ?", newID)
-}
-
-func TestCreateGroupByOwner(t *testing.T) {
-	// An Owner of any existing group can also create a new one.
-	prefix := uniquePrefix("CGrpOwner")
-	existingGroupID := CreateTestGroup(t, prefix+"_existing")
-	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ownerID, existingGroupID, utils.ROLE_OWNER)
-	_, token := CreateTestSession(t, ownerID)
-
-	newName := prefix + "_newgrp"
-	body := fmt.Sprintf(`{"name":"%s"}`, newName)
-	req := httptest.NewRequest("POST", fmt.Sprintf("/api/group?jwt=%s", token), strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	resp, _ := getApp().Test(req)
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var result map[string]interface{}
-	json2.Unmarshal(rsp(resp), &result)
-	idFloat, _ := result["id"].(float64)
-	newID := uint64(idFloat)
-	assert.Greater(t, newID, uint64(0))
-
-	db := database.DBConn
-	db.Exec("DELETE FROM memberships WHERE groupid = ?", newID)
-	db.Exec("DELETE FROM `groups` WHERE id = ?", newID)
+		var count int64
+		database.DBConn.Raw("SELECT COUNT(*) FROM `groups` WHERE nameshort = ?", newName).Scan(&count)
+		assert.Equal(t, int64(0), count, role)
+	}
 }
 
 func TestCreateGroupByAdmin(t *testing.T) {
@@ -143,9 +104,7 @@ func TestCreateGroupByAdmin(t *testing.T) {
 func TestCreateGroupDefaultType(t *testing.T) {
 	// When grouptype is omitted, type should default to "Freegle".
 	prefix := uniquePrefix("CGrpDefType")
-	existingGroupID := CreateTestGroup(t, prefix+"_base")
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, existingGroupID, utils.ROLE_MODERATOR)
+	modID := CreateTestUser(t, prefix+"_support", utils.SYSTEMROLE_SUPPORT)
 	_, token := CreateTestSession(t, modID)
 
 	newName := prefix + "_deftype"
@@ -173,9 +132,7 @@ func TestCreateGroupDefaultType(t *testing.T) {
 func TestCreateGroupCustomType(t *testing.T) {
 	// A custom grouptype should be stored as-is.
 	prefix := uniquePrefix("CGrpCustomType")
-	existingGroupID := CreateTestGroup(t, prefix+"_base")
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, existingGroupID, utils.ROLE_MODERATOR)
+	modID := CreateTestUser(t, prefix+"_support", utils.SYSTEMROLE_SUPPORT)
 	_, token := CreateTestSession(t, modID)
 
 	newName := prefix + "_customtype"
@@ -203,9 +160,7 @@ func TestCreateGroupCustomType(t *testing.T) {
 func TestCreateGroupCreatorBecomesOwner(t *testing.T) {
 	// The creator should automatically become an Owner member of the new group.
 	prefix := uniquePrefix("CGrpOwnerRole")
-	existingGroupID := CreateTestGroup(t, prefix+"_base")
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, existingGroupID, utils.ROLE_MODERATOR)
+	modID := CreateTestUser(t, prefix+"_support", utils.SYSTEMROLE_SUPPORT)
 	_, token := CreateTestSession(t, modID)
 
 	newName := prefix + "_ownrole"
@@ -259,38 +214,6 @@ func TestCreateGroupAdminSetsLatLng(t *testing.T) {
 	db.Raw("SELECT COALESCE(lng, 0) FROM `groups` WHERE id = ?", newID).Scan(&storedLng)
 	assert.InDelta(t, lat, storedLat, 0.001, "lat should be stored")
 	assert.InDelta(t, lng, storedLng, 0.001, "lng should be stored")
-
-	db.Exec("DELETE FROM memberships WHERE groupid = ?", newID)
-	db.Exec("DELETE FROM `groups` WHERE id = ?", newID)
-}
-
-func TestCreateGroupModeratorLatLngIgnored(t *testing.T) {
-	// A non-admin moderator providing lat/lng — the lat/lng should NOT be stored
-	// (the handler only applies lat/lng for admins/support).
-	prefix := uniquePrefix("CGrpModLatLng")
-	existingGroupID := CreateTestGroup(t, prefix+"_base")
-	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, modID, existingGroupID, utils.ROLE_MODERATOR)
-	_, token := CreateTestSession(t, modID)
-
-	newName := prefix + "_modlatlng"
-	body := fmt.Sprintf(`{"name":"%s","lat":51.5074,"lng":-0.1278}`, newName)
-	req := httptest.NewRequest("POST", fmt.Sprintf("/api/group?jwt=%s", token), strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	resp, _ := getApp().Test(req)
-	assert.Equal(t, 200, resp.StatusCode)
-
-	var result map[string]interface{}
-	json2.Unmarshal(rsp(resp), &result)
-	idFloat, _ := result["id"].(float64)
-	newID := uint64(idFloat)
-	assert.Greater(t, newID, uint64(0))
-
-	// lat/lng should be NULL (not set) for a non-admin creator.
-	db := database.DBConn
-	var latIsNull int64
-	db.Raw("SELECT COUNT(*) FROM `groups` WHERE id = ? AND lat IS NULL", newID).Scan(&latIsNull)
-	assert.Equal(t, int64(1), latIsNull, "non-admin lat should remain NULL")
 
 	db.Exec("DELETE FROM memberships WHERE groupid = ?", newID)
 	db.Exec("DELETE FROM `groups` WHERE id = ?", newID)

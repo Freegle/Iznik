@@ -147,15 +147,21 @@ V1 PHP - and writes two to four sentences for somebody reading them once, on a p
 
 `persist_question_answers` (in `COLLATE_RESULTS`) **posts** each answer to Discourse straight away, quoted
 and threaded under the question, and records it in the `discourse_draft` table (the same table the fix
-replies use) with `approved_at` and `posted_at` set. There is no human approval step. Four things can stop
+replies use) with `approved_at` and `posted_at` set. There is no human approval step. Five things can stop
 an answer getting that far:
 
 - the sub-agent says it is not confident, or asks for a human - the question is deferred, with the reason
+- the answer or its link holds something shaped like a member's details (an email address other than a
+  Freegle one, a full postcode, a phone number or an IP address, by the patterns in `src/evidence.ts`) - the
+  question is deferred to a human
 - the answer reads like documentation rather than English - it is thrown away and the question is asked
   again next time round. `.claude/pr-complexity.mjs`, the same scorer the Discourse posting hook uses,
   decides this (reading grade 11, sentences of 30 words). Two failures in a row defer it to a human.
 - there is nothing to quote, so the reply could not show what it answers
 - the post already has a reply on record, so nothing is posted twice
+
+The link is kept only if it is https and goes to a Freegle site (`ilovefreegle.org`, `modtools.org` or a
+subdomain) or to `github.com/Freegle`. Any other link is dropped and the answer posted without it.
 
 If Discourse refuses the post, the row stays unposted and `post_pending_discourse_drafts` (in `LOAD_STATE`)
 retries it next iteration. `post_discourse_reply_draft` works the same way. Asking for missing detail is

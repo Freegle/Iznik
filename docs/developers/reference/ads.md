@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/components/ExternalDa.vue
@@ -88,6 +88,8 @@ Things to know before touching it:
   copies with the same `bodyhash` to the nearest one, so a member sees the advert once
   rather than in every slot.
 - **Listings older than a week are dropped** (`MAX_AGE_DAYS`).
+- **Listings whose link is not an `http` or `https` address are dropped**, counted as `bad_link`.
+  The job page (`pages/job/[id].vue`) also opens only such an address.
 - **The sync builds a new table and renames it into place**, and refuses to do so if the
   new table has fewer than 10,000 jobs (`MIN_SWAP_JOBS`, `freegle.whatjobs.min_swap_jobs`).
   This exists because a partial feed failure once emptied the live table. The limit is a fixed
@@ -241,7 +243,10 @@ Things that bite:
   address and which replaces whatever the client sent.** It is not `c.IP()`. `main.go` trusts
   `X-Forwarded-For` without checking it, and a client can write its leading entries, so a gate
   that read it could be dodged with one header. With no `X-Real-IP` (direct access, tests) the
-  address is the socket peer, which no database knows, so the gate opens.
+  address is the socket peer, which no database knows, so the gate opens. When
+  `TRUSTED_PROXY_ADDRESSES` is set, `X-Real-IP` is believed only on a connection from one of
+  those addresses, and any other connection is judged by its own address
+  (see [deployment-switches.md](deployment-switches.md)).
   `TestJobGate_AForgedForwardedForIsIgnored` pins this.
 - **The response is `Cache-Control: private, no-store`**, because the answer depends on the caller.
 - **Asking `WhoAmI` makes the auth middleware answer 401 for a token whose session has gone.**

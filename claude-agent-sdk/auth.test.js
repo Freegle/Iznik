@@ -2,7 +2,7 @@
 
 const { test } = require('node:test')
 const assert = require('node:assert')
-const { verifyModerator, extractJWT, SUPPORT_ROLES, driverMode, preferSubscriptionToken } = require('./auth')
+const { verifyModerator, extractJWT, SUPPORT_ROLES, driverMode, preferSubscriptionToken, moderatorGate } = require('./auth')
 
 // Build a fake fetch returning the given status + JSON body.
 function fakeFetch(status, body) {
@@ -134,4 +134,40 @@ test('preferSubscriptionToken: no-op when only the OAuth token is set', () => {
     assert.strictEqual(preferSubscriptionToken(), false)
     assert.strictEqual(driverMode(), 'subscription')
   })
+})
+
+test('verifyModerator sends the JWT in a header, not the address', async () => {
+  let seen
+  await verifyModerator(modReq(), async (url, opts) => {
+    seen = { url, opts }
+    return { ok: true, status: 200, json: async () => ({ me: { systemrole: 'Support', id: 1 } }) }
+  })
+  assert.doesNotMatch(seen.url, /jwt=/)
+  assert.strictEqual(seen.opts.headers.Authorization, 'some.jwt.token')
+})
+
+function fakeRes() {
+  return {
+    statusCode: 200,
+    body: null,
+    status(c) { this.statusCode = c; return this },
+    json(b) { this.body = b; return this },
+  }
+}
+
+test('moderatorGate refuses a caller who is not Support or Admin before the body is read', async () => {
+  const res = fakeRes()
+  let nextCalled = false
+  await moderatorGate(async () => null)({ headers: {} }, res, () => { nextCalled = true })
+  assert.strictEqual(res.statusCode, 403)
+  assert.strictEqual(res.body.error, 'FORBIDDEN')
+  assert.strictEqual(nextCalled, false)
+})
+
+test('moderatorGate keeps the caller on the request and carries on', async () => {
+  const req = { headers: {} }
+  let nextCalled = false
+  await moderatorGate(async () => ({ role: 'Support', id: 3, email: 'a@example.com' }))(req, fakeRes(), () => { nextCalled = true })
+  assert.strictEqual(nextCalled, true)
+  assert.deepStrictEqual(req.mod, { role: 'Support', id: 3, email: 'a@example.com' })
 })

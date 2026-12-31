@@ -13,6 +13,7 @@
  */
 
 const { systemPrompt: interactivePrompt, REPLY_VOICE, REPLY_EVIDENCE } = require('./prompt')
+const { breakAts } = require('./agent-options')
 
 const CLASSIFICATIONS = ['Bug', 'Usage', 'Suggestion', 'Incident', 'Other']
 const CONFIDENCE_LEVELS = ['High', 'Medium', 'Low']
@@ -235,7 +236,7 @@ function mailToText(mail) {
  * @param {string} o.nonce
  */
 function buildUserPrompt({ request, nonce }) {
-  const block = (name, body) => `<<<DATA ${name} ${nonce}\n${body}\nDATA ${name} ${nonce}>>>`
+  const block = (name, body) => `<<<DATA ${name} ${nonce}\n${breakAts(body)}\nDATA ${name} ${nonce}>>>`
   const reason = request.source.reason ? scrubMarker(request.source.reason) : '(the moderator gave no reason)'
   const member = request.memberid
     ? `The member is user ${request.memberid}.`

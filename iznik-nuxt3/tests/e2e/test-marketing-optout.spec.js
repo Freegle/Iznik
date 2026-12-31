@@ -2,17 +2,20 @@ const { test, expect } = require('./fixtures')
 const { timeouts } = require('./config')
 
 test.describe('Marketing opt-out page', () => {
-  test('should load and show failure for missing params', async ({
+  test('should point to the email settings when the link names no member', async ({
     page,
     waitForNuxtPageLoad,
   }) => {
     await page.gotoAndVerify('/marketing-optout')
     await waitForNuxtPageLoad({ timeout: timeouts.navigation.default })
 
-    // Without valid u/k params, should show failure message.
-    await expect(page.locator('h1')).toContainText('Opt-out failed', {
-      timeout: timeouts.ui.appearance,
-    })
+    // The link in a moderator's test copy names nobody, so there is nothing to act on.
+    await expect(page.locator('h1')).toContainText(
+      'Opting out of Freegle updates',
+      {
+        timeout: timeouts.ui.appearance,
+      }
+    )
 
     // Should show link to settings page.
     await expect(page.locator('a[href*="settings"]')).toBeVisible({

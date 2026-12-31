@@ -159,3 +159,10 @@ func TestQuoteIdent_JoinUsage(t *testing.T) {
 	}
 	assert.Equal(t, `"id","name"`, strings.Join(quoted, ","))
 }
+
+// Text copied into a dump carries no login key, whichever table or log it came from.
+func TestNormalizeValueHidesLoginKeys(t *testing.T) {
+	link := "https://www.example.com/settings?u=42&k=0123456789abcdef0123456789abcdef&src=digest"
+	assert.Equal(t, "https://www.example.com/settings?u=42&k=[redacted]&src=digest", normalizeValue(link, false))
+	assert.Equal(t, "https://www.example.com/settings?u=42&k=[redacted]&src=digest", normalizeValue([]byte(link), false))
+}

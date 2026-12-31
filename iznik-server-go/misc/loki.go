@@ -117,8 +117,10 @@ const (
 	maxLogLineBytes  = 192 * 1024
 )
 
-// truncateString truncates a string to maxStringLength characters.
+// truncateString truncates a string to maxStringLength characters. Secrets are taken out
+// first, so a cut through the middle of one cannot leave part of it behind.
 func truncateString(s string) string {
+	s = RedactSecrets(s)
 	if len(s) <= maxStringLength {
 		return s
 	}
@@ -128,33 +130,27 @@ func truncateString(s string) string {
 // redactedValue replaces the value of any field named in sensitiveFields.
 const redactedValue = "[redacted]"
 
-// sensitiveFields are body and query fields whose values must never reach Loki:
-// passwords, third-party login credentials, our own session tokens and login
-// links, unsubscribe keys and partner keys. Truncation is no protection - most
+// sensitiveFields are body and query fields whose values must never reach Loki, as well as every
+// name a link of ours carries a secret in (redactParamNames): passwords, third-party login
+// credentials, our own login links and partner keys. Truncation is no protection - most
 // passwords and the persistent session token fit inside maxStringLength. Names
 // are matched case-insensitively, at any depth, so a nested "persistent" object
 // in a login response is dropped whole.
 var sensitiveFields = map[string]bool{
-	"password":          true,
 	"applecredentials":  true,
 	"authorizationcode": true,
 	"identitytoken":     true,
 	"fbaccesstoken":     true,
 	"googlejwt":         true,
-	"jwt":               true,
-	"token":             true,
-	"persistent":        true,
 	"loginlink":         true,
-	"key":               true,
-	"k":                 true,
-	"partner":           true,
-	"secret":            true,
 	"signinproof":       true,
-	"proof":             true,
+	"partnerkey":        true,
+	"tnkey":             true,
 }
 
 func isSensitiveField(name string) bool {
-	return sensitiveFields[strings.ToLower(name)]
+	name = strings.ToLower(name)
+	return sensitiveFields[name] || redactParamNames[name]
 }
 
 // truncateMap recursively truncates all string values in a map, and caps the
@@ -376,6 +372,9 @@ func (l *LokiClient) LogApiRequestFull(version, method, endpoint string, statusC
 		for k, v := range queryParams {
 			if isSensitiveField(k) {
 				truncatedParams[k] = redactedValue
+			} else if k == "url" {
+				// A tracked link's destination, base64-encoded: log it readable and clean.
+				truncatedParams[k] = truncateString(RedactEncodedURL(v))
 			} else {
 				truncatedParams[k] = truncateString(v)
 			}
@@ -594,10 +593,11 @@ func (l *LokiClient) log(labels map[string]string, logLine string) {
 	timestamp := now.Format(time.RFC3339Nano)
 	dateStr := now.Format("2006-01-02")
 
+	// Every line, whoever built it, is cleaned of login keys and other secrets here.
 	entry := lokiJsonLogEntry{
 		Timestamp: timestamp,
 		Labels:    labels,
-		Message:   json.RawMessage(logLine),
+		Message:   json.RawMessage(RedactSecrets(logLine)),
 	}
 
 	jsonBytes, err := json.Marshal(entry)

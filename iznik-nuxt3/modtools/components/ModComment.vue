@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <div data-ux-label="Note">
     <NoticeMessage v-if="savedComment" variant="danger" class="mb-2">
       <div
         v-for="n in 10"
@@ -76,7 +76,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import ReadMore from 'vue-read-more3/src/ReadMoreComponent'
+import ReadMore from '~/components/ReadMore.vue'
 import cloneDeep from 'lodash.clonedeep'
 import { setupModMembers } from '~/composables/useModMembers'
 import { useGroupStore } from '~/stores/group'

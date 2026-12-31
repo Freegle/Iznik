@@ -59,6 +59,13 @@ t "  and nothing is mirrored" nomirror
 run "a change to CI files is refused" write "$A" '{"filename":"src/a.go"},{"filename":"docker-compose.yml"}' "/run-ci $A" 1
 t "  and nothing is mirrored" nomirror
 
+for f in .claude/check-role-literals.sh file-sync.sh rebuild-monitor.sh freegle discourse-frontline/check.sh; do
+  run "a change to $f, which CI runs, is refused" write "$A" "{\"filename\":\"$f\"}" "/run-ci $A" 1
+  t "  and nothing is mirrored" nomirror
+done
+
+run "a change to an ordinary file below the top folder is not refused for its name" write "$A" '{"filename":"iznik-batch/app/a.sh"}' "/run-ci $A" 0
+
 run "a renamed CI file is refused" write "$A" '{"filename":"docs/old.txt","previous_filename":"docker-compose.yml"}' "/run-ci $A" 1
 t "  and nothing is mirrored" nomirror
 

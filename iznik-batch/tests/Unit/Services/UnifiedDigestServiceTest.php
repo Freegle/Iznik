@@ -4301,6 +4301,60 @@ public function test_a_held_copy_of_an_item_does_not_stop_another_copy_being_sen
         $this->assertEquals(1, $stats['emails_sent'], "a recipient within the author's cap still gets the post");
     }
 
+    public function test_daily_digest_measures_authors_distance_preference_from_shown_point(): void
+    {
+        config(['freegle.digest.daily_allowlist' => '*']);
+        config(['freegle.location_blur_key' => 'a key for the tests']);
+
+        $recipient = $this->createTestUser();
+        $recipient->settings = [
+            'simplemail' => User::SIMPLE_MAIL_BASIC,
+            'mylocation' => ['lat' => 51.5074, 'lng' => -0.1278],
+        ];
+        $recipient->lastaccess = now();
+        $recipient->save();
+
+        $poster = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($recipient, $group, ['emailfrequency' => Membership::EMAIL_FREQUENCY_DAILY]);
+        $this->createMembership($poster, $group);
+
+        // Find a post point whose shown point is clearly nearer or further than the stored one,
+        // then set the poster's cap halfway between the two distances.
+        $filter = app(\App\Services\Ripple\DistancePreferenceFilter::class);
+        $stored = $shown = 0.0;
+        $lat = 51.5074;
+        $lng = -0.1278;
+        for ($i = 1; $i < 50; $i++) {
+            $lat = 51.5074 + 0.02 + $i * 0.001;
+            $lng = -0.1278;
+            [$sLat, $sLng] = \App\Support\LocationBlur::point($poster->id, $lat, $lng);
+            $stored = $filter->distanceMiles(51.5074, -0.1278, $lat, $lng);
+            $shown = $filter->distanceMiles(51.5074, -0.1278, $sLat, $sLng);
+            if (abs($shown - $stored) > 0.05) {
+                break;
+            }
+        }
+        $this->assertGreaterThan(0.05, abs($shown - $stored));
+
+        $poster->settings = ['browseMaxDistance' => ($stored + $shown) / 2];
+        $poster->save();
+
+        $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Item near the edge',
+            'lat' => $lat,
+            'lng' => $lng,
+        ]);
+
+        $stats = $this->service->sendDigests(UnifiedDigestService::MODE_DAILY, $recipient->id);
+
+        $this->assertEquals(
+            $shown <= ($stored + $shown) / 2 ? 1 : 0,
+            $stats['emails_sent'],
+            "the author's cap is measured to where the post is shown, not where it is stored"
+        );
+    }
+
     public function test_daily_digest_own_post_bypasses_distance_preference(): void
     {
         config(['freegle.digest.daily_allowlist' => '*']);

@@ -109,8 +109,8 @@ class StoriesNewsletterService
             $userRecord = User::find($story->userid);
             $userName = null;
             if ($userRecord) {
-                $userName = $userRecord->fullname
-                    ?: trim(($userRecord->firstname ?? '') . ' ' . ($userRecord->lastname ?? ''))
+                $userName = User::nameWithoutAddress($userRecord->fullname
+                    ?: trim(($userRecord->firstname ?? '') . ' ' . ($userRecord->lastname ?? '')))
                     ?: null;
             }
 

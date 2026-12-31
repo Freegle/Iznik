@@ -983,6 +983,12 @@ class WhatJobsService
                 $this->dropStats['no_jobid_by_cpc'][$cpcBucket] = ($this->dropStats['no_jobid_by_cpc'][$cpcBucket] ?? 0) + 1;
                 continue;
             }
+            // The job page sends the member straight to this link, so only a web address will do.
+            $link = trim(html_entity_decode($deeplink, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            if ($link !== '' && !preg_match('#^https?://#i', $link)) {
+                $this->dropStats['bad_link'] = ($this->dropStats['bad_link'] ?? 0) + 1;
+                continue;
+            }
             if ($timePosted && strtotime($timePosted) < $cutoff) {
                 $this->dropStats['too_old'] = ($this->dropStats['too_old'] ?? 0) + 1;
                 $this->dropStats['too_old_by_cpc'][$cpcBucket] = ($this->dropStats['too_old_by_cpc'][$cpcBucket] ?? 0) + 1;

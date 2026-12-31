@@ -365,7 +365,18 @@ func isModerator(myid uint64, volunteeringID uint64) bool {
 			volunteeringID, myid, utils.COLLECTION_APPROVED, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
 		Scan(&count)
 
-	return count > 0
+	if count > 0 {
+		return true
+	}
+
+	// An opportunity in no community is national, and national reviewers moderate those.
+	if auth.HasPermission(myid, auth.PERM_NATIONAL_VOLUNTEERS) {
+		var groups int64
+		db.Table("volunteering_groups").Where("volunteeringid = ?", volunteeringID).Count(&groups)
+		return groups == 0
+	}
+
+	return false
 }
 
 // isMemberOfGroup checks if a user has an approved membership in the given group.
@@ -579,7 +590,9 @@ func Update(c *fiber.Ctx) error {
 	if req.Online != nil {
 		db.Table("volunteering").Where("id = ?", req.ID).Update("online", *req.Online)
 	}
-	if req.Pending != nil {
+	// Only a moderator approves or sends back. The website saves the whole
+	// opportunity, pending included, so the owner's value is ignored rather than refused.
+	if req.Pending != nil && isModerator(myid, req.ID) {
 		// Approving out of moderation is terminal, so clear the hold with it rather
 		// than leaving the opportunity pinned as "Held" forever.
 		if *req.Pending {
@@ -650,11 +663,12 @@ func Update(c *fiber.Ctx) error {
 		})
 	case "RemoveDate":
 		if req.DateID > 0 {
-			db.Table("volunteering_dates").Where("id = ?", req.DateID).Delete(nil)
+			db.Table("volunteering_dates").Where("id = ? AND volunteeringid = ?", req.DateID, req.ID).Delete(nil)
 		}
 	case "SetPhoto":
 		if req.PhotoID > 0 {
-			db.Table("volunteering_images").Where("id = ?", req.PhotoID).Update("opportunityid", req.ID)
+			// A photo is taken only while unlinked, so one on another opportunity stays there.
+			db.Table("volunteering_images").Where("id = ? AND (opportunityid IS NULL OR opportunityid = ?)", req.PhotoID, req.ID).Update("opportunityid", req.ID)
 		}
 	case "Renew":
 		db.Table("volunteering").Where("id = ?", req.ID).

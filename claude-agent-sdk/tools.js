@@ -66,6 +66,7 @@ function getPool() {
 // Read-only SQL guard. Lives in ./guard.js (no mysql2 dep) so it is unit-testable
 // on the host / in CI; see guard.test.js.
 const { guardSelect } = require('./guard')
+const { hideLoginKeys, hideLoginKeysDeep } = require('./redact')
 
 // opts.allowSecretNames is only for queries written here in the code; db_query never passes it.
 async function dbSelect(sql, maxRows = 500, opts = {}) {
@@ -143,7 +144,8 @@ async function lokiQuery({ query, start = '1h', end, limit = 100, metric = false
   if (metric) return data.data?.result || []
   const out = []
   for (const stream of data.data?.result || []) {
-    for (const [ts, line] of stream.values || []) out.push({ ts, line, labels: stream.stream })
+    // Log lines can quote a login link: hide its key before the model sees it.
+    for (const [ts, line] of stream.values || []) out.push({ ts, line: hideLoginKeys(line), labels: stream.stream })
   }
   return out
 }
@@ -263,8 +265,9 @@ const API_URL = process.env.API_URL || 'http://apiv2.localhost:8192'
 // dump throws an error carrying `status`.
 async function fetchUserDump({ userId, jwt, since = '90d', include = 'db,loki,sentry', onProgress, key, referralId, signal }) {
   const base = `${API_URL}/api/modtools/user/${userId}/dump?format=framed&include=${encodeURIComponent(include)}&since=${encodeURIComponent(since)}`
-  const url = key ? base : `${base}&jwt=${encodeURIComponent(jwt || '')}`
+  const url = base
   const headers = { 'accept-encoding': 'identity' }
+  if (!key) headers.Authorization = jwt || ''
   if (key) {
     headers['X-Dump-Key'] = key
     if (referralId) headers['X-Freegle-Referral'] = String(referralId)
@@ -641,11 +644,11 @@ function buildTools(ctx) {
       try {
         if (!state.dumpFile) return err('No dump loaded — call get_user_dump first')
         audit({ mod: ctx.modId, target: ctx.userId, tool: 'query_dump', sql: a.sql })
-        const guarded = guardSelect(a.sql, 500)
+        const guarded = guardSelect(a.sql, 500, { dialect: 'sqlite' })
         const db = new Database(state.dumpFile, { readonly: true })
         const rows = db.prepare(guarded).all()
         db.close()
-        return text({ rowCount: rows.length, rows: rows.slice(0, 200) })
+        return text({ rowCount: rows.length, rows: hideLoginKeysDeep(rows.slice(0, 200)) })
       } catch (e) {
         return err(e.message)
       }
@@ -664,7 +667,7 @@ function buildTools(ctx) {
         audit({ mod: ctx.modId, modEmail: ctx.modEmail, target: ctx.userId, tool: 'db_query', sql: a.sql })
         p('tool', `DB: ${a.sql.slice(0, 80)}`)
         const rows = await dbSelect(a.sql, 500)
-        return text({ rowCount: rows.length, rows: rows.slice(0, 200) })
+        return text({ rowCount: rows.length, rows: hideLoginKeysDeep(rows.slice(0, 200)) })
       } catch (e) {
         return err(e.message)
       }
@@ -865,9 +868,11 @@ function buildTools(ctx) {
         if (!REPOS.includes(repo)) return err('repo must be one of: ' + REPOS.join(', '))
         const dir = `${root}/${repo}`
         if (a.sha) {
+          // Only a commit id, and after --end-of-options, so git never reads it as an option.
+          if (!/^[0-9a-f]{7,40}$/i.test(a.sha)) return err('sha must be a commit id of 7 to 40 hex characters')
           const { stdout } = await execFileP(
             'git',
-            ['-C', dir, 'show', '--stat', '--format=%H%n%an %ad%n%s%n%n%b', a.sha],
+            ['-C', dir, 'show', '--stat', '--format=%H%n%an %ad%n%s%n%n%b', '--end-of-options', a.sha],
             { timeout: 15000, maxBuffer: 2 * 1024 * 1024 }
           )
           return text(stdout.slice(0, 7000))

@@ -58,3 +58,30 @@ func TestFromPolygonWKT_AcceptsLargeGenuineArea(t *testing.T) {
 		t.Errorf("large genuine reach refused: %v", err)
 	}
 }
+
+// A run longer than the cells left in the grid is refused, whether it is a
+// run of empty cells or of set ones, and a run that would wrap the counter
+// past the end does not keep the decoder going.
+func TestDecodeRefusesRunPastEnd(t *testing.T) {
+	cs := newCellSet(0, 0, 4, 4)
+	cs.setCell(1, 1)
+	good := cs.Encode()
+	if _, err := Decode(good); err != nil {
+		t.Fatalf("a valid encoding was refused: %v", err)
+	}
+	header := good[:headerSize]
+	for name, runs := range map[string][]uint64{
+		"empty run too long":      {17},
+		"set run too long":        {0, 17},
+		"wraps the counter":       {1, ^uint64(0), 1, 1, 1, 1},
+		"second run past the end": {10, 7},
+	} {
+		b := append([]byte{}, header...)
+		for _, r := range runs {
+			b = appendVarint(b, r)
+		}
+		if _, err := Decode(b); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

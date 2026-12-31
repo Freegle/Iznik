@@ -833,4 +833,87 @@ class SpamCheckServiceTest extends TestCase
             }
         };
     }
+
+    public function test_each_host_is_looked_up_on_the_dbl_once(): void
+    {
+        $lookup = $this->countingDblLookup();
+
+        $links = "";
+        for ($i = 0; $i < 200; $i++) {
+            $links .= " https://www.shop.example.com/item/{$i}";
+        }
+        $this->assertNull($this->service->checkSpamKeywords("Have a look:{$links}", [SpamCheckService::ACTION_SPAM]));
+
+        $this->assertSame(1, $lookup->calls);
+    }
+
+    public function test_at_most_twenty_hosts_are_looked_up_on_the_dbl(): void
+    {
+        $lookup = $this->countingDblLookup();
+
+        $links = "";
+        for ($i = 0; $i < 300; $i++) {
+            $links .= " https://host{$i}.example.com/";
+        }
+        $this->service->checkSpamKeywords("Have a look:{$links}", [SpamCheckService::ACTION_SPAM]);
+
+        $this->assertSame(20, $lookup->calls);
+    }
+
+    public function test_a_listed_host_is_found_on_a_later_link_too(): void
+    {
+        $this->app->instance(SpamhausDblLookup::class, new SpamhausDblLookup(listed: ["bad.example.com"]));
+
+        $result = $this->service->checkSpamKeywords(
+            "https://bad.example.com/a and https://good.example.com/ and https://bad.example.com/b",
+            [SpamCheckService::ACTION_SPAM]
+        );
+
+        $this->assertSame(SpamCheckService::REASON_DBL, $result[1]);
+        $this->assertStringContainsString("bad.example.com/b", $result[2]);
+    }
+
+    public function test_a_percent_sign_in_an_address_matches_only_itself(): void
+    {
+        $spammer = $this->createTestUser();
+        DB::table("spam_users")->insert(["userid" => $spammer->id, "collection" => "Spammer", "added" => now()]);
+        $spammerEmail = $spammer->emails->first()->email;
+        [$local, $domain] = explode("@", $spammerEmail);
+
+        $this->assertNull($this->service->checkReferToSpammer("Write to %@{$domain} or ".substr($local, 0, 1)."%@{$domain}"));
+        $this->assertSame($spammerEmail, $this->service->checkReferToSpammer("Write to ".strtoupper($spammerEmail)));
+    }
+
+    public function test_addresses_in_a_mail_are_looked_up_in_one_query(): void
+    {
+        $text = "";
+        for ($i = 0; $i < 500; $i++) {
+            $text .= " person{$i}@example.com";
+        }
+
+        DB::enableQueryLog();
+        $this->assertNull($this->service->checkReferToSpammer($text));
+        $queries = array_filter(DB::getQueryLog(), fn ($q) => str_contains($q["query"], "spam_users"));
+        DB::disableQueryLog();
+
+        $this->assertCount(1, $queries);
+    }
+
+    private function countingDblLookup(): SpamhausDblLookup
+    {
+        $lookup = new class extends SpamhausDblLookup
+        {
+            public int $calls = 0;
+
+            public function isListed(string $host): bool
+            {
+                $this->calls++;
+
+                return false;
+            }
+        };
+        $this->app->instance(SpamhausDblLookup::class, $lookup);
+
+        return $lookup;
+    }
 }

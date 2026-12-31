@@ -149,7 +149,16 @@ function settle(event, reason) {
   }
 }
 
-onBeforeUnmount(() => clearTimeout(readyTimer))
+// In the app, a one-off payment is started this long after the component appears, so that moving
+// the amount slider (which remounts it for each amount) starts one payment rather than one for
+// every step. A press before then starts it straight away.
+const INTENT_DELAY = 1000
+let intentTimer = null
+
+onBeforeUnmount(() => {
+  clearTimeout(readyTimer)
+  clearTimeout(intentTimer)
+})
 
 const appearance = {/* appearance */}
 
@@ -237,42 +246,15 @@ onMounted(async () => {
       // WKWebView process). The actual payment flow uses await on
       // presentPaymentSheet/presentApplePay/presentGooglePay directly.
 
-      // Refresh session before creating intent so an expired JWT doesn't cause a
-      // silent 401 failure here (which would force a retry via ensureIntent later).
-      if (authStore.auth?.jwt || authStore.auth?.persistent) {
-        try {
-          await authStore.fetchUser()
-        } catch (e) {
-          console.log('Pre-intent session refresh failed at mount', e)
-        }
-      }
-
       // The API refuses to create an intent for someone who is not signed in, so only ask in advance
       // when there is a session. Otherwise the intent is created when they press a button, which
-      // tells them to sign in.
-      if (authStore.auth?.jwt || authStore.auth?.persistent) {
-        try {
-          if (props.monthly) {
-            intent.value = await donationStore.stripeSubscription(props.price)
-          } else {
-            intent.value = await donationStore.stripeIntent({
-              amount: props.price,
-            })
-          }
-        } catch (intentError) {
-          console.error('Payment intent creation failed', intentError)
-          Sentry.captureException(intentError, {
-            tags: { stripe_step: 'intent_error' },
-          })
-          // Don't re-throw - intent will be created lazily when user clicks a button
-        }
-      }
-
+      // tells them to sign in. A monthly donation creates a subscription in Stripe, so that is only
+      // started when they press a button.
       if (
-        !intent.value?.clientSecret &&
+        !props.monthly &&
         (authStore.auth?.jwt || authStore.auth?.persistent)
       ) {
-        console.error('Payment intent returned no clientSecret', intent.value)
+        intentTimer = setTimeout(prepareIntent, INTENT_DELAY)
       }
 
       // Check payment method availability
@@ -468,8 +450,47 @@ onMounted(async () => {
   }
 })
 
+// Start a one-off payment in advance, so that pressing a button opens the payment sheet at once.
+async function prepareIntent() {
+  intentTimer = null
+
+  // Refresh session before creating intent so an expired JWT doesn't cause a
+  // silent 401 failure here (which would force a retry via ensureIntent later).
+  try {
+    await authStore.fetchUser()
+  } catch (e) {
+    console.log('Pre-intent session refresh failed at mount', e)
+  }
+
+  if (
+    intent.value?.clientSecret ||
+    (!authStore.auth?.jwt && !authStore.auth?.persistent)
+  ) {
+    return
+  }
+
+  try {
+    const created = await donationStore.stripeIntent({ amount: props.price })
+    if (!intent.value?.clientSecret) {
+      intent.value = created
+    }
+  } catch (intentError) {
+    console.error('Payment intent creation failed', intentError)
+    Sentry.captureException(intentError, {
+      tags: { stripe_step: 'intent_error' },
+    })
+    // Don't re-throw - intent will be created lazily when user clicks a button
+  }
+}
+
+const TOO_MANY_PAYMENTS =
+  'You have started several payments in the last hour. Please try again later.'
+
 // Create payment intent on-demand if it wasn't ready at mount time (e.g., API error).
 async function ensureIntent() {
+  clearTimeout(intentTimer)
+  intentTimer = null
+
   if (intent.value?.clientSecret) {
     return true
   }
@@ -508,6 +529,10 @@ async function ensureIntent() {
       return true
     }
   } catch (e) {
+    if (e?.response?.status === 429) {
+      error.value = TOO_MANY_PAYMENTS
+      return false
+    }
     console.error('Lazy intent creation failed', e)
     Sentry.captureException(e, {
       tags: { stripe_step: 'lazy_intent_error' },

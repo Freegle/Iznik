@@ -1,22 +1,28 @@
 package donations
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
 	"log"
+	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/getsentry/sentry-go"
 	"github.com/gofiber/fiber/v2"
-	stripe "github.com/stripe/stripe-go/v82"
-	"github.com/stripe/stripe-go/v82/paymentintent"
 )
 
 // PayPalIPN handles PayPal Instant Payment Notification callbacks.
 // This is the Go equivalent of the legacy V1 PHP donate-IPN handler.
 //
 // PayPal sends a POST with form-encoded data when a donation is received.
-// We record the donation, handle gift aid notifications, and queue thank-you emails.
+// Each notification is sent back to PayPal to confirm it came from them before anything is stored.
+// We record the donation and handle gift aid notifications.
 //
 // @Summary Handle PayPal IPN
 // @Tags donations
@@ -49,6 +55,39 @@ func PayPalIPN(c *fiber.Ctx) error {
 		return c.SendStatus(fiber.StatusOK)
 	}
 
+	// Only a notification PayPal confirms is acted on. PayPal resends one that gets no 200 for
+	// four days, so when PayPal cannot be reached we answer 500 and wait for the resend.
+	if len(c.Body()) > maxPayPalIPN {
+		log.Printf("[PayPalIPN] %d bytes is too big to be from PayPal, ignoring", len(c.Body()))
+		return c.SendStatus(fiber.StatusBadRequest)
+	}
+	answer, err := verifyWithPayPal(c.Body())
+	if err != nil {
+		log.Printf("[PayPalIPN] Could not check txn_id=%s with PayPal: %v", txnID, err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not check with PayPal"})
+	}
+	if answer != "VERIFIED" {
+		log.Printf("[PayPalIPN] PayPal answered %.20q", answer)
+		payPalNotRecorded("PayPal IPN not confirmed by PayPal, not recorded", txnID)
+		return c.SendStatus(fiber.StatusOK)
+	}
+
+	// With our PayPal address configured, a payment to any other account is not ours.
+	if receiver := strings.TrimSpace(os.Getenv("PAYPAL_RECEIVER_EMAIL")); receiver != "" &&
+		!strings.EqualFold(strings.TrimSpace(c.FormValue("receiver_email")), receiver) &&
+		!strings.EqualFold(strings.TrimSpace(c.FormValue("business")), receiver) {
+		payPalNotRecorded("PayPal IPN for a payment to another account, not recorded", txnID)
+		return c.SendStatus(fiber.StatusOK)
+	}
+
+	// A payment that has not completed yet (Pending, for example) is not stored; PayPal sends
+	// another notification for the same transaction when it completes. Refunds and reversals
+	// are stored as they always have been, as a negative amount under their own transaction id.
+	if status := c.FormValue("payment_status"); !payPalStatusRecorded(status) {
+		log.Printf("[PayPalIPN] txn_id=%s has payment_status=%s, not recording", txnID, status)
+		return c.SendStatus(fiber.StatusOK)
+	}
+
 	gdb := database.DBConn
 
 	// PayPal resends an IPN until it gets a 200. A transaction already recorded is
@@ -74,11 +113,7 @@ func PayPalIPN(c *fiber.Ctx) error {
 
 			key := getStripeKey(false)
 			if key != "" {
-				stripeMu.Lock()
-				stripe.Key = key
-				pi, err := paymentintent.Get(match, nil)
-				stripeMu.Unlock()
-
+				pi, err := webhookPaymentIntent(key, match)
 				if err == nil && pi != nil && pi.Metadata != nil {
 					if uidStr, ok := pi.Metadata["uid"]; ok && uidStr != "" {
 						var uid uint64
@@ -156,6 +191,72 @@ func PayPalIPN(c *fiber.Ctx) error {
 	// here would just duplicate it. See DonationThankPrepService.
 
 	return c.SendStatus(fiber.StatusOK)
+}
+
+// payPalNotRecorded reports a notification that is answered 200 but not stored, so that a genuine one can
+// be added by hand. The message is the same for each, which keeps them in one Sentry issue.
+func payPalNotRecorded(why, txnID string) {
+	log.Printf("[PayPalIPN] ERROR %s: txn_id=%.60q", why, txnID)
+	sentry.WithScope(func(scope *sentry.Scope) {
+		scope.SetExtra("txn_id", fmt.Sprintf("%.60s", txnID))
+		sentry.CaptureMessage(why)
+	})
+}
+
+// payPalVerifyURL is where a notification is sent back to be confirmed. PAYPAL_IPN_VERIFY_URL
+// changes it, for PayPal's sandbox or a test.
+func payPalVerifyURL() string {
+	if u := os.Getenv("PAYPAL_IPN_VERIFY_URL"); u != "" {
+		return u
+	}
+	return "https://ipnpb.paypal.com/cgi-bin/webscr"
+}
+
+var payPalClient = &http.Client{Timeout: 30 * time.Second}
+
+// maxPayPalIPN is far more than PayPal sends: a notification is a few kilobytes.
+const maxPayPalIPN = 64 * 1024
+
+// verifyWithPayPal sends the notification back to PayPal exactly as it arrived, after
+// cmd=_notify-validate, and returns PayPal's answer: VERIFIED or INVALID. Re-encoding the
+// form would change it, and PayPal would answer INVALID. An error means PayPal could not be asked.
+func verifyWithPayPal(body []byte) (string, error) {
+	payload := append([]byte("cmd=_notify-validate&"), body...)
+
+	req, err := http.NewRequest(http.MethodPost, payPalVerifyURL(), bytes.NewReader(payload))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", "Freegle-IPN")
+
+	var answer []byte
+	if !withProviderCheck(func() {
+		var resp *http.Response
+		if resp, err = payPalClient.Do(req); err != nil {
+			return
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			err = fmt.Errorf("PayPal answered %d", resp.StatusCode)
+			return
+		}
+		answer, err = io.ReadAll(io.LimitReader(resp.Body, 64))
+	}) {
+		err = errors.New("too many notifications are being checked")
+	}
+
+	return strings.TrimSpace(string(answer)), err
+}
+
+// payPalStatusRecorded says whether a notification with this payment_status is stored. Completed
+// payments and refunds or reversals are; a notification with no status is stored as before.
+func payPalStatusRecorded(status string) bool {
+	switch status {
+	case "", "Completed", "Refunded", "Reversed", "Canceled_Reversal":
+		return true
+	}
+	return false
 }
 
 // IsExcludedPayer checks if a payer email is in the exclusion list (e.g. PayPal Giving Fund).

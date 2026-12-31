@@ -622,6 +622,25 @@ describe('NewsThread', () => {
       expect(wrapper.text()).toContain('Edit')
     })
 
+    it.each([
+      ['a moderator', false, false],
+      ['a ChitChat moderator', true, true],
+    ])(
+      'offers Edit and Delete on a Freegle alert to %s: %s',
+      async (_, chitChat, offered) => {
+        mockNewsfeed.value.userid = 100
+        mockNewsfeed.value.type = 'Alert'
+        mockMe.value.id = 1
+        mockMe.value.systemrole = SYSTEMROLE_MODERATOR
+        mockChitChatMod.value = chitChat
+        const wrapper = await createWrapper()
+        const items = wrapper.findAll('.dropdown-item').map((i) => i.text())
+        expect(items.includes('Edit')).toBe(offered)
+        expect(items.includes('Delete this thread')).toBe(offered)
+        mockChitChatMod.value = false
+      }
+    )
+
     it('hides Edit option for non-owner non-moderator', async () => {
       mockNewsfeed.value.userid = 100
       mockMe.value.id = 1

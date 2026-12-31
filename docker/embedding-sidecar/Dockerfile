@@ -22,7 +22,7 @@ RUN n=0; delay=15; until npm install --fetch-retries=5 --fetch-retry-mintimeout=
       sleep "$delay"; delay=$((delay*2)); \
       if [ "$delay" -gt 120 ]; then delay=120; fi; \
     done
-COPY server.mjs .
+COPY server.mjs handler.mjs ./
 # Pre-download model on build so startup is fast. This fetches from huggingface.co,
 # which has sustained gateway-timeout windows that outlast a short flat retry — and a
 # build-time fetch failure aborts the WHOLE "Build containers" step, so it breaks every

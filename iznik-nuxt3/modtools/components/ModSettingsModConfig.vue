@@ -11,7 +11,10 @@
     </p>
     <p>
       <!-- eslint-disable-next-line -->
-      Read more <ExternalLink href="https://wiki.ilovefreegle.org/Sample_Messages">on the wiki</ExternalLink>.
+      Read more
+      <ExternalLink href="https://wiki.ilovefreegle.org/Sample_Messages"
+        >on the wiki</ExternalLink
+      >.
     </p>
     <div class="d-flex justify-content-between flex-wrap">
       <b-form-select
@@ -39,8 +42,13 @@
     </div>
     <Spinner v-if="loading" :size="50" class="d-block mt-2" />
     <div v-else-if="configid && config">
+      <NoticeMessage v-if="defaultLocked" variant="info" class="mb-2">
+        <v-icon icon="lock" />
+        This is one of Freegle's default sets. You can use, view or copy it, but
+        only Support can change it.
+      </NoticeMessage>
       <NoticeMessage
-        v-if="config.protected && config.createdby"
+        v-else-if="config.protected && config.createdby"
         variant="info"
         class="mb-2"
       >
@@ -329,6 +337,7 @@ import { useModGroupStore } from '~/stores/modgroup'
 import { useMiscStore } from '@/stores/misc'
 import { useUserStore } from '~/stores/user'
 import { useMe } from '~/composables/useMe'
+import { useModConfigLock } from '~/modtools/composables/useModConfigLock'
 import { exportModConfigPdf } from '~/composables/useModConfigPdf'
 
 const miscStore = useMiscStore()
@@ -354,15 +363,6 @@ const configid = computed({
   },
 })
 
-const locked = computed(() => {
-  return Boolean(
-    config.value &&
-    config.value.protected &&
-    config.value.createdby &&
-    parseInt(config.value.createdby) !== myid.value
-  )
-})
-
 const configOptions = computed(() => {
   const ret = [
     {
@@ -386,6 +386,8 @@ const configOptions = computed(() => {
 const config = computed(() => {
   return modConfigStore.current
 })
+
+const { locked, defaultLocked } = useModConfigLock(config)
 
 const lockerUser = computed(() => {
   return config.value?.createdby

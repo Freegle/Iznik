@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/freegle/iznik-server-go/auth"
@@ -1062,6 +1063,115 @@ func sortedHappiness(totals map[string]int) []map[string]interface{} {
 	return result
 }
 
+// discourseWidgetPosts is how many posts the dashboard widget shows.
+const discourseWidgetPosts = 5
+
+// discourseCategoryTTL is how long the forum's list of categories is kept. Categories rarely
+// change, and the forum limits how often it may be asked.
+const discourseCategoryTTL = 24 * time.Hour
+
+// discourseCategories holds the ids of the categories anybody may read, from the forum's
+// /site.json.
+var discourseCategories struct {
+	sync.Mutex
+	open    map[int]bool
+	fetched time.Time
+	tried   time.Time
+}
+
+// discourseCategoryRetry is how long to wait before asking again after the forum did not answer. It
+// refuses at times, because all our services share one allowance of requests a minute.
+const discourseCategoryRetry = 5 * time.Minute
+
+func resetDiscourseCategories() {
+	discourseCategories.Lock()
+	defer discourseCategories.Unlock()
+	discourseCategories.open = nil
+	discourseCategories.fetched = time.Time{}
+	discourseCategories.tried = time.Time{}
+}
+
+// discourseGet asks the forum for a path as its system account.
+func discourseGet(client *http.Client, apiURL string, apiKey string, path string) ([]byte, error) {
+	req, err := http.NewRequest("GET", apiURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Api-Key", apiKey)
+	req.Header.Set("Api-Username", "system")
+	req.Header.Set("Accept-language", "en")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("forum answered %d for %s", resp.StatusCode, path)
+	}
+	return io.ReadAll(resp.Body)
+}
+
+// openDiscourseCategories returns the categories anybody may read. A category is closed if it is
+// read-restricted, or its parent is closed or not listed. When the forum cannot be asked, the
+// last list is used; nil means there has not been one yet.
+func openDiscourseCategories(client *http.Client, apiURL string, apiKey string) map[int]bool {
+	discourseCategories.Lock()
+	defer discourseCategories.Unlock()
+
+	if discourseCategories.open != nil && time.Since(discourseCategories.fetched) < discourseCategoryTTL {
+		return discourseCategories.open
+	}
+	if time.Since(discourseCategories.tried) < discourseCategoryRetry {
+		return discourseCategories.open
+	}
+	discourseCategories.tried = time.Now()
+
+	body, err := discourseGet(client, apiURL, apiKey, "/site.json")
+	if err == nil {
+		var site struct {
+			Categories []struct {
+				ID             int  `json:"id"`
+				ReadRestricted bool `json:"read_restricted"`
+				Parent         *int `json:"parent_category_id"`
+			} `json:"categories"`
+		}
+		if json2.Unmarshal(body, &site) == nil && len(site.Categories) > 0 {
+			restricted := map[int]bool{}
+			parent := map[int]*int{}
+			for _, c := range site.Categories {
+				restricted[c.ID] = c.ReadRestricted
+				parent[c.ID] = c.Parent
+			}
+			var closed func(id int, depth int) bool
+			closed = func(id int, depth int) bool {
+				r, listed := restricted[id]
+				if !listed || r || depth > 10 {
+					return true
+				}
+				if p := parent[id]; p != nil {
+					return closed(*p, depth+1)
+				}
+				return false
+			}
+			open := map[int]bool{}
+			for id := range restricted {
+				if !closed(id, 0) {
+					open[id] = true
+				}
+			}
+			discourseCategories.open = open
+			discourseCategories.fetched = time.Now()
+			return open
+		}
+	}
+
+	return discourseCategories.open
+}
+
+// getDiscourseTopics returns the forum's latest posts for the dashboard widget, as a JSON string
+// with a latest_posts list. Only ordinary posts in categories anybody may read are included, and
+// only the fields the widget shows.
 func getDiscourseTopics() interface{} {
 	apiURL := os.Getenv("DISCOURSE_API")
 	apiKey := os.Getenv("DISCOURSE_APIKEY")
@@ -1071,28 +1181,50 @@ func getDiscourseTopics() interface{} {
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
-	req, err := http.NewRequest("GET", apiURL+"/posts.json", nil)
+	body, err := discourseGet(client, apiURL, apiKey, "/posts.json")
 	if err != nil {
 		return nil
 	}
 
-	req.Header.Set("Api-Key", apiKey)
-	req.Header.Set("Api-Username", "system")
-	req.Header.Set("Accept-language", "en")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil
+	var latest struct {
+		LatestPosts []map[string]interface{} `json:"latest_posts"`
 	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
+	if json2.Unmarshal(body, &latest) != nil {
 		return nil
 	}
 
-	// Return the raw JSON string directly to the caller.
-	return string(body)
+	open := openDiscourseCategories(client, apiURL, apiKey)
+	if open == nil {
+		return nil
+	}
+	shown := []string{"id", "name", "username", "avatar_template", "created_at", "updated_at",
+		"topic_id", "topic_slug", "topic_title", "post_number", "raw", "cooked"}
+
+	posts := make([]map[string]interface{}, 0, discourseWidgetPosts)
+	for _, p := range latest.LatestPosts {
+		if len(posts) >= discourseWidgetPosts {
+			break
+		}
+		// post_type 1 is an ordinary post; whispers and moderator actions are left out.
+		postType, _ := p["post_type"].(float64)
+		category, _ := p["category_id"].(float64)
+		if postType != 1 || !open[int(category)] {
+			continue
+		}
+		out := map[string]interface{}{}
+		for _, k := range shown {
+			if v, ok := p[k]; ok {
+				out[k] = v
+			}
+		}
+		posts = append(posts, out)
+	}
+
+	result, err := json2.Marshal(map[string]interface{}{"latest_posts": posts})
+	if err != nil {
+		return nil
+	}
+	return string(result)
 }
 
 // resolveGroupIDs determines which groups to query based on parameters.

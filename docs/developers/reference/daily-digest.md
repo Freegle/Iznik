@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Services/UnifiedDigestService.php
@@ -103,7 +103,8 @@ changed. The daily-posts push shares this window, so it skips ahead the same way
 Card details come from the database once per digest, not once per card. `UnifiedDigest` loads every card's poster avatar
 (`User::preloadProfileImages()`) and bulk items (`preloadBulkItems()`) with one query each, and
 reads the recipient's address once (`recipientEmail()`). The service reads every post author's
-distance setting with one query (`primeAuthorMaxMiles()`). `UnifiedDigestCardQueriesTest` fails if
+distance setting with one query (`primeAuthorMaxMiles()`); that limit is measured to the post's
+shown point, as the API does. `UnifiedDigestCardQueriesTest` fails if
 any of these starts to grow with the number of cards. A card for a post on several communities still
 runs its own spatial query to name the community the post is in (`groupContainingPost()`).
 

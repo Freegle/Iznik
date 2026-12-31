@@ -22,6 +22,7 @@
             variant="warning"
             title="Low Ratings"
             dismissible
+            data-label="Info"
             @click="showInfo"
             @dismiss="showNotices = false"
           >
@@ -40,6 +41,7 @@
             variant="warning"
             title="Slow Replies"
             dismissible
+            data-label="Info"
             @click="showInfo"
             @dismiss="showNotices = false"
           >
@@ -51,6 +53,7 @@
             title="Far Away"
             icon="map-marker-alt"
             dismissible
+            data-label="Info"
             @click="showInfo"
             @dismiss="showNotices = false"
           >
@@ -163,6 +166,7 @@
           <button
             v-b-tooltip="'Promise an item to this freegler'"
             class="action-chip"
+            data-label="Promise"
             @click="promise(null)"
           >
             <v-icon icon="handshake" class="action-icon" />
@@ -171,6 +175,7 @@
           <button
             v-b-tooltip="'Send your address'"
             class="action-chip"
+            data-label="Send address"
             @click="addressBook"
           >
             <v-icon icon="address-book" class="action-icon" />
@@ -180,6 +185,7 @@
             v-if="!tooSoonToNudge"
             v-b-tooltip="'Waiting for a reply? Nudge this freegler.'"
             class="action-chip"
+            data-label="Nudge"
             @click="nudge"
           >
             <v-icon icon="bell" class="action-icon" />
@@ -191,6 +197,7 @@
               'You need to wait a day since the last message before nudging.'
             "
             class="action-chip disabled"
+            data-label="Nudge too soon"
             @click="nudgeTooSoon"
           >
             <v-icon icon="bell" class="action-icon" />
@@ -201,6 +208,7 @@
           <button
             v-b-tooltip="'Upload a photo'"
             class="action-chip"
+            data-label="Photo"
             @click="photoAdd"
           >
             <v-icon icon="camera" class="action-icon" />
@@ -215,6 +223,7 @@
             icon-name="angle-double-right"
             done-icon=""
             iconlast
+            data-label="Send"
             @handle="send"
           />
         </div>
@@ -223,6 +232,7 @@
         <div
           v-if="chat && chat.chattype === 'User2User' && otheruser"
           class="ms-1 me-2"
+          data-label="Promise"
           @click="promise(null)"
         >
           <v-icon
@@ -237,6 +247,7 @@
           v-if="chat && chat.chattype === 'User2User' && otheruser"
           disabled
           class="me-2"
+          data-label="Send address"
           @click="addressBook"
         >
           <v-icon
@@ -250,6 +261,7 @@
         <div
           v-if="chat && chat.chattype === 'User2Mod' && mod"
           class="me-2"
+          data-label="Spammer"
           @click="spamReport"
         >
           <v-icon
@@ -268,6 +280,7 @@
             !tooSoonToNudge
           "
           class="me-2"
+          data-label="Nudge"
           @click="nudge"
         >
           <v-icon
@@ -283,6 +296,7 @@
             chat && chat.chattype === 'User2User' && otheruser && tooSoonToNudge
           "
           class="me-2"
+          data-label="Nudge too soon"
           @click="nudgeTooSoon"
         >
           <v-icon
@@ -293,7 +307,7 @@
           />
           <div class="mobtext text--smallest">Nudge</div>
         </div>
-        <div class="" @click="photoAdd">
+        <div class="" data-label="Photo" @click="photoAdd">
           <v-icon
             scale="2"
             icon="camera"
@@ -310,6 +324,7 @@
           :class="{ shrink: shrink }"
           done-icon=""
           iconlast
+          data-label="Send"
           @handle="send"
         />
       </div>

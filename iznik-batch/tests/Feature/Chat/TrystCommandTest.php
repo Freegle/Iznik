@@ -306,4 +306,26 @@ class TrystCommandTest extends TestCase
         $this->assertArrayHasKey('timeZone', $event);
         $this->assertStringStartsWith('Handover:', $event['name']);
     }
+
+    public function test_nothing_is_sent_for_a_handover_in_a_blocked_chat(): void
+    {
+        $user1 = $this->createTestUser();
+        $user2 = $this->createTestUser();
+        $room = $this->createTestChatRoom($user1, $user2);
+        DB::table('chat_roster')->insert(['chatid' => $room->id, 'userid' => $user2->id, 'status' => 'Blocked']);
+
+        $this->createTryst($user1, $user2, [
+            'arrangedfor' => now()->addDays(2)->setTime(14, 0)->format('Y-m-d H:i:s'),
+        ]);
+        $this->createTryst($user1, $user2, [
+            'arrangedat' => now()->subDays(2),
+            'arrangedfor' => now()->addHour()->format('Y-m-d H:i:s'),
+        ]);
+
+        (new TrystService())->sendCalendarsDue(false);
+        (new TrystService())->sendRemindersDue(false);
+
+        Mail::assertNothingSent();
+        $this->assertEquals(0, DB::table('chat_messages')->where('chatid', $room->id)->where('type', 'Reminder')->count());
+    }
 }

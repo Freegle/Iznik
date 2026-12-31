@@ -106,6 +106,7 @@ type Newsfeed struct {
 	Hidden         *time.Time        `json:"hidden"`
 	Hiddenby       uint64            `json:"hiddenby"`
 	Deleted        *time.Time        `json:"deleted"`
+	Reviewrequired bool              `json:"-"`
 	Loves          int64             `json:"loves"`
 	Loved          bool              `json:"loved"`
 	Replies        []Newsfeed        `json:"replies" gorm:"-"`
@@ -532,6 +533,7 @@ func Single(c *fiber.Ctx) error {
 
 	if err == nil {
 		// Get a single thread.
+		amAMod := false
 		var wg sync.WaitGroup
 		var newsfeed Newsfeed
 		var replies = []Newsfeed{}
@@ -552,37 +554,33 @@ func Single(c *fiber.Ctx) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-
-			amAMod := false
 			if myid > 0 {
 				var me user.User
-				db := database.DBConn
-				db.First(&me, myid)
+				database.DBConn.First(&me, myid)
 				amAMod = me.Systemrole != utils.SYSTEMROLE_USER
 			}
-
 			replies = fetchReplies(id, myid, id, amAMod, newThreadWalk(id), 1)
 		}()
 
 		wg.Wait()
 
-		if newsfeed.ID > 0 {
+		if newsfeed.ID > 0 && visibleTo(&newsfeed, myid, amAMod) {
 			newsfeed.Replies = replies
 			newsfeed.SeenWatermark = seenWatermark
 
 			if newsfeed.Replyto > 0 {
-				// We need to find the thread head.
+				// We need to find the thread head. Only the ids are needed here.
+				db := database.DBConn
 				parentid := newsfeed.Replyto
 				visited := map[uint64]bool{newsfeed.ID: true}
 				for parentid > 0 && !visited[parentid] && len(visited) <= MaxThreadDepth {
 					visited[parentid] = true
 					newsfeed.Threadhead = parentid
-					parent, _ := fetchSingle(parentid, myid, lovelist)
-					parentid = parent.Replyto
+					var next uint64
+					db.Table("newsfeed").Select("COALESCE(replyto, 0)").Where("id = ?", parentid).Scan(&next)
+					parentid = next
 				}
 			}
-
-			newsfeed.Previews = getPreviews(newsfeed.Message)
 
 			return c.JSON(newsfeed)
 		}
@@ -591,49 +589,77 @@ func Single(c *fiber.Ctx) error {
 	return fiber.NewError(fiber.StatusNotFound, "Newsfeed item not found")
 }
 
-func getPreviews(text string) []NewsfeedPreview {
-	db := database.DBConn
+// visibleTo says whether a post opened by id may be shown to this caller. Deleted
+// and hidden posts are shown only to their author and to moderators; a suppressed
+// member's posts count as hidden, so they still see their own. A reported post
+// stays open until a moderator acts on it. Only moderators are told who hid a post.
+func visibleTo(nf *Newsfeed, myid uint64, amAMod bool) bool {
+	if amAMod {
+		return true
+	}
 
+	nf.Hiddenby = 0
+
+	if myid > 0 && nf.Userid == myid {
+		return true
+	}
+
+	return nf.Deleted == nil && nf.Hidden == nil
+}
+
+// maxPreviewLinks is how many different links in one post are looked up for previews.
+const maxPreviewLinks = 5
+
+func getPreviews(text string) []NewsfeedPreview {
 	previews := []NewsfeedPreview{}
 
 	rxRelaxed := xurls.Relaxed()
-	urls := rxRelaxed.FindAllString(text, -1)
+	found := rxRelaxed.FindAllString(text, -1)
 
-	if len(urls) > 0 {
-		var wg2 sync.WaitGroup
-		var mu sync.Mutex
+	// Normalise, skip email addresses and repeats, and keep the first few in order.
+	var urls []string
+	seen := map[string]bool{}
+	for _, url := range found {
+		// Replace http:// with https://
+		url = strings.ReplaceAll(url, "http://", "https://")
 
-		for _, url := range urls {
-			wg2.Add(1)
-
-			go func(url string) {
-				defer wg2.Done()
-
-				// Replace http:// with https://
-				url = strings.ReplaceAll(url, "http://", "https://")
-
-				// Prepend https:// to the url if not present.
-				if !strings.HasPrefix(strings.ToLower(url), "https://") {
-					url = "https://" + url
-				}
-
-				// Exclude email addresses which contain @
-				if !strings.Contains(url, "@") {
-					// Get the title of the URL.  Don't use First() as logs error.
-					var preview NewsfeedPreview
-					preview.ID = 0
-					db.Where("url LIKE ?", url).Limit(1).Find(&preview)
-
-					if preview.ID > 0 {
-						mu.Lock()
-						defer mu.Unlock()
-						previews = append(previews, preview)
-					}
-				}
-			}(url)
+		// Prepend https:// to the url if not present.
+		if !strings.HasPrefix(strings.ToLower(url), "https://") {
+			url = "https://" + url
 		}
 
-		wg2.Wait()
+		key := strings.ToLower(url)
+		if strings.Contains(url, "@") || seen[key] {
+			continue
+		}
+
+		seen[key] = true
+		urls = append(urls, url)
+
+		if len(urls) >= maxPreviewLinks {
+			break
+		}
+	}
+
+	if len(urls) == 0 {
+		return previews
+	}
+
+	var rows []NewsfeedPreview
+	database.DBConn.Where("url IN ?", urls).Find(&rows)
+
+	byURL := map[string]NewsfeedPreview{}
+	for _, row := range rows {
+		key := strings.ToLower(row.Url)
+		if _, ok := byURL[key]; !ok {
+			byURL[key] = row
+		}
+	}
+
+	for _, url := range urls {
+		if row, ok := byURL[strings.ToLower(url)]; ok {
+			previews = append(previews, row)
+		}
 	}
 
 	return previews
@@ -918,6 +944,9 @@ func fetchReplies(id uint64, myid uint64, threadhead uint64, amAMod bool, walk *
 
 	for i := 0; i < len(replies); i++ {
 		if replies[i].Hidden == nil || replies[i].Userid == myid || amAMod {
+			if !amAMod {
+				replies[i].Hiddenby = 0
+			}
 			newReplies = append(newReplies, replies[i])
 		}
 	}
@@ -999,19 +1028,29 @@ type PostRequest struct {
 }
 
 // canModifyPost checks if a user can edit/delete a newsfeed post.
-// Allowed: post owner, admin/support, or any group moderator.
+// Allowed: post owner, admin/support, or any group moderator; for a central Alert,
+// the ChitChat Moderation team instead of any group moderator, for both editing and deleting.
 func canModifyPost(myid uint64, nfID uint64) bool {
 	db := database.DBConn
 
-	var ownerID uint64
-	db.Table("newsfeed").Select("userid").Where("id = ?", nfID).Scan(&ownerID)
+	var post struct {
+		Userid uint64
+		Type   string
+	}
+	db.Table("newsfeed").Select("userid, type").Where("id = ?", nfID).Scan(&post)
 
-	if ownerID == myid {
+	if post.Userid == myid {
 		return true
 	}
 
 	if auth.IsAdminOrSupport(myid) {
 		return true
+	}
+
+	// A central Freegle Alert is shown to everyone, so beyond its author only the
+	// ChitChat Moderation team may change or delete it.
+	if post.Type == utils.NEWSFEED_TYPE_ALERT {
+		return auth.IsChitChatMod(myid)
 	}
 
 	var modCount int64
@@ -1475,6 +1514,11 @@ func createPost(c *fiber.Ctx, db *gorm.DB, myid uint64, req PostRequest) error {
 
 	idInt, _ := row["@id"].(int64)
 	id := uint64(idInt)
+
+	// Record the post on its photo, so that only the post's owner can turn it.
+	if id > 0 && req.Imageid > 0 {
+		db.Table("newsfeed_images").Where("id = ? AND newsfeedid IS NULL", req.Imageid).Update("newsfeedid", id)
+	}
 
 	if chitchatHeld && id > 0 {
 		lockdown.InsertHold("chitchat", id, myid)

@@ -64,6 +64,8 @@ class EeeClassificationService
             ->pluck('popularity', 'name')
             ->toArray();
 
+        $this->purgeHiddenSamples();
+
         $toClassify = $forceRefresh
             ? array_keys($items)
             : $this->sqlite->getUnclassifiedItemTypeNames(array_keys($items), $this->vision->getModelName(), $this->vision->getPromptVersion());
@@ -94,6 +96,8 @@ class EeeClassificationService
             ->pluck('popularity', 'name')
             ->toArray();
 
+        $this->purgeHiddenSamples();
+
         $toClassify = $forceRefresh
             ? $itemNames
             : $this->sqlite->getUnclassifiedItemTypeNames($itemNames, $this->vision->getModelName(), $this->vision->getPromptVersion());
@@ -117,40 +121,81 @@ class EeeClassificationService
         return $stats;
     }
 
+    /**
+     * Drops sampled posts that members can no longer see (deleted, or no longer approved on any
+     * community), because the electricals browser shows each sample's photo and text. Runs before
+     * every item-type run and before the store is copied to the browser. Returns rows removed.
+     */
+    public function purgeHiddenSamples(): int
+    {
+        $ids = $this->sqlite->getSampleMessageIds(PHP_INT_MAX);
+        $hidden = [];
+        foreach (array_chunk($ids, 1000) as $chunk) {
+            $visible = DB::table('messages as m')
+                ->whereIn('m.id', $chunk)
+                ->whereNull('m.deleted')
+                ->whereExists(function ($query) {
+                    $query->from('messages_groups as mg')
+                        ->whereColumn('mg.msgid', 'm.id')
+                        ->where('mg.collection', 'Approved')
+                        ->where('mg.deleted', 0);
+                })
+                ->pluck('m.id')
+                ->map(fn($id) => (int) $id)
+                ->all();
+            $hidden = array_merge($hidden, array_values(array_diff(array_map('intval', $chunk), $visible)));
+        }
+
+        return $hidden ? $this->sqlite->deleteSamplesForMessages($hidden) : 0;
+    }
+
+    /** Recent photos of approved, undeleted offers of this item type, as the sample to classify. */
+    protected function sampleAttachments(string $itemName): \Illuminate\Support\Collection
+    {
+        return DB::table('messages_attachments as ma')
+            ->join('messages as m', 'm.id', '=', 'ma.msgid')
+            ->whereExists(function ($query) use ($itemName) {
+                $query->from('messages_items as mi')
+                    ->join('items as i', 'i.id', '=', 'mi.itemid')
+                    ->whereColumn('mi.msgid', 'm.id')
+                    ->where('i.name', $itemName);
+            })
+            ->whereNotNull('ma.externaluid')
+            ->where('ma.archived', 0)
+            // Same canonical rule as below. Left as a filter here because this query
+            // samples across many messages for one item type and only needs
+            // representative photos, not exactly one per message.
+            ->where(function ($q) {
+                $q->where('ma.primary', 1)
+                  ->orWhereNotExists(function ($inner) {
+                      $inner->from('messages_attachments as p')
+                            ->whereColumn('p.msgid', 'ma.msgid')
+                            ->where('p.primary', 1);
+                  });
+            })
+            // Only posts members can see now: not deleted, and approved on a community.
+            ->whereNull('m.deleted')
+            ->whereExists(function ($query) {
+                $query->from('messages_groups as mg')
+                    ->whereColumn('mg.msgid', 'm.id')
+                    ->where('mg.collection', 'Approved')
+                    ->where('mg.deleted', 0);
+            })
+            ->where('m.type', 'Offer')   // WANTED posts use stock illustrations — exclude
+            ->whereJsonDoesntContainKey('ma.externalmods->ai')
+            ->orderByDesc('m.arrival')
+            ->limit(self::SAMPLE_SIZE)
+            ->select(['ma.id as attid', 'ma.externaluid', 'm.id as messageid', 'm.subject', 'm.textbody'])
+            ->get();
+    }
+
     protected function classifySingleItemType(string $itemName, int $popularity): ?array
     {
         // Use the canonical sample if it exists — guarantees all models run on the same messages.
         if ($this->sqlite->hasSampleForItemType($itemName)) {
             $attachments = collect($this->sqlite->getSampleForItemType($itemName));
         } else {
-            $attachments = DB::table('messages_attachments as ma')
-                ->join('messages as m', 'm.id', '=', 'ma.msgid')
-                ->whereExists(function ($query) use ($itemName) {
-                    $query->from('messages_items as mi')
-                        ->join('items as i', 'i.id', '=', 'mi.itemid')
-                        ->whereColumn('mi.msgid', 'm.id')
-                        ->where('i.name', $itemName);
-                })
-                ->whereNotNull('ma.externaluid')
-                ->where('ma.archived', 0)
-                // Same canonical rule as below. Left as a filter here because this query
-                // samples across many messages for one item type and only needs
-                // representative photos, not exactly one per message.
-                ->where(function ($q) {
-                    $q->where('ma.primary', 1)
-                      ->orWhereNotExists(function ($inner) {
-                          $inner->selectRaw('1')
-                                ->from('messages_attachments as p')
-                                ->whereColumn('p.msgid', 'ma.msgid')
-                                ->where('p.primary', 1);
-                      });
-                })
-                ->where('m.type', 'Offer')   // WANTED posts use stock illustrations — exclude
-                ->whereJsonDoesntContainKey('ma.externalmods->ai')
-                ->orderByDesc('m.arrival')
-                ->limit(self::SAMPLE_SIZE)
-                ->select(['ma.id as attid', 'ma.externaluid', 'm.id as messageid', 'm.subject', 'm.textbody'])
-                ->get();
+            $attachments = $this->sampleAttachments($itemName);
 
             if ($attachments->isEmpty()) {
                 return null;

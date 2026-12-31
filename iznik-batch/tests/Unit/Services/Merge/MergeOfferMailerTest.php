@@ -6,6 +6,7 @@ use App\Mail\Session\MergeCheckMail;
 use App\Mail\Session\MergeDoneMail;
 use App\Mail\Session\MergeOfferMail;
 use App\Mail\Session\MergeReferMail;
+use App\Models\Membership;
 use App\Models\User;
 use App\Services\EmailSpoolerService;
 use App\Services\Merge\MergeOfferKeys;
@@ -161,6 +162,39 @@ class MergeOfferMailerTest extends TestCase
         // Neither was asked, even the one we could email.
         $this->assertStringContainsString("One of them says yes, but we can't tell which. We can't email <strong>Sam Other</strong>, so we haven't checked with either of them.", $view(null, ['Sam Other']));
         $this->assertStringContainsString("We can't email <strong>Sam Example</strong> or <strong>Sam Other</strong>", $view(null, ['Sam Example', 'Sam Other']));
+    }
+
+    /**
+     * A moderator decides only on other people's accounts, and only when neither account is a
+     * Moderator or Owner of a community where the moderator does not hold at least that role. Otherwise
+     * Support decides. Same rule as MayMergeDirectly in the Go API.
+     */
+    public function test_a_moderator_is_asked_to_decide_only_what_they_could_merge_themselves(): void
+    {
+        $referredTo = function (string $volunteerRole, string $theirRole, bool $ownAccount = false) {
+            $here = $this->createTestGroup();
+            $volunteer = $this->createTestUser(['systemrole' => User::SYSTEMROLE_MODERATOR]);
+            $this->createMembership($volunteer, $here, ['role' => $volunteerRole]);
+
+            $u1 = $ownAccount ? $volunteer : $this->createTestUser(['fullname' => 'Sam Example']);
+            $u2 = $this->createTestUser(['fullname' => 'Sam Other', 'bouncing' => 1,
+                'systemrole' => $theirRole === Membership::ROLE_MEMBER ? User::SYSTEMROLE_USER : User::SYSTEMROLE_MODERATOR]);
+            if (!$ownAccount) {
+                $this->createMembership($u1, $here, ['role' => Membership::ROLE_MEMBER]);
+            }
+            $this->createMembership($u2, $here, ['role' => $theirRole]);
+
+            $id = DB::table('merges')->insertGetId(['user1' => $u1->id, 'user2' => $u2->id, 'offeredby' => $volunteer->id, 'secret' => 's']);
+            $this->spooled = [];
+            (new MergeOfferMailer())->sendReferral(DB::table('merges')->where('id', $id)->first(), (int) $u1->id, $this->spooler);
+
+            return $this->spooled[0][1] === $volunteer->email_preferred ? 'volunteer' : $this->spooled[0][1];
+        };
+        $support = config('freegle.mail.support_addr');
+
+        $this->assertSame('volunteer', $referredTo(Membership::ROLE_MODERATOR, Membership::ROLE_MEMBER), 'two members of their community');
+        $this->assertSame('volunteer', $referredTo(Membership::ROLE_MODERATOR, Membership::ROLE_MODERATOR), 'a member and another volunteer');
+        $this->assertSame($support, $referredTo(Membership::ROLE_OWNER, Membership::ROLE_MEMBER, true), 'one is their own account');
     }
 
     public function test_done_goes_to_the_kept_address_and_the_old_one_with_the_support_address(): void

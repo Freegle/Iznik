@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createMockMemberStore } from '../../mocks/stores'
 import ModRole from '~/modtools/components/ModRole.vue'
@@ -10,6 +10,14 @@ const mockMemberStore = createMockMemberStore()
 // Mock the store import - this intercepts the import statement
 vi.mock('~/stores/member', () => ({
   useMemberStore: () => mockMemberStore,
+}))
+
+const meState = vi.hoisted(() => ({ supportOrAdmin: false, myRole: null }))
+vi.mock('~/composables/useMe', () => ({
+  useMe: () => ({
+    supportOrAdmin: { value: meState.supportOrAdmin },
+    myGroup: () => (meState.myRole ? { role: meState.myRole } : null),
+  }),
 }))
 
 describe('ModRole', () => {
@@ -64,6 +72,32 @@ describe('ModRole', () => {
       await wrapper.vm.$nextTick()
       // The component sets therole in mounted()
       expect(wrapper.vm.therole).toBe(ROLE_MODERATOR)
+    })
+  })
+
+  describe('who may change an Owner', () => {
+    afterEach(() => {
+      meState.supportOrAdmin = false
+      meState.myRole = null
+    })
+
+    it('is locked for a Moderator looking at an Owner', () => {
+      meState.myRole = ROLE_MODERATOR
+      const wrapper = mountModRole({ role: ROLE_OWNER })
+      expect(wrapper.vm.mayChange).toBe(false)
+    })
+
+    it('is open to an Owner, and to Support', () => {
+      meState.myRole = ROLE_OWNER
+      expect(mountModRole({ role: ROLE_OWNER }).vm.mayChange).toBe(true)
+      meState.myRole = null
+      meState.supportOrAdmin = true
+      expect(mountModRole({ role: ROLE_OWNER }).vm.mayChange).toBe(true)
+    })
+
+    it('is open to a Moderator looking at a Moderator', () => {
+      meState.myRole = ROLE_MODERATOR
+      expect(mountModRole({ role: ROLE_MODERATOR }).vm.mayChange).toBe(true)
     })
   })
 

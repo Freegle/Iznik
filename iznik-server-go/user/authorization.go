@@ -62,3 +62,36 @@ func IsModOfUser(myid, targetid uint64) bool {
 	}
 	return count > 0
 }
+
+// ModMaySeeChatSQL is the condition under which myid may read a chat message as a moderator,
+// for a query that names the message cm and its chat cr. It holds when they moderate the chat's
+// community, or a community either person in the chat belongs to, or the message is waiting in
+// their wider chat review. Admin and Support always may. A participant is not covered: callers
+// that allow the two people in the chat say so themselves.
+func ModMaySeeChatSQL(myid uint64) (string, []interface{}) {
+	if auth.IsAdminOrSupport(myid) {
+		return "1 = 1", nil
+	}
+
+	sql := "(cr.groupid IN (SELECT mm.groupid FROM memberships mm WHERE mm.userid = ? AND mm.role IN (?, ?))" +
+		" OR EXISTS (SELECT 1 FROM memberships mm INNER JOIN memberships mp ON mp.groupid = mm.groupid" +
+		" WHERE mm.userid = ? AND mm.role IN (?, ?) AND mp.userid IN (cr.user1, cr.user2))"
+	args := []interface{}{myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER, myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER}
+
+	if HasWiderReview(myid) {
+		sql += " OR (cm.reviewrequired = 1 AND EXISTS (SELECT 1 FROM memberships mw" +
+			" INNER JOIN `groups` gw ON gw.id = mw.groupid AND gw.type = ?" +
+			" WHERE mw.userid = (CASE WHEN cm.userid = cr.user1 THEN cr.user2 ELSE cr.user1 END)" +
+			" AND JSON_EXTRACT(gw.settings, '$.widerchatreview') = 1))"
+		args = append(args, utils.GROUP_TYPE_FREEGLE)
+	}
+
+	return sql + ")", args
+}
+
+// IsListedSpammer says whether the user is on the spammer list itself, not just proposed for it.
+func IsListedSpammer(id uint64) bool {
+	var n int64
+	database.DBConn.Table("spam_users").Where("userid = ? AND collection = ?", id, utils.SPAM_COLLECTION_SPAMMER).Count(&n)
+	return n > 0
+}

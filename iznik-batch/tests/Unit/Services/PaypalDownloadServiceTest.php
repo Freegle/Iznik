@@ -42,6 +42,7 @@ class PaypalDownloadServiceTest extends TestCase
             $fields["L_NAME{$i}"] = $t['name'] ?? '';
             $fields["L_TIMESTAMP{$i}"] = $t['timestamp'] ?? '2024-01-01T12:00:00Z';
             $fields["L_AMT{$i}"] = $t['amount'] ?? '0.00';
+            $fields["L_STATUS{$i}"] = $t['status'] ?? 'Completed';
         }
 
         return http_build_query($fields);
@@ -94,6 +95,22 @@ class PaypalDownloadServiceTest extends TestCase
         ]);
         $this->assertDatabaseMissing('users_donations', ['TransactionID' => 'TXN-PPGF']);
         $this->assertDatabaseMissing('users_donations', ['TransactionID' => 'TXN-ZERO']);
+    }
+
+    public function test_stores_only_completed_payments(): void
+    {
+        $this->fakeNvp($this->nvpBody([
+            ['txn' => 'TXN-DONE', 'email' => 'ann@example.com', 'name' => 'Ann', 'amount' => '5.00', 'status' => 'Completed'],
+            ['txn' => 'TXN-PENDING', 'email' => 'bob@example.com', 'name' => 'Bob', 'amount' => '5.00', 'status' => 'Pending'],
+            ['txn' => 'TXN-DENIED', 'email' => 'cat@example.com', 'name' => 'Cat', 'amount' => '5.00', 'status' => 'Denied'],
+        ]));
+
+        $result = $this->service->download();
+
+        $this->assertSame(1, $result['upserted']);
+        $this->assertDatabaseHas('users_donations', ['TransactionID' => 'TXN-DONE']);
+        $this->assertDatabaseMissing('users_donations', ['TransactionID' => 'TXN-PENDING']);
+        $this->assertDatabaseMissing('users_donations', ['TransactionID' => 'TXN-DENIED']);
     }
 
     public function test_records_donation_with_null_userid_when_unmatched(): void

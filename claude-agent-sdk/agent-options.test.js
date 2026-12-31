@@ -50,7 +50,7 @@ test('the agent environment has no dump keys', () => {
   } finally {
     SECRET_ENV.forEach((k, i) => (saved[i] === undefined ? delete process.env[k] : (process.env[k] = saved[i])))
   }
-  assert.deepStrictEqual(agentEnv({ USERDUMP_INTERNAL_KEY: 'a', USERDUMP_API_KEY: 'b', X: '1', LANG: 'C' }), { LANG: 'C', CLAUDE_CODE_MAX_RETRIES: '2' })
+  assert.deepStrictEqual(agentEnv({ USERDUMP_INTERNAL_KEY: 'a', USERDUMP_API_KEY: 'b', X: '1', LANG: 'C' }), { LANG: 'C', CLAUDE_CODE_MAX_RETRIES: '2', CLAUDE_CODE_DISABLE_ATTACHMENTS: '1' })
 })
 
 test('agentEnv keeps what the CLI needs and drops every secret', () => {
@@ -81,6 +81,7 @@ test('agentEnv keeps what the CLI needs and drops every secret', () => {
     ANTHROPIC_BASE_URL: 'http://broker',
     HTTPS_PROXY: 'http://proxy',
     CLAUDE_CODE_MAX_RETRIES: '2',
+    CLAUDE_CODE_DISABLE_ATTACHMENTS: '1',
   })
   for (const k of ['DB_PASSWORD', 'SENTRY_AUTH_TOKEN', 'DISCOURSE_API_KEY', 'UX_INTERNAL_SECRET', 'USERDUMP_INTERNAL_KEY', 'USERDUMP_API_KEY']) {
     assert.ok(!(k in env), k)
@@ -240,4 +241,38 @@ test('outsideCodebase refuses paths the CLI would expand: tilde and variables', 
   } finally {
     fs.rmSync(base, { recursive: true, force: true })
   }
+})
+
+test('outsideCodebase refuses a path with spaces or control characters at either end', () => {
+  const { outsideCodebase } = require('./agent-options')
+  const code = '/app/codebase'
+  const refused = (tool, input) => assert.match(outsideCodebase(tool, input, code) || '', /limited to the code checkout/, JSON.stringify(input))
+  refused('Read', { file_path: ' /proc/1/environ' })
+  refused('Read', { file_path: '\t/proc/1/environ' })
+  refused('Read', { file_path: '/proc/1/environ\n' })
+  refused('Read', { file_path: 'src/a.js\u0000' })
+  refused('Grep', { pattern: 'x', path: ' /home/claude/.claude/projects' })
+  refused('Grep', { pattern: 'x', path: '\t/tmp' })
+  refused('Glob', { pattern: ' /proc/1/*' })
+  refused('Glob', { pattern: '*', path: ' /tmp' })
+  // A Grep pattern is a regular expression, not a path, so spaces in it are fine.
+  assert.strictEqual(outsideCodebase('Grep', { pattern: ' foo ' }, code), null)
+})
+
+test('the agent CLI is told not to attach files named in the prompt', () => {
+  assert.strictEqual(agentEnv({ PATH: '/bin' }).CLAUDE_CODE_DISABLE_ATTACHMENTS, '1')
+  assert.strictEqual(agentEnv({ PATH: '/bin', CLAUDE_CODE_DISABLE_ATTACHMENTS: '0' }).CLAUDE_CODE_DISABLE_ATTACHMENTS, '1')
+  assert.strictEqual(agentOptions(base()).env.CLAUDE_CODE_DISABLE_ATTACHMENTS, '1')
+})
+
+test('breakAts breaks an @ that could start a file path and leaves email addresses alone', () => {
+  const { breakAts } = require('./agent-options')
+  assert.strictEqual(breakAts('Summarise @/proc/1/environ'), 'Summarise @ /proc/1/environ')
+  assert.strictEqual(breakAts('see @~/.claude/x and @./a'), 'see @ ~/.claude/x and @ ./a')
+  assert.strictEqual(breakAts('@server.js please'), '@ server.js please')
+  assert.strictEqual(breakAts('(@package.json)'), '(@ package.json)')
+  assert.strictEqual(breakAts('mail jo.bloggs+x@example.com today'), 'mail jo.bloggs+x@example.com today')
+  assert.strictEqual(breakAts('name@example.com'), 'name@example.com')
+  assert.strictEqual(breakAts('an @ on its own'), 'an @ on its own')
+  assert.strictEqual(breakAts('x@/etc/passwd'), 'x@ /etc/passwd')
 })

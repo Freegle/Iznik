@@ -1,9 +1,17 @@
 <template>
   <div>
-    <b-button v-if="groupid && !banned" variant="white" @click="remove">
+    <b-button
+      v-if="groupid && !banned && mayRemove"
+      variant="white"
+      @click="remove"
+    >
       <v-icon icon="times" /> Remove
     </b-button>
-    <b-button v-if="groupid && !banned" variant="white" @click="ban">
+    <b-button
+      v-if="groupid && !banned && mayRemove"
+      variant="white"
+      @click="ban"
+    >
       <v-icon icon="trash-alt" /> Ban
     </b-button>
     <b-button v-if="!spam" variant="white" @click="spamReport">
@@ -57,6 +65,7 @@ import { useMemberStore } from '~/stores/member'
 import { useSpammerStore } from '~/modtools/stores/spammer'
 import { useMe } from '~/composables/useMe'
 import { useModMe } from '~/modtools/composables/useModMe'
+import { ROLE_OWNER } from '~/constants'
 
 const props = defineProps({
   userid: {
@@ -78,6 +87,12 @@ const props = defineProps({
     required: false,
     default: null,
   },
+  // The member's role on this community, when the caller knows it.
+  role: {
+    type: String,
+    required: false,
+    default: null,
+  },
 })
 
 const emit = defineEmits(['commentadded'])
@@ -88,7 +103,15 @@ const groupStore = useGroupStore()
 const memberStore = useMemberStore()
 const userStore = useUserStore()
 const spammerStore = useSpammerStore()
-const { me, supportOrAdmin } = useMe()
+const { me, supportOrAdmin, myGroup } = useMe()
+
+// Only an Owner, Support or Admin may remove or ban an Owner. The server refuses it too.
+const mayRemove = computed(
+  () =>
+    props.role !== ROLE_OWNER ||
+    supportOrAdmin.value ||
+    myGroup(props.groupid)?.role === ROLE_OWNER
+)
 
 const spam = computed(() => spammerStore.byId(props.spammerid))
 

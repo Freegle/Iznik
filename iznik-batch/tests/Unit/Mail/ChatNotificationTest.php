@@ -111,6 +111,42 @@ class ChatNotificationTest extends TestCase
         return compact('member', 'moderator', 'group', 'room', 'message', 'mail');
     }
 
+    public function test_uploaded_chat_photo_links_to_the_delivery_address(): void
+    {
+        // A photo on our upload server is linked by its own name, not by its row id.
+        $setup = $this->createUser2UserChatSetup(['message_type' => ChatMessage::TYPE_IMAGE]);
+        $imageId = \Illuminate\Support\Facades\DB::table('chat_images')->insertGetId([
+            'chatmsgid' => $setup['message']->id,
+            'contenttype' => 'image/jpeg',
+            'externaluid' => 'freegletusd-abc123def',
+            'externalmods' => json_encode(['rotate' => 90]),
+        ]);
+        $setup['message']->imageid = $imageId;
+        $setup['message']->save();
+
+        $url = (new \ReflectionMethod($setup['mail'], 'getMessageImageUrl'))->invoke($setup['mail'], $setup['message']->fresh());
+
+        $this->assertStringNotContainsString('mimg_', $url);
+        $this->assertStringContainsString(urlencode(config('freegle.tus_uploader') . '/abc123def'), $url);
+        $this->assertStringContainsString('&ro=90', $url);
+    }
+
+    public function test_old_chat_photo_still_links_by_id(): void
+    {
+        // Photos stored before uploads went to our upload server are still served by id.
+        $setup = $this->createUser2UserChatSetup(['message_type' => ChatMessage::TYPE_IMAGE]);
+        $imageId = \Illuminate\Support\Facades\DB::table('chat_images')->insertGetId([
+            'chatmsgid' => $setup['message']->id,
+            'contenttype' => 'image/jpeg',
+        ]);
+        $setup['message']->imageid = $imageId;
+        $setup['message']->save();
+
+        $url = (new \ReflectionMethod($setup['mail'], 'getMessageImageUrl'))->invoke($setup['mail'], $setup['message']->fresh());
+
+        $this->assertStringContainsString(urlencode("mimg_{$imageId}.jpg"), $url);
+    }
+
     public function test_chat_notification_can_be_constructed(): void
     {
         ['mail' => $mail] = $this->createUser2UserChatSetup();

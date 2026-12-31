@@ -61,4 +61,27 @@ class IncomingMailControllerTest extends TestCase
 
         $this->deliver()->assertStatus(200);
     }
+
+    public function test_the_key_in_an_unsubscribe_address_is_not_logged(): void
+    {
+        $handler = new \Monolog\Handler\TestHandler;
+        \Illuminate\Support\Facades\Log::getLogger()->pushHandler($handler);
+
+        $service = \Mockery::mock(IncomingMailService::class);
+        $service->shouldReceive('route')->andReturn(RoutingResult::DROPPED);
+        $service->shouldReceive('getLastRoutingContext')->andReturn([]);
+        $this->app->instance(IncomingMailService::class, $service);
+
+        $to = 'unsubscribe-4321-0123456789abcdef0123456789abcdef-digest@users.ilovefreegle.org';
+        $this->call('POST', '/api/mail/incoming', [], [], [], [
+            'HTTP_X_ENVELOPE_FROM' => 'someone@example.com',
+            'HTTP_X_ENVELOPE_TO' => $to,
+            'CONTENT_TYPE' => 'message/rfc822',
+        ], $this->createMinimalEmail(['From' => 'someone@example.com', 'To' => $to, 'Subject' => 'unsubscribe'], 'Body.'))
+            ->assertStatus(200);
+
+        $logged = json_encode(array_map(fn ($r) => [$r->message, $r->context], $handler->getRecords()));
+        $this->assertStringContainsString('unsubscribe-4321-[redacted]-digest', $logged);
+        $this->assertStringNotContainsString('0123456789abcdef', $logged);
+    }
 }

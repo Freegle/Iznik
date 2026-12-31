@@ -302,7 +302,10 @@ export function extractElementInfo(el) {
     tag: target.tagName.toLowerCase(),
     id: target.id || null,
     classes: getCleanClasses(target),
-    href: target.href ? stripQueryParams(target.href) : null,
+    href:
+      target.href && !target.closest('[data-ux-label]')
+        ? stripQueryParams(target.href)
+        : null,
     inputType: target.type || null,
     // Anything the closest() above matched is a control, whatever its tag.
     interactive: !!interactive,
@@ -372,7 +375,19 @@ function getVueComponentName(el) {
   return null
 }
 
+// Areas that show what members wrote (chats, posts being written, notes) carry a fixed
+// data-ux-label. Inside one, a click is labelled by the area, or by a data-label set in the code
+// on the control or a wrapper inside the area, and never by text, titles or placeholders, which
+// may be a member's words. Links are not logged there either, as a member may have pasted them.
 function getLabel(el) {
+  const area = el.closest?.('[data-ux-label]')
+  if (area) {
+    const labelled = el.closest('[data-label]')
+    return labelled && area.contains(labelled)
+      ? labelled.getAttribute('data-label')
+      : area.getAttribute('data-ux-label')
+  }
+
   // Priority order for human-readable label.
   return (
     el.getAttribute('aria-label') ||

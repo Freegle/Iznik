@@ -16,6 +16,7 @@ import (
 
 	"github.com/freegle/iznik-server-go/auth"
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
@@ -338,11 +339,15 @@ func Click(c *fiber.Ctx) error {
 		db.Model(&tracking).Update("unsubscribed_at", now)
 	}
 
+	// The statistics keep the address without its login key or other secrets; the member is
+	// still sent to the address exactly as it came.
+	storedURL := misc.RedactSecrets(destinationURL)
+
 	// Update first click info
 	if tracking.ClickedAt == nil {
 		db.Model(&tracking).Updates(map[string]interface{}{
 			"clicked_at":   now,
-			"clicked_link": destinationURL,
+			"clicked_link": storedURL,
 		})
 	}
 
@@ -352,7 +357,7 @@ func Click(c *fiber.Ctx) error {
 	// Create click record
 	click := EmailTrackingClick{
 		EmailTrackingID: tracking.ID,
-		LinkURL:         destinationURL,
+		LinkURL:         storedURL,
 		LinkPosition:    &position,
 		Action:          &action,
 		IPAddress:       &ipAddress,
@@ -373,6 +378,7 @@ func Click(c *fiber.Ctx) error {
 // @Param url query string true "Base64 encoded original image URL"
 // @Param p query string true "Position identifier"
 // @Param s query integer false "Scroll percentage"
+// @Param sig query string false "Signature over the image URL, for one outside our own hosts"
 // @Success 302 {string} string "Redirect to original image"
 func Image(c *fiber.Ctx) error {
 	// Journalled, not written: see journal.go. The request does no database work at all, so the
@@ -392,7 +398,15 @@ func Image(c *fiber.Ctx) error {
 		return c.Send(transparentGIF)
 	}
 
-	return c.Redirect(string(urlBytes))
+	// Follow only an address on our own hosts or one the mailer signed, as Click does. Mail sent
+	// before images were signed points at our own hosts, so it keeps its pictures.
+	imageURL := string(urlBytes)
+	if !isValidRedirectURL(imageURL) && !hasValidLinkSignature(imageURL, c.Query("sig")) {
+		c.Set("Content-Type", "image/gif")
+		return c.Send(transparentGIF)
+	}
+
+	return c.Redirect(imageURL)
 }
 
 // Note: MDN read receipts are processed by the incoming mail handler
@@ -863,7 +877,7 @@ func UserEmails(c *fiber.Ctx) error {
 			OpenedAt:       e.OpenedAt,
 			OpenedVia:      e.OpenedVia,
 			ClickedAt:      e.ClickedAt,
-			ClickedLink:    e.ClickedLink,
+			ClickedLink:    redactedLink(e.ClickedLink),
 			LinksClicked:   e.LinksClicked,
 			BouncedAt:      e.BouncedAt,
 			UnsubscribedAt: e.UnsubscribedAt,
@@ -1265,6 +1279,22 @@ func TopClickedLinks(c *fiber.Ctx) error {
 		ClickCount int64  `gorm:"column:click_count"`
 	}
 	tx.Group("c.link_url").Order("click_count DESC").Scan(&rawClicks)
+
+	// Older rows may still hold a login key: clean each address and count the links that are
+	// the same once cleaned as one.
+	cleanedAt := make(map[string]int, len(rawClicks))
+	cleaned := rawClicks[:0]
+	for _, click := range rawClicks {
+		click.LinkURL = misc.RedactSecrets(click.LinkURL)
+		if i, ok := cleanedAt[click.LinkURL]; ok {
+			cleaned[i].ClickCount += click.ClickCount
+			continue
+		}
+		cleanedAt[click.LinkURL] = len(cleaned)
+		cleaned = append(cleaned, click)
+	}
+	rawClicks = cleaned
+	sort.SliceStable(rawClicks, func(i, j int) bool { return rawClicks[i].ClickCount > rawClicks[j].ClickCount })
 
 	var results []ClickedLinkStats
 
@@ -2121,4 +2151,13 @@ func ReengageEffectiveness(c *fiber.Ctx) error {
 			"end":   endDate,
 		},
 	})
+}
+
+// redactedLink returns a stored link without its login key or other secrets.
+func redactedLink(link *string) *string {
+	if link == nil {
+		return nil
+	}
+	cleaned := misc.RedactSecrets(*link)
+	return &cleaned
 }

@@ -1914,6 +1914,31 @@ class IncomingMailServiceTest extends TestCase
         return DB::table('chat_messages')->where('chatid', $chat->id)->count();
     }
 
+    public function test_a_former_moderators_email_reply_to_the_volunteers_chat_creates_no_message(): void
+    {
+        Mail::fake();
+        [$member, $moderator, $chat] = $this->user2ModChat(memberIsTrashNothing: false);
+        DB::table('chat_roster')->insertOrIgnore(['chatid' => $chat->id, 'userid' => $moderator->id]);
+        DB::table('memberships')->where('userid', $moderator->id)->where('groupid', $chat->groupid)
+            ->update(['role' => Membership::ROLE_MEMBER]);
+
+        $result = $this->replyByEmail($moderator, $chat);
+
+        $this->assertSame(RoutingResult::DROPPED, $result);
+        $this->assertSame(0, $this->chatMessageCount($chat));
+    }
+
+    public function test_the_member_and_a_current_moderator_can_still_reply_to_the_volunteers_chat_by_email(): void
+    {
+        [$member, $moderator, $chat] = $this->user2ModChat(memberIsTrashNothing: false);
+        $this->createMembership($member, Group::find($chat->groupid));
+        DB::table('chat_roster')->insertOrIgnore(['chatid' => $chat->id, 'userid' => $moderator->id]);
+
+        $this->assertNotSame(RoutingResult::DROPPED, $this->replyByEmail($member, $chat));
+        $this->assertNotSame(RoutingResult::DROPPED, $this->replyByEmail($moderator, $chat));
+        $this->assertSame(2, $this->chatMessageCount($chat));
+    }
+
     public function test_a_moderators_email_reply_into_a_closed_chat_creates_no_message(): void
     {
         Mail::fake();
@@ -5580,6 +5605,35 @@ class IncomingMailServiceTest extends TestCase
         $this->assertStringContainsString('Subject: OFFER: Test item (AB1)', $lastMessage->message);
         $this->assertStringContainsString('Hi, is this still available?', $lastMessage->message);
         $this->assertStringContainsString('Possible collection times: tomorrow afternoon', $lastMessage->message);
+    }
+
+    public function test_tn_reporting_member_takes_out_tracked_links(): void
+    {
+        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('tnreportlink')]);
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group);
+        $userEmail = $user->emails->first()->email;
+
+        $apiHost = parse_url(config('freegle.api.base_url'), PHP_URL_HOST);
+        $userHost = parse_url(config('freegle.sites.user'), PHP_URL_HOST);
+        $body = "Reporting member \"baduser\" baduser-12345@users.ilovefreegle.org (#12345)\r\n"
+            . "\r\n"
+            . "---------- Conversation Transcript (ordered newest to oldest) ----------\r\n"
+            . "Hi, see https://{$apiHost}/e/d/abc123?u=1 and https://{$userHost}/one-click-unsubscribe/99/key123 thanks\r\n";
+
+        $email = $this->createMinimalEmail([
+            'From' => $userEmail,
+            'To' => $group->nameshort . '-volunteers@groups.ilovefreegle.org',
+            'Subject' => 'Reporting member "baduser" baduser-12345@users.ilovefreegle.org (#12345)',
+        ], $body);
+
+        $parsed = $this->parser->parse($email, $userEmail, $group->nameshort . '-volunteers@groups.ilovefreegle.org');
+        $this->service->route($parsed);
+
+        $lastMessage = DB::table('chat_messages')->orderBy('id', 'desc')->first();
+        $this->assertStringContainsString('Conversation Transcript', $lastMessage->message);
+        $this->assertStringNotContainsString('/e/d/', $lastMessage->message);
+        $this->assertStringNotContainsString('one-click-unsubscribe', $lastMessage->message);
     }
 
     public function test_non_reporting_volunteer_message_still_strips_quoted(): void

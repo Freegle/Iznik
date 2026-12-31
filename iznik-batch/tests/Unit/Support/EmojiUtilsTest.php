@@ -98,4 +98,43 @@ class EmojiUtilsTest extends TestCase
         $expected = 'Hello 😀 and café ❤';
         $this->assertSame($expected, EmojiUtils::decodeEmojis($input));
     }
+
+    public function test_decode_keycap(): void
+    {
+        // #️⃣ = 23-fe0f-20e3, 1️⃣ = 31-20e3
+        $this->assertSame('#️⃣ and 1⃣', EmojiUtils::decodeEmojis('\\\\u23-fe0f-20e3\\\\u and \\\\u31-20e3\\\\u'));
+    }
+
+    public function test_decode_family_joined_with_zero_width_joiner(): void
+    {
+        $this->assertSame("\u{1F468}\u{200D}\u{1F469}", EmojiUtils::decodeEmojis('\\\\u1f468-200d-1f469\\\\u'));
+    }
+
+    public function test_plain_letters_in_the_escape_are_left_as_written(): void
+    {
+        // 68-74-74-70 would spell "http". Only emoji are decoded.
+        $input = 'see \\\\u68-74-74-70\\\\u now';
+        $this->assertSame($input, EmojiUtils::decodeEmojis($input));
+    }
+
+    public function test_a_digit_on_its_own_is_left_as_written(): void
+    {
+        $input = 'call \\\\u31\\\\u';
+        $this->assertSame($input, EmojiUtils::decodeEmojis($input));
+    }
+
+    public function test_a_malformed_escape_is_left_as_written(): void
+    {
+        foreach ([
+            '\\\\uffffffffffffffffffffff\\\\u', // far too long a number
+            '\\\\u110000\\\\u',                 // past the last code point
+            '\\\\ud800\\\\u',                   // half of a surrogate pair
+            '\\\\u1f600-zz\\\\u',               // not hex
+            '\\\\u1f600--1f601\\\\u',           // an empty part
+            '\\\\u\\\\u',                       // nothing at all
+        ] as $escape) {
+            $input = "a {$escape} b";
+            $this->assertSame($input, EmojiUtils::decodeEmojis($input), $escape);
+        }
+    }
 }

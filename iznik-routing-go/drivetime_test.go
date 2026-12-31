@@ -99,10 +99,9 @@ func TestDriveTimeClampsTheBudget(t *testing.T) {
 	}
 }
 
-// It is on the internal port for trusted backends, and the external one still needs a JWT.
-// This matters because the Go API's SPATIAL_SERVER_URL points at the external port: calling
-// it there without auth returns 401, which the caller reports as "no estimate" for everyone.
-func TestDriveTimeExternalPortRequiresAuth(t *testing.T) {
+// It is on the internal port for trusted backends and is not served on the external one.
+// The Go API must call the internal port: the external one answers 404 for this route.
+func TestDriveTimeNotOnExternalPort(t *testing.T) {
 	app := newExternalApp(t)
 	req := httptest.NewRequest(http.MethodGet,
 		"/v1/drive-time?lat=51.4545&lng=-2.5879&tolat=51.46&tolng=-2.59", nil)
@@ -110,7 +109,7 @@ func TestDriveTimeExternalPortRequiresAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.StatusCode != 401 {
-		t.Errorf("expected 401 without auth on the external port, got %d", resp.StatusCode)
+	if resp.StatusCode != 404 {
+		t.Errorf("expected 404 on the external port, got %d", resp.StatusCode)
 	}
 }
