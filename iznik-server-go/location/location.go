@@ -793,7 +793,7 @@ func areaTooBig(db *gorm.DB, myid uint64, polygon string, existingID uint64) boo
 		return true
 	}
 	var current float64
-	if db.Raw("SELECT COALESCE(ST_Area(COALESCE(ourgeometry, geometry)), 0) FROM locations WHERE id = ?", existingID).Scan(&current).Error != nil {
+	if db.Table("locations").Select("COALESCE(ST_Area(COALESCE(ourgeometry, geometry)), 0)").Where("id = ?", existingID).Scan(&current).Error != nil {
 		return true
 	}
 	return area > current
