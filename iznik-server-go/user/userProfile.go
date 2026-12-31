@@ -2,10 +2,12 @@ package user
 
 import (
 	"encoding/json"
-	"github.com/freegle/iznik-server-go/misc"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/misc"
 )
 
 type UserProfile struct {
@@ -46,4 +48,30 @@ func ProfileSetPath(profileid uint64, url string, externaluid string, externalmo
 		profile.Paththumb = "https://" + os.Getenv("IMAGE_DOMAIN") + "/tuimg_" + strconv.FormatUint(profileid, 10) + ".jpg"
 		profile.Ours = true
 	}
+}
+
+// MailAvatarURL is the picture shown for a member in mail and in AMP chat. It is their profile
+// photo when they show it and the account is not deleted, otherwise the default picture. It is
+// never built from their email address, as a Gravatar address would be, because that would give
+// the address's hash to whoever sees the picture.
+func MailAvatarURL(id uint64) string {
+	var deleted bool
+	database.DBConn.Raw("SELECT deleted IS NOT NULL FROM users WHERE id = ?", id).Scan(&deleted)
+
+	if !deleted {
+		record := GetProfileRecord(id)
+		if record.Profileid > 0 && record.Useprofile {
+			var profile UserProfile
+			ProfileSetPath(record.Profileid, record.Url, record.Externaluid, record.Externalmods, record.Archived, &profile)
+			if profile.Paththumb != "" {
+				return profile.Paththumb
+			}
+		}
+	}
+
+	imageDomain := os.Getenv("IMAGE_DOMAIN")
+	if imageDomain == "" {
+		imageDomain = "images.ilovefreegle.org"
+	}
+	return "https://" + imageDomain + "/defaultprofile.png"
 }
