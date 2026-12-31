@@ -184,7 +184,8 @@ community statistics and so you always have a record of what you gave or receive
   with a photo if you can. Stories with a photo are the ones Freegle can share to
   get more people freegling, and good stories may feature in a community newsletter.
 - **Community events** (`/communityevents`) and **volunteering** (`/volunteerings`):
-  browse and add local events and volunteering opportunities.
+  browse and add local events and volunteering opportunities. You can edit yours after it is
+  approved, and move it to another community, but not make a local opportunity national.
 - **Invite a friend** (`/promote`): invite someone by email, or print a poster.
 - **The app** (`/mobile`): the Freegle app does everything the site does, plus native
   camera, push notifications and calendar integration.

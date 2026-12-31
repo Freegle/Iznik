@@ -341,7 +341,9 @@ func getPendingMessageChallenge(db *gorm.DB, userID uint64, groupIDs []uint64) *
 	pendingWhereSQL := "messages_groups.groupid IN (?) AND messages_groups.deleted = 0 AND DATE(messages.arrival) = CURDATE() AND fromuser != ? " +
 		"AND microvolunteering = 1 AND messages.deleted IS NULL AND microactions.id IS NULL " +
 		"AND (microvolunteeringoptions IS NULL OR JSON_EXTRACT(microvolunteeringoptions, '$.approvedmessages') = 1) " +
-		"AND collection = ? AND autoreposts = 0"
+		"AND collection = ? AND autoreposts = 0 " +
+		// A post held for safeguarding is for its moderators to check, and members cannot read it.
+		"AND NOT " + utils.HeldForSafeguardingSQL("messages_groups.msgid")
 	err := db.Table("messages_groups").
 		Select("messages_groups.msgid").
 		Joins("INNER JOIN messages ON messages.id = messages_groups.msgid").

@@ -239,7 +239,14 @@ metres and the title shows only the area and postcode district. That is enough f
 posts, but for a refuge a few hundred metres can still narrow it to a street or two, so do
 not rely on the blurring alone.
 
-Once you approve a flagged post it is treated as normal and ripples out like any other.
+Until it is approved on at least one community, a flagged post can only be opened by its
+poster, the moderators who can see it, Support and Admin. Anybody else following a link to it
+is told "This post isn't available", its photos are not shown, members are not asked to review
+it, and a reply to it in chat is sent without the link to the post. Other pending posts can
+still be opened by link as before.
+
+Once you approve a flagged post it is treated as normal and ripples out like any other, and
+links to it work for everybody.
 
 Only a copy rippling created counts as rippled in. A post a TrashNothing member sent to
 your community directly, as well as to others, is yours to moderate in full, and the

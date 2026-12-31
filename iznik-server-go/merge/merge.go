@@ -83,26 +83,27 @@ var london = func() *time.Location {
 }()
 
 type offerRow struct {
-	ID       uint64
-	User1    uint64
-	User2    uint64
-	UID      string
-	Secret   string
-	Agreed   *time.Time
-	Asked    *time.Time
-	Referred *time.Time
-	Agreedby *uint64
-	Keepuser *uint64
-	Accepted *time.Time
-	Rejected *time.Time
-	Mergeon  *time.Time
+	ID        uint64
+	User1     uint64
+	User2     uint64
+	Offeredby uint64
+	UID       string
+	Secret    string
+	Agreed    *time.Time
+	Asked     *time.Time
+	Referred  *time.Time
+	Agreedby  *uint64
+	Keepuser  *uint64
+	Accepted  *time.Time
+	Rejected  *time.Time
+	Mergeon   *time.Time
 }
 
 // loadOffer reads from the write node, because an offer is read again straight after it changes.
 func loadOffer(db *gorm.DB, id uint64) offerRow {
 	var m offerRow
 	db.Clauses(dbresolver.Write).Table("merges").
-		Select("id, user1, user2, COALESCE(uid, '') AS uid, COALESCE(secret, '') AS secret, agreed, asked, referred, agreedby, keepuser, "+
+		Select("id, user1, user2, offeredby, COALESCE(uid, '') AS uid, COALESCE(secret, '') AS secret, agreed, asked, referred, agreedby, keepuser, "+
 			"accepted, rejected, IF(referred IS NULL, DATE_ADD(COALESCE(asked, agreed), "+mergeWaitInterval+"), NULL) AS mergeon").
 		Where("id = ?", id).Scan(&m)
 	return m
@@ -506,8 +507,16 @@ func openOrRefuse(m offerRow) error {
 }
 
 // mayMerge refuses, now rather than a week later, an offer whose accounts can never be merged.
-// An account its owner has deleted counts as gone, even before it is forgotten.
-func mayMerge(db *gorm.DB, keep, other uint64) error {
+// An account its owner has deleted counts as gone, even before it is forgotten. An offer that
+// involves an owner of a community goes ahead only on the word of somebody who may merge an owner:
+// an owner of each such community, Support or Admin (user.OwnersOutOfReach). by is that person: whoever
+// made the offer, or the volunteer deciding it. Otherwise the offer is closed.
+func mayMerge(db *gorm.DB, m offerRow, by, keep, other uint64) error {
+	if len(user.OwnersOutOfReach(by, []uint64{keep, other})) > 0 {
+		openOffer(db, m.ID).Update("rejected", gorm.Expr("NOW()"))
+		return fiber.NewError(fiber.StatusBadRequest, msgClosed)
+	}
+
 	var present int64
 	if err := db.Table("users").Where("id IN (?, ?) AND deleted IS NULL", keep, other).Count(&present).Error; err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to read the accounts")
@@ -548,7 +557,7 @@ func acceptOffer(c *fiber.Ctx, db *gorm.DB, m offerRow, you, keep, other uint64,
 		if err := openOrRefuse(m); err != nil {
 			return err
 		}
-		if err := mayMerge(db, keep, other); err != nil {
+		if err := mayMerge(db, m, m.Offeredby, keep, other); err != nil {
 			return err
 		}
 
@@ -658,7 +667,7 @@ func completeOffer(c *fiber.Ctx, db *gorm.DB, m offerRow) error {
 	keep := *m.Keepuser
 	other := otherAccount(m, keep)
 
-	if err := mayMerge(db, keep, other); err != nil {
+	if err := mayMerge(db, m, m.Offeredby, keep, other); err != nil {
 		// These accounts can never be merged, so the offer is closed and not tried again. A failure
 		// to find out is not that: the batch asks again in an hour.
 		var fe *fiber.Error
@@ -708,7 +717,7 @@ func decideOffer(c *fiber.Ctx, db *gorm.DB, id uint64, combine bool) error {
 		}
 		keep := *m.Keepuser
 		other := otherAccount(m, keep)
-		if err := mayMerge(db, keep, other); err != nil {
+		if err := mayMerge(db, m, myid, keep, other); err != nil {
 			return err
 		}
 		if err := mergeOffer(db, m, keep, other, myid, "referred IS NOT NULL AND keepuser = ?", keep); err != nil {

@@ -54,6 +54,11 @@ From here you can:
 - Change a member's **role** (Member, Moderator, Owner). Only an owner, or Support, can change,
   remove or ban an owner; a moderator does not see those buttons on an owner. A moderator can still
   change, remove or ban another moderator.
+- Only an owner of a community, Support or Admin can merge an account that is an owner of that
+  community, or offer to. If either account is an owner and you are not an owner of their community,
+  the merge is refused with a sentence saying who can do it, and Related Members shows that sentence
+  instead of **Ask member what they want**. An offer that a moderator made before this rule, about an
+  owner's account, is closed when somebody answers it, and does not go ahead by itself.
 - You can't merge your own accounts here, or offer to. Add your other account's email address in
   **Settings** on the website and confirm it, and the two are joined.
 
@@ -166,7 +171,7 @@ has none. Nobody can say no then, so nothing is combined by itself. We email who
 the pair comes back to this list with a note and two buttons. Look at both accounts, then:
 
 - **Combine them** if you are sure they are the same person. You won't see this button if one of the
-  accounts is yours. Ask Support to combine those. The card says which account is kept,
+  accounts is yours, or is an owner of a community you do not own: the card says who can do it. The card says which account is kept,
   which is the one that the member chose. It can't easily be undone.
 - **Keep them separate** if you are not sure. That is final, and the member's page says so.
 
@@ -278,6 +283,16 @@ so use plain approve if you want them to stay under review.
 
 (This is different from moderating the **ChitChat** discussion feed, which is done on the
 main Freegle site by the ChitChat Moderation team, not in ModTools.)
+
+### Reported ChitChat posts
+
+When a member reports a ChitChat post, it leaves the feed for everybody straight away, and the
+ChitChat Moderation team gets an email with a link to it. Pinned posts and Freegle announcements
+are not hidden by a report, but the email still comes. The person who wrote the post is not told.
+
+The team still sees a reported post, in the feed and through the link, marked "Someone reported
+this". If it is fine, press **Put back** and it shows again for everybody. A later report by
+somebody else hides it again; the same person reporting it a second time does not.
 
 ## During a lockdown
 

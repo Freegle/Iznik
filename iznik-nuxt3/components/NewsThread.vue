@@ -14,6 +14,20 @@
             <span v-else>the system</span>
             and is only visible to volunteers and the person who posted it.
           </div>
+          <!-- The server sets reported only for ChitChat volunteers. -->
+          <div v-if="newsfeed.reported" class="text-danger small mb-1">
+            Someone reported this, so it is hidden from ChitChat until a
+            volunteer puts it back.
+            <b-button
+              variant="white"
+              size="sm"
+              class="ms-1"
+              :disabled="puttingBack"
+              @click="putBack"
+            >
+              Put back
+            </b-button>
+          </div>
           <!-- Volunteers only. Names one of the poster's own live posts, so it
                must never render for other members; the server also refuses the
                request for them. -->
@@ -873,6 +887,18 @@ async function createStory() {
 
 async function unhide() {
   await newsfeedStore.unhide(props.id)
+}
+
+const puttingBack = ref(false)
+
+async function putBack() {
+  puttingBack.value = true
+
+  try {
+    await newsfeedStore.putBack(props.id)
+  } finally {
+    puttingBack.value = false
+  }
 }
 
 async function hide() {

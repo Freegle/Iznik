@@ -180,6 +180,49 @@ class MicrovolunteeringNotifyServiceTest extends TestCase
         $this->assertSame(0, $stats['users_notified']);
     }
 
+    /**
+     * A post held for safeguarding is for its moderators to check before anybody else reads it.
+     */
+    public function test_a_post_held_for_safeguarding_notifies_nobody(): void
+    {
+        $groupId  = $this->createGroup();
+        $fromUser = $this->createUser('Basic');
+        $reviewer = $this->createUser('Moderate');
+        $this->addMembership($fromUser, $groupId);
+        $this->addMembership($reviewer, $groupId);
+
+        $msgId = $this->createMessage($groupId, $fromUser, 'Pending');
+        DB::table('messages_groups')->where('msgid', $msgId)->update([
+            'contentcheck_reasons' => json_encode([['check' => 'concern_keyword', 'category' => 'safeguarding', 'keyword' => 'refuge']]),
+        ]);
+
+        $stats = (new MicrovolunteeringNotifyService())->notifyForMessages();
+
+        $this->assertSame(0, $stats['messages_considered']);
+        $this->assertSame(0, $stats['users_notified']);
+
+        // Once approved, it is an ordinary post.
+        DB::table('messages_groups')->where('msgid', $msgId)->update(['collection' => 'Approved']);
+        $stats = (new MicrovolunteeringNotifyService())->notifyForMessages();
+        $this->assertSame(1, $stats['messages_considered']);
+    }
+
+    public function test_a_pending_post_with_other_reasons_is_still_considered(): void
+    {
+        $groupId  = $this->createGroup();
+        $fromUser = $this->createUser('Basic');
+        $this->addMembership($fromUser, $groupId);
+
+        $msgId = $this->createMessage($groupId, $fromUser, 'Pending');
+        DB::table('messages_groups')->where('msgid', $msgId)->update([
+            'contentcheck_reasons' => json_encode([['check' => 'concern_keyword', 'category' => 'review', 'keyword' => 'gun']]),
+        ]);
+
+        $stats = (new MicrovolunteeringNotifyService())->notifyForMessages();
+
+        $this->assertSame(1, $stats['messages_considered']);
+    }
+
     public function test_a_rejected_copy_notifies_nobody(): void
     {
         $groupId  = $this->createGroup();

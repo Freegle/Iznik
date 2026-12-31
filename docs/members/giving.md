@@ -66,6 +66,11 @@ Occasionally, when Freegle is dealing with a wave of spam, new posts are held ba
 while before they appear. Yours is not lost: it goes through the usual checks once the
 hold is lifted.
 
+If your post mentions things like a refuge, a hostel or domestic abuse, a volunteer checks it
+before it goes up, in case it shows where somebody lives who needs to stay safe. Until then
+only you and the volunteers can open it, so a link to it that you share shows "This post isn't
+available". It works for everybody once the post has been approved.
+
 ### Tips for a good OFFER
 
 - A clear photo gets far more interest than none.

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-server-go/user/merge.go
@@ -46,7 +46,15 @@ The same rules apply when a moderator offers a merge (`CreateMerge`, `PUT /api/m
 accepting the offer merges the accounts. Any community moderator may offer a merge, whatever their own
 system role says; the rules decide which accounts.
 
-`MayMergeAccounts` in `iznik-server-go/user/user.go` holds the rules, and `MayStartMerge` adds the one about
+Only owners act on owners: if either account is an Owner of a community, only an Owner of that
+community, Support or Admin may merge it or offer to (`user.OwnersOutOfReach`, message
+`MsgOnlyOwnersMergeOwners`). An offer is checked again when it is answered or finished after the week:
+if whoever made it (`offeredby`) may not offer it now, it is closed. A volunteer deciding a referred
+offer is checked in their own right. Keeping two accounts apart does not need it. Related Members sends
+`mayask: false` and `whynot` for a pair this volunteer may not ask about, and `offer.whynot` when
+`maycombine` is false.
+
+`MayMergeAccounts` in `iznik-server-go/user/user.go` holds the rules, and `MayStartMerge` adds the owner rule and the one about
 the moderator's own account. Merging in ModTools (`handleMerge`), offering, and combining an offer that
 waits for a volunteer (`Approve`) all need `MayStartMerge`; keeping two accounts apart needs only
 `MayMergeAccounts`. A moderator is told what to do about their own second account: add its address in

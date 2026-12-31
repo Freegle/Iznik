@@ -56,6 +56,10 @@ export default class NewsAPI extends BaseAPI {
     await this.$postv2('/newsfeed', { id, action: 'Unhide' })
   }
 
+  async putBack(id) {
+    await this.$postv2('/newsfeed', { id, action: 'PutBack' })
+  }
+
   async hide(id, type) {
     await this.$postv2('/newsfeed', { id, action: 'Hide' })
   }

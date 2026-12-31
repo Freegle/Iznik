@@ -3408,12 +3408,17 @@ func MayMergeAccounts(myid, id1, id2 uint64) bool {
 }
 
 // MayStartMerge reports whether myid may merge the two accounts, or offer to, and if not, what to do
-// instead. It is MayMergeAccounts, and below Support neither account may be the caller's own: confirming
+// instead. It is MayMergeAccounts; an account that owns a community needs an owner of it (OwnersOutOfReach);
+// and below Support neither account may be the caller's own: confirming
 // its address is how somebody shows that a second account is theirs. An offer is no different, because it
 // goes through on one yes when the other account has not answered within a week.
 func MayStartMerge(myid, id1, id2 uint64) (bool, string) {
 	if !MayMergeAccounts(myid, id1, id2) {
 		return false, MayNotMergeMessage(myid)
+	}
+
+	if len(OwnersOutOfReach(myid, []uint64{id1, id2})) > 0 {
+		return false, MsgOnlyOwnersMergeOwners
 	}
 
 	if (id1 == myid || id2 == myid) && !auth.IsAdminOrSupport(myid) {
@@ -3422,6 +3427,29 @@ func MayStartMerge(myid, id1, id2 uint64) (bool, string) {
 	}
 
 	return true, ""
+}
+
+// MsgOnlyOwnersMergeOwners is the refusal when one of the accounts is an owner of a community that the
+// person merging does not own.
+const MsgOnlyOwnersMergeOwners = "One of these accounts is an owner of a community. Only an owner of that " +
+	"community, Support or Admin can merge it."
+
+// OwnersOutOfReach returns those of ids that are an Owner of a community that myid is not an Owner of.
+// Only owners act on owners, as for changing, removing or banning one, so such an account may only be
+// merged, or offered a merge, by an owner of each community it owns, Support or Admin. Support and Admin
+// get none back.
+func OwnersOutOfReach(myid uint64, ids []uint64) []uint64 {
+	out := []uint64{}
+	if len(ids) == 0 || auth.IsAdminOrSupport(myid) {
+		return out
+	}
+
+	database.DBConn.Table("memberships theirs").Distinct("theirs.userid").
+		Where("theirs.userid IN ? AND theirs.role = ?", ids, utils.ROLE_OWNER).
+		Where("NOT EXISTS (SELECT 1 FROM memberships mine WHERE mine.userid = ? AND mine.groupid = theirs.groupid AND mine.role = ?)",
+			myid, utils.ROLE_OWNER).
+		Pluck("theirs.userid", &out)
+	return out
 }
 
 // MayNotMergeMessage is the refusal when MayMergeAccounts says no. It says what the rule is and who can
