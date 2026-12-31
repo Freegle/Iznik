@@ -1179,6 +1179,10 @@ func listMicroActions(c *fiber.Ctx, db *gorm.DB, myid uint64) error {
 	// Determine which groups to query.
 	var groupIDs []uint64
 	if groupidParam > 0 {
+		// Who judged which post, and what they said, is for the community's moderators.
+		if !user.IsModOfGroup(myid, uint64(groupidParam)) {
+			return fiber.NewError(fiber.StatusForbidden, "Not a moderator of this community")
+		}
 		groupIDs = []uint64{uint64(groupidParam)}
 	} else {
 		groupIDs = user.GetActiveModGroupIDs(myid)
