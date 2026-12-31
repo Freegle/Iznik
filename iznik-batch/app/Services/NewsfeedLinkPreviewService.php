@@ -14,6 +14,15 @@ class NewsfeedLinkPreviewService
     // Matches http(s):// URLs from message text
     const URL_PATTERN = '#https?://[^\s<>"\'`{|}\\\\\^\[\]]+#i';
 
+    // The site shows one preview per post, so only the first few links in a post are fetched.
+    const MAX_LINKS_PER_POST = 3;
+
+    // Links not yet cached that one run will fetch. The rest wait for the next run.
+    const MAX_FETCHES_PER_RUN = 60;
+
+    // Seconds to wait for a page. Most answer in well under a second.
+    const FETCH_TIMEOUT = 5;
+
     public function generatePreviews(bool $dryRun = false): int
     {
         $recent = DB::table('newsfeed')
@@ -23,6 +32,7 @@ class NewsfeedLinkPreviewService
 
         $urlsSeen = [];
         $count = 0;
+        $fetches = 0;
 
         foreach ($recent as $row) {
             if (!$row->message) {
@@ -30,7 +40,7 @@ class NewsfeedLinkPreviewService
             }
 
             if (preg_match_all(self::URL_PATTERN, $row->message, $matches)) {
-                foreach ($matches[0] as $url) {
+                foreach (array_slice(array_values(array_unique($matches[0])), 0, self::MAX_LINKS_PER_POST) as $url) {
                     if (!$url || isset($urlsSeen[$url])) {
                         continue;
                     }
@@ -50,7 +60,17 @@ class NewsfeedLinkPreviewService
                         continue;
                     }
 
-                    $id = $this->getOrCreate($url);
+                    $id = $this->cachedId($url);
+
+                    if (!$id) {
+                        if ($fetches >= self::MAX_FETCHES_PER_RUN) {
+                            continue;
+                        }
+
+                        $fetches++;
+                        $id = $this->create($url);
+                    }
+
                     Log::debug("Url $url has preview $id");
 
                     if ($id) {
@@ -65,17 +85,17 @@ class NewsfeedLinkPreviewService
 
     public function getOrCreate(string $url): ?int
     {
+        return $this->cachedId($url) ?? $this->create($url);
+    }
+
+    protected function cachedId(string $url): ?int
+    {
         $existing = DB::table('link_previews')
             ->where('url', $url)
             ->whereDate('retrieved', '>', Carbon::today()->subDays(7)->toDateString())
-            ->get(['id'])
-            ->all();
+            ->value('id');
 
-        if ($existing) {
-            return $existing[0]->id;
-        }
-
-        return $this->create($url);
+        return $existing ? (int) $existing : null;
     }
 
     /**
@@ -142,7 +162,8 @@ class NewsfeedLinkPreviewService
         }
 
         try {
-            $response = Http::timeout(15)
+            $response = Http::timeout(self::FETCH_TIMEOUT)
+                ->connectTimeout(self::FETCH_TIMEOUT)
                 ->withOptions(['allow_redirects' => false])
                 ->withHeaders([
                     'User-Agent' => 'Mozilla/5.0 (compatible; Freegle/1.0)',
