@@ -119,6 +119,12 @@ const APP_ACTIVITY = process.env.APP_E2E_ACTIVITY || '.MainActivity'
 const APP_ORIGIN = (process.env.APP_E2E_ORIGIN || '').replace(/\/$/, '')
 const APP_MODE = !!APP_SERIAL
 
+// How long one tap or wait may take in the app. The app's screen stops for 20 to 50 seconds
+// a few times in each run on CI's emulators, which draw in software, and a tap waits until
+// it moves again. In 20 device logs from December 2026, 13 stops were over 30 seconds and
+// the longest was 52.
+const APP_ACTION_TIMEOUT = 90000
+
 // Console errors only the Android WebView produces. They are allowed in the app project
 // alone, so the browser suite still fails on them.
 const APP_ALLOWED_ERROR_PATTERNS = [
@@ -209,7 +215,11 @@ async function connectAppWebView() {
           const webView = await device.webView({
             socketName: `webview_devtools_remote_${appPid}`,
           })
-          return { webView, page: await webView.page(), appPid }
+          const page = await webView.page()
+          // actionTimeout and navigationTimeout in playwright.config.js reach only the
+          // contexts Playwright opens itself, not this one.
+          page.setDefaultTimeout(APP_ACTION_TIMEOUT)
+          return { webView, page, appPid }
         }
       } catch (e) {
         shellError = e
