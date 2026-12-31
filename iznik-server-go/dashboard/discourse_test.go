@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -79,23 +80,34 @@ func TestDiscourseTopicsLeavesOutRestrictedPostsAndWhispers(t *testing.T) {
 	assert.Equal(t, 1, siteCalls)
 }
 
-func TestDiscourseTopicsShowsNothingWithoutCategories(t *testing.T) {
+// The forum refuses at times, because all our services share one allowance of requests a minute.
+// Without its list of categories there is nothing to show, so the card is hidden, as it is when
+// the forum does not give its posts.
+func TestDiscourseTopicsHidesTheCardUntilTheCategoriesAreKnown(t *testing.T) {
+	busy := true
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/posts.json" {
 			w.Write([]byte(`{"latest_posts":[{"id":1,"category_id":1,"post_type":1}]}`))
 			return
 		}
-		w.WriteHeader(500)
+		if busy {
+			w.WriteHeader(429)
+			return
+		}
+		w.Write([]byte(`{"categories":[{"id":1,"read_restricted":false}]}`))
 	}))
 	defer srv.Close()
 	t.Setenv("DISCOURSE_API", srv.URL)
 	t.Setenv("DISCOURSE_APIKEY", "test-key")
 	resetDiscourseCategories()
 
-	out, _ := getDiscourseTopics().(string)
-	var got struct {
-		LatestPosts []map[string]interface{} `json:"latest_posts"`
-	}
-	json.Unmarshal([]byte(out), &got)
-	assert.Empty(t, got.LatestPosts)
+	assert.Nil(t, getDiscourseTopics())
+
+	busy = false
+	assert.Nil(t, getDiscourseTopics(), "not asked again at once")
+
+	discourseCategories.tried = time.Now().Add(-6 * time.Minute)
+	out, ok := getDiscourseTopics().(string)
+	assert.True(t, ok, "a few minutes later it is")
+	assert.Contains(t, out, `"id":1`)
 }
