@@ -1441,6 +1441,29 @@ class ChatProcessServiceTest extends TestCase
         $this->assertEquals(1, $this->service->droppedCount());
     }
 
+    public function test_closing_message_on_an_outcome_is_checked_like_any_other(): void
+    {
+        $word = 'testblockword' . uniqid();
+        $this->seedBlockKeyword($word);
+
+        $poster = $this->createTestUser(['chatmodstatus' => 'Moderated']);
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($poster, $replier);
+
+        $msg = $this->createTestChatMessage($room, $poster, [
+            'message' => "Sorry, it has gone. Try {$word} instead",
+            'type' => ChatMessage::TYPE_COMPLETED,
+            'processingrequired' => 1,
+            'processingsuccessful' => 0,
+            'platform' => 1,
+        ]);
+
+        $this->service->processIncoming();
+
+        $updated = DB::table('chat_messages')->where('id', $msg->id)->first();
+        $this->assertEquals(1, $updated->reviewrejected, 'a block keyword drops the closing message too');
+    }
+
     public function test_flag_keyword_still_holds_for_review_rather_than_dropping(): void
     {
         $word = 'testflagword' . uniqid();
