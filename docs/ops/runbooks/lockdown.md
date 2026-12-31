@@ -23,7 +23,7 @@ section 10, with the build details in section 11.
 | surface | while held |
 |---|---|
 | chat | member-to-member messages are kept back and look sent to the sender; chat with volunteers keeps flowing |
-| posts | new posts and edits stay pending; the poster sees them as live |
+| posts | new posts stay pending; the poster sees them as live. Members cannot change the wording or photos of a live post, but can still mark items taken and update how many are left |
 | ChitChat | new posts and replies are hidden from everyone but the author |
 | events | community events, volunteering and stories wait for approval |
 | mods | moderators can see everything and use only the basic Approve button; everything else is refused |

@@ -372,7 +372,13 @@ func TestBulkInterestOnBehalf(t *testing.T) {
 		return resp.StatusCode
 	}
 
-	// The offerer records the replier's interest on their behalf.
+	// Nobody can be recorded as interested before they have replied.
+	require.Equal(t, 403, postAs(getToken(t, ownerID), wanterID, 2))
+
+	// The replier registers interest; the offerer then changes the quantity for them.
+	require.Equal(t, 200, postAs(getToken(t, wanterID), wanterID, 1))
+	var before string
+	db.Raw("SELECT message FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&before)
 	require.Equal(t, 200, postAs(getToken(t, ownerID), wanterID, 2))
 	var qty int
 	var state string
@@ -380,10 +386,13 @@ func TestBulkInterestOnBehalf(t *testing.T) {
 	assert.Equal(t, 2, qty, "interest is recorded against the replier, not the offerer")
 	assert.Equal(t, "Interested", state)
 
-	// The consolidated Interested chat message is attributed to the replier.
+	// The replier's Interested message is still the one they wrote.
 	var chatCount int64
 	db.Raw("SELECT COUNT(*) FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&chatCount)
 	assert.Equal(t, int64(1), chatCount)
+	var after string
+	db.Raw("SELECT message FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&after)
+	assert.Equal(t, before, after)
 
 	// No interest row leaks onto the offerer.
 	var ownerRows int64

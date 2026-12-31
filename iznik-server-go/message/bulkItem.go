@@ -196,6 +196,24 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 		return fiber.NewError(fiber.StatusBadRequest, "Cannot register interest in your own post")
 	}
 
+	// The giver changes only the items of someone who has already replied, by registering
+	// interest or in chat. What that member wrote, and where they can collect from, stay theirs.
+	forOther := target != myid
+	if forOther {
+		var replied int64
+		db.Table("messages_bulk_items_interest").Where("msgid = ? AND userid = ?", req.ID, target).Count(&replied)
+		if replied == 0 {
+			db.Table("chat_messages").Where("refmsgid = ? AND userid = ?", req.ID, target).Count(&replied)
+		}
+		if replied == 0 {
+			return fiber.NewError(fiber.StatusForbidden, "That freegler has not replied to this post")
+		}
+		req.Comment = nil
+		for i := range req.BulkInterest {
+			req.BulkInterest[i].Cancollect = nil
+		}
+	}
+
 	// Validate each item belongs to this message, then split into active picks
 	// and withdrawals. Withdrawals don't need a chat room.
 	type selected struct {
@@ -248,13 +266,16 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 		for _, p := range picked {
 			// Preserve an offerer-set state (Reserved/Collected/Rejected) — a
 			// replier re-expressing interest must not reset their allocation.
+			updates := clause.Set{
+				{Column: clause.Column{Name: "quantity"}, Value: clause.Column{Table: "excluded", Name: "quantity"}},
+				{Column: clause.Column{Name: "chatid"}, Value: clause.Column{Table: "excluded", Name: "chatid"}},
+				{Column: clause.Column{Name: "state"}, Value: gorm.Expr("IF(state IN ('Reserved','Collected','Rejected'), state, 'Interested')")},
+			}
+			if !forOther {
+				updates = append(updates, clause.Assignment{Column: clause.Column{Name: "cancollect"}, Value: clause.Column{Table: "excluded", Name: "cancollect"}})
+			}
 			db.Table("messages_bulk_items_interest").Clauses(clause.OnConflict{
-				DoUpdates: clause.Set{
-					{Column: clause.Column{Name: "quantity"}, Value: clause.Column{Table: "excluded", Name: "quantity"}},
-					{Column: clause.Column{Name: "cancollect"}, Value: clause.Column{Table: "excluded", Name: "cancollect"}},
-					{Column: clause.Column{Name: "chatid"}, Value: clause.Column{Table: "excluded", Name: "chatid"}},
-					{Column: clause.Column{Name: "state"}, Value: gorm.Expr("IF(state IN ('Reserved','Collected','Rejected'), state, 'Interested')")},
-				},
+				DoUpdates: updates,
 			}).Create(map[string]interface{}{
 				"bulkitemid": p.bulkitemid,
 				"msgid":      req.ID,
@@ -285,6 +306,11 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 			return refByItem[picked[i].bulkitemid] < refByItem[picked[j].bulkitemid]
 		})
 
+		// The chat is the replier's own words, so the giver's change writes nothing in it.
+		if forOther {
+			return c.JSON(fiber.Map{"ret": 0, "status": "Success", "chatid": chatid})
+		}
+
 		// One consolidated Interested chat reply: insert the first time, update
 		// it on re-express (so the thread isn't spammed with duplicates).
 		// Structured one-item-per-line with the reference number, quantity and
@@ -312,7 +338,11 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 			Order("id DESC").Limit(1).Scan(&existingID)
 		if existingID > 0 {
 			db.Table("chat_messages").Where("id = ?", existingID).
-				Updates(map[string]interface{}{"message": body, "date": time.Now()})
+				Updates(map[string]interface{}{
+					"message": body, "date": time.Now(),
+					// New text is checked again before anyone is shown it, as a new message is.
+					"processingrequired": 1, "processingsuccessful": 0, "reviewrequired": 0, "reviewrejected": 0,
+				})
 		} else {
 			// Identical to 54b1921a63a5
 			// (sendAccessInstructions, below); converted together per gate (h).

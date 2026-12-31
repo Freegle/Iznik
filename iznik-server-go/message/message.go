@@ -4927,6 +4927,16 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 		req.Textbody, req.Attachments, req.Lat, req.Lng, req.Subject = nil, nil, nil, nil, nil
 	}
 
+	// While "posts" is held, moderators cannot put a live post back, so a member may not
+	// change what it says. Marking items taken, the number left and the deadline still work.
+	if !isMod && !fromPartner && lockdown.Held("posts") && patchChangesContent(db, req) {
+		var live int64
+		db.Table("messages_groups").Where("msgid = ? AND collection = ?", req.ID, utils.COLLECTION_APPROVED).Count(&live)
+		if live > 0 && lockdown.GateMember(c, myid, "posts") {
+			return errLockdownResponded
+		}
+	}
+
 	// An automatic split's items can only be taken off the list or recounted; the
 	// list written is built from the post's own items (splitItemsEdit).
 	if req.Bulkitems != nil && splitPost {
@@ -5254,7 +5264,13 @@ func applyPatchMessageCore(c *fiber.Ctx, myid uint64, req patchMessageRequest, f
 		req.Attachments = linkableAttachments(db, req.ID, req.Attachments)
 	}
 	if req.Attachments != nil && (attachmentsNamed == 0 || len(req.Attachments) > 0) {
-		recordAIDeletions(db, myid, req.ID, req.Attachments, req.BadAIImages)
+		// Only a moderator can reject an AI picture for every post at once. An owner removing
+		// one from their own post counts as one ordinary vote.
+		badAI := req.BadAIImages
+		if !isMod {
+			badAI = nil
+		}
+		recordAIDeletions(db, myid, req.ID, req.Attachments, badAI)
 
 		if len(req.Attachments) > 0 {
 			// If the keep-list has both AI and non-AI attachments, drop the AI ones.
