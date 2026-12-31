@@ -98,6 +98,7 @@ export default defineEventHandler(async (event) => {
         attid: sample.attid,
         externaluid: sample.externaluid,
         imageUrl,
+        // The main API masks only the text and shows the subject as it is to everyone, so this does too.
         subject: sample.subject,
         textbody: maskContact(sample.textbody),
         classifications: classifications.map((c) => ({
