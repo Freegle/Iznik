@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import OurUploadedImage from '~/components/OurUploadedImage.vue'
 
 // Use vi.hoisted so the same vi.fn() reference is placed in the mock
@@ -119,6 +119,18 @@ describe('OurUploadedImage', () => {
     ])('shows nothing for a source that is an address (%s)', (src) => {
       const wrapper = createWrapper({ src })
       expect(wrapper.find('.nuxt-picture').exists()).toBe(false)
+    })
+
+    it('tells the caller that a source that is an address will not show', async () => {
+      const wrapper = createWrapper({ src: 'https://www.example.com/x.jpg' })
+      await flushPromises()
+      expect(wrapper.emitted('error')).toBeTruthy()
+    })
+
+    it('does not report an image id as broken', async () => {
+      const wrapper = createWrapper({ src: 'freegletusd-myimage.jpg' })
+      await flushPromises()
+      expect(wrapper.emitted('error')).toBeFalsy()
     })
 
     it('strips freegletusd- prefix from source', () => {

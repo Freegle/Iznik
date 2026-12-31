@@ -20,7 +20,7 @@
   />
 </template>
 <script setup>
-import { ref, computed, onBeforeUnmount } from 'vue'
+import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
 import { captureMessage as sentryCaptureMessage } from '@sentry/browser'
 import {
   reportImageFailure,
@@ -138,6 +138,13 @@ const chooseSrc = computed(() => {
 const srcIsId = computed(() => !/[:/]/.test(chooseSrc.value))
 
 const show = ref(true)
+
+// A source that is not shown is reported like a broken image, so the caller's fallback appears.
+onMounted(() => {
+  if (!srcIsId.value) {
+    emit('error', null)
+  }
+})
 
 // Track component teardown so `brokenImage` can tell a real load failure apart
 // from an <img> error fired while Vue is unmounting the node (infinite-scroll
