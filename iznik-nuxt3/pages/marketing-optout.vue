@@ -51,13 +51,14 @@ const settingsUrl =
 const link = route.query.k
   ? route.query
   : Object.fromEntries(initialSearchParams())
+// The key itself is used by app.vue to sign in. Here it only says this is a fresh link: on a reload
+// it has already left the address, and the member it signed in is enough.
 const uid = parseInt(link.u)
-const key = link.k
 
 const status = ref('processing')
 
 onMounted(async () => {
-  if (!uid || !key) {
+  if (!uid) {
     status.value = 'failed'
     return
   }

@@ -83,6 +83,34 @@ describe('marketing-optout page', () => {
     }
   })
 
+  it('still succeeds on a reload, after the key has left the address', async () => {
+    mockRoute.query = { u: '42' }
+    window.__initSearch = '?u=42'
+    try {
+      const wrapper = mountPage()
+      await flushPromises()
+      expect(wrapper.text()).toContain("You've been opted out")
+    } finally {
+      mockRoute.query = { u: '42', k: 'key' }
+      delete window.__initSearch
+    }
+  })
+
+  it('fails on a reload when someone else is signed in', async () => {
+    mockRoute.query = { u: '42' }
+    window.__initSearch = '?u=42'
+    authState.user = { id: 7 }
+    try {
+      const wrapper = mountPage()
+      await flushPromises()
+      expect(authState.saveAndGet).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain('Opt-out failed')
+    } finally {
+      mockRoute.query = { u: '42', k: 'key' }
+      delete window.__initSearch
+    }
+  })
+
   it('changes nothing when someone else is logged in', async () => {
     authState.user = { id: 7 }
     const wrapper = mountPage()
