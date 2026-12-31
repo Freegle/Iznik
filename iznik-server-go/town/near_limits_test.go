@@ -12,10 +12,10 @@ import (
 )
 
 func TestNearRoutesNoFurtherThanTheTopOfAnySlider(t *testing.T) {
-	assert.Equal(t, 20.0, nearMinutes(20, 20))
-	assert.Equal(t, 45.0, nearMinutes(45, 20), "the outbound slider goes to 45 for everyone")
-	assert.Equal(t, 45.0, nearMinutes(120, 20))
-	assert.Equal(t, 45.0, nearMinutes(1e9, 30))
+	assert.Equal(t, 20.0, nearMinutes(20))
+	assert.Equal(t, 45.0, nearMinutes(45), "the outbound slider goes to 45 for everyone")
+	assert.Equal(t, 45.0, nearMinutes(120))
+	assert.Equal(t, 45.0, nearMinutes(1e9))
 }
 
 func TestNearGivesUpWhenTheRoutingSlotsAreFull(t *testing.T) {

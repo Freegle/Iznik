@@ -243,7 +243,7 @@ func Near(c *fiber.Ctx) error {
 	// The routed time never depends on the member's cap (no band goes past the ceiling), so the
 	// cache is checked before the cap is measured: a repeated question costs nothing. The cached
 	// answer already carries cap_minutes and density_band.
-	maxMin := nearMinutes(minutes, 0)
+	maxMin := nearMinutes(minutes)
 	key := nearKey(lat, lng, maxMin, c.Query("polygon"))
 	if out, ok := nearCached(key, time.Now()); ok {
 		return c.JSON(out)
@@ -381,9 +381,9 @@ func Near(c *fiber.Ctx) error {
 }
 
 // nearMinutes is the travel time Near routes: what was asked for, but no more than the top of
-// any slider (or of capMinutes, should that be higher).
-func nearMinutes(minutes, capMinutes float64) float64 {
-	return math.Min(minutes, math.Max(capMinutes, density.CeilingMinutes()))
+// any slider.
+func nearMinutes(minutes float64) float64 {
+	return math.Min(minutes, density.CeilingMinutes())
 }
 
 // capFor measures the local density cap. A variable so tests can count the calls.
