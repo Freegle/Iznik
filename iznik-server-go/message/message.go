@@ -6043,7 +6043,16 @@ func findOrCreateUserForDraft(db *gorm.DB, email string) (uint64, string, fiber.
 		"lastactive": gorm.Expr("NOW()"),
 		"unproven":   1,
 	}
-	if err := db.Table("sessions").Create(sessionRow).Error; err != nil {
+	err := db.Table("sessions").Create(sessionRow).Error
+	if err != nil && strings.Contains(err.Error(), "Unknown column 'unproven'") {
+		// The column is added by a migration that runs before this code is deployed. Until it has,
+		// the session is made without the mark, as it always was.
+		log.Printf("sessions.unproven is missing: run the migration that adds it")
+		delete(sessionRow, "unproven")
+		delete(sessionRow, "@id")
+		err = db.Table("sessions").Create(sessionRow).Error
+	}
+	if err != nil {
 		return 0, "", nil, fmt.Errorf("failed to create session: %w", err)
 	}
 	sessionIDInt, _ := sessionRow["@id"].(int64)
