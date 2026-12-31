@@ -266,17 +266,18 @@ func nearbyFeedMsgIDs(db *gorm.DB, myid uint64, lat float64, lng float64) []uint
 			rArgs := []interface{}{admitted}
 			rArgs = append(rArgs, float64(9007199254740991), lat, lng, lat)
 
-			if err := db.Table("rippling_reach rr").
-				Select("ms.msgid").
+			ringQuery := db.Table("rippling_reach rr").
 				Joins("INNER JOIN messages_spatial ms ON ms.msgid = rr.msgid").
 				Joins("INNER JOIN messages m ON m.id = ms.msgid").
 				Joins("INNER JOIN users au ON au.id = m.fromuser").
 				Where("ms.successful = 0 AND rr.status != 'held' AND rr.msgid IN (?) "+
 					utils.AuthorReachCapWhere,
-					rArgs...).
-				Scan(&ringIDs).Error; err != nil {
+					rArgs...)
+			outside := utils.OutsideShownCap(ringQuery, lat, lng)
+			if err := ringQuery.Select("ms.msgid").Scan(&ringIDs).Error; err != nil {
 				fmt.Printf("search: overflow ring arm gave up (%v)\n", err)
 			}
+			ringIDs = dropIDs(ringIDs, outside)
 
 			if len(ringIDs) > 0 {
 				seen := make(map[uint64]bool, len(reachIDs))
@@ -442,16 +443,16 @@ func searchReachArmIDs(db *gorm.DB, lng, lat float64) []uint64 {
 		for _, id := range discovered {
 			in = append(in, int64(id))
 		}
-		db.Table("rippling_reach rr").
-			Select("ms.msgid").
+		q := db.Table("rippling_reach rr").
 			Joins("INNER JOIN messages_spatial ms ON ms.msgid = rr.msgid").
 			Joins("INNER JOIN messages m ON m.id = ms.msgid").
 			Joins("INNER JOIN users au ON au.id = m.fromuser").
 			Where("ms.successful = 0 AND rr.status != 'held' "+
 				"AND rr.msgid IN (?) "+utils.AuthorReachCapWhere,
-				append([]interface{}{in}, authorCapArgs...)...).
-			Scan(&reachIDs)
-		return reachIDs
+				append([]interface{}{in}, authorCapArgs...)...)
+		outside := utils.OutsideShownCap(q, lat, lng)
+		q.Select("ms.msgid").Scan(&reachIDs)
+		return dropIDs(reachIDs, outside)
 	}
 
 	// Degraded: outer-bound superset + Go-side cells probe. Rows the probe
@@ -465,16 +466,16 @@ func searchReachArmIDs(db *gorm.DB, lng, lat float64) []uint64 {
 		Cells []byte `gorm:"column:cells"`
 	}
 	args := []interface{}{lng, lat, utils.SRID}
-	db.Table("rippling_reach rr").
-		Select("ms.msgid, "+rippling.ReachCellsExpr(db)+" AS cells").
+	q := db.Table("rippling_reach rr").
 		Joins("INNER JOIN messages_spatial ms ON ms.msgid = rr.msgid").
 		Joins("INNER JOIN messages m ON m.id = ms.msgid").
 		Joins("INNER JOIN users au ON au.id = m.fromuser").
 		Where("ms.successful = 0 AND rr.status != 'held' "+
 			"AND ST_Contains(rr.outer_bound, ST_SRID(POINT(?, ?), ?)) "+
 			utils.AuthorReachCapWhere,
-			append(args, authorCapArgs...)...).
-		Scan(&cands)
+			append(args, authorCapArgs...)...)
+	outside := utils.OutsideShownCap(q, lat, lng)
+	q.Select("ms.msgid, " + rippling.ReachCellsExpr(db) + " AS cells").Scan(&cands)
 	var undecided []uint64
 	for _, c := range cands {
 		if in, ok := rippling.CellSetContains(c.Cells, lng, lat); ok && in {
@@ -484,7 +485,21 @@ func searchReachArmIDs(db *gorm.DB, lng, lat float64) []uint64 {
 		}
 	}
 	reachIDs = append(reachIDs, rippling.RescueUndecided(lat, lng, undecided)...)
-	return reachIDs
+	return dropIDs(reachIDs, outside)
+}
+
+// dropIDs leaves out the ids named in drop.
+func dropIDs(ids []uint64, drop map[uint64]bool) []uint64 {
+	if len(drop) == 0 {
+		return ids
+	}
+	kept := ids[:0]
+	for _, id := range ids {
+		if !drop[id] {
+			kept = append(kept, id)
+		}
+	}
+	return kept
 }
 
 // dropRippledIn keeps only the results one of the given groups holds as its OWN post:

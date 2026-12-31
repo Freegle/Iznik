@@ -200,6 +200,7 @@ func fetchReachCandidates(db *gorm.DB, myid uint64, latlng utils.LatLng, unseenO
 	// path - see reachContainmentSQL).
 	var candidates []reachCandidateRow
 	query, probe := reachCandidateQuery(db, myid, latlng, unseenOnly)
+	outside := utils.OutsideShownCap(query, float64(latlng.Lat), float64(latlng.Lng))
 	query.
 		Select("ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, "+
 			"ms.msgid AS id, ms.successful, ms.promised, ms.groupid, "+
@@ -214,7 +215,21 @@ func fetchReachCandidates(db *gorm.DB, myid uint64, latlng utils.LatLng, unseenO
 			utils.MESSAGE_LIKES_VIEW, utils.CHAT_MESSAGE_INTERESTED).
 		Scan(&candidates)
 
-	return filterProbed(candidates, probe)
+	return dropRows(filterProbed(candidates, probe), outside)
+}
+
+// dropRows leaves out the posts named in drop.
+func dropRows(cands []reachCandidateRow, drop map[uint64]bool) []reachCandidateRow {
+	if len(drop) == 0 {
+		return cands
+	}
+	kept := cands[:0]
+	for _, c := range cands {
+		if !drop[c.ID] {
+			kept = append(kept, c)
+		}
+	}
+	return kept
 }
 
 // reachExtentSelect picks how the reach extent (reach_wkt, the score's
@@ -290,8 +305,10 @@ func reachCandidatePoints(db *gorm.DB, myid uint64, latlng utils.LatLng, f brows
 	if probe != nil {
 		sel += ", " + rippling.ReachCellsExpr(db) + " AS reach_cells"
 	}
-	narrow(query, f).Select(sel).Scan(&candidates)
-	return filterProbed(candidates, probe)
+	query = narrow(query, f)
+	outside := utils.OutsideShownCap(query, float64(latlng.Lat), float64(latlng.Lng))
+	query.Select(sel).Scan(&candidates)
+	return dropRows(filterProbed(candidates, probe), outside)
 }
 
 // ClearCount clears the member's browse unread count in one call.
@@ -1188,15 +1205,18 @@ func nearbyCount(myid uint64, maxDistanceMiles float64, maxMinutes float64, f br
 			if len(spatialIn)+len(spatialPartial) == 0 && len(ringAdmitted) == 0 {
 				return 0, nil
 			}
-			narrow(reachCandidateQueryFromIDs(db, myid, latlng, spatialIn, spatialPartial, ringAdmitted), f).
+			idsQuery := narrow(reachCandidateQueryFromIDs(db, myid, latlng, spatialIn, spatialPartial, ringAdmitted), f)
+			outside := utils.OutsideShownCap(idsQuery, float64(latlng.Lat), float64(latlng.Lng))
+			idsQuery.
 				// COUNT(*): every join in that builder is 1:1 - see the note on the
 				// countQuery COUNT below.
 				Select("COUNT(*)").
 				Scan(&count)
-			return count, nil
+			return lessOutside(count, outside), nil
 		}
 		countQuery, probe := reachCandidateQuery(db, myid, latlng, true)
 		countQuery = narrow(countQuery, f)
+		outside := utils.OutsideShownCap(countQuery, float64(latlng.Lat), float64(latlng.Lng))
 		if probe != nil {
 			// Degraded path: the SQL conjunct is only the outer-bound
 			// superset, so a bare COUNT would over-count. Count what survives
@@ -1205,7 +1225,7 @@ func nearbyCount(myid uint64, maxDistanceMiles float64, maxMinutes float64, f br
 			countQuery.
 				Select("ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id, " + rippling.ReachCellsExpr(db) + " AS reach_cells").
 				Scan(&cands)
-			return uint64(len(filterProbed(cands, probe))), nil
+			return uint64(len(dropRows(filterProbed(cands, probe), outside))), nil
 		}
 		countQuery.
 			// COUNT(*), not COUNT(DISTINCT ms.msgid). Nothing in the reach arm can repeat a
@@ -1217,7 +1237,7 @@ func nearbyCount(myid uint64, maxDistanceMiles float64, maxMinutes float64, f br
 			// property is relied on either way, and the dedup was only ever paid for here.
 			Select("COUNT(*)").
 			Scan(&count)
-		return count, nil
+		return lessOutside(count, outside), nil
 	}
 
 	// Distance-limited path: same membership again, but only the coordinates come back -
@@ -1231,15 +1251,26 @@ func nearbyCount(myid uint64, maxDistanceMiles float64, maxMinutes float64, f br
 		if len(spatialIn)+len(spatialPartial) == 0 && len(ringAdmitted) == 0 {
 			return 0, nil
 		}
-		narrow(reachCandidateQueryFromIDs(db, myid, latlng, spatialIn, spatialPartial, ringAdmitted), f).
+		idsQuery := narrow(reachCandidateQueryFromIDs(db, myid, latlng, spatialIn, spatialPartial, ringAdmitted), f)
+		outside := utils.OutsideShownCap(idsQuery, float64(latlng.Lat), float64(latlng.Lng))
+		idsQuery.
 			Select("ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id, m.fromuser AS fromuser").
 			Scan(&cands)
+		cands = dropRows(cands, outside)
 	} else {
 		cands = reachCandidatePoints(db, myid, latlng, f)
 	}
 
 	viewerLat, viewerLng := float64(latlng.Lat), float64(latlng.Lng)
 	return countWithinBudget(cands, viewerLat, viewerLng, maxDistanceMiles, maxMinutes), nil
+}
+
+// lessOutside takes the posts outside their author's cap off a count of rows that includes them.
+func lessOutside(count uint64, outside map[uint64]bool) uint64 {
+	if uint64(len(outside)) > count {
+		return 0
+	}
+	return count - uint64(len(outside))
 }
 
 // addSummaryRoadMetrics delegates to message.AddSummaryRoadMetrics — the definition moved

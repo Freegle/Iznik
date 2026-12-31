@@ -447,3 +447,20 @@ func TestStoreLexicalMatchFindsMessageRippledIntoSearchedGroup(t *testing.T) {
 	require.Len(t, results, 1, "message rippled into group 200 must be an exact match when a mod searches that group")
 	assert.Equal(t, uint64(1), results[0].Msgid)
 }
+
+func TestStoreWordAndItemMatchesKeepTheirPoster(t *testing.T) {
+	// Search moves each result to its poster's shown point, so a word or item match needs
+	// the poster as much as a cosine match does.
+	s := &Store{}
+	s.entries = []Entry{
+		{Msgid: 1, Fromuser: 77, Groupid: 100, Msgtype: "Offer", Lat: 51.5, Lng: -0.1, Subject: "OFFER: Zorbnak sofa", ItemKey: "sofa"},
+	}
+	words := s.LexicalMatch([]string{"zorbnak"}, "", nil, nil, 0, 0, 0, 0)
+	if assert.Len(t, words, 1) {
+		assert.Equal(t, uint64(77), words[0].Fromuser)
+	}
+	items := s.ItemMatch("sofa", "", nil, nil, 0, 0, 0, 0)
+	if assert.Len(t, items, 1) {
+		assert.Equal(t, uint64(77), items[0].Fromuser)
+	}
+}
