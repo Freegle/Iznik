@@ -135,7 +135,6 @@ const selectors = {
   },
   common: {
     mainFooter: '.test-main-footer',
-    visualiseList: '.test-visualise-list',
     freeglerPhotos: '.test-freegler-photos',
     messageCard: '.messagecard',
   },

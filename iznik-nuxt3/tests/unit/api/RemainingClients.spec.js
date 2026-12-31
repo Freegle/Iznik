@@ -15,7 +15,6 @@ import IsochroneAPI from '~/api/IsochroneAPI'
 import LogsAPI from '~/api/LogsAPI'
 import StatusAPI from '~/api/StatusAPI'
 import TownAPI from '~/api/TownAPI'
-import VisualiseAPI from '~/api/VisualiseAPI'
 import ModConfigsAPI from '~/api/ModConfigsAPI'
 import SystemLogsAPI from '~/api/SystemLogsAPI'
 import EmailTrackingAPI from '~/api/EmailTrackingAPI'
@@ -326,10 +325,6 @@ const TABLES = {
         ['/town/near', { lat: 1, lng: 2, minutes: 30, polygon: 1 }],
       ],
     ],
-  ],
-  VisualiseAPI: [
-    VisualiseAPI,
-    [['fetch', [{ a: 1 }], '$getv2', ['/visualise', { a: 1 }]]],
   ],
   ModConfigsAPI: [
     ModConfigsAPI,

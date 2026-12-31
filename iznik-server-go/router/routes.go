@@ -84,7 +84,6 @@ import (
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/userdump"
 	"github.com/freegle/iznik-server-go/ux"
-	"github.com/freegle/iznik-server-go/visualise"
 	"github.com/freegle/iznik-server-go/volunteering"
 	"github.com/gofiber/fiber/v2"
 )
@@ -1436,21 +1435,6 @@ func SetupRoutes(app *fiber.App) {
 		// @Success 200 {object} volunteering.Volunteering
 		// @Failure 404 {object} fiber.Error "Volunteering opportunity not found"
 		rg.Get("/volunteering/:id", volunteering.Single)
-
-		// Visualise
-		// @Router /visualise [get]
-		// @Summary Get visualisation data
-		// @Description Returns items given/taken with locations and user icons for homepage map
-		// @Tags visualise
-		// @Produce json
-		// @Param swlat query number true "Southwest latitude"
-		// @Param swlng query number true "Southwest longitude"
-		// @Param nelat query number true "Northeast latitude"
-		// @Param nelng query number true "Northeast longitude"
-		// @Param limit query integer false "Max results (default 5)"
-		// @Param context query integer false "Pagination cursor"
-		// @Success 200 {object} map[string]interface{}
-		rg.Get("/visualise", visualise.GetVisualise)
 
 		// Email Statistics (authenticated, admin only)
 		// @Router /email/stats [get]

@@ -63,7 +63,6 @@ import UserSearchAPI from './UserSearchAPI.js'
 import UxAPI from './UxAPI.js'
 import UxExperimentsAPI from './UxExperimentsAPI.js'
 import UxSurveysAPI from './UxSurveysAPI.js'
-import VisualiseAPI from './VisualiseAPI.js'
 import VolunteeringAPI from './VolunteeringAPI.js'
 
 interface API {
@@ -120,7 +119,6 @@ interface API {
   ux: UxAPI;
   uxexperiments: UxExperimentsAPI;
   uxsurveys: UxSurveysAPI;
-  visualise: VisualiseAPI;
   volunteering: VolunteeringAPI;
 }
 

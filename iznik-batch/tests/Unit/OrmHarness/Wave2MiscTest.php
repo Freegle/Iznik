@@ -7,25 +7,18 @@ use Tests\Support\OrmHarness\GoldenSql;
 use Tests\TestCase;
 
 /**
- * Wave 2: orphaned-user log count, the visualise index write, and the clicked
- * job titles.
+ * Wave 2: orphaned-user log count and the clicked job titles.
  */
 class Wave2MiscTest extends TestCase
 {
     // SELECT COUNT(*) FROM logs LEFT JOIN users ... WHERE users.id IS NULL
     private const SITE_ORPHAN_USER_LOGS = '9a7cb23af1e0';
 
-    // INSERT IGNORE INTO visualise (10 columns)
-    private const SITE_VISUALISE = 'ae7f5fcaf65f';
-
     // SELECT DISTINCT jobs.title FROM logs_jobs INNER JOIN jobs ...
     private const SITE_CLICKED_TITLES = '808ef0c86a20';
 
     // SELECT jobs.id AS jobid, logs_jobs.id AS lid ... INNER JOIN jobs ON jobs.url = logs_jobs.link
     private const SITE_JOBID_BACKFILL = 'b3ba7ebf8c17';
-
-    // The visualise source sweep: DISTINCT over three joined tables.
-    private const SITE_VISUALISE_SOURCE = '9866d94c54a3';
 
     /**
      * The third anti-join in this service alone: logs whose USER has been
@@ -44,31 +37,6 @@ class Wave2MiscTest extends TestCase
 
             return $q;
         });
-    }
-
-    /**
-     * Ten columns, and their ORDER is what assertInsert exists to hold:
-     * fromlat/fromlng and tolat/tolng are adjacent pairs of the same type, so
-     * transposing a pair would insert plausible-looking coordinates pointing
-     * at the wrong place, with nothing to catch it downstream.
-     */
-    public function test_visualise_write(): void
-    {
-        GoldenSql::assertInsertOrIgnore(self::SITE_VISUALISE, fn () => [
-            DB::table('visualise'),
-            [
-                'msgid' => 1,
-                'attid' => 2,
-                'timestamp' => '2026-01-01 00:00:00',
-                'fromuser' => 3,
-                'touser' => 4,
-                'fromlat' => 51.5,
-                'fromlng' => -0.1,
-                'tolat' => 52.5,
-                'tolng' => -1.1,
-                'distance' => 1000,
-            ],
-        ]);
     }
 
     public function test_clicked_job_titles(): void
@@ -93,24 +61,5 @@ class Wave2MiscTest extends TestCase
             ->whereNull('logs_jobs.jobid')
             ->whereNotNull('logs_jobs.link')
             ->orderByDesc('logs_jobs.id'));
-    }
-
-    public function test_visualise_source_rows(): void
-    {
-        GoldenSql::assert(self::SITE_VISUALISE_SOURCE, fn () => DB::table('messages')
-            ->distinct()
-            ->select(
-                'messages.id',
-                'a.id as attid',
-                'messages.fromuser',
-                'messages_by.userid as touser',
-                'messages_by.timestamp'
-            )
-            ->join('messages_by', 'messages.id', '=', 'messages_by.msgid')
-            ->join('messages_attachments as a', 'messages.id', '=', 'a.msgid')
-            ->where('messages_by.timestamp', '>', '2026-01-01 00:00:00')
-            ->where('messages.type', 'Offer')
-            ->whereNotNull('messages_by.userid')
-            ->orderByDesc('messages_by.timestamp'));
     }
 }
