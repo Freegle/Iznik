@@ -1922,4 +1922,74 @@ class ChatProcessServiceTest extends TestCase
             $this->assertEquals(1, $updated->processingsuccessful);
         }
     }
+
+    public function test_a_nudge_after_a_held_message_does_not_release_the_next_one(): void
+    {
+        $sender = $this->createTestUser();
+        $recipient = $this->createTestUser();
+        $room = $this->createTestChatRoom($sender, $recipient);
+
+        $this->createTestChatMessage($room, $sender, ['reviewrequired' => 1]);
+        $this->createTestChatMessage($room, $sender, [
+            'type' => ChatMessage::TYPE_NUDGE, 'message' => '', 'reviewrequired' => 0,
+        ]);
+        $next = $this->createTestChatMessage($room, $sender, [
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+        ]);
+
+        $this->service->processIncoming();
+
+        $this->assertEquals(1, DB::table('chat_messages')->where('id', $next->id)->value('reviewrequired'));
+    }
+
+    public function test_a_photo_caption_with_a_concern_keyword_is_held(): void
+    {
+        DB::table('concern_keywords')->insert([
+            'keyword' => 'testbadword_caption', 'category' => 'review', 'action' => 'flag',
+            'match_mode' => 'literal', 'scope' => 'global',
+        ]);
+
+        $sender = $this->createTestUser(['chatmodstatus' => 'Moderated']);
+        $recipient = $this->createTestUser();
+        $room = $this->createTestChatRoom($sender, $recipient);
+
+        $photo = $this->createTestChatMessage($room, $sender, [
+            'type' => ChatMessage::TYPE_IMAGE, 'message' => 'see testbadword_caption here',
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+        ]);
+        $plain = $this->createTestChatMessage($this->createTestChatRoom($sender, $this->createTestUser()), $sender, [
+            'type' => ChatMessage::TYPE_IMAGE, 'message' => '',
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+        ]);
+
+        $this->service->processIncoming();
+
+        $this->assertEquals(1, DB::table('chat_messages')->where('id', $photo->id)->value('reviewrequired'));
+        $this->assertEquals(0, DB::table('chat_messages')->where('id', $plain->id)->value('reviewrequired'), 'a photo with no caption goes through');
+    }
+
+    public function test_address_instructions_are_content_checked(): void
+    {
+        DB::table('concern_keywords')->insert([
+            'keyword' => 'testbadword_address', 'category' => 'review', 'action' => 'flag',
+            'match_mode' => 'literal', 'scope' => 'global',
+        ]);
+
+        $sender = $this->createTestUser(['chatmodstatus' => 'Moderated']);
+        $recipient = $this->createTestUser();
+        $room = $this->createTestChatRoom($sender, $recipient);
+
+        $addressId = DB::table('users_addresses')->insertGetId([
+            'userid' => $sender->id, 'instructions' => 'Ring the bell, testbadword_address',
+        ]);
+
+        $msg = $this->createTestChatMessage($room, $sender, [
+            'type' => ChatMessage::TYPE_ADDRESS, 'message' => (string) $addressId,
+            'processingrequired' => 1, 'processingsuccessful' => 0,
+        ]);
+
+        $this->service->processIncoming();
+
+        $this->assertEquals(1, DB::table('chat_messages')->where('id', $msg->id)->value('reviewrequired'));
+    }
 }

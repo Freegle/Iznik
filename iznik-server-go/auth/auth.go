@@ -279,33 +279,6 @@ func GetPasswordSalt() string {
 	return salt
 }
 
-// VerifyPassword checks a plaintext password against a user's stored Native login.
-// We filter by userid only (not uid) because some legacy Native logins have NULL uid.
-func VerifyPassword(userID uint64, password string) bool {
-	db := database.DBConn
-
-	var logins []struct {
-		Credentials string
-		Salt        string
-	}
-	db.Table("users_logins").Select("credentials, salt").Where("userid = ? AND type = ?", userID, utils.LOGIN_TYPE_NATIVE).Order("lastaccess DESC").Scan(&logins)
-
-	for _, login := range logins {
-		if login.Credentials == "" {
-			continue
-		}
-		salt := login.Salt
-		if salt == "" {
-			salt = GetPasswordSalt()
-		}
-		hashed := HashPassword(password, salt)
-		if strings.EqualFold(hashed, login.Credentials) {
-			return true
-		}
-	}
-	return false
-}
-
 // Login method descriptions written to the User/Login audit log. The wording is
 // V1's (include/user/User.php, include/session/{Google,Facebook,Apple}.php) so
 // that ModTools' log view, which renders "Logged in <text>", reads the same

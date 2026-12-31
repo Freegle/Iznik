@@ -2,8 +2,6 @@ package user
 
 import (
 	"crypto/rand"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +22,7 @@ import (
 	"github.com/freegle/iznik-server-go/location"
 	"github.com/freegle/iznik-server-go/lockdown"
 	log2 "github.com/freegle/iznik-server-go/log"
+	"github.com/freegle/iznik-server-go/loginbackoff"
 	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/reachqueue"
 	"github.com/freegle/iznik-server-go/rippling"
@@ -2082,6 +2081,18 @@ func handleAddEmail(c *fiber.Ctx, db *gorm.DB, myid uint64, req UserPostRequest)
 		primaryVal = 1
 	}
 
+	// A member uses this only to choose which of their own addresses comes first. A new address
+	// is added from Settings, which mails it to check that it is theirs, so here only Support and
+	// Admin may add one, for anybody.
+	if existingID == 0 || existingUID == nil || *existingUID != targetID {
+		if !auth.IsAdminOrSupport(myid) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"ret": 5, "status": "Please add a new email address from Settings, which sends it a mail to check it is yours."})
+		}
+		if refusal := AddressRefusal(db, email); refusal != "" {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"ret": 12, "status": refusal})
+		}
+	}
+
 	if existingID > 0 {
 		if existingUID != nil && *existingUID == targetID {
 			// Already on this user — update preferred if needed.
@@ -2320,11 +2331,23 @@ func PutUser(c *fiber.Ctx) error {
 
 		// If they provided a correct password, treat signup as login — avoids
 		// forcing users to switch to the login screen and re-enter credentials.
-		if req.Password != "" && auth.VerifyPassword(existingUID, req.Password) {
+		// It is a password check like any login, so it shares the login back-off; while
+		// held, the answer is the ordinary one for an address in use.
+		accountKey := loginbackoff.UserKey(existingUID)
+		if req.Password != "" && !loginbackoff.IsHeld(c, accountKey) {
+			if !auth.VerifyPassword(existingUID, req.Password) {
+				loginbackoff.Failed(c, accountKey)
+				return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+					"ret":    2,
+					"status": "That email is already in use",
+				})
+			}
+
 			persistent, jwtString, err := auth.CreateSessionAndJWT(c, existingUID, auth.LoginMethodPassword)
 			if err != nil {
 				return fiber.NewError(fiber.StatusInternalServerError, "Failed to create session")
 			}
+			loginbackoff.Succeeded(accountKey)
 			return c.JSON(fiber.Map{
 				"ret":        0,
 				"status":     "Success",
@@ -2387,14 +2410,7 @@ func PutUser(c *fiber.Ctx) error {
 		password = utils.RandomHex(4) // 8 char random hex password
 	}
 
-	// Hash with sha1+salt and store.
-	salt := os.Getenv("PASSWORD_SALT")
-	if salt == "" {
-		salt = "zzzz"
-	}
-	h := sha1.New()
-	h.Write([]byte(password + salt))
-	hashed := hex.EncodeToString(h.Sum(nil))
+	hashed, salt := auth.NewPasswordCredentials(password)
 
 	canon := CanonicalizeEmail(email)
 	var newUserID uint64
@@ -3044,9 +3060,10 @@ func PatchUser(c *fiber.Ctx) error {
 		SaveAboutMe(db, myid, *req.Aboutme)
 	}
 
-	if address != "" {
+	if address != "" && loginbackoff.MailAllowed(queue.TaskEmailVerify, loginbackoff.UserKey(myid), "email:"+strings.ToLower(address)) {
 		// Queue email verification rather than adding directly.
 		// New addresses must be verified before being linked to the account.
+		// A few times in ten minutes at most, for the member and for the address.
 		if err := queue.QueueTask(queue.TaskEmailVerify, map[string]interface{}{
 			"user_id": myid,
 			"email":   address,
@@ -3067,8 +3084,7 @@ func PatchUser(c *fiber.Ctx) error {
 			targetID = req.ID
 		}
 
-		salt := auth.GetPasswordSalt()
-		hashed := auth.HashPassword(*req.Password, salt)
+		hashed, salt := auth.NewPasswordCredentials(*req.Password)
 		uid := strconv.FormatUint(targetID, 10)
 		db.Table("users_logins").Clauses(clause.OnConflict{
 			DoUpdates: clause.Assignments(map[string]interface{}{

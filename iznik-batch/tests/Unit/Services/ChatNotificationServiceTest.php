@@ -2719,4 +2719,30 @@ class ChatNotificationServiceTest extends TestCase
         $this->assertNotContains($duplicate->id, $ids, 'Duplicate copy of the current message should be excluded');
     }
 
+
+    public function test_previous_messages_leave_out_held_messages_from_the_other_person(): void
+    {
+        $sender = $this->createTestUser();
+        $recipient = $this->createTestUser();
+        $room = $this->createTestChatRoom($sender, $recipient, ['latestmessage' => now()]);
+
+        $held = $this->createTestChatMessage($room, $sender, [
+            'message' => 'Held for review', 'reviewrequired' => 1, 'date' => now()->subMinutes(5),
+        ]);
+        $unprocessed = $this->createTestChatMessage($room, $sender, [
+            'message' => 'Not processed', 'processingsuccessful' => 0, 'date' => now()->subMinutes(4),
+        ]);
+        $own = $this->createTestChatMessage($room, $recipient, [
+            'message' => 'My own held words', 'reviewrequired' => 1, 'date' => now()->subMinutes(3),
+        ]);
+        $current = $this->createTestChatMessage($room, $sender, ['message' => 'Now', 'date' => now()]);
+
+        $method = new \ReflectionMethod(ChatNotificationService::class, 'getPreviousMessages');
+        $method->setAccessible(true);
+        $ids = $method->invoke($this->service, $room, $current, $recipient->id)->pluck('id')->all();
+
+        $this->assertNotContains($held->id, $ids);
+        $this->assertNotContains($unprocessed->id, $ids);
+        $this->assertContains($own->id, $ids, 'the recipient has seen what they wrote');
+    }
 }

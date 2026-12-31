@@ -245,7 +245,8 @@ func TestAddEmailReturnsItsOwnNewId(t *testing.T) {
 	// CreateTestUser inserts the user plus a primary email (prefix@test.com).
 	// The two addresses below are additional secondaries, so they will always
 	// hit the INSERT branch (not the "already on this user" early-return path).
-	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	// Support: a member adds a new address from Settings, not here.
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_SUPPORT)
 	_, token := CreateTestSession(t, userID)
 
 	addEmail := func(email string) uint64 {

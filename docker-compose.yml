@@ -954,6 +954,8 @@ services:
       # Addresses or ranges haproxy connects from, comma-separated. Set, X-Real-IP is believed only
       # from those. Blank, it is believed from anyone.
       - TRUSTED_PROXY_ADDRESSES=${TRUSTED_PROXY_ADDRESSES:-}
+      # How new passwords are stored: argon2id, or blank for the old SHA-1 (both are always accepted)
+      - PASSWORD_HASH_FORMAT=${PASSWORD_HASH_FORMAT:-}
       # Discourse (iznik-server-go/forumreply). The key is shared with the discourse-frontline
       # service, which deposits suggestions with it. DISCOURSE_APIKEY (an admin key) lets the API say
       # whether a forum writer is on the support team. The helper account is the forum user Send posts
@@ -1179,6 +1181,8 @@ services:
       - SEARCH_MATCHES_KEY=${SEARCH_MATCHES_KEY:-}
       # Freegle's PayPal address. Set, a PayPal notification about a payment to any other account is ignored.
       - PAYPAL_RECEIVER_EMAIL=${PAYPAL_RECEIVER_EMAIL:-}
+      # How new passwords are stored: argon2id, or blank for the old SHA-1 (both are always accepted)
+      - PASSWORD_HASH_FORMAT=${PASSWORD_HASH_FORMAT:-}
       # Discourse (iznik-server-go/forumreply). The key is shared with the discourse-frontline
       # service, which deposits suggestions with it. DISCOURSE_APIKEY (an admin key) lets the API say
       # whether a forum writer is on the support team. The helper account is the forum user Send posts

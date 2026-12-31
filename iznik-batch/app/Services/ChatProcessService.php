@@ -390,7 +390,8 @@ class ChatProcessService
             // moderation, so this runs before the hold decision for every checked
             // sender. Unmoderated senders skip content checks altogether, as in V1.
             if ($chatmodstatus !== 'Unmoderated' && $this->isContentCheckable($message->type)) {
-                $blockHit = $this->contentCheck->checkBlockKeywords('', (string) ($message->message ?? ''));
+                $checkText = $this->checkableText($message);
+                $blockHit = $this->contentCheck->checkBlockKeywords('', $checkText);
                 if ($blockHit !== null) {
                     $this->dropBlocked($message, $blockHit);
 
@@ -411,7 +412,7 @@ class ChatProcessService
                 // value, so the review UI tells the moderator WHY (e.g. "It looks
                 // like it refers to money.") rather than "...no more information
                 // about why". Unmapped checks fall back to the generic 'Spam'.
-                $checkResult = $this->contentCheck->checkChatMessage((string) ($message->message ?? ''));
+                $checkResult = $this->contentCheck->checkChatMessage($this->checkableText($message));
                 if ($checkResult !== null) {
                     $review = 1;
                     $reviewreason = $this->reportReasonForCheck($checkResult);
@@ -438,6 +439,9 @@ class ChatProcessService
                 $lastReview = DB::table('chat_messages')
                     ->where('chatid', $chatid)
                     ->where('id', '<', $id)
+                    // A nudge carries no text and is never held, so like the question it would stand in
+                    // for the held message before it.
+                    ->where('type', '!=', ChatMessage::TYPE_NUDGE)
                     ->whereNotExists(function ($question) {
                         $question->select('chat_prompts.chatmsgid')
                             ->from('chat_prompts')
@@ -544,7 +548,24 @@ class ChatProcessService
             ChatMessage::TYPE_REPORTEDUSER,
             ChatMessage::TYPE_ADDRESS,
             ChatMessage::TYPE_COMPLETED,
+            ChatMessage::TYPE_IMAGE,
         ], true);
+    }
+
+    /**
+     * The member's own words in a message. A photo can carry a caption. An Address message holds
+     * only the address id, so what the member wrote is the address's instructions, which the
+     * notification mail shows.
+     */
+    private function checkableText(object $message): string
+    {
+        $text = (string) ($message->message ?? '');
+
+        if ($message->type === ChatMessage::TYPE_ADDRESS && ctype_digit(trim($text))) {
+            return (string) (DB::table('users_addresses')->where('id', (int) trim($text))->value('instructions') ?? '');
+        }
+
+        return $text;
     }
 
     /**

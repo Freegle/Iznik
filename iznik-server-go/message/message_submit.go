@@ -344,8 +344,7 @@ func SubmitMessage(c *fiber.Ctx) error {
 	db.Raw("SELECT COUNT(*) FROM users_logins WHERE userid = ? AND type = ?", myid, utils.LOGIN_TYPE_NATIVE).Scan(&hasPassword)
 	if hasPassword == 0 {
 		password := utils.RandomHex(8)
-		salt := auth.GetPasswordSalt()
-		hashed := auth.HashPassword(password, salt)
+		hashed, salt := auth.NewPasswordCredentials(password)
 		db.Exec("INSERT INTO users_logins (userid, type, uid, credentials, salt) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE credentials = VALUES(credentials), salt = VALUES(salt)",
 			myid, utils.LOGIN_TYPE_NATIVE, myid, hashed, salt)
 		resp["newuser"] = true

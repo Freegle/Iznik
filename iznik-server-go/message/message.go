@@ -4708,8 +4708,7 @@ func JoinAndPostAs(c *fiber.Ctx, caller uint64, author uint64, req PostMessageRe
 	if hasPassword == 0 && author == caller && c.Query("partner") == "" {
 		// New user without a password — generate one and return it.
 		password := utils.RandomHex(8)
-		salt := auth.GetPasswordSalt()
-		hashed := auth.HashPassword(password, salt)
+		hashed, salt := auth.NewPasswordCredentials(password)
 
 		// uid must be the user ID (not email) so that VerifyPassword can find the row.
 		db.Table("users_logins").Clauses(clause.OnConflict{

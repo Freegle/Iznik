@@ -37,7 +37,7 @@ class TrystService
             $user1 = User::with('emails')->find($tryst->user1);
             $user2 = User::with('emails')->find($tryst->user2);
 
-            if (!$user1 || !$user2) {
+            if (!$user1 || !$user2 || $this->chatBlocked((int) $tryst->user1, (int) $tryst->user2)) {
                 continue;
             }
 
@@ -95,6 +95,10 @@ class TrystService
         $sent = 0;
 
         foreach ($trysts as $tryst) {
+            if ($this->chatBlocked((int) $tryst->user1, (int) $tryst->user2)) {
+                continue;
+            }
+
             $arrangedfor = new \DateTime($tryst->arrangedfor, new \DateTimeZone('UTC'));
             $arrangedfor->setTimezone(new \DateTimeZone('Europe/London'));
             $time = $arrangedfor->format('h:i A');
@@ -220,6 +224,23 @@ class TrystService
      *
      * @return int|null Chat room ID, or null if blocked/failed.
      */
+    /**
+     * Whether either member has blocked their chat with the other. Nothing about a handover is sent then.
+     */
+    private function chatBlocked(int $user1, int $user2): bool
+    {
+        return DB::table('chat_roster')
+            ->join('chat_rooms', 'chat_rooms.id', '=', 'chat_roster.chatid')
+            ->where('chat_rooms.chattype', 'User2User')
+            ->where(function ($q) use ($user1, $user2) {
+                $q->where(fn ($p) => $p->where('chat_rooms.user1', $user1)->where('chat_rooms.user2', $user2))
+                    ->orWhere(fn ($p) => $p->where('chat_rooms.user1', $user2)->where('chat_rooms.user2', $user1));
+            })
+            ->whereIn('chat_roster.userid', [$user1, $user2])
+            ->where('chat_roster.status', 'Blocked')
+            ->exists();
+    }
+
     private function getOrCreateConversation(int $user1, int $user2): ?int
     {
         $existing = DB::table('chat_rooms')

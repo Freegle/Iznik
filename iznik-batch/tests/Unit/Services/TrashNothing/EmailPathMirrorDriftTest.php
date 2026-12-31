@@ -104,7 +104,10 @@ class EmailPathMirrorDriftTest extends TestCase
         // plans/2026-11-12-tn-api-chat-ingestion.md 4.3. Pinned when the mirror was written.
         // Both re-pinned on 30 December: the email path now adds the sending address to an account only when
         // it is another alias of the same TN username. The API path adds none, and needs no change.
-        'handleChatNotificationReply' => '4adeb1bff140b59be8fe47e7a4b06c2073ef34cd483b4dad69d7f22af7994d65',
+        // Re-pinned on 31 December: a reply into a chat with the volunteers needs its member or a current
+        // moderator of the community. The API path needs no change: its writer is always the TN member,
+        // and a TN account is never a moderator.
+        'handleChatNotificationReply' => 'aeeb163c0bb5b4cdd2266978fe715affd71ec9ed61da42b4e9f90ea67aee6eba',
         'handleDirectMail'            => 'fafc2d698aa33c83ca961f32f2faa7f003d161aac0a75950a6a1d6f2fa1406d6',
         // Re-pinned on 23 December: spam from an account that belongs to no community is dropped, and a flag
         // keyword no longer counts as spam there. The API path needs neither: it only ever flags mail to

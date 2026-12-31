@@ -1,4 +1,4 @@
-package session
+package loginbackoff
 
 import (
 	"fmt"
@@ -110,4 +110,44 @@ func TestLoginWaitWords(t *testing.T) {
 	assert.Equal(t, "1 minute", loginWaitWords(60))
 	assert.Equal(t, "2 minutes", loginWaitWords(61))
 	assert.Equal(t, "15 minutes", loginWaitWords(900))
+}
+
+func TestMailSendsThreeThenWaitTenMinutes(t *testing.T) {
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	b := newMailSends()
+	b.now = func() time.Time { return now }
+
+	for i := 0; i < 3; i++ {
+		assert.Equal(t, time.Duration(0), b.wait("k"), "mail %d goes", i+1)
+		b.fail("k", mailSendsFree)
+		now = now.Add(time.Minute)
+	}
+	assert.Greater(t, b.wait("k"), time.Duration(0), "the fourth within ten minutes waits")
+
+	now = now.Add(10 * time.Minute)
+	assert.Equal(t, time.Duration(0), b.wait("k"), "ten minutes on, it goes again")
+}
+
+func TestMailSendsWindowRunsFromTheFirstSend(t *testing.T) {
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	b := newMailSends()
+	b.now = func() time.Time { return now }
+
+	// One every nine minutes is never three in ten minutes, so every one goes.
+	for i := 0; i < 6; i++ {
+		assert.Equal(t, time.Duration(0), b.wait("k"), "mail %d goes", i+1)
+		b.fail("k", mailSendsFree)
+		now = now.Add(9 * time.Minute)
+	}
+
+	// Three quickly, then the fourth waits only until ten minutes after the first.
+	now = now.Add(time.Hour)
+	start := now
+	for i := 0; i < 3; i++ {
+		b.fail("q", mailSendsFree)
+		now = now.Add(2 * time.Minute)
+	}
+	assert.Equal(t, start.Add(mailSendsWindow).Sub(now), b.wait("q"))
+	now = start.Add(mailSendsWindow)
+	assert.Equal(t, time.Duration(0), b.wait("q"), "ten minutes after the first, it goes again")
 }

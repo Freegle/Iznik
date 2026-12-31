@@ -98,6 +98,7 @@ class BlockedKeywordBackfillService
                 ChatMessage::TYPE_INTERESTED,
                 ChatMessage::TYPE_REPORTEDUSER,
                 ChatMessage::TYPE_ADDRESS,
+                ChatMessage::TYPE_IMAGE,
             ])
             ->select('id', 'userid', 'message')
             ->orderBy('id');
