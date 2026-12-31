@@ -1,11 +1,12 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/composables/useMe.js
   - iznik-nuxt3/modtools/components/ModSupportUser.vue
   - iznik-nuxt3/modtools/pages/giftaid.vue
   - iznik-nuxt3/modtools/components/ModGiftAidNoResponse.vue
+  - iznik-nuxt3/modtools/components/ModGiftAid.vue
   - iznik-nuxt3/api/GiftAidAPI.js
   - iznik-server-go/donations/**
   - iznik-server-go/user/user.go
@@ -46,10 +47,32 @@ database, check which event Stripe actually sent before looking for a bug in our
 
 When `STRIPE_WEBHOOK_SECRET` (live) or `STRIPE_WEBHOOK_SECRET_TEST` (test) is set, the webhook
 checks the `Stripe-Signature` header and refuses an event with a missing or wrong signature.
-With neither set it accepts every event, as it did before the setting existed.
+With neither set it does not use what was posted: it fetches the event from Stripe by its id with
+`STRIPE_SECRET_KEY` and uses Stripe's copy. An id Stripe does not know is refused; when Stripe
+cannot be reached the webhook answers 500 and Stripe sends the event again. A test-mode event
+(`livemode` false) is only recorded when it was signed with the test secret, so that secret
+belongs on test set-ups, never on live.
+
+A member may start 100 one-off payments and 20 monthly ones an hour (`donations/createlimit.go`),
+counted in memory on each API server. The app starts a payment each time the amount on the My
+Posts slider changes, which is why the one-off limit is higher. Past the limit the routes answer 429.
+
+Every PayPal IPN is sent back to PayPal, byte for byte after `cmd=_notify-validate`, before
+anything is stored. `VERIFIED` carries on. `INVALID` is answered 200, stored nowhere, and logged as
+an error with the `txn_id` (and sent to Sentry) so that a genuine one can be added by hand. When
+PayPal cannot be reached the handler answers 500 and PayPal resends for up to four days. With
+`PAYPAL_RECEIVER_EMAIL` set, a payment to any other PayPal account is ignored. A payment whose
+`payment_status` is not `Completed` (Pending, for example) is not stored; PayPal sends another IPN
+when it completes. Refunds and reversals (`Refunded`, `Reversed`, `Canceled_Reversal`) are stored
+as before, as a row of their own with the amount PayPal gives, negative for a refund. The
+currency is not checked: `mc_gross` is stored as it comes.
 
 PayPal resends an IPN until it gets a 200. The handler acknowledges a `txn_id` that is
 already in `users_donations` without touching it, so a resend never records a donation twice.
+
+`PUT /donations` with an amount of 0 gives the Supporter badge. A Gift Aid volunteer may record
+one for anyone, on the date they give; any other member only for themselves, and it is dated now
+whatever date was sent (`pages/JustGivingThankYou.vue` is that caller).
 
 Donations land in `users_donations`. Asks (the prompts we show) are recorded separately in
 `users_donations_asks`, so how often we ask can be measured against what we raise. What
@@ -91,6 +114,11 @@ driven by `donations:giftaid-claim` and `donations:update-giftaid`.
   file on a formatting error, so it is generated, never hand-edited, and there is a
   `--dry-run`.
 - `sendGiftAidChaseUps()` emails members who donated and have not yet made a declaration.
+- Names go into the claim file, which is opened in a spreadsheet. `SetGiftAid` and `EditGiftAid`
+  refuse a name starting with `=`, `+`, `-`, `@`, a tab or a carriage return, which a spreadsheet
+  reads as a formula. The review card in ModTools (`ModGiftAid.vue`) shows the full name when the
+  first and last names are empty, and will not let such a name through. The file itself is
+  not changed: a quote added there would end up in what is copied into HMRC's sheet.
 - `splitName()` exists because HMRC wants first and last name separately and members type
   a single name field. It is a heuristic; the `firstname`/`lastname` columns on `giftaid`
   were added so a corrected split can be stored.

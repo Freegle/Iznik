@@ -22,6 +22,7 @@ func makePayPalForm(values map[string]string) string {
 }
 
 func TestPayPalIPN_ValidCharge(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
 	prefix := uniquePrefix("paypalipn")
 	db := database.DBConn
 
@@ -78,6 +79,7 @@ func TestPayPalIPN_ValidCharge(t *testing.T) {
 }
 
 func TestPayPalIPN_MatchByEmail(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
 	prefix := uniquePrefix("paypalemail")
 	db := database.DBConn
 
@@ -110,6 +112,7 @@ func TestPayPalIPN_MatchByEmail(t *testing.T) {
 }
 
 func TestPayPalIPN_UnmatchedUser(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
 	prefix := uniquePrefix("paypalunk")
 	db := database.DBConn
 
@@ -144,6 +147,7 @@ func TestPayPalIPN_UnmatchedUser(t *testing.T) {
 }
 
 func TestPayPalIPN_ExcludedPayer(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
 	prefix := uniquePrefix("paypalexcl")
 	db := database.DBConn
 
@@ -185,6 +189,7 @@ func TestPayPalIPN_ExcludedPayer(t *testing.T) {
 }
 
 func TestPayPalIPN_RecurringVsOneOff(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
 	prefix := uniquePrefix("paypalrecur")
 	db := database.DBConn
 
@@ -225,6 +230,7 @@ func TestPayPalIPN_RecurringVsOneOff(t *testing.T) {
 }
 
 func TestPayPalIPN_OneOffBelowThresholdNoThankYou(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
 	prefix := uniquePrefix("paypalsmall")
 	db := database.DBConn
 
@@ -263,6 +269,7 @@ func TestPayPalIPN_OneOffBelowThresholdNoThankYou(t *testing.T) {
 // V1 matched these; the Go port must too. (e.g. donor changed their Freegle
 // email but PayPal keeps billing the old address.)
 func TestPayPalIPN_MatchByPriorDonation(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
 	prefix := uniquePrefix("paypalprior")
 	db := database.DBConn
 
@@ -307,6 +314,7 @@ func TestPayPalIPN_MatchByPriorDonation(t *testing.T) {
 // case: if the only prior-donation link points to a deleted (or merged-away)
 // user, we must NOT reuse it — the donation stays unmatched.
 func TestPayPalIPN_PriorDonationDeletedUserNotMatched(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
 	prefix := uniquePrefix("paypalpriordel")
 	db := database.DBConn
 
@@ -346,6 +354,7 @@ func TestPayPalIPN_PriorDonationDeletedUserNotMatched(t *testing.T) {
 // payer email that differs from the registered address only by canonicalisation
 // (gmail dots, +tag, etc.) must still match. The Go port dropped this.
 func TestPayPalIPN_MatchByCanon(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
 	prefix := uniquePrefix("paypalcanon")
 	db := database.DBConn
 
@@ -389,6 +398,7 @@ func TestPayPalIPN_MatchByCanon(t *testing.T) {
 }
 
 func TestPayPalIPN_NoMcGross(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
 	// An IPN without mc_gross should be ignored.
 	body := makePayPalForm(map[string]string{
 		"payer_email": "test@test.com",
@@ -406,6 +416,7 @@ func TestPayPalIPN_NoMcGross(t *testing.T) {
 // PayPal resends an IPN until it gets a 200. A resend of a recorded transaction is
 // acknowledged with a 200 and leaves the one row as it was.
 func TestPayPalIPN_ResendOfRecordedTransactionIsAcknowledged(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
 	prefix := uniquePrefix("paypalresend")
 	db := database.DBConn
 
@@ -443,6 +454,7 @@ func TestPayPalIPN_ResendOfRecordedTransactionIsAcknowledged(t *testing.T) {
 // PayPal also sends a notification when a subscription payment fails. It has an amount but no
 // transaction id. It is not a donation, and anything but a 200 makes PayPal send it for days.
 func TestPayPalIPN_FailedPaymentWithoutTransactionIDIsNotADonation(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
 	db := database.DBConn
 	payer := uniquePrefix("paypalipn_failed") + "@test.com"
 
@@ -479,4 +491,121 @@ func TestPayPalIPN_FailedPaymentWithoutTransactionIDIsNotADonation(t *testing.T)
 
 	assert.Equal(t, 200, post())
 	assert.Equal(t, int64(0), recorded())
+}
+
+func postPayPalIPN(t *testing.T, body string) int {
+	req := httptest.NewRequest("POST", "/donateipn", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := getApp().Test(req, 10000)
+	assert.NoError(t, err)
+	return resp.StatusCode
+}
+
+func payPalRows(txnID string) int64 {
+	var n int64
+	database.DBConn.Raw("SELECT COUNT(*) FROM users_donations WHERE TransactionID = ?", txnID).Scan(&n)
+	return n
+}
+
+// The notification is sent back to PayPal exactly as it came, after cmd=_notify-validate, and only a
+// VERIFIED answer records a donation.
+func TestPayPalIPN_CheckedWithPayPalBeforeRecording(t *testing.T) {
+	paypal := usePayPalVerifier(t, "VERIFIED")
+	prefix := uniquePrefix("paypalcheck")
+	txnID := "PAY_" + prefix
+	// Raw body in an order and encoding url.Values would not reproduce.
+	body := "txn_id=" + txnID + "&mc_gross=7.50&payer_email=" + prefix + "%40example.com&first_name=Ann%20Example&payment_status=Completed&txn_type=web_accept"
+
+	assert.Equal(t, 200, postPayPalIPN(t, body))
+	assert.Equal(t, []string{"cmd=_notify-validate&" + body}, paypal.received())
+	assert.Equal(t, int64(1), payPalRows(txnID))
+
+	database.DBConn.Exec("DELETE FROM users_donations WHERE TransactionID = ?", txnID)
+}
+
+func TestPayPalIPN_InvalidIsAcknowledgedButNotRecorded(t *testing.T) {
+	usePayPalVerifier(t, "INVALID")
+	prefix := uniquePrefix("paypalinvalid")
+	txnID := "PAY_" + prefix
+	body := makePayPalForm(map[string]string{
+		"mc_gross": "500.00", "payer_email": prefix + "@example.com", "txn_id": txnID,
+		"txn_type": "web_accept", "payment_status": "Completed",
+	})
+
+	assert.Equal(t, 200, postPayPalIPN(t, body))
+	assert.Equal(t, int64(0), payPalRows(txnID))
+}
+
+func TestPayPalIPN_PayPalUnreachableAsksForRetry(t *testing.T) {
+	usePayPalVerifier(t, "")
+	prefix := uniquePrefix("paypaldown")
+	txnID := "PAY_" + prefix
+	body := makePayPalForm(map[string]string{
+		"mc_gross": "5.00", "payer_email": prefix + "@example.com", "txn_id": txnID,
+		"txn_type": "web_accept", "payment_status": "Completed",
+	})
+
+	assert.Equal(t, 500, postPayPalIPN(t, body))
+	assert.Equal(t, int64(0), payPalRows(txnID))
+}
+
+func TestPayPalIPN_PendingPaymentIsNotRecorded(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
+	prefix := uniquePrefix("paypalpending")
+	txnID := "PAY_" + prefix
+	body := makePayPalForm(map[string]string{
+		"mc_gross": "5.00", "payer_email": prefix + "@example.com", "txn_id": txnID,
+		"txn_type": "web_accept", "payment_status": "Pending",
+	})
+
+	assert.Equal(t, 200, postPayPalIPN(t, body))
+	assert.Equal(t, int64(0), payPalRows(txnID))
+
+	// PayPal sends the same transaction again once it completes, and that one is recorded.
+	body = makePayPalForm(map[string]string{
+		"mc_gross": "5.00", "payer_email": prefix + "@example.com", "txn_id": txnID,
+		"txn_type": "web_accept", "payment_status": "Completed",
+	})
+	assert.Equal(t, 200, postPayPalIPN(t, body))
+	assert.Equal(t, int64(1), payPalRows(txnID))
+
+	database.DBConn.Exec("DELETE FROM users_donations WHERE TransactionID = ?", txnID)
+}
+
+// A refund is recorded as it always has been: a negative amount under its own transaction id.
+func TestPayPalIPN_RefundStillRecorded(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
+	prefix := uniquePrefix("paypalrefund")
+	txnID := "PAY_" + prefix
+	body := makePayPalForm(map[string]string{
+		"mc_gross": "-5.00", "payer_email": prefix + "@example.com", "txn_id": txnID,
+		"parent_txn_id": "PAY_parent_" + prefix, "payment_status": "Refunded",
+	})
+
+	assert.Equal(t, 200, postPayPalIPN(t, body))
+	assert.Equal(t, int64(1), payPalRows(txnID))
+
+	database.DBConn.Exec("DELETE FROM users_donations WHERE TransactionID = ?", txnID)
+}
+
+func TestPayPalIPN_ReceiverCheckedWhenConfigured(t *testing.T) {
+	usePayPalVerifier(t, "VERIFIED")
+	t.Setenv("PAYPAL_RECEIVER_EMAIL", "donations@example.org")
+	prefix := uniquePrefix("paypalreceiver")
+
+	other := "PAY_other_" + prefix
+	assert.Equal(t, 200, postPayPalIPN(t, makePayPalForm(map[string]string{
+		"mc_gross": "5.00", "payer_email": prefix + "@example.com", "txn_id": other,
+		"payment_status": "Completed", "receiver_email": "someone-else@example.com",
+	})))
+	assert.Equal(t, int64(0), payPalRows(other), "a payment to another PayPal account is not ours")
+
+	ours := "PAY_ours_" + prefix
+	assert.Equal(t, 200, postPayPalIPN(t, makePayPalForm(map[string]string{
+		"mc_gross": "5.00", "payer_email": prefix + "@example.com", "txn_id": ours,
+		"payment_status": "Completed", "receiver_email": "Donations@Example.org",
+	})))
+	assert.Equal(t, int64(1), payPalRows(ours))
+
+	database.DBConn.Exec("DELETE FROM users_donations WHERE TransactionID = ?", ours)
 }
