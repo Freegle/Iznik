@@ -264,6 +264,16 @@ func TestLocationAreasAreOnlyForAStreetLevelBox(t *testing.T) {
 	areas(55.94, -3.2, 55.96, -3.17)
 }
 
+// The area editor asks at zoom 12 or closer. That is about 0.45 degrees of latitude even on a 4K
+// screen turned on its side, and about 1.3 degrees of longitude across a 4K screen.
+func TestLocationAreaBoxFitsTheAreaEditor(t *testing.T) {
+	assert.True(t, location.AreaBoxSmallEnough(55.7, -3.9, 56.2, -2.6), "zoom 12 on a very wide screen")
+	assert.True(t, location.AreaBoxSmallEnough(55.94, -3.2, 55.96, -3.17), "street level")
+	assert.False(t, location.AreaBoxSmallEnough(55.5, -3.2, 56.5, -3.0), "much taller than any screen at zoom 12")
+	assert.False(t, location.AreaBoxSmallEnough(55.9, -4.0, 56.0, -2.2), "much wider than any screen at zoom 12")
+	assert.False(t, location.AreaBoxSmallEnough(56.0, -3.2, 55.0, -3.1), "upside down and too tall")
+}
+
 // Somebody who is not signed in gets the newest posts in the area, as many as they asked for, and the
 // order they come in does not depend on how many there are.
 func TestInboundsForSomebodySignedOutIsTheNewestPosts(t *testing.T) {

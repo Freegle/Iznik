@@ -408,9 +408,16 @@ func typeaheadQuery(prefix string, limit uint64, pconly bool) []Location {
 }
 
 // SearchLocations handles GET /locations - search for locations by lat/lng, typeahead, or bounding box.
-// maxAreaBoxDegrees is the widest box, each way, that SearchLocations returns areas for. The area
-// editor asks at zoom 12 or closer, which is under 1.5 degrees across even on a very wide screen.
-const maxAreaBoxDegrees = 2.0
+// The largest box SearchLocations returns areas for. The area editor asks at zoom 12 or closer,
+// which on a 4K screen is about 1.3 degrees of longitude across and, turned on its side, about
+// 0.45 degrees of latitude high in Britain.
+const maxAreaBoxLatDegrees = 0.6
+const maxAreaBoxLngDegrees = 1.5
+
+// AreaBoxSmallEnough says whether a box is small enough to return full-detail areas for.
+func AreaBoxSmallEnough(swlat, swlng, nelat, nelng float64) bool {
+	return math.Abs(nelat-swlat) <= maxAreaBoxLatDegrees && math.Abs(nelng-swlng) <= maxAreaBoxLngDegrees
+}
 
 func SearchLocations(c *fiber.Ctx) error {
 	latStr := c.Query("lat")
@@ -480,7 +487,7 @@ func SearchLocations(c *fiber.Ctx) error {
 
 		// The areas come back at full detail for the ModTools area editor, which asks only when
 		// zoomed in to street level. A wider box gets none rather than most of the country.
-		if areasFlag && math.Abs(nelat-swlat) <= maxAreaBoxDegrees && math.Abs(nelng-swlng) <= maxAreaBoxDegrees {
+		if areasFlag && AreaBoxSmallEnough(swlat, swlng, nelat, nelng) {
 			db := database.DBConn
 			var boxLocs []BoxLocation
 
