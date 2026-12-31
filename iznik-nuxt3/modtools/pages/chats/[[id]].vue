@@ -3,6 +3,7 @@
     <b-row class="m-0">
       <b-col
         id="chatlist"
+        data-ux-label="Chat list"
         cols="12"
         md="4"
         :class="
@@ -70,6 +71,7 @@
       <b-col
         cols="12"
         md="8"
+        data-ux-label="Chat pane"
         :class="
           'chatback p-0 ' + (selectedChatId ? 'd-block' : 'd-none d-md-block')
         "

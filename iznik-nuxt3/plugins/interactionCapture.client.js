@@ -372,7 +372,15 @@ function getVueComponentName(el) {
   return null
 }
 
+// Areas that show what members wrote (chats, posts being written, notes) carry a fixed
+// data-ux-label. Inside one, a click is labelled by the area, or by a data-label set on the
+// control in the code, and never by text, titles or placeholders, which may be a member's words.
 function getLabel(el) {
+  const area = el.closest?.('[data-ux-label]')
+  if (area) {
+    return el.getAttribute('data-label') || area.getAttribute('data-ux-label')
+  }
+
   // Priority order for human-readable label.
   return (
     el.getAttribute('aria-label') ||

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/composables/useFlowTelemetry.js
@@ -167,6 +167,8 @@ and on clicks:
 | `repeat_no_api` | The same labelled element was clicked 2 to 30 seconds ago and no API request started in the 1.5 seconds after that earlier click (background polling later does not count) |
 
 Anything inside an element marked `data-ux-ignore` (the ModTools UX tab) is skipped: no clicks, scrolls or impressions.
+
+Areas that show what members wrote carry a fixed `data-ux-label`: the chat list and chat pane on the website and in ModTools, the clearance chat, ModTools chat review, support chats and notes, and the address book. Clicks there are still counted, but the label is the area's name, or a `data-label` set on the control in the code, and never the visible text, title or placeholder. Add the attribute to any new area that shows a member's own words.
 
 Scroll interactions and `impressions` events are **sampled per session**: a coin flipped once per
 browser session (sessionStorage) at `SAMPLE_RATE = 0.1`. Sampled-out sessions send neither; sent

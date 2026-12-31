@@ -172,6 +172,48 @@ describe('interactionCapture - extractElementInfo', () => {
     outer.remove()
   })
 
+  describe('[data-ux-label]', () => {
+    function inside(html, selector) {
+      const wrap = document.createElement('div')
+      wrap.innerHTML = `<div data-ux-label="Chat pane">${html}</div>`
+      document.body.appendChild(wrap)
+      const info = extractElementInfo(wrap.querySelector(selector))
+      wrap.remove()
+      return info
+    }
+
+    it('labels a click by the area, not by what was written', () => {
+      const info = inside(
+        '<div class="chatMessage" style="cursor:pointer">See you at 10 Example Road</div>',
+        '.chatMessage'
+      )
+      expect(info.label).toBe('Chat pane')
+      expect(info.interactive).toBe(true)
+    })
+
+    it('ignores title, alt, placeholder and a label element inside the area', () => {
+      expect(inside('<a href="#" title="Jo Bloggs">Jo</a>', 'a').label).toBe(
+        'Chat pane'
+      )
+      expect(
+        inside('<input placeholder="Type here" value="my address" />', 'input')
+          .label
+      ).toBe('Chat pane')
+      expect(
+        inside(
+          '<label for="z">Note about Jo</label><textarea id="z"></textarea>',
+          'textarea'
+        ).label
+      ).toBe('Chat pane')
+    })
+
+    it('keeps a fixed data-label set on a control inside the area', () => {
+      expect(
+        inside('<button data-label="Send">Send it, Jo</button>', 'button').label
+      ).toBe('Send')
+    })
+  })
+
   it('walks up to parent element for non-Element nodes', () => {
     const div = document.createElement('div')
     const text = document.createTextNode('hello')

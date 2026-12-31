@@ -41,6 +41,7 @@
           >
             <div
               class="chatlist"
+              data-ux-label="Chat list"
               :class="{
                 stickyAdRendered,
               }"
@@ -222,7 +223,14 @@
             </div>
           </VisibleWhen>
         </b-col>
-        <b-col cols="12" md="7" lg="8" xl="6" class="chatback p-0">
+        <b-col
+          cols="12"
+          md="7"
+          lg="8"
+          xl="6"
+          class="chatback p-0"
+          data-ux-label="Chat pane"
+        >
           <VisibleWhen
             :at="
               selectedChatId
