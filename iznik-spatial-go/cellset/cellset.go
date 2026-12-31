@@ -258,8 +258,11 @@ func Decode(b []byte) (*CellSet, error) {
 			return nil, fmt.Errorf("cellset: %w", err)
 		}
 		pos += n
+		if run > total-i {
+			return nil, fmt.Errorf("cellset: run of %d cells past the end of the grid", run)
+		}
 		if cur {
-			for k := uint64(0); k < run && i < total; k++ {
+			for k := uint64(0); k < run; k++ {
 				row, col := uint32(i/uint64(cols)), uint32(i%uint64(cols))
 				cs.setCell(col, row)
 				i++

@@ -110,8 +110,8 @@ does not look like an error at run time.
 An origin with no road within snapping range (about 11km) used to produce an empty reach
 with nothing logged, which reads exactly like "nowhere is reachable from here". Isle of
 Man Freegle, a live group with 825 members, got no reach on any post for a year that way.
-`IsochroneResult` now carries `OriginFound`, `/v1/isochrone` and `/v1/catchment` return
-`onGraph`, both handlers log the miss, and `ReachService` logs "origin is outside the
+`IsochroneResult` now carries `OriginFound`, `/v1/isochrone` (served on the internal
+listener only) and `/v1/catchment` return `onGraph`, both handlers log the miss, and `ReachService` logs "origin is outside the
 routing map" from both its single and pooled catchment paths instead of the general
 empty-reach warning.
 

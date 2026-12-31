@@ -573,7 +573,7 @@ func handleHealth(g *Graph) fiber.Handler {
 }
 
 // newApp builds a Fiber app with all spatial endpoints.
-// When requireAuth is true, /v1/* routes require a valid moderator JWT.
+// When requireAuth is true, the /v1 routes ModTools uses require a moderator's JWT.
 // When false (internal port), /v1/* routes are accessible without auth.
 func newApp(g *Graph, spatialURL string, requireAuth bool) *fiber.App {
 	app := fiber.New(fiber.Config{
@@ -591,15 +591,19 @@ func newApp(g *Graph, spatialURL string, requireAuth bool) *fiber.App {
 	}))
 	app.Get("/health", handleHealth(g))
 
+	// gated() routes run graph computations (Dijkstra working sets sized by
+	// the reached area) and share the bounded compute pool — see computegate.go.
+	// Ungated routes are lookups that never traverse the graph. The external
+	// listener serves only the routes in externalRoutes, to moderators, and
+	// limits how much of the pool each of them can hold.
 	var v1 fiber.Router
+	gated := gated
 	if requireAuth {
-		v1 = app.Group("/v1", jwtAuthMiddleware())
+		v1 = app.Group("/v1", externalRoutesOnly(), jwtAuthMiddleware())
+		gated = externalGated
 	} else {
 		v1 = app.Group("/v1")
 	}
-	// gated() routes run graph computations (Dijkstra working sets sized by
-	// the reached area) and share the bounded compute pool — see computegate.go.
-	// Ungated routes are lookups that never traverse the graph.
 	v1.Get("/isochrone", gated(handleIsochrone(g)))
 	v1.Get("/fairness", gated(handleFairness(g)))
 	v1.Get("/quintile", handleQuintile(g))
@@ -648,7 +652,7 @@ func startServer(g *Graph) {
 		log.Fatal(internalApp.Listen(internalAddr))
 	}()
 
-	// External port: JWT authentication required, moderators only.
+	// External port: moderators only, and only the routes ModTools uses.
 	externalAddr := ":" + getenv("SPATIAL_PORT", "8196")
 	externalApp := newApp(g, spatialURL, true)
 	log.Printf("spatial-server: external listener on %s (JWT auth, %d nodes, deprivation=%v)",
