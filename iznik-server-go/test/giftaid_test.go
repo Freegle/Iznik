@@ -651,3 +651,59 @@ func giftAidListContains(t *testing.T, adminToken string, userID uint64) bool {
 
 	return false
 }
+
+// A name that a spreadsheet would read as a formula is refused, because names go into the claim file.
+func TestSetGiftAidRefusesFormulaNames(t *testing.T) {
+	prefix := uniquePrefix("ga_formula")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+
+	for _, body := range []string{
+		`{"period":"This","fullname":"=HYPERLINK(\"https://example.com\",\"Ann\") Example","homeaddress":"1 Test Street"}`,
+		`{"period":"This","fullname":"+Ann Example","homeaddress":"1 Test Street"}`,
+		`{"period":"This","fullname":" @Ann Example","homeaddress":"1 Test Street"}`,
+		`{"period":"This","firstname":"-Ann","lastname":"Example","homeaddress":"1 Test Street"}`,
+		`{"period":"This","firstname":"Ann","lastname":"\tExample","homeaddress":"1 Test Street"}`,
+		`{"period":"This","fullname":"Ann Example","firstname":"Ann","lastname":"\rExample","homeaddress":"1 Test Street"}`,
+	} {
+		req := httptest.NewRequest("POST", "/api/giftaid?jwt="+token, bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, _ := getApp().Test(req)
+		assert.Equal(t, 400, resp.StatusCode, body)
+	}
+
+	var count int64
+	database.DBConn.Raw("SELECT COUNT(*) FROM giftaid WHERE userid = ?", userID).Scan(&count)
+	assert.Equal(t, int64(0), count)
+
+	// Ordinary names, including ones with a hyphen or apostrophe inside, are fine.
+	body := `{"period":"This","firstname":"Ann-Marie","lastname":"O'Example","homeaddress":"1 Test Street"}`
+	req := httptest.NewRequest("POST", "/api/giftaid?jwt="+token, bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, 200, resp.StatusCode)
+}
+
+func TestEditGiftAidRefusesFormulaNames(t *testing.T) {
+	prefix := uniquePrefix("ga_editformula")
+	adminID := CreateTestUser(t, prefix, utils.SYSTEMROLE_ADMIN)
+	_, adminToken := CreateTestSession(t, adminID)
+
+	userID := CreateTestUser(t, prefix+"_user", utils.SYSTEMROLE_USER)
+	db := database.DBConn
+	db.Exec("INSERT INTO giftaid (userid, period, fullname, homeaddress) VALUES (?, 'This', 'Ann Example', '1 Test Street')", userID)
+	var giftaidID uint64
+	db.Raw("SELECT id FROM giftaid WHERE userid = ?", userID).Scan(&giftaidID)
+
+	for _, field := range []string{"fullname", "firstname", "lastname"} {
+		body := fmt.Sprintf(`{"id":%d,"%s":"=1+1"}`, giftaidID, field)
+		req := httptest.NewRequest("PATCH", "/api/giftaid?jwt="+adminToken, bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, _ := getApp().Test(req)
+		assert.Equal(t, 400, resp.StatusCode, field)
+	}
+
+	var fullname string
+	db.Raw("SELECT fullname FROM giftaid WHERE id = ?", giftaidID).Scan(&fullname)
+	assert.Equal(t, "Ann Example", fullname)
+}

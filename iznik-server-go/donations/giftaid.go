@@ -164,6 +164,24 @@ type EditGiftAidRequest struct {
 	Deleted           *bool   `json:"deleted"`
 }
 
+const giftAidNameError = "A name cannot start with = + - @ or a tab"
+
+// giftAidNamesOK says whether the names can go into the Gift Aid claim file. The treasurer opens that
+// file in a spreadsheet, which reads a cell starting with = + - @, a tab or a carriage return as a
+// formula, so a name may not start with one, even after spaces. Nil means not given.
+func giftAidNamesOK(names ...*string) bool {
+	for _, name := range names {
+		if name == nil {
+			continue
+		}
+		trimmed := strings.TrimLeft(*name, " ")
+		if trimmed != "" && strings.ContainsRune("=+-@\t\r", rune(trimmed[0])) {
+			return false
+		}
+	}
+	return true
+}
+
 // isGiftAidAdmin checks if a user has admin/support role or PERM_GIFTAID permission
 func isGiftAidAdmin(myid uint64) bool {
 	db := database.DBConn
@@ -301,6 +319,11 @@ func SetGiftAid(c *fiber.Ctx) error {
 		}
 	}
 
+	// A decline is never claimed, so only a declaration's names are checked.
+	if req.Period != "Declined" && !giftAidNamesOK(&req.Fullname, req.Firstname, req.Lastname) {
+		return fiber.NewError(fiber.StatusBadRequest, giftAidNameError)
+	}
+
 	db := database.DBConn
 
 	// Clauses(gorm.WithResult()) reads the id from the same sql.Result the
@@ -381,6 +404,10 @@ func EditGiftAid(c *fiber.Ctx) error {
 
 	if req.ID == 0 {
 		return fiber.NewError(fiber.StatusBadRequest, "id is required")
+	}
+
+	if !giftAidNamesOK(req.Fullname, req.Firstname, req.Lastname) {
+		return fiber.NewError(fiber.StatusBadRequest, giftAidNameError)
 	}
 
 	db := database.DBConn

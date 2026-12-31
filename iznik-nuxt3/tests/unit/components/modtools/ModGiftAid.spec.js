@@ -118,6 +118,18 @@ describe('ModGiftAid', () => {
       expect(inputs.length).toBeGreaterThan(0)
     })
 
+    it('shows the full name when there is no first and last name', async () => {
+      const wrapper = mountComponent({}, invalidGiftaid)
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('.giftaid-fullname').text()).toContain('NoLastName')
+    })
+
+    it('does not repeat the full name when first and last names are set', async () => {
+      const wrapper = mountComponent()
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('.giftaid-fullname').exists()).toBe(false)
+    })
+
     it('displays user email with mailto link', async () => {
       const wrapper = mountComponent()
       await wrapper.vm.$nextTick()
@@ -170,6 +182,28 @@ describe('ModGiftAid', () => {
         const wrapper = mountComponent(
           { giftaidid: invalidGiftaid.id },
           invalidGiftaid
+        )
+        await wrapper.vm.$nextTick()
+        expect(wrapper.vm.nameInvalid).toBe(true)
+      })
+
+      it('returns true when a name would be read as a formula', async () => {
+        for (const name of ['=1+1', '+Ann', '@Ann', '-Ann', ' =Ann']) {
+          const wrapper = mountComponent(
+            {},
+            { ...validGiftaid, firstname: name }
+          )
+          await wrapper.vm.$nextTick()
+          expect(wrapper.vm.nameInvalid).toBe(true)
+        }
+        const wrapper = mountComponent(
+          {},
+          {
+            ...validGiftaid,
+            firstname: null,
+            lastname: null,
+            fullname: '=HYPERLINK("https://example.com") Ann',
+          }
         )
         await wrapper.vm.$nextTick()
         expect(wrapper.vm.nameInvalid).toBe(true)
