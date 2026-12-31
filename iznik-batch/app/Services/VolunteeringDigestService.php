@@ -217,8 +217,7 @@ class VolunteeringDigestService
 
             $photoThumb = null;
             if ($v->photo_id) {
-                // Built from the photo itself, never from an address in its settings,
-                // which moderators did not see.
+                // The address is built from the photo's upload name, as the site builds it.
                 if ($v->photo_externaluid) {
                     $p = strrpos($v->photo_externaluid, 'freegletusd-');
                     if ($p !== false) {

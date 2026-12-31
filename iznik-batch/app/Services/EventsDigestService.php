@@ -224,7 +224,6 @@ class EventsDigestService
             // Build the image URL from the photo itself, as the site does: a TUS upload
             // through the delivery/resize proxy, otherwise the image domain's
             // community-event thumbnail route (cimg_/tcimg_ -> /api/image?id=X&communityevent=1).
-            // An address in the photo's settings is never used: moderators did not see it.
             $imageUrl = null;
             if ($images->has($event->id)) {
                 $img = $images->get($event->id);
