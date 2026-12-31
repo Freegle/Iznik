@@ -62,3 +62,10 @@ func IsModOfUser(myid, targetid uint64) bool {
 	}
 	return count > 0
 }
+
+// IsListedSpammer says whether the user is on the spammer list itself, not just proposed for it.
+func IsListedSpammer(id uint64) bool {
+	var n int64
+	database.DBConn.Table("spam_users").Where("userid = ? AND collection = ?", id, utils.SPAM_COLLECTION_SPAMMER).Count(&n)
+	return n > 0
+}

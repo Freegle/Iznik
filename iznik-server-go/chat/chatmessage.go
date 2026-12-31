@@ -778,9 +778,20 @@ func CreateChatMessage(c *fiber.Ctx) error {
 	if payload.Refmsgid != nil {
 		// Same
 		// BuildClauses mechanism as recordReplyAttribution's conversions above.
+		//
+		// The referenced message must be a post on a community: the messages table also holds
+		// drafts and emailed chat replies, and the notification mail shows the subject of what is
+		// referenced. Between two members it must be a post by one of them.
 		var refExists int
-		txa74101bfbfa2 := db.Table("messages").Select(
-			"EXISTS(SELECT 1 FROM messages WHERE id = ? AND deleted IS NULL)", *payload.Refmsgid)
+		refSQL := "EXISTS(SELECT 1 FROM messages WHERE id = ? AND deleted IS NULL " +
+			"AND EXISTS(SELECT 1 FROM messages_groups WHERE messages_groups.msgid = messages.id AND messages_groups.deleted = 0)"
+		refArgs := []interface{}{*payload.Refmsgid}
+		if writeRoom.Chattype == utils.CHAT_TYPE_USER2USER {
+			refSQL += " AND fromuser IN (?, ?)"
+			refArgs = append(refArgs, writeRoom.User1, writeRoom.User2)
+		}
+		refSQL += ")"
+		txa74101bfbfa2 := db.Table("messages").Select(refSQL, refArgs...)
 		txa74101bfbfa2.Statement.BuildClauses = []string{"SELECT"}
 		txa74101bfbfa2.Scan(&refExists)
 		if refExists == 0 {

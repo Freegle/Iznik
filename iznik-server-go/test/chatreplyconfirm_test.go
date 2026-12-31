@@ -848,7 +848,10 @@ func TestReplyConfirm_AReplyInAChatWithSomeoneWhoDidNotPostIsNotAskedAbout(t *te
 	g := f
 	g.chatID = CreateTestChatRoom(t, f.replierID, &other, nil, "User2User")
 
-	g.reply(t, "Is it still available?", true)
+	// A post can only be named in a chat with the member who posted it, so the reply is refused.
+	resp := postChatmessages(t, fmt.Sprintf("/api/chat/%d/message", g.chatID),
+		map[string]interface{}{"message": "Is it still available?", "refmsgid": g.msgID}, g.replierToken)
+	assert.Equal(t, 404, resp.StatusCode)
 
 	assert.Nil(t, g.prompt(t), "a member who did not post the offer is not shown a question about it")
 }

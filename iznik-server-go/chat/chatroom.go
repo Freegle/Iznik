@@ -9,6 +9,7 @@ import (
 	stdlog "log"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -122,25 +123,39 @@ type ChatRoom struct {
 }
 
 // parseChattypes extracts chattypes from query parameters.
-// Handles array format (?chattypes[]=X&chattypes[]=Y) and single value.
+// Handles array format (?chattypes[]=X&chattypes[]=Y) and single value. Only known chat types are
+// kept, each once, because every one adds arms to the list query.
 func parseChattypes(c *fiber.Ctx) []string {
+	var raw []string
+
 	// Try array format first (chattypes[]=X&chattypes[]=Y)
 	vals := c.Context().QueryArgs().PeekMulti("chattypes[]")
 	if len(vals) > 0 {
-		result := make([]string, len(vals))
-		for i, v := range vals {
-			result[i] = string(v)
+		for _, v := range vals {
+			raw = append(raw, string(v))
 		}
-		return result
+	} else if ct := c.Query("chattypes", ""); ct != "" {
+		// Single value or comma-separated
+		raw = strings.Split(ct, ",")
+	} else {
+		return []string{utils.CHAT_TYPE_USER2USER, utils.CHAT_TYPE_USER2MOD}
 	}
 
-	// Try single value or comma-separated
-	ct := c.Query("chattypes", "")
-	if ct != "" {
-		return strings.Split(ct, ",")
+	return knownChattypes(raw)
+}
+
+func knownChattypes(raw []string) []string {
+	result := []string{}
+	for _, v := range raw {
+		switch v {
+		case utils.CHAT_TYPE_USER2USER, utils.CHAT_TYPE_USER2MOD, utils.CHAT_TYPE_MOD2MOD, utils.CHAT_TYPE_GROUP:
+			if !slices.Contains(result, v) {
+				result = append(result, v)
+			}
+		}
 	}
 
-	return []string{utils.CHAT_TYPE_USER2USER, utils.CHAT_TYPE_USER2MOD}
+	return result
 }
 
 // =============================================================================
@@ -927,7 +942,23 @@ func listChats(myid uint64, chattypes []string, start string, u2uStart string, s
 	}
 
 	if search != "" {
-		searchLike := "%" + search + "%"
+		searchLike := "%" + utils.EscapeLike(search) + "%"
+
+		// Members find a chat by the other person's name. Matching their email addresses as well
+		// is for volunteers, who can see addresses anyway; to anyone else it would reveal them.
+		nameOrEmail := "AND users.fullname LIKE ? "
+		emailJoin2, emailJoin1 := "", ""
+		if user.IsModOfAnyGroup(myid) {
+			nameOrEmail = "AND (users.fullname LIKE ? OR users_emails.email LIKE ?) "
+			emailJoin2 = "LEFT JOIN users_emails ON users_emails.userid = user2 "
+			emailJoin1 = "LEFT JOIN users_emails ON users_emails.userid = user1 "
+		}
+		nameOrEmailParams := func() []interface{} {
+			if emailJoin1 != "" {
+				return []interface{}{searchLike, searchLike}
+			}
+			return []interface{}{searchLike}
+		}
 
 		for _, ct := range chattypes {
 			switch ct {
@@ -950,10 +981,11 @@ func listChats(myid uint64, chattypes []string, start string, u2uStart string, s
 						atts+", c1.status, NULL AS lasttype FROM chat_rooms "+
 						"LEFT JOIN chat_roster c1 ON c1.userid = ? AND chat_rooms.id = c1.chatid "+
 						"INNER JOIN users ON users.id = user2 "+
-						"LEFT JOIN users_emails ON users_emails.userid = user2 "+
+						emailJoin2+
 						"WHERE user1 = ? AND user1 != user2 AND chattype = ? "+onlyChatq+" "+
-						"AND (users.fullname LIKE ? OR users_emails.email LIKE ?) ")
-				params = append(params, myid, myid, utils.CHAT_TYPE_USER2USER, searchLike, searchLike)
+						nameOrEmail)
+				params = append(params, myid, myid, utils.CHAT_TYPE_USER2USER)
+				params = append(params, nameOrEmailParams()...)
 
 				// Search User2User chats where user is user2 — by message content/subject.
 				unions = append(unions,
@@ -975,10 +1007,11 @@ func listChats(myid uint64, chattypes []string, start string, u2uStart string, s
 						"LEFT JOIN chat_roster c1 ON c1.userid = ? AND chat_rooms.id = c1.chatid "+
 						"LEFT JOIN chat_roster c2 ON c2.userid = user1 AND chat_rooms.id = c2.chatid "+
 						"INNER JOIN users ON users.id = user1 "+
-						"LEFT JOIN users_emails ON users_emails.userid = user1 "+
+						emailJoin1+
 						"WHERE user2 = ? AND user1 != user2 AND chattype = ? "+onlyChatq+" "+
-						"AND (users.fullname LIKE ? OR users_emails.email LIKE ?) ")
-				params = append(params, myid, myid, utils.CHAT_TYPE_USER2USER, searchLike, searchLike)
+						nameOrEmail)
+				params = append(params, myid, myid, utils.CHAT_TYPE_USER2USER)
+				params = append(params, nameOrEmailParams()...)
 
 			case utils.CHAT_TYPE_USER2MOD:
 				if memberOnly {
@@ -1102,7 +1135,8 @@ func listChats(myid uint64, chattypes []string, start string, u2uStart string, s
 		return r
 	}
 
-	sql := "SELECT MAX(t.search) AS search, t.otheruid, t.nameshort, t.namefull, t.firstname, t.lastname, t.fullname, t.otherdeleted, t.id, t.chattype, t.groupid, t.user1, t.user2, t.latestmessage, t.status, t.lasttype FROM (" + strings.Join(unions, " UNION ") + ") t GROUP BY t.id ORDER BY t.latestmessage DESC"
+	// A search over a member with many chats can be slow; cap it rather than hold a connection.
+	sql := "SELECT /*+ MAX_EXECUTION_TIME(20000) */ MAX(t.search) AS search, t.otheruid, t.nameshort, t.namefull, t.firstname, t.lastname, t.fullname, t.otherdeleted, t.id, t.chattype, t.groupid, t.user1, t.user2, t.latestmessage, t.status, t.lasttype FROM (" + strings.Join(unions, " UNION ") + ") t GROUP BY t.id ORDER BY t.latestmessage DESC"
 
 	db := database.DBConn
 	db.Raw(sql, params...).Scan(&chats)
@@ -1517,6 +1551,13 @@ func handleNudge(c *fiber.Ctx, db *gorm.DB, myid uint64, chatid uint64) error {
 		return fiber.NewError(fiber.StatusForbidden, "Not a member of this chat")
 	}
 
+	// A nudge is mailed to the other member without review, so none is written for somebody on
+	// the spammer list, into a chat either side has blocked, or while the sender's own message is
+	// still waiting for review there. The answer is the same as for a nudge that was sent.
+	if nudgeNotDelivered(db, myid, chatid) {
+		return c.JSON(fiber.Map{"ret": 0, "status": "Success", "id": 0})
+	}
+
 	// Check last message - only create nudge if it's not already a nudge from this user
 	type lastMsg struct {
 		Type   string
@@ -1592,6 +1633,22 @@ func handleNudge(c *fiber.Ctx, db *gorm.DB, myid uint64, chatid uint64) error {
 	})
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "id": newId})
+}
+
+func nudgeNotDelivered(db *gorm.DB, myid uint64, chatid uint64) bool {
+	if user.IsListedSpammer(myid) {
+		return true
+	}
+
+	var blocked int64
+	db.Table("chat_roster").Where("chatid = ? AND status = ?", chatid, utils.CHAT_STATUS_BLOCKED).Count(&blocked)
+	if blocked > 0 {
+		return true
+	}
+
+	var held int64
+	db.Table("chat_messages").Where("chatid = ? AND userid = ? AND reviewrequired = 1 AND reviewrejected = 0", chatid, myid).Count(&held)
+	return held > 0
 }
 
 func handleTyping(c *fiber.Ctx, db *gorm.DB, myid uint64, chatid uint64) error {
@@ -1750,9 +1807,15 @@ func handleRosterUpdate(c *fiber.Ctx, db *gorm.DB, myid uint64, req ChatRoomPost
 			Update("seenbyall", gorm.Expr("1"))
 	}
 
-	// Get updated roster
+	// Get updated roster. The whole roster says which volunteers are on the chat and whether
+	// somebody has blocked it, so only the community's moderators and Support see all of it;
+	// anyone else gets their own row.
 	var roster []RosterEntry
-	db.Table("chat_roster").Select("userid, status").Where("chatid = ?", req.ID).Scan(&roster)
+	rq := db.Table("chat_roster").Select("userid, status").Where("chatid = ?", req.ID)
+	if !auth.IsModOfGroup(myid, room.Groupid) {
+		rq = rq.Where("userid = ?", myid)
+	}
+	rq.Scan(&roster)
 
 	// Get unseen count — only count messages from the last CHAT_ACTIVE_LIMIT days (V1 parity: ACTIVELIM).
 	activeSince := time.Now().AddDate(0, 0, -utils.CHAT_ACTIVE_LIMIT).Format("2006-01-02")
