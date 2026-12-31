@@ -241,9 +241,25 @@ func keepShownInside(msgs []MessageSummary, area shownArea) []MessageSummary {
 	return kept
 }
 
-// anonymousBoundsMax is the most posts an area answers with for somebody who is not signed in and
-// asked for no limit: far more than a map can show, and far fewer than the whole country.
+// anonymousBoundsMax is the most posts an area answers with for somebody who is not signed in when
+// every place in boundsSlots is taken.
 const anonymousBoundsMax = 10000
+
+// boundsSlots is for reading a whole area for somebody who is not signed in. A view of London holds
+// about 40,000 posts and takes a second or two, so only a few are read at once.
+var boundsSlots = utils.NewSlots(4, time.Second)
+
+// anonymousWant is how many posts to read for somebody who is not signed in, newest first: the limit
+// they asked for, or 0 for the whole area. Call done once the answer is built.
+func anonymousWant(limit uint64) (want uint64, done func()) {
+	if limit > 0 && limit <= anonymousBoundsMax {
+		return limit, func() {}
+	}
+	if release, ok := boundsSlots.Take(); ok {
+		return 0, release
+	}
+	return anonymousBoundsMax, func() {}
+}
 
 func Bounds(c *fiber.Ctx) error {
 	db := database.DBConn
@@ -287,16 +303,15 @@ func Bounds(c *fiber.Ctx) error {
 	// (see the site history this replaces). Left for a properly tested
 	// re-conversion attempt rather than guessed at under a merge.
 	//
-	// Somebody who is not signed in has nothing unseen and no posts of their own, so their answer is
-	// simply the newest posts, and only that many are read: the limit they asked for, or
-	// anonymousBoundsMax, with room for the ones keepShownInside drops. In the rare case that room
-	// was not enough, the area is read again in full, so the answer is the same either way.
+	// Somebody who is not signed in has nothing unseen and no posts of their own, so an answer with a
+	// limit is simply the newest posts, and only that many are read, with room for the ones
+	// keepShownInside drops. In the rare case that room was not enough, the area is read again in
+	// full, so the answer is the same either way.
 	want := uint64(0)
 	if myid == 0 {
-		want = anonymousBoundsMax
-		if limit64 > 0 && limit64 < want {
-			want = limit64
-		}
+		var done func()
+		want, done = anonymousWant(limit64)
+		defer done()
 	}
 	// rows is how many to read, newest first; 0 reads them all, still newest first when want is set,
 	// because the answer is then cut to the newest want.

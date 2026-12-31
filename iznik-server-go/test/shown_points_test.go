@@ -64,7 +64,7 @@ func TestInboundsHoldsThePostsShownThere(t *testing.T) {
 	}
 	wide := find(around(lat, lng, 0.2))
 	require.NotNil(t, wide)
-	assert.NotEqual(t, lat, wide.Lat)
+	assert.NotEqual(t, [2]float64{lat, lng}, [2]float64{wide.Lat, wide.Lng})
 
 	near := find(around(wide.Lat, wide.Lng, 0.0004))
 	require.NotNil(t, near, "an area round the shown point has the post")

@@ -249,20 +249,23 @@ func Near(c *fiber.Ctx) error {
 		return c.JSON(out)
 	}
 
-	// The routing server is shared with the reach engine. When enough of these are already
-	// waiting on it, answer as a slow routing server would make us answer anyway. That answer
-	// has no cap, and the client keeps the slider it has.
-	release, ok := nearSlot()
-	if !ok {
-		return c.JSON(empty)
+	// The routing server is shared with the reach engine, so a few of these run on it at once and
+	// the rest wait a moment for their turn. One that is still waiting then answers as a slow
+	// routing server would make us answer anyway.
+	release, routed := nearSlots.Take()
+	if routed {
+		defer release()
 	}
-	defer release()
 
-	// The cap describes the member's location, not the chosen travel time, so it rides on
-	// every answer from here on, including the ones where the town hint gives up.
+	// The cap describes the member's location, not the chosen travel time, so it rides on every
+	// answer, including the ones that give up. Apps already out there take the flat cap when it
+	// is missing, and save it over a wider choice.
 	reachCap := capFor(lat, lng)
 	empty["cap_minutes"] = reachCap.MaxMinutes
 	empty["density_band"] = reachCap.Band
+	if !routed {
+		return c.JSON(empty)
+	}
 
 	// Candidate places within a generous crow-flies box: fast roads can cover well over a mile a
 	// minute, so size the box off the time budget (~1.5 mi/min plus slack) to be sure we don't miss
@@ -394,20 +397,11 @@ func nearKey(lat, lng, maxMin float64, polygon string) string {
 	return fmt.Sprintf("%s|%.3f|%.3f|%g|%s", routingEvalURL(), lat, lng, maxMin, polygon)
 }
 
-// nearMaxConcurrent is how many Near calls may wait on the routing server at once.
+// nearMaxConcurrent is how many Near calls may wait on the routing server at once. A day of them on
+// live (60,000, with half a second the usual time) never needs more than nine.
 const nearMaxConcurrent = 8
 
-var nearSem = make(chan struct{}, nearMaxConcurrent)
-
-// nearSlot takes a place among the calls routing now, if there is one free.
-func nearSlot() (func(), bool) {
-	select {
-	case nearSem <- struct{}{}:
-		return func() { <-nearSem }, true
-	default:
-		return nil, false
-	}
-}
+var nearSlots = utils.NewSlots(nearMaxConcurrent, 2*time.Second)
 
 // Answers are kept for a minute, by point to about 100 metres: the slider asks the same question
 // as it is dragged back and forth, and so do the map and the town hint.

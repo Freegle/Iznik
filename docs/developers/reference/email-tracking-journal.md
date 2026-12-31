@@ -65,7 +65,8 @@ click rates and could never reach a page or an advertiser.
 `Image` follows its `url` only to one of our own hosts (the same list `Click` uses) or when the
 mailer signed it (`sig`, as for tracked links); anything else gets the empty gif. The compact
 avatar (`/e/d/i/.../u/...`) is `user.MailAvatarURL`: the member's photo if they show it, else the
-default picture.
+avatar the site draws from the name it shows for them. `FREEGLE_AVATAR_SERVER_URL` is where that
+avatar is served, and its default is the live API.
 
 ## What reads tracking, and how it copes
 

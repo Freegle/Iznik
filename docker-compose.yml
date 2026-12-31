@@ -971,6 +971,8 @@ services:
       - USER_SITE=www.ilovefreegle.org
       - IMAGE_DOMAIN=images.ilovefreegle.org
       - GROUP_DOMAIN=groups.ilovefreegle.org
+      # Avatars in emails (user.MailAvatarURL), drawn by this API
+      - FREEGLE_AVATAR_SERVER_URL=http://apiv2.localhost:${PORT_TRAEFIK_HTTP:-80}/avatar
       - AMP_SECRET=${AMP_SECRET:-test-amp-secret-for-docker}
       - TNKEY=${TNKEY:-}
       - MAPBOX_KEY=${MAPBOX_KEY:-}
