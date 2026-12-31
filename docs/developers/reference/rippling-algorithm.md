@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 covers:
   - iznik-batch/app/Services/Ripple/**
   - iznik-batch/tests/Unit/Services/Ripple/ResumedReachTest.php
@@ -1124,7 +1124,8 @@ rows, its latest row states its outcome.
   a mile, and the same query marks the posts within half a mile of the edge
   (`utils.AuthorCapEdgeSQL`). Only those are read again, by id, and `utils.OutsideShownCap` drops
   the ones whose shown point is outside the cap, in the feed, its count and search alike. With no
-  post near an edge this costs no extra query. The digest still measures from the stored point.
+  post near an edge this costs no extra query. The digest measures the author's cap the same way,
+  from the shown point (`LocationBlur::point` in `passesDistancePreference()`).
 
   An explicit choice is carried across as the travel time it says, clamped to the member's band
   cap; only the derived radius is recomputed. A member who never chose is put ON their band cap
