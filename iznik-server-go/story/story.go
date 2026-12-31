@@ -230,14 +230,24 @@ func canModStory(myid uint64, storyID uint64) bool {
 }
 
 // isStoryReviewer checks if a user can review a story by the given author: admin/support,
-// or a moderator of a community the author has joined (user.IsModOfMember). Unlike canModStory this excludes
+// or a moderator on a group the author is a member of. Unlike canModStory this excludes
 // the author themselves, so members can't approve their own stories.
 func isStoryReviewer(myid uint64, authorID uint64) bool {
+	db := database.DBConn
+
 	if auth.IsAdminOrSupport(myid) {
 		return true
 	}
 
-	return user.IsModOfMember(myid, authorID, utils.COLLECTION_APPROVED)
+	// Check if moderator/owner on a group the story author is a member of.
+	var count int64
+	db.Table("memberships m1").
+		Joins("INNER JOIN memberships m2 ON m2.groupid = m1.groupid").
+		Where("m1.userid = ? AND m2.userid = ? AND m1.role IN (?, ?) AND m1.collection = ? AND m2.collection = ?",
+			myid, authorID, utils.ROLE_MODERATOR, utils.ROLE_OWNER, utils.COLLECTION_APPROVED, utils.COLLECTION_APPROVED).
+		Count(&count)
+
+	return count > 0
 }
 
 // createStoryNewsfeedEntry creates a newsfeed entry when a story is reviewed and made public.

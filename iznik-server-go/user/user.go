@@ -3363,36 +3363,16 @@ func MayMergeAccounts(myid, id1, id2 uint64) bool {
 
 // MayMergeDirectly reports whether myid may merge the two accounts straight away, without both
 // accounts agreeing to an offer, and if not, what to do instead. It is MayMergeAccounts, and below
-// Support two more rules. Neither account is the caller's own. And where either account is a volunteer,
-// the caller is an Owner of that community, or a Moderator of it when both accounts are too: roles move
-// with the memberships in a merge, and only an Owner may give somebody a role.
+// Support neither account may be the caller's own: confirming its address is how somebody shows that
+// a second account is theirs.
 func MayMergeDirectly(myid, id1, id2 uint64) (bool, string) {
 	if !MayMergeAccounts(myid, id1, id2) {
 		return false, MayNotMergeMessage(myid)
 	}
 
-	if auth.IsAdminOrSupport(myid) {
-		return true, ""
-	}
-
-	if id1 == myid || id2 == myid {
+	if (id1 == myid || id2 == myid) && !auth.IsAdminOrSupport(myid) {
 		return false, "You can't merge your own accounts here. To join them, add the other account's email " +
 			"address in Settings on the website, then confirm it from the email we send."
-	}
-
-	var notTheirsToGive int64
-	database.DBConn.Table("memberships theirs").
-		Joins("LEFT JOIN memberships mine ON mine.groupid = theirs.groupid AND mine.userid = ? AND mine.collection = ?",
-			myid, utils.COLLECTION_APPROVED).
-		Joins("LEFT JOIN memberships pair ON pair.groupid = theirs.groupid AND pair.userid IN (?, ?) AND pair.userid <> theirs.userid",
-			id1, id2).
-		Where("theirs.userid IN (?, ?) AND theirs.role IN (?, ?)", id1, id2, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
-		Where("mine.id IS NULL OR mine.role = ? OR (mine.role = ? AND (theirs.role = ? OR pair.id IS NULL OR pair.role <> theirs.role))",
-			utils.ROLE_MEMBER, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
-		Count(&notTheirsToGive)
-	if notTheirsToGive > 0 {
-		return false, "One of these accounts is a moderator or owner, and only an owner of that community can merge it " +
-			"here. Make a merge offer instead, so that both accounts agree, or ask Support."
 	}
 
 	return true, ""
@@ -3434,11 +3414,19 @@ func MayMergeSidesSQL(myid uint64, a, b string) (string, []interface{}) {
 	args := []interface{}{allowed, allowed}
 
 	if mine != utils.SYSTEMROLE_SUPPORT {
-		// IsModOfUser for each side.
-		condA, argsA := ModeratesUserSQL(myid, a+".id")
-		condB, argsB := ModeratesUserSQL(myid, b+".id")
-		cond += " AND " + condA + " AND " + condB
-		args = append(append(args, argsA...), argsB...)
+		// IsModOfUser for each side: on a community I moderate, or banned from one.
+		modded := func(alias string) string {
+			return "(EXISTS (SELECT 1 FROM memberships mym INNER JOIN memberships theirm ON theirm.groupid = mym.groupid " +
+				"WHERE mym.userid = ? AND mym.role IN (?, ?) AND theirm.userid = " + alias + ".id) " +
+				"OR EXISTS (SELECT 1 FROM memberships mym INNER JOIN users_banned theirb ON theirb.groupid = mym.groupid " +
+				"WHERE mym.userid = ? AND mym.role IN (?, ?) AND theirb.userid = " + alias + ".id))"
+		}
+		cond += " AND " + modded(a) + " AND " + modded(b)
+		for i := 0; i < 2; i++ {
+			args = append(args,
+				myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER,
+				myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER)
+		}
 	}
 
 	return cond + ")", args

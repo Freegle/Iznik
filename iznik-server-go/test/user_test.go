@@ -4491,9 +4491,7 @@ func TestGetUserFetchMT_ModSeesEmailsForBannedUser(t *testing.T) {
 	testEmail := prefix + "_target@test.com"
 	db.Exec("INSERT INTO users_emails (userid, email) VALUES (?, ?) ON DUPLICATE KEY UPDATE email = email", targetID, testEmail)
 
-	// They were a member, then banned: delete membership, insert into users_banned (V1 parity).
-	// A ban of somebody who never used the community gives no access (TestBanGivesNoSayOverSomebodyWhoNeverUsedTheCommunity).
-	db.Exec("INSERT INTO memberships_history (userid, groupid, collection, added_origin) VALUES (?, ?, 'Approved', 'manual')", targetID, groupID)
+	// Ban the user: delete membership, insert into users_banned (V1 parity).
 	db.Exec("DELETE FROM memberships WHERE userid = ? AND groupid = ?", targetID, groupID)
 	db.Exec("INSERT INTO users_banned (userid, groupid, byuser) VALUES (?, ?, ?)", targetID, groupID, modID)
 	t.Cleanup(func() {

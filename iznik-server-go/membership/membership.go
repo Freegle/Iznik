@@ -773,12 +773,6 @@ func GetMemberships(c *fiber.Ctx) error {
 				Order("m.id " + dir).Limit(limit).Scan(&members)
 		} else {
 			searchPattern := "%" + search + "%"
-			// An address only finds somebody this moderator has a say over (user.ModeratesUserSQL),
-			// so that adding an account by its number does not let its address be guessed by search.
-			emailSearchable, emailArgs := user.ModeratesUserSQL(myid, "m.userid")
-			if auth.IsAdminOrSupport(myid) {
-				emailSearchable, emailArgs = "1 = 1", nil
-			}
 			// Match firstname/lastname as well as fullname: some members (e.g. LoveJunk
 			// users, created with fullname=NULL) have their name only in firstname/lastname,
 			// so a fullname-only LIKE silently excludes them from name search even though
@@ -796,9 +790,9 @@ func GetMemberships(c *fiber.Ctx) error {
 			// (shapes.json / TestTier3Shapes_5f742c0fcf1f, removed in
 			// d22ba1d6c).
 			whereSQL := groupWhere + " AND m.collection = ?" + filterWhereSQL() +
-				" AND (u.fullname LIKE ? OR u.firstname LIKE ? OR u.lastname LIKE ? OR CONCAT_WS(' ', u.firstname, u.lastname) LIKE ? OR (ue.email LIKE ? AND " + emailSearchable + "))"
-			whereArgs := append(append(append([]interface{}{}, groupArgs...), collection,
-				searchPattern, searchPattern, searchPattern, searchPattern, searchPattern), emailArgs...)
+				" AND (u.fullname LIKE ? OR u.firstname LIKE ? OR u.lastname LIKE ? OR CONCAT_WS(' ', u.firstname, u.lastname) LIKE ? OR ue.email LIKE ?)"
+			whereArgs := append(append([]interface{}{}, groupArgs...), collection,
+				searchPattern, searchPattern, searchPattern, searchPattern, searchPattern)
 			// Same cursor handling as the numeric branch above - see comment there.
 			if contextID > 0 {
 				whereSQL += " AND m.id " + after + " ?"

@@ -1640,8 +1640,8 @@ func mod2ModAllowed(myid uint64, chattype string, groupid uint64) bool {
 }
 
 // canSeeChatRoom checks if a user can view a chat room.
-// Allows: direct participants, moderators of the chat's group, and moderators of a community that
-// either participant is in now (user.IsModOfMember), for review.
+// Allows: direct participants, moderators of the chat's group, and moderators of any group
+// where either participant is a member (for review).
 func canSeeChatRoom(myid uint64, user1, user2, groupid uint64) bool {
 	if user1 == myid || user2 == myid {
 		return true
@@ -1667,7 +1667,18 @@ func canSeeChatRoom(myid uint64, user1, user2, groupid uint64) bool {
 		}
 	}
 
-	return user.IsModOfMember(myid, user1) || user.IsModOfMember(myid, user2)
+	// Fallback: check if mod of any group where either participant is a member.
+	var modCount int64
+	result := db.Table("memberships m1").
+		Joins("INNER JOIN memberships m2 ON m1.groupid = m2.groupid").
+		Where("m1.userid = ? AND m1.role IN (?, ?) AND m2.userid IN (?, ?)",
+			myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER, user1, user2).
+		Count(&modCount)
+	if result.Error != nil {
+		stdlog.Printf("Failed to check chat room fallback mod permission user %d: %v", myid, result.Error)
+		return false
+	}
+	return modCount > 0
 }
 
 // getChatMessagesForRoom returns messages from a specific chat room (for MT viewing).

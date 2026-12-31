@@ -44,10 +44,6 @@ From here you can:
 - **Add** a member by email (this sends the standard welcome). A TrashNothing member cannot be
   added this way: you are told so, and nothing happens. They join communities through TrashNothing.
 - **Ban** a member by id, with a reason. You can ban somebody who has not joined yet.
-- Adding somebody, or banning somebody who has never used your community, does not let you see their
-  account details, chats or email addresses. Those open up once they post or reply on your community,
-  join it themselves, or do something there as a volunteer. Until then, a search by email address does
-  not find them.
 - **Merge** two accounts that are the same person (you cannot undo it yourself; you choose which email
   survives). A TrashNothing account can't be merged, with another TrashNothing account or with a
   Freegle one, so the Related Members list never suggests it. Add a note to each account instead.
@@ -60,9 +56,6 @@ From here you can:
   change, remove or ban another moderator.
 - You can't merge your own accounts here. Add your other account's email address in **Settings** on the
   website and confirm it, and the two are joined.
-- If one of the accounts is a volunteer's, only an owner of that community can merge it, because a merge
-  passes the role on. A moderator can still merge two accounts that are both moderators there. Otherwise
-  make a merge offer ("Ask member what they want") or ask Support.
 
 ### How far a search reaches
 
@@ -167,7 +160,7 @@ has none. Nobody can say no then, so nothing is combined by itself. We email who
 the pair comes back to this list with a note and two buttons. Look at both accounts, then:
 
 - **Combine them** if you are sure they are the same person. You won't see this button if one of the
-  accounts is yours, or a volunteer's that you could not merge yourself. Ask Support to combine those. The card says which account is kept,
+  accounts is yours. Ask Support to combine those. The card says which account is kept,
   which is the one that the member chose. It can't easily be undone.
 - **Keep them separate** if you are not sure. That is final, and the member's page says so.
 

@@ -60,8 +60,8 @@
       </b-alert>
       <div v-if="pair.offer" class="mt-2">
         <p v-if="!pair.offer.maycombine" class="mb-2">
-          You can't combine these two yourself, because one of them is yours or
-          belongs to a volunteer. Ask Support to do it, or keep them separate.
+          You can't combine these two yourself, because one of them is yours.
+          Ask Support to do it, or keep them separate.
         </p>
         <b-button
           v-if="pair.offer.maycombine"

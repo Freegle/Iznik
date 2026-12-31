@@ -187,30 +187,6 @@ func TestAddressForModeratorWhoMaySeeTheChatItWasSharedIn(t *testing.T) {
 	assert.Equal(t, 404, fetchAddressAs(t, addrID, unrelatedToken), "a moderator with no link to the chat")
 }
 
-// The rule about chats is the one for people: adding somebody to a community, or banning them, does not open their chats, and
-// so does not open an address or an email in one.
-func TestAddressAndEmailStayClosedForSomebodyOnlyAddedOrBanned(t *testing.T) {
-	prefix := uniquePrefix("scope_addr_added")
-	db := database.DBConn
-	ownerID, _ := CreateFullTestUser(t, prefix+"_owner")
-	db.Exec("DELETE FROM memberships WHERE userid = ?", ownerID)
-	addrID := ownerAddressID(t, ownerID)
-	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
-	chatID := CreateTestChatRoom(t, ownerID, &otherID, nil, "User2User")
-	db.Exec("INSERT INTO chat_messages (chatid, userid, type, message, date) VALUES (?, ?, ?, ?, NOW())",
-		chatID, ownerID, utils.CHAT_MESSAGE_ADDRESS, strconv.FormatUint(addrID, 10))
-
-	groupID := CreateTestGroup(t, prefix+"_g")
-	_, modToken := scopeMod(t, prefix+"_mod", groupID)
-	status, _ := memberCall(t, "PUT", modToken, map[string]interface{}{"userid": otherID, "groupid": groupID})
-	assert.Equal(t, 200, status)
-	assert.Equal(t, 404, fetchAddressAs(t, addrID, modToken), "added by the moderator")
-
-	t.Cleanup(func() { db.Exec("DELETE FROM users_banned WHERE userid = ?", otherID) })
-	memberCall(t, "POST", modToken, map[string]interface{}{"userid": otherID, "groupid": groupID, "action": "Ban"})
-	assert.Equal(t, 404, fetchAddressAs(t, addrID, modToken), "and then banned")
-}
-
 func TestAddressForWiderChatReview(t *testing.T) {
 	prefix := uniquePrefix("scope_addr_wider")
 	db := database.DBConn

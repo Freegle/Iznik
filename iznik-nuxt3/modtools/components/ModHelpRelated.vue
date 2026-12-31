@@ -56,7 +56,7 @@
       If one account says yes but we can't email the other, the pair comes back
       here and we email whoever asked. Then it's for you to decide: combine them
       only if you're sure they are the same person. If one of the accounts is
-      yours or belongs to a volunteer, Support may have to decide instead.
+      yours, Support decides instead.
     </p>
   </NoticeMessage>
   <b-button v-else variant="link" class="float-end pt-0" @click="toggleHelp">

@@ -36,8 +36,7 @@ account being kept, then deletes the discarded one. It happens in four ways:
 | The TrashNothing sync, when it finds a member's twin accounts | `HealTNDivergence` in `iznik-server-go/user/partner.go` | the kept account |
 
 Admin can merge any two accounts. Support can merge any two accounts except an Admin account. A
-moderator can merge two accounts of communities they moderate (`user.IsModOfUser`; adding or banning
-somebody does not by itself count, see `ModeratesUserSQL`). A merge
+moderator can merge two accounts of communities they moderate (`user.IsModOfUser`), but not their own. A merge
 keeps the higher system role, so neither account may hold a higher system role than the person
 merging: a merge never raises anyone above the person doing it. A moderator cannot absorb a Support
 or Admin account, and Support cannot absorb an Admin account, as source or target. Two Moderator
@@ -50,11 +49,8 @@ role says; `MayMergeAccounts` decides which accounts.
 
 A merge with nobody's agreement, by a moderator in ModTools (`handleMerge`) or by a volunteer
 combining an offer (`Approve`), also needs `MayMergeDirectly`. Below Support it refuses when either
-account is the moderator's own. Where either account is a Moderator or Owner, the person merging must be
-an Owner of that community, or a Moderator of it when both accounts are too: roles on communities move
-with the memberships, and only an Owner may give somebody a role. The refusal says what to do instead: for their own
-second account, add its address in Settings on the website and confirm it; for a volunteer's, make a
-merge offer, which both accounts agree to, or ask Support.
+account is the moderator's own. The refusal says what to do instead: add the other account's address in
+Settings on the website and confirm it, which shows that it is theirs and joins the two.
 
 The `/merge` page sends the offer's `id` as a JSON string, because it comes from the link's query
 string. `PostMerge` reads `id`, `user1` and `user2` as `utils.FlexUint64`, so a string or a

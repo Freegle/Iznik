@@ -3,9 +3,7 @@ package test
 import (
 	"bytes"
 	json2 "encoding/json"
-	"fmt"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -114,207 +112,7 @@ func TestModeratorMayStillRemoveAModeratorAndAMember(t *testing.T) {
 	t.Cleanup(func() { database.DBConn.Exec("DELETE FROM users_banned WHERE userid = ?", member) })
 }
 
-// --- What adding or banning somebody gives a moderator ---
-
-func TestModeratorAddDoesNotMakeThemAModeratorOfThePerson(t *testing.T) {
-	groupID, _, _, mod, modToken := volunteers(t, "auth_add")
-	prefix := uniquePrefix("auth_add2")
-	person := CreateTestUser(t, prefix+"_person", utils.SYSTEMROLE_USER)
-
-	status, _ := memberCall(t, "PUT", modToken, map[string]interface{}{"userid": person, "groupid": groupID})
-	assert.Equal(t, 200, status, "a moderator may still add somebody")
-	assert.False(t, user.IsModOfUser(mod, person), "an add alone gives no say over the person")
-
-	CreateTestMessage(t, person, groupID, prefix+" offer", 55.9533, -3.1883)
-	assert.True(t, user.IsModOfUser(mod, person), "once they post there, they count")
-}
-
-func TestModeratorAddCountsOnceTheyReplyOrJoinThemselves(t *testing.T) {
-	groupID, _, _, mod, modToken := volunteers(t, "auth_add_reply")
-	prefix := uniquePrefix("auth_add_reply2")
-	db := database.DBConn
-	poster := CreateTestUser(t, prefix+"_poster", utils.SYSTEMROLE_USER)
-	replier := CreateTestUser(t, prefix+"_replier", utils.SYSTEMROLE_USER)
-	joiner := CreateTestUser(t, prefix+"_joiner", utils.SYSTEMROLE_USER)
-	for _, id := range []uint64{replier, joiner} {
-		status, _ := memberCall(t, "PUT", modToken, map[string]interface{}{"userid": id, "groupid": groupID})
-		assert.Equal(t, 200, status)
-		assert.False(t, user.IsModOfUser(mod, id))
-	}
-
-	msgID := CreateTestMessage(t, poster, groupID, prefix+" offer", 55.9533, -3.1883)
-	chatID := CreateTestChatRoom(t, replier, &poster, nil, utils.CHAT_TYPE_USER2USER)
-	db.Exec("INSERT INTO chat_messages (chatid, userid, message, type, refmsgid, date) VALUES (?, ?, 'Is it still there?', 'Interested', ?, NOW())",
-		chatID, replier, msgID)
-	assert.True(t, user.IsModOfUser(mod, replier), "a reply to a post there counts")
-
-	db.Exec("INSERT INTO memberships_history (userid, groupid, collection, added_origin) VALUES (?, ?, 'Approved', 'manual')", joiner, groupID)
-	assert.True(t, user.IsModOfUser(mod, joiner), "joining it themselves counts")
-}
-
-// Somebody added and then made a volunteer may never post there. What they do as a volunteer counts too. The add and the
-// change of role do not: somebody else did those.
-func TestSomebodyAddedCountsOnceTheyDoSomethingThere(t *testing.T) {
-	groupID, _, ownerToken, mod, _ := volunteers(t, "auth_add_acts")
-	db := database.DBConn
-	volunteer := CreateTestUser(t, uniquePrefix("auth_add_acts2")+"_volunteer", utils.SYSTEMROLE_USER)
-	memberCall(t, "PUT", ownerToken, map[string]interface{}{"userid": volunteer, "groupid": groupID})
-	status, _ := memberCall(t, "PATCH", ownerToken, map[string]interface{}{"userid": volunteer, "groupid": groupID, "role": utils.ROLE_MODERATOR})
-	assert.Equal(t, 200, status)
-	assert.False(t, user.IsModOfUser(mod, volunteer), "added and promoted by somebody else")
-
-	db.Exec("INSERT INTO logs (timestamp, type, subtype, byuser, groupid) VALUES (NOW(), 'Message', 'Approved', ?, ?)", volunteer, groupID)
-	assert.True(t, user.IsModOfUser(mod, volunteer), "once they have dealt with something there")
-}
-
-func TestBanGivesNoSayOverSomebodyWhoNeverUsedTheCommunity(t *testing.T) {
-	groupID, _, _, mod, modToken := volunteers(t, "auth_ban")
-	prefix := uniquePrefix("auth_ban2")
-	db := database.DBConn
-	stranger := CreateTestUser(t, prefix+"_stranger", utils.SYSTEMROLE_USER)
-	addedThenBanned := CreateTestUser(t, prefix+"_added", utils.SYSTEMROLE_USER)
-	former := CreateTestUser(t, prefix+"_former", utils.SYSTEMROLE_USER)
-	t.Cleanup(func() {
-		db.Exec("DELETE FROM users_banned WHERE userid IN (?, ?, ?)", stranger, addedThenBanned, former)
-	})
-
-	status, _ := memberCall(t, "POST", modToken, map[string]interface{}{"userid": stranger, "groupid": groupID, "action": "Ban"})
-	assert.Equal(t, 200, status, "banning somebody who never joined still works")
-	assert.True(t, isBanned(stranger, groupID))
-	assert.False(t, user.IsModOfUser(mod, stranger))
-
-	memberCall(t, "PUT", modToken, map[string]interface{}{"userid": addedThenBanned, "groupid": groupID})
-	memberCall(t, "POST", modToken, map[string]interface{}{"userid": addedThenBanned, "groupid": groupID, "action": "Ban"})
-	assert.True(t, isBanned(addedThenBanned, groupID))
-	assert.False(t, user.IsModOfUser(mod, addedThenBanned), "adding and then banning does not count")
-
-	db.Exec("INSERT INTO memberships_history (userid, groupid, collection, added_origin) VALUES (?, ?, 'Approved', 'unknown')", former, groupID)
-	memberCall(t, "POST", modToken, map[string]interface{}{"userid": former, "groupid": groupID, "action": "Ban"})
-	assert.True(t, user.IsModOfUser(mod, former), "a ban of a former member counts")
-}
-
-func TestOrdinaryRippledAndImplicitMembershipsStillCount(t *testing.T) {
-	groupID, _, _, mod, _ := volunteers(t, "auth_ordinary")
-	prefix := uniquePrefix("auth_ordinary2")
-	db := database.DBConn
-
-	ordinary := CreateTestUser(t, prefix+"_ordinary", utils.SYSTEMROLE_USER)
-	rippled := CreateTestUser(t, prefix+"_rippled", utils.SYSTEMROLE_USER)
-	implicit := CreateTestUser(t, prefix+"_implicit", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, ordinary, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, rippled, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, implicit, groupID, utils.ROLE_MEMBER)
-	db.Exec("UPDATE memberships SET rippled = 1, added_origin = 'rippled' WHERE userid = ?", rippled)
-	db.Exec("UPDATE memberships SET implicit = 1, added_origin = 'tn_unaddressed' WHERE userid = ?", implicit)
-
-	for name, id := range map[string]uint64{"ordinary": ordinary, "rippled": rippled, "implicit": implicit} {
-		assert.True(t, user.IsModOfUser(mod, id), name)
-	}
-
-	outsider := CreateTestUser(t, prefix+"_outsider", utils.SYSTEMROLE_USER)
-	assert.False(t, user.IsModOfUser(mod, outsider), "no link at all")
-}
-
-func TestPendingModeratorRowGivesNoSay(t *testing.T) {
-	prefix := uniquePrefix("auth_pending")
-	groupID := CreateTestGroup(t, prefix)
-	mod := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
-	member := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, mod, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, member, groupID, utils.ROLE_MEMBER)
-	database.DBConn.Exec("UPDATE memberships SET collection = 'Pending' WHERE userid = ? AND groupid = ?", mod, groupID)
-
-	assert.False(t, user.IsModOfUser(mod, member))
-}
-
-func TestAddedPersonsChatsStayPrivate(t *testing.T) {
-	groupID, _, _, _, modToken := volunteers(t, "auth_chat")
-	prefix := uniquePrefix("auth_chat2")
-	person := CreateTestUser(t, prefix+"_person", utils.SYSTEMROLE_USER)
-	friend := CreateTestUser(t, prefix+"_friend", utils.SYSTEMROLE_USER)
-	chatID := CreateTestChatRoom(t, person, &friend, nil, utils.CHAT_TYPE_USER2USER)
-	CreateTestChatMessage(t, chatID, person, "See you at the station")
-
-	memberCall(t, "PUT", modToken, map[string]interface{}{"userid": person, "groupid": groupID})
-
-	req := httptest.NewRequest("GET", fmt.Sprintf("/api/chatmessages?roomid=%d&jwt=%s", chatID, modToken), nil)
-	resp, _ := getApp().Test(req, 60000)
-	assert.NotEqual(t, 200, resp.StatusCode, "a chat between two people is not opened by adding one of them")
-
-	CreateTestMembership(t, friend, groupID, utils.ROLE_MEMBER)
-	resp, _ = getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/chatmessages?roomid=%d&jwt=%s", chatID, modToken), nil), 60000)
-	assert.Equal(t, 200, resp.StatusCode, "a chat with an ordinary member of the community is still open to its moderators")
-}
-
-// Chats are for the moderators of a community the person is in now. A ban of a former member leaves moderators their
-// view of the account, not of the chats.
-func TestBannedFormerMembersChatsStayPrivate(t *testing.T) {
-	groupID, _, _, mod, modToken := volunteers(t, "auth_chat_ban")
-	prefix := uniquePrefix("auth_chat_ban2")
-	db := database.DBConn
-	person := CreateTestUser(t, prefix+"_person", utils.SYSTEMROLE_USER)
-	friend := CreateTestUser(t, prefix+"_friend", utils.SYSTEMROLE_USER)
-	t.Cleanup(func() { db.Exec("DELETE FROM users_banned WHERE userid = ?", person) })
-	chatID := CreateTestChatRoom(t, person, &friend, nil, utils.CHAT_TYPE_USER2USER)
-	CreateTestChatMessage(t, chatID, person, "See you at the station")
-
-	open := func() int {
-		resp, _ := getApp().Test(httptest.NewRequest("GET", fmt.Sprintf("/api/chatmessages?roomid=%d&jwt=%s", chatID, modToken), nil), 60000)
-		return resp.StatusCode
-	}
-	CreateTestMembership(t, person, groupID, utils.ROLE_MEMBER)
-	db.Exec("INSERT INTO memberships_history (userid, groupid, collection, added_origin) VALUES (?, ?, 'Approved', 'manual')", person, groupID)
-	assert.Equal(t, 200, open(), "a member's chats are open to the community's moderators")
-
-	memberCall(t, "POST", modToken, map[string]interface{}{"userid": person, "groupid": groupID, "action": "Ban"})
-	assert.True(t, user.IsModOfUser(mod, person))
-	assert.NotEqual(t, 200, open(), "and closed once they have been banned")
-}
-
-// Reviewing a story is for the moderators of a community its author has joined, not one they are waiting to join.
-func TestStoryOfSomebodyWaitingToJoinIsNotReviewable(t *testing.T) {
-	groupID, _, _, _, modToken := volunteers(t, "auth_story")
-	prefix := uniquePrefix("auth_story2")
-	db := database.DBConn
-	author := CreateTestUser(t, prefix+"_author", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, author, groupID, utils.ROLE_MEMBER)
-	storyID := CreateTestStory(t, author, "A sofa "+prefix, "It found a home", true, true)
-
-	edit := func(headline string) int {
-		req := httptest.NewRequest("PATCH", "/api/story?jwt="+modToken, bytes.NewBufferString(fmt.Sprintf(`{"id":%d,"headline":"%s"}`, storyID, headline)))
-		req.Header.Set("Content-Type", "application/json")
-		resp, _ := getApp().Test(req, 60000)
-		return resp.StatusCode
-	}
-	assert.Equal(t, 200, edit("Edited once"), "a member's story")
-	db.Exec("UPDATE memberships SET collection = 'Pending' WHERE userid = ? AND groupid = ?", author, groupID)
-	assert.Equal(t, 403, edit("Edited twice"), "somebody waiting to join")
-}
-
-func TestMemberSearchByAddressSkipsSomebodyOnlyAdded(t *testing.T) {
-	groupID, _, _, _, modToken := volunteers(t, "auth_search")
-	prefix := strings.ToLower(uniquePrefix("auth_search2"))
-	person := CreateTestUser(t, prefix+"_person", utils.SYSTEMROLE_USER)
-	database.DBConn.Exec("INSERT INTO users_emails (userid, email) VALUES (?, ?)", person, prefix+"_hidden@example.com")
-
-	memberCall(t, "PUT", modToken, map[string]interface{}{"userid": person, "groupid": groupID})
-
-	search := func() int {
-		url := fmt.Sprintf("/api/memberships?groupid=%d&search=%s&jwt=%s", groupID, prefix+"_hidden", modToken)
-		resp, _ := getApp().Test(httptest.NewRequest("GET", url, nil), 60000)
-		var out struct {
-			Members []map[string]interface{} `json:"members"`
-		}
-		json2.Unmarshal(rsp(resp), &out)
-		return len(out.Members)
-	}
-	assert.Equal(t, 0, search(), "an address is not found on somebody a moderator only added")
-
-	CreateTestMessage(t, person, groupID, prefix+" offer", 55.9533, -3.1883)
-	assert.Equal(t, 1, search(), "once they have used the community, it is")
-}
-
-// --- Merging volunteers' accounts ---
+// --- Merging a moderator's own account ---
 
 func TestModeratorCannotMergeTheirOwnAccountDirectly(t *testing.T) {
 	groupID, _, _, mod, modToken := volunteers(t, "auth_merge_own")
@@ -333,49 +131,6 @@ func TestModeratorCannotMergeTheirOwnAccountDirectly(t *testing.T) {
 	assert.True(t, user.MayMergeAccounts(mod, mod, second), "an offer, which both accounts must agree to, is still allowed")
 }
 
-func TestModeratorCannotMergeAVolunteerWhoOutranksThemSomewhere(t *testing.T) {
-	groupID, _, _, mod, modToken := volunteers(t, "auth_merge_vol")
-	prefix := uniquePrefix("auth_merge_vol2")
-	elsewhere := CreateTestGroup(t, prefix+"_h")
-	volunteer := CreateTestUser(t, prefix+"_volunteer", utils.SYSTEMROLE_MODERATOR)
-	other := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, volunteer, groupID, utils.ROLE_MEMBER)
-	CreateTestMembership(t, volunteer, elsewhere, utils.ROLE_OWNER)
-	CreateTestMembership(t, other, groupID, utils.ROLE_MEMBER)
-
-	status, body := directMerge(t, modToken, volunteer, other)
-	assert.Equal(t, 403, status, "an Owner of a community the moderator does not run")
-	assert.Contains(t, body, "merge offer")
-	status, _ = directMerge(t, modToken, other, volunteer)
-	assert.Equal(t, 403, status)
-	assert.True(t, userExists(volunteer) && userExists(other))
-
-	// A moderator of the same community as the volunteer's role may.
-	CreateTestMembership(t, mod, elsewhere, utils.ROLE_OWNER)
-	status, _ = directMerge(t, modToken, volunteer, other)
-	assert.Equal(t, 200, status, "an Owner there too")
-}
-
-// Only an Owner may make somebody a volunteer, so only an Owner may merge a volunteer with somebody who is not one.
-func TestMergingAVolunteerWithAMemberIsForAnOwner(t *testing.T) {
-	groupID, _, ownerToken, _, modToken := volunteers(t, "auth_merge_role")
-	prefix := uniquePrefix("auth_merge_role2")
-	colleague := CreateTestUser(t, prefix+"_colleague", utils.SYSTEMROLE_MODERATOR)
-	member := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
-	CreateTestMembership(t, colleague, groupID, utils.ROLE_MODERATOR)
-	CreateTestMembership(t, member, groupID, utils.ROLE_MEMBER)
-
-	status, body := directMerge(t, modToken, colleague, member)
-	assert.Equal(t, 403, status, "the member would become a moderator")
-	assert.Contains(t, body, "merge offer")
-	status, _ = directMerge(t, modToken, member, colleague)
-	assert.Equal(t, 403, status, "whichever account is kept")
-	assert.True(t, userExists(colleague) && userExists(member))
-
-	status, _ = directMerge(t, ownerToken, member, colleague)
-	assert.Equal(t, 200, status, "an owner of that community may")
-}
-
 func TestModeratorMayStillMergeTwoMembers(t *testing.T) {
 	groupID, _, _, _, modToken := volunteers(t, "auth_merge_members")
 	prefix := uniquePrefix("auth_merge_members2")
@@ -389,10 +144,12 @@ func TestModeratorMayStillMergeTwoMembers(t *testing.T) {
 }
 
 func TestCombiningAnOfferFollowsTheDirectMergeRule(t *testing.T) {
-	id, _, a, b, _, token := referredOffer(t, "auth_offer_combine")
-	elsewhere := CreateTestGroup(t, uniquePrefix("auth_offer_combine_h"))
-	CreateTestMembership(t, b, elsewhere, utils.ROLE_OWNER)
-	database.DBConn.Exec("UPDATE users SET systemrole = ? WHERE id = ?", utils.SYSTEMROLE_MODERATOR, b)
+	id, _, a, b, mod, token := referredOffer(t, "auth_offer_combine")
+	// The second account is the moderator's own.
+	db := database.DBConn
+	db.Exec("UPDATE merges SET user2 = ?, keepuser = ? WHERE id = ?", mod, mod, id)
+	db.Exec("DELETE FROM users_related WHERE user1 = LEAST(?, ?) AND user2 = GREATEST(?, ?)", a, b, a, b)
+	db.Exec("INSERT INTO users_related (user1, user2, notified) VALUES (LEAST(?, ?), GREATEST(?, ?), 0)", a, mod, a, mod)
 
 	resp, _ := getApp().Test(httptest.NewRequest("GET", "/api/memberships?collection=Related&jwt="+token, nil), 60000)
 	var pairs []map[string]interface{}
@@ -408,7 +165,7 @@ func TestCombiningAnOfferFollowsTheDirectMergeRule(t *testing.T) {
 
 	status, said := decide(t, id, token, "Approve")
 	assert.Equal(t, 403, status, said)
-	assert.True(t, userExists(a) && userExists(b))
+	assert.True(t, userExists(a) && userExists(mod))
 
 	status, _ = decide(t, id, token, "Decline")
 	assert.Equal(t, 200, status, "keeping them apart is still the volunteer's call")
