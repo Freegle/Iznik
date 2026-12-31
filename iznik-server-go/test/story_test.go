@@ -904,3 +904,29 @@ func TestStorySingleUnchanged(t *testing.T) {
 	resp, _ = getApp().Test(httptest.NewRequest("GET", "/api/story/"+fmt.Sprint(hidden), nil))
 	assert.Equal(t, 404, resp.StatusCode)
 }
+
+func TestStoryMultipleRepeatedIDOnce(t *testing.T) {
+	prefix := uniquePrefix("storymrep")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	a := createTestStory(t, userID)
+	b := createTestStory(t, userID)
+	c := createTestStory(t, userID)
+
+	status, stories := getStories(t, []uint64{a, b, a, c, b}, "")
+	assert.Equal(t, 200, status)
+	assert.Equal(t, 3, len(stories))
+	if len(stories) == 3 {
+		assert.Equal(t, a, stories[0].ID)
+		assert.Equal(t, b, stories[1].ID)
+		assert.Equal(t, c, stories[2].ID)
+	}
+}
+
+func TestStorySingleMalformedIDNotFound(t *testing.T) {
+	prefix := uniquePrefix("storymalf")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	a := createTestStory(t, userID)
+
+	resp, _ := getApp().Test(httptest.NewRequest("GET", "/api/story/"+fmt.Sprint(a)+"abc", nil))
+	assert.Equal(t, 404, resp.StatusCode)
+}

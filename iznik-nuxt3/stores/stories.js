@@ -74,10 +74,14 @@ export const useStoryStore = defineStore('story', {
           const done = (async () => {
             let stories
 
-            try {
-              stories = await api(this.config).stories.fetchMultiplev2(chunk)
-            } catch {
-              // Fall back to one request each, below.
+            // A single id has no comma, so the API would answer with one story rather than a list:
+            // ask for it on its own, below.
+            if (chunk.length > 1) {
+              try {
+                stories = await api(this.config).stories.fetchMultiplev2(chunk)
+              } catch {
+                // Fall back to one request each, below.
+              }
             }
 
             if (Array.isArray(stories)) {
@@ -89,8 +93,8 @@ export const useStoryStore = defineStore('story', {
                 }
               }
             } else {
-              // An API without the list form answers with one story, or an error. Ask for each
-              // one on its own, as fetch() would.
+              // One id, an API without the list form, or an error. Ask for each one on its own, as
+              // fetch() would.
               await Promise.all(
                 chunk.map(async (id) => {
                   try {

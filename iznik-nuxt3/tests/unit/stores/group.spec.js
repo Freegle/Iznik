@@ -77,6 +77,23 @@ describe('group store', () => {
       expect(mockFetchBatch).toHaveBeenLastCalledWith([101, 102, 103, 104, 105])
     })
 
+    it('stores the community when one id gets a single object back', async () => {
+      const store = useGroupStore()
+      store.init({})
+      store.list[7] = { id: 7, nameshort: 'Summary' }
+      mockFetchBatch.mockResolvedValue({
+        id: 7,
+        nameshort: 'Full',
+        tagline: 'A tagline',
+        settings: {},
+      })
+
+      await store.fetchBatch([7])
+
+      expect(mockFetchBatch).toHaveBeenCalledWith([7])
+      expect(store.list[7].tagline).toBe('A tagline')
+    })
+
     it('fetches multiple groups in one call and stores them', async () => {
       const store = useGroupStore()
       store.init({})

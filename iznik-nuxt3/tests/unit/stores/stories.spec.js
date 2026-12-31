@@ -381,6 +381,14 @@ describe('story store', () => {
       expect(story.id).toBe(2)
     })
 
+    it('asks for a chunk of one story with a single request', async () => {
+      await store.fetchMultiple([5])
+
+      expect(mockFetchMultiplev2).not.toHaveBeenCalled()
+      expect(mockFetchv2).toHaveBeenCalledTimes(1)
+      expect(store.list[5].id).toBe(5)
+    })
+
     it('fetches each story on its own when the call fails', async () => {
       mockFetchMultiplev2.mockRejectedValue(new Error('Old API'))
       await store.fetchMultiple([1, 2])
