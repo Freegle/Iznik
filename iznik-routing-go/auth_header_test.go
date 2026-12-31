@@ -8,11 +8,12 @@ import (
 )
 
 // ModTools sends the session token in the Authorization header, so a browser on another origin
-// must be told in the preflight that it may send it, and the /v1 routes must accept it there.
+// must be told in the preflight that it may send it, and the routes it uses must accept it there.
 func TestTokenInAuthorizationHeader(t *testing.T) {
+	withSpatialAccess(t, func(_, _ uint64) (accessResult, error) { return accessModerator, nil })
 	app := newExternalApp(t)
 
-	pre := httptest.NewRequest("OPTIONS", "/v1/isochrone", nil)
+	pre := httptest.NewRequest("OPTIONS", fairnessPath, nil)
 	pre.Header.Set("Origin", "https://modtools.example.com")
 	pre.Header.Set("Access-Control-Request-Method", "GET")
 	pre.Header.Set("Access-Control-Request-Headers", "authorization")
@@ -29,7 +30,7 @@ func TestTokenInAuthorizationHeader(t *testing.T) {
 
 	tok := makeJWT(t, "12345", "67890")
 	for _, value := range []string{tok, `"` + tok + `"`} {
-		req := httptest.NewRequest("GET", "/v1/isochrone?lat=51.4545&lng=-2.5879&minutes=5", nil)
+		req := httptest.NewRequest("GET", fairnessPath, nil)
 		req.Header.Set("Authorization", value)
 		resp, err := app.Test(req, 30000)
 		if err != nil {
