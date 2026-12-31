@@ -14,8 +14,6 @@ import (
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	stripe "github.com/stripe/stripe-go/v82"
-	stripecustomer "github.com/stripe/stripe-go/v82/customer"
-	stripeevent "github.com/stripe/stripe-go/v82/event"
 	"github.com/stripe/stripe-go/v82/webhook"
 )
 
@@ -79,12 +77,9 @@ func trustedStripeEvent(body []byte, header string) (event *stripe.Event, testMo
 		return nil, false, fiber.StatusInternalServerError
 	}
 
-	// A client with its own key, not stripe.Key under stripeMu: donors' payments wait for that lock.
 	var ev *stripe.Event
 	var err error
-	if !withProviderCheck(func() {
-		ev, err = stripeevent.Client{B: stripe.GetBackend(stripe.APIBackend), Key: key}.Get(posted.ID, nil)
-	}) {
+	if !withProviderCheck(func() { ev, err = webhookEvent(key, posted.ID) }) {
 		err = errors.New("too many notifications are being checked")
 	}
 
@@ -272,11 +267,7 @@ func matchDonorUser(charge *stripe.Charge) (uint64, string, string) {
 
 		key := getStripeKey(false)
 		if key != "" {
-			stripeMu.Lock()
-			stripe.Key = key
-			cust, err := stripecustomer.Get(charge.Customer.ID, nil)
-			stripeMu.Unlock()
-
+			cust, err := webhookCustomer(key, charge.Customer.ID)
 			if err == nil && cust != nil {
 				// Try customer metadata UID.
 				if uidStr, ok := cust.Metadata["uid"]; ok && uidStr != "" {

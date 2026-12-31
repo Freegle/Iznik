@@ -29,26 +29,35 @@ func fakeStripeEvent(t *testing.T) {
 	})
 }
 
-// A donor's payment holds stripeMu while it talks to Stripe. Looking up an event neither waits for that
-// nor makes a donor wait.
-func TestStripeEventLookupDoesNotTakeThePaymentLock(t *testing.T) {
+// A donor's payment holds stripeMu while it talks to Stripe. What the webhooks look up neither waits for
+// that nor makes a donor wait.
+func TestWebhookLookupsDoNotTakeThePaymentLock(t *testing.T) {
 	fakeStripeEvent(t)
 	stripeMu.Lock()
 	defer stripeMu.Unlock()
 
-	done := make(chan int, 1)
-	go func() {
-		_, _, status := trustedStripeEvent([]byte(`{"id":"evt_1","type":"charge.succeeded"}`), "")
-		done <- status
-	}()
-
-	select {
-	case status := <-done:
-		if status != 0 {
-			t.Fatalf("the event should be accepted, got status %d", status)
+	lookups := map[string]func() error{
+		"event": func() error { _, err := webhookEvent("sk_test_not_real", "evt_1"); return err },
+		"customer": func() error {
+			_, err := webhookCustomer("sk_test_not_real", "cus_1")
+			return err
+		},
+		"payment": func() error {
+			_, err := webhookPaymentIntent("sk_test_not_real", "pi_1")
+			return err
+		},
+	}
+	for name, lookup := range lookups {
+		done := make(chan error, 1)
+		go func() { done <- lookup() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the lookup waited for the payment lock", name)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the lookup waited for the payment lock")
 	}
 }
 

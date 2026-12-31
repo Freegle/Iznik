@@ -15,8 +15,6 @@ import (
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/getsentry/sentry-go"
 	"github.com/gofiber/fiber/v2"
-	stripe "github.com/stripe/stripe-go/v82"
-	"github.com/stripe/stripe-go/v82/paymentintent"
 )
 
 // PayPalIPN handles PayPal Instant Payment Notification callbacks.
@@ -69,12 +67,8 @@ func PayPalIPN(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not check with PayPal"})
 	}
 	if answer != "VERIFIED" {
-		log.Printf("[PayPalIPN] ERROR Not confirmed by PayPal (%.20q), not recorded: txn_id=%.60q", answer, txnID)
-		// One message for all of them, so that Sentry keeps them in one issue.
-		sentry.WithScope(func(scope *sentry.Scope) {
-			scope.SetExtra("txn_id", fmt.Sprintf("%.60s", txnID))
-			sentry.CaptureMessage("PayPal IPN not confirmed by PayPal, not recorded")
-		})
+		log.Printf("[PayPalIPN] PayPal answered %.20q", answer)
+		payPalNotRecorded("PayPal IPN not confirmed by PayPal, not recorded", txnID)
 		return c.SendStatus(fiber.StatusOK)
 	}
 
@@ -82,7 +76,7 @@ func PayPalIPN(c *fiber.Ctx) error {
 	if receiver := strings.TrimSpace(os.Getenv("PAYPAL_RECEIVER_EMAIL")); receiver != "" &&
 		!strings.EqualFold(strings.TrimSpace(c.FormValue("receiver_email")), receiver) &&
 		!strings.EqualFold(strings.TrimSpace(c.FormValue("business")), receiver) {
-		log.Printf("[PayPalIPN] txn_id=%s was paid to another account, ignoring", txnID)
+		payPalNotRecorded("PayPal IPN for a payment to another account, not recorded", txnID)
 		return c.SendStatus(fiber.StatusOK)
 	}
 
@@ -119,11 +113,7 @@ func PayPalIPN(c *fiber.Ctx) error {
 
 			key := getStripeKey(false)
 			if key != "" {
-				stripeMu.Lock()
-				stripe.Key = key
-				pi, err := paymentintent.Get(match, nil)
-				stripeMu.Unlock()
-
+				pi, err := webhookPaymentIntent(key, match)
 				if err == nil && pi != nil && pi.Metadata != nil {
 					if uidStr, ok := pi.Metadata["uid"]; ok && uidStr != "" {
 						var uid uint64
@@ -201,6 +191,16 @@ func PayPalIPN(c *fiber.Ctx) error {
 	// here would just duplicate it. See DonationThankPrepService.
 
 	return c.SendStatus(fiber.StatusOK)
+}
+
+// payPalNotRecorded reports a notification that is answered 200 but not stored, so that a genuine one can
+// be added by hand. The message is the same for each, which keeps them in one Sentry issue.
+func payPalNotRecorded(why, txnID string) {
+	log.Printf("[PayPalIPN] ERROR %s: txn_id=%.60q", why, txnID)
+	sentry.WithScope(func(scope *sentry.Scope) {
+		scope.SetExtra("txn_id", fmt.Sprintf("%.60s", txnID))
+		sentry.CaptureMessage(why)
+	})
 }
 
 // payPalVerifyURL is where a notification is sent back to be confirmed. PAYPAL_IPN_VERIFY_URL

@@ -62,7 +62,8 @@ Every PayPal IPN is sent back to PayPal, byte for byte after `cmd=_notify-valida
 anything is stored. `VERIFIED` carries on. `INVALID` is answered 200, stored nowhere, and logged as
 an error with the `txn_id` (and sent to Sentry) so that a genuine one can be added by hand. When
 PayPal cannot be reached the handler answers 500 and PayPal resends for up to four days. With
-`PAYPAL_RECEIVER_EMAIL` set, a payment to any other PayPal account is ignored. A payment whose
+`PAYPAL_RECEIVER_EMAIL` set, a payment to any other PayPal account is not stored, and is reported to
+Sentry in the same way. Take the address from `receiver_email` in a recent notification. A payment whose
 `payment_status` is not `Completed` (Pending, for example) is not stored; PayPal sends another IPN
 when it completes. Refunds and reversals (`Refunded`, `Reversed`, `Canceled_Reversal`) are stored
 as before, as a row of their own with the amount PayPal gives, negative for a refund. The
