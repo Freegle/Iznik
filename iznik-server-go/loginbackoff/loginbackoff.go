@@ -45,6 +45,7 @@ const (
 
 type loginFailures struct {
 	count     int
+	first     time.Time
 	last      time.Time
 	notBefore time.Time
 }
@@ -59,6 +60,9 @@ type loginBackoff struct {
 	// count lasts with nothing added to it.
 	waitAfter func(count int, free int) time.Duration
 	forget    time.Duration
+	// fromFirst makes forget run from the first attempt in the count instead of the last, so the
+	// count is a fixed window rather than one that each attempt keeps open.
+	fromFirst bool
 }
 
 func newLoginBackoff() *loginBackoff {
@@ -85,6 +89,7 @@ func newMailSends() *loginBackoff {
 		return 0
 	}
 	b.forget = mailSendsWindow
+	b.fromFirst = true
 	return b
 }
 
@@ -145,7 +150,7 @@ func (b *loginBackoff) wait(key string) time.Duration {
 	if !ok {
 		return 0
 	}
-	if now.Sub(f.last) >= b.forget {
+	if b.expired(f, now) {
 		delete(b.keys, key)
 		return 0
 	}
@@ -166,16 +171,16 @@ func (b *loginBackoff) fail(key string, free int) {
 	defer b.mu.Unlock()
 
 	f, ok := b.keys[key]
-	if ok && now.Sub(f.last) >= b.forget {
+	if ok && b.expired(f, now) {
 		f.count = 0
 	}
 	if !ok {
 		if len(b.keys) >= b.maxKeys && now.Sub(b.lastSweep) >= time.Minute {
-			// Drop counts nobody has added to for an hour. At most one scan a minute, so a full
+			// Drop counts that have run their course. At most one scan a minute, so a full
 			// table cannot make every new key pay for a walk under the lock.
 			b.lastSweep = now
 			for k, old := range b.keys {
-				if now.Sub(old.last) >= b.forget {
+				if b.expired(old, now) {
 					delete(b.keys, k)
 				}
 			}
@@ -197,9 +202,28 @@ func (b *loginBackoff) fail(key string, free int) {
 		f = &loginFailures{}
 		b.keys[key] = f
 	}
+	if f.count == 0 {
+		f.first = now
+	}
 	f.count++
 	f.last = now
-	f.notBefore = now.Add(b.waitAfter(f.count, free))
+	if b.fromFirst {
+		f.notBefore = time.Time{}
+		if b.waitAfter(f.count, free) > 0 {
+			f.notBefore = f.first.Add(b.forget)
+		}
+	} else {
+		f.notBefore = now.Add(b.waitAfter(f.count, free))
+	}
+}
+
+// expired says whether f's count has run its course and should be forgotten.
+func (b *loginBackoff) expired(f *loginFailures, now time.Time) bool {
+	from := f.last
+	if b.fromFirst {
+		from = f.first
+	}
+	return now.Sub(from) >= b.forget
 }
 
 // clear forgets key, after a successful login.
