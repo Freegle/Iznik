@@ -2,7 +2,9 @@ package donations
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
+	"net/http"
 	"os"
 	"strconv"
 	"time"
@@ -12,41 +14,74 @@ import (
 	"github.com/gofiber/fiber/v2"
 	stripe "github.com/stripe/stripe-go/v82"
 	stripecustomer "github.com/stripe/stripe-go/v82/customer"
+	stripeevent "github.com/stripe/stripe-go/v82/event"
 	"github.com/stripe/stripe-go/v82/webhook"
 )
 
-// stripeWebhookSecrets returns the signing secrets of the Stripe webhook endpoints, live then test.
-// Each endpoint in the Stripe dashboard has its own secret.
-func stripeWebhookSecrets() []string {
-	var secrets []string
+// stripeWebhookSecrets returns the signing secrets of the Stripe webhook endpoints, keyed by the
+// setting's name. Each endpoint in the Stripe dashboard has its own secret.
+func stripeWebhookSecrets() map[string]string {
+	secrets := map[string]string{}
 
 	for _, name := range []string{"STRIPE_WEBHOOK_SECRET", "STRIPE_WEBHOOK_SECRET_TEST"} {
 		if v := os.Getenv(name); v != "" {
-			secrets = append(secrets, v)
+			secrets[name] = v
 		}
 	}
 
 	return secrets
 }
 
-// stripeSignatureValid checks the Stripe-Signature header against the body. When no signing secret is
-// configured it accepts the request, so the webhook works as it always has until a secret is set. When one
-// is configured, a missing, wrong or stale signature is refused.
-func stripeSignatureValid(body []byte, header string) bool {
-	secrets := stripeWebhookSecrets()
-
-	if len(secrets) == 0 {
-		return true
-	}
-
-	for _, secret := range secrets {
-		if _, err := webhook.ConstructEventWithOptions(body, header, secret,
-			webhook.ConstructEventOptions{IgnoreAPIVersionMismatch: true}); err == nil {
-			return true
+// trustedStripeEvent works out which event to act on. With a signing secret configured, only an event
+// with a valid Stripe-Signature is accepted, and testMode says it was signed with the test endpoint's
+// secret. With none configured, the posted body is not trusted: the event is fetched from Stripe by its
+// id with our own key, and that copy is used. It returns an HTTP status when the event is not to be used.
+func trustedStripeEvent(body []byte, header string) (event *stripe.Event, testMode bool, status int) {
+	if secrets := stripeWebhookSecrets(); len(secrets) > 0 {
+		for name, secret := range secrets {
+			ev, err := webhook.ConstructEventWithOptions(body, header, secret,
+				webhook.ConstructEventOptions{IgnoreAPIVersionMismatch: true})
+			if err == nil {
+				return &ev, name == "STRIPE_WEBHOOK_SECRET_TEST", 0
+			}
 		}
+
+		log.Printf("[StripeIPN] Refused: missing or invalid signature")
+		return nil, false, fiber.StatusBadRequest
 	}
 
-	return false
+	var posted struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &posted); err != nil || posted.ID == "" {
+		log.Printf("[StripeIPN] Invalid payload: %v", err)
+		return nil, false, fiber.StatusBadRequest
+	}
+
+	key := getStripeKey(false)
+	if key == "" {
+		log.Printf("[StripeIPN] No signing secret and no Stripe key, so event %s cannot be checked", posted.ID)
+		return nil, false, fiber.StatusInternalServerError
+	}
+
+	stripeMu.Lock()
+	stripe.Key = key
+	ev, err := stripeevent.Get(posted.ID, nil)
+	stripeMu.Unlock()
+
+	if err != nil {
+		var se *stripe.Error
+		if errors.As(err, &se) && se.HTTPStatusCode == http.StatusNotFound {
+			log.Printf("[StripeIPN] Refused: Stripe does not know event %s", posted.ID)
+			return nil, false, fiber.StatusBadRequest
+		}
+
+		// Stripe retries anything that is not a 2xx, so the event comes back once Stripe answers.
+		log.Printf("[StripeIPN] Could not fetch event %s from Stripe: %v", posted.ID, err)
+		return nil, false, fiber.StatusInternalServerError
+	}
+
+	return ev, false, 0
 }
 
 // MANUAL_THANKS is the minimum one-off donation amount (GBP) that triggers a thank-you request.
@@ -68,24 +103,22 @@ func StripeIPN(c *fiber.Ctx) error {
 	body := c.Body()
 	log.Printf("[StripeIPN] Received webhook, body length %d", len(body))
 
-	// With a signing secret configured, only an event Stripe signed is acted on.
-	if !stripeSignatureValid(body, c.Get("Stripe-Signature")) {
-		log.Printf("[StripeIPN] Refused: missing or invalid signature")
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid signature"})
+	event, testMode, status := trustedStripeEvent(body, c.Get("Stripe-Signature"))
+	if status != 0 {
+		return c.Status(status).JSON(fiber.Map{"error": "Event not accepted"})
 	}
 
-	// Parse the event JSON.
-	var event stripe.Event
-	if err := json.Unmarshal(body, &event); err != nil {
-		log.Printf("[StripeIPN] Invalid payload: %v", err)
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid payload"})
-	}
+	log.Printf("[StripeIPN] Event type: %s, ID: %s, livemode: %v", event.Type, event.ID, event.Livemode)
 
-	log.Printf("[StripeIPN] Event type: %s, ID: %s", event.Type, event.ID)
+	// A test-mode charge is not money. Only a set-up holding the test endpoint's secret records one.
+	if !event.Livemode && !testMode {
+		log.Printf("[StripeIPN] Ignoring test-mode event %s", event.ID)
+		return c.SendStatus(fiber.StatusOK)
+	}
 
 	switch event.Type {
 	case "charge.succeeded":
-		return handleChargeSucceeded(c, &event)
+		return handleChargeSucceeded(c, event)
 	default:
 		log.Printf("[StripeIPN] Ignoring event type: %s", event.Type)
 		return c.SendStatus(fiber.StatusOK)

@@ -388,6 +388,7 @@ func TestConvertToStoryReturnsItsOwnNewId(t *testing.T) {
 // replaced with a trailing SELECT the second call would sometimes return the first row's id,
 // making idA == idB or amtB == £25.00 instead of £10.00.
 func TestStripeIPNInsertsDonationWithCorrectId(t *testing.T) {
+	useFakeStripe(t)
 	prefix := uniquePrefix("stripe-ipn-ownid")
 	db := database.DBConn
 
@@ -414,10 +415,12 @@ func TestStripeIPNInsertsDonationWithCorrectId(t *testing.T) {
 			`{"id":%q,"amount":%d,"payment_method_details":{"type":"card"},"description":"Test donation","billing_details":{"email":%q,"name":"Test Donor"},"metadata":{}}`,
 			chargeID, amountPence, email,
 		)
-		return []byte(fmt.Sprintf(
-			`{"type":"charge.succeeded","id":"evt_%s","data":{"object":%s}}`,
+		body := []byte(fmt.Sprintf(
+			`{"type":"charge.succeeded","id":"evt_%s","livemode":true,"data":{"object":%s}}`,
 			chargeID, chargeJSON,
 		))
+		registerStripeEvent(body)
+		return body
 	}
 
 	fire := func(chargeID string, amountPence int64) uint64 {

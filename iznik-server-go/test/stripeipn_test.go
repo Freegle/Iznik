@@ -20,6 +20,7 @@ func makeChargeEvent(chargeID string, amountPence int64, metadata map[string]str
 	event := fmt.Sprintf(`{
 		"id": "evt_test_%s",
 		"type": "charge.succeeded",
+		"livemode": true,
 		"data": {
 			"object": {
 				"id": "%s",
@@ -33,10 +34,12 @@ func makeChargeEvent(chargeID string, amountPence int64, metadata map[string]str
 		}
 	}`, chargeID, chargeID, amountPence, description, string(metaJSON), billingEmail)
 
+	registerStripeEvent([]byte(event))
 	return []byte(event)
 }
 
 func TestStripeIPN_ChargeSucceeded(t *testing.T) {
+	useFakeStripe(t)
 	prefix := uniquePrefix("stripein")
 	db := database.DBConn
 
@@ -75,6 +78,7 @@ func TestStripeIPN_ChargeSucceeded(t *testing.T) {
 }
 
 func TestStripeIPN_MatchByBillingEmail(t *testing.T) {
+	useFakeStripe(t)
 	prefix := uniquePrefix("stripemail")
 	db := database.DBConn
 
@@ -100,6 +104,7 @@ func TestStripeIPN_MatchByBillingEmail(t *testing.T) {
 }
 
 func TestStripeIPN_UnmatchedUser(t *testing.T) {
+	useFakeStripe(t)
 	prefix := uniquePrefix("stripeunk")
 	db := database.DBConn
 
@@ -126,12 +131,14 @@ func TestStripeIPN_UnmatchedUser(t *testing.T) {
 }
 
 func TestStripeIPN_PayPalIgnored(t *testing.T) {
+	useFakeStripe(t)
 	db := database.DBConn
 
 	// PayPal charges through Stripe should be ignored.
 	body := []byte(`{
 		"id": "evt_test_paypal",
 		"type": "charge.succeeded",
+		"livemode": true,
 		"data": {
 			"object": {
 				"id": "ch_test_paypal_ignore",
@@ -144,6 +151,7 @@ func TestStripeIPN_PayPalIgnored(t *testing.T) {
 			}
 		}
 	}`)
+	registerStripeEvent(body)
 
 	req := httptest.NewRequest("POST", "/api/stripeipn", bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -157,6 +165,7 @@ func TestStripeIPN_PayPalIgnored(t *testing.T) {
 }
 
 func TestStripeIPN_ZeroAmount(t *testing.T) {
+	useFakeStripe(t)
 	db := database.DBConn
 
 	body := makeChargeEvent("ch_test_zero", 0, map[string]string{}, "test@test.com", "")
@@ -173,7 +182,9 @@ func TestStripeIPN_ZeroAmount(t *testing.T) {
 }
 
 func TestStripeIPN_UnknownEventType(t *testing.T) {
-	body := []byte(`{"id": "evt_test_unknown", "type": "payment_intent.created", "data": {"object": {}}}`)
+	useFakeStripe(t)
+	body := []byte(`{"id": "evt_test_unknown", "type": "payment_intent.created", "livemode": true, "data": {"object": {}}}`)
+	registerStripeEvent(body)
 
 	req := httptest.NewRequest("POST", "/api/stripeipn", bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -183,6 +194,7 @@ func TestStripeIPN_UnknownEventType(t *testing.T) {
 }
 
 func TestStripeIPN_InvalidPayload(t *testing.T) {
+	useFakeStripe(t)
 	req := httptest.NewRequest("POST", "/api/stripeipn", bytes.NewBufferString("not json"))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req)
@@ -191,6 +203,7 @@ func TestStripeIPN_InvalidPayload(t *testing.T) {
 }
 
 func TestStripeIPN_RecurringFirstDonation(t *testing.T) {
+	useFakeStripe(t)
 	prefix := uniquePrefix("striperecur")
 	db := database.DBConn
 
@@ -223,6 +236,7 @@ func TestStripeIPN_RecurringFirstDonation(t *testing.T) {
 }
 
 func TestStripeIPN_GiftAidNotification(t *testing.T) {
+	useFakeStripe(t)
 	prefix := uniquePrefix("stripegift")
 	db := database.DBConn
 
@@ -250,6 +264,7 @@ func TestStripeIPN_GiftAidNotification(t *testing.T) {
 // TestStripeIPN_MatchByPriorDonation: a billing email not registered on any
 // account, but a prior donation from the same Payer is linked to a valid user.
 func TestStripeIPN_MatchByPriorDonation(t *testing.T) {
+	useFakeStripe(t)
 	prefix := uniquePrefix("stripeprior")
 	db := database.DBConn
 
@@ -282,6 +297,7 @@ func TestStripeIPN_MatchByPriorDonation(t *testing.T) {
 // TestStripeIPN_MatchByCanon: billing email differs from the registered address
 // only by canonicalisation; must still match (V1 parity).
 func TestStripeIPN_MatchByCanon(t *testing.T) {
+	useFakeStripe(t)
 	prefix := uniquePrefix("stripecanon")
 	db := database.DBConn
 
@@ -322,6 +338,7 @@ func TestStripeIPN_MatchByCanon(t *testing.T) {
 // the deleted 'All' record was found and its period suppressed the notification — a
 // silent regression for donors who had previously opted in but later withdrew.
 func TestStripeIPN_GiftAid_SoftDeletedDeclarationGetsNotification(t *testing.T) {
+	useFakeStripe(t)
 	prefix := uniquePrefix("stripegadel")
 	db := database.DBConn
 
@@ -358,6 +375,7 @@ func TestStripeIPN_GiftAid_SoftDeletedDeclarationGetsNotification(t *testing.T) 
 // donor with a live (non-deleted) giftaid declaration with period != PERIOD_THIS
 // does NOT receive a GiftAid notification — their agreement is still valid.
 func TestStripeIPN_GiftAid_LiveDeclarationSuppressesNotification(t *testing.T) {
+	useFakeStripe(t)
 	prefix := uniquePrefix("stripegalive")
 	db := database.DBConn
 
@@ -391,6 +409,7 @@ func TestStripeIPN_GiftAid_LiveDeclarationSuppressesNotification(t *testing.T) {
 // charges) produce no database error, even though users_notifications has no
 // UNIQUE constraint on (touser, type) and a second row is silently inserted.
 func TestStripeIPN_GiftAid_DuplicateInsertNoError(t *testing.T) {
+	useFakeStripe(t)
 	prefix := uniquePrefix("stripegadup")
 	db := database.DBConn
 
@@ -436,9 +455,10 @@ func postStripeEvent(t *testing.T, body []byte, signature string) int {
 
 // A webhook that records money must only act on events Stripe sent. When a signing secret is
 // configured, an event with no Stripe-Signature header is refused and records nothing, even when it is
-// well formed and names a real member's address. With no secret configured the webhook accepts events
-// as before, so production keeps working until the secret is set.
+// well formed and names a real member's address. With no secret configured the event is fetched from
+// Stripe instead (see the NoSecret tests below).
 func TestStripeIPN_UnsignedEventIsRefused(t *testing.T) {
+	useFakeStripe(t)
 	t.Setenv("STRIPE_WEBHOOK_SECRET", "whsec_test_secret_not_real")
 	prefix := uniquePrefix("stripeunsigned")
 	db := database.DBConn
@@ -460,6 +480,7 @@ func TestStripeIPN_UnsignedEventIsRefused(t *testing.T) {
 }
 
 func TestStripeIPN_SignedEventIsAcceptedWhenSecretIsSet(t *testing.T) {
+	useFakeStripe(t)
 	secret := "whsec_test_secret_not_real"
 	t.Setenv("STRIPE_WEBHOOK_SECRET", secret)
 	prefix := uniquePrefix("stripesigned")
@@ -489,6 +510,7 @@ func TestStripeIPN_SignedEventIsAcceptedWhenSecretIsSet(t *testing.T) {
 // is acknowledged with a 200, not inserted again, so the second delivery does not fail on the
 // unique TransactionID and keep Stripe retrying.
 func TestStripeIPN_RedeliveredChargeIsAcknowledgedOnce(t *testing.T) {
+	useFakeStripe(t)
 	prefix := uniquePrefix("stripedup")
 	db := database.DBConn
 
@@ -510,4 +532,95 @@ func TestStripeIPN_RedeliveredChargeIsAcknowledgedOnce(t *testing.T) {
 
 	db.Exec("DELETE FROM users_donations WHERE TransactionID = ?", chargeID)
 	db.Exec("DELETE FROM users_notifications WHERE touser = ? AND type = 'GiftAid'", userID)
+}
+
+func stripeRows(chargeID string) int64 {
+	var n int64
+	database.DBConn.Raw("SELECT COUNT(*) FROM users_donations WHERE TransactionID = ?", chargeID).Scan(&n)
+	return n
+}
+
+// With no signing secret, the webhook does not trust what was posted: it fetches the event from
+// Stripe by its id and records Stripe's copy.
+func TestStripeIPN_NoSecretUsesStripesCopyOfTheEvent(t *testing.T) {
+	stripeAPI := useFakeStripe(t)
+	prefix := uniquePrefix("stripefetch")
+
+	chargeID := "ch_fetch_" + prefix
+	genuine := makeChargeEvent(chargeID, 1000, map[string]string{}, prefix+"@example.com", "One-time donation")
+	// The same event id posted with a different amount.
+	posted := bytes.Replace(genuine, []byte(`"amount": 1000`), []byte(`"amount": 50000`), 1)
+
+	assert.Equal(t, 200, postStripeEvent(t, posted, ""))
+	assert.Equal(t, []string{"evt_test_" + chargeID}, stripeAPI.eventGets())
+
+	var amount float64
+	database.DBConn.Raw("SELECT GrossAmount FROM users_donations WHERE TransactionID = ?", chargeID).Scan(&amount)
+	assert.Equal(t, 10.0, amount, "the amount comes from Stripe's copy")
+
+	database.DBConn.Exec("DELETE FROM users_donations WHERE TransactionID = ?", chargeID)
+}
+
+func TestStripeIPN_NoSecretRefusesAnEventStripeDoesNotKnow(t *testing.T) {
+	useFakeStripe(t)
+	prefix := uniquePrefix("stripeunknown")
+
+	chargeID := "ch_unknown_" + prefix
+	body := []byte(fmt.Sprintf(`{"id":"evt_unknown_%s","type":"charge.succeeded","livemode":true,
+		"data":{"object":{"id":"%s","amount":50000,"payment_method_details":{"type":"card"},
+		"billing_details":{"email":"%s@example.com"}}}}`, prefix, chargeID, prefix))
+
+	assert.Contains(t, []int{400, 401, 403, 404}, postStripeEvent(t, body, ""))
+	assert.Equal(t, int64(0), stripeRows(chargeID))
+}
+
+func TestStripeIPN_NoSecretAndStripeUnreachableAsksForRetry(t *testing.T) {
+	stripeAPI := useFakeStripe(t)
+	stripeAPI.setDown(true)
+	prefix := uniquePrefix("stripedown")
+
+	chargeID := "ch_down_" + prefix
+	body := makeChargeEvent(chargeID, 1000, map[string]string{}, prefix+"@example.com", "One-time donation")
+
+	assert.Equal(t, 500, postStripeEvent(t, body, ""))
+	assert.Equal(t, int64(0), stripeRows(chargeID))
+}
+
+// A test-mode charge is not money. It is recorded only when it came signed with the test endpoint's
+// secret, which only a test set-up holds.
+func TestStripeIPN_TestModeEventsAreNotRecordedAsDonations(t *testing.T) {
+	useFakeStripe(t)
+	liveSecret := "whsec_live_not_real"
+	testSecret := "whsec_test_not_real"
+	t.Setenv("STRIPE_WEBHOOK_SECRET", liveSecret)
+	prefix := uniquePrefix("stripetestmode")
+
+	chargeID := "ch_testmode_" + prefix
+	body := bytes.Replace(makeChargeEvent(chargeID, 1000, map[string]string{}, prefix+"@example.com", ""),
+		[]byte(`"livemode": true`), []byte(`"livemode": false`), 1)
+
+	signed := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: body, Secret: liveSecret})
+	assert.Equal(t, 200, postStripeEvent(t, body, signed.Header))
+	assert.Equal(t, int64(0), stripeRows(chargeID), "a test-mode event is not a donation on live")
+
+	t.Setenv("STRIPE_WEBHOOK_SECRET_TEST", testSecret)
+	signed = webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: body, Secret: testSecret})
+	assert.Equal(t, 200, postStripeEvent(t, body, signed.Header))
+	assert.Equal(t, int64(1), stripeRows(chargeID), "a test set-up records its own test events")
+
+	database.DBConn.Exec("DELETE FROM users_donations WHERE TransactionID = ?", chargeID)
+}
+
+// With no secret the event is fetched with the live key, so a test-mode copy is not recorded either.
+func TestStripeIPN_NoSecretIgnoresTestModeEvents(t *testing.T) {
+	useFakeStripe(t)
+	prefix := uniquePrefix("stripefetchtest")
+
+	chargeID := "ch_fetchtest_" + prefix
+	body := bytes.Replace(makeChargeEvent(chargeID, 1000, map[string]string{}, prefix+"@example.com", ""),
+		[]byte(`"livemode": true`), []byte(`"livemode": false`), 1)
+	registerStripeEvent(body)
+
+	assert.Equal(t, 200, postStripeEvent(t, body, ""))
+	assert.Equal(t, int64(0), stripeRows(chargeID))
 }
