@@ -71,7 +71,12 @@ frontend https_frontend
   # counted by its /64, which is what one home or phone is given.
   # Only track API requests and shortlinks, which reach the API too - static
   # assets don't need rate limiting.
-  http-request track-sc0 src,ipmask(32,64) table per_ip_rates if api_path || api_host || shortlink_host
+  # Pictures are counted apart, below.
+  acl picture path_beg /avatar/ /e/d/i/
+  # A moderator's address is let off for an hour after the API answers them: one ModTools page can make
+  # several hundred requests. The API says so with X-User-Role (see api_server_backend).
+  acl is_privileged src,ipmask(32,64),in_table(moderators)
+  http-request track-sc0 src,ipmask(32,64) table per_ip_rates if api_path || api_host !picture || shortlink_host
 
   # Per-user rate limiting (sc1 - for logged-in users).
   # Uses stick table defined in backend 'per_user_rates'.
@@ -81,7 +86,7 @@ frontend https_frontend
   # Calculate delay based on rate (Lua script).
   # Delays: 0ms at <=10 req/s, scaling to 3000ms at 30+ req/s.
   # Lua will use sc1 (per-user) for logged-in users, sc0 (per-IP) otherwise.
-  http-request lua.rate_check if api_path || api_host || shortlink_host
+  http-request lua.rate_check if api_path !is_privileged || api_host !picture !is_privileged || shortlink_host
 
   # Mark API traffic so http-after-response (which runs on HAProxy-generated
   # responses too, unlike http-response) can scope the CORS header below.
@@ -89,7 +94,6 @@ frontend https_frontend
 
   # Hard reject only at extreme rates (safety valve for broken/malicious clients).
   # Only applies to API requests - static assets are exempt.
-  acl is_privileged var(txn.rate_privileged) -m int gt 0
 
   # Per-user hard limit: 100 req/s per logged-in user (safety valve)
   http-request deny deny_status 429 if { sc1_http_req_rate gt 100 } has_userid api_path !is_privileged
@@ -99,6 +103,11 @@ frontend https_frontend
   http-request deny deny_status 429 if { sc0_http_req_rate gt 200 } api_path !is_privileged
   http-request deny deny_status 429 if { sc0_http_req_rate gt 200 } api_host !is_privileged
   http-request deny deny_status 429 if { sc0_http_req_rate gt 200 } shortlink_host !is_privileged
+
+  # Name pictures and pictures in emails cost the API next to nothing, but a page or an email asks for
+  # dozens at once, and a mail service that fetches them for many members asks for hundreds.
+  http-request track-sc2 src,ipmask(32,64) table per_ip_pictures if api_host picture
+  http-request deny deny_status 429 if api_host picture { sc2_http_req_rate gt 600 }
 
   # The routing server (drive times, catchments) is costly per request. Only
   # ModTools maps use it, and one click there can make 16 calls at once.
@@ -233,19 +242,26 @@ frontend api_server_frontend
   # Rate limit based on IP with graduated delays (sc0 - fallback).
   # Uses shared stick-table in backend 'per_ip_rates' so the per-IP counter
   # is the same whether the client hits :443 or :8192.
-  http-request track-sc0 src,ipmask(32,64) table per_ip_rates
+  acl picture path_beg /avatar/ /e/d/i/
+  # A moderator's address is let off for an hour after the API answers them: one ModTools page can make
+  # several hundred requests. The API says so with X-User-Role (see api_server_backend).
+  acl is_privileged src,ipmask(32,64),in_table(moderators)
+  http-request track-sc0 src,ipmask(32,64) table per_ip_rates if !picture
 
   # Per-user rate limiting (sc1 - for logged-in users).
   # Uses stick table defined in backend 'per_user_rates'.
   http-request track-sc1 var(txn.ukey) table per_user_rates if has_userid
 
-  http-request lua.rate_check
+  http-request lua.rate_check if !picture !is_privileged
 
   # Per-user hard limit: 100 req/s (safety valve)
-  acl is_privileged var(txn.rate_privileged) -m int gt 0
   http-request deny deny_status 429 if { sc1_http_req_rate gt 100 } has_userid !is_privileged
   # Per-IP hard limit: 200 req/s (matches https_frontend so same backend has same ceiling)
   http-request deny deny_status 429 if { sc0_http_req_rate gt 200 } !is_privileged
+
+  # Pictures have their own count, as on :443.
+  http-request track-sc2 src,ipmask(32,64) table per_ip_pictures if picture
+  http-request deny deny_status 429 if picture { sc2_http_req_rate gt 600 }
 
   # CORS on HAProxy-generated errors (see https_frontend for rationale).
   http-after-response set-header Access-Control-Allow-Origin "*" unless { res.hdr(Access-Control-Allow-Origin) -m found }
@@ -273,6 +289,9 @@ backend api_server_backend
   option redispatch
   http-request set-header X-Forwarded-For %[src]
   http-request set-header X-Real-IP %[src]
+
+  # Remember the address of a moderator the API has just answered (is_privileged).
+  http-response track-sc2 src,ipmask(32,64) table moderators if { res.hdr(X-User-Role) -m found }
 
   # Apply graduated delay on response for heavy users.
   http-response lua.rate_delay
@@ -327,6 +346,14 @@ backend per_ip_rates
   stick-table type ipv6 size 100k expire 1m store http_req_rate(1s),conn_cur
 
 # Per-address counts for the routing server and for photo uploads.
+# Pictures: /avatar/ and /e/d/i/.
+backend per_ip_pictures
+  stick-table type ipv6 size 100k expire 1m store http_req_rate(1s)
+
+# Addresses of moderators the API has answered in the last hour.
+backend moderators
+  stick-table type ipv6 size 20k expire 1h store http_req_cnt
+
 backend per_ip_spatial
   stick-table type ipv6 size 100k expire 1m store http_req_rate(1s)
 

@@ -22,7 +22,9 @@ chmod -R a+rX "$W"
 TUS=$(tr -d '\r' < "$ROOT/docker-compose.override.edge.yml" | sed -n 's/^ *command: \(-upload-dir=.*\)/\1/p')
 
 docker network create --subnet $P.0/24 $NET > /dev/null || exit 1
-docker run -d --name $NET-stub --network $NET --ip $STUB nginx:1.27-alpine > /dev/null
+# Stands in for the API: /apiv2/as-a-moderator answers as the API does for somebody signed in as one.
+echo 'server { listen 80; location / { return 404; } location = /apiv2/as-a-moderator { add_header X-User-Role Moderator; return 200 "ok"; } }' > "$W/stub.conf"; chmod a+r "$W/stub.conf"
+docker run -d --name $NET-stub --network $NET --ip $STUB -v "$W/stub.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.27-alpine > /dev/null
 # shellcheck disable=SC2086
 docker run -d --name $NET-tus --network $NET --network-alias tusd tusproject/tusd:v2.4.0 $TUS > /dev/null
 docker run -d --name $NET-web --network $NET --ip $WEB -v "$W/web/nginx.conf:/etc/nginx/nginx.conf:ro" nginx:1.27-alpine > /dev/null
@@ -51,6 +53,21 @@ is "200 photo fetches at once are let through" "$(burst "$F" 200)" 0
 is "and on :8080, where the image cache fetches them" "$(burst "${F/.org\//.org:8080/}" 200)" 0
 is "40 drive time requests at once are let through" "$(burst https://spatial.ilovefreegle.org/ 40)" 0
 is "200 drive time requests at once are not all let through" "$(burst https://spatial.ilovefreegle.org/ 200)" "[1-9]*"
+
+# Pictures have a count of their own: a page or an email asks for dozens, and a mail service for hundreds.
+A=https://api.ilovefreegle.org
+is "300 name pictures at once are let through" "$(burst $A/avatar/Robin.png 300)" 0
+is "300 pictures from emails at once are let through" "$(burst $A/e/d/i/x 300)" 0
+is "300 other API requests at once are not all let through" "$(burst "$A/apiv2/x" 300)" "[1-9]*"
+# One client can ask for thousands over a few connections, faster than separate ones can start.
+is "3,000 pictures from one client are not all let through" "$(curl -skZ --parallel-max 300 -m 30 "${R[@]}" -o /dev/null -w '%{http_code}\n' "$A/avatar/[1-3000].png" 2> /dev/null | grep -c '^429$'; sleep 2)" "[1-9]*"
+seq 1 150 | xargs -P 150 -I{} curl -sk -m 15 "${R[@]}" -o /dev/null $A/avatar/Robin.png & is "150 pictures leave room for 120 other requests" "$(burst "$A/apiv2/x" 120)" 0; wait
+
+# A moderator's page can make several hundred requests. The API says when it has answered one.
+is "a moderator is answered" "$(get $A/apiv2/as-a-moderator)" 200
+is "after that 300 API requests at once from the same address are let through" "$(burst "$A/apiv2/x" 300)" 0
+docker exec $NET-stub sh -c "seq 1 300 | xargs -P 300 -I{} curl -sk -m 15 -o /dev/null -w '%{http_code}\n' --resolve api.ilovefreegle.org:443:$HAP $A/apiv2/x" > "$W/other"
+is "but not from another address" "$(grep -c '^429$' "$W/other")" "[1-9]*"
 
 # Two addresses that give the same member id are counted apart, and an IPv6 address by its /64.
 get "https://api.ilovefreegle.org/api/x?loggedInAs=123" > /dev/null; get https://freegle.in/abc > /dev/null

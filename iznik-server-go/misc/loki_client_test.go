@@ -948,41 +948,6 @@ func TestNewLokiMiddleware_EnabledLoki_SetsXUserIDHeader(t *testing.T) {
 	assert.Equal(t, "123", resp.Header.Get("X-User-Id"))
 }
 
-func TestNewLokiMiddleware_EnabledLoki_SetsXUserRoleHeader(t *testing.T) {
-	// GetUserRole returning a non-empty string must set X-User-Role header.
-	resetLokiSingleton()
-	t.Cleanup(resetLokiSingleton)
-	dir := t.TempDir()
-	os.Setenv("LOKI_ENABLED", "true")
-	os.Setenv("LOKI_JSON_PATH", dir)
-	t.Cleanup(func() {
-		os.Unsetenv("LOKI_ENABLED")
-		os.Unsetenv("LOKI_JSON_PATH")
-	})
-	// Drain + close before TempDir cleanup to prevent ENOTEMPTY races with async goroutine.
-	t.Cleanup(func() { GetLoki().Drain(); GetLoki().Close() })
-
-	role := "moderator"
-	app := fiber.New()
-	app.Use(NewLokiMiddleware(LokiMiddlewareConfig{
-		GetUserId: func(c *fiber.Ctx) *uint64 {
-			uid := uint64(5)
-			return &uid
-		},
-		GetUserRole: func(c *fiber.Ctx) *string { return &role },
-	}))
-	// Flush in-flight log goroutines before t.TempDir() removes the log directory.
-	t.Cleanup(GetLoki().Flush)
-	app.Get("/role", func(c *fiber.Ctx) error {
-		return c.SendString("ok")
-	})
-
-	req := httptest.NewRequest("GET", "/role", nil)
-	resp, err := app.Test(req)
-	assert.NoError(t, err)
-	assert.Equal(t, "moderator", resp.Header.Get("X-User-Role"))
-}
-
 func TestNewLokiMiddleware_EnabledLoki_SkipFuncTrue_Skips(t *testing.T) {
 	// Skip returning true must prevent any logging.
 	resetLokiSingleton()

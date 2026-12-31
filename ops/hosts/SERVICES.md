@@ -45,6 +45,7 @@ Two of those are not just node identity:
 HAProxy 2.4 on the `ha` host, fronting `api.ilovefreegle.org` and others. Before copying a change to
 `ha`, run `haproxy/tests/try-edge.sh --netlify` on a machine with Docker: it runs this file with the
 uploads web server and tusd in throwaway containers and checks the limits they put on clients.
+Copy `haproxy/lua/rate_delay.lua` to `/etc/haproxy/lua/` at the same time if it has changed.
 Validate and reload with:
 
 ```sh
@@ -63,6 +64,15 @@ check the certificate, and reload:
 
 ```
   server netlify modtools-org.netlify.app:443 ssl verify none resolvers dns resolve-prefer ipv6 init-addr last,libc,none
+```
+
+Limits for each address, in requests a second: 200 to the API, 600 for pictures (`/avatar/` and `/e/d/i/`,
+which a page or an email asks for by the dozen), 60 to the routing server, 50 photo uploads. A moderator's
+address is let off the first for an hour after the API answers them, because one ModTools page can make
+several hundred requests: the API marks those answers with `X-User-Role`. To see who is let off now:
+
+```sh
+echo "@1 show table moderators" | socat /run/haproxy-master.sock stdio
 ```
 
 Things in here that have caused confusion before:
