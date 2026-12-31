@@ -99,8 +99,18 @@ describe('gift aid page', () => {
   it.each([
     [
       'the reason the server gives',
-      { response: { data: { message: 'A name cannot start with =' } } },
+      {
+        response: {
+          status: 400,
+          data: { message: 'A name cannot start with =' },
+        },
+      },
       'A name cannot start with =',
+    ],
+    [
+      'only that it did not save, when the server has a fault',
+      { response: { status: 500, data: { message: 'Error 1213: Deadlock' } } },
+      "that didn't save",
     ],
     ['that it did not save', new Error('offline'), "that didn't save"],
   ])('says %s when the declaration is refused', async (_, error, words) => {
@@ -120,6 +130,7 @@ describe('gift aid page', () => {
 
     expect(done).toHaveBeenCalled()
     expect(wrapper.text()).toContain(words)
+    expect(wrapper.text()).not.toContain('Deadlock')
     expect(wrapper.text()).not.toContain('We have saved your Gift Aid')
 
     await wrapper.vm.save(done)
