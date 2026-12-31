@@ -682,10 +682,20 @@ func Update(c *fiber.Ctx) error {
 		}
 	case "RemoveGroup":
 		if req.GroupID > 0 {
-			if makesApprovedNational(db, req.ID, req.GroupID) && !mayApproveNational(myid) {
+			// Lock the opportunity so that two removals at once cannot each see the other's
+			// community still there and leave it on none.
+			refused := false
+			db.Transaction(func(tx *gorm.DB) error {
+				tx.Exec("SELECT id FROM volunteering WHERE id = ? FOR UPDATE", req.ID)
+				if makesApprovedNational(tx, req.ID, req.GroupID) && !mayApproveNational(myid) {
+					refused = true
+					return nil
+				}
+				return tx.Table("volunteering_groups").Where("volunteeringid = ? AND groupid = ?", req.ID, req.GroupID).Delete(nil).Error
+			})
+			if refused {
 				return fiber.NewError(fiber.StatusForbidden, msgOnlyNationalReviewers)
 			}
-			db.Table("volunteering_groups").Where("volunteeringid = ? AND groupid = ?", req.ID, req.GroupID).Delete(nil)
 		}
 	case "AddDate":
 		db.Table("volunteering_dates").Create(map[string]interface{}{

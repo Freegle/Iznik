@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -431,6 +432,36 @@ func TestVolunteeringOnlyNationalReviewersMakeAnApprovedOneNational(t *testing.T
 	db.Exec("INSERT INTO volunteering_groups (volunteeringid, groupid) VALUES (?, ?)", volunteeringID, groupID)
 	assert.Equal(t, 200, volunteeringAction(t, supportToken, volunteeringID, "RemoveGroup", groupID), "Support")
 	assert.Equal(t, int64(0), countGroups())
+}
+
+func TestVolunteeringTwoRemovalsAtOnceLeaveOneCommunity(t *testing.T) {
+	prefix := uniquePrefix("volwr_race")
+	db := database.DBConn
+	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
+	_, ownerToken := CreateTestSession(t, ownerID)
+
+	for round := 0; round < 10; round++ {
+		groupA := CreateTestGroup(t, fmt.Sprintf("%s_a%d", prefix, round))
+		groupB := CreateTestGroup(t, fmt.Sprintf("%s_b%d", prefix, round))
+		CreateTestMembership(t, ownerID, groupA, utils.ROLE_MEMBER)
+		CreateTestMembership(t, ownerID, groupB, utils.ROLE_MEMBER)
+		volunteeringID := CreateTestVolunteering(t, ownerID, groupA)
+		db.Exec("INSERT INTO volunteering_groups (volunteeringid, groupid) VALUES (?, ?)", volunteeringID, groupB)
+
+		var wg sync.WaitGroup
+		for _, g := range []uint64{groupA, groupB} {
+			wg.Add(1)
+			go func(groupID uint64) {
+				defer wg.Done()
+				volunteeringAction(t, ownerToken, volunteeringID, "RemoveGroup", groupID)
+			}(g)
+		}
+		wg.Wait()
+
+		var n int64
+		db.Table("volunteering_groups").Where("volunteeringid = ?", volunteeringID).Count(&n)
+		assert.Equal(t, int64(1), n, "round %d: one community is left", round)
+	}
 }
 
 func TestVolunteeringAddDate(t *testing.T) {
