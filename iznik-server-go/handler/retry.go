@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/misc"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -103,7 +104,7 @@ func WithRetry(h fiber.Handler) fiber.Handler {
 				c.Response().Reset()
 
 				fmt.Printf("RETRY attempt %d/%d %s %s (previous error: %v)\n",
-					attempt, DefaultMaxRetries, c.Method(), c.OriginalURL(), lastErr)
+					attempt, DefaultMaxRetries, c.Method(), misc.LoggedURL(c), lastErr)
 			}
 
 			lastErr = h(c)
@@ -111,7 +112,7 @@ func WithRetry(h fiber.Handler) fiber.Handler {
 			if lastErr == nil {
 				if attempt > 0 {
 					fmt.Printf("RETRY succeeded on attempt %d %s %s\n",
-						attempt+1, c.Method(), c.OriginalURL())
+						attempt+1, c.Method(), misc.LoggedURL(c))
 				}
 				return nil
 			}
@@ -123,7 +124,7 @@ func WithRetry(h fiber.Handler) fiber.Handler {
 
 		// All retries exhausted.
 		fmt.Printf("RETRY exhausted %d attempts %s %s: %v\n",
-			DefaultMaxRetries+1, c.Method(), c.OriginalURL(), lastErr)
+			DefaultMaxRetries+1, c.Method(), misc.LoggedURL(c), lastErr)
 		return lastErr
 	}
 }
@@ -194,7 +195,7 @@ func WithRetryN(maxRetries int, h fiber.Handler) fiber.Handler {
 				c.Response().Reset()
 
 				fmt.Printf("RETRY attempt %d/%d %s %s (previous error: %v)\n",
-					attempt, maxRetries, c.Method(), c.OriginalURL(), lastErr)
+					attempt, maxRetries, c.Method(), misc.LoggedURL(c), lastErr)
 			}
 
 			lastErr = h(c)
@@ -202,7 +203,7 @@ func WithRetryN(maxRetries int, h fiber.Handler) fiber.Handler {
 			if lastErr == nil {
 				if attempt > 0 {
 					fmt.Printf("RETRY succeeded on attempt %d %s %s\n",
-						attempt+1, c.Method(), c.OriginalURL())
+						attempt+1, c.Method(), misc.LoggedURL(c))
 				}
 				return nil
 			}
@@ -213,7 +214,7 @@ func WithRetryN(maxRetries int, h fiber.Handler) fiber.Handler {
 		}
 
 		fmt.Printf("RETRY exhausted %d attempts %s %s: %v\n",
-			maxRetries+1, c.Method(), c.OriginalURL(), lastErr)
+			maxRetries+1, c.Method(), misc.LoggedURL(c), lastErr)
 		return lastErr
 	}
 }
