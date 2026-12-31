@@ -1,13 +1,34 @@
 import { useRuntimeConfig } from '#app'
 import { useImageStore } from '~/stores/image'
 import { isHeicFile } from '~/composables/useUppyHeic'
+import { withTimeout } from '~/composables/usePromiseTimeout'
 
 // Draws the photo again, as the main uploader's compressor does, at the same quality. That leaves
 // out the camera's details (EXIF), including where the photo was taken. strict is off so the
-// redrawn copy is used even when it is a little larger than the original. A photo the browser
-// cannot draw, such as HEIC, goes up as it is, as it does from the main uploader.
+// redrawn copy is used even when it is a little larger than the original. A HEIC photo is turned
+// into a JPEG first, as the main uploader does; if that fails it goes up as it is.
+async function toJpeg(file) {
+  try {
+    const { heicTo } = await import('heic-to')
+    const blob = await withTimeout(
+      heicTo({ blob: file, type: 'image/jpeg', quality: 0.92 }),
+      45000,
+      'HEIC conversion timed out'
+    )
+    if (!blob?.size) return null
+    const name = (file.name || 'photo').replace(/\.(heic|heif)$/i, '') + '.jpg'
+    return new File([blob], name, { type: 'image/jpeg' })
+  } catch (e) {
+    return null
+  }
+}
+
 async function redraw(file) {
-  if (isHeicFile(file) || !String(file?.type || '').startsWith('image/')) {
+  if (isHeicFile(file)) {
+    const jpeg = await toJpeg(file)
+    if (!jpeg) return file
+    file = jpeg
+  } else if (!String(file?.type || '').startsWith('image/')) {
     return file
   }
 
