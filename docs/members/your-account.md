@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/merge.vue
@@ -104,7 +104,9 @@ You can change any of it, or turn everything off, on the Settings page.
 
 ## Your profile and ratings
 
-- Set a **display name** and, if you like, a **profile photo** (or hide it).
+- Set a **display name** and, if you like, a **profile photo** (or hide it). If you have not given
+  a name, Freegle makes one up for you, such as "tompos". It never uses your email address or phone
+  number. You can change it in Settings at any time.
 - Write an **About Me** so people you freegle with know a little about you. Freegle will
   occasionally prompt you to add or refresh this.
 - Other members can leave you **ratings** (a thank-you and thumbs up or down) on your
