@@ -240,26 +240,29 @@ func Near(c *fiber.Ctx) error {
 		return c.JSON(empty)
 	}
 
-	// The cap describes the member's location, not the chosen travel time, so it
-	// rides on every response - including the ones where the town hint gives up.
-	// A client that only learned it on a lucky call would show the wrong slider.
-	reachCap := density.CapFor(lat, lng)
-	empty["cap_minutes"] = reachCap.MaxMinutes
-	empty["density_band"] = reachCap.Band
-	maxMin := nearMinutes(minutes, reachCap.MaxMinutes)
-
-	key := fmt.Sprintf("%s|%.3f|%.3f|%g|%s", routingEvalURL(), lat, lng, maxMin, c.Query("polygon"))
+	// The routed time never depends on the member's cap (no band goes past the ceiling), so the
+	// cache is checked before the cap is measured: a repeated question costs nothing. The cached
+	// answer already carries cap_minutes and density_band.
+	maxMin := nearMinutes(minutes, 0)
+	key := nearKey(lat, lng, maxMin, c.Query("polygon"))
 	if out, ok := nearCached(key, time.Now()); ok {
 		return c.JSON(out)
 	}
 
 	// The routing server is shared with the reach engine. When enough of these are already
-	// waiting on it, answer as a slow routing server would make us answer anyway.
+	// waiting on it, answer as a slow routing server would make us answer anyway. That answer
+	// has no cap, and the client keeps the slider it has.
 	release, ok := nearSlot()
 	if !ok {
 		return c.JSON(empty)
 	}
 	defer release()
+
+	// The cap describes the member's location, not the chosen travel time, so it rides on
+	// every answer from here on, including the ones where the town hint gives up.
+	reachCap := capFor(lat, lng)
+	empty["cap_minutes"] = reachCap.MaxMinutes
+	empty["density_band"] = reachCap.Band
 
 	// Candidate places within a generous crow-flies box: fast roads can cover well over a mile a
 	// minute, so size the box off the time budget (~1.5 mi/min plus slack) to be sure we don't miss
@@ -378,9 +381,17 @@ func Near(c *fiber.Ctx) error {
 }
 
 // nearMinutes is the travel time Near routes: what was asked for, but no more than the top of
-// any slider (or of this member's, should theirs be higher).
+// any slider (or of capMinutes, should that be higher).
 func nearMinutes(minutes, capMinutes float64) float64 {
 	return math.Min(minutes, math.Max(capMinutes, density.CeilingMinutes()))
+}
+
+// capFor measures the local density cap. A variable so tests can count the calls.
+var capFor = density.CapFor
+
+// nearKey is the cache key for one Near answer.
+func nearKey(lat, lng, maxMin float64, polygon string) string {
+	return fmt.Sprintf("%s|%.3f|%.3f|%g|%s", routingEvalURL(), lat, lng, maxMin, polygon)
 }
 
 // nearMaxConcurrent is how many Near calls may wait on the routing server at once.
