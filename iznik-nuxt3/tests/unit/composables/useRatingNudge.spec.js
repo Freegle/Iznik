@@ -141,6 +141,18 @@ describe('useRatingNudge', () => {
       expect(shownRecently()).toBe(false)
     })
 
+    it('does not fetch when the page was opened from a login link', async () => {
+      // The head script has already taken the key out of the address and the route.
+      window.__initSearch = '?u=1&k=abc'
+      try {
+        const c = ctx()
+        expect(await considerRatingNudge(c)).toBe(false)
+        expect(c.fetchUnrated).not.toHaveBeenCalled()
+      } finally {
+        delete window.__initSearch
+      }
+    })
+
     it('does not fetch again within the gap', async () => {
       recordShown()
       const c = ctx()

@@ -36,6 +36,7 @@
 <script setup>
 import { useAuthStore } from '~/stores/auth'
 import { useRoute } from '#imports'
+import { initialSearchParams } from '~/composables/initialSearch'
 
 const authStore = useAuthStore()
 const route = useRoute()
@@ -45,8 +46,13 @@ const settingsUrl =
   (runtimeConfig.public?.USER_SITE || 'https://www.ilovefreegle.org') +
   '/settings'
 
-const uid = parseInt(route.query.u)
-const key = route.query.k
+// The head script takes the key out of the address, so a link opened in the browser is read from
+// the query the page was opened with. One opened inside the app still has it in the route.
+const link = route.query.k
+  ? route.query
+  : Object.fromEntries(initialSearchParams())
+const uid = parseInt(link.u)
+const key = link.k
 
 const status = ref('processing')
 

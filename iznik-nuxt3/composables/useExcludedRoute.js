@@ -1,3 +1,5 @@
+import { initialSearchParams } from '~/composables/initialSearch'
+
 // Pages where a modal on arrival would be in the way of something the member came to do, or that
 // do not suit a promotion. Prefixes, matched on whole path segments.
 const EXCLUDED = [
@@ -27,7 +29,7 @@ const EXCLUDED = [
 
 export function excludedRoute(path, query = {}) {
   // A login link from an email carries the member's key.
-  if (query?.k) return true
+  if (query?.k || initialSearchParams().has('k')) return true
   const p = String(path || '/')
   return EXCLUDED.some((e) => p === e || p.startsWith(e + '/'))
 }
