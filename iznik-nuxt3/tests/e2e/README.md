@@ -423,6 +423,10 @@ the status API's run, which runs every project, never sees it.
   with web storage wiped and the app reloaded from its origin before each test, and
   `page` is the app's one page, with relative `goto` paths resolved against the app's
   origin. There is no video, trace or coverage in this project.
+- `actionTimeout` and `navigationTimeout` do not reach the app's page, because Playwright
+  attaches to it and did not open it. `fixtures.js` gives it 90 seconds for each action
+  (`APP_ACTION_TIMEOUT`): the app's screen stops for 20 to 50 seconds a few times in a run
+  on CI's emulators.
 - The app build points at the local stack, so `testEnv`, `postMessage` and the login
   helpers work as they do in the browser; `clearSessionData` skips cookie clearing, which
   the WebView does not support over CDP.
