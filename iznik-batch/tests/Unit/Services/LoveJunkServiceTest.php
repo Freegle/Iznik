@@ -124,6 +124,20 @@ class LoveJunkServiceTest extends TestCase
         $this->assertStringContainsString('lj-draft-001', $lj->status);
     }
 
+    public function test_a_name_that_is_an_address_is_shortened(): void
+    {
+        $this->fakeSuccessfulPost();
+
+        $userId = $this->createUser(['fullname' => 'robin@example.com']);
+        $msgId = $this->createMessage($userId, $this->createGroup(), $this->createLocation());
+
+        (new LoveJunkService())->sync();
+
+        Http::assertSent(fn ($request) => ($request['freegleId'] ?? null) === $msgId
+            && $request['userData']['firstName'] === 'robin'
+            && ! str_contains($request->body(), 'robin@example.com'));
+    }
+
     public function test_skips_message_already_sent_to_lovejunk(): void
     {
         Http::fake();

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\User;
 use App\Services\AutoSplit\Crops;
 use App\Support\ClearanceSql;
 use Illuminate\Support\Facades\DB;
@@ -287,7 +288,7 @@ class LoveJunkService
 
         $source = str_starts_with((string) $msg->sourceheader, 'TN-') ? 'trashnothing' : 'freegle';
 
-        $firstName = $msg->fullname ?: $msg->firstname;
+        $firstName = User::nameWithoutAddress($msg->fullname ?: $msg->firstname);
         $lastName = $msg->fullname ? ' ' : ($msg->lastname ?? '');
 
         $images = null;

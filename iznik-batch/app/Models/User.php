@@ -326,7 +326,9 @@ class User extends Model implements Auditable
             $name = trim("{$this->firstname} {$this->lastname}");
         }
 
-        if (!$name) {
+        $name = self::nameWithoutAddress($name);
+
+        if ($name === '') {
             return 'Freegle User';
         }
 
@@ -337,6 +339,15 @@ class User extends Model implements Auditable
         }
 
         return NameSanitiser::sanitize($name, $this->isNameExempt());
+    }
+
+    /**
+     * A stored name as other people see it. Some stored names are an email address, which is cut
+     * at the @, as the website does (utils.TidyName in iznik-server-go). Empty when nothing is left.
+     */
+    public static function nameWithoutAddress(?string $name): string
+    {
+        return trim(explode('@', (string) $name, 2)[0]);
     }
 
     /**
