@@ -298,3 +298,18 @@ test('the login limit counts each address on its own', async () => {
     const other = await login('198.51.100.3', { username: 'nobody', password: 'pw', token: '1' });
     assert.equal(other.status, 200);
 });
+
+test('the login limit counts by the address the proxy added, whatever comes before it', async () => {
+    let last;
+    for (let i = 0; i < 21; i++) {
+        last = await login(`192.0.2.${i + 1}, 198.51.100.4`, { username: 'nobody', password: 'pw', token: '1' });
+    }
+    assert.equal(last.status, 429);
+});
+
+test('a Docker address put in front of the real one does not let anyone in', async () => {
+    hits.length = 0;
+    const got = await send(8447, '172.17.0.5, ' + STRANGER);
+    assert.doesNotMatch(got.body, /page from/);
+    assert.deepEqual(hits, []);
+});

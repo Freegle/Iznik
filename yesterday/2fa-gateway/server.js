@@ -179,11 +179,16 @@ async function whitelistIP(ip, username, permission) {
     console.log(`Whitelisted IP ${ip} for user ${username} (${permission})`);
 }
 
-// Get client IP
+// The client's address. Traefik adds the address it was connected from to the end of
+// X-Forwarded-For and passes on whatever the client sent before it, so only the last entry is
+// Traefik's own. With no proxy in front, the connection's address is the client.
 function getClientIP(req) {
-    return req.headers['x-forwarded-for']?.split(',')[0].trim() ||
-           req.headers['x-real-ip'] ||
-           req.connection.remoteAddress;
+    const forwarded = req.headers['x-forwarded-for'];
+    if (forwarded) {
+        const last = forwarded.split(',').pop().trim();
+        if (last) return last;
+    }
+    return req.socket.remoteAddress;
 }
 
 // Check if user account is locked
