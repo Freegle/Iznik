@@ -269,6 +269,9 @@ func completeFacebookLogin(c *fiber.Ctx, fbID, email, firstName, lastName, fullN
 		saveProfileImage(userID, pictureURL)
 	}
 
+	// Proving the address ends any session made by posting without signing in.
+	auth.EndUnprovenSessions(userID)
+
 	persistent, jwtString, err := auth.CreateSessionAndJWT(c, userID, auth.SocialLoginMethod("Facebook", fbID))
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to create session")

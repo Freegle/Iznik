@@ -347,6 +347,17 @@ func LogLogin(c *fiber.Ctx, userID uint64, series uint64, method string) {
 	})
 }
 
+// EndUnprovenSessions ends the account's sessions made by posting without signing in
+// (sessions.unproven), which nobody proved the address for. Call it when somebody proves
+// the address is theirs: an emailed sign-in link, or a social sign-in. Other sessions are
+// never ended here. After the first call there are none left, so later calls are one
+// delete on the userid index that matches nothing.
+func EndUnprovenSessions(userID uint64) {
+	if err := database.DBConn.Table("sessions").Where("userid = ? AND unproven = 1", userID).Delete(nil).Error; err != nil {
+		log.Printf("Failed to end unproven sessions for %d: %v", userID, err)
+	}
+}
+
 // CreateSessionAndJWT creates a sessions row and returns the persistent token data and a JWT.
 // method describes how the user authenticated (LoginMethodPassword,
 // SocialLoginMethod(...)); it goes in the User/Login audit row written here, so

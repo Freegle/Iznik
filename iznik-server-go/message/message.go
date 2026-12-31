@@ -6034,11 +6034,14 @@ func findOrCreateUserForDraft(db *gorm.DB, email string) (uint64, string, fiber.
 	// under the read/write split and could return a stale/0 id (Discourse 9832
 	// class), embedding a wrong sessionid in the JWT below - which is why this
 	// stays on the id-writeback mechanism rather than a separate lookup.
+	// unproven marks it as made without proving the address, so the owner's first
+	// emailed link or social sign-in ends it (auth.EndUnprovenSessions).
 	sessionRow := map[string]interface{}{
 		"userid":     newUserID,
 		"series":     series,
 		"token":      token,
 		"lastactive": gorm.Expr("NOW()"),
+		"unproven":   1,
 	}
 	if err := db.Table("sessions").Create(sessionRow).Error; err != nil {
 		return 0, "", nil, fmt.Errorf("failed to create session: %w", err)

@@ -51,7 +51,11 @@ reply, you pick someone, and they collect. This guide walks through the whole th
 5. **Confirm who you are.** If you are logged in this is filled in already. If not, enter
    your email. If that email already belongs to an account, we ask you to log in rather
    than create a duplicate. Once you have logged in, your post is sent for you without
-   filling anything in again.
+   filling anything in again. If the email is new to Freegle, we make you an account and you
+   stay signed in on that device. The first time you sign in with a link we email you, or with
+   Google, Facebook or Apple using that email, we sign out anywhere you posted like this
+   without signing in. The device you signed in on stays signed in, and so do any others
+   where you signed in yourself.
 6. Click **Freegle it!** Your post goes live and starts reaching people nearby.
 
 On a phone the steps are the same but split into photo, details, options and location
