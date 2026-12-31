@@ -217,4 +217,40 @@ class GenerateLinkPreviewsCommandTest extends TestCase
             'url' => 'http://example.com/page',
         ]);
     }
+
+    public function test_fetches_only_the_first_few_links_in_a_post(): void
+    {
+        Http::fake(['*' => Http::response('<html><head><title>T</title></head></html>', 200)]);
+
+        $links = [];
+        for ($i = 0; $i < 10; $i++) {
+            $links[] = "https://site{$i}.example.com/";
+        }
+        $this->insertNewsfeed(['message' => implode(' ', $links)]);
+
+        $this->artisan('newsfeed:generate-link-previews')->assertExitCode(0);
+
+        Http::assertSentCount(NewsfeedLinkPreviewService::MAX_LINKS_PER_POST);
+        $this->assertDatabaseHas('link_previews', ['url' => 'https://site0.example.com/']);
+        $this->assertDatabaseMissing('link_previews', ['url' => 'https://site9.example.com/']);
+    }
+
+    public function test_stops_fetching_after_the_per_run_limit(): void
+    {
+        Http::fake(['*' => Http::response('<html><head><title>T</title></head></html>', 200)]);
+
+        $perPost = NewsfeedLinkPreviewService::MAX_LINKS_PER_POST;
+        $posts = intdiv(NewsfeedLinkPreviewService::MAX_FETCHES_PER_RUN, $perPost) + 2;
+        for ($p = 0; $p < $posts; $p++) {
+            $links = [];
+            for ($i = 0; $i < $perPost; $i++) {
+                $links[] = "https://p{$p}-l{$i}.example.com/";
+            }
+            $this->insertNewsfeed(['message' => implode(' ', $links)]);
+        }
+
+        $this->artisan('newsfeed:generate-link-previews')->assertExitCode(0);
+
+        Http::assertSentCount(NewsfeedLinkPreviewService::MAX_FETCHES_PER_RUN);
+    }
 }

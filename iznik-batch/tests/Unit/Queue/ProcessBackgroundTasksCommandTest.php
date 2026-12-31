@@ -1311,6 +1311,9 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         $this->assertEquals($poster->id, $completedMsg->userid);
         $this->assertEquals($msgId, $completedMsg->refmsgid);
         $this->assertEquals('Sorry, this has now been taken.', $completedMsg->message);
+        // The poster's words go through the same checks as any other chat message.
+        $this->assertEquals(1, $completedMsg->processingrequired);
+        $this->assertEquals(0, $completedMsg->processingsuccessful);
 
         $task = DB::table('background_tasks')->first();
         $this->assertNotNull($task->processed_at);

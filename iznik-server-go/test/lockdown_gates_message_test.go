@@ -18,6 +18,7 @@ package test
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -208,11 +209,11 @@ func TestLockdownRefusesModeratorEditOfOthersPost(t *testing.T) {
 	assertLockdownRefused(t, resp)
 }
 
-// --- "posts": a member's own edit of a live post is forced through pending-edits
-// review, even for a member normally trusted to skip it. ---
+// --- "posts": a member may not change what a live post says, but may still update how
+// many are left. ---
 
-func TestLockdownForcesReviewOnOwnEditWhenPostsHeld(t *testing.T) {
-	prefix := uniquePrefix("ld_msg_ownedit_review")
+func TestLockdownRefusesOwnContentEditWhenPostsHeld(t *testing.T) {
+	prefix := uniquePrefix("ld_msg_ownedit_refused")
 	db := database.DBConn
 
 	groupID := CreateTestGroup(t, prefix)
@@ -220,28 +221,33 @@ func TestLockdownForcesReviewOnOwnEditWhenPostsHeld(t *testing.T) {
 	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
 	_, ownerToken := CreateTestSession(t, ownerID)
 
-	// Unmoderated (DEFAULT) member, non-moderated group - same setup as
-	// TestPatchMessageEditNoReviewUnmoderatedMember, which shows reviewrequired=0
-	// without a hold. Here "posts" is held instead, so it must flip to 1.
 	db.Exec("UPDATE memberships SET ourPostingStatus = 'DEFAULT' WHERE userid = ? AND groupid = ?", ownerID, groupID)
 	db.Exec("UPDATE `groups` SET settings = JSON_SET(COALESCE(settings, '{}'), '$.moderated', 0, '$.closed', 0) WHERE id = ?", groupID)
 
 	msgID := createPendingMessage(t, ownerID, groupID, prefix)
 	db.Exec("UPDATE messages_groups SET collection = 'Approved' WHERE msgid = ? AND groupid = ?", msgID, groupID)
-	db.Exec("DELETE FROM messages_edits WHERE msgid = ?", msgID)
+	db.Exec("UPDATE messages SET availableinitially = 3, availablenow = 3 WHERE id = ?", msgID)
 
 	restore := postsHeld()
 	defer restore()
 
-	body := map[string]interface{}{"id": msgID, "subject": prefix + " edited subject"}
-	bb, _ := json.Marshal(body)
-	req := httptest.NewRequest("PATCH", "/api/message?jwt="+ownerToken, bytes.NewBuffer(bb))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := getApp().Test(req)
-	assert.NoError(t, err)
-	assert.Equal(t, 200, resp.StatusCode, "the edit itself must still succeed")
+	patch := func(body map[string]interface{}) *http.Response {
+		bb, _ := json.Marshal(body)
+		req := httptest.NewRequest("PATCH", "/api/message?jwt="+ownerToken, bytes.NewBuffer(bb))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := getApp().Test(req)
+		assert.NoError(t, err)
+		return resp
+	}
 
-	var reviewRequired int
-	db.Raw("SELECT reviewrequired FROM messages_edits WHERE msgid = ? ORDER BY id DESC LIMIT 1", msgID).Scan(&reviewRequired)
-	assert.Equal(t, 1, reviewRequired, "an unmoderated member's own edit must be forced through review while posts is held")
+	assertLockdownRefused(t, patch(map[string]interface{}{"id": msgID, "subject": prefix + " edited subject"}))
+	var subject string
+	db.Raw("SELECT subject FROM messages WHERE id = ?", msgID).Scan(&subject)
+	assert.NotEqual(t, prefix+" edited subject", subject, "the live post must not change")
+
+	resp := patch(map[string]interface{}{"id": msgID, "availablenow": 1})
+	assert.Equal(t, 200, resp.StatusCode, "updating the number left still works")
+	var left int
+	db.Raw("SELECT availablenow FROM messages WHERE id = ?", msgID).Scan(&left)
+	assert.Equal(t, 1, left)
 }

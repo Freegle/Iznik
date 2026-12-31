@@ -152,6 +152,7 @@ func TestLockdownAllowsImageRotateWhilePostsHeld(t *testing.T) {
 	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
 	_, token := CreateTestSession(t, userID)
 	msgID := CreateTestMessage(t, userID, groupID, "Rotate held test "+prefix, 55.9533, -3.1883)
+	asDraft(t, msgID)
 
 	// Create the image before the hold starts - only the attach path is gated.
 	createBody := fmt.Sprintf(`{"externaluid":"freegletusd-ld-rotate-%s","imgtype":"Message","msgid":%d}`, prefix, msgID)
