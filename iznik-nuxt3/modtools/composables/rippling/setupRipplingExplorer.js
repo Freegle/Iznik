@@ -28,7 +28,7 @@ import {
   homeGroupOverlapFraction,
 } from './polygon.js'
 import { updateActualReachLayer } from './actualreach.js'
-import { escapeHtml } from './escape.js'
+import { escapeHtml } from '~/composables/escapeHtml'
 import { updateOverflowRingLayers } from './overflowrings.js'
 import { swingometerDisplay } from './scoring.js'
 import { pickViewerGroup } from './viewergroup.js'

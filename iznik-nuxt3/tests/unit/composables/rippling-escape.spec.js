@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { escapeHtml } from '~/modtools/composables/rippling/escape.js'
+import { escapeHtml } from '~/composables/escapeHtml'
 
 // Community names are typed by moderators. Leaflet tooltips and innerHTML treat a string
 // as markup, so the explorer escapes every name before it goes into either.

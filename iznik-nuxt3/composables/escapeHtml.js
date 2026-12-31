@@ -1,5 +1,5 @@
-// Leaflet tooltips and innerHTML read a string as markup. Community names are typed by
-// moderators, so anything that came from the server goes through this first.
+// Leaflet tooltips and innerHTML read a string as markup. Names typed by moderators,
+// such as community and area names, go through this first.
 const ENTITIES = {
   '&': '&amp;',
   '<': '&lt;',

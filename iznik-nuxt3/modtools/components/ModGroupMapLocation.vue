@@ -13,7 +13,7 @@
   >
     <l-tooltip
       ref="tooltip"
-      :content="location.name + ''"
+      :content="escapeHtml(location.name)"
       :options="{ permanent: true, direction: 'center' }"
     />
   </l-circle-marker>
@@ -23,6 +23,7 @@ import { computed } from 'vue'
 import { LCircleMarker, LGeoJson, LTooltip } from '@vue-leaflet/vue-leaflet'
 import { useLocationStore } from '~/stores/location'
 import { loadLeaflet } from '~/composables/useMap'
+import { escapeHtml } from '~/composables/escapeHtml'
 
 let Wkt = null
 

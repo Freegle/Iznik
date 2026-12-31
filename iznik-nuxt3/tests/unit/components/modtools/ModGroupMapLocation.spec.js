@@ -301,3 +301,19 @@ describe('ModGroupMapLocation', () => {
     })
   })
 })
+
+describe('ModGroupMapLocation area label', () => {
+  it('escapes the area name before Leaflet shows it', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const src = readFileSync(
+      resolve(
+        __dirname,
+        '../../../../modtools/components/ModGroupMapLocation.vue'
+      ),
+      'utf8'
+    )
+    // A string given to a Leaflet tooltip is read as HTML.
+    expect(src).toMatch(/:content="escapeHtml\(location\.name\)"/)
+  })
+})
