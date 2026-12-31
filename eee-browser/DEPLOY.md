@@ -21,7 +21,14 @@ fly deploy
 
 ## Upload the classifications database
 
-After first deploy, copy the classifications SQLite into the volume:
+After first deploy, copy the classifications SQLite into the volume. The browser is public and
+shows each sampled post's photo and text, so first remove posts members can no longer see (do this
+before every upload):
+
+```bash
+cd iznik-batch && php artisan eee:purge-hidden-samples
+```
+
 
 ```bash
 fly ssh console -C "ls /data"   # should be empty

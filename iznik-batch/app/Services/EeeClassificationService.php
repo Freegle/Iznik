@@ -64,6 +64,8 @@ class EeeClassificationService
             ->pluck('popularity', 'name')
             ->toArray();
 
+        $this->purgeHiddenSamples();
+
         $toClassify = $forceRefresh
             ? array_keys($items)
             : $this->sqlite->getUnclassifiedItemTypeNames(array_keys($items), $this->vision->getModelName(), $this->vision->getPromptVersion());
@@ -94,6 +96,8 @@ class EeeClassificationService
             ->pluck('popularity', 'name')
             ->toArray();
 
+        $this->purgeHiddenSamples();
+
         $toClassify = $forceRefresh
             ? $itemNames
             : $this->sqlite->getUnclassifiedItemTypeNames($itemNames, $this->vision->getModelName(), $this->vision->getPromptVersion());
@@ -115,6 +119,34 @@ class EeeClassificationService
         }
 
         return $stats;
+    }
+
+    /**
+     * Drops sampled posts that members can no longer see (deleted, or no longer approved on any
+     * community), because the electricals browser shows each sample's photo and text. Runs before
+     * every item-type run and before the store is copied to the browser. Returns rows removed.
+     */
+    public function purgeHiddenSamples(): int
+    {
+        $ids = $this->sqlite->getSampleMessageIds(PHP_INT_MAX);
+        $hidden = [];
+        foreach (array_chunk($ids, 1000) as $chunk) {
+            $visible = DB::table('messages as m')
+                ->whereIn('m.id', $chunk)
+                ->whereNull('m.deleted')
+                ->whereExists(function ($query) {
+                    $query->from('messages_groups as mg')
+                        ->whereColumn('mg.msgid', 'm.id')
+                        ->where('mg.collection', 'Approved')
+                        ->where('mg.deleted', 0);
+                })
+                ->pluck('m.id')
+                ->map(fn($id) => (int) $id)
+                ->all();
+            $hidden = array_merge($hidden, array_values(array_diff(array_map('intval', $chunk), $visible)));
+        }
+
+        return $hidden ? $this->sqlite->deleteSamplesForMessages($hidden) : 0;
     }
 
     /** Recent photos of approved, undeleted offers of this item type, as the sample to classify. */

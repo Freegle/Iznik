@@ -562,4 +562,36 @@ class EeeClassificationServiceTest extends TestCase
 
         $this->assertSame([$approved->id], $ids);
     }
+
+    public function test_purge_hidden_samples_removes_posts_no_longer_approved(): void
+    {
+        $user  = $this->createTestUser();
+        $group = $this->createTestGroup();
+
+        $approved = $this->createTestMessage($user, $group);
+        $pending  = $this->createTestMessage($user, $group);
+        DB::table('messages_groups')->where('msgid', $pending->id)->update(['collection' => 'Rejected']);
+        $deleted  = $this->createTestMessage($user, $group);
+        DB::table('messages')->where('id', $deleted->id)->update(['deleted' => now()]);
+        $missing  = $deleted->id + 1000000;
+
+        $sqlite = $this->createMock(EeeSqliteService::class);
+        $sqlite->method('getSampleMessageIds')->willReturn([$approved->id, $pending->id, $deleted->id, $missing]);
+        $sqlite->expects($this->once())
+            ->method('deleteSamplesForMessages')
+            ->with($this->callback(function ($ids) use ($pending, $deleted, $missing) {
+                sort($ids);
+                return $ids === [$pending->id, $deleted->id, $missing];
+            }))
+            ->willReturn(3);
+
+        $service = new EeeClassificationService(
+            $this->createMock(EeeVisionService::class),
+            $sqlite,
+            $this->createMock(EeeComponentService::class),
+            $this->createMock(EeeProductionStore::class),
+        );
+
+        $this->assertSame(3, $service->purgeHiddenSamples());
+    }
 }
