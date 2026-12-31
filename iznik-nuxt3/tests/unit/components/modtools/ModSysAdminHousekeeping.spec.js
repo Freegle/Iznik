@@ -136,6 +136,25 @@ describe('ModSysAdminHousekeeping', () => {
     expect(wrapper.text()).toContain('Failed Task')
   })
 
+  it('links only to our own pages', async () => {
+    mockFetchTasks.mockResolvedValue(sampleTasks)
+    const wrapper = mountComponent()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Chrome extension')
+    const outside = wrapper
+      .findAll('a')
+      .map((a) => a.attributes('href') || '')
+      .filter((href) => /^https?:/.test(href))
+      .filter(
+        (href) =>
+          !/^https:\/\/([a-z-]+\.)?(ilovefreegle|modtools)\.org(\/|$)/.test(
+            href
+          )
+      )
+    expect(outside).toEqual([])
+  })
+
   it('shows Manual badge for placeholder tasks', async () => {
     mockFetchTasks.mockResolvedValue(sampleTasks)
     const wrapper = mountComponent()
