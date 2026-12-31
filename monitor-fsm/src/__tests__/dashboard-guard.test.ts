@@ -4,8 +4,15 @@ import { mayWrite, JSON_HEADERS } from '../dashboard-guard.js'
 const PORT = 8765
 
 describe('dashboard write guard', () => {
-  it('lets reads through from anywhere', () => {
+  it('lets reads addressed to localhost through, whatever the Origin', () => {
     expect(mayWrite('GET', { host: 'localhost:8765', origin: 'https://other.example' }, PORT)).toBe(true)
+    expect(mayWrite('HEAD', { host: '127.0.0.1:8765' }, PORT)).toBe(true)
+  })
+
+  it('refuses reads addressed to another host name', () => {
+    expect(mayWrite('GET', { host: 'other.example:8765' }, PORT)).toBe(false)
+    expect(mayWrite('HEAD', { host: 'other.example:8765' }, PORT)).toBe(false)
+    expect(mayWrite('GET', {}, PORT)).toBe(false)
   })
 
   it('accepts writes from the dashboard page itself', () => {
