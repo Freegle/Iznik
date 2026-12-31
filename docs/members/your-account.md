@@ -53,6 +53,9 @@ events. It is on by default and can be turned off in Settings.
 
 If you are in the app, you can also turn on a **daily push notification** of new posts.
 
+When you sign out of the app (from the next app update), that phone stops getting your
+notifications. Your other phones and tablets still get them.
+
 **Freegle updates** in Settings is news and ways to support Freegle, including fundraising
 emails and the newsletters your community's volunteers send. It is on if you left the box under the
 login form ticked, or turned it on here. You can turn it off at any time. The opt-out link at
