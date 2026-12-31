@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/utils"
 	volunteering2 "github.com/freegle/iznik-server-go/volunteering"
 	"github.com/stretchr/testify/assert"
-	"github.com/freegle/iznik-server-go/utils"
 )
 
 func TestVolunteering(t *testing.T) {
@@ -357,11 +357,80 @@ func TestVolunteeringRemoveGroup(t *testing.T) {
 	volunteeringID := CreateTestVolunteering(t, userID, groupID)
 	_, token := CreateTestSession(t, userID)
 
-	body := fmt.Sprintf(`{"id":%d,"action":"RemoveGroup","groupid":%d}`, volunteeringID, groupID)
+	// Moving it to another community: the website adds the new one first, then takes the old one away.
+	group2ID := CreateTestGroup(t, prefix+"_2")
+	CreateTestMembership(t, userID, group2ID, utils.ROLE_MEMBER)
+	assert.Equal(t, 200, volunteeringAction(t, token, volunteeringID, "AddGroup", group2ID))
+	assert.Equal(t, 200, volunteeringAction(t, token, volunteeringID, "RemoveGroup", groupID))
+
+	var groups []uint64
+	database.DBConn.Table("volunteering_groups").Where("volunteeringid = ?", volunteeringID).Pluck("groupid", &groups)
+	assert.Equal(t, []uint64{group2ID}, groups)
+}
+
+func volunteeringAction(t *testing.T, token string, id uint64, action string, groupID uint64) int {
+	body := fmt.Sprintf(`{"id":%d,"action":"%s","groupid":%d}`, id, action, groupID)
 	req := httptest.NewRequest("PATCH", "/api/volunteering?jwt="+token, bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req)
+	assert.NoError(t, err)
+	return resp.StatusCode
+}
+
+// An approved local opportunity on no community would be national, shown and emailed everywhere, and
+// a national one needs a national reviewer. Its owner, and a moderator of its community, may not make
+// it national; Support, Admin and national reviewers may. Other edits still save.
+func TestVolunteeringOnlyNationalReviewersMakeAnApprovedOneNational(t *testing.T) {
+	prefix := uniquePrefix("volwr_national")
+	db := database.DBConn
+	ownerID := CreateTestUser(t, prefix+"_owner", utils.SYSTEMROLE_USER)
+	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_MODERATOR)
+	reviewerID := CreateTestUser(t, prefix+"_reviewer", utils.SYSTEMROLE_USER)
+	db.Exec("UPDATE users SET permissions = ? WHERE id = ?", "NationalVolunteers", reviewerID)
+	supportID := CreateTestUser(t, prefix+"_support", utils.SYSTEMROLE_SUPPORT)
+	_, supportToken := CreateTestSession(t, supportID)
+	groupID := CreateTestGroup(t, prefix)
+	// A national reviewer edits a local one only as a moderator of its community.
+	CreateTestMembership(t, reviewerID, groupID, utils.ROLE_MODERATOR)
+	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
+	CreateTestMembership(t, modID, groupID, utils.ROLE_MODERATOR)
+	_, ownerToken := CreateTestSession(t, ownerID)
+	_, modToken := CreateTestSession(t, modID)
+	_, reviewerToken := CreateTestSession(t, reviewerID)
+
+	volunteeringID := CreateTestVolunteering(t, ownerID, groupID)
+	countGroups := func() int64 {
+		var n int64
+		db.Table("volunteering_groups").Where("volunteeringid = ?", volunteeringID).Count(&n)
+		return n
+	}
+
+	body := fmt.Sprintf(`{"id":%d,"title":"Updated title","action":"RemoveGroup","groupid":%d}`, volunteeringID, groupID)
+	req := httptest.NewRequest("PATCH", "/api/volunteering?jwt="+ownerToken, bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
 	resp, _ := getApp().Test(req)
-	assert.Equal(t, 200, resp.StatusCode)
+	assert.Equal(t, 403, resp.StatusCode, "the owner")
+	assert.Contains(t, string(rsp(resp)), "national")
+	assert.Equal(t, int64(1), countGroups())
+	var title string
+	db.Table("volunteering").Select("title").Where("id = ?", volunteeringID).Scan(&title)
+	assert.Equal(t, "Updated title", title, "the rest of the change is kept")
+
+	assert.Equal(t, 403, volunteeringAction(t, modToken, volunteeringID, "RemoveGroup", groupID), "a moderator of its community")
+	assert.Equal(t, int64(1), countGroups())
+
+	// Pending, it would wait for a national reviewer, as a new national one does.
+	db.Exec("UPDATE volunteering SET pending = 1 WHERE id = ?", volunteeringID)
+	assert.Equal(t, 200, volunteeringAction(t, ownerToken, volunteeringID, "RemoveGroup", groupID), "a pending one")
+	db.Exec("INSERT INTO volunteering_groups (volunteeringid, groupid) VALUES (?, ?)", volunteeringID, groupID)
+	db.Exec("UPDATE volunteering SET pending = 0 WHERE id = ?", volunteeringID)
+
+	assert.Equal(t, 200, volunteeringAction(t, reviewerToken, volunteeringID, "RemoveGroup", groupID), "a national reviewer")
+	assert.Equal(t, int64(0), countGroups())
+
+	db.Exec("INSERT INTO volunteering_groups (volunteeringid, groupid) VALUES (?, ?)", volunteeringID, groupID)
+	assert.Equal(t, 200, volunteeringAction(t, supportToken, volunteeringID, "RemoveGroup", groupID), "Support")
+	assert.Equal(t, int64(0), countGroups())
 }
 
 func TestVolunteeringAddDate(t *testing.T) {
@@ -709,7 +778,7 @@ func TestVolunteeringAddGroupNonMemberRejected(t *testing.T) {
 	prefix := uniquePrefix("volwr_addnm")
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	groupID := CreateTestGroup(t, prefix)
-	group2ID := CreateTestGroup(t, prefix + "_2")
+	group2ID := CreateTestGroup(t, prefix+"_2")
 	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
 	// No membership in group2.
 	volunteeringID := CreateTestVolunteering(t, userID, groupID)
@@ -726,7 +795,7 @@ func TestVolunteeringAddGroupMemberAllowed(t *testing.T) {
 	prefix := uniquePrefix("volwr_addmem")
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	groupID := CreateTestGroup(t, prefix)
-	group2ID := CreateTestGroup(t, prefix + "_2")
+	group2ID := CreateTestGroup(t, prefix+"_2")
 	CreateTestMembership(t, userID, groupID, utils.ROLE_MEMBER)
 	CreateTestMembership(t, userID, group2ID, utils.ROLE_MEMBER)
 	volunteeringID := CreateTestVolunteering(t, userID, groupID)

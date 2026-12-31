@@ -94,6 +94,11 @@ already read and copy those.
 - **Volunteering** (`/volunteering`) - the same review pattern for volunteering
   opportunities, including opportunities fed in from partners. Opportunities in no community
   are national, and volunteers with the national volunteering permission review those.
+  Once an event or opportunity is approved, its owner's edits go live straight away. An
+  approved local opportunity can only be made national by Support, Admin, or a moderator of
+  its community who has the national volunteering permission; its owner and other moderators
+  are told that only the volunteers who look after national opportunities can do it. Moving it
+  to another community still works.
   Use **Hold** on an opportunity while you query the member, so another moderator does not
   approve it in the meantime. Others then see "Held by <your name>" and cannot act on it
   until you **Release** it. Held opportunities show in the menu count in blue instead of
