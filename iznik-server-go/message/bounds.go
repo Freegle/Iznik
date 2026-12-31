@@ -304,6 +304,7 @@ func Bounds(c *fiber.Ctx) error {
 		if rows > 0 {
 			order = " ORDER BY messages_spatial.arrival DESC, messages_spatial.msgid DESC LIMIT " + strconv.FormatUint(rows, 10)
 		}
+		// keep-raw: the existing spatial query, only moved into this function; see the note above.
 		db.Raw(""+
 			"SELECT ST_Y(point) AS lat, "+
 			"ST_X(point) AS lng, "+
