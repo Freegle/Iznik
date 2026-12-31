@@ -303,7 +303,11 @@ onMounted(async () => {
   // We need to fetch again on the client, as the server may have rendered the page with data censored, because
   // it always renders logged out.
   try {
-    await messageStore.fetch(id, true)
+    // The poster, or a moderator, may be able to read a post that the signed-out render could
+    // not, such as one held for checking before it is approved.
+    if (await messageStore.fetch(id, true)) {
+      failed.value = false
+    }
   } catch (e) {
     console.log('Message fetch on mount failed', e)
   }

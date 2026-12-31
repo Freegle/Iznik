@@ -3764,7 +3764,7 @@ class IncomingMailService
     private function createUserForAddress(ParsedEmail $email, string $address): User
     {
         $user = User::create([
-            'fullname' => $email->fromName,
+            'fullname' => User::nameFromMailSender($email->fromName, $address),
             'systemrole' => User::SYSTEMROLE_USER,
             'added' => now(),
             'lastaccess' => now(),

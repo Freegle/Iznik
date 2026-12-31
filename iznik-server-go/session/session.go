@@ -642,6 +642,9 @@ func handleLinkLogin(c *fiber.Ctx, uid uint64, key string) error {
 		})
 	}
 
+	// Proving the address ends any session made by posting without signing in.
+	auth.EndUnprovenSessions(uid)
+
 	persistent, jwtString, err := auth.CreateSessionAndJWT(c, uid, auth.LoginMethodLink)
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to create session")
@@ -2531,6 +2534,16 @@ func DeleteSession(c *fiber.Ctx) error {
 		// than evict the user from every device and app (Discourse #9748).
 
 		logLogout(c, myid, sessionId, series)
+
+		// The app sends its push token, so this phone stops getting this member's notifications.
+		// Only that token, and only for this member: their other devices are not touched. An old app
+		// sends none.
+		var body struct {
+			Pushid string `json:"pushid"`
+		}
+		if len(c.Body()) > 0 && json.Unmarshal(c.Body(), &body) == nil && body.Pushid != "" {
+			db.Table("users_push_notifications").Where("userid = ? AND subscription = ?", myid, body.Pushid).Delete(nil)
+		}
 	}
 
 	return c.JSON(fiber.Map{

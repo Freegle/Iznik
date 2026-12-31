@@ -105,16 +105,19 @@ dom_group() {
   echo "$grp"
 }
 
-# What postfix's own SMTP delivery agent logged, one line per attempt:
+# What postfix's own delivery agents logged, one line per message:
 #   <status> <dsn> <recipient domain> <relay host>
-# Only the fields before " status=" are postfix's own. Everything after it is
-# the remote server's reply, and other programs (cleanup logging a Subject
-# header) write lines that hold to= and status= too, so neither is read.
+# smtp logs an attempt. error logs mail that postfix holds back because a server
+# has just refused others; it has no relay, so the server is the one postfix
+# names at the start of its reason.
+# Only the fields before " status=" and that server name are postfix's own. The
+# rest is the remote server's reply, and other programs (cleanup logging a
+# Subject header) write lines that hold to= and status= too, so neither is read.
 deliveries() {
   awk '
   {
     for (i = 1; i <= 6 && i + 2 <= NF; i++)
-      if ($i ~ /^postfix[-a-z0-9]*\/smtp\[[0-9]+\]:$/) break
+      if ($i ~ /^postfix[-a-z0-9]*\/(smtp|error)\[[0-9]+\]:$/) break
     if (i > 6 || i + 2 > NF) next
     if ($(i+1) !~ /^[0-9A-Za-z]+:$/ || $(i+2) !~ /^to=<[^>]*@[^>]*>,$/) next
     p = index($0, " status=")
@@ -127,6 +130,9 @@ deliveries() {
     if (match(head, /, dsn=[0-9.]+,$/)) dsn = substr(head, RSTART + 6, RLENGTH - 7)
     relay = "none"
     if (match(head, / relay=[^,[ ]+/)) relay = tolower(substr(head, RSTART + 7, RLENGTH - 7))
+    held = "deferred (delivery temporarily suspended: host "
+    if (relay == "none" && index(substr($0, p + 8), held) == 1 && match(substr($0, p + 8 + length(held)), /^[^[ ]+\[/))
+      relay = tolower(substr($0, p + 8 + length(held), RLENGTH - 1))
     print st, dsn, dom, relay
   }' "$@"
 }

@@ -65,9 +65,11 @@ anything is stored. `VERIFIED` carries on. `INVALID` is answered 200, stored now
 an error with the `txn_id` (and sent to Sentry) so that a genuine one can be added by hand. When
 PayPal cannot be reached the handler answers 500 and PayPal resends for up to four days. With
 `PAYPAL_RECEIVER_EMAIL` set, a payment to any other PayPal account is not stored, and is reported to
-Sentry in the same way. Take the address from `receiver_email` in a recent notification. A payment whose
-`payment_status` is not `Completed` (Pending, for example) is not stored; PayPal sends another IPN
-when it completes. Refunds and reversals (`Refunded`, `Reversed`, `Canceled_Reversal`) are stored
+Sentry in the same way. Take the address from `receiver_email` in the API's log of recent notifications.
+An instant payment is stored when it arrives, even marked `Pending`: every PayPal gift made on the
+website arrives like that, PayPal completes it within moments, and no second IPN comes. An uncleared
+eCheque (`Pending` with `payment_type=echeck`) is not stored; PayPal sends another IPN when it clears.
+Refunds and reversals (`Refunded`, `Reversed`, `Canceled_Reversal`) are stored
 as before, as a row of their own with the amount PayPal gives, negative for a refund. The
 currency is not checked: `mc_gross` is stored as it comes. The four-hourly download
 (`PaypalDownloadService`) stores only transactions whose `L_STATUS` is `Completed`, and never a
@@ -79,6 +81,16 @@ sent again.
 
 PayPal resends an IPN until it gets a 200. The handler acknowledges a `txn_id` that is
 already in `users_donations` without touching it, so a resend never records a donation twice.
+
+Donations made through PayPal Giving Fund, eBay sellers' included, come from the Housekeeper Chrome
+plugin (its own repository, `freegle-housekeeper`). Once a day it fetches the list from PayPal, which
+has no API for it, and sends it to `POST /donations/bulk`. That takes one copy of each, by its
+transaction number, so the same three months are sent every day. The answer counts what was `inserted`,
+`updated` and `skipped` (not a donation we record, or nothing to change), and what `failed`: a date we
+cannot read, or a row the database turned down. The plugin reports a run with any `failed` as a failure.
+A donation keeps the member it is linked to when it is sent again and no longer finds one. The date
+stored is the day of the gift, not the day PayPal paid it out. The monthly payouts themselves reach us
+as ordinary PayPal payments and are left out of the totals (`DONATIONS_EXCLUDE`).
 
 `PUT /donations` with an amount of 0 gives the Supporter badge. A Gift Aid volunteer may record
 one for anyone, on the date they give; any other member only for themselves, and it is dated now
@@ -96,7 +108,8 @@ flowchart LR
     A[Member donates<br/>Stripe or PayPal] --> B[IPN/webhook<br/>Go API]
     B --> C[(users_donations)]
     P[donations:paypal-download<br/>every 4h, IPN misses] --> C
-    X[Bank, cheque, PPGF<br/>recorded in ModTools or bulk upload] --> C
+    X[Bank, cheque<br/>recorded in ModTools] --> C
+    Y[PayPal Giving Fund, eBay for Charity<br/>Housekeeper plugin, daily] --> C
     C --> D[donations:update-ads-target<br/>ads off once the day's target is met]
     C --> E[donations:thank<br/>thank-you mail, daily]
     C --> E2[donations:thank-prep<br/>one card per gift needing a personal reply]

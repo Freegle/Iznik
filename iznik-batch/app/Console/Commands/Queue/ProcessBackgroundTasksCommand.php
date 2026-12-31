@@ -255,7 +255,7 @@ class ProcessBackgroundTasksCommand extends Command
 
                 $data = json_decode($task->data, TRUE);
 
-                $this->dispatchTask($task->task_type, $data, $pushService, $spooler, $shouldSpool);
+                $this->dispatchTask($task->task_type, $data, $pushService, $spooler, $shouldSpool, (int) $task->id);
 
                 DB::table('background_tasks')
                     ->where('id', $task->id)
@@ -303,9 +303,11 @@ class ProcessBackgroundTasksCommand extends Command
         array $data,
         PushNotificationService $pushService,
         EmailSpoolerService $spooler,
-        bool $shouldSpool
+        bool $shouldSpool,
+        int $taskId = 0
     ): void {
         match ($taskType) {
+            BackgroundTask::TASK_BULK_INTEREST_CHANGED   => $this->handleBulkInterestChanged($taskId),
             BackgroundTask::TASK_PUSH_NOTIFY_CHAT_MESSAGE => $this->handlePushNotifyChatMessage($data, $pushService),
             BackgroundTask::TASK_PUSH_NOTIFY_GROUP_MODS  => $this->handlePushNotifyGroupMods($data, $pushService),
             BackgroundTask::TASK_EMAIL_CHITCHAT_REPORT   => $this->handleEmailChitchatReport($data, $spooler, $shouldSpool),
@@ -1188,6 +1190,135 @@ class ProcessBackgroundTasksCommand extends Command
     }
 
     /**
+     * Tell a member, in their chat with the giver, that the giver changed what they asked for on a post
+     * with a list of items. The API queues one task per change, a minute ahead. While a later one for the
+     * same member and post is still waiting, this one hands it what the member had asked for before the
+     * first change and stops, so a run of changes makes one line. Nothing is sent if the request ended
+     * up as it was, or the member has since changed it themselves (the API drops the task then).
+     */
+    protected function handleBulkInterestChanged(int $taskId): void
+    {
+        // Read from the table, not the copy fetched with this batch of tasks: an earlier task may
+        // have handed this one its starting point since.
+        $data = json_decode((string) DB::table('background_tasks')->where('id', $taskId)->value('data'), TRUE);
+        $msgId = (int) ($data['msgid'] ?? 0);
+        $userId = (int) ($data['userid'] ?? 0);
+        $giverId = (int) ($data['giverid'] ?? 0);
+        $before = array_map('intval', (array) ($data['before'] ?? []));
+
+        if (! $msgId || ! $userId || ! $giverId) {
+            return;
+        }
+
+        $later = DB::table('background_tasks')
+            ->where('task_type', BackgroundTask::TASK_BULK_INTEREST_CHANGED)
+            ->whereNull('processed_at')
+            ->whereNull('failed_at')
+            ->where('id', '>', $taskId)
+            ->where('data->msgid', $msgId)
+            ->where('data->userid', $userId)
+            ->orderByDesc('id')
+            ->first();
+
+        if ($later) {
+            $laterData = json_decode($later->data, TRUE);
+            $laterData['before'] = (object) $before;
+            DB::table('background_tasks')->where('id', $later->id)->update(['data' => json_encode($laterData)]);
+
+            return;
+        }
+
+        if (! DB::table('messages')->where('id', $msgId)->whereNull('deleted')->exists()) {
+            return;
+        }
+
+        $after = DB::table('messages_bulk_items_interest')
+            ->where('msgid', $msgId)
+            ->where('userid', $userId)
+            ->whereNotIn('state', ['Withdrawn', 'Rejected'])
+            ->where('quantity', '>', 0)
+            ->pluck('quantity', 'bulkitemid')
+            ->map(fn ($q) => (int) $q)
+            ->all();
+
+        $text = self::bulkInterestChangeText(
+            DB::table('messages_bulk_items')->where('msgid', $msgId)->orderBy('position')->orderBy('id')->pluck('name', 'id')->all(),
+            $before,
+            $after
+        );
+
+        if ($text === NULL) {
+            return;
+        }
+
+        $chatId = DB::table('chat_rooms')
+            ->where('chattype', ChatRoom::TYPE_USER2USER)
+            ->where(fn ($q) => $q->where(fn ($p) => $p->where('user1', $giverId)->where('user2', $userId))
+                ->orWhere(fn ($p) => $p->where('user1', $userId)->where('user2', $giverId)))
+            ->value('id');
+
+        if (! $chatId) {
+            return;
+        }
+
+        // From the giver, and checked and delivered (mail, push, app) like any message they write.
+        DB::table('chat_messages')->insert([
+            'chatid' => $chatId,
+            'userid' => $giverId,
+            'type' => ChatMessage::TYPE_DEFAULT,
+            'refmsgid' => $msgId,
+            'message' => $text,
+            'date' => now(),
+            'processingrequired' => 1,
+        ]);
+        DB::table('chat_rooms')->where('id', $chatId)->update(['latestmessage' => now()]);
+    }
+
+    /**
+     * The line telling a member what the giver changed, or NULL when nothing did.
+     *
+     * @param  array<int, string>  $names  item id => name, in catalogue order
+     * @param  array<int, int>  $before  item id => quantity asked for before
+     * @param  array<int, int>  $after  item id => quantity asked for now
+     */
+    public static function bulkInterestChangeText(array $names, array $before, array $after): ?string
+    {
+        $name = fn ($id) => preg_replace('/\s+/', ' ', trim((string) ($names[$id] ?? '')));
+        $join = fn (array $parts) => count($parts) > 1
+            ? implode(', ', array_slice($parts, 0, -1)).', and '.end($parts)
+            : ($parts[0] ?? '');
+
+        if ($after === [] && $before !== []) {
+            $parts = [];
+            foreach (array_keys($names) as $id) {
+                if (($before[$id] ?? 0) > 0) {
+                    $parts[] = $name($id).' × '.$before[$id];
+                }
+            }
+
+            return "I've removed what you asked for from this post: ".$join($parts).'.';
+        }
+
+        $parts = [];
+        foreach (array_keys($names) as $id) {
+            $was = $before[$id] ?? 0;
+            $now = $after[$id] ?? 0;
+
+            if ($was === $now) {
+                continue;
+            }
+
+            $parts[] = match (TRUE) {
+                $was === 0 => $name($id).' × '.$now.' (new)',
+                $now === 0 => $name($id).' removed (was '.$was.')',
+                default => $name($id).' × '.$now.' (was '.$was.')',
+            };
+        }
+
+        return $parts === [] ? NULL : "I've changed what you asked for: ".$join($parts).'.';
+    }
+
+    /**
      * Handle a promise of an Offer: tell the other members who replied that it has been promised to someone else.
      *
      * Mirrors the Taken notice in handleMessageOutcome: one message in each replier's chat with the giver, written
@@ -1549,12 +1680,9 @@ class ProcessBackgroundTasksCommand extends Command
             }
         }
 
-        // The link signs the member in, so that it works on another device. Not when another account has
-        // the address: whoever reads the email may be the member with that account, and confirming
-        // needs the member who asked to be signed in already.
-        $confirmUrl = config('freegle.sites.user') . '/settings/confirmmail/' . urlencode($key)
-            . ($onAnotherAccount ? '?' : "?u={$userId}&k={$user->getUserKey()}&")
-            . 'src=changeemail';
+        // The link signs nobody in: an address can be mistyped, and then a stranger reads the email. The
+        // confirm page asks whoever opens it to sign in first, and confirms the address straight after.
+        $confirmUrl = config('freegle.sites.user') . '/settings/confirmmail/' . urlencode($key) . '?src=changeemail';
 
         $mail = new VerifyEmailMail(
             userId: $userId,

@@ -227,7 +227,7 @@ func TestInventNameForBlankUser(t *testing.T) {
 			db.Raw("SELECT id FROM users ORDER BY id DESC LIMIT 1").Scan(&targetID)
 			require.NotZero(t, targetID)
 
-			// Add an email — local part should become the display name.
+			// Add an email. The made-up name must not come from it.
 			db.Exec("INSERT INTO users_emails (userid, email, preferred) VALUES (?, ?, 1)", targetID, localPart+"@example.com")
 
 			// Create a viewing user.
@@ -242,12 +242,19 @@ func TestInventNameForBlankUser(t *testing.T) {
 			var u user2.User
 			err = json.NewDecoder(resp.Body).Decode(&u)
 			assert.NoError(t, err)
-			assert.Equal(t, localPart, u.Displayname, "Display name should be email local part, not 'A freegler'")
+			assert.NotEqual(t, "A freegler", u.Displayname)
+			assert.NotEmpty(t, u.Displayname)
+			assert.NotContains(t, u.Displayname, localPart, "a made-up name must not come from the email address")
+			assert.Regexp(t, "^[A-Z][a-z]+$", u.Displayname, "it is written like a name")
 
-			// Verify the invented name was stored in the DB.
-			var storedFullname string
-			db.Raw("SELECT fullname FROM users WHERE id = ?", targetID).Scan(&storedFullname)
-			assert.Equal(t, localPart, storedFullname)
+			// Verify the invented name was stored in the DB and marked as made up.
+			var stored struct {
+				Fullname     string
+				Inventedname int
+			}
+			db.Raw("SELECT fullname, inventedname FROM users WHERE id = ?", targetID).Scan(&stored)
+			assert.Equal(t, u.Displayname, stored.Fullname)
+			assert.Equal(t, 1, stored.Inventedname)
 		})
 	}
 }
@@ -274,7 +281,7 @@ func TestInventNamePersistsBadStoredNames(t *testing.T) {
 			db.Raw("SELECT id FROM users ORDER BY id DESC LIMIT 1").Scan(&targetID)
 			require.NotZero(t, targetID)
 
-			// Give the user a clean email whose local part will be used as the invented name.
+			// Give the user a clean email. The made-up name must not come from it.
 			cleanLocal := fmt.Sprintf("cleanlocal%d", time.Now().UnixNano()%100000000)
 			db.Exec("INSERT INTO users_emails (userid, email, preferred) VALUES (?, ?, 1)", targetID, cleanLocal+"@example.com")
 
@@ -291,7 +298,7 @@ func TestInventNamePersistsBadStoredNames(t *testing.T) {
 			assert.NoError(t, err)
 			assert.NotEqual(t, tc.fullname, u.Displayname, "displayname must not be the bad stored value")
 			assert.NotEqual(t, "A freegler", u.Displayname, "displayname must not be 'A freegler'")
-			assert.Equal(t, cleanLocal, u.Displayname, "displayname should be invented from email local part")
+			assert.NotContains(t, u.Displayname, cleanLocal, "a made-up name must not come from the email address")
 
 			// The bad fullname must be overwritten in the DB so subsequent reads don't repeat the cycle.
 			var storedFullname string

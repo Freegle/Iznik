@@ -94,6 +94,7 @@
           </nav>
         </header>
       </template>
+      <SwitchAccountModal />
     </client-only>
     <div id="chat-navbar-portal" />
     <div
@@ -140,6 +141,7 @@ import { useDomainStore } from './stores/domain'
 import { useLocationStore } from './stores/location'
 import { useShortlinkStore } from './stores/shortlinks'
 import { useMiscStore } from './stores/misc'
+import { signInFromEmailedLink } from './composables/emailedLinkSignIn'
 import { computed, onMounted, useRoute } from '#imports'
 // polyfills
 import 'core-js/actual/array/to-sorted'
@@ -294,8 +296,8 @@ onMounted(async () => {
   const k = params.get('k')
   if (u && k) {
     try {
-      await authStore.clearRelated()
-      await authStore.login({ u, k })
+      // Asks first when a different member is signed in here.
+      await signInFromEmailedLink(authStore, { u, k })
     } catch (e) {
       console.log('Impersonation login failed', e?.message ?? e)
     }

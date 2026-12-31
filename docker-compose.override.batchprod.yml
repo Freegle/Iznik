@@ -28,6 +28,11 @@ services:
 
   postfix:
     cgroup_parent: interactive.slice
+    # The second network is the one with IPv6. Without it, Docker passes on every connection that arrives over
+    # IPv6 from its own gateway's address, so the mail server cannot tell who is sending.
+    networks:
+      default:
+      mail-ipv6:
 
   batch-prod:
     cgroup_parent: batch.slice
@@ -67,3 +72,7 @@ services:
     build:
       target: runtime
     cgroup_parent: batch.slice
+
+networks:
+  mail-ipv6:
+    enable_ipv6: true

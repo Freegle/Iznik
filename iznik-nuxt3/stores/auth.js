@@ -73,6 +73,8 @@ export const useAuthStore = defineStore('auth', {
     // only accepts that the browser was signed in to an account if we send this back.
     signInProofs: {},
     loginType: null,
+    // A page that needs somebody to sign in can say why here, and the sign-in box shows it. Not persisted.
+    loginReason: null,
     loginCount: 0,
     work: {}, // ModTools: moderator work counts
     discourse: {}, // ModTools: Discourse integration
@@ -304,7 +306,11 @@ export const useAuthStore = defineStore('auth', {
       enterLogoutMode()
 
       try {
-        await this.$api.session.logout()
+        // From the app, the push token goes too, so this phone stops getting this member's
+        // notifications. Their other devices are not touched.
+        await this.$api.session.logout(
+          mobileStore.isApp ? mobileStore.mobilePushId || null : null
+        )
       } catch (e) {
         // The sign-out did not happen, so the app has to keep working: leave logout mode or every
         // later request is aborted until the page is reloaded.
@@ -829,11 +835,9 @@ export const useAuthStore = defineStore('auth', {
         dbg?.info('savePushId: skipped — not logged in or no token')
       }
     },
-    // Remember that we've logged out
-    // It could tell the server to invalidate pushid
-    // However we simply zap acceptedMobilePushId so it is sent when logged in
+    // The server forgot this phone's token for the member who signed out (logout sends it).
+    // Zap acceptedMobilePushId so the token is sent again for whoever signs in next.
     logoutPushId() {
-      // TODO
       const mobileStore = useMobileStore()
       mobileStore.acceptedMobilePushId = false
       console.log('logoutPushId')

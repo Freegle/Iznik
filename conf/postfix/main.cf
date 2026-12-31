@@ -15,9 +15,11 @@ myhostname = mail.ilovefreegle.org
 mydomain = ilovefreegle.org
 myorigin = $mydomain
 
-# Network settings - listen on all interfaces in container
+# Network settings - listen on all interfaces in container. Nearly half of our mail arrives over IPv6.
 inet_interfaces = all
-inet_protocols = ipv4
+inet_protocols = all
+# The few messages that leave here (bounces) go out over IPv4, as they always have.
+smtp_address_preference = ipv4
 
 # Accept mail for these domains (virtual mailbox domains)
 mydestination =

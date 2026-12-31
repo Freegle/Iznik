@@ -60,8 +60,13 @@
       </b-alert>
       <div v-if="pair.offer" class="mt-2">
         <p v-if="!pair.offer.maycombine" class="mb-2">
-          You can't combine these two yourself, because one of them is yours.
-          Ask Support to do it, or keep them separate.
+          <template v-if="pair.offer.whynot">
+            {{ pair.offer.whynot }} You can keep them separate.
+          </template>
+          <template v-else>
+            You can't combine these two yourself, because one of them is yours.
+            Ask Support to do it, or keep them separate.
+          </template>
         </p>
         <b-button
           v-if="pair.offer.maycombine"
@@ -77,7 +82,10 @@
         </b-button>
       </div>
       <div v-else class="mt-2">
-        <b-button variant="secondary" @click="ask">
+        <p v-if="pair.mayask === false" class="mb-2">
+          {{ pair.whynot }}
+        </p>
+        <b-button v-else variant="secondary" @click="ask">
           Ask member what they want
         </b-button>
         <b-button variant="white" @click="ignore"> Ignore </b-button>

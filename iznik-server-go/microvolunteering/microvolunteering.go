@@ -341,7 +341,9 @@ func getPendingMessageChallenge(db *gorm.DB, userID uint64, groupIDs []uint64) *
 	pendingWhereSQL := "messages_groups.groupid IN (?) AND messages_groups.deleted = 0 AND DATE(messages.arrival) = CURDATE() AND fromuser != ? " +
 		"AND microvolunteering = 1 AND messages.deleted IS NULL AND microactions.id IS NULL " +
 		"AND (microvolunteeringoptions IS NULL OR JSON_EXTRACT(microvolunteeringoptions, '$.approvedmessages') = 1) " +
-		"AND collection = ? AND autoreposts = 0"
+		"AND collection = ? AND autoreposts = 0 " +
+		// A post held for safeguarding is for its moderators to check, and members cannot read it.
+		"AND NOT " + utils.HeldForSafeguardingSQL("messages_groups.msgid")
 	err := db.Table("messages_groups").
 		Select("messages_groups.msgid").
 		Joins("INNER JOIN messages ON messages.id = messages_groups.msgid").
@@ -1088,16 +1090,37 @@ func postIsOnGroup(db *gorm.DB, msgid uint64, groupid uint64) bool {
 	return c > 0
 }
 
+// ReportCountMinAgeDays is how old an account must be before its "shouldn't be here"
+// counts towards the two that take a post down.
+const ReportCountMinAgeDays = 7
+
 // distinctRejectCount counts the PEOPLE who have said "shouldn't be here" about a post,
 // across both routes into the quorum: the report button and the in-app CheckMessage task.
 // microactions carries a unique key on (userid, msgid) (`userid_2`), so one person's repeat
 // verdict updates their single row rather than adding a vote - COUNT(DISTINCT userid) says
 // that out loud and stays correct if that key ever changes.
+//
+// Only people whose word should take a post down count: an account more than
+// ReportCountMinAgeDays old that is a member of a community the post is on. For a post
+// nobody addressed to a community (PostIsUnaddressed), the people who see it are often not
+// members where it was placed, so membership of any community is enough. Support and Admin
+// always count. Every verdict is still recorded and still reaches the volunteers; this only
+// decides which ones count, and it applies to verdicts already recorded too.
 func distinctRejectCount(db *gorm.DB, msgid uint64) int64 {
+	membership := "EXISTS (SELECT 1 FROM memberships INNER JOIN messages_groups ON messages_groups.groupid = memberships.groupid " +
+		"AND messages_groups.msgid = microactions.msgid AND messages_groups.deleted = 0 " +
+		"WHERE memberships.userid = microactions.userid AND memberships.collection = ?)"
+	if modmessaging.PostIsUnaddressed(db, msgid) {
+		membership = "EXISTS (SELECT 1 FROM memberships WHERE memberships.userid = microactions.userid AND memberships.collection = ?)"
+	}
+
 	var c int64
 	db.Table("microactions").
-		Select("COUNT(DISTINCT userid)").
-		Where("msgid = ? AND result = 'Reject' AND comments IS NOT NULL AND (msgcategory IS NULL OR msgcategory = 'ShouldntBeHere')", msgid).
+		Select("COUNT(DISTINCT microactions.userid)").
+		Joins("INNER JOIN users ON users.id = microactions.userid").
+		Where("microactions.msgid = ? AND microactions.result = 'Reject' AND microactions.comments IS NOT NULL AND (microactions.msgcategory IS NULL OR microactions.msgcategory = 'ShouldntBeHere')", msgid).
+		Where("(users.systemrole IN (?, ?) OR ((users.added IS NULL OR users.added < DATE_SUB(NOW(), INTERVAL ? DAY)) AND "+membership+"))",
+			utils.SYSTEMROLE_SUPPORT, utils.SYSTEMROLE_ADMIN, ReportCountMinAgeDays, utils.COLLECTION_APPROVED).
 		Scan(&c)
 	return c
 }

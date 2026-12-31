@@ -62,6 +62,9 @@ type NewsfeedSummary struct {
 	// inline in the ordinary feed rather than a separate queue, so this has to travel on
 	// the summary too, not just on the full Newsfeed detail. See lockdown.ItemHeld.
 	Lockdownheld bool `json:"lockdownheld" gorm:"-"`
+	// Reported is set only for ChitChat moderators, on a post that a report has taken out of the
+	// feed, so that they can see it and put it back.
+	Reported bool `json:"reported,omitempty"`
 }
 
 func (NewsfeedPreview) TableName() string {
@@ -120,6 +123,8 @@ type Newsfeed struct {
 	// Lockdownheld: see NewsfeedSummary.Lockdownheld. Populated the same way, from
 	// lockdown.ItemHeld("chitchat", ...), on the full-detail thread fetch.
 	Lockdownheld bool `json:"lockdownheld" gorm:"-"`
+	// Reported: see NewsfeedSummary.Reported. Never set for anybody else, the author included.
+	Reported bool `json:"reported,omitempty" gorm:"-"`
 }
 
 func GetNearbyDistance(uid uint64) (float64, utils.LatLng, float64, float64, float64, float64) {
@@ -431,7 +436,9 @@ func getFeed(myid uint64, gotDistance bool, distance uint64, minutes uint64, all
 	alerts := []interface{}{utils.NEWSFEED_TYPE_ALERT}
 	alertBox := boxArgs(alertSwlat, alertSwlng, alertNelat, alertNelng)
 
-	q := feedQuery{myid: myid, start: start}
+	// ChitChat moderators also see posts that a report took out of the feed, marked, so that they can
+	// put them back.
+	q := feedQuery{myid: myid, start: start, withReported: auth.IsChitChatMod(myid)}
 
 	if gotLatLng {
 		area := boxArgs(swlat, swlng, nelat, nelng)
@@ -489,7 +496,10 @@ func getFeed(myid uint64, gotDistance bool, distance uint64, minutes uint64, all
 	var ret []NewsfeedSummary
 
 	for i := 0; i < len(newsfeed); i++ {
-		if newsfeed[i].Hidden != nil {
+		if newsfeed[i].Reported {
+			// Only in the query for ChitChat moderators.
+			ret = append(ret, newsfeed[i])
+		} else if newsfeed[i].Hidden != nil {
 			if newsfeed[i].Userid == myid || amAMod {
 				// Don't use hidden entries unless they are ours.  This means that to a spammer or suppressed user
 				// it looks like their posts are there but nobody else sees them.
@@ -566,6 +576,7 @@ func Single(c *fiber.Ctx) error {
 
 		if newsfeed.ID > 0 && visibleTo(&newsfeed, myid, amAMod) {
 			newsfeed.Replies = replies
+			newsfeed.Reported = newsfeed.Reviewrequired && auth.IsChitChatMod(myid)
 			newsfeed.SeenWatermark = seenWatermark
 
 			if newsfeed.Replyto > 0 {
@@ -1164,7 +1175,15 @@ func Post(c *fiber.Ctx) error {
 		}
 	case "Report":
 		if req.ID > 0 {
-			db.Table("newsfeed").Where("id = ?", req.ID).Update("reviewrequired", gorm.Expr("1"))
+			// A report takes the post out of the feed straight away, until a ChitChat moderator puts it
+			// back. A pinned post or a Freegle announcement stays, and so does a post put back after
+			// this person already reported it: the report still reaches the moderators.
+			var reportedBefore int64
+			db.Table("newsfeed_reports").Where("userid = ? AND newsfeedid = ?", myid, req.ID).Count(&reportedBefore)
+			if reportedBefore == 0 {
+				db.Table("newsfeed").Where("id = ? AND pinned = 0 AND type != ?", req.ID, utils.NEWSFEED_TYPE_ALERT).
+					Update("reviewrequired", gorm.Expr("1"))
+			}
 			// ORM migration site 958d1d242008 (wave 3), through the portable
 			// upsert wrapper. The conflict target is the composite
 			// (userid, newsfeedid) unique key: PostgreSQL requires it to be
@@ -1216,6 +1235,20 @@ func Post(c *fiber.Ctx) error {
 				"subtype":   log.LOG_SUBTYPE_HIDDEN,
 				"byuser":    myid,
 				"text":      gorm.Expr("'Newsfeed entry hidden'"),
+			})
+		} else if req.ID > 0 {
+			return fiber.NewError(fiber.StatusForbidden, "Permission denied")
+		}
+	case "PutBack":
+		// Puts a reported post back in the feed for everybody.
+		if req.ID > 0 && canHidePost(myid) {
+			db.Table("newsfeed").Where("id = ?", req.ID).Update("reviewrequired", gorm.Expr("0"))
+			db.Table("logs").Create(map[string]interface{}{
+				"timestamp": gorm.Expr("NOW()"),
+				"type":      log.LOG_TYPE_CHITCHAT,
+				"subtype":   log.LOG_SUBTYPE_UNHIDDEN,
+				"byuser":    myid,
+				"text":      fmt.Sprintf("Reported ChitChat post %d put back", req.ID),
 			})
 		} else if req.ID > 0 {
 			return fiber.NewError(fiber.StatusForbidden, "Permission denied")
@@ -1795,17 +1828,23 @@ func boxArgs(swlat, swlng, nelat, nelng float64) []interface{} {
 // feedQuery finds the threads for the feed, top-level posts only. It is a UNION, which makes for long SQL, but
 // each part can then use the index that suits it and have a limit of its own.
 type feedQuery struct {
-	myid  uint64
-	start string
-	parts []string
-	args  []interface{}
+	myid         uint64
+	start        string
+	withReported bool
+	parts        []string
+	args         []interface{}
 }
 
 // add adds a part: the posts that meet where, found through the named index. The index is forced, so where must
 // have a condition that can use it. Without one, MySQL silently reads the whole table. args are for where and
 // then order.
 func (q *feedQuery) add(index string, where string, order string, limit int, args ...[]interface{}) {
-	q.parts = append(q.parts, "(SELECT newsfeed.id, newsfeed.userid, "+
+	reported := "reviewrequired = 0"
+	if q.withReported {
+		reported = "1 = 1"
+	}
+
+	q.parts = append(q.parts, "(SELECT newsfeed.id, newsfeed.userid, newsfeed.reviewrequired AS reported, "+
 		"(CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, pinned, newsfeed.timestamp, "+
 		"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending, "+
 		"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
@@ -1817,7 +1856,7 @@ func (q *feedQuery) add(index string, where string, order string, limit int, arg
 		"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
 		"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
 		"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-		"WHERE newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND reviewrequired = 0 "+
+		"WHERE newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND "+reported+" "+
 		"AND users.deleted IS NULL AND spam_users.id IS NULL AND "+where+" "+
 		"ORDER BY "+order+" LIMIT "+strconv.Itoa(limit)+")")
 	q.args = append(q.args, utils.NEWSFEED_MODSTATUS_SUPPRESSED,

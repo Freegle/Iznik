@@ -328,6 +328,10 @@ export const useNewsfeedStore = defineStore('newsfeed', {
       await api(this.config).news.unhide(id)
       await this.fetch(id, true)
     },
+    async putBack(id) {
+      await api(this.config).news.putBack(id)
+      await this.fetch(id, true)
+    },
     async hide(id) {
       await api(this.config).news.hide(id)
       await this.fetch(id, true)
