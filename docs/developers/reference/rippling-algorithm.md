@@ -1119,6 +1119,11 @@ rows, its latest row states its outcome.
   `NULLIF`/`COALESCE` chain, and the cast is `DECIMAL(30,6)` because the 16-digit sentinel does
   not fit in `DECIMAL(20,6)`.
 
+  In Go the outbound cap is decided from the post's shown point, not its stored one, so the edge
+  of the cap says nothing about where the poster is. The SQL admits posts within the cap plus half
+  a mile, and `utils.OutsideShownCap` then drops those whose shown point is outside it, in the
+  feed, its count and search alike. The digest still measures from the stored point.
+
   An explicit choice is carried across as the travel time it says, clamped to the member's band
   cap; only the derived radius is recomputed. A member who never chose is put ON their band cap
   every run: their stored `browseMaxMinutes` is the pass's own output rather than a preference,
