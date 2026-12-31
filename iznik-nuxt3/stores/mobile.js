@@ -17,6 +17,7 @@ import { watch } from 'vue'
 import { Capacitor } from '@capacitor/core'
 import { setTag as sentrySetTag } from '@sentry/browser'
 import { useAuthStore } from '~/stores/auth'
+import { signInFromEmailedLink } from '~/composables/emailedLinkSignIn'
 import { useChatStore } from '~/stores/chat'
 import { useNotificationStore } from '~/stores/notification'
 import { useMiscStore } from '~/stores/misc'
@@ -426,13 +427,13 @@ export const useMobileStore = defineStore('mobile', {
             const router = useRouter()
             if (route.includes('src=forgotpass')) {
               const authStore = useAuthStore()
-              await authStore.clearRelated()
-              await authStore.logout()
               const params = this.extractQueryStringParams(route)
-              await authStore.login({
-                u: params.u,
-                k: params.k,
-              })
+              // Asks first when a different member is signed in here.
+              await signInFromEmailedLink(
+                authStore,
+                { u: params.u, k: params.k },
+                { beforeLogin: () => authStore.logout() }
+              )
             }
             // An unsubscribe link opened in the app used to delete the account outright,
             // with nothing asked and nothing confirmed - someone tapping "Unsubscribe" in

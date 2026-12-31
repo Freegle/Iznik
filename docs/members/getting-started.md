@@ -46,6 +46,10 @@ the "forgotten password" link and we will email you a link to get back in. If yo
 with Google or Facebook, you do not have a Freegle password: sign in with that button. The
 "forgotten password" page will tell you this if you try it.
 
+Many of our emails sign you in when you click a link in them. If someone else is signed in
+on that device, we ask first. You can stay signed in as them, or switch to the account the
+email was for. Either way, the page you clicked through to then opens.
+
 The Facebook, Google and Apple buttons are drawn by those companies, so now and again one
 of them does not appear. The login box will tell you when Google sign in has not loaded.
 Reloading the page usually brings it back. If it does not, try again a little later, or
