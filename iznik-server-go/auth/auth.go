@@ -353,7 +353,12 @@ func LogLogin(c *fiber.Ctx, userID uint64, series uint64, method string) {
 // never ended here. After the first call there are none left, so later calls are one
 // delete on the userid index that matches nothing.
 func EndUnprovenSessions(userID uint64) {
-	if err := database.DBConn.Table("sessions").Where("userid = ? AND unproven = 1", userID).Delete(nil).Error; err != nil {
+	err := database.DBConn.Table("sessions").Where("userid = ? AND unproven = 1", userID).Delete(nil).Error
+	if err != nil && strings.Contains(err.Error(), "Unknown column 'unproven'") {
+		// Until the migration that adds the column has run, no session is marked.
+		return
+	}
+	if err != nil {
 		log.Printf("Failed to end unproven sessions for %d: %v", userID, err)
 	}
 }
