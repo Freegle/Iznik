@@ -4,8 +4,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Drops visualise, which held who gave each item to whom, for a homepage map that is no longer
- * shown. Nothing reads or writes it now.
+ * Drops visualise, which holds who gave each item to whom. Nothing reads or writes it.
  */
 return new class extends Migration
 {
