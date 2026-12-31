@@ -75,7 +75,7 @@ func Matches(c *fiber.Ctx) error {
 		limit = 12
 	}
 
-	queryVec, err := embedding.EmbedQuery(query)
+	queryVec, err := embedding.EmbedQuery(embedding.SearchTerm(query))
 	if err != nil {
 		// Embedding unavailable (e.g. sidecar down) → empty, never a 500. The
 		// compose flow must never break because matching couldn't run.

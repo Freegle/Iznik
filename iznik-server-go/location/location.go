@@ -408,6 +408,10 @@ func typeaheadQuery(prefix string, limit uint64, pconly bool) []Location {
 }
 
 // SearchLocations handles GET /locations - search for locations by lat/lng, typeahead, or bounding box.
+// maxAreaBoxDegrees is the widest box, each way, that SearchLocations returns areas for. The area
+// editor asks at zoom 12 or closer, which is under 1.5 degrees across even on a very wide screen.
+const maxAreaBoxDegrees = 2.0
+
 func SearchLocations(c *fiber.Ctx) error {
 	latStr := c.Query("lat")
 	lngStr := c.Query("lng")
@@ -439,9 +443,11 @@ func SearchLocations(c *fiber.Ctx) error {
 		})
 	} else if typeaheadStr != "" {
 		// Typeahead search.
+		// Each answer looks up its nearby communities, so the list is kept as short as
+		// /location/typeahead keeps it.
 		limit, _ := strconv.ParseUint(limitStr, 10, 64)
-		if limit > 100 {
-			limit = 100
+		if limit > 10 {
+			limit = 10
 		}
 
 		locations := typeaheadQuery(typeaheadStr, limit, pconly)
@@ -472,7 +478,9 @@ func SearchLocations(c *fiber.Ctx) error {
 
 		ret := fiber.Map{"ret": 0, "status": "Success"}
 
-		if areasFlag {
+		// The areas come back at full detail for the ModTools area editor, which asks only when
+		// zoomed in to street level. A wider box gets none rather than most of the country.
+		if areasFlag && math.Abs(nelat-swlat) <= maxAreaBoxDegrees && math.Abs(nelng-swlng) <= maxAreaBoxDegrees {
 			db := database.DBConn
 			var boxLocs []BoxLocation
 
@@ -496,7 +504,7 @@ func SearchLocations(c *fiber.Ctx) error {
 					swlng, swlat, nelng, swlat, nelng, nelat, swlng, nelat, swlng, swlat),
 				utils.SRID,
 				utils.LOCATION_TYPE_POSTCODE).
-				Select("DISTINCT l.id, l.name, l.type, l.lat, l.lng, l.areaid, " +
+				Select("/*+ MAX_EXECUTION_TIME(10000) */ DISTINCT l.id, l.name, l.type, l.lat, l.lng, l.areaid, " +
 					"ST_AsText(CASE WHEN l.ourgeometry IS NOT NULL THEN l.ourgeometry ELSE l.geometry END) AS polygon").
 				Joins("INNER JOIN locations l ON l.id = ls.locationid").
 				Joins("LEFT JOIN locations_excluded ON ls.locationid = locations_excluded.locationid").
@@ -520,6 +528,8 @@ func SearchLocations(c *fiber.Ctx) error {
 				boxLocs = []BoxLocation{}
 			}
 			ret["locations"] = boxLocs
+		} else if areasFlag {
+			ret["locations"] = []BoxLocation{}
 		}
 
 		if dodgyFlag {
@@ -605,6 +615,12 @@ type Address struct {
 }
 
 func GetLocationAddresses(c *fiber.Ctx) error {
+	// The addresses come from a licensed file, and only a signed-in member choosing their own
+	// address needs them.
+	if auth.WhoAmI(c) == 0 {
+		return fiber.NewError(fiber.StatusUnauthorized, "Not logged in")
+	}
+
 	if c.Params("id") != "" {
 		id, err := strconv.ParseUint(c.Params("id"), 10, 64)
 

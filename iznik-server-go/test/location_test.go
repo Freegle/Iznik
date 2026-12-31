@@ -148,6 +148,11 @@ func TestTypeahead_V2Path(t *testing.T) {
 
 func TestAddresses(t *testing.T) {
 	resp, _ := getApp().Test(httptest.NewRequest("GET", "/api/location/1687412/addresses", nil))
+	assert.Equal(t, 401, resp.StatusCode, "only a signed-in member needs the address list")
+
+	userID := CreateTestUser(t, uniquePrefix("addresses"), utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+	resp, _ = getApp().Test(httptest.NewRequest("GET", "/api/location/1687412/addresses?jwt="+token, nil))
 	assert.Equal(t, 200, resp.StatusCode)
 
 	var addresses []location.Address
