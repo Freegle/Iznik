@@ -532,14 +532,8 @@ func Single(c *fiber.Ctx) error {
 	lovelist, _ := strconv.ParseBool(c.Query("lovelist", "false"))
 
 	if err == nil {
-		amAMod := false
-		if myid > 0 {
-			var me user.User
-			database.DBConn.First(&me, myid)
-			amAMod = me.Systemrole != utils.SYSTEMROLE_USER
-		}
-
 		// Get a single thread.
+		amAMod := false
 		var wg sync.WaitGroup
 		var newsfeed Newsfeed
 		var replies = []Newsfeed{}
@@ -560,6 +554,11 @@ func Single(c *fiber.Ctx) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			if myid > 0 {
+				var me user.User
+				database.DBConn.First(&me, myid)
+				amAMod = me.Systemrole != utils.SYSTEMROLE_USER
+			}
 			replies = fetchReplies(id, myid, id, amAMod, newThreadWalk(id), 1)
 		}()
 
@@ -590,10 +589,10 @@ func Single(c *fiber.Ctx) error {
 	return fiber.NewError(fiber.StatusNotFound, "Newsfeed item not found")
 }
 
-// visibleTo says whether a post opened by id may be shown to this caller. Deleted,
-// hidden and reported posts are shown only to their author and to moderators; a
-// suppressed member's posts count as hidden, so they still see their own. Only
-// moderators are told who hid a post.
+// visibleTo says whether a post opened by id may be shown to this caller. Deleted
+// and hidden posts are shown only to their author and to moderators; a suppressed
+// member's posts count as hidden, so they still see their own. A reported post
+// stays open until a moderator acts on it. Only moderators are told who hid a post.
 func visibleTo(nf *Newsfeed, myid uint64, amAMod bool) bool {
 	if amAMod {
 		return true
@@ -605,7 +604,7 @@ func visibleTo(nf *Newsfeed, myid uint64, amAMod bool) bool {
 		return true
 	}
 
-	return nf.Deleted == nil && nf.Hidden == nil && !nf.Reviewrequired
+	return nf.Deleted == nil && nf.Hidden == nil
 }
 
 // maxPreviewLinks is how many different links in one post are looked up for previews.

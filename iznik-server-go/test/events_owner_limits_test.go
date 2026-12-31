@@ -167,7 +167,7 @@ func TestNewsfeedSingleHidesRemovedPostsFromOthers(t *testing.T) {
 	reviewID := CreateTestNewsfeed(t, authorID, 55.95, -3.18, "Reported post "+prefix)
 	db.Exec("UPDATE newsfeed SET reviewrequired = 1 WHERE id = ?", reviewID)
 
-	for _, id := range []uint64{deletedID, hiddenID, reviewID} {
+	for _, id := range []uint64{deletedID, hiddenID} {
 		status, _ := getNewsfeedSingle(t, id, "")
 		assert.Equal(t, 404, status, "anonymous, post %d", id)
 		status, _ = getNewsfeedSingle(t, id, otherToken)
@@ -176,12 +176,16 @@ func TestNewsfeedSingleHidesRemovedPostsFromOthers(t *testing.T) {
 		assert.Equal(t, 200, status, "moderator, post %d", id)
 	}
 
-	// The author still sees their own hidden and reported posts, without who hid them.
+	// A reported post waits for a moderator and stays open to everyone until then.
+	for _, token := range []string{"", otherToken, authorToken, modToken} {
+		status, _ := getNewsfeedSingle(t, reviewID, token)
+		assert.Equal(t, 200, status, "reported post")
+	}
+
+	// The author still sees their own hidden post, without who hid it.
 	status, single := getNewsfeedSingle(t, hiddenID, authorToken)
 	assert.Equal(t, 200, status)
 	assert.Equal(t, uint64(0), single.Hiddenby)
-	status, _ = getNewsfeedSingle(t, reviewID, authorToken)
-	assert.Equal(t, 200, status)
 
 	// A moderator still sees who hid it.
 	_, single = getNewsfeedSingle(t, hiddenID, modToken)
