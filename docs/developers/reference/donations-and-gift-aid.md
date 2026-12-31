@@ -54,9 +54,11 @@ cannot be reached the webhook answers 500 and Stripe sends the event again. A te
 (`livemode` false) is only recorded when it was signed with the test secret, so that secret
 belongs on test set-ups, never on live.
 
-A member may start 100 one-off payments and 20 monthly ones an hour (`donations/createlimit.go`),
-counted in memory on each API server. The app starts a payment each time the amount on the My
-Posts slider changes, which is why the one-off limit is higher. Past the limit the routes answer 429.
+A member may start 20 one-off payments and 20 monthly ones an hour (`donations/createlimit.go`),
+counted in memory on each API server. The app starts a one-off payment a second after the amount
+on the My Posts slider stops changing, and a monthly one only when the member presses pay
+(`components/StripeDonate.vue`). Past the limit the routes answer 429, and the app tells the member
+to try again later. On the website a monthly ask that cannot be set up shows the PayPal button instead.
 
 Every PayPal IPN is sent back to PayPal, byte for byte after `cmd=_notify-validate`, before
 anything is stored. `VERIFIED` carries on. `INVALID` is answered 200, stored nowhere, and logged as
