@@ -54,6 +54,34 @@ func getRoleForGroup(myid uint64, groupid uint64) string {
 	return role
 }
 
+// roleRank orders the roles on a community, for mayActOnMember.
+func roleRank(role string) int {
+	switch role {
+	case utils.ROLE_OWNER:
+		return 2
+	case utils.ROLE_MODERATOR:
+		return 1
+	}
+	return 0
+}
+
+// msgOnlyOwnerActsOnOwner is the refusal when a Moderator tries to change, remove or ban an Owner.
+const msgOnlyOwnerActsOnOwner = "Only an owner of this community, or Support, can change, remove or ban an owner."
+
+// mayActOnMember reports whether myid may change the role of targetid on this community, remove them
+// or ban them: yes for themselves, otherwise when their own role there is at least the target's. So a
+// Moderator may act on members and other Moderators, and only an Owner, Support or Admin on an Owner.
+func mayActOnMember(myid, targetid, groupid uint64) bool {
+	if targetid == myid {
+		return true
+	}
+
+	var targetRole string
+	database.DBConn.Table("memberships").Select("role").Where("userid = ? AND groupid = ?", targetid, groupid).Scan(&targetRole)
+
+	return roleRank(getRoleForGroup(myid, groupid)) >= roleRank(targetRole)
+}
+
 // isModOfGroup checks if the caller is a Moderator or Owner of the given group,
 // or has Admin/Support system role.
 func isModOfGroup(myid uint64, groupid uint64) bool {
@@ -147,6 +175,13 @@ func PostMemberships(c *fiber.Ctx) error {
 	// Permission check: caller must be mod/owner of group or admin/support.
 	if !isModOfGroup(myid, req.Groupid) {
 		return fiber.NewError(fiber.StatusForbidden, "Not a moderator of this group")
+	}
+
+	switch req.Action {
+	case "Reject", "Delete Approved Member", "Ban":
+		if !mayActOnMember(myid, req.Userid, req.Groupid) {
+			return fiber.NewError(fiber.StatusForbidden, msgOnlyOwnerActsOnOwner)
+		}
 	}
 
 	db := database.DBConn
@@ -1092,7 +1127,9 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 			"reason": r.Reason,
 		}
 		if r.Offer > 0 {
-			pair["offer"] = fiber.Map{"id": r.Offer, "saidyes": r.Saidyes, "keep": r.Keepuser}
+			// Whether this volunteer may combine them, or only keep them separate. Few offers wait.
+			mayCombine, _ := user.MayStartMerge(myid, r.User1, r.User2)
+			pair["offer"] = fiber.Map{"id": r.Offer, "saidyes": r.Saidyes, "keep": r.Keepuser, "maycombine": mayCombine}
 		}
 		result = append(result, pair)
 	}
@@ -1550,16 +1587,8 @@ func putMembershipsPartner(c *fiber.Ctx, db *gorm.DB, partnerKey string) error {
 	tnuseridStr := c.Query("tnuserid", "0")
 	tnuserid, _ := strconv.ParseUint(tnuseridStr, 10, 64)
 
-	// Validate email domain matches partner domain.
-	if email != "" && domain != "" {
-		parts := strings.SplitN(email, "@", 2)
-		if len(parts) == 2 && !strings.EqualFold(parts[1], domain) {
-			return fiber.NewError(fiber.StatusForbidden, "Email domain does not match partner domain")
-		}
-	}
-
-	if user.NeedsTNId(domain, tnuserid, email) {
-		return fiber.NewError(fiber.StatusBadRequest, "tnuserid is required")
+	if err := user.PartnerMayActFor(domain, tnuserid, email); err != nil {
+		return err
 	}
 
 	// Check the group exists.
@@ -1815,6 +1844,9 @@ func DeleteMemberships(c *fiber.Ctx) error {
 		if !isModOfGroup(myid, req.Groupid) {
 			return fiber.NewError(fiber.StatusForbidden, "Not a moderator of this group")
 		}
+		if !mayActOnMember(myid, userid, req.Groupid) {
+			return fiber.NewError(fiber.StatusForbidden, msgOnlyOwnerActsOnOwner)
+		}
 		if lockdown.GateMod(c, myid) {
 			return nil
 		}
@@ -1843,6 +1875,9 @@ func DeleteMemberships(c *fiber.Ctx) error {
 	if userid != myid {
 		if !isModOfGroup(myid, req.Groupid) {
 			return fiber.NewError(fiber.StatusForbidden, "Not a moderator of this group")
+		}
+		if !mayActOnMember(myid, userid, req.Groupid) {
+			return fiber.NewError(fiber.StatusForbidden, msgOnlyOwnerActsOnOwner)
 		}
 		if lockdown.GateMod(c, myid) {
 			return nil
@@ -1890,16 +1925,8 @@ func deleteMembershipsPartner(c *fiber.Ctx, db *gorm.DB, partnerKey string) erro
 	tnuseridStr := c.Query("tnuserid", "0")
 	tnuserid, _ := strconv.ParseUint(tnuseridStr, 10, 64)
 
-	// Validate email domain matches partner domain.
-	if email != "" && domain != "" {
-		parts := strings.SplitN(email, "@", 2)
-		if len(parts) == 2 && !strings.EqualFold(parts[1], domain) {
-			return fiber.NewError(fiber.StatusForbidden, "Email domain does not match partner domain")
-		}
-	}
-
-	if user.NeedsTNId(domain, tnuserid, email) {
-		return fiber.NewError(fiber.StatusBadRequest, "tnuserid is required")
+	if err := user.PartnerMayActFor(domain, tnuserid, email); err != nil {
+		return err
 	}
 
 	// Find the user - dealing with any divergence first, same as the add path,
@@ -2086,12 +2113,15 @@ func PatchMemberships(c *fiber.Ctx) error {
 		if !isModOfGroup(myid, req.Groupid) {
 			return fiber.NewError(fiber.StatusForbidden, "Only moderators can change roles")
 		}
+		if !mayActOnMember(myid, userid, req.Groupid) {
+			return fiber.NewError(fiber.StatusForbidden, msgOnlyOwnerActsOnOwner)
+		}
 		if lockdown.GateMod(c, myid) {
 			return nil
 		}
 
-		// Only owners (or admin/support) can promote to Moderator or Owner.
-		// Moderators can only demote to Member.
+		// Only owners (or admin/support) can promote to Moderator or Owner. A Moderator can
+		// demote a Moderator to Member, and nobody but an Owner can touch an Owner (above).
 		callerRole := getRoleForGroup(myid, req.Groupid)
 		if targetRole == utils.ROLE_MODERATOR || targetRole == utils.ROLE_OWNER {
 			if callerRole != utils.ROLE_OWNER {

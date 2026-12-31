@@ -4111,7 +4111,7 @@ func TestPutMembershipsPartnerSubscribe(t *testing.T) {
 	db := database.DBConn
 
 	groupID := CreateTestGroup(t, prefix)
-	email := prefix + "@test.com"
+	email := prefix + "@user.trashnothing.com"
 	userID := CreateTestUser(t, prefix+"_user", utils.SYSTEMROLE_USER)
 
 	// Set tnuserid on the user. It is UNIQUE in production, so release it from
@@ -4119,7 +4119,7 @@ func TestPutMembershipsPartnerSubscribe(t *testing.T) {
 	db.Exec("UPDATE users SET tnuserid = NULL WHERE tnuserid = ?", 12345)
 	db.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", 12345, userID)
 
-	key := insertTestPartnerKey(t, prefix, "test.com")
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
 
 	url := fmt.Sprintf("/api/memberships?partner=%s&tnuserid=12345&email=%s&groupid=%d", key, email, groupID)
 	req := httptest.NewRequest("PUT", url, nil)
@@ -4145,8 +4145,8 @@ func TestPutMembershipsPartnerAutoCreate(t *testing.T) {
 	db := database.DBConn
 
 	groupID := CreateTestGroup(t, prefix)
-	key := insertTestPartnerKey(t, prefix, "test.com")
-	email := prefix + "-gtest@test.com"
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
+	email := prefix + "-gtest@user.trashnothing.com"
 
 	// tnuserid is UNIQUE in production. 99998 keeps this distinct from
 	// apple_login_test, which claims 99999. Release it from any user left by an
@@ -4225,12 +4225,12 @@ func TestPutMembershipsPartnerBannedNotFakeSuccess(t *testing.T) {
 	db := database.DBConn
 
 	groupID := CreateTestGroup(t, prefix)
-	email := prefix + "@test.com"
+	email := prefix + "@user.trashnothing.com"
 	tnuserid := uint64(7654322)
 
 	db.Exec("UPDATE users SET tnuserid = NULL WHERE tnuserid = ?", tnuserid)
 
-	key := insertTestPartnerKey(t, prefix, "test.com")
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
 
 	// First request auto-creates the TN-linked user via the normal partner join.
 	url := fmt.Sprintf("/api/memberships?partner=%s&tnuserid=%d&email=%s&groupid=%d", key, tnuserid, email, groupID)
@@ -4280,8 +4280,8 @@ func TestDeleteMembershipsPartnerUnsubscribe(t *testing.T) {
 	db.Exec("UPDATE users SET tnuserid = NULL WHERE tnuserid = ?", tnuserid)
 	db.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", tnuserid, userID)
 
-	key := insertTestPartnerKey(t, prefix, "test.com")
-	email := prefix + "_user@test.com"
+	key := insertTestPartnerKey(t, prefix, "user.trashnothing.com")
+	email := prefix + "_user@user.trashnothing.com"
 
 	url := fmt.Sprintf("/api/memberships?partner=%s&tnuserid=%d&email=%s&groupid=%d", key, tnuserid, email, groupID)
 	req := httptest.NewRequest("DELETE", url, nil)

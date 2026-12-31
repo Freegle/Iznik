@@ -547,6 +547,9 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 	er := emailRegexp
 	ep := phoneRegexp
 
+	modFor := modForMessages(db, myid, ids)
+	systemMod := auth.IsSystemMod(myid)
+
 	var wgOuter sync.WaitGroup
 
 	wgOuter.Add(len(ids))
@@ -561,16 +564,17 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 			// We have lots to load here.  db.preload is tempting, but loads in series - so if we use go routines we can
 			// load in parallel and reduce latency.
 			var wg sync.WaitGroup
-			isMod := auth.IsSystemMod(myid)
+
+			// isMod: may this caller see the moderator-only parts of this message (its raw email,
+			// sender address and IP, exact place and pending edits), and see it at all when it is
+			// on no community. Worked out per message by modForMessages.
+			isMod := modFor[id]
 
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				// isMod
-				// is the only toggle (it drives the deleted-sender filter and
-				// the raw message field together) - 2 possible rendered forms,
-				// both proven by the retired ormharness (shapes.json /
-				// TestTier3Shapes_08bb471351a0, removed in d22ba1d6c).
+				// isMod adds the raw email; systemMod keeps a message from a
+				// deleted sender.
 				selectCols := "messages.id, messages.arrival, messages.date, messages.fromuser, " +
 					// Oldest live-group arrival: when this first became available to anyone. A repost
 					// bumps that row, so this follows it, which is what makes a repost lift the post.
@@ -584,7 +588,7 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 
 				whereSQL := "messages.id = ? AND messages.deleted IS NULL"
 				whereArgs := []interface{}{id}
-				if !isMod {
+				if !systemMod {
 					whereSQL += " AND users.deleted IS NULL"
 				}
 
@@ -630,7 +634,7 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 				// table (off the hot messages_groups path). Best-effort: only for mods, and a
 				// missing table / query error just means no note — so apiv2 can ship before the
 				// table exists without affecting message loading.
-				if isMod && len(messageGroups) > 0 {
+				if systemMod && len(messageGroups) > 0 {
 					var notes []struct {
 						Groupid uint64
 						P       string
@@ -653,7 +657,7 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 				// the buttons that only send them a message where the server will accept
 				// them (Discourse 10102, 10239). For moderators of the post's communities,
 				// who load it here too, as well as for Support and Admin.
-				if len(messageGroups) > 0 && myid > 0 && (isMod || modOfAnyMessageGroup(db, myid, messageGroups)) {
+				if len(messageGroups) > 0 && myid > 0 && (systemMod || modOfAnyMessageGroup(db, myid, messageGroups)) {
 					messaging := PosterMessagingGroups(db, messageGroups[0].Msgid)
 
 					// A TrashNothing poster can be written to only by a community they chose
@@ -795,11 +799,8 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 
 			idNum, _ := strconv.ParseUint(id, 10, 64)
 
-			// isGroupMod is used for edit access and location disclosure.
+			// isGroupMod is used for edit access.
 			isGroupMod := isMod
-			if !isGroupMod {
-				isGroupMod = isModForMessage(db, myid, idNum)
-			}
 
 			// A post that every community has rejected, or flagged as spam, is moderation state
 			// rather than a public post (My Posts and Browse already leave it out). Its poster, the
@@ -2392,23 +2393,73 @@ func getGroupKeyword(db *gorm.DB, groupid uint64, msgType string) string {
 // of any group the message is on. Returns true even if messages_groups rows are soft-deleted,
 // so mods can reject or delete messages even after the poster has deleted them.
 func isModForMessage(db *gorm.DB, myid uint64, msgid uint64) bool {
-	// Check system admin/support.
 	if auth.IsAdminOrSupport(myid) {
 		return true
 	}
 
-	// Check if mod of any group the message is on.
-	// Don't filter on mg.deleted = 0 so mods can still moderate after poster deletes.
-	var count int64
+	return len(modOfMessagesGroups(db, myid, []uint64{msgid})) > 0
+}
+
+// modOfMessagesGroups returns those of msgids that are on a community myid moderates, rippled
+// and placed copies included. Deleted messages_groups rows count, as in isModForMessage.
+func modOfMessagesGroups(db *gorm.DB, myid uint64, msgids []uint64) []uint64 {
+	var out []uint64
+	if myid == 0 || len(msgids) == 0 {
+		return out
+	}
+
 	result := db.Table("messages_groups mg").
 		Joins("JOIN memberships m ON m.groupid = mg.groupid").
-		Where("mg.msgid = ? AND m.userid = ? AND m.role IN (?, ?)", msgid, myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
-		Count(&count)
+		Where("mg.msgid IN ? AND m.userid = ? AND m.role IN (?, ?)", msgids, myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
+		Distinct().Pluck("mg.msgid", &out)
 	if result.Error != nil {
-		log.Printf("Failed to check mod permission for user %d message %d: %v", myid, msgid, result.Error)
-		return false
+		log.Printf("Failed to check mod permission for user %d messages %v: %v", myid, msgids, result.Error)
+		return nil
 	}
-	return count > 0
+
+	return out
+}
+
+// modForMessages says, for each requested id, whether myid may see the moderator-only parts of
+// that message: Admin and Support always, a moderator of a community it is on, and for the email
+// behind a chat reply (on no community, linked by chat_messages_byemail) a moderator who may see
+// that chat or has it in chat review (user.ModMaySeeChatSQL). Two queries cover the whole set.
+func modForMessages(db *gorm.DB, myid uint64, ids []string) map[string]bool {
+	out := map[string]bool{}
+	if myid == 0 {
+		return out
+	}
+
+	all := auth.IsAdminOrSupport(myid)
+	var msgids []uint64
+	for _, id := range ids {
+		if all {
+			out[id] = true
+		} else if n, err := strconv.ParseUint(id, 10, 64); err == nil {
+			msgids = append(msgids, n)
+		}
+	}
+	if all || len(msgids) == 0 {
+		return out
+	}
+
+	allowed := modOfMessagesGroups(db, myid, msgids)
+
+	modSQL, modArgs := user.ModMaySeeChatSQL(myid)
+	var byEmail []uint64
+	db.Table("chat_messages_byemail cme").
+		Joins("INNER JOIN chat_messages cm ON cm.id = cme.chatmsgid").
+		Joins("INNER JOIN chat_rooms cr ON cr.id = cm.chatid").
+		Where("cme.msgid IN ?", msgids).
+		Where(modSQL, modArgs...).
+		Distinct().Pluck("cme.msgid", &byEmail)
+	allowed = append(allowed, byEmail...)
+
+	for _, n := range allowed {
+		out[strconv.FormatUint(n, 10)] = true
+	}
+
+	return out
 }
 
 // resolveAuthorizedGroups returns the list of groupids the caller is authorised
@@ -4641,7 +4692,9 @@ func JoinAndPostAs(c *fiber.Ctx, caller uint64, author uint64, req PostMessageRe
 	// minting a password here would hand out live credentials to the member's
 	// account - observed doing exactly that on 2026-08-26 (Discourse #6999).
 	// The member already has whatever login they signed up with; leave it be.
-	if hasPassword == 0 && author == caller {
+	//
+	// Never on a partner call: the answer goes to the partner, not to the member.
+	if hasPassword == 0 && author == caller && c.Query("partner") == "" {
 		// New user without a password — generate one and return it.
 		password := utils.RandomHex(8)
 		salt := auth.GetPasswordSalt()
@@ -4717,15 +4770,8 @@ func resolvePartnerAuth(c *fiber.Ctx) (uint64, []uint64, uint64, error) {
 		}
 	}
 
-	if email != "" {
-		parts := strings.SplitN(email, "@", 2)
-		if len(parts) != 2 || parts[1] != domain {
-			return 0, nil, 0, fiber.NewError(fiber.StatusForbidden, "Email domain does not match partner domain")
-		}
-	}
-
-	if user.NeedsTNId(domain, tnuserid, email) {
-		return 0, nil, 0, fiber.NewError(fiber.StatusBadRequest, "tnuserid is required")
+	if err := user.PartnerMayActFor(domain, tnuserid, email); err != nil {
+		return 0, nil, 0, err
 	}
 
 	candidates, err := user.ResolvePartnerActor(db, tnuserid, email)
@@ -6621,15 +6667,8 @@ func PostMessage(c *fiber.Ctx) error {
 			}
 		}
 
-		if email != "" {
-			parts := strings.SplitN(email, "@", 2)
-			if len(parts) != 2 || parts[1] != domain {
-				return fiber.NewError(fiber.StatusForbidden, "Email domain does not match partner domain")
-			}
-		}
-
-		if user.NeedsTNId(domain, tnuserid, email) {
-			return fiber.NewError(fiber.StatusBadRequest, "tnuserid is required")
+		if err := user.PartnerMayActFor(domain, tnuserid, email); err != nil {
+			return err
 		}
 
 		if email == "" && tnuseridStr == "" {
