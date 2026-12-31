@@ -446,10 +446,9 @@ func handleLostPassword(c *fiber.Ctx, email string) error {
 		destEmail = email
 	}
 
-	// Queue the forgot-password email. The batch makes the login link when it sends it, so the task
-	// never holds the member's login key.
 	// Queue the forgot-password email, a few times in ten minutes at most. The answer is the same
-	// when it is not sent.
+	// when it is not sent. The batch makes the login link when it sends it, so the task never holds
+	// the member's login key.
 	if !loginbackoff.MailAllowed(queue.TaskEmailForgotPassword, loginbackoff.UserKey(userID)) {
 		return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 	}
@@ -504,9 +503,8 @@ func handleUnsubscribe(c *fiber.Ctx, email string) error {
 		preferredEmail = email
 	}
 
-	// Queue the unsubscribe confirmation email. The batch makes the link, as for forgot password.
 	// Queue the unsubscribe confirmation email, a few times in ten minutes at most. The answer is
-	// the same when it is not sent.
+	// the same when it is not sent. The batch makes the link, as for forgot password.
 	if !loginbackoff.MailAllowed(queue.TaskEmailUnsubscribe, loginbackoff.UserKey(userID)) {
 		return c.JSON(fiber.Map{"ret": 0, "status": "Success", "emailsent": true, "unknown": false})
 	}
