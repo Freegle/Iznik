@@ -702,6 +702,77 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         );
     }
 
+    public function test_forgot_password_task_without_a_link_gets_one_made_when_sent(): void
+    {
+        Mail::fake();
+        config(['freegle.sites.user' => 'https://www.example.org']);
+        $user = $this->createTestUser();
+        $key = app(\App\Services\LoginLinkService::class)->getOrCreateKey($user->id);
+
+        DB::table('background_tasks')->insert([
+            'task_type' => 'email_forgot_password',
+            'data' => json_encode(['user_id' => $user->id, 'email' => 'forgetful@example.com']),
+            'created_at' => now(),
+        ]);
+
+        $this->mock(PushNotificationService::class);
+        $this->artisan('queue:background-tasks', ['--max-iterations' => 1, '--sleep' => 0])->assertSuccessful();
+        $this->artisan('mail:spool:process')->assertSuccessful();
+
+        Mail::assertSent(ForgotPasswordMail::class, fn (ForgotPasswordMail $mail) => $mail->email === 'forgetful@example.com'
+            && $mail->resetUrl === "https://www.example.org/settings?u={$user->id}&k={$key}&src=forgotpass");
+        $this->assertNotNull(DB::table('background_tasks')->first()->processed_at);
+    }
+
+    public function test_unsubscribe_task_without_a_link_gets_one_made_when_sent(): void
+    {
+        Mail::fake();
+        config(['freegle.sites.user' => 'https://www.example.org']);
+        $user = $this->createTestUser();
+
+        DB::table('background_tasks')->insert([
+            'task_type' => 'email_unsubscribe',
+            'data' => json_encode(['user_id' => $user->id, 'email' => 'leaving@example.com']),
+            'created_at' => now(),
+        ]);
+
+        $this->mock(PushNotificationService::class);
+        $this->artisan('queue:background-tasks', ['--max-iterations' => 1, '--sleep' => 0])->assertSuccessful();
+        $this->artisan('mail:spool:process')->assertSuccessful();
+
+        $key = DB::table('users_logins')->where('userid', $user->id)->where('type', 'Link')->value('credentials');
+        $this->assertNotEmpty($key);
+        Mail::assertSent(UnsubscribeConfirmMail::class, fn (UnsubscribeConfirmMail $mail) => $mail->email === 'leaving@example.com'
+            && $mail->unsubUrl === "https://www.example.org/unsubscribe/{$user->id}?u={$user->id}&k={$key}&confirm=1");
+    }
+
+    public function test_a_queued_login_link_is_removed_once_the_task_is_done_or_has_failed_for_good(): void
+    {
+        Mail::fake();
+        DB::table('background_tasks')->insert([
+            ['task_type' => 'email_unsubscribe', 'attempts' => 0, 'created_at' => now(), 'data' => json_encode([
+                'user_id' => 22222, 'email' => 'leaving@example.com',
+                'unsub_url' => 'https://www.ilovefreegle.org/unsubscribe/22222?u=22222&k=def456&confirm=1'])],
+            // No email, so this one fails; on its last attempt it fails for good.
+            ['task_type' => 'email_forgot_password', 'attempts' => 2, 'created_at' => now(), 'data' => json_encode([
+                'user_id' => 11111, 'reset_url' => 'https://www.ilovefreegle.org/settings?u=11111&k=abc123&src=forgotpass'])],
+            // Fails, but will be tried again, so it keeps what it needs.
+            ['task_type' => 'email_forgot_password', 'attempts' => 0, 'created_at' => now(), 'data' => json_encode([
+                'user_id' => 11112, 'reset_url' => 'https://www.ilovefreegle.org/settings?u=11112&k=ghi789&src=forgotpass'])],
+        ]);
+
+        $this->mock(PushNotificationService::class);
+        $this->artisan('queue:background-tasks', ['--max-iterations' => 1, '--sleep' => 0])->assertSuccessful();
+
+        $tasks = DB::table('background_tasks')->orderBy('id')->get();
+        $this->assertNotNull($tasks[0]->processed_at);
+        $this->assertEquals(['user_id' => 22222, 'email' => 'leaving@example.com'], json_decode($tasks[0]->data, true));
+        $this->assertNotNull($tasks[1]->failed_at);
+        $this->assertSame(['user_id' => 11111], json_decode($tasks[1]->data, true));
+        $this->assertNull($tasks[2]->failed_at);
+        $this->assertStringContainsString('ghi789', $tasks[2]->data);
+    }
+
     public function test_processes_email_unsubscribe_task(): void
     {
         Mail::fake();

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/freegle/iznik-server-go/misc"
+
 	// modernc.org/sqlite is a pure-Go SQLite driver (no cgo). apiv2 runs via "go run"
 	// without a C compiler available, so a cgo-based driver (e.g. mattn/go-sqlite3) would
 	// break the build. Do not swap to a cgo driver.
@@ -103,6 +105,11 @@ func (b *Builder) InsertRow(table string, cols []string, vals ...interface{}) er
 	s, err := b.cachedInsert(table, cols)
 	if err != nil {
 		return err
+	}
+	for i, v := range vals {
+		if str, ok := v.(string); ok {
+			vals[i] = misc.RedactSecrets(str)
+		}
 	}
 	_, err = s.Exec(vals...)
 	return err
@@ -201,7 +208,9 @@ func (b *Builder) CopyMySQLRows(table string, rows *sql.Rows, redact func(col st
 }
 
 // normalizeValue converts driver values into something SQLite can store, and
-// replaces large binary blobs with a size placeholder so dumps stay small.
+// replaces large binary blobs with a size placeholder so dumps stay small. Text is
+// cleaned of login keys and other link secrets (email tracking, queued tasks, logs,
+// message text can all hold a link).
 func normalizeValue(v interface{}, isBinary bool) interface{} {
 	switch x := v.(type) {
 	case nil:
@@ -213,7 +222,9 @@ func normalizeValue(v interface{}, isBinary bool) interface{} {
 			}
 			return x // store small binary/geometry as a BLOB, not garbled text
 		}
-		return string(x)
+		return misc.RedactSecrets(string(x))
+	case string:
+		return misc.RedactSecrets(x)
 	case time.Time:
 		return x.Format("2006-01-02 15:04:05")
 	default:

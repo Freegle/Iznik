@@ -3457,7 +3457,7 @@ type storyResponse struct {
 // swagger:route GET /modtools/systemlogs systemlogs getSystemLogs
 // Get system logs
 //
-// Returns system logs (moderator only)
+// Returns system logs (Support and Admin only)
 //
 // security:
 // - BearerAuth: []
@@ -3479,7 +3479,7 @@ type systemLogsResponse struct {
 // swagger:route GET /modtools/systemlogs/counts systemlogs getSystemLogCounts
 // Get log counts by subtype
 //
-// Returns counts of logs grouped by subtype using Loki metric queries (moderator only)
+// Returns counts of logs grouped by subtype using Loki metric queries (Support and Admin only)
 //
 // security:
 // - BearerAuth: []

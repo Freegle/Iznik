@@ -33,6 +33,33 @@ func postSession(body string) *http.Response {
 	return resp
 }
 
+// assertQueuedWithoutLoginLink checks the task queued for the user names them and an address, and holds
+// no login link or key.
+func assertQueuedWithoutLoginLink(t *testing.T, taskType string, userID uint64) {
+	var data string
+	database.DBConn.Raw("SELECT data FROM background_tasks WHERE task_type = ? AND JSON_EXTRACT(data, '$.user_id') = ? ORDER BY id DESC LIMIT 1",
+		taskType, userID).Scan(&data)
+	var fields map[string]interface{}
+	assert.NoError(t, json.Unmarshal([]byte(data), &fields))
+	assert.ElementsMatch(t, []string{"user_id", "email"}, keysOf(fields))
+	assert.NotContains(t, data, "k=")
+}
+
+// giveLinkKey stores a login link key for the user, as the batch does when it sends a login link.
+func giveLinkKey(userID uint64) string {
+	key := utils.RandomHex(16)
+	database.DBConn.Exec("INSERT INTO users_logins (userid, type, uid, credentials) VALUES (?, 'Link', ?, ?)", userID, userID, key)
+	return key
+}
+
+func keysOf(m map[string]interface{}) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return keys
+}
+
 func TestLostPasswordSuccess(t *testing.T) {
 	prefix := uniquePrefix("lostpw-ok")
 	email := fmt.Sprintf("%s@test.com", prefix)
@@ -53,10 +80,8 @@ func TestLostPasswordSuccess(t *testing.T) {
 	db.Raw("SELECT COUNT(*) FROM background_tasks WHERE task_type = 'email_forgot_password' AND JSON_EXTRACT(data, '$.user_id') = ?", userID).Scan(&taskCount)
 	assert.Equal(t, int64(1), taskCount)
 
-	// Verify a login key was created.
-	var keyCount int64
-	db.Raw("SELECT COUNT(*) FROM users_logins WHERE userid = ? AND type = 'Link'", userID).Scan(&keyCount)
-	assert.Equal(t, int64(1), keyCount)
+	// The task holds no login link: the batch makes it when it sends the mail.
+	assertQueuedWithoutLoginLink(t, "email_forgot_password", userID)
 }
 
 func TestLostPasswordSendsToEmailUsedNotPreferred(t *testing.T) {
@@ -123,6 +148,7 @@ func TestUnsubscribeSuccess(t *testing.T) {
 	var taskCount int64
 	db.Raw("SELECT COUNT(*) FROM background_tasks WHERE task_type = 'email_unsubscribe' AND JSON_EXTRACT(data, '$.user_id') = ?", userID).Scan(&taskCount)
 	assert.Equal(t, int64(1), taskCount)
+	assertQueuedWithoutLoginLink(t, "email_unsubscribe", userID)
 }
 
 func TestUnsubscribeUnknownEmail(t *testing.T) {
@@ -150,31 +176,6 @@ func TestSessionUnsupportedAction(t *testing.T) {
 	body := `{"action":"InvalidAction","email":"test@test.com"}`
 	resp := postSession(body)
 	assert.Equal(t, 400, resp.StatusCode)
-}
-
-func TestLostPasswordReusesExistingKey(t *testing.T) {
-	prefix := uniquePrefix("lostpw-reuse")
-	email := fmt.Sprintf("%s@test.com", prefix)
-	CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-
-	// First request creates the key.
-	body := fmt.Sprintf(`{"action":"LostPassword","email":"%s"}`, email)
-	postSession(body)
-
-	// Get the key.
-	db := database.DBConn
-	var key1 string
-	db.Raw("SELECT credentials FROM users_logins WHERE userid = (SELECT id FROM users WHERE fullname = ? ORDER BY id DESC LIMIT 1) AND type = 'Link'",
-		fmt.Sprintf("Test User %s", prefix)).Scan(&key1)
-	assert.NotEmpty(t, key1)
-
-	// Second request reuses the same key.
-	postSession(body)
-
-	var key2 string
-	db.Raw("SELECT credentials FROM users_logins WHERE userid = (SELECT id FROM users WHERE fullname = ? ORDER BY id DESC LIMIT 1) AND type = 'Link'",
-		fmt.Sprintf("Test User %s", prefix)).Scan(&key2)
-	assert.Equal(t, key1, key2)
 }
 
 func TestLostPasswordDeletedUser(t *testing.T) {
@@ -848,21 +849,7 @@ func TestLoginLinkKey(t *testing.T) {
 	prefix := uniquePrefix("login_link")
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 
-	// Use the LostPassword flow to create a Link login key.
-	email := fmt.Sprintf("%s@test.com", prefix)
-	lpBody, _ := json.Marshal(map[string]interface{}{
-		"action": "LostPassword",
-		"email":  email,
-	})
-	lpReq := httptest.NewRequest("POST", "/api/session", bytes.NewReader(lpBody))
-	lpReq.Header.Set("Content-Type", "application/json")
-	getApp().Test(lpReq)
-
-	// Get the link key from DB.
-	db := database.DBConn
-	var linkKey string
-	db.Raw("SELECT credentials FROM users_logins WHERE userid = ? AND type = 'Link' LIMIT 1", userID).Scan(&linkKey)
-	assert.NotEmpty(t, linkKey, "Link key should have been created")
+	linkKey := giveLinkKey(userID)
 
 	// Login using u + k.
 	body, _ := json.Marshal(map[string]interface{}{
@@ -4527,17 +4514,7 @@ func TestLoginLinkWritesLoginLog(t *testing.T) {
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	db := database.DBConn
 
-	lpBody, _ := json.Marshal(map[string]interface{}{
-		"action": "LostPassword",
-		"email":  fmt.Sprintf("%s@test.com", prefix),
-	})
-	lpReq := httptest.NewRequest("POST", "/api/session", bytes.NewReader(lpBody))
-	lpReq.Header.Set("Content-Type", "application/json")
-	getApp().Test(lpReq)
-
-	var linkKey string
-	db.Raw("SELECT credentials FROM users_logins WHERE userid = ? AND type = 'Link' LIMIT 1", userID).Scan(&linkKey)
-	assert.NotEmpty(t, linkKey)
+	linkKey := giveLinkKey(userID)
 
 	body, _ := json.Marshal(map[string]interface{}{"u": userID, "k": linkKey})
 	req := httptest.NewRequest("POST", "/api/session", bytes.NewReader(body))

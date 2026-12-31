@@ -20,8 +20,8 @@ type dbSpec struct {
 var secretColRe = regexp.MustCompile(`(?i)(password|passwd|secret|token|credential|apikey|api_key|privatekey)`)
 
 // redactColFor returns a predicate naming columns whose values must be withheld
-// even from support: secrets by name, plus sessions.series (the other half of a
-// session token).
+// even from support: secrets by name, plus the named columns below. Text in every
+// other column is cleaned of login keys by normalizeValue.
 func redactColFor(table string) func(col string) bool {
 	return func(col string) bool {
 		if secretColRe.MatchString(col) {
@@ -33,6 +33,13 @@ func redactColFor(table string) func(col string) bool {
 		// merges.secret is what both accounts' link keys are made from: with it, one account could
 		// answer a merge offer for the other. merges.uid is the link that older offers sent.
 		if strings.EqualFold(table, "merges") && (strings.EqualFold(col, "uid") || strings.EqualFold(col, "secret")) {
+			return true
+		}
+		// The key in an address confirmation link, the salt that goes with a password, and the
+		// tag that fetches a data export.
+		if (strings.EqualFold(table, "users_emails") && strings.EqualFold(col, "validatekey")) ||
+			(strings.EqualFold(table, "users_logins") && strings.EqualFold(col, "salt")) ||
+			(strings.EqualFold(table, "users_exports") && strings.EqualFold(col, "tag")) {
 			return true
 		}
 		return false

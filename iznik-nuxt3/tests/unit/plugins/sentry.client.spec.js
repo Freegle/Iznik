@@ -129,6 +129,31 @@ describe('plugins/sentry.client', () => {
     expect(order).toEqual(['start', 'view'])
   })
 
+  it('logs the page view query without its login key', async () => {
+    let afterEach
+    globalThis.__testUseRouter = () => ({
+      afterEach: (cb) => {
+        afterEach = cb
+      },
+      push: vi.fn(),
+      currentRoute: { value: { path: '/', name: 'give' } },
+    })
+    await runPlugin()
+
+    afterEach({
+      path: '/give',
+      name: 'give',
+      query: { u: '12', k: 'SECRETKEY', src: 'digest' },
+    })
+
+    const [, ctx] = clientLogMock.pageView.mock.calls.at(-1)
+    expect(ctx.query_params).toEqual({
+      u: '12',
+      k: '[redacted]',
+      src: 'digest',
+    })
+  })
+
   it('gives the client log the route name and logging context providers', async () => {
     globalThis.__testUseRouter = () => ({
       afterEach: vi.fn(),

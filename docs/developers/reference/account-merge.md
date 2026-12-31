@@ -67,6 +67,7 @@ account has the address, confirming joins that account into the member's own.
 
 The key in the link (`users_emails.validatekey`) says who asked, which account had the address when
 the email was written, and what it may do: `<user id>a0-<random>` adds an address nobody else had,
+`<user id>a<other account id>-<random>` moves it from that account, and
 `<user id>j<other account id>-<random>` may also join the two accounts. The random part is at least 12
 lower-case letters and digits. The batch
 makes it (`App\Support\EmailConfirmKey`) and `PatchSession` reads it
@@ -96,7 +97,11 @@ nothing when they differ. The API makes the same check before it queues the emai
 answers ret 12 with it, which Settings shows, and `PatchUser` answers 400.
 
 If the two accounts may not be joined (see Refusals), the email says that the address will move, and
-confirming moves only the address.
+confirming moves only the address. That includes an account with a higher system role than the member who
+asked: a join keeps the higher role, so, as in `MayMergeAccounts`, it would raise the member above
+their own. The batch checks this before it writes the key (`MergeOfferRules::accountsRefusal` with the
+member as the one doing it), and `PatchSession` checks it again (`user.MayJoinByConfirm`) before it
+joins anything, so a "j" key written before the check does not join such an account either.
 
 ## Merge offers
 
@@ -223,8 +228,10 @@ press.
 - **The referral** (`MergeReferMail`, from the same task): instead of the check, when an account that
   should be asked can't be emailed because it has no address of its own or its address bounces
   (`MergeOfferMailer::cannotEmail`). When the side is not known, one such account is enough, and neither
-  is asked. It goes to the moderator who made the offer (`offeredby`), or to Support when they may no
-  longer merge the two accounts or can't be emailed. The task then sets `referred` and puts the pair
+  is asked. It goes to the moderator who made the offer (`offeredby`), or to Support when they can't be
+  emailed or could not merge the two accounts directly: one of them is the moderator's own, or the rules
+  of `MayMergeAccounts` say no (`MergeOfferMailer::mayMerge`, the same rule as `MayMergeDirectly`). The
+  task then sets `referred` and puts the pair
   back on the Related Members list (`users_related.notified = 0`). A deleted account is not passed on:
   `asked` is set as usual, and the API closes the offer after the week.
 - **Done** (`MergeDoneMail`, task `email_merge_done`): to the kept account and to the address the

@@ -2219,12 +2219,12 @@ func SetupRoutes(app *fiber.App) {
 		// Domains
 		rg.Get("/domains", domain.GetDomain)
 
-		// System Logs (moderator only)
+		// System Logs (Support and Admin only)
 		systemLogsGroup := rg.Group("/modtools/systemlogs")
-		systemLogsGroup.Use(systemlogs.RequireModeratorMiddleware())
+		systemLogsGroup.Use(config.RequireSupportOrAdminMiddleware())
 		// @Router /systemlogs [get]
 		// @Summary Get system logs
-		// @Description Returns system logs (moderator only)
+		// @Description Returns system logs (Support and Admin only)
 		// @Tags systemlogs
 		// @Produce json
 		// @Security BearerAuth
@@ -2232,7 +2232,7 @@ func SetupRoutes(app *fiber.App) {
 		systemLogsGroup.Get("", systemlogs.GetLogs)
 		// @Router /systemlogs/counts [get]
 		// @Summary Get log counts by subtype
-		// @Description Returns counts of logs grouped by subtype using Loki metric queries (moderator only)
+		// @Description Returns counts of logs grouped by subtype using Loki metric queries (Support and Admin only)
 		// @Tags systemlogs
 		// @Produce json
 		// @Security BearerAuth

@@ -31,6 +31,7 @@ use App\Models\User;
 use App\Services\BlockedKeywordBackfillService;
 use App\Services\EmailSpoolerService;
 use App\Services\HousekeeperService;
+use App\Services\LoginLinkService;
 use App\Services\Lockdown\LockdownService;
 use App\Services\PostcodeRemapService;
 use App\Services\UserManagementService;
@@ -85,6 +86,13 @@ class ProcessBackgroundTasksCommand extends Command
     protected $description = 'Process background tasks queued by the Go API server';
 
     private const MAX_ATTEMPTS = 3;
+
+    /**
+     * Fields that held a whole login link in tasks queued by older versions of the API. The link is now
+     * made here when the mail is sent; a task that still has one loses it once it is done or has failed
+     * for good, because the link signs the member in.
+     */
+    private const LOGIN_LINK_FIELDS = ['reset_url', 'unsub_url'];
 
     /**
      * Email task types still processed while a lockdown holds `email` (plan
@@ -250,7 +258,7 @@ class ProcessBackgroundTasksCommand extends Command
 
                 DB::table('background_tasks')
                     ->where('id', $task->id)
-                    ->update(['processed_at' => now()]);
+                    ->update(['processed_at' => now()] + $this->withoutLoginLink($task->data));
 
                 $processed++;
             } catch (\Throwable $e) {
@@ -270,6 +278,7 @@ class ProcessBackgroundTasksCommand extends Command
 
                 if ($task->attempts + 1 >= self::MAX_ATTEMPTS) {
                     $update['failed_at'] = now();
+                    $update += $this->withoutLoginLink($task->data);
                 }
 
                 DB::table('background_tasks')
@@ -510,22 +519,23 @@ class ProcessBackgroundTasksCommand extends Command
         EmailSpoolerService $spooler,
         bool $shouldSpool
     ): void {
-        $required = ['user_id', 'email', 'reset_url'];
+        $required = ['user_id', 'email'];
         foreach ($required as $field) {
             if (empty($data[$field])) {
                 throw new \RuntimeException("email_forgot_password requires {$field}");
             }
         }
 
+        $resetUrl = $data['reset_url'] ?? $this->loginLink((int) $data['user_id'], '/settings', '&src=forgotpass');
+
         if (config('freegle.auth.passwordless', false)) {
             // Passwordless deployments: the same request means "send me a
-            // sign-in link". The Go API has already minted the member's u/k
-            // credentials into reset_url; keep those, but land on the page that
-            // signs them in rather than the set-a-new-password settings page.
+            // sign-in link". Keep the u/k of the reset link, but land on the page
+            // that signs them in rather than the set-a-new-password settings page.
             $mail = new LoginLinkMail(
                 userId: (int) $data['user_id'],
                 email: $data['email'],
-                loginUrl: $this->signInLinkFromResetUrl($data['reset_url']),
+                loginUrl: $this->signInLinkFromResetUrl($resetUrl),
             );
 
             $spooler->spool($mail, $data['email'], 'signin_link');
@@ -540,7 +550,7 @@ class ProcessBackgroundTasksCommand extends Command
         $mail = new ForgotPasswordMail(
             userId: (int) $data['user_id'],
             email: $data['email'],
-            resetUrl: $data['reset_url'],
+            resetUrl: $resetUrl,
         );
 
         $spooler->spool($mail, $data['email'], 'password_reset');
@@ -551,7 +561,35 @@ class ProcessBackgroundTasksCommand extends Command
     }
 
     /**
-     * Turn the Go-generated reset URL (.../settings?u=&k=&src=forgotpass) into a
+     * A link on the member's site that signs them in: <site><path>?u=<id>&k=<key><rest>. Made when the
+     * mail is sent, so the key is never stored in the task.
+     */
+    private function loginLink(int $userId, string $path, string $rest): string
+    {
+        $key = app(LoginLinkService::class)->getOrCreateKey($userId);
+
+        return rtrim((string) config('freegle.sites.user'), '/').$path.'?u='.$userId.'&k='.rawurlencode($key).$rest;
+    }
+
+    /**
+     * The data of a task without the login link an older API put in it, as a column update, or nothing
+     * when it has none.
+     *
+     * @return array<string, string>
+     */
+    private function withoutLoginLink(?string $json): array
+    {
+        $data = json_decode((string) $json, true);
+
+        if (!is_array($data) || !array_intersect_key($data, array_flip(self::LOGIN_LINK_FIELDS))) {
+            return [];
+        }
+
+        return ['data' => json_encode(array_diff_key($data, array_flip(self::LOGIN_LINK_FIELDS)))];
+    }
+
+    /**
+     * Turn the reset URL (.../settings?u=&k=&src=forgotpass) into a
      * sign-in link: the same u/k credentials on freegle.auth.login_link_path,
      * anchored to OUR configured public site rather than whatever host the API
      * baked in (that env can lag - e.g. a localhost default - and would send
@@ -581,17 +619,20 @@ class ProcessBackgroundTasksCommand extends Command
         EmailSpoolerService $spooler,
         bool $shouldSpool
     ): void {
-        $required = ['user_id', 'email', 'unsub_url'];
+        $required = ['user_id', 'email'];
         foreach ($required as $field) {
             if (empty($data[$field])) {
                 throw new \RuntimeException("email_unsubscribe requires {$field}");
             }
         }
 
+        $userId = (int) $data['user_id'];
+        $unsubUrl = $data['unsub_url'] ?? $this->loginLink($userId, "/unsubscribe/{$userId}", '&confirm=1');
+
         $mail = new UnsubscribeConfirmMail(
             userId: (int) $data['user_id'],
             email: $data['email'],
-            unsubUrl: $data['unsub_url'],
+            unsubUrl: $unsubUrl,
         );
 
         $spooler->spool($mail, $data['email'], 'unsubscribe_confirm');
@@ -1471,18 +1512,18 @@ class ProcessBackgroundTasksCommand extends Command
         $holder = $row && $row->userid && (int) $row->userid !== $userId ? User::find($row->userid) : null;
         $onAnotherAccount = $holder !== null;
         $holderId = $onAnotherAccount ? (int) $holder->id : 0;
-        $joins = $onAnotherAccount && app(MergeOfferRules::class)->accountsRefusal($holderId, $userId) === null;
+        $joins = $onAnotherAccount && app(MergeOfferRules::class)->accountsRefusal($holderId, $userId, $userId) === null;
 
         // Send the same key again if this member was given one for this in the last 600s, so that the
         // links in both emails work.
         $key = $row && $row->validatekey
-            && EmailConfirmKey::isFor($row->validatekey, $userId, $holderId)
+            && EmailConfirmKey::isFor($row->validatekey, $userId, $holderId, $joins)
             && $row->validatetime !== null
             && Carbon::parse($row->validatetime)->gt(now()->subSeconds(600))
             ? $row->validatekey : null;
 
         if ($key === null) {
-            $key = EmailConfirmKey::make($userId, $holderId);
+            $key = EmailConfirmKey::make($userId, $holderId, $joins);
 
             if ($row) {
                 DB::table('users_emails')->where('id', $row->id)->update(['validatekey' => $key, 'validatetime' => now()]);
