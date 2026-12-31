@@ -297,6 +297,17 @@ class Message extends Model implements Auditable
     }
 
     /**
+     * The poster's name as other people see it: from their account when it is loaded, otherwise the
+     * name stored on the post.
+     */
+    public function posterName(string $fallback = 'Freegler'): string
+    {
+        $user = $this->relationLoaded('fromUser') ? $this->fromUser : null;
+
+        return $user?->display_name ?: (User::nameWithoutAddress($this->fromname) ?: $fallback);
+    }
+
+    /**
      * Get chat messages referencing this message.
      */
     public function chatMessages(): HasMany

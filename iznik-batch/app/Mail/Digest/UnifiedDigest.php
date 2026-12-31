@@ -710,10 +710,8 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
             $messageQualifier = $message->id;
             $domain = config('freegle.mail.user_domain');
             $replyToAddr = "replyto-{$message->id}-{$this->user->id}@{$domain}";
-            // Match the From display-name resolution in envelope(): prefer
-            // the User's displayname over the legacy messages.fromname.
-            $posterUser = $message->relationLoaded('fromUser') ? $message->fromUser : null;
-            $replyToName = $posterUser?->displayname ?: ($message->fromname ?: 'Freegler');
+            // The same name as the From line in envelope().
+            $replyToName = $message->posterName();
         }
         $userId = $this->user->id ?? 0;
         $result->withSymfonyMessage(function ($symfonyMessage) use (
@@ -800,14 +798,8 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         if ($this->isSinglePost() && $this->posts->isNotEmpty()) {
             $post = $this->posts->first();
             $message = $post['message'];
-            // Resolve poster name from the user relation first (displayname is
-            // what shows everywhere else in the email body); fall back to the
-            // legacy fromname column and finally 'Freegler'. Avoids the
-            // mismatch where the inbox shows "Freegler via Freegle" because
-            // messages.fromname is empty, while the body correctly shows
-            // "Ewalina via Freegle" from the User model.
-            $posterUser = $message->relationLoaded('fromUser') ? $message->fromUser : null;
-            $posterName = $posterUser?->displayname ?: ($message->fromname ?: 'Freegler');
+            // The same name as the email body shows, so the inbox and the body agree.
+            $posterName = $message->posterName();
             // Partner (Trash Nothing) posters carry a name that already ends in
             // " via Trash Nothing" (the raw From-header display name). Strip it
             // so we don't surface the partner branding in the digest From line.
@@ -1272,7 +1264,7 @@ class UnifiedDigest extends MjmlMailable implements RetryableMailable, Describes
         $posterAvatarUrl = ($posterUser && $posterUser->id)
             ? $this->trackedResourceImageUrl('u', (int) $posterUser->id, 2, "a{$index}", $this->resolveAvatarUrl($posterUser, 36), $scrollPercent)
             : $this->resolveAvatarUrl($posterUser, 36);
-        $posterName = $posterUser?->displayname ?? $message->fromname ?? 'Freegler';
+        $posterName = $message->posterName();
 
         // firstPosted: show "First posted ..." line only when the message has
         // actually been reposted to this group — i.e. the pivot arrival is

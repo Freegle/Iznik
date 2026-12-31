@@ -71,6 +71,18 @@ class AvatarResolverTest extends TestCase
         $this->assertStringContainsString('first%20last.png', $url);
     }
 
+    public function test_a_name_that_is_an_address_is_shortened(): void
+    {
+        config(['freegle.avatar_server_url' => 'https://avatars.example.com/api']);
+
+        $user = new User();
+        $user->fullname = 'robin@example.org';
+        $this->assertSame('https://avatars.example.com/api/robin.png', $this->host->resolveAvatarUrl($user));
+
+        $user->fullname = '@example.org';
+        $this->assertSame('https://avatars.example.com/api/user.png', $this->host->resolveAvatarUrl($user));
+    }
+
     public function test_falls_back_to_user_literal_when_user_null(): void
     {
         config(['freegle.avatar_server_url' => '']);

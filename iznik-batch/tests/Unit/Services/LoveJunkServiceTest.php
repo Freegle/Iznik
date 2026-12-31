@@ -138,6 +138,19 @@ class LoveJunkServiceTest extends TestCase
             && ! str_contains($request->body(), 'robin@example.com'));
     }
 
+    public function test_a_poster_with_no_usable_name_is_sent_as_a_freegler(): void
+    {
+        $this->fakeSuccessfulPost();
+
+        $userId = $this->createUser(['fullname' => '@example.com']);
+        $msgId = $this->createMessage($userId, $this->createGroup(), $this->createLocation());
+
+        (new LoveJunkService())->sync();
+
+        Http::assertSent(fn ($request) => ($request['freegleId'] ?? null) === $msgId
+            && $request['userData']['firstName'] === 'A freegler');
+    }
+
     public function test_skips_message_already_sent_to_lovejunk(): void
     {
         Http::fake();

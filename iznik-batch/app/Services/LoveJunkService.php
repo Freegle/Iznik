@@ -288,7 +288,7 @@ class LoveJunkService
 
         $source = str_starts_with((string) $msg->sourceheader, 'TN-') ? 'trashnothing' : 'freegle';
 
-        $firstName = User::nameWithoutAddress($msg->fullname ?: $msg->firstname);
+        $firstName = User::nameWithoutAddress($msg->fullname ?: $msg->firstname) ?: 'A freegler';
         $lastName = $msg->fullname ? ' ' : ($msg->lastname ?? '');
 
         $images = null;

@@ -24,7 +24,7 @@ trait AvatarResolver
             }
         }
 
-        $name    = $user?->fullname ?: 'user';
+        $name    = User::nameWithoutAddress($user?->fullname) ?: 'user';
         $baseUrl = rtrim(config('freegle.avatar_server_url', ''), '/');
         if ($baseUrl === '') {
             // Fall back to the user site so emails always have absolute avatar URLs.
