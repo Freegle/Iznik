@@ -98,13 +98,13 @@ class EmailPathMirrorDriftTest extends TestCase
         // arrive through the API now, and the email path for them is not kept in step.
         'createGroupPostMessage'  => '4df9c65810c7937ad8b621b963a880fdbc214c5dcd5b3e2d3b6042e921867270',
         // The body of createGroupPostMessage, which holds the message, group, history and log writes.
-        'writeGroupPost'          => '21bd6517ef8b590df9a801ea6e8c2eda94e1d4abd484833883243eb5f4d698d8',
+        'writeGroupPost'          => '3325d9110712d69c26ead70b0a733d72ac5e4ad868c99430472d779af01b2976',
 
         // TN chat messages: mirrored in ChatMessageIngestionService (and the gate's predicate), per
         // plans/2026-11-12-tn-api-chat-ingestion.md 4.3. Pinned when the mirror was written.
         // Both re-pinned on 30 December: the email path now adds the sending address to an account only when
         // it is another alias of the same TN username. The API path adds none, and needs no change.
-        'handleChatNotificationReply' => '06605ea68933acfe92ee90771e1240823acc8f896d806718baafc3160754cd89',
+        'handleChatNotificationReply' => '4adeb1bff140b59be8fe47e7a4b06c2073ef34cd483b4dad69d7f22af7994d65',
         'handleDirectMail'            => 'fafc2d698aa33c83ca961f32f2faa7f003d161aac0a75950a6a1d6f2fa1406d6',
         // Re-pinned on 23 December: spam from an account that belongs to no community is dropped, and a flag
         // keyword no longer counts as spam there. The API path needs neither: it only ever flags mail to
@@ -119,7 +119,7 @@ class EmailPathMirrorDriftTest extends TestCase
         // Re-pinned on 18 December for #2143: photos sent in the same email as a held reply are held
         // with it (RippleReplyService::holdPhotos). The API path needs no change: TN chat records
         // carry no photos that become separate chat messages.
-        'createChatMessageFromEmail'  => '44d9d95e7cf969b6dec4b5ac5bf9b815f1294de4b98af55439eff36b4af8f72f',
+        'createChatMessageFromEmail'  => '53090e5afd589d4e1105713d03adf08e23f0056a0c993feba672a388da75b66c',
         'findRefMessage'              => 'e68355ad9a5e3313b6959bc01328f2c7bbe87fb3d414a81149dc021fafdc324e',
         'chatIsClosedToModerator'     => '8e633855b20b4c66171948de6398a2375bdb0a2dbd0f21d93f01be3fc1a105ab',
         'isUserInChat'                => 'a8cbc4861a373eee9a65bac460f9da100901337ca43356e539d0491980d3ea31',

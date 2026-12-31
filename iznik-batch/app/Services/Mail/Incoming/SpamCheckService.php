@@ -91,6 +91,12 @@ class SpamCheckService
     // URL pattern matching legacy Utils::URL_PATTERN
     private const URL_PATTERN = '/https?:\/\/[^\s<>\'"]+/i';
 
+    // Most distinct hosts in one mail that are looked up on the Spamhaus DBL.
+    private const MAX_DBL_HOSTS = 20;
+
+    // Most distinct addresses in one mail that are looked up among known spammers.
+    private const MAX_SPAMMER_ADDRESSES = 20;
+
     // Email pattern matching legacy Message::EMAIL_REGEXP
     private const EMAIL_REGEXP = '/[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/';
 
@@ -256,6 +262,10 @@ class SpamCheckService
             $groupDomain = config('freegle.mail.group_domain');
             $userDomain = config('freegle.mail.user_domain');
 
+            // Spamhaus answers per host, so each host is asked once, and a mail with links to many hosts is only
+            // asked about the first few. Each question is a DNS lookup that holds up the mail behind it.
+            $dblListed = [];
+
             foreach ($matches[0] as $url) {
                 // Check for bad URL patterns
                 $bad = false;
@@ -271,7 +281,12 @@ class SpamCheckService
 
                     if (! isset($checked[$urlDomain])) {
                         // Check Spamhaus DBL
-                        if ($this->checkSpamhausDbl("http://{$urlDomain}")) {
+                        $host = strtolower((string) parse_url("http://{$urlDomain}", PHP_URL_HOST));
+                        if (! array_key_exists($host, $dblListed) && count($dblListed) < self::MAX_DBL_HOSTS) {
+                            $dblListed[$host] = $this->checkSpamhausDbl("http://{$urlDomain}");
+                        }
+
+                        if ($dblListed[$host] ?? false) {
                             $ret = [true, self::REASON_DBL, "Blacklisted url {$urlDomain}"];
                             $checked[$urlDomain] = $ret;
                         }
@@ -553,21 +568,34 @@ class SpamCheckService
             return null;
         }
 
-        if (preg_match_all(self::EMAIL_REGEXP, $text, $matches)) {
-            foreach ($matches[0] as $email) {
-                $found = DB::table('spam_users')
-                    ->join('users_emails', 'spam_users.userid', '=', 'users_emails.userid')
-                    ->where('spam_users.collection', 'Spammer')
-                    ->where('users_emails.email', 'LIKE', $email)
-                    ->value('users_emails.email');
+        if (! preg_match_all(self::EMAIL_REGEXP, $text, $matches)) {
+            return null;
+        }
 
-                if ($found !== null) {
-                    return $found;
+        // One query for the first few distinct addresses, matched exactly. The column's collation ignores case, as
+        // LIKE did, and a % or _ in an address is only itself.
+        $emails = array_slice(array_values(array_unique(array_map('strtolower', $matches[0]))), 0, self::MAX_SPAMMER_ADDRESSES);
+
+        $found = DB::table('spam_users')
+            ->join('users_emails', 'spam_users.userid', '=', 'users_emails.userid')
+            ->where('spam_users.collection', 'Spammer')
+            ->whereIn('users_emails.email', $emails)
+            ->pluck('users_emails.email');
+
+        if ($found->isEmpty()) {
+            return null;
+        }
+
+        // The first address in the text that is a spammer's, as before.
+        foreach ($emails as $email) {
+            foreach ($found as $spammerEmail) {
+                if (strtolower($spammerEmail) === $email) {
+                    return $spammerEmail;
                 }
             }
         }
 
-        return null;
+        return $found->first();
     }
 
     /**
