@@ -100,7 +100,8 @@ test('the key mode dump is not shared: another run with a login for the same mem
       await handlerOf(loggedIn)({ userid: 4242 })
     })
     assert.strictEqual(calls.length, 2, 'the login run did not get the first pass dump from a shared cache')
-    assert.match(calls[1].url, /&jwt=tok$/)
+    assert.doesNotMatch(calls[1].url, /jwt=/)
+    assert.strictEqual(calls[1].init.headers.Authorization, 'tok')
     assert.ok(!('X-Dump-Key' in calls[1].init.headers))
 
     // And the other way round: a key run does not pick up a dump a login run cached.

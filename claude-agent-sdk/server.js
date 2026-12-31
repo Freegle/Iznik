@@ -165,22 +165,15 @@ app.get('/health', (req, res) => {
  * Returns: { analysis: string, costUsd: number, usage: object, claudeSessionId: string, isNewSession: boolean }
  */
 const { runSupportQuery, driverMode } = require('./support-agent')
-const { verifyModerator } = require('./auth')
+const { verifyModerator, moderatorGate } = require('./auth')
 const { validateImages, MAX_REFERRAL_IMAGES } = require('./images')
 
 // Up to 5 screenshots of 4MB (12MB together) as base64 is about 16MB.
-app.post('/api/log-analysis', express.json({ limit: '20mb' }), async (req, res) => {
-  // Authenticate the caller as a Freegle moderator/support/admin. This endpoint
-  // analyses production logs and incurs Anthropic API cost, so it must not be
-  // open to unauthenticated callers — having ANTHROPIC_API_KEY set on the
-  // server is not authorisation. Identity + role are resolved by the Go API.
-  const mod = await verifyModerator(req)
-  if (!mod) {
-    return res.status(403).json({
-      error: 'FORBIDDEN',
-      message: 'Support or Admin authentication required.',
-    })
-  }
+// The caller must be Support or Admin, checked by the Go API before the body is read. This endpoint
+// analyses production logs and incurs Anthropic API cost; having ANTHROPIC_API_KEY set on the server is
+// not authorisation.
+app.post('/api/log-analysis', moderatorGate(), express.json({ limit: '20mb' }), async (req, res) => {
+  const mod = req.mod
 
   checkAuth()
 
@@ -419,11 +412,8 @@ const { sendReferral, newReferralRef, GEEKS_EMAIL } = require('./referral-email'
 // own limit, small enough that this is a real bound.
 const REFERRAL_BODY_LIMIT = '20mb'
 
-app.post('/api/refer-to-geeks', express.json({ limit: REFERRAL_BODY_LIMIT }), async (req, res) => {
-  const mod = await verifyModerator(req)
-  if (!mod) {
-    return res.status(403).json({ error: 'FORBIDDEN', message: 'Support or Admin authentication required.' })
-  }
+app.post('/api/refer-to-geeks', moderatorGate(), express.json({ limit: REFERRAL_BODY_LIMIT }), async (req, res) => {
+  const mod = req.mod
 
   const { member, note, deviceSummary, messages, totals, modToolsUrl, earlierRefs } = req.body || {}
   // The screenshots from the investigation, passed on to the geeks with the referral.

@@ -265,8 +265,9 @@ const API_URL = process.env.API_URL || 'http://apiv2.localhost:8192'
 // dump throws an error carrying `status`.
 async function fetchUserDump({ userId, jwt, since = '90d', include = 'db,loki,sentry', onProgress, key, referralId, signal }) {
   const base = `${API_URL}/api/modtools/user/${userId}/dump?format=framed&include=${encodeURIComponent(include)}&since=${encodeURIComponent(since)}`
-  const url = key ? base : `${base}&jwt=${encodeURIComponent(jwt || '')}`
+  const url = base
   const headers = { 'accept-encoding': 'identity' }
+  if (!key) headers.Authorization = jwt || ''
   if (key) {
     headers['X-Dump-Key'] = key
     if (referralId) headers['X-Freegle-Referral'] = String(referralId)
