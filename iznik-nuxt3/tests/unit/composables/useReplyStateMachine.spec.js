@@ -2077,6 +2077,23 @@ describe('error classification', () => {
       expect(result.state.value).toBe(ReplyState.SHOWING_WELCOME)
     })
 
+    it('does not write the new password or tokens to the console', async () => {
+      mockMyidValue = 77
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+      await submitAnonymous(
+        vi.fn().mockResolvedValue({
+          password: 'made-up-password',
+          jwt: 'made-up-jwt',
+          persistent: { userid: 77, token: 'made-up-token' },
+        })
+      )
+      const logged = JSON.stringify(logSpy.mock.calls)
+      logSpy.mockRestore()
+      expect(logged).not.toContain('made-up-password')
+      expect(logged).not.toContain('made-up-jwt')
+      expect(logged).not.toContain('made-up-token')
+    })
+
     it('new user without jwt/persistent does not set auth', async () => {
       mockMyidValue = 77
       const { result } = await submitAnonymous(

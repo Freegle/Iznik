@@ -994,6 +994,37 @@ describe('mobile store', () => {
       logSpy.mockRestore()
     })
 
+    it('logs a login link without its key but still opens it with the key', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+
+      await triggerDeepLink(
+        'https://www.ilovefreegle.org/settings?u=42&k=madeupkey123&src=digest'
+      )
+
+      expect(mockRouterPush).toHaveBeenCalledWith(
+        '/settings?u=42&k=madeupkey123&src=digest'
+      )
+      const logged = JSON.stringify(logSpy.mock.calls)
+      logSpy.mockRestore()
+      expect(logged).not.toContain('madeupkey123')
+      expect(logged).toContain('u=42')
+    })
+
+    it('logs an unsubscribe link without its key', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+
+      await triggerDeepLink(
+        'https://www.ilovefreegle.org/one-click-unsubscribe/42/madeupkey123'
+      )
+
+      expect(mockRouterPush).toHaveBeenCalledWith(
+        '/unsubscribe?u=42&k=madeupkey123'
+      )
+      const logged = JSON.stringify(logSpy.mock.calls)
+      logSpy.mockRestore()
+      expect(logged).not.toContain('madeupkey123')
+    })
+
     it('does not navigate for a URL that does not contain ilovefreegle.org', async () => {
       // AssertFlip: before the fix `ilfpos !== false` is always true (indexOf never
       // returns false), so a freegle:// URL navigates to substring(15) = '/12345'.

@@ -9,7 +9,6 @@
   />
 </template>
 <script setup>
-import { jwtDecode } from 'jwt-decode'
 import { ref, computed, onMounted } from 'vue'
 import { useAuthStore } from '~/stores/auth'
 import { useRuntimeConfig } from '#app'
@@ -31,13 +30,10 @@ const clientId = computed(() => {
 const loggedIn = computed(() => authStore.loggedIn)
 
 const handleGoogleCredentialsResponse = async (response) => {
-  console.log('Google login in OneTap', response)
+  console.log('Google login in OneTap', !!response?.credential)
   console.log('Are we logged in', loggedIn.value)
 
   if (!loggedIn.value) {
-    const decoded = jwtDecode(response.credential)
-    console.log('Decoded', decoded)
-
     // Now we can pass response.credential to the server, which can verify it to confirm our login as per
     // https://developers.google.com/identity/gsi/web/guides/verify-google-id-token.
 

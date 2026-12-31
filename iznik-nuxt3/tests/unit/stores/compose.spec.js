@@ -1336,6 +1336,9 @@ describe('compose store', () => {
       // The store is cleared after a successful submit.
       expect(store.messages).toEqual([])
 
+      // The new member's password is not written to the console.
+      expect(JSON.stringify(logSpy.mock.calls)).not.toContain('"pw"')
+
       logSpy.mockRestore()
     })
 

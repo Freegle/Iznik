@@ -951,7 +951,7 @@ export const useComposeStore = defineStore('compose', {
             result = { id, groupid, newuser, newpassword }
           }
 
-          console.log('Got result', result)
+          console.log('Got result', result.id, result.groupid, result.newuser)
           results.push(result)
 
           const me = useAuthStore().user
