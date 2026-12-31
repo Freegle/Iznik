@@ -3,6 +3,7 @@ package clientlog
 
 import (
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
@@ -77,8 +78,10 @@ func ReceiveClientLogs(c *fiber.Ctx) error {
 	}
 
 	// Per-IP rate limit, counted in entries. The excess is dropped without telling the client, who
-	// gets the same 204 as ever, and the first trip in a minute leaves one line in Loki.
-	clientIP := c.IP()
+	// gets the same 204 as ever, and the first trip in a minute leaves one line in Loki. The
+	// values are copies, because the entries are written after the response, when the request
+	// buffer may already hold the next request on the connection.
+	traceID, sessionID, clientIP := requestFields(c)
 	limit := ratePerMin()
 
 	// Flow events have their own, much larger allowance, so a shared address (CGNAT, a school)
@@ -155,10 +158,6 @@ func ReceiveClientLogs(c *fiber.Ctx) error {
 		userId = &userIdInJWT
 	}
 
-	// Extract trace headers and client IP from request.
-	traceID := c.Get("X-Trace-ID")
-	sessionID := c.Get("X-Session-ID")
-
 	// Process each log entry asynchronously.
 	logs := req.Logs
 	inflight.Add(1)
@@ -212,4 +211,10 @@ func processLogs(loki *misc.LokiClient, logs []json.RawMessage, traceID string, 
 		// Log to Loki with client source.
 		loki.LogClientEntry(levelLabel(sentLevel), eventTypeLabel(sentType), logData)
 	}
+}
+
+// requestFields copies the trace and session headers and the client address out of the request,
+// so they stay right after fasthttp has reused its buffer.
+func requestFields(c *fiber.Ctx) (traceID, sessionID, clientIP string) {
+	return strings.Clone(c.Get("X-Trace-ID")), strings.Clone(c.Get("X-Session-ID")), strings.Clone(c.IP())
 }
