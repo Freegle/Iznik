@@ -1,6 +1,6 @@
 <template>
   <NuxtPicture
-    v-if="show"
+    v-if="show && srcIsId"
     :key="src + '-' + modifiers"
     :format="format"
     :fit="fit"
@@ -133,6 +133,10 @@ const chooseSrc = computed(() => {
   return props.src
 })
 
+// An image id never holds ':' or '/'. Anything that does is an address, which the image service
+// would fetch from wherever it points, so it is not shown.
+const srcIsId = computed(() => !/[:/]/.test(chooseSrc.value))
+
 const show = ref(true)
 
 // Track component teardown so `brokenImage` can tell a real load failure apart
@@ -145,16 +149,32 @@ onBeforeUnmount(() => {
   isUnmounting.value = true
 })
 
+// What is passed on to the image service: the turn and the crop, and only as numbers or true/false.
+// The stored settings can hold other names, which the service would read as instructions of its own.
+const MODIFIERS = ['rotate', 'cx', 'cy', 'cw', 'ch', 'precrop']
+
 const modString = computed(() => {
   if (!props.modifiers) {
     return null
   }
 
-  if (typeof props.modifiers === 'string') {
-    return JSON.parse(props.modifiers)
-  } else {
-    return props.modifiers
+  const mods =
+    typeof props.modifiers === 'string'
+      ? JSON.parse(props.modifiers)
+      : props.modifiers
+
+  const out = {}
+  for (const name of MODIFIERS) {
+    const value = mods?.[name]
+    if (typeof value === 'boolean') {
+      out[name] = value
+    } else if (typeof value === 'number' && Number.isFinite(value)) {
+      out[name] = value
+    } else if (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value)) {
+      out[name] = Number(value)
+    }
   }
+  return out
 })
 function brokenImage(e) {
   // Skip processing when the error was caused by a cancelled request rather than
