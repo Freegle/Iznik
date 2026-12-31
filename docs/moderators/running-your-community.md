@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/settings/**
@@ -90,7 +90,8 @@ already read and copy those.
   Approve, Edit or Delete. Approved events appear to members and feed the weekly event
   roundup email.
 - **Volunteering** (`/volunteering`) - the same review pattern for volunteering
-  opportunities, including opportunities fed in from partners.
+  opportunities, including opportunities fed in from partners. Opportunities in no community
+  are national, and volunteers with the national volunteering permission review those.
   Use **Hold** on an opportunity while you query the member, so another moderator does not
   approve it in the meantime. Others then see "Held by <your name>" and cannot act on it
   until you **Release** it. Held opportunities show in the menu count in blue instead of
