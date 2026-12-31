@@ -82,6 +82,8 @@ func gated(h fiber.Handler) fiber.Handler {
 
 // The external listener takes at most half the compute slots, so requests from
 // ModTools can never leave the API's internal calls waiting for all of them.
+// The exception is a host with a single slot, where both share it: refusing
+// ModTools outright there would leave the map pages with nothing.
 var externalGate = newGate(externalSlots(computeSlots()))
 
 func externalSlots(total int) int {
