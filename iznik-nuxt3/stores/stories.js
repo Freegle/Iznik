@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { nextTick } from 'vue'
 import api from '~/api'
+import { useUserStore } from '~/stores/user'
 
 export const useStoryStore = defineStore('story', {
   state: () => ({
@@ -53,18 +54,80 @@ export const useStoryStore = defineStore('story', {
 
       return this.list[id]
     },
+    // Fetch several stories in as few requests as the API allows (20 ids each). A fetch(id) made
+    // meanwhile waits for the batch instead of asking on its own. Each story in the answer carries
+    // its author's public place, which goes into the user store so StoryOne does not ask for it.
+    async fetchMultiple(ids, force) {
+      const CHUNK_SIZE = 20
+      const userStore = useUserStore()
+      const needFetch = [...new Set(ids)].filter(
+        (id) => (force || !this.list[id]) && !this.fetching[id]
+      )
+
+      const chunks = []
+      for (let i = 0; i < needFetch.length; i += CHUNK_SIZE) {
+        chunks.push(needFetch.slice(i, i + CHUNK_SIZE))
+      }
+
+      await Promise.all(
+        chunks.map((chunk) => {
+          const done = (async () => {
+            let stories
+
+            try {
+              stories = await api(this.config).stories.fetchMultiplev2(chunk)
+            } catch {
+              // Fall back to one request each, below.
+            }
+
+            if (Array.isArray(stories)) {
+              for (const { publiclocation, ...story } of stories) {
+                this.list[story.id] = story
+
+                if (publiclocation && story.userid) {
+                  userStore.locationList[story.userid] = publiclocation
+                }
+              }
+            } else {
+              // An API without the list form answers with one story, or an error. Ask for each
+              // one on its own, as fetch() would.
+              await Promise.all(
+                chunk.map(async (id) => {
+                  try {
+                    this.list[id] = await api(this.config).stories.fetchv2(
+                      id,
+                      false
+                    )
+                  } catch {}
+                })
+              )
+            }
+          })()
+
+          chunk.forEach((id) => {
+            this.fetching[id] = done
+          })
+
+          return done.finally(() => {
+            chunk.forEach((id) => {
+              this.fetching[id] = null
+            })
+          })
+        })
+      )
+    },
     async fetchRecent(limit) {
       this.recent = await api(this.config).stories.listv2({ limit })
     },
     async fetchByAuthority(authorityid, limit) {
-      // V2 pattern: get IDs then fetch each.
+      // V2 pattern: get IDs, then the stories together.
       const ids =
         (await api(this.config).stories.fetch({
           authorityid,
           limit,
         })) || []
 
-      await Promise.all(ids.map((id) => this.fetch(id, true)))
+      await this.fetchMultiple(ids, true)
       return ids.map((id) => this.list[id]).filter(Boolean)
     },
     async fetchByGroup(groupid, limit) {
