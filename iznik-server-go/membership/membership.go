@@ -15,6 +15,7 @@ import (
 	"github.com/freegle/iznik-server-go/lockdown"
 	"github.com/freegle/iznik-server-go/log"
 	"github.com/freegle/iznik-server-go/message"
+	"github.com/freegle/iznik-server-go/modconfig"
 	"github.com/freegle/iznik-server-go/modmessaging"
 	"github.com/freegle/iznik-server-go/reachqueue"
 	"github.com/freegle/iznik-server-go/rippling"
@@ -249,6 +250,13 @@ func PostMemberships(c *fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusForbidden, "This member didn't choose this community, so they can't be contacted")
 		}
 
+		// A moderator mails people who have something to do with their community: a member in
+		// any state, a former member, someone banned, someone who chatted with its volunteers or
+		// someone with a post on it. Support and Admin may mail anyone.
+		if !auth.IsAdminOrSupport(myid) && !hasTieToGroup(db, req.Userid, req.Groupid) {
+			return fiber.NewError(fiber.StatusForbidden, "This person has nothing to do with this community")
+		}
+
 		subject := ""
 		if req.Subject != nil {
 			subject = *req.Subject
@@ -316,6 +324,8 @@ func PostMemberships(c *fiber.Ctx) error {
 			req.Userid, req.Groupid, utils.COLLECTION_PENDING, utils.COLLECTION_APPROVED).Delete(nil); result.Error != nil {
 			stdlog.Printf("Failed to reject membership user %d group %d: %v", req.Userid, req.Groupid, result.Error)
 		}
+		// A moderator removed from their last community is no longer a moderator.
+		user.SyncSystemRole(db, req.Userid)
 
 		// Queue rejection notification if stdmsg content provided.
 		subject := ""
@@ -353,6 +363,7 @@ func PostMemberships(c *fiber.Ctx) error {
 			Delete(nil); result.Error != nil {
 			stdlog.Printf("Failed to delete membership for ban user %d group %d: %v", req.Userid, req.Groupid, result.Error)
 		}
+		user.SyncSystemRole(db, req.Userid)
 		// Converted together with its
 		// identical twin in DeleteMemberships (d788d299a578): a half-converted
 		// pair renumbers the survivor's site ID, so gate (h) refuses the split
@@ -1975,6 +1986,24 @@ type PatchMembershipsRequest struct {
 	OurPostingStatus    *string          `json:"ourPostingStatus"`
 }
 
+// requestedConfigID is the config a PATCH /memberships asks for, at the top level or inside
+// settings, or 0.
+func requestedConfigID(req PatchMembershipsRequest) uint64 {
+	if req.Configid != nil {
+		return *req.Configid
+	}
+	if req.Settings != nil {
+		var settingsMap map[string]json.RawMessage
+		if json.Unmarshal(*req.Settings, &settingsMap) == nil {
+			var cid uint64
+			if raw, ok := settingsMap["configid"]; ok && json.Unmarshal(raw, &cid) == nil {
+				return cid
+			}
+		}
+	}
+	return 0
+}
+
 // PatchMemberships handles PATCH /memberships - update membership settings.
 // Users can update their own settings. Moderators can update ourPostingStatus
 // and emailfrequency for members of groups they moderate (stdmsg side effects).
@@ -2019,6 +2048,14 @@ func PatchMemberships(c *fiber.Ctx) error {
 		userid, req.Groupid, utils.COLLECTION_APPROVED).Count(&membershipExists)
 	if membershipExists == 0 {
 		return fiber.NewError(fiber.StatusNotFound, "Not a member of this group")
+	}
+
+	// A config the caller cannot see is refused before anything is written. It can come at the
+	// top level or inside settings, as ModSettingsGroup.vue sends it.
+	if cid := requestedConfigID(req); cid > 0 && isModOfGroup(myid, req.Groupid) {
+		if exists, visible := modconfig.CanSeeConfigID(myid, cid); exists && !visible {
+			return fiber.NewError(fiber.StatusForbidden, "You can't use that config")
+		}
 	}
 
 	// Update whichever settings were provided.
@@ -2077,11 +2114,14 @@ func PatchMemberships(c *fiber.Ctx) error {
 		if !isModOfGroup(myid, req.Groupid) {
 			return fiber.NewError(fiber.StatusForbidden, "Only moderators can change the config")
 		}
-		// Verify the config exists.
-		var configID uint64
-		db.Table("mod_configs").Select("id").Where("id = ?", *req.Configid).Scan(&configID)
-		if configID == 0 {
+		// The config must exist, and the caller must already be able to see it: choosing it
+		// would otherwise let them see and change another team's config.
+		exists, visible := modconfig.CanSeeConfigID(myid, *req.Configid)
+		if !exists {
 			return fiber.NewError(fiber.StatusNotFound, "Config not found")
+		}
+		if !visible {
+			return fiber.NewError(fiber.StatusForbidden, "You can't use that config")
 		}
 		db.Table("memberships").Where("userid = ? AND groupid = ?", userid, req.Groupid).
 			Update("configid", *req.Configid)
@@ -2171,4 +2211,25 @@ func PatchMemberships(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
+}
+
+// hasTieToGroup reports whether the user has, or had, anything to do with the group: a
+// membership in any state, a past one, a ban, a chat with its volunteers or a post on it.
+func hasTieToGroup(db *gorm.DB, userid uint64, groupid uint64) bool {
+	checks := []*gorm.DB{
+		db.Table("memberships").Where("userid = ? AND groupid = ?", userid, groupid),
+		db.Table("memberships_history").Where("userid = ? AND groupid = ?", userid, groupid),
+		db.Table("users_banned").Where("userid = ? AND groupid = ?", userid, groupid),
+		db.Table("chat_rooms").Where("user1 = ? AND groupid = ? AND chattype = ?", userid, groupid, utils.CHAT_TYPE_USER2MOD),
+		db.Table("messages").Joins("INNER JOIN messages_groups ON messages_groups.msgid = messages.id").
+			Where("messages.fromuser = ? AND messages_groups.groupid = ?", userid, groupid),
+	}
+	for _, q := range checks {
+		var n int64
+		q.Limit(1).Count(&n)
+		if n > 0 {
+			return true
+		}
+	}
+	return false
 }

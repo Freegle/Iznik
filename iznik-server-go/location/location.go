@@ -699,6 +699,10 @@ func CreateLocation(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "name and polygon are required")
 	}
 
+	if areaTooBig(database.DBConn, myid, req.Polygon) {
+		return fiber.NewError(fiber.StatusBadRequest, msgAreaTooBig)
+	}
+
 	canon := strings.ToLower(req.Name)
 
 	db := database.DBConn
@@ -761,6 +765,26 @@ func CreateLocation(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"id": id})
 }
 
+// maxModeratorArea is the largest area, in square degrees, that a moderator may draw. Areas
+// moderators drew or changed in the 90 days to 31 December 2026 were all under 0.05. A bigger
+// one makes the postcode remap walk a very large number of postcodes on the shared queue.
+const maxModeratorArea = 0.15
+
+const msgAreaTooBig = "This area is too big to draw here. Please ask Support to add it."
+
+// areaTooBig reports whether the polygon is bigger than a moderator may draw. Support and Admin
+// have no limit.
+func areaTooBig(db *gorm.DB, myid uint64, polygon string) bool {
+	if auth.IsAdminOrSupport(myid) {
+		return false
+	}
+	var area float64
+	tx := db.Table("locations").Select(fmt.Sprintf("COALESCE(ST_Area(ST_GeomFromText(?, %d)), 0) AS area", utils.SRID), polygon)
+	tx.Statement.BuildClauses = []string{"SELECT"}
+	tx.Scan(&area)
+	return area > maxModeratorArea
+}
+
 type UpdateLocationRequest struct {
 	ID      uint64  `json:"id"`
 	Name    *string `json:"name,omitempty"`
@@ -795,6 +819,15 @@ func UpdateLocation(c *fiber.Ctx) error {
 
 	db := database.DBConn
 
+	// Moderators edit areas. Postcodes and the other kinds of location are for Support and Admin.
+	if !auth.IsAdminOrSupport(myid) {
+		var locType string
+		db.Table("locations").Select("type").Where("id = ?", req.ID).Scan(&locType)
+		if locType != "" && locType != "Polygon" {
+			return fiber.NewError(fiber.StatusForbidden, "Only Support can change this kind of location")
+		}
+	}
+
 	if req.Polygon != nil && *req.Polygon != "" {
 		// Validate geometry first.
 		var valid bool
@@ -812,6 +845,10 @@ func UpdateLocation(c *fiber.Ctx) error {
 
 		if !valid {
 			return fiber.NewError(fiber.StatusBadRequest, "Invalid geometry")
+		}
+
+		if areaTooBig(db, myid, *req.Polygon) {
+			return fiber.NewError(fiber.StatusBadRequest, msgAreaTooBig)
 		}
 
 		// Note: V1 PHP called ST_Simplify(polygon, 0.001) here before saving. That 0.001-degree

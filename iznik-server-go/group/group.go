@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	stdlog "log"
 	"net/http"
 	"net/url"
 	"os"
@@ -522,21 +523,28 @@ func ListGroups(c *fiber.Ctx) error {
 	}
 
 	var groups []GroupEntry
+	var listErr error
 
 	if isAdminOrSupport {
 		// Support mode: return all groups (not just published/onhere) with extra fields.
-		db.Table("groups").
+		listErr = db.Table("groups").
 			Select("id, nameshort, namefull, lat, lng, altlat, altlng, onmap, onhere, ontn, onlovejunk, publish, region, contactmail, mentored, "+
 				"CAST(JSON_EXTRACT(groups.settings, '$.showjoin') AS UNSIGNED) AS showjoin, "+
 				"founded, lastmoderated, lastmodactive, lastautoapprove, activeownercount, activemodcount, "+
 				"backupmodsactive, backupownersactive, affiliationconfirmed, affiliationconfirmedby").
 			Where("type = ?", FREEGLE).
-			Scan(&groups)
+			Scan(&groups).Error
 	} else {
-		db.Table("groups").
+		listErr = db.Table("groups").
 			Select("id, nameshort, namefull, lat, lng, onmap, onhere, ontn, onlovejunk, publish, region, contactmail, mentored, CAST(JSON_EXTRACT(groups.settings, '$.showjoin') AS UNSIGNED) AS showjoin").
 			Where("publish = 1 AND onhere = 1 AND type = ?", FREEGLE).
-			Scan(&groups)
+			Scan(&groups).Error
+	}
+
+	// An empty list would look like there are no communities at all, so say it failed.
+	if listErr != nil {
+		stdlog.Printf("ListGroups: %v", listErr)
+		return fiber.NewError(fiber.StatusInternalServerError, "Failed to list groups")
 	}
 
 	// For support mode, fetch recent auto-approve, manual-approve, and moderation counts in parallel.
@@ -798,6 +806,23 @@ func PatchGroup(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusForbidden, "Permission denied")
 	}
 
+	// Settings are read with JSON_EXTRACT across every group, so a value MySQL cannot read would
+	// break the group list for everyone. Store them as Go reads and writes them, or refuse.
+	if req.Settings != nil {
+		var parsed map[string]interface{}
+		if err := json.Unmarshal(*req.Settings, &parsed); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "Invalid settings")
+		}
+		if parsed != nil {
+			cleaned, err := json.Marshal(parsed)
+			if err != nil {
+				return fiber.NewError(fiber.StatusBadRequest, "Invalid settings")
+			}
+			raw := json.RawMessage(cleaned)
+			req.Settings = &raw
+		}
+	}
+
 	if lockdown.GateMod(c, myid) {
 		return nil
 	}
@@ -940,7 +965,8 @@ type CreateGroupRequest struct {
 	Lng       *float64 `json:"lng,omitempty"`
 }
 
-// CreateGroup creates a new group. Requires moderator/owner on any group, or admin/support.
+// CreateGroup creates a new, published group with the caller as Owner. Support and Admin only:
+// the one caller is the Support page.
 // @Summary Create a new group
 // @Tags group
 // @Accept json
@@ -968,15 +994,9 @@ func CreateGroup(c *fiber.Ctx) error {
 
 	db := database.DBConn
 
-	// Check authorization: admin/support OR moderator/owner of any group.
 	isAdmin := auth.IsAdminOrSupport(myid)
-
 	if !isAdmin {
-		var modCount int64
-		db.Table("memberships").Where("userid = ? AND role IN (?, ?)", myid, utils.ROLE_OWNER, utils.ROLE_MODERATOR).Count(&modCount)
-		if modCount == 0 {
-			return fiber.NewError(fiber.StatusForbidden, "Must be a moderator to create groups")
-		}
+		return fiber.NewError(fiber.StatusForbidden, "Only Support or Admin can create a community")
 	}
 
 	// GORM's map-Create

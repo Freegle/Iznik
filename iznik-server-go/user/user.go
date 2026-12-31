@@ -2913,6 +2913,26 @@ func PatchUser(c *fiber.Ctx) error {
 		}
 	}
 
+	// A moderator changing a member's settings may not change Support or Admin accounts, and
+	// may not change canmerge: that is the member's own choice about merging their account.
+	if targetID != myid && !auth.IsAdminOrSupport(myid) {
+		if (req.Settings != nil || req.Relevantallowed != nil || req.Newslettersallowed != nil) && auth.IsAdminOrSupport(targetID) {
+			return fiber.NewError(fiber.StatusForbidden, "Only Support or Admin can change the settings of a Support or Admin account")
+		}
+		if req.Settings != nil {
+			var incoming map[string]json.RawMessage
+			if json.Unmarshal(*req.Settings, &incoming) == nil {
+				if _, ok := incoming["canmerge"]; ok {
+					delete(incoming, "canmerge")
+					if cleaned, err := json.Marshal(incoming); err == nil {
+						stripped := json.RawMessage(cleaned)
+						req.Settings = &stripped
+					}
+				}
+			}
+		}
+	}
+
 	// Note: when a caller targets another user they aren't authorised to moderate,
 	// targetID intentionally falls back to their own id - the mod-editable fields
 	// then apply to self and the other user is left untouched (see
@@ -3156,6 +3176,12 @@ func LimboUser(c *fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusForbidden, "Cannot delete a moderator/owner — they must demote first")
 		}
 
+		// Only Admin removes a Support or Admin account. A former moderator with no community
+		// keeps the Moderator role, and Support removing those is ordinary work.
+		if !auth.IsAdmin(myid) && auth.IsAdminOrSupport(targetID) {
+			return fiber.NewError(fiber.StatusForbidden, "Only Admin can delete a Support or Admin account")
+		}
+
 		if err := queue.QueueTask(queue.TaskUserForget, map[string]interface{}{
 			"user_id": targetID,
 			"reason":  "Support purge",
@@ -3287,6 +3313,8 @@ func softLimboUser(db *gorm.DB, targetID uint64, byUser uint64) {
 		"user":      targetID,
 		"byuser":    byUser,
 	})
+	// A moderator who has left every community is no longer a moderator.
+	SyncSystemRole(db, targetID)
 }
 
 // handleUserUnsubscribe puts a target user into a recoverable limbo (soft-delete)
