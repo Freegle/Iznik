@@ -132,7 +132,7 @@ func TestStripeCreateRoutesAreLimitedPerMember(t *testing.T) {
 		body  string
 		limit int
 	}{
-		{"stripecreateintent", `{"amount": 5}`, 20},
+		{"stripecreateintent", `{"amount": 5}`, 100},
 		{"stripecreatesubscription", `{"amount": 5}`, 20},
 	} {
 		prefix := uniquePrefix("stripelimit")

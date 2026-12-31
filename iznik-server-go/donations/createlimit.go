@@ -5,13 +5,14 @@ import (
 	"time"
 )
 
-// How many payments one member may start an hour. Each payment a member starts gives them a
-// client secret that a card can be tried against, so the number is limited. The app starts a
-// one-off payment once the amount on the My Posts slider has settled, and a monthly one only when
-// the member presses pay; each monthly one creates a customer, a product and a subscription in
-// Stripe. Counts are kept in memory, which is enough while one API server is active at a time.
+// How many payments one member may start an hour. Each payment a member starts gives them a client
+// secret that a card can be tried against, so the number is limited. The one-off limit is high because
+// older versions of the app start a payment at every step of the My Posts slider, up to 19 in one sweep,
+// and a donor must not be refused for that. The app now waits until the amount has settled. Each monthly
+// payment creates a customer, a product and a subscription in Stripe. Counts are kept in memory, which is
+// enough while one API server is active at a time.
 const (
-	intentsPerHour       = 20
+	intentsPerHour       = 100
 	subscriptionsPerHour = 20
 )
 
