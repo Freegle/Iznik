@@ -136,8 +136,7 @@ class EeeClassificationService
             ->where(function ($q) {
                 $q->where('ma.primary', 1)
                   ->orWhereNotExists(function ($inner) {
-                      $inner->selectRaw('1')
-                            ->from('messages_attachments as p')
+                      $inner->from('messages_attachments as p')
                             ->whereColumn('p.msgid', 'ma.msgid')
                             ->where('p.primary', 1);
                   });

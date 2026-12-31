@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-31
 covers:
   - iznik-batch/app/Services/EeeClassificationService.php
   - iznik-batch/app/Services/EeeComponentService.php
@@ -275,6 +275,9 @@ Laravel log; the Sentry event is the dead-man switch.
 
 Only approved, undeleted posts are classified, enforced both in the hourly
 selection and again inside `EeeClassificationService::classifyMessage()`. The
+per-item-type sample (`sampleAttachments()`) applies the same rule, and the electricals
+browser (`eee-browser`) hides email addresses and phone numbers in the post text it
+shows, as the main API does for visitors. The
 Gemini key travels in a request header, never the URL, so connection-failure
 exceptions cannot log it. Chat context (`EEE_USE_CHAT_DATA`) is off by default and
 must stay off without a privacy review: chat messages are private between members,
