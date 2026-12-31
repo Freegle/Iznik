@@ -77,6 +77,26 @@ class RollupDailyCommandTest extends TestCase
         $this->assertSame(4, DB::table('ux_regret_daily')->where('date', '2026-03-05')->count());
     }
 
+    public function test_a_day_that_fails_does_not_stop_the_days_after_it(): void
+    {
+        $done = [];
+        $this->mock(\App\Services\Ux\UxRollupService::class, function ($mock) use (&$done) {
+            $mock->shouldReceive('rollupRegret');
+            $mock->shouldReceive('rollupLokiDay')->andReturnUsing(function (Carbon $day) use (&$done) {
+                if ($day->toDateString() === '2026-02-28') {
+                    throw new \ErrorException('Array to string conversion');
+                }
+                $done[] = $day->toDateString();
+
+                return true;
+            });
+        });
+
+        $this->artisan('ux:rollup-daily')->assertExitCode(1);
+
+        $this->assertSame(['2026-03-01', '2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05'], $done);
+    }
+
     public function test_it_is_scheduled_daily_at_0220_utc(): void
     {
         $event = collect(app(Schedule::class)->events())->first(fn ($e) => str_contains($e->command, 'ux:rollup-daily'));
