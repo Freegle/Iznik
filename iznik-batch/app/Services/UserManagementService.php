@@ -823,8 +823,9 @@ class UserManagementService
             }
         }
 
-        // Remove support role from users who have it but shouldn't.
-        // Don't touch Admin users - only downgrade Support to Moderator.
+        // Remove support role from users who have it but shouldn't. Admin is never touched.
+        // Someone leaving Support goes back to Moderator if they moderate a community, and
+        // to User if they do not.
         $removeFrom = array_diff($currentSupport, $needSupport);
 
         foreach ($removeFrom as $userId) {
@@ -835,9 +836,15 @@ class UserManagementService
             // Only downgrade Support, never Admin.
             if ($currentRole === User::SYSTEMROLE_SUPPORT) {
                 if (!$dryRun) {
+                    $moderates = DB::table('memberships')
+                        ->where('userid', $userId)
+                        ->whereIn('role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
+                        ->exists();
+
                     DB::table('users')
                         ->where('id', $userId)
-                        ->update(['systemrole' => User::SYSTEMROLE_MODERATOR]);
+                        ->where('systemrole', User::SYSTEMROLE_SUPPORT)
+                        ->update(['systemrole' => $moderates ? User::SYSTEMROLE_MODERATOR : User::SYSTEMROLE_USER]);
 
                     Log::info("Removed support role from user #{$userId}");
                 }

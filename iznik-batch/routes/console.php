@@ -1859,6 +1859,14 @@ Schedule::command('users:update-support-roles')
     ->appendOutputTo(cronLog('users:update-support-roles'))
     ->runInBackground();
 
+// The Go API puts the Moderator system role right when a membership goes. This catches a role
+// left behind by any other path. It never touches Support or Admin.
+Schedule::command('users:backfill-moderator-roles')
+    ->dailyAt('05:10')
+    ->withoutOverlapping(30)
+    ->appendOutputTo(cronLog('users:backfill-moderator-roles'))
+    ->runInBackground();
+
 // Validate group boundary geometry (CGA/DPA polygons).
 // V1: cron/check_cgas.php (every 5 minutes) — disabled pending sign-off
 Schedule::command('groups:check-boundaries')

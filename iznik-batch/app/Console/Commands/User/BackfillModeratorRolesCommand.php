@@ -10,11 +10,11 @@ use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
- * One-off backfill: demote users whose users.systemrole is 'Moderator' but who
- * hold no Owner/Moderator group membership back to 'User'. Mirrors V1
- * User::updateSystemRole, which the Go membership-removal rewrite had dropped.
- * The ongoing fix now lives in the Go API (user.SyncSystemRole on leave/ban);
- * this command clears the ~800 rows that accumulated while it was missing.
+ * Demotes users whose users.systemrole is 'Moderator' but who hold no
+ * Owner/Moderator group membership back to 'User'. Mirrors V1
+ * User::updateSystemRole. The Go API does this whenever a membership goes
+ * (user.SyncSystemRole); this runs daily to catch a role left behind by any
+ * other path. Support and Admin are never touched.
  */
 #[AsCommand(name: 'users:backfill-moderator-roles')]
 class BackfillModeratorRolesCommand extends Command
