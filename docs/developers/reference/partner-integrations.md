@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Console/Commands/Integrations
@@ -98,7 +98,8 @@ posts that came from TrashNothing (TN feeds both partners itself). A post Freegl
 items automatically is not a clearance and is sent like any Offer, without the per-item crops
 of its photos ([auto-split.md](auto-split.md)). The create body is `id`,
 `title`, `description`, `latitude`, `longitude`, `images` (comma-separated URLs) and
-`created_at`. Delete has no body. Create is an upsert on their side and a delete for an unknown
+`created_at`. `latitude` and `longitude` are the point the site shows everyone else
+(`LocationBlur`), not the poster's own. Delete has no body. Create is an upsert on their side and a delete for an unknown
 id succeeds, so a repeat is harmless. Edits after a post goes live are not pushed.
 
 A timeout, connection failure, 408, 429 or 5xx from a partner is retried for that partner alone:
