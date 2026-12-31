@@ -170,8 +170,8 @@ func TestPartnerForgetEndsSessions(t *testing.T) {
 	db.Exec("UPDATE users SET ljuserid = ? WHERE id = ?", userID, userID)
 
 	partnerKey := "key-" + prefix
-	db.Exec("INSERT INTO partners_keys (partner, `key`) VALUES (?, ?)", prefix+"_partner", partnerKey)
-	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
+	db.Exec("INSERT INTO partners_keys (partner, `key`) VALUES (?, ?)", prefix+"_lovejunk", partnerKey)
+	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_lovejunk")
 
 	body, _ := json.Marshal(map[string]interface{}{"action": "Forget", "partner": partnerKey, "id": userID})
 	resp := postSession(string(body))
