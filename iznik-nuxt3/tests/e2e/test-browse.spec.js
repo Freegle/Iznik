@@ -282,6 +282,10 @@ test.describe('Browse Page Tests', () => {
       testEnv.group.name
     )
 
+    // A search that finds no posts asks the API whether the word is a place, to offer posts near it.
+    // "furniture" is not one, so the answer is 404, which the page expects.
+    page.addAllowedErrorPattern(/status of 404.*\/location\/resolve\?/)
+
     // Test search with search term in URL
     console.log('Testing browse page with search term in URL')
     await page.gotoAndVerify('/browse/furniture', {
