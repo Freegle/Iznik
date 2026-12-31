@@ -347,6 +347,31 @@ class UserModelTest extends TestCase
         $this->assertEquals('Alice', $user->display_name);
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('storedNamesThatHoldAnAddress')]
+    public function test_display_name_never_shows_an_address(string $stored, string $shown): void
+    {
+        $user = User::create(['fullname' => $stored, 'added' => now()]);
+
+        $this->assertEquals($shown, $user->display_name);
+    }
+
+    public static function storedNamesThatHoldAnAddress(): array
+    {
+        return [
+            'an address' => ['robin@example.com', 'robin'],
+            'a TrashNothing address' => ['alice-g298@user.trashnothing.com', 'alice'],
+            'nothing before the @' => ['@example.com', 'Freegle User'],
+            'an ordinary name' => ['Robin O\'Neil', 'Robin O\'Neil'],
+        ];
+    }
+
+    public function test_name_without_address_copes_with_no_name(): void
+    {
+        $this->assertSame('', User::nameWithoutAddress(null));
+        $this->assertSame('', User::nameWithoutAddress('@example.com'));
+        $this->assertSame('robin', User::nameWithoutAddress(' robin@example.com'));
+    }
+
     public function test_display_name_kept_for_official_freegle_address(): void
     {
         // Freegle's own mailboxes are ordinary users, and "Freegle Support" is

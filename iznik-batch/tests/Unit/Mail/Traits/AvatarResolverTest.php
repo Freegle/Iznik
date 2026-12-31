@@ -71,6 +71,19 @@ class AvatarResolverTest extends TestCase
         $this->assertStringContainsString('first%20last.png', $url);
     }
 
+    public function test_the_avatar_is_drawn_from_the_name_the_email_shows(): void
+    {
+        config(['freegle.avatar_server_url' => 'https://avatars.example.com/api']);
+
+        foreach (['robin@example.org' => 'robin', 'alice-g123' => 'alice', '@example.org' => 'Freegle%20User'] as $stored => $shown) {
+            $user = new User(['fullname' => $stored]);
+            $this->assertSame("https://avatars.example.com/api/{$shown}.png", $this->host->resolveAvatarUrl($user), $stored);
+        }
+
+        $user = new User(['firstname' => 'Sam', 'lastname' => 'Jones']);
+        $this->assertSame('https://avatars.example.com/api/Sam%20Jones.png', $this->host->resolveAvatarUrl($user));
+    }
+
     public function test_falls_back_to_user_literal_when_user_null(): void
     {
         config(['freegle.avatar_server_url' => '']);

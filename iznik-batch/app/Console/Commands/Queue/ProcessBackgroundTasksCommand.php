@@ -833,7 +833,7 @@ class ProcessBackgroundTasksCommand extends Command
         }
 
         // Look up the mod's display name.
-        $modName = DB::table('users')->where('id', $byUser)->value('fullname') ?? 'A volunteer';
+        $modName = User::nameWithoutAddress(DB::table('users')->where('id', $byUser)->value('fullname')) ?: 'A volunteer';
 
         // Look up the message subject for context.
         $messageSubject = DB::table('messages')->where('id', $msgId)->value('subject') ?? '';
@@ -985,7 +985,7 @@ class ProcessBackgroundTasksCommand extends Command
         }
 
         // Look up the mod's display name.
-        $modName = DB::table('users')->where('id', $byUser)->value('fullname') ?? 'A volunteer';
+        $modName = User::nameWithoutAddress(DB::table('users')->where('id', $byUser)->value('fullname')) ?: 'A volunteer';
 
         $mail = new ModStdMessageMail(
             modName: $modName,

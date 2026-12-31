@@ -427,6 +427,17 @@ class NotificationChaseUpServiceTest extends TestCase
         $this->assertEquals(2, $count, 'both users should be counted as attempted');
     }
 
+    public function test_a_name_that_is_an_address_is_shortened(): void
+    {
+        $user = $this->createTestUser(['lastaccess' => now()]);
+        $sender = $this->createTestUser(['fullname' => 'robin@example.com']);
+        $this->createNotification($user, $sender);
+
+        $this->service->sendEmails();
+
+        Mail::assertSent(ChaseUpMail::class, fn ($mail) => $mail->notifications[0]['fromname'] === 'robin');
+    }
+
     // -----------------------------------------------------------------------
     // Subject line generation
     // -----------------------------------------------------------------------

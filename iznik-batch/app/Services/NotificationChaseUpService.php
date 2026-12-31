@@ -302,7 +302,7 @@ class NotificationChaseUpService
             $result[] = [
                 'id'        => $notif->id,
                 'type'      => $notif->type,
-                'fromname'  => $fromUser ? $fromUser->fullname : 'Freegle',
+                'fromname'  => $fromUser ? (User::nameWithoutAddress($fromUser->fullname) ?: 'A freegler') : 'Freegle',
                 'fromimage' => $fromUser
                     ? $this->resolveAvatarUrl($fromUser)
                     : config('freegle.logo_url', 'https://www.ilovefreegle.org/icon.png'),

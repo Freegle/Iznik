@@ -1111,6 +1111,27 @@ class UnifiedDigestTest extends TestCase
         $this->assertStringNotContainsString('Freegler', $envelope->from->name);
     }
 
+    public function test_a_poster_with_no_account_is_named_without_an_address(): void
+    {
+        $user = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group);
+
+        $poster = $this->createTestUser();
+        $message = $this->createTestMessage($poster, $group, [
+            'subject' => 'OFFER: Sofa (London)',
+            'fromname' => 'robin@example.com',
+        ]);
+        $message->setRelation('fromUser', null);
+
+        $mail = new UnifiedDigest($user, collect([
+            ['message' => $message, 'postedToGroups' => [$group->id]],
+        ]), UnifiedDigestService::MODE_IMMEDIATE);
+
+        $this->assertEquals('robin on ' . config('freegle.branding.name'), $mail->envelope()->from->name);
+        $this->assertStringNotContainsString('robin@example.com', $mail->render());
+    }
+
     public function test_immediate_mode_from_name_does_not_double_partner_attribution(): void
     {
         // Partner (Trash Nothing) posters carry a name that already ends in

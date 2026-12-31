@@ -252,13 +252,14 @@ class SendAdminCommand extends Command
 
         $volunteers = [];
         foreach ($mods as $mod) {
-            $firstName = explode(' ', $mod->fullname ?? '')[0];
+            $name = User::nameWithoutAddress($mod->fullname);
+            $firstName = explode(' ', $name)[0];
             if ($firstName) {
                 $profileUrl = $mod->getProfileImageUrl()
-                    ?? ($avatarBase . '/' . rawurlencode($mod->fullname ?: 'user') . '.png');
+                    ?? ($avatarBase . '/' . rawurlencode($name) . '.png');
                 $volunteers[] = [
                     'id' => $mod->id,
-                    'displayname' => $mod->fullname,
+                    'displayname' => $name,
                     'firstname' => $firstName,
                     'profileurl' => $profileUrl,
                 ];

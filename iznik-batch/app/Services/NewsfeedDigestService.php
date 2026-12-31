@@ -329,8 +329,8 @@ class NewsfeedDigestService
         if (! $u) {
             return 'A freegler';
         }
-        return $u->fullname
-            ?: trim(($u->firstname ?? '') . ' ' . ($u->lastname ?? ''))
+        return User::nameWithoutAddress($u->fullname
+            ?: trim(($u->firstname ?? '') . ' ' . ($u->lastname ?? '')))
             ?: 'A freegler';
     }
 
