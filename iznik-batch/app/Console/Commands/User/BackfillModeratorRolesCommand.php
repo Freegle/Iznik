@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\User;
 
+use App\Console\Concerns\OnCronJobsTab;
 use App\Services\UserManagementService;
 use App\Traits\GracefulShutdown;
 use App\Traits\LogsBatchJob;
@@ -19,7 +20,13 @@ use Symfony\Component\Console\Attribute\AsCommand;
 #[AsCommand(name: 'users:backfill-moderator-roles')]
 class BackfillModeratorRolesCommand extends Command
 {
-    use GracefulShutdown, LogsBatchJob;
+    use GracefulShutdown, LogsBatchJob, OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Moderator Roles';
+
+    const CRON_TAB_CATEGORY = 'User Management';
+
+    const CRON_TAB_DESCRIPTION = 'Takes ModTools away from people who no longer moderate any community. Support and Admin are left alone.';
 
     protected $signature = 'users:backfill-moderator-roles
                             {--dry-run : Show how many would change without updating}';
