@@ -549,6 +549,10 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 
 	modFor := modForMessages(db, myid, ids)
 	systemMod := auth.IsSystemMod(myid)
+	var chatEmail map[string]bool
+	if systemMod {
+		chatEmail = chatReplyEmails(db, ids)
+	}
 
 	var wgOuter sync.WaitGroup
 
@@ -567,8 +571,9 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 
 			// isMod: may this caller see the moderator-only parts of this message (its raw email,
 			// sender address and IP, exact place and pending edits), and see it at all when it is
-			// on no community. Worked out per message by modForMessages.
-			isMod := modFor[id]
+			// on no community. Any moderator may, whichever community it is on, except for the
+			// email behind a chat reply, which follows the chat (modForMessages).
+			isMod := modFor[id] || (systemMod && !chatEmail[id])
 
 			wg.Add(1)
 			go func() {
@@ -2431,10 +2436,22 @@ func modOfMessagesGroups(db *gorm.DB, myid uint64, msgids []uint64) []uint64 {
 	return out
 }
 
-// modForMessages says, for each requested id, whether myid may see the moderator-only parts of
-// that message: Admin and Support always, a moderator of a community it is on, and for the email
-// behind a chat reply (on no community, linked by chat_messages_byemail) a moderator who may see
-// that chat or has it in chat review (user.ModMaySeeChatSQL). Two queries cover the whole set.
+// chatReplyEmails says which of ids are the emails behind chat replies, rather than posts.
+func chatReplyEmails(db *gorm.DB, ids []string) map[string]bool {
+	out := map[string]bool{}
+	var found []uint64
+	db.Table("chat_messages_byemail").Where("msgid IN ?", ids).Distinct().Pluck("msgid", &found)
+	for _, n := range found {
+		out[strconv.FormatUint(n, 10)] = true
+	}
+	return out
+}
+
+// modForMessages says, for each requested id, whether myid has a particular reason to see the
+// moderator-only parts of that message: Admin and Support always, a moderator of a community it is
+// on, and for the email behind a chat reply (on no community, linked by chat_messages_byemail) a
+// moderator who may see that chat or has it in chat review (user.ModMaySeeChatSQL). Two queries
+// cover the whole set.
 func modForMessages(db *gorm.DB, myid uint64, ids []string) map[string]bool {
 	out := map[string]bool{}
 	if myid == 0 {

@@ -31,7 +31,8 @@ func fetchMessageAs(t *testing.T, msgID uint64, token string) (int, map[string]i
 	return resp.StatusCode, out
 }
 
-func TestMessageSourceOnlyForModeratorsOfItsCommunity(t *testing.T) {
+// Decided by Edward, 31 December 2026: any moderator may see these, whichever community the post is on.
+func TestMessageSourceForAnyModerator(t *testing.T) {
 	prefix := uniquePrefix("scope_msgsrc")
 	db := database.DBConn
 
@@ -44,19 +45,22 @@ func TestMessageSourceOnlyForModeratorsOfItsCommunity(t *testing.T) {
 
 	_, ownToken := scopeMod(t, prefix+"_own", groupID)
 	_, otherToken := scopeMod(t, prefix+"_other", otherGroupID)
+	for who, token := range map[string]string{"a moderator of its community": ownToken, "a moderator of another": otherToken} {
+		code, got := fetchMessageAs(t, msgID, token)
+		require.Equal(t, 200, code, who)
+		assert.Equal(t, "Raw source", got["message"], who)
+		assert.Equal(t, "poster@example.com", got["fromaddr"], who)
+		assert.Equal(t, "192.0.2.1", got["fromip"], who)
+		assert.NotNil(t, got["location"], who)
+	}
 
-	code, own := fetchMessageAs(t, msgID, ownToken)
-	require.Equal(t, 200, code)
-	assert.Equal(t, "Raw source", own["message"])
-	assert.Equal(t, "poster@example.com", own["fromaddr"])
-	assert.Equal(t, "192.0.2.1", own["fromip"])
-
-	code, other := fetchMessageAs(t, msgID, otherToken)
+	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
+	_, memberToken := CreateTestSession(t, memberID)
+	code, member := fetchMessageAs(t, msgID, memberToken)
 	require.Equal(t, 200, code, "the post itself is public")
-	assert.Nil(t, other["message"], "a moderator of another community does not get the raw source")
-	assert.Nil(t, other["fromaddr"])
-	assert.Nil(t, other["fromip"])
-	assert.Nil(t, other["location"], "nor the exact place")
+	for _, field := range []string{"message", "fromaddr", "fromip", "location"} {
+		assert.Nil(t, member[field], "a member does not get "+field)
+	}
 }
 
 func TestMessageSourceForModeratorOfCommunityItRippledTo(t *testing.T) {
