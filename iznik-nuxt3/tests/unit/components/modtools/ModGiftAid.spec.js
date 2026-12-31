@@ -207,6 +207,18 @@ describe('ModGiftAid', () => {
         )
         await wrapper.vm.$nextTick()
         expect(wrapper.vm.nameInvalid).toBe(true)
+
+        const second = mountComponent(
+          {},
+          {
+            ...validGiftaid,
+            firstname: null,
+            lastname: null,
+            fullname: 'Ann =1+1',
+          }
+        )
+        await second.vm.$nextTick()
+        expect(second.vm.nameInvalid).toBe(true)
       })
 
       it('returns false when editgiftaid is not set', async () => {

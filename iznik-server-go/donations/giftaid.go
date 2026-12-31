@@ -168,15 +168,23 @@ const giftAidNameError = "A name cannot start with = + - @ or a tab"
 
 // giftAidNamesOK says whether the names can go into the Gift Aid claim file. The treasurer opens that
 // file in a spreadsheet, which reads a cell starting with = + - @, a tab or a carriage return as a
-// formula, so a name may not start with one, even after spaces. Nil means not given.
+// formula, so a name may not start with one, even after spaces. When there is no first and last name
+// the claim splits the full name at its first space, so the part after that space is checked too.
+// Nil means not given.
 func giftAidNamesOK(names ...*string) bool {
 	for _, name := range names {
 		if name == nil {
 			continue
 		}
-		trimmed := strings.TrimLeft(*name, " ")
-		if trimmed != "" && strings.ContainsRune("=+-@\t\r", rune(trimmed[0])) {
-			return false
+		parts := []string{*name}
+		if _, rest, found := strings.Cut(*name, " "); found {
+			parts = append(parts, rest)
+		}
+		for _, part := range parts {
+			trimmed := strings.TrimLeft(part, " ")
+			if trimmed != "" && strings.ContainsRune("=+-@\t\r", rune(trimmed[0])) {
+				return false
+			}
 		}
 	}
 	return true

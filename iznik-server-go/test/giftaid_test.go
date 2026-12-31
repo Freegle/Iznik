@@ -662,6 +662,7 @@ func TestSetGiftAidRefusesFormulaNames(t *testing.T) {
 		`{"period":"This","fullname":"=HYPERLINK(\"https://example.com\",\"Ann\") Example","homeaddress":"1 Test Street"}`,
 		`{"period":"This","fullname":"+Ann Example","homeaddress":"1 Test Street"}`,
 		`{"period":"This","fullname":" @Ann Example","homeaddress":"1 Test Street"}`,
+		`{"period":"This","fullname":"Ann =1+1","homeaddress":"1 Test Street"}`,
 		`{"period":"This","firstname":"-Ann","lastname":"Example","homeaddress":"1 Test Street"}`,
 		`{"period":"This","firstname":"Ann","lastname":"\tExample","homeaddress":"1 Test Street"}`,
 		`{"period":"This","fullname":"Ann Example","firstname":"Ann","lastname":"\rExample","homeaddress":"1 Test Street"}`,

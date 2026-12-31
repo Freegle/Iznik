@@ -122,9 +122,12 @@ const editgiftaid = ref(false)
 const hide = ref(false)
 
 // The claim file is opened in a spreadsheet, which reads a cell starting with one of these as a
-// formula. The server refuses such names; this catches any stored before it did.
+// formula. The claim splits a full name at its first space, so the part after it is checked too.
+// The server refuses such names; this catches any stored before it did.
 function readAsFormula(name) {
-  return /^ *[=+\-@\t\r]/.test(name || '')
+  return (
+    /^ *[=+\-@\t\r]/.test(name || '') || /^[^ ]* +[=+\-@\t\r]/.test(name || '')
+  )
 }
 
 const nameInvalid = computed(() => {
