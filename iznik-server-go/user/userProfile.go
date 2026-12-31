@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/misc"
@@ -55,10 +56,10 @@ func ProfileSetPath(profileid uint64, url string, externaluid string, externalmo
 // never built from their email address, as a Gravatar address would be, because that would give
 // the address's hash to whoever sees the picture.
 func MailAvatarURL(id uint64) string {
-	var deleted bool
-	database.DBConn.Raw("SELECT deleted IS NOT NULL FROM users WHERE id = ?", id).Scan(&deleted)
+	var deleted *time.Time
+	database.DBConn.Table("users").Select("deleted").Where("id = ?", id).Scan(&deleted)
 
-	if !deleted {
+	if deleted == nil {
 		record := GetProfileRecord(id)
 		if record.Profileid > 0 && record.Useprofile {
 			var profile UserProfile
