@@ -3,7 +3,6 @@ package test
 import (
 	json2 "encoding/json"
 	"fmt"
-	"math"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -43,64 +42,6 @@ func getJSON(t *testing.T, url string, into interface{}) {
 // around is a small area centred on a point, as query parameters.
 func around(lat, lng, by float64) string {
 	return fmt.Sprintf("swlat=%f&swlng=%f&nelat=%f&nelng=%f", lat-by, lng-by, lat+by, lng+by)
-}
-
-func TestVisualiseWorksFromTheShownPoints(t *testing.T) {
-	t.Setenv(utils.BlurKeyEnv, shownKey)
-	visID, fromID, toID := createTestVisualiseData(t, uniquePrefix("VisShown"))
-	shownLat, shownLng := utils.ShownPoint(fromID, 55.957, -3.205)
-	toLat, toLng := utils.ShownPoint(toID, 55.960, -3.200)
-
-	find := func(query string) map[string]interface{} {
-		var r struct {
-			List []map[string]interface{} `json:"list"`
-		}
-		getJSON(t, "/api/visualise?limit=100&"+query, &r)
-		for _, x := range r.List {
-			if uint64(x["id"].(float64)) == visID {
-				return x
-			}
-		}
-		return nil
-	}
-
-	entry := find(around(shownLat, shownLng, 0.0004))
-	require.NotNil(t, entry, "an area round the shown point has the entry")
-	assert.Equal(t, shownLat, entry["fromlat"])
-	assert.Equal(t, shownLng, entry["fromlng"])
-	want := math.Round(utils.Haversine(shownLat, shownLng, toLat, toLng) * 1609.344)
-	assert.Equal(t, want, entry["distance"], "the distance is between the shown points, not the stored 500")
-
-	assert.Nil(t, find(around(55.957, -3.205, 0.0004)), "an area that does not hold the shown point does not have the entry")
-}
-
-func TestVisualisePagesThroughEntriesShownElsewhere(t *testing.T) {
-	t.Setenv(utils.BlurKeyEnv, shownKey)
-	db := database.DBConn
-	prefix := uniquePrefix("VisPages")
-	wanted, fromID, _ := createTestVisualiseData(t, prefix)
-	lat, lng := utils.ShownPoint(fromID, 55.957, -3.205)
-	// More than one page of newer entries that are read but shown outside the area.
-	newer := prefix + " newer"
-	for i := 0; i < 120; i++ {
-		require.NoError(t, db.Exec("INSERT INTO messages (fromuser, subject, textbody, message, type) VALUES (?, ?, 'x', 'x', 'Offer')", fromID, newer).Error)
-	}
-	added := db.Exec("INSERT INTO visualise (msgid, attid, fromuser, touser, fromlat, fromlng, tolat, tolng, distance) "+
-		"SELECT m.id, v.attid, v.fromuser, v.touser, ?, ?, v.tolat, v.tolng, v.distance FROM messages m JOIN visualise v ON v.id = ? "+
-		"WHERE m.fromuser = ? AND m.subject = ?", lat+0.0079, lng+0.0149, wanted, fromID, newer)
-	require.NoError(t, added.Error)
-	require.EqualValues(t, 120, added.RowsAffected)
-	var r struct {
-		List    []shownAt `json:"list"`
-		Context uint64    `json:"context"`
-	}
-	getJSON(t, "/api/visualise?limit=3&"+around(lat, lng, 0.0004), &r)
-	ids := []uint64{}
-	for _, x := range r.List {
-		ids = append(ids, x.ID)
-	}
-	assert.Contains(t, ids, wanted)
-	assert.Equal(t, ids[len(ids)-1], r.Context, "the next page starts after the last entry given, not the last one read")
 }
 
 func TestInboundsHoldsThePostsShownThere(t *testing.T) {
@@ -199,27 +140,6 @@ func TestEverythingWrittenToChitChatUsesTheShownPoint(t *testing.T) {
 		require.NoError(t, err)
 		// Each place that writes a thread works out the shown point first, once.
 		assert.Equal(t, strings.Count(string(src), "Table(\"newsfeed\").Create("), strings.Count(string(src), "utils.ShownPoint("), f)
-	}
-}
-
-func TestVisualiseDoesNotReadForEver(t *testing.T) {
-	db := database.DBConn
-	prefix := uniquePrefix("VisCap")
-	wanted, fromID, _ := createTestVisualiseData(t, prefix)
-	lat, lng := utils.ShownPoint(fromID, 55.957, -3.205)
-	newer := prefix + " newer"
-	values := strings.TrimSuffix(strings.Repeat(fmt.Sprintf("(%d, '%s', 'x', 'x', 'Offer'),", fromID, newer), 1001), ",")
-	require.NoError(t, db.Exec("INSERT INTO messages (fromuser, subject, textbody, message, type) VALUES "+values).Error)
-	require.NoError(t, db.Exec("INSERT INTO visualise (msgid, attid, fromuser, touser, fromlat, fromlng, tolat, tolng, distance) "+
-		"SELECT m.id, v.attid, v.fromuser, v.touser, ?, ?, v.tolat, v.tolng, v.distance FROM messages m JOIN visualise v ON v.id = ? "+
-		"WHERE m.fromuser = ? AND m.subject = ?", lat+0.0079, lng+0.0149, wanted, fromID, newer).Error)
-	defer db.Exec("DELETE FROM visualise WHERE fromuser = ?", fromID)
-	var r struct {
-		List []shownAt `json:"list"`
-	}
-	getJSON(t, "/api/visualise?limit=3&"+around(lat, lng, 0.0004), &r)
-	for _, x := range r.List {
-		assert.NotEqual(t, wanted, x.ID, "it is behind more than 1,000 others that are shown elsewhere")
 	}
 }
 

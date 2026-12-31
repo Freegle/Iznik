@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -186,7 +187,36 @@ func findExactItemWeight(db *gorm.DB, name string) (weight float64, matched stri
 // and authority/stats.go's GetStatsByAuthority. Used as the last-resort
 // fallback when neither an exact items match nor a fuzzy weights match is
 // found. Returns 0 if the catalog has no usable weights yet.
+//
+// It reads the whole catalog, and moves only as the catalog slowly grows, so it is kept for an hour.
 func populationAverageWeight(db *gorm.DB) float64 {
+	averageWeightMu.Lock()
+	defer averageWeightMu.Unlock()
+	if time.Now().Before(averageWeightUntil) {
+		return averageWeight
+	}
+	averageWeight = readAverageWeight(db)
+	averageWeightUntil = time.Now().Add(time.Hour)
+	return averageWeight
+}
+
+var (
+	averageWeightMu    sync.Mutex
+	averageWeight      float64
+	averageWeightUntil time.Time
+
+	// readAverageWeight is a variable so a test can count the reads.
+	readAverageWeight = readPopulationAverageWeight
+)
+
+// ForgetPopulationAverage makes the next call read the average again.
+func ForgetPopulationAverage() {
+	averageWeightMu.Lock()
+	averageWeightUntil = time.Time{}
+	averageWeightMu.Unlock()
+}
+
+func readPopulationAverageWeight(db *gorm.DB) float64 {
 	var result struct {
 		Average *float64 `gorm:"column:average"`
 	}

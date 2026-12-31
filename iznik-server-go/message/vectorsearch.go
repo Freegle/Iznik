@@ -97,7 +97,7 @@ func VectorSearch(term string, limit int, groupids []uint64, allowedIDs map[uint
 	start := time.Now()
 
 	embedStart := time.Now()
-	queryVec, err := embedding.EmbedQuery(term)
+	queryVec, err := embedding.EmbedQuery(embedding.SearchTerm(term))
 	stats.EmbedMs = float64(time.Since(embedStart).Microseconds()) / 1000.0
 	if err != nil {
 		stats.Error = err.Error()

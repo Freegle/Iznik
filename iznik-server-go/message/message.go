@@ -901,6 +901,17 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 					}
 				}
 
+				// Who held or approved it on each community, and any spam verdict, are for that
+				// post's moderators.
+				if !isGroupMod && !isPartner {
+					for i := range message.MessageGroups {
+						message.MessageGroups[i].Heldby = nil
+						message.MessageGroups[i].Approvedby = 0
+						message.MessageGroups[i].Spamtype = nil
+						message.MessageGroups[i].Spamreason = nil
+					}
+				}
+
 				// Convert 2-letter country code to full name for frontend display.
 				if message.Fromcountry != nil && len(*message.Fromcountry) == 2 {
 					if name, ok := utils.CountryName(*message.Fromcountry); ok {

@@ -1,6 +1,7 @@
 package message
 
 import (
+	"math"
 	"os"
 	"strconv"
 
@@ -40,6 +41,10 @@ func matchedPostsEnabled() bool {
 // true matches kept) and that is the right trade for unsolicited mail: a missed
 // match costs one email, a junk match teaches people to ignore the next one.
 const MinMatchedPostScore = 0.85
+
+// shownPointSlackDegrees is more than a shown point can be from its stored one (600 m, which is
+// under 0.011 degrees of longitude anywhere in the UK). The store adds its own slack on top.
+const shownPointSlackDegrees = 0.015
 
 // itemsDiffer is true when both posts' items are known and are different things. A close
 // subject cosine still lets through near-misses that would be wasted mail: "Beer dispenser"
@@ -157,12 +162,21 @@ func PostMatches(c *fiber.Ctx) error {
 	}
 
 	// Box the search to collectable distance around the post (same half-width as
-	// the compose-time wanted-match panel).
-	swlat := float32(srcLat - matchBoxDegrees)
-	swlng := float32(srcLng - matchBoxDegrees)
-	nelat := float32(srcLat + matchBoxDegrees)
-	nelng := float32(srcLng + matchBoxDegrees)
-	candidates := embedding.Global.Search(srcVec, limit*3, opp, nil, nil, swlat, swlng, nelat, nelng)
+	// the compose-time wanted-match panel, with the store's slack). A candidate is
+	// in the box when the point it is shown at is, so nothing here depends on where
+	// another poster really is: the store is searched over a box wide enough to hold
+	// every shown point, and the shown point decides.
+	half := matchBoxDegrees + embedding.StoreSlack
+	wide := float32(matchBoxDegrees + shownPointSlackDegrees)
+	found := embedding.Global.Search(srcVec, limit*3, opp, nil, nil,
+		float32(srcLat)-wide, float32(srcLng)-wide, float32(srcLat)+wide, float32(srcLng)+wide)
+	candidates := found[:0]
+	for _, cnd := range found {
+		lat, lng := utils.ShownPoint(cnd.Fromuser, cnd.Lat, cnd.Lng)
+		if math.Abs(lat-srcLat) <= half && math.Abs(lng-srcLng) <= half {
+			candidates = append(candidates, cnd)
+		}
+	}
 
 	// Reach-filter against the post's location (the owner is the recipient): drop
 	// opposite posts that haven't rippled out to where the post is, so we never
