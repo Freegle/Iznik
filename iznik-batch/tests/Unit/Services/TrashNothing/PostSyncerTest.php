@@ -18,6 +18,7 @@ use GuzzleHttp\Psr7\Response;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use OpenAPI\Client\Configuration;
 use OpenAPI\Client\Model\GetAllPosts200Response;
 use OpenAPI\Client\ObjectSerializer;
@@ -1087,5 +1088,48 @@ class PostSyncerTest extends TestCase
         $this->assertSame('error', $syncer->lookupPostById('123')['status']);
 
         $this->assertCount(1, $sent, 'Nothing more is sent while held back.');
+    }
+
+    /**
+     * A failed request quotes its address, key included. Neither the batch job line nor the log
+     * line for a failed lookup may carry it.
+     */
+    public function test_a_failed_request_logs_no_api_key(): void
+    {
+        $handler = HandlerStack::create(new MockHandler([
+            new Response(500, [], 'Server Error'),
+            new Response(500, [], 'Server Error'),
+        ]));
+
+        $loki = \Mockery::mock(LokiService::class);
+        $logged = [];
+        $loki->shouldReceive('logBatchJob')->andReturnUsing(function (...$args) use (&$logged) {
+            $logged[] = $args;
+        });
+        $loki->shouldIgnoreMissing();
+        Log::spy();
+
+        $syncer = new PostSyncer(
+            dryRun: true,
+            localTesting: false,
+            apiKey: 'example-partner-key',
+            apiBaseUrl: 'https://example.invalid',
+            loki: $loki,
+            rateLimiter: new TrashNothingRateLimiter(0),
+            httpClient: new Client(['handler' => $handler]),
+        );
+
+        $syncer->sync('2026-11-17T09:00:00Z', '2026-11-17T10:00:00Z');
+        $this->assertSame('error', $syncer->lookupPostById('123')['status']);
+
+        $failed = array_values(array_filter($logged, fn ($a) => $a[1] === 'failed'));
+        $this->assertNotEmpty($failed);
+        $this->assertStringContainsString('api_key=', $failed[0][2]['error'], 'The address is still shown.');
+        $this->assertStringNotContainsString('example-partner-key', json_encode($logged));
+
+        Log::shouldHaveReceived('warning')->withArgs(function ($message, $context = []) {
+            return str_contains($message, 'single-post lookup failed')
+                && !str_contains(json_encode($context), 'example-partner-key');
+        })->once();
     }
 }

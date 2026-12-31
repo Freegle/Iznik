@@ -49,12 +49,13 @@ describe('scrubSentryEvent', () => {
           },
         },
       },
-      extra: { credential: KEY },
+      extra: { credential: KEY, api_key: 'apisecret1', apikey: 'apisecret2' },
     }
     const out = scrubSentryEvent(event)
     const text = JSON.stringify(out)
     expect(text).not.toContain(KEY)
     expect(text).not.toContain('hunter2')
+    expect(text).not.toContain('apisecret')
     expect(text).toContain('u=1')
     expect(text).toContain('groupid=1')
     expect(out.contexts.APIError.request.headers['Content-Type']).toBe(

@@ -243,7 +243,7 @@ class PostSyncer
             $this->loki->logBatchJob('tn:sync-posts', 'failed', [
                 'page'   => $page,
                 'status' => $e->getCode(),
-                'error'  => $e->getMessage(),
+                'error'  => self::redactApiKey($e->getMessage()),
                 'from'   => $from->format(self::ISO_UTC),
                 'to'     => $to->format(self::ISO_UTC),
             ]);
@@ -559,7 +559,7 @@ class PostSyncer
             if ($e->getCode() === 404) {
                 return ['status' => 'not_found', 'date' => null, 'outcome' => null, 'group_id' => null, 'lat' => null, 'lng' => null, 'post' => null];
             }
-            Log::warning('TN parity: single-post lookup failed', ['post_id' => $postId, 'error' => $e->getMessage()]);
+            Log::warning('TN parity: single-post lookup failed', ['post_id' => $postId, 'error' => self::redactApiKey($e->getMessage())]);
             return ['status' => 'error', 'date' => null, 'outcome' => null, 'group_id' => null, 'lat' => null, 'lng' => null, 'post' => null];
         }
     }

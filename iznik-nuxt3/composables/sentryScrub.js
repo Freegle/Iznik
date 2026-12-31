@@ -31,6 +31,8 @@ const SECRET_FIELDS = new Set([
   'proof',
   'validatekey',
   'confirmkey',
+  'api_key',
+  'apikey',
 ])
 
 // Deeper than Sentry keeps by default; anything past it is dropped rather than sent unread.

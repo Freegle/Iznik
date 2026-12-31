@@ -13,7 +13,7 @@ import (
 //   - jwt, token, persistent: session tokens.
 //   - sso, sig: Discourse sign-in.
 //   - uid: the per-account key in a merge offer link (?id=&uid=).
-//   - partner, key: partner keys.
+//   - partner, key, api_key, apikey: partner keys.
 //   - edittoken, proof, secret, password, newpassword, validatekey, confirmkey: other credentials sent as fields.
 //   - /settings/confirmmail/KEY: confirming an email address.
 //   - /clearance/update/TOKEN and /bulkoffer/update/TOKEN: editing a bulk offer.
@@ -41,7 +41,7 @@ const redactSlash = `(?:/|%(?:25)*2[Ff])`
 
 var (
 	redactQueryRe = regexp.MustCompile(`(` + redactSep +
-		`(?i:k|jwt|token|persistent|sso|sig|uid|partner|key|edittoken|proof|secret|password|newpassword|rt|validatekey|confirmkey)` +
+		`(?i:k|jwt|token|persistent|sso|sig|uid|partner|key|edittoken|proof|secret|password|newpassword|rt|validatekey|confirmkey|api_key|apikey)` +
 		redactEq + `)` + redactValue)
 
 	redactPathRe = regexp.MustCompile(`(` + redactSlash +
@@ -55,7 +55,7 @@ var (
 var redactParamNames = map[string]bool{
 	"k": true, "jwt": true, "token": true, "persistent": true, "sso": true, "sig": true, "uid": true,
 	"partner": true, "key": true, "edittoken": true, "proof": true, "secret": true, "password": true,
-	"newpassword": true, "rt": true, "validatekey": true, "confirmkey": true,
+	"newpassword": true, "rt": true, "validatekey": true, "confirmkey": true, "api_key": true, "apikey": true,
 }
 
 // mayHoldSecretParam reports whether any = sign (plain or percent-encoded) in s follows one of
@@ -105,7 +105,7 @@ func endsEncodedQuestionMark(s string) bool {
 }
 
 func isNameByte(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
 }
 
 // RedactSecrets returns text with the secrets carried by our own links replaced by
