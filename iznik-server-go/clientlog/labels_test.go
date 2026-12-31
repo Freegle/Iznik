@@ -29,10 +29,17 @@ func freshHandler(t *testing.T) (*fiber.App, string) {
 	dir := t.TempDir()
 	t.Setenv("CLIENTLOG_RATE_PER_MIN", "")
 	useLoki(misc.NewFileLoki(dir))
-	t.Cleanup(func() { useLoki(nil) })
-	defaultLimiter = newLimiter()
-	flowLimiter = newLimiter()
-	byteLimiter = newLimiter()
+	reset := func() {
+		defaultLimiter = newLimiter()
+		flowLimiter = newLimiter()
+		byteLimiter = newLimiter()
+	}
+	reset()
+	// Every test posts from the same address, so leave the counts empty for the next one.
+	t.Cleanup(func() {
+		useLoki(nil)
+		reset()
+	})
 
 	app := fiber.New()
 	app.Post("/api/clientlog", ReceiveClientLogs)
