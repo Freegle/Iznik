@@ -88,6 +88,8 @@ Things to know before touching it:
   copies with the same `bodyhash` to the nearest one, so a member sees the advert once
   rather than in every slot.
 - **Listings older than a week are dropped** (`MAX_AGE_DAYS`).
+- **Listings whose link is not an `http` or `https` address are dropped**, counted as `bad_link`.
+  The job page (`pages/job/[id].vue`) also opens only such an address.
 - **The sync builds a new table and renames it into place**, and refuses to do so if the
   new table has fewer than 10,000 jobs (`MIN_SWAP_JOBS`, `freegle.whatjobs.min_swap_jobs`).
   This exists because a partial feed failure once emptied the live table. The limit is a fixed

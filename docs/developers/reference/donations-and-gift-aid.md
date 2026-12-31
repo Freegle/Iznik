@@ -224,7 +224,8 @@ Fundraising and newsletter email needs the member's yes, held in `users.marketin
   only give consent; it never withdraws it.
 - **Changing it.** **Freegle updates** in Settings (`OtherSettingsSection.vue`) shows and saves the
   server value. The opt-out link in a Newsletter ADMIN (`pages/marketing-optout.vue`) sets it
-  to 0, and `relevantallowed` to 0 as well.
+  to 0, and `relevantallowed` to 0 as well. A link that names no member, as in a moderator's test
+  copy, points to email settings instead.
 - **Other places that set it.** Microvolunteering and the Gift Aid form, from their own wording.
 - **Readers.** The birthday appeal (`BirthdayService`) and Newsletter ADMINs
   (`SendAdminCommand`). A Newsletter ADMIN also skips members with donation requests off, and

@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - claude-agent-sdk/support-agent.js
@@ -384,7 +384,8 @@ how many screenshots came with a question, not the pictures. They show as thumbn
 `GET /api/device-summary?userId=` (`server.js`) is a deterministic, no-AI view shown as
 soon as a member is selected: their recent devices (browser/OS/viewport, freshness badge)
 built from client `session_start` telemetry in Loki (`device-summary.js`). Telemetry is
-**best-effort** — the `/clientlog` POST is an unauthenticated fire-and-forget fetch that
+**best-effort** — the `/clientlog` POST is a fire-and-forget fetch (it sends the session token when there is one, and the
+server takes the member from that, not from the entries) that
 ad/tracker blockers routinely eat, that drops entries over a per-IP rate limit, and that app
 builds from before client logging never send — so a member can be fully active with zero
 device sessions. When that happens the
