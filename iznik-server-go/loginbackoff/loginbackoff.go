@@ -1,4 +1,5 @@
-package session
+// Package loginbackoff holds back repeated failed logins, wherever a password or key is checked.
+package loginbackoff
 
 import (
 	"fmt"
@@ -15,7 +16,8 @@ import (
 // is loginBackoffMaxWait, and a member who is stuck can still use "Forgot password", a login link or
 // a social login, none of which are held back by a wrong password.
 //
-// Failures are counted twice, against the member being tried and against the address trying. The
+// Password failures are counted twice, against the member being tried and against the address
+// trying. Login link failures are counted against the address only (see handleLinkLogin). The
 // member count stops many addresses guessing at one member; the address count stops one address
 // trying one password on many members. An address gets more room than a member because a school
 // or library is many members behind one address.
@@ -61,8 +63,8 @@ func newLoginBackoff() *loginBackoff {
 
 var defaultLoginBackoff = newLoginBackoff()
 
-// ResetLoginBackoff forgets every count. For tests.
-func ResetLoginBackoff() {
+// Reset forgets every count. For tests.
+func Reset() {
 	defaultLoginBackoff.mu.Lock()
 	defer defaultLoginBackoff.mu.Unlock()
 	defaultLoginBackoff.keys = map[string]*loginFailures{}
@@ -163,16 +165,16 @@ func (b *loginBackoff) clear(key string) {
 	delete(b.keys, key)
 }
 
-// loginUserKey is the count for the member a login is trying.
-func loginUserKey(uid uint64) string {
+// UserKey is the count for the member a login is trying.
+func UserKey(uid uint64) string {
 	return fmt.Sprintf("user:%d", uid)
 }
 
-// loginAddressKey is the count for the address making the attempt, or "" when it is not counted.
+// AddressKey is the count for the address making the attempt, or "" when it is not counted.
 // Only a public address is counted. Anything else is a proxy or an internal caller, never one
 // client: if haproxy ever stopped passing X-Real-IP, every member would arrive from the proxy's
 // private address, and counting that would hold back everyone because of one guesser.
-func loginAddressKey(c *fiber.Ctx) string {
+func AddressKey(c *fiber.Ctx) string {
 	addr, err := netip.ParseAddr(misc.ClientAddress(c))
 	if err != nil {
 		return ""
@@ -190,14 +192,11 @@ func loginAddressKey(c *fiber.Ctx) string {
 	return "addr:" + addr.String()
 }
 
-// loginHeldBack answers the request with a refusal when the member (accountKey, or "" when not yet
+// HeldBack answers the request with a refusal when the member (accountKey, or "" when not yet
 // known) or the address has to wait, and reports whether it did. A refused attempt is not itself
 // counted as a failure, so waiting out the time always works.
-func loginHeldBack(c *fiber.Ctx, accountKey string) (bool, error) {
-	wait := defaultLoginBackoff.wait(accountKey)
-	if w := defaultLoginBackoff.wait(loginAddressKey(c)); w > wait {
-		wait = w
-	}
+func HeldBack(c *fiber.Ctx, accountKey string) (bool, error) {
+	wait := heldFor(c, accountKey)
 	if wait <= 0 {
 		return false, nil
 	}
@@ -210,6 +209,20 @@ func loginHeldBack(c *fiber.Ctx, accountKey string) (bool, error) {
 		"status":     "Too many failed attempts. Please wait " + loginWaitWords(seconds) + " and try again, or use Forgot password.",
 		"retryafter": seconds,
 	})
+}
+
+// IsHeld says whether the member (accountKey) or the address has to wait, without answering the
+// request, for callers that refuse in their own words.
+func IsHeld(c *fiber.Ctx, accountKey string) bool {
+	return heldFor(c, accountKey) > 0
+}
+
+func heldFor(c *fiber.Ctx, accountKey string) time.Duration {
+	wait := defaultLoginBackoff.wait(accountKey)
+	if w := defaultLoginBackoff.wait(AddressKey(c)); w > wait {
+		wait = w
+	}
+	return wait
 }
 
 // loginWaitWords says a wait in the words a member reads: seconds under a minute, else whole minutes
@@ -228,14 +241,14 @@ func loginWaitWords(seconds int) string {
 	return fmt.Sprintf("%d minutes", minutes)
 }
 
-// loginFailed counts a failed attempt against the member, when there is one, and the address.
-func loginFailed(c *fiber.Ctx, accountKey string) {
+// Failed counts a failed attempt against the member, when there is one, and the address.
+func Failed(c *fiber.Ctx, accountKey string) {
 	defaultLoginBackoff.fail(accountKey, loginBackoffAccountFree)
-	defaultLoginBackoff.fail(loginAddressKey(c), loginBackoffAddressFree)
+	defaultLoginBackoff.fail(AddressKey(c), loginBackoffAddressFree)
 }
 
-// loginSucceeded forgets the member's failures. The address keeps its count: one member getting in
+// Succeeded forgets the member's failures. The address keeps its count: one member getting in
 // does not vouch for everything else that address has tried.
-func loginSucceeded(accountKey string) {
+func Succeeded(accountKey string) {
 	defaultLoginBackoff.clear(accountKey)
 }

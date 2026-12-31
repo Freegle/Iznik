@@ -24,6 +24,7 @@ import (
 	"github.com/freegle/iznik-server-go/location"
 	"github.com/freegle/iznik-server-go/lockdown"
 	log2 "github.com/freegle/iznik-server-go/log"
+	"github.com/freegle/iznik-server-go/loginbackoff"
 	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/reachqueue"
 	"github.com/freegle/iznik-server-go/rippling"
@@ -2307,11 +2308,23 @@ func PutUser(c *fiber.Ctx) error {
 
 		// If they provided a correct password, treat signup as login — avoids
 		// forcing users to switch to the login screen and re-enter credentials.
-		if req.Password != "" && auth.VerifyPassword(existingUID, req.Password) {
+		// It is a password check like any login, so it shares the login back-off; while
+		// held, the answer is the ordinary one for an address in use.
+		accountKey := loginbackoff.UserKey(existingUID)
+		if req.Password != "" && !loginbackoff.IsHeld(c, accountKey) {
+			if !auth.VerifyPassword(existingUID, req.Password) {
+				loginbackoff.Failed(c, accountKey)
+				return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+					"ret":    2,
+					"status": "That email is already in use",
+				})
+			}
+
 			persistent, jwtString, err := auth.CreateSessionAndJWT(c, existingUID, auth.LoginMethodPassword)
 			if err != nil {
 				return fiber.NewError(fiber.StatusInternalServerError, "Failed to create session")
 			}
+			loginbackoff.Succeeded(accountKey)
 			return c.JSON(fiber.Map{
 				"ret":        0,
 				"status":     "Success",

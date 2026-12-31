@@ -19,6 +19,7 @@ import (
 	"github.com/freegle/iznik-server-go/forumreply"
 	"github.com/freegle/iznik-server-go/housekeeper"
 	log2 "github.com/freegle/iznik-server-go/log"
+	"github.com/freegle/iznik-server-go/loginbackoff"
 	"github.com/freegle/iznik-server-go/maildeferral"
 	"github.com/freegle/iznik-server-go/queue"
 	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
@@ -591,7 +592,7 @@ func handleEmailPasswordLogin(c *fiber.Ctx, email string, password string) error
 	db := database.DBConn
 
 	// The address is checked before anything is looked up, the account once we know whose it is.
-	if held, err := loginHeldBack(c, ""); held {
+	if held, err := loginbackoff.HeldBack(c, ""); held {
 		return err
 	}
 
@@ -606,7 +607,7 @@ func handleEmailPasswordLogin(c *fiber.Ctx, email string, password string) error
 		Scan(&userID)
 
 	if userID == 0 {
-		loginFailed(c, "")
+		loginbackoff.Failed(c, "")
 
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"ret":    2,
@@ -616,13 +617,13 @@ func handleEmailPasswordLogin(c *fiber.Ctx, email string, password string) error
 
 	// Counted against the member, not the address typed, so each of a member's addresses and their
 	// login link share one count, and two spellings the database treats as one address do too.
-	accountKey := loginUserKey(userID)
-	if held, err := loginHeldBack(c, accountKey); held {
+	accountKey := loginbackoff.UserKey(userID)
+	if held, err := loginbackoff.HeldBack(c, accountKey); held {
 		return err
 	}
 
 	if !auth.VerifyPassword(userID, password) {
-		loginFailed(c, accountKey)
+		loginbackoff.Failed(c, accountKey)
 
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
 			"ret":    3,
@@ -635,7 +636,7 @@ func handleEmailPasswordLogin(c *fiber.Ctx, email string, password string) error
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to create session")
 	}
 
-	loginSucceeded(accountKey)
+	loginbackoff.Succeeded(accountKey)
 
 	return c.JSON(fiber.Map{
 		"ret":        0,
@@ -649,9 +650,18 @@ func handleEmailPasswordLogin(c *fiber.Ctx, email string, password string) error
 func handleLinkLogin(c *fiber.Ctx, uid uint64, key string) error {
 	db := database.DBConn
 
-	accountKey := loginUserKey(uid)
-	if held, err := loginHeldBack(c, accountKey); held {
-		return err
+	// A link key is long and random, so it is not guessed one member at a time. Its failures count
+	// against the address only: counting them against the member would let anybody keep a member
+	// out of password login, and out of the Forgot password link, by sending wrong keys. A right key
+	// is never held back.
+	accountKey := loginbackoff.UserKey(uid)
+	linkFailed := func(status int, ret int, text string) error {
+		if held, err := loginbackoff.HeldBack(c, ""); held {
+			return err
+		}
+		loginbackoff.Failed(c, "")
+
+		return c.Status(status).JSON(fiber.Map{"ret": ret, "status": text})
 	}
 
 	// Verify the user exists. Deleted users can still log in so they see the
@@ -669,12 +679,7 @@ func handleLinkLogin(c *fiber.Ctx, uid uint64, key string) error {
 	}
 
 	if target.ID == 0 {
-		loginFailed(c, accountKey)
-
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"ret":    2,
-			"status": "Unknown user.",
-		})
+		return linkFailed(fiber.StatusNotFound, 2, "Unknown user.")
 	}
 
 	// Verify the link key.
@@ -683,12 +688,7 @@ func handleLinkLogin(c *fiber.Ctx, uid uint64, key string) error {
 		Limit(1).Scan(&storedKey)
 
 	if storedKey == "" || subtle.ConstantTimeCompare([]byte(storedKey), []byte(key)) != 1 {
-		loginFailed(c, accountKey)
-
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
-			"ret":    3,
-			"status": "Invalid key.",
-		})
+		return linkFailed(fiber.StatusForbidden, 3, "Invalid key.")
 	}
 
 	// A member who came through TrashNothing never logs in here: their actions
@@ -709,7 +709,7 @@ func handleLinkLogin(c *fiber.Ctx, uid uint64, key string) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to create session")
 	}
 
-	loginSucceeded(accountKey)
+	loginbackoff.Succeeded(accountKey)
 
 	return c.JSON(fiber.Map{
 		"ret":        0,
