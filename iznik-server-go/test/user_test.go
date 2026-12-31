@@ -584,10 +584,42 @@ func TestPostUserRatingReviewed(t *testing.T) {
 	assert.False(t, reviewRequired)
 }
 
-func TestPostUserAddEmail(t *testing.T) {
+func TestPostUserAddEmailNewAddressRefusedForMember(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("addemail")
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+
+	// A new address, and one on no account: a member adds those from Settings, which checks them.
+	orphanEmail := prefix + "_orphan@test.com"
+	db.Exec("INSERT INTO users_emails (userid, email) VALUES (NULL, ?)", orphanEmail)
+
+	for _, newEmail := range []string{prefix + "_new@test.com", orphanEmail} {
+		payload := map[string]interface{}{
+			"action": "AddEmail",
+			"id":     userID,
+			"email":  newEmail,
+		}
+		s, _ := json.Marshal(payload)
+		request := httptest.NewRequest("POST", "/api/user?jwt="+token, bytes.NewBuffer(s))
+		request.Header.Set("Content-Type", "application/json")
+		resp, _ := getApp().Test(request)
+		assert.Equal(t, fiber.StatusForbidden, resp.StatusCode)
+
+		var response map[string]interface{}
+		json.NewDecoder(resp.Body).Decode(&response)
+		assert.Equal(t, float64(5), response["ret"])
+
+		var count int64
+		db.Raw("SELECT COUNT(*) FROM users_emails WHERE userid = ? AND email = ?", userID, newEmail).Scan(&count)
+		assert.Equal(t, int64(0), count)
+	}
+}
+
+func TestPostUserAddEmailSupportAddsANewAddress(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("addemailsup")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_SUPPORT)
 	_, token := CreateTestSession(t, userID)
 
 	newEmail := prefix + "_new@test.com"
@@ -602,14 +634,17 @@ func TestPostUserAddEmail(t *testing.T) {
 	resp, _ := getApp().Test(request)
 	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
 
-	var response map[string]interface{}
-	json.NewDecoder(resp.Body).Decode(&response)
-	assert.Equal(t, float64(0), response["ret"])
-
-	// Verify email is in DB.
 	var count int64
 	db.Raw("SELECT COUNT(*) FROM users_emails WHERE userid = ? AND email = ?", userID, newEmail).Scan(&count)
 	assert.Equal(t, int64(1), count)
+
+	// Not a TrashNothing address, though, even for Support.
+	payload["email"] = prefix + "@user.trashnothing.com"
+	s, _ = json.Marshal(payload)
+	request = httptest.NewRequest("POST", "/api/user?jwt="+token, bytes.NewBuffer(s))
+	request.Header.Set("Content-Type", "application/json")
+	resp, _ = getApp().Test(request)
+	assert.Equal(t, fiber.StatusForbidden, resp.StatusCode)
 }
 
 func TestPostUserAddEmailLinksDonations(t *testing.T) {
@@ -619,7 +654,7 @@ func TestPostUserAddEmailLinksDonations(t *testing.T) {
 	// claims it. Donations already linked to another account must not move.
 	db := database.DBConn
 	prefix := uniquePrefix("addemaildon")
-	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_SUPPORT)
 	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
 	_, token := CreateTestSession(t, userID)
 
@@ -662,7 +697,7 @@ func TestPostUserAddEmailAlreadyUsed(t *testing.T) {
 	existingEmail := prefix + "_existing@test.com"
 	db.Exec("INSERT INTO users_emails (userid, email) VALUES (?, ?)", user2ID, existingEmail)
 
-	// Try to add same email to user1 - should fail with ret=3.
+	// A member cannot add an address at all here, theirs or another's.
 	payload := map[string]interface{}{
 		"action": "AddEmail",
 		"id":     user1ID,
@@ -672,11 +707,11 @@ func TestPostUserAddEmailAlreadyUsed(t *testing.T) {
 	request := httptest.NewRequest("POST", "/api/user?jwt="+token1, bytes.NewBuffer(s))
 	request.Header.Set("Content-Type", "application/json")
 	resp, _ := getApp().Test(request)
-	assert.Equal(t, fiber.StatusConflict, resp.StatusCode)
+	assert.Equal(t, fiber.StatusForbidden, resp.StatusCode)
 
 	var response map[string]interface{}
 	json.NewDecoder(resp.Body).Decode(&response)
-	assert.Equal(t, float64(3), response["ret"])
+	assert.Equal(t, float64(5), response["ret"])
 }
 
 func TestPostUserRemoveEmail(t *testing.T) {
@@ -904,7 +939,7 @@ func TestPostUserAddEmailOrphanedRow(t *testing.T) {
 	// If an orphaned email row exists (userid IS NULL), adding should succeed by updating it.
 	db := database.DBConn
 	prefix := uniquePrefix("emailorphan")
-	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_SUPPORT)
 	_, token := CreateTestSession(t, userID)
 
 	orphanEmail := prefix + "_orphan@test.com"

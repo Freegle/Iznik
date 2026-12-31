@@ -2071,6 +2071,18 @@ func handleAddEmail(c *fiber.Ctx, db *gorm.DB, myid uint64, req UserPostRequest)
 		primaryVal = 1
 	}
 
+	// A member uses this only to choose which of their own addresses comes first. A new address
+	// is added from Settings, which mails it to check that it is theirs, so here only Support and
+	// Admin may add one, for anybody.
+	if existingID == 0 || existingUID == nil || *existingUID != targetID {
+		if !auth.IsAdminOrSupport(myid) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"ret": 5, "status": "Please add a new email address from Settings, which sends it a mail to check it is yours."})
+		}
+		if refusal := AddressRefusal(db, email); refusal != "" {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"ret": 12, "status": refusal})
+		}
+	}
+
 	if existingID > 0 {
 		if existingUID != nil && *existingUID == targetID {
 			// Already on this user — update preferred if needed.
