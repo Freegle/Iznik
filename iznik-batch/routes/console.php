@@ -1862,7 +1862,7 @@ Schedule::command('users:update-support-roles')
 // The Go API puts the Moderator system role right when a membership goes. This catches a role
 // left behind by any other path. It never touches Support or Admin.
 Schedule::command('users:backfill-moderator-roles')
-    ->dailyAt('05:10')
+    ->dailyAt('05:48')
     ->withoutOverlapping(30)
     ->appendOutputTo(cronLog('users:backfill-moderator-roles'))
     ->runInBackground();
