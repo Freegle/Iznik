@@ -154,13 +154,22 @@ class UxRollupService
         if (is_numeric($uid) && (int) $uid > 0) {
             return 'u'.(int) $uid;
         }
-        $address = trim((string) ($line['client_ip'] ?? ''));
+        $address = trim(self::str($line['client_ip'] ?? null));
         if ($address !== '') {
             return 'a'.$address;
         }
-        $session = trim((string) ($line['session_id'] ?? ''));
+        $session = trim(self::str($line['session_id'] ?? null));
 
         return $session !== '' ? 's'.$session : '';
+    }
+
+    /**
+     * A text field on a raw line. The client can send any JSON there, so a value that is not a
+     * plain string or number is read as empty rather than cast.
+     */
+    private static function str(mixed $v): string
+    {
+        return is_scalar($v) ? (string) $v : '';
     }
 
     /** A flag on a raw line, which may arrive as a JSON boolean or as the string LogQL sees. */
@@ -358,11 +367,11 @@ class UxRollupService
                 if ($person === '') {
                     return;
                 }
-                $key = array_merge([$flow, mb_substr((string) ($line['step'] ?? ''), 0, 64)], $dimKey([
-                    'device_class' => (string) ($line['device_class'] ?? ''),
+                $key = array_merge([$flow, mb_substr(self::str($line['step'] ?? null), 0, 64)], $dimKey([
+                    'device_class' => self::str($line['device_class'] ?? null),
                     'logged_in' => self::flag($line['logged_in'] ?? null) ? 'true' : 'false',
                     'is_app' => self::flag($line['is_app'] ?? null) ? 'true' : 'false',
-                    'variant' => (string) ($line['variant'] ?? ''),
+                    'variant' => self::str($line['variant'] ?? null),
                 ]));
                 $column = ($line['action_name'] ?? '') === 'step_complete' ? 'people_completed' : 'people_entered';
                 $seen[implode('|', $key)][$column][$person] = true;
@@ -571,7 +580,7 @@ class UxRollupService
             if ($person === '') {
                 return;
             }
-            $k = $row((string) ($line['page_route'] ?? ''), (string) ($line['component'] ?? ''), (string) ($line['device_class'] ?? ''));
+            $k = $row(self::str($line['page_route'] ?? null), self::str($line['component'] ?? null), self::str($line['device_class'] ?? null));
             $seen[$k]['people'][$person] = true;
             if (($line['interactive'] ?? null) === false || ($line['interactive'] ?? null) === 'false'
                 || self::flag($line['rage'] ?? null) || self::flag($line['repeat_no_api'] ?? null)) {
@@ -589,8 +598,11 @@ class UxRollupService
         foreach ($this->lines($this->selector('impressions'), $day, $day->copy()->addDay()) as $line) {
             $rate = (float) ($line['sample_rate'] ?? 1);
             $rate = $rate > 0 ? $rate : 1.0;
-            foreach (($line['components'] ?? []) as $name => $n) {
-                $k = $row((string) ($line['page_route'] ?? ''), (string) $name, (string) ($line['device_class'] ?? ''));
+            if (! is_array($line['components'] ?? null)) {
+                continue;
+            }
+            foreach ($line['components'] as $name => $n) {
+                $k = $row(self::str($line['page_route'] ?? null), (string) $name, self::str($line['device_class'] ?? null));
                 $fractions[$k] = ($fractions[$k] ?? 0.0) + ((float) $n) / $rate;
             }
         }
@@ -653,11 +665,13 @@ class UxRollupService
             if ($routes) {
                 $logql = $this->selector('page_view').' | json | page_route=~"'.self::routeRegex($routes).'"';
                 foreach ($this->lines($logql, $day, $day->copy()->addDay()) as $line) {
-                    if (! empty($line['user_id'])) {
-                        $users[(string) $line['user_id']] = true;
+                    $user = self::str($line['user_id'] ?? null);
+                    if (! empty($user)) {
+                        $users[$user] = true;
                     }
-                    if (! empty($line['session_id'])) {
-                        $sessions[(string) $line['session_id']] = true;
+                    $session = self::str($line['session_id'] ?? null);
+                    if (! empty($session)) {
+                        $sessions[$session] = true;
                     }
                 }
             }
@@ -835,8 +849,8 @@ class UxRollupService
             $logql = sprintf('%s | json | flow="%s" | action_name="flow_abandon"', $this->flowSelector(), $flow);
             $seen = [];
             foreach ($this->lines($logql, $day, $day->copy()->addDay()) as $line) {
-                $session = (string) ($line['session_id'] ?? '');
-                $step = mb_substr((string) ($line['last_step'] ?? $line['step'] ?? ''), 0, 64);
+                $session = self::str($line['session_id'] ?? null);
+                $step = mb_substr(self::str($line['last_step'] ?? $line['step'] ?? null), 0, 64);
                 if ($session === '' || isset($seen[$step][$session]) || count($seen[$step] ?? []) >= $cap) {
                     continue;
                 }

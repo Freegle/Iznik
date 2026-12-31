@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-23
+last_reviewed: 2026-12-31
 owner: Freegle ops
 covers:
   - conf/postfix
@@ -63,6 +63,12 @@ processor's `/api/mail/incoming` endpoint. It does **not** go to mailpit. The pi
 handles one recipient per run (`freegle_destination_recipient_limit = 1`), so a message sent to
 several group addresses is delivered once per address. To check
 headers and scores, look at the batch logs or the rspamd History tab.
+
+**Relaying.** Postfix passes nothing on to another domain, for any client
+(`smtpd_relay_restrictions = reject_unauth_destination`): outgoing mail goes through `mail-host`,
+not this server. `mynetworks` keeps its default on purpose. Mail from senders that use IPv6 reaches
+Postfix from Docker's gateway on its own network, and `permit_mynetworks` in the recipient
+restrictions is what stops the SPF check judging that mail by our own gateway's address.
 
 ## Mail layer: SpamAssassin, in parallel
 
@@ -149,6 +155,13 @@ What a match does depends on the keyword's action and on where the mail was goin
 **Choose a block keyword that only the spam uses.** One of ten or more letters also matches with up to
 three spaces or symbols between its letters, so `MarksSpencer` matches every post that says "Marks &
 Spencer". Preview it first with `content:reject-blocked-keyword --dry-run`.
+
+### Links and addresses in incoming mail
+
+The same check looks up each link's host on the Spamhaus Domain Block List, once per host and for
+the first 20 hosts in a mail; any more are not looked up. Addresses in the text are compared with
+the addresses of known spammers, the first 20 distinct ones, in one exact-match query. Each lookup
+holds up the mail behind it, which is why there is a limit.
 
 ### Flag and block keywords
 

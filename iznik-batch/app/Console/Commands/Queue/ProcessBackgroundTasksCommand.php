@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Queue;
 
+use App\Support\LocationBlur;
 use App\Services\AutoSplit\Crops;
 use App\Support\ClearanceSql;
 use App\Support\EmailAddressText;
@@ -2021,12 +2022,19 @@ class ProcessBackgroundTasksCommand extends Command
 
         $body = $msg->textbody ?: 'No description';
 
+        // The partners get the point the site shows everyone else, not the poster's own,
+        // rounded to 3 decimals as the API rounds it.
+        [$lat, $lng] = array_map(
+            fn ($v) => round($v, 3),
+            LocationBlur::point((int) $msg->fromuser, (float) $msg->lat, (float) $msg->lng)
+        );
+
         return [
             'id' => $msgId,
             'title' => $msg->subject,
             'description' => $body,
-            'latitude' => $msg->lat,
-            'longitude' => $msg->lng,
+            'latitude' => $lat,
+            'longitude' => $lng,
             'images' => $images,
             // The partners expect "YYYY-MM-DD HH:MM:SS"; arrival comes back with microseconds.
             'created_at' => Carbon::parse($group->arrival)->format('Y-m-d H:i:s'),

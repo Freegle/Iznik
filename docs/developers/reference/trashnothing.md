@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-server-go/changes/**
@@ -68,7 +68,7 @@ something (`MergeUsersTx`, `User::merge`, the two-username guard in the user-cha
 being replaced, so `IncomingMailService` is left as it is rather than risk breaking it. It looks the
 sender up by email address, the exact address first and then its canon at the same domain
 (`UserEmail::forMailbox`), and a Subscribe creates a new user if neither matches. A reply to a `notify-` address takes the sender from that address and does
-not look them up at all.
+not look them up, except that a reply sent from an address on another account in the same chat is dropped.
 
 Inbound mail adds the sending address to an account in one case only: it is another alias of a TN
 username the account already holds (`addTnAliasToUser`). No other address is added, because anybody
@@ -676,6 +676,11 @@ and skips the group with `REASON_BANNED` (`post-skip-banned` in Loki): no messag
 membership. Each post goes to one group, so a post skipped here is not ingested at all. The trace tag is `TN-SYNC-TRACE [MEMBERSHIP]`, which the parity comparison
 ignores.
 
+**Leaving a group does not clear a posting restriction.** When the poster has no membership of
+the group, ingestion reads the last `OurPostingStatus` log for them there, which ModTools writes
+with every change. Can't Post (`PROHIBITED`) drops the post; Moderated holds it for a moderator
+and the new membership is written as `MODERATED`. Anything else, or no log, is treated as before.
+
 The membership is written after the post, so a failure there keeps the post and leaves the
 poster with no membership. The write is retried on a deadlock, and a failure goes to Sentry.
 `tn:reconcile-memberships` (`TnMembershipReconcileService`, hourly while the API path is on)
@@ -1171,8 +1176,8 @@ group, for the rows written before the gate existed.
 ### Photo Handling
 
 TN sends photo links as URLs like `https://trashnothing.com/pics/{id}`. Freegle:
-1. Detects these URLs in message content
-2. Scrapes and downloads photos locally (120 second timeout)
+1. Detects these URLs in a post that came by email from TN (it has an `X-Trash-Nothing-Post-Id`), at most 10 of them
+2. Scrapes and downloads photos locally (10 second timeout)
 3. Stores photos in Freegle's image system
 4. Replaces TN URLs with local attachments
 

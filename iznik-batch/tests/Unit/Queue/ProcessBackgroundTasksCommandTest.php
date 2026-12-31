@@ -3231,6 +3231,51 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         $this->assertNotNull($task->processed_at);
     }
 
+    public function test_freebie_alerts_add_sends_the_point_the_site_shows(): void
+    {
+        config(['freegle.location_blur_key' => 'a key for the tests']);
+        $poster = $this->createTestUser();
+        $group = $this->createTestGroup();
+
+        $msgId = DB::table('messages')->insertGetId([
+            'fromuser' => $poster->id,
+            'subject' => 'OFFER: Test chair',
+            'textbody' => 'Free chair',
+            'type' => 'Offer',
+            'lat' => 52.5,
+            'lng' => -1.8,
+            'date' => now(),
+        ]);
+        DB::table('messages_groups')->insert([
+            'msgid' => $msgId,
+            'groupid' => $group->id,
+            'collection' => 'Approved',
+            'arrival' => now(),
+        ]);
+        DB::table('background_tasks')->insert([
+            'task_type' => 'freebie_alerts_add',
+            'data' => json_encode(['msgid' => $msgId]),
+            'created_at' => now(),
+        ]);
+
+        config(['freegle.freebie_alerts.api_key' => 'test-key-123']);
+        config(['freegle.freebie_alerts.api_url' => 'https://api.freebiealerts.app']);
+        \Illuminate\Support\Facades\Http::fake([
+            'api.freebiealerts.app/freegle/post/create' => \Illuminate\Support\Facades\Http::response(['success' => true], 200),
+        ]);
+        $this->mock(PushNotificationService::class);
+
+        $this->artisan('queue:background-tasks', ['--max-iterations' => 1, '--sleep' => 0])->assertSuccessful();
+
+        // Rounded as the API rounds the point it shows.
+        [$lat, $lng] = array_map(fn ($v) => round($v, 3), \App\Support\LocationBlur::point($poster->id, 52.5, -1.8));
+        $this->assertNotEquals([52.5, -1.8], [$lat, $lng]);
+        \Illuminate\Support\Facades\Http::assertSent(function ($request) use ($lat, $lng) {
+            return str_contains($request->url(), '/freegle/post/create')
+                && (float) $request['latitude'] === $lat && (float) $request['longitude'] === $lng;
+        });
+    }
+
     public function test_freebie_alerts_add_skips_wanted_messages(): void
     {
         $poster = $this->createTestUser();

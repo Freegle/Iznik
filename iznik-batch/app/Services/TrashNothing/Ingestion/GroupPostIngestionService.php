@@ -383,8 +383,13 @@ class GroupPostIngestionService
             ->where('collection', 'Approved')
             ->first();
 
+        // With no membership, the status the moderators last gave this poster here, so leaving the
+        // community does not clear a restriction.
+        $lastStatus = null;
         if ($membership === null) {
             Log::info('TN-SYNC-TRACE [POST-META] reason=non-member tnpostid=' . $postId . ' user_id=' . $user->id . ' group_id=' . $group->id);
+            // A dry run traces a new poster without saving them, so they have no id yet.
+            $lastStatus = $user->id !== null ? self::lastPostingStatus((int) $user->id, $group->id) : null;
         }
 
         // Set context early - we know the group and user at this point.
@@ -400,14 +405,17 @@ class GroupPostIngestionService
         // A member blocked from posting is refused whatever the post looks like, as the website
         // and the email path refuse them. Checked before the unmapped and worry-word routes, which
         // would otherwise send the post to the moderators' pending queue.
-        if ($membership !== null && strcasecmp((string) $membership->ourPostingStatus, 'PROHIBITED') === 0) {
+        if (($membership !== null && strcasecmp((string) $membership->ourPostingStatus, 'PROHIBITED') === 0)
+            || $lastStatus === Membership::POSTING_STATUS_PROHIBITED) {
             Log::info('TN-SYNC-TRACE [POST-SKIP] reason=prohibited tnpostid=' . $postId . ' user_id=' . $user->id);
 
             return 'dropped';
         }
 
         // Determine posting status, applying the same override hierarchy as the email path.
-        $postingStatus = $membership === null ? 'DEFAULT' : ($membership->ourPostingStatus ?: 'MODERATED');
+        $postingStatus = $membership === null
+            ? ($lastStatus === Membership::POSTING_STATUS_MODERATED ? 'MODERATED' : 'DEFAULT')
+            : ($membership->ourPostingStatus ?: 'MODERATED');
 
         $overrideModeration = $group->overridemoderation ?? 'None';
         if ($overrideModeration === 'ModerateAll') {
@@ -541,7 +549,7 @@ class GroupPostIngestionService
             // exists. It remains available above on the batch_event stream.
         }
 
-        $this->recordMembership($user, $group, $modMessagingAllowed);
+        $this->recordMembership($user, $group, $modMessagingAllowed, $lastStatus === Membership::POSTING_STATUS_MODERATED);
 
         return $routingResult;
     }
@@ -567,7 +575,7 @@ class GroupPostIngestionService
      * Sentry rather than thrown, and the post stays: with no membership behind it the post is
      * never auto-approved, and its poster cannot be contacted by that group's moderators.
      */
-    private function recordMembership(User $user, Group $group, bool $modMessagingAllowed): void
+    private function recordMembership(User $user, Group $group, bool $modMessagingAllowed, bool $moderated = false): void
     {
         try {
             $existing = DB::table('memberships')
@@ -592,7 +600,7 @@ class GroupPostIngestionService
                 return;
             }
 
-            $this->insertMembership($user, $group, $modMessagingAllowed);
+            $this->insertMembership($user, $group, $modMessagingAllowed, $moderated);
         } catch (\Throwable $e) {
             self::reportFailure('TN post ingestion: failed to record the poster\'s membership', $e, [
                 'user_id'  => $user->id,
@@ -622,7 +630,7 @@ class GroupPostIngestionService
      * poster did not choose, MembershipsProcessingService sends no welcome and leaves the join
      * out of the "seen on many groups" check, as it does for a ripple join, by its added_origin.
      */
-    private function insertMembership(User $user, Group $group, bool $chosen): void
+    private function insertMembership(User $user, Group $group, bool $chosen, bool $moderated = false): void
     {
         Log::info('TN-SYNC-TRACE [MEMBERSHIP] op=insert-' . ($chosen ? 'ordinary' : 'implicit')
             . ' user_id=' . $user->id . ' group_id=' . $group->id . ' added_origin='
@@ -631,7 +639,24 @@ class GroupPostIngestionService
             return;
         }
 
-        self::writeMembership($user->id, $group->id, $chosen, now());
+        self::writeMembership($user->id, $group->id, $chosen, now(), $moderated);
+    }
+
+    /**
+     * The posting status a moderator last set for this member on this community, from the log
+     * ModTools writes with every change, or null when there is none. It outlives the membership.
+     */
+    public static function lastPostingStatus(int $userId, int $groupId): ?string
+    {
+        $text = DB::table('logs')
+            ->where('user', $userId)
+            ->where('type', 'User')
+            ->where('subtype', 'OurPostingStatus')
+            ->where('groupid', $groupId)
+            ->orderByDesc('id')
+            ->value('text');
+
+        return is_string($text) && trim($text) !== '' ? strtoupper(trim($text)) : null;
     }
 
     /**
@@ -644,7 +669,7 @@ class GroupPostIngestionService
      * The join log's text is the reason for the join: JOIN_LOG_CHOSEN for a group the poster
      * chose, JOIN_LOG_UNADDRESSED for one the post was placed on.
      */
-    public static function writeMembership(int $userId, int $groupId, bool $chosen, \DateTimeInterface $at): bool
+    public static function writeMembership(int $userId, int $groupId, bool $chosen, \DateTimeInterface $at, bool $moderated = false): bool
     {
         $origin = Membership::addedOriginForInsert(
             $chosen ? Membership::ADDED_ORIGIN_PARTNER : Membership::ADDED_ORIGIN_TN_UNADDRESSED,
@@ -660,7 +685,8 @@ class GroupPostIngestionService
             // reads a blank status as moderated, and would hold every post this poster makes
             // here. DEFAULT is what ingestion and the content check already give a TN poster
             // with no membership.
-            'ourPostingStatus' => Membership::POSTING_STATUS_DEFAULT,
+            // MODERATED only when the moderators had set it before the poster left.
+            'ourPostingStatus' => $moderated ? Membership::POSTING_STATUS_MODERATED : Membership::POSTING_STATUS_DEFAULT,
             'added_origin' => $origin,
             'added' => $at,
         ];

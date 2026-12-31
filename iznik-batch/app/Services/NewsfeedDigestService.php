@@ -256,15 +256,18 @@ class NewsfeedDigestService
 
 
     /**
-     * The poster's public location name with the group suffix stripped (V1
-     * getPublicLocation()['display'] minus everything after the last comma).
+     * The name of the area the poster's location is in, with the group suffix stripped (V1
+     * getPublicLocation()['display'] minus everything after the last comma). The location
+     * itself is usually a full postcode, which is never shown to other members, so a location
+     * with no area gives null, as in the API's GetPublicLocationForUser.
      */
     private function locationFor(int $userId): ?string
     {
         $name = DB::table('users')
-            ->join('locations', 'locations.id', '=', 'users.lastlocation')
+            ->join('locations AS own', 'own.id', '=', 'users.lastlocation')
+            ->join('locations AS area', 'area.id', '=', 'own.areaid')
             ->where('users.id', $userId)
-            ->value('locations.name');
+            ->value('area.name');
 
         if (! $name) {
             return null;

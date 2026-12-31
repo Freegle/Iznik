@@ -230,8 +230,9 @@ class UserChangesSyncer
                     $this->loki->logEvent('tn-sync', 'user-update', ['user_id' => $user->id]);
                     Log::info('TN-SYNC-TRACE [USER-CHANGE] fd_user_id=' . $user->id . ' action=processed');
 
-                } catch (\Exception $e) {
-                    // Not $user: finding the member is what may have failed.
+                } catch (\Throwable $e) {
+                    // Not $user: finding the member is what may have failed. Throwable, so one
+                    // change that fails cannot stop the changes after it.
                     Log::info('TN-SYNC-TRACE [USER-CHANGE] fd_user_id=' . ($change['fd_user_id'] ?? 'null') . ' action=error');
                     Log::error('TN sync: user changes sync failed', [
                         'error'  => $e->getMessage(),
