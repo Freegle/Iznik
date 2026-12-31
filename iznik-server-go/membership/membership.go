@@ -254,7 +254,7 @@ func PostMemberships(c *fiber.Ctx) error {
 		// any state, a former member, someone banned, someone who chatted with its volunteers or
 		// someone with a post on it. Support and Admin may mail anyone.
 		if !auth.IsAdminOrSupport(myid) && !hasTieToGroup(db, req.Userid, req.Groupid) {
-			return fiber.NewError(fiber.StatusForbidden, "This person has nothing to do with this community")
+			return fiber.NewError(fiber.StatusForbidden, "We can't find any link between this person and your community, so you can't send them this message.")
 		}
 
 		subject := ""
