@@ -11,10 +11,10 @@ trap 'clean; rm -rf "$W"' EXIT; clean
 is() { if [[ "$2" == $3 ]]; then echo "ok   $1"; else echo "FAIL $1: got '$2', expected '$3'"; fail=1; fi; }
 
 # The real files, with a certificate of our own and the servers' addresses swapped for these containers.
-mkdir -p "$W/hap/lua" "$W/web"
+mkdir -p "$W/hap" "$W/web"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=try.example.com -keyout "$W/k.pem" -out "$W/c.pem" 2> /dev/null
 for f in try api.ilovefreegle.org uploads.ilovefreegle.org; do cat "$W/c.pem" "$W/k.pem" > "$W/hap/$f.pem"; done
-echo /etc/haproxy/try.pem > "$W/hap/haproxy.crtlist"; cp "$ROOT"/haproxy/lua/*.lua "$W/hap/lua/"
+echo /etc/haproxy/try.pem > "$W/hap/haproxy.crtlist"
 tr -d '\r' < "$ROOT/haproxy/haproxy.cfg" | sed -E "s/^(  server .*) [0-9.]+:8180 send-proxy/\1 $WEB:80 send-proxy/; s/^(  server .*) [0-9.]+:8188/\1 $WEB:8080/
   s/^(  server .*) [0-9.]+:(8192|8196|8083)/\1 $STUB:80/; s/^  (uid|gid) .*//; s/^  daemon/  stats socket \/tmp\/try.sock mode 666 level admin/; s/resolve-prefer ipv6/resolve-prefer ipv4/" > "$W/hap/haproxy.cfg"
 tr -d '\r' < "$ROOT/frontend-nginx.conf" | sed "s#\${IMAGE_STORE_PUBLIC_URL}#http://$STUB/#g" > "$W/web/nginx.conf"
@@ -53,6 +53,10 @@ is "200 photo fetches at once are let through" "$(burst "$F" 200)" 0
 is "and on :8080, where the image cache fetches them" "$(burst "${F/.org\//.org:8080/}" 200)" 0
 is "40 drive time requests at once are let through" "$(burst https://spatial.ilovefreegle.org/ 40)" 0
 is "200 drive time requests at once are not all let through" "$(burst https://spatial.ilovefreegle.org/ 200)" "[1-9]*"
+
+# A page that asks the API for 40 things at once is not made to wait.
+S=$(date +%s%N); curl -skZ --parallel-max 40 -m 15 "${R[@]}" -o /dev/null "https://api.ilovefreegle.org/apiv2/x?n=[1-40]"
+is "40 API requests at once are answered within a second" "$(( ($(date +%s%N) - S) / 1000000000 ))" 0; sleep 2
 
 # Pictures have a count of their own: a page or an email asks for dozens, and a mail service for hundreds.
 A=https://api.ilovefreegle.org

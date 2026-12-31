@@ -4,8 +4,6 @@ global
   daemon
   uid 99
   gid 99
-  lua-load /etc/haproxy/lua/rate_delay.lua
-  tune.lua.maxmem 64
 
 defaults
   log     global
@@ -56,16 +54,14 @@ frontend https_frontend
   acl spatial_host hdr(host) -i spatial.ilovefreegle.org
   acl uploader hdr(host) -i uploads.ilovefreegle.org
 
-  # Extract loggedInAs user ID from query string for per-user rate limiting.
-  # This sets X-User-Id header so the Lua script can identify the user.
+  # The member's id from the query string, to count requests for each member.
   http-request set-var(txn.userid) url_param(loggedInAs)
-  http-request set-header X-User-Id %[var(txn.userid)] if { var(txn.userid) -m found }
   acl has_userid var(txn.userid) -m found
   # loggedInAs is only what the client says, so the per-member count is kept
   # per address too: one client cannot run up somebody else's count.
   http-request set-var(txn.ukey) src,ipmask(32,64),concat(_,txn.userid) if has_userid
 
-  # Rate limit based on IP with graduated delays (sc0 - fallback for anonymous).
+  # Requests from each address (sc0), signed in or not.
   # Uses shared stick-table in backend 'per_ip_rates' so the per-IP counter
   # is the same whether the client hits :443 or :8192. An IPv6 client is
   # counted by its /64, which is what one home or phone is given.
@@ -82,11 +78,6 @@ frontend https_frontend
   # Uses stick table defined in backend 'per_user_rates'.
   # This catches a runaway client even if it shares an IP with others.
   http-request track-sc1 var(txn.ukey) table per_user_rates if has_userid api_path or has_userid api_host
-
-  # Calculate delay based on rate (Lua script).
-  # Delays: 0ms at <=10 req/s, scaling to 3000ms at 30+ req/s.
-  # Lua will use sc1 (per-user) for logged-in users, sc0 (per-IP) otherwise.
-  http-request lua.rate_check if api_path !is_privileged || api_host !picture !is_privileged || shortlink_host
 
   # Mark API traffic so http-after-response (which runs on HAProxy-generated
   # responses too, unlike http-response) can scope the CORS header below.
@@ -168,7 +159,6 @@ frontend https_frontend
   use_backend api_server_backend if shortlink_host
   use_backend api_server_backend if api_request
 
-
   acl delivery hdr(host) -i delivery.ilovefreegle.org
   use_backend delivery_backend if delivery
 
@@ -182,7 +172,6 @@ frontend https_frontend
   use_backend edge_legacy_backend if legacy_images
   use_backend edge_legacy_backend if legacy_users
 
-
   # Backend web servers are accessed over http, so that SSL termination/renewal happens on this server.
   use_backend spatial_backend if spatial_host
   default_backend http_backend
@@ -193,9 +182,6 @@ backend http_backend
   stick-table type ip size 200k expire 30m
   stick on src
   option redispatch
-
-  # Apply graduated delay on response for heavy users.
-  http-response lua.rate_delay
 
   http-response del-header Access-Control-Allow-Origin
   http-response set-header Access-Control-Allow-Origin "*"
@@ -234,12 +220,11 @@ frontend api_server_frontend
 
   # Extract loggedInAs user ID from query string for per-user rate limiting.
   http-request set-var(txn.userid) url_param(loggedInAs)
-  http-request set-header X-User-Id %[var(txn.userid)] if { var(txn.userid) -m found }
   acl has_userid var(txn.userid) -m found
   # Per address and member, as on :443.
   http-request set-var(txn.ukey) src,ipmask(32,64),concat(_,txn.userid) if has_userid
 
-  # Rate limit based on IP with graduated delays (sc0 - fallback).
+  # Requests from each address (sc0).
   # Uses shared stick-table in backend 'per_ip_rates' so the per-IP counter
   # is the same whether the client hits :443 or :8192.
   acl picture path_beg /avatar/ /e/d/i/
@@ -251,8 +236,6 @@ frontend api_server_frontend
   # Per-user rate limiting (sc1 - for logged-in users).
   # Uses stick table defined in backend 'per_user_rates'.
   http-request track-sc1 var(txn.ukey) table per_user_rates if has_userid
-
-  http-request lua.rate_check if !picture !is_privileged
 
   # Per-user hard limit: 100 req/s (safety valve)
   http-request deny deny_status 429 if { sc1_http_req_rate gt 100 } has_userid !is_privileged
@@ -292,9 +275,6 @@ backend api_server_backend
 
   # Remember the address of a moderator the API has just answered (is_privileged).
   http-response track-sc2 src,ipmask(32,64) table moderators if { res.hdr(X-User-Role) -m found }
-
-  # Apply graduated delay on response for heavy users.
-  http-response lua.rate_delay
 
   # CORS on HAProxy-generated errors (see https_frontend for rationale).
   http-after-response set-header Access-Control-Allow-Origin "*" unless { res.hdr(Access-Control-Allow-Origin) -m found }
@@ -394,7 +374,6 @@ listen stats
   stats realm Haproxy\ Statistics
   stats uri /
   stats auth __STATS_USER__:__STATS_PASSWORD__
-
 
 backend spatial_backend
   mode http
