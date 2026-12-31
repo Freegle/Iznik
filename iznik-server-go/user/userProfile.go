@@ -56,10 +56,12 @@ func ProfileSetPath(profileid uint64, url string, externaluid string, externalmo
 // never built from their email address, as a Gravatar address would be, because that would give
 // the address's hash to whoever sees the picture.
 func MailAvatarURL(id uint64) string {
-	var deleted *time.Time
-	database.DBConn.Table("users").Select("deleted").Where("id = ?", id).Scan(&deleted)
+	var row struct {
+		Deleted *time.Time
+	}
+	database.DBConn.Table("users").Select("deleted").Where("id = ?", id).Scan(&row)
 
-	if deleted == nil {
+	if row.Deleted == nil {
 		record := GetProfileRecord(id)
 		if record.Profileid > 0 && record.Useprofile {
 			var profile UserProfile
