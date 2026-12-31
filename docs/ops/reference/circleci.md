@@ -103,8 +103,9 @@ The workflow refuses, and says why on the pull request, when:
 - the comment does not give a full commit id, or has anything else in it;
 - the commit named is not the pull request's head, for instance because the contributor
   pushed again after it was read;
-- the pull request changes what CI itself runs: `.circleci/`, `.github/`, `scripts/`,
-  `status-nuxt/`, compose files, Dockerfiles, or dependency manifests and lockfiles.
+- the pull request changes what CI itself runs: `.circleci/`, `.github/`, `.claude/`, `scripts/`,
+  `status-nuxt/`, shell scripts in the top folder, `freegle`, `discourse-frontline/check.sh`,
+  compose files, Dockerfiles, or dependency manifests and lockfiles.
   Those cannot be judged from the diff alone, so a maintainer pushes such a branch
   themselves after reviewing it. The files are taken from a comparison of the base
   branch with the commit named, so they are that commit's;
