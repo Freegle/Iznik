@@ -15,3 +15,10 @@ export function withoutLoginKey(path) {
   const kept = query.split('&').filter((p) => p.split('=')[0] !== 'k')
   return start + (kept.length ? '?' + kept.join('&') : '')
 }
+
+// Whether path is the page the member opened, rather than one reached from it later in the session.
+export function onOpeningPage(path) {
+  if (typeof window === 'undefined' || !window.__initPath) return false
+  const trim = (p) => String(p || '/').replace(/(.)\/+$/, '$1')
+  return trim(path) === trim(window.__initPath)
+}

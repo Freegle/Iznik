@@ -144,12 +144,27 @@ describe('useRatingNudge', () => {
     it('does not fetch when the page was opened from a login link', async () => {
       // The head script has already taken the key out of the address and the route.
       window.__initSearch = '?u=1&k=abc'
+      window.__initPath = '/browse'
       try {
         const c = ctx()
         expect(await considerRatingNudge(c)).toBe(false)
         expect(c.fetchUnrated).not.toHaveBeenCalled()
       } finally {
         delete window.__initSearch
+        delete window.__initPath
+      }
+    })
+
+    it('still considers a later page in a session that began with a login link', async () => {
+      window.__initSearch = '?u=1&k=abc'
+      window.__initPath = '/chats/5'
+      try {
+        const c = ctx({ path: '/browse' })
+        await considerRatingNudge(c)
+        expect(c.fetchUnrated).toHaveBeenCalled()
+      } finally {
+        delete window.__initSearch
+        delete window.__initPath
       }
     })
 

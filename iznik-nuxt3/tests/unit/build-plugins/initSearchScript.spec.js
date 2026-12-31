@@ -10,11 +10,13 @@ describe('initSearchScript', () => {
   beforeEach(() => {
     start = window.location.href
     delete window.__initSearch
+    delete window.__initPath
   })
 
   afterEach(() => {
     window.history.replaceState(null, '', start)
     delete window.__initSearch
+    delete window.__initPath
   })
 
   function openAt(path) {
@@ -32,6 +34,7 @@ describe('initSearchScript', () => {
     expect(window.location.search).toBe('?u=42&src=digest&utm_source=mail')
     expect(window.location.pathname).toBe('/chats/5')
     expect(window.location.hash).toBe('#latest')
+    expect(window.__initPath).toBe('/chats/5')
     expect(new URLSearchParams(window.__initSearch).get('k')).toBe(
       'made-up-key'
     )
