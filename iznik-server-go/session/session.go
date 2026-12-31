@@ -2352,8 +2352,7 @@ func PatchSession(c *fiber.Ctx) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			salt := auth.GetPasswordSalt()
-			hashed := auth.HashPassword(*req.Password, salt)
+			hashed, salt := auth.NewPasswordCredentials(*req.Password)
 			uid := strconv.FormatUint(myid, 10)
 			db.Table("users_logins").Clauses(clause.OnConflict{
 				DoUpdates: clause.Assignments(map[string]interface{}{"credentials": hashed, "salt": salt}),

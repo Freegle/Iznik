@@ -140,6 +140,10 @@ return [
         // member in - instead of the "set a new password" email.
         'passwordless' => filter_var(EnvSetting::env('FREEGLE_PASSWORDLESS_LOGIN', false), FILTER_VALIDATE_BOOLEAN),
         'login_link_path' => EnvSetting::env('FREEGLE_LOGIN_LINK_PATH', '/'),
+        // How a new password is stored, the same setting the Go API reads: 'argon2id', or unset for
+        // the old SHA-1 with the shared salt. Both are always accepted at login.
+        'password_hash_format' => EnvSetting::env('PASSWORD_HASH_FORMAT', ''),
+        'password_salt' => EnvSetting::env('PASSWORD_SALT', 'zzzz'),
     ],
     'schedule' => [
         // 'full' (default) runs everything in routes/console.php. 'overlay-only'

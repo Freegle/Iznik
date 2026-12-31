@@ -141,6 +141,24 @@ class User extends Model implements Auditable
     public const LOGIN_NATIVE = 'Native';
 
     /**
+     * What to store in users_logins.credentials and .salt for a new password, in the format the Go
+     * API checks (auth.NewPasswordCredentials): argon2id when PASSWORD_HASH_FORMAT=argon2id, else
+     * the old SHA-1 of the password and the shared salt.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function passwordCredentials(string $password): array
+    {
+        if (config('freegle.auth.password_hash_format') === 'argon2id') {
+            return [password_hash($password, PASSWORD_ARGON2ID, ['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1]), ''];
+        }
+
+        $salt = (string) config('freegle.auth.password_salt') ?: 'zzzz';
+
+        return [sha1($password.$salt), $salt];
+    }
+
+    /**
      * Skip users who haven't accessed in this many days when sending bulk
      * notification emails. Matches V1's Engage::USER_INACTIVE
      * (365*24*60*60/2 ≈ 182.5 days). Filtering on this protects deliverability:

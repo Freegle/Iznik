@@ -2,8 +2,6 @@ package user
 
 import (
 	"crypto/rand"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2399,14 +2397,7 @@ func PutUser(c *fiber.Ctx) error {
 		password = utils.RandomHex(4) // 8 char random hex password
 	}
 
-	// Hash with sha1+salt and store.
-	salt := os.Getenv("PASSWORD_SALT")
-	if salt == "" {
-		salt = "zzzz"
-	}
-	h := sha1.New()
-	h.Write([]byte(password + salt))
-	hashed := hex.EncodeToString(h.Sum(nil))
+	hashed, salt := auth.NewPasswordCredentials(password)
 
 	canon := CanonicalizeEmail(email)
 	var newUserID uint64
@@ -3060,8 +3051,7 @@ func PatchUser(c *fiber.Ctx) error {
 			targetID = req.ID
 		}
 
-		salt := auth.GetPasswordSalt()
-		hashed := auth.HashPassword(*req.Password, salt)
+		hashed, salt := auth.NewPasswordCredentials(*req.Password)
 		uid := strconv.FormatUint(targetID, 10)
 		db.Table("users_logins").Clauses(clause.OnConflict{
 			DoUpdates: clause.Assignments(map[string]interface{}{

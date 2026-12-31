@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -274,4 +275,38 @@ func TestLoginSignupPasswordCountsTowardsBackoff(t *testing.T) {
 	status, result, _ = loginAs(t, map[string]interface{}{"email": email, "password": "rightpassword"}, "")
 	assert.Equal(t, 403, status)
 	assert.Equal(t, float64(loginbackoff.RetLoginBackoff), result["ret"])
+}
+
+// An old SHA-1 password still signs in, and is rewritten as argon2id when the setting asks for it.
+func TestLoginOldSha1PasswordUpgradedWhenAsked(t *testing.T) {
+	loginbackoff.Reset()
+	t.Cleanup(loginbackoff.Reset)
+
+	t.Setenv("PASSWORD_HASH_FORMAT", "")
+	userID, email := userWithPassword(t, uniquePrefix("pw_keep"), "rightpassword")
+	status, _, _ := loginAs(t, map[string]interface{}{"email": email, "password": "rightpassword"}, "")
+	assert.Equal(t, 200, status)
+	var cred string
+	database.DBConn.Raw("SELECT credentials FROM users_logins WHERE userid = ? AND type = 'Native'", userID).Scan(&cred)
+	assert.Len(t, cred, 40, "with the setting unset the row stays as it was")
+
+	t.Setenv("PASSWORD_HASH_FORMAT", "argon2id")
+	userID, email = userWithPassword(t, uniquePrefix("pw_upgrade"), "rightpassword")
+	status, _, _ = loginAs(t, map[string]interface{}{"email": email, "password": "rightpassword"}, "")
+	assert.Equal(t, 200, status)
+	database.DBConn.Raw("SELECT credentials FROM users_logins WHERE userid = ? AND type = 'Native'", userID).Scan(&cred)
+	assert.True(t, strings.HasPrefix(cred, "$argon2id$v=19$m=19456,t=2,p=1$"), "upgraded: %s", cred)
+
+	// The upgraded row signs in, and a wrong password still does not.
+	status, _, _ = loginAs(t, map[string]interface{}{"email": email, "password": "rightpassword"}, "")
+	assert.Equal(t, 200, status)
+	status, _, _ = loginAs(t, map[string]interface{}{"email": email, "password": "wrongpassword"}, "")
+	assert.Equal(t, 403, status)
+
+	// A new password set with the setting on is stored as argon2id.
+	status, result := signupAs(t, uniquePrefix("pw_new")+"@example.com", "anewpassword")
+	assert.Equal(t, 200, status)
+	newID := uint64(result["id"].(float64))
+	database.DBConn.Raw("SELECT credentials FROM users_logins WHERE userid = ? AND type = 'Native'", newID).Scan(&cred)
+	assert.True(t, strings.HasPrefix(cred, "$argon2id$"), "new: %s", cred)
 }

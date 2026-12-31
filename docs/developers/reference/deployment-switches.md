@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Support/EnvSetting.php
@@ -23,6 +23,7 @@ covers:
   - iznik-batch/app/Console/Commands/Discourse/PurgeSuggestionsCommand.php
   - iznik-server-go/forumreply/forumreply.go
   - discourse-frontline/src/config.mjs
+  - iznik-server-go/auth/password.go
 ---
 
 # Deployment switches
@@ -71,6 +72,7 @@ variables like every other Freegle setting.
 | Go API: `FORUM_HELPER_TEAMS` | `FORUM_HELPER_TEAMS` | `Support,Geeks` | Comma-separated names of Freegle teams whose members count as "support or Geeks", so a suggestion for them never points at the support mailbox. |
 | Go API: support mailbox | `FREEGLE_SUPPORT_ADDR` | `support@ilovefreegle.org` | The one address a forum reply may name. The batch config shares the same variable. |
 | Blurred locations | `LOCATION_BLUR_KEY` | blank | A secret of 32 or more random characters, with the same value on every API server and in `.env.background`. It decides which nearby point is shown in place of a location. Blank, locations are shown on a grid of about a kilometre, and the API and the batch each log that once. Changing it moves every shown point; `users_approxlocs` follows at its next daily run. ChitChat threads are stored at the shown point too: `chitchat:blur-positions` moves the ones written before that |
+| Password storage | `PASSWORD_HASH_FORMAT` (Go API and batch `auth.password_hash_format`) | blank | `argon2id`: new passwords, and old ones at their next successful login, are stored as argon2id (`$argon2id$v=19$m=19456,t=2,p=1$...`, which PHP's `password_verify` reads too). Blank: stored as the old SHA-1 with `PASSWORD_SALT`. Both formats are always accepted, so it can be turned off again; but an API version from before this setting reads SHA-1 only, so rolling the API back past it leaves members whose password was upgraded to use Forgot password. Code: `iznik-server-go/auth/password.go`, `User::passwordCredentials` in the batch. |
 | AI Support Helper | `SUPPORT_DISCOURSE_KEY` | blank | A forum key with the `global:read` scope, for looking up reports on the volunteer forum. Blank, the forum tools say they are not set up. See [ai-support-helper.md](ai-support-helper.md#the-forum). |
 | Discourse helper service | `FRONTLINE_MODE` | `off` in compose | `suggest` drafts replies and raises faults; `off` syncs nothing, reads nothing and drafts nothing, so starting the `forum-helper` profile alone is harmless. Every other `FRONTLINE_*` and `DISCOURSE_URL` setting is listed in [`discourse-frontline/README.md`](../../../discourse-frontline/README.md). Compose passes the tuning settings through (settle minutes, fresh hours, lap seconds, the daily and per-topic draft limits, the token limit, model, effort, turns, team, skipped categories and retention days) and a blank value means the default. With `off` the process stays running and does nothing. |
 | Discourse helper service | `FRONTLINE_API_URL`, `FRONTLINE_DISCOURSE_KEY`, `FRONTLINE_BOT_USERNAME` | `FREEGLE_API_URL` with `/api` added, blank, blank | Where suggestions go, the read-only forum key, and the helper account whose own posts are never read as questions. Left blank, the first is the Go API as the AI Support Helper reaches it. On live the API runs on the database nodes, so `FORUM_HELPER_KEY` and the forum settings above go in each node's API `.env` as well as the Docker host's. `FRONTLINE_BOT_USERNAME` must name the same forum account as `DISCOURSE_HELPER_USERNAME`, because the API posts as that account and the service knows its own posts only by this name; blank, compose uses `DISCOURSE_HELPER_USERNAME`. The service takes the API key from `FORUM_HELPER_KEY`. |
