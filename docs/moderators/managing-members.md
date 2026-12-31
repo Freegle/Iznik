@@ -278,6 +278,16 @@ so use plain approve if you want them to stay under review.
 (This is different from moderating the **ChitChat** discussion feed, which is done on the
 main Freegle site by the ChitChat Moderation team, not in ModTools.)
 
+### Reported ChitChat posts
+
+When a member reports a ChitChat post, it leaves the feed for everybody straight away, and the
+ChitChat Moderation team gets an email with a link to it. Pinned posts and Freegle announcements
+are not hidden by a report, but the email still comes. The person who wrote the post is not told.
+
+The team still sees a reported post, in the feed and through the link, marked "Someone reported
+this". If it is fine, press **Put back** and it shows again for everybody. A later report by
+somebody else hides it again; the same person reporting it a second time does not.
+
 ## During a lockdown
 
 While Freegle is in a [lockdown](../ops/runbooks/lockdown.md), most of the member tools
