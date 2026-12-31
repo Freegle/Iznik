@@ -132,10 +132,10 @@ services:
     # Prod flags: -behind-proxy, -base-path /, -disable-cors (all tus CORS from
     # HAProxy), NO -hooks-http. -max-size refuses an upload over 50 MB (the
     # same limit as frontend-nginx), and -disable-termination means an upload
-    # is never deleted on request: frontend-nginx answers a DELETE itself. Uploads land in the local spool volume;
-    # images:push-spool in batch-prod moves each completed upload to the object
-    # store within a minute or two, and until then frontend-nginx serves it from
-    # here. See docs/ops/runbooks/images-to-object-storage.md.
+    # is never deleted on request: frontend-nginx answers a DELETE itself.
+    # Uploads land in the local spool volume; images:push-spool in batch-prod
+    # moves each completed upload to the object store within a minute or two,
+    # and until then frontend-nginx serves it from here. See docs/ops/runbooks/images-to-object-storage.md.
     #
     # /srv/tusd-data is the image's own upload directory, which is what makes
     # the spool volume writable by tusd (see the base compose). The .info
