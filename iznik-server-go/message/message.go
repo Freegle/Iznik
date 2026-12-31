@@ -898,8 +898,13 @@ func GetMessagesByIds(myid uint64, ids []string, isPartner bool) []Message {
 					for i := range message.MessageGroups {
 						message.MessageGroups[i].ContentcheckReasons = nil
 						message.MessageGroups[i].ContentcheckCheckedAt = nil
+					}
+				}
 
-						// Who held or approved it, and any spam verdict, are for moderators too.
+				// Who held or approved it on each community, and any spam verdict, are for that
+				// post's moderators.
+				if !isGroupMod && !isPartner {
+					for i := range message.MessageGroups {
 						message.MessageGroups[i].Heldby = nil
 						message.MessageGroups[i].Approvedby = 0
 						message.MessageGroups[i].Spamtype = nil
