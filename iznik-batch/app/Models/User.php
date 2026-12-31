@@ -2147,12 +2147,11 @@ class User extends Model implements Auditable
                 $message->save();
             }
 
-            // Mark the message group as deleted
-            $messageGroup = MessageGroup::find($msgId);
-            $messageGroup->deleted = 1;
+            // Mark the post deleted on every community it is on. A moderator's delete may already
+            // have removed the row.
             Logger::info("TN-SYNC-TRACE [WRITE] table=messages_groups op=update where=msgid={$msgId} set=deleted=1");
             if (!$dryRun) {
-                $messageGroup->save();
+                MessageGroup::where('msgid', $msgId)->update(['deleted' => 1]);
             }
 
             // Clear any outcome comments that might contain personal data.
