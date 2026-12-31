@@ -224,6 +224,19 @@ func TestBulkInterest(t *testing.T) {
 	db.Raw("SELECT COALESCE(processingfailreason, '') FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&reason)
 	assert.Equal(t, "TextChanged", reason, "a changed message is checked again without telling the giver again")
 
+	// A message a moderator rejected stays rejected when the replier changes their request.
+	db.Exec("UPDATE chat_messages SET reviewrequired = 0, reviewrejected = 1 WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID)
+	post(2)
+	var rejected int
+	db.Raw("SELECT reviewrejected FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&rejected)
+	assert.Equal(t, 1, rejected, "changing the request does not undo a moderator's rejection")
+	// A message held for review stays held.
+	db.Exec("UPDATE chat_messages SET reviewrequired = 1, reviewrejected = 0 WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID)
+	post(3)
+	var held int
+	db.Raw("SELECT reviewrequired FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&held)
+	assert.Equal(t, 1, held, "changing the request keeps a held message in review")
+
 	// Quantity 0 → withdrawn.
 	post(0)
 	db.Raw("SELECT state FROM messages_bulk_items_interest WHERE bulkitemid = ? AND userid = ?", chairID, wanterID).Scan(&state)

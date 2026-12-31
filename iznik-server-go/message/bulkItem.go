@@ -346,7 +346,8 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 					"message": body, "date": time.Now(),
 					// New text is checked again before anyone is shown it, as a new message is. The giver
 					// was told when it first arrived, so the batch does not push it or reopen the chat again.
-					"processingrequired": 1, "processingsuccessful": 0, "reviewrequired": 0, "reviewrejected": 0,
+					// A message held for review or rejected by a moderator stays so.
+					"processingrequired": 1, "processingsuccessful": 0,
 					"processingfailreason": "TextChanged",
 				})
 		} else {
