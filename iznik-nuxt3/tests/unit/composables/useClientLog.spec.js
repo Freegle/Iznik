@@ -316,6 +316,30 @@ describe('useClientLog', () => {
       expect(body.logs.some((l) => l.user_id === 99)).toBe(true)
     })
 
+    it('flush() sends the session token, so the server knows whose log it is', () => {
+      mod.setAuthStore({
+        user: { id: 99 },
+        auth: { jwt: 'made-up-jwt' },
+        loginStateKnown: true,
+      })
+      mod.info('tagged log')
+      mod.flush()
+      vi.runAllTimers()
+
+      const [, callOptions] = global.fetch.mock.calls[0]
+      expect(callOptions.headers.Authorization).toBe('"made-up-jwt"')
+    })
+
+    it('flush() sends no token for someone not signed in', () => {
+      mod.setAuthStore({ user: null, auth: {}, loginStateKnown: true })
+      mod.info('anonymous log')
+      mod.flush()
+      vi.runAllTimers()
+
+      const [, callOptions] = global.fetch.mock.calls[0]
+      expect(callOptions.headers.Authorization).toBeUndefined()
+    })
+
     it('flush() without auth store ready retries after 500 ms', () => {
       const store = { loginStateKnown: false }
       mod.setAuthStore(store)

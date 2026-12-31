@@ -86,43 +86,67 @@ func ReceiveClientLogs(c *fiber.Ctx) error {
 	// entries is still limited. Entries over either limit are dropped where they stand, so the
 	// batch keeps its order: Loki stamps lines as they are written.
 	isFlow := make([]bool, len(req.Logs))
+	isAPI := make([]bool, len(req.Logs))
 	nFlows := 0
 	for i, raw := range req.Logs {
 		var probe struct {
 			EventType string `json:"event_type"`
 		}
-		if json.Unmarshal(raw, &probe) == nil && probe.EventType == "flow" {
-			isFlow[i] = true
-			nFlows++
+		if json.Unmarshal(raw, &probe) == nil {
+			switch probe.EventType {
+			case "flow":
+				isFlow[i] = true
+				nFlows++
+			case "api_request":
+				isAPI[i] = true
+			}
 		}
 	}
 	key, now := clientKey(c), time.Now()
 	flowLimit := limit * flowLimitMultiple
 	keepFlows, flowTripped := flowLimiter.take(key, nFlows, flowLimit, now)
 	keepOthers, tripped := defaultLimiter.take(key, len(req.Logs)-nFlows, limit, now)
-	if tripped || flowTripped {
+
+	// Then the bytes. An entry is counted at the size it will be written, after capClientEntry.
+	bytesTripped := false
+	kept := req.Logs[:0]
+	for i, raw := range req.Logs {
+		if isFlow[i] {
+			if keepFlows == 0 {
+				continue
+			}
+			keepFlows--
+		} else {
+			if keepOthers == 0 {
+				continue
+			}
+			keepOthers--
+		}
+
+		size := len(raw)
+		if !isAPI[i] && size > maxClientEntryBytes {
+			size = maxClientEntryBytes
+		}
+		got, t := byteLimiter.take(key, size, bytesPerMin, now)
+		bytesTripped = bytesTripped || t
+		if got == size {
+			kept = append(kept, raw)
+		}
+	}
+	req.Logs = kept
+
+	if tripped || flowTripped || bytesTripped {
 		loki.LogCustom("clientlog_ratelimit", nil, map[string]interface{}{
 			"message":            "clientlog rate limit tripped; excess entries dropped",
 			"client_ip":          clientIP,
 			"limit_per_min":      limit,
 			"flow_limit_per_min": flowLimit,
 			"flow_limit_tripped": flowTripped,
+			"bytes_per_min":      bytesPerMin,
+			"bytes_tripped":      bytesTripped,
 			"batch_entries":      len(req.Logs),
 		})
 	}
-	kept := req.Logs[:0]
-	for i, raw := range req.Logs {
-		if isFlow[i] {
-			if keepFlows > 0 {
-				kept = append(kept, raw)
-				keepFlows--
-			}
-		} else if keepOthers > 0 {
-			kept = append(kept, raw)
-			keepOthers--
-		}
-	}
-	req.Logs = kept
 
 	// Get user ID from context if available.
 	var userId *uint64
@@ -165,9 +189,13 @@ func processLogs(loki *misc.LokiClient, logs []json.RawMessage, traceID string, 
 			logData["session_id"] = sessionID
 		}
 
-		// Add user ID if available.
+		// The member is the one the session token names. Old app versions send no token, only the
+		// id in the entry; that keeps its label, so Support can still find it, but the line says it
+		// was only claimed.
 		if userId != nil {
 			logData["user_id"] = *userId
+		} else if claimed, ok := logData["user_id"]; ok && claimed != nil && claimed != float64(0) && claimed != "" {
+			logData["user_id_claimed"] = true
 		}
 
 		// Always record the client IP.
@@ -175,19 +203,13 @@ func processLogs(loki *misc.LokiClient, logs []json.RawMessage, traceID string, 
 			logData["client_ip"] = clientIP
 		}
 
-		// Determine level for labels.
-		level := "info"
-		if l, ok := logData["level"].(string); ok && l != "" {
-			level = l
-		}
+		// The labels come from fixed lists (labels.go); the line keeps what the client sent.
+		sentLevel, _ := logData["level"].(string)
+		sentType, _ := logData["event_type"].(string)
 
-		// Determine event type for labels.
-		eventType := "log"
-		if et, ok := logData["event_type"].(string); ok && et != "" {
-			eventType = et
-		}
+		capClientEntry(logData)
 
 		// Log to Loki with client source.
-		loki.LogClientEntry(level, eventType, logData)
+		loki.LogClientEntry(levelLabel(sentLevel), eventTypeLabel(sentType), logData)
 	}
 }

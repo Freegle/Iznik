@@ -181,13 +181,8 @@ func loginAddressKey(c *fiber.Ctx) string {
 	if !addr.IsGlobalUnicast() || addr.IsPrivate() {
 		return ""
 	}
-	if addr.Is6() {
-		// One IPv6 customer has a whole /64 to pick addresses from, so that is what is counted.
-		if prefix, err := addr.Prefix(64); err == nil {
-			return "addr:" + prefix.String()
-		}
-	}
-	return "addr:" + addr.String()
+	// One IPv6 customer has a whole /64 to pick addresses from, so that is what is counted.
+	return "addr:" + misc.AddressKey(addr.String())
 }
 
 // loginHeldBack answers the request with a refusal when the member (accountKey, or "" when not yet

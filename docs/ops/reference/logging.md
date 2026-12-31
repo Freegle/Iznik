@@ -44,7 +44,7 @@ will have.
 |---|---|---|
 | `api` | apiv2 | One line per request: endpoint, method, status, duration, `user_id`, `session_id` |
 | `api_headers` | apiv2 | Request/response headers for the same request, split out because they are bulky |
-| `client` | Browser, relayed via `POST /clientlog` | Browser-side events and errors. **Carries `session_id` but no `user_id`** |
+| `client` | Browser, relayed via `POST /clientlog` | Browser-side events and errors, with `session_id` and the member from the session token (see below) |
 | `logs_table` | nothing, currently | Was meant to mirror the MySQL `logs` table. `misc.LokiClient.LogFromLogsTable` exists but **has no caller**, so this source is empty - read the `logs` table itself (see below) |
 | `email` | Laravel | Outbound mail: recipient, type, spool outcome |
 | `incoming_mail` | Laravel | Inbound mail routing decisions |
@@ -81,8 +81,8 @@ not every source has one.
 
 - `api`, `api_headers`, `email`, `incoming_mail`, `chat_reply`, `vector_search` - `user_id` in
   the JSON body (0 means anonymous).
-- `client` - **`session_id` only**. To get a member's browser activity you have to harvest
-  their session ids from `api` lines first and query by those.
+- `client` - `user_id` from the session token sent with the batch. A line from an old app version,
+  which sends no token, has the `user_id` the entry gave and `user_id_claimed: true`.
 - `batch`, `batch_event` - system level, no user.
 
 Laravel does not log a member's login key. The mail-back unsubscribe address
@@ -296,6 +296,20 @@ search) goes in as a quoted LogQL string.
 
 `POST /api/clientlog` is the ingestion side of `source="client"`: the browser posts batches of
 events, and apiv2 relays them with `source=client` plus an `event_type` label.
+
+- **Labels come from fixed lists** (`iznik-server-go/clientlog/labels.go`), because each pair of labels is
+  a Loki stream and Loki refuses new streams past its limit, from every source. `level` is `debug`,
+  `info`, `warn` or `error` (anything else is `info`). `event_type` is one of the types the website and
+  app send, `log` when none was sent, and `other` for anything else. The line itself keeps what the
+  client sent. A new event type needs adding to that list, or it is labelled `other`.
+- **The member** comes from the session token the website sends with the batch. Old app versions send
+  none; a line whose `user_id` came only from the entry keeps it, so it can still be found by member,
+  and carries `user_id_claimed: true`.
+- **Size.** An entry over 8 KB is shortened, its longest fields first; `api_request` lines keep the cap
+  every line has. Each address may send 600 entries a minute (`CLIENTLOG_RATE_PER_MIN`), ten times that
+  in flow events, and 8 MB a minute in all. An IPv6 address is counted by its /64. When the table of
+  addresses is full, any further address is counted in one shared window. Entries over a limit are
+  dropped, and one `clientlog_ratelimit` line says so.
 
 ### Component-level interaction and impression events
 

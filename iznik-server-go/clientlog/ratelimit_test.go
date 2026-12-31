@@ -69,16 +69,18 @@ func TestLimiterMemoryIsBounded(t *testing.T) {
 	}
 	assert.Equal(t, 50, l.size())
 
-	// Old windows are evicted when the next minute's traffic needs the room.
+	// Old windows are evicted when the next minute's traffic needs the room. Past that, new
+	// addresses share one more window.
 	for i := 0; i < 200; i++ {
 		l.take(fmt.Sprintf("10.1.0.%d", i), 1, 10, now.Add(2*time.Minute))
-		assert.LessOrEqual(t, l.size(), 50)
+		assert.LessOrEqual(t, l.size(), 51)
 	}
 
-	// A table full of live windows still serves a new IP, untracked, rather than growing or refusing.
+	// A table full of live windows counts a new IP in the one shared window rather than growing. The
+	// addresses above have used that window up this minute.
 	accepted, _ := l.take("10.9.9.9", 3, 10, now.Add(2*time.Minute))
-	assert.Equal(t, 3, accepted)
-	assert.LessOrEqual(t, l.size(), 50)
+	assert.Equal(t, 0, accepted)
+	assert.LessOrEqual(t, l.size(), 51)
 }
 
 func readLines(t *testing.T, dir string) []map[string]interface{} {
