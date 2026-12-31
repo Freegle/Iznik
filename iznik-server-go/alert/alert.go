@@ -40,8 +40,8 @@ type Alert struct {
 	Html      string  `json:"html"`
 	Askclick  int     `json:"askclick"`
 	Tryhard   int     `json:"tryhard"`
-	// Requirereply is the "moderators must reply" flag; the member's quoted email and the attachments
-	// are deliberately not here, because GetAlert is public.
+	// Requirereply is the "moderators must reply" flag. The member's quoted email and the attachments
+	// are not here: the mail carries them, and nothing in ModTools reads them back.
 	Requirereply int    `json:"requirereply"`
 	Cancelled    string `json:"cancelled"`
 	Complete     string `json:"complete"`
@@ -63,14 +63,30 @@ type AlertResponseStat struct {
 	Count    int64  `json:"count"`
 }
 
-// GetAlert handles GET /alert/:id - public access.
+// mayReadAlert reports whether myid may read an alert: Admin and Support, its sender, and the
+// moderators it went to (those of its community, or every moderator for an alert to all).
+func mayReadAlert(myid uint64, a Alert) bool {
+	if myid == 0 {
+		return false
+	}
+	if a.Createdby != nil && *a.Createdby == myid {
+		return true
+	}
+	if a.Groupid != nil && *a.Groupid > 0 {
+		return user.IsModOfGroup(myid, *a.Groupid)
+	}
+	return user.IsModOfAnyGroup(myid)
+}
+
+// GetAlert handles GET /alert/:id.
 //
 // @Summary Get alert by ID
-// @Description Returns a single alert by ID. Admin/Support users also get tracking stats.
+// @Description Returns a single alert by ID to Admin/Support, its sender and the moderators it went to. Admin/Support users also get tracking stats.
 // @Tags alert
 // @Produce json
 // @Param id path integer true "Alert ID"
 // @Success 200 {object} map[string]interface{}
+// @Failure 403 {object} fiber.Error "Not allowed to see this alert"
 // @Failure 404 {object} fiber.Error "Alert not found"
 // @Router /api/alert/{id} [get]
 func GetAlert(c *fiber.Ctx) error {
@@ -90,6 +106,10 @@ func GetAlert(c *fiber.Ctx) error {
 
 	if a.ID == 0 {
 		return fiber.NewError(fiber.StatusNotFound, "Alert not found")
+	}
+
+	if !mayReadAlert(myid, a) {
+		return fiber.NewError(fiber.StatusForbidden, "Not allowed to see this alert")
 	}
 
 	response := fiber.Map{
