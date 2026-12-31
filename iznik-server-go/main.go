@@ -8,8 +8,8 @@ import (
 	"github.com/aws/aws-lambda-go/lambda"
 	fiberadapter "github.com/awslabs/aws-lambda-go-api-proxy/fiber"
 	"github.com/freegle/iznik-server-go/database"
-	"github.com/freegle/iznik-server-go/embedding"
 	"github.com/freegle/iznik-server-go/emailtracking"
+	"github.com/freegle/iznik-server-go/embedding"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/router"
 	"github.com/freegle/iznik-server-go/user"
@@ -127,16 +127,6 @@ func main() {
 			userIdInJWT, _, _ := user.GetJWTFromRequest(c)
 			if userIdInJWT > 0 {
 				return &userIdInJWT
-			}
-			return nil
-		},
-		GetUserRole: func(c *fiber.Ctx) *string {
-			// Get role from auth middleware (set in c.Locals by authMiddleware).
-			role := c.Locals("userRole")
-			if role != nil {
-				if roleStr, ok := role.(string); ok {
-					return &roleStr
-				}
 			}
 			return nil
 		},

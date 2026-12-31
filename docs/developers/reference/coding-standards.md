@@ -30,7 +30,7 @@
 ## V2 Go API Handlers
 
 Follow existing patterns in iznik-server-go. Structure: AUTH → PARSE → DB → PRIVACY → RESPOND.
-- Auth: `myid := user.WhoAmI(c)` (0 if anonymous). Role: `c.Locals("userRole")`.
+- Auth: `myid := user.WhoAmI(c)` (0 if anonymous). For what they may do, use the `auth` package (`auth.IsSystemMod(myid)`, `auth.IsAdminOrSupport(myid)`): a handler runs before the sign-in check has finished, so it cannot read the role from the request.
 - Parallel: `sync.WaitGroup` + `sync.Mutex` for 2+ independent queries. See `message/message.go`.
 - Privacy: Regex-replace emails/phones for non-owners. `utils.ShownPoint()` for locations, with the member they belong to. There is one shown point for a person and place, on every page, and it depends on nothing else. An area search keeps what is shown inside the area (`keepShownInside` in `message/bounds.go`), and any distance shown is worked out from the shown points.
 - Errors: `fiber.NewError(statusCode, message)`. Empty arrays: `make([]T, 0)` not `nil`.

@@ -143,14 +143,17 @@ if [ "$active_pct" -ge "$ACTIVE_ABANDON_PCT" ]; then
 fi
 
 # --- sample: per-domain sent/deferred over the recent tail --------------------
-# Only lines from postfix's own SMTP delivery agent count, and only the
-# recipient and status it wrote before " status=". After that comes the remote
+# Only lines from postfix's own delivery agents count: smtp, which tried, and
+# error, which logs the mail postfix holds back because that server has just
+# refused others. That second kind is most of what a throttled provider looks
+# like, and the thresholds here were tuned with it counted. Only the recipient
+# and status written before " status=" are read. After that comes the remote
 # server's reply, and other programs (cleanup logging a Subject header) write
 # lines holding to= and status= too.
 stats=$(tail -n "$SAMPLE_LINES" "$MAILLOG" 2>/dev/null | awk '
   {
     for (i = 1; i <= 6 && i + 2 <= NF; i++)
-      if ($i ~ /^postfix[-a-z0-9]*\/smtp\[[0-9]+\]:$/) break
+      if ($i ~ /^postfix[-a-z0-9]*\/(smtp|error)\[[0-9]+\]:$/) break
     if (i > 6 || i + 2 > NF) next
     if ($(i+1) !~ /^[0-9A-Za-z]+:$/ || $(i+2) !~ /^to=<[^>]*@[^>]*>,$/) next
     sp = index($0, " status=")

@@ -51,7 +51,7 @@ func NewAuthMiddleware(config Config) fiber.Handler {
 				defer wg.Done()
 
 				// We have a uid.  Check if the user is still present in the DB.
-				// Also fetch systemrole for HAProxy rate limit exemption.
+				// Also fetch systemrole, for the X-User-Role header below.
 				//
 				// ORM migration sites 4853849663f1 and e04bf70e7bee (Tier 3
 				// keep-raw review). Both call sites render the same fixed
@@ -113,10 +113,11 @@ func NewAuthMiddleware(config Config) fiber.Handler {
 			}
 		}
 
-		// Store the user's system role in locals for the Loki middleware to set X-User-Role header.
-		// This allows HAProxy to exempt mods/support/admin from rate limiting.
+		// Tell the load balancer that this was a moderator, Support or Admin, which lets their address
+		// off its limits for a while (haproxy.cfg, table moderators). It has to be done here: the role
+		// is looked up alongside the handler, so nothing inside c.Next() can know it.
 		if userIdInDB.Systemrole != "" && userIdInDB.Systemrole != utils.SYSTEMROLE_USER {
-			c.Locals("userRole", userIdInDB.Systemrole)
+			c.Set("X-User-Role", userIdInDB.Systemrole)
 		}
 
 		// Update the last access time for the user if it is null or older than ten minutes.
