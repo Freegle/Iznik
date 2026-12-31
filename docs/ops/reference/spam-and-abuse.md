@@ -66,9 +66,14 @@ headers and scores, look at the batch logs or the rspamd History tab.
 
 **Relaying.** Postfix passes nothing on to another domain, for any client
 (`smtpd_relay_restrictions = reject_unauth_destination`): outgoing mail goes through `mail-host`,
-not this server. `mynetworks` keeps its default on purpose. Mail from senders that use IPv6 reaches
-Postfix from Docker's gateway on its own network, and `permit_mynetworks` in the recipient
-restrictions is what stops the SPF check judging that mail by our own gateway's address.
+not this server.
+
+**Who is sending.** Nearly half of our mail arrives over IPv6. On the production host the mail server is on
+a second Docker network that has IPv6 (`mail-ipv6` in `docker-compose.override.batchprod.yml`), so it sees
+each sender's own address and the SPF check and rspamd judge them by it. On a network without IPv6,
+Docker passes those connections on from its own gateway's address, which looks like one of our own
+containers and skips the SPF check. `conf/postfix/tests/try-senders.sh` checks this in throwaway
+containers: run it before changing how port 25 is published, or before a new version of Docker.
 
 ## Mail layer: SpamAssassin, in parallel
 
