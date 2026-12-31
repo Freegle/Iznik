@@ -317,7 +317,7 @@ backend modtools_netlify_backend
   #http-request set-header Host modtools--golden-caramel-d2c3a7.netlify.app
   #server netlify modtools--golden-caramel-d2c3a7.netlify.app:443 ssl verify none
   http-request set-header Host modtools-org.netlify.app
-  server netlify modtools-org.netlify.app:443 ssl verify none resolvers dns resolve-prefer ipv4 init-addr last,libc,none
+  server netlify modtools-org.netlify.app:443 ssl verify none resolvers dns resolve-prefer ipv6 init-addr last,libc,none
 
 listen stats
   bind :1936
