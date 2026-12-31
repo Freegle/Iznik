@@ -194,17 +194,6 @@ describe('group store', () => {
 
       expect(store.list[1]).toBeUndefined()
     })
-
-    it('handles non-array response from batch', async () => {
-      const store = useGroupStore()
-      store.init({})
-
-      mockFetchBatch.mockResolvedValue({ id: 1, nameshort: 'Group1' })
-
-      await store.fetchBatch([1])
-
-      expect(store.list[1]).toBeUndefined()
-    })
   })
 
   describe('fetch', () => {

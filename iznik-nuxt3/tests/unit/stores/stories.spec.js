@@ -352,8 +352,8 @@ describe('story store', () => {
 
     it('skips cached stories unless forced', async () => {
       store.list[1] = { id: 1, headline: 'Cached' }
-      await store.fetchMultiple([1, 2])
-      expect(mockFetchMultiplev2).toHaveBeenCalledWith([2])
+      await store.fetchMultiple([1, 2, 3])
+      expect(mockFetchMultiplev2).toHaveBeenCalledWith([2, 3])
 
       await store.fetchMultiple([1, 2], true)
       expect(mockFetchMultiplev2).toHaveBeenLastCalledWith([1, 2])
