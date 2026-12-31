@@ -45,7 +45,8 @@
           Someone, probably you, has said that <strong>{{ $email }}</strong> is their email address.
         </mj-text>
         <mj-text font-size="16px" line-height="1.6" align="center" padding-top="10px">
-          If this was you, please click the button below to verify the address.
+          If this was you, please click the button below to verify the address. If you're not signed in to
+          Freegle on this device, we'll ask you to sign in first.
           If this wasn't you, please just ignore this email.
         </mj-text>
         @endif

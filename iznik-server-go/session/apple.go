@@ -161,6 +161,9 @@ func handleAppleLogin(c *fiber.Ctx, identityToken, email, firstName, lastName st
 
 	// Apple does not provide profile pictures — no saveProfileImage call needed.
 
+	// Proving the address ends any session made by posting without signing in.
+	auth.EndUnprovenSessions(userID)
+
 	persistent, jwtString, err := auth.CreateSessionAndJWT(c, userID, auth.SocialLoginMethod("Apple", sub))
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to create session")

@@ -75,6 +75,12 @@ Someone with **Support** access can look up any freegler on the system, on any c
 so ask them when you need to see an account that is outside your own communities. See
 [Support Tools](https://wiki.ilovefreegle.org/Support_Tools) on the wiki.
 
+When Support signs in as a freegler, the link works like the links in our emails. If you are
+already signed in as somebody else on that device, you are asked first whether to stay as
+yourself or switch to that freegler's account. If that freegler posted without signing in and has
+not yet used a sign-in link from one of our emails, Support signing in this way also signs them out
+on the device they posted from, and they need to sign in again there.
+
 If a freegler who has donated asks us to stop asking them for money, Support can turn off
 **Donation requests** on their account in Support Tools. That stops every donation ask, on the
 site and by email, for a year; Support Tools shows the date it ends. The freegler can also do it

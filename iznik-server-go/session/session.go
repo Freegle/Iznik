@@ -642,6 +642,9 @@ func handleLinkLogin(c *fiber.Ctx, uid uint64, key string) error {
 		})
 	}
 
+	// Proving the address ends any session made by posting without signing in.
+	auth.EndUnprovenSessions(uid)
+
 	persistent, jwtString, err := auth.CreateSessionAndJWT(c, uid, auth.LoginMethodLink)
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to create session")
