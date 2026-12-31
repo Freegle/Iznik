@@ -129,6 +129,9 @@ func TestItemImpactPopulationAverageFallback(t *testing.T) {
 	// the assertion is against the true average either way.
 	name := prefix + " zzqxvbnk unmatchable probe item"
 
+	// The average is kept for an hour, and other tests add items.
+	item.ForgetPopulationAverage()
+
 	var avgResult struct {
 		Average *float64
 	}

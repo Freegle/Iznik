@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/components/DistanceSliders.vue
@@ -185,6 +185,8 @@ your postcode; you do not have to tell it anything.
 The same setting works **both ways**. As well as narrowing which posts you see and get
 emailed about, moving it towards "Nearer" also limits **how far away other people see your
 own posts** - handy if you would rather only hear from people who can easily get to you.
+That distance is measured to where your post is shown on the map, which is a few hundred metres
+from your postcode, so the edge of it does not give away exactly where you are.
 Left at "Further", your posts reach as far as rippling naturally takes them. (It measures
 distance by road distance and travel time, not a straight line, so it follows real geography
 like estuaries and coastlines.)

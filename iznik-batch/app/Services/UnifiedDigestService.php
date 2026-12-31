@@ -539,7 +539,8 @@ class UnifiedDigestService
                     $message->lng,
                     $user,
                     $isOwnPost,
-                    $this->authorMaxMiles((int) $message->fromuser)
+                    $this->authorMaxMiles((int) $message->fromuser),
+                    (int) $message->fromuser
                 )) {
                     continue;
                 }
@@ -1666,7 +1667,8 @@ class UnifiedDigestService
                 $msg->lng,
                 $user,
                 $isOwnPost,
-                $this->authorMaxMiles((int) $msg->fromuser)
+                $this->authorMaxMiles((int) $msg->fromuser),
+                (int) $msg->fromuser
             )) {
                 continue;
             }
@@ -2991,11 +2993,12 @@ class UnifiedDigestService
             $p->lng,
             $user,
             (int) $p->fromuser === (int) $user->id,
-            $this->authorMaxMiles((int) $p->fromuser)
+            $this->authorMaxMiles((int) $p->fromuser),
+            (int) $p->fromuser
         ))->values();
     }
 
-    private function passesDistancePreference(?array $recipientLatLng, $lat, $lng, User $user, bool $isOwnPost, ?float $authorMaxMiles = null): bool
+    private function passesDistancePreference(?array $recipientLatLng, $lat, $lng, User $user, bool $isOwnPost, ?float $authorMaxMiles = null, int $fromuser = 0): bool
     {
         if ($isOwnPost) {
             return true;
@@ -3018,9 +3021,9 @@ class UnifiedDigestService
         // countWithinBudget), so a member's email and browse page can never disagree
         // about the same post.
         // OUTBOUND cap: the post author only wants their post shown to people within
-        // their chosen distance of it (the same setting, read from the author). Still
-        // crow miles, deliberately: apiv2's AuthorReachCapWhere is crow-miles SQL, and
-        // the two outbound surfaces must move together or not at all.
+        // their chosen distance of it (the same setting, read from the author). Crow miles
+        // to the post's shown point, as the API measures it, so that whether a post is
+        // sent says nothing about where it is stored.
         $recipientMax = $filter->maxDistanceMiles($user);
         $authorMax = $authorMaxMiles ?? (float) DistancePreferenceFilter::DISTANCE_UNLIMITED;
         if ($recipientMax >= DistancePreferenceFilter::DISTANCE_UNLIMITED
@@ -3054,8 +3057,20 @@ class UnifiedDigestService
             }
         }
 
-        return $filter->passesInbound($distanceMiles, $driveMinutes, $recipientMax, $recipientMaxMinutes, false)
-            && $filter->passes($distanceMiles, $authorMax, false);
+        if (!$filter->passesInbound($distanceMiles, $driveMinutes, $recipientMax, $recipientMaxMinutes, false)) {
+            return false;
+        }
+        if ($authorMax >= DistancePreferenceFilter::DISTANCE_UNLIMITED) {
+            return true;
+        }
+
+        [$shownLat, $shownLng] = \App\Support\LocationBlur::point((int) $fromuser, (float) $lat, (float) $lng);
+
+        return $filter->passes(
+            $filter->distanceMiles($recipientLatLng[0], $recipientLatLng[1], $shownLat, $shownLng),
+            $authorMax,
+            false
+        );
     }
 
     /**

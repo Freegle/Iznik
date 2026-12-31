@@ -143,7 +143,7 @@ func ClosestGroups(lat float64, lng float64, radius float64, limit int) []Closes
 				containing[i].Namedisplay = r.Nameshort
 			}
 		}
-		return containing
+		return publicSettings(containing)
 	}
 
 	var currradius = math.Round(float64(radius)/16.0 + 0.5)
@@ -244,7 +244,16 @@ func ClosestGroups(lat float64, lng float64, radius float64, limit int) []Closes
 		results = results[:limit]
 	}
 
-	return results
+	return publicSettings(results)
+}
+
+// publicSettings strips the moderation-only settings from each group. These lists go to anyone
+// who looks up a place, and nothing that reads them needs those keys.
+func publicSettings(groups []ClosestGroup) []ClosestGroup {
+	for i := range groups {
+		groups[i].Settings = utils.PublicGroupSettings(groups[i].Settings)
+	}
+	return groups
 }
 
 func FetchSingle(id uint64) *Location {
@@ -408,6 +417,17 @@ func typeaheadQuery(prefix string, limit uint64, pconly bool) []Location {
 }
 
 // SearchLocations handles GET /locations - search for locations by lat/lng, typeahead, or bounding box.
+// The largest box SearchLocations returns areas for. The area editor asks at zoom 12 or closer,
+// which on a 4K screen is about 1.3 degrees of longitude across and, turned on its side, about
+// 0.45 degrees of latitude high in Britain.
+const maxAreaBoxLatDegrees = 0.6
+const maxAreaBoxLngDegrees = 1.5
+
+// AreaBoxSmallEnough says whether a box is small enough to return full-detail areas for.
+func AreaBoxSmallEnough(swlat, swlng, nelat, nelng float64) bool {
+	return math.Abs(nelat-swlat) <= maxAreaBoxLatDegrees && math.Abs(nelng-swlng) <= maxAreaBoxLngDegrees
+}
+
 func SearchLocations(c *fiber.Ctx) error {
 	latStr := c.Query("lat")
 	lngStr := c.Query("lng")
@@ -439,9 +459,11 @@ func SearchLocations(c *fiber.Ctx) error {
 		})
 	} else if typeaheadStr != "" {
 		// Typeahead search.
+		// Each answer looks up its nearby communities, so the list is kept as short as
+		// /location/typeahead keeps it.
 		limit, _ := strconv.ParseUint(limitStr, 10, 64)
-		if limit > 100 {
-			limit = 100
+		if limit > 10 {
+			limit = 10
 		}
 
 		locations := typeaheadQuery(typeaheadStr, limit, pconly)
@@ -472,7 +494,9 @@ func SearchLocations(c *fiber.Ctx) error {
 
 		ret := fiber.Map{"ret": 0, "status": "Success"}
 
-		if areasFlag {
+		// The areas come back at full detail for the ModTools area editor, which asks only when
+		// zoomed in to street level. A wider box gets none rather than most of the country.
+		if areasFlag && AreaBoxSmallEnough(swlat, swlng, nelat, nelng) {
 			db := database.DBConn
 			var boxLocs []BoxLocation
 
@@ -496,7 +520,7 @@ func SearchLocations(c *fiber.Ctx) error {
 					swlng, swlat, nelng, swlat, nelng, nelat, swlng, nelat, swlng, swlat),
 				utils.SRID,
 				utils.LOCATION_TYPE_POSTCODE).
-				Select("DISTINCT l.id, l.name, l.type, l.lat, l.lng, l.areaid, " +
+				Select("/*+ MAX_EXECUTION_TIME(10000) */ DISTINCT l.id, l.name, l.type, l.lat, l.lng, l.areaid, " +
 					"ST_AsText(CASE WHEN l.ourgeometry IS NOT NULL THEN l.ourgeometry ELSE l.geometry END) AS polygon").
 				Joins("INNER JOIN locations l ON l.id = ls.locationid").
 				Joins("LEFT JOIN locations_excluded ON ls.locationid = locations_excluded.locationid").
@@ -520,6 +544,8 @@ func SearchLocations(c *fiber.Ctx) error {
 				boxLocs = []BoxLocation{}
 			}
 			ret["locations"] = boxLocs
+		} else if areasFlag {
+			ret["locations"] = []BoxLocation{}
 		}
 
 		if dodgyFlag {
@@ -605,6 +631,12 @@ type Address struct {
 }
 
 func GetLocationAddresses(c *fiber.Ctx) error {
+	// The addresses come from a licensed file, and only a signed-in member choosing their own
+	// address needs them.
+	if auth.WhoAmI(c) == 0 {
+		return fiber.NewError(fiber.StatusUnauthorized, "Not logged in")
+	}
+
 	if c.Params("id") != "" {
 		id, err := strconv.ParseUint(c.Params("id"), 10, 64)
 

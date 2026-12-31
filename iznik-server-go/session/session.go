@@ -655,12 +655,16 @@ func handleForget(c *fiber.Ctx, partner string, targetID uint64) error {
 	db := database.DBConn
 
 	if partner != "" {
-		// Partner flow: a partner service can delete users it manages.
-		var partnerID uint64
-		db.Table("partners_keys").Select("id").Where("`key` = ?", partner).Scan(&partnerID)
+		// Partner flow: a partner service can delete users it manages. Only LoveJunk's accounts
+		// (ljuserid) can be deleted this way, so only LoveJunk's key may do it.
+		partnerID, partnerName, _, _ := user.ValidatePartnerKey(db, partner)
 
 		if partnerID == 0 {
 			return fiber.NewError(fiber.StatusForbidden, "Invalid partner key")
+		}
+
+		if !user.IsLoveJunkPartner(partnerName) {
+			return fiber.NewError(fiber.StatusForbidden, "This partner cannot delete accounts")
 		}
 
 		if targetID == 0 {

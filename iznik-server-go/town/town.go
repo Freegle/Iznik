@@ -13,11 +13,13 @@ package town
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"os"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/freegle/iznik-server-go/database"
@@ -238,16 +240,29 @@ func Near(c *fiber.Ctx) error {
 		return c.JSON(empty)
 	}
 
-	// The cap describes the member's location, not the chosen travel time, so it
-	// rides on every response - including the ones where the town hint gives up.
-	// A client that only learned it on a lucky call would show the wrong slider.
-	reachCap := density.CapFor(lat, lng)
+	// The routed time never depends on the member's cap (no band goes past the ceiling), so the
+	// cache is checked before the cap is measured: a repeated question costs nothing. The cached
+	// answer already carries cap_minutes and density_band.
+	maxMin := nearMinutes(minutes)
+	key := nearKey(lat, lng, maxMin, c.Query("polygon"))
+	if out, ok := nearCached(key, time.Now()); ok {
+		return c.JSON(out)
+	}
+
+	// The routing server is shared with the reach engine. When enough of these are already
+	// waiting on it, answer as a slow routing server would make us answer anyway. That answer
+	// has no cap, and the client keeps the slider it has.
+	release, ok := nearSlot()
+	if !ok {
+		return c.JSON(empty)
+	}
+	defer release()
+
+	// The cap describes the member's location, not the chosen travel time, so it rides on
+	// every answer from here on, including the ones where the town hint gives up.
+	reachCap := capFor(lat, lng)
 	empty["cap_minutes"] = reachCap.MaxMinutes
 	empty["density_band"] = reachCap.Band
-	maxMin := minutes
-	if maxMin > 120 {
-		maxMin = 120 // cap so "no limit" never routes the whole country
-	}
 
 	// Candidate places within a generous crow-flies box: fast roads can cover well over a mile a
 	// minute, so size the box off the time budget (~1.5 mi/min plus slack) to be sure we don't miss
@@ -347,6 +362,7 @@ func Near(c *fiber.Ctx) error {
 	towns := SelectNear(cands, maxMin, 5)
 	if len(towns) > 0 {
 		out["towns"] = towns
+		nearRemember(key, out, time.Now())
 		return c.JSON(out)
 	}
 
@@ -360,5 +376,77 @@ func Near(c *fiber.Ctx) error {
 	if miles != nil {
 		out["closer_miles"] = *miles
 	}
+	nearRemember(key, out, time.Now())
 	return c.JSON(out)
+}
+
+// nearMinutes is the travel time Near routes: what was asked for, but no more than the top of
+// any slider.
+func nearMinutes(minutes float64) float64 {
+	return math.Min(minutes, density.CeilingMinutes())
+}
+
+// capFor measures the local density cap. A variable so tests can count the calls.
+var capFor = density.CapFor
+
+// nearKey is the cache key for one Near answer.
+func nearKey(lat, lng, maxMin float64, polygon string) string {
+	return fmt.Sprintf("%s|%.3f|%.3f|%g|%s", routingEvalURL(), lat, lng, maxMin, polygon)
+}
+
+// nearMaxConcurrent is how many Near calls may wait on the routing server at once.
+const nearMaxConcurrent = 8
+
+var nearSem = make(chan struct{}, nearMaxConcurrent)
+
+// nearSlot takes a place among the calls routing now, if there is one free.
+func nearSlot() (func(), bool) {
+	select {
+	case nearSem <- struct{}{}:
+		return func() { <-nearSem }, true
+	default:
+		return nil, false
+	}
+}
+
+// Answers are kept for a minute, by point to about 100 metres: the slider asks the same question
+// as it is dragged back and forth, and so do the map and the town hint.
+const nearCacheTTL = time.Minute
+
+const nearCacheMax = 10000
+
+type nearEntry struct {
+	out     fiber.Map
+	expires time.Time
+}
+
+var (
+	nearCacheMu sync.Mutex
+	nearCache   = map[string]nearEntry{}
+)
+
+func nearCached(key string, now time.Time) (fiber.Map, bool) {
+	nearCacheMu.Lock()
+	defer nearCacheMu.Unlock()
+	e, ok := nearCache[key]
+	if !ok || !e.expires.After(now) {
+		return nil, false
+	}
+	return e.out, true
+}
+
+func nearRemember(key string, out fiber.Map, now time.Time) {
+	nearCacheMu.Lock()
+	defer nearCacheMu.Unlock()
+	if len(nearCache) >= nearCacheMax {
+		for k, e := range nearCache {
+			if !e.expires.After(now) {
+				delete(nearCache, k)
+			}
+		}
+		if len(nearCache) >= nearCacheMax {
+			nearCache = map[string]nearEntry{}
+		}
+	}
+	nearCache[key] = nearEntry{out: out, expires: now.Add(nearCacheTTL)}
 }

@@ -1648,16 +1648,6 @@ Schedule::command('messages:remap-subjects')
     ->appendOutputTo(cronLog('messages:remap-subjects'))
     ->runInBackground();
 
-// Record giver/taker visualise pairs for offers with photos (distance ≤ 30 km).
-// V1: cron/visualise.php (every 5 minutes) — disabled pending sign-off
-// Note: V1 called ensureAvatar() as a side effect to refresh TN user avatars; omitted here
-//       since it involved external HTTP calls and is unrelated to the visualise insert.
-Schedule::command('messages:update-visualise')
-    ->everyFiveMinutes()
-    ->withoutOverlapping(15)
-    ->appendOutputTo(cronLog('messages:update-visualise'))
-    ->runInBackground();
-
 // Update messages_spatial with recent messages, outcomes, and remove stale entries.
 // V1: cron/message_spatial.php (every 5 minutes)
 // Note: V1 also pushed freebie-alert jobs to Pheanstalk — that mechanism is retired in the new stack.

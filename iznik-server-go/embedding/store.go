@@ -688,14 +688,15 @@ func (s *Store) scanInScope(msgtype string, groupids []uint64, allowedIDs map[ui
 		}
 
 		out = append(out, VectorSearchResult{
-			Msgid:   e.Msgid,
-			Groupid: e.Groupid,
-			Msgtype: e.Msgtype,
-			Lat:     e.Lat,
-			Lng:     e.Lng,
-			Subject: e.Subject,
-			Arrival: e.Arrival,
-			ItemKey: e.ItemKey,
+			Msgid:    e.Msgid,
+			Fromuser: e.Fromuser,
+			Groupid:  e.Groupid,
+			Msgtype:  e.Msgtype,
+			Lat:      e.Lat,
+			Lng:      e.Lng,
+			Subject:  e.Subject,
+			Arrival:  e.Arrival,
+			ItemKey:  e.ItemKey,
 		})
 	}
 	return out

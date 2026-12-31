@@ -1331,8 +1331,8 @@ and its username, location, about-me and reply time are not applied, but the res
 `lastlocation` for other members, but on TN accounts it is V1-era data from before the
 account was linked to TN, so every reader ignores it when `tnuserid` is set:
 
-- Go: `user.GetLatLng`, `GetPublicLocationForUser`, the ModTools location name,
-  `ResolveOnBehalfPosting` and the visualise map. The session's own location is left
+- Go: `user.GetLatLng`, `GetPublicLocationForUser`, the ModTools location name
+  and `ResolveOnBehalfPosting`. The session's own location is left
   alone, as TN members do not log in.
 - Batch: `User::chosenLatLng()` for code holding a user, and `AND <alias>.tnuserid IS NULL`
   in the SQL "mylocation else lastlocation" expressions (digests,

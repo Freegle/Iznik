@@ -17,6 +17,7 @@
 package density
 
 import (
+	"math"
 	"os"
 	"strconv"
 
@@ -86,6 +87,15 @@ func K() int {
 		k = 1
 	}
 	return k
+}
+
+// CeilingMinutes is the longest travel time any band is given: the top of every slider.
+func CeilingMinutes() float64 {
+	top := FlatMinutes()
+	for _, band := range []string{BandDense, BandMedium, BandSparse} {
+		top = math.Max(top, minutesForBand(band))
+	}
+	return top
 }
 
 func minutesForBand(band string) float64 {

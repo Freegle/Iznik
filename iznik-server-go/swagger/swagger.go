@@ -68,7 +68,6 @@ import (
 	"github.com/freegle/iznik-server-go/team"
 	"github.com/freegle/iznik-server-go/tryst"
 	"github.com/freegle/iznik-server-go/user"
-	"github.com/freegle/iznik-server-go/visualise"
 	"github.com/freegle/iznik-server-go/volunteering"
 	"github.com/gofiber/fiber/v2"
 )
@@ -421,7 +420,7 @@ type alertsResponse struct {
 // swagger:route GET /modtools/alert/{id} modtools getAlert
 // Get alert by ID
 //
-// Returns a single alert by ID (public access)
+// Returns a single alert by ID to Admin/Support, its sender and the moderators it went to
 //
 // Parameters:
 //   + name: id
@@ -3854,54 +3853,6 @@ type userResponse struct {
 //
 //	200: successResponse
 //	401: errorResponse
-
-// ============================================================================
-// Visualise
-// ============================================================================
-
-// swagger:route GET /visualise visualise getVisualise
-// Get visualisation data
-//
-// Returns items given/taken with locations and user icons for homepage map
-//
-// Parameters:
-//   + name: swlat
-//     in: query
-//     description: Southwest latitude
-//     required: true
-//     type: number
-//   + name: swlng
-//     in: query
-//     description: Southwest longitude
-//     required: true
-//     type: number
-//   + name: nelat
-//     in: query
-//     description: Northeast latitude
-//     required: true
-//     type: number
-//   + name: nelng
-//     in: query
-//     description: Northeast longitude
-//     required: true
-//     type: number
-//   + name: limit
-//     in: query
-//     description: Max results (default 5)
-//     required: false
-//     type: integer
-//
-// Responses:
-//
-//	200: visualiseResponse
-//
-// visualiseResponse is the response for visualisation data
-// swagger:response visualiseResponse
-type visualiseResponse struct {
-	// Visualise result
-	// in:body
-	Body visualise.VisualiseResult
-}
 
 // ============================================================================
 // Volunteering

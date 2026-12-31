@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Support/EnvSetting.php
@@ -68,6 +68,7 @@ variables like every other Freegle setting.
 | `forum_helper.retention_days` | `FORUM_HELPER_RETENTION_DAYS` | `31` | How many days `discourse:purge-suggestions` keeps rows in `forum_reply_suggestions`. Less than one is treated as one, so a typo cannot empty the table. See [discourse-frontline.md](discourse-frontline.md). |
 | Go API: `FORUM_HELPER_KEY` | `FORUM_HELPER_KEY` | blank | The shared secret the Discourse helper service presents in `X-Forum-Helper-Key` to deposit suggestions. Blank, the four keyed `/forumreply` routes admit nobody. A deployment with no forum leaves it blank. |
 | Go API: forum access | `DISCOURSE_API`, `DISCOURSE_APIKEY`, `DISCOURSE_HELPER_APIKEY`, `DISCOURSE_HELPER_USERNAME` | blank | The forum's address, an admin key used to ask whether a forum writer is on the support team, and the key and username of the account Send posts as. With the address or either helper setting blank, Send answers "not set up" and posts nothing. With `DISCOURSE_APIKEY` blank, every writer the service cannot place itself counts as support. |
+| Go API: `TRUSTED_PROXY_ADDRESSES` | `TRUSTED_PROXY_ADDRESSES` | blank | Comma-separated addresses or ranges (such as `10.0.0.0/8`) the load balancer connects from. Set, the API takes the caller's address from `X-Real-IP` only on a connection from one of them, and otherwise uses the connection's own address, for the login hold and the other per-address limits. Blank, `X-Real-IP` is believed from anyone. `misc.ClientAddress` reads it. |
 | Go API: `FORUM_HELPER_TEAMS` | `FORUM_HELPER_TEAMS` | `Support,Geeks` | Comma-separated names of Freegle teams whose members count as "support or Geeks", so a suggestion for them never points at the support mailbox. |
 | Go API: support mailbox | `FREEGLE_SUPPORT_ADDR` | `support@ilovefreegle.org` | The one address a forum reply may name. The batch config shares the same variable. |
 | Blurred locations | `LOCATION_BLUR_KEY` | blank | A secret of 32 or more random characters, with the same value on every API server and in `.env.background`. It decides which nearby point is shown in place of a location. Blank, locations are shown on a grid of about a kilometre, and the API and the batch each log that once. Changing it moves every shown point; `users_approxlocs` follows at its next daily run. ChitChat threads are stored at the shown point too: `chitchat:blur-positions` moves the ones written before that |

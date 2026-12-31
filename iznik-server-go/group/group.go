@@ -344,10 +344,11 @@ func GetGroup(c *fiber.Ctx) error {
 			}
 		}
 
-		// The welcome mail is for moderators of this community only. The modtools flag is
-		// client-supplied, so it is not consulted.
+		// The welcome mail and the moderation settings are for moderators of this community
+		// only. The modtools flag is client-supplied, so it is not consulted.
 		if myid == 0 || !auth.IsModOfGroup(myid, id) {
 			group.Welcomemail = ""
+			group.Settings = utils.PublicGroupSettings(group.Settings)
 		}
 
 		// Default nil JSON fields to empty objects so the frontend never sees null,
@@ -451,6 +452,7 @@ func getMultipleGroups(c *fiber.Ctx, idParam string) error {
 
 			if myid == 0 || !auth.IsModOfGroup(myid, gid) {
 				g.Welcomemail = ""
+				g.Settings = utils.PublicGroupSettings(g.Settings)
 			}
 
 			// Default nil JSON fields to empty objects (same nil-guard as single

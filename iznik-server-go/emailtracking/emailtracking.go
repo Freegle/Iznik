@@ -378,6 +378,7 @@ func Click(c *fiber.Ctx) error {
 // @Param url query string true "Base64 encoded original image URL"
 // @Param p query string true "Position identifier"
 // @Param s query integer false "Scroll percentage"
+// @Param sig query string false "Signature over the image URL, for one outside our own hosts"
 // @Success 302 {string} string "Redirect to original image"
 func Image(c *fiber.Ctx) error {
 	// Journalled, not written: see journal.go. The request does no database work at all, so the
@@ -397,7 +398,15 @@ func Image(c *fiber.Ctx) error {
 		return c.Send(transparentGIF)
 	}
 
-	return c.Redirect(string(urlBytes))
+	// Follow only an address on our own hosts or one the mailer signed, as Click does. Mail sent
+	// before images were signed points at our own hosts, so it keeps its pictures.
+	imageURL := string(urlBytes)
+	if !isValidRedirectURL(imageURL) && !hasValidLinkSignature(imageURL, c.Query("sig")) {
+		c.Set("Content-Type", "image/gif")
+		return c.Send(transparentGIF)
+	}
+
+	return c.Redirect(imageURL)
 }
 
 // Note: MDN read receipts are processed by the incoming mail handler
