@@ -2,6 +2,7 @@ package donations
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -58,15 +59,22 @@ func PayPalIPN(c *fiber.Ctx) error {
 
 	// Only a notification PayPal confirms is acted on. PayPal resends one that gets no 200 for
 	// four days, so when PayPal cannot be reached we answer 500 and wait for the resend.
+	if len(c.Body()) > maxPayPalIPN {
+		log.Printf("[PayPalIPN] %d bytes is too big to be from PayPal, ignoring", len(c.Body()))
+		return c.SendStatus(fiber.StatusBadRequest)
+	}
 	answer, err := verifyWithPayPal(c.Body())
 	if err != nil {
 		log.Printf("[PayPalIPN] Could not check txn_id=%s with PayPal: %v", txnID, err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not check with PayPal"})
 	}
 	if answer != "VERIFIED" {
-		msg := fmt.Sprintf("PayPal IPN not confirmed by PayPal (%.20q), not recorded: txn_id=%s", answer, txnID)
-		log.Printf("[PayPalIPN] ERROR %s", msg)
-		sentry.CaptureMessage(msg)
+		log.Printf("[PayPalIPN] ERROR Not confirmed by PayPal (%.20q), not recorded: txn_id=%.60q", answer, txnID)
+		// One message for all of them, so that Sentry keeps them in one issue.
+		sentry.WithScope(func(scope *sentry.Scope) {
+			scope.SetExtra("txn_id", fmt.Sprintf("%.60s", txnID))
+			sentry.CaptureMessage("PayPal IPN not confirmed by PayPal, not recorded")
+		})
 		return c.SendStatus(fiber.StatusOK)
 	}
 
@@ -206,6 +214,9 @@ func payPalVerifyURL() string {
 
 var payPalClient = &http.Client{Timeout: 30 * time.Second}
 
+// maxPayPalIPN is far more than PayPal sends: a notification is a few kilobytes.
+const maxPayPalIPN = 64 * 1024
+
 // verifyWithPayPal sends the notification back to PayPal exactly as it arrived, after
 // cmd=_notify-validate, and returns PayPal's answer: VERIFIED or INVALID. Re-encoding the
 // form would change it, and PayPal would answer INVALID. An error means PayPal could not be asked.
@@ -219,22 +230,23 @@ func verifyWithPayPal(body []byte) (string, error) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", "Freegle-IPN")
 
-	resp, err := payPalClient.Do(req)
-	if err != nil {
-		return "", err
+	var answer []byte
+	if !withProviderCheck(func() {
+		var resp *http.Response
+		if resp, err = payPalClient.Do(req); err != nil {
+			return
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			err = fmt.Errorf("PayPal answered %d", resp.StatusCode)
+			return
+		}
+		answer, err = io.ReadAll(io.LimitReader(resp.Body, 64))
+	}) {
+		err = errors.New("too many notifications are being checked")
 	}
-	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("PayPal answered %d", resp.StatusCode)
-	}
-
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, 64))
-	if err != nil {
-		return "", err
-	}
-
-	return strings.TrimSpace(string(answer)), nil
+	return strings.TrimSpace(string(answer)), err
 }
 
 // payPalStatusRecorded says whether a notification with this payment_status is stored. Completed

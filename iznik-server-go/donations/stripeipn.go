@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -17,6 +18,12 @@ import (
 	stripeevent "github.com/stripe/stripe-go/v82/event"
 	"github.com/stripe/stripe-go/v82/webhook"
 )
+
+// stripeChargeSucceeded is the one event type that records a donation.
+const stripeChargeSucceeded = "charge.succeeded"
+
+// stripeEventID is what Stripe's event ids look like.
+var stripeEventID = regexp.MustCompile(`^evt_[A-Za-z0-9_-]+$`)
 
 // stripeWebhookSecrets returns the signing secrets of the Stripe webhook endpoints, keyed by the
 // setting's name. Each endpoint in the Stripe dashboard has its own secret.
@@ -35,7 +42,8 @@ func stripeWebhookSecrets() map[string]string {
 // trustedStripeEvent works out which event to act on. With a signing secret configured, only an event
 // with a valid Stripe-Signature is accepted, and testMode says it was signed with the test endpoint's
 // secret. With none configured, the posted body is not trusted: the event is fetched from Stripe by its
-// id with our own key, and that copy is used. It returns an HTTP status when the event is not to be used.
+// id with our own key, and that copy is used. It returns the HTTP status to answer when there is no event
+// to act on.
 func trustedStripeEvent(body []byte, header string) (event *stripe.Event, testMode bool, status int) {
 	if secrets := stripeWebhookSecrets(); len(secrets) > 0 {
 		for name, secret := range secrets {
@@ -51,11 +59,18 @@ func trustedStripeEvent(body []byte, header string) (event *stripe.Event, testMo
 	}
 
 	var posted struct {
-		ID string `json:"id"`
+		ID   string `json:"id"`
+		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(body, &posted); err != nil || posted.ID == "" {
+	if err := json.Unmarshal(body, &posted); err != nil || !stripeEventID.MatchString(posted.ID) {
 		log.Printf("[StripeIPN] Invalid payload: %v", err)
 		return nil, false, fiber.StatusBadRequest
+	}
+
+	// Nothing is done with any other type, so Stripe is not asked about it.
+	if posted.Type != stripeChargeSucceeded {
+		log.Printf("[StripeIPN] Ignoring event type: %.60q", posted.Type)
+		return nil, false, fiber.StatusOK
 	}
 
 	key := getStripeKey(false)
@@ -64,10 +79,14 @@ func trustedStripeEvent(body []byte, header string) (event *stripe.Event, testMo
 		return nil, false, fiber.StatusInternalServerError
 	}
 
-	stripeMu.Lock()
-	stripe.Key = key
-	ev, err := stripeevent.Get(posted.ID, nil)
-	stripeMu.Unlock()
+	// A client with its own key, not stripe.Key under stripeMu: donors' payments wait for that lock.
+	var ev *stripe.Event
+	var err error
+	if !withProviderCheck(func() {
+		ev, err = stripeevent.Client{B: stripe.GetBackend(stripe.APIBackend), Key: key}.Get(posted.ID, nil)
+	}) {
+		err = errors.New("too many notifications are being checked")
+	}
 
 	if err != nil {
 		var se *stripe.Error
@@ -104,6 +123,9 @@ func StripeIPN(c *fiber.Ctx) error {
 	log.Printf("[StripeIPN] Received webhook, body length %d", len(body))
 
 	event, testMode, status := trustedStripeEvent(body, c.Get("Stripe-Signature"))
+	if status == fiber.StatusOK {
+		return c.SendStatus(status)
+	}
 	if status != 0 {
 		return c.Status(status).JSON(fiber.Map{"error": "Event not accepted"})
 	}
@@ -117,7 +139,7 @@ func StripeIPN(c *fiber.Ctx) error {
 	}
 
 	switch event.Type {
-	case "charge.succeeded":
+	case stripeChargeSucceeded:
 		return handleChargeSucceeded(c, event)
 	default:
 		log.Printf("[StripeIPN] Ignoring event type: %s", event.Type)

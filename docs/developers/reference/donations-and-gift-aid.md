@@ -48,7 +48,8 @@ database, check which event Stripe actually sent before looking for a bug in our
 When `STRIPE_WEBHOOK_SECRET` (live) or `STRIPE_WEBHOOK_SECRET_TEST` (test) is set, the webhook
 checks the `Stripe-Signature` header and refuses an event with a missing or wrong signature.
 With neither set it does not use what was posted: it fetches the event from Stripe by its id with
-`STRIPE_SECRET_KEY` and uses Stripe's copy. An id Stripe does not know is refused; when Stripe
+`STRIPE_SECRET_KEY` and uses Stripe's copy. Only a `charge.succeeded` event is looked up, because
+nothing is done with the others. An id Stripe does not know is refused; when Stripe
 cannot be reached the webhook answers 500 and Stripe sends the event again. A test-mode event
 (`livemode` false) is only recorded when it was signed with the test secret, so that secret
 belongs on test set-ups, never on live.
@@ -66,6 +67,10 @@ PayPal cannot be reached the handler answers 500 and PayPal resends for up to fo
 when it completes. Refunds and reversals (`Refunded`, `Reversed`, `Canceled_Reversal`) are stored
 as before, as a row of their own with the amount PayPal gives, negative for a refund. The
 currency is not checked: `mc_gross` is stored as it comes.
+
+At most five notifications are checked with PayPal or Stripe at once on each API server
+(`donations/providerchecks.go`). One that finds no free slot within 10 seconds is answered 500 and
+sent again.
 
 PayPal resends an IPN until it gets a 200. The handler acknowledges a `txn_id` that is
 already in `users_donations` without touching it, so a resend never records a donation twice.

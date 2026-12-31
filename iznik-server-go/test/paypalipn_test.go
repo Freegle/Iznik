@@ -609,3 +609,17 @@ func TestPayPalIPN_ReceiverCheckedWhenConfigured(t *testing.T) {
 
 	database.DBConn.Exec("DELETE FROM users_donations WHERE TransactionID = ?", ours)
 }
+
+// A PayPal notification is a few kilobytes. Anything far bigger did not come from PayPal and is not sent on to it.
+func TestPayPalIPN_OversizedBodyIsNotSentToPayPal(t *testing.T) {
+	paypal := usePayPalVerifier(t, "VERIFIED")
+	txnID := "PAY_" + uniquePrefix("paypalbig")
+	body := makePayPalForm(map[string]string{
+		"mc_gross": "5.00", "payer_email": "big@example.com", "txn_id": txnID, "payment_status": "Completed",
+		"custom": strings.Repeat("x", 100*1024),
+	})
+
+	assert.Equal(t, 400, postPayPalIPN(t, body))
+	assert.Empty(t, paypal.received())
+	assert.Equal(t, int64(0), payPalRows(txnID))
+}

@@ -624,3 +624,13 @@ func TestStripeIPN_NoSecretIgnoresTestModeEvents(t *testing.T) {
 	assert.Equal(t, 200, postStripeEvent(t, body, ""))
 	assert.Equal(t, int64(0), stripeRows(chargeID))
 }
+
+// Anybody can post to the webhook, so Stripe is only asked about an event that could be recorded.
+func TestStripeIPN_NoSecretLooksUpOnlyEventsItWouldRecord(t *testing.T) {
+	stripeAPI := useFakeStripe(t)
+
+	assert.Equal(t, 200, postStripeEvent(t, []byte(`{"id":"evt_customer1","type":"customer.created","livemode":true}`), ""))
+	assert.Equal(t, 400, postStripeEvent(t, []byte(`{"id":"../charges/ch_1","type":"charge.succeeded"}`), ""))
+	assert.Equal(t, 400, postStripeEvent(t, []byte(`{"type":"charge.succeeded"}`), ""))
+	assert.Empty(t, stripeAPI.eventGets(), "Stripe is not asked")
+}
