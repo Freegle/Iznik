@@ -27,6 +27,8 @@ describe('redactSecrets', () => {
       'rt',
       'validatekey',
       'confirmkey',
+      'api_key',
+      'apikey',
     ]) {
       const out = redactSecrets(
         `https://example.com/x?id=7&${name}=${KEY}&src=x`

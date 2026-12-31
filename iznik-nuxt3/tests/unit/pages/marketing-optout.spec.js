@@ -64,6 +64,53 @@ describe('marketing-optout page', () => {
     expect(wrapper.text()).toContain("You've been opted out")
   })
 
+  it('works when the key is only in the query the page was opened with', async () => {
+    // The head script takes the key out of the address before the router reads it.
+    mockRoute.query = { u: '42' }
+    window.__initSearch = '?u=42&k=key'
+    try {
+      const wrapper = mountPage()
+      await flushPromises()
+
+      expect(authState.saveAndGet).toHaveBeenCalledWith({
+        relevantallowed: false,
+        marketingconsent: false,
+      })
+      expect(wrapper.text()).toContain("You've been opted out")
+    } finally {
+      mockRoute.query = { u: '42', k: 'key' }
+      delete window.__initSearch
+    }
+  })
+
+  it('still succeeds on a reload, after the key has left the address', async () => {
+    mockRoute.query = { u: '42' }
+    window.__initSearch = '?u=42'
+    try {
+      const wrapper = mountPage()
+      await flushPromises()
+      expect(wrapper.text()).toContain("You've been opted out")
+    } finally {
+      mockRoute.query = { u: '42', k: 'key' }
+      delete window.__initSearch
+    }
+  })
+
+  it('fails on a reload when someone else is signed in', async () => {
+    mockRoute.query = { u: '42' }
+    window.__initSearch = '?u=42'
+    authState.user = { id: 7 }
+    try {
+      const wrapper = mountPage()
+      await flushPromises()
+      expect(authState.saveAndGet).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain('Opt-out failed')
+    } finally {
+      mockRoute.query = { u: '42', k: 'key' }
+      delete window.__initSearch
+    }
+  })
+
   it('changes nothing when someone else is logged in', async () => {
     authState.user = { id: 7 }
     const wrapper = mountPage()
@@ -71,5 +118,20 @@ describe('marketing-optout page', () => {
 
     expect(authState.saveAndGet).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('Opt-out failed')
+  })
+  it('points to the email settings, with no error, when the link names nobody', async () => {
+    // A moderator's test copy of a Newsletter ADMIN links here with no member in it.
+    mockRoute.query = {}
+    window.__initSearch = ''
+    try {
+      const wrapper = mountPage()
+      await flushPromises()
+      expect(authState.saveAndGet).not.toHaveBeenCalled()
+      expect(wrapper.text()).not.toContain('Opt-out failed')
+      expect(wrapper.text()).toContain('email settings')
+    } finally {
+      mockRoute.query = { u: '42', k: 'key' }
+      delete window.__initSearch
+    }
   })
 })

@@ -290,6 +290,33 @@ describe('BaseAPI', () => {
     })
   })
 
+  describe('session tokens', () => {
+    it("sends them without adding them to the caller's headers or to the error", async () => {
+      mockFetch.mockResolvedValue([500, {}])
+
+      const api = createApi()
+      const config = { headers: { 'Content-Type': 'application/json' } }
+      const err = await api.$requestv2('POST', '/a', config).catch((e) => e)
+
+      const sent = mockFetch.mock.calls.at(-1)[1].headers
+      expect(sent.Authorization).toBe('"test-jwt"')
+      expect(sent.Authorization2).toBe('"test-persistent"')
+      expect(config.headers).toEqual({ 'Content-Type': 'application/json' })
+      expect(JSON.stringify(err.request)).not.toContain('test-jwt')
+      expect(JSON.stringify(err.request)).not.toContain('test-persistent')
+    })
+
+    it('leaves out a token the caller put in its own headers', async () => {
+      mockFetch.mockResolvedValue([500, {}])
+
+      const api = createApi()
+      const err = await api.$postv2('/a', { x: 1 }).catch((e) => e)
+
+      expect(JSON.stringify(err.request)).not.toContain('test-persistent')
+      expect(err.request.path).toContain('/a')
+    })
+  })
+
   describe('UX telemetry', () => {
     beforeEach(() => {
       mockLiveFlowInstance.mockReturnValue(null)

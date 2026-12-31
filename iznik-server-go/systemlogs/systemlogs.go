@@ -156,7 +156,12 @@ func GetLogs(c *fiber.Ctx) error {
 		needsBalancedSources := (summaryMode && hasEntityFilter) || hasTraceFilter
 
 		if needsBalancedSources && sources != "" {
-			sourceList := strings.Split(sources, ",")
+			// One query per source, so only names that exist, once each.
+			sourceList := knownSourceList(sources)
+			if len(sourceList) == 0 {
+				return fiber.NewError(fiber.StatusBadRequest, "Unknown log source")
+			}
+			query = buildLogQLQuery(strings.Join(sourceList, ","), types, subtypes, levels, search, userIDStr, groupIDStr, msgIDStr, traceID, sessionID, ipAddress, email)
 			limitPerSource := fetchLimit / len(sourceList)
 			if limitPerSource < 100 {
 				limitPerSource = 100
@@ -907,4 +912,38 @@ func buildSingleTraceSummary(traceID string, logs []LogEntry) TraceSummary {
 		FirstTimestamp: logs[0].Timestamp,
 		LastTimestamp:  logs[len(logs)-1].Timestamp,
 	}
+}
+
+// logSources are the source labels written to Loki: by the API (misc/loki.go and its LogCustom
+// callers) and by the batch (LokiService).
+var logSources = map[string]bool{
+	"api":                 true,
+	"api_headers":         true,
+	"batch":               true,
+	"batch_event":         true,
+	"bounce":              true,
+	"chat_reply":          true,
+	"client":              true,
+	"clientlog_ratelimit": true,
+	"deprecated_endpoint": true,
+	"email":               true,
+	"incoming_mail":       true,
+	"job_gate":            true,
+	"logs_table":          true,
+	"tn_api":              true,
+	"vector_search":       true,
+}
+
+// knownSourceList returns the known source names in a comma-separated list, each once, in the
+// order given.
+func knownSourceList(sources string) []string {
+	var list []string
+	seen := map[string]bool{}
+	for _, name := range strings.Split(sources, ",") {
+		if logSources[name] && !seen[name] {
+			seen[name] = true
+			list = append(list, name)
+		}
+	}
+	return list
 }

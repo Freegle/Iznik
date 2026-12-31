@@ -39,7 +39,7 @@ class LoginKeyRedactorTest extends TestCase
     {
         $key = '0123456789abcdef0123456789abcdef';
         foreach (['k', 'jwt', 'token', 'persistent', 'sso', 'sig', 'uid', 'partner', 'key', 'edittoken', 'proof', 'secret',
-            'password', 'newpassword', 'rt', 'validatekey', 'confirmkey'] as $name) {
+            'password', 'newpassword', 'rt', 'validatekey', 'confirmkey', 'api_key', 'apikey'] as $name) {
             $this->assertSame(
                 "https://example.com/p?id=7&{$name}=[redacted]&src=x",
                 LoginKeyRedactor::text("https://example.com/p?id=7&{$name}={$key}&src=x"),

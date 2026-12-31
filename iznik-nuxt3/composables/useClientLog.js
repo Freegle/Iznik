@@ -288,6 +288,18 @@ function sendLogs(logs) {
       ...getTraceHeaders(),
     }
 
+    // The session token tells the server whose log this is. The user_id in each entry is only what
+    // the page says, so the server trusts the token over it.
+    let jwt = null
+    try {
+      jwt = authStore?.auth?.jwt
+    } catch {
+      // Store not available.
+    }
+    if (jwt) {
+      headers.Authorization = JSON.stringify(jwt)
+    }
+
     // Fire-and-forget - we don't await or check response.
     fetch(runtimeConfig.public.APIv2 + '/clientlog', {
       method: 'POST',

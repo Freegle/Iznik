@@ -158,6 +158,18 @@ describe('pages/job/[id].vue', () => {
     expect(window.location).toBe(JOB.url)
   })
 
+  it.each(['javascript:alert(1)', 'data:text/html,hi', 'not a link'])(
+    'does not open an advert whose address is %s',
+    async (url) => {
+      mockJobStore.fetchOne.mockResolvedValue({ ...JOB, url })
+      const wrapper = await mountPage()
+
+      expect(window.location).toBe('')
+      expect(mockJobStore.log).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain('no longer available')
+    }
+  )
+
   it('says the job is gone when it cannot be fetched', async () => {
     mockJobStore.fetchOne.mockResolvedValue(null)
     const wrapper = await mountPage()

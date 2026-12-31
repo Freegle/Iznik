@@ -1050,7 +1050,11 @@ export function useReplyStateMachine(messageId, options = {}) {
     try {
       // Attempt to register the user
       const ret = await instance.proxy.$api.user.add(email.value, false)
-      log('Registration API response:', ret)
+      // The reply holds the new password and session tokens, so only its shape is logged.
+      log('Registration API response:', {
+        id: ret?.id,
+        created: !!ret?.password,
+      })
 
       if (ret.password) {
         // New user registered successfully

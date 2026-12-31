@@ -6,7 +6,7 @@
 const REDACTED = '[redacted]'
 
 // Query names whose values are secrets: the login key, session tokens, Discourse sign-in,
-// merge offer and partner keys. The same list as misc/redact.go.
+// merge offer and partner keys (partner, key, api_key, apikey). The same list as misc/redact.go.
 const SECRET_NAMES = [
   'k',
   'jwt',
@@ -25,6 +25,8 @@ const SECRET_NAMES = [
   'rt',
   'validatekey',
   'confirmkey',
+  'api_key',
+  'apikey',
 ]
 
 const SEP = '(?:[?&;]|\\\\u0026|%(?:25)*(?:3[Ff]|26))'

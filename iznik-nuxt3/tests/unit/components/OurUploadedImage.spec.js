@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import OurUploadedImage from '~/components/OurUploadedImage.vue'
 
 // Use vi.hoisted so the same vi.fn() reference is placed in the mock
@@ -112,6 +112,27 @@ describe('OurUploadedImage', () => {
       )
     })
 
+    it.each([
+      'https://www.example.com/x.jpg',
+      'freegletusd-a/../b',
+      '//example.com/x',
+    ])('shows nothing for a source that is an address (%s)', (src) => {
+      const wrapper = createWrapper({ src })
+      expect(wrapper.find('.nuxt-picture').exists()).toBe(false)
+    })
+
+    it('tells the caller that a source that is an address will not show', async () => {
+      const wrapper = createWrapper({ src: 'https://www.example.com/x.jpg' })
+      await flushPromises()
+      expect(wrapper.emitted('error')).toBeTruthy()
+    })
+
+    it('does not report an image id as broken', async () => {
+      const wrapper = createWrapper({ src: 'freegletusd-myimage.jpg' })
+      await flushPromises()
+      expect(wrapper.emitted('error')).toBeFalsy()
+    })
+
     it('strips freegletusd- prefix from source', () => {
       const wrapper = createWrapper({ src: 'freegletusd-myimage.jpg' })
       expect(wrapper.find('.nuxt-picture').attributes('src')).toBe(
@@ -130,19 +151,49 @@ describe('OurUploadedImage', () => {
 
     it('parses string modifiers to object', () => {
       const wrapper = createWrapper({
-        modifiers: '{"width": 100}',
+        modifiers: '{"rotate": 90}',
       })
       expect(wrapper.find('.nuxt-picture').attributes('data-modifiers')).toBe(
-        '{"width":100}'
+        '{"rotate":90}'
       )
     })
 
-    it('passes object modifiers directly', () => {
+    it('passes object modifiers on', () => {
       const wrapper = createWrapper({
-        modifiers: { width: 200 },
+        modifiers: { rotate: 180 },
       })
       expect(wrapper.find('.nuxt-picture').attributes('data-modifiers')).toBe(
-        '{"width":200}'
+        '{"rotate":180}'
+      )
+    })
+
+    it('passes on a turn and a crop and nothing else', () => {
+      const wrapper = createWrapper({
+        modifiers: {
+          default: 'https://www.example.com/other.jpg',
+          url: 'https://www.example.com/other.jpg',
+          rotate: 90,
+          cx: 10,
+          cy: '20',
+          cw: 300,
+          ch: 200,
+          fw: 1200,
+          fh: 900,
+          precrop: true,
+          ai: false,
+        },
+      })
+      expect(
+        JSON.parse(wrapper.find('.nuxt-picture').attributes('data-modifiers'))
+      ).toEqual({ rotate: 90, cx: 10, cy: 20, cw: 300, ch: 200, precrop: true })
+    })
+
+    it('drops a value that is not a number', () => {
+      const wrapper = createWrapper({
+        modifiers: '{"rotate": "90&default=https://www.example.com/x.jpg"}',
+      })
+      expect(wrapper.find('.nuxt-picture').attributes('data-modifiers')).toBe(
+        '{}'
       )
     })
   })

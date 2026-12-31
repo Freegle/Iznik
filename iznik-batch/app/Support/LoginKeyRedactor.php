@@ -18,7 +18,7 @@ final class LoginKeyRedactor
         '/(unsubscribe-\d+-)[^-@\s"\'<>]+(?=-)/i',
         // A secret after ?, & or &amp;, and the same URL-encoded inside another link.
         '/((?:[?&;]|\\\\u0026|%(?:25)*(?:3F|26))'
-            .'(?:k|jwt|token|persistent|sso|sig|uid|partner|key|edittoken|proof|secret|password|newpassword|rt|validatekey|confirmkey)'
+            .'(?:k|jwt|token|persistent|sso|sig|uid|partner|key|edittoken|proof|secret|password|newpassword|rt|validatekey|confirmkey|api_key|apikey)'
             .'(?:=|%(?:25)*3D))[^&\s"\'<>#%;]+/i',
         // Links that carry the key in the path.
         '/((?:\/|%2F)(?:settings(?:\/|%2F)confirmmail|clearance(?:\/|%2F)update|bulkoffer(?:\/|%2F)update'

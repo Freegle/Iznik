@@ -992,7 +992,7 @@ async function loginGoogleApp() {
 }
 
 async function handleGoogleCredentialsResponse(response) {
-  console.log('Google login', response)
+  console.log('Google login', !!response?.credential)
   if (response?.credential) {
     loginTelemetry.submit()
   }

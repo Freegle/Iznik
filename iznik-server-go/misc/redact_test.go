@@ -52,7 +52,7 @@ func TestRedactSecretsPercentEncodedInsideAnotherAddress(t *testing.T) {
 }
 
 func TestRedactSecretsOtherQueryNames(t *testing.T) {
-	for _, name := range []string{"jwt", "token", "persistent", "sso", "sig", "uid", "partner", "key", "edittoken", "proof", "newpassword", "password", "secret", "rt", "validatekey", "confirmkey"} {
+	for _, name := range []string{"jwt", "token", "persistent", "sso", "sig", "uid", "partner", "key", "edittoken", "proof", "newpassword", "password", "secret", "rt", "validatekey", "confirmkey", "api_key", "apikey", "API_KEY"} {
 		out := RedactSecrets("https://example.com/path?id=7&" + name + "=" + testKey + "&src=x")
 		assert.NotContains(t, out, testKey, name)
 		assert.Contains(t, out, "id=7", name)

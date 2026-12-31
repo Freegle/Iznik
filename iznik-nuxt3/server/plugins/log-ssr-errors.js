@@ -14,6 +14,8 @@
 // registration or handler throws, we swallow it and let Nitro's default
 // error handling proceed unchanged.
 
+import { redactSecrets } from '../../composables/redactSecrets'
+
 export default defineNitroPlugin((nitroApp) => {
   try {
     nitroApp.hooks.hook('error', (error, ctx) => {
@@ -21,7 +23,7 @@ export default defineNitroPlugin((nitroApp) => {
         let url
         let method
         try {
-          url = ctx?.event?.node?.req?.url
+          url = redactSecrets(ctx?.event?.node?.req?.url)
           method = ctx?.event?.node?.req?.method
         } catch (_) {
           // ignore — we'll emit with placeholders below

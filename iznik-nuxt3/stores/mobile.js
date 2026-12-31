@@ -22,6 +22,7 @@ import { useNotificationStore } from '~/stores/notification'
 import { useMiscStore } from '~/stores/misc'
 import { useDebugStore } from '~/stores/debug'
 import { setAppVersion, useClientLog } from '~/composables/useClientLog'
+import { redactSecrets } from '~/composables/redactSecrets'
 import { combinedBadgeCount } from '~/composables/useBadgeCount'
 import api from '~/api'
 
@@ -406,7 +407,8 @@ export const useMobileStore = defineStore('mobile', {
     initDeepLinks(App) {
       if (import.meta.client) {
         App.addListener('appUrlOpen', async (event) => {
-          console.log('appUrlOpen', event.url)
+          // Links from mail carry the member's login key, which stays out of the log.
+          console.log('appUrlOpen', redactSecrets(event.url))
           // "Share an image into Freegle" on iOS: the Share Extension opens
           // freegleshare://shared?p=<path>... — queue the image(s) and route
           // into the give flow (mirrors the Android FreegleShare bridge).
@@ -420,7 +422,7 @@ export const useMobileStore = defineStore('mobile', {
             const route = event.url
               .substring(ilfpos + lookfor.length)
               .replace('/chat/', '/chats/')
-            console.log('appUrlOpen route', route)
+            console.log('appUrlOpen route', redactSecrets(route))
             const router = useRouter()
             if (route.includes('src=forgotpass')) {
               const authStore = useAuthStore()
@@ -463,13 +465,16 @@ export const useMobileStore = defineStore('mobile', {
               // reached the server to do) and route there.
               const resolved = await this.resolveTrackedLink(event.url)
               setTimeout(() => {
-                console.log('appUrlOpen tracked link push', resolved)
+                console.log(
+                  'appUrlOpen tracked link push',
+                  redactSecrets(resolved)
+                )
                 router.push(resolved)
               }, 500)
               return
             }
             setTimeout(() => {
-              console.log('appUrlOpen route push', route)
+              console.log('appUrlOpen route push', redactSecrets(route))
               router.push(route)
             }, 500)
           }
