@@ -590,6 +590,19 @@ func Get(c *fiber.Ctx) error {
 	// (shapes.json / TestShapesPilot_1be407fe0a15, removed in d22ba1d6c).
 	db.Table("`"+cfg.Table+"`").Select(cols).Where("id = ?", id).Scan(&rows)
 
+	if len(rows) > 0 && imgType == "Message" {
+		// A photo of a post held for safeguarding is not shown until the post is approved, as the
+		// post itself is not. This route has no signed-in user; the poster and moderators see the
+		// photo through the post.
+		var held int64
+		db.Table("messages_attachments").
+			Where("id = ? AND msgid IS NOT NULL AND "+utils.HeldForSafeguardingSQL("messages_attachments.msgid"), id).
+			Count(&held)
+		if held > 0 {
+			rows = nil
+		}
+	}
+
 	if len(rows) == 0 {
 		return c.Redirect(defaultImageURL(imgType), fiber.StatusFound)
 	}

@@ -118,6 +118,7 @@ class MicrovolunteeringNotifyService
         ");
 
         $msgs = $this->withoutMessagesNotifiedToday($msgs);
+        $msgs = $this->withoutPostsHeldForSafeguarding($msgs);
 
         $stats['messages_considered'] = count($msgs);
 
@@ -351,6 +352,48 @@ class MicrovolunteeringNotifyService
             $msgs,
             fn ($m) => !isset($notified['/microvolunteering/message/' . (int) $m->id])
         ));
+    }
+
+    /**
+     * Leave out posts held for safeguarding: no copy is Approved, and the content check recorded a
+     * 'safeguarding' category on one of them (messages_groups.contentcheck_reasons). Until a
+     * moderator approves one, only its poster and moderators may read it, so members are not asked
+     * to review it. The same rule as the API's utils.HeldForSafeguardingSQL. One lookup over the
+     * candidate posts, on the msgid index.
+     *
+     * @param object[] $msgs
+     * @return object[]
+     */
+    private function withoutPostsHeldForSafeguarding(array $msgs): array
+    {
+        $ids = array_values(array_unique(array_map(fn ($m) => (int) $m->id, $msgs)));
+
+        $held = [];
+        foreach (array_chunk($ids, 1000) as $chunk) {
+            $placeholders = implode(',', array_fill(0, count($chunk), '?'));
+
+            $rows = DB::select(
+                "SELECT msgid
+                 FROM messages_groups
+                 WHERE msgid IN ($placeholders)
+                 GROUP BY msgid
+                 HAVING SUM(collection = 'Approved') = 0
+                    AND SUM(CASE WHEN JSON_VALID(contentcheck_reasons)
+                                 THEN JSON_CONTAINS(contentcheck_reasons, '{\"category\":\"safeguarding\"}')
+                                 ELSE 0 END) > 0",
+                $chunk
+            );
+
+            foreach ($rows as $row) {
+                $held[(int) $row->msgid] = true;
+            }
+        }
+
+        if (empty($held)) {
+            return $msgs;
+        }
+
+        return array_values(array_filter($msgs, fn ($m) => !isset($held[(int) $m->id])));
     }
 
     /**
