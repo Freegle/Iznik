@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-23
+last_reviewed: 2026-12-31
 owner: Freegle ops
 covers:
   - conf/postfix
