@@ -67,6 +67,7 @@ import { twem } from '~/composables/useTwem'
 import { timeago } from '~/composables/useTimeFormat'
 import { useMe } from '~/composables/useMe'
 import { URL_REGEX } from '~/constants'
+import { escapeHtml } from '~/composables/escapeHtml'
 import NewsLoveComment from '~/components/NewsLoveComment'
 import ProfileImage from '~/components/ProfileImage'
 
@@ -99,7 +100,11 @@ const newsfeed = computed(() => {
 })
 
 const emessage = computed(() => {
-  let ret = newsfeed.value.message ? twem(newsfeed.value.message) : null
+  // The message is plain text shown with v-html so that links can be added, so it is
+  // escaped first.
+  let ret = newsfeed.value.message
+    ? escapeHtml(twem(newsfeed.value.message))
+    : null
 
   if (ret) {
     // Remove leading spaces/tabs.
