@@ -282,6 +282,40 @@ class UxRollupServiceTest extends TestCase
         $this->assertSame(0, DB::table('ux_flow_daily')->where('date', self::DAY)->whereNull('people_entered')->count());
     }
 
+    public function test_lines_whose_fields_are_objects_or_lists_are_read_as_empty_and_the_day_is_still_written(): void
+    {
+        config()->set('freegle.ux.features', ['noticeboards' => ['noticeboards']]);
+        config()->set('freegle.ux.sample_per_step', 5);
+        $this->lokiLines('/event_type="flow"\} \| json flow, action_name \| flow="login" \| action_name=~"\^\(step_enter\|step_complete\)\$"$/', [
+            $this->flowLine('step_enter', 'signup', ['client_ip' => '192.0.2.1']),
+            $this->flowLine('step_enter', 'signup', ['client_ip' => '192.0.2.2'], ['step' => ['a' => 1], 'device_class' => [1, 2], 'variant' => ['x']]),
+            $this->flowLine('step_enter', 'signup', ['client_ip' => ['a' => 1], 'session_id' => ['b' => 2]]),
+        ]);
+        $this->lokiLines('/event_type="interaction"\} \| json interaction_type \| interaction_type="click"$/', [
+            ['interaction_type' => 'click', 'page_route' => ['a' => 1], 'component' => ['b'], 'device_class' => ['c' => 1], 'client_ip' => '192.0.2.3'],
+        ]);
+        $this->lokiLines('/^\{[^}]*event_type="impressions"\}$/', [
+            ['page_route' => 'browse-term', 'device_class' => 'desktop', 'components' => 'PostCard'],
+            ['page_route' => ['a' => 1], 'device_class' => 'desktop', 'components' => ['PostCard' => 2]],
+        ]);
+        $this->lokiLines('/event_type="page_view"\} \| json \| page_route=~"\^\(\?:noticeboards\)\$"$/', [
+            ['page_route' => 'noticeboards', 'user_id' => ['a' => 1], 'session_id' => ['b' => 1]],
+            ['page_route' => 'noticeboards', 'user_id' => 11, 'session_id' => 's1'],
+        ]);
+        $this->lokiLines('/flow="give" \| action_name="flow_abandon"$/', [
+            ['session_id' => ['a' => 1], 'last_step' => 'give-mobile-photos', 'flow' => 'give'],
+            ['session_id' => 's2', 'last_step' => ['a' => 1], 'flow' => 'give'],
+        ]);
+
+        $this->assertTrue($this->service()->rollupLokiDay(Carbon::parse(self::DAY, 'UTC')));
+
+        $this->assertSame(1, (int) DB::table('ux_flow_daily')->where('date', self::DAY)->where('flow', 'login')->where('step', 'signup')->value('people_entered'));
+        $this->assertSame(1, (int) DB::table('ux_flow_daily')->where('date', self::DAY)->where('flow', 'login')->where('step', '')->value('people_entered'));
+        $this->assertSame(1, (int) DB::table('ux_feature_adoption_daily')->where('date', self::DAY)->where('feature', 'noticeboards')->value('using_users'));
+        $this->assertSame(['s2'], DB::table('ux_sample_sessions')->where('date', self::DAY)->pluck('session_id')->all());
+        $this->assertTrue(DB::table('ux_telemetry_health_daily')->where('date', self::DAY)->exists());
+    }
+
     public function test_a_component_counts_the_people_who_clicked_it_and_the_people_who_had_trouble(): void
     {
         $k = ['page_route' => 'chats-id', 'component' => 'ChatMessage', 'device_class' => 'mobile'];

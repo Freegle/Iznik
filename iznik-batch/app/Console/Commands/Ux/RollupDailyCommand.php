@@ -62,12 +62,19 @@ class RollupDailyCommand extends Command
 
         $failed = 0;
         foreach ($days as $day) {
-            $service->rollupRegret($day);
-            if ($service->rollupLokiDay($day)) {
-                $this->info('Rolled up '.$day->toDateString().'.');
-            } else {
+            // One bad day is reported and the rest still run, so it cannot hold back the days after it.
+            try {
+                $service->rollupRegret($day);
+                if ($service->rollupLokiDay($day)) {
+                    $this->info('Rolled up '.$day->toDateString().'.');
+                } else {
+                    $failed++;
+                    $this->error('Loki was unreachable for '.$day->toDateString().'; its Loki tables were left as they were.');
+                }
+            } catch (\Throwable $e) {
                 $failed++;
-                $this->error('Loki was unreachable for '.$day->toDateString().'; its Loki tables were left as they were.');
+                report($e);
+                $this->error('Rolling up '.$day->toDateString().' failed: '.$e->getMessage());
             }
         }
 
