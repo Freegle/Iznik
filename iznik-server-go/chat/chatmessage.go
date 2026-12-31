@@ -778,12 +778,21 @@ func CreateChatMessage(c *fiber.Ctx) error {
 	if payload.Refmsgid != nil {
 		// Same
 		// BuildClauses mechanism as recordReplyAttribution's conversions above.
-		//
-		// The referenced message must be a post on a community: the messages table also holds
-		// drafts and emailed chat replies, and the notification mail shows the subject of what is
-		// referenced. Between two members it must be a post by one of them.
 		var refExists int
-		refSQL := "EXISTS(SELECT 1 FROM messages WHERE id = ? AND deleted IS NULL " +
+		txa74101bfbfa2 := db.Table("messages").Select(
+			"EXISTS(SELECT 1 FROM messages WHERE id = ? AND deleted IS NULL)", *payload.Refmsgid)
+		txa74101bfbfa2.Statement.BuildClauses = []string{"SELECT"}
+		txa74101bfbfa2.Scan(&refExists)
+		if refExists == 0 {
+			return fiber.NewError(fiber.StatusNotFound, "refmsg_gone")
+		}
+
+		// Only a post on a community is linked: the messages table also holds drafts and emailed
+		// chat replies, and the notification mail shows the subject of what is linked. Between two
+		// members it must be a post by one of them. Anything else is sent without the link, so the
+		// member's message is not lost.
+		var refLinkable int
+		refSQL := "EXISTS(SELECT 1 FROM messages WHERE id = ? " +
 			"AND EXISTS(SELECT 1 FROM messages_groups WHERE messages_groups.msgid = messages.id AND messages_groups.deleted = 0)"
 		refArgs := []interface{}{*payload.Refmsgid}
 		if writeRoom.Chattype == utils.CHAT_TYPE_USER2USER {
@@ -791,11 +800,21 @@ func CreateChatMessage(c *fiber.Ctx) error {
 			refArgs = append(refArgs, writeRoom.User1, writeRoom.User2)
 		}
 		refSQL += ")"
-		txa74101bfbfa2 := db.Table("messages").Select(refSQL, refArgs...)
-		txa74101bfbfa2.Statement.BuildClauses = []string{"SELECT"}
-		txa74101bfbfa2.Scan(&refExists)
-		if refExists == 0 {
-			return fiber.NewError(fiber.StatusNotFound, "refmsg_gone")
+		txLinkable := db.Table("messages").Select(refSQL, refArgs...)
+		txLinkable.Statement.BuildClauses = []string{"SELECT"}
+		txLinkable.Scan(&refLinkable)
+		if refLinkable == 0 {
+			payload.Refmsgid = nil
+			if chattype == utils.CHAT_MESSAGE_INTERESTED {
+				switch {
+				case payload.Refchatid != nil:
+					chattype = utils.CHAT_MESSAGE_REPORTEDUSER
+				case payload.Imageid != nil:
+					chattype = utils.CHAT_MESSAGE_IMAGE
+				default:
+					chattype = utils.CHAT_MESSAGE_DEFAULT
+				}
+			}
 		}
 	}
 

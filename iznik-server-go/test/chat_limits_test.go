@@ -43,13 +43,33 @@ func TestChatLimitsReplyRefmsgidMustBeAPostOfAChatMember(t *testing.T) {
 	_, token := CreateTestSession(t, replier)
 
 	assert.Equal(t, 200, postChatJSON(t, token, chatID, map[string]interface{}{"message": "Is it available?", "refmsgid": ownPost}))
-	assert.Equal(t, 404, postChatJSON(t, token, chatID, map[string]interface{}{"message": "Hello", "refmsgid": othersPost}))
-	assert.Equal(t, 404, postChatJSON(t, token, chatID, map[string]interface{}{"message": "Hello", "refmsgid": draft}))
+	assert.Equal(t, int64(1), refRows(chatID, "Is it available?", &ownPost, utils.CHAT_MESSAGE_INTERESTED))
+
+	// Anything else is not linked, but the message itself still goes.
+	assert.Equal(t, 200, postChatJSON(t, token, chatID, map[string]interface{}{"message": prefix + " Hello one", "refmsgid": othersPost}))
+	assert.Equal(t, int64(1), refRows(chatID, prefix+" Hello one", nil, utils.CHAT_MESSAGE_DEFAULT))
+	assert.Equal(t, 200, postChatJSON(t, token, chatID, map[string]interface{}{"message": prefix + " Hello two", "refmsgid": draft}))
+	assert.Equal(t, int64(1), refRows(chatID, prefix+" Hello two", nil, utils.CHAT_MESSAGE_DEFAULT))
 
 	// A report to the volunteers names somebody else's post, which is fine.
 	modChat := CreateTestChatRoom(t, replier, nil, &groupID, "User2Mod")
 	assert.Equal(t, 200, postChatJSON(t, token, modChat, map[string]interface{}{"message": "Please look at this", "refmsgid": othersPost}))
-	assert.Equal(t, 404, postChatJSON(t, token, modChat, map[string]interface{}{"message": "Please look at this", "refmsgid": draft}))
+	assert.Equal(t, int64(1), refRows(modChat, "Please look at this", &othersPost, utils.CHAT_MESSAGE_INTERESTED))
+	assert.Equal(t, 200, postChatJSON(t, token, modChat, map[string]interface{}{"message": prefix + " Look again", "refmsgid": draft}))
+	assert.Equal(t, int64(1), refRows(modChat, prefix+" Look again", nil, utils.CHAT_MESSAGE_DEFAULT))
+}
+
+// refRows counts the stored messages in a chat with this text, reference and type.
+func refRows(chatID uint64, text string, refmsgid *uint64, msgType string) int64 {
+	var n int64
+	q := database.DBConn.Table("chat_messages").Where("chatid = ? AND message = ? AND type = ?", chatID, text, msgType)
+	if refmsgid == nil {
+		q = q.Where("refmsgid IS NULL")
+	} else {
+		q = q.Where("refmsgid = ?", *refmsgid)
+	}
+	q.Count(&n)
+	return n
 }
 
 func listChatsWithSearch(t *testing.T, token string, search string) []map[string]interface{} {
