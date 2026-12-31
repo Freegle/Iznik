@@ -88,6 +88,17 @@ func (l *limiter) size() int {
 // whether this call is the first in the current minute to hit the limit, which is the caller's
 // cue to write the one warning line.
 func (l *limiter) take(ip string, n int, limit int, now time.Time) (accepted int, tripped bool) {
+	return l.takeUpTo(ip, n, limit, now, false)
+}
+
+// takeWhole is take for something that cannot be split, such as the bytes of one entry: it takes
+// all n or none, so a part that fits is not counted for something that is then dropped.
+func (l *limiter) takeWhole(ip string, n int, limit int, now time.Time) (ok bool, tripped bool) {
+	got, tripped := l.takeUpTo(ip, n, limit, now, true)
+	return got == n, tripped
+}
+
+func (l *limiter) takeUpTo(ip string, n int, limit int, now time.Time, whole bool) (accepted int, tripped bool) {
 	if n <= 0 {
 		return 0, false
 	}
@@ -132,6 +143,9 @@ func (l *limiter) take(ip string, n int, limit int, now time.Time) (accepted int
 	accepted = n
 	if accepted > room {
 		accepted = room
+		if whole {
+			accepted = 0
+		}
 	}
 	w.count += accepted
 

@@ -266,3 +266,16 @@ func TestLimiterEvictionIsAmortised(t *testing.T) {
 	l.take("c", 1, 10, now.Add(2*time.Minute))
 	assert.LessOrEqual(t, l.size(), 2)
 }
+
+// An entry too big for what is left of the byte allowance is dropped without using up the rest,
+// so a smaller entry after it still fits.
+func TestTakeWholeCountsNothingWhenItDoesNotFit(t *testing.T) {
+	l := newLimiter()
+	now := time.Now()
+	ok, _ := l.takeWhole("a", 60, 100, now)
+	assert.True(t, ok)
+	ok, _ = l.takeWhole("a", 50, 100, now)
+	assert.False(t, ok, "50 does not fit in the 40 left")
+	ok, _ = l.takeWhole("a", 40, 100, now)
+	assert.True(t, ok, "the 40 left were not used up by the entry that was dropped")
+}

@@ -127,9 +127,9 @@ func ReceiveClientLogs(c *fiber.Ctx) error {
 		if !isAPI[i] && size > maxClientEntryBytes {
 			size = maxClientEntryBytes
 		}
-		got, t := byteLimiter.take(key, size, bytesPerMin, now)
+		fits, t := byteLimiter.takeWhole(key, size, bytesPerMin, now)
 		bytesTripped = bytesTripped || t
-		if got == size {
+		if fits {
 			kept = append(kept, raw)
 		}
 	}
