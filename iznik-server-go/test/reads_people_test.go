@@ -334,6 +334,17 @@ func TestReadsPeople_MailAvatarHonoursHiddenPhotoAndDeletion(t *testing.T) {
 	assert.NotContains(t, avatarLocation(t, userID), prefix, "nor a deleted member's")
 }
 
+func TestReadsPeople_MailAvatarSkipsStoredGravatar(t *testing.T) {
+	prefix := uniquePrefix("rp_avgrav")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	database.DBConn.Exec("INSERT INTO users_images (userid, url) VALUES (?, ?)", userID,
+		"https://www.gravatar.com/avatar/0123456789abcdef0123456789abcdef?s=200&d=mm")
+
+	loc := avatarLocation(t, userID)
+	assert.NotContains(t, loc, "gravatar")
+	assert.Contains(t, loc, "defaultprofile.png")
+}
+
 func TestReadsPeople_AMPChatDoesNotGiveTheOtherMembersEmailHash(t *testing.T) {
 	ampSecret := os.Getenv("AMP_SECRET")
 	if ampSecret == "" {

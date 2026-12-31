@@ -54,7 +54,8 @@ func ProfileSetPath(profileid uint64, url string, externaluid string, externalmo
 // MailAvatarURL is the picture shown for a member in mail and in AMP chat. It is their profile
 // photo when they show it and the account is not deleted, otherwise the default picture. It is
 // never built from their email address, as a Gravatar address would be, because that would give
-// the address's hash to whoever sees the picture.
+// the address's hash to whoever sees the picture. Some stored profile rows are themselves
+// Gravatar addresses, so those get the default picture too.
 func MailAvatarURL(id uint64) string {
 	var row struct {
 		Deleted *time.Time
@@ -66,7 +67,7 @@ func MailAvatarURL(id uint64) string {
 		if record.Profileid > 0 && record.Useprofile {
 			var profile UserProfile
 			ProfileSetPath(record.Profileid, record.Url, record.Externaluid, record.Externalmods, record.Archived, &profile)
-			if profile.Paththumb != "" {
+			if profile.Paththumb != "" && !strings.Contains(profile.Paththumb, "gravatar.com") {
 				return profile.Paththumb
 			}
 		}
