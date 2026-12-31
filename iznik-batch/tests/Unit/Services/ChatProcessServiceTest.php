@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Services;
 
+use App\Models\BackgroundTask;
 use App\Models\ChatMessage;
 use App\Models\ChatRoom;
 use App\Models\ChatRoster;
@@ -1462,6 +1463,43 @@ class ChatProcessServiceTest extends TestCase
 
         $updated = DB::table('chat_messages')->where('id', $msg->id)->first();
         $this->assertEquals(1, $updated->reviewrejected, 'a block keyword drops the closing message too');
+    }
+
+    public function test_changed_interest_message_is_checked_without_notifying_again(): void
+    {
+        $giver = $this->createTestUser();
+        $replier = $this->createTestUser();
+        $room = $this->createTestChatRoom($giver, $replier);
+        DB::table('chat_roster')->updateOrInsert(
+            ['chatid' => $room->id, 'userid' => $giver->id],
+            ['status' => ChatRoster::STATUS_CLOSED]
+        );
+
+        $msg = $this->createTestChatMessage($room, $replier, [
+            'message' => "I'd like these items from your offer:\n#1 Chair × 2",
+            'type' => ChatMessage::TYPE_INTERESTED,
+            'processingrequired' => 1,
+            'processingsuccessful' => 0,
+            'processingfailreason' => ChatMessage::PROCESSING_TEXT_CHANGED,
+            'platform' => 1,
+        ]);
+
+        $this->service->processIncoming();
+
+        $updated = DB::table('chat_messages')->where('id', $msg->id)->first();
+        $this->assertEquals(1, $updated->processingsuccessful, 'the changed text is delivered once checked');
+        $this->assertNull($updated->processingfailreason);
+        $this->assertEquals(
+            0,
+            DB::table('background_tasks')->where('task_type', BackgroundTask::TASK_PUSH_NOTIFY_CHAT_MESSAGE)
+                ->where('data', 'like', '%"message_id":' . $msg->id . '%')->count(),
+            'a changed message does not push the giver again'
+        );
+        $this->assertEquals(
+            ChatRoster::STATUS_CLOSED,
+            DB::table('chat_roster')->where('chatid', $room->id)->where('userid', $giver->id)->value('status'),
+            'a changed message does not reopen a chat the giver closed'
+        );
     }
 
     public function test_flag_keyword_still_holds_for_review_rather_than_dropping(): void

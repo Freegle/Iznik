@@ -203,7 +203,11 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 		var replied int64
 		db.Table("messages_bulk_items_interest").Where("msgid = ? AND userid = ?", req.ID, target).Count(&replied)
 		if replied == 0 {
-			db.Table("chat_messages").Where("refmsgid = ? AND userid = ?", req.ID, target).Count(&replied)
+			db.Table("chat_messages").
+				Joins("JOIN chat_rooms ON chat_rooms.id = chat_messages.chatid").
+				Where("chat_messages.refmsgid = ? AND chat_messages.userid = ? AND chat_rooms.chattype = ? AND ? IN (chat_rooms.user1, chat_rooms.user2)",
+					req.ID, target, utils.CHAT_TYPE_USER2USER, fromuser).
+				Count(&replied)
 		}
 		if replied == 0 {
 			return fiber.NewError(fiber.StatusForbidden, "That freegler has not replied to this post")
@@ -340,8 +344,10 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 			db.Table("chat_messages").Where("id = ?", existingID).
 				Updates(map[string]interface{}{
 					"message": body, "date": time.Now(),
-					// New text is checked again before anyone is shown it, as a new message is.
+					// New text is checked again before anyone is shown it, as a new message is. The giver
+					// was told when it first arrived, so the batch does not push it or reopen the chat again.
 					"processingrequired": 1, "processingsuccessful": 0, "reviewrequired": 0, "reviewrejected": 0,
+					"processingfailreason": "TextChanged",
 				})
 		} else {
 			// Identical to 54b1921a63a5

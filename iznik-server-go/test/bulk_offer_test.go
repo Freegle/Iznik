@@ -220,6 +220,9 @@ func TestBulkInterest(t *testing.T) {
 	// Re-expressing must NOT add a second chat message — the thread stays clean.
 	db.Raw("SELECT COUNT(*) FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&chatCount)
 	assert.Equal(t, int64(1), chatCount, "re-express updates the existing chat message, not a new one")
+	var reason string
+	db.Raw("SELECT COALESCE(processingfailreason, '') FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&reason)
+	assert.Equal(t, "TextChanged", reason, "a changed message is checked again without telling the giver again")
 
 	// Quantity 0 → withdrawn.
 	post(0)
@@ -373,6 +376,11 @@ func TestBulkInterestOnBehalf(t *testing.T) {
 	}
 
 	// Nobody can be recorded as interested before they have replied.
+	require.Equal(t, 403, postAs(getToken(t, ownerID), wanterID, 2))
+
+	// A message about the post to the volunteers is not a reply to the giver.
+	modChatID := CreateTestChatRoom(t, wanterID, nil, &groupID, "User2Mod")
+	db.Exec("INSERT INTO chat_messages (chatid, userid, refmsgid, message, date) VALUES (?, ?, ?, 'About this post', NOW())", modChatID, wanterID, msgID)
 	require.Equal(t, 403, postAs(getToken(t, ownerID), wanterID, 2))
 
 	// The replier registers interest; the offerer then changes the quantity for them.
