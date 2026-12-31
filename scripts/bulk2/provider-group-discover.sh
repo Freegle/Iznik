@@ -28,15 +28,15 @@
 # shrank the family 34->13 across a swap-and-back, leaving the low-volume TLDs
 # (yahoo.ca, yahoo.ie, yahoo.co.in ...) permanently unrouted.
 set -u
-MAILLOG=/var/log/mail.log
-OUT=/etc/postfix/warmup-groups           # lines: <domain> <group>
-LOG=/var/log/provider-discover.log
-CANDIDATES_FILE=/etc/postfix/warmup-candidates
+MAILLOG=${MAILLOG:-/var/log/mail.log}
+OUT=${OUT:-/etc/postfix/warmup-groups}          # lines: <domain> <group>
+LOG=${LOG:-/var/log/provider-discover.log}
+CANDIDATES_FILE=${CANDIDATES_FILE:-/etc/postfix/warmup-candidates}
 # A group in play does not leave the primary for the provider at all: the
 # primary hands it over a loopback SMTP hop into a second postfix instance,
 # which does the real delivery. Keep these in step with ip-warmup.sh, which
 # owns both maps.
-PRIMARY_MAP=/etc/postfix/warmup_transport
+PRIMARY_MAP=${PRIMARY_MAP:-/etc/postfix/warmup_transport}
 RELAY_TRANSPORT=relaywarm
 RELAY_PORT=10026
 WINDOW_MIN=${1:-180}
@@ -52,7 +52,7 @@ CONFIRM_MIN_SENT=10
 # lookup on it - filters the typo-domain long tail (gmali.com, iclood.com ...)
 # which mostly has no MX anyway.
 TRAFFIC_MIN=5
-STATE=/var/lib/provider-discover
+STATE=${STATE:-/var/lib/provider-discover}
 CACHE=$STATE/mxcache            # lines: <domain> <group> <epoch-resolved>
 CACHE_TTL=$((7*86400))
 
@@ -103,6 +103,32 @@ dom_group() {
   { grep -v "^$dom " "$CACHE" 2>/dev/null; echo "$dom $grp $now"; } > "$CACHE.new"
   mv "$CACHE.new" "$CACHE"
   echo "$grp"
+}
+
+# What postfix's own SMTP delivery agent logged, one line per attempt:
+#   <status> <dsn> <recipient domain> <relay host>
+# Only the fields before " status=" are postfix's own. Everything after it is
+# the remote server's reply, and other programs (cleanup logging a Subject
+# header) write lines that hold to= and status= too, so neither is read.
+deliveries() {
+  awk '
+  {
+    for (i = 1; i <= 6 && i + 2 <= NF; i++)
+      if ($i ~ /^postfix[-a-z0-9]*\/smtp\[[0-9]+\]:$/) break
+    if (i > 6 || i + 2 > NF) next
+    if ($(i+1) !~ /^[0-9A-Za-z]+:$/ || $(i+2) !~ /^to=<[^>]*@[^>]*>,$/) next
+    p = index($0, " status=")
+    if (p == 0) next
+    head = substr($0, 1, p - 1)
+    st = substr($0, p + 8); sub(/[^a-z].*/, "", st)
+    addr = substr($(i+2), 5, length($(i+2)) - 6)
+    n = split(addr, a, "@"); dom = tolower(a[n])
+    dsn = "-"
+    if (match(head, /, dsn=[0-9.]+,$/)) dsn = substr(head, RSTART + 6, RLENGTH - 7)
+    relay = "none"
+    if (match(head, / relay=[^,[ ]+/)) relay = tolower(substr(head, RSTART + 7, RLENGTH - 7))
+    print st, dsn, dom, relay
+  }' "$@"
 }
 
 since=$(date -u -d "$WINDOW_MIN min ago" '+%b %e %H:%M')
@@ -165,22 +191,21 @@ if [ "${routed_to_relay:-0}" -gt 0 ] && [ "${relay_seen:-0}" -eq 0 ]; then
   echo "$(stamp)Z relay-hop exclusion matched nothing while $routed_to_relay domains are routed to $RELAY_TRANSPORT - stale pattern or empty window, no group leaves play" >> "$LOG"
 fi
 
-# Recipient domains refused 4.7.x by the primary (reputation/volume refusals).
-grep -E "status=deferred.*4\.7\.[0-9]" "$tmp.prim" \
-  | grep -oE "to=<[^>]+>" | sed -E 's/.*@//; s/>//' | tr 'A-Z' 'a-z' \
+# Recipient domains refused 4.7.x by the primary (reputation/volume refusals),
+# with the server that refused them.
+deliveries "$tmp.prim" | awk '$1 == "deferred" && $2 ~ /^4\.7\./ && $4 != "none" {print $3, $4}' \
   | sort | uniq -c | sort -rn > "$tmp.ref"
 # Recipient domains the primary DELIVERED to.
-grep -E "status=sent" "$tmp.prim" \
-  | grep -oE "to=<[^>]+>" | sed -E 's/.*@//; s/>//' | tr 'A-Z' 'a-z' \
+deliveries "$tmp.prim" | awk '$1 == "sent" {print $3}' \
   | sort | uniq -c | sort -rn > "$tmp.sent"
 
-# Group the refused domains by MX suffix: <group> <domain> <n>.
+# Group the refusals by the server that gave them: <group> <domain> <n>. The
+# domain's MX now could name anybody's servers, so it does not decide who
+# refused.
 : > "$tmp.mx"
-while read -r n dom; do
-  [ -z "${dom:-}" ] && continue
-  grp=$(dom_group "$dom")
-  [ -z "$grp" ] && continue
-  echo "$grp $dom $n" >> "$tmp.mx"
+while read -r n dom relay; do
+  [ -z "${relay:-}" ] && continue
+  echo "$(mx_group "$relay") $dom $n" >> "$tmp.mx"
 done < "$tmp.ref"
 
 # Groups currently in play.
@@ -218,8 +243,7 @@ groups=$(echo "$keep" | tr ' ' '\n' | grep -v '^$' | sort -u)
 # resolves into the group. Recent traffic alone must not decide REMOVAL: the
 # first ever run dropped aol.com purely because that morning's burst had
 # already cleared its backlog.
-grep -E "status=(sent|deferred|bounced)" "$tmp.win" \
-  | grep -oE "to=<[^>]+>" | sed -E 's/.*@//; s/>//' | tr 'A-Z' 'a-z' \
+deliveries "$tmp.win" | awk '$1 ~ /^(sent|deferred|bounced)$/ {print $3}' \
   | sort | uniq -c | awk -v m="$TRAFFIC_MIN" '$1 >= m {print $2}' > "$tmp.traffic"
 
 : > "$tmp.new"
