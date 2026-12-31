@@ -699,7 +699,7 @@ func CreateLocation(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "name and polygon are required")
 	}
 
-	if areaTooBig(database.DBConn, myid, req.Polygon) {
+	if areaTooBig(database.DBConn, myid, req.Polygon, 0) {
 		return fiber.NewError(fiber.StatusBadRequest, msgAreaTooBig)
 	}
 
@@ -773,16 +773,30 @@ const maxModeratorArea = 0.15
 const msgAreaTooBig = "This area is too big to draw here. Please ask Support to add it."
 
 // areaTooBig reports whether the polygon is bigger than a moderator may draw. Support and Admin
-// have no limit.
-func areaTooBig(db *gorm.DB, myid uint64, polygon string) bool {
+// have no limit. When existingID is set, an area that is already over the limit may be saved
+// again as long as it does not grow, so that it can still be renamed. If the size cannot be
+// read, the polygon counts as too big.
+func areaTooBig(db *gorm.DB, myid uint64, polygon string, existingID uint64) bool {
 	if auth.IsAdminOrSupport(myid) {
 		return false
 	}
 	var area float64
 	tx := db.Table("locations").Select(fmt.Sprintf("COALESCE(ST_Area(ST_GeomFromText(?, %d)), 0) AS area", utils.SRID), polygon)
 	tx.Statement.BuildClauses = []string{"SELECT"}
-	tx.Scan(&area)
-	return area > maxModeratorArea
+	if tx.Scan(&area).Error != nil {
+		return true
+	}
+	if area <= maxModeratorArea {
+		return false
+	}
+	if existingID == 0 {
+		return true
+	}
+	var current float64
+	if db.Raw("SELECT COALESCE(ST_Area(COALESCE(ourgeometry, geometry)), 0) FROM locations WHERE id = ?", existingID).Scan(&current).Error != nil {
+		return true
+	}
+	return area > current
 }
 
 type UpdateLocationRequest struct {
@@ -847,7 +861,7 @@ func UpdateLocation(c *fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusBadRequest, "Invalid geometry")
 		}
 
-		if areaTooBig(db, myid, *req.Polygon) {
+		if areaTooBig(db, myid, *req.Polygon, req.ID) {
 			return fiber.NewError(fiber.StatusBadRequest, msgAreaTooBig)
 		}
 

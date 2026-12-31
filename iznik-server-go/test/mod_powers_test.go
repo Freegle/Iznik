@@ -399,6 +399,11 @@ func TestModPowersAreaSizeLimitForModerators(t *testing.T) {
 	var name string
 	db.Raw("SELECT name FROM locations WHERE id = ?", bigID).Scan(&name)
 	assert.Equal(t, prefix+" renamed", name)
+
+	// ModTools sends the unchanged polygon with the new name, which must also work.
+	assert.Equal(t, 200, modPowersSend(t, "PATCH", "/api/locations", modToken, map[string]interface{}{"id": bigID, "name": prefix + " renamed again", "polygon": mpHugeArea}))
+	db.Raw("SELECT name FROM locations WHERE id = ?", bigID).Scan(&name)
+	assert.Equal(t, prefix+" renamed again", name)
 }
 
 func TestModPowersModeratorEditsAreasOnly(t *testing.T) {
