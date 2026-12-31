@@ -5582,6 +5582,35 @@ class IncomingMailServiceTest extends TestCase
         $this->assertStringContainsString('Possible collection times: tomorrow afternoon', $lastMessage->message);
     }
 
+    public function test_tn_reporting_member_takes_out_tracked_links(): void
+    {
+        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('tnreportlink')]);
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group);
+        $userEmail = $user->emails->first()->email;
+
+        $apiHost = parse_url(config('freegle.api.base_url'), PHP_URL_HOST);
+        $userHost = parse_url(config('freegle.sites.user'), PHP_URL_HOST);
+        $body = "Reporting member \"baduser\" baduser-12345@users.ilovefreegle.org (#12345)\r\n"
+            . "\r\n"
+            . "---------- Conversation Transcript (ordered newest to oldest) ----------\r\n"
+            . "Hi, see https://{$apiHost}/e/d/abc123?u=1 and https://{$userHost}/one-click-unsubscribe/99/key123 thanks\r\n";
+
+        $email = $this->createMinimalEmail([
+            'From' => $userEmail,
+            'To' => $group->nameshort . '-volunteers@groups.ilovefreegle.org',
+            'Subject' => 'Reporting member "baduser" baduser-12345@users.ilovefreegle.org (#12345)',
+        ], $body);
+
+        $parsed = $this->parser->parse($email, $userEmail, $group->nameshort . '-volunteers@groups.ilovefreegle.org');
+        $this->service->route($parsed);
+
+        $lastMessage = DB::table('chat_messages')->orderBy('id', 'desc')->first();
+        $this->assertStringContainsString('Conversation Transcript', $lastMessage->message);
+        $this->assertStringNotContainsString('/e/d/', $lastMessage->message);
+        $this->assertStringNotContainsString('one-click-unsubscribe', $lastMessage->message);
+    }
+
     public function test_non_reporting_volunteer_message_still_strips_quoted(): void
     {
         $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('volreply')]);

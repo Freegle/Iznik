@@ -123,14 +123,7 @@ class StripQuotedService
         $userSite = preg_quote(config('freegle.user_site', 'www.ilovefreegle.org'), '/');
         $textbody = preg_replace('/(https:\/\/' . $userSite . '\S*)(k=\S*)/', '$1', $textbody);
 
-        // Our tracked links and one-click unsubscribe links carry a key that signs the member in or acts for them,
-        // and the key is not visible in them, so they are taken out whole.
-        $textbody = preg_replace(
-            '/https?:\/\/(?:'.$this->hostPattern(config('freegle.api.base_url')).')\/e\/d\/\S*'
-            .'|https?:\/\/(?:'.$this->hostPattern(config('freegle.sites.user')).')\/one-click-unsubscribe\/\S*/i',
-            '',
-            $textbody
-        );
+        $textbody = $this->removeTrackedLinks($textbody);
 
         // Redundant line breaks.
         $textbody = preg_replace('/(?:(?:\r\n|\r|\n)\s*){2}/s', "\r\n\r\n", $textbody);
@@ -169,6 +162,20 @@ class StripQuotedService
      * always mark the lines under them as quoted, so to cut at any but the first leaves an earlier email, and
      * somebody's address, in the message.
      */
+    /**
+     * Our tracked links and one-click unsubscribe links carry a key that signs the member in or acts for them,
+     * and the key is not visible in them, so they are taken out whole. Text kept unstripped still needs this.
+     */
+    public function removeTrackedLinks(string $textbody): string
+    {
+        return preg_replace(
+            '/https?:\/\/(?:'.$this->hostPattern(config('freegle.api.base_url')).')\/e\/d\/\S*'
+            .'|https?:\/\/(?:'.$this->hostPattern(config('freegle.sites.user')).')\/one-click-unsubscribe\/\S*/i',
+            '',
+            $textbody
+        );
+    }
+
     private function aboveQuotedEmails(string $textbody): ?string
     {
         // On lines of its own: up to three, none of them blank or the start of another. It starts with the date,

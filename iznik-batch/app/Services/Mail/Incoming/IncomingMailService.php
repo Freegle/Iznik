@@ -2276,6 +2276,8 @@ class IncomingMailService
         // "Don't strip quoted as it might be useful."
         if (! $skipStripQuoted) {
             $body = $this->stripQuoted->strip($body);
+        } else {
+            $body = $this->stripQuoted->removeTrackedLinks($body);
         }
 
         // Append digest-reply label so moderators know to check the original email.
