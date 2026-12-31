@@ -686,7 +686,8 @@ func Update(c *fiber.Ctx) error {
 			// community still there and leave it on none.
 			refused := false
 			db.Transaction(func(tx *gorm.DB) error {
-				tx.Exec("SELECT id FROM volunteering WHERE id = ? FOR UPDATE", req.ID)
+				var locked uint64
+				tx.Table("volunteering").Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", req.ID).Scan(&locked)
 				if makesApprovedNational(tx, req.ID, req.GroupID) && !mayApproveNational(myid) {
 					refused = true
 					return nil
