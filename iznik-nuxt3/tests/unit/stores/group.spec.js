@@ -61,6 +61,22 @@ describe('group store', () => {
   })
 
   describe('fetchBatch', () => {
+    it('asks for 100 communities in 4 calls, then 1 more for 5 new ones', async () => {
+      const store = useGroupStore()
+      store.init({})
+      mockFetchBatch.mockImplementation((ids) =>
+        Promise.resolve(ids.map((id) => ({ id, settings: {} })))
+      )
+
+      const ids = Array.from({ length: 100 }, (_, i) => i + 1)
+      await store.fetchBatch(ids)
+      expect(mockFetchBatch).toHaveBeenCalledTimes(4)
+
+      await store.fetchBatch([...ids, 101, 102, 103, 104, 105])
+      expect(mockFetchBatch).toHaveBeenCalledTimes(5)
+      expect(mockFetchBatch).toHaveBeenLastCalledWith([101, 102, 103, 104, 105])
+    })
+
     it('fetches multiple groups in one call and stores them', async () => {
       const store = useGroupStore()
       store.init({})

@@ -128,7 +128,13 @@
   </div>
 </template>
 <script setup>
-import { ref, computed, watch, defineAsyncComponent } from 'vue'
+import {
+  ref,
+  computed,
+  watch,
+  defineAsyncComponent,
+  onBeforeUnmount,
+} from 'vue'
 import { useGroupStore } from '~/stores/group'
 import { useAuthStore } from '~/stores/auth'
 import { useMiscStore } from '~/stores/misc'
@@ -706,6 +712,31 @@ function messagesChanged(messages) {
 function groupsChanged(groupidsParam) {
   groupids.value = groupidsParam
 }
+
+// Each community card draws from the summary list. Ask for the full communities (tagline,
+// picture) together, once the map has stopped changing the list, rather than one request per card.
+// The server does not wait for these, so only the browser asks.
+const GROUP_BATCH_DELAY = 300
+let groupBatchTimer = null
+
+watch(
+  groupids,
+  (ids) => {
+    if (!import.meta.client) {
+      return
+    }
+
+    clearTimeout(groupBatchTimer)
+    groupBatchTimer = setTimeout(() => {
+      if (ids?.length) {
+        groupStore.fetchBatch(ids)
+      }
+    }, GROUP_BATCH_DELAY)
+  },
+  { immediate: true }
+)
+
+onBeforeUnmount(() => clearTimeout(groupBatchTimer))
 
 function mapVisibilityChanged(visible) {
   mapVisible.value = visible

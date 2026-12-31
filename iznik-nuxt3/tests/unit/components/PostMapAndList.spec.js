@@ -52,6 +52,7 @@ const {
 
 // Mock stores
 const mockGroupStore = {
+  fetchBatch: vi.fn(),
   get list() {
     return mockGroupList.value
   },
@@ -872,6 +873,35 @@ describe('PostMapAndList', () => {
   })
 
   describe('group list handling', () => {
+    it('asks for the communities in the list together, once the list settles', async () => {
+      vi.useFakeTimers()
+      try {
+        const ids = Array.from({ length: 100 }, (_, i) => i + 1)
+        const wrapper = createWrapper({
+          startOnGroups: true,
+          initialGroupIds: ids,
+        })
+
+        vi.advanceTimersByTime(400)
+        expect(mockGroupStore.fetchBatch).toHaveBeenCalledTimes(1)
+        expect(mockGroupStore.fetchBatch).toHaveBeenCalledWith(ids)
+
+        const more = [...ids, 101, 102, 103, 104, 105]
+        const postMap = wrapper.findComponent('.post-map')
+        postMap.vm.$emit('groups', ids.slice(0, 50))
+        await nextTick()
+        postMap.vm.$emit('groups', more)
+        await nextTick()
+        vi.advanceTimersByTime(400)
+
+        // The two quick changes make one call.
+        expect(mockGroupStore.fetchBatch).toHaveBeenCalledTimes(2)
+        expect(mockGroupStore.fetchBatch).toHaveBeenLastCalledWith(more)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('has groupsChanged handler for groups event', () => {
       // groupsChanged handles @groups event from PostMap
       // and updates the groupids ref
