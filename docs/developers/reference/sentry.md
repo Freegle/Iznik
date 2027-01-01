@@ -77,8 +77,13 @@ members' hands reports itself as `ci`.
 
 `tracePropagationTargets` in `sentry.client.ts` says which requests carry Sentry's trace headers: ours, but not those to
 `tiles.ilovefreegle.org`. A header on a request to another site makes the browser ask that site for permission first.
-The map server refuses that, so the drawn map would never show, and nothing would be reported because the site falls
-back to the picture tiles. See [Map data](../../ops/runbooks/map-data.md).
+The map server refuses that, so the drawn map would never show.
+
+## The drawn map
+
+When the drawn map cannot be had, people see the picture tiles and would not know. `report` in
+`composables/useMapLayer.js` sends an error named "Drawn map did not load:" and the kind of fault, once in a visit for
+each kind. What each one means: [Map data](../../ops/runbooks/map-data.md).
 
 ## Working an issue
 
